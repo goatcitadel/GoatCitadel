@@ -24,6 +24,80 @@ public class DesktopUpdateTests
         });
     }
 
+    private static JsonElement ManualRelease(string tag = "1.0.0", bool prerelease = false, bool draft = false,
+        bool immutable = true, int count = 8, string target = "", string digest = "valid")
+    {
+        var names = UnsignedRelease().GetProperty("assets").EnumerateArray()
+            .Select(asset => asset.GetProperty("name").GetString()).Append("goatcitadel-v1.0.0.cyclonedx.json");
+        return JsonSerializer.SerializeToElement(new
+        {
+            tag_name = tag, prerelease, draft, immutable, target_commitish = target == "" ? new string('b', 40) : target,
+            assets = names.Take(count).Select(name => new
+            {
+                name, state = "uploaded", digest = digest == "valid" ? "sha256:" + new string('e', 64) : digest
+            })
+        });
+    }
+
+    [TestMethod]
+    public void ManualStableRequiresImmutableCompleteAssetsAndSkipsTheInstalledCommit()
+    {
+        static string? Notice(JsonElement release, string version = "0.9.18", string? installed = null) =>
+            DesktopUpdatePolicy.FindManualStableNotice(JsonSerializer.SerializeToElement(new[] { release }), version, installed);
+        var release = ManualRelease();
+        Assert.AreEqual("1.0.0", Notice(release));
+        Assert.AreEqual("1.0.0", Notice(release, "1.0.0", new string('a', 40)));
+        Assert.IsNull(Notice(release, "1.0.0+reset.1", new string('b', 40)));
+        Assert.IsNull(Notice(release, "1.0.0"));
+        Assert.IsNull(Notice(release, "1.0.1", new string('a', 40)));
+        Assert.IsNull(Notice(ManualRelease(target: "main"), "1.0.0", new string('a', 40)));
+        foreach (var rejected in new[] { ManualRelease(tag: "v1.0.0"), ManualRelease(tag: "1.0.0-rc.6"),
+            ManualRelease(prerelease: true), ManualRelease(draft: true), ManualRelease(immutable: false),
+            ManualRelease(count: 7), ManualRelease(digest: "bad"), UnsignedRelease() })
+            Assert.IsNull(Notice(rejected));
+        using var manifest = JsonDocument.Parse(Manifest());
+        Assert.IsNull(DesktopUpdatePolicy.ReadRelease(release, manifest.RootElement, "stable", "x64"));
+        const string origin = "http://127.0.0.1:5173";
+        var requests = new[] { "download", "install" }.Select(action => JsonSerializer.Serialize(new
+        {
+            type = "goatcitadel.updates.request", requestId = Guid.NewGuid().ToString(), action, releaseTag = "1.0.0"
+        }));
+        foreach (var request in requests)
+            Assert.IsNull(DesktopUpdatePolicy.ReadRequest(origin, origin, request));
+    }
+
+    [TestMethod]
+    public async Task ManualStableStaysInformationalOnBothChannelsAndClearsWhenRemoved()
+    {
+        File.WriteAllText(Path.Join(_root, "app", "release-manifest.json"),
+            JsonSerializer.Serialize(new { version = "1.0.0", sourceCommit = new string('a', 40) }));
+        foreach (var channel in new[] { "preview", "stable" })
+        {
+            var requests = 0;
+            var now = DateTimeOffset.UtcNow;
+            var http = new DesktopUpdateHttp(new Handler(request =>
+            {
+                Assert.AreEqual(DesktopUpdatePolicy.ReleasesUrl, request.RequestUri!.ToString());
+                return Json(++requests == 1 ? $"[{ManualRelease()}]" : "[]");
+            }));
+            using var service = new DesktopUpdateService(_root, http, () => now, "x64",
+                (_, _) => throw new AssertFailedException("A manual release reached the signed updater."));
+            service.Notification += _ => Assert.Fail("A manual release offered automatic installation.");
+            await service.SetChannelAsync(channel);
+            Assert.AreEqual("idle", service.Status.Phase);
+            Assert.AreEqual("1.0.0", service.Status.ManualStableVersion);
+            StringAssert.Contains(service.Status.Message, "different 1.0.0 build");
+            Assert.IsNull(service.Status.AvailableRelease);
+            Assert.IsNull(service.Status.DownloadedPath);
+            Assert.IsNull(service.Status.UnsignedNoticeVersion);
+            Assert.AreEqual(channel, service.Status.Channel);
+            now = service.Status.NextCheckAt!.Value;
+            await service.CheckAsync(true);
+            Assert.AreEqual(2, requests);
+            Assert.IsNull(service.Status.ManualStableVersion);
+        }
+    }
+
     [TestMethod]
     public void NoticesRequireNewerImmutableUnsignedBuildsWithBothInstallers()
     {
@@ -419,7 +493,7 @@ public class DesktopUpdateTests
         Assert.IsNull(offline.Status.LastSuccessfulCheck);
         using var stable = CreateService();
         await stable.SetChannelAsync("stable");
-        Assert.AreEqual("No stable release available.", stable.Status.Message);
+        Assert.AreEqual("No signed Stable update available.", stable.Status.Message);
     }
 
     [TestMethod]

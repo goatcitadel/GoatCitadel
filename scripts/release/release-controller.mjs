@@ -16,6 +16,7 @@ import { RELEASE_PROOF_WORKFLOW_FILE, REQUIRED_LANE_SPECS } from "./release-proo
 import {
   assertExactReleaseProof,
   fetchReleaseCommitRun,
+  selectReleaseCommitRun,
   resolveRequiredLaneProofs,
   summarizeRequiredLaneExactSha,
 } from "./release-certificate-proof.mjs";
@@ -23,7 +24,8 @@ import { checkMatrix } from "./windows-unsigned.mjs";
 
 const repository = "goatcitadel/GoatCitadel";
 const api = `https://api.github.com/repos/${repository}`;
-const tag = "v1.0.0";
+// The acceptance record always uses the logical v-prefixed tag, even for a manual release.
+const acceptanceTag = "v1.0.0";
 const upgradeWorkflow = "windows-unsigned-upgrades.yml";
 const installerWorkflow = "release-installers.yml";
 const actionsApp = 15368;
@@ -41,19 +43,26 @@ export function validateControllerContext(env, version) {
     env.GITHUB_WORKFLOW_REF !== `${repository}/.github/workflows/release-controller.yml@refs/heads/main` ||
     !/^[a-f0-9]{40}$/u.test(commit ?? "") ||
     env.CANDIDATE_COMMIT !== commit ||
-    `v${version}` !== tag
+    !["signed", "unsigned-manual"].includes(env.RELEASE_DELIVERY ?? "signed") ||
+    `v${version}` !== acceptanceTag
   ) {
     throw new Error("Require the dedicated controller on protected main at the requested full 1.0.0 commit.");
   }
   return commit;
 }
 
-function validateRun(run, file, commit) {
+// Tags can start a newer workflow for the same SHA. Never skip a failed or pending main run.
+export async function latestMainRun(file, commit, token, fetchImpl) {
+  const url = `${api}/actions/workflows/${file}/runs?head_sha=${commit}&per_page=100`;
+  return (await fetchReleaseCommitRun(url, { token, commit, branch: "main", fetchImpl })).run;
+}
+
+function validateRun(run, file, commit, branch = "main") {
   if (
     !positiveId(run?.id) ||
     !positiveId(run.run_attempt) ||
     run.head_sha !== commit ||
-    run.head_branch !== "main" ||
+    run.head_branch !== branch ||
     run.path !== `.github/workflows/${file}` ||
     run.repository?.full_name !== repository ||
     run.head_repository?.full_name !== repository ||
@@ -61,7 +70,7 @@ function validateRun(run, file, commit) {
     run.conclusion !== "success" ||
     !["push", "schedule", "workflow_dispatch"].includes(run.event)
   ) {
-    throw new Error(`Require a successful ${file} run on main at ${commit}.`);
+    throw new Error(`Require a successful ${file} run on ${branch} at ${commit}.`);
   }
   return run;
 }
@@ -92,14 +101,21 @@ function checkContexts(branch, rules) {
   return [...unique.values()];
 }
 
-async function inspectChecks(commit, branch, get) {
+async function inspectChecks(commit, branch, get, proofRun) {
+  if (!positiveId(proofRun?.check_suite_id)) throw new Error("Missing main release proof check suite.");
   const rules = await get("rules/branches/main");
   return Promise.all(
     checkContexts(branch, rules).map(async ({ context, owner }) => {
-      const path = `commits/${commit}/check-runs?filter=latest&per_page=100&check_name=${encodeURIComponent(context)}`;
+      // A newer RC run can emit the same check name and owner for this SHA.
+      const proof = context === "release-proof-result" && owner === actionsApp;
+      const path = `commits/${commit}/check-runs?filter=${proof ? "all" : "latest"}&per_page=100&check_name=${encodeURIComponent(context)}`;
       const result = await get(path);
       const matches = result.check_runs.filter(
-        (item) => item.name === context && item.app?.id === owner && item.head_sha === commit,
+        (item) =>
+          item.name === context &&
+          item.app?.id === owner &&
+          item.head_sha === commit &&
+          (!proof || item.check_suite?.id === proofRun.check_suite_id),
       );
       const latest = matches.sort((a, b) => b.id - a.id)[0];
       if (
@@ -115,19 +131,72 @@ async function inspectChecks(commit, branch, get) {
   );
 }
 
+// Only a completed controller that actually created the manual tag may be
+// resumed. A pre-existing tag alone is never publication authority.
+async function verifyInterruptedRun(get, commit, runId) {
+  if (!positiveId(runId)) throw new Error("Invalid recovery run ID.");
+  const run = await get("actions/runs/" + runId);
+  if (
+    run.id !== runId ||
+    run.run_attempt !== 1 ||
+    run.status !== "completed" ||
+    !["cancelled", "failure", "timed_out"].includes(run.conclusion) ||
+    run.event !== "workflow_dispatch" ||
+    run.path !== ".github/workflows/release-controller.yml" ||
+    run.head_branch !== "main" ||
+    run.head_sha !== commit ||
+    run.repository?.full_name !== repository ||
+    run.head_repository?.full_name !== repository
+  )
+    throw new Error("Require an interrupted controller at this exact main commit.");
+  const result = await get("actions/runs/" + runId + "/attempts/1/jobs?per_page=100");
+  const completed = (name) =>
+    result.jobs.some(
+      (job) =>
+        job.name === name &&
+        job.run_id === runId &&
+        job.head_sha === commit &&
+        job.status === "completed" &&
+        job.conclusion === "success",
+    );
+  if (
+    result.total_count !== result.jobs.length ||
+    !completed("create-tag") ||
+    !(completed("manual-package / prepare") || completed("manual-package")) ||
+    completed("publish-manual")
+  ) {
+    throw new Error("Missing successful manual staging and tag creation or publication already completed.");
+  }
+  const ref = await get("git/ref/tags/1.0.0");
+  if (ref.ref !== "refs/tags/1.0.0" || ref.object?.type !== "commit" || ref.object.sha !== commit) {
+    throw new Error("The existing manual tag does not point to the accepted commit.");
+  }
+}
+
 export async function inspectCandidate({ env, version, get, latestRun, loadEvidence }) {
   const commit = validateControllerContext(env, version);
   const branch = await get("branches/main");
   if (branch.protected !== true || branch.commit?.sha !== commit || branch.name !== "main") {
     throw new Error("The candidate must still be the protected main tip.");
   }
-  for (const name of [tag, version]) {
+  const resume = env.RESUME_FROM_RUN ?? "";
+  if (resume) {
+    if (
+      env.RELEASE_DELIVERY !== "unsigned-manual" ||
+      env.CREATE_TAG !== "false" ||
+      env.GITHUB_RUN_ATTEMPT !== "1" ||
+      !/^[1-9][0-9]*$/u.test(resume)
+    ) {
+      throw new Error("Recovery requires a fresh unsigned manual run with tag creation disabled.");
+    }
+    await verifyInterruptedRun(get, commit, Number(resume));
+  }
+  for (const name of resume ? [acceptanceTag] : [acceptanceTag, version]) {
     const refs = await get(`git/matching-refs/tags/${name}`);
     if (!Array.isArray(refs) || refs.some((ref) => ref.ref === `refs/tags/${name}`)) {
       throw new Error(`Stable tag ${name} already exists or cannot be verified.`);
     }
   }
-  const checks = await inspectChecks(commit, branch, get);
   const files = new Set([
     ...REQUIRED_LANE_SPECS.map((lane) => lane.workflowFile),
     ACCEPTANCE_WORKFLOW_FILE,
@@ -141,6 +210,7 @@ export async function inspectCandidate({ env, version, get, latestRun, loadEvide
       }),
     ),
   );
+  const checks = await inspectChecks(commit, branch, get, latest.get(RELEASE_PROOF_WORKFLOW_FILE));
   const lanes = await resolveRequiredLaneProofs({
     specs: REQUIRED_LANE_SPECS,
     releaseProofWorkflowFile: RELEASE_PROOF_WORKFLOW_FILE,
@@ -165,7 +235,7 @@ export async function inspectCandidate({ env, version, get, latestRun, loadEvide
     record,
     repository,
     commit,
-    tag,
+    tag: acceptanceTag,
     recordActor: acceptance.actor.login,
     evidence,
     fetchRun: async (id) => {
@@ -183,7 +253,52 @@ export async function inspectCandidate({ env, version, get, latestRun, loadEvide
     attempt: run.run_attempt,
     latest: latest.get(run.path.slice(".github/workflows/".length))?.id === run.id,
   }));
-  return { commit, tag, checks, runs, installers: verified.installers };
+  const tag = env.RELEASE_DELIVERY === "unsigned-manual" ? version : acceptanceTag;
+  return {
+    commit,
+    tag,
+    checks,
+    runs,
+    installers: verified.installers,
+    ...(resume ? { resumeRun: Number(resume) } : {}),
+  };
+}
+
+// A publication can wait for a separate environment approval. Recheck the tag,
+// all current branch requirements, the original attempts and the new tag proof.
+export async function confirmManualPublication(proof, get) {
+  const { commit, tag } = proof;
+  if (tag !== "1.0.0" || !/^[a-f0-9]{40}$/u.test(commit)) throw new Error("Unexpected manual target.");
+  const ref = await get("git/ref/tags/1.0.0");
+  const signed = await get("git/matching-refs/tags/v1.0.0");
+  if (
+    ref.ref !== "refs/tags/1.0.0" ||
+    ref.object?.type !== "commit" ||
+    ref.object.sha !== commit ||
+    signed.some((item) => item.ref === "refs/tags/v1.0.0")
+  ) {
+    throw new Error("Release tag changed or conflicts with the signed path.");
+  }
+  const branch = await get("branches/main");
+  if (branch.protected !== true || branch.commit?.sha !== commit || branch.name !== "main") {
+    throw new Error("Protected main moved.");
+  }
+  if (proof.resumeRun !== undefined) await verifyInterruptedRun(get, commit, proof.resumeRun);
+  let mainProof;
+  const newest = async (file, branch) => {
+    const path = `actions/workflows/${file}/runs?head_sha=${commit}&branch=${branch}&per_page=100`;
+    return selectReleaseCommitRun((await get(path)).workflow_runs, commit, branch);
+  };
+  for (const { file, id, latest, attempt } of proof.runs) {
+    const run = latest ? await newest(file, "main") : await get(`actions/runs/${id}`);
+    validateRun(run, file, commit);
+    if (latest && file === RELEASE_PROOF_WORKFLOW_FILE) mainProof = run;
+    if (run.id !== id || run.run_attempt !== attempt) throw new Error("Superseded " + file);
+  }
+  await inspectChecks(commit, branch, get, mainProof);
+  const tagRun = await newest(RELEASE_PROOF_WORKFLOW_FILE, tag);
+  validateRun(tagRun, RELEASE_PROOF_WORKFLOW_FILE, commit, tag);
+  if (tagRun.event !== "push") throw new Error("Require the release proof triggered by this tag.");
 }
 
 function downloadEvidence(root, acceptanceId, upgradeId) {
@@ -262,17 +377,15 @@ async function main() {
         }
         return response.json();
       },
-      async latestRun(file, commit) {
-        const url = `${api}/actions/workflows/${file}/runs?head_sha=${commit}&per_page=100`;
-        return (await fetchReleaseCommitRun(url, { token, commit })).run;
-      },
+      latestRun: (file, commit) => latestMainRun(file, commit, token),
       loadEvidence: (acceptance, upgrades) => downloadEvidence(root, acceptance, upgrades),
     });
-    appendFileSync(env.GITHUB_OUTPUT, `snapshot=${JSON.stringify(snapshot)}\n`);
+    const upgradeRun = snapshot.runs.find((run) => run.file === upgradeWorkflow);
+    appendFileSync(env.GITHUB_OUTPUT, `snapshot=${JSON.stringify(snapshot)}\nupgrade_run=${upgradeRun.id}\n`);
     appendFileSync(
       env.GITHUB_STEP_SUMMARY,
       [
-        `### Verified ${tag} at ${snapshot.commit}`,
+        `### Verified ${snapshot.tag} at ${snapshot.commit}`,
         ...Object.entries(snapshot.installers).map(([target, file]) => `- ${target} SHA-256 ${file.sha256}`),
         ...snapshot.runs.map(
           ({ file, id, attempt }) =>

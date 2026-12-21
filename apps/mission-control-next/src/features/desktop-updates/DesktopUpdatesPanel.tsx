@@ -26,7 +26,10 @@ export function DesktopUpdatesPanel() {
               Installed: <strong>{status.installedVersion}</strong>
               {status.installedCommit ? <span> · {status.installedCommit.slice(0, 8)}</span> : null}
             </p>
-            <UnsignedUpdateNotice version={status.unsignedNoticeVersion} />
+            <UnsignedUpdateNotice
+              version={status.unsignedNoticeVersion}
+              manualStableVersion={status.manualStableVersion}
+            />
             <SettingsField label="Update channel">
               <select
                 className="mc-next-settings-input"

@@ -1,18 +1,22 @@
 # Reproducible Release
 
-This document defines the Windows 1.0 stable build, signing, verification and release proof.
+This document defines Windows 1.0 verification and release proof. The unsigned manual release and the signed installer release have separate tags and approval paths. See the [controller runbook](windows-stable-release.md) before preparing either.
 
 ## Scope
 
-The stable inventory in `.github/workflows/release-installers.yml` covers `windows-x64` and `windows-arm64`. Each target has an EXE installer, a sparse MSIX identity package, checksums, Sigstore bundles and two manifests. The release also carries the SBOM, proof packages, signed release certificate and verification material.
+The signed stable inventory in `.github/workflows/release-installers.yml` covers `windows-x64` and `windows-arm64`. Each target has an EXE installer, a sparse MSIX identity package, checksums, Sigstore bundles and two manifests. The release also carries the SBOM, proof packages, signed release certificate and verification material.
 
 Manual installer runs produce unsigned Windows smoke or installed acceptance evidence. `.github/workflows/experimental-packaging.yml` runs Linux x64 archive smoke and ad-hoc macOS arm64 DMG smoke separately on request. Both workflows keep manual results as Actions artifacts. These results confer no publication or signing authority.
+
+## Manual Windows Stable rehearsal
+
+Run `release-controller.yml` on protected `main` with the full candidate SHA, `delivery=unsigned-manual` and `create_tag=false`. Extract the resulting `unsigned-distribution-1` artifact into an empty directory. Run `sha256sum --check --strict SHA256SUMS` and compare `sha256sum SHA256SUMS` with the controller summary. Check the two EXE digests against the acceptance record and the twelve native upgrade results. Verify the [manual installation instructions](windows-unsigned.md) and the SBOM. Each new package needs its own digest approval. Neither a signature nor an automatic update feed is produced.
 
 ## Unsigned Windows Preview lane
 
 `.github/workflows/desktop-preview.yml` automatically publishes clearly labeled unsigned Windows Preview prereleases after successful exact-commit fast verification, desktop checks, and x64/ARM64 installer smoke tests. It uses unique versioned tags, stages all installers/checksums/update metadata in a draft, and publishes only after every asset is present. This separate lane does not use release signing credentials or count as signed public-trust evidence. See [Windows daily installation and updates](desktop-updates.md) for discovery, manual downloads, and profile migration.
 
-## External Release Trust Gate
+## Signed release trust gate
 
 The [Windows stable runbook](windows-stable-release.md) specifies the external controls and separate approval steps. Keep stable tags locked while preparing the release.
 

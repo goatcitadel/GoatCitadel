@@ -312,8 +312,13 @@ if (
 if (/release-1\.0\.0/i.test(readme) || /latest published release is `v1\.0\.0`/i.test(readme)) {
   errors.push("README.md must not claim v1.0.0 as the current published release line.");
 }
-if (!/remains in beta/i.test(readme) || !readme.includes("(./docs/windows-unsigned.md)") || !/Stable requires a signed release/i.test(readme)) {
-  errors.push("README.md must distinguish the beta and unsigned manual route from signed Stable.");
+if (
+  !/remains in beta/i.test(readme) ||
+  !readme.includes("[manual updates](./docs/windows-unsigned.md)") ||
+  !/unsigned Windows 1\.0 Stable/i.test(readme) ||
+  !/In-app Stable downloads require a signed release/i.test(readme)
+) {
+  errors.push("README.md must distinguish the planned manual Windows release from signed in-app Stable downloads.");
 }
 for (const arch of ["x64", "arm64"]) {
   const installer = `GoatCitadel-Setup-windows-${arch}.exe`;

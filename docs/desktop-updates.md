@@ -1,13 +1,13 @@
 # Windows daily installation and updates
 
-[Unsigned Windows 1.0](./windows-unsigned.md) uses an informational link and manual verification. Older preview builds without desktop-update.json require manual discovery. A windows-unsigned tag never enters the Stable or Preview installer selection.
+[Unsigned Windows 1.0 Stable](./windows-unsigned.md) uses manual verification and installation. On either channel, Settings can show a link to the immutable `1.0.0` GitHub release when all eight assets have digests. For RC builds already reporting 1.0.0 the link appears only when the installed and release commit IDs are known and differ. Earlier clients may need to visit Releases directly. Neither bare `1.0.0` nor `windows-unsigned-*` enters the in-app installer selection.
 
 The native Windows host owns update checks, preferences, notifications, and downloads. It can check GitHub from the tray or startup recovery screen even when the Gateway cannot start. Settings → General contains the same controls; the shell shows an update badge.
 
 ## Channels and installation
 
 - **Preview** discovers complete unsigned Windows prereleases from successful main builds. This is the first daily-use rollout.
-- **Stable** requires published stable releases with authenticated release certificates from the existing protected signed-release workflow. Until one qualifies, the app says **No stable release available.**
+- **Stable** offers in-app downloads only for signed releases with authenticated release certificates. The manual release has its own publisher warning and GitHub guide. Choosing the link leaves the current channel unchanged.
 - Checks run on startup and every 30 minutes, and can be requested manually. Successful results use GitHub ETags; rate-limit backoff and notification snoozing persist across restarts.
 - **Remind me tomorrow** suppresses notifications for 24 hours, including newer previews. The Settings panel remains available.
 - Downloads require a click. The host checks architecture, fixed GitHub asset locations, size, and SHA-256, then stores the installer under the installation's runtime/updates directory. Show installer rechecks its bytes.
@@ -32,7 +32,7 @@ Each run creates:
 
 Assets are uploaded to a draft. Publication occurs only after all expected assets are present with matching sizes. Reruns use a new tag; the workflow never overwrites an existing release. Repository administrators should enable GitHub immutable releases and protect the preview tags against manual replacement. Unsigned Preview metadata is not cryptographic publisher identity.
 
-The [Windows stable producer](windows-stable-release.md) requires a protected tag, independent approvals, verified Windows signatures and an exact-commit release certificate. Stable discovery authenticates that certificate with the packaged, pinned Sigstore verifier without starting the Gateway.
+The [signed Windows stable producer](windows-stable-release.md) requires a protected tag, independent approvals, verified Windows signatures and an exact-commit release certificate. Stable discovery authenticates that certificate with the packaged, pinned Sigstore verifier without starting the Gateway.
 
 ## Preparing a daily profile
 

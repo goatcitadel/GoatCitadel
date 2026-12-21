@@ -17,6 +17,7 @@ public sealed record DesktopUpdateStatus
     public string Phase { get; init; } = "idle";
     public string InstalledVersion { get; init; } = "unknown";
     public string? UnsignedNoticeVersion { get; init; }
+    public string? ManualStableVersion { get; init; }
     public string? InstalledCommit { get; init; }
     public IReadOnlyList<DesktopRollbackOption>? RollbackOptions { get; init; }
     public DesktopUpdateRelease? AvailableRelease { get; init; }

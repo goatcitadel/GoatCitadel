@@ -1,11 +1,11 @@
 # Unsigned Windows installers
 
-**These installers have no publisher signature.** A matching checksum detects changed bytes. It cannot identify the publisher or protect you if the source of both files is compromised. If you require a verified publisher, wait for signed Stable. Keep Windows security protections enabled.
+**These installers have no publisher signature.** A matching checksum detects changed bytes. It cannot identify the publisher or protect you if the source of both files is compromised. If you require a verified publisher, wait for a signed release. Keep Windows security protections enabled.
 
 ## Install or update
 
-1. Start at [GoatCitadel releases](https://github.com/goatcitadel/GoatCitadel/releases). Choose the intended immutable `windows-unsigned-X.Y.Z` prerelease. If it is absent, there is no manual release for that version. Older previews may show no update in the app.
-2. Copy the release tag and follow its commit link on GitHub to copy the full 40-character commit SHA. The version is the part after `windows-unsigned-`. Check **Settings → System → About → System type** in Windows. Use the same architecture as your existing installation.
+1. Start at [GoatCitadel releases](https://github.com/goatcitadel/GoatCitadel/releases). For unsigned Windows 1.0 Stable, choose the immutable release tagged exactly `1.0.0`. It must be published as a full release. If it is absent, manual Stable is unavailable. A `windows-unsigned-X.Y.Z` prerelease can use the same verification steps. Release candidates tagged `1.0.0-rc.N` have their own release notes and checksums.
+2. Copy the release tag and follow its commit link on GitHub to copy the full 40-character commit SHA. For Stable the version is the tag itself. For a manual prerelease remove the `windows-unsigned-` prefix. Check **Settings → System → About → System type** in Windows. Use the same architecture as your existing installation.
 3. From **Assets** on that same release, download `windows-unsigned.json`, one installer (`GoatCitadel-Setup-windows-x64.exe` or `GoatCitadel-Setup-windows-arm64.exe`) and its matching `.exe.sha256` file into an empty folder. Open PowerShell there. Enter the tag and commit you copied from GitHub and the architecture you selected when prompted. This check reads the files without running the installer.
 
    ```powershell
@@ -14,11 +14,14 @@
      $tag = (Read-Host 'Release tag').Trim()
      $commit = (Read-Host 'Full commit SHA').Trim().ToLowerInvariant()
      $arch = (Read-Host 'Architecture (x64 or arm64)').Trim().ToLowerInvariant()
-     if ($tag -cnotmatch '^windows-unsigned-\d+\.\d+\.\d+$' -or $commit -cnotmatch '^[a-f0-9]{40}$' -or $arch -notin 'x64','arm64') {
+     if ($tag -cnotmatch '^(?:1\.0\.0|windows-unsigned-[1-9]\d*\.\d+\.\d+)$' -or $commit -cnotmatch '^[a-f0-9]{40}$' -or $arch -notin 'x64','arm64') {
        throw 'Check the release tag, commit and architecture.'
      }
      $manifest = Get-Content -LiteralPath '.\windows-unsigned.json' -Raw | ConvertFrom-Json
-     if ($manifest.tag -cne $tag -or $manifest.version -cne $tag.Substring('windows-unsigned-'.Length) -or $manifest.commit -cne $commit) {
+     $version = $tag -creplace '^windows-unsigned-', ''
+     if ($manifest.publisherSigned -isnot [bool] -or $manifest.publisherSigned -or
+         $manifest.tag -cne $tag -or $manifest.version -cne $version -or $manifest.commit -cne $commit -or
+         ($tag -ceq '1.0.0' -and ($manifest.channel -cne 'stable' -or $manifest.updateMode -cne 'manual'))) {
        throw 'Release or source mismatch. Do not run this installer.'
      }
      $entry = $manifest.installers."windows-$arch"
@@ -38,4 +41,4 @@ The intended direct upgrade scope for 1.0 is Windows x64 and ARM64 from 0.9.17 a
 
 SQLite backups cover the database, transcripts and audit logs. PostgreSQL backups include the database dump. Both include JSON settings under `config/`. Save `runtime-root/.env` and other files separately and securely. Be prepared to reconnect accounts. Automatic PostgreSQL rollback is unavailable. After a SQLite rollback, upgrade again to the version that created the recovery backup before restoring it offline.
 
-For subsequent versions use **Settings → App updates → Check for updates**. A newer unsigned build can appear as an informational link. Repeat these manual steps. This route never auto-installs unsigned updates or changes your Stable or Preview channel.
+For subsequent versions use **Settings → App updates → Check for updates**. A newer unsigned build can appear as an informational link. Some release candidates already show 1.0.0. Compare the installed commit with the full release commit on GitHub. Older clients may need to check GitHub directly. Repeat these manual steps. This route never auto-installs unsigned updates or changes your Stable or Preview channel.

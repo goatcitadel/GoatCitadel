@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fixtureUpgradeProof } from "./release-acceptance.fixture.mjs";
-import { checkMatrix } from "./windows-unsigned.mjs";
+import { checkMatrix, distributionTag } from "./windows-unsigned.mjs";
 import { ACCEPTANCE_TARGETS, candidateInstallerFile } from "./release-acceptance.mjs";
 
 const sha256 = "f".repeat(64);
@@ -11,6 +11,38 @@ const record = {
   commit,
   installers: Object.fromEntries(ACCEPTANCE_TARGETS.map((t) => [t, { fileName: candidateInstallerFile(t), sha256 }])),
 };
+test("only the reviewed controller snapshot yields the bare manual Stable tag", () => {
+  const proof = {
+    tag: "1.0.0",
+    commit,
+    installers: record.installers,
+    runs: [
+      { file: "release-candidate-acceptance.yml", latest: true, id: 11 },
+      { file: "windows-unsigned-upgrades.yml", latest: true, id: 12 },
+    ],
+  };
+  const env = {
+    GITHUB_WORKFLOW_REF: "goatcitadel/GoatCitadel/.github/workflows/release-controller.yml@refs/heads/main",
+    GITHUB_REF_PROTECTED: "true",
+    STABLE_SNAPSHOT: JSON.stringify(proof),
+    ACCEPTANCE_RUN: "11",
+    UPGRADE_RUN: "12",
+  };
+  assert.equal(distributionTag(record, {}), "windows-unsigned-1.0.0");
+  assert.equal(distributionTag(record, env), "1.0.0");
+  for (const change of [
+    { GITHUB_WORKFLOW_REF: "other" },
+    { GITHUB_REF_PROTECTED: "false" },
+    { ACCEPTANCE_RUN: "10" },
+    { UPGRADE_RUN: "10" },
+    { STABLE_SNAPSHOT: "{}" },
+  ])
+    assert.throws(() => distributionTag(record, { ...env, ...change }));
+  for (const change of [{ version: "1.0.1" }, { commit: "c".repeat(40) }, { installers: {} }]) {
+    assert.throws(() => distributionTag({ ...record, ...change }, env));
+  }
+});
+
 function row(key, target) {
   return fixtureUpgradeProof(record, key, target);
 }

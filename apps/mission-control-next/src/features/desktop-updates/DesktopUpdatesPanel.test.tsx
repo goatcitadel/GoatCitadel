@@ -46,6 +46,46 @@ describe.each([
     bridge.status = structuredClone(available);
     bridge.requestDesktopUpdate.mockReset().mockResolvedValue(undefined);
   });
+  it("offers only a fixed GitHub guide for manual Stable, even with a previous unsigned notice", async () => {
+    bridge.status = {
+      ...available,
+      channel: "stable",
+      phase: "idle",
+      availableRelease: null,
+      unsignedNoticeVersion: "0.9.19",
+      manualStableVersion: "1.0.0",
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Panel />);
+    });
+    const link = renderer.root.findByType("a");
+    expect(link.props.href).toBe("https://github.com/goatcitadel/GoatCitadel/releases/tag/1.0.0");
+    expect(link.props.rel).toBe("noopener noreferrer");
+    expect(link.props.target).toBe("_blank");
+    const output = JSON.stringify(renderer.toJSON());
+    expect(output).toContain("Windows cannot verify the publisher.");
+    expect(output).toContain("Manual update guide on GitHub");
+    expect(output).not.toContain("windows-unsigned-");
+    expect(
+      renderer.root.findAllByType("button").some((button) => /Download|Install/.test(button.children.join(""))),
+    ).toBe(false);
+    expect(bridge.requestDesktopUpdate).not.toHaveBeenCalled();
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+  it.each(["v1.0.0", "1.0.0/other", "1.0.1", "https://example.com"])("rejects manual tag %s", async (version) => {
+    bridge.status = { ...available, phase: "idle", availableRelease: null, manualStableVersion: version };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Panel />);
+    });
+    expect(renderer.root.findAllByType("a")).toHaveLength(0);
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
   it.each(["1.0.1", "0.9.19"])("shows the manual guide for %s alongside a Stable error", async (version) => {
     bridge.status = {
       ...available,

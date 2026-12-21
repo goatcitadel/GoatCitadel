@@ -69,6 +69,30 @@ export function checkMatrix(record, read) {
   }
 }
 
+// A standalone dispatch only produces the legacy prerelease. A controller call has
+// to bind the record, original installers and upgrade run to the reviewed snapshot.
+export function distributionTag(record, env) {
+  if (!env.STABLE_SNAPSHOT) return "windows-unsigned-" + record.version;
+  const proof = JSON.parse(env.STABLE_SNAPSHOT);
+  assert.equal(
+    env.GITHUB_WORKFLOW_REF,
+    "goatcitadel/GoatCitadel/.github/workflows/release-controller.yml@refs/heads/main",
+  );
+  assert.equal(env.GITHUB_REF_PROTECTED, "true");
+  assert.equal(record.version, "1.0.0");
+  assert.equal(proof.tag, record.version);
+  assert.equal(proof.commit, record.commit);
+  assert.deepEqual(proof.installers, record.installers);
+  for (const [file, id] of [
+    ["release-candidate-acceptance.yml", env.ACCEPTANCE_RUN],
+    ["windows-unsigned-upgrades.yml", env.UPGRADE_RUN],
+  ]) {
+    const run = proof.runs.find((entry) => entry.file === file && entry.latest);
+    assert.ok(run && Number.isSafeInteger(run.id) && String(run.id) === id, "Mismatched " + file);
+  }
+  return proof.tag;
+}
+
 // Called only after release-acceptance-cli verify has re-derived the entire record.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [file, evidence, matrix, out] = process.argv.slice(2);
@@ -86,13 +110,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     copyFileSync(join(evidence, candidateInstallerArtifact(target), fileName), join(out, fileName));
     writeFileSync(join(out, fileName + ".sha256"), sha256 + " *" + fileName + "\n");
   }
-  const tag = "windows-unsigned-" + version;
+  const tag = distributionTag(record, process.env);
   const manifest = {
     schemaVersion: 1,
     version,
     commit,
     tag,
     publisherSigned: false,
+    ...(tag === version ? { channel: "stable", updateMode: "manual" } : {}),
     installers,
     candidate,
     releaseProof,
