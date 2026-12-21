@@ -1,3 +1,4 @@
+import { gitSafetyArgs } from "@goatcitadel/orchestration";
 import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -44,7 +45,16 @@ async function readGit(scope: GitScope, args: string[]) {
   try {
     const { stdout } = await run(
       "git",
-      ["--no-optional-locks", "--literal-pathspecs", "-c", "core.fsmonitor=false", ...args, "--", scope.repoScopePath],
+      [
+        ...(await gitSafetyArgs(["-C", scope.worktreePath], scope.env)),
+        "--no-optional-locks",
+        "--literal-pathspecs",
+        "-c",
+        "core.fsmonitor=false",
+        ...args,
+        "--",
+        scope.repoScopePath,
+      ],
       {
         cwd: scope.worktreePath,
         encoding: "buffer",
@@ -96,7 +106,8 @@ export async function readWorkbenchStatus(scope: GitScope) {
       throw new ValidationError({ message: "Git returned a change that can't be reviewed safely." });
     }
     const relativePath = scope.relativePath(repoPath);
-    if (untracked && relativePath === WORKBENCH_WRITE_LOCK) continue;
+    if (untracked && (relativePath === WORKBENCH_WRITE_LOCK || relativePath.startsWith(WORKBENCH_WRITE_LOCK + "/")))
+      continue;
     const xy = fields[1] ?? "";
     records.push(entry);
     files.push({

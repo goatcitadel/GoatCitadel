@@ -37,6 +37,7 @@ export interface ErrandBrowserLaunchOptions {
   headless?: boolean;
   /** Host allowlist for the egress proxy and request guards. Private/LAN targets stay blocked unless named. */
   networkAllowlist: string[];
+  blockedHosts?: string[];
   signal?: AbortSignal;
 }
 
@@ -107,6 +108,7 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
     releaseLock = acquireProfileLock(options.profileDir);
     egress = await startBrowserEgressProxy({
       allowlist: options.networkAllowlist,
+      blockedHosts: options.blockedHosts,
       signal: proxyLifetime.signal,
     });
     const { proxy, serviceWorkers } = buildPlaywrightContextOptions({}, undefined, egress.serverUrl);

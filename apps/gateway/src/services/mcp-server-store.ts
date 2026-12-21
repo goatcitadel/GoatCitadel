@@ -1,5 +1,11 @@
+import { createHash } from "node:crypto";
 import { writeMcpServerConfiguration, reserveMcpOAuthRequest } from "./mcp-server-configuration-service.js";
-import { readMcpServers, readMcpAuthState, readMcpEnvironmentBinding, readMcpFirstApprovals } from "./mcp-server-read-service.js";
+import {
+  readMcpServers,
+  readMcpAuthState,
+  readMcpEnvironmentBinding,
+  readMcpFirstApprovals,
+} from "./mcp-server-read-service.js";
 import { mutateMcpServerRegistry } from "./mcp-server-registry-mutation.js";
 import { completeMcpConnection, readMcpToolInventory, writeMcpToolInventory } from "./mcp-tool-inventory-service.js";
 import { McpServerStateRemovalService } from "./mcp-server-state-removal-service.js";
@@ -26,7 +32,6 @@ import type { McpCredentialRetirementStore, McpCredentialDelete } from "./mcp-cr
 import type { McpCredentialStagingStore, McpCredentialWriteProbe } from "./mcp-credential-staging-store.js";
 import { createMcpCredentialStores } from "./mcp-credential-store-composition.js";
 import { mcpServerRevision, newMcpServerRevision, type McpServerWriteReview } from "./mcp-server-revision.js";
-
 
 /**
  * Server ids the gateway itself owns and synthesizes at read time; they are never
@@ -57,7 +62,12 @@ export class McpServerStore {
     this.stateRemoval = new McpServerStateRemovalService(ctx, this.credentialRetirements);
   }
 
-  async stageCredentialVersions(serverId: string, refs: readonly string[], write: (writeId?: string) => undefined, custodyId: string | null = null): Promise<void> {
+  async stageCredentialVersions(
+    serverId: string,
+    refs: readonly string[],
+    write: (writeId?: string) => undefined,
+    custodyId: string | null = null,
+  ): Promise<void> {
     await this.credentialStaging.write(serverId, refs, write, custodyId);
   }
 
@@ -73,14 +83,24 @@ export class McpServerStore {
     return readMcpServers(this.ctx);
   }
 
-  async writeServers(servers: McpServerRecord[], expectedServers: McpServerRecord[], review?: McpServerWriteReview): Promise<McpServerRecord[]> {
-    return writeMcpServerConfiguration(this.ctx, {
-      mutateServers: (update) => this.mutateServers(update),
-      removeServerState: (ids) => this.removeServerState(ids),
-      removeFirstApprovals: (ids) => this.removeFirstApprovals(ids),
-      removeTools: (ids) => this.removeTools(ids),
-      readAuthState: () => this.readAuthState(),
-    }, servers, expectedServers, review);
+  async writeServers(
+    servers: McpServerRecord[],
+    expectedServers: McpServerRecord[],
+    review?: McpServerWriteReview,
+  ): Promise<McpServerRecord[]> {
+    return writeMcpServerConfiguration(
+      this.ctx,
+      {
+        mutateServers: (update) => this.mutateServers(update),
+        removeServerState: (ids) => this.removeServerState(ids),
+        removeFirstApprovals: (ids) => this.removeFirstApprovals(ids),
+        removeTools: (ids) => this.removeTools(ids),
+        readAuthState: () => this.readAuthState(),
+      },
+      servers,
+      expectedServers,
+      review,
+    );
   }
 
   /** Issues legacy configuration identity explicitly; ordinary inventory reads stay read-only. */
@@ -93,7 +113,11 @@ export class McpServerStore {
       }
       return current.map((item) =>
         item.serverId === serverId
-          ? { ...item, configurationBindingId: item.configurationBindingId ?? randomUUID(), revision: item.configurationBindingId ? item.revision : newMcpServerRevision() }
+          ? {
+              ...item,
+              configurationBindingId: item.configurationBindingId ?? randomUUID(),
+              revision: item.configurationBindingId ? item.revision : newMcpServerRevision(),
+            }
           : item,
       );
     });
@@ -147,9 +171,14 @@ export class McpServerStore {
 
   /** The registry lock fences the attempt and serializes its cache replacement with edits/deletes. */
   async completeConnection(expected: McpServerRecord, tools: McpToolRecord[]): Promise<McpServerRecord> {
-    return completeMcpConnection(this.ctx, {
-      patchServerState: (serverId, patch, observed) => this.patchServerState(serverId, patch, observed),
-    }, expected, tools);
+    return completeMcpConnection(
+      this.ctx,
+      {
+        patchServerState: (serverId, patch, observed) => this.patchServerState(serverId, patch, observed),
+      },
+      expected,
+      tools,
+    );
   }
 
   async readTools(): Promise<McpToolRecord[]> {
@@ -170,19 +199,30 @@ export class McpServerStore {
     kind: McpOAuthTokenRequest["kind"],
     fence?: McpConnectionFence,
   ): Promise<McpOAuthRequestReservation> {
-    return reserveMcpOAuthRequest(this.ctx, {
-      requireServer: (id) => this.requireServer(id),
-      ensureStaticConfigurationBinding: (id) => this.ensureStaticConfigurationBinding(id),
-      writeAuthState: (input) => this.writeAuthState(input),
-    }, server, expected, kind, fence);
+    return reserveMcpOAuthRequest(
+      this.ctx,
+      {
+        requireServer: (id) => this.requireServer(id),
+        ensureStaticConfigurationBinding: (id) => this.ensureStaticConfigurationBinding(id),
+        writeAuthState: (input) => this.writeAuthState(input),
+      },
+      server,
+      expected,
+      kind,
+      fence,
+    );
   }
 
   async writeAuthState(input: McpAuthStateUpdate): Promise<void> {
-    await publishMcpAuthState(this.ctx, {
-      credentialRetirements: this.credentialRetirements,
-      credentialStaging: this.credentialStaging,
-      removeFirstApprovals: (serverIds) => this.removeFirstApprovals(serverIds),
-    }, input);
+    await publishMcpAuthState(
+      this.ctx,
+      {
+        credentialRetirements: this.credentialRetirements,
+        credentialStaging: this.credentialStaging,
+        removeFirstApprovals: (serverIds) => this.removeFirstApprovals(serverIds),
+      },
+      input,
+    );
   }
 
   async readEnvironmentBinding(serverId: string): Promise<McpEnvironmentBindingRecord | undefined> {
@@ -195,12 +235,19 @@ export class McpServerStore {
     next: McpEnvironmentBindingRecord | undefined,
     fence?: McpConnectionFence,
   ): Promise<McpServerRecord> {
-    return publishMcpEnvironmentBinding(this.ctx, {
-      credentialRetirements: this.credentialRetirements,
-      credentialStaging: this.credentialStaging,
-      removeAuthState: (serverIds) => this.removeAuthState(serverIds),
-      removeFirstApprovals: (serverIds) => this.removeFirstApprovals(serverIds),
-    }, server, expected, next, fence);
+    return publishMcpEnvironmentBinding(
+      this.ctx,
+      {
+        credentialRetirements: this.credentialRetirements,
+        credentialStaging: this.credentialStaging,
+        removeAuthState: (serverIds) => this.removeAuthState(serverIds),
+        removeFirstApprovals: (serverIds) => this.removeFirstApprovals(serverIds),
+      },
+      server,
+      expected,
+      next,
+      fence,
+    );
   }
 
   private async removeAuthState(serverIds: string[]): Promise<void> {
@@ -225,14 +272,30 @@ export class McpServerStore {
 
   async isToolApproved(serverId: string, toolName: string): Promise<boolean> {
     const approved = await this.readFirstApprovals();
-    return approved[serverId]?.includes(toolName) ?? false;
+    const tools = (await this.readTools()).filter((tool) => tool.serverId === serverId && tool.toolName === toolName);
+    const tool = tools[0];
+    return !!tool?.enabled && tools.length === 1 && approved[serverId]?.includes(mcpFirstApprovalKey(tool)) === true;
   }
+}
+
+export function mcpFirstApprovalKey(tool: McpToolRecord): string {
+  const { serverId, toolName, description, inputSchema, annotations } = tool;
+  return createHash("sha256")
+    .update(JSON.stringify({ serverId, toolName, description, inputSchema, annotations }))
+    .digest("hex");
 }
 
 function assertConnectionSnapshot(current: McpServerRecord, expected: McpServerRecord): void {
   assertConfigurationSnapshot([current], [expected]);
-  if (mcpServerRevision(current) !== mcpServerRevision(expected)) throw new ConflictError({ code: "WRITE_CONFLICT", message: "MCP configuration revision changed before connection admission." });
+  if (mcpServerRevision(current) !== mcpServerRevision(expected))
+    throw new ConflictError({
+      code: "WRITE_CONFLICT",
+      message: "MCP configuration revision changed before connection admission.",
+    });
   if (current.connectionRevision !== expected.connectionRevision) {
-    throw new ConflictError({ code: "WRITE_CONFLICT", message: "MCP connection attempt was superseded; its late result was not applied." });
+    throw new ConflictError({
+      code: "WRITE_CONFLICT",
+      message: "MCP connection attempt was superseded; its late result was not applied.",
+    });
   }
 }

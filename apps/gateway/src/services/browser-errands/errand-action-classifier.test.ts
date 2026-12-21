@@ -371,3 +371,10 @@ describe("classifyErrandAction", () => {
     }
   });
 });
+
+it.each(["Approve once", "Allow access"])("requires confirmation for %s", (text) => {
+  expect(classifyErrandAction({ action: click, target: info({ text }), focused: null, pageUrl: page })).toMatchObject({
+    kind: "ask",
+    category: "settings",
+  });
+});

@@ -1599,6 +1599,36 @@ export class ToolPolicyEngine {
       };
     }
 
+    // A reclaimed effect cannot distinguish a crash before dispatch from a lost response.
+    // Managed mutations have their own recovery protocol and must keep using it.
+    if (
+      !executionRequest.dryRun &&
+      !isManagedProjectFileTool(request.toolName) &&
+      restriction?.kind !== "execute_exact_file_mutation" &&
+      restriction?.kind !== "execute_managed_file"
+    ) {
+      const claimed = await this.storage.runImmediateTransaction(async () => {
+        await this.storage.approvals.lockApprovedForUpdate(approvalId);
+        const current = await this.storage.pendingApprovalActions.find(approvalId);
+        if (current?.resolutionStatus !== "pending") return false;
+        const events = await this.storage.approvalEvents.listByApprovalId(approvalId);
+        if (events.some((event) => event.eventType === "approved_action_started")) return false;
+        await this.storage.approvalEvents.append({
+          approvalId,
+          eventType: "approved_action_started",
+          actorId: "system",
+          payload: { auditEventId, toolName: request.toolName },
+        });
+        return true;
+      });
+      if (!claimed) {
+        return this.blockRestrictedExecution(
+          request,
+          "This approval may already have run. Check the result before requesting another action.",
+        );
+      }
+    }
+
     let result: ToolInvokeResult;
     try {
       result = await this.executeAllowedRequest(
