@@ -1,4 +1,4 @@
-const RELEASE_COMMIT_EVENTS = new Set(["push", "schedule", "workflow_dispatch"]);
+const RELEASE_COMMIT_EVENTS = new Set(["push", "workflow_dispatch"]);
 
 export function matchesHostileSandboxProofRun(proof, { commit, repository, proofRun }) {
   return Boolean(

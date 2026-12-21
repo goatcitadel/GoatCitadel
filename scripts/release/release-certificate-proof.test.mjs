@@ -348,6 +348,7 @@ test("release commit evidence excludes pull-request and merge-queue runs even wh
   const unrelated = { id: 3, head_sha: "other", event: "push", conclusion: "success" };
   const exact = { id: 4, head_sha: "abc123", event: "push", conclusion: "failure" };
   const older = { id: 5, head_sha: "abc123", event: "schedule", conclusion: "success" };
+  assert.equal(selectReleaseCommitRun([{ ...older, id: 99 }, exact], "abc123"), exact);
   assert.equal(selectReleaseCommitRun([pullRequest, mergeQueue, unrelated], "abc123"), null);
   assert.equal(selectReleaseCommitRun([pullRequest, mergeQueue, unrelated, exact, older], "abc123"), exact);
   assert.equal(selectReleaseCommitRun([{ ...older, event: "workflow_dispatch" }], "abc123").id, older.id);

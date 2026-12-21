@@ -132,7 +132,9 @@ test("the read-only job is the default and the write job has an independent appr
   assert.match(tagJob, /"v1\.0\.0@\$GITHUB_SHA"[\s\S]*actions\/create-github-app-token@[0-9a-f]{40}/u);
   assert.match(tagJob, /repositories: GoatCitadel\s+permission-contents: write/u);
   assert.doesNotMatch(tagJob, /checkout@|run download|scripts\/|id-token: write|secrets: inherit|git push|gh release/u);
-  assert.doesNotMatch(workflow.split("\n  create-tag:\n")[0], /secrets\.|: write|environment:/u);
+  const preflight = workflow.split("\n  create-tag:\n")[0];
+  assert.match(preflight, /inputs\.delivery == 'unsigned-manual' && inputs\.create_tag[\s\S]*secrets\.UNSIGNED_POLICY_READ_TOKEN[\s\S]*windows-repository-policy\.mjs check/u);
+  assert.doesNotMatch(preflight.replace("secrets.UNSIGNED_POLICY_READ_TOKEN", ""), /secrets\.|: write|environment:/u);
   assert.equal(tagJob.match(/secrets\./gu)?.length, 1);
   assert.match(workflow, /default: signed\s+options:\s+- signed\s+- unsigned-manual/u);
   assert.match(workflow, /inputs\.delivery == 'unsigned-manual' && needs\.manual-package\.result == 'success'/u);

@@ -223,9 +223,16 @@ public static class DesktopUpdatePolicy
                 && candidateBase < installedBase) return false;
             return candidate.BuildSequence > installedSequence;
         }
-        return System.Version.TryParse(installedVersion.Split('-')[0], out var current)
+        // The published unsigned RC installers used the final version in their manifests.
+        // Only those known source identities can take a same-version signed upgrade.
+        if (candidate.Channel == "stable" && candidate.PublisherSigned
+            && candidate.Version == "1.0.0" && installedReleaseVersion == candidate.Version
+            && installedCommit is "9fa823bb9f1aa9bce74dfaf715fd2ef798c30ef7"
+                or "34a6b197a6beb9c54c31fe9c59b6ebce7c1366b7"
+                or "cdddebcf01f3cbf69658b40a73aab5b5f726b69c") return true;
+        return System.Version.TryParse(installedReleaseVersion.Split('-')[0], out var current)
             && System.Version.TryParse(candidate.Version, out var next)
-            && (next > current || next == current && installedVersion.Contains('-'));
+            && (next > current || next == current && installedReleaseVersion.Contains('-'));
     }
 
     public static bool IsPreferred(DesktopUpdateRelease candidate, DesktopUpdateRelease? current)

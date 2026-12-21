@@ -70,3 +70,5 @@ Application transaction recovery and preserved data are not a database downgrade
 Required focused checks include Windows host tests, updater policy/download failure tests, launcher ownership tests, UI/bridge tests, Preview manifest tests, profile-backup verification, a real PostgreSQL restore rehearsal, relevant typechecks, verify:desktop, verify:install, and browser checks.
 
 The release acceptance journey still requires two actual clean builds: install A, publish B through passing CI, receive a notification, snooze across a restart, download, manually upgrade, and verify B plus preserved history/settings. Mock bridge UI screenshots and local unit tests do not establish that journey. Do not promote Preview or claim a live upgrade until it has been observed.
+
+The unsigned 1.0.0 RC installers record a bare version. Their original updater cannot offer signed 1.0.0 automatically. Install the verified Stable installer manually. Updated clients recognize the published RC.2, RC.5 and RC.6 commits when checking for a signed Stable upgrade.

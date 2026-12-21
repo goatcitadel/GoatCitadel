@@ -208,6 +208,14 @@ public class DesktopUpdateTests
         using var release = JsonDocument.Parse(Release());
         using var manifest = JsonDocument.Parse(Manifest());
         var candidate = DesktopUpdatePolicy.ReadRelease(release.RootElement, manifest.RootElement, "preview", "x64")!;
+        var stable = candidate with { Version = "1.0.0", Channel = "stable", PublisherSigned = true };
+        const string rc6 = "cdddebcf01f3cbf69658b40a73aab5b5f726b69c";
+        Assert.IsTrue(DesktopUpdatePolicy.IsNewer(stable, "1.0.0", rc6, 0));
+        Assert.IsFalse(DesktopUpdatePolicy.IsNewer(stable, "1.0.0", stable.SourceCommit, 0));
+        Assert.IsFalse(DesktopUpdatePolicy.IsNewer(stable, "1.0.0", new string('a', 40), 0));
+        Assert.IsFalse(DesktopUpdatePolicy.IsNewer(stable, "1.0.0+local-build", new string('a', 40), 0));
+        Assert.IsTrue(DesktopUpdatePolicy.IsNewer(stable, "1.0.0-rc.6+local-build", new string('a', 40), 0));
+        Assert.IsFalse(DesktopUpdatePolicy.IsNewer(stable with { PublisherSigned = false }, "1.0.0", rc6, 0));
         Assert.IsTrue(DesktopUpdatePolicy.IsNewer(candidate, candidate.Version, new string('a', 40), 1));
         Assert.IsFalse(DesktopUpdatePolicy.IsNewer(candidate, candidate.Version, candidate.SourceCommit, 1));
         Assert.IsFalse(DesktopUpdatePolicy.IsNewer(candidate, candidate.Version + "+reset.1", candidate.SourceCommit, 0));
