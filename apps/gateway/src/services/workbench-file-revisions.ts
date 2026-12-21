@@ -1,3 +1,5 @@
+import os from "node:os";
+import { randomUUID } from "node:crypto";
 import fs, { type FileHandle } from "node:fs/promises";
 import { constants, type BigIntStats } from "node:fs";
 import path from "node:path";
@@ -30,40 +32,63 @@ export function workbenchFileConflict(): ConflictError {
   });
 }
 
-/** Coordinates Gateway processes sharing this physical project, without stealing locks. */
+// A unique marker lets simultaneous reclaimers remove only the dead owner's
+// entry. rmdir refuses to remove a replacement containing another marker.
+const lockHost = createHash("sha256").update(os.hostname()).digest("hex");
+
+async function releaseMarker(lockPath: string, marker: string): Promise<void> {
+  const entry = await fs.lstat(lockPath).catch(() => undefined);
+  if (!entry?.isDirectory() || entry.isSymbolicLink()) return;
+  try {
+    await fs.unlink(path.join(lockPath, marker));
+    await fs.rmdir(lockPath);
+  } catch (error) {
+    if (!["ENOENT", "ENOTEMPTY"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+  }
+}
+
+async function recoverDeadOwner(lockPath: string): Promise<void> {
+  const entry = await fs.lstat(lockPath).catch(() => undefined);
+  if (!entry?.isDirectory() || entry.isSymbolicLink()) return;
+  const markers = await fs.readdir(lockPath).catch(() => []);
+  if (markers.length !== 1) return;
+  const marker = markers[0]!;
+  const match = /^([0-9a-f]{64})-([1-9][0-9]{0,9})-([0-9a-f-]{36})$/.exec(marker);
+  if (!match || match[1] !== lockHost) return;
+  try {
+    process.kill(Number(match[2]), 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") await releaseMarker(lockPath, marker);
+  }
+}
+
 export async function withWorkbenchWriteLock<T>(projectRoot: string, action: () => Promise<T>): Promise<T> {
-  const canonicalRoot = await fs.realpath(projectRoot);
-  const lockPath = path.join(canonicalRoot, WORKBENCH_WRITE_LOCK);
+  const lockPath = path.join(await fs.realpath(projectRoot), WORKBENCH_WRITE_LOCK);
+  const marker = lockHost + "-" + process.pid + "-" + randomUUID();
   const deadline = Date.now() + 5_000;
-  let lock: FileHandle;
   for (;;) {
     try {
-      lock = await fs.open(lockPath, "wx", 0o600);
+      await fs.mkdir(lockPath, { mode: 0o700 });
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       if (Date.now() >= deadline) {
         throw new ConflictError({
           code: "WRITE_CONFLICT",
-          message: "Another Workbench operation holds this project's write lock. Retry after it finishes. If a Gateway stopped unexpectedly, inspect the retained lock before recovery.",
+          message:
+            "Workbench could not acquire the project write lock. Check for another writer or an older lock file.",
           details: { reason: "WORKBENCH_WRITE_LOCK_BUSY" },
         });
       }
+      await recoverDeadOwner(lockPath);
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
   }
-  let ownedStat: BigIntStats | undefined;
   try {
-    ownedStat = await lock.stat({ bigint: true });
-    await lock.writeFile(JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }), "utf8");
+    await fs.writeFile(path.join(lockPath, marker), "", { flag: "wx", mode: 0o600 });
     return await action();
   } finally {
-    await lock.close();
-    const current = await fs.lstat(lockPath, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return undefined;
-      throw error;
-    });
-    if (ownedStat && current && sameFileIdentity(ownedStat, current)) await fs.unlink(lockPath);
+    await releaseMarker(lockPath, marker);
   }
 }
 
@@ -100,7 +125,9 @@ export async function writeWorkbenchFileSnapshot(
   }
   const content = Buffer.from(input.content, "utf8");
   if (content.length > MAX_FILE_BYTES) {
-    throw new ValidationError({ message: `File exceeds ${MAX_FILE_BYTES} bytes and is too large for the workbench editor.` });
+    throw new ValidationError({
+      message: `File exceeds ${MAX_FILE_BYTES} bytes and is too large for the workbench editor.`,
+    });
   }
   const targetPath = path.resolve(scope.projectRoot, scope.relativePath);
   const entry = await fs.lstat(targetPath, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
@@ -108,7 +135,9 @@ export async function writeWorkbenchFileSnapshot(
     throw error;
   });
   if (entry?.isSymbolicLink()) {
-    throw new ValidationError({ message: "Open the original file to save changes; symbolic-link writes are not supported." });
+    throw new ValidationError({
+      message: "Open the original file to save changes; symbolic-link writes are not supported.",
+    });
   }
   if (entry?.isDirectory()) throw new ValidationError({ message: `Path is a directory: ${scope.relativePath}` });
   if (entry && (!entry.isFile() || entry.nlink !== 1n)) {
@@ -117,17 +146,21 @@ export async function writeWorkbenchFileSnapshot(
   if (entry) scope.assertAllowed(targetPath);
   else {
     const parent = await fs.stat(path.dirname(targetPath)).catch(() => undefined);
-    if (!parent?.isDirectory()) throw new ValidationError({ message: `Parent directory does not exist for ${scope.relativePath}.` });
+    if (!parent?.isDirectory())
+      throw new ValidationError({ message: `Parent directory does not exist for ${scope.relativePath}.` });
     scope.assertAllowed(path.dirname(targetPath));
   }
   if ((input.expectedRevision === null) !== !entry) throw workbenchFileConflict();
   let handle: FileHandle;
   try {
-    handle = await fs.open(targetPath, entry
-      ? constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0)
-      : "wx+", 0o600);
+    handle = await fs.open(
+      targetPath,
+      entry ? constants.O_RDWR | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0) : "wx+",
+      0o600,
+    );
   } catch (error) {
-    if (["EEXIST", "ENOENT", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? "")) throw workbenchFileConflict();
+    if (["EEXIST", "ENOENT", "ELOOP"].includes((error as NodeJS.ErrnoException).code ?? ""))
+      throw workbenchFileConflict();
     throw error;
   }
   // Creation has already crossed the filesystem mutation boundary.
@@ -138,7 +171,9 @@ export async function writeWorkbenchFileSnapshot(
       throw workbenchFileConflict();
     }
     if (before.content.subarray(0, 8192).includes(0)) {
-      throw new ValidationError({ message: `File is not a text file and cannot be opened in the workbench editor: ${scope.relativePath}` });
+      throw new ValidationError({
+        message: `File is not a text file and cannot be opened in the workbench editor: ${scope.relativePath}`,
+      });
     }
     // Recheck immediately before I/O; the descriptor preserves the opened identity.
     scope.assertAllowed(targetPath);

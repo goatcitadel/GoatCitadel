@@ -28,6 +28,7 @@ export const approvalEventLabels: Readonly<Record<ApprovalReplayEvent["eventType
   resolved: "Decision recorded",
   pending_action_registered: "Action queued for approval",
   pending_action_refused: "Action refused",
+  approved_action_started: "Approved action started",
   approved_action_executed: "Approved action ran",
   code_mode_execution_claim_lost: "Code run handed off",
   replayed: "Decision applied again",

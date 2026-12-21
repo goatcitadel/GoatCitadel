@@ -1,3 +1,4 @@
+import { AreaErrorBoundary } from "../../ui/AreaErrorBoundary";
 import { useContext, useEffect, useRef, useState } from "react";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
@@ -129,12 +130,8 @@ export function ChatAreaView({
   const [conversationsOpen, setConversationsOpen] = useState(false);
   const { activeSessionSurfaceProps: active, btwSideChatProps: btw } = input;
   const selectedSessionId = input.sessionRail.selectedSessionId ?? undefined;
-  const inspectorIdentity = JSON.stringify([
-    getGatewayApiBaseUrl(),
-    activeCitadelId,
-    activeWorkspaceId,
-    selectedSessionId,
-  ]);
+  const gateway = getGatewayApiBaseUrl();
+  const inspectorIdentity = JSON.stringify([gateway, activeCitadelId, activeWorkspaceId, selectedSessionId]);
   const inspectorView = useRef({ identity: inspectorIdentity });
   if (inspectorView.current.identity !== inspectorIdentity) {
     inspectorView.current = { identity: inspectorIdentity };
@@ -358,17 +355,19 @@ export function ChatAreaView({
           />
         ) : active ? (
           <div className="cockpit-chat-content flex min-h-0 flex-1 flex-col">
-            <ChatTranscript
-              gatewayUnavailable={gatewayUnavailable}
-              props={active}
-              channel={channel}
-              receipt={input.changePlanReceipt}
-              onReviewPlan={reviewChangePlan}
-              onNewConversation={startNewConversation}
-              onInspectTurn={inspectTurn}
-              onInspectRun={inspectRun}
-              onOpenArtifact={openTranscriptArtifact}
-            />
+            <AreaErrorBoundary label="Conversation" resetKey={inspectorIdentity}>
+              <ChatTranscript
+                gatewayUnavailable={gatewayUnavailable}
+                props={active}
+                channel={channel}
+                receipt={input.changePlanReceipt}
+                onReviewPlan={reviewChangePlan}
+                onNewConversation={startNewConversation}
+                onInspectTurn={inspectTurn}
+                onInspectRun={inspectRun}
+                onOpenArtifact={openTranscriptArtifact}
+              />
+            </AreaErrorBoundary>
           </div>
         ) : (
           <DeferredChatEmpty
@@ -394,13 +393,15 @@ export function ChatAreaView({
           />
         ) : null}
         {composerProps && !buildOpen ? (
-          <ChatTextComposer
-            props={composerProps}
-            gatewayUnavailable={gatewayUnavailable}
-            startupDraftContext={startupDraftFor(active, activeWorkspaceId, selectedSessionId, session?.sessionId)}
-            reasoningEfforts={input.contextDockProps?.selectedModelReasoningEfforts}
-            onOpenSchedules={() => navigate("/work/schedules")}
-          />
+          <AreaErrorBoundary label="Message composer" resetKey={inspectorIdentity}>
+            <ChatTextComposer
+              props={composerProps}
+              gatewayUnavailable={gatewayUnavailable}
+              startupDraftContext={startupDraftFor(active, activeWorkspaceId, selectedSessionId, session?.sessionId)}
+              reasoningEfforts={input.contextDockProps?.selectedModelReasoningEfforts}
+              onOpenSchedules={() => navigate("/work/schedules")}
+            />
+          </AreaErrorBoundary>
         ) : null}
         {btw ? (
           <DeferredBtwSideChatPanel key={JSON.stringify([btw.workspaceId, btw.parentSessionId])} sideChat={btw} />

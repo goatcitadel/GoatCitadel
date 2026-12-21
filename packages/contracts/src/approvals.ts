@@ -351,6 +351,7 @@ export interface ApprovalReplayEvent {
     | "resolved"
     | "pending_action_registered"
     | "pending_action_refused"
+    | "approved_action_started"
     | "approved_action_executed"
     | "code_mode_execution_claim_lost"
     | "replayed"

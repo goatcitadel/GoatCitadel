@@ -20,6 +20,14 @@ afterEach(async () => {
 });
 
 describe("browser egress proxy", () => {
+  it("denies a configured Gateway even on the public web", async () => {
+    const dnsLookup = lookupReturning([{ address: "8.8.8.8", family: 4 }]);
+    const proxy = await startProxy({ allowlist: ["*"], blockedHosts: ["Gateway.example"], dnsLookup });
+    const { socket, reply } = await socksConnect(proxy, domainRequest("gateway.example.", 8787));
+    expect(reply[1]).toBe(0x02);
+    socket.destroy();
+  });
+
   it("blocks a public hostname whose guarded DNS answer is metadata/private", async () => {
     const dnsLookup = lookupReturning([{ address: "169.254.169.254", family: 4 }]);
     const proxy = await startProxy({ allowlist: ["public.example"], dnsLookup });
