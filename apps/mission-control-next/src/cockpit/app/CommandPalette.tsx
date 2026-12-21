@@ -181,7 +181,19 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       });
     });
   };
-  const onDestination = (href: string) => run(() => openPaletteDestination(href, navigate));
+  const selectedSetting = useRef<string | undefined>(undefined);
+  const onDestination = (href: string) => {
+    selectedSetting.current = href.startsWith("/settings/") ? href.split("#")[1] : undefined;
+    run(() => openPaletteDestination(href, navigate));
+  };
+  // Restoring focus to the search box would scroll a newly revealed control off a small screen.
+  const selectedSettingTarget = () => {
+    const anchor = selectedSetting.current;
+    selectedSetting.current = undefined;
+    if (!anchor || window.location.hash !== `#${anchor}`) return null;
+    const target = document.getElementById(anchor);
+    return target?.getAttribute("tabindex") === "-1" && !target.closest("[hidden]") ? target : null;
+  };
   const onChooseModel = () => onDestination("/settings/models#providers");
   const onTheme = (next: UiTheme) => run(() => setTheme(next));
   const onDensity = () => run(() => setDensity(nextDensity));
@@ -232,6 +244,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         title="Command palette"
         description="Find commands, workspace conversations, Inbox items, and Library records."
         onOpenAutoFocus={viewCode.onOpenAutoFocus}
+        getReturnFocus={selectedSettingTarget}
       >
         {View ? (
           <View

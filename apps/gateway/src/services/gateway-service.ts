@@ -3837,7 +3837,7 @@ export class GatewayService {
   }
 
   private buildRouteServices(changePlanAdapters: EvolutionControlPlaneAdapterRegistry): GatewayRouteServices {
-    const composed = composeGatewayRouteServices(this.getRouteCompositionPort());
+    const composed = composeGatewayRouteServices(this.getRouteCompositionPort(), () => this.getSettings());
     return {
       ...composed,
       canvasWidgets: this.getCanvasWidgets(),

@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Suspense, useEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { readCockpitLocation } from "../../app/cockpit-back-guard";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/Tabs";
-import type { SettingsIndexEntry, SettingsIndexPage } from "./settings-index";
+import { safetyControlDestination, type SettingsIndexEntry, type SettingsIndexPage } from "./settings-index";
 import { preloadSettingsSection } from "./settings-controls";
 import { describeReleaseSurfaceStatus } from "../../../app/route-model";
 import { useOverflowEdges } from "./use-overflow-edges";
@@ -38,11 +38,7 @@ export function selectedSettingsSection(page: SettingsIndexPage, routeSection: s
   const aliasedHash =
     hash === "application-updates"
       ? "appearance"
-      : hash === "approval-mode" ||
-          hash === "browser-errands" ||
-          hash === "desktop-errands" ||
-          hash === "filesystem-write-roots" ||
-          hash === "settings-approval-skip"
+      : hash === "approval-mode" || hash === "filesystem-write-roots" || hash === "settings-approval-skip"
         ? "tools"
         : hash === "claude-cli-tool-bridge" ||
             hash === "claude-cli-warm-continuation" ||
@@ -61,7 +57,7 @@ export function selectedSettingsSection(page: SettingsIndexPage, routeSection: s
                 : // A key field's anchor lives inside Web & Search.
                   isWebSearchKeyAnchor(hash)
                   ? "web-search"
-                  : hash;
+                  : (safetyControlDestination(hash)?.section ?? hash);
   return (
     page.entries.find((entry) => entry.anchor === aliasedHash || entry.section === aliasedHash)?.section ??
     page.entries.find((entry) => entry.section === routeSection)?.section ??

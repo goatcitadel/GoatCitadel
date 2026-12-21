@@ -240,6 +240,7 @@ describe("GatewayService loop 22 route facade composition", () => {
     ]);
     expect(routeComposition.composeGatewayRouteServices).toHaveBeenCalledWith(
       expect.objectContaining({ kind: "route-port", gateway }),
+      expect.any(Function),
     );
 
     const diagnostics = (GatewayService.prototype as any).buildIntegrationDiagnosticsService.call(gateway);

@@ -110,6 +110,21 @@ describe("cockpit settings index", () => {
     ).toEqual(["Tools"]);
   });
 
+  it("distinguishes the budget preference from the automatic background cap in search", () => {
+    const pages = buildSettingsIndex({ discovery: true });
+    const budgetLinks = (query: string) =>
+      searchSettingsPages(pages, query).flatMap((page) =>
+        page.entries.filter((entry) => entry.section === "budget").map((entry) => entry.href),
+      );
+    const preference = "/settings/safety#budget-mode";
+    const limit = "/settings/safety#automatic-background-budget";
+    expect(budgetLinks("budget")).toEqual([preference, limit]);
+    expect(budgetLinks("budget preference")).toEqual([preference]);
+    for (const query of ["daily cap", "background budget", "spending limit"]) {
+      expect(budgetLinks(query), query).toEqual([limit]);
+    }
+  });
+
   it.each(["Claude Code CLI", "let it use GoatCitadel tools", "tool bridge"])(
     "finds the Claude Code CLI tools switch by %s on Models",
     (term) => {

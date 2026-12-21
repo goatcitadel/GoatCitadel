@@ -219,6 +219,7 @@
     "verify:desktop:raw": "node scripts/verify-desktop.mjs",
     "security:trivy": "node scripts/trivy-scan.mjs .",
     "check:legacy:next": "pnpm --filter @goatcitadel/mission-control-next legacy:check",
+    "check:unused:next": "node scripts/check-mission-control-next-unused.mjs",
     "perf:check:next": "pnpm --filter @goatcitadel/mission-control-next perf:check",
     "ts7:toolchain": "node scripts/typescript/assert-ts7-toolchain.mjs",
     "ts7:typecheck": "node scripts/run-with-worktree-output-lock.mjs --label=typecheck:workspace-ts7 -- node scripts/typescript/run-ts7-workspace.mjs --mode typecheck",

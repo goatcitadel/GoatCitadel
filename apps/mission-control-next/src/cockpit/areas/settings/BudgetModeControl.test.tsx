@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
+import { getDirtySectionActions, getDirtySectionKeys } from "../../../features/native-routes/library/use-form-dirty";
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
 import { BudgetModeControl } from "./BudgetModeControl";
 import { resetSettingsAttempt } from "./settings-attempt.test-support";
@@ -271,5 +272,154 @@ describe("cockpit budget preference links", () => {
       container.remove();
       client.clear();
     }
+  });
+});
+
+describe("automatic background budget in Safety", () => {
+  const baseline = { revision: 2, budgetMode: "balanced", automaticBackgroundUsdCap: 0.25 };
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/settings/safety?shell=cockpit#automatic-background-budget");
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    client.clear();
+    container.remove();
+  });
+
+  async function renderBudget(settings: object = baseline) {
+    api.fetchSettings.mockResolvedValue(settings);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <CockpitNavigationProvider>
+            <BudgetModeControl />
+          </CockpitNavigationProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("Current: Balanced"));
+    return container.querySelector<HTMLElement>("#automatic-background-budget")!;
+  }
+
+  const input = () => container.querySelector<HTMLInputElement>("#automatic-background-budget input")!;
+  const button = (label = "Save daily cap") =>
+    [...container.querySelectorAll("button")].find((item) => item.textContent === label)!;
+
+  async function edit(amount: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(), amount);
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("shares the settings read and distinguishes the effective limit from the configured cap", async () => {
+    const panel = await renderBudget({
+      ...baseline,
+      automaticBackground: {
+        utcDay: "2026-12-21",
+        limitUsd: 0.0000002,
+        spentUsd: 0,
+        reservedUsd: 0.0000001,
+        pendingCount: 1,
+      },
+    });
+    expect(api.fetchSettings).toHaveBeenCalledTimes(1);
+    expect(panel.textContent).toContain("Effective daily limit $0.0000002");
+    expect(panel.textContent).toContain("$0.0000001 reserved for 1 pending call");
+    expect(input().value).toBe("0.25");
+    expect(button().disabled).toBe(true);
+  });
+
+  it("leaves the cap unavailable when the Gateway omits it", async () => {
+    const panel = await renderBudget({ revision: 2, budgetMode: "balanced" });
+    expect(panel.textContent).toContain("spending limit is unavailable");
+    expect(input()).toBeNull();
+    expect(api.patchSettings).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "-1", "1e-400"])("blocks %j on the button and the leave dialog save path", async (amount) => {
+    const panel = await renderBudget();
+    await edit(amount);
+    expect(panel.textContent).toContain("Enter an amount of zero or more");
+    expect(button().disabled).toBe(true);
+    const dirty = getDirtySectionKeys();
+    expect(dirty).toHaveLength(1);
+    const save = getDirtySectionActions(dirty[0]!)?.onSave;
+    await act(async () => {
+      expect(await save?.()).toBe(false);
+    });
+    expect(api.patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("accepts an explicit zero after a fresh revision check and reads back the saved value", async () => {
+    const panel = await renderBudget();
+    expect(panel.textContent).toContain("background usage is unavailable");
+    await edit("0.00");
+    const updated = { ...baseline, revision: 3, automaticBackgroundUsdCap: 0 };
+    api.patchSettings.mockImplementation(async () => {
+      api.fetchSettings.mockResolvedValue(updated);
+      return updated;
+    });
+    await act(async () => button().click());
+    expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({ expectedRevision: 2, automaticBackgroundUsdCap: 0 });
+    await vi.waitFor(() => expect(panel.textContent).toContain("Automatic background budget saved"));
+    expect(input().value).toBe("0");
+    expect(button().disabled).toBe(true);
+  });
+
+  it("preserves a draft on a stale revision without sending a write", async () => {
+    const panel = await renderBudget();
+    await edit("2.5");
+    api.fetchSettings.mockResolvedValue({ ...baseline, revision: 3, automaticBackgroundUsdCap: 1 });
+    await act(async () => button().click());
+    await vi.waitFor(() => expect(panel.textContent).toContain("The spending limit changed"));
+    expect(input().value).toBe("2.5");
+    expect(api.patchSettings).not.toHaveBeenCalled();
+  });
+
+  it("keeps approval pending and accepts only evidence for the submitted amount", async () => {
+    const panel = await renderBudget();
+    const plan = {
+      ...awaitingLlamaApproval(llamaPlanFixture()),
+      revision: 1,
+      origin: { workspaceId: "default", surface: "settings" },
+      request: { kind: "runtime_configuration", change: { operation: "automatic_background_budget", limitUsd: 2 } },
+      target: { ownerId: "runtime_settings", resourceId: "automatic_background_budget", expectedRevision: 2 },
+    };
+    api.patchSettings.mockResolvedValue({ ...baseline, changePlanReceipt: plan });
+    api.fetchChangePlan.mockResolvedValue(plan);
+    await edit("2");
+    await act(async () => button().click());
+    await vi.waitFor(() => expect(panel.querySelector('a[href^="/inbox?"]')).not.toBeNull());
+    const link = new URL(panel.querySelector<HTMLAnchorElement>('a[href^="/inbox?"]')!.href);
+    expect(link.hash).toBe("#automatic-background-budget");
+    expect(link.searchParams.get("approvalId")).toBe("approval-1");
+    expect(input().disabled).toBe(true);
+    const applied = { ...plan, revision: 3, status: "completed" };
+    api.fetchSettings.mockResolvedValue({ ...baseline, revision: 3, automaticBackgroundUsdCap: 2 });
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: ["system", "settings-governed"] });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(panel.textContent).not.toContain("Apply draft to latest version");
+    api.fetchChangePlan.mockResolvedValue({
+      ...applied,
+      request: { ...plan.request, change: { ...plan.request.change, limitUsd: 3 } },
+    });
+    await act(async () => button("Refresh change status").click());
+    await vi.waitFor(() => expect(panel.textContent).toContain("Change evidence does not match"));
+    expect(input().disabled).toBe(true);
+    api.fetchChangePlan.mockResolvedValue(applied);
+    await act(async () => button("Refresh change status").click());
+    await vi.waitFor(() => expect(panel.textContent).toContain("Change saved and confirmed"));
+    expect(api.patchSettings).toHaveBeenCalledTimes(1);
   });
 });
