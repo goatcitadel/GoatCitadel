@@ -247,13 +247,19 @@ html[data-shell="cockpit"] .mc-dialog-content {
     scroll-padding-inline: 2rem;
   }
   .cockpit-overflow-fade[data-overflow-end] {
-    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(to right, var(--mask-opaque) calc(100% - 2rem), transparent);
   }
   .cockpit-overflow-fade[data-overflow-start] {
-    mask-image: linear-gradient(to right, transparent, #000 2rem);
+    mask-image: linear-gradient(to right, transparent, var(--mask-opaque) 2rem);
   }
   .cockpit-overflow-fade[data-overflow-start][data-overflow-end] {
-    mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      var(--mask-opaque) 2rem,
+      var(--mask-opaque) calc(100% - 2rem),
+      transparent
+    );
   }
   /* Phone chrome at the bottom edge (tab bar, composer) clears the home indicator and rounded corners. */
   .cockpit-safe-bottom {

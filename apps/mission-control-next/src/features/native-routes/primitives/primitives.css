@@ -1033,7 +1033,7 @@
   border: 1px solid var(--border-strong, var(--border-default));
   background: var(--bg-surface-1, var(--mc-surface-1));
   color: var(--fg-primary, var(--foreground));
-  box-shadow: 0 28px 60px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-command-palette);
   overflow: hidden;
 }
 

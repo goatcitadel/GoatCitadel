@@ -67,7 +67,7 @@ body {
   background: var(--bg-surface-1);
   border: 1px solid var(--border-subtle);
   box-shadow:
-    0 24px 60px rgba(0, 0, 0, 0.32),
+    var(--shadow-demo-card),
     0 0 0 1px color-mix(in oklab, var(--area-chat) 8%, transparent);
 }
 
