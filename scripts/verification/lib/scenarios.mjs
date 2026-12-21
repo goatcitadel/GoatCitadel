@@ -57,6 +57,7 @@ import {
   setBrowserCorrelation,
   startBrowserTrace,
 } from "./scenarios/browser-helpers.mjs";
+import { observeReplayStream, replayFailure, replayStorageState, REPLAY_SCENARIO } from "./scenarios/realtime-replay-proof.mjs";
 import { seedMissionControlNextFixture as seedMissionControlNextFixtureImpl } from "./scenarios/fixture-seeding.mjs";
 import { collectVisualBaselineCoverage } from "./visual-baseline-coverage.mjs";
 import { waitForCockpitVisualRouteReady } from "./scenarios/cockpit-visual-readiness.mjs";
@@ -3910,7 +3911,7 @@ export async function runRealtimeTruthLane(context, _options = {}) {
     await runScenario(
       context,
       {
-        id: "realtime-truth.explicit-compatibility-replay-gap",
+        id: REPLAY_SCENARIO,
         lane: "realtime-truth",
         title:
           "Realtime explicit metadata, compatibility fallback, and replay-gap paths stay legible in Mission Control Next",
@@ -3918,15 +3919,17 @@ export async function runRealtimeTruthLane(context, _options = {}) {
       },
       async ({ correlationId }) => {
         const browser = await chromium.launch({ headless: true });
+        const browserOptions = { viewport: { width: 1440, height: 1024 }, colorScheme: "dark" };
+        let page;
+        let browserLog;
+        let browserLogCursor;
+        let replay;
         try {
-          const browserContext = await browser.newContext({
-            viewport: { width: 1440, height: 1024 },
-            colorScheme: "dark",
-          });
+          const browserContext = await browser.newContext(browserOptions);
           await installMissionControlNextBrowserState(browserContext, fixture.workspaceId);
-          const page = await browserContext.newPage();
-          const browserLog = attachBrowserLogging(page);
-          const browserLogCursor = browserLog.mark();
+          page = await browserContext.newPage();
+          browserLog = attachBrowserLogging(page);
+          browserLogCursor = browserLog.mark();
 
           await page.goto(buildVerificationUiUrl(stack.uiUrl, REALTIME_CLASSIC_ACTIVITY_HREF), {
             waitUntil: "domcontentloaded",
@@ -3981,17 +3984,18 @@ export async function runRealtimeTruthLane(context, _options = {}) {
             throw new Error(`realtime-truth expected replay-gap SSE event, got ${JSON.stringify(sseReplayGap)}`);
           }
 
-          // Replace the live same-origin document before installing the stale
-          // cursor. This closes its EventSource without crossing into an opaque
-          // origin, where the shared browser-state initializer cannot access
-          // localStorage. It also prevents that EventSource from racing the write.
-          await page.setContent("<!doctype html><html><body></body></html>");
-          await page.evaluate(
-            (cursor) => {
-              window.localStorage.setItem("goatcitadel.events.cursor.v1", cursor);
-            },
-            String(seeded.body?.staleCursor ?? ""),
-          );
+          // The live client batches cursor writes. Its pending flush must never reach the replay context.
+          assertBrowserConsoleHealthy(browserLog, browserLogCursor, NEXT_UI_PACKAGE);
+          await browserContext.close();
+          const replayContext = await browser.newContext({
+            ...browserOptions,
+            storageState: replayStorageState(stack.uiUrl, seeded.body.staleCursor),
+          });
+          await installMissionControlNextBrowserState(replayContext, fixture.workspaceId);
+          page = await replayContext.newPage();
+          browserLog = attachBrowserLogging(page);
+          browserLogCursor = browserLog.mark();
+          replay = await observeReplayStream(page, stack.gatewayUrl, seeded.body.staleCursor);
           await page.goto(buildVerificationUiUrl(stack.uiUrl, REALTIME_CLASSIC_ACTIVITY_HREF), {
             waitUntil: "domcontentloaded",
           });
@@ -4005,6 +4009,8 @@ export async function runRealtimeTruthLane(context, _options = {}) {
             },
             NEXT_UI_PACKAGE,
           );
+          await setBrowserCorrelation(page, correlationId, fixture.sessionId);
+          await replay.waitForRecovery();
           await openSystemStatusPopover(page);
           // Transport recovery is shown in System status without a repeated toast.
           // Ordinary streaming cannot satisfy this retained-cursor recovery proof.
@@ -4015,6 +4021,9 @@ export async function runRealtimeTruthLane(context, _options = {}) {
           if (!/^Live updates: (Polling fallback|Streaming \(replay recovery\))/.test(realtimeCopy ?? "")) {
             throw new Error("realtime-truth expected accessible realtime replay recovery or polling fallback status");
           }
+          const recoveryPath = path.join(context.artifactRoot, "screenshots", "realtime-replay-recovering.png");
+          await page.screenshot({ path: recoveryPath, fullPage: false });
+          await replay.resumeAndVerify(compatibilityEvent.sequence);
           const browserSanity = assertBrowserConsoleHealthy(browserLog, browserLogCursor, NEXT_UI_PACKAGE);
           const artifacts = await captureBrowserArtifacts(context, {
             slug: "realtime-truth-explicit-compatibility-replay-gap",
@@ -4036,20 +4045,28 @@ export async function runRealtimeTruthLane(context, _options = {}) {
             compatibilityEvent,
             replayGap,
             sseReplayGap,
+            browserReplay: replay.evidence,
           });
           return {
             status: "passed",
             metrics: {
               replayGapStatus: replayGap.status,
+              browserReplayRecovered: true,
               consoleErrors: browserSanity.consoleErrors.length,
               pageErrors: browserSanity.pageErrors.length,
             },
             artifacts: {
               ...artifacts,
+              screenshots: [relativeToRun(context, recoveryPath), ...artifacts.screenshots],
               diagnostics: [...artifacts.diagnostics, relativeToRun(context, outPath)],
             },
           };
+        } catch (error) {
+          return await replayFailure(context, { correlationId, page, evidence: replay?.evidence, error }).catch(() => {
+            throw error;
+          });
         } finally {
+          await replay?.dispose().catch(() => {});
           await browser.close();
         }
       },

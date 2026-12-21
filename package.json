@@ -134,7 +134,7 @@
     "verify:mcp:revisions": "node scripts/verification/run.mjs mcp-server-revisions",
     "verify:channels:revisions": "node scripts/verification/run.mjs channel-connection-review",
     "verify:channels:guided": "node scripts/verification/run.mjs channel-guided-setup",
-    "verify:realtime:truth": "node scripts/verification/run.mjs realtime-truth",
+    "verify:realtime:truth": "node --test scripts/verification/lib/scenarios/realtime-replay-proof.test.mjs && node scripts/verification/run.mjs realtime-truth",
     "verify:journeys": "node scripts/verification/run.mjs journeys",
     "verify:architecture:metrics": "node scripts/verification/run.mjs architecture-metrics",
     "verify:ci:signature-tripwire": "node --test scripts/ci-signature-tripwire.test.mjs && node scripts/ci-signature-tripwire.mjs",
