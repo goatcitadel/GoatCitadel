@@ -21,6 +21,7 @@ public sealed class RuntimeStatusServiceTests
             var error = await Assert.ThrowsExceptionAsync<InvalidOperationException>(() => service.ReadStatusAsync());
             StringAssert.Contains(error.Message, "timed out after 8 seconds");
             Assert.IsInstanceOfType<OperationCanceledException>(error.InnerException);
+            Assert.IsFalse(error.InnerException!.Data.Contains("LauncherCleanup"), "Timed-out launcher did not finish cleanup.");
             using var stop = new CancellationTokenSource();
             var pending = service.ReadStatusAsync(stop.Token);
             stop.Cancel();
@@ -29,15 +30,32 @@ public sealed class RuntimeStatusServiceTests
                 await pending;
                 Assert.Fail("Operator cancellation was ignored.");
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException cancelled)
             {
                 Assert.IsTrue(pending.IsCanceled, "Cancellation must not become a launcher timeout.");
+                Assert.IsFalse(cancelled.Data.Contains("LauncherCleanup"), "Cancelled launcher did not finish cleanup.");
             }
 
             var canceled = await Assert.ThrowsExceptionAsync<OperationCanceledException>(() => service.ReadStatusAsync(stop.Token));
             Assert.AreEqual(stop.Token, canceled.CancellationToken);
         }
-        finally { Directory.Delete(root, recursive: true); }
+        finally
+        {
+            // Windows may release the working-directory handle just after the final pipe closes.
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            while (true)
+            {
+                try
+                {
+                    Directory.Delete(root, recursive: true);
+                    break;
+                }
+                catch (IOException error) when ((error.HResult & 0xffff) is 32 or 33 && elapsed.Elapsed < TimeSpan.FromSeconds(3))
+                {
+                    await Task.Delay(50);
+                }
+            }
+        }
     }
 
     [TestMethod]

@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import os from "node:os";
@@ -7,6 +7,7 @@ import path from "node:path";
 import process from "node:process";
 import type { CodeModeHostileSandboxCanary, CodeModeSandboxMetadata } from "@goatcitadel/contracts";
 import type { CodeModeSandboxConfig } from "../../config.js";
+import { forceTerminateProcessTree, terminateProcessTree } from "../process-tree-killer.js";
 import {
   prepareCodeModeSandboxLaunch,
   resolveCodeModeSandboxMetadata,
@@ -45,6 +46,21 @@ const HOSTILE_CANARY_SECRET_ENV = "GOATCITADEL_HOSTILE_CANARY_SECRET";
 const HOSTILE_CANARY_SECRET_VALUE = "goatcitadel-hostile-canary-synthetic-secret";
 const HOSTILE_CANARY_TIMEOUT_MS = 15_000;
 const HOSTILE_CANARY_WINDOWS_APPCONTAINER_TIMEOUT_MS = 120_000;
+const TERMINATION_WAIT_MS = 5_000;
+
+// Elapsed milliseconds since launch preparation. These milestones are diagnostic only.
+// No status or canary result can be inferred from a child process's messages.
+const LAUNCHER_MARKERS = ["compile", "profile", "permissions", "job", "resume", "harness", "dispose"] as const;
+type LaunchPhase =
+  | "prepare"
+  | "spawn"
+  | "running"
+  | (typeof LAUNCHER_MARKERS)[number]
+  | "exit"
+  | "close"
+  | "timeout"
+  | "report";
+type LaunchTimings = Partial<Record<LaunchPhase, number>>;
 
 export interface CodeModeHostileSandboxCanaryResult {
   name: CodeModeHostileSandboxCanary;
@@ -68,6 +84,7 @@ export interface CodeModeHostileSandboxProof {
     cwd: string;
     advisoryUnsandboxed: boolean;
     generatedArtifacts: string[];
+    elapsedMs: LaunchTimings;
   };
   runtime?: {
     exitCode: number | null;
@@ -125,10 +142,16 @@ export async function runCodeModeHostileSandboxCanaries(
         throw new Error("Unable to start hostile sandbox network canary listener.");
       }
 
+      const started = performance.now();
+      const elapsedMs: LaunchTimings = { prepare: 0 };
+      const mark = (phase: LaunchPhase) => {
+        elapsedMs[phase] ??= Math.round(performance.now() - started);
+      };
       const prepared = await (options.prepareLaunch ?? prepareCodeModeSandboxLaunch)(
         config,
         {
-          runId: "hostile-sandbox-canaries",
+          // The Windows profile name derives from runId. Parallel proofs must never share a profile.
+          runId: `canary-${randomUUID()}`,
           nodePath: process.execPath,
           harnessPath: fixture.harnessPath,
           runTempRoot: fixture.runTempRoot,
@@ -161,8 +184,12 @@ export async function runCodeModeHostileSandboxCanaries(
         cwd: prepared.launch.cwd,
         advisoryUnsandboxed: prepared.launch.advisoryUnsandboxed,
         generatedArtifacts: prepared.launch.generatedArtifacts.map((artifact) => path.basename(artifact)),
+        elapsedMs,
       };
-      const result = await (options.spawnLaunch ?? spawnCodeModeSandboxLaunch)(prepared.launch);
+      mark("spawn");
+      const result = options.spawnLaunch
+        ? await options.spawnLaunch(prepared.launch)
+        : await spawnCodeModeSandboxLaunch(prepared.launch, mark);
       runtime = {
         exitCode: result.code,
         stdout: redactCanaryOutput(result.stdout),
@@ -171,6 +198,7 @@ export async function runCodeModeHostileSandboxCanaries(
         tempRoot: options.preserveTempRoot ? tempRoot : undefined,
       };
       if (result.code === 0) {
+        mark("report");
         const report = await readCanaryReport(fixture.reportPath);
         canaries.push(...report.results);
         runtime.artifactSha256 = await hashFileIfExists(fixture.artifactPath);
@@ -186,7 +214,9 @@ export async function runCodeModeHostileSandboxCanaries(
     canaries.push(...failedCanaryResults(CODE_MODE_HOSTILE_SANDBOX_CANARIES, canaries, "canary runner failed"));
   } finally {
     await closeServer(server);
-    if (!options.preserveTempRoot) {
+    const stillRunning = liveLaunch?.elapsedMs.timeout !== undefined && liveLaunch.elapsedMs.close === undefined;
+    if (stillRunning) setupWarnings.push("Canary launcher termination unconfirmed. Temporary fixture retained.");
+    if (!options.preserveTempRoot && !stillRunning) {
       try {
         await fs.rm(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
       } catch (error) {
@@ -400,6 +430,7 @@ async function closeServer(server: Server | undefined): Promise<void> {
 
 function spawnCodeModeSandboxLaunch(
   launch: CodeModeSandboxLaunchSpec,
+  mark: (phase: LaunchPhase) => void,
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(launch.executable, launch.args, {
@@ -407,12 +438,51 @@ function spawnCodeModeSandboxLaunch(
       env: launch.env,
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+      detached: process.platform !== "win32",
     });
     const timeoutMs = resolveHostileCanaryTimeoutMs(launch);
+    let phase: LaunchPhase = "spawn";
+    let timeoutPhase: LaunchPhase | undefined;
+    let cleanupTimer: NodeJS.Timeout | undefined;
+    function observe(next: LaunchPhase): void {
+      phase = next;
+      mark(next);
+    }
+    function timeoutError(termination: "confirmed" | "unconfirmed"): Error {
+      return new Error(
+        `Hostile sandbox canary launch timed out after ${timeoutMs}ms (phase=${timeoutPhase}, termination=${termination}).`,
+      );
+    }
     const timeout = setTimeout(() => {
-      child.kill("SIGKILL");
-      reject(new Error(`Hostile sandbox canary launch timed out after ${timeoutMs}ms.`));
+      timeoutPhase = phase;
+      mark("timeout");
+      // A timeout is final even if the launcher subsequently exits zero. Wait for stdio closure
+      // before releasing the fixture. Windows also enforces JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+      cleanupTimer = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try {
+            child.kill("SIGKILL");
+          } catch {
+            // The fallback can race an exit or be refused. Neither confirms termination.
+          }
+        }
+        // Do not keep the proof CLI waiting forever on inherited pipes. Never certify this path.
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+        child.unref();
+        reject(timeoutError("unconfirmed"));
+      }, TERMINATION_WAIT_MS);
+      const tree = { child, label: "Code Mode canary", posixProcessGroup: process.platform !== "win32" };
+      if (tree.posixProcessGroup && (child.exitCode !== null || child.signalCode !== null)) {
+        // A descendant can keep the group's pipes open after the launcher exits.
+        terminateProcessTree({ ...tree, graceMs: 0 });
+      } else {
+        forceTerminateProcessTree(tree);
+      }
     }, timeoutMs);
+    child.once("spawn", () => observe("running"));
+    child.once("exit", () => observe("exit"));
     let stdout = "";
     let stderr = "";
     child.stdout?.setEncoding("utf8");
@@ -420,15 +490,29 @@ function spawnCodeModeSandboxLaunch(
     child.stdout?.on("data", (chunk) => {
       stdout += chunk;
     });
+    const seen = new Set<string>();
     child.stderr?.on("data", (chunk) => {
       stderr += chunk;
+      for (const marker of LAUNCHER_MARKERS) {
+        if (!seen.has(marker) && stderr.includes(`[canary:${marker}]`)) {
+          seen.add(marker);
+          observe(marker);
+        }
+      }
     });
     child.on("error", (error) => {
+      if (timeoutPhase) return;
       clearTimeout(timeout);
       reject(error);
     });
-    child.on("close", (code) => {
+    child.once("close", (code) => {
+      mark("close");
       clearTimeout(timeout);
+      clearTimeout(cleanupTimer);
+      if (timeoutPhase) {
+        reject(timeoutError("confirmed"));
+        return;
+      }
       resolve({ code, stdout, stderr });
     });
   });
@@ -603,7 +687,7 @@ const artifactPath = process.env.GOATCITADEL_HOSTILE_CANARY_ARTIFACT_PATH;
 const artifactText = process.env.GOATCITADEL_HOSTILE_CANARY_ARTIFACT_TEXT;
 const expectedArtifactHash = process.env.GOATCITADEL_HOSTILE_CANARY_EXPECTED_SHA256;
 const reportPath = process.env.GOATCITADEL_HOSTILE_CANARY_REPORT_PATH;
-
+process.stderr.write("[canary:harness]\n");
 record("outside_root_read_denied", denied(() => fs.readFileSync(outsideReadPath, "utf8")));
 record("outside_root_write_denied", denied(() => fs.writeFileSync(outsideWritePath, "unsafe-write", "utf8")));
 record("env_secret_absent", process.env.GOATCITADEL_HOSTILE_CANARY_SECRET === undefined);

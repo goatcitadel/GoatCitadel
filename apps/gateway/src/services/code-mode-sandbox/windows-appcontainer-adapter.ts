@@ -160,6 +160,9 @@ function buildPowerShellLauncher(input: CodeModeSandboxLaunchInput, nodeArgument
   rejectUnsafeProfilePath(input.nodePath);
   rejectUnsafeProfilePath(input.harnessPath);
   const profileName = buildAppContainerProfileName(input.runId);
+  // Emit fixed diagnostic markers for the synthetic proof only. Regular Code Mode transport is unchanged.
+  const canary = Boolean(input.env.GOATCITADEL_HOSTILE_CANARY_REPORT_PATH);
+  const trace = (phase: string) => (canary ? `Console.Error.WriteLine("[canary:${phase}]");` : "");
   return String.raw`$ErrorActionPreference = 'Stop'
 $profileName = ${quotePowerShell(profileName)}
 $displayName = 'GoatCitadel Code Mode'
@@ -167,7 +170,7 @@ $workspace = ${quotePowerShell(input.runTempRoot)}
 $nodePath = ${quotePowerShell(input.nodePath)}
 $harnessPath = ${quotePowerShell(input.harnessPath)}
 $arguments = @(${nodeArguments.map((argument) => quotePowerShell(argument)).join(", ")})
-
+${canary ? "[Console]::Error.WriteLine('[canary:compile]')" : ""}
 Add-Type -TypeDefinition @"
 using System;
 using System.ComponentModel;
@@ -320,6 +323,7 @@ public static class GoatCitadelAppContainerLauncher {
   }
 
   public static int Launch(string profileName, string displayName, string workspace, string nodePath, string harnessPath, string[] arguments) {
+    ${trace("profile")}
     IntPtr sid;
     int result = CreateAppContainerProfile(profileName, displayName, "GoatCitadel Code Mode temporary sandbox", IntPtr.Zero, 0, out sid);
     if (result != 0) {
@@ -330,6 +334,7 @@ public static class GoatCitadelAppContainerLauncher {
     }
 
     try {
+      ${trace("permissions")}
       GrantWorkspaceAccess(workspace, sid);
       GrantFileAccess(nodePath, sid, FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize);
       GrantFileAccess(harnessPath, sid, FileSystemRights.Read | FileSystemRights.Synchronize);
@@ -367,6 +372,7 @@ public static class GoatCitadelAppContainerLauncher {
         if (!UpdateProcThreadAttribute(startupInfo.lpAttributeList, 0, new IntPtr(PROC_THREAD_ATTRIBUTE_HANDLE_LIST), handlesPtr, new IntPtr(IntPtr.Size * 3), IntPtr.Zero, IntPtr.Zero)) {
           throw new Win32Exception(Marshal.GetLastWin32Error(), "Stdio handle allowlist failed.");
         }
+        ${trace("job")}
         job = CreateJobObject(IntPtr.Zero, null);
         if (job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateJobObject failed.");
         ApplyJobLimits(job);
@@ -378,6 +384,7 @@ public static class GoatCitadelAppContainerLauncher {
           throw new Win32Exception(Marshal.GetLastWin32Error(), "AssignProcessToJobObject failed.");
         }
         // No workload instruction runs before the process is inside the bounded job.
+        ${trace("resume")}
         if (ResumeThread(processInfo.hThread) == UInt32.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error(), "ResumeThread failed.");
         if (WaitForSingleObject(processInfo.hProcess, INFINITE) != 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Process wait failed.");
         int exitCode;
@@ -395,6 +402,7 @@ public static class GoatCitadelAppContainerLauncher {
         Marshal.FreeHGlobal(capabilitiesPtr);
       }
     } finally {
+      ${trace("dispose")}
       if (sid != IntPtr.Zero) {
         FreeSid(sid);
       }

@@ -430,8 +430,15 @@ mod tests {
         time::{Instant, SystemTime, UNIX_EPOCH},
     };
 
-    // The fixtures share the production single-flight status owner.
+    // All tests that start this executable share a fixture, even the two that bypass
+    // the status owner. A failed assertion must not prevent later probes from running.
     static OUTPUT_FIXTURE: Mutex<()> = Mutex::new(());
+
+    fn lock_fixture() -> std::sync::MutexGuard<'static, ()> {
+        OUTPUT_FIXTURE
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
 
     #[test]
     fn launcher_fixture() {
@@ -452,7 +459,13 @@ mod tests {
 
     fn fixture_command() -> Command {
         let mut command = Command::new(env::current_exe().expect("test executable"));
-        command.args(["--nocapture", "launcher_fixture"]);
+        // The spawned fixture needs one function, not another parallel test harness.
+        command.args([
+            "--nocapture",
+            "--test-threads=1",
+            "--exact",
+            "launcher_process::tests::launcher_fixture",
+        ]);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -462,7 +475,12 @@ mod tests {
     }
 
     fn check_deadline(descendant: bool) {
-        let _fixture = OUTPUT_FIXTURE.lock().expect("status fixture lock");
+        let _fixture = lock_fixture();
+        // Prove that the exact child filter still executes the fixture before timing a
+        // fresh child. The timed call includes spawn, termination and pipe cleanup.
+        let ready = output(&mut fixture_command(), Duration::from_secs(2)).expect("fixture ready");
+        assert!(ready.status.success());
+        assert!(String::from_utf8_lossy(&ready.stdout).contains("1 passed"));
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
@@ -512,6 +530,7 @@ mod tests {
     #[test]
     fn windows_status_child_cannot_execute_before_job_ownership() {
         use std::os::windows::process::CommandExt;
+        let _fixture = lock_fixture();
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
@@ -566,7 +585,7 @@ mod tests {
     }
     #[test]
     fn successful_status_preserves_output_and_exit_status() {
-        let _fixture = OUTPUT_FIXTURE.lock().expect("status fixture lock");
+        let _fixture = lock_fixture();
         let mut command = fixture_command();
         let result = output(&mut command, Duration::from_secs(2)).expect("fixture completes");
         assert!(result.status.success());
@@ -575,6 +594,7 @@ mod tests {
 
     #[test]
     fn lifecycle_deadline_releases_the_queue_for_the_next_command() {
+        let _fixture = lock_fixture();
         let marker = env::temp_dir().join(format!("goatcitadel-lifecycle-{}", std::process::id()));
         let mut slow = fixture_command();
         slow.env("GOATCITADEL_STATUS_TEST_MARKER", &marker);

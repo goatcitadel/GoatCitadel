@@ -1,10 +1,14 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { EventEmitter } from "node:events";
 import fs from "node:fs/promises";
+import { PassThrough } from "node:stream";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodeModeSandboxMetadata } from "@goatcitadel/contracts";
 import type { CodeModeSandboxConfig } from "../../config.js";
+import * as treeKiller from "../process-tree-killer.js";
 import { runCodeModeHostileSandboxCanaries } from "./hostile-canary-runner.js";
 import {
   buildHostileSandboxClaimMetadata,
@@ -14,13 +18,84 @@ import {
   type CodeModeSandboxLaunchSpec,
 } from "./types.js";
 
+vi.mock("node:child_process", { spy: true });
+
 const tempRoots: string[] = [];
 
 afterEach(async () => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   await Promise.all(tempRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
 });
 
 describe("runCodeModeHostileSandboxCanaries", () => {
+  it.each([true, false])(
+    "fails closed after 120s and records whether launcher termination was confirmed (%s)",
+    async (closes) => {
+      const tempRoot = await createTempRoot();
+      const child = Object.assign(new EventEmitter(), {
+        stdout: new PassThrough(),
+        stderr: new PassThrough(),
+        exitCode: null,
+        signalCode: null,
+        kill: vi.fn(),
+        unref: vi.fn(),
+      });
+      let notifySpawn!: () => void;
+      const spawned = new Promise<void>((resolve) => {
+        notifySpawn = resolve;
+      });
+      vi.mocked(spawn).mockImplementationOnce(() => {
+        notifySpawn();
+        return child as unknown as ChildProcess;
+      });
+      const terminate = vi.spyOn(treeKiller, "forceTerminateProcessTree").mockImplementation(() => undefined);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const pending = runCodeModeHostileSandboxCanaries(baseConfig(), {
+        platform: "win32",
+        osRelease: "10.0.22631",
+        resolveCommand: () => "powershell.exe",
+        tempRoot,
+        prepareLaunch: async (...args) => {
+          const prepared = await fakePrepareLaunch(...args);
+          prepared.launch.generatedArtifacts.push("code-mode-appcontainer-launcher.ps1");
+          return prepared;
+        },
+      });
+      await spawned;
+      child.emit("spawn");
+      child.stderr.write("private-output [canary:comp");
+      child.stderr.write("ile]");
+      await vi.advanceTimersByTimeAsync(119_999);
+      expect(terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(terminate).toHaveBeenCalledOnce();
+      expect(terminate.mock.calls[0]?.[0].child).toBe(child);
+      expect(await fs.readdir(tempRoot)).toHaveLength(1);
+      if (closes) {
+        // An exit code of zero after the deadline cannot recover a failed attempt.
+        child.emit("exit", 0);
+        child.emit("close", 0);
+      } else {
+        child.kill.mockImplementationOnce(() => {
+          throw new Error("termination refused");
+        });
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+        expect(child.unref).toHaveBeenCalledOnce();
+      }
+      const proof = await pending;
+      expect(proof.setupWarnings).toContainEqual(
+        expect.stringContaining(`120000ms (phase=compile, termination=${closes ? "confirmed" : "unconfirmed"})`),
+      );
+      expect(proof.currentPlatformProof.status).toBe("fail");
+      expect(proof.claim.publicClaimAllowed).toBe(false);
+      expect(proof.canaries.map(({ name }) => name)).toEqual([...CODE_MODE_HOSTILE_SANDBOX_CANARIES]);
+      expect(JSON.stringify(proof)).not.toContain("private-output");
+      expect(await fs.readdir(tempRoot)).toHaveLength(closes ? 0 : 1);
+    },
+  );
+
   it("records missing native proof while preserving required-mode fail-closed evidence", async () => {
     const tempRoot = await createTempRoot();
 
