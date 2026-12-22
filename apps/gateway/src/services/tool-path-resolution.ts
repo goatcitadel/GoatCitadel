@@ -48,6 +48,8 @@ interface ToolPathSpec {
   workspaceDirPrefix?: boolean;
   /** An absolute target outside every root may be deferred to policy (outside-root write approvals). */
   deferOutsideRoot?: boolean;
+  /** A relative path starts from the request's own cwd when it names one. List this spec after the cwd spec. */
+  relativeToCwd?: boolean;
   when?: (request: ToolPathRequest) => boolean;
 }
 
@@ -62,6 +64,7 @@ const BROWSER_OUTPUT_PATH_SPECS: ToolPathSpec[] = [
  * passed through; the policy engine's executor checks it, and the repository around it, against the allowed roots.
  */
 const GIT_CWD_SPEC: ToolPathSpec = { key: "cwd", kind: "cwd", injectDefault: true };
+const GIT_WORKTREE_PATH_SPEC: ToolPathSpec = { key: "path", kind: "write", relativeToCwd: true };
 
 export type ToolPathRequest = ToolInvokeRequest | ToolAccessEvaluateRequest;
 
@@ -104,8 +107,8 @@ const TOOL_PATH_SPECS: Record<string, ToolPathSpec[]> = {
   "git.commit": [GIT_CWD_SPEC],
   "git.branch.create": [GIT_CWD_SPEC],
   "git.branch.switch": [GIT_CWD_SPEC],
-  "git.worktree.create": [GIT_CWD_SPEC, { key: "path", kind: "write" }],
-  "git.worktree.remove": [GIT_CWD_SPEC, { key: "path", kind: "write" }],
+  "git.worktree.create": [GIT_CWD_SPEC, GIT_WORKTREE_PATH_SPEC],
+  "git.worktree.remove": [GIT_CWD_SPEC, GIT_WORKTREE_PATH_SPEC],
 };
 
 export function resolveToolRequestPaths<TRequest extends ToolPathRequest>(
@@ -140,7 +143,7 @@ export function resolveToolRequestPaths<TRequest extends ToolPathRequest>(
             spec.kind,
           )
         : resolveRelativeToolPath(
-            rawValue,
+            spec.relativeToCwd ? anchorToRequestedCwd(rawValue, args.cwd, nextArgs?.cwd) : rawValue,
             context,
             spec.kind,
             spec.deferOutsideRoot === true && context.outsideRootWrites === "defer_to_policy",
@@ -178,6 +181,14 @@ export function resolveProjectRootForToolContext(input: {
     return path.resolve(input.repoRoot);
   }
   return path.resolve(input.workspaceRoot, projectWorkspacePath);
+}
+
+/** Joins a relative path to the cwd the caller chose; the caller still applies the usual boundary checks. */
+function anchorToRequestedCwd(rawPath: string, requestedCwd: unknown, resolvedCwd: unknown): string {
+  if (typeof requestedCwd !== "string" || !requestedCwd.trim() || !rawPath.trim()) {
+    return rawPath;
+  }
+  return path.resolve(typeof resolvedCwd === "string" ? resolvedCwd : requestedCwd, rawPath.trim());
 }
 
 function resolveRelativeToolPath(

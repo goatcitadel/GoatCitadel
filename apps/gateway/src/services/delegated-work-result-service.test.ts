@@ -176,6 +176,15 @@ describe("delegated filesystem scope expansion", () => {
       /outside the approved scope/i,
     );
 
+    // So do relative worktree paths.
+    for (const toolName of ["git.worktree.create", "git.worktree.remove"]) {
+      const cwd = path.join(inScope, "nested");
+      await expect(assertGit(toolName, { cwd, path: "../tree" }), toolName).resolves.toBeUndefined();
+      await expect(assertGit(toolName, { cwd, path: "../../docs/tree" }), toolName).rejects.toThrow(
+        /outside the approved scope/i,
+      );
+    }
+
     storage.chatDelegationRuns.create({
       runId: "delegation-research-scope",
       sessionId: "parent-session",

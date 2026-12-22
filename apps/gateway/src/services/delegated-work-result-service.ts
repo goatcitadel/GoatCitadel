@@ -166,7 +166,10 @@ export class DelegatedWorkResultService {
       if (typeof raw !== "string" || !raw.trim()) {
         throw new Error(`Delegated tool ${request.toolName} requires a server-resolved ${key} inside scope.`);
       }
-      assertResolvedPathWithinDelegatedScope(scope, raw);
+      // Git resolves a relative worktree path from the folder it runs in, so check that same target.
+      const base = request.toolName.startsWith("git.worktree.") ? request.args?.cwd : undefined;
+      const target = key === "path" && typeof base === "string" && base.trim() ? path.resolve(base, raw) : raw;
+      assertResolvedPathWithinDelegatedScope(scope, target);
     }
   }
 
