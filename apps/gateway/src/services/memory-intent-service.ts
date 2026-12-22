@@ -177,6 +177,17 @@ function identifyProperties(content: string): PropertyHint[] {
   return hints;
 }
 
+/** Words that bring up a known question, even when their answer to it is not one this file can read. */
+const QUESTION_WORDS: Readonly<Record<string, RegExp>> = {
+  weekly_update_bullet_count: /\bweekly\s+updates?\b/iu,
+  reply_length: /\b(?:length|sentences?|words?|paragraphs?|lines?|pages?|shorter|longer)\b/iu,
+  reply_format: /\b(?:format(?:ted|ting)?|lists?|tables?|prose|markdown|headings?|plain\s+text)\b/iu,
+  // Language names are written with a capital: "in Breton", "Breton replies".
+  reply_language:
+    /\b(?:[Ll]anguages?|[Ii]dioma)\b|\bin\s+\p{Lu}\p{Ll}+|\s\p{Lu}\p{Ll}+\s+(?:repl(?:y|ies)|responses?|answers?)\b/u,
+  date_format: /\bdates?\b/iu,
+};
+
 /**
  * A reworded lesson still answers the same question, and its recorded answer follows the new words when they are known.
  * Words that only answer another question are refused: a later suggestion about the old one would replace them.
@@ -185,10 +196,13 @@ export function claimForRewordedLesson(claim: MemoryClaim | undefined, insight: 
   const hints = claim ? identifyProperties(insight.normalize("NFKC")) : [];
   if (!claim || !hints.length) return claim;
   const same = hints.find((hint) => hint.predicate === claim.identity.predicate);
-  if (!same)
+  if (!same) {
+    // The new answer may just be one that can't be read here, so the lesson keeps its question.
+    if (QUESTION_WORDS[claim.identity.predicate]?.test(insight)) return claim;
     throw new SemanticValidationError(
       "These words are about something else than this lesson. Say the new preference in Chat instead, and forget this lesson if you no longer want it.",
     );
+  }
   return { ...claim, value: same.value };
 }
 

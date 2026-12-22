@@ -163,3 +163,28 @@ it("keeps a reworded lesson on its own question, and refuses words that answer a
   expect(() => claimForRewordedLesson(french, "I prefer concise replies.")).toThrow("about something else");
   expect(claimForRewordedLesson(undefined, "I prefer concise replies.")).toBeUndefined();
 });
+
+it.each([
+  ["reply_language", "French", "I prefer short replies in Breton."],
+  ["reply_language", "French", "I prefer short Breton replies."],
+  ["reply_language", "French", "Give brief answers in the language I wrote in."],
+  ["reply_length", "concise", "I prefer two-sentence replies in German."],
+  ["reply_format", "bullets", "I prefer short replies in a table."],
+  ["date_format", "YYYY-MM-DD", "Use short dates like 3 May in your replies."],
+  ["weekly_update_bullet_count", "3", "I prefer a brief weekly update with your answers."],
+])("lets a %s lesson keep its question when its new answer isn't recognized: %s to %s", (predicate, value, insight) => {
+  const scope = { kind: "workspace" as const, id: "one" };
+  const claim = { identity: { subject: "operator", predicate, scope, cardinality: "scalar" as const }, value };
+  expect(claimForRewordedLesson(claim, insight)).toEqual(claim);
+});
+
+it.each([
+  ["reply_language", "French", "I prefer concise replies in the morning."],
+  ["reply_length", "concise", "I prefer German replies."],
+  ["reply_format", "bullets", "I prefer short replies."],
+  ["date_format", "YYYY-MM-DD", "I prefer short replies."],
+])("refuses to turn a %s lesson (%s) into another one: %s", (predicate, value, insight) => {
+  const scope = { kind: "workspace" as const, id: "one" };
+  const claim = { identity: { subject: "operator", predicate, scope, cardinality: "scalar" as const }, value };
+  expect(() => claimForRewordedLesson(claim, insight)).toThrow("about something else");
+});
