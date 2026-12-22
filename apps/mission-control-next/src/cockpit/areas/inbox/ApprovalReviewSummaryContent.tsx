@@ -149,7 +149,7 @@ export function ApprovalReviewSummaryContent({
         .map((change) => (
           <details
             key={change.label + change.content}
-            open={/^(Memory content|Requested memory|Knowledge |Message: )/.test(change.label)}
+            open={/^(Memory content|Requested memory|Knowledge |Message: |Code to run$)/.test(change.label)}
           >
             <summary>{change.label}</summary>
             <pre className="min-w-0 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-sunken p-2">
