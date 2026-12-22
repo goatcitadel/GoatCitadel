@@ -113,8 +113,8 @@ async function directoryState(page, panel, citadelId) {
   return {
     ...await page.evaluate((expected) => ({
       focus: document.activeElement?.tagName,
-      activeCitadelMatches: localStorage.getItem("goatcitadel.ui.citadel_id.v1") === expected,
-      defaultWorkspace: localStorage.getItem("goatcitadel.ui.workspace_id.v1") === "default",
+      activeCitadelMatches: window.localStorage.getItem("goatcitadel.ui.citadel_id.v1") === expected,
+      defaultWorkspace: window.localStorage.getItem("goatcitadel.ui.workspace_id.v1") === "default",
     }), citadelId),
     triggerVisible: await trigger.isVisible(),
     triggerEnabled: await trigger.isEnabled({ timeout: 500 }).catch(() => null),

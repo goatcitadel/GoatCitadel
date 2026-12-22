@@ -16,6 +16,7 @@ import {
   type ErrandBrowser,
 } from "./errand-browser.js";
 import { createErrandOverlay } from "./errand-overlay.js";
+import { finishBrowserCleanup } from "./browser-cleanup.test-support.js";
 
 const HEADLESS = process.env.ERRAND_BROWSER_HEADED !== "1";
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
@@ -134,7 +135,7 @@ describe("errand page following", () => {
       await failed;
       expect(launchSignal.aborted).toBe(true);
       expect(cleanup).toHaveLength(1);
-      const released = Promise.all(cleanup).then(closed);
+      const released = finishBrowserCleanup(cleanup, []).then(closed);
       finishLaunch({
         close: () =>
           new Promise<void>((resolve) => {
@@ -149,6 +150,21 @@ describe("errand page following", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("joins outstanding closes even if another close rejects", async () => {
+    const failed = new Error("Chrome did not exit");
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const observed = vi.fn();
+    const cleanup = finishBrowserCleanup([Promise.reject(failed), pending], []).catch(observed);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(observed).not.toHaveBeenCalled();
+    finish();
+    await cleanup;
+    expect(observed).toHaveBeenCalledWith(failed);
   });
 });
 
@@ -189,13 +205,7 @@ describe("errand browser launcher", () => {
     }
     const dirs = profileDirs.splice(0);
     const pending = pendingCleanup.splice(0);
-    await step("finish browser cleanup", ERRAND_TEST_CLOSE_TIMEOUT_MS, async () => {
-      await Promise.all(pending);
-      for (const dir of dirs) {
-        // Chromium may still flush files after close. Async rm rechecks the contents on each retry.
-        await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-      }
-    });
+    await step("finish browser cleanup", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => finishBrowserCleanup(pending, dirs));
   });
 
   function makeProfileDir(): string {
