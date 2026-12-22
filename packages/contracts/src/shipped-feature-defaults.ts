@@ -515,7 +515,7 @@ export const FIRST_RUN_OPT_IN_FEATURE_CONTROLS = {
   desktopErrandsV1Enabled: {
     label: "Desktop errands",
     description: "Allow errands in a Windows app you select on the PC.",
-    usedIn: "Settings › Tools",
+    usedIn: "Settings › Safety › Errands and files",
     slug: "desktop-errands",
     setup: { label: "Open Desktop errands", href: "/settings/tools#desktop-errands" },
     firstRunGroup: "computer_use",

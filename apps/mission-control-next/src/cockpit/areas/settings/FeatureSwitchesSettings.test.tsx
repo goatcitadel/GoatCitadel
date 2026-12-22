@@ -7,7 +7,8 @@ import { __resetSessionDraftsForTests } from "../../../features/native-routes/li
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { FeatureSwitchesSettings } from "./FeatureSwitchesSettings";
-import { FEATURE_SWITCHES, FEATURE_SWITCH_FLAGS } from "./feature-switches";
+import { FEATURE_SWITCH_FLAGS } from "./feature-switches";
+import { COMMON_FEATURE_GROUPS, LESS_COMMON_FEATURES } from "./feature-switch-groups";
 
 const api = vi.hoisted(() => ({ fetchSettings: vi.fn(), patchSettings: vi.fn(), fetchChangePlan: vi.fn() }));
 // The in-place approval dialog reads its approval; these tests cover the save, so the read never settles.
@@ -76,25 +77,82 @@ describe("cockpit Features switches", () => {
     }
   });
 
-  it("brings the switch a link names into view", async () => {
-    window.history.replaceState(null, "", "/settings/advanced?shell=cockpit#feature-switch-scheduler-review");
-    api.fetchSettings.mockResolvedValue({ revision: 4, features: { cronReviewQueueV1Enabled: false } });
-    const scroll = vi.fn();
+  /** Opens a feature link while the settings read is held, and records what is scrolled into view. */
+  async function openLink(
+    id: string,
+    check: (link: {
+      container: HTMLElement;
+      scrolled: () => unknown[];
+      read: () => Promise<void>;
+      settle: (ms?: number) => Promise<void>;
+    }) => Promise<void>,
+  ) {
+    window.history.replaceState(null, "", `/settings/advanced?shell=cockpit#${id}`);
+    let finishRead: (() => void) | undefined;
+    api.fetchSettings.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishRead = () =>
+            resolve({ revision: 4, features: Object.fromEntries(FEATURE_SWITCH_FLAGS.map((flag) => [flag, false])) });
+        }),
+    );
     const original = Element.prototype.scrollIntoView;
+    const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
+    const { container, unmount } = await mount();
+    const settle = (ms = 0) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
     try {
-      const { container, unmount } = await mount();
-      try {
-        const row = container.querySelector("#feature-switch-scheduler-review");
-        expect(row).not.toBeNull();
-        await vi.waitFor(() => expect(scroll.mock.contexts).toContain(row));
-      } finally {
-        unmount();
-      }
+      await check({
+        container,
+        scrolled: () => scroll.mock.contexts,
+        read: async () => {
+          finishRead!();
+          await settle();
+        },
+        settle,
+      });
     } finally {
+      unmount();
       Element.prototype.scrollIntoView = original;
       window.history.replaceState(null, "", "/");
     }
+  }
+
+  it("brings the switch a link names into view once, after the settings read filled the rows", async () => {
+    await openLink("feature-switch-scheduler-review", async ({ container, scrolled, read, settle }) => {
+      const row = container.querySelector("#feature-switch-scheduler-review")!;
+      await settle(20);
+      expect(scrolled()).toEqual([]);
+      await read();
+      expect(scrolled()).toEqual([row]);
+      // The cockpit's page scroller keeps a marked link in view instead of restoring the old position.
+      expect(row.closest("[data-cockpit-scroll-target]")?.getAttribute("data-cockpit-scroll-target")).toBe(row.id);
+      await settle(400);
+      expect(scrolled()).toEqual([row]);
+    });
+  });
+
+  it("opens the closed group for a link to one of its switches, and leaves it closed otherwise", async () => {
+    const inside = LESS_COMMON_FEATURES[0]!.anchor;
+    await openLink(inside, async ({ container, scrolled, read }) => {
+      const row = container.querySelector(`#${inside}`)!;
+      await read();
+      expect(row.closest("details")!.open).toBe(true);
+      expect(scrolled()).toEqual([row]);
+    });
+    await openLink(COMMON_FEATURE_GROUPS[0]!.features[0]!.anchor, async ({ container, read }) => {
+      await read();
+      expect(container.querySelector(`#${inside}`)!.closest("details")!.open).toBe(false);
+    });
+  });
+
+  it("stays at the top of the page for the tab's own address", async () => {
+    await openLink("feature-switches", async ({ container, scrolled, read, settle }) => {
+      await read();
+      await settle(20);
+      expect(scrolled()).toEqual([]);
+      expect(container.querySelector("[data-cockpit-scroll-target]")).toBeNull();
+    });
   });
 
   it("lists every switch with its plain name and applies one flag when its switch is flipped", async () => {
@@ -113,8 +171,14 @@ describe("cockpit Features switches", () => {
     try {
       await vi.waitFor(() => expect(positionIn(container, "feature-switch-memory-administration")).toBe("false"));
       expect([...container.querySelectorAll("h4")].map((entry) => entry.textContent)).toEqual(
-        FEATURE_SWITCHES.map((entry) => entry.label),
+        [...COMMON_FEATURE_GROUPS.flatMap((group) => group.features), ...LESS_COMMON_FEATURES].map(
+          (entry) => entry.label,
+        ),
       );
+      expect([...container.querySelectorAll("h3")].map((entry) => entry.textContent)).toEqual([
+        "Features",
+        ...COMMON_FEATURE_GROUPS.map((group) => group.label),
+      ]);
       expect(container.querySelector("#feature-switch-memory-administration")).not.toBeNull();
       await act(async () => {
         switchNamed(container, "Memory administration").click();
@@ -152,7 +216,7 @@ describe("cockpit Features switches", () => {
     const { container, unmount } = await mount();
     try {
       await vi.waitFor(() => expect(container.querySelector('[role="switch"]')).not.toBeNull());
-      const more = [...container.querySelectorAll("details")];
+      const more = [...container.querySelectorAll<HTMLDetailsElement>('[id^="feature-switch-"] details')];
       expect(more.map((entry) => entry.open)).toEqual(FEATURE_SWITCH_FLAGS.map(() => false));
       for (const flag of FEATURE_SWITCH_FLAGS)
         expect(more.some((entry) => entry.textContent?.includes(flag))).toBe(true);

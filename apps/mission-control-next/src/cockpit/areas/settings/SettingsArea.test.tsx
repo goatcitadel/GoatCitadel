@@ -329,9 +329,9 @@ describe("Settings section tabs", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("First run status"));
     expect(window.location.hash).toBe("#onboarding");
   });
-  it("keeps the real read-only Capabilities links in Tools and preserves unknown callability", async () => {
-    await render("/settings/safety?shell=cockpit#approval-mode");
-    expect(active()).toBe("Tools");
+  it("keeps the real read-only Capabilities links in Tool rules and preserves unknown callability", async () => {
+    await render("/settings/safety?shell=cockpit#tool-grants");
+    expect(active()).toBe("Tool rules");
     await vi.waitFor(() =>
       expect(container.querySelector('a[href="/capabilities/tools?shell=cockpit"]')).not.toBeNull(),
     );
@@ -356,7 +356,7 @@ describe("Settings section tabs", () => {
     expect(container.textContent).toContain("Llama owner");
     expect(container.textContent).not.toContain("Runtime owner");
     expect(container.querySelector('a[href="/settings/advanced#managed-runtime"]')?.textContent).toBe(
-      "Advanced › Runtime configuration",
+      "Advanced › Server",
     );
     await render("/settings/advanced?shell=cockpit#spoken-reply-voice");
     expect(container.textContent).toContain("Spoken voice owner");
@@ -379,6 +379,43 @@ describe("Settings section tabs", () => {
     expect(container.textContent).not.toContain("Add-ons owner");
     expect(container.textContent).not.toContain("Runtime owner");
     expect(container.querySelector('a[href^="/settings/connections"]')).toBeNull();
+  });
+  it("keeps unsaved input while another tab of the same page is open", async () => {
+    await render("/settings/safety?shell=cockpit#tool-grants");
+    await vi.waitFor(() => expect(container.textContent).toContain("Tool grants owner"));
+    const draft = container.querySelector<HTMLInputElement>('[aria-label="Tool grants owner retained draft"]')!;
+    await fill(draft, "fs.write");
+    await activate("Approvals");
+    expect(window.location.hash).toBe("#approval-mode");
+    await vi.waitFor(() => expect(container.textContent).toContain("Approval owner"));
+    expect(draft.closest("[hidden]")).not.toBeNull();
+    await activate("Tool rules");
+    expect(window.location.hash).toBe("#tool-grants");
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("fs.write");
+    expect(owner.unmounted).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["voice transcription", "/settings/advanced#voice-runtime", "Voice", "Voice owner"],
+    ["daemon", "/settings/advanced#managed-runtime", "Server", "Runtime owner"],
+    ["write root", "/settings/safety#browser-errands", "Errands and files", "Filesystem write roots owner"],
+    ["scoped allow", "/settings/safety#tool-grants", "Tool rules", "Tool grants owner"],
+  ])("opens the tab that holds the control when %s is searched", async (query, href, label, name) => {
+    await render();
+    await fill(container.querySelector<HTMLInputElement>('input[type="search"]')!, query);
+    await act(async () => container.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)!.click());
+    expect(active()).toBe(label);
+    await vi.waitFor(() => expect(container.textContent).toContain(name));
+  });
+  it("describes each page in its own words", async () => {
+    const said = new Set<string>();
+    for (const page of buildSettingsIndex()) {
+      await render(`/settings/${page.id}?shell=cockpit`);
+      expect(page.description).toMatch(/^[A-Z].+\.$/u);
+      expect(container.querySelector("header")?.textContent).toContain(page.description);
+      said.add(page.description!);
+    }
+    expect(said.size).toBe(6);
   });
   it("links Trust & policy to the one explanation of how rules combine", async () => {
     await render("/settings/safety?shell=cockpit#trust-policy");
@@ -501,7 +538,7 @@ describe("Settings section tabs", () => {
   });
   it("keeps all grouped owner destinations in ordered tabs with native hrefs", async () => {
     const pages = buildSettingsIndex();
-    expect(pages.flatMap((page) => page.entries)).toHaveLength(22);
+    expect(pages.flatMap((page) => page.entries)).toHaveLength(26);
     expect(pages.flatMap((page) => page.entries).every((entry) => !entry.href.includes("shell="))).toBe(true);
     for (const page of pages) {
       window.history.replaceState(null, "", `/settings/${page.id}?shell=cockpit`);
@@ -519,11 +556,11 @@ describe("Settings section tabs", () => {
       );
     }
     expect(selectedSettingsSection(pages.find((page) => page.id === "safety")!, "safety", "approval-mode")).toBe(
-      "tools",
+      "approvals",
     );
     expect(
       selectedSettingsSection(pages.find((page) => page.id === "safety")!, "safety", "filesystem-write-roots"),
-    ).toBe("tools");
+    ).toBe("errands");
     expect(selectedSettingsSection(pages[0]!, "general", "application-updates")).toBe("general");
   });
 });
@@ -557,6 +594,7 @@ it.each(["/settings/unknown?shell=cockpit", "/settings/general?shell=cockpit#unk
 const BLOCK_TARGET_OWNERS: Record<string, string> = {
   "/settings/safety#permission-profile": "Permission owner",
   "/settings/safety#approval-mode": "Approval owner",
+  "/settings/safety#tool-grants": "Tool grants owner",
   "/settings/safety#filesystem-write-roots": "Filesystem write roots owner",
   "/settings/citadel#citadel-wards": "Wards owner",
 };

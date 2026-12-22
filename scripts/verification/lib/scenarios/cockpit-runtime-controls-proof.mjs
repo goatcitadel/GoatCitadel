@@ -51,6 +51,8 @@ export async function runCockpitRuntimeControlsProof({ context, browser, stack, 
         await daemon.getByText("Start, stop and restart remain with the external process owner.", { exact: false }).waitFor();
         assert.equal(await daemon.getByRole("button").count(), 1, "Daemon diagnostics exposed unsupported process actions.");
         assert.deepEqual(writes, []);
+        const openVoice = () => page.getByRole("tab", { name: "Voice", exact: true }).click();
+        await openVoice();
         await voice.getByRole("button", { name: "Install starter model", exact: true }).click();
         const review = page.getByRole("dialog", { name: "Change the local voice runtime?", exact: true });
         await review.waitFor();
@@ -84,8 +86,10 @@ export async function runCockpitRuntimeControlsProof({ context, browser, stack, 
         const pages = page.getByRole("navigation", { name: "Settings pages", exact: true });
         await pages.getByRole("link", { name: "General", exact: true }).click();
         await pages.getByRole("link", { name: "Advanced", exact: true }).click();
+        await openVoice();
         await voice.getByRole("alert").filter({ hasText: "outcome is uncertain" }).waitFor();
         assert.equal(await voice.getByRole("button", { name: "Install starter model", exact: true }).isDisabled(), true);
+        await page.getByRole("tab", { name: "Server", exact: true }).click();
         await page.getByRole("link", { name: "Voice and runtime diagnostics", exact: true }).click();
         await page.waitForFunction(() => document.documentElement.dataset.shell === "classic");
         await page.getByRole("button", { name: "Voice setup", exact: true }).click();

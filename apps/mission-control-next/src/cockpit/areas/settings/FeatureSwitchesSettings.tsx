@@ -1,11 +1,12 @@
 import { FeaturePreferenceReviewControl } from "./FeaturePreferenceReviewControl";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { ChangePlanRecord } from "@goatcitadel/contracts";
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/client";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { Button } from "../../ui/Button";
+import { DisclosureSummary } from "../../ui/DisclosureSummary";
 import { GovernedSwitchRow } from "./GovernedSwitchRow";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 import {
@@ -14,56 +15,59 @@ import {
   isFeatureSwitchHash,
   type FeatureSwitchDefinition,
 } from "./feature-switches";
+import { COMMON_FEATURE_GROUPS, LESS_COMMON_FEATURES } from "./feature-switch-groups";
 
-/** The Features section of Settings › Advanced: installation-wide features and governed upgrade decisions. */
-export function FeatureSwitchesSettings() {
+/**
+ * Brings the switch a "Turn it on" link names into view, once per link and only after the settings read has filled the
+ * rows, so nothing above it moves afterwards. Returns the row to mark for the cockpit's page scroller, which would
+ * otherwise put a page back to its earlier position.
+ */
+function useLinkedSwitch(rowsFilled: boolean): string | undefined {
   const { hash } = useCockpitRoute();
-  // A "Turn it on" link from another screen arrives at the top of Advanced; bring its switch into view. The sections
-  // above it fill in after this one mounts and push it down, so it is aligned again until the operator scrolls.
+  const id = hash.replace(/^#/u, "");
+  // The section's own address is the top of the page, where a page already opens.
+  const linked = id !== FEATURE_SWITCHES_ANCHOR && isFeatureSwitchHash(id) ? id : undefined;
+  const aligned = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const id = hash.replace(/^#/u, "");
-    if (!isFeatureSwitchHash(id)) return;
-    const align = () => document.getElementById(id)?.scrollIntoView?.({ block: "start" });
-    let operatorScrolled = false;
-    const stop = () => {
-      operatorScrolled = true;
-    };
-    const events = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
-    for (const name of events) window.addEventListener(name, stop, { passive: true });
-    const frame = requestAnimationFrame(align);
-    const timers = [300, 800, 1600, 3000].map((ms) =>
-      window.setTimeout(() => {
-        if (!operatorScrolled) align();
-      }, ms),
-    );
-    return () => {
-      cancelAnimationFrame(frame);
-      for (const timer of timers) window.clearTimeout(timer);
-      for (const name of events) window.removeEventListener(name, stop);
-    };
-  }, [hash]);
+    if (!linked) aligned.current = undefined;
+    if (!linked || !rowsFilled || aligned.current === linked) return;
+    aligned.current = linked;
+    const row = document.getElementById(linked);
+    // A link to one of the less common features opens the group that holds it.
+    const group = row?.closest("details");
+    if (group) group.open = true;
+    row?.scrollIntoView?.({ block: "start" });
+  }, [linked, rowsFilled]);
+  return rowsFilled ? linked : undefined;
+}
+
+/** Settings › Advanced › Features: installation-wide features and governed upgrade decisions. */
+export function FeatureSwitchesSettings() {
   const settings = useQuery({
     queryKey: ["system", "settings-feature-switches"],
     queryFn: fetchSettings,
     refetchInterval: 60_000,
   });
+  const linked = useLinkedSwitch(settings.data !== undefined || settings.isError);
+  const rows = (features: readonly FeatureSwitchDefinition[]) =>
+    features.map((definition) => (
+      <FeatureSwitchControl key={definition.flag} definition={definition} settings={settings} />
+    ));
   return (
     <section
       id={FEATURE_SWITCHES_ANCHOR}
       aria-labelledby="feature-switches-title"
-      className="mt-4 border-t border-line-subtle pt-4"
+      data-cockpit-scroll-target={linked}
+      className="mt-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 id="feature-switches-title" className="text-md font-semibold text-fg">
-            Features
-          </h3>
-          <p className="mt-1 text-sm text-fg-secondary">
-            Each switch turns a feature on or off for the whole installation as soon as you flip it. GoatCitadel asks
-            for your approval first, unless you&apos;ve chosen to apply Settings changes without asking.
-          </p>
-        </div>
-      </div>
+      {/* The selected tab already names this section on screen. */}
+      <h3 id="feature-switches-title" className="sr-only">
+        Features
+      </h3>
+      <p className="max-w-2xl text-sm text-fg-secondary">
+        Each switch turns a feature on or off for the whole installation as soon as you flip it. GoatCitadel asks for
+        your approval first, unless you&apos;ve chosen to apply Settings changes without asking.
+      </p>
       {settings.isError ||
       (settings.data && FEATURE_SWITCHES.some((item) => typeof settings.data.features?.[item.flag] !== "boolean")) ? (
         <Button size="sm" className="mt-3" disabled={settings.isFetching} onClick={() => void settings.refetch()}>
@@ -73,9 +77,24 @@ export function FeatureSwitchesSettings() {
       {settings.data?.featurePreferences?.upgradeReview.length ? (
         <FeaturePreferenceReviewControl settings={settings} flags={settings.data.featurePreferences.upgradeReview} />
       ) : null}
-      {FEATURE_SWITCHES.map((definition) => (
-        <FeatureSwitchControl key={definition.flag} definition={definition} settings={settings} />
+      {COMMON_FEATURE_GROUPS.map((group) => (
+        <section
+          key={group.id}
+          aria-labelledby={`feature-group-${group.id}`}
+          className="mt-4 border-t border-line-subtle pt-4"
+        >
+          <h3 id={`feature-group-${group.id}`} className="text-md font-semibold text-fg">
+            {group.label}
+          </h3>
+          {rows(group.features)}
+        </section>
       ))}
+      <details className="mt-4 border-t border-line-subtle pt-4">
+        <DisclosureSummary className="cursor-pointer text-md font-semibold text-fg">
+          Less common features ({LESS_COMMON_FEATURES.length})
+        </DisclosureSummary>
+        {rows(LESS_COMMON_FEATURES)}
+      </details>
     </section>
   );
 }
