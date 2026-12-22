@@ -416,6 +416,7 @@ export class MemoryContextService {
     }
 
     try {
+      throwIfMemoryContextAborted(input.signal);
       if (skipPerCallCliDistiller) throw new MemoryDistillerSkippedError();
       if (verbatim && !distillerConfigured) throw new MemoryDistillerSkippedError(MEMORY_DISTILLER_NOT_NEEDED_REASON);
       const attribution = createUtilityModelUsageAttribution({

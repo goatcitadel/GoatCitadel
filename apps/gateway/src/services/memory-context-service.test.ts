@@ -833,6 +833,10 @@ describe("MemoryContextService", () => {
             event("recent-1", "Alpha needs a new logo."),
             event("recent-2", "Alpha also needs a slogan."),
             event("recent-3", "Alpha needs a budget too.", true),
+            event("recent-4", "Skip the Alpha video."),
+            // Short replies the request does not carry, although their letters appear in it.
+            event("short-1", "Alpha"),
+            event("short-2", "Alpha needs a"),
           ],
         },
       }) as never,
@@ -849,13 +853,14 @@ describe("MemoryContextService", () => {
       maxContextTokens: 1400,
       textAlreadySent: [
         "Alpha needs a new logo.",
-        "[12:04] Alpha also needs a slogan.",
+        "Alpha also needs a slogan.\n\nAttached file context (from uploaded attachments):\n- brief.txt (text/plain, 12 bytes)",
         "Alpha needs a budget too.",
+        "[Steer] Skip the Alpha video.",
         "What did we decide about Alpha?",
       ],
     });
 
-    expect(pack.citations.map((citation) => citation.sourceRef)).toEqual(["old"]);
+    expect(pack.citations.map((citation) => citation.sourceRef).sort()).toEqual(["old", "short-1", "short-2"]);
     expect(pack.contextText).toContain("- The Alpha launch moved to March.");
   });
 
@@ -2362,6 +2367,36 @@ describe("MemoryContextService", () => {
 
     await expect(pending).rejects.toThrow("operator cancelled memory retrieval");
     expect(providerSignal?.aborted).toBe(true);
+    expect(storage.memoryQmdRuns.records).toEqual([]);
+  });
+
+  it("stops a cancelled request that would not have needed a distiller, without writing fallback evidence", async () => {
+    const rootDir = await createWorkspaceRoot();
+    await fs.mkdir(path.join(rootDir, "workspace", "memory"), { recursive: true });
+    await fs.writeFile(path.join(rootDir, "workspace", "memory", "abort.md"), "Abort-sensitive memory fact.", "utf8");
+    const controller = new AbortController();
+    const storage = createStorage();
+    const findCached = storage.memoryContexts.findFreshByCacheKey;
+    storage.memoryContexts.findFreshByCacheKey = ((...args: Parameters<typeof findCached>) => {
+      controller.abort(new Error("operator cancelled during the cache lookup"));
+      return findCached(...args);
+    }) as typeof findCached;
+    const service = new MemoryContextService(
+      storage as never,
+      createLlmService() as never,
+      createConfig(rootDir) as never,
+      vi.fn(),
+    );
+
+    await expect(
+      service.compose({
+        scope: "chat",
+        prompt: "Use abort-sensitive memory fact.",
+        sessionId: "session-1",
+        workspace: "memory",
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("operator cancelled during the cache lookup");
     expect(storage.memoryQmdRuns.records).toEqual([]);
   });
 
