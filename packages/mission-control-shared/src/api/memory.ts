@@ -52,6 +52,7 @@ import type {
   ToolInvokeResult,
   TraceMemoryCandidateInput,
   TraceMemoryCandidateDecisionInput,
+  TraceMemoryCandidatePromoteInput,
   TraceMemoryCandidateEditInput,
   MemoryTraceReconciliationPreview,
   TraceMemoryCandidateRecord,
@@ -341,7 +342,7 @@ export function editTraceMemoryCandidate(candidateId: string, input: TraceMemory
 
 export async function promoteTraceMemoryCandidate(
   candidateId: string,
-  review: TraceMemoryCandidateDecisionInput,
+  review: TraceMemoryCandidatePromoteInput,
 ): Promise<MemoryLearningRecord> {
   if (!review.expectedReviewHash) throw new Error("Refresh the memory proposal before deciding.");
   return request<MemoryLearningRecord>(`/api/v1/memory/trace-candidates/${encodeURIComponent(candidateId)}/promote`, {

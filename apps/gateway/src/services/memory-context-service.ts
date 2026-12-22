@@ -18,6 +18,7 @@ import {
   collectMemoryCandidates,
   composeDistilledContext,
   composeFallbackContext,
+  composeVerbatimContext,
   isTrivialRecallPrompt,
   rankMemoryCandidates,
   selectMemoryCandidatesForDistillation,
@@ -33,6 +34,7 @@ import type { GatewayRuntimeConfig } from "../config.js";
 import { LlmService } from "./llm-service.js";
 import {
   isImplicitPerCallCliDistiller,
+  MEMORY_DISTILLER_NOT_NEEDED_REASON,
   MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON,
   MemoryDistillerSkippedError,
 } from "./memory-distiller-route.js";
@@ -303,6 +305,8 @@ export class MemoryContextService {
       queryEmbedding,
     });
 
+    const verbatim =
+      assembly.droppedCandidateCount === 0 ? composeVerbatimContext(candidates, maxContextTokens) : undefined;
     const runtime = this.llmService.getRuntimeConfig();
     const providerId = qmd.distiller.providerId ?? runtime.activeProviderId;
     const model =
@@ -411,6 +415,8 @@ export class MemoryContextService {
 
     try {
       if (skipPerCallCliDistiller) throw new MemoryDistillerSkippedError();
+      if (verbatim && !qmd.distiller.providerId && !qmd.distiller.model)
+        throw new MemoryDistillerSkippedError(MEMORY_DISTILLER_NOT_NEEDED_REASON);
       const attribution = createUtilityModelUsageAttribution({
         operationId: `memory-context:${encodeURIComponent(cacheKey)}:distill`,
         utilityKind: "memory_context_distillation",
@@ -558,7 +564,9 @@ export class MemoryContextService {
       if (isMemoryContextAbort(error, input.signal)) {
         throw error instanceof Error ? error : new Error("memory context composition aborted");
       }
-      const fallback = composeFallbackContext(candidates, maxContextTokens);
+      const fallback =
+        (error instanceof MemoryDistillerSkippedError ? verbatim : undefined) ??
+        composeFallbackContext(candidates, maxContextTokens);
       const candidateMap = toCandidateMap(candidates);
       const citations = enrichMemoryCitations(fallback.citations, relationScope, candidateMap);
       const message = truncate((error as Error).message, 500);

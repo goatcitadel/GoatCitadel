@@ -75,6 +75,8 @@ export interface MemoryContextComposeRequest {
   maxContextTokens?: number;
   forceRefresh?: boolean;
   queryEmbedding?: number[];
+  /** Text the model already receives with this request. Conversation events that only repeat it are left out. */
+  textAlreadySent?: string[];
 }
 
 export interface MemoryContextAssemblyReport {
@@ -651,7 +653,14 @@ export interface TraceMemoryCandidateRecord extends TraceMemoryCandidateInput {
   reviewHash?: string;
   editEligibility?: { allowed: boolean; reason?: string };
   /** Owner-projected review guidance; apply still rechecks source, target and policy. */
-  promotionEligibility?: { allowed: boolean; reason?: string };
+  promotionEligibility?: {
+    allowed: boolean;
+    reason?: string;
+    /** The saved lesson this one takes over from. Saving must name it in `resolution`. */
+    replaces?: { learningId: string; insight: string; sourceHash: string };
+    /** Saving needs a `resolution`: the lesson to replace, or that this is a new one. */
+    needsChoice?: boolean;
+  };
   candidateId: string;
   workspaceId: string;
   candidateType: TraceMemoryCandidateType;
@@ -667,9 +676,16 @@ export interface TraceMemoryCandidateRecord extends TraceMemoryCandidateInput {
   updatedAt: string;
 }
 
+export type TraceMemoryCandidateResolution =
+  | { kind: "new" }
+  | { kind: "replace"; learningId: string; expectedSourceHash: string };
+
 export interface TraceMemoryCandidateDecisionInput {
   workspaceId: string;
   expectedReviewHash: string;
+}
+export interface TraceMemoryCandidatePromoteInput extends TraceMemoryCandidateDecisionInput {
+  resolution?: TraceMemoryCandidateResolution;
 }
 export interface TraceMemoryCandidateEditInput extends TraceMemoryCandidateDecisionInput {
   proposedInsight: string;

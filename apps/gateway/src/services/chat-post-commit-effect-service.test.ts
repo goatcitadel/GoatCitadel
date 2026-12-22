@@ -57,6 +57,28 @@ describe("ChatPostCommitEffectService D3 authority and safe disposition", () => 
     expect(extractTurnMemoryFacts).not.toHaveBeenCalled();
     expect(suggestTurnSkill).not.toHaveBeenCalled();
   });
+  it("keeps a turn for later when only today's paid allowance is used up", async () => {
+    const storage = createStorage();
+    seedEffectRun(storage, "effect-allowance-used", "background_review", "worker-current");
+    const enqueueLearningReview = vi.fn(async () => ({
+      jobId: `blj-${"a".repeat(40)}`,
+      disposition: "queued" as const,
+    }));
+    const service = createService(storage, {
+      authority: authorityHarness([], { readDurableRunVersion: (id) => storage.durableRuns.getRun(id).version }).port,
+      enqueueLearningReview,
+      resolveBackgroundLearningReadiness: async () => ({
+        ...readyLearning(),
+        budget: { state: "blocked", reasonCode: "background_budget_exhausted" },
+        canExtractMemory: false,
+        canDraftSkill: false,
+      }),
+    });
+    expect(await service.execute(backgroundInput(), context("effect-allowance-used", "worker-current"))).toMatchObject({
+      status: "queued",
+    });
+    expect(enqueueLearningReview).toHaveBeenCalledTimes(1);
+  });
   it("skips_all_model_calls_when_no_learning_destination_is_ready and does_not_advance_due_counter_while_disabled", async () => {
     const storage = createStorage();
     seedEffectRun(storage, "effect-no-destination", "background_review", "worker-current");

@@ -26,6 +26,7 @@ function fixture() {
   const records = new Map<string, ModelUsageEventRecord>();
   const settings = new Map<string, { key: string; value: unknown; updatedAt: string }>();
   let now = new Date("2026-11-20T23:59:00.000Z");
+  const installation = { costUsd: 1, costComplete: true };
   const guardByCall = new Map<() => Promise<unknown>, LlmDispatchGuard>();
   const storage = {
     systemSettings: {
@@ -39,8 +40,11 @@ function fixture() {
     },
     modelUsageEvents: { findByEventId: async (eventId: string) => records.get(eventId) },
     costLedger: {
-      summary: async () => [{ costUsd: 1 }],
-      usageAvailability: async () => ({ totalAgentEvents: 1, metricAvailability: { costUsd: { complete: true } } }),
+      summary: async () => [{ costUsd: installation.costUsd }],
+      usageAvailability: async () => ({
+        totalAgentEvents: 1,
+        metricAvailability: { costUsd: { complete: installation.costComplete } },
+      }),
     },
   } as unknown as Pick<AsyncStorage, "systemSettings" | "modelUsageEvents" | "costLedger">;
   const bookkeepingFailures: [string, unknown][] = [];
@@ -56,6 +60,7 @@ function fixture() {
   });
   return {
     budget,
+    installation,
     bookkeepingFailures,
     guardFor: (operation: () => Promise<unknown>) => guardByCall.get(operation)!,
     advance: (value: string) => {
@@ -102,6 +107,20 @@ describe("automatic background dispatch budget", () => {
       reason: expect.objectContaining({ reason: "background_budget_exhausted" }),
     });
     expect(await f.budget.snapshot()).toMatchObject({ pendingCount: 1, spentUsd: 0, reservedUsd: 0.14 });
+  });
+
+  it("keeps working within its own allowance when another call that day has no known cost", async () => {
+    const f = fixture();
+    f.installation.costComplete = false;
+    await f.run("learning");
+    expect(await f.budget.snapshot()).toMatchObject({ reservedUsd: 0.14 });
+    await expect(f.run("heartbeat")).rejects.toMatchObject({ reason: "background_budget_exhausted" });
+  });
+
+  it("still stops at the installation total when some costs are unknown", async () => {
+    const f = fixture();
+    Object.assign(f.installation, { costUsd: 49.95, costComplete: false });
+    await expect(f.run("learning")).rejects.toMatchObject({ reason: "installation_budget_exhausted" });
   });
 
   it("settles usage on its dispatch day when completion crosses midnight", async () => {

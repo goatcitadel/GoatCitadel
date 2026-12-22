@@ -1,5 +1,7 @@
 import { expect, it, vi } from "vitest";
 import {
+  BackgroundLearningReadinessRuntime,
+  learningCanWait,
   resolveBackgroundLearningReadiness,
   type BackgroundLearningReadinessDeps,
 } from "./background-learning-readiness.js";
@@ -76,4 +78,86 @@ it("rechecks readiness after configuration changes and selects only available de
     source: { state: "blocked" },
     canDraftSkill: false,
   });
+});
+
+type RuntimeDeps = ConstructorParameters<typeof BackgroundLearningReadinessRuntime>[0];
+function runtime(input: {
+  model: { providerId: string; model: string };
+  installationCostKnown?: boolean;
+  allowance?: { limitUsd: number; spentUsd: number };
+  sessionTokensKnown?: boolean;
+}) {
+  const known = { complete: input.sessionTokensKnown ?? true };
+  return new BackgroundLearningReadinessRuntime({
+    storage: {
+      chatSessionPrefs: { get: async () => ({ memoryMode: "auto" }) },
+      sessions: { getBySessionId: async () => ({ kind: "dm" }) },
+      chatSessionMeta: { get: async () => ({ workspaceId: "A", origin: "operator", lifecycleStatus: "active" }) },
+      costLedger: {
+        summary: async () => [{ costUsd: 1 }],
+        usageAvailability: async () => ({
+          totalAgentEvents: 3,
+          metricAvailability: { costUsd: { complete: input.installationCostKnown ?? true } },
+        }),
+      },
+      modelUsageEvents: {
+        list: async () => ({
+          summary: {
+            attemptCount: 1,
+            uncertainDispatchCount: 0,
+            inputTokens: 100,
+            outputTokens: 100,
+            metricAvailability: { inputTokens: known, outputTokens: known },
+          },
+        }),
+      },
+      backgroundLearningJobs: {
+        readBudgetSnapshot: async () => ({ spentCostUsd: 0, reservedCostUsd: 0, unsettledOperations: 0 }),
+      },
+    } as unknown as RuntimeDeps["storage"],
+    readFeatureFlags: async () => ({
+      autonomyV1Disabled: false,
+      memoryLifecycleAdminV1Enabled: true,
+      backgroundSkillDraftsV1Enabled: true,
+      memoryMaintenanceV1Enabled: false,
+    }),
+    memoryEnabled: () => true,
+    readBudgets: () => ({ dailyUsdHardCap: 50, sessionTokenHardCap: 1_000_000 }),
+    readAutomaticBudget: async () => ({
+      utcDay: "2026-12-22",
+      reservedUsd: 0,
+      pendingCount: 0,
+      ...(input.allowance ?? { limitUsd: 0.25, spentUsd: 0 }),
+    }),
+    resolveModel: async () => input.model,
+    isReplayScratchSession: async () => false,
+  });
+}
+const LOCAL = { providerId: "llamacpp", model: "local" };
+const PRICED = { providerId: "openai", model: "gpt-4.1-mini" };
+const chat = { workspaceId: "A", sessionId: "s" };
+
+it.each([
+  ["a free local model", LOCAL],
+  ["a priced model", PRICED],
+])("keeps learning with %s after another call that day had no known cost", async (_label, model) => {
+  expect(await runtime({ model, installationCostKnown: false }).resolve(chat)).toMatchObject({
+    budget: { state: "ready" },
+    canExtractMemory: true,
+    canDraftSkill: true,
+  });
+});
+it("still needs known token use for the chat's own token limit", async () => {
+  expect((await runtime({ model: LOCAL, sessionTokensKnown: false }).resolve(chat)).budget).toEqual({
+    state: "blocked",
+    reasonCode: "usage_unknown",
+  });
+});
+it("tells an allowance that is used up for today from one that can never cover a review", async () => {
+  const usedUp = await runtime({ model: PRICED, allowance: { limitUsd: 0.25, spentUsd: 0.25 } }).resolve(chat);
+  expect(usedUp.budget).toEqual({ state: "blocked", reasonCode: "background_budget_exhausted" });
+  expect(learningCanWait(usedUp)).toBe(true);
+  const none = await runtime({ model: PRICED, allowance: { limitUsd: 0, spentUsd: 0 } }).resolve(chat);
+  expect(none.budget).toEqual({ state: "blocked", reasonCode: "budget_exhausted" });
+  expect(learningCanWait(none)).toBe(false);
 });

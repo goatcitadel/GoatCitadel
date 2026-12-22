@@ -4,7 +4,11 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TraceMemoryCandidateRecord } from "@goatcitadel/contracts";
-import { fetchTraceMemoryCandidates } from "@goatcitadel/mission-control-shared/api/memory";
+import {
+  fetchTraceMemoryCandidate,
+  fetchTraceMemoryCandidates,
+  promoteTraceMemoryCandidate,
+} from "@goatcitadel/mission-control-shared/api/memory";
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/settings";
 import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { LibraryMemoryProposals } from "./LibraryMemoryProposals";
@@ -81,6 +85,45 @@ it("labels proposal status, source and reference count in plain words", async ()
   expect(container.textContent).toContain("Proposed by an agent · 1 source reference");
   expect(container.textContent).not.toContain("agent_proposed");
   expect(container.textContent).not.toContain("No proposals waiting for review.");
+});
+
+it("shows the saved lesson a proposal replaces and names it when it is saved", async () => {
+  const replacing = {
+    ...proposal,
+    reviewHash: "a".repeat(64),
+    promotionEligibility: {
+      allowed: true,
+      replaces: { learningId: "lesson-1", insight: "Prefers long status updates", sourceHash: "b".repeat(64) },
+    },
+  };
+  vi.mocked(fetchTraceMemoryCandidates).mockResolvedValue({ items: [replacing] } as unknown as Awaited<
+    ReturnType<typeof fetchTraceMemoryCandidates>
+  >);
+  vi.mocked(fetchTraceMemoryCandidate).mockResolvedValue(replacing);
+  vi.mocked(promoteTraceMemoryCandidate).mockResolvedValue({
+    workspaceId: "one",
+    status: "trusted",
+    insight: replacing.proposedInsight,
+    sourceRefs: replacing.sourceRefs,
+  } as unknown as Awaited<ReturnType<typeof promoteTraceMemoryCandidate>>);
+  await render();
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Replaces the saved lesson: Prefers long status updates"),
+  );
+  const press = async (label: string) => {
+    const find = () => [...document.body.querySelectorAll("button")].find((entry) => entry.textContent === label);
+    await vi.waitFor(() => expect(find()?.disabled).toBe(false));
+    await act(async () => find()!.click());
+  };
+  await press("Review promotion");
+  await press("Confirm memory promotion");
+  await vi.waitFor(() =>
+    expect(promoteTraceMemoryCandidate).toHaveBeenCalledWith("cand-1", {
+      workspaceId: "one",
+      expectedReviewHash: "a".repeat(64),
+      resolution: { kind: "replace", learningId: "lesson-1", expectedSourceHash: "b".repeat(64) },
+    }),
+  );
 });
 
 it("says memory administration is turned off and links to its switch when proposals are refused for that reason", async () => {

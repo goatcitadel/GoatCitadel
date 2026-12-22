@@ -11,6 +11,7 @@ import { validateGovernedMemoryPlan, prepareGovernedMemoryPlan } from "./governe
 import type {
   GovernedMemoryMaintenancePlan,
   TraceMemoryCandidateDecisionInput,
+  TraceMemoryCandidatePromoteInput,
   TraceMemoryCandidateEditInput,
   MemoryTraceReconciliationPreview,
 } from "@goatcitadel/contracts";
@@ -120,7 +121,7 @@ import type { AsyncGatewaySqlRepository, AsyncStorage } from "@goatcitadel/stora
 import { normalizeMemoryClaim } from "@goatcitadel/contracts";
 import type { MemorySourceInput } from "@goatcitadel/memory-core";
 import { logger } from "@goatcitadel/gateway-core";
-import { identifyReviewMemoryProperty } from "./memory-intent-service.js";
+import { claimForRewordedLesson, identifyReviewMemoryProperty } from "./memory-intent-service.js";
 import type {
   MemoryCorpusSearchRequest,
   MemoryCorpusSearchResult,
@@ -158,6 +159,12 @@ import type { EvidenceEnvelopeService } from "./evidence-envelope-service.js";
 import { buildMemoryActionLedgerEntry } from "./memory-action-ledger.js";
 import { MemoryWriteGateService } from "./memory-write-gate-service.js";
 import { matchesMemoryWorkspaceScope } from "./memory-lifecycle-policy.js";
+import {
+  isNaturalMemoryIntent,
+  resolveReplacementTarget,
+  withReplacementChoice,
+  type ReplacementTarget,
+} from "./memory-proposal-target.js";
 import {
   buildMemoryItemApprovalStateMaterial,
   buildMemoryItemsApprovalStateMaterial,
@@ -1158,7 +1165,7 @@ export class MemoryLifecycleService {
           ...input,
           workspaceId: previous.workspaceId,
           key: input.key || previous.key,
-          claim: input.claim ?? previous.claim,
+          claim: input.claim ?? claimForRewordedLesson(previous.claim, input.insight),
         },
         actorId,
         "trusted",
@@ -3408,7 +3415,7 @@ export class MemoryLifecycleService {
     if (normalizeStructuredWorkspaceId(candidate.workspaceId) !== normalizeStructuredWorkspaceId(workspaceId)) {
       throw new NotFoundError({ entity: "memory_trace_candidate", id: candidateId });
     }
-    return candidate;
+    return await withReplacementChoice(candidate, this.deps.learnings);
   }
 
   public async listTraceMemoryCandidates(
@@ -3439,7 +3446,12 @@ export class MemoryLifecycleService {
     `,
       )
       .all<TraceMemoryCandidateRow>(params);
-    return rows.map((row) => mapTraceMemoryCandidateRow(this.deps.admin, row));
+    return await this.readTraceCandidateRows(rows);
+  }
+
+  private async readTraceCandidateRows(rows: TraceMemoryCandidateRow[]): Promise<TraceMemoryCandidateRecord[]> {
+    const candidates = rows.map((row) => mapTraceMemoryCandidateRow(this.deps.admin, row));
+    return await Promise.all(candidates.map((item) => withReplacementChoice(item, this.deps.learnings)));
   }
 
   public async listTraceMemoryCandidatesForTurn(input: {
@@ -3474,7 +3486,7 @@ export class MemoryLifecycleService {
         assistantMessageId: input.messageIds[1] ?? "",
       });
     return {
-      items: rows.slice(0, 50).map((row) => mapTraceMemoryCandidateRow(this.deps.admin, row)),
+      items: await this.readTraceCandidateRows(rows.slice(0, 50)),
       truncated: rows.length > 50,
     };
   }
@@ -3826,7 +3838,7 @@ export class MemoryLifecycleService {
   public async promoteTraceMemoryCandidate(
     candidateId: string,
     actorId = "operator",
-    review?: TraceMemoryCandidateDecisionInput,
+    review?: TraceMemoryCandidatePromoteInput,
   ): Promise<MemoryLearningRecord> {
     await this.requireAdminSchema("trace_candidates");
     const candidate = await this.requireTraceMemoryCandidate(candidateId);
@@ -3870,23 +3882,12 @@ export class MemoryLifecycleService {
       const isNaturalIntent = isNaturalMemoryIntent(intentKind);
       let naturalClaim =
         isNaturalIntent && current.metadata?.claim ? normalizeMemoryClaim(current.metadata.claim as never) : undefined;
-      let supersedeTarget: { learningId: string; expectedSourceHash: string } | undefined;
+      let supersedeTarget: ReplacementTarget | undefined;
       if (isNaturalIntent) {
         await this.requireCurrentNaturalSource(current);
-        if (intentKind === "correction") {
-          const target = current.metadata?.correctionTarget as
-            | { sourceRef?: unknown; expectedSourceHash?: unknown }
-            | undefined;
-          if (
-            !naturalClaim ||
-            typeof target?.sourceRef !== "string" ||
-            typeof target.expectedSourceHash !== "string" ||
-            !/^[a-f0-9]{64}$/u.test(target.expectedSourceHash)
-          ) {
-            throw new ConflictError({ message: "Choose the exact saved preference this correction should replace." });
-          }
-          supersedeTarget = { learningId: target.sourceRef, expectedSourceHash: target.expectedSourceHash };
-        }
+        supersedeTarget = await resolveReplacementTarget(current, review?.resolution, this.deps.learnings);
+      } else if (review?.resolution) {
+        throw new ValidationError({ message: "This proposal does not replace a saved lesson you choose." });
       }
       let promotedSourceRefs = current.sourceRefs;
       if (current.metadata?.governedMemoryPlan) {
@@ -3921,7 +3922,7 @@ export class MemoryLifecycleService {
       }
       const key =
         readRecordString(current.metadata ?? {}, "key") ?? `trace.${current.candidateType}.${current.candidateId}`;
-      return await this.insertMemoryLearning(
+      const saved = await this.insertMemoryLearning(
         {
           workspaceId: current.workspaceId,
           key,
@@ -3936,6 +3937,12 @@ export class MemoryLifecycleService {
         "trusted",
         { learningId, publication: "deferred", ...(supersedeTarget ? { supersedeTarget } : {}) },
       );
+      // A second answer to the same question is stored unsaved; rolling back keeps the proposal open instead.
+      if (saved.status !== "trusted")
+        throw new ConflictError({
+          message: "Another lesson already answers this. Refresh and choose what to replace.",
+        });
+      return saved;
     });
     await this.publishMemoryLearningCreated(learning);
     await this.publishMemorySignal("system", "memory", {
@@ -5071,7 +5078,7 @@ function mapTraceMemoryCandidateRow(
       ? "This proposal has already been reviewed."
       : ((metadata.governedMemoryPlan as GovernedMemoryMaintenancePlan | undefined)?.clarificationRequired ??
         (metadata.memoryIntent === "correction" && !targetBound
-          ? "Which saved preference should this replace? Name the preference in Chat to prepare a fresh correction."
+          ? "Which saved preference should this replace?"
           : undefined));
   return {
     reviewHash: createHash("sha256").update(canonicalJsonString(row)).digest("hex"),
@@ -5787,10 +5794,6 @@ function normalizeTraceCandidateType(value: string | undefined): TraceMemoryCand
 
 function normalizeTraceCandidateStatus(value: string | undefined): TraceMemoryCandidateStatus {
   return value === "rejected" || value === "promoted" ? value : "proposed";
-}
-
-function isNaturalMemoryIntent(value: unknown): boolean {
-  return ["explicit_save", "correction", "inferred_candidate"].includes(String(value));
 }
 
 function normalizeTraceCandidateAuthority(value: string | undefined): TraceMemoryCandidateAuthority {

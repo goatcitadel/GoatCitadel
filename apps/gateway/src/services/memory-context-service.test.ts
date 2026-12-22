@@ -20,7 +20,10 @@ import { createAssistantReadinessForGateway } from "./assistant-readiness-compos
 import { MemoryContextService } from "./memory-context-service.js";
 import { applyMemoryEmbeddingsRuntime, setMemoryEmbeddingsReindexSource } from "./memory-embeddings-runtime.js";
 import { BISCUIT_RECALL_PAIR, createRecallQualityFixtureEmbedder } from "./memory-recall-quality.fixture.js";
-import { MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON } from "./memory-distiller-route.js";
+import {
+  MEMORY_DISTILLER_NOT_NEEDED_REASON,
+  MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON,
+} from "./memory-distiller-route.js";
 import { matchesMemoryWorkspaceScope } from "./memory-lifecycle-policy.js";
 
 // P0-#3: the ranker only counts the embedding signal when a real embedding
@@ -150,7 +153,7 @@ describe("MemoryContextService", () => {
       const service = new MemoryContextService(
         storage as never,
         llm as never,
-        createConfig(await createWorkspaceRoot()) as never,
+        createConfig(await createWorkspaceRoot(), { distillerProviderId: "openai" }) as never,
         vi.fn(),
         undefined,
         undefined,
@@ -771,12 +774,94 @@ describe("MemoryContextService", () => {
     expect(pack.contextText).toContain("Alpha diagnostics");
   });
 
+  it("gives the model saved memory as written when it already fits, without another model call first", async () => {
+    const rootDir = await createWorkspaceRoot();
+    const details = "Alpha gateway releases go out on Thursdays after the evidence check. ".repeat(6).trim();
+    const llmService = createLlmService();
+    const service = new MemoryContextService(
+      createStorage({
+        memoryItems: Array.from({ length: 8 }, (_, index) => ({
+          itemId: `note-${index}`,
+          namespace: "notes",
+          title: `Alpha note ${index}`,
+          content: index === 0 ? details : `Alpha gateway fact ${index}.`,
+          metadata: {},
+          status: "active",
+          pinned: false,
+          workspaceId: "default",
+          createdAt: "2026-05-15T00:00:00.000Z",
+          updatedAt: "2026-05-15T00:00:00.000Z",
+        })) as MemoryItemRecord[],
+      }) as never,
+      llmService as never,
+      createConfig(rootDir) as never,
+      vi.fn(),
+    );
+
+    const pack = await service.compose({
+      scope: "chat",
+      prompt: "When do Alpha gateway releases go out?",
+      sessionId: "session-fits",
+      workspace: "memory",
+      maxContextTokens: 1400,
+    });
+
+    expect(llmService.chatCompletions).not.toHaveBeenCalled();
+    expect(pack.quality).toMatchObject({ status: "fallback", reason: MEMORY_DISTILLER_NOT_NEEDED_REASON });
+    // Nothing is cut to a snippet or left out.
+    expect(pack.contextText).toContain(details);
+    for (let index = 1; index < 8; index += 1) expect(pack.contextText).toContain(`Alpha gateway fact ${index}.`);
+    expect(pack.citations).toHaveLength(8);
+  });
+
+  it("leaves out conversation text the model already has, and keeps the rest", async () => {
+    const rootDir = await createWorkspaceRoot();
+    const event = (eventId: string, content: string): TranscriptEvent =>
+      ({
+        eventId,
+        sessionId: "session-long",
+        timestamp: "2026-05-15T00:00:00.000Z",
+        type: "message.user",
+        payload: { content },
+      }) as unknown as TranscriptEvent;
+    const service = new MemoryContextService(
+      createStorage({
+        transcripts: {
+          "session-long": [
+            event("old", "The Alpha launch moved to March."),
+            event("recent-1", "Alpha needs a new logo."),
+            event("recent-2", "Alpha also needs a slogan."),
+          ],
+        },
+      }) as never,
+      createLlmService() as never,
+      createConfig(rootDir) as never,
+      vi.fn(),
+    );
+
+    const pack = await service.compose({
+      scope: "chat",
+      prompt: "What did we decide about Alpha?",
+      sessionId: "session-long",
+      workspace: "memory",
+      maxContextTokens: 1400,
+      textAlreadySent: [
+        "Alpha needs a new logo.",
+        "[12:04] Alpha also needs a slogan.",
+        "What did we decide about Alpha?",
+      ],
+    });
+
+    expect(pack.citations.map((citation) => citation.sourceRef)).toEqual(["old"]);
+  });
+
   it("does not serve a cached skipped-distiller context once the distiller route no longer skips", async () => {
     const rootDir = await createWorkspaceRoot();
     await fs.mkdir(path.join(rootDir, "workspace", "memory"), { recursive: true });
     await fs.writeFile(
       path.join(rootDir, "workspace", "memory", "alpha.md"),
-      "Alpha diagnostics mention gateway readiness, test evidence, and release risk.",
+      // Longer than the context budget, so an API provider still distills it.
+      "Alpha diagnostics mention gateway readiness, test evidence, and release risk. ".repeat(30),
       "utf8",
     );
     const chatCompletions = vi.fn(async () => {
@@ -928,7 +1013,7 @@ describe("MemoryContextService", () => {
     const service = new MemoryContextService(
       storage as never,
       llmService as never,
-      createConfig(rootDir) as never,
+      createConfig(rootDir, { distillerProviderId: "openai" }) as never,
       publishRealtime,
     );
     const input = {
@@ -1096,7 +1181,7 @@ describe("MemoryContextService", () => {
     const service = new MemoryContextService(
       storage as never,
       createLlmService({ chatCompletions }) as never,
-      createConfig(rootDir) as never,
+      createConfig(rootDir, { distillerProviderId: "openai" }) as never,
       vi.fn(),
     );
 
@@ -1171,7 +1256,7 @@ describe("MemoryContextService", () => {
     const service = new MemoryContextService(
       storage as never,
       createLlmService({ chatCompletions }) as never,
-      createConfig(rootDir) as never,
+      createConfig(rootDir, { distillerProviderId: "openai" }) as never,
       vi.fn(),
     );
     const input = {
@@ -1427,7 +1512,7 @@ describe("MemoryContextService", () => {
           }),
         ),
       }) as never,
-      createConfig(rootDir) as never,
+      createConfig(rootDir, { distillerProviderId: "openai" }) as never,
       vi.fn(),
     );
 
@@ -1501,7 +1586,7 @@ describe("MemoryContextService", () => {
           }),
         ),
       }) as never,
-      createConfig(rootDir) as never,
+      createConfig(rootDir, { distillerProviderId: "openai" }) as never,
       vi.fn(),
     );
 
@@ -1610,7 +1695,7 @@ describe("MemoryContextService", () => {
     const service = new MemoryContextService(
       storage as never,
       llmService as never,
-      createConfig(rootDir) as never,
+      createConfig(rootDir, { distillerProviderId: "openai" }) as never,
       vi.fn(),
     );
 
@@ -2223,7 +2308,7 @@ describe("MemoryContextService", () => {
     const service = new MemoryContextService(
       storage as never,
       llmService as never,
-      createConfig(rootDir) as never,
+      createConfig(rootDir, { distillerProviderId: "openai" }) as never,
       vi.fn(),
     );
 
@@ -2275,7 +2360,7 @@ describe("MemoryContextService", () => {
     const service = new MemoryContextService(
       storage as never,
       llmService as never,
-      createConfig(rootDir, { distillerTimeoutMs: 5 }) as never,
+      createConfig(rootDir, { distillerProviderId: "openai", distillerTimeoutMs: 5 }) as never,
       vi.fn(),
     );
 

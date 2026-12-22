@@ -5,6 +5,19 @@ import { estimateBackgroundReviewReservation } from "./background-review-service
 import type { RuntimeSettings } from "./gateway/runtime-settings.js";
 import type { BackgroundLearningDestination, BackgroundLearningReadiness } from "@goatcitadel/contracts";
 
+/** The day's paid allowance comes back at midnight UTC, so a finished turn can be queued and reviewed then. */
+const ALLOWANCE_USED_TODAY = "background_budget_exhausted";
+
+/** True when only today's used-up allowance stands between a turn and its review. */
+export function learningCanWait(readiness: BackgroundLearningReadiness): boolean {
+  return (
+    readiness.source.state === "ready" &&
+    readiness.provider.state === "ready" &&
+    readiness.budget.reasonCode === ALLOWANCE_USED_TODAY &&
+    [readiness.memory, readiness.skill].some((destination) => destination.state === "ready")
+  );
+}
+
 export interface BackgroundLearningReadinessDeps {
   readConfiguration(): Promise<{
     autonomyEnabled: boolean;
@@ -141,7 +154,7 @@ export class BackgroundLearningReadinessRuntime {
         : !model
           ? "provider_unavailable"
           : paidAllowanceUsed
-            ? "background_budget_exhausted"
+            ? ALLOWANCE_USED_TODAY
             : undefined,
     };
   }
@@ -199,9 +212,8 @@ export class BackgroundLearningReadinessRuntime {
           if (!price) return { ready: false, reasonCode: "pricing_unavailable" };
           const now = new Date().toISOString(),
             from = `${now.slice(0, 10)}T00:00:00.000Z`;
-          const [days, availability, session, reservations, automatic] = await Promise.all([
+          const [days, session, reservations, automatic] = await Promise.all([
             this.deps.storage.costLedger.summary("day", from, now),
-            this.deps.storage.costLedger.usageAvailability(from, now),
             this.deps.storage.modelUsageEvents.list({ sessionId, limit: 1 }),
             this.deps.storage.backgroundLearningJobs.readBudgetSnapshot(now),
             this.deps.readAutomaticBudget(),
@@ -210,11 +222,13 @@ export class BackgroundLearningReadinessRuntime {
             price.reservedCostUsd > 0 &&
             automatic.spentUsd + automatic.reservedUsd + price.reservedCostUsd > automatic.limitUsd
           ) {
-            return { ready: false, reasonCode: "background_budget_exhausted" };
+            const neverFits = price.reservedCostUsd > automatic.limitUsd;
+            return { ready: false, reasonCode: neverFits ? "budget_exhausted" : ALLOWANCE_USED_TODAY };
           }
           const usage = session.summary;
+          // Other calls may have no known cost (a subscription, or a model with no listed price). Learning is held to
+          // its own allowance, which is always metered, so those calls count at their known cost here.
           if (
-            (availability.totalAgentEvents > 0 && !availability.metricAvailability.costUsd.complete) ||
             usage.uncertainDispatchCount > 0 ||
             (usage.attemptCount > 0 &&
               (!usage.metricAvailability.inputTokens.complete || !usage.metricAvailability.outputTokens.complete))

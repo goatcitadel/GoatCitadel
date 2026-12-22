@@ -28,6 +28,22 @@ it("offers the exact lesson and direct save/reject without a redundant confirmat
   await act(async () => tree.root.findByProps({ "data-learning-save": true }).props.onClick());
   expect(decide).toHaveBeenCalledWith(candidate, "promote");
 });
+it("shows which saved lesson a new one replaces", async () => {
+  const replacing = {
+    ...candidate,
+    promotionEligibility: {
+      allowed: true,
+      replaces: { learningId: "old", insight: "Use quick checks", sourceHash: "b".repeat(64) },
+    },
+  };
+  await act(async () => {
+    tree = create(<ChatLearningReview candidate={replacing} onDecision={vi.fn()} />);
+  });
+  const text = JSON.stringify(tree.toJSON());
+  expect(text).toContain("Replaces the saved lesson: ");
+  expect(text).toContain("Use quick checks");
+  expect(tree.root.findByProps({ "data-learning-save": true }).props.disabled).toBe(false);
+});
 it("keeps saved, recall-ready and actually-used evidence separate", async () => {
   const receipt = {
     proposals: [],

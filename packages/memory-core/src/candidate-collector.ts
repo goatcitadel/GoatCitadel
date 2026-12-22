@@ -163,7 +163,7 @@ export function collectMemoryCandidates(
   return selected;
 }
 
-function extractTranscriptText(payload: Record<string, unknown>): string | undefined {
+export function extractTranscriptText(payload: Record<string, unknown>): string | undefined {
   const message = payload.message;
   if (typeof message === "string" && message.trim()) {
     return message.trim();
