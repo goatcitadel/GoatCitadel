@@ -311,6 +311,16 @@ describe("Settings section tabs", () => {
     expect(container.querySelector("#automatic-background-budget input")?.closest("[hidden]")).toBeNull();
     expect(container.querySelector("[data-cockpit-scroll-target]")).toBeNull();
   });
+  it.each([
+    ["/settings/safety", "filesystem-write-roots"],
+    ["/settings/tools", "filesystem-write-roots"],
+    ["/settings/advanced", "voice-runtime"],
+  ])("keeps the control %s#%s names in view while the blocks above it load", async (path, anchor) => {
+    await render(`${path}?shell=cockpit#${anchor}`);
+    expect(container.querySelector("[data-cockpit-scroll-target]")?.getAttribute("data-cockpit-scroll-target")).toBe(
+      anchor,
+    );
+  });
   // ST-09: notification routing lives beside Attention on General, so its deep link is a valid General section.
   it("accepts the notification routing deep link on General", async () => {
     await render("/settings/general?shell=cockpit#notification-routing");
@@ -391,6 +401,17 @@ describe("Settings section tabs", () => {
     expect(draft.closest("[hidden]")).not.toBeNull();
     await activate("Tool rules");
     expect(window.location.hash).toBe("#tool-grants");
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("fs.write");
+    expect(owner.unmounted).not.toHaveBeenCalled();
+  });
+  it("keeps unsaved input when a section's own link is followed by another tab", async () => {
+    await render("/settings/tools?shell=cockpit#tool-grants");
+    await vi.waitFor(() => expect(container.textContent).toContain("Tool grants owner"));
+    const draft = container.querySelector<HTMLInputElement>('[aria-label="Tool grants owner retained draft"]')!;
+    await fill(draft, "fs.write");
+    await activate("Approvals");
+    expect(window.location.pathname).toBe("/settings/safety");
     expect(draft.isConnected).toBe(true);
     expect(draft.value).toBe("fs.write");
     expect(owner.unmounted).not.toHaveBeenCalled();

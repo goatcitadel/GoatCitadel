@@ -38,7 +38,7 @@ export function BrowserErrandsControl({ workspaceId = "default" }: { workspaceId
     settings: query,
     draftKey: "features:system:browser-errands",
     draftLabel: LABEL?.label ?? "Browser errands",
-    recovery: { path: "/settings/tools", anchor: BROWSER_ERRANDS_ANCHOR },
+    recovery: { path: "/settings/safety", anchor: BROWSER_ERRANDS_ANCHOR },
     read: readFlag,
     fallback: false,
     patch: (value) => ({ features: { [FLAG]: value } }),

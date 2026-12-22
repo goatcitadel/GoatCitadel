@@ -15,8 +15,8 @@ import { isModifiedClick } from "../../lib/modified-click";
 import {
   buildSettingsIndex,
   hasSettingsDestination,
-  safetyControlDestination,
   searchSettingsPages,
+  settingsControlTab,
   settingsEntryKey,
   type SettingsIndexEntry,
 } from "./settings-index";
@@ -166,7 +166,7 @@ export function SettingsArea() {
             <section
               key={JSON.stringify([page.id, activeCitadelId, activeWorkspaceId])}
               hidden={searching}
-              data-cockpit-scroll-target={searching ? undefined : safetyControlDestination(hash)?.anchor}
+              data-cockpit-scroll-target={!searching && settingsControlTab(hash) ? hash : undefined}
               aria-label={page.label}
               className="min-w-0"
             >

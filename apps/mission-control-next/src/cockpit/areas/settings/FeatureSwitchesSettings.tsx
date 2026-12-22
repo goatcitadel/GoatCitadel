@@ -1,5 +1,5 @@
 import { FeaturePreferenceReviewControl } from "./FeaturePreferenceReviewControl";
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { ChangePlanRecord } from "@goatcitadel/contracts";
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/client";
@@ -14,8 +14,9 @@ import {
   FEATURE_SWITCHES_ANCHOR,
   isFeatureSwitchHash,
   type FeatureSwitchDefinition,
+  type FeatureSwitchFlag,
 } from "./feature-switches";
-import { COMMON_FEATURE_GROUPS, LESS_COMMON_FEATURES } from "./feature-switch-groups";
+import { MORE_FEATURES, SHOWN_FEATURE_GROUPS } from "./feature-switch-groups";
 
 /**
  * Brings the switch a "Turn it on" link names into view, once per link and only after the settings read has filled the
@@ -33,12 +34,26 @@ function useLinkedSwitch(rowsFilled: boolean): string | undefined {
     if (!linked || !rowsFilled || aligned.current === linked) return;
     aligned.current = linked;
     const row = document.getElementById(linked);
-    // A link to one of the less common features opens the group that holds it.
+    // A link to a feature in the closed group opens that group.
     const group = row?.closest("details");
     if (group) group.open = true;
     row?.scrollIntoView?.({ block: "start" });
   }, [linked, rowsFilled]);
   return rowsFilled ? linked : undefined;
+}
+
+type ReportUnsettled = (flag: FeatureSwitchFlag, unsettled: boolean) => void;
+
+/** How many switches have a change that is waiting or unconfirmed, so a closed group can say so on its own line. */
+function useUnsettledCount(): [number, ReportUnsettled] {
+  const [flags, setFlags] = useState<ReadonlySet<FeatureSwitchFlag>>(new Set());
+  const report = useCallback<ReportUnsettled>((flag, unsettled) => {
+    setFlags((held) => {
+      if (held.has(flag) === unsettled) return held;
+      return new Set(unsettled ? [...held, flag] : [...held].filter((entry) => entry !== flag));
+    });
+  }, []);
+  return [flags.size, report];
 }
 
 /** Settings › Advanced › Features: installation-wide features and governed upgrade decisions. */
@@ -49,9 +64,15 @@ export function FeatureSwitchesSettings() {
     refetchInterval: 60_000,
   });
   const linked = useLinkedSwitch(settings.data !== undefined || settings.isError);
-  const rows = (features: readonly FeatureSwitchDefinition[]) =>
+  const [unsettled, reportUnsettled] = useUnsettledCount();
+  const rows = (features: readonly FeatureSwitchDefinition[], onUnsettled?: ReportUnsettled) =>
     features.map((definition) => (
-      <FeatureSwitchControl key={definition.flag} definition={definition} settings={settings} />
+      <FeatureSwitchControl
+        key={definition.flag}
+        definition={definition}
+        settings={settings}
+        onUnsettled={onUnsettled}
+      />
     ));
   return (
     <section
@@ -77,7 +98,7 @@ export function FeatureSwitchesSettings() {
       {settings.data?.featurePreferences?.upgradeReview.length ? (
         <FeaturePreferenceReviewControl settings={settings} flags={settings.data.featurePreferences.upgradeReview} />
       ) : null}
-      {COMMON_FEATURE_GROUPS.map((group) => (
+      {SHOWN_FEATURE_GROUPS.map((group) => (
         <section
           key={group.id}
           aria-labelledby={`feature-group-${group.id}`}
@@ -91,9 +112,13 @@ export function FeatureSwitchesSettings() {
       ))}
       <details className="mt-4 border-t border-line-subtle pt-4">
         <DisclosureSummary className="cursor-pointer text-md font-semibold text-fg">
-          Less common features ({LESS_COMMON_FEATURES.length})
+          More features ({MORE_FEATURES.length})
+          {unsettled ? <span className="text-sm text-status-waiting"> · {unsettled} waiting</span> : null}
+          <span className="mt-1 block text-sm font-normal text-fg-secondary">
+            More switches for Chat, memory, schedules, connectors and notifications.
+          </span>
         </DisclosureSummary>
-        {rows(LESS_COMMON_FEATURES)}
+        {rows(MORE_FEATURES, reportUnsettled)}
       </details>
     </section>
   );
@@ -102,9 +127,11 @@ export function FeatureSwitchesSettings() {
 export function FeatureSwitchControl({
   definition,
   settings: query,
+  onUnsettled,
 }: {
   definition: FeatureSwitchDefinition;
   settings: UseQueryResult<RuntimeSettingsResponse>;
+  onUnsettled?: ReportUnsettled;
 }) {
   const { flag, label, description, anchor, usedIn, setup } = definition;
   const governed = useGovernedRuntimeSetting<boolean>({
@@ -134,6 +161,8 @@ export function FeatureSwitchControl({
       saved: "Setting saved.",
     },
   });
+  const unsettled = Boolean(governed.visitChange?.blocking || governed.waiting || governed.outcomeUncertain);
+  useEffect(() => onUnsettled?.(flag, unsettled), [flag, onUnsettled, unsettled]);
   return (
     <GovernedSwitchRow
       governed={governed}

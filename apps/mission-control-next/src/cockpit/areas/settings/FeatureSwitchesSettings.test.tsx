@@ -8,7 +8,7 @@ import { __resetSettingsChangesForTests } from "../../../features/native-routes/
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { FeatureSwitchesSettings } from "./FeatureSwitchesSettings";
 import { FEATURE_SWITCH_FLAGS } from "./feature-switches";
-import { COMMON_FEATURE_GROUPS, LESS_COMMON_FEATURES } from "./feature-switch-groups";
+import { SHOWN_FEATURE_GROUPS, MORE_FEATURES } from "./feature-switch-groups";
 
 const api = vi.hoisted(() => ({ fetchSettings: vi.fn(), patchSettings: vi.fn(), fetchChangePlan: vi.fn() }));
 // The in-place approval dialog reads its approval; these tests cover the save, so the read never settles.
@@ -107,6 +107,7 @@ describe("cockpit Features switches", () => {
         scrolled: () => scroll.mock.contexts,
         read: async () => {
           finishRead!();
+          await vi.waitFor(() => expect(container.querySelector('[role="switch"]')).not.toBeNull());
           await settle();
         },
         settle,
@@ -133,14 +134,14 @@ describe("cockpit Features switches", () => {
   });
 
   it("opens the closed group for a link to one of its switches, and leaves it closed otherwise", async () => {
-    const inside = LESS_COMMON_FEATURES[0]!.anchor;
+    const inside = MORE_FEATURES[0]!.anchor;
     await openLink(inside, async ({ container, scrolled, read }) => {
       const row = container.querySelector(`#${inside}`)!;
       await read();
       expect(row.closest("details")!.open).toBe(true);
       expect(scrolled()).toEqual([row]);
     });
-    await openLink(COMMON_FEATURE_GROUPS[0]!.features[0]!.anchor, async ({ container, read }) => {
+    await openLink(SHOWN_FEATURE_GROUPS[0]!.features[0]!.anchor, async ({ container, read }) => {
       await read();
       expect(container.querySelector(`#${inside}`)!.closest("details")!.open).toBe(false);
     });
@@ -171,14 +172,16 @@ describe("cockpit Features switches", () => {
     try {
       await vi.waitFor(() => expect(positionIn(container, "feature-switch-memory-administration")).toBe("false"));
       expect([...container.querySelectorAll("h4")].map((entry) => entry.textContent)).toEqual(
-        [...COMMON_FEATURE_GROUPS.flatMap((group) => group.features), ...LESS_COMMON_FEATURES].map(
-          (entry) => entry.label,
-        ),
+        [...SHOWN_FEATURE_GROUPS.flatMap((group) => group.features), ...MORE_FEATURES].map((entry) => entry.label),
       );
       expect([...container.querySelectorAll("h3")].map((entry) => entry.textContent)).toEqual([
         "Features",
-        ...COMMON_FEATURE_GROUPS.map((group) => group.label),
+        ...SHOWN_FEATURE_GROUPS.map((group) => group.label),
       ]);
+      const groupLine = container.querySelector(`#${MORE_FEATURES[0]!.anchor}`)!.closest("details")!.firstElementChild!;
+      expect(groupLine.textContent).toContain("More features (35)");
+      expect(groupLine.textContent).toContain("Chat");
+      expect(container.textContent).not.toContain("Less common");
       expect(container.querySelector("#feature-switch-memory-administration")).not.toBeNull();
       await act(async () => {
         switchNamed(container, "Memory administration").click();

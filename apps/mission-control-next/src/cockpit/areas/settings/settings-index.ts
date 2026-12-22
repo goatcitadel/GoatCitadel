@@ -141,10 +141,6 @@ export const SAFETY_CONTROLS: readonly {
   },
 ];
 
-export function safetyControlDestination(hash: string) {
-  return SAFETY_CONTROLS.find((entry) => entry.anchor === hash);
-}
-
 /** Recognized links to controls within a section, in addition to the sections themselves, and the tab each opens. */
 export const CONTROL_ANCHORS: ReadonlyMap<string, string> = new Map([
   ["application-updates", "general"],
@@ -165,7 +161,7 @@ export const CONTROL_ANCHORS: ReadonlyMap<string, string> = new Map([
 
 /** The tab that holds the control a link names, or undefined for a link to no single control. */
 export function settingsControlTab(hash: string): string | undefined {
-  return CONTROL_ANCHORS.get(hash) ?? safetyControlDestination(hash)?.tab;
+  return CONTROL_ANCHORS.get(hash) ?? SAFETY_CONTROLS.find((entry) => entry.anchor === hash)?.tab;
 }
 
 /** Whether this page has what the hash names. A control's link to a page without its tab is no match. */

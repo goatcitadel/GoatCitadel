@@ -7,7 +7,7 @@ import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { retainsSettingsPage } from "../../app/cockpit-history";
 import { SettingsArea } from "./SettingsArea";
 import { FEATURE_SWITCHES, featureSwitchHref } from "./feature-switches";
-import { COMMON_FEATURE_GROUPS, LESS_COMMON_FEATURES } from "./feature-switch-groups";
+import { MORE_FEATURES, SHOWN_FEATURE_GROUPS } from "./feature-switch-groups";
 import {
   buildConnectorSetupPage,
   buildSettingsIndex,
@@ -105,8 +105,14 @@ describe("the tab each Settings link opens", () => {
   });
 
   it("keeps the page mounted when one of its tabs opens another", () => {
-    for (const id of ["advanced", "safety"]) {
-      const from = `/settings/${id}?shell=cockpit#elsewhere`;
+    for (const [path, id] of [
+      ["advanced", "advanced"],
+      ["safety", "safety"],
+      // A link to the section itself keeps its own path until a tab is chosen.
+      ["runtime", "advanced"],
+      ["tools", "safety"],
+    ] as const) {
+      const from = `/settings/${path}?shell=cockpit#elsewhere`;
       for (const entry of pageOf(id).entries)
         expect(retainsSettingsPage(from, entry.href.replace("#", "?shell=cockpit#")), entry.href).toBe(true);
     }
@@ -191,10 +197,16 @@ describe("the short sections", () => {
   });
 
   it("puts every switch in exactly one group", () => {
-    const grouped = [...COMMON_FEATURE_GROUPS.flatMap((group) => group.features), ...LESS_COMMON_FEATURES];
+    const grouped = [...SHOWN_FEATURE_GROUPS.flatMap((group) => group.features), ...MORE_FEATURES];
     expect(grouped.map((entry) => entry.flag).sort()).toEqual(FEATURE_SWITCHES.map((entry) => entry.flag).sort());
     // About 100px a row, so more open rows than this take the page past the 3,000px it is kept under.
-    expect(COMMON_FEATURE_GROUPS.flatMap((group) => group.features).length).toBeLessThanOrEqual(24);
+    expect(SHOWN_FEATURE_GROUPS.flatMap((group) => group.features).length).toBeLessThanOrEqual(24);
+  });
+
+  it("shows the sandbox Code Mode needs directly under Code Mode", () => {
+    const chat = SHOWN_FEATURE_GROUPS.find((group) => group.id === "chat")!.features.map((entry) => entry.flag);
+    expect(chat[chat.indexOf("codeModeV1Enabled") + 1]).toBe("codeModeHostSandboxEnabled");
+    expect(MORE_FEATURES.map((entry) => entry.flag)).toContain("canvasHtmlWidgetsV1Enabled");
   });
 });
 

@@ -193,7 +193,7 @@ function buildWriteAndRunPolicySection(toolset: BaseAgentPromptToolset): string 
       ? " You can also offer to propose that change with change.request, which they then confirm."
       : "";
     lines.push(
-      `To allow file writes, an operator sets fs.write to Available in Settings › Tools › Global filesystem tool access; that is a danger-risk change because it applies in every write root.${proposal}`,
+      `To allow file writes, an operator sets fs.write to Available in Settings › Safety › Errands and files › Global filesystem tool access; that is a danger-risk change because it applies in every write root.${proposal}`,
     );
   }
   if (shellDenied && switchedOff.has("shell.exec")) {

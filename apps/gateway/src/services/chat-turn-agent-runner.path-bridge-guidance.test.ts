@@ -67,7 +67,7 @@ describe("ChatTurnAgentRunner policy-block recovery answer", () => {
     expect(invokeTool).toHaveBeenCalled();
     expect(result.turnTrace.toolRuns.every((run) => run.status === "blocked")).toBe(true);
     expect(result.assistantContent).toContain("tool policy blocked memory.write");
-    expect(result.assistantContent).toContain("Settings > Tools");
+    expect(result.assistantContent).toContain("Settings > Safety");
     expect(result.assistantContent).not.toMatch(
       /narrower|exhausted the current tool approaches|sticking point|specific URL|Suggested retry/i,
     );

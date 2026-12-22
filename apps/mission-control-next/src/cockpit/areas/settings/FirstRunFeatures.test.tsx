@@ -336,7 +336,7 @@ describe("Choose what's on", () => {
       const links = [...container.querySelectorAll("button")].filter((item) => item.textContent === "Set up now");
       expect(links).toHaveLength(3);
       await act(async () => links[2]!.click());
-      expect(open).toHaveBeenCalledWith("/settings/tools#desktop-errands");
+      expect(open).toHaveBeenCalledWith("/settings/safety#desktop-errands");
     });
   });
 });

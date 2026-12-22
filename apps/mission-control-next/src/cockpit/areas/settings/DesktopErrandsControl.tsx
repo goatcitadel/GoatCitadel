@@ -22,7 +22,7 @@ export function DesktopErrandsControl() {
     settings: query,
     draftKey: "features:system:desktop-errands",
     draftLabel: choice.label,
-    recovery: { path: "/settings/tools", anchor: choice.slug },
+    recovery: { path: "/settings/safety", anchor: choice.slug },
     read: readFlag,
     fallback: choice.defaultEnabled,
     patch: (enabled) => ({ features: { [FLAG]: enabled } }),

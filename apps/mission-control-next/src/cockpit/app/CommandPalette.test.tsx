@@ -333,7 +333,9 @@ describe("CommandPalette", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, query);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const choices = [...document.querySelectorAll('[cmdk-item][data-value^="theme-"], [cmdk-item][data-value="density"]')];
+    const choices = [
+      ...document.querySelectorAll('[cmdk-item][data-value^="theme-"], [cmdk-item][data-value="density"]'),
+    ];
     expect(choices.map((choice) => choice.textContent)).toEqual(expected);
   });
 
@@ -352,6 +354,26 @@ describe("CommandPalette", () => {
       act(() => hit!.click());
       expect(controls.navigate).toHaveBeenLastCalledWith(`/settings/safety#${name.toLowerCase()}-errands`);
     }
+  });
+
+  it.each([
+    ["settings tools", ["Tool rules"]],
+    ["Settings › tools", ["Tool rules"]],
+    ["settings runtime", ["Server"]],
+    ["settings runtime configuration", ["Server"]],
+    ["settings managed command path", ["Server"]],
+    ["settings voice", ["Voice"]],
+    ["settings errands", ["Browser errands", "Desktop errands"]],
+  ])("finds the split Settings tabs for %s", async (query, expected) => {
+    act(() => root.render(<CommandPalette open onOpenChange={() => undefined} />));
+    await ready();
+    const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, query);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const hits = [...document.querySelectorAll("[cmdk-item]")].map((item) => item.textContent ?? "");
+    for (const label of expected) expect(hits).toContainEqual(expect.stringContaining(`Settings · ${label}`));
   });
 
   it("hides command groups with no match instead of stacking empty headings above a record hit", async () => {
