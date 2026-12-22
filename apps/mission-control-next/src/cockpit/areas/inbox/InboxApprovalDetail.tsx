@@ -30,7 +30,7 @@ import { ApprovalReviewSummaryContent, reviewsMemoryWrite } from "./ApprovalRevi
 import { ignoreRepeatClick, requireCodeModeReady } from "../chat/require-code-mode";
 import { CODE_MODE_READINESS_KEY, readinessState, useCodeModeReadiness } from "../chat/useCodeModeReadiness";
 import { InboxCodeModeLine } from "./InboxCodeModeLine";
-import { hasMaskedText } from "./approval-masking";
+import { hasMaskedText, MASKED_REQUEST_NOTE } from "./approval-masking";
 
 export function InboxApprovalDetail({
   item,
@@ -316,12 +316,7 @@ export function InboxApprovalDetail({
             </>
           ) : null}
           {codeRequest && !expired ? <InboxCodeModeLine query={codeMode} /> : null}
-          {masked && !expired ? (
-            <p className="text-fg-secondary">
-              Part of this request is hidden because it looks like a secret, so it can&apos;t be approved here. You can
-              still deny it.
-            </p>
-          ) : null}
+          {masked && !expired ? <p className="text-fg-secondary">{MASKED_REQUEST_NOTE}</p> : null}
           <div onClickCapture={codeRequest ? ignoreRepeatClick : undefined}>
             <InboxApprovalActions
               // This detail states the expiry above, so the decision summary leaves it out.
