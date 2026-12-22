@@ -6,6 +6,7 @@ import type { CodeModeSandboxConfig } from "../../config.js";
 import {
   APPCONTAINER_PROFILE_NAME_MAX_LENGTH,
   buildAppContainerProfileName,
+  removeTimedOutCanaryProfile,
   WindowsAppContainerSandboxAdapter,
 } from "./windows-appcontainer-adapter.js";
 
@@ -16,6 +17,12 @@ afterEach(async () => {
 });
 
 describe("WindowsAppContainerSandboxAdapter", () => {
+  it("rejects ordinary run IDs and arbitrary profile names before launching cleanup", async () => {
+    for (const runId of ["code-run-example", "GoatCitadel.CodeMode.demo", "canary-not-a-uuid"]) {
+      await expect(removeTimedOutCanaryProfile("unused", runId)).rejects.toThrow("Expected a unique canary run ID");
+    }
+  });
+
   it("reports missing PowerShell and unsupported Windows releases as fail-closed probe checks", async () => {
     const root = await createTempRoot();
     const adapter = new WindowsAppContainerSandboxAdapter({

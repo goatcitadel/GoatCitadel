@@ -1,0 +1,32 @@
+name: CI Reliability
+
+# Advisory history only. Never run code from a pull request with access to historical artifacts.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  history:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+
+      - name: Summarize prior failed attempts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/ci-reliability.mjs --limit 100 >> "$GITHUB_STEP_SUMMARY"

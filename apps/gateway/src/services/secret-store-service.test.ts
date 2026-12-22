@@ -1,4 +1,7 @@
 import { execFile, spawnSync, type ExecFileException } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -531,19 +534,50 @@ describe("SecretStoreService", () => {
         .split("\n")
         .filter((line) => line.includes("$secretInput"));
       expect(lines).toHaveLength(2);
+      expect(options).toMatchObject({ windowsHide: true, input: fixture, timeout: 10_000, maxBuffer: 64 * 1024 });
       const actual = await vi.importActual<typeof import("node:child_process")>("node:child_process");
-      const result = actual.spawnSync(
-        "powershell",
-        [
-          "-NoProfile",
-          "-NonInteractive",
-          "-Command",
-          [...lines, "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($secretValue))"].join("\n"),
-        ],
-        { ...options, encoding: "utf8" },
-      );
-      expect(result.status).toBe(0);
-      expect(Buffer.from(result.stdout.trim(), "base64").toString("utf8")).toBe(fixture);
+      const root = await mkdtemp(join(tmpdir(), "goatcitadel-stdin-"));
+      try {
+        // Execute only the two production reader lines, never the vault operation. Use the real
+        // helper's restricted environment and timeout, with task-owned working and temp directories.
+        const script = [
+          "$ErrorActionPreference = 'Stop'",
+          "[Console]::Error.WriteLine('stdin-ready')",
+          ...lines,
+          "[Console]::Error.WriteLine('stdin-read')",
+          "[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($secretValue))",
+        ].join("\n");
+        const started = performance.now();
+        const result = actual.spawnSync(
+          "powershell",
+          ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+          {
+            ...options,
+            cwd: root,
+            env: { ...options?.env, TEMP: root, TMP: root },
+            encoding: "utf8",
+          },
+        );
+        const markers = result.stderr ?? "";
+        const phase = markers.includes("stdin-read")
+          ? "encode/exit"
+          : markers.includes("stdin-ready")
+            ? "read"
+            : "startup";
+        const diagnostic = JSON.stringify({
+          phase,
+          elapsedMs: Math.round(performance.now() - started),
+          status: result.status,
+          signal: result.signal,
+          code: (result.error as NodeJS.ErrnoException | undefined)?.code,
+        });
+        expect(result.error === undefined, diagnostic).toBe(true);
+        expect(result.status, diagnostic).toBe(0);
+        expect(phase, diagnostic).toBe("encode/exit");
+        expect(Buffer.from(result.stdout.trim(), "base64").toString("utf8")).toBe(fixture);
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
     },
   );
 

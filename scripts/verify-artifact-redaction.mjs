@@ -244,7 +244,7 @@ async function scanZipEntries(filePath, matchedRuleIds) {
   }
 }
 
-async function readZipDirectory(handle, fileSize) {
+export async function readZipDirectory(handle, fileSize) {
   const tailSize = Math.min(fileSize, 22 + 0xffff);
   const tail = Buffer.alloc(tailSize);
   await readExact(handle, tail, fileSize - tailSize);
@@ -327,7 +327,7 @@ async function readZipDirectory(handle, fileSize) {
   return { centralOffset, entries };
 }
 
-async function resolveZipEntryDataStart(handle, entry, centralOffset) {
+export async function resolveZipEntryDataStart(handle, entry, centralOffset) {
   const localHeader = Buffer.alloc(30);
   await readExact(handle, localHeader, entry.localOffset);
   if (

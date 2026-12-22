@@ -39,6 +39,12 @@ export interface ErrandBrowserLaunchOptions {
   networkAllowlist: string[];
   blockedHosts?: string[];
   signal?: AbortSignal;
+  /** Keep the native launch bounded too when a caller has an overall startup deadline. */
+  chromiumTimeoutMs?: number;
+  /** Phase names only. No profile paths, page contents or network data. */
+  onLaunchPhase?: (
+    phase: "playwright" | "profile-lock" | "proxy" | "chromium" | "guards" | "first-page" | "overlay" | "ready",
+  ) => void;
 }
 
 /** Browser operations that the Gateway uses for an errand. Browser implementations own their transport. */
@@ -132,16 +138,22 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
   let context: BrowserContext | undefined;
   try {
     proxyLifetime.signal.throwIfAborted();
+    options.onLaunchPhase?.("playwright");
     const playwright = await loadPlaywright<typeof import("playwright")>();
     proxyLifetime.signal.throwIfAborted();
+    options.onLaunchPhase?.("profile-lock");
     releaseLock = acquireProfileLock(options.profileDir);
+    options.onLaunchPhase?.("proxy");
     egress = await startBrowserEgressProxy({
       allowlist: options.networkAllowlist,
       blockedHosts: options.blockedHosts,
       signal: proxyLifetime.signal,
     });
     const { proxy, serviceWorkers } = buildPlaywrightContextOptions({}, undefined, egress.serverUrl);
+    proxyLifetime.signal.throwIfAborted();
+    options.onLaunchPhase?.("chromium");
     context = await playwright.chromium.launchPersistentContext(options.profileDir, {
+      timeout: options.chromiumTimeoutMs,
       channel: options.channel,
       headless: options.headless ?? false,
       viewport: { ...VIEWPORT },
@@ -150,13 +162,20 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
       proxy,
       serviceWorkers,
     });
+    proxyLifetime.signal.throwIfAborted();
+    options.onLaunchPhase?.("guards");
     await installBrowserRequestGuards(context, [options.networkAllowlist]);
+    proxyLifetime.signal.throwIfAborted();
+    options.onLaunchPhase?.("first-page");
     const firstPage = context.pages().find(isFollowableErrandPage) ?? (await context.newPage());
+    proxyLifetime.signal.throwIfAborted();
+    options.onLaunchPhase?.("overlay");
     const browser = await createErrandBrowser(context, firstPage, egress, releaseLock);
     proxyLifetime.signal.throwIfAborted();
     if (!egress.isListening()) {
       throw new ErrandBrowserLaunchError("launch_failed", "The Browser Errands network proxy is unavailable.");
     }
+    options.onLaunchPhase?.("ready");
     guardedErrandBrowsers.set(browser, egress);
     return browser;
   } catch (error) {
@@ -625,6 +644,8 @@ async function createErrandBrowser(
       closing = true;
       await context.close().catch(() => undefined);
       finalize();
+      // close() is idempotent, including when the context close event started proxy shutdown.
+      await egress.close();
     },
   };
 }

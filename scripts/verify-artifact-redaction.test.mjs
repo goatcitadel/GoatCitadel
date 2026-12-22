@@ -3,7 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { deflateRawSync } from "node:zlib";
+import { createDeflatedZip } from "./verification/test-support/deflated-zip.mjs";
 import {
   assertArtifactRedactionGate,
   describeFindingFiles,
@@ -241,44 +241,11 @@ test("artifact redaction scan streams secret-bearing files larger than ten MiB a
   assert.ok(findings.every((item) => !JSON.stringify(item).includes("large-artifact-secret")));
 });
 
-function createDeflatedZip(nameValue, data) {
-  const name = Buffer.from(nameValue, "utf8");
-  const compressed = deflateRawSync(data);
-  const localHeader = Buffer.alloc(30);
-  localHeader.writeUInt32LE(0x04034b50, 0);
-  localHeader.writeUInt16LE(20, 4);
-  localHeader.writeUInt16LE(0x0800, 6);
-  localHeader.writeUInt16LE(8, 8);
-  localHeader.writeUInt32LE(0, 14);
-  localHeader.writeUInt32LE(compressed.length, 18);
-  localHeader.writeUInt32LE(data.length, 22);
-  localHeader.writeUInt16LE(name.length, 26);
-
-  const centralHeader = Buffer.alloc(46);
-  centralHeader.writeUInt32LE(0x02014b50, 0);
-  centralHeader.writeUInt16LE(20, 4);
-  centralHeader.writeUInt16LE(20, 6);
-  centralHeader.writeUInt16LE(0x0800, 8);
-  centralHeader.writeUInt16LE(8, 10);
-  centralHeader.writeUInt32LE(0, 16);
-  centralHeader.writeUInt32LE(compressed.length, 20);
-  centralHeader.writeUInt32LE(data.length, 24);
-  centralHeader.writeUInt16LE(name.length, 28);
-  centralHeader.writeUInt32LE(0, 42);
-
-  const centralOffset = localHeader.length + name.length + compressed.length;
-  const centralDirectory = Buffer.concat([centralHeader, name]);
-  const endRecord = Buffer.alloc(22);
-  endRecord.writeUInt32LE(0x06054b50, 0);
-  endRecord.writeUInt16LE(1, 8);
-  endRecord.writeUInt16LE(1, 10);
-  endRecord.writeUInt32LE(centralDirectory.length, 12);
-  endRecord.writeUInt32LE(centralOffset, 16);
-  return Buffer.concat([localHeader, name, compressed, centralDirectory, endRecord]);
-}
-
 test("names at most ten offending files, strips control characters, and counts the rest", () => {
-  const findings = Array.from({ length: 12 }, (_, index) => ({ file: `run/file-${index}.log`, ruleId: "openai-style-key" }));
+  const findings = Array.from({ length: 12 }, (_, index) => ({
+    file: `run/file-${index}.log`,
+    ruleId: "openai-style-key",
+  }));
   findings[0] = { file: "run/odd\nname.log", ruleId: "openai-style-key" };
   const described = describeFindingFiles(findings);
   assert.match(described, /^run\/odd\?name\.log \(openai-style-key\)/u);

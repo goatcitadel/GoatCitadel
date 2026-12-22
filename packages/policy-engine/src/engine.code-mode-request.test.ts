@@ -55,7 +55,7 @@ beforeEach(async () => {
   directory = await mkdtemp(path.join(os.tmpdir(), "goat-code-mode-request-"));
   storage = createSqliteAsyncStorage(
     new Storage({
-      dbPath: ":memory:",
+      dbPath: path.join(directory, "runtime.db"),
       transcriptsDir: path.join(directory, "transcripts"),
       auditDir: path.join(directory, "audit"),
     }),

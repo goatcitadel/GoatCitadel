@@ -252,6 +252,7 @@ describe("live voice first-use implementation", () => {
   let release!: () => void;
   let reject!: (error: Error) => void;
   let requested = false;
+  let importRequested: Promise<void>;
   beforeEach(async () => {
     latest = null;
     localStorageState = new Map([["goatcitadel.chat.speak-replies.enabled", "true"]]);
@@ -299,12 +300,18 @@ describe("live voice first-use implementation", () => {
 
     vi.resetModules();
     requested = false;
+    // Signal the actual import separately from the gate controlling its completion.
+    let notifyRequested!: () => void;
+    importRequested = new Promise<void>((resolve) => {
+      notifyRequested = resolve;
+    });
     const gate = new Promise<void>((resolve, no) => {
       release = resolve;
       reject = no;
     });
     vi.doMock("./multimodal-live-voice-start.js", async () => {
       requested = true;
+      notifyRequested();
       await gate;
       return vi.importActual("./multimodal-live-voice-start.js");
     });
@@ -330,7 +337,8 @@ describe("live voice first-use implementation", () => {
       await act(async () => {
         start = latest!.controls.handleToggleLiveVoice();
       });
-      await vi.waitFor(() => expect(requested).toBe(true));
+      await importRequested;
+      expect(requested).toBe(true);
       expect(latest!.controls.voiceBusy).toBe(true);
       expect(latest!.controls.liveVoiceState).toBe("connecting");
       expect(apiMocks.createRealtimeVoiceClientSecret).not.toHaveBeenCalled();
@@ -367,7 +375,8 @@ describe("live voice first-use implementation", () => {
     await act(async () => {
       start = latest!.controls.handleToggleLiveVoice();
     });
-    await vi.waitFor(() => expect(requested).toBe(true));
+    await importRequested;
+    expect(requested).toBe(true);
     await act(async () => {
       release();
       await start;
@@ -462,7 +471,8 @@ describe("live voice first-use implementation", () => {
     await act(async () => {
       start = latest!.controls.handleToggleLiveVoice();
     });
-    await vi.waitFor(() => expect(requested).toBe(true));
+    await importRequested;
+    expect(requested).toBe(true);
     await act(async () => {
       reject(new TypeError("Failed to fetch dynamically imported voice module"));
       await start;
@@ -529,7 +539,8 @@ describe("live voice first-use implementation", () => {
     await act(async () => {
       start = latest!.controls.handleToggleLiveVoice();
     });
-    await vi.waitFor(() => expect(requested).toBe(true));
+    await importRequested;
+    expect(requested).toBe(true);
     await act(async () => {
       release();
       await start;

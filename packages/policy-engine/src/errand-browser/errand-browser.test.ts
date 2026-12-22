@@ -16,6 +16,7 @@ import {
   type ErrandBrowser,
 } from "./errand-browser.js";
 import { createErrandOverlay } from "./errand-overlay.js";
+import { finishBrowserCleanup } from "./browser-cleanup.test-support.js";
 
 const HEADLESS = process.env.ERRAND_BROWSER_HEADED !== "1";
 const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
@@ -42,6 +43,32 @@ async function step<T>(name: string, ms: number, run: () => Promise<T>): Promise
     return await Promise.race([run(), deadline]);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+type Closable = { close(): Promise<void> };
+
+// A deadline fails the step immediately. Keep any late cleanup attached to the test so afterEach cannot
+// delete a profile while Chromium still owns it. Native startup and the cleanup hook are bounded too.
+async function startResource<T extends Closable>(
+  name: string,
+  ms: number,
+  start: (signal: AbortSignal) => Promise<T>,
+  track: (cleanup: Promise<void>) => void,
+): Promise<T> {
+  const controller = new AbortController();
+  const resource = start(controller.signal);
+  try {
+    return await step(name, ms, () => resource);
+  } catch (error) {
+    controller.abort();
+    track(
+      resource.then(
+        (late) => late.close(),
+        () => undefined,
+      ),
+    );
+    throw error;
   }
 }
 
@@ -83,6 +110,62 @@ describe("errand page following", () => {
     expect(captured).toBe(first);
     expect(reads).toBe(1);
   });
+
+  it("aborts a timed-out launch and waits for the late browser to close before releasing its profile", async () => {
+    vi.useFakeTimers();
+    try {
+      const closed = vi.fn();
+      let finishClose!: () => void;
+      let finishLaunch!: (browser: Closable) => void;
+      let launchSignal!: AbortSignal;
+      const cleanup: Promise<void>[] = [];
+      const launch = startResource(
+        "delayed Chrome",
+        ERRAND_TEST_LAUNCH_TIMEOUT_MS,
+        (signal) => {
+          launchSignal = signal;
+          return new Promise<Closable>((resolve) => {
+            finishLaunch = resolve;
+          });
+        },
+        (pending) => cleanup.push(pending),
+      );
+      const failed = expect(launch).rejects.toThrow('step "delayed Chrome" did not finish within 20000ms');
+      await vi.advanceTimersByTimeAsync(ERRAND_TEST_LAUNCH_TIMEOUT_MS);
+      await failed;
+      expect(launchSignal.aborted).toBe(true);
+      expect(cleanup).toHaveLength(1);
+      const released = finishBrowserCleanup(cleanup, []).then(closed);
+      finishLaunch({
+        close: () =>
+          new Promise<void>((resolve) => {
+            finishClose = resolve;
+          }),
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(closed).not.toHaveBeenCalled();
+      finishClose();
+      await released;
+      expect(closed).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("joins outstanding closes even if another close rejects", async () => {
+    const failed = new Error("Chrome did not exit");
+    let finish!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const observed = vi.fn();
+    const cleanup = finishBrowserCleanup([Promise.reject(failed), pending], []).catch(observed);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(observed).not.toHaveBeenCalled();
+    finish();
+    await cleanup;
+    expect(observed).toHaveBeenCalledWith(failed);
+  });
 });
 
 describe("errand browser launcher", () => {
@@ -90,6 +173,18 @@ describe("errand browser launcher", () => {
   let baseUrl: string;
   const openBrowsers: ErrandBrowser[] = [];
   const profileDirs: string[] = [];
+  const pendingCleanup: Promise<void>[] = [];
+  function track(cleanup: Promise<void>): void {
+    // Observe a rejection immediately, then propagate it when the fixture joins all cleanup below.
+    void cleanup.catch(() => undefined);
+    pendingCleanup.push(cleanup);
+  }
+
+  function closeStep(name: string, resource: Closable): Promise<void> {
+    const cleanup = resource.close();
+    track(cleanup);
+    return step(name, ERRAND_TEST_CLOSE_TIMEOUT_MS, () => cleanup);
+  }
 
   beforeAll(async () => {
     server = http.createServer((_req, res) => {
@@ -106,13 +201,11 @@ describe("errand browser launcher", () => {
 
   afterEach(async () => {
     for (const browser of openBrowsers.splice(0)) {
-      await browser.close().catch(() => undefined);
+      track(browser.close());
     }
-    for (const dir of profileDirs.splice(0)) {
-      // Chromium can write to the profile after close() resolves. On Node 22, rmSync retries only the final rmdir, so a
-      // late file fails every retry; the async rm deletes the contents again each time.
-      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    }
+    const dirs = profileDirs.splice(0);
+    const pending = pendingCleanup.splice(0);
+    await step("finish browser cleanup", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => finishBrowserCleanup(pending, dirs));
   });
 
   function makeProfileDir(): string {
@@ -170,7 +263,8 @@ describe("errand browser launcher", () => {
     openBrowsers.push(browser);
     // The errand that launched the browser is stopped; the next errand reuses the same window.
     launchSignal.abort();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(launchSignal.signal.aborted).toBe(true);
+    expect(hasGatewayErrandEgress(browser)).toBe(true);
     await browser.page().goto(baseUrl, { timeout: 10_000 });
     expect(await browser.page().textContent("h1")).toBe("errand");
   }, 60_000);
@@ -289,24 +383,50 @@ describe("errand browser launcher", () => {
           ),
         );
       try {
-        const managedLaunch = launchErrandBrowser({
-          channel: "chrome",
-          profileDir: makeProfileDir(),
-          headless: HEADLESS,
-          networkAllowlist: ["127.0.0.1", "*"],
-        });
-        let guarded: ErrandBrowser;
-        try {
-          guarded = await step("launch managed Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () => managedLaunch);
-        } catch (error) {
-          // A launch that finishes after its bound must not leak a Chrome process.
-          void managedLaunch.then(
-            (late) => late.close().catch(() => undefined),
-            () => undefined,
-          );
-          throw error;
+        let phase = "start";
+        let started = performance.now();
+        const timings: Record<string, number> = {};
+        function mark(next: string): void {
+          const now = performance.now();
+          timings[phase] = Math.round(now - started);
+          phase = next;
+          started = now;
         }
+        const guarded = await startResource(
+          "launch managed Chrome",
+          ERRAND_TEST_LAUNCH_TIMEOUT_MS,
+          (signal) =>
+            launchErrandBrowser({
+              channel: "chrome",
+              profileDir: makeProfileDir(),
+              headless: HEADLESS,
+              networkAllowlist: ["127.0.0.1", "*"],
+              chromiumTimeoutMs: ERRAND_TEST_LAUNCH_TIMEOUT_MS,
+              signal,
+              onLaunchPhase: mark,
+            }),
+          track,
+        ).catch((error: unknown) => {
+          const failedPhase = phase;
+          mark("failed");
+          throw new Error(
+            `${error instanceof Error ? error.message : "Chrome launch failed"} (phase=${failedPhase}, ms=${JSON.stringify(timings)})`,
+            { cause: error },
+          );
+        });
+        console.info("[errand-browser] managed Chrome launch (ms)", timings);
         openBrowsers.push(guarded);
+        expect(phase).toBe("ready");
+        expect(Object.keys(timings)).toEqual([
+          "start",
+          "playwright",
+          "profile-lock",
+          "proxy",
+          "chromium",
+          "guards",
+          "first-page",
+          "overlay",
+        ]);
         expect(hasGatewayErrandEgress(guarded)).toBe(true);
         expect(hasGatewayErrandEgress({ ...guarded })).toBe(false);
         const guardedPage = guarded.page();
@@ -321,22 +441,17 @@ describe("errand browser launcher", () => {
         ).rejects.toThrow();
         expect(privateRequests).toBe(0);
 
-        const ordinaryLaunch = chromium.launchPersistentContext(makeProfileDir(), {
-          channel: "chrome",
-          headless: HEADLESS,
-          timeout: ERRAND_TEST_LAUNCH_TIMEOUT_MS,
-        });
-        let ordinary: Awaited<typeof ordinaryLaunch>;
-        try {
-          ordinary = await step("launch ordinary Chrome", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () => ordinaryLaunch);
-        } catch (error) {
-          // A launch that finishes after its bound must not leak a Chrome process.
-          void ordinaryLaunch.then(
-            (late) => late.close().catch(() => undefined),
-            () => undefined,
-          );
-          throw error;
-        }
+        const ordinary = await startResource(
+          "launch ordinary Chrome",
+          ERRAND_TEST_LAUNCH_TIMEOUT_MS,
+          () =>
+            chromium.launchPersistentContext(makeProfileDir(), {
+              channel: "chrome",
+              headless: HEADLESS,
+              timeout: ERRAND_TEST_LAUNCH_TIMEOUT_MS,
+            }),
+          track,
+        );
         try {
           const tab =
             ordinary.pages()[0] ??
@@ -348,23 +463,22 @@ describe("errand browser launcher", () => {
 
           // Chrome can provision a new network context in the same browser. Confirm that administering that context
           // leaves the already-signed-in tab's session and traffic alone.
-          const proxyStartup = startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"] });
-          let proxy: Awaited<typeof proxyStartup>;
+          const proxy = await startResource(
+            "start egress proxy",
+            ERRAND_TEST_LAUNCH_TIMEOUT_MS / 2,
+            (signal) => startBrowserEgressProxy({ allowlist: ["127.0.0.1", "*"], signal }),
+            track,
+          );
           try {
-            proxy = await step("start egress proxy", ERRAND_TEST_LAUNCH_TIMEOUT_MS / 2, () => proxyStartup);
-          } catch (error) {
-            void proxyStartup.then(
-              (late) => late.close().catch(() => undefined),
-              () => undefined,
-            );
-            throw error;
-          }
-          try {
-            const protectedContext = await step("create protected context", ERRAND_TEST_LAUNCH_TIMEOUT_MS, () =>
-              ordinary.browser()!.newContext({
-                proxy: { server: proxy.serverUrl, bypass: "<-loopback>" },
-                serviceWorkers: "block",
-              }),
+            const protectedContext = await startResource(
+              "create protected context",
+              ERRAND_TEST_LAUNCH_TIMEOUT_MS,
+              () =>
+                ordinary.browser()!.newContext({
+                  proxy: { server: proxy.serverUrl, bypass: "<-loopback>" },
+                  serviceWorkers: "block",
+                }),
+              track,
             );
             try {
               const protectedTab = await step("open protected tab", ERRAND_TEST_NAVIGATION_TIMEOUT_MS, () =>
@@ -383,16 +497,16 @@ describe("errand browser launcher", () => {
               expect(await loadImages(tab)).toEqual(["loaded", "loaded", "loaded"]);
               expect(privateImages).toBe(4);
             } finally {
-              await step("close protected context", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => protectedContext.close());
+              await closeStep("close protected context", protectedContext);
             }
           } finally {
-            await step("close egress proxy", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => proxy.close());
+            await closeStep("close egress proxy", proxy);
           }
           expect((await gotoStep("ordinary continue", tab, `${accountOrigin}/continue`))?.status()).toBe(200);
           expect(tab.url()).toBe(`${privateOrigin}/private`);
           expect(privateRequests).toBe(1);
         } finally {
-          await step("close ordinary Chrome", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => ordinary.close());
+          await closeStep("close ordinary Chrome", ordinary);
         }
       } finally {
         // The managed browser stays open until afterEach, so drop its keep-alive sockets rather than wait on them.
@@ -491,12 +605,16 @@ describe("errand browser launcher", () => {
   it("fires onClosed when the page is closed by the user", async () => {
     const browser = await launch(makeProfileDir());
     let calls = 0;
-    browser.onClosed(() => {
-      calls += 1;
+    const closed = new Promise<void>((resolve) => {
+      browser.onClosed(() => {
+        calls += 1;
+        resolve();
+      });
     });
     expect(browser.isClosed()).toBe(false);
     await browser.page().close();
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await step("notify on last page close", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => closed);
+    await browser.close();
     expect(calls).toBe(1);
     expect(browser.isClosed()).toBe(true);
   }, 60_000);
@@ -668,8 +786,7 @@ describe("errand browser launcher", () => {
     const second = await first.context().newPage();
     expect(browser.page()).toBe(second);
     await second.goto("data:text/html,<p>not a web page</p>");
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(browser.page()).toBe(first);
+    await expect.poll(() => browser.page() === first, { timeout: ERRAND_TEST_NAVIGATION_TIMEOUT_MS }).toBe(true);
     expect(browser.currentUrl()).toBe(baseUrl);
     const png = await browser.captureForModel();
     expect(png.subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
@@ -678,10 +795,13 @@ describe("errand browser launcher", () => {
   it("stays open on Chrome's error page when a page fails to load, so the errand can go elsewhere", async () => {
     const browser = await launch(makeProfileDir());
     await browser.page().goto(baseUrl);
-    await expect(browser.page().goto("http://10.0.0.1/", { timeout: 10_000 })).rejects.toThrow(
-      /net::ERR_BLOCKED_BY_CLIENT/u,
-    );
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    const page = browser.page();
+    const revision = browser.navigationRevision();
+    await expect(page.goto("http://10.0.0.1/", { timeout: 10_000 })).rejects.toThrow(/net::ERR_BLOCKED_BY_CLIENT/u);
+    await expect
+      .poll(() => browser.navigationRevision(), { timeout: ERRAND_TEST_NAVIGATION_TIMEOUT_MS })
+      .toBeGreaterThan(revision);
+    expect(browser.page()).toBe(page);
     expect(browser.isClosed()).toBe(false);
     const png = await browser.captureForModel();
     expect(png.subarray(0, 4).equals(PNG_MAGIC)).toBe(true);
