@@ -172,16 +172,13 @@ interface PlainField {
  * The only fields the row prints although the evidence does not: settings and places that are never secret. The
  * Gateway's preview leaves other arguments out on purpose (it hides cookie, storage and credential values), so any
  * name not listed here sends the request to its review, unprinted. `tools` are the ones whose executor uses the field:
- * for any other tool the row would state something that does not happen.
+ * for any other tool the row would state something that does not happen. A field its tool quietly adjusts or replaces
+ * (a result or text limit, a search service) is left out for the same reason.
  */
 const PLAIN_FIELDS: ReadonlyMap<string, PlainField> = new Map<string, PlainField>([
   ["cwd", { label: "Working directory", type: "string", tools: ["shell.exec", "tests.run", "lint.run", "build.run"] }],
   ["timeoutMs", { label: "Timeout (ms)", type: "number", tools: ["shell.exec"] }],
   ["recursive", { label: "Recursive", type: "boolean", tools: ["fs.delete"] }],
-  ["limit", { label: "Limit", type: "number", tools: ["browser.search"] }],
-  ["maxResults", { label: "Maximum results", type: "number", tools: ["browser.search"] }],
-  ["maxChars", { label: "Maximum characters", type: "number", tools: ["browser.navigate"] }],
-  ["backend", { label: "Backend", type: "string", tools: ["browser.search", "browser.navigate"] }],
 ]);
 
 /** Arguments the Gateway's preview shows under another field, by tool ("*" is every tool). */

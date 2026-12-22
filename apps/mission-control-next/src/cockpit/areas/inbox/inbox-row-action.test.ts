@@ -218,21 +218,30 @@ describe("arguments the preview does not show", () => {
     summary: "Send this query to web search and return matching results.",
   };
   it("still decides a web search whose preview shows the query under its own field", () => {
-    expect(tool("browser.search", { query: "goat breeds", maxResults: 5 }, search)).toEqual({
+    expect(tool("browser.search", { query: "goat breeds" }, search)).toEqual({
       kind: "tool",
       block: ["Target: Configured web search"],
       facts: ["Input: goat breeds", "Maximum results: 5", "Send this query to web search and return matching results."],
     });
-    // A limit that differs from the one shown is a fact of its own.
-    expect(tool("browser.search", { query: "goat breeds", maxResults: 9 }, search)?.facts).toEqual([
-      "Input: goat breeds",
-      "Maximum results: 5",
-      "Send this query to web search and return matching results.",
-      "Maximum results: 9",
-    ]);
     expect(tool("browser.search", { query: "something else" }, search)).toBeNull();
     // Only the search tool's preview shows a query as its input.
     expect(tool("other.search", { query: "goat breeds" }, search)).toBeNull();
+  });
+
+  it("is withheld for a limit or service the tool may adjust or replace", () => {
+    const query = "goat breeds";
+    for (const extra of [{ maxResults: 9 }, { limit: 5, maxResults: 9 }, { limit: 500 }])
+      expect(tool("browser.search", { query, ...extra }, search)).toBeNull();
+    for (const backend of ["firecrawl", "native", "official"])
+      expect(tool("browser.search", { query, backend }, { ...search, target: backend })).toBeNull();
+    const url = "https://example.com";
+    expect(tool("browser.navigate", { url }, { target: url })).toEqual({
+      kind: "tool",
+      block: [`Target: ${url}`],
+      facts: [],
+    });
+    for (const extra of [{ maxChars: 500 }, { backend: "firecrawl" }])
+      expect(tool("browser.navigate", { url, ...extra }, { target: url })).toBeNull();
   });
 
   it("keeps what a short summary is about, in sentence case", () => {
@@ -260,9 +269,6 @@ describe("arguments the preview does not show", () => {
       expect(tool("http.get", { url, ...extra }, { target: url })).toBeNull();
     }
     expect(tool("fs.delete", { path: "a", recursive: true }, { path: "a" })?.facts).toEqual(["Recursive: true"]);
-    expect(tool("browser.navigate", { url, maxChars: 500 }, { target: url })?.facts).toEqual([
-      "Maximum characters: 500",
-    ]);
   });
 
   it("never decides a commit, with or without a folder", () => {

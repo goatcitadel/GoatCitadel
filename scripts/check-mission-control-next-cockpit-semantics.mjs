@@ -62,6 +62,7 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 910: Chat announces each change of the hands-free talk strip (listening, working, speaking, waiting, blocked).
 // 911: the errand page shown from another device announces why a press, move or hand back was refused, since focus stays
 // on the page. The live page's own read error and the held-time readout are not announced.
+// 910: Work only points to the Inbox's decisions, so its separate "Checking for changes" announcement went away.
 export const LIVE_REGION_BUDGET = 910;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
