@@ -53,8 +53,11 @@ describe("PromptPackRepository", () => {
       runVariableSchema: schema,
       tests: Array.from({ length: 40 }, (_, orderIndex) => ({
         code: "T-" + orderIndex,
-        title: orderIndex === 39 ? "Special label ÉQUIPE" : "Ordinary example",
-        prompt: orderIndex === 39 ? "Explain 100% of {{topic}} CAFÉ" : "Explain {{topic}}",
+        title: orderIndex === 39 ? "Special label ÉQUIPE Alpha  beta" : "Ordinary example",
+        prompt:
+          orderIndex === 39
+            ? "Explain 100% of {{topic}} CAFÉ 😀a gamma\n\tdelta"
+            : "Explain {{topic}} alpha beta gamma or delta",
         orderIndex,
       })),
     });
@@ -75,6 +78,12 @@ describe("PromptPackRepository", () => {
     assert.deepEqual(repo.searchTemplates("équipe"), matches);
     assert.deepEqual(repo.searchTemplates("café"), matches);
     assert.deepEqual(repo.searchTemplates("100_"), []);
+    // Phrase matches must outrank the 39 weaker rows before the 32-row cap.
+    assert.deepEqual(
+      ["alpha beta", "gamma delta", "😀a"].map((query) => repo.searchTemplates(query)[0]?.code),
+      ["T-39", "T-39", "T-39"],
+    );
+    assert.deepEqual(repo.searchTemplates("😀"), []);
   });
 
   it("uses the current default policy for inherited_default packs on replacement", () => {

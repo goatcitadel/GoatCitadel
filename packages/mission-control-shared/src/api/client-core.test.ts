@@ -159,6 +159,7 @@ describe("client-core", () => {
     vi.stubGlobal("fetch", fetchMock);
     clearClientDiagnostics();
     const draft = "unsent-draft-fixture " + "a".repeat(256);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
     const pending = searchPromptPackTemplates(draft);
     if (status === 200) await expect(pending).resolves.toEqual({ items: [] });
     else await expect(pending).rejects.toMatchObject({ status });
@@ -168,6 +169,7 @@ describe("client-core", () => {
     const [url, init] = fetchMock.mock.calls[0]!;
     expect(new URL(url).search).toBe("");
     expect(init.method).toBe("POST");
+    expect(timeout).toHaveBeenCalledWith(30_000);
     expect(JSON.parse(init.body)).toEqual({ q: draft.slice(0, 256) });
   });
 

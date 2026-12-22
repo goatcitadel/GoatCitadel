@@ -194,8 +194,11 @@ export class PromptPackRepository {
   }
 
   public searchTemplates(needle: string): PromptPackTemplateMatch[] {
-    // SQLite LOWER only folds ASCII. Match the Gateway's casing before ranking and limiting.
-    const lower = this.db.dialect === "sqlite" ? "gc_js_lower" : "LOWER";
+    // Normalize before applying the result cap. SQLite's built-in LOWER only folds ASCII.
+    const searchText = (field: string) =>
+      this.db.dialect === "sqlite"
+        ? `gc_template_search_text(${field})`
+        : `BTRIM(REGEXP_REPLACE(LOWER(${field}), '[[:space:]]+', ' ', 'g'))`;
     const escapePattern = (value: string) => value.replace(/[!%_]/gu, (character) => "!" + character);
     const escaped = escapePattern(needle);
     const words = needle.split(" ").filter(Boolean);
@@ -210,8 +213,8 @@ export class PromptPackRepository {
         SELECT t.test_id, t.pack_id, t.code, t.title, t.prompt, t.order_index,
           p.name AS pack_name, p.updated_at AS pack_revision,
           p.run_variable_schema_json, p.run_variable_schema_hash,
-          ${lower}(p.name || ': ' || t.title) AS label,
-          ${lower}(SUBSTR(t.prompt, 1, 180) || ' prompt pack ' || t.pack_id || ' ' || t.code) AS details
+          ${searchText("p.name || ': ' || t.title")} AS label,
+          ${searchText("SUBSTR(t.prompt, 1, 180) || ' prompt pack ' || t.pack_id || ' ' || t.code")} AS details
         FROM prompt_pack_tests t JOIN prompt_packs p ON p.pack_id = t.pack_id
         WHERE p.run_variable_schema_json IS NOT NULL
       ), ranked AS (
@@ -220,8 +223,8 @@ export class PromptPackRepository {
           WHEN label = @needle THEN 100
           WHEN label LIKE @prefix ESCAPE '!' THEN 80
           WHEN label LIKE @contains ESCAPE '!' THEN 70
-          WHEN LENGTH(@needle) >= 3 AND details LIKE @contains ESCAPE '!' THEN 60
-          ${words.length > 1 ? `WHEN LENGTH(@needle) >= 3 AND ${everyWord} THEN 50` : ""}
+          WHEN @needleLength >= 3 AND details LIKE @contains ESCAPE '!' THEN 60
+          ${words.length > 1 ? `WHEN @needleLength >= 3 AND ${everyWord} THEN 50` : ""}
           ELSE 0
         END AS score FROM templates
       )
@@ -231,6 +234,8 @@ export class PromptPackRepository {
     `);
     const rows = statement.all({
       needle,
+      // The palette counts UTF-16 code units. SQL LENGTH counts code points instead.
+      needleLength: needle.length,
       prefix: escaped + "%",
       contains: "%" + escaped + "%",
       ...(words.length > 1 ? wordParameters : {}),
