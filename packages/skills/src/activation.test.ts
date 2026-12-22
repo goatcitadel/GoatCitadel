@@ -154,6 +154,9 @@ describe("resolveSkillActivation", () => {
     ["Review both PRs.", "pr"],
     ["배포를 도와줘", "배포"],
     ["请帮我制定旅行计划吧", "旅行计划"],
+    ["GitHubのPRを確認して", "github"],
+    ["GitHubのPRを確認して", "pr"],
+    ["请检查PR和release。", "release"],
   ])("still matches ordinary word endings and other scripts: %s", (text, keyword) => {
     expect(resolveSkillActivation({ text }, [skill("s", [], [keyword])]).selected).toHaveLength(1);
   });

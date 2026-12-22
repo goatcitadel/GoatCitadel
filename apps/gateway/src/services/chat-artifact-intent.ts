@@ -61,6 +61,8 @@ const FOR_A_PRESENTATION_RE = new RegExp(
   `(?<![\\w-])(?:for|before|after|during)\\s+an?\\s+${DESCRIPTION}${PRESENTATION}`,
   "gu",
 );
+/** Words that say nothing about what the presentation is for: "create only the slides", "me just the slides". */
+const FILLER_RE = /(?<![\w-])(?:just|only|please|now|simply)\s+/gu;
 /** Words that lead to the thing being made ("make me the slides", "an agenda and the slides", "put it into the deck"). */
 const LEADS_TO_OUTPUT_RE =
   /(?:^(?:me|us|and|or|plus|both|all|also|then|together|up|out|share|send|design|finish|as|in|into|onto)|[,:&+-])$/u;
@@ -68,6 +70,7 @@ const LEADS_TO_OUTPUT_RE =
 /** Leaves out presentations that are only what the request is about: "an email inviting my team to my presentation". */
 function withoutMentionedPresentations(object: string): string {
   return object
+    .replace(FILLER_RE, "")
     .replace(PARTICULAR_PRESENTATION_RE, (phrase, before: string) => (LEADS_TO_OUTPUT_RE.test(before) ? phrase : " "))
     .replace(FOR_A_PRESENTATION_RE, " ");
 }

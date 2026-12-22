@@ -163,6 +163,18 @@ describe("handleGoalCommand", () => {
     );
   });
 
+  it("runs a goal that holds a secret without saving the secret", async () => {
+    const { deps, items, outcome } = depsWithLearnedMemory(["Goal: Finish the release."]);
+    outcome.mockResolvedValue({ runId: "run-1", steps: [qaStep("GOAL_STATUS: fail")] });
+    const secret = ["hunter2", "release", "2026"].join("-");
+    const args = `Finish the release. Use password=${secret} --max-iterations 1`.split(" ");
+    const stopped = await handleGoalCommand(deps, "session-1", args);
+    expect(stopped.message).toContain("Iteration cap hit");
+    expect(stopped.message).not.toContain("/goal resume");
+    expect(JSON.stringify(items)).toContain("Finish the release.");
+    expect(JSON.stringify(items)).not.toContain(secret);
+  });
+
   it("still reports the run when the goal cannot be paused", async () => {
     const { deps, outcome } = depsWithLearnedMemory([]);
     outcome.mockResolvedValue({ runId: "run-1", steps: [qaStep("GOAL_STATUS: fail")] });

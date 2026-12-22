@@ -85,6 +85,7 @@ describe("artifact creation intent", () => {
     "Create a follow-up email regarding the presentation.",
     "Write an email with the slides attached.",
     "Write a reminder for Monday's sales presentation.",
+    "Write an email about only my slides.",
   ])("does not treat a presentation that is only mentioned as the thing to make: %s", (content) => {
     expect(detectPresentationArtifactIntent(content)).toBe(false);
   });
@@ -92,6 +93,10 @@ describe("artifact creation intent", () => {
   it.each([
     "Create slides for my talk.",
     "Make me a presentation about tides.",
+    "Create just the presentation.",
+    "Create only the slides.",
+    "Create please the slides.",
+    "Make me just the slides.",
     "Create for me a slide deck.",
     "Convert the report to a presentation.",
     "Turn my notes into slides for the board.",

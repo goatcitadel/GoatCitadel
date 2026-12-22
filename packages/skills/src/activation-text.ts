@@ -16,9 +16,16 @@ export function extractQualifiedSkillMentions(text: string): string[] {
 }
 
 // Scripts written without spaces, or that attach particles to words, have no word edges to check.
-const UNSPACED_SCRIPT =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
-const WORD_ENDING = /^(?:s|es|ed|er|ers|ing|ings)?(?![\p{L}\p{N}])/u;
+const UNSPACED =
+  "[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}\\p{Script=Thai}\\p{Script=Lao}\\p{Script=Khmer}\\p{Script=Myanmar}]";
+const UNSPACED_SCRIPT = new RegExp(UNSPACED, "u");
+/** A letter or digit that carries on the word beside it. In "GitHubのPR", "の" does not. */
+const IN_WORD = `(?!${UNSPACED})[\\p{L}\\p{N}]`;
+const ENDS_IN_WORD = new RegExp(`${IN_WORD}$`, "u");
+const WORD_ENDING = new RegExp(`^(?:s|es|ed|er|ers|ing|ings)?(?!${IN_WORD})`, "u");
+const PLURAL_ENDING = new RegExp(`^s?(?!${IN_WORD})`, "u");
+const ENDING_AFTER_E = new RegExp(`^(?:d|r|rs)(?!${IN_WORD})`, "u");
+const ENDING_AFTER_DOUBLED = new RegExp(`^(?:ed|er|ers|ing|ings)(?!${IN_WORD})`, "u");
 
 /** Whether lowercased text contains the trigger as its own word or phrase, allowing ordinary endings ("plans", "planning"). */
 export function matchesSkillTrigger(text: string, trigger: string): boolean {
@@ -26,8 +33,7 @@ export function matchesSkillTrigger(text: string, trigger: string): boolean {
   if (!wanted) return false;
   if (UNSPACED_SCRIPT.test(wanted)) return text.includes(wanted);
   for (let at = text.indexOf(wanted); at !== -1; at = text.indexOf(wanted, at + 1)) {
-    const startsInsideWord =
-      /^[\p{L}\p{N}]/u.test(wanted) && /[\p{L}\p{N}]$/u.test(text.slice(Math.max(0, at - 2), at));
+    const startsInsideWord = /^[\p{L}\p{N}]/u.test(wanted) && ENDS_IN_WORD.test(text.slice(Math.max(0, at - 2), at));
     if (!startsInsideWord && endsAsWord(wanted, text.slice(at + wanted.length, at + wanted.length + 8))) return true;
   }
   return false;
@@ -37,12 +43,12 @@ function endsAsWord(wanted: string, following: string): boolean {
   const last = wanted.at(-1)!;
   if (!/[\p{L}\p{N}]/u.test(last)) return true;
   // Endings on two letters make other words: "pr" is not "pred".
-  if (wanted.length <= 2) return /^s?(?![\p{L}\p{N}])/u.test(following);
+  if (wanted.length <= 2) return PLURAL_ENDING.test(following);
   // "release" + "d", and "plan" + "ning" with its doubled consonant.
   const ending = following.startsWith(last) ? following.slice(1) : undefined;
   return (
     WORD_ENDING.test(following) ||
-    (last === "e" && /^(?:d|r|rs)(?![\p{L}\p{N}])/u.test(following)) ||
-    (ending !== undefined && /^(?:ed|er|ers|ing|ings)(?![\p{L}\p{N}])/u.test(ending))
+    (last === "e" && ENDING_AFTER_E.test(following)) ||
+    (ending !== undefined && ENDING_AFTER_DOUBLED.test(ending))
   );
 }

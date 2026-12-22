@@ -4,6 +4,7 @@ import type {
   LearnedMemoryItemRecord,
   ToolPolicyActorContext,
 } from "@goatcitadel/contracts";
+import { looksSensitive } from "./chat-learned-memory-service.js";
 
 export interface ChatGoalCommandPolicyContext {
   policyRunId?: string;
@@ -214,7 +215,8 @@ export async function handleGoalCommand(
 
 /**
  * Stores the whole goal under one item. Learned memory keeps only a goal's first sentence and drops its limits, and each
- * run's own instructions can file it again. False when the goal was not remembered at all.
+ * run's own instructions can file it again. False when the goal was not remembered at all, or holds a secret: the
+ * extractor screens only the sentences it keeps, so the rest is screened here.
  */
 async function storeWholeGoal(
   deps: ChatGoalCommandDependencies,
@@ -223,6 +225,8 @@ async function storeWholeGoal(
   options: GoalLoopOptions,
   status: "active" | "disabled",
 ): Promise<boolean> {
+  const content = serializeGoalMemory(objective, options);
+  if (looksSensitive(content)) return false;
   const goals = await readGoalMemory(deps, sessionId);
   const [stored, ...copies] = goals.filter((item) => remembersObjective(item, objective));
   if (!stored) return false;
@@ -231,7 +235,7 @@ async function storeWholeGoal(
   }
   await updateGoalMemory(deps, sessionId, stored.itemId, {
     status,
-    content: serializeGoalMemory(objective, options),
+    content,
   });
   return true;
 }
