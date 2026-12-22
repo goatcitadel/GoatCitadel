@@ -100,7 +100,7 @@ export function LibrarySavedLessons({
   return (
     <Section title="Saved workspace lessons" description="Recent trusted lessons in this workspace.">
       {notice ? (
-        <p ref={status} tabIndex={-1} role="status" className="text-sm text-fg-secondary focus:outline-none">
+        <p ref={status} tabIndex={-1} className="text-sm text-fg-secondary focus:outline-none">
           <CircleCheck aria-hidden="true" className="mr-1 inline size-4 text-status-done" />
           {notice}
         </p>

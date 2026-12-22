@@ -79,8 +79,9 @@ it("rewords a lesson in its row and says so", async () => {
   await press("Save change");
   expect(api.rewordMemoryLearning).toHaveBeenCalledWith(npm, "Use pnpm.");
   expect(container.querySelector("textarea")).toBeNull();
-  expect(container.querySelector('[role="status"]')?.textContent).toBe("Lesson changed.");
-  expect(document.activeElement).toBe(container.querySelector('[role="status"]'));
+  // Focus moves to the outcome, so a screen reader reads it once: it is not a live region too.
+  expect(document.activeElement?.textContent).toBe("Lesson changed.");
+  expect(container.querySelector('[role="status"]')).toBeNull();
   expect(refreshed).toHaveBeenCalledWith({ queryKey: ["library", "memory", "one"] });
   expect(refreshed).toHaveBeenCalledWith({ queryKey: ["memory"] });
   expect(refreshed).toHaveBeenCalledWith({ queryKey: ["library", "memory-proposals", "one"] });
@@ -111,7 +112,7 @@ it("states what forgetting does before it forgets, and keeps the result when no 
   await press("Forget lesson");
   expect(api.forgetMemoryLearning).toHaveBeenCalledWith(npm);
   await render([]);
-  expect(container.querySelector('[role="status"]')?.textContent).toBe("Lesson forgotten.");
+  expect(document.activeElement?.textContent).toBe("Lesson forgotten.");
   expect(container.querySelector("li")).toBeNull();
 });
 
