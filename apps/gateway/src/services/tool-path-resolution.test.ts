@@ -30,6 +30,27 @@ describe("resolveToolRequestPaths", () => {
     },
   );
 
+  it.each([
+    "git.status",
+    "git.diff",
+    "git.add",
+    "git.commit",
+    "git.branch.create",
+    "git.branch.switch",
+    "git.worktree.create",
+    "git.worktree.remove",
+  ])("gives %s the project folder, resolving a relative one and filling in a missing one", async (toolName) => {
+    const { projectRoot, workspaceRoot } = await createWorkspaceFixture();
+    const context = { workspaceRoot, projectRoot, projectWorkspacePath: "fixtures/prompt-pack-workspace" };
+    const cwdFor = (args: Record<string, unknown>) =>
+      resolveToolRequestPaths({ toolName, args, agentId: "agent", sessionId: "session" }, context).args.cwd;
+
+    expect(cwdFor({})).toBe(projectRoot);
+    expect(cwdFor({ cwd: "." })).toBe(projectRoot);
+    expect(cwdFor({ cwd: "src" })).toBe(path.join(projectRoot, "src"));
+    expect(() => cwdFor({ cwd: "../../../elsewhere" })).toThrow(ValidationError);
+  });
+
   it("leaves a docs helper request that names an attachment unchanged", () => {
     const request: ToolInvokeRequest = {
       toolName: "docs.extract_text",

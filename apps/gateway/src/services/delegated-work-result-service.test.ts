@@ -147,6 +147,35 @@ describe("delegated filesystem scope expansion", () => {
       }),
     ).rejects.toThrow(/outside the approved scope/i);
 
+    const assertGit = (toolName: string, args: Record<string, unknown>) =>
+      service.assertToolRequestWithinApprovedScope({
+        toolName,
+        args,
+        agentId: "workspace-explorer",
+        sessionId: "child-session",
+      });
+    const inScope = path.join(root, "src");
+    const gitRequests: Array<[string, Record<string, unknown>]> = [
+      ["git.status", {}],
+      ["git.diff", {}],
+      ["git.add", { paths: ["file.ts"] }],
+      ["git.commit", { message: "Change" }],
+      ["git.branch.create", { branch: "topic" }],
+      ["git.branch.switch", { branch: "topic" }],
+      ["git.worktree.create", { path: path.join(inScope, "tree"), branch: "topic" }],
+      ["git.worktree.remove", { path: path.join(inScope, "tree") }],
+    ];
+    for (const [toolName, args] of gitRequests) {
+      await expect(assertGit(toolName, { ...args, cwd: inScope }), toolName).resolves.toBeUndefined();
+      await expect(assertGit(toolName, { ...args, cwd: path.join(root, "docs") }), toolName).rejects.toThrow(
+        /outside the approved scope/i,
+      );
+    }
+    // Relative staging paths start from the folder git runs in.
+    await expect(assertGit("git.add", { cwd: inScope, paths: ["../docs/file.ts"] })).rejects.toThrow(
+      /outside the approved scope/i,
+    );
+
     storage.chatDelegationRuns.create({
       runId: "delegation-research-scope",
       sessionId: "parent-session",

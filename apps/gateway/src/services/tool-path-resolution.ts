@@ -57,6 +57,12 @@ const BROWSER_OUTPUT_PATH_SPECS: ToolPathSpec[] = [
   OUTPUT_PATH_SPEC,
 ];
 
+/**
+ * Git tools use the same default folder as shell tools: the project, or the workspace without one. An absolute cwd is
+ * passed through; the policy engine's executor checks it, and the repository around it, against the allowed roots.
+ */
+const GIT_CWD_SPEC: ToolPathSpec = { key: "cwd", kind: "cwd", injectDefault: true };
+
 export type ToolPathRequest = ToolInvokeRequest | ToolAccessEvaluateRequest;
 
 const TOOL_PATH_SPECS: Record<string, ToolPathSpec[]> = {
@@ -92,8 +98,14 @@ const TOOL_PATH_SPECS: Record<string, ToolPathSpec[]> = {
   "docs.read_bytes": [{ key: "path", kind: "read" }],
   "docs.extract_text": [{ key: "path", kind: "read" }],
   "docs.decompress": [{ key: "path", kind: "read" }],
-  "git.worktree.create": [{ key: "path", kind: "write" }],
-  "git.worktree.remove": [{ key: "path", kind: "write" }],
+  "git.status": [GIT_CWD_SPEC],
+  "git.diff": [GIT_CWD_SPEC],
+  "git.add": [GIT_CWD_SPEC],
+  "git.commit": [GIT_CWD_SPEC],
+  "git.branch.create": [GIT_CWD_SPEC],
+  "git.branch.switch": [GIT_CWD_SPEC],
+  "git.worktree.create": [GIT_CWD_SPEC, { key: "path", kind: "write" }],
+  "git.worktree.remove": [GIT_CWD_SPEC, { key: "path", kind: "write" }],
 };
 
 export function resolveToolRequestPaths<TRequest extends ToolPathRequest>(

@@ -61,6 +61,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Fixed
 
+- Git tools act in the folder they are asked to use (`cwd`), or the project folder when none is given, instead of the folder the Gateway runs in. A folder is refused when it, or the repository around it, is outside the allowed folders. Every git approval names the folder that will be used. Checking status, reading a diff and creating a branch no longer run commands the repository defines, such as hooks or filters; changes inside a submodule are not listed.
 - Editing a channel keeps its saved key. Google Chat and the webhook channels asked for it again.
 - The Discord bot logs in with its saved token, not its secure-storage reference.
 - Retired channels (Signal, iMessage, Zalo Personal) show as retired everywhere, and deliveries to them fail with the retired reason.
