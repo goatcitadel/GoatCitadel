@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CodeModeSandboxMetadata } from "@goatcitadel/contracts";
 import type { CodeModeSandboxConfig } from "../../config.js";
 import * as treeKiller from "../process-tree-killer.js";
+import * as windowsAdapter from "./windows-appcontainer-adapter.js";
 import { runCodeModeHostileSandboxCanaries } from "./hostile-canary-runner.js";
 import {
   buildHostileSandboxClaimMetadata,
@@ -29,10 +30,17 @@ afterEach(async () => {
 });
 
 describe("runCodeModeHostileSandboxCanaries", () => {
-  it.each([true, false])(
-    "fails closed after 120s and records whether launcher termination was confirmed (%s)",
-    async (closes) => {
+  it.each([
+    { closes: true, cleanupFails: false },
+    { closes: true, cleanupFails: true },
+    { closes: false, cleanupFails: false },
+  ])(
+    "fails closed after 120s with confirmed exit $closes and profile cleanup failure $cleanupFails",
+    async ({ closes, cleanupFails }) => {
       const tempRoot = await createTempRoot();
+      let runId = "";
+      const removeProfile = vi.spyOn(windowsAdapter, "removeTimedOutCanaryProfile").mockResolvedValue(undefined);
+      if (cleanupFails) removeProfile.mockRejectedValueOnce(new Error("private-output"));
       const child = Object.assign(new EventEmitter(), {
         stdout: new PassThrough(),
         stderr: new PassThrough(),
@@ -58,6 +66,8 @@ describe("runCodeModeHostileSandboxCanaries", () => {
         tempRoot,
         prepareLaunch: async (...args) => {
           const prepared = await fakePrepareLaunch(...args);
+          runId = args[1].runId;
+          prepared.launch.executable = "powershell.exe";
           prepared.launch.generatedArtifacts.push("code-mode-appcontainer-launcher.ps1");
           return prepared;
         },
@@ -71,6 +81,7 @@ describe("runCodeModeHostileSandboxCanaries", () => {
       await vi.advanceTimersByTimeAsync(1);
       expect(terminate).toHaveBeenCalledOnce();
       expect(terminate.mock.calls[0]?.[0].child).toBe(child);
+      expect(removeProfile).not.toHaveBeenCalled();
       expect(await fs.readdir(tempRoot)).toHaveLength(1);
       if (closes) {
         // An exit code of zero after the deadline cannot recover a failed attempt.
@@ -92,6 +103,17 @@ describe("runCodeModeHostileSandboxCanaries", () => {
       expect(proof.claim.publicClaimAllowed).toBe(false);
       expect(proof.canaries.map(({ name }) => name)).toEqual([...CODE_MODE_HOSTILE_SANDBOX_CANARIES]);
       expect(JSON.stringify(proof)).not.toContain("private-output");
+      expect(runId).toMatch(/^canary-[\da-f-]{36}$/u);
+      const profileName = windowsAdapter.buildAppContainerProfileName(runId);
+      expect(proof.liveLaunch?.appContainerProfile).toBe(profileName);
+      expect(removeProfile).toHaveBeenCalledTimes(closes ? 1 : 0);
+      if (closes) expect(removeProfile).toHaveBeenCalledWith("powershell.exe", runId);
+      expect(proof.setupWarnings.includes(`Unable to remove timed-out canary profile ${profileName}.`)).toBe(
+        cleanupFails,
+      );
+      expect(proof.setupWarnings.includes("Canary launcher termination unconfirmed. Temporary fixture retained.")).toBe(
+        !closes,
+      );
       expect(await fs.readdir(tempRoot)).toHaveLength(closes ? 0 : 1);
     },
   );

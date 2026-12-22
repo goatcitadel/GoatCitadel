@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -153,6 +154,39 @@ export function buildAppContainerProfileName(runId: string): string {
   }
   const digest = createHash("sha256").update(runId, "utf8").digest("hex");
   return `${APPCONTAINER_PROFILE_PREFIX}${digest.slice(0, APPCONTAINER_PROFILE_NAME_MAX_LENGTH - APPCONTAINER_PROFILE_PREFIX.length)}`;
+}
+
+// Forced termination can skip the launcher's finally block. Only accept a parent-generated
+// proof ID, never a name provided by a report, the launched process or a normal Code Mode run.
+export async function removeTimedOutCanaryProfile(powerShell: string, runId: string): Promise<void> {
+  if (!/^canary-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(runId)) {
+    throw new Error("Expected a unique canary run ID.");
+  }
+  const cleanup = String.raw`$ErrorActionPreference = 'Stop'
+Add-Type -Namespace GoatCitadel -Name CanaryCleanup -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("userenv.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern int DeleteAppContainerProfile(string name);
+'@
+if ([GoatCitadel.CanaryCleanup]::DeleteAppContainerProfile($env:GOATCITADEL_CANARY_PROFILE) -ne 0) { exit 1 }
+`;
+  await new Promise<void>((resolve, reject) => {
+    execFile(
+      powerShell,
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", cleanup],
+      {
+        windowsHide: true,
+        timeout: 5_000,
+        maxBuffer: 64 * 1024,
+        env: {
+          SystemRoot: process.env.SystemRoot,
+          TEMP: process.env.TEMP,
+          TMP: process.env.TMP,
+          GOATCITADEL_CANARY_PROFILE: buildAppContainerProfileName(runId),
+        },
+      },
+      (error) => (error ? reject(new Error("AppContainer profile cleanup failed.")) : resolve()),
+    );
+  });
 }
 
 function buildPowerShellLauncher(input: CodeModeSandboxLaunchInput, nodeArguments: string[]): string {

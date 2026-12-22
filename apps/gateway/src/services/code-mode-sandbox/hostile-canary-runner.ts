@@ -15,6 +15,7 @@ import {
   type PreparedCodeModeSandboxLaunch,
 } from "../code-mode-sandbox-runner.js";
 import type { HostSandboxAdapterSelectionOptions } from "./host-sandbox-adapter.js";
+import { buildAppContainerProfileName, removeTimedOutCanaryProfile } from "./windows-appcontainer-adapter.js";
 import {
   buildHostileSandboxClaimMetadata,
   CODE_MODE_HOSTILE_SANDBOX_CANARIES,
@@ -47,6 +48,16 @@ const HOSTILE_CANARY_SECRET_VALUE = "goatcitadel-hostile-canary-synthetic-secret
 const HOSTILE_CANARY_TIMEOUT_MS = 15_000;
 const HOSTILE_CANARY_WINDOWS_APPCONTAINER_TIMEOUT_MS = 120_000;
 const TERMINATION_WAIT_MS = 5_000;
+
+class CanaryLaunchTimeoutError extends Error {
+  constructor(
+    timeoutMs: number,
+    phase: LaunchPhase,
+    readonly termination: "confirmed" | "unconfirmed",
+  ) {
+    super(`Hostile sandbox canary launch timed out after ${timeoutMs}ms (phase=${phase}, termination=${termination}).`);
+  }
+}
 
 // Elapsed milliseconds since launch preparation. These milestones are diagnostic only.
 // No status or canary result can be inferred from a child process's messages.
@@ -84,6 +95,7 @@ export interface CodeModeHostileSandboxProof {
     cwd: string;
     advisoryUnsandboxed: boolean;
     generatedArtifacts: string[];
+    appContainerProfile?: string;
     elapsedMs: LaunchTimings;
   };
   runtime?: {
@@ -127,6 +139,10 @@ export async function runCodeModeHostileSandboxCanaries(
   let liveLaunch: CodeModeHostileSandboxProof["liveLaunch"];
   let runtime: CodeModeHostileSandboxProof["runtime"];
   let server: Server | undefined;
+  let terminationUnconfirmed = false;
+  // Keep the profile identity in the parent, including when a timed-out child never reports.
+  const runId = `canary-${randomUUID()}`;
+  let profileLauncher: string | undefined;
 
   try {
     const failClosed = await runFailClosedRequiredModeCanary(config, tempRoot, adapterOptions, options);
@@ -150,8 +166,7 @@ export async function runCodeModeHostileSandboxCanaries(
       const prepared = await (options.prepareLaunch ?? prepareCodeModeSandboxLaunch)(
         config,
         {
-          // The Windows profile name derives from runId. Parallel proofs must never share a profile.
-          runId: `canary-${randomUUID()}`,
+          runId,
           nodePath: process.execPath,
           harnessPath: fixture.harnessPath,
           runTempRoot: fixture.runTempRoot,
@@ -178,12 +193,16 @@ export async function runCodeModeHostileSandboxCanaries(
           metadata,
         },
       );
+      if (metadata.platform === "win32" && usesWindowsAppContainer(prepared.launch)) {
+        profileLauncher = prepared.launch.executable;
+      }
       liveLaunch = {
         transport: prepared.launch.transport,
         executable: path.basename(prepared.launch.executable),
         cwd: prepared.launch.cwd,
         advisoryUnsandboxed: prepared.launch.advisoryUnsandboxed,
         generatedArtifacts: prepared.launch.generatedArtifacts.map((artifact) => path.basename(artifact)),
+        appContainerProfile: profileLauncher ? buildAppContainerProfileName(runId) : undefined,
         elapsedMs,
       };
       mark("spawn");
@@ -210,13 +229,22 @@ export async function runCodeModeHostileSandboxCanaries(
       canaries.push(...failedCanaryResults(CODE_MODE_HOSTILE_SANDBOX_CANARIES, canaries, "native sandbox unavailable"));
     }
   } catch (error) {
+    // Cleanup depends on the launcher's verdict, never on diagnostic timestamps or late events.
+    terminationUnconfirmed = error instanceof CanaryLaunchTimeoutError && error.termination === "unconfirmed";
     setupWarnings.push(error instanceof Error ? error.message : String(error));
+    if (error instanceof CanaryLaunchTimeoutError && error.termination === "confirmed" && profileLauncher) {
+      try {
+        await removeTimedOutCanaryProfile(profileLauncher, runId);
+      } catch {
+        setupWarnings.push(`Unable to remove timed-out canary profile ${buildAppContainerProfileName(runId)}.`);
+      }
+    }
     canaries.push(...failedCanaryResults(CODE_MODE_HOSTILE_SANDBOX_CANARIES, canaries, "canary runner failed"));
   } finally {
     await closeServer(server);
-    const stillRunning = liveLaunch?.elapsedMs.timeout !== undefined && liveLaunch.elapsedMs.close === undefined;
-    if (stillRunning) setupWarnings.push("Canary launcher termination unconfirmed. Temporary fixture retained.");
-    if (!options.preserveTempRoot && !stillRunning) {
+    if (terminationUnconfirmed)
+      setupWarnings.push("Canary launcher termination unconfirmed. Temporary fixture retained.");
+    if (!options.preserveTempRoot && !terminationUnconfirmed) {
       try {
         await fs.rm(tempRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
       } catch (error) {
@@ -449,13 +477,9 @@ function spawnCodeModeSandboxLaunch(
       phase = next;
       mark(next);
     }
-    function timeoutError(termination: "confirmed" | "unconfirmed"): Error {
-      return new Error(
-        `Hostile sandbox canary launch timed out after ${timeoutMs}ms (phase=${timeoutPhase}, termination=${termination}).`,
-      );
-    }
     const timeout = setTimeout(() => {
-      timeoutPhase = phase;
+      const stalledAt = phase;
+      timeoutPhase = stalledAt;
       mark("timeout");
       // A timeout is final even if the launcher subsequently exits zero. Wait for stdio closure
       // before releasing the fixture. Windows also enforces JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
@@ -471,7 +495,7 @@ function spawnCodeModeSandboxLaunch(
         child.stdout?.destroy();
         child.stderr?.destroy();
         child.unref();
-        reject(timeoutError("unconfirmed"));
+        reject(new CanaryLaunchTimeoutError(timeoutMs, stalledAt, "unconfirmed"));
       }, TERMINATION_WAIT_MS);
       const tree = { child, label: "Code Mode canary", posixProcessGroup: process.platform !== "win32" };
       if (tree.posixProcessGroup && (child.exitCode !== null || child.signalCode !== null)) {
@@ -510,7 +534,7 @@ function spawnCodeModeSandboxLaunch(
       clearTimeout(timeout);
       clearTimeout(cleanupTimer);
       if (timeoutPhase) {
-        reject(timeoutError("confirmed"));
+        reject(new CanaryLaunchTimeoutError(timeoutMs, timeoutPhase, "confirmed"));
         return;
       }
       resolve({ code, stdout, stderr });
@@ -518,11 +542,14 @@ function spawnCodeModeSandboxLaunch(
   });
 }
 
-function resolveHostileCanaryTimeoutMs(launch: CodeModeSandboxLaunchSpec): number {
-  const usesWindowsAppContainerLauncher = launch.generatedArtifacts.some(
+function usesWindowsAppContainer(launch: CodeModeSandboxLaunchSpec): boolean {
+  return launch.generatedArtifacts.some(
     (artifact) => path.basename(artifact).toLowerCase() === "code-mode-appcontainer-launcher.ps1",
   );
-  return usesWindowsAppContainerLauncher ? HOSTILE_CANARY_WINDOWS_APPCONTAINER_TIMEOUT_MS : HOSTILE_CANARY_TIMEOUT_MS;
+}
+
+function resolveHostileCanaryTimeoutMs(launch: CodeModeSandboxLaunchSpec): number {
+  return usesWindowsAppContainer(launch) ? HOSTILE_CANARY_WINDOWS_APPCONTAINER_TIMEOUT_MS : HOSTILE_CANARY_TIMEOUT_MS;
 }
 
 interface HarnessReport {
