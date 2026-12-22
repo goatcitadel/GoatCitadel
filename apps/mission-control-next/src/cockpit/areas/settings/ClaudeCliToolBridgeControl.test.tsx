@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
 import { ClaudeCliToolBridgeControl } from "./ClaudeCliToolBridgeControl";
+import { __resetLeftFlipsForTests } from "./left-flips";
 import { freshReadsActive } from "@goatcitadel/mission-control-shared/api/fresh-reads";
 import { resetSettingsAttempt, settingsAttempt } from "./settings-attempt.test-support";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
@@ -20,9 +21,11 @@ const api = vi.hoisted(() => ({
   fetchChangePlan: vi.fn(),
   fetchChangePlans: vi.fn(),
 }));
-// The in-place approval dialog reads its approval; these tests cover the save, so the read never settles.
+// The approval can't be read in these tests, so the row keeps its Inbox link instead of opening the dialog.
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
-  fetchApproval: () => new Promise(() => undefined),
+  fetchApproval: async () => {
+    throw new Error("offline");
+  },
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
   fetchSettings: api.fetchSettings,
@@ -65,14 +68,13 @@ async function mount() {
   return { container, unmount };
 }
 
-function checkbox(container: HTMLElement) {
-  return container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-}
+const toggle = (container: HTMLElement) => container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+const position = (container: HTMLElement) => toggle(container)?.getAttribute("aria-checked");
+const locked = (container: HTMLElement) => toggle(container).getAttribute("aria-disabled") === "true";
 
-async function toggleAndSave(container: HTMLElement) {
-  await act(async () => checkbox(container).click());
+async function flip(container: HTMLElement) {
   await act(async () => {
-    [...container.querySelectorAll("button")].find((item) => item.textContent === "Save setting")!.click();
+    toggle(container).click();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
@@ -90,6 +92,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/mutation-attempts", async (impo
 beforeEach(resetSettingsAttempt);
 afterEach(() => {
   __resetSettingsChangesForTests();
+  __resetLeftFlipsForTests();
   __resetSessionDraftsForTests();
   vi.resetAllMocks();
 });
@@ -106,13 +109,14 @@ describe("cockpit Claude Code CLI tool setting", () => {
     );
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await vi.waitFor(() => expect(position(container)).toBe("false"));
       expect(container.textContent).toContain("Experimental and on by default.");
       // Off stops offering tools to the CLI; the copy must not promise text-only turns.
       expect(container.textContent).toContain("Turn it off to stop offering GoatCitadel tools to the Claude Code CLI.");
       expect(container.textContent).not.toContain("text-only");
       // The help says where tools run, what it costs, and claims no sandbox or endorsement.
-      const facts = document.getElementById(checkbox(container).getAttribute("aria-describedby")!)!;
+      const facts = document.getElementById("claude-cli-tool-bridge-facts")!;
+      expect(toggle(container).getAttribute("aria-describedby")).toContain(facts.parentElement!.id);
       expect(facts.textContent).toContain("Tools run in GoatCitadel, not inside Claude Code.");
       expect(facts.textContent).toContain("starts a new claude -p run");
       // Process reuse is conditional, matching the warm continuation switch below it.
@@ -120,25 +124,25 @@ describe("cockpit Claude Code CLI tool setting", () => {
       expect(facts.textContent).toContain("counts more against your Claude subscription");
       expect(facts.textContent).toContain("not sandboxed");
       expect(facts.textContent).toContain("not an Anthropic feature");
-      expect(checkbox(container).checked).toBe(false);
+      expect(position(container)).toBe("false");
 
-      await toggleAndSave(container);
+      await flip(container);
       expect(api.patchSettings).toHaveBeenLastCalledWith({
         expectedRevision: 2,
         features: { claudeCliToolBridgeEnabled: true },
       });
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-      expect(container.textContent).toContain("Change saved and confirmed.");
-      expect(checkbox(container).checked).toBe(true);
+      await vi.waitFor(() => expect(position(container)).toBe("true"));
+      expect(container.textContent).toContain("Turned on.");
+      expect(position(container)).toBe("true");
       expect(container.textContent).not.toContain("Unsaved draft");
 
-      await toggleAndSave(container);
+      await flip(container);
       expect(api.patchSettings).toHaveBeenLastCalledWith({
         expectedRevision: 3,
         features: { claudeCliToolBridgeEnabled: false },
       });
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
-      expect(checkbox(container).checked).toBe(false);
+      await vi.waitFor(() => expect(position(container)).toBe("false"));
+      expect(position(container)).toBe("false");
       expect(container.textContent).not.toContain("Unsaved draft");
       expect(api.patchSettings).toHaveBeenCalledTimes(2);
     } finally {
@@ -146,7 +150,7 @@ describe("cockpit Claude Code CLI tool setting", () => {
     }
   });
 
-  it("keeps the draft unsaved and links the exact approval while the change waits", async () => {
+  it("shows the requested position and links the exact approval while the change waits", async () => {
     api.fetchSettings.mockResolvedValue(settingsAt(2, false));
     window.history.replaceState({}, "", "/settings/models?source=cli&shell=cockpit#claude-cli-tool-bridge");
     const base = awaitingLlamaApproval(llamaPlanFixture());
@@ -165,12 +169,12 @@ describe("cockpit Claude Code CLI tool setting", () => {
     api.fetchChangePlan.mockResolvedValue(canonical);
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
-      await toggleAndSave(container);
-      expect(container.textContent).toContain("Approval required");
-      expect(container.textContent).toContain("draft remains unsaved");
-      expect(container.textContent).not.toContain("Setting saved.");
-      expect(checkbox(container).disabled).toBe(true);
+      await vi.waitFor(() => expect(position(container)).toBe("false"));
+      await flip(container);
+      expect(container.textContent).toContain("Waiting for your approval");
+      expect(position(container)).toBe("true");
+      expect(container.textContent).not.toMatch(/Turned o/u);
+      expect(locked(container)).toBe(true);
       let link!: HTMLAnchorElement;
       await vi.waitFor(() => {
         link = container.querySelector<HTMLAnchorElement>('a[href^="/inbox?"]')!;
@@ -191,8 +195,7 @@ describe("cockpit Claude Code CLI tool setting", () => {
     const { container, unmount } = await mount();
     try {
       await vi.waitFor(() => expect(container.textContent).toContain("GoatCitadel did not report this setting"));
-      expect(container.textContent).not.toContain("Current: Off");
-      expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+      expect(container.querySelector('[role="switch"]')).toBeNull();
       expect(api.patchSettings).not.toHaveBeenCalled();
     } finally {
       unmount();
@@ -223,8 +226,6 @@ describe("cockpit Claude Code CLI tool setting", () => {
     const buttons = (container: HTMLElement) => [...container.querySelectorAll("button")];
     const buttonsAndLinks = (container: HTMLElement) =>
       [...container.querySelectorAll("button, a")].map((entry) => entry.textContent);
-    const saveButton = (container: HTMLElement) =>
-      buttons(container).find((item) => item.textContent === "Save setting")!;
 
     it("reopens the waiting change instead of saying settings changed elsewhere", async () => {
       api.fetchSettings.mockResolvedValue(settingsAt(4, true));
@@ -232,34 +233,34 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlan.mockResolvedValue(waitingPlan("plan-waiting", "approval-waiting", false));
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() =>
           expect(container.textContent).toContain("One change to this setting is already waiting for your approval."),
         );
         expect(container.textContent).not.toContain("Settings changed elsewhere");
-        expect(container.textContent).toContain("Unsaved draft: Off");
-        // Saving again would only meet the same conflict.
-        expect(saveButton(container).disabled).toBe(true);
+        expect(position(container)).toBe("true");
+        // Flipping again would only meet the same conflict.
+        expect(locked(container)).toBe(true);
         expect(api.fetchChangePlan).toHaveBeenCalledWith("plan-waiting", { workspaceId: "default" });
       } finally {
         unmount();
       }
     });
 
-    it("opens the waiting change even when its value differs from the draft", async () => {
+    it("opens the waiting change even when its value differs from the flip", async () => {
       api.fetchSettings.mockResolvedValue(settingsAt(4, false));
       api.patchSettings.mockRejectedValue(planConflict);
-      // The waiting change turns the setting off; the draft being saved turns it on.
+      // The waiting change turns the setting off; the flip turns it on.
       api.fetchChangePlan.mockResolvedValue(waitingPlan("plan-waiting", "approval-waiting", false));
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("false"));
+        await flip(container);
         await vi.waitFor(() =>
           expect(container.textContent).toContain("One change to this setting is already waiting for your approval."),
         );
-        expect(container.textContent).toContain("Unsaved draft: On");
+        expect(position(container)).toBe("false");
         expect(api.patchSettings).toHaveBeenCalledTimes(1);
       } finally {
         unmount();
@@ -272,8 +273,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlan.mockRejectedValue(new Error("offline"));
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() =>
           expect(container.textContent).toContain("One change to this setting is already waiting."),
         );
@@ -292,8 +293,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
       });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() => expect(container.textContent).toContain("Settings changed elsewhere"));
         expect(container.textContent).not.toContain("already waiting");
       } finally {
@@ -306,11 +307,11 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.patchSettings.mockRejectedValue({ status: 422, kind: "http", body: { error: "That setting is managed." } });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
-        await vi.waitFor(() => expect(container.textContent).toContain("Not saved."));
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
+        await vi.waitFor(() => expect(container.textContent).toContain("Not changed."));
         expect(container.textContent).not.toContain("uncertain");
-        expect(checkbox(container).disabled).toBe(false);
+        expect(locked(container)).toBe(false);
         expect(api.fetchChangePlans).not.toHaveBeenCalled();
       } finally {
         unmount();
@@ -326,11 +327,10 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlans.mockResolvedValue({ items: [] });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
-        await vi.waitFor(() => expect(container.textContent).toContain("Setting saved."));
-        expect(saveButton(container).disabled).toBe(true); // a clean draft, not a lock
-        expect(checkbox(container).disabled).toBe(false);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
+        await vi.waitFor(() => expect(container.textContent).toContain("Turned off."));
+        expect(locked(container)).toBe(false);
         expect(container.textContent).not.toContain("Save outcome is uncertain");
         expect(api.patchSettings).toHaveBeenCalledTimes(1);
       } finally {
@@ -344,13 +344,13 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlans.mockResolvedValue({ items: [waitingPlan("plan-lost", "approval-lost", false)] });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
-        await vi.waitFor(() =>
-          expect(container.textContent).toContain("One change to this setting is already waiting for your approval."),
-        );
-        expect(checkbox(container).disabled).toBe(false);
-        expect(saveButton(container).disabled).toBe(true);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
+        // The change found is this very request, so it reads as one and its position still shows and stays locked.
+        await vi.waitFor(() => expect(container.textContent).toContain("Waiting for your approval"));
+        expect(container.textContent).not.toContain("already waiting");
+        expect(position(container)).toBe("false");
+        expect(locked(container)).toBe(true);
         expect(api.patchSettings).toHaveBeenCalledTimes(1);
       } finally {
         unmount();
@@ -363,15 +363,13 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlans.mockResolvedValue({ items: [] });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() =>
-          expect(container.textContent).toContain(
-            "Your change was not saved. Your draft is kept, so you can save it again.",
-          ),
+          expect(container.textContent).toContain("Not changed. GoatCitadel didn't save this. Try again."),
         );
-        expect(container.textContent).toContain("Unsaved draft: Off");
-        expect(saveButton(container).disabled).toBe(false);
+        expect(position(container)).toBe("true");
+        expect(locked(container)).toBe(false);
       } finally {
         unmount();
       }
@@ -385,13 +383,13 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.patchSettings.mockRejectedValue(new Error("Failed to fetch"));
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() =>
           expect(container.textContent).toContain("GoatCitadel didn't answer, so this save isn't confirmed yet."),
         );
-        expect(container.textContent).not.toContain("was not saved");
-        expect(checkbox(container).disabled).toBe(true);
+        expect(container.textContent).not.toContain("didn't save this");
+        expect(locked(container)).toBe(true);
         const again = buttons(container).find((entry) => entry.textContent === "Check again");
         expect(again).toBeDefined();
 
@@ -399,8 +397,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
         api.fetchSettings.mockResolvedValue(settingsAt(5, false));
         api.fetchChangePlans.mockResolvedValue({ items: [] });
         await act(async () => again!.click());
-        await vi.waitFor(() => expect(container.textContent).toContain("Setting saved."));
-        expect(checkbox(container).disabled).toBe(false);
+        await vi.waitFor(() => expect(container.textContent).toContain("Turned off."));
+        expect(locked(container)).toBe(false);
         expect(api.patchSettings).toHaveBeenCalledTimes(1);
       } finally {
         unmount();
@@ -416,11 +414,11 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlans.mockRejectedValue(new Error("Failed to fetch"));
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() => expect(container.textContent).toContain("isn't confirmed yet"));
-        expect(container.textContent).not.toContain("was not saved");
-        expect(checkbox(container).disabled).toBe(true);
+        expect(container.textContent).not.toContain("didn't save this");
+        expect(locked(container)).toBe(true);
       } finally {
         unmount();
       }
@@ -438,10 +436,10 @@ describe("cockpit Claude Code CLI tool setting", () => {
       });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
-        await vi.waitFor(() => expect(container.textContent).toContain("Setting saved."));
-        expect(container.textContent).not.toContain("was not saved");
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
+        await vi.waitFor(() => expect(container.textContent).toContain("Turned off."));
+        expect(container.textContent).not.toContain("didn't save this");
         expect(container.textContent).not.toContain("being applied");
         // The open changes are read before the saved value, so a finishing change shows up as the saved value.
         const afterWrite = api.fetchSettings.mock.invocationCallOrder[2]!;
@@ -460,11 +458,11 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlans.mockResolvedValue({ items: [] });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() => expect(container.textContent).toContain("isn't confirmed yet"));
-        expect(container.textContent).not.toContain("was not saved");
-        expect(checkbox(container).disabled).toBe(true);
+        expect(container.textContent).not.toContain("didn't save this");
+        expect(locked(container)).toBe(true);
       } finally {
         unmount();
       }
@@ -479,10 +477,10 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlans.mockResolvedValue({ items: [] });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() => expect(container.textContent).toContain("isn't confirmed yet"));
-        expect(container.textContent).not.toContain("was not saved");
+        expect(container.textContent).not.toContain("didn't save this");
       } finally {
         unmount();
       }
@@ -497,16 +495,17 @@ describe("cockpit Claude Code CLI tool setting", () => {
       });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() => expect(api.fetchChangePlan).toHaveBeenCalled());
         await act(async () => undefined);
         expect(container.textContent).not.toContain("already waiting");
         expect(container.textContent).not.toContain("Open Inbox");
         expect(container.textContent).not.toContain("Settings changed elsewhere");
-        // The draft is kept and nothing blocks saving it again.
-        expect(container.textContent).toContain("Unsaved draft: Off");
-        expect(saveButton(container).disabled).toBe(false);
+        // The change applied, yet the saved value differs: the switch shows that value and can be flipped again.
+        expect(container.textContent).toContain("This change was applied, but the setting has changed again since.");
+        expect(position(container)).toBe("true");
+        expect(locked(container)).toBe(false);
       } finally {
         unmount();
       }
@@ -521,8 +520,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
       });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() => expect(container.textContent).toContain("Settings changed elsewhere"));
         expect(container.textContent).not.toContain("already waiting");
       } finally {
@@ -530,18 +529,18 @@ describe("cockpit Claude Code CLI tool setting", () => {
       }
     });
 
-    it("clears the waiting notice on Check again once the change was decided elsewhere, and saving works again", async () => {
+    it("clears the waiting notice on Check again once the change was decided elsewhere, and the switch works again", async () => {
       api.fetchSettings.mockResolvedValue(settingsAt(4, true));
       api.patchSettings.mockRejectedValue(planConflict);
       api.fetchChangePlan.mockResolvedValue(waitingPlan("plan-waiting", "approval-waiting", false));
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() =>
           expect(container.textContent).toContain("One change to this setting is already waiting for your approval."),
         );
-        expect(saveButton(container).disabled).toBe(true);
+        expect(locked(container)).toBe(true);
 
         // Denied in Inbox: the plan is finished and the setting did not change.
         api.fetchChangePlan.mockResolvedValue({
@@ -554,7 +553,7 @@ describe("cockpit Claude Code CLI tool setting", () => {
             .click(),
         );
         await vi.waitFor(() => expect(container.textContent).not.toContain("already waiting"));
-        expect(saveButton(container).disabled).toBe(false);
+        expect(locked(container)).toBe(false);
       } finally {
         unmount();
       }
@@ -570,8 +569,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
       });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() =>
           expect(container.textContent).toContain("One change to this setting is waiting for your review."),
         );
@@ -592,8 +591,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
       });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() =>
           expect(container.textContent).toContain(
             "One change to this setting is still being applied. Refresh in a moment to see it.",
@@ -618,10 +617,10 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlans.mockResolvedValue({ items: [] });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
-        await vi.waitFor(() => expect(container.textContent).toContain("Setting saved."));
-        expect(container.textContent).not.toContain("was not saved");
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
+        await vi.waitFor(() => expect(container.textContent).toContain("Turned off."));
+        expect(container.textContent).not.toContain("didn't save this");
       } finally {
         unmount();
       }
@@ -631,8 +630,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
       /** Old value, no open change: exactly what a request still in flight on the Gateway looks like. */
       async function loseSave(mounted: ReturnType<typeof mount>) {
         const { container } = await mounted;
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         return container;
       }
       const lostSetup = () => {
@@ -648,8 +647,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
         const container = await loseSave(mounted);
         try {
           await vi.waitFor(() => expect(container.textContent).toContain("isn't confirmed yet"));
-          expect(container.textContent).not.toContain("was not saved");
-          expect(checkbox(container).disabled).toBe(true);
+          expect(container.textContent).not.toContain("didn't save this");
+          expect(locked(container)).toBe(true);
           // The reads must not be drawn on at all while the request may still apply.
           expect(api.fetchChangePlans).not.toHaveBeenCalled();
           expect(settingsAttempt.read).toHaveBeenCalledWith(settingsAttempt.key, "PATCH", "/api/v1/settings");
@@ -658,11 +657,9 @@ describe("cockpit Claude Code CLI tool setting", () => {
           const again = [...container.querySelectorAll("button")].find((entry) => entry.textContent === "Check again")!;
           await act(async () => again.click());
           await vi.waitFor(() =>
-            expect(container.textContent).toContain(
-              "Your change was not saved. Your draft is kept, so you can save it again.",
-            ),
+            expect(container.textContent).toContain("Not changed. GoatCitadel didn't save this. Try again."),
           );
-          expect(checkbox(container).disabled).toBe(false);
+          expect(locked(container)).toBe(false);
         } finally {
           (await mounted).unmount();
         }
@@ -671,6 +668,7 @@ describe("cockpit Claude Code CLI tool setting", () => {
       it("keeps the lock when the Gateway reports an expired claim or an unknown outcome", async () => {
         for (const record of [{ status: "pending", claimExpired: true }, { status: "unknown_after_send" }]) {
           __resetSettingsChangesForTests();
+          __resetLeftFlipsForTests();
           __resetSessionDraftsForTests();
           lostSetup();
           settingsAttempt.read.mockResolvedValue(record);
@@ -678,8 +676,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
           const container = await loseSave(mounted);
           try {
             await vi.waitFor(() => expect(container.textContent).toContain("isn't confirmed yet"));
-            expect(container.textContent).not.toContain("was not saved");
-            expect(checkbox(container).disabled).toBe(true);
+            expect(container.textContent).not.toContain("didn't save this");
+            expect(locked(container)).toBe(true);
           } finally {
             (await mounted).unmount();
           }
@@ -694,12 +692,10 @@ describe("cockpit Claude Code CLI tool setting", () => {
         const container = await loseSave(mounted);
         try {
           await vi.waitFor(() =>
-            expect(container.textContent).toContain(
-              "Your change was not saved. Your draft is kept, so you can save it again.",
-            ),
+            expect(container.textContent).toContain("Not changed. GoatCitadel didn't save this. Try again."),
           );
-          expect(container.textContent).toContain("Unsaved draft: Off");
-          expect(checkbox(container).disabled).toBe(false);
+          expect(position(container)).toBe("true");
+          expect(locked(container)).toBe(false);
           // The attempt was read before anything else was.
           expect(settingsAttempt.read.mock.invocationCallOrder[0]).toBeLessThan(
             api.fetchChangePlans.mock.invocationCallOrder[0]!,
@@ -715,7 +711,7 @@ describe("cockpit Claude Code CLI tool setting", () => {
         const container = await loseSave(mounted);
         try {
           await vi.waitFor(() => expect(container.textContent).toContain("isn't confirmed yet"));
-          expect(container.textContent).not.toContain("was not saved");
+          expect(container.textContent).not.toContain("didn't save this");
         } finally {
           (await mounted).unmount();
         }
@@ -728,13 +724,13 @@ describe("cockpit Claude Code CLI tool setting", () => {
         const container = await loseSave(mounted);
         try {
           await vi.waitFor(() => expect(container.textContent).toContain("isn't confirmed yet"));
-          expect(container.textContent).not.toContain("was not saved");
+          expect(container.textContent).not.toContain("didn't save this");
           expect(settingsAttempt.read).not.toHaveBeenCalled();
           // The value turns out to have been applied: that is safe to say whatever became of the request.
           api.fetchSettings.mockResolvedValue(settingsAt(5, false));
           const again = [...container.querySelectorAll("button")].find((entry) => entry.textContent === "Check again")!;
           await act(async () => again.click());
-          await vi.waitFor(() => expect(container.textContent).toContain("Setting saved."));
+          await vi.waitFor(() => expect(container.textContent).toContain("Turned off."));
         } finally {
           (await mounted).unmount();
         }
@@ -755,10 +751,10 @@ describe("cockpit Claude Code CLI tool setting", () => {
       api.fetchChangePlans.mockResolvedValue({ items: [] });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
-        await vi.waitFor(() => expect(container.textContent).toContain("Setting saved."));
-        expect(container.textContent).not.toContain("was not saved");
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
+        await vi.waitFor(() => expect(container.textContent).toContain("Turned off."));
+        expect(container.textContent).not.toContain("didn't save this");
       } finally {
         unmount();
       }
@@ -779,11 +775,11 @@ describe("cockpit Claude Code CLI tool setting", () => {
       });
       const { container, unmount } = await mount();
       try {
-        await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-        await toggleAndSave(container);
+        await vi.waitFor(() => expect(position(container)).toBe("true"));
+        await flip(container);
         await vi.waitFor(() => expect(container.textContent).toContain("isn't confirmed yet"));
-        expect(container.textContent).not.toContain("was not saved");
-        expect(checkbox(container).disabled).toBe(true);
+        expect(container.textContent).not.toContain("didn't save this");
+        expect(locked(container)).toBe(true);
       } finally {
         unmount();
       }

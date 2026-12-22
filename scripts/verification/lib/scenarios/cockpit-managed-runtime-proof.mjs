@@ -96,7 +96,7 @@ export async function runCockpitManagedRuntimeProof({ context, browser, stack, c
             if (classifyCockpitProofWrite(request.method(), pathname) === "owner")
               writes.push({ path: pathname, method: request.method(), body: request.postDataJSON() });
           });
-          await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/advanced?shell=cockpit"), { waitUntil: "domcontentloaded" });
+          await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/advanced?shell=cockpit#managed-runtime"), { waitUntil: "domcontentloaded" });
           await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
           await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
           const panel = page.getByRole("region", { name: "Managed local runtime", exact: true });

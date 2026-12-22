@@ -7,7 +7,8 @@ import { __resetSessionDraftsForTests } from "../../../features/native-routes/li
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { FeatureSwitchesSettings } from "./FeatureSwitchesSettings";
-import { FEATURE_SWITCHES, FEATURE_SWITCH_FLAGS } from "./feature-switches";
+import { FEATURE_SWITCH_FLAGS } from "./feature-switches";
+import { SHOWN_FEATURE_GROUPS, MORE_FEATURES } from "./feature-switch-groups";
 
 const api = vi.hoisted(() => ({ fetchSettings: vi.fn(), patchSettings: vi.fn(), fetchChangePlan: vi.fn() }));
 // The in-place approval dialog reads its approval; these tests cover the save, so the read never settles.
@@ -49,14 +50,8 @@ function switchNamed(container: HTMLElement, name: string) {
   )!;
 }
 
-async function saveIn(container: HTMLElement, rowId: string) {
-  await act(async () => {
-    [...container.querySelectorAll<HTMLElement>(`#${rowId} button`)]
-      .find((item) => item.textContent === "Save setting")!
-      .click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-}
+const positionIn = (container: HTMLElement, rowId: string) =>
+  container.querySelector(`#${rowId} [role="switch"]`)?.getAttribute("aria-checked");
 
 afterEach(() => {
   __resetSettingsChangesForTests();
@@ -72,38 +67,96 @@ describe("cockpit Features switches", () => {
     });
     const { container, unmount } = await mount();
     try {
-      expect(container.textContent).toContain("Each switch turns one on or off for the whole installation.");
+      expect(container.textContent).toContain("for the whole installation as soon as you flip it");
       await vi.waitFor(() => {
-        expect(container.querySelector("#feature-switch-memory-administration")?.textContent).toContain("Current: On");
-        expect(container.querySelector("#feature-switch-scheduler-review")?.textContent).toContain("Current: Off");
+        expect(positionIn(container, "feature-switch-memory-administration")).toBe("true");
+        expect(positionIn(container, "feature-switch-scheduler-review")).toBe("false");
       });
     } finally {
       unmount();
     }
   });
 
-  it("brings the switch a link names into view", async () => {
-    window.history.replaceState(null, "", "/settings/advanced?shell=cockpit#feature-switch-scheduler-review");
-    api.fetchSettings.mockResolvedValue({ revision: 4, features: { cronReviewQueueV1Enabled: false } });
-    const scroll = vi.fn();
+  /** Opens a feature link while the settings read is held, and records what is scrolled into view. */
+  async function openLink(
+    id: string,
+    check: (link: {
+      container: HTMLElement;
+      scrolled: () => unknown[];
+      read: () => Promise<void>;
+      settle: (ms?: number) => Promise<void>;
+    }) => Promise<void>,
+  ) {
+    window.history.replaceState(null, "", `/settings/advanced?shell=cockpit#${id}`);
+    let finishRead: (() => void) | undefined;
+    api.fetchSettings.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishRead = () =>
+            resolve({ revision: 4, features: Object.fromEntries(FEATURE_SWITCH_FLAGS.map((flag) => [flag, false])) });
+        }),
+    );
     const original = Element.prototype.scrollIntoView;
+    const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
+    const { container, unmount } = await mount();
+    const settle = (ms = 0) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
     try {
-      const { container, unmount } = await mount();
-      try {
-        const row = container.querySelector("#feature-switch-scheduler-review");
-        expect(row).not.toBeNull();
-        await vi.waitFor(() => expect(scroll.mock.contexts).toContain(row));
-      } finally {
-        unmount();
-      }
+      await check({
+        container,
+        scrolled: () => scroll.mock.contexts,
+        read: async () => {
+          finishRead!();
+          await vi.waitFor(() => expect(container.querySelector('[role="switch"]')).not.toBeNull());
+          await settle();
+        },
+        settle,
+      });
     } finally {
+      unmount();
       Element.prototype.scrollIntoView = original;
       window.history.replaceState(null, "", "/");
     }
+  }
+
+  it("brings the switch a link names into view once, after the settings read filled the rows", async () => {
+    await openLink("feature-switch-scheduler-review", async ({ container, scrolled, read, settle }) => {
+      const row = container.querySelector("#feature-switch-scheduler-review")!;
+      await settle(20);
+      expect(scrolled()).toEqual([]);
+      await read();
+      expect(scrolled()).toEqual([row]);
+      // The cockpit's page scroller keeps a marked link in view instead of restoring the old position.
+      expect(row.closest("[data-cockpit-scroll-target]")?.getAttribute("data-cockpit-scroll-target")).toBe(row.id);
+      await settle(400);
+      expect(scrolled()).toEqual([row]);
+    });
   });
 
-  it("lists every switch with its plain name and saves one flag through the settings patch", async () => {
+  it("opens the closed group for a link to one of its switches, and leaves it closed otherwise", async () => {
+    const inside = MORE_FEATURES[0]!.anchor;
+    await openLink(inside, async ({ container, scrolled, read }) => {
+      const row = container.querySelector(`#${inside}`)!;
+      await read();
+      expect(row.closest("details")!.open).toBe(true);
+      expect(scrolled()).toEqual([row]);
+    });
+    await openLink(SHOWN_FEATURE_GROUPS[0]!.features[0]!.anchor, async ({ container, read }) => {
+      await read();
+      expect(container.querySelector(`#${inside}`)!.closest("details")!.open).toBe(false);
+    });
+  });
+
+  it("stays at the top of the page for the tab's own address", async () => {
+    await openLink("feature-switches", async ({ container, scrolled, read, settle }) => {
+      await read();
+      await settle(20);
+      expect(scrolled()).toEqual([]);
+      expect(container.querySelector("[data-cockpit-scroll-target]")).toBeNull();
+    });
+  });
+
+  it("lists every switch with its plain name and applies one flag when its switch is flipped", async () => {
     api.fetchSettings.mockResolvedValue({ revision: 4, features: { memoryLifecycleAdminV1Enabled: false } });
     api.patchSettings.mockResolvedValue({
       revision: 5,
@@ -117,14 +170,30 @@ describe("cockpit Features switches", () => {
     });
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await vi.waitFor(() => expect(positionIn(container, "feature-switch-memory-administration")).toBe("false"));
       expect([...container.querySelectorAll("h4")].map((entry) => entry.textContent)).toEqual(
-        FEATURE_SWITCHES.map((entry) => entry.label),
+        [...SHOWN_FEATURE_GROUPS.flatMap((group) => group.features), ...MORE_FEATURES].map((entry) => entry.label),
       );
+      expect([...container.querySelectorAll("h3")].map((entry) => entry.textContent)).toEqual([
+        "Features",
+        ...SHOWN_FEATURE_GROUPS.map((group) => group.label),
+      ]);
+      const groupLine = container.querySelector(`#${MORE_FEATURES[0]!.anchor}`)!.closest("details")!.firstElementChild!;
+      expect(groupLine.textContent).toContain("More features (35)");
+      // The line names every area the switches inside are used in.
+      const named = /used in (.+)\./u.exec(groupLine.textContent!)![1]!.split(/, | and /u);
+      for (const { flag, usedIn } of MORE_FEATURES)
+        expect(
+          named.some((area) => usedIn.startsWith(area) || usedIn.endsWith(` in ${area}`)),
+          flag,
+        ).toBe(true);
+      expect(named.filter((area) => !MORE_FEATURES.some((entry) => entry.usedIn.includes(area)))).toEqual([]);
+      expect(container.textContent).not.toContain("Less common");
       expect(container.querySelector("#feature-switch-memory-administration")).not.toBeNull();
-      await act(async () => switchNamed(container, "Turn it on or off: Memory administration").click());
-      expect(container.textContent).toContain("Unsaved draft: On");
-      await saveIn(container, "feature-switch-memory-administration");
+      await act(async () => {
+        switchNamed(container, "Memory administration").click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
       expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({
         expectedRevision: 4,
         features: { memoryLifecycleAdminV1Enabled: true },
@@ -143,20 +212,25 @@ describe("cockpit Features switches", () => {
           "GoatCitadel did not report this setting. Try again, or update GoatCitadel, before changing it.",
         ),
       );
-      expect(container.textContent).not.toContain("Current: Off");
+      expect(container.querySelector('[role="switch"]')).toBeNull();
     } finally {
       unmount();
     }
   });
 
-  it("keeps setting keys out of the page while Technical details are off", async () => {
+  it("keeps setting keys behind each row's closed More", async () => {
     api.fetchSettings.mockResolvedValue({
       revision: 4,
       features: Object.fromEntries(FEATURE_SWITCH_FLAGS.map((flag) => [flag, false])),
     });
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await vi.waitFor(() => expect(container.querySelector('[role="switch"]')).not.toBeNull());
+      const more = [...container.querySelectorAll<HTMLDetailsElement>('[id^="feature-switch-"] details')];
+      expect(more.map((entry) => entry.open)).toEqual(FEATURE_SWITCH_FLAGS.map(() => false));
+      for (const flag of FEATURE_SWITCH_FLAGS)
+        expect(more.some((entry) => entry.textContent?.includes(flag))).toBe(true);
+      for (const entry of more) entry.remove();
       for (const flag of FEATURE_SWITCH_FLAGS) expect(container.textContent).not.toContain(flag);
     } finally {
       unmount();

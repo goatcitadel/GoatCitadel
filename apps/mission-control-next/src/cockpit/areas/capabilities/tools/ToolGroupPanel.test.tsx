@@ -309,7 +309,7 @@ describe("Tool group panel", () => {
       ["safety_rules", "Blocked by your safety rules", "/settings/safety#permission-profile"],
       ["permission_profile", "Blocked by a permission profile", "/settings/safety#permission-profile"],
       ["citadel_ward", "Blocked by a Citadel Ward", "/settings/citadel#citadel-wards"],
-      ["grant", "Blocked by a grant", "/settings/safety#approval-mode"],
+      ["grant", "Blocked by a grant", "/settings/safety#tool-grants"],
       ["install_profile", "Blocked by how this install is set up", "/settings/safety#approval-mode"],
     ];
 

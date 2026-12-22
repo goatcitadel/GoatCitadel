@@ -444,19 +444,19 @@ describe("buildGovernanceBlockGuidance", () => {
 });
 
 describe("buildPolicyBlockedRecoveryText", () => {
-  it("names the blocked tool and Settings > Tools without inviting a retry or echoing the raw reason", () => {
+  it("names the blocked tool and Settings > Safety without inviting a retry or echoing the raw reason", () => {
     const text = buildPolicyBlockedRecoveryText([
       toolRun({ toolName: "memory.write", error: "sandbox policy blocked memory.write" }),
       toolRun({ toolRunId: "run-2", toolName: "memory.write", error: "sandbox policy blocked memory.write" }),
     ]);
 
     expect(text).toContain("tool policy blocked memory.write.");
-    expect(text).toContain("Settings > Tools");
+    expect(text).toContain("Settings > Safety");
     expect(text).not.toMatch(/narrower|specific URL|keep going/i);
     expect(text).not.toContain("sandbox policy blocked");
   });
 
-  it("sends the operator to Capabilities › Tools, not Settings > Tools, when every block is a switched-off group", () => {
+  it("sends the operator to Capabilities › Tools, not Settings > Safety, when every block is a switched-off group", () => {
     const text = buildPolicyBlockedRecoveryText([
       toolRun({
         toolName: "channel.send",
@@ -473,7 +473,7 @@ describe("buildPolicyBlockedRecoveryText", () => {
     expect(text).toContain("channel.send is switched off");
     expect(text).toContain("channel.react is switched off");
     expect(text).toContain("switch tool groups back on in Capabilities › Tools");
-    expect(text).not.toContain("Settings > Tools");
+    expect(text).not.toContain("Settings > Safety");
     expect(text).not.toContain("tools.deny");
   });
 
@@ -503,7 +503,7 @@ describe("buildPolicyBlockedRecoveryText", () => {
       "uninstall every plugin that keeps a group off in Capabilities › Plugins to release the holds",
     );
     expect(text).toContain("then switch on any groups still off in Capabilities › Tools");
-    expect(text).not.toContain("Settings > Tools");
+    expect(text).not.toContain("Settings > Safety");
   });
 
   it("names both places when a plugin's hold and the operator's switch stop tools together", () => {
@@ -525,10 +525,10 @@ describe("buildPolicyBlockedRecoveryText", () => {
     expect(text).toContain("the operator turned off its tool group in Capabilities › Tools");
     expect(text).toContain("then switch on any groups still off in Capabilities › Tools");
     expect(text).toContain("Capabilities › Plugins");
-    expect(text).not.toContain("Settings > Tools");
+    expect(text).not.toContain("Settings > Safety");
   });
 
-  it("keeps the Settings > Tools pointer when a switched-off block is mixed with another policy block", () => {
+  it("keeps the Settings > Safety pointer when a switched-off block is mixed with another policy block", () => {
     const text = buildPolicyBlockedRecoveryText([
       toolRun({
         toolName: "channel.send",
@@ -537,7 +537,7 @@ describe("buildPolicyBlockedRecoveryText", () => {
       toolRun({ toolRunId: "run-2", toolName: "fs.delete", error: "tool denied by policy" }),
     ]);
 
-    expect(text).toContain("Settings > Tools");
+    expect(text).toContain("Settings > Safety");
     expect(text).toContain("channel.send is switched off");
     expect(text).toContain("tools.deny");
   });
@@ -594,7 +594,7 @@ describe("buildPolicyBlockedRecoveryText", () => {
 
     expect(text).toContain("I didn't save that to memory.");
     expect(text).toContain('"Remember that …"');
-    expect(text).not.toMatch(/tool policy|Settings > Tools|narrower|specific URL/i);
+    expect(text).not.toMatch(/tool policy|Settings > Safety|narrower|specific URL/i);
   });
 
   it("leaves mixed consent and policy blocks, and other runner guards, to the generic recovery text", () => {
@@ -663,21 +663,21 @@ describe("buildPolicyBlockedRecoveryText path-bridge blocks", () => {
 
     expect(text).toContain("I stopped instead of retrying shell.exec.");
     expect(text).toContain("Retry with an absolute folder path inside the workspace.");
-    expect(text).not.toMatch(/tool policy|Settings > Tools|not caused by the input/i);
+    expect(text).not.toMatch(/tool policy|Settings > Safety|not caused by the input/i);
   });
 
   it("names missing Git as the thing to repair", () => {
     const text = buildPolicyBlockedRecoveryText([pathBridgeRun("git_unavailable")]);
 
     expect(text).toContain("Install or repair Git on the Gateway host");
-    expect(text).not.toMatch(/tool policy|Settings > Tools/i);
+    expect(text).not.toMatch(/tool policy|Settings > Safety/i);
   });
 
   it("explains a jail boundary as fixed", () => {
     const text = buildPolicyBlockedRecoveryText([pathBridgeRun("outside_jail")]);
 
     expect(text).toContain("outside the workspace folders");
-    expect(text).not.toMatch(/Settings > Tools/i);
+    expect(text).not.toMatch(/Settings > Safety/i);
   });
 
   it("leaves path-bridge blocks mixed with policy blocks to the generic recovery text", () => {

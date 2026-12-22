@@ -1,79 +1,94 @@
 import { FeaturePreferenceReviewControl } from "./FeaturePreferenceReviewControl";
-import { useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { ChangePlanRecord } from "@goatcitadel/contracts";
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/client";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { Button } from "../../ui/Button";
-import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
-import { Switch } from "../../ui/Switch";
-import { TechnicalDetails } from "../../ui/TechnicalDetails";
+import { DisclosureSummary } from "../../ui/DisclosureSummary";
+import { GovernedSwitchRow } from "./GovernedSwitchRow";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
-import {
-  GovernedSettingChangeStatus,
-  GovernedSettingDraftState,
-  GovernedSettingLoadState,
-} from "./GovernedSettingParts";
 import {
   FEATURE_SWITCHES,
   FEATURE_SWITCHES_ANCHOR,
   isFeatureSwitchHash,
   type FeatureSwitchDefinition,
+  type FeatureSwitchFlag,
 } from "./feature-switches";
+import { MORE_FEATURES, SHOWN_FEATURE_GROUPS } from "./feature-switch-groups";
 
-const onOff = (value: boolean) => (value ? "On" : "Off");
-
-/** The Features section of Settings › Advanced: installation-wide features and governed upgrade decisions. */
-export function FeatureSwitchesSettings() {
+/**
+ * Brings the switch a "Turn it on" link names into view, once per link and only after the settings read has filled the
+ * rows, so nothing above it moves afterwards. Returns the row to mark for the cockpit's page scroller, which would
+ * otherwise put a page back to its earlier position.
+ */
+function useLinkedSwitch(rowsFilled: boolean): string | undefined {
   const { hash } = useCockpitRoute();
-  // A "Turn it on" link from another screen arrives at the top of Advanced; bring its switch into view. The sections
-  // above it fill in after this one mounts and push it down, so it is aligned again until the operator scrolls.
+  const id = hash.replace(/^#/u, "");
+  // The section's own address is the top of the page, where a page already opens.
+  const linked = id !== FEATURE_SWITCHES_ANCHOR && isFeatureSwitchHash(id) ? id : undefined;
+  const aligned = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const id = hash.replace(/^#/u, "");
-    if (!isFeatureSwitchHash(id)) return;
-    const align = () => document.getElementById(id)?.scrollIntoView?.({ block: "start" });
-    let operatorScrolled = false;
-    const stop = () => {
-      operatorScrolled = true;
-    };
-    const events = ["wheel", "touchstart", "keydown", "pointerdown"] as const;
-    for (const name of events) window.addEventListener(name, stop, { passive: true });
-    const frame = requestAnimationFrame(align);
-    const timers = [300, 800, 1600, 3000].map((ms) =>
-      window.setTimeout(() => {
-        if (!operatorScrolled) align();
-      }, ms),
-    );
-    return () => {
-      cancelAnimationFrame(frame);
-      for (const timer of timers) window.clearTimeout(timer);
-      for (const name of events) window.removeEventListener(name, stop);
-    };
-  }, [hash]);
+    if (!linked) aligned.current = undefined;
+    if (!linked || !rowsFilled || aligned.current === linked) return;
+    aligned.current = linked;
+    const row = document.getElementById(linked);
+    // A link to a feature in the closed group opens that group.
+    const group = row?.closest("details");
+    if (group) group.open = true;
+    row?.scrollIntoView?.({ block: "start" });
+  }, [linked, rowsFilled]);
+  return rowsFilled ? linked : undefined;
+}
+
+type ReportUnsettled = (flag: FeatureSwitchFlag, unsettled: boolean) => void;
+
+/** How many switches have a change that is waiting or unconfirmed, so a closed group can say so on its own line. */
+function useUnsettledCount(): [number, ReportUnsettled] {
+  const [flags, setFlags] = useState<ReadonlySet<FeatureSwitchFlag>>(new Set());
+  const report = useCallback<ReportUnsettled>((flag, unsettled) => {
+    setFlags((held) => {
+      if (held.has(flag) === unsettled) return held;
+      return new Set(unsettled ? [...held, flag] : [...held].filter((entry) => entry !== flag));
+    });
+  }, []);
+  return [flags.size, report];
+}
+
+/** Settings › Advanced › Features: installation-wide features and governed upgrade decisions. */
+export function FeatureSwitchesSettings() {
   const settings = useQuery({
     queryKey: ["system", "settings-feature-switches"],
     queryFn: fetchSettings,
     refetchInterval: 60_000,
   });
+  const linked = useLinkedSwitch(settings.data !== undefined || settings.isError);
+  const [unsettled, reportUnsettled] = useUnsettledCount();
+  const rows = (features: readonly FeatureSwitchDefinition[], onUnsettled?: ReportUnsettled) =>
+    features.map((definition) => (
+      <FeatureSwitchControl
+        key={definition.flag}
+        definition={definition}
+        settings={settings}
+        onUnsettled={onUnsettled}
+      />
+    ));
   return (
     <section
       id={FEATURE_SWITCHES_ANCHOR}
       aria-labelledby="feature-switches-title"
-      className="mt-4 border-t border-line-subtle pt-4"
+      data-cockpit-scroll-target={linked}
+      className="mt-4"
     >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h3 id="feature-switches-title" className="text-md font-semibold text-fg">
-            Features
-          </h3>
-          <p className="mt-1 text-sm text-fg-secondary">
-            Each row shows the feature's current state. Each switch turns one on or off for the whole installation.
-            Saving one is a Settings change, so it waits for your approval unless you&apos;ve chosen to apply Settings
-            changes without asking.
-          </p>
-        </div>
-      </div>
+      {/* The selected tab already names this section on screen. */}
+      <h3 id="feature-switches-title" className="sr-only">
+        Features
+      </h3>
+      <p className="max-w-2xl text-sm text-fg-secondary">
+        Each switch turns a feature on or off for the whole installation as soon as you flip it. GoatCitadel asks for
+        your approval first, unless you&apos;ve chosen to apply Settings changes without asking.
+      </p>
       {settings.isError ||
       (settings.data && FEATURE_SWITCHES.some((item) => typeof settings.data.features?.[item.flag] !== "boolean")) ? (
         <Button size="sm" className="mt-3" disabled={settings.isFetching} onClick={() => void settings.refetch()}>
@@ -83,9 +98,28 @@ export function FeatureSwitchesSettings() {
       {settings.data?.featurePreferences?.upgradeReview.length ? (
         <FeaturePreferenceReviewControl settings={settings} flags={settings.data.featurePreferences.upgradeReview} />
       ) : null}
-      {FEATURE_SWITCHES.map((definition) => (
-        <FeatureSwitchControl key={definition.flag} definition={definition} settings={settings} />
+      {SHOWN_FEATURE_GROUPS.map((group) => (
+        <section
+          key={group.id}
+          aria-labelledby={`feature-group-${group.id}`}
+          className="mt-4 border-t border-line-subtle pt-4"
+        >
+          <h3 id={`feature-group-${group.id}`} className="text-md font-semibold text-fg">
+            {group.label}
+          </h3>
+          {rows(group.features)}
+        </section>
       ))}
+      <details className="mt-4 border-t border-line-subtle pt-4">
+        <DisclosureSummary className="cursor-pointer text-md font-semibold text-fg">
+          More features ({MORE_FEATURES.length})
+          {unsettled ? <span className="text-sm text-status-waiting"> · {unsettled} waiting</span> : null}
+          <span className="mt-1 block text-sm font-normal text-fg-secondary">
+            Switches for features used in Chat, Capabilities, Library, Work, System and Settings.
+          </span>
+        </DisclosureSummary>
+        {rows(MORE_FEATURES, reportUnsettled)}
+      </details>
     </section>
   );
 }
@@ -93,11 +127,13 @@ export function FeatureSwitchesSettings() {
 export function FeatureSwitchControl({
   definition,
   settings: query,
+  onUnsettled,
 }: {
   definition: FeatureSwitchDefinition;
   settings: UseQueryResult<RuntimeSettingsResponse>;
+  onUnsettled?: ReportUnsettled;
 }) {
-  const { flag, label, description, anchor, usedIn } = definition;
+  const { flag, label, description, anchor, usedIn, setup } = definition;
   const governed = useGovernedRuntimeSetting<boolean>({
     settings: query,
     draftKey: `features:system:${flag}`,
@@ -118,79 +154,19 @@ export function FeatureSwitchControl({
       plan.request.change.flag === flag &&
       plan.request.change.enabled === submitted &&
       plan.target.ownerId === "runtime_settings",
-    copy: {
-      staleDraft:
-        "Settings changed. Your draft started from an older version. Review the current setting, then apply your draft to the latest version before retrying.",
-      changedElsewhere: "Settings changed elsewhere. Your draft is preserved for review.",
-      saved: "Setting saved.",
-    },
   });
-  const { settings, ready, current, draft } = governed;
-  const descriptionId = `${anchor}-description`;
+  const unsettled = Boolean(governed.visitChange?.blocking || governed.waiting || governed.outcomeUncertain);
+  useEffect(() => onUnsettled?.(flag, unsettled), [flag, onUnsettled, unsettled]);
   return (
-    <div id={anchor} className="mt-4 border-t border-line-subtle pt-4">
-      <h4 className="text-sm font-semibold text-fg">{label}</h4>
-      <p id={descriptionId} className="mt-1 text-sm text-fg-secondary">
-        {description}
-      </p>
-      <p className="mt-1 text-xs text-fg-muted">
-        Used in: {usedIn}
-        {definition.setup ? (
-          <>
-            {" "}
-            ·{" "}
-            <NativeOwnerLink href={definition.setup.href} scope={flag}>
-              {definition.setup.label}
-            </NativeOwnerLink>
-          </>
-        ) : null}
-      </p>
-      <GovernedSettingLoadState
-        governed={governed}
-        loading="Loading features…"
-        incomplete="GoatCitadel did not report this setting. Try again, or update GoatCitadel, before changing it."
-        tryAgain={false}
-      />
-      {ready ? (
-        <>
-          <p className="mt-3 text-xs text-fg-muted">
-            Current:{" "}
-            {current && query.data?.featurePreferences?.sources[flag] === "default" ? "On by default" : onOff(current)}
-          </p>
-          <div className="mt-3">
-            <Switch
-              checked={draft.value}
-              label={`Turn it on or off: ${label}`}
-              onText=""
-              offText=""
-              describedBy={descriptionId}
-              disabled={governed.locked}
-              onCheckedChange={(next) => {
-                governed.clearNotice();
-                draft.setValue(next);
-              }}
-            />
-          </div>
-          <GovernedSettingDraftState
-            governed={governed}
-            unsaved={`Unsaved draft: ${onOff(draft.value)}`}
-            currentLabel={onOff(current)}
-          />
-          <Button variant="primary" className="mt-3" disabled={!governed.canSave} onClick={() => void governed.save()}>
-            {governed.busy ? "Saving…" : "Save setting"}
-          </Button>
-          <TechnicalDetails>
-            <p className="break-all font-mono text-xs">
-              features.{flag} · Settings version {settings.data?.revision}
-            </p>
-          </TechnicalDetails>
-        </>
-      ) : null}
-      <GovernedSettingChangeStatus
-        governed={governed}
-        owner="feature-switch"
-        recoveryLabel={`Inspect ${label} setting activity`}
-      />
-    </div>
+    <GovernedSwitchRow
+      governed={governed}
+      label={label}
+      description={description}
+      anchor={anchor}
+      owner="feature-switch"
+      details={{ flag, usedIn, setup }}
+      inList
+      tryAgain={false}
+    />
   );
 }

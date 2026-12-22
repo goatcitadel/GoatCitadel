@@ -56,6 +56,7 @@ export function SettingsApprovalDialog({
   summary,
   reviewLabel = "Review approval",
   loadFailureHint = "Use Refresh change status, or decide it in Inbox.",
+  loadFailureActions,
   installationSetting = false,
   dangerReview = false,
   presentation = "dialog",
@@ -77,6 +78,11 @@ export function SettingsApprovalDialog({
   reviewLabel?: string;
   /** What to do when the approval can't be read, after the sentence that says so. */
   loadFailureHint?: ReactNode;
+  /**
+   * The other ways to this approval (refresh, Inbox), for an owner that offers them only when it can't open here: its
+   * read failed or found nothing. An owner that always shows them leaves this out.
+   */
+  loadFailureActions?: ReactNode;
   presentation?: "dialog" | "inline";
   /** An installation-wide connector plan, stored and reviewed in the default workspace. */
   installationPlanId?: string;
@@ -180,9 +186,14 @@ export function SettingsApprovalDialog({
   };
 
   // Not a live region: the cockpit live-region budget only goes down, and this sits under the change's own status.
-  if (query.isError || mismatched)
+  if (query.isError || mismatched || (loadFailureActions && query.isSuccess && !approval))
     return (
-      <p className="text-sm text-status-failed">The approval for this change could not be loaded. {loadFailureHint}</p>
+      <>
+        <p className="text-sm text-status-failed">
+          The approval for this change could not be loaded. {loadFailureHint}
+        </p>
+        {loadFailureActions}
+      </>
     );
   // Once decided, the change's own status line reports the result; the decision wording is not repeated here.
   if (!pending) return null;

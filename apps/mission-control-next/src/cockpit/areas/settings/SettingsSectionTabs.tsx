@@ -2,7 +2,12 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Suspense, useEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { readCockpitLocation } from "../../app/cockpit-back-guard";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/Tabs";
-import { safetyControlDestination, type SettingsIndexEntry, type SettingsIndexPage } from "./settings-index";
+import {
+  settingsControlTab,
+  settingsEntryKey,
+  type SettingsIndexEntry,
+  type SettingsIndexPage,
+} from "./settings-index";
 import { preloadSettingsSection } from "./settings-controls";
 import { describeReleaseSurfaceStatus } from "../../../app/route-model";
 import { useOverflowEdges } from "./use-overflow-edges";
@@ -15,6 +20,9 @@ const DEFAULT_SECTIONS: Record<string, string> = {
   models: "providers",
   citadel: "workspaces",
 };
+
+/** A bare link to the old runtime section opened on the managed runtime, which is on Server now. */
+const SECTION_LINK_TABS: Readonly<Record<string, string>> = { runtime: "server" };
 
 function subscribe(onChange: () => void) {
   for (const event of ["popstate", "hashchange", "goatcitadel:cockpit-location"])
@@ -34,35 +42,38 @@ export function useSettingsSectionHash() {
   );
 }
 
+/** The tab (`settingsEntryKey`) an address opens: the one its hash names, then its section's, then the page's first. */
 export function selectedSettingsSection(page: SettingsIndexPage, routeSection: string | undefined, hash: string) {
-  const aliasedHash =
-    hash === "application-updates"
-      ? "appearance"
-      : hash === "approval-mode" || hash === "filesystem-write-roots" || hash === "settings-approval-skip"
-        ? "tools"
-        : hash === "claude-cli-tool-bridge" ||
-            hash === "claude-cli-warm-continuation" ||
-            hash === "chat-thinking-stream"
-          ? "providers"
-          : // A "turned off" link lands on one feature switch, which lives in the Advanced page's runtime section.
-            isFeatureSwitchHash(hash)
-            ? "runtime"
-            : // A provider sign-in lands on Capabilities › Connectors › Advanced setup; the MCP section must mount so it
-              // can hand the result back.
-              isMcpOAuthReturnFragment(hash)
-              ? "mcp"
-              : // Google sign-in lands there too; Integrations mounts the saved connection that finishes it.
-                isGoogleOAuthReturnFragment(hash)
-                ? "integrations"
-                : // A key field's anchor lives inside Web & Search.
-                  isWebSearchKeyAnchor(hash)
-                  ? "web-search"
-                  : (safetyControlDestination(hash)?.section ?? hash);
+  // A "turned off" link lands on one feature switch.
+  const hashTab = isFeatureSwitchHash(hash)
+    ? "features"
+    : // A provider sign-in lands on Capabilities › Connectors › Advanced setup; the MCP section must mount so it can
+      // hand the result back.
+      isMcpOAuthReturnFragment(hash)
+      ? "mcp"
+      : // Google sign-in lands there too; Integrations mounts the saved connection that finishes it.
+        isGoogleOAuthReturnFragment(hash)
+        ? "integrations"
+        : // A key field's anchor lives inside Web & Search.
+          isWebSearchKeyAnchor(hash)
+          ? "web-search"
+          : settingsControlTab(hash);
+  const tabOf = (find: (entry: SettingsIndexEntry) => boolean) => {
+    const entry = page.entries.find(find);
+    return entry && settingsEntryKey(entry);
+  };
+  const sectionTab = (section: string | undefined) =>
+    section === undefined
+      ? undefined
+      : (tabOf((entry) => settingsEntryKey(entry) === SECTION_LINK_TABS[section]) ??
+        tabOf((entry) => entry.section === section));
   return (
-    page.entries.find((entry) => entry.anchor === aliasedHash || entry.section === aliasedHash)?.section ??
-    page.entries.find((entry) => entry.section === routeSection)?.section ??
+    (hashTab ? tabOf((entry) => settingsEntryKey(entry) === hashTab) : undefined) ??
+    tabOf((entry) => entry.anchor === hash) ??
+    sectionTab(hash) ??
+    sectionTab(routeSection) ??
     DEFAULT_SECTIONS[page.id] ??
-    page.entries[0]!.section
+    settingsEntryKey(page.entries[0]!)
   );
 }
 
@@ -126,7 +137,7 @@ export function SettingsSectionTabs({
   }, [value]);
   const discoverable = page.entries.filter((entry) => entry.discoverable);
   if (discoverable.length <= 1) {
-    const entry = page.entries.find((item) => item.section === value) ?? discoverable[0] ?? page.entries[0];
+    const entry = page.entries.find((item) => settingsEntryKey(item) === value) ?? discoverable[0] ?? page.entries[0];
     return entry ? (
       <section aria-label={entry.tabLabel ?? entry.label} className="mt-3 min-w-0">
         <SectionBody entry={entry}>{children}</SectionBody>
@@ -137,8 +148,8 @@ export function SettingsSectionTabs({
     <Tabs
       ref={root}
       value={value}
-      onValueChange={(section) => {
-        const entry = page.entries.find((item) => item.section === section);
+      onValueChange={(tab) => {
+        const entry = page.entries.find((item) => settingsEntryKey(item) === tab);
         if (entry) onChange(entry);
       }}
       activationMode="manual"
@@ -157,8 +168,8 @@ export function SettingsSectionTabs({
             .filter((entry) => entry.discoverable)
             .map((entry) => (
               <TabsTrigger
-                key={entry.section}
-                value={entry.section}
+                key={settingsEntryKey(entry)}
+                value={settingsEntryKey(entry)}
                 className="shrink-0 whitespace-nowrap"
                 onPointerEnter={() => preloadSettingsSection(entry.section)}
                 onFocus={() => preloadSettingsSection(entry.section)}
@@ -172,16 +183,16 @@ export function SettingsSectionTabs({
       </div>
       {page.entries.map((entry) => (
         <TabsContent
-          key={entry.section}
-          value={entry.section}
+          key={settingsEntryKey(entry)}
+          value={settingsEntryKey(entry)}
           forceMount
           // Panels open with a heading or text, not a control, so the tabs pattern keeps them a tab stop.
           tabIndex={0}
-          hidden={value !== entry.section}
+          hidden={value !== settingsEntryKey(entry)}
           aria-label={!entry.discoverable ? entry.label : undefined}
           className="min-w-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
         >
-          {visited.current.has(entry.section) ? <SectionBody entry={entry}>{children}</SectionBody> : null}
+          {visited.current.has(settingsEntryKey(entry)) ? <SectionBody entry={entry}>{children}</SectionBody> : null}
         </TabsContent>
       ))}
     </Tabs>

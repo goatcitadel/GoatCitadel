@@ -64,9 +64,19 @@ export function cockpitHref(href: string): string | null {
   }
 }
 
+/** The Settings page a path shows: a page's own path, or a section's (`/settings/tools`), which opens on its page. */
+function settingsPageOf(pathname: string) {
+  const segment = /^\/settings\/([^/]+)$/u.exec(pathname)?.[1];
+  const pages = buildSettingsRouteHomes();
+  return (
+    pages.find((page) => page.id === segment) ??
+    pages.find((page) => page.entries.some((entry) => entry.section === segment))
+  );
+}
+
 /**
  * Settings and Capabilities › Connectors › Advanced setup force-mount their sections. Only a recognized tab on the same
- * actual page stays mounted.
+ * actual page stays mounted, whether an address names that page or one of its sections.
  */
 export function retainsSettingsPage(from: string, to: string): boolean {
   const sourceHref = cockpitHref(from),
@@ -74,18 +84,18 @@ export function retainsSettingsPage(from: string, to: string): boolean {
   if (!sourceHref || !targetHref) return false;
   const source = new URL(sourceHref, "http://cockpit.invalid");
   const target = new URL(targetHref, "http://cockpit.invalid");
-  if (source.pathname !== target.pathname || source.search !== target.search || source.hash === target.hash)
-    return false;
-  const page =
-    source.pathname === CONNECTOR_SETUP_PATH
-      ? { entries: buildConnectorSetupRouteHomes() }
-      : buildSettingsRouteHomes().find((candidate) => source.pathname === `/settings/${candidate.id}`);
-  return Boolean(
-    page &&
-    page.entries.some((entry) => {
+  const samePath = source.pathname === target.pathname;
+  if (source.search !== target.search || (samePath && source.hash === target.hash)) return false;
+  const showsTab = (path: string, entries: readonly { href: string }[]) =>
+    entries.some((entry) => {
       const entryHref = new URL(entry.href, "http://cockpit.invalid");
-      return entryHref.pathname === target.pathname && entryHref.hash === target.hash;
-    }),
+      return entryHref.pathname === path && entryHref.hash === target.hash;
+    });
+  if (source.pathname === CONNECTOR_SETUP_PATH)
+    return samePath && showsTab(CONNECTOR_SETUP_PATH, buildConnectorSetupRouteHomes());
+  const page = settingsPageOf(source.pathname);
+  return Boolean(
+    page && page.id === settingsPageOf(target.pathname)?.id && showsTab(`/settings/${page.id}`, page.entries),
   );
 }
 
