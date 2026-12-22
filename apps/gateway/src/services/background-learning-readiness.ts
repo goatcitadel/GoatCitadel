@@ -218,13 +218,6 @@ export class BackgroundLearningReadinessRuntime {
             this.deps.storage.backgroundLearningJobs.readBudgetSnapshot(now),
             this.deps.readAutomaticBudget(),
           ]);
-          if (
-            price.reservedCostUsd > 0 &&
-            automatic.spentUsd + automatic.reservedUsd + price.reservedCostUsd > automatic.limitUsd
-          ) {
-            const neverFits = price.reservedCostUsd > automatic.limitUsd;
-            return { ready: false, reasonCode: neverFits ? "budget_exhausted" : ALLOWANCE_USED_TODAY };
-          }
           const usage = session.summary;
           // Other calls may have no known cost (a subscription, or a model with no listed price). Learning is held to
           // its own allowance, which is always metered, so those calls count at their known cost here.
@@ -234,10 +227,19 @@ export class BackgroundLearningReadinessRuntime {
               (!usage.metricAvailability.inputTokens.complete || !usage.metricAvailability.outputTokens.complete))
           )
             return { ready: false, reasonCode: "usage_unknown" };
-          const spent = days.reduce((total, day) => total + day.costUsd, 0),
-            tokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+          const tokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
+          // The chat's own limit does not come back with the allowance, so it is checked first.
+          if (tokens + 6400 > cap.sessionTokenHardCap) return { ready: false, reasonCode: "budget_exhausted" };
+          if (
+            price.reservedCostUsd > 0 &&
+            automatic.spentUsd + automatic.reservedUsd + price.reservedCostUsd > automatic.limitUsd
+          ) {
+            const neverFits = price.reservedCostUsd > automatic.limitUsd;
+            return { ready: false, reasonCode: neverFits ? "budget_exhausted" : ALLOWANCE_USED_TODAY };
+          }
+          const spent = days.reduce((total, day) => total + day.costUsd, 0);
           return Math.max(spent, reservations.spentCostUsd) + reservations.reservedCostUsd + price.reservedCostUsd <=
-            cap.dailyUsdHardCap && tokens + 6400 <= cap.sessionTokenHardCap
+            cap.dailyUsdHardCap
             ? { ready: true }
             : {
                 ready: false,

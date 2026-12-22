@@ -168,6 +168,11 @@ export function extractTranscriptText(payload: Record<string, unknown>): string 
   if (typeof message === "string" && message.trim()) {
     return message.trim();
   }
+  // Chat stores the whole message, so its text is one level down.
+  const nested = (message as { content?: unknown } | null | undefined)?.content;
+  if (typeof nested === "string" && nested.trim()) {
+    return nested.trim();
+  }
 
   const content = payload.content;
   if (typeof content === "string" && content.trim()) {

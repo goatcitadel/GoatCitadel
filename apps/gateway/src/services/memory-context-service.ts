@@ -318,6 +318,7 @@ export class MemoryContextService {
       runtime.providers,
     );
 
+    const distillerConfigured = Boolean(qmd.distiller.providerId || qmd.distiller.model);
     if (!input.forceRefresh) {
       const cacheStarted = performance.now();
       const found = await this.storage.memoryContexts.findFreshByCacheKey({
@@ -329,9 +330,10 @@ export class MemoryContextService {
         phaseId: input.phaseId,
       });
       diagnostics.timings.contextCacheMs = elapsedMs(cacheStarted);
-      // A context cached because the distiller was skipped must not outlive the route that skipped it.
+      // A context cached because the distiller was skipped must not outlive the route or setting that skipped it.
       const staleSkippedDistill =
-        found?.quality.reason === MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON && !skipPerCallCliDistiller;
+        (found?.quality.reason === MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON && !skipPerCallCliDistiller) ||
+        (found?.quality.reason === MEMORY_DISTILLER_NOT_NEEDED_REASON && distillerConfigured);
       const cached = staleSkippedDistill ? undefined : found;
       diagnostics.contextCacheStatus = cached ? "hit" : staleSkippedDistill ? "refresh" : "miss";
       if (cached) {
@@ -415,8 +417,7 @@ export class MemoryContextService {
 
     try {
       if (skipPerCallCliDistiller) throw new MemoryDistillerSkippedError();
-      if (verbatim && !qmd.distiller.providerId && !qmd.distiller.model)
-        throw new MemoryDistillerSkippedError(MEMORY_DISTILLER_NOT_NEEDED_REASON);
+      if (verbatim && !distillerConfigured) throw new MemoryDistillerSkippedError(MEMORY_DISTILLER_NOT_NEEDED_REASON);
       const attribution = createUtilityModelUsageAttribution({
         operationId: `memory-context:${encodeURIComponent(cacheKey)}:distill`,
         utilityKind: "memory_context_distillation",

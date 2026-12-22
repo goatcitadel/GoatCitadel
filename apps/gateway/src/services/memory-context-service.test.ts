@@ -816,13 +816,14 @@ describe("MemoryContextService", () => {
 
   it("leaves out conversation text the model already has, and keeps the rest", async () => {
     const rootDir = await createWorkspaceRoot();
-    const event = (eventId: string, content: string): TranscriptEvent =>
+    // Chat stores the whole message in the payload; older events hold just the text.
+    const event = (eventId: string, content: string, flat = false): TranscriptEvent =>
       ({
         eventId,
         sessionId: "session-long",
         timestamp: "2026-05-15T00:00:00.000Z",
         type: "message.user",
-        payload: { content },
+        payload: flat ? { content } : { message: { role: "user", content } },
       }) as unknown as TranscriptEvent;
     const service = new MemoryContextService(
       createStorage({
@@ -831,6 +832,7 @@ describe("MemoryContextService", () => {
             event("old", "The Alpha launch moved to March."),
             event("recent-1", "Alpha needs a new logo."),
             event("recent-2", "Alpha also needs a slogan."),
+            event("recent-3", "Alpha needs a budget too.", true),
           ],
         },
       }) as never,
@@ -848,11 +850,45 @@ describe("MemoryContextService", () => {
       textAlreadySent: [
         "Alpha needs a new logo.",
         "[12:04] Alpha also needs a slogan.",
+        "Alpha needs a budget too.",
         "What did we decide about Alpha?",
       ],
     });
 
     expect(pack.citations.map((citation) => citation.sourceRef)).toEqual(["old"]);
+    expect(pack.contextText).toContain("- The Alpha launch moved to March.");
+  });
+
+  it("does not serve a cached context used as written once the operator sets a distiller", async () => {
+    const chatCompletions = vi.fn(async () => {
+      throw new Error("distiller unavailable in this fixture");
+    });
+    const rootDir = await createWorkspaceRoot();
+    await fs.mkdir(path.join(rootDir, "workspace", "memory"), { recursive: true });
+    await fs.writeFile(path.join(rootDir, "workspace", "memory", "alpha.md"), "Alpha ships on Thursdays.", "utf8");
+    const storage = createStorage();
+    const withConfig = (config: Record<string, unknown>) =>
+      new MemoryContextService(
+        storage as never,
+        createLlmService({ chatCompletions }) as never,
+        config as never,
+        vi.fn(),
+      );
+    const input = {
+      scope: "chat" as const,
+      prompt: "When does Alpha ship?",
+      sessionId: "session-distiller-set",
+      workspace: "memory",
+      maxContextTokens: 420,
+    };
+
+    const asWritten = await withConfig(createConfig(rootDir)).compose(input);
+    expect(asWritten.quality.reason).toBe(MEMORY_DISTILLER_NOT_NEEDED_REASON);
+    await withConfig(createConfig(rootDir)).compose(input);
+    expect(chatCompletions).not.toHaveBeenCalled();
+
+    await withConfig(createConfig(rootDir, { distillerProviderId: "openai" })).compose(input);
+    expect(chatCompletions).toHaveBeenCalledTimes(1);
   });
 
   it("does not serve a cached skipped-distiller context once the distiller route no longer skips", async () => {

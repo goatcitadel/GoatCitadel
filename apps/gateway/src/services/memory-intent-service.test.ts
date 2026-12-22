@@ -42,6 +42,9 @@ describe("natural memory intent", () => {
     "I use tabs instead of spaces.",
     "I want short answers from now on.",
     "I want detailed reports.",
+    "I want replies in Spanish.",
+    "I want your answers as bullet points.",
+    "I want Spanish replies.",
   ])("offers a lasting fact for review: %s", (content) => {
     expect(classify(content)).toMatchObject({ kind: "inferred_candidate", proposals: [{ content }] });
   });
@@ -50,6 +53,9 @@ describe("natural memory intent", () => {
     "I want a haiku about rain.",
     "I want the reports for Q3 by Friday.",
     "I want answers about why the build failed.",
+    "I want three answers about the Spanish civil war.",
+    "I want a reply in Spanish to this email.",
+    "I want a report in French.",
     "I'm a few minutes late.",
     "I'm a couple of steps into the install and it failed.",
     "I'm an hour behind.",

@@ -19,6 +19,9 @@ const WEEKLY_UPDATE_PREFERENCE =
 /** "I want three options for dinner" is a request; "I want short answers" or "…from now on" is a preference. */
 const STANDING_WISH =
   /\b(?:from\s+now\s+on|always|never|by\s+default|(?:short|brief|concise|long|detailed|simple|plain|direct|technical|formal|informal)(?:er)?\s+(?:replies|responses|answers|explanations|reports))\b/iu;
+/** "I want replies in Spanish" says how to answer; "a reply in Spanish to this email" is one piece of work. */
+const REPLY_STYLE_WISH =
+  /\b(?:(?:replies|responses|answers|explanations)\s+(?:in|as|with|using)\s+(?:english|spanish|french|german|japanese|bullets|bullet\s+points)|(?:english|spanish|french|german|japanese)\s+(?:replies|responses))\b/iu;
 /** Facts about the operator that stay true, said in their own words. Each still waits for a save. */
 const LASTING_FACTS: readonly RegExp[] = [
   // A name is capitalized, which tells "Call me Sam" from "Call me when the build finishes".
@@ -63,7 +66,8 @@ export function classifyMemoryIntent(input: {
       /^(?:i\s+(?:prefer|like(?!\s+(?:that|this)\b|\s+it\b(?!\s+when\b)))|my\s+preference\s+is|prefiero|me\s+gusta(?:n)?)\b/iu.test(
         content,
       ) ||
-      (/^i\s+want(?!\s+(?:you|u|to)\b)\b/iu.test(content) && STANDING_WISH.test(content)) ||
+      (/^i\s+want(?!\s+(?:you|u|to)\b)\b/iu.test(content) &&
+        (STANDING_WISH.test(content) || REPLY_STYLE_WISH.test(content))) ||
       LASTING_FACTS.some((pattern) => pattern.test(content)) ||
       /^i\s+want\s+(?:(?:you|u)\s+to\s+(?:always|never|remember)|to\s+(?:always|never))\b/iu.test(content);
     if (!explicit && !correction && !inferred) continue;
