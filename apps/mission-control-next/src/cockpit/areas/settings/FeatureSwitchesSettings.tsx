@@ -6,23 +6,14 @@ import { fetchSettings } from "@goatcitadel/mission-control-shared/api/client";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { Button } from "../../ui/Button";
-import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
-import { Switch } from "../../ui/Switch";
-import { TechnicalDetails } from "../../ui/TechnicalDetails";
+import { GovernedSwitchRow } from "./GovernedSwitchRow";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
-import {
-  GovernedSettingChangeStatus,
-  GovernedSettingDraftState,
-  GovernedSettingLoadState,
-} from "./GovernedSettingParts";
 import {
   FEATURE_SWITCHES,
   FEATURE_SWITCHES_ANCHOR,
   isFeatureSwitchHash,
   type FeatureSwitchDefinition,
 } from "./feature-switches";
-
-const onOff = (value: boolean) => (value ? "On" : "Off");
 
 /** The Features section of Settings › Advanced: installation-wide features and governed upgrade decisions. */
 export function FeatureSwitchesSettings() {
@@ -68,9 +59,8 @@ export function FeatureSwitchesSettings() {
             Features
           </h3>
           <p className="mt-1 text-sm text-fg-secondary">
-            Each row shows the feature's current state. Each switch turns one on or off for the whole installation.
-            Saving one is a Settings change, so it waits for your approval unless you&apos;ve chosen to apply Settings
-            changes without asking.
+            Each switch turns a feature on or off for the whole installation as soon as you flip it. GoatCitadel asks
+            for your approval first, unless you&apos;ve chosen to apply Settings changes without asking.
           </p>
         </div>
       </div>
@@ -97,7 +87,7 @@ export function FeatureSwitchControl({
   definition: FeatureSwitchDefinition;
   settings: UseQueryResult<RuntimeSettingsResponse>;
 }) {
-  const { flag, label, description, anchor, usedIn } = definition;
+  const { flag, label, description, anchor, usedIn, setup } = definition;
   const governed = useGovernedRuntimeSetting<boolean>({
     settings: query,
     draftKey: `features:system:${flag}`,
@@ -125,72 +115,16 @@ export function FeatureSwitchControl({
       saved: "Setting saved.",
     },
   });
-  const { settings, ready, current, draft } = governed;
-  const descriptionId = `${anchor}-description`;
   return (
-    <div id={anchor} className="mt-4 border-t border-line-subtle pt-4">
-      <h4 className="text-sm font-semibold text-fg">{label}</h4>
-      <p id={descriptionId} className="mt-1 text-sm text-fg-secondary">
-        {description}
-      </p>
-      <p className="mt-1 text-xs text-fg-muted">
-        Used in: {usedIn}
-        {definition.setup ? (
-          <>
-            {" "}
-            ·{" "}
-            <NativeOwnerLink href={definition.setup.href} scope={flag}>
-              {definition.setup.label}
-            </NativeOwnerLink>
-          </>
-        ) : null}
-      </p>
-      <GovernedSettingLoadState
-        governed={governed}
-        loading="Loading features…"
-        incomplete="GoatCitadel did not report this setting. Try again, or update GoatCitadel, before changing it."
-        tryAgain={false}
-      />
-      {ready ? (
-        <>
-          <p className="mt-3 text-xs text-fg-muted">
-            Current:{" "}
-            {current && query.data?.featurePreferences?.sources[flag] === "default" ? "On by default" : onOff(current)}
-          </p>
-          <div className="mt-3">
-            <Switch
-              checked={draft.value}
-              label={`Turn it on or off: ${label}`}
-              onText=""
-              offText=""
-              describedBy={descriptionId}
-              disabled={governed.locked}
-              onCheckedChange={(next) => {
-                governed.clearNotice();
-                draft.setValue(next);
-              }}
-            />
-          </div>
-          <GovernedSettingDraftState
-            governed={governed}
-            unsaved={`Unsaved draft: ${onOff(draft.value)}`}
-            currentLabel={onOff(current)}
-          />
-          <Button variant="primary" className="mt-3" disabled={!governed.canSave} onClick={() => void governed.save()}>
-            {governed.busy ? "Saving…" : "Save setting"}
-          </Button>
-          <TechnicalDetails>
-            <p className="break-all font-mono text-xs">
-              features.{flag} · Settings version {settings.data?.revision}
-            </p>
-          </TechnicalDetails>
-        </>
-      ) : null}
-      <GovernedSettingChangeStatus
-        governed={governed}
-        owner="feature-switch"
-        recoveryLabel={`Inspect ${label} setting activity`}
-      />
-    </div>
+    <GovernedSwitchRow
+      governed={governed}
+      label={label}
+      description={description}
+      anchor={anchor}
+      owner="feature-switch"
+      details={{ flag, usedIn, setup }}
+      inList
+      tryAgain={false}
+    />
   );
 }

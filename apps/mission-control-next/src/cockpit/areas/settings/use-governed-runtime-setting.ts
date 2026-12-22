@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import type { ChangePlanRecord } from "@goatcitadel/contracts";
+import type { ApprovalRequest, ChangePlanRecord } from "@goatcitadel/contracts";
 import { fetchSettings, patchSettings } from "@goatcitadel/mission-control-shared/api/client";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { withFreshReads } from "@goatcitadel/mission-control-shared/api/fresh-reads";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
-import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
+import { hasSessionDraft, useSessionDraft } from "../../../features/native-routes/library/session-drafts";
 import {
   classifySettingsSaveFailure,
   findActiveSettingsChange,
@@ -23,6 +23,7 @@ import {
   useSettingsChange,
 } from "../../../features/native-routes/settings/use-settings-change";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
+import { SWITCH_COPY } from "./governed-switch-state";
 
 /** A single runtime setting value that one Settings control drafts and saves. */
 export type GovernedSettingValue = string | boolean;
@@ -113,6 +114,7 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
         : {}),
     acceptSaved: (savedValue, savedRevision, submitted) => {
       const clean = draft.acceptSaved(savedValue, savedRevision, submitted);
+      setApplied({ value: savedValue, revision: savedRevision });
       options.onSaved?.(savedValue);
       return clean;
     },
@@ -128,6 +130,19 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
   const [notice, setNotice] = useState<GovernedSettingNotice | null>(null);
   const [waiting, setWaiting] = useState<WaitingSettingsNotice | null>(null);
   const [checkingOutcome, setCheckingOutcome] = useState(false);
+  // The change this visit saw confirmed; it ends when the saved value moves again or another change starts.
+  const [applied, setApplied] = useState<{ value: T; revision: number } | null>(null);
+  const appliedMoved = Boolean(
+    applied && ready && Number(settings.data?.revision) >= applied.revision && current !== applied.value,
+  );
+  useEffect(() => {
+    if (appliedMoved) setApplied(null);
+  }, [appliedMoved]);
+  // A change that had already ended when this visit, or its latest save, began is not reported as news.
+  const endedPlan = change.change && !change.change.blocking ? change.change.receipt.planId : undefined;
+  const [pastPlan, setPastPlan] = useState(endedPlan);
+  // The open change a lost answer turned out to be: this control's own request, not somebody's earlier one.
+  const [ownPlan, setOwnPlan] = useState<string>();
   async function reread() {
     setOwnReads((count) => count + 1);
     try {
@@ -137,7 +152,12 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
     }
   }
   // The write that may or may not have been applied, kept so its outcome can be checked once the answer is lost.
-  const attempt = useRef<{ submitted: T; baseRevision: number; transport?: TrackedAttempt } | null>(null);
+  const attempt = useRef<{
+    submitted: T;
+    baseRevision: number;
+    applying: boolean;
+    transport?: TrackedAttempt;
+  } | null>(null);
   const checking = useRef(false);
   // A lookup that finishes after the control went away, or after another Gateway was chosen, must not land here.
   const installation = getGatewayApiBaseUrl();
@@ -154,14 +174,27 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
    * Saves the draft. A control whose draft has just been replaced by an action of its own, such as Clear, passes that
    * value: the draft it renders has not caught up yet, so the value to save is the one it names.
    */
-  async function save(value?: T): Promise<boolean> {
+  function save(value?: T): Promise<boolean> {
+    return send(value, false);
+  }
+
+  /**
+   * Saves a switch the moment it is flipped. Nothing was drafted, so the version the operator saw matters less than the
+   * value: when only the shared settings version moved, the save continues on the newer one. Every sentence says where
+   * the switch ended up, because a flip has no draft to keep.
+   */
+  function apply(value: boolean): Promise<boolean> {
+    return send(value as T, true);
+  }
+
+  async function send(value: T | undefined, applying: boolean): Promise<boolean> {
     const submitted = value ?? draft.value;
     if (
       !ready ||
       !settings.data ||
       options.isValid?.(submitted) === false ||
       readingOwn ||
-      draft.hasRemoteChanges ||
+      (!applying && draft.hasRemoteChanges) ||
       !(value === undefined ? draft.isDirty : value !== current) ||
       outcomeUncertain ||
       waiting ||
@@ -170,17 +203,26 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
       return false;
     setBusy(true);
     setNotice(null);
-    const baseRevision = Number(draft.baseRevision);
+    setApplied(null);
+    setPastPlan(endedPlan);
+    if (applying) {
+      // An older draft of this setting must not lend the flip its version.
+      draft.discard();
+      draft.setValue(submitted);
+    }
+    const copy = applying ? { ...options.copy, ...SWITCH_COPY } : options.copy;
+    let baseRevision = Number(applying ? settings.data.revision : draft.baseRevision);
     let mutationAttempted = false;
     try {
       const latest = await fetchSettings();
+      if (applying && latest.revision > baseRevision) baseRevision = latest.revision;
       if (latest.revision !== baseRevision || options.read(latest) !== current) {
         await reread();
-        setNotice({ tone: "waiting", message: options.copy.staleDraft });
+        setNotice({ tone: "waiting", message: copy.staleDraft });
         return false;
       }
       mutationAttempted = true;
-      const sentWrite: NonNullable<typeof attempt.current> = { submitted, baseRevision };
+      const sentWrite: NonNullable<typeof attempt.current> = { submitted, baseRevision, applying };
       attempt.current = sentWrite;
       const response = await sendTrackedSettingsSave(
         () => patchSettings({ expectedRevision: baseRevision, ...options.patch(submitted) }),
@@ -190,10 +232,12 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
         },
       );
       const accepted = change.receive(response, submitted, baseRevision);
-      setNotice({
-        tone: accepted ? "done" : "waiting",
-        message: accepted ? options.copy.saved : "Change submitted. Review its status before another save.",
-      });
+      // A switch row reads the change itself, so it needs no sentence about the save.
+      if (!applying)
+        setNotice({
+          tone: accepted ? "done" : "waiting",
+          message: accepted ? options.copy.saved : "Change submitted. Review its status before another save.",
+        });
       await reread();
       return accepted;
     } catch (error) {
@@ -201,11 +245,11 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
       if (!mutationAttempted) {
         if (failure.kind === "conflict" || failure.kind === "waiting") {
           await reread();
-          setNotice({ tone: "waiting", message: options.copy.changedElsewhere });
+          setNotice({ tone: "waiting", message: copy.changedElsewhere });
         } else {
           setNotice({
             tone: "failed",
-            message: `Could not confirm current settings. ${describeApiError(error).summary}`,
+            message: `${applying ? SWITCH_COPY.unreadable : "Could not confirm current settings."} ${describeApiError(error).summary}`,
           });
         }
       } else if (failure.kind === "waiting") {
@@ -214,9 +258,9 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
         await followWaiting(failure.planId);
       } else if (failure.kind === "conflict") {
         await reread();
-        setNotice({ tone: "waiting", message: options.copy.changedElsewhere });
+        setNotice({ tone: "waiting", message: copy.changedElsewhere });
       } else if (failure.kind === "refused") {
-        setNotice({ tone: "failed", message: `Not saved. ${failure.reason}` });
+        setNotice({ tone: "failed", message: `${applying ? "Not changed." : "Not saved."} ${failure.reason}` });
       } else {
         setOutcomeUncertain(true);
         setNotice({ tone: "waiting", message: CHECKING_MESSAGE });
@@ -226,6 +270,8 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
     } finally {
       change.endSave();
       setBusy(false);
+      // The operator left before the answer: no switch is on screen to drop an input that nothing will save.
+      if (applying && !mounted.current && hasSessionDraft(draft.key)) draft.discard();
     }
   }
 
@@ -238,13 +284,30 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
     const lookup = await findWaitingSettingsChange(planId);
     if (!mounted.current || getGatewayApiBaseUrl() !== installation) return;
     if (lookup.kind === "unreadable" && waiting && !("unreadable" in waiting)) return;
+    const flipped = attempt.current?.applying ? attempt.current : undefined;
+    if (flipped && lookup.kind === "finished") return settleFlip(flipped.submitted);
     const held = waitingNoticeFor(lookup, planId);
     setWaiting(held);
     if (held) setNotice({ tone: "waiting", message: describeWaitingChange(held) });
     else {
-      setNotice(lookup.kind === "foreign" ? { tone: "waiting", message: options.copy.changedElsewhere } : null);
+      setNotice(
+        lookup.kind === "foreign"
+          ? { tone: "waiting", message: flipped ? SWITCH_COPY.changedElsewhere : options.copy.changedElsewhere }
+          : null,
+      );
       await reread();
     }
+  }
+
+  /** The change a flipped switch was waiting on has ended: the saved value says whether the switch moved. */
+  async function settleFlip(submitted: T): Promise<void> {
+    const { data, isError } = await reread();
+    if (!mounted.current || getGatewayApiBaseUrl() !== installation) return;
+    setWaiting(null);
+    if (data && !isError && options.read(data) === submitted) {
+      setNotice(null);
+      setApplied({ value: submitted, revision: data.revision });
+    } else setNotice({ tone: "waiting", message: SWITCH_COPY.earlierEnded });
   }
 
   /**
@@ -281,23 +344,28 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
       if (saveConfirmed && latest.revision > sent.baseRevision) {
         draft.acceptSaved(savedValue, latest.revision, sent.submitted);
         options.onSaved?.(savedValue);
+        setApplied({ value: savedValue, revision: latest.revision });
         setOutcomeUncertain(false);
-        setNotice({ tone: "done", message: options.copy.saved });
+        setNotice(sent.applying ? null : { tone: "done", message: options.copy.saved });
         await reread();
         return;
       }
       if (!active && !finished) return keepLocked();
       setOutcomeUncertain(false);
       if (active) {
+        setOwnPlan(active.planId);
         setWaiting(active);
         setNotice({ tone: "waiting", message: describeWaitingChange(active) });
-      } else setNotice({ tone: "failed", message: NOT_SAVED_MESSAGE });
+      } else setNotice({ tone: "failed", message: sent.applying ? SWITCH_COPY.notSaved : NOT_SAVED_MESSAGE });
       await reread();
     } finally {
       checking.current = false;
       setCheckingOutcome(false);
     }
   }
+  const locked = busy || change.hasPending || outcomeUncertain;
+  const appliedValue = applied && !appliedMoved ? applied.value : undefined;
+  const undoTo = typeof appliedValue === "boolean" ? !appliedValue : undefined;
   return {
     settings,
     ready,
@@ -312,7 +380,14 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
     notice,
     waiting,
     /** Called once the waiting change was decided: the control reads the saved setting again. */
-    clearWaiting: () => {
+    clearWaiting: (status?: ApprovalRequest["status"]) => {
+      if (waiting && attempt.current?.applying) {
+        if (status !== "rejected") return void followWaiting(waiting.planId);
+        setWaiting(null);
+        setNotice({ tone: "waiting", message: SWITCH_COPY.denied });
+        void reread();
+        return;
+      }
       // The waiting sentence goes with the change; a notice set since stays.
       const sentence = waiting ? describeWaitingChange(waiting) : undefined;
       setNotice((shown) => (shown && shown.message === sentence ? null : shown));
@@ -326,7 +401,7 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
       if (!waiting) setNotice(null);
     },
     /** Controls stay read-only while a save, a pending change or an unknown outcome is outstanding. */
-    locked: busy || change.hasPending || outcomeUncertain,
+    locked,
     canSave:
       draft.isDirty &&
       options.isValid?.(draft.value) !== false &&
@@ -337,6 +412,22 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
       !outcomeUncertain &&
       !waiting,
     save,
+    /** Saves a switch as it is flipped (boolean settings only). */
+    apply,
+    /** The value this visit saw confirmed and that is still the saved one. */
+    appliedValue,
+    /** Sends the previous value as an ordinary change; there only while this visit's confirmed change still stands. */
+    undo:
+      undoTo !== undefined && ready && current === appliedValue && !locked && !waiting
+        ? () => apply(undoTo)
+        : undefined,
+    /** The latest change of this visit: still open, or ended since the visit or its latest save began. */
+    visitChange:
+      change.change && (change.change.blocking || change.change.receipt.planId !== pastPlan)
+        ? change.change
+        : undefined,
+    /** The waiting change is this control's own request, so the value it asked for is still the one to show. */
+    waitingIsOwn: Boolean(waiting && waiting.planId === ownPlan),
     refresh: () => {
       void reread();
       if (change.change) void change.refresh();

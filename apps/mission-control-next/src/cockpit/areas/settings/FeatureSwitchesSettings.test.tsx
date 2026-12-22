@@ -49,14 +49,8 @@ function switchNamed(container: HTMLElement, name: string) {
   )!;
 }
 
-async function saveIn(container: HTMLElement, rowId: string) {
-  await act(async () => {
-    [...container.querySelectorAll<HTMLElement>(`#${rowId} button`)]
-      .find((item) => item.textContent === "Save setting")!
-      .click();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-}
+const positionIn = (container: HTMLElement, rowId: string) =>
+  container.querySelector(`#${rowId} [role="switch"]`)?.getAttribute("aria-checked");
 
 afterEach(() => {
   __resetSettingsChangesForTests();
@@ -72,10 +66,10 @@ describe("cockpit Features switches", () => {
     });
     const { container, unmount } = await mount();
     try {
-      expect(container.textContent).toContain("Each switch turns one on or off for the whole installation.");
+      expect(container.textContent).toContain("for the whole installation as soon as you flip it");
       await vi.waitFor(() => {
-        expect(container.querySelector("#feature-switch-memory-administration")?.textContent).toContain("Current: On");
-        expect(container.querySelector("#feature-switch-scheduler-review")?.textContent).toContain("Current: Off");
+        expect(positionIn(container, "feature-switch-memory-administration")).toBe("true");
+        expect(positionIn(container, "feature-switch-scheduler-review")).toBe("false");
       });
     } finally {
       unmount();
@@ -103,7 +97,7 @@ describe("cockpit Features switches", () => {
     }
   });
 
-  it("lists every switch with its plain name and saves one flag through the settings patch", async () => {
+  it("lists every switch with its plain name and applies one flag when its switch is flipped", async () => {
     api.fetchSettings.mockResolvedValue({ revision: 4, features: { memoryLifecycleAdminV1Enabled: false } });
     api.patchSettings.mockResolvedValue({
       revision: 5,
@@ -117,14 +111,15 @@ describe("cockpit Features switches", () => {
     });
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await vi.waitFor(() => expect(positionIn(container, "feature-switch-memory-administration")).toBe("false"));
       expect([...container.querySelectorAll("h4")].map((entry) => entry.textContent)).toEqual(
         FEATURE_SWITCHES.map((entry) => entry.label),
       );
       expect(container.querySelector("#feature-switch-memory-administration")).not.toBeNull();
-      await act(async () => switchNamed(container, "Turn it on or off: Memory administration").click());
-      expect(container.textContent).toContain("Unsaved draft: On");
-      await saveIn(container, "feature-switch-memory-administration");
+      await act(async () => {
+        switchNamed(container, "Memory administration").click();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
       expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({
         expectedRevision: 4,
         features: { memoryLifecycleAdminV1Enabled: true },
@@ -143,20 +138,25 @@ describe("cockpit Features switches", () => {
           "GoatCitadel did not report this setting. Try again, or update GoatCitadel, before changing it.",
         ),
       );
-      expect(container.textContent).not.toContain("Current: Off");
+      expect(container.querySelector('[role="switch"]')).toBeNull();
     } finally {
       unmount();
     }
   });
 
-  it("keeps setting keys out of the page while Technical details are off", async () => {
+  it("keeps setting keys behind each row's closed More", async () => {
     api.fetchSettings.mockResolvedValue({
       revision: 4,
       features: Object.fromEntries(FEATURE_SWITCH_FLAGS.map((flag) => [flag, false])),
     });
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await vi.waitFor(() => expect(container.querySelector('[role="switch"]')).not.toBeNull());
+      const more = [...container.querySelectorAll("details")];
+      expect(more.map((entry) => entry.open)).toEqual(FEATURE_SWITCH_FLAGS.map(() => false));
+      for (const flag of FEATURE_SWITCH_FLAGS)
+        expect(more.some((entry) => entry.textContent?.includes(flag))).toBe(true);
+      for (const entry of more) entry.remove();
       for (const flag of FEATURE_SWITCH_FLAGS) expect(container.textContent).not.toContain(flag);
     } finally {
       unmount();

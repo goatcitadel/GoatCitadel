@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import type { ApprovalRequest } from "@goatcitadel/contracts";
 import {
   describeWaitingChange,
   type WaitingSettingsNotice,
@@ -27,7 +28,8 @@ export function WaitingSettingsChangeNotice({
   installationSetting,
 }: {
   waiting: WaitingSettingsNotice;
-  onResolved: () => void;
+  /** Called after a decision with the approval's status, as `SettingsApprovalDialog` reports it. */
+  onResolved: (status?: ApprovalRequest["status"]) => void;
   /** What the change is to: the words that follow "this" in each sentence. */
   subject?: WaitingSubject;
   showSentence?: boolean;
