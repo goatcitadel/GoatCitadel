@@ -58,6 +58,23 @@ export interface ErrandBrowserSession extends ErrandSurfaceSession {
    * the page. An inspection failure rejects; null means nothing was focused.
    */
   describeFocusedBeneathOverlay(): Promise<ErrandTargetInfo | null>;
+  /**
+   * Sends the operator's own pointer, relayed from another device, to the page: press, move while pressed, release.
+   * Only the Gateway's remote hand-over calls this, while the errand is paused for the operator; the errand model has
+   * no path to it. Points are viewport pixels and are clamped to the viewport. `stillAllowed` is checked again at
+   * dispatch for a press or move, so one that waited behind other input never lands after the pause ended; a release
+   * always goes through, even once the network proxy has closed, so a held button is never left down. A drag and the
+   * release go to the page that took the press: a drag after another page took over is refused, and the release still
+   * lets go on the pressed page.
+   */
+  relayOperatorPointer?(event: ErrandOperatorPointerEvent, stillAllowed?: () => boolean): Promise<void>;
+}
+
+/** One relayed pointer step from the operator's other device. */
+export interface ErrandOperatorPointerEvent {
+  type: "down" | "move" | "up";
+  x: number;
+  y: number;
 }
 
 /** The managed browser also exposes its Playwright page for inspection by its callers. */
@@ -141,6 +158,11 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
   } finally {
     options.signal?.removeEventListener("abort", abortLaunch);
   }
+}
+
+function clampToViewport(value: number, size: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(Math.max(Math.round(value), 0), size - 1);
 }
 
 const PROFILE_LOCK_FILE = ".goatcitadel-errand.lock";
@@ -300,6 +322,10 @@ async function createErrandBrowser(
 ): Promise<ErrandBrowser> {
   let activePage = firstPage;
   let navigationRevision = 0;
+  /** The page that took the operator's relayed press; its drag and release go there, never to another page. */
+  let pressedPage: Page | undefined;
+  /** The navigation revision the relayed press landed on: after a navigation its release does not move on the new page. */
+  let pressedRevision: number | undefined;
   let closing = false;
   let closed = false;
   const requireActivePage = (): Page => {
@@ -470,6 +496,58 @@ async function createErrandBrowser(
         ran += 1;
       }
       return await settle(ran, false);
+    },
+    async relayOperatorPointer(event, stillAllowed) {
+      if (closing || closed) throw new Error("The errand browser is closed.");
+      const release = event.type === "up";
+      if (!release && !egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
+      const x = clampToViewport(event.x, VIEWPORT.width);
+      const y = clampToViewport(event.y, VIEWPORT.height);
+      if (release) {
+        // The release goes to the page that took the press. A page that has closed holds no button.
+        const page = pressedPage ?? requireActivePage();
+        if (page.isClosed()) {
+          pressedPage = undefined;
+          pressedRevision = undefined;
+          return;
+        }
+        await overlay.withAutomationInput(async () => {
+          // A navigation since the press (even in the same tab, and even while this waited for the guard) means a new
+          // document that never took it: let go where the button already is, so that document gets no held-button move.
+          const sameDocument =
+            page === activePage && (pressedRevision === undefined || pressedRevision === navigationRevision);
+          // A release with the proxy closed only lets go, where the button already is: it sends nothing new.
+          if (egress.isListening() && sameDocument) await page.mouse.move(x, y);
+          await page.mouse.up();
+        });
+        pressedPage = undefined;
+        pressedRevision = undefined;
+        return;
+      }
+      const page = requireActivePage();
+      if (event.type === "move" && pressedPage !== undefined && pressedPage !== page) {
+        throw new Error("The page changed during the press.");
+      }
+      // Through the automation guard, so the overlay's own controls never read the relayed press as a click on them.
+      await overlay.withAutomationInput(async () => {
+        if (!egress.isListening()) throw new Error("The Browser Errands network proxy closed.");
+        if (stillAllowed?.() === false) throw new Error("The errand is no longer paused for you.");
+        await page.mouse.move(x, y);
+        if (event.type !== "down") return;
+        // Again after the move: the pause may have ended while it was awaited, and a press must not land after that.
+        if (stillAllowed?.() === false) throw new Error("The errand is no longer paused for you.");
+        pressedPage = page;
+        pressedRevision = navigationRevision;
+        try {
+          await page.mouse.down();
+        } catch (error) {
+          // A press that failed may still have reached the page, and the Gateway never records it: let go here at once.
+          await page.mouse.up().catch(() => undefined);
+          pressedPage = undefined;
+          pressedRevision = undefined;
+          throw error;
+        }
+      });
     },
     page: () => activePage,
     currentUrl: () => (closing || closed || !isFollowableErrandPage(activePage) ? "" : activePage.url()),

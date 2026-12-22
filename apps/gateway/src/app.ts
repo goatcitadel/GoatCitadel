@@ -358,11 +358,13 @@ export async function buildApp(options: GatewayPluginOptions = {}) {
             ? rateLimitConfig.maxAuth
             : bucket === "mutation"
               ? rateLimitConfig.maxMutation
-              : bucket === "webhook_ingress"
-                ? rateLimitConfig.maxWebhookIngress
-                : bucket === "sse"
-                  ? rateLimitConfig.maxSseConnect
-                  : rateLimitConfig.maxGeneral;
+              : bucket === "remote_pointer"
+                ? REMOTE_POINTER_MAX_PER_MINUTE
+                : bucket === "webhook_ingress"
+                  ? rateLimitConfig.maxWebhookIngress
+                  : bucket === "sse"
+                    ? rateLimitConfig.maxSseConnect
+                    : rateLimitConfig.maxGeneral;
         const currentConfig = (routeOptions.config ?? {}) as Record<string, unknown>;
         const currentRateLimit = isRecord(currentConfig.rateLimit) ? currentConfig.rateLimit : {};
         const existingMax = typeof currentRateLimit.max === "number" ? currentRateLimit.max : undefined;
@@ -644,10 +646,17 @@ function resolveRateLimitConfig(): {
   };
 }
 
+/**
+ * The operator's finger on an errand's page from another device: a drag sends a move every 100 ms or so, which the
+ * mutation bucket would cut off mid-gesture. Its own fixed bound still caps it, and a press lasts at most 20 s.
+ */
+const REMOTE_POINTER_PATH = "/api/v1/browser-errands/:errandid/remote/pointer";
+const REMOTE_POINTER_MAX_PER_MINUTE = 600;
+
 function classifyRateLimitBucket(
   url: string,
   method: string | string[],
-): "general" | "mutation" | "auth" | "sse" | "webhook_ingress" {
+): "general" | "mutation" | "auth" | "sse" | "webhook_ingress" | "remote_pointer" {
   const normalizedUrl = url.toLowerCase();
   const normalizedMethod = Array.isArray(method) ? (method[0]?.toUpperCase() ?? "GET") : method.toUpperCase();
   if (normalizedUrl.includes("/events/stream") || normalizedUrl.includes("/dev/diagnostics/stream")) {
@@ -664,6 +673,9 @@ function classifyRateLimitBucket(
   }
   if (normalizedMethod === "GET" || normalizedMethod === "HEAD" || normalizedMethod === "OPTIONS") {
     return "general";
+  }
+  if (normalizedMethod === "POST" && normalizedUrl === REMOTE_POINTER_PATH) {
+    return "remote_pointer";
   }
   return "mutation";
 }

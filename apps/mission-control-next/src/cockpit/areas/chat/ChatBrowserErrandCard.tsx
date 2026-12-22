@@ -17,6 +17,7 @@ import { presentBrowserErrand } from "@goatcitadel/mission-control-shared/conten
 import { AttachmentImage } from "../../ui/AttachmentImage";
 import { Button } from "../../ui/Button";
 import { StatusBadge } from "../../ui/StatusBadge";
+import { ChatBrowserErrandRemote } from "./ChatBrowserErrandRemote";
 
 const POLL_MS = 2_000;
 const MAX_POLL_MS = 30_000;
@@ -86,7 +87,7 @@ function statusFromResult(toolRunId: string, result: Record<string, unknown>): B
 
 const HAND_OVER_COPY: Record<NonNullable<BrowserErrandStatus["handOverReason"]>, string> = {
   bot_check:
-    "Paused: the site wants to check you're a person. Clear the check in the browser window, then press Hand back there, or press Stop.",
+    "Paused: the site wants to check you're a person. Clear it here or in the browser window, then hand it back, or press Stop.",
   sign_in:
     "Paused: the site needs you to sign in. Sign in in the browser window, then press Hand back there, or press Stop.",
 };
@@ -183,6 +184,8 @@ export function ChatBrowserErrandCard(props: {
     onError: (error) => setStopError(describeApiError(error).summary),
   });
 
+  const [remoteOpen, setRemoteOpen] = useState(false);
+
   const finish = useMutation({
     mutationFn: (id: string) => finishBrowserErrand(id),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey }),
@@ -237,6 +240,9 @@ export function ChatBrowserErrandCard(props: {
   const imageId = finished
     ? (view.finalAttachmentId ?? text(fallbackResult?.finalScreenshotAttachmentId))
     : view.thumbnailAttachmentId;
+  // Only a bot-check pause can be cleared from here; the Gateway refuses remote input at any other time.
+  const remoteAvailable = view.state === "waiting_on_you" && view.handOverReason === "bot_check" && !!view.errandId;
+  const remoteShown = remoteOpen && remoteAvailable;
 
   return (
     <section aria-label="Browser errand" className="mt-3 border-t border-line-subtle pt-3 text-sm">
@@ -255,6 +261,14 @@ export function ChatBrowserErrandCard(props: {
       ) : (
         <>
           <p className="mt-2 text-fg-secondary">{liveStepCopy(view)}</p>
+          {remoteAvailable ? (
+            // The panel belongs to one pause: it unmounts when the pause ends, so a later bot check starts closed.
+            <ChatBrowserErrandRemote
+              errandId={view.errandId}
+              onOpenChange={setRemoteOpen}
+              onPauseEnded={() => void queryClient.invalidateQueries({ queryKey })}
+            />
+          ) : null}
           {view.stepCount > 0 ? (
             <p className="mt-1 text-xs text-fg-muted">
               Step {view.stepCount}
@@ -265,7 +279,7 @@ export function ChatBrowserErrandCard(props: {
           ) : null}
         </>
       )}
-      {imageId ? (
+      {imageId && !remoteShown ? (
         <AttachmentImage
           attachmentId={imageId}
           alt={finished ? "Final view of the browser window" : "Latest view of the browser window"}

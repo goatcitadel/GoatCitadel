@@ -20,6 +20,27 @@ vi.mock("@goatcitadel/mission-control-shared/api/browser-errands", () => ({
   continueBrowserResearch: api.continueBrowserResearch,
   canContinueBrowserResearch: api.canContinueBrowserResearch,
 }));
+// The remote hand-over has its own tests; here it stands in with the same button and a bare panel.
+vi.mock("./ChatBrowserErrandRemote", async () => {
+  const { useEffect, useState } = await import("react");
+  return {
+    ChatBrowserErrandRemote: ({ errandId, onOpenChange }: { errandId: string; onOpenChange(open: boolean): void }) => {
+      const [open, setOpen] = useState(false);
+      useEffect(() => onOpenChange(open), [open, onOpenChange]);
+      return open ? (
+        <div data-testid="remote-panel" data-errand={errandId}>
+          <button type="button" onClick={() => setOpen(false)}>
+            Close
+          </button>
+        </div>
+      ) : (
+        <button type="button" onClick={() => setOpen(true)}>
+          Clear it here
+        </button>
+      );
+    },
+  };
+});
 // The image fetch is the shared AttachmentImage's; these tests cover which attachment the card asks for.
 vi.mock("../../ui/AttachmentImage", () => ({
   AttachmentImage: ({ attachmentId, alt }: { attachmentId: string; alt: string }) => (
@@ -144,7 +165,7 @@ describe("ChatBrowserErrandCard", () => {
     );
     expect(api.continueBrowserResearch).toHaveBeenCalledWith("session", "run-1");
   });
-  it("tells you to clear a bot check in the browser window, keeping Stop and the latest picture", async () => {
+  it("tells you to clear a bot check here or in the browser window, keeping Stop and the latest picture", async () => {
     api.fetchBrowserErrandStatus.mockResolvedValue({
       ...running,
       state: "waiting_on_you",
@@ -153,8 +174,45 @@ describe("ChatBrowserErrandCard", () => {
     await mount({ toolRunOpen: true });
     await vi.waitFor(() => expect(container.textContent).toContain("check you're a person"));
     expect(container.textContent).not.toContain("Waiting for your decision");
-    expect(buttons().map((button) => button.textContent)).toEqual(["Stop"]);
+    await vi.waitFor(() => expect(buttons().map((button) => button.textContent)).toEqual(["Stop", "Clear it here"]));
     expect(container.querySelector("img")?.getAttribute("data-attachment")).toBe("thumb-1");
+  });
+
+  it("opens the remote panel in place of the picture and closes it again", async () => {
+    api.fetchBrowserErrandStatus.mockResolvedValue({
+      ...running,
+      state: "waiting_on_you",
+      handOverReason: "bot_check",
+    });
+    await mount({ toolRunOpen: true });
+    await vi.waitFor(() => expect(container.textContent).toContain("Clear it here"));
+    await act(async () =>
+      buttons()
+        .find((b) => b.textContent === "Clear it here")!
+        .click(),
+    );
+    const panel = container.querySelector("[data-testid=remote-panel]");
+    expect(panel?.getAttribute("data-errand")).toBe("errand-1");
+    expect(container.querySelector("img")).toBeNull();
+    expect(buttons().map((button) => button.textContent)).not.toContain("Clear it here");
+    await act(async () =>
+      buttons()
+        .find((b) => b.textContent === "Close")!
+        .click(),
+    );
+    expect(container.querySelector("[data-testid=remote-panel]")).toBeNull();
+    expect(container.querySelector("img")?.getAttribute("data-attachment")).toBe("thumb-1");
+  });
+
+  it.each([
+    ["a sign-in pause", { state: "waiting_on_you", handOverReason: "sign_in" }],
+    ["a step approval", { state: "waiting_on_you", pendingApprovalId: "approval-1" }],
+    ["a running errand", { state: "running" }],
+  ] as const)("offers no remote panel during %s", async (_label, patch) => {
+    api.fetchBrowserErrandStatus.mockResolvedValue({ ...running, ...patch });
+    await mount({ toolRunOpen: true });
+    await vi.waitFor(() => expect(buttons().map((button) => button.textContent)).toContain("Stop"));
+    expect(container.textContent).not.toContain("Clear it here");
   });
 
   it("asks Chat to re-read its approvals once for each step approval the errand waits on", async () => {
@@ -406,10 +464,11 @@ describe("liveStepCopy", () => {
     modelRequests: 2,
   };
 
-  it("tells you to clear a bot check in the browser window rather than waiting for a decision", () => {
+  it("tells you to clear a bot check here or in the browser window rather than waiting for a decision", () => {
     const copy = liveStepCopy({ ...base, state: "waiting_on_you", handOverReason: "bot_check" });
     expect(copy).toContain("check you're a person");
-    expect(copy).toContain("Hand back");
+    expect(copy).toContain("Clear it here or in the browser window");
+    expect(copy).toContain("hand it back");
     expect(copy).not.toContain("decision");
   });
 

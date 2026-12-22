@@ -60,7 +60,9 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 908: Chat's learned-skill notice announces why Undo or Switch on did not happen. Its title is not announced.
 // 909: Settings › Advanced announces the spoken-reply voice's install and sample outcomes in one element.
 // 910: Chat announces each change of the hands-free talk strip (listening, working, speaking, waiting, blocked).
-export const LIVE_REGION_BUDGET = 910;
+// 911: the errand page shown from another device announces why a press, move or hand back was refused, since focus stays
+// on the page. The live page's own read error and the held-time readout are not announced.
+export const LIVE_REGION_BUDGET = 911;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

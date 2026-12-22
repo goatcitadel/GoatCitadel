@@ -34,11 +34,13 @@ import {
 } from "./errand-loop.js";
 import type { ErrandWebSearch } from "./errand-web-search.js";
 import { resolveOwnedErrandOrigin, type ErrandOrigin, type ErrandOriginDeps } from "./errand-origin.js";
-import type { ErrandTrackedDelivery } from "./errand-approval-delivery.js";
+import { confirmDelivery, type ErrandTrackedDelivery } from "./errand-approval-delivery.js";
 import { warnErrandButtonClearFailure } from "./errand-approval-buttons.js";
 import type { ErrandChannelReplies, PendingErrandDelivery } from "./errand-channel-replies.js";
 import { warnErrandNoticeFailure } from "./errand-channel-notices.js";
 import { ERRAND_APPROVAL_KIND } from "./errand-constants.js";
+import { createRemoteHandOver, startRemotePointer } from "./browser-errand-remote.js";
+import type { RemoteInputAudit } from "./errand-remote-pointer.js";
 
 export const BROWSER_ERRAND_DISABLED_MESSAGE = "Browser errands are turned off. Turn on Browser errands in Settings.";
 export const BROWSER_ERRAND_REMOTE_HARDENED_MESSAGE =
@@ -142,6 +144,8 @@ interface ActiveErrand {
   handBackWaiters: Set<(answer: "resumed" | "stopped") => void>;
   takenOverSince?: number;
   takenOverMs: number;
+  /** The errand's clock, read once from the service's dependencies. */
+  now: () => number;
   /** Counts the operator's Take overs; a batch planned from a screenshot taken before the latest one never runs. */
   takeovers: number;
   /** `takeovers` when the latest screenshot for the model was taken. */
@@ -164,28 +168,6 @@ interface ActiveErrand {
   deliveries: ReadonlyArray<ErrandTrackedDelivery & { deliveredAt?: number }>;
   /** The deliveries whose buttons were already sent for removal, by delivery run id. */
   buttonsCleared: Set<string>;
-}
-
-/**
- * When the delivery's provider send completed, kept on the errand once known. A send still queued, failed or unreadable
- * reads as undefined, so a reply in that conversation does not match it yet.
- */
-async function confirmDelivery(
-  errand: ActiveErrand,
-  item: ActiveErrand["deliveries"][number],
-): Promise<number | undefined> {
-  const deliveredAt = await item.sentAt().catch((error: unknown) => {
-    // eslint-disable-next-line no-console -- bounded diagnostic; the reply simply does not match yet.
-    console.warn("[goatcitadel] errand approval delivery could not be read", {
-      deliveryRunId: item.deliveryRunId,
-      error: error instanceof Error ? error.message : String(error),
-    });
-    return undefined;
-  });
-  if (deliveredAt !== undefined) {
-    errand.deliveries = errand.deliveries.map((entry) => (entry === item ? { ...entry, deliveredAt } : entry));
-  }
-  return deliveredAt;
 }
 
 /** Approval evidence could not be recorded: the errand stops (fail closed) and its summary says why. */
@@ -214,9 +196,19 @@ export class BrowserErrandService {
   /** Answers whole-message APPROVE / DENY / STOP replies in the conversations this errand asked in. */
   public readonly channelReplies: ErrandChannelReplies | undefined;
 
+  /** While the running errand is paused on a bot check: its page, the operator's relayed pointer, and Hand back. */
+  public readonly remote = createRemoteHandOver(
+    () => ({ errand: this.active, browser: this.browser }),
+    // The same path as Hand back in the errand's window.
+    (errand, browser) => this.onOverlayEvent(errand, browser, { type: "hand_back" }, errand.now),
+    (entry) => this.remoteAudit?.(entry) ?? Promise.resolve(),
+  );
+
   public constructor(
     private readonly deps: BrowserErrandServiceDeps,
     private readonly checkpoints?: ReturnType<typeof researchCheckpoints>,
+    /** Records each accepted press, tap and hand back from another device in the audit log. */
+    private readonly remoteAudit?: RemoteInputAudit,
   ) {
     this.gateDependencies = deps.gate;
     this.disposeSettleMs = deps.disposeSettleMs ?? ERRAND_DISPOSE_SETTLE_MS;
@@ -463,6 +455,7 @@ export class BrowserErrandService {
       throw new Error(BROWSER_ERRAND_BUSY_MESSAGE);
     }
     const errand: ActiveErrand = {
+      now: this.deps.now ?? Date.now,
       view: {
         errandId: randomUUID(),
         toolRunId,
@@ -601,8 +594,8 @@ export class BrowserErrandService {
   ): Promise<BrowserErrandToolResult> {
     const { request, turnId, toolRunId } = ids;
     const signal = errand.controller.signal;
-    const { now: injectedNow, searchWeb } = this.deps;
-    const realNow = injectedNow ?? Date.now;
+    const { searchWeb } = this.deps;
+    const realNow = errand.now;
     const offClosed = browser.onClosed(() => {
       errand.windowClosed = true;
       errand.controller.abort();
@@ -983,10 +976,13 @@ export class BrowserErrandService {
       reason === "operator" || errand.controller.signal.aborted
         ? undefined
         : this.channelReplies?.notices?.signInPaused(errand.origin, reason);
+    // Only a bot-check pause takes the operator's pointer from another device, and only for as long as it lasts.
+    const endRemotePointer = startRemotePointer(errand, browser, reason);
     try {
       return await handedBack;
     } finally {
       cancelNotice?.();
+      await endRemotePointer();
     }
   }
 
