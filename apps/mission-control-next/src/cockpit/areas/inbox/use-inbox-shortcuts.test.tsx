@@ -101,7 +101,7 @@ it("does not approve when G then A jumps to Capabilities", async () => {
 it("focuses the decision of the row that holds focus, not of the selected one", async () => {
   const row = document.createElement("div");
   row.setAttribute("data-inbox-row", "b");
-  row.innerHTML = "<button>Deny</button>";
+  row.innerHTML = '<button type="button">Deny</button>';
   container.after(row);
   try {
     row.querySelector("button")!.focus();
