@@ -353,6 +353,26 @@ describe("a change request in the Inbox detail panel", { timeout: 30_000 }, () =
     await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
   });
 
+  it.each(["[REDACTED].example.com", "[redacted]"])(
+    "offers only Deny, and says why, when it lists %s",
+    async (value) => {
+      api.fetchApproval.mockResolvedValue(changeRequest([{ label: "Provider id", value }]));
+      await render(changeItem);
+      await until(() => expect(container.textContent).toContain("Consequence:"));
+      expect(container.textContent).toContain("Part of this request is hidden because it looks like a secret");
+      expect(button("Approve once")).toBeUndefined();
+      await click("Deny");
+      await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "reject"));
+    },
+  );
+
+  it("offers approve when only the raw arguments are masked and the list shows the whole change", async () => {
+    const listed = changeRequest([{ label: "Provider id", value: "google" }]);
+    api.fetchApproval.mockResolvedValue({ ...listed, payload: { intent: "[REDACTED]" } });
+    await render(changeItem);
+    await until(() => expect(button("Approve once")).toBeDefined());
+  });
+
   it("offers only Deny when the change could not be listed exactly", async () => {
     api.fetchApproval.mockResolvedValue(changeRequest());
     await render(changeItem);

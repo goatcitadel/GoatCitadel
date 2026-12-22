@@ -9,7 +9,7 @@ const MASKED = new RegExp(`(?:\\[|%5B)${SECRET_REDACTION_MARKER.slice(1, -1)}|\\
 
 /**
  * A mask can stand for more than a secret (the rest of a command line), and the action runs with the original,
- * so a record that has one is not the exact action: a row never decides it, and a code request offers no approve.
+ * so a record that has one is not the exact action: a row never decides it, and a code or change request offers no approve.
  */
 export function hasMaskedText({ payload, preview, rollbackNote }: ApprovalRequest): boolean {
   return MASKED.test(JSON.stringify([payload, preview, rollbackNote]));
