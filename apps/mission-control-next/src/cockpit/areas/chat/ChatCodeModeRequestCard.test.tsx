@@ -501,6 +501,58 @@ describe("ChatCodeModeRequestCard", { timeout: 30_000 }, () => {
   const statusLine = () =>
     container.querySelector<HTMLElement>('[role="group"][aria-label="Code Mode request"] > [role="status"]');
 
+  describe("when the Gateway masked part of the request", () => {
+    const HIDDEN = "Part of this request is hidden because it looks like a secret";
+    const payload = { goal: GOAL, source: SOURCE, reads: ["saturday-plan.pdf"] };
+
+    async function expectOnlyDeny() {
+      await waitForButton("Deny");
+      await waitFor(() => expect(container.textContent).toContain(HIDDEN));
+      await waitFor(() => expect(container.textContent).not.toContain("Checking the request…"));
+      expect(button("Run it")).toBeUndefined();
+      expect(button("Turn on Code Mode and run")).toBeUndefined();
+      await act(async () => button("Deny")!.click());
+      await waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-1", "reject"));
+    }
+
+    it.each([
+      ["code", { source: "const token = [REDACTED];" }],
+      ["code, naming the variable", { source: "const key = [REDACTED_ENV:API_KEY];" }],
+      ["input", { input: { token: "[REDACTED]" } }],
+      ["reads", { reads: ["[REDACTED]"] }],
+      ["goal", { goal: "use [REDACTED]" }],
+    ])("offers only Deny, and says why: %s", async (_name, masked) => {
+      const args = { ...payload, ...masked };
+      api.fetchApproval.mockResolvedValue({ ...approval(), payload: args });
+      await render(turnWith({ args }));
+      await expectOnlyDeny();
+    });
+
+    it("offers only Deny when just the code the card shows is masked", async () => {
+      await render(turnWith({ args: { ...payload, source: "const token = [REDACTED];" } }));
+      await expectOnlyDeny();
+    });
+
+    it("offers only Deny when just the approval record is masked", async () => {
+      api.fetchApproval.mockResolvedValue({
+        ...approval(),
+        payload: { ...payload, source: "const token = [REDACTED];" },
+      });
+      await render(turnWith({}));
+      await expectOnlyDeny();
+    });
+
+    it("does not offer to turn Code Mode on for it", async () => {
+      api.fetchCodeModeReadiness.mockResolvedValue(codeModeOff);
+      const args = { ...payload, source: "const token = [REDACTED];" };
+      api.fetchApproval.mockResolvedValue({ ...approval(), payload: args });
+      await render(turnWith({ args }));
+      await waitFor(() => expect(container.textContent).toContain("Code Mode is off"));
+      await expectOnlyDeny();
+      expect(api.patchSettings).not.toHaveBeenCalled();
+    });
+  });
+
   it("running then done, on one status line that is not a landmark", async () => {
     api.fetchApproval.mockResolvedValue(approval("approved"));
     await render(turnWith({}));
