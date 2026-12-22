@@ -30,6 +30,7 @@ import { ApprovalReviewSummaryContent, reviewsMemoryWrite } from "./ApprovalRevi
 import { ignoreRepeatClick, requireCodeModeReady } from "../chat/require-code-mode";
 import { CODE_MODE_READINESS_KEY, readinessState, useCodeModeReadiness } from "../chat/useCodeModeReadiness";
 import { InboxCodeModeLine } from "./InboxCodeModeLine";
+import { hasMaskedText } from "./approval-masking";
 
 export function InboxApprovalDetail({
   item,
@@ -107,6 +108,12 @@ export function InboxApprovalDetail({
   // names the tool before the record loads, so both are read at once.
   const codeRequest = (view.record?.kind ?? item.source.toolName) === "code_mode.request";
   const codeMode = useCodeModeReadiness(codeRequest && !settled);
+  const changeRequest = approval?.kind === "change.request";
+  // A code request is reviewed from its payload; a change request only from the list in its preview.
+  const masked = Boolean(
+    approval &&
+    ((codeRequest && hasMaskedText(approval)) || (changeRequest && hasMaskedText({ ...approval, payload: {} }))),
+  );
 
   return (
     <section aria-label="Current approval" className="space-y-3 border-t border-line-subtle pt-3 text-sm">
@@ -309,14 +316,25 @@ export function InboxApprovalDetail({
             </>
           ) : null}
           {codeRequest && !expired ? <InboxCodeModeLine query={codeMode} /> : null}
+          {masked && !expired ? (
+            <p className="text-fg-secondary">
+              Part of this request is hidden because it looks like a secret, so it can&apos;t be approved here. You can
+              still deny it.
+            </p>
+          ) : null}
           <div onClickCapture={codeRequest ? ignoreRepeatClick : undefined}>
             <InboxApprovalActions
               // This detail states the expiry above, so the decision summary leaves it out.
               expiryShownNearby
               summaryShownNearby={Boolean(memoryPreview)}
               stickyDecisions
+              // The decision bar holds the exact review these two need, and offers no approve without it: a change
+              // request's listed intent, and the goal, reads, input and code in a code request's payload.
               withholdApprove={
-                (!evidence && !specialist && !googleRead) || (codeRequest && readinessState(codeMode) !== "ready")
+                masked ||
+                (codeRequest
+                  ? readinessState(codeMode) !== "ready"
+                  : !evidence && !specialist && !googleRead && !changeRequest)
               }
               prepareApprove={codeRequest ? () => requireCodeModeReady(codeMode) : undefined}
               specialistEvidence={specialistEvidence}

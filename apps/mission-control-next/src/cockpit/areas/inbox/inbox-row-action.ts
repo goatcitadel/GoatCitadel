@@ -1,7 +1,8 @@
-import { SECRET_REDACTION_MARKER, type ApprovalRequest, type OperatorInboxItem } from "@goatcitadel/contracts";
+import type { ApprovalRequest, OperatorInboxItem } from "@goatcitadel/contracts";
 import { buildApprovalReviewEvidenceModel } from "@goatcitadel/mission-control-shared/content/approval-generic-evidence";
 import { codeModeRequestInput } from "@goatcitadel/mission-control-shared/content/code-mode-request-input";
 import { readEntries, text } from "../chat/code-mode-request-copy";
+import { hasMaskedText } from "./approval-masking";
 import { isCheckedRowTool } from "./inbox-row-tools";
 
 /** Everything a request would do, as its Inbox row shows it. */
@@ -43,18 +44,6 @@ export function requestsShownOnSight(waiting: readonly OperatorInboxItem[]): Rea
       .slice(0, REQUESTS_ON_SIGHT)
       .map((item) => item.id),
   );
-}
-
-/**
- * Every form a hidden value takes in a public record: the redactor's marker with or without a suffix
- * ("[REDACTED_ENV:NAME]"), the lower-case ones some previews write, either inside an encoded address, and its marker
- * for a circular value.
- */
-const MASKED = new RegExp(`(?:\\[|%5B)${SECRET_REDACTION_MARKER.slice(1, -1)}|\\[Circular\\]`, "iu");
-
-/** A mask can stand for more than a secret (the rest of a command line), so nothing that has one is decided here. */
-function hasMaskedText({ payload, preview, rollbackNote }: ApprovalRequest): boolean {
-  return MASKED.test(JSON.stringify([payload, preview, rollbackNote]));
 }
 
 /**

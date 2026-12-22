@@ -384,3 +384,20 @@ it("shows what a Chat Code Mode request reads and the input its code gets, so th
       "files. Denying keeps it from running.",
   );
 });
+
+it("never reviews a Chat Code Mode request from its preview: without a goal and code there is nothing to approve", () => {
+  const preview = { toolName: "code_mode.request", title: "Run code to count the pages", path: "plan.pdf" };
+  for (const payload of [{}, { goal: "count the pages" }, { source: "return 2;" }, { goal: " ", source: " " }]) {
+    expect(
+      buildApprovalRequestReviewEvidenceModel(
+        approval({
+          approvalId: "cm-2",
+          createdAt: "2026-12-22T00:00:00Z",
+          kind: "code_mode.request",
+          payload,
+          preview,
+        }),
+      ),
+    ).toBeNull();
+  }
+});
