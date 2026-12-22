@@ -19,10 +19,8 @@ export function buildApprovalRequestReviewEvidenceModel(approval: ApprovalReques
   if (approval.kind === "external_source.knowledge_snapshot") return externalSourceKnowledgeApprovalEvidence(approval);
   if (approval.kind === "communications.mail.send") return communicationsMailSendApprovalEvidence(approval);
   if (approval.kind === "change.request") return changeRequestApprovalEvidence(approval);
-  if (approval.kind === "code_mode.request") {
-    const codeEvidence = codeModeRequestApprovalEvidence(approval);
-    if (codeEvidence) return codeEvidence;
-  }
+  // No generic fallback: a title in the preview must never stand in for the code.
+  if (approval.kind === "code_mode.request") return codeModeRequestApprovalEvidence(approval);
   if (approval.kind === "change_plan_effect") {
     const planEvidence = changePlanEffectApprovalEvidence(approval);
     if (planEvidence) return planEvidence;
