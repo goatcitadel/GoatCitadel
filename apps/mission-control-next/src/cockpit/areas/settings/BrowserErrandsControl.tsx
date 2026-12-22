@@ -38,7 +38,7 @@ export function BrowserErrandsControl({ workspaceId = "default" }: { workspaceId
     settings: query,
     draftKey: "features:system:browser-errands",
     draftLabel: LABEL?.label ?? "Browser errands",
-    recovery: { path: "/settings/tools", anchor: BROWSER_ERRANDS_ANCHOR },
+    recovery: { path: "/settings/safety", anchor: BROWSER_ERRANDS_ANCHOR },
     read: readFlag,
     fallback: false,
     patch: (value) => ({ features: { [FLAG]: value } }),
@@ -57,7 +57,7 @@ export function BrowserErrandsControl({ workspaceId = "default" }: { workspaceId
     <section
       id={BROWSER_ERRANDS_ANCHOR}
       aria-labelledby="browser-errands-title"
-      className="mt-4 border-t border-line-subtle pt-4"
+      className="mt-4 border-t border-line-subtle pt-4 first:border-t-0 first:pt-0"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

@@ -199,10 +199,12 @@ function CockpitShellContent({
                 ref={mainScroll}
                 id="main-content"
                 tabIndex={-1}
+                // `relative` keeps sr-only text, which is absolutely positioned, inside this scroller. Without it that
+                // text lengthens the document, and a deep link then scrolls the whole frame.
                 className={
                   conversationVisible
-                    ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-                    : "min-w-0 flex-1 overflow-y-auto"
+                    ? "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+                    : "relative min-w-0 flex-1 overflow-y-auto"
                 }
               >
                 {retainedChat.current.visited ? (

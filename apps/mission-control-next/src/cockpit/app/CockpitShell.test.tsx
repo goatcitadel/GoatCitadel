@@ -456,6 +456,20 @@ describe("CockpitShell", () => {
     expect(document.activeElement?.id).toBe("main-content");
     client.clear();
   });
+  it.each(["/system", "/chat"])("holds hidden text of %s inside the scrolling region, not the page", async (path) => {
+    window.history.replaceState(null, "", `${path}?shell=cockpit`);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <CockpitShell />
+        </QueryClientProvider>,
+      ),
+    );
+    // sr-only text is absolutely positioned: without a positioned scroller it lengthens the document instead.
+    expect(container.querySelector("#main-content")!.classList.contains("relative")).toBe(true);
+    client.clear();
+  });
   async function renderShell() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     await act(async () =>

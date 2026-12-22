@@ -444,7 +444,7 @@ export const SHIPPED_FEATURE_CONTROLS = {
   },
   browserErrandsEnabled: {
     legacyDefaultCouldBeOff: true,
-    setup: { label: "Set up browser errands", href: "/settings/tools#browser-errands" },
+    setup: { label: "Set up browser errands", href: "/settings/safety#browser-errands" },
     label: "Browser errands",
     description:
       "Browser errands let GoatCitadel use its own Chrome window on this PC, with your saved logins, to do tasks you ask for. It asks before spending money, sending, deleting, or changing account settings, and hands sign-ins to you. Reading and browsing don't ask, so a hostile page could try to steer it into carrying your information to another site. Sites may notice an automated browser and limit your account.",
@@ -515,9 +515,9 @@ export const FIRST_RUN_OPT_IN_FEATURE_CONTROLS = {
   desktopErrandsV1Enabled: {
     label: "Desktop errands",
     description: "Allow errands in a Windows app you select on the PC.",
-    usedIn: "Settings › Tools",
+    usedIn: "Settings › Safety › Errands and files",
     slug: "desktop-errands",
-    setup: { label: "Open Desktop errands", href: "/settings/tools#desktop-errands" },
+    setup: { label: "Open Desktop errands", href: "/settings/safety#desktop-errands" },
     firstRunGroup: "computer_use",
     defaultEnabled: false,
   },

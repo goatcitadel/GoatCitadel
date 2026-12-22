@@ -261,7 +261,7 @@ describe("buildBaseAgentSystemPrompt", () => {
     ).volatileTail;
     expect(tail).toContain("## Writing and running code");
     expect(tail).toContain("cannot create or change code files or run scripts");
-    expect(tail).toContain("Settings › Tools › Global filesystem tool access");
+    expect(tail).toContain("Settings › Safety › Errands and files › Global filesystem tool access");
     expect(tail).toContain("change.request");
     expect(tail).toContain("tool policy file");
     expect(tail).toMatch(/do not save code through document tools/i);
@@ -272,7 +272,7 @@ describe("buildBaseAgentSystemPrompt", () => {
     const tail = buildBaseAgentSystemPrompt(
       input({ toolset: { toolNames: ["fs.read"], policyDeniedToolNames: ["fs.write"] } }),
     ).volatileTail;
-    expect(tail).toContain("Settings › Tools › Global filesystem tool access");
+    expect(tail).toContain("Settings › Safety › Errands and files › Global filesystem tool access");
     expect(tail).not.toContain("change.request");
     expect(tail).not.toContain("tool policy file");
   });
@@ -347,7 +347,7 @@ describe("buildBaseAgentSystemPrompt", () => {
       "To allow file writes, the operator switches the Files tools back on in Capabilities › Tools.",
     );
     // The tools.deny-era remedy is wrong here: the operator's switch is what has to change.
-    expect(tail).not.toContain("Settings › Tools › Global filesystem tool access");
+    expect(tail).not.toContain("Settings › Safety › Errands and files › Global filesystem tool access");
     expect(tail).not.toContain("fs.write to Available");
     expect(tail).not.toContain("danger-risk change");
   });
@@ -423,7 +423,7 @@ describe("buildBaseAgentSystemPrompt", () => {
       }),
     ).volatileTail;
     // fs.write is only denied (tools.deny), so it keeps its Settings remedy.
-    expect(tail).toContain("Settings › Tools › Global filesystem tool access");
+    expect(tail).toContain("Settings › Safety › Errands and files › Global filesystem tool access");
     expect(tail).not.toContain("switches the Files tools back on");
     // shell.exec is switched off, so it points at the switch instead of the policy file.
     expect(tail).toContain("switches the Shell and code tools back on in Capabilities › Tools.");

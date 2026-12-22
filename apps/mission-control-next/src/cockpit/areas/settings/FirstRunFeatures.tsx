@@ -100,7 +100,7 @@ export const FIRST_RUN_FEATURE_ROWS: readonly FeatureRow[] = [
     flags: ["desktopErrandsV1Enabled"],
     label: "Desktop errands",
     detail: "Off unless you choose it.",
-    setup: { href: "/settings/tools#desktop-errands", where: "Settings › Tools" },
+    setup: { href: "/settings/safety#desktop-errands", where: "Settings › Safety › Errands and files" },
   },
 ];
 

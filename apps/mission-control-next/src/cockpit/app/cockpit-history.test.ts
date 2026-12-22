@@ -35,6 +35,29 @@ describe("native destination ownership", () => {
     expect(retainsSettingsPage("/chat?sessionId=a", "/chat?sessionId=b#evidence")).toBe(false);
     expect(retainsSettingsPage("/settings/first-run", "/settings/first-run#appearance")).toBe(false);
   });
+
+  it("treats a section's own path as the Settings page that shows it", () => {
+    for (const [from, to] of [
+      ["/settings/tools", "/settings/safety?shell=cockpit#hooks"],
+      ["/settings/tools#browser-errands", "/settings/safety?shell=cockpit#approval-mode"],
+      ["/settings/tools#browser-errands", "/settings/safety?shell=cockpit#browser-errands"],
+      ["/settings/runtime?workspaceId=a", "/settings/advanced?workspaceId=a#voice-runtime"],
+      ["/settings/safety#hooks", "/settings/tools#browser-errands"],
+    ])
+      expect(retainsSettingsPage(from!, to!), `${from} to ${to}`).toBe(true);
+    for (const [from, to] of [
+      ["/settings/tools", "/settings/advanced#voice-runtime"],
+      ["/settings/tools", "/settings/safety#unknown"],
+      ["/settings/tools", "/settings/safety?workspaceId=other#hooks"],
+      ["/settings/tools#hooks", "/settings/tools#hooks"],
+      ["/settings/runtime", "/chat"],
+      ["/settings/unknown", "/settings/general#appearance"],
+      ["/settings/first-run", "/settings/models#providers"],
+      ["/settings/models", "/settings/first-run"],
+      ["/work/tools", "/settings/safety#hooks"],
+    ])
+      expect(retainsSettingsPage(from!, to!), `${from} to ${to}`).toBe(false);
+  });
 });
 
 describe("Capabilities › Connectors › Advanced setup", () => {

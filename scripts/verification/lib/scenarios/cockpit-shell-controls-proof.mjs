@@ -200,7 +200,7 @@ export async function runCockpitShellControlsProof({ context, browser, stack, ci
         await page.waitForFunction(label => (document.activeElement?.getAttribute("aria-label") ?? "").endsWith(label),
           variant === "mobile" ? "More areas and settings" : ", change Citadel and workspace");
         await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-        await page.getByRole("tab", { name: "Tools", exact: true }).click();
+        await page.getByRole("tab", { name: "Tool rules", exact: true }).click();
         const { field, value } = await fillNavigationGrantDraft(page), sourceSettingsUrl = page.url();
         await reviewNavigationDraft(page, () => openScope(target.workspaceId), "Cancel");
         assert.equal(page.url(), sourceSettingsUrl); assert.equal(await field.inputValue(), value);
@@ -218,7 +218,7 @@ export async function runCockpitShellControlsProof({ context, browser, stack, ci
         await openScope(source.workspaceId);
         await page.waitForFunction(id => window.localStorage.getItem("goatcitadel.ui.workspace_id.v1") === id, source.workspaceId);
         await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-        await page.getByRole("tab", { name: "Tools", exact: true }).click(); await field.waitFor();
+        await page.getByRole("tab", { name: "Tool rules", exact: true }).click(); await field.waitFor();
         assertNavigationDraftOwner({ before, after: await read("/api/v1/tools/grants?limit=400"), writes, origin,
           current: await page.evaluate(() => performance.timeOrigin), retained: await field.inputValue(), expected: value });
         assert.deepEqual(await scope(), { citadelId: source.citadelId, workspaceId: source.workspaceId });
@@ -226,7 +226,7 @@ export async function runCockpitShellControlsProof({ context, browser, stack, ci
         await reviewNavigationDraft(page, () => requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" }), "Discard changes");
         await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
         await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-        await page.getByRole("tab", { name: "Tools", exact: true }).click(); await field.waitFor();
+        await page.getByRole("tab", { name: "Tool rules", exact: true }).click(); await field.waitFor();
         assert.equal(await field.inputValue(), "", "Discard did not restore the empty tool pattern.");
         assert.equal(await page.getByRole("region", { name: "Tool catalog and grants", exact: true }).getByRole("combobox", { name: "Decision", exact: true }).inputValue(), "allow");
         assert.deepEqual(await read("/api/v1/tools/grants?limit=400"), before); assert.deepEqual(writes, []);

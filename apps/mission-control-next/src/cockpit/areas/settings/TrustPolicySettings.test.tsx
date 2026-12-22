@@ -141,6 +141,17 @@ describe("native Trust evidence", () => {
     expect(api.navigate).toHaveBeenCalledExactlyOnceWith("/capabilities/skills?shell=cockpit");
     expect(fetch).not.toHaveBeenCalled();
   });
+  it("opens a recorded grant on the Tool rules tab, and names that tab", async () => {
+    await render();
+    const row = [...container.querySelectorAll<HTMLButtonElement>("button")].find((entry) =>
+      entry.textContent?.includes("Settings / Tool rules"),
+    )!;
+    await act(async () => row.click());
+    const link = container.querySelector<HTMLAnchorElement>('[role="dialog"] a')!;
+    expect(link.textContent).toBe("Open Settings / Tool rules");
+    expect(new URL(link.href).hash).toBe("#tool-grants");
+    expect(new URL(link.href).pathname).toBe("/settings/safety");
+  });
   it("lists no add-on rows", async () => {
     // A Gateway that still sent add-on records (the cast stands for that older shape) must not put them on the page.
     snapshot = {

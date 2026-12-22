@@ -13,9 +13,11 @@ import {
 } from "../../../features/native-routes/settings/llama-setup.test-support";
 
 const api = vi.hoisted(() => ({ fetchSettings: vi.fn(), patchSettings: vi.fn(), fetchChangePlan: vi.fn() }));
-// The in-place approval dialog reads its approval; these tests cover the save, so the read never settles.
+// The approval can't be read in these tests, so the row keeps its Inbox link instead of opening the dialog.
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
-  fetchApproval: () => new Promise(() => undefined),
+  fetchApproval: async () => {
+    throw new Error("offline");
+  },
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
   fetchSettings: api.fetchSettings,
@@ -52,6 +54,14 @@ async function mount() {
 }
 
 const toggle = (container: HTMLElement) => container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+const position = (container: HTMLElement) => toggle(container)?.getAttribute("aria-checked");
+
+async function flip(container: HTMLElement) {
+  await act(async () => {
+    toggle(container).click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
 
 afterEach(() => {
   __resetSettingsChangesForTests();
@@ -60,18 +70,21 @@ afterEach(() => {
 });
 
 describe("cockpit model reasoning in Chat setting", () => {
-  it("names the setting plainly, says it is off by default, and states its limits", async () => {
+  it("names the setting plainly and states its limits", async () => {
     api.fetchSettings.mockResolvedValue(settingsAt(2, false));
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await vi.waitFor(() => expect(position(container)).toBe("false"));
       expect(container.querySelector("h3")?.textContent).toBe("Model reasoning in Chat");
-      expect(container.textContent).toContain("Off by default.");
-      const facts = document.getElementById(toggle(container).getAttribute("aria-describedby")!)!;
+      expect(container.textContent).toContain("When on, a model's reasoning streams into Chat");
+      // It ships on, so the row must not claim otherwise.
+      expect(container.textContent).not.toContain("Off by default");
+      const facts = document.getElementById("chat-thinking-stream-facts")!;
+      expect(toggle(container).getAttribute("aria-describedby")).toContain(facts.parentElement!.id);
       expect(facts.textContent).toContain("unreviewed text");
       expect(facts.textContent).toContain("Only models that report their reasoning send any.");
       expect(facts.textContent).toContain("gone after a page reload");
-      expect(toggle(container).getAttribute("aria-label")).toBe("Show model reasoning in Chat");
+      expect(toggle(container).getAttribute("aria-label")).toBe("Model reasoning in Chat");
       expect(toggle(container).getAttribute("aria-checked")).toBe("false");
       expect(toggle(container).disabled).toBe(false);
       expect(container.textContent).toContain("its newest line shows next to that label");
@@ -98,18 +111,14 @@ describe("cockpit model reasoning in Chat setting", () => {
     api.fetchChangePlan.mockResolvedValue(canonical);
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
-      await act(async () => toggle(container).click());
-      await act(async () => {
-        [...container.querySelectorAll("button")].find((item) => item.textContent === "Save setting")!.click();
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
+      await vi.waitFor(() => expect(position(container)).toBe("false"));
+      await flip(container);
       expect(api.patchSettings).toHaveBeenLastCalledWith({
         expectedRevision: 2,
         features: { chatThinkingStreamV1Enabled: true },
       });
-      expect(container.textContent).toContain("Approval required");
-      expect(container.textContent).not.toContain("Setting saved.");
+      expect(container.textContent).toContain("Waiting for your approval");
+      expect(container.textContent).not.toContain("Turned on.");
       let link!: HTMLAnchorElement;
       await vi.waitFor(() => {
         link = container.querySelector<HTMLAnchorElement>('a[href^="/inbox?"]')!;
@@ -126,7 +135,6 @@ describe("cockpit model reasoning in Chat setting", () => {
     const { container, unmount } = await mount();
     try {
       await vi.waitFor(() => expect(container.textContent).toContain("GoatCitadel did not report this setting"));
-      expect(container.textContent).not.toContain("Current: Off");
       expect(container.querySelector('[role="switch"]')).toBeNull();
     } finally {
       unmount();

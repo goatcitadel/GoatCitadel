@@ -11566,7 +11566,7 @@ function withMissingArtifactNotice(
 ): string {
   if (!toollessProviderLabel && writesDeniedWithoutFileAttempt) {
     const notice =
-      "No file was created: this workspace's tool policy turns off file writes (fs.write), so code and other plain files cannot be saved; documents, decks and PDFs still can. To allow file writes, an operator sets fs.write to Available in Settings › Tools › Global filesystem tool access.";
+      "No file was created: this workspace's tool policy turns off file writes (fs.write), so code and other plain files cannot be saved; documents, decks and PDFs still can. To allow file writes, an operator sets fs.write to Available in Settings › Safety › Errands and files › Global filesystem tool access.";
     const answer = assistantContent.trim();
     return answer ? `${notice}\n\n${answer}` : notice;
   }

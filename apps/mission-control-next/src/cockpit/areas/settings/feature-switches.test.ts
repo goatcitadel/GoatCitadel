@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { SHIPPED_FEATURE_CONTROLS, SHIPPED_FEATURE_FLAGS } from "@goatcitadel/contracts";
+import {
+  FIRST_RUN_OPT_IN_FEATURE_CONTROLS,
+  SHIPPED_FEATURE_CONTROLS,
+  SHIPPED_FEATURE_FLAGS,
+} from "@goatcitadel/contracts";
 import { FEATURE_SWITCHES, featureSwitchHref, isFeatureSwitchFlag } from "./feature-switches";
 
 describe("feature switches", () => {
@@ -46,6 +50,15 @@ describe("feature switches", () => {
       expect(entry.label).not.toMatch(/V1Enabled|Enabled$/);
       expect(entry.description.length).toBeGreaterThan(20);
     }
+  });
+
+  it("links each feature's setup to the page that has it, not to a section address", () => {
+    const setups = Object.values({ ...SHIPPED_FEATURE_CONTROLS, ...FIRST_RUN_OPT_IN_FEATURE_CONTROLS }).flatMap(
+      (entry) => ("setup" in entry ? [entry.setup.href as string] : []),
+    );
+    expect(setups).toContain("/settings/safety#browser-errands");
+    expect(setups).toContain("/settings/safety#desktop-errands");
+    expect(setups.filter((href) => /^\/settings\/(?:tools|runtime)\b/u.test(href))).toEqual([]);
   });
 
   it("accepts only listed flags", () => {

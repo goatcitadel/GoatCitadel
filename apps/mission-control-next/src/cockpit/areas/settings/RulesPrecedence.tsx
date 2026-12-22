@@ -5,7 +5,7 @@ import { isModifiedClick } from "../../lib/modified-click";
 export const RULES_PRECEDENCE_HREF = "/settings/safety#permission-profile";
 
 /**
- * How the five places that hold rules combine, in the order the Gateway policy engine checks them
+ * How the six places that hold rules combine, in the order the Gateway policy engine checks them
  * (`packages/policy-engine/src/engine.ts` › evaluateAccessInternal). Keep this copy in step with that order.
  */
 export const RULES_PRECEDENCE_STEPS = [
@@ -28,7 +28,7 @@ export const RULES_PRECEDENCE_STEPS = [
     detail: "A Citadel rule that denies blocks the tool. A rule can also require your approval first.",
   },
   {
-    title: "Tools · grants",
+    title: "Tool rules · grants",
     detail:
       "A deny grant blocks the tool. An allow grant lets a tool inside the profile run, and can skip the routine prompt.",
   },
@@ -49,8 +49,9 @@ export function RulesPrecedenceExplainer() {
         How allow and deny rules combine
       </h4>
       <p className="text-sm text-fg-secondary">
-        Five places hold rules: Permissions, Tools, Trust & policy, Rules · Wards and the tool groups in Capabilities.
-        Deny always wins: one matching deny blocks the action, whatever else allows it. They are checked in this order:
+        Six places hold rules: Permissions, Tool rules, Errands and files, Trust & policy, Rules · Wards and the tool
+        groups in Capabilities. Deny always wins: one matching deny blocks the action, whatever else allows it. They are
+        checked in this order:
       </p>
       <ol className="list-inside list-decimal space-y-1 text-sm text-fg-secondary">
         {RULES_PRECEDENCE_STEPS.map((step) => (
@@ -73,7 +74,8 @@ export function RulesPrecedenceLink() {
   const { navigate } = useCockpitNavigation();
   return (
     <p className="text-sm text-fg-secondary">
-      Deny always wins across Permissions, Tools, Trust & policy, Rules · Wards and the tool groups in Capabilities.{" "}
+      Deny always wins across Permissions, Tool rules, Errands and files, Trust & policy, Rules · Wards and the tool
+      groups in Capabilities.{" "}
       <a
         href={RULES_PRECEDENCE_HREF}
         onClick={(event) => {

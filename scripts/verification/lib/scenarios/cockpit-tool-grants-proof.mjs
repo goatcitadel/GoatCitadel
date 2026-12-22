@@ -106,7 +106,7 @@ export async function runCockpitToolGrantsProof({ context, browser, stack, citad
           await installMissionControlNextBrowserState(browserContext, workspace.workspaceId, workspace.citadelId,{showTechnicalDetails:true});
           page = await browserContext.newPage();
           page.on("request", (request) => traffic.record(request));
-          await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/safety?shell=cockpit#approval-mode"), {
+          await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/safety?shell=cockpit#tool-grants"), {
             waitUntil: "domcontentloaded",
           });
           await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
@@ -273,8 +273,8 @@ export async function runCockpitToolGrantsProof({ context, browser, stack, citad
           await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
           assert.equal(writes.length, 3);
           await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-          await page.getByRole("tab", { name: "Tools", exact: true }).click();
-          await page.waitForURL((value) => value.pathname === "/settings/safety" && value.hash === "#approval-mode");
+          await page.getByRole("tab", { name: "Tool rules", exact: true }).click();
+          await page.waitForURL((value) => value.pathname === "/settings/safety" && value.hash === "#tool-grants");
           await panel.getByRole("button", { name: "Review new grant", exact: true }).waitFor();
           await retainedDraft();
           assertReviewedToolGrant(
