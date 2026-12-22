@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from "node:crypto";
-import type { ErrandOperatorPointerEvent } from "@goatcitadel/policy-engine";
+import { ErrandPointerStillDownError, type ErrandOperatorPointerEvent } from "@goatcitadel/policy-engine";
 
 /** A press is released after this long even if the operator's device never sends its release. */
 export const ERRAND_REMOTE_HOLD_MAX_MS = 20_000;
@@ -63,7 +63,10 @@ interface Press {
   page?: number;
   capTimer: unknown;
   contactTimer: unknown;
-  /** Set once a release of this press failed: it now only takes a release, and why it was being let go. */
+  /**
+   * Set once this press may be down but could not be let go (its release failed, or the press failed and so did letting
+   * go of it): it now only takes a release. Says why it was being let go.
+   */
   releaseFailed?: ErrandRemoteHoldEnd;
 }
 
@@ -224,6 +227,11 @@ export class ErrandRemotePointer {
       await this.options.relay({ type: "down", x: input.x, y: input.y }, this.stillOnPage(input.page));
       return undefined;
     } catch (error) {
+      // The press failed but its button may still be down: keep it tracked, release-only, so the safety release or the
+      // pause's end lets go of it. Before the refusals below, which must not hide a held button.
+      if (error instanceof ErrandPointerStillDownError) {
+        this.press = { ...this.newPress(input), releaseFailed: "released" };
+      }
       if (!this.stillAllowed()) return { status: "refused", reason: "ended" };
       if (!this.onPageShown(input.page)) return { status: "refused", reason: "page_changed" };
       throw error;
