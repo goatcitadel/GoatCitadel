@@ -12,6 +12,7 @@ import {
   isErrandFollowablePageUrl,
   launchErrandBrowser,
   ErrandBrowserLaunchError,
+  ErrandPointerStillDownError,
   type ErrandBrowser,
 } from "./errand-browser.js";
 import { createErrandOverlay } from "./errand-overlay.js";
@@ -610,6 +611,34 @@ describe("errand browser launcher", () => {
     expect(up).toHaveBeenCalledTimes(1);
     // Nothing is left pressed: a move on the page is not refused as a press on another page.
     await expect(browser.relayOperatorPointer!({ type: "move", x: 330, y: 150 })).resolves.toBeUndefined();
+  }, 60_000);
+
+  it("says the button may still be down when a failed press cannot be let go, and lets go on that page later", async () => {
+    const browser = await launch(makeProfileDir());
+    const first = browser.page();
+    await first.goto(baseUrl);
+    await first.evaluate(() => {
+      const marks: string[] = [];
+      (window as unknown as { marks: string[] }).marks = marks;
+      window.addEventListener("mousedown", () => marks.push("down"));
+      window.addEventListener("mouseup", () => marks.push("up"));
+    });
+    // The press reaches the page but reports a failure, and so does the release that cleans up after it.
+    const down = first.mouse.down.bind(first.mouse);
+    const downFailed = new Error("down failed");
+    vi.spyOn(first.mouse, "down").mockImplementationOnce(async () => {
+      await down();
+      throw downFailed;
+    });
+    vi.spyOn(first.mouse, "up").mockRejectedValueOnce(new Error("up failed"));
+    const failure = await browser.relayOperatorPointer!({ type: "down", x: 320, y: 140 }).catch((error) => error);
+    expect(failure).toBeInstanceOf(ErrandPointerStillDownError);
+    expect(failure.cause).toBe(downFailed);
+    // The page that took the press is remembered, so a later release lets go there and not on a newer page.
+    const second = await first.context().newPage();
+    await second.goto(baseUrl);
+    await browser.relayOperatorPointer!({ type: "up", x: 320, y: 140 });
+    expect(await first.evaluate(() => (window as unknown as { marks: string[] }).marks)).toEqual(["down", "up"]);
   }, 60_000);
 
   it("checks the dispatch fence after an awaited cursor update", async () => {
