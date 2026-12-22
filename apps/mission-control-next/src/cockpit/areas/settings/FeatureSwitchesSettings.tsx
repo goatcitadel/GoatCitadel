@@ -154,12 +154,6 @@ export function FeatureSwitchControl({
       plan.request.change.flag === flag &&
       plan.request.change.enabled === submitted &&
       plan.target.ownerId === "runtime_settings",
-    copy: {
-      staleDraft:
-        "Settings changed. Your draft started from an older version. Review the current setting, then apply your draft to the latest version before retrying.",
-      changedElsewhere: "Settings changed elsewhere. Your draft is preserved for review.",
-      saved: "Setting saved.",
-    },
   });
   const unsettled = Boolean(governed.visitChange?.blocking || governed.waiting || governed.outcomeUncertain);
   useEffect(() => onUnsettled?.(flag, unsettled), [flag, onUnsettled, unsettled]);

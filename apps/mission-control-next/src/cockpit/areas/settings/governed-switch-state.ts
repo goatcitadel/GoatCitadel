@@ -83,9 +83,8 @@ export function describeGovernedSwitch(governed: Governed, decision?: ApprovalDe
   const { draft, current, visitChange, notice, appliedValue } = governed;
   const open = visitChange?.blocking ? visitChange : undefined;
   const decided = decision && decision.approvalId === approvalIdOf(open) ? decision.status : undefined;
-  // A sent change is held by its receipt. Only a save on its way, or one whose outcome is unknown, needs the draft.
-  const needsDraft = !open && (governed.locked || governed.waitingIsOwn);
-  let checked = governed.requested ?? (needsDraft || !draft.isDirty ? draft.value : current);
+  // A sent flip is held by its receipt or as `requested`. A dirty draft is only left from elsewhere, never shown.
+  let checked = governed.requested ?? (draft.isDirty ? current : draft.value);
   if (open) checked = isDenied(decided) ? current : open.submitted === true;
   let message: SwitchMessage | undefined;
   if (open) message = describeOpen(open, decided);
@@ -96,7 +95,6 @@ export function describeGovernedSwitch(governed: Governed, decision?: ApprovalDe
   return {
     checked,
     open,
-    needsDraft,
     pending: governed.locked || governed.reading || Boolean(governed.waiting),
     message,
   };

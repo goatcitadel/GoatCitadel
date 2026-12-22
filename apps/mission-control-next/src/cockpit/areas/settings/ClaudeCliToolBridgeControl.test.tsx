@@ -502,8 +502,8 @@ describe("cockpit Claude Code CLI tool setting", () => {
         expect(container.textContent).not.toContain("already waiting");
         expect(container.textContent).not.toContain("Open Inbox");
         expect(container.textContent).not.toContain("Settings changed elsewhere");
-        // The switch is back at the saved position, says so, and can be flipped again.
-        expect(container.textContent).toContain("Not changed. The change that was waiting has ended.");
+        // The change applied, yet the saved value differs: the switch shows that value and can be flipped again.
+        expect(container.textContent).toContain("This change was applied, but the setting has changed again since.");
         expect(position(container)).toBe("true");
         expect(locked(container)).toBe(false);
       } finally {

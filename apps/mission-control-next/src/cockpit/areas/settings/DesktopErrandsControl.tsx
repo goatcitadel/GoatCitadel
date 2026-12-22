@@ -28,11 +28,6 @@ export function DesktopErrandsControl() {
     patch: (enabled) => ({ features: { [FLAG]: enabled } }),
     operation: "feature_flag",
     matchesPlan,
-    copy: {
-      staleDraft: "Settings changed. Apply your draft to the latest version before retrying.",
-      changedElsewhere: "Settings changed elsewhere. Your draft is preserved for review.",
-      saved: "Setting saved.",
-    },
   });
 
   return (

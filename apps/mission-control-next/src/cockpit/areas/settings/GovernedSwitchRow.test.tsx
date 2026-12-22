@@ -10,7 +10,7 @@ import {
   hasSessionDraft,
   useSessionDraft,
 } from "../../../features/native-routes/library/session-drafts";
-import { hasDirtySections } from "../../../features/native-routes/library/use-form-dirty";
+import { hasDirtySections, useBeforeUnloadGuard } from "../../../features/native-routes/library/use-form-dirty";
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
 import {
   awaitingLlamaApproval,
@@ -20,8 +20,10 @@ import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { ChatThinkingStreamControl } from "./ChatThinkingStreamControl";
 import { ClaudeCliToolBridgeControl } from "./ClaudeCliToolBridgeControl";
 import { __resetLeftFlipsForTests } from "./left-flips";
+import { useGovernedSettingsQuery } from "./governed-settings-query";
 import { __resetSettingsApprovalDialogsForTests } from "./SettingsApprovalDialog";
 import { resetSettingsAttempt, settingsAttempt } from "./settings-attempt.test-support";
+import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 
 const api = vi.hoisted(() => ({
   fetchSettings: vi.fn(),
@@ -579,6 +581,18 @@ describe("a followed change that has ended", () => {
     },
   );
 
+  it("says a followed change applied when the setting was changed back after it", async () => {
+    meetAnEarlierChange();
+    mounted = await mount();
+    await click(toggle());
+    decide(true);
+    store({ [FLAG]: false });
+    await clickDecide();
+    expect(position()).toBe("false");
+    expect(text()).toContain("This change was applied, but the setting has changed again since.");
+    expect(text()).not.toContain("Not changed");
+  });
+
   it("offers no approval for a change that ended while it was waiting here", async () => {
     meetAnEarlierChange();
     mounted = await mount();
@@ -828,5 +842,131 @@ describe("a flip whose answer arrives after the operator left and came back", ()
     expect(position()).toBe("true");
     expect(toggle().getAttribute("aria-disabled")).toBe("true");
     expect(text()).toContain("isn't confirmed yet");
+  });
+});
+
+describe("a sent flip is not unsaved work", () => {
+  function CloseGuard() {
+    useBeforeUnloadGuard();
+    return null;
+  }
+  const row = (
+    <>
+      <CloseGuard />
+      <ChatThinkingStreamControl />
+    </>
+  );
+  /** Neither leaving inside the app nor closing it asks about unsaved changes. */
+  function expectNothingUnsaved() {
+    expect(hasDirtySections()).toBe(false);
+    const closing = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(closing);
+    expect(closing.defaultPrevented).toBe(false);
+  }
+  async function leaveAndReturn() {
+    mounted!.unmount();
+    mounted = await mount(row);
+  }
+
+  it("while the save is on its way, and still shows it after a return", async () => {
+    let answer!: () => void;
+    const write = api.patchSettings.getMockImplementation()!;
+    api.patchSettings.mockImplementation(async (input) => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return write(input);
+    });
+    mounted = await mount(row);
+    await click(toggle());
+    expectNothingUnsaved();
+    expect(position()).toBe("true");
+    await leaveAndReturn();
+    expectNothingUnsaved();
+    expect(position()).toBe("true");
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    expect(text()).toContain("Saving…");
+    await act(async () => answer());
+    await settle();
+    await act(async () => mounted!.client.refetchQueries());
+    await settle();
+    expect(position()).toBe("true");
+    expect(toggle().getAttribute("aria-disabled")).toBeNull();
+    expect(api.patchSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("after a lost answer, and still shows it after a return", async () => {
+    settingsAttempt.read.mockResolvedValue({ status: "pending", claimExpired: false });
+    api.patchSettings.mockRejectedValue(new Error("Failed to fetch"));
+    mounted = await mount(row);
+    await click(toggle());
+    expectNothingUnsaved();
+    await leaveAndReturn();
+    expectNothingUnsaved();
+    expect(position()).toBe("true");
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    expect(text()).toContain("isn't confirmed yet");
+  });
+
+  it("while the change a lost answer turned out to be waits, and still shows it after a return", async () => {
+    api.patchSettings.mockRejectedValue(new Error("Failed to fetch"));
+    gateway.plan = waitingPlan(true, 4);
+    api.fetchChangePlans.mockResolvedValue({ items: [gateway.plan] });
+    mounted = await mount(row);
+    await click(toggle());
+    expectNothingUnsaved();
+    await leaveAndReturn();
+    expectNothingUnsaved();
+    expect(position()).toBe("true");
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    expect(mounted.container.textContent).toContain("Waiting for your approval");
+  });
+
+  it("but a form setting that shares the save is", async () => {
+    function FormSetting() {
+      const governed = useGovernedRuntimeSetting<string>({
+        settings: useGovernedSettingsQuery(),
+        draftKey: "test:form-setting",
+        draftLabel: "Form setting",
+        recovery: { path: "/settings", anchor: "form" },
+        read: () => "saved",
+        fallback: "saved",
+        patch: () => ({}),
+        operation: "feature_flag",
+        copy: { staleDraft: "Stale.", changedElsewhere: "Changed.", saved: "Saved." },
+      });
+      return (
+        <button type="button" onClick={() => governed.draft.setValue("typed")}>
+          Type
+        </button>
+      );
+    }
+    mounted = await mount(<FormSetting />);
+    expect(hasDirtySections()).toBe(false);
+    await click(buttons("Type")[0]!);
+    expect(hasDirtySections()).toBe(true);
+  });
+});
+
+describe("a switch whose settings can't be read", () => {
+  it("shows no made-up position while a flip left behind waits to be told", async () => {
+    api.patchSettings.mockRejectedValue({ status: 422, kind: "http", body: { error: "Managed." } });
+    let refuse!: () => void;
+    const refusal = api.patchSettings.getMockImplementation()!;
+    api.patchSettings.mockImplementation(async (input) => {
+      await new Promise<void>((resolve) => (refuse = resolve));
+      return refusal(input);
+    });
+    gateway.features = { [FLAG]: true };
+    mounted = await mount();
+    await click(toggle());
+    mounted.unmount();
+    await act(async () => refuse());
+    await settle();
+    api.fetchSettings.mockRejectedValue(new Error("Failed to fetch"));
+    mounted = await mount();
+    expect(toggle()).toBeNull();
+    api.fetchSettings.mockImplementation(async () => snapshot());
+    await click(buttons("Try again")[0]!);
+    expect(position()).toBe("true");
+    expect(text()).toContain("Not changed.");
   });
 });

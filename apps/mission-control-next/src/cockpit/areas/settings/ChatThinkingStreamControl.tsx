@@ -37,12 +37,6 @@ export function ChatThinkingStreamControl() {
     patch: (value) => ({ features: { [FLAG]: value } }),
     operation: "feature_flag",
     matchesPlan,
-    copy: {
-      staleDraft:
-        "Settings changed. Your draft started from an older version. Review the current setting, then apply your draft to the latest version before retrying.",
-      changedElsewhere: "Settings changed elsewhere. Your draft is preserved for review.",
-      saved: "Setting saved.",
-    },
   });
 
   return (

@@ -52,5 +52,6 @@ export interface GovernedSettingOptions<T extends GovernedSettingValue> {
   onSaved?: (saved: T) => void;
   operation: string;
   matchesPlan?: (plan: ChangePlanRecord, submitted: T) => boolean;
-  copy: { staleDraft: string; changedElsewhere: string; saved: string };
+  /** What a save of a draft says. A switch saves as it is flipped and never keeps a draft, so it leaves this out. */
+  copy?: { staleDraft: string; changedElsewhere: string; saved: string };
 }

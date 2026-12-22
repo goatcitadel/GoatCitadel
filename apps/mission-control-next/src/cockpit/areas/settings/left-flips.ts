@@ -18,6 +18,8 @@ export type LeftFlip<T extends GovernedSettingValue> = { installation: string } 
 
 // Kept by draft key for this app session, until the switch is on screen again and takes it.
 const left = new Map<string, LeftFlip<GovernedSettingValue>>();
+// The value of each flip whose save is on its way, kept until that save settles, whichever switch is on screen.
+const sending = new Map<string, GovernedSettingValue>();
 const listeners = new Set<() => void>();
 const notify = () => {
   for (const listener of listeners) listener();
@@ -33,6 +35,23 @@ function subscribe(listener: () => void) {
 export function leaveFlip<T extends GovernedSettingValue>(key: string, flip: LeftFlip<T>) {
   left.set(key, flip);
   notify();
+}
+
+export function holdSendingFlip(key: string, submitted: GovernedSettingValue) {
+  sending.set(key, submitted);
+  notify();
+}
+
+export function dropSendingFlip(key: string) {
+  if (sending.delete(key)) notify();
+}
+
+export function useSendingFlip<T extends GovernedSettingValue>(key: string): T | undefined {
+  return useSyncExternalStore(
+    subscribe,
+    () => sending.get(key) as T | undefined,
+    () => undefined,
+  );
 }
 
 /**
@@ -73,5 +92,6 @@ export function useLeftFlip<T extends GovernedSettingValue>(options: {
 
 export function __resetLeftFlipsForTests() {
   left.clear();
+  sending.clear();
   notify();
 }

@@ -56,10 +56,12 @@ export function GovernedSwitchRow({
   const [decision, setDecision] = useState<ApprovalDecision>();
   const switchRef = useRef<HTMLButtonElement>(null);
   const { draft, change, waiting, undo } = governed;
-  const { checked, open, needsDraft, pending, message } = describeGovernedSwitch(governed, decision);
+  const { checked, open, pending, message } = describeGovernedSwitch(governed, decision);
   const approvalId = approvalIdOf(open);
   // A failed background read hides an idle switch, but never one whose change is open or whose outcome is unknown.
-  const showSwitch = governed.ready || governed.locked || Boolean(waiting);
+  // With neither a saved value nor a requested one there is no position to show.
+  const known = governed.reported || governed.requested !== undefined || Boolean(open);
+  const showSwitch = governed.ready || (known && (governed.locked || Boolean(waiting)));
 
   // Each look at a completed change that still isn't confirmed asks again whether the setting has moved on.
   const settleMovedOn = useRef(governed.settleMovedOn);
@@ -69,11 +71,11 @@ export function GovernedSwitchRow({
     if (held?.blocking && held.planCompleted) void settleMovedOn.current();
   }, [held]);
 
-  // A switch has no unsaved state: a draft no open change needs (denied, refused, or left from an earlier visit) goes.
+  // A switch has no unsaved state, so a draft left under its key goes.
   const { discard, isDirty } = draft;
   useEffect(() => {
-    if (isDirty && !needsDraft) discard();
-  }, [discard, isDirty, needsDraft]);
+    if (isDirty) discard();
+  }, [discard, isDirty]);
 
   const Heading = inList ? "h4" : "h3";
   const titleId = `${anchor}-title`;
