@@ -63,7 +63,13 @@ export function InboxInspectorBody({
         </div>
       ) : null}
       {item.kind === "approval" ? (
-        <InboxApprovalDetail item={item} workspaceId={workspaceId} focusAction={focusAction} onDecision={onDecision} />
+        <InboxApprovalDetail
+          key={`${workspaceId}:${item.id}`}
+          item={item}
+          workspaceId={workspaceId}
+          focusAction={focusAction}
+          onDecision={onDecision}
+        />
       ) : item.kind === "change_plan" ? (
         <InboxChangePlanDetail key={`${workspaceId}:${item.id}`} item={item} workspaceId={workspaceId} />
       ) : item.kind === "failed_run" || item.kind === "dead_letter" ? (

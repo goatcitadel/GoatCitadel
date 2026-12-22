@@ -1,17 +1,18 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle } from "lucide-react";
-import type {
-  ApprovalRequest,
-  ChatThreadTurnRecord,
-  ChatToolRunRecord,
-  CodeModeReadiness,
-} from "@goatcitadel/contracts";
+import type { ApprovalRequest, ChatThreadTurnRecord, ChatToolRunRecord } from "@goatcitadel/contracts";
 import { fetchApproval } from "@goatcitadel/mission-control-shared/api/approvals";
 import { formatDuration } from "@goatcitadel/mission-control-shared/content/format";
 import { nullWhenMissing } from "../inbox/inbox-record-read";
-import { CODE_MODE_READINESS_KEY, useCodeModeReadiness } from "./useCodeModeReadiness";
+import {
+  CODE_MODE_READINESS_KEY,
+  readinessState,
+  useCodeModeReadiness,
+  type ReadinessState,
+} from "./useCodeModeReadiness";
 import { enableCodeMode } from "./enable-code-mode";
+import { ignoreRepeatClick, requireCodeModeReady } from "./require-code-mode";
 import { ChatCodeModeKeepAsTool } from "./ChatCodeModeKeepAsTool";
 import { ChatCodeModeRequestDetails } from "./ChatCodeModeRequestDetails";
 import {
@@ -192,6 +193,7 @@ function RequestRow({
         readiness={readinessNow}
         onRetryReadiness={() => void readiness.refetch()}
         turnOnCodeMode={turnOnCodeMode}
+        requireCodeMode={() => requireCodeModeReady(readiness)}
         note={note}
         onSettled={() => {
           setNote("");
@@ -233,22 +235,6 @@ function RequestRow({
   );
 }
 
-/** What the row may offer: run, turn Code Mode on and run, Deny only, or nothing until it knows. */
-type ReadinessState = "checking" | "failed" | "ready" | "off" | "unsupported";
-
-/**
- * Code Mode readiness for the buttons. Only an answer read since this row mounted counts: a cached one from an earlier
- * request may predate Code Mode being turned on or off. A failed read offers no run (the server would only refuse it
- * and spend the approval), and a host that can't run the sandbox is never offered the switch.
- */
-function readinessState(query: UseQueryResult<CodeModeReadiness>): ReadinessState {
-  if (query.isError) return query.isFetching ? "checking" : "failed"; // refetch-guard: allow a failed read has no record to keep
-  if (!query.isFetchedAfterMount || !query.data) return "checking";
-  const { reason, sandboxSupported } = query.data;
-  if (reason === "sandbox_unsupported" || sandboxSupported === false) return "unsupported";
-  return reason === "code_mode_off" || reason === "sandbox_off" ? "off" : "ready";
-}
-
 /** The controls under a pending request's line: what it reads, then the decision once readiness is known. */
 function PendingRow(props: {
   /** The files the code may read, by name; empty when it reads none. */
@@ -259,6 +245,8 @@ function PendingRow(props: {
   readiness: ReadinessState;
   onRetryReadiness(): void;
   turnOnCodeMode(progress: (message: string) => void): Promise<void>;
+  /** Asks again whether Code Mode can run, right before the approval is sent; throws when it can't. */
+  requireCodeMode(): Promise<void>;
   /** Why the last click was not sent, kept while the buttons remount; empty when there is nothing to say. */
   note: ReactNode;
   onSettled(): void;
@@ -266,14 +254,18 @@ function PendingRow(props: {
 }) {
   const { record, readiness } = props;
   const off = readiness === "off";
-  const unsupported = readiness === "unsupported";
+  // Code Mode is on for the last answer, or this click turns it on first; either way it is asked again before sending.
+  const prepareApprove = async (progress: (message: string) => void) => {
+    if (off) await props.turnOnCodeMode(progress);
+    await props.requireCodeMode();
+  };
   return (
     <div className="space-y-2">
       {props.reads ? <p className="text-fg-muted wrap-anywhere">Reads {props.reads}</p> : null}
       {/* Loading lines are not announced; the row's status line and the outcomes below are. */}
-      {!record || readiness === "checking" ? (
-        <p className="text-fg-muted">Checking the request…</p>
-      ) : (
+      {!record || readiness === "checking" ? <p className="text-fg-muted">Checking the request…</p> : null}
+      {/* Denying never waits for Code Mode. */}
+      {record ? (
         <Suspense fallback={<p className="text-fg-muted">Loading approval controls…</p>}>
           {readiness === "failed" ? (
             <p role="status" className="text-fg-muted">
@@ -287,21 +279,23 @@ function PendingRow(props: {
               </button>
             </p>
           ) : null}
-          <ApprovalDecisionBar
-            approval={record}
-            workspaceId={props.workspaceId}
-            sessionId={props.sessionId}
-            compact
-            reviewedInPlace
-            approveLabel={off ? "Turn on Code Mode and run" : "Run it"}
-            approveDanger={off}
-            withholdApprove={unsupported || readiness === "failed"}
-            prepareApprove={off ? props.turnOnCodeMode : undefined}
-            onResolved={props.onSettled}
-            onInvalidated={props.onInvalidated}
-          />
+          <div onClickCapture={ignoreRepeatClick}>
+            <ApprovalDecisionBar
+              approval={record}
+              workspaceId={props.workspaceId}
+              sessionId={props.sessionId}
+              compact
+              reviewedInPlace
+              approveLabel={off ? "Turn on Code Mode and run" : "Run it"}
+              approveDanger={off}
+              withholdApprove={!off && readiness !== "ready"}
+              prepareApprove={prepareApprove}
+              onResolved={props.onSettled}
+              onInvalidated={props.onInvalidated}
+            />
+          </div>
         </Suspense>
-      )}
+      ) : null}
       {props.note && record ? (
         <p role="status" className="text-fg-muted">
           {props.note}

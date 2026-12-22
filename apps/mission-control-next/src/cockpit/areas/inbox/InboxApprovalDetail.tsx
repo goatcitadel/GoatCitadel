@@ -28,6 +28,9 @@ import { inboxApprovalRecordKey, readInboxApproval } from "./inbox-record-read";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { hasExpired, useMinuteClock } from "./use-minute-clock";
 import { ApprovalReviewSummaryContent, reviewsMemoryWrite } from "./ApprovalReviewSummaryContent";
+import { ignoreRepeatClick, requireCodeModeReady } from "../chat/require-code-mode";
+import { CODE_MODE_READINESS_KEY, readinessState, useCodeModeReadiness } from "../chat/useCodeModeReadiness";
+import { InboxCodeModeLine } from "./InboxCodeModeLine";
 
 export function InboxApprovalDetail({
   item,
@@ -78,6 +81,7 @@ export function InboxApprovalDetail({
     const runId = query.data?.linkage?.durableRunId;
     if (runId) void queryClient.invalidateQueries({ queryKey: queryKeys.runTrace(runId) });
     void queryClient.invalidateQueries({ queryKey: queryKeys.durableRunHistory(workspaceId) });
+    if (codeRequest) void queryClient.invalidateQueries({ queryKey: CODE_MODE_READINESS_KEY });
   };
   const view = recordView(query);
   const checking = ownerChecking || view.phase === "checking";
@@ -117,6 +121,10 @@ export function InboxApprovalDetail({
     !explanationLoaded && (Boolean(approval?.explanationError) || approval?.explanationStatus === "failed");
   const now = useMinuteClock(approval?.expiresAt);
   const expired = hasExpired(approval?.expiresAt, now);
+  // Approving a Chat code request while Code Mode is off spends the approval on a run the Gateway refuses. The list
+  // names the tool before the record loads, so both are read at once.
+  const codeRequest = (view.record?.kind ?? item.source.toolName) === "code_mode.request";
+  const codeMode = useCodeModeReadiness(codeRequest && !settled);
 
   return (
     <section aria-label="Current approval" className="space-y-3 border-t border-line-subtle pt-3 text-sm">
@@ -318,27 +326,33 @@ export function InboxApprovalDetail({
               )}
             </>
           ) : null}
-          <InboxApprovalActions
-            // This detail states the expiry above, so the decision summary leaves it out.
-            expiryShownNearby
-            summaryShownNearby={Boolean(memoryPreview)}
-            stickyDecisions
-            withholdApprove={!evidence && !specialist && !googleRead}
-            specialistEvidence={specialistEvidence}
-            item={item}
-            approval={approval}
-            workspaceId={installWide ? null : workspaceId}
-            sessionId={allowanceSessionId}
-            onTemporaryGrantResolved={allowanceSessionId ? (message) => rereadSettled(message, true) : undefined}
-            // The operator asked for a skill change themselves, so it approves in one click, as on the Skills tab.
-            reviewedInPlace={installWide && approval.kind === "skill.lifecycle"}
-            focusAction={focusAction}
-            checking={checking || (specialist && specialistQuery.isFetching)}
-            onResolved={(message) => rereadSettled(message, true)}
-            onInvalidated={(message) =>
-              rereadSettled(message ?? "The approval changed. Review the refreshed record before deciding.", false)
-            }
-          />
+          {codeRequest && !expired ? <InboxCodeModeLine query={codeMode} /> : null}
+          <div onClickCapture={codeRequest ? ignoreRepeatClick : undefined}>
+            <InboxApprovalActions
+              // This detail states the expiry above, so the decision summary leaves it out.
+              expiryShownNearby
+              summaryShownNearby={Boolean(memoryPreview)}
+              stickyDecisions
+              withholdApprove={
+                (!evidence && !specialist && !googleRead) || (codeRequest && readinessState(codeMode) !== "ready")
+              }
+              prepareApprove={codeRequest ? () => requireCodeModeReady(codeMode) : undefined}
+              specialistEvidence={specialistEvidence}
+              item={item}
+              approval={approval}
+              workspaceId={installWide ? null : workspaceId}
+              sessionId={allowanceSessionId}
+              onTemporaryGrantResolved={allowanceSessionId ? (message) => rereadSettled(message, true) : undefined}
+              // The operator asked for a skill change themselves, so it approves in one click, as on the Skills tab.
+              reviewedInPlace={installWide && approval.kind === "skill.lifecycle"}
+              focusAction={focusAction}
+              checking={checking || (specialist && specialistQuery.isFetching)}
+              onResolved={(message) => rereadSettled(message, true)}
+              onInvalidated={(message) =>
+                rereadSettled(message ?? "The approval changed. Review the refreshed record before deciding.", false)
+              }
+            />
+          </div>
         </>
       ) : null}
     </section>

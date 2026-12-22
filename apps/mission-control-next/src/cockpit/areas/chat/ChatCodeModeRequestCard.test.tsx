@@ -240,6 +240,8 @@ describe("ChatCodeModeRequestCard", { timeout: 30_000 }, () => {
     });
     api.approvePlanInPlace.mockImplementation(async () => {
       order.push("plan");
+      // Both switches are on once the second change completes.
+      if (order.length === 4) api.fetchCodeModeReadiness.mockResolvedValue(codeModeOn);
       return { kind: "completed", plan: {} };
     });
     api.resolveApproval.mockImplementation(async () => {
@@ -415,6 +417,62 @@ describe("ChatCodeModeRequestCard", { timeout: 30_000 }, () => {
     await act(async () => button("Try again")!.click());
     await waitForButton("Run it");
     expect(container.textContent).not.toContain("Couldn't check Code Mode");
+  });
+
+  it("sends nothing when Code Mode was turned off after Run it was shown, and offers to turn it on", async () => {
+    await render(turnWith({}));
+    await waitForButton("Run it");
+    api.fetchCodeModeReadiness.mockResolvedValue(codeModeOff);
+    await act(async () => button("Run it")!.click());
+    await waitFor(() => expect(container.textContent).toContain("nothing was sent"));
+    await waitForButton("Turn on Code Mode and run");
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Code Mode is off");
+    expect(button("Run it")).toBeUndefined();
+    // The second press of a double-click on Run it lands on the button that took its place, and does nothing.
+    await act(async () => {
+      button("Turn on Code Mode and run")!.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }),
+      );
+    });
+    expect(api.fetchSettings).not.toHaveBeenCalled();
+    await act(async () => button("Deny")!.click());
+    await waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-1", "reject"));
+  });
+
+  it("sends nothing when Code Mode can't be checked at the click", async () => {
+    await render(turnWith({}));
+    await waitForButton("Run it");
+    api.fetchCodeModeReadiness.mockRejectedValue(new Error("Gateway unavailable"));
+    await act(async () => button("Run it")!.click());
+    await waitForButton("Try again");
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+    expect(button("Run it")).toBeUndefined();
+    expect(button("Deny")).toBeDefined();
+  });
+
+  it("sends nothing when Code Mode still can't run after it was turned on", async () => {
+    api.fetchCodeModeReadiness.mockResolvedValue(codeModeOff);
+    api.fetchSettings.mockResolvedValue({
+      revision: 7,
+      features: { codeModeV1Enabled: true, codeModeHostSandboxEnabled: true },
+    });
+    await render(turnWith({}));
+    await waitForButton("Turn on Code Mode and run");
+    await act(async () => button("Turn on Code Mode and run")!.click());
+    await waitFor(() => expect(container.textContent).toContain("nothing was sent"));
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+  });
+
+  it("offers only Deny while Code Mode is still being checked", async () => {
+    api.fetchCodeModeReadiness.mockReturnValue(new Promise(() => undefined));
+    await render(turnWith({}));
+    await waitForButton("Deny");
+    expect(container.textContent).toContain("Checking the request…");
+    expect(button("Run it")).toBeUndefined();
+    expect(button("Turn on Code Mode and run")).toBeUndefined();
+    await act(async () => button("Deny")!.click());
+    await waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-1", "reject"));
   });
 
   it("does not decide the buttons from a readiness answer cached before this request", async () => {
