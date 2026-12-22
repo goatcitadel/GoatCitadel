@@ -32,7 +32,11 @@ const record = (approvalId: string, extra: Partial<ApprovalRequest>): ApprovalRe
   ...extra,
 });
 const records: Record<string, ApprovalRequest> = {
-  linked: record("linked", { linkage: { workspaceId: "ws-a", toolName: "fs.read" }, preview: { path: "notes.md" } }),
+  linked: record("linked", {
+    kind: "fs.read",
+    linkage: { workspaceId: "ws-a", toolName: "fs.read" },
+    preview: { path: "notes.md" },
+  }),
   skill: record("skill", { kind: "skill.lifecycle", riskLevel: "caution" }),
 };
 const inboxItem = (approvalId: string, riskLevel: "safe" | "caution", installWide: boolean): OperatorInboxItem => ({

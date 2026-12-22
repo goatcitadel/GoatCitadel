@@ -51,7 +51,7 @@ it("shows no decision until the request itself has been read", async () => {
     root.render(
       <QueryClientProvider client={client}>
         <InboxItemCard
-          item={{ ...item, riskLevel: "danger" }}
+          item={{ ...item, riskLevel: "danger", source: { ...item.source, toolName: "shell.exec" } }}
           workspaceId="w"
           selected={false}
           contextOpen={false}

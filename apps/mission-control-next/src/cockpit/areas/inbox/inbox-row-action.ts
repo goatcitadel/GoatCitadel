@@ -1,10 +1,8 @@
 import { SECRET_REDACTION_MARKER, type ApprovalRequest, type OperatorInboxItem } from "@goatcitadel/contracts";
-import {
-  buildApprovalReviewEvidenceModel,
-  hasPurposeSpecificApprovalEvidence,
-} from "@goatcitadel/mission-control-shared/content/approval-generic-evidence";
+import { buildApprovalReviewEvidenceModel } from "@goatcitadel/mission-control-shared/content/approval-generic-evidence";
 import { codeModeRequestInput } from "@goatcitadel/mission-control-shared/content/code-mode-request-input";
 import { readEntries, text } from "../chat/code-mode-request-copy";
+import { isCheckedRowTool } from "./inbox-row-tools";
 
 /** Everything a request would do, as its Inbox row shows it. */
 export type InboxRowAction =
@@ -21,28 +19,7 @@ export type InboxRowAction =
 
 const CODE_REQUEST = "code_mode.request";
 const ROW_RISKS: readonly unknown[] = ["safe", "caution", "danger"];
-const REVIEWED_ELSEWHERE: readonly string[] = [
-  // These always carry content or evidence with a review of its own.
-  "memory.write",
-  "memory.upsert",
-  "code_mode.run",
-  "remote_worker.native_runtime",
-  // The Gateway leaves this one's paths out of the public record.
-  "delegation_scope_expansion",
-  // These act on an argument that is missing, which the row could not say: no content empties the file, no body still
-  // posts, and no key or document clears or redoes everything.
-  "fs.write",
-  "http.post",
-  "webhook.send",
-  "browser.cookies.clear",
-  "browser.storage.clear",
-  "embeddings.index",
-];
-
-function needsOwnReview(tool: string): boolean {
-  if (tool === CODE_REQUEST) return false;
-  return REVIEWED_ELSEWHERE.includes(tool) || tool.startsWith("mcp.") || hasPurposeSpecificApprovalEvidence(tool);
-}
+const isRowTool = (tool: string) => tool === CODE_REQUEST || isCheckedRowTool(tool);
 
 /** Whether a list item may turn out to be decidable in its row, so its record is worth reading. */
 export function canDecideInRow(item: OperatorInboxItem): boolean {
@@ -52,7 +29,7 @@ export function canDecideInRow(item: OperatorInboxItem): boolean {
     ROW_RISKS.includes(item.riskLevel) &&
     !item.source.installWide &&
     !item.source.planId &&
-    !needsOwnReview(item.source.toolName ?? "")
+    isRowTool(item.source.toolName ?? "")
   );
 }
 
@@ -98,12 +75,12 @@ export function inboxRowAction(
     toolName !== item.source.toolName ||
     (approval.linkage?.workspaceId ?? workspaceId) !== workspaceId ||
     approval.mcpElicitation ||
-    needsOwnReview(approval.kind) ||
+    approval.kind !== toolName ||
     hasMaskedText(approval)
   )
     return null;
   const previewTool = approval.preview?.toolName;
-  if (previewTool !== undefined && previewTool !== (toolName ?? approval.kind)) return null;
+  if (previewTool !== undefined && previewTool !== toolName) return null;
   if (item.summary.startsWith("Path: ") && item.summary !== `Path: ${text(approval.preview?.path)}`) return null;
   return approval.kind === CODE_REQUEST ? codeAction(approval) : toolAction(approval);
 }
@@ -111,13 +88,21 @@ export function inboxRowAction(
 const CODE_ARGUMENTS: readonly string[] = ["goal", "source", "language", "reads", "input"];
 const CODE_PREVIEW_FIELDS: readonly string[] = ["toolName", "rememberFacts", "outsideRootRead"];
 
+/** The row's heading for a code request. */
+export const codeHeading = (goal: string) => `Run code to ${goal}`;
+
 function codeAction(approval: ApprovalRequest): InboxRowAction | null {
   const { payload, preview } = approval;
   const goal = text(payload?.goal);
   if (!goal || typeof payload.source !== "string" || !payload.source.trim()) return null;
   if (Object.keys(payload).some((key) => !CODE_ARGUMENTS.includes(key))) return null;
   const unknown = Object.entries(preview ?? {}).some(
-    ([key, value]) => !isEmpty(value) && !CODE_PREVIEW_FIELDS.includes(key) && !isLinkedId(approval, key, value),
+    ([key, value]) =>
+      !isEmpty(value) &&
+      !CODE_PREVIEW_FIELDS.includes(key) &&
+      !isLinkedId(approval, key, value) &&
+      // A title that only repeats the row's heading adds nothing; any other says something the row does not.
+      !(key === "title" && value === codeHeading(goal)),
   );
   if (unknown) return null;
   const reads = readEntries(payload);
@@ -186,13 +171,10 @@ const LINKED_IDS = ["sessionId", "turnId", "taskId", "workspaceId"] as const;
 const PLAIN_FIELDS: ReadonlyMap<string, { label: string; type: "string" | "number" | "boolean" }> = new Map([
   ["cwd", { label: "Working directory", type: "string" }],
   ["timeoutMs", { label: "Timeout (ms)", type: "number" }],
-  ["from", { label: "From", type: "string" }],
-  ["to", { label: "To", type: "string" }],
   ["recursive", { label: "Recursive", type: "boolean" }],
   ["limit", { label: "Limit", type: "number" }],
   ["maxResults", { label: "Maximum results", type: "number" }],
   ["maxChars", { label: "Maximum characters", type: "number" }],
-  ["offset", { label: "Offset", type: "number" }],
   ["backend", { label: "Backend", type: "string" }],
 ]);
 
@@ -204,7 +186,6 @@ const SHOWN_AS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "browser.errand": { goal: "input" },
   "desktop.errand": { goal: "input" },
   "git.branch.create": { branch: "branchTarget" },
-  "git.branch.switch": { branch: "branchTarget" },
   "git.worktree.create": { branch: "branchTarget" },
 };
 

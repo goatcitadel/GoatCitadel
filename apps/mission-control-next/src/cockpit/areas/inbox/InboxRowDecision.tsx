@@ -12,7 +12,7 @@ import {
 import { ApprovalDecisionBar } from "./ApprovalDecisionBar";
 import { approvalDecisionMessage } from "./approval-settlement";
 import { currentInboxApprovalAttempt, useInboxApprovalAttempt } from "./inbox-approval-attempts";
-import { inboxRowAction } from "./inbox-row-action";
+import { codeHeading, inboxRowAction } from "./inbox-row-action";
 import { InboxRowRequest } from "./InboxRowRequest";
 import { useInboxApprovalReview } from "./use-inbox-approval-review";
 import { hasExpired, useMinuteClock } from "./use-minute-clock";
@@ -23,8 +23,10 @@ export interface InboxRowView {
   phase: "idle" | "loading" | "review" | "shown";
   /** Replaces the item's title once the record says more. */
   heading?: string;
-  /** The exact action and its decision. */
+  /** The exact action, and what became of its decision. */
   content: ReactNode;
+  /** The decision buttons, which join the line of the row's other controls. */
+  decision: ReactNode;
   /** The button that reads a record this row has not read yet. */
   showRequest: ReactNode;
 }
@@ -48,7 +50,12 @@ export function InboxRowDecision({
   loadReview,
   headingId,
   onDecision,
-  children = (view) => view.content,
+  children = (view) => (
+    <>
+      {view.content}
+      {view.decision}
+    </>
+  ),
 }: {
   item: OperatorInboxItem;
   workspaceId: string;
@@ -155,38 +162,42 @@ export function InboxRowDecision({
           ) : null}
         </p>
       ) : null}
-      {shown && readiness !== "checking" ? (
-        <div
-          onClick={() => {
-            // Only a click that started a decision here; opening the danger review starts none.
-            const started = currentInboxApprovalAttempt(workspaceId, shown.approval.approvalId);
-            if (started && started.token !== attempt?.token) decidingHere.current = true;
-          }}
-        >
-          <ApprovalDecisionBar
-            compact
-            inlineDangerReview
-            keepAttemptPastExpiry
-            labelledBy={headingId}
-            item={item}
-            approval={shown.approval}
-            workspaceId={workspaceId}
-            approveLabel={shown.action.kind === "code" ? "Run it" : undefined}
-            withholdApprove={readiness !== "ready"}
-            prepareApprove={shown.action.kind === "code" ? requireCodeMode : undefined}
-            onResolved={(message) => report(message, true)}
-            onInvalidated={(message) => report(message ?? CHANGED, false)}
-          />
-        </div>
-      ) : null}
     </div>
   );
+  const decision =
+    shown && readiness !== "checking" ? (
+      <div
+        className="contents"
+        onClick={() => {
+          // Only a click that started a decision here; opening the danger review starts none.
+          const started = currentInboxApprovalAttempt(workspaceId, shown.approval.approvalId);
+          if (started && started.token !== attempt?.token) decidingHere.current = true;
+        }}
+      >
+        <ApprovalDecisionBar
+          compact
+          inline
+          inlineDangerReview
+          keepAttemptPastExpiry
+          labelledBy={headingId}
+          item={item}
+          approval={shown.approval}
+          workspaceId={workspaceId}
+          approveLabel={shown.action.kind === "code" ? "Run it" : undefined}
+          withholdApprove={readiness !== "ready"}
+          prepareApprove={shown.action.kind === "code" ? requireCodeMode : undefined}
+          onResolved={(message) => report(message, true)}
+          onInvalidated={(message) => report(message ?? CHANGED, false)}
+        />
+      </div>
+    ) : null;
   // The button stays while it loads, so a click on it never drops keyboard focus.
   const waiting = !settledLine && (state === "idle" || (loading && asked));
   return children({
     phase: shown || settledLine ? "shown" : waiting ? "idle" : loading ? "loading" : "review",
-    heading: shown?.action.kind === "code" ? `Run code to ${shown.action.goal}` : undefined,
+    heading: shown?.action.kind === "code" ? codeHeading(shown.action.goal) : undefined,
     content,
+    decision,
     showRequest: waiting ? (
       <Button
         size="sm"

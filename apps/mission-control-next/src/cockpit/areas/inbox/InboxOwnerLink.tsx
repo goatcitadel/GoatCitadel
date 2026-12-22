@@ -24,7 +24,7 @@ const DECISION_KINDS: readonly string[] = [
 ];
 
 export function InboxOwnerLink({ item, workspaceId }: { item: OperatorInboxItem; workspaceId: string }) {
-  const className = "inline-flex min-h-9 items-center text-sm font-medium text-accent hover:underline";
+  const className = "inline-flex min-h-9 items-center max-sm:min-h-11 text-sm font-medium text-accent hover:underline";
   if (!item.href.startsWith("/") || item.href.startsWith("//")) return null;
   let destination: URL;
   try {

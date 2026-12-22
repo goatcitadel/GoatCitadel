@@ -31,6 +31,7 @@ import {
   McpApprovalDecisionNotice,
   RecordedApprovalDecision,
 } from "./ApprovalDecisionPreview";
+import { ApprovalDecisionLayout } from "./ApprovalDecisionLayout";
 import { ApprovalDecisionStatus } from "./ApprovalDecisionStatus";
 import { useApprovalReviewEvidence } from "./use-approval-review-evidence";
 import { splitApprovalExplanation } from "./approval-preview";
@@ -85,6 +86,11 @@ interface ApprovalDecisionBarProps {
    * workspace; it is still read and decided in the workspace it was created in.
    */
   installationSetting?: boolean;
+  /**
+   * Lets the buttons join the caller's own wrapping line of controls, without a divider. What the bar says about the
+   * decision takes the full width under that line.
+   */
+  inline?: boolean;
   /** The id of the heading that names this request, where several requests share a page: it joins the group's name. */
   labelledBy?: string;
   /** Keeps a decision that is already running, or whose outcome is uncertain, in view after the request expires. */
@@ -168,6 +174,7 @@ function ApprovalDecisionReview({
   stickyDecisions = false,
   reviewedInPlace = false,
   installationSetting = false,
+  inline = false,
   labelledBy,
   keepAttemptPastExpiry = false,
   inlineDangerReview = false,
@@ -390,66 +397,21 @@ function ApprovalDecisionReview({
   const reviewInCard =
     inlineDangerReview && approval.riskLevel === "danger" && !specializedReview && !reviewedInPlace && canApprove;
 
-  return (
-    <div className="space-y-2 border-t border-line-subtle pt-3">
-      <ApprovalDecisionPreview
-        approval={approval}
-        workspaceId={workspaceId}
-        review={review}
-        loading={specialist.loading}
-        unavailable={specialist.unavailable}
-        showSummary={!compact && !reviewInCard && !summaryShownNearby}
-        hasPreview={hasPreview || specializedReview}
-        offersAllowance={offerTemporaryGrant}
-        showExpiry={!expiryShownNearby}
-      />
-      <div
-        role="group"
-        aria-label="Approval decisions"
-        {...(labelledBy
-          ? { id: `${labelledBy}-decisions`, "aria-labelledby": `${labelledBy}-decisions ${labelledBy}` }
-          : {})}
-        className={
-          stickyDecisions
-            ? "sticky bottom-0 z-10 flex flex-wrap gap-2 border-t border-line-subtle bg-raised py-2"
-            : "flex flex-wrap gap-2"
-        }
-      >
-        {canApprove ? (
-          <div ref={approveRef} className={reviewInCard ? "contents" : "inline-flex"}>
-            <RiskApprovalAction
-              workspaceId={workspaceId}
-              approval={{
-                approvalId: approval.approvalId,
-                kind: approval.kind,
-                riskLevel: approval.riskLevel,
-                toolName: approval.linkage?.toolName,
-                // A model-written explanation is advisory; the review summary labels it instead (#499).
-                reason: splitApprovalExplanation(approval).owner?.riskExplanation,
-                expiresAt: approval.expiresAt,
-              }}
-              reviewedApproval={approval}
-              reviewEvidence={review.evidence}
-              specialistReview={
-                specialistReady && specialistEvidence && specialist.code ? (
-                  <specialist.code.SpecialistApprovalReview approval={approval} evidence={specialistEvidence} />
-                ) : undefined
-              }
-              pending={Boolean(attempt) || (specializedReview && !specialistReady)}
-              reviewedInPlace={reviewedInPlace}
-              inlineDangerReview={reviewInCard}
-              initiallyOpen={deferredIntent?.action === "review"}
-              reviewLabel={reviewAgain ? "Review again" : undefined}
-              approveLabel={approveLabel}
-              approveDanger={approveDanger}
-              onApprove={() => void decide("approve")}
-            />
-          </div>
-        ) : null}
-        <Button ref={denyRef} type="button" size="sm" disabled={Boolean(attempt)} onClick={() => void decide("reject")}>
-          Deny
-        </Button>
-      </div>
+  const preview = (
+    <ApprovalDecisionPreview
+      approval={approval}
+      workspaceId={workspaceId}
+      review={review}
+      loading={specialist.loading}
+      unavailable={specialist.unavailable}
+      showSummary={!compact && !reviewInCard && !summaryShownNearby}
+      hasPreview={hasPreview || specializedReview}
+      offersAllowance={offerTemporaryGrant}
+      showExpiry={!expiryShownNearby}
+    />
+  );
+  const status = (
+    <>
       {allowance}
       <ApprovalDecisionStatus
         message={attempt?.message ?? notice}
@@ -459,6 +421,51 @@ function ApprovalDecisionReview({
         checkAgain={checkAgain}
       />
       {compact ? null : <ApprovalDecisionHelp />}
-    </div>
+    </>
+  );
+
+  return (
+    <ApprovalDecisionLayout
+      inline={inline}
+      sticky={stickyDecisions}
+      labelledBy={labelledBy}
+      preview={preview}
+      status={status}
+    >
+      {canApprove ? (
+        <div ref={approveRef} className={reviewInCard ? "contents" : "inline-flex"}>
+          <RiskApprovalAction
+            workspaceId={workspaceId}
+            approval={{
+              approvalId: approval.approvalId,
+              kind: approval.kind,
+              riskLevel: approval.riskLevel,
+              toolName: approval.linkage?.toolName,
+              // A model-written explanation is advisory; the review summary labels it instead (#499).
+              reason: splitApprovalExplanation(approval).owner?.riskExplanation,
+              expiresAt: approval.expiresAt,
+            }}
+            reviewedApproval={approval}
+            reviewEvidence={review.evidence}
+            specialistReview={
+              specialistReady && specialistEvidence && specialist.code ? (
+                <specialist.code.SpecialistApprovalReview approval={approval} evidence={specialistEvidence} />
+              ) : undefined
+            }
+            pending={Boolean(attempt) || (specializedReview && !specialistReady)}
+            reviewedInPlace={reviewedInPlace}
+            inlineDangerReview={reviewInCard}
+            initiallyOpen={deferredIntent?.action === "review"}
+            reviewLabel={reviewAgain ? "Review again" : undefined}
+            approveLabel={approveLabel}
+            approveDanger={approveDanger}
+            onApprove={() => void decide("approve")}
+          />
+        </div>
+      ) : null}
+      <Button ref={denyRef} type="button" size="sm" disabled={Boolean(attempt)} onClick={() => void decide("reject")}>
+        Deny
+      </Button>
+    </ApprovalDecisionLayout>
   );
 }

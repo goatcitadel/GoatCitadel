@@ -42,31 +42,71 @@ describe("rows that may be decided in place", () => {
     expect(canDecideInRow({ ...base, source: { ...base.source, planId: "p" } })).toBe(false);
   });
 
-  it("skips tools that do something unsaid when an argument is missing", () => {
-    // An absent content empties the file, an absent body still posts, an absent key or document clears or redoes all.
+  const allows = (toolName?: string) => canDecideInRow({ ...base, source: { ...base.source, toolName } });
+  it("allows only the tools that were checked", () => {
     for (const toolName of [
-      "fs.write",
-      "http.post",
-      "webhook.send",
-      "browser.cookies.clear",
-      "browser.storage.clear",
-      "embeddings.index",
-      // The Gateway leaves this kind's paths out of the public record.
-      "delegation_scope_expansion",
+      "shell.exec",
+      "fs.read",
+      "fs.stat",
+      "fs.delete",
+      "http.get",
+      "browser.search",
+      "browser.navigate",
+      "browser.errand",
+      "desktop.errand",
+      "git.status",
+      "git.diff",
+      "git.commit",
+      "git.branch.create",
+      "git.worktree.create",
+      "tests.run",
+      "lint.run",
+      "build.run",
+      "code_mode.request",
     ])
-      expect(canDecideInRow({ ...base, source: { ...base.source, toolName } })).toBe(false);
+      expect(allows(toolName), toolName).toBe(true);
   });
 
-  it("skips tools whose request always needs its own review", () => {
+  it("leaves every other tool to its review, unknown ones included", () => {
     for (const toolName of [
+      // No content replaces an existing file with a placeholder.
+      "artifacts.create",
+      "documents.create",
+      "presentations.create",
+      "fs.write",
+      // These replace an existing destination.
+      "fs.copy",
+      "fs.move",
+      "git.branch.switch",
+      "shell.exec_background",
+      "http.post",
+      "webhook.send",
+      "browser.cookies.get",
+      "browser.storage.clear",
+      "embeddings.index",
       "memory.write",
       "skill.lifecycle",
       "code_mode.run",
-      "remote_worker.native_runtime",
       "mcp.x",
+      "goat.invented",
+      "toString",
+      "",
+      undefined,
     ])
-      expect(canDecideInRow({ ...base, source: { ...base.source, toolName } })).toBe(false);
-    expect(canDecideInRow({ ...base, source: { ...base.source, toolName: "code_mode.request" } })).toBe(true);
+      expect(allows(toolName), toolName).toBe(false);
+  });
+
+  it("withholds a new file whose request leaves out its content", () => {
+    for (const kind of ["artifacts.create", "documents.create", "goat.invented"]) {
+      const path = "notes.md";
+      const record = approval({
+        kind,
+        payload: { path },
+        preview: { toolName: kind, path },
+        linkage: { workspaceId: "w", toolName: kind },
+      });
+      expect(actionOf(record, { summary: "Path: notes.md" })).toBeNull();
+    }
   });
 });
 
@@ -84,12 +124,12 @@ describe("the action a row shows", () => {
 
   it("still names an argument whose value another field already shows", () => {
     const record = approval({
-      kind: "fs.move",
-      payload: { path: "notes.md", from: "notes.md" },
-      preview: { toolName: "fs.move", path: "notes.md" },
-      linkage: { workspaceId: "w", toolName: "fs.move" },
+      kind: "fs.read",
+      payload: { path: "notes.md", cwd: "notes.md" },
+      preview: { toolName: "fs.read", path: "notes.md" },
+      linkage: { workspaceId: "w", toolName: "fs.read" },
     });
-    expect(actionOf(record, { summary: "Path: notes.md" })).toMatchObject({ facts: ["From: notes.md"] });
+    expect(actionOf(record, { summary: "Path: notes.md" })).toMatchObject({ facts: ["Working directory: notes.md"] });
   });
 
   it("says that a read leaves the workspace", () => {
@@ -113,6 +153,7 @@ describe("the action a row shows", () => {
     ["no evidence", { payload: {}, preview: {} }],
     ["a purpose-specific kind", { kind: "communications.mail.send" }],
     ["a specialist kind", { kind: "code_mode.run" }],
+    ["a kind that is not the tool it names", { kind: "fs.read" }],
     ["another workspace", { linkage: { workspaceId: "other", toolName: "shell.exec" } }],
     ["a settled record", { status: "approved" }],
     ["an MCP question", { mcpElicitation: {} as never }],
@@ -198,7 +239,7 @@ describe("arguments the preview does not show", () => {
     expect(tool("browser.search", { query: "goat breeds" }, preview)?.facts).toEqual(
       expect.arrayContaining(["Mode: Research", "Freshness: Any time"]),
     );
-    expect(tool("git.branch.switch", { branch: "next" }, { branchTarget: "next" })).toMatchObject({
+    expect(tool("git.branch.create", { branch: "next" }, { branchTarget: "next" })).toMatchObject({
       block: ["Branch target: next"],
     });
   });
@@ -251,11 +292,11 @@ describe("arguments the preview does not show", () => {
   });
 
   it("keeps a preview field whose value another field also has", () => {
-    const preview = { path: "notes.md", from: "notes.md" };
-    expect(tool("fs.move", preview, preview)).toEqual({
+    const preview = { path: "notes.md", cwd: "notes.md" };
+    expect(tool("fs.read", preview, preview)).toEqual({
       kind: "tool",
       block: ["Path: notes.md"],
-      facts: ["From: notes.md"],
+      facts: ["Working directory: notes.md"],
     });
   });
 });
@@ -315,6 +356,14 @@ describe("a code request", () => {
     expect(actionOf(code({ goal: "use [REDACTED]", source: "x" }))).toBeNull();
     expect(actionOf(code({ goal: "g", source: "x", input: { deep: ["[REDACTED]"] } }))).toBeNull();
     expect(actionOf(code({ goal: "g", source: "x", language: "" }))).toBeNull();
+  });
+
+  it("accepts a preview title only when it repeats the heading", () => {
+    const titled = (title: string) =>
+      actionOf(code({ goal: "count the pages", source: "x" }, { preview: { toolName: "code_mode.request", title } }));
+    expect(titled("Run code to count the pages")).toMatchObject({ kind: "code", goal: "count the pages" });
+    for (const title of ["Run code to count the page", "Run code to count the pages and mail them", "count the pages"])
+      expect(titled(title)).toBeNull();
   });
 
   it("is withheld for a preview field it cannot show", () => {

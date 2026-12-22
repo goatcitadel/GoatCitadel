@@ -226,18 +226,53 @@ describe("deciding an Inbox request in its row", { timeout: 30_000 }, () => {
   });
 
   it("keeps the line breaks of a fact that has several lines", async () => {
-    const input = "Cookie name: sid\nDomain: example.com";
-    const record = shell({
-      kind: "browser.cookies.get",
-      payload: {},
-      preview: { toolName: "browser.cookies.get", target: "Read cookies", input },
-      linkage: { workspaceId: "default", sessionId: "s", toolName: "browser.cookies.get" },
-    });
+    const rollbackNote = "Stop the run.\nThen delete the report.";
+    const record = shell({ rollbackNote });
     api.fetchApproval.mockResolvedValue(record);
     await renderCard(itemFor(record));
     await until(() => expect(button("Approve once")).toBeDefined());
     const blocks = [...container.querySelectorAll("pre")].map((block) => block.textContent);
-    expect(blocks).toEqual(["Target: Read cookies", `Input: ${input}`]);
+    expect(blocks).toEqual([COMMAND, `Recovery: ${rollbackNote}`]);
+  });
+
+  it("puts the decision, Details and the conversation link on one wrapping line, with no divider", async () => {
+    const record = shell();
+    let load!: (value: ApprovalRequest) => void;
+    api.fetchApproval.mockReturnValue(new Promise((resolve) => (load = resolve)));
+    await renderCard(itemFor(record));
+    // Details keeps its element, and so its keyboard focus, when the request arrives.
+    const details = container.querySelector<HTMLElement>("[data-inbox-detail]")!;
+    details.focus();
+    await act(async () => load(record));
+    await until(() => expect(button("Approve once")).toBeDefined());
+    expect(container.querySelector("[data-inbox-detail]")).toBe(details);
+    expect(document.activeElement).toBe(details);
+
+    const line = details.parentElement!;
+    const group = container.querySelector('[aria-label="Approval decisions"]')!;
+    expect(line.className).toContain("flex-wrap");
+    expect(line.contains(group)).toBe(true);
+    // Everything between the line and the group lays out as if it were not there.
+    for (let box = group.parentElement!; box !== line; box = box.parentElement!) expect(box.className).toBe("contents");
+    expect(container.querySelector('article [class*="border-t"]')).toBeNull();
+    const controls = [...line.querySelectorAll("button, a")].map((control) => control.textContent);
+    expect(controls).toEqual(["Approve once", "Deny", "Details", "Open in Chat"]);
+  });
+
+  it("gives an open danger review and a failed decision the full width", async () => {
+    const record = shell({ riskLevel: "danger" });
+    api.fetchApproval.mockResolvedValue(record);
+    api.resolveApproval.mockRejectedValue(new Error("network"));
+    await renderCard(itemFor(record));
+    await until(() => expect(button("Review danger approval")).toBeDefined());
+    await click("Review danger approval");
+    const group = container.querySelector('[aria-label="Approval decisions"]')!;
+    expect(group.className).toContain("has-[section:not([hidden])]:basis-full");
+    expect(group.querySelector("section:not([hidden])")!.className).toContain("basis-full");
+    await click("Approve once");
+    await until(() => expect(button("Check again")).toBeDefined());
+    const status = button("Check again")!.parentElement!;
+    expect(status.className.split(" ")).toEqual(expect.arrayContaining(["order-last", "basis-full"]));
   });
 
   it("denies in one click", async () => {
@@ -472,7 +507,9 @@ describe("a Chat code request in its row", { timeout: 30_000 }, () => {
   it("leaves a specialist code run to its review without reading its evidence", async () => {
     const run = shell({ kind: "code_mode.run", linkage: { workspaceId: "default", sessionId: "s" } });
     api.fetchApproval.mockResolvedValue(run);
-    await renderCard(itemFor(run));
+    // The list names a tool a row may decide; only the record says what it is.
+    const listed = itemFor(run);
+    await renderCard({ ...listed, source: { ...listed.source, toolName: "shell.exec" } });
     await until(() => expect(api.fetchApproval).toHaveBeenCalled());
     await settle();
     expect(labels()).toEqual(["Review request"]);

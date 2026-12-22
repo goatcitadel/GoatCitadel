@@ -74,6 +74,8 @@ export function InboxItemCard({
         {expiryLabel ? <p className="mt-2 text-xs text-fg-muted">{expiryLabel}</p> : null}
         {row?.content}
         <div className="mt-3 flex flex-wrap items-center gap-3">
+          {/* One line, and Details keeps its place in it, so focus stays put when the request loads or is decided. */}
+          {row?.decision}
           {row?.showRequest}
           <Button
             size="sm"
