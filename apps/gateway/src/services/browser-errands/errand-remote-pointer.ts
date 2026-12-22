@@ -197,7 +197,8 @@ export class ErrandRemotePointer {
       case "up": {
         if (!this.press) return { status: "refused", reason: "not_pressed" };
         if (this.press.owner !== input.owner) return { status: "refused", reason: "not_yours" };
-        this.press = { ...this.press, x: input.x, y: input.y };
+        // A release-only press lets go where it already was: a new point would drag the held button there first.
+        if (!this.press.releaseFailed) this.press = { ...this.press, x: input.x, y: input.y };
         const heldMs = await this.release("released");
         return { status: "accepted", heldMs };
       }

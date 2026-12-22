@@ -430,6 +430,20 @@ describe("ErrandRemotePointer", () => {
     expect(sent).toEqual(["down", "up"]);
   });
 
+  it("lets go of a failed press where it was made, even when the operator lets go elsewhere", async () => {
+    const sent: ErrandOperatorPointerEvent[] = [];
+    const pointer = new ErrandRemotePointer({
+      relay: async (event) => {
+        sent.push(event);
+        if (event.type === "down") throw new ErrandPointerStillDownError();
+      },
+      timers: fakeTimers(),
+    });
+    await expect(pointer.apply({ type: "down", x: 1, y: 1 })).rejects.toThrow();
+    expect(await pointer.apply({ type: "up", x: 9, y: 9 })).toMatchObject({ status: "accepted" });
+    expect(sent.at(-1)).toEqual({ type: "up", x: 1, y: 1 });
+  });
+
   it("reports a failed press as not let go when the pause ends and it still cannot be released", async () => {
     let paused = true;
     const pointer = new ErrandRemotePointer({
