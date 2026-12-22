@@ -3,7 +3,9 @@ interface LearningTurnText {
   assistantText: string;
 }
 
-const LEFT_OUT = "\n[… middle of this message left out …]\n";
+/** Stands where the middle of an answer was cut; the review prompts explain it to the model. */
+export const LEFT_OUT_MARKER = "[… middle of this message left out …]";
+const LEFT_OUT = `\n${LEFT_OUT_MARKER}\n`;
 
 /**
  * Fits one turn to a review's size limit by shortening the answer to its start and end, so a long answer does not keep

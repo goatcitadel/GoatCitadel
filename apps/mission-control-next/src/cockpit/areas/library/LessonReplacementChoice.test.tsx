@@ -146,7 +146,7 @@ it("finds an older lesson by search when there are more than one read returns", 
   };
   const newest = Array.from({ length: 500 }, (_, index) => ({ ...npm, learningId: `new-${index}`, claim }));
   api.fetchTrustedMemoryLearnings.mockImplementation(async (_workspace: string, _limit: number, query?: string) => ({
-    items: !query ? newest : query === "npm" ? [npm] : [],
+    items: !query || query === "use" ? newest : query === "npm" ? [npm] : [],
   }));
   await render();
   await vi.waitFor(() => expect(container.querySelector('input[type="search"]')).not.toBeNull());
@@ -167,4 +167,8 @@ it("finds an older lesson by search when there are more than one read returns", 
   await search("yarn");
   await vi.waitFor(() => expect(container.textContent).toContain("No lesson you can replace matches."));
   expect(button().textContent).toBe("Save to memory");
+  // A search that is cut off too can't say that nothing matches.
+  await search("use");
+  await vi.waitFor(() => expect(container.textContent).toContain("Too many lessons match. Add more words."));
+  expect(container.textContent).not.toContain("No lesson you can replace matches.");
 });

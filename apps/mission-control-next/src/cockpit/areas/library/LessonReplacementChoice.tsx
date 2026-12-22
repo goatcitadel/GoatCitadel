@@ -79,6 +79,8 @@ export function LessonReplacementChoice({
     enabled: searching,
   });
   const saved = searching ? found : newest;
+  // A search can be cut off as well, so an older match may be missing from it.
+  const tooMany = searching && (found.data?.items.length ?? 0) >= LESSON_LIMIT;
   const lessons = saved.data ? replaceableLessons(candidate, saved.data.items) : undefined;
   const isChosen = (lesson: { learningId: string; sourceHash: string }) =>
     resolution?.kind === "replace" &&
@@ -133,7 +135,8 @@ export function LessonReplacementChoice({
           </Field>
         </div>
       ) : null}
-      {more && lessons?.length === 0 ? (
+      {tooMany ? <p className="py-2 text-fg-muted">Too many lessons match. Add more words.</p> : null}
+      {more && !tooMany && lessons?.length === 0 ? (
         <p className="py-2 text-fg-muted">
           {searching ? "No lesson you can replace matches." : "None of the newest lessons can be replaced by this one."}
         </p>
