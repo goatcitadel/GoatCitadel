@@ -51,7 +51,7 @@ export interface ScrubbedSpawnEnvOptions {
  * Build a child-process environment from `baseEnv` with secret-shaped keys
  * removed. Returns a new object; `baseEnv` is never mutated. Key matching is
  * case-insensitive (Windows env semantics) while retained keys preserve their
- * original casing, so `ComSpec`/`Path` survive intact for win32 children.
+ * original casing. Windows child shells always use the system interpreter.
  */
 export function buildScrubbedSpawnEnv(
   baseEnv: NodeJS.ProcessEnv = process.env,
@@ -72,7 +72,8 @@ export function buildScrubbedSpawnEnv(
     if (dropPattern.test(key) && !passthrough.has(key.toUpperCase())) {
       continue;
     }
-    scrubbed[key] = value;
+    scrubbed[key] =
+      process.platform === "win32" && key.toUpperCase() === "COMSPEC" ? "C:\\Windows\\System32\\cmd.exe" : value;
   }
   return {
     ...scrubbed,

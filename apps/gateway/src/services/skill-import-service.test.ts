@@ -1,4 +1,5 @@
 import { createSkillImportSettings } from "./skill-import-settings.test-support.js";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import os from "node:os";
@@ -492,6 +493,20 @@ describe("SkillImportService source catalog", () => {
       sourceType: "local_path",
       sourceRefs: ["/srv/goat/skills/import-packs/himalaya"],
     });
+  });
+
+  it("matches legacy local source keys using the full digest without rewriting the manifest", () => {
+    const directory = path.join(rootDir, "skills", "extra", "prior");
+    fs.mkdirSync(directory, { recursive: true });
+    const sourceRef = "local/skill";
+    const manifest = JSON.stringify({ candidate: { sourceRef, canonicalKey: "local:local_path:0123456789ab" } });
+    fs.writeFileSync(path.join(directory, "source.json"), manifest);
+    const service = new SkillImportService(rootDir, createSkillImportSettings()) as unknown as {
+      findDuplicateInstallMatches(input: { canonicalKey: string }): unknown[];
+    };
+    const canonicalKey = "local:local_path:" + createHash("sha256").update(sourceRef).digest("hex");
+    expect(service.findDuplicateInstallMatches({ canonicalKey })).toHaveLength(1);
+    expect(fs.readFileSync(path.join(directory, "source.json"), "utf8")).toBe(manifest);
   });
 
   it("never lists or matches Skill Hub's staging and recovery folders as installed skills", async () => {

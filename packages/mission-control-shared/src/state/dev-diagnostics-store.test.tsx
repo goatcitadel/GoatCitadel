@@ -213,7 +213,6 @@ describe("dev diagnostics store", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-01-02T00:00:00.000Z"));
     vi.stubGlobal("crypto", {});
-    vi.stubGlobal("Math", { ...Math, random: () => 0.5 });
     const store = await loadStore({ VITE_GOATCITADEL_DEV_DIAGNOSTICS_ENABLED: "yes" });
 
     store.setDevDiagnosticsCurrentRoute("not a url?access_token=secret");
@@ -227,6 +226,9 @@ describe("dev diagnostics store", () => {
     });
 
     expect(event?.id).toContain("1767312000000-");
+    expect(store.createCorrelationId()).not.toBe(event?.id);
+    vi.stubGlobal("crypto", { getRandomValues: (bytes: Uint8Array) => bytes.fill(0xab) });
+    expect(store.createCorrelationId()).toBe("ab".repeat(16));
     expect(event?.route).not.toContain("secret");
     expect(event?.runtimeError).toBeUndefined();
   });

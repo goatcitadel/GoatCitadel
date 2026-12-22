@@ -420,6 +420,7 @@ describe("channel desk turns", () => {
     expect(buildDeskDeliveryPrefix("a *b* `c` [d]", telegram("markdown"))).toBe(
       'From your desk: "a \\*b\\* \\`c\\` \\[d]"\n\n',
     );
+    expect(buildDeskDeliveryPrefix("a\\_b", telegram("Markdown"))).toBe('From your desk: "a\\\\\\_b"\n\n');
     expect(buildDeskDeliveryPrefix("PR_1 (v2.0)! a-b \\ ok", telegram("MarkdownV2"))).toBe(
       'From your desk: "PR\\_1 \\(v2\\.0\\)\\! a\\-b \\\\ ok"\n\n',
     );

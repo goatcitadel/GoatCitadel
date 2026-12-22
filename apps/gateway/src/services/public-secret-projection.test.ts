@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { projectPublicErrorValue, projectPublicSecretValue } from "./public-secret-projection.js";
+import { projectCredentialUrlsInText, projectPublicErrorValue, projectPublicSecretValue } from "./public-secret-projection.js";
 
 describe("public secret projection", () => {
   it("redacts structured credentials and common credential-bearing URL paths without mutating input", () => {
@@ -36,6 +36,17 @@ describe("public secret projection", () => {
     expect(raw.messages[0]).toContain("discord-secret-token");
     expect(raw.messages[1]).toContain("slack-secret-token");
     expect(raw.messages[2]).toContain("telegram-secret");
+  });
+
+  it("masks provider paths on lookalikes and proxies without obscuring ordinary links", () => {
+    const docs = "https://example.org/services/docs/guide/start";
+    expect(projectCredentialUrlsInText(docs)).toBe(docs);
+    for (const url of [
+      "https://hooks.slack.com.example.org/services/T000/B000/private",
+      "https://example.org/services/T000/B000/private",
+      "https://api.telegram.org.:443/bot12345%3Aprivate/getMe",
+      "https://example.org/bot12345:private/getMe",
+    ]) expect(projectCredentialUrlsInText(url)).not.toContain("private");
   });
 
   it("projects error payloads without collapsing validation arrays for credential-named fields", () => {

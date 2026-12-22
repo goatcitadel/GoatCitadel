@@ -143,7 +143,7 @@ export function renderMarkdown(scorecard) {
     lines.push("| Scenario | Axis | Mode | Status | Evidence |");
     lines.push("| --- | --- | --- | --- | --- |");
     for (const s of target.scenarios) {
-      const evidence = String(s.evidence ?? "").replace(/\|/g, "\\|").replace(/\n/g, " ");
+      const evidence = String(s.evidence ?? "").replace(/[\\|]/g, "\\$&").replace(/\r\n?|\n/g, " ");
       lines.push(`| ${s.id} | ${s.axis} | ${s.mode} | ${STATUS_ICON[s.status] ?? s.status} | ${evidence} |`);
     }
     lines.push("");

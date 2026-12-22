@@ -216,13 +216,10 @@ describe("tool executor edge coverage", () => {
     expect(mocked.execFileAsync).not.toHaveBeenCalled();
   });
 
-  it("quotes Windows package-manager command arguments that require cmd escaping", () => {
+  it("preserves empty arguments, metacharacters and trailing slashes on Windows", () => {
     const resolved = resolveExecutableCommand("pnpm", ["", "run", "test&lint", "C:\\tmp\\path with spaces\\"], "win32");
 
-    const renderedCommand = resolved.args.at(-1) ?? "";
-    expect(renderedCommand).toContain('^"^"');
-    expect(renderedCommand).toContain('^"test^&lint^"');
-    expect(renderedCommand).toContain('^"C:\\tmp\\path^ with^ spaces\\\\^"');
+    expect(resolved.args.slice(1)).toEqual(["", "run", "test&lint", "C:\\tmp\\path with spaces\\"]);
     expect(() => resolveExecutableCommand("pnpm", ["run", 'C:\\tmp\\path with "quote"\\'], "win32")).toThrow(
       /double quotes/,
     );

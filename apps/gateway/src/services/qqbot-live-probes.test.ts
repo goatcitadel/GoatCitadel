@@ -154,7 +154,7 @@ describe("QQBot configured probe gates", () => {
 
   it("refuses a disallowed host before any fetch carrying the secret", async () => {
     const { deps, fetchWithDiagnosticsTimeout } = depsFor({
-      allowlisted: (url) => !url.includes("bots.qq.com"),
+      allowlisted: (url) => new URL(url).hostname !== "bots.qq.com",
       secret: SECRET,
     });
     const result = await runConfiguredQqbotChecks(deps, connection, true);
@@ -168,7 +168,7 @@ describe("QQBot configured probe gates", () => {
     const { deps } = depsFor({
       allowlisted: (url) => {
         seen.push(url);
-        return url.includes("bots.qq.com");
+        return new URL(url).origin === "https://bots.qq.com";
       },
       secret: SECRET,
     });

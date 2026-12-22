@@ -1,5 +1,7 @@
 /* eslint-disable max-lines -- This established owner exceeds the line limit; decomposition belongs in a separate behavior-preserving tranche. */
 import path from "node:path";
+import { existsSync } from "node:fs";
+import { userInfo } from "node:os";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import type {
@@ -1030,7 +1032,6 @@ function runShellExecToCompletion(
       // otherwise wait for piped input even when their prompt is in argv.
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
-      windowsVerbatimArguments: executable.windowsVerbatimArguments,
       detached: posixProcessGroup,
     });
 
@@ -1198,7 +1199,6 @@ async function shellExecBackground(
       detached: process.platform !== "win32",
       stdio: "ignore",
       windowsHide: true,
-      windowsVerbatimArguments: executable.windowsVerbatimArguments,
     });
     child.once("error", reject);
     const pid = child.pid;
@@ -1587,7 +1587,6 @@ function buildModelSpawnEnv(config?: ToolPolicyConfig): Record<string, string> {
 interface ResolvedExecutableCommand {
   file: string;
   args: string[];
-  windowsVerbatimArguments?: true;
 }
 
 export function resolveRestrictedCommand(
@@ -1612,46 +1611,38 @@ export function resolveExecutableCommand(
   if (file === "pnpm" && args.some((arg) => arg.endsWith("\\\\") || /%[^%]+%/u.test(arg))) {
     throw new Error("Windows pnpm cannot preserve variable expressions or multiple trailing backslashes");
   }
-  return {
-    file: process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe",
-    args: ["/d", "/s", "/v:off", "/c", `"${[file, ...args.map(quoteForCmd)].join(" ")}"`],
-    windowsVerbatimArguments: true,
-  };
+  for (const arg of args) {
+    if (/[\r\n\0]/u.test(arg))
+      throw new Error("Windows package-manager arguments cannot contain line breaks or null bytes");
+    if (arg.includes('"')) throw new Error('Windows package-manager arguments cannot contain double quotes (")');
+  }
+  // Pass an argv array to the installed CLI. Never let cmd.exe reparse
+  // approved arguments or look up a shim in the workspace.
+  return { file: process.execPath, args: [windowsPackageManagerCli(file), ...args] };
 }
 
-const CMD_META_CHARACTERS = new Set('\t ()[]%!^"`<>&|;,*?');
-
-function quoteForCmd(value: string): string {
-  if (/[\r\n]/u.test(value) || value.includes("\u0000"))
-    throw new Error("Windows package-manager arguments cannot contain line breaks or null bytes");
-  // A double quote is refused rather than escaped. npm.cmd and pnpm.cmd hand
-  // their arguments to cmd.exe again, and pnpm relaunches itself through
-  // cmd.exe once more when the project pins another pnpm version, quoting with
-  // \" there. cmd has no backslash escape, so an embedded quote would end the
-  // quoted span and a following & or | would start another command.
-  if (value.includes('"')) throw new Error('Windows package-manager arguments cannot contain double quotes (")');
-  if (/^[a-zA-Z0-9_@./:\\=+-]+$/u.test(value)) return value;
-
-  // Encode the argv for the forwarded Node process first, then escape the
-  // entire encoded value for cmd's outer parse, including its quote characters.
-  let escaped = '"';
-  let pendingBackslashes = 0;
-  for (const char of value) {
-    if (char === "\\") {
-      pendingBackslashes += 1;
-      continue;
-    }
-    if (pendingBackslashes > 0) {
-      escaped += "\\".repeat(pendingBackslashes);
-      pendingBackslashes = 0;
-    }
-    escaped += char;
-  }
-  if (pendingBackslashes > 0) {
-    escaped += "\\".repeat(pendingBackslashes * 2);
-  }
-  escaped += '"';
-  return Array.from(escaped, (char) => (CMD_META_CHARACTERS.has(char) ? `^${char}` : char)).join("");
+function windowsPackageManagerCli(manager: "npm" | "pnpm"): string {
+  const nodeDir = path.dirname(process.execPath);
+  const home = userInfo().homedir;
+  const entry = manager === "npm" ? "npm/bin/npm-cli.js" : "pnpm/bin/pnpm.cjs";
+  const bundled = path.join(nodeDir, "node_modules", entry);
+  // The desktop bundle ships node.exe alone. Also check the machine install.
+  const systemModules = "C:\\Program Files\\nodejs\\node_modules";
+  const globalCli = path.join(home, "AppData", "Roaming", "npm", "node_modules", entry);
+  const machineCli = path.join(systemModules, entry);
+  const candidates = manager === "npm"
+    ? [bundled, machineCli, globalCli]
+    : [
+        globalCli,
+        bundled,
+        machineCli,
+        path.join(home, "AppData", "Local", "pnpm", "node_modules", entry),
+        path.join(home, "setup-pnpm", "node_modules", entry),
+        path.join(nodeDir, "node_modules", "corepack", "dist", "pnpm.js"),
+        path.join(systemModules, "corepack", "dist", "pnpm.js"),
+      ];
+  // An absent CLI fails as a missing module, never as a shell fallback.
+  return candidates.find((candidate) => existsSync(candidate)) ?? bundled;
 }
 
 function finalizeToolResult(result: Record<string, unknown>): Record<string, unknown> {

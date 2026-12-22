@@ -90,6 +90,11 @@ describe("buildScrubbedSpawnEnv", () => {
     expect(Object.keys(env).sort()).toEqual(["ComSpec", "Path"]);
   });
 
+  it.runIf(process.platform === "win32")("pins the interpreter for nested child shells", () => {
+    const env = buildScrubbedSpawnEnv({ cOmSpEc: "C:\\untrusted\\cmd.exe" });
+    expect(env.cOmSpEc).toBe("C:\\Windows\\System32\\cmd.exe");
+  });
+
   it("rescues passthrough keys case-insensitively while other secret keys stay dropped", () => {
     const env = buildScrubbedSpawnEnv(
       { FAKE_API_KEY: "canary", OTHER_SECRET: "hidden" },

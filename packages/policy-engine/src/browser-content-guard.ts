@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { BrowserContentGuardResult, UntrustedContentEnvelope } from "@goatcitadel/contracts";
 
 const CANARY_PREFIX = "goatcitadel-canary";
@@ -14,10 +14,7 @@ export class BrowserContentGuardService {
     createdAt = new Date().toISOString(),
   ): UntrustedContentEnvelope {
     this.pruneActiveCanaries(Date.now());
-    const canary = `${CANARY_PREFIX}-${createHash("sha256")
-      .update(`${source}:${content}:${randomUUID()}`)
-      .digest("hex")
-      .slice(0, 20)}`;
+    const canary = `${CANARY_PREFIX}-${randomBytes(10).toString("hex")}`;
     this.activeCanaries.set(canary, Date.now());
     this.pruneActiveCanaries(Date.now());
     return {

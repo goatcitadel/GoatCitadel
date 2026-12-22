@@ -76,20 +76,9 @@ describe("policy-engine branch-tail coverage", () => {
     const direct = resolveExecutableCommand("node", ["--version"], "linux");
     expect(direct).toEqual({ file: "node", args: ["--version"] });
 
-    const priorComSpec = process.env.ComSpec;
-    const priorCOMSPEC = process.env.COMSPEC;
-    delete process.env.ComSpec;
-    delete process.env.COMSPEC;
-    try {
-      const wrapped = resolveExecutableCommand("pnpm", ["run", "test unit"], "win32");
-      expect(wrapped.file).toBe("cmd.exe");
-      expect(wrapped.args).toEqual(["/d", "/s", "/v:off", "/c", '"pnpm run ^"test^ unit^""']);
-    } finally {
-      if (priorComSpec === undefined) delete process.env.ComSpec;
-      else process.env.ComSpec = priorComSpec;
-      if (priorCOMSPEC === undefined) delete process.env.COMSPEC;
-      else process.env.COMSPEC = priorCOMSPEC;
-    }
+    const wrapped = resolveExecutableCommand("pnpm", ["run", "test unit"], "win32");
+    expect(wrapped.file).toBe(process.execPath);
+    expect(wrapped.args.slice(1)).toEqual(["run", "test unit"]);
 
     const citations = await executeTool(
       request("citations.build", {

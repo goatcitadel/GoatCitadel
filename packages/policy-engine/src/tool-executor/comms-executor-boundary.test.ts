@@ -582,13 +582,13 @@ describe("google chat app reply references", () => {
   it("rejects an unrecognized reply reference before any Chat API request", async () => {
     const { result, calls } = await sendReply("4f1c2b8e-1111-4222-8333-444455556666", () => new Response("{}"));
     expect(result).toMatchObject({ status: "failed" });
-    expect(calls.some((call) => call.url.startsWith("https://chat.googleapis.com/"))).toBe(false);
+    expect(calls.some((call) => new URL(call.url).origin === "https://chat.googleapis.com")).toBe(false);
   });
 
   it("fails before posting when the reply message thread cannot be read", async () => {
     const { result, calls } = await sendReply("spaces/S/messages/M", () => new Response("gone", { status: 404 }));
     expect(result).toMatchObject({ status: "failed" });
-    expect(calls.some((call) => call.method === "POST" && call.url.includes("chat.googleapis.com"))).toBe(false);
+    expect(calls.some((call) => call.method === "POST" && new URL(call.url).hostname === "chat.googleapis.com")).toBe(false);
   });
 
   it("replies in the message's thread when the lookup succeeds", async () => {
