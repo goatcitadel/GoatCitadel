@@ -182,7 +182,7 @@ export function ChatTextComposer({
       } else send();
       return;
     }
-    props.onComposerKeyDown(event);
+    props.onComposerKeyDown(event, slashDismissed);
   };
 
   return (

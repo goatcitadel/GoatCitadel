@@ -142,11 +142,18 @@ export function hasSettingsDestination(page: SettingsIndexPage, hash: string): b
 
 /** Direct links to controls in Safety, without adding duplicate tabs or exposing a hidden section. */
 export function settingsSearchEntries(entries: SettingsIndexEntry[], query: string): SettingsIndexEntry[] {
-  const needle = query
+  return settingsEntriesForNeedle(entries, normalizeSettingsQuery(query));
+}
+
+function normalizeSettingsQuery(query: string): string {
+  return query
     .trim()
     .toLowerCase()
     .replace(/^settings\s+/u, "")
     .replace(/\s+/gu, " ");
+}
+
+function settingsEntriesForNeedle(entries: SettingsIndexEntry[], needle: string): SettingsIndexEntry[] {
   if (needle.length < 3) return entries;
   const controls = SAFETY_CONTROLS.filter(({ label, searchTerms }) =>
     searchTerms
@@ -164,13 +171,13 @@ export function settingsSearchEntries(entries: SettingsIndexEntry[], query: stri
 }
 
 export function searchSettingsPages(pages: SettingsIndexPage[], query: string): SettingsIndexPage[] {
-  const needle = query.trim().toLowerCase().replace(/\s+/gu, " ");
+  const needle = normalizeSettingsQuery(query);
   if (!needle) return pages;
   return pages.flatMap((page) => {
     const pageMatches = page.label.toLowerCase().includes(needle);
     const entries = pageMatches
       ? page.entries
-      : settingsSearchEntries(page.entries, needle).filter((entry) =>
+      : settingsEntriesForNeedle(page.entries, needle).filter((entry) =>
           `${entry.label} ${entry.description} ${entry.searchTerms}`.toLowerCase().includes(needle),
         );
     return entries.length ? [{ ...page, entries }] : [];

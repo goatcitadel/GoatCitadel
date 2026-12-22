@@ -695,6 +695,7 @@ export {
   fetchPromptPackSecurityGates,
   fetchPromptPacks,
   fetchPromptPackTests,
+  searchPromptPackTemplates,
   fetchPromptPackTrends,
   fetchPromptRetuneCampaign,
   fetchPromptRetuneCampaigns,

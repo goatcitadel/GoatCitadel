@@ -339,7 +339,7 @@ export function useChatComposerInteractions(input: {
   );
 
   const handleComposerKeyDown = useCallback(
-    (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    (event: KeyboardEvent<HTMLTextAreaElement>, suggestionsDismissed = false) => {
       // IME owns confirmation and navigation keys until composition ends.
       // keyCode 229 covers engines that clear isComposing on the confirmation key.
       if (event.nativeEvent?.isComposing || event.nativeEvent?.keyCode === 229 || event.keyCode === 229) return;
@@ -349,7 +349,7 @@ export function useChatComposerInteractions(input: {
         return;
       }
       if (event.key === "Escape") {
-        const hasSuggestionsOpen = commandSuggestions.length > 0;
+        const hasSuggestionsOpen = !suggestionsDismissed && commandSuggestions.length > 0;
         const hasError = error !== null;
         const hasDockOpen = dockOpen;
         if (!hasSuggestionsOpen && !hasError && !hasDockOpen) {

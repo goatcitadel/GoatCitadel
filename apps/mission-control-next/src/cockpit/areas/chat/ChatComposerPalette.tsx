@@ -23,7 +23,7 @@ export function ChatComposerPalette({
   const activeId = `cockpit-suggestion-${props.commandIndex}`;
   useEffect(() => {
     document.getElementById(activeId)?.scrollIntoView?.({ block: "nearest" });
-  }, [activeId]);
+  }, [activeId, props.commandSuggestions]);
   // A search that is still running keeps the menu open, so the first "/" never looks like nothing happened.
   if (!palette?.globalOpen && !palette?.loading && props.commandSuggestions.length === 0) return null;
   const choose = (index: number) => {

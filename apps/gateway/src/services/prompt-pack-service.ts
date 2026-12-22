@@ -607,9 +607,17 @@ export class PromptPackService {
     };
   }
 
+  async searchPromptPackTemplates(query: string) {
+    const needle = query
+      .trim()
+      .toLowerCase()
+      .replace(/\s+/gu, " ")
+      .replace(/^[/@$]+/u, "");
+    return await this.ctx.storage.promptPacks.searchTemplates(needle);
+  }
+
   async listPromptPackTests(packId: string, limit = 2000): Promise<PromptPackTestRecord[]> {
-    await this.ctx.storage.promptPacks.getPack(packId);
-    return await this.ctx.storage.promptPacks.listTests(packId, limit);
+    return await this.ctx.storage.promptPacks.listTestsForExistingPack(packId, limit);
   }
 
   async runPromptPackTest(

@@ -1,4 +1,5 @@
 import React from "react";
+import { RUN_VARIABLE_SCHEMA_VERSION, type PromptPackTemplateMatch } from "@goatcitadel/contracts";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { useChatComposerPaletteController as PaletteHook } from "./useChatComposerPaletteController";
@@ -6,7 +7,7 @@ import type { useChatComposerPaletteController as PaletteHook } from "./useChatC
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const scope = vi.hoisted(() => ({ caller: 0, access: 0, gateway: "http://gateway-a", loads: 0 }));
 const registryLoads = vi.hoisted(() => ({ count: 0 }));
-const api = vi.hoisted(() => ({ files: vi.fn(), packs: vi.fn(), tests: vi.fn(), artifacts: vi.fn(), notes: vi.fn() }));
+const api = vi.hoisted(() => ({ files: vi.fn(), packs: vi.fn(), artifacts: vi.fn(), notes: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/access-scope", () => ({
   getGatewayCallerScopeRevision: () => scope.caller,
   getGatewayAccessRevision: () => scope.access,
@@ -14,8 +15,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/access-scope", () => ({
 vi.mock("@goatcitadel/mission-control-shared/api/client-core", () => ({ getGatewayApiBaseUrl: () => scope.gateway }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
   fetchFilesList: api.files,
-  fetchPromptPacks: api.packs,
-  fetchPromptPackTests: api.tests,
+  searchPromptPackTemplates: api.packs,
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/chat", () => ({ fetchChatGeneratedArtifacts: api.artifacts }));
 vi.mock("@goatcitadel/mission-control-shared/api/personal-ops", () => ({ listNotes: api.notes }));
@@ -75,7 +75,6 @@ beforeEach(async () => {
     items: [{ relativePath: "brief.md", size: 2048, modifiedAt: "2026-10-14T00:00:00.000Z" }],
   });
   api.packs.mockResolvedValue({ items: [] });
-  api.tests.mockResolvedValue({ items: [] });
   api.artifacts.mockResolvedValue({ items: [] });
   api.notes.mockResolvedValue({ items: [] });
   props = {
@@ -125,10 +124,14 @@ describe("composer palette optional source-code custody", () => {
     expect(registryLoads.count).toBe(0);
     props = { ...props, active: true };
     await render();
-    await act(async () => { await vi.advanceTimersByTimeAsync(139); });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(139);
+    });
     expect(scope.loads).toBe(0);
     expect(registryLoads.count).toBe(0);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1);
+    });
     expect(scope.loads).toBe(1);
     await releaseCode();
     await act(async () => {
@@ -219,8 +222,8 @@ describe("composer palette optional source-code custody", () => {
     },
   );
 
-  it("checks the current caller before later prompt-pack reads after a source await", async () => {
-    const packs = deferred<{ items: Array<{ packId: string; runVariableSchema: object }> }>();
+  it.each([true, false])("shows prompt-pack results only for the original caller (changed=%s)", async (changed) => {
+    const packs = deferred<{ items: PromptPackTemplateMatch[] }>();
     api.packs.mockReturnValue(packs.promise);
     props = { ...props, active: true, typedRunVariablesEnabled: true };
     await render();
@@ -229,13 +232,28 @@ describe("composer palette optional source-code custody", () => {
     await act(async () => {
       await vi.waitFor(() => expect(api.packs).toHaveBeenCalledTimes(1));
     });
-    expect(api.packs).toHaveBeenCalledTimes(1);
-    scope.caller += 1;
+    if (changed) scope.caller += 1;
     await act(async () => {
-      packs.resolve({ items: [{ packId: "pack-a", runVariableSchema: { fields: [] } }] });
+      packs.resolve({
+        items: [
+          {
+            packId: "pack-a",
+            packName: "Briefs",
+            packRevision: "2026-10-14T00:00:00.000Z",
+            testId: "summary",
+            code: "T-1",
+            title: "Summarize",
+            prompt: "Summarize {{topic}}",
+            schema: {
+              version: RUN_VARIABLE_SCHEMA_VERSION,
+              fields: [{ id: "topic", label: "Topic", type: "text", required: true }],
+            },
+          },
+        ],
+      });
     });
-    expect(api.tests).not.toHaveBeenCalled();
-    expect(latest.items).toEqual([]);
+    if (changed) expect(latest.items).toEqual([]);
+    else expect(latest.items.map((item) => item.key)).toContain("prompt-pack-pack-a-summary");
   });
 
   it("offers current commands before the debounce and while context reads are pending", async () => {
@@ -273,7 +291,7 @@ describe("composer palette optional source-code custody", () => {
     expect(latest.items.map((item) => item.command)).toEqual(["/plan on"]);
   });
 
-  it("reads each context list once across five settled drafts with new inline commands", async () => {
+  it("searches prompt templates on each settled draft and caches the context lists", async () => {
     const help = { key: "help", command: "/help", description: "Help", applyValue: "/help" };
     props = { ...props, active: true, mode: "commands", documentEditingEnabled: true, typedRunVariablesEnabled: true };
     for (const query of ["", "h", "he", "hel", "help"]) {
@@ -290,14 +308,16 @@ describe("composer palette optional source-code custody", () => {
       expect(latest.loading).toBe(false);
       expect(latest.items[0]?.key).toBe(`help-${query}`);
     }
-    for (const read of [api.files, api.packs, api.notes, api.artifacts]) expect(read).toHaveBeenCalledOnce();
+    for (const read of [api.files, api.notes, api.artifacts]) expect(read).toHaveBeenCalledOnce();
+    expect(api.packs).toHaveBeenCalledTimes(5);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(5 * 60_000);
     });
     props = { ...props, query: "hel" };
     await render();
     await advance();
-    for (const read of [api.files, api.packs, api.notes, api.artifacts]) expect(read).toHaveBeenCalledTimes(2);
+    for (const read of [api.files, api.notes, api.artifacts]) expect(read).toHaveBeenCalledTimes(2);
+    expect(api.packs).toHaveBeenCalledTimes(6);
   });
 
   it("reuses query-only source caches while isolating workspace, session and access scopes", async () => {

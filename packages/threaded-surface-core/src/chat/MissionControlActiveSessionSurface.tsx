@@ -24,7 +24,7 @@ import type {
   ThreadKnowledgeAttachmentRecord,
   ThreadKnowledgeRetrievalMode,
 } from "@goatcitadel/contracts";
-import type { ClipboardEventHandler, DragEventHandler, KeyboardEventHandler, RefObject } from "react";
+import type { ClipboardEventHandler, DragEventHandler, KeyboardEvent, RefObject } from "react";
 import type { EventStreamStatus } from "@goatcitadel/mission-control-shared/api/shell-client";
 import type { ChatModelProviderOption } from "@goatcitadel/mission-control-shared/components/ChatModelPicker";
 import type { ChatPendingApprovalState } from "@goatcitadel/mission-control-shared/components/chat/ChatPendingApprovalPanel";
@@ -375,7 +375,7 @@ export interface MissionControlActiveSessionSurfaceProps {
   onSetSubagentPolicy: (policy: "off" | "ask_when_useful" | "auto_when_useful") => void;
   onReviewRunDetails: () => void;
   onDraftChange: (next: string) => void;
-  onComposerKeyDown: KeyboardEventHandler<HTMLTextAreaElement>;
+  onComposerKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>, suggestionsDismissed?: boolean) => void;
   onComposerPaste: ClipboardEventHandler<HTMLTextAreaElement>;
   onApplyDraftCommand: (command: string) => void;
   onPresetChange?: (value: string) => void;

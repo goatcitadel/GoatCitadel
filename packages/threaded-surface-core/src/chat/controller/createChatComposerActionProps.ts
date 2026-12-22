@@ -293,12 +293,12 @@ export function createChatComposerActionProps({
     onDraftChange: (value) => {
       if (!blockHistoricalMutation()) setDraft(value);
     },
-    onComposerKeyDown: (event) => {
+    onComposerKeyDown: (event, suggestionsDismissed) => {
       if (blockHistoricalMutation()) {
         event.preventDefault();
         return;
       }
-      handleComposerKeyDown(event);
+      handleComposerKeyDown(event, suggestionsDismissed);
     },
     onComposerPaste: (event) => {
       if (blockHistoricalMutation()) {

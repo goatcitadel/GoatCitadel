@@ -456,8 +456,7 @@ describe("prompt-pack execution, benchmarks, and durable snapshots", () => {
           promptPacks: {
             replacePackTests,
             listPacks: () => [pack],
-            getPack: () => pack,
-            listTests: () => tests,
+            listTestsForExistingPack: () => tests,
           },
         },
         config: {

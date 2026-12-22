@@ -150,6 +150,29 @@ describe("client-core", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([200, 400])("keeps unsent template searches out of exported diagnostics on HTTP %i", async (status) => {
+    const { buildDevDiagnosticsBundle, clearClientDiagnostics } = await import("../state/dev-diagnostics-store");
+    const { searchPromptPackTemplates } = await import("./prompt-packs");
+    const fetchMock = vi.fn().mockResolvedValue(
+      jsonResponse(status === 200 ? { items: [] } : { error: "invalid" }, { status }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    clearClientDiagnostics();
+    const draft = "unsent-draft-fixture " + "a".repeat(256);
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+    const pending = searchPromptPackTemplates(draft);
+    if (status === 200) await expect(pending).resolves.toEqual({ items: [] });
+    else await expect(pending).rejects.toMatchObject({ status });
+    const bundle = JSON.stringify(buildDevDiagnosticsBundle());
+    expect(bundle).toContain("/api/v1/prompt-packs/templates/search");
+    expect(bundle).not.toContain("unsent-draft-fixture");
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(new URL(url).search).toBe("");
+    expect(init.method).toBe("POST");
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    expect(JSON.parse(init.body)).toEqual({ q: draft.slice(0, 256) });
+  });
+
   it("normalizes gateway URLs and builds request headers", () => {
     expect(normalizeGatewayBaseUrl(" http://localhost:8787/// ")).toBe("http://localhost:8787");
     expect(buildGatewayUrl("api/v1/health", "http://localhost:8787/")).toBe("http://localhost:8787/api/v1/health");

@@ -8,6 +8,7 @@ import {
   type ErrandBrowserSession,
   type ErrandTargetInfo,
 } from "@goatcitadel/policy-engine";
+import { createErrandCaptureTracker } from "./errand-capture-tracker.js";
 import { classifyErrandAction, type ErrandRiskCategory } from "./errand-action-classifier.js";
 import { bindDesktopErrand, type DesktopErrandLoopDeps } from "./errand-desktop-action.js";
 import {
@@ -411,6 +412,7 @@ export async function runErrandLoop(
   };
 
   let browserAction: InterruptedBrowserAction | undefined;
+  const browserCapture = createErrandCaptureTracker();
   let deliveredFrameId: string | undefined;
   const captureContent = async (text: string, progress?: { step: number; text: string }) => {
     if (desktop) {
@@ -426,7 +428,7 @@ export async function runErrandLoop(
       try {
         if (!browser) throw new TypeError("A browser surface is required.");
         const before = web?.observationRevision?.();
-        const png = await withBudget(() => browser.captureForModel());
+        const png = await withBudget(() => browserCapture.run(() => browser.captureForModel()));
         stalls?.see(png);
         revision = web?.observationRevision?.();
         observationUrl = web?.verifyPage && before === revision ? browser.currentUrl() : "";
@@ -435,7 +437,7 @@ export async function runErrandLoop(
       } catch (error) {
         if (signal.aborted || error instanceof StopErrand) throw error;
         if (!(error instanceof ErrandOverlayError) || attempt >= 1) {
-          web?.onInterruptedBrowserAction?.("capture_failed");
+          browserAction = "capture_failed";
           throw new StopErrand("failed", CAPTURE_FAILED_MESSAGE);
         }
       }
@@ -444,16 +446,17 @@ export async function runErrandLoop(
 
   const finish = async (status: ErrandStatus, summary: string, answer?: string): Promise<ErrandOutcome> => {
     let finalScreenshotPng: Buffer | undefined;
-    if (browserAction) web?.onInterruptedBrowserAction?.(browserAction);
-    else if (status !== "stopped" && !signal.aborted) {
+    if (browserAction || browserCapture.pending) {
+      web?.onInterruptedBrowserAction?.(browserAction ?? "capture_failed");
+    } else if (status !== "stopped" && !signal.aborted) {
       try {
         const captureDeadline = performance.now() + ERRAND_FINAL_CAPTURE_TIMEOUT_MS;
         finalScreenshotPng = await withBudget(
-          () => surface.captureForPeople(),
+          () => (browser ? browserCapture.run(() => surface.captureForPeople()) : surface.captureForPeople()),
           () => captureDeadline - performance.now(),
         );
       } catch {
-        finalScreenshotPng = undefined;
+        if (browserCapture.pending) web?.onInterruptedBrowserAction?.("capture_failed");
       }
     }
     const evidence = research?.notebook.summary();
@@ -1057,20 +1060,17 @@ export async function runErrandLoop(
     const result = await withBudget(async (actionSignal) => {
       // The timeout race can finish the loop before Playwright returns. Keep ownership through evidence capture.
       if (browser) browserAction = "pending";
-      try {
-        const dispatched = await surface.runActions(actions, (action, index) =>
-          beforeAction(action, index, actionSignal),
-        );
-        if (desktop && approvedIndex !== undefined) {
-          await desktop.recordDispatch(dispatched);
-        } else {
-          // A browser dispatch that failed may have acted on the page, so it keeps its after evidence.
-          await flushAfter(dispatched.ran + (dispatched.error && !dispatched.halted ? 1 : 0), actionSignal);
-        }
-        return dispatched;
-      } finally {
-        if (!actionSignal.aborted) browserAction = undefined;
+      const dispatched = await surface.runActions(actions, (action, index) =>
+        beforeAction(action, index, actionSignal),
+      );
+      if (desktop && approvedIndex !== undefined) {
+        await desktop.recordDispatch(dispatched);
+      } else {
+        // A browser dispatch that failed may have acted on the page, so it keeps its after evidence.
+        await flushAfter(dispatched.ran + (dispatched.error && !dispatched.halted ? 1 : 0), actionSignal);
       }
+      if (!actionSignal.aborted) browserAction = undefined;
+      return dispatched;
     });
     if (terminal) throw terminal;
     if (activeTimeExpired()) throw new StopErrand("time_limit", ACTIVE_TIME_LIMIT_MESSAGE);

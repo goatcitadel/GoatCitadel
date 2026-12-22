@@ -63,11 +63,13 @@ export interface ComposerPaletteSearchResult {
 export interface ComposerPaletteSourceContext {
   sessionKey: string;
   workspaceId: string;
+  query?: string;
 }
 
 export interface ComposerPaletteSourceDefinition {
   id: ComposerPaletteSourceId;
   label: string;
+  queryDependent?: boolean;
   load: (context: ComposerPaletteSourceContext) => Promise<ComposerPaletteItem[]> | ComposerPaletteItem[];
 }
 
@@ -89,8 +91,5 @@ export function detectComposerPaletteTrigger(draft: string): { mode: ComposerPal
   };
 }
 
-export {
-  ComposerPaletteSourceRegistry,
-  createUrlPaletteItem,
-} from "./composer-palette-search-code.js";
+export { ComposerPaletteSourceRegistry, createUrlPaletteItem } from "./composer-palette-search-code.js";
 export { rankComposerPaletteItems } from "./composer-palette-ranking.js";

@@ -35,7 +35,7 @@ export function useComposerSuggestions(props: ComposerProps): {
         if (!props.commandSuggestions.length) return false;
         if (event.key === "Tab" && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) return false;
         // Hidden rows must not take navigation keys or swallow Escape meant to stop a stream.
-        return ["ArrowDown", "ArrowUp", "Tab", "Escape"].includes(event.key);
+        return ["ArrowDown", "ArrowUp", "Tab"].includes(event.key);
       }
       if (event.key === "Escape" && (ownsSuggestions || composerPalette?.globalOpen || composerPalette?.loading)) {
         event.preventDefault();

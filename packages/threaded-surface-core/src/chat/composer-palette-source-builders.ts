@@ -1,6 +1,6 @@
 import type { ChatGeneratedArtifactRecord, NoteRecord, SkillListItem } from "@goatcitadel/contracts";
 import { hashRunVariableSchema } from "@goatcitadel/contracts";
-import { fetchFilesList, fetchPromptPacks, fetchPromptPackTests } from "@goatcitadel/mission-control-shared/api/client";
+import { fetchFilesList, searchPromptPackTemplates } from "@goatcitadel/mission-control-shared/api/client";
 import { fetchChatGeneratedArtifacts } from "@goatcitadel/mission-control-shared/api/chat";
 import { listNotes } from "@goatcitadel/mission-control-shared/api/personal-ops";
 import type { ChatModelProviderOption } from "@goatcitadel/mission-control-shared/components/ChatModelPicker";
@@ -12,16 +12,14 @@ const PALETTE_FILE_LIMIT = 250;
 
 export type PaletteReadOperations = {
   fetchFilesList: typeof fetchFilesList;
-  fetchPromptPacks: typeof fetchPromptPacks;
-  fetchPromptPackTests: typeof fetchPromptPackTests;
+  searchPromptPackTemplates: typeof searchPromptPackTemplates;
   fetchChatGeneratedArtifacts: typeof fetchChatGeneratedArtifacts;
   listNotes: typeof listNotes;
 };
 function canonicalReads(): PaletteReadOperations {
   return {
     fetchFilesList,
-    fetchPromptPacks,
-    fetchPromptPackTests,
+    searchPromptPackTemplates,
     fetchChatGeneratedArtifacts,
     listNotes,
   };
@@ -43,7 +41,7 @@ export function buildComposerContextSources(
   input: ComposerContextInput,
   operations: PaletteReadOperations,
 ): ComposerPaletteSourceDefinition[] {
-  const { fetchFilesList, fetchPromptPacks, fetchPromptPackTests, fetchChatGeneratedArtifacts, listNotes } = operations;
+  const { fetchFilesList, searchPromptPackTemplates, fetchChatGeneratedArtifacts, listNotes } = operations;
   const sources: ComposerPaletteSourceDefinition[] = [
     {
       id: "models",
@@ -101,35 +99,31 @@ export function buildComposerContextSources(
     {
       id: "prompt_packs",
       label: "Prompt packs",
-      load: async () => {
-        const packs = (await fetchPromptPacks(200)).items.filter((pack) => Boolean(pack.runVariableSchema));
-        const testsByPack = await Promise.all(
-          packs.map(async (pack) => ({ pack, tests: (await fetchPromptPackTests(pack.packId, 2000)).items })),
-        );
-        return testsByPack.flatMap(({ pack, tests }) =>
-          tests.map((test) => ({
-            key: `prompt-pack-${pack.packId}-${test.testId}`,
-            command: `${pack.name}: ${test.title}`,
-            description: test.prompt.slice(0, 180),
-            applyValue: test.testId,
-            source: "prompt_packs" as const,
-            sourceLabel: "Prompt pack",
-            availabilityLabel: "Validated form",
-            action: {
-              type: "open_template_form" as const,
-              invocation: {
-                ownerKind: "prompt_pack" as const,
-                ownerId: pack.packId,
-                ownerRevision: pack.updatedAt,
-                templateId: test.testId,
-                schemaHash: pack.runVariableSchemaHash ?? hashRunVariableSchema(pack.runVariableSchema!),
-              },
-              schema: pack.runVariableSchema!,
-              template: test.prompt,
+      queryDependent: true,
+      load: async ({ query = "" }) => {
+        const { items } = await searchPromptPackTemplates(query);
+        return items.map((match) => ({
+          key: `prompt-pack-${match.packId}-${match.testId}`,
+          command: `${match.packName}: ${match.title}`,
+          description: match.prompt.slice(0, 180),
+          applyValue: match.testId,
+          source: "prompt_packs",
+          sourceLabel: "Prompt pack",
+          availabilityLabel: "Validated form",
+          action: {
+            type: "open_template_form",
+            invocation: {
+              ownerKind: "prompt_pack",
+              ownerId: match.packId,
+              ownerRevision: match.packRevision,
+              templateId: match.testId,
+              schemaHash: match.schemaHash ?? hashRunVariableSchema(match.schema),
             },
-            keywords: [pack.packId, test.code],
-          })),
-        );
+            schema: match.schema,
+            template: match.prompt,
+          },
+          keywords: [match.packId, match.code],
+        }));
       },
     },
     {
