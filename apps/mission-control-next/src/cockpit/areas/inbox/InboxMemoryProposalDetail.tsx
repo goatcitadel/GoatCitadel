@@ -11,6 +11,7 @@ import { reviewedReplacement } from "@goatcitadel/mission-control-shared/content
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { queryKeys } from "../../data/query-keys";
+import { LessonReplacementChoice, replaceableLessonsKey, useLessonChoice } from "../library/LessonReplacementChoice";
 import { CHECKING_FOR_CHANGES, lastVersionNote, recordAnswered, recordView } from "../../data/record-view";
 import { Button } from "../../ui/Button";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
@@ -53,6 +54,7 @@ export function InboxMemoryProposalDetail({ item, workspaceId }: { item: Operato
   const checking = view.phase === "checking";
   const lastVersion = lastVersionNote(view);
   const candidate = view.record ?? undefined;
+  const choice = useLessonChoice(candidate);
   // A decided or changed proposal is superseded: drop it while it is read again (T15-M1).
   const rereadSuperseded = () => void queryClient.resetQueries({ queryKey, exact: true });
   const eligible = Boolean(
@@ -81,7 +83,7 @@ export function InboxMemoryProposalDetail({ item, workspaceId }: { item: Operato
         const learning = await promoteTraceMemoryCandidate(candidateId, {
           workspaceId,
           expectedReviewHash: review.candidate.reviewHash ?? "",
-          ...reviewedReplacement(review.candidate),
+          ...reviewedReplacement(review.candidate, choice.resolution),
         });
         if (
           learning.workspaceId !== workspaceId ||
@@ -111,7 +113,8 @@ export function InboxMemoryProposalDetail({ item, workspaceId }: { item: Operato
       void queryClient.invalidateQueries({ queryKey: queryKeys.inbox(workspaceId) });
     } catch (cause) {
       if (mutationAttempted && classifyOperationFailure(cause) === "refused") {
-        // Gateway answered and recorded nothing: the decisions stay available.
+        // Gateway answered and recorded nothing: the decisions stay available, with the lessons read again.
+        void queryClient.invalidateQueries({ queryKey: replaceableLessonsKey(workspaceId) });
         setError(`The decision was not accepted. ${describeApiError(cause).summary}`);
       } else if (mutationAttempted) {
         setOutcomeUncertain(true);
@@ -169,7 +172,9 @@ export function InboxMemoryProposalDetail({ item, workspaceId }: { item: Operato
           {candidate.promotionEligibility?.replaces ? (
             <p className="break-words">Replaces the saved lesson: {candidate.promotionEligibility.replaces.insight}</p>
           ) : null}
-          {candidate.promotionEligibility?.reason ? <p>{candidate.promotionEligibility.reason}</p> : null}
+          {candidate.promotionEligibility?.reason && !choice.needed ? (
+            <p>{candidate.promotionEligibility.reason}</p>
+          ) : null}
           <p className="text-xs text-fg-muted">
             Type: {memoryCandidateTypeLabels[candidate.candidateType] ?? "Other"} · Source:{" "}
             {memoryCandidateAuthorityLabels[candidate.authority] ?? "Unknown source"} ·{" "}
@@ -194,23 +199,30 @@ export function InboxMemoryProposalDetail({ item, workspaceId }: { item: Operato
         </p>
       ) : null}
       {eligible && !completed && !outcomeUncertain ? (
-        <div className="flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={pending || checking || candidate?.promotionEligibility?.allowed === false}
-            onClick={() => void resolve({ candidate: candidate!, action: "promote" })}
-          >
-            Promote to memory
-          </Button>
-          <Button
-            size="sm"
-            disabled={pending || checking}
-            onClick={() => void resolve({ candidate: candidate!, action: "reject" })}
-          >
-            Reject proposal
-          </Button>
-        </div>
+        <>
+          {choice.needed ? (
+            <LessonReplacementChoice candidate={candidate!} choice={choice} disabled={pending || checking} />
+          ) : null}
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={pending || checking || choice.blocked}
+              onClick={() => {
+                if (choice.confirm()) void resolve({ candidate: candidate!, action: "promote" });
+              }}
+            >
+              {choice.label("Promote to memory")}
+            </Button>
+            <Button
+              size="sm"
+              disabled={pending || checking}
+              onClick={() => void resolve({ candidate: candidate!, action: "reject" })}
+            >
+              Reject proposal
+            </Button>
+          </div>
+        </>
       ) : null}
       {pending ? <p className="text-fg-muted">Checking the current proposal and recording the decision…</p> : null}
       {notice ? (
