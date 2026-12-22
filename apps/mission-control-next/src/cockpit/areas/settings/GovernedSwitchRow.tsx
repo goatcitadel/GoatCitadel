@@ -59,7 +59,15 @@ export function GovernedSwitchRow({
   const { checked, open, needsDraft, pending, message } = describeGovernedSwitch(governed, decision);
   const approvalId = approvalIdOf(open);
   // A failed background read hides an idle switch, but never one whose change is open or whose outcome is unknown.
-  const showSwitch = governed.ready || governed.locked;
+  const showSwitch = governed.ready || governed.locked || Boolean(waiting);
+
+  // Each look at a completed change that still isn't confirmed asks again whether the setting has moved on.
+  const settleMovedOn = useRef(governed.settleMovedOn);
+  settleMovedOn.current = governed.settleMovedOn;
+  const held = change.change;
+  useEffect(() => {
+    if (held?.blocking && held.planCompleted) void settleMovedOn.current();
+  }, [held]);
 
   // A switch has no unsaved state: a draft no open change needs (denied, refused, or left from an earlier visit) goes.
   const { discard, isDirty } = draft;
@@ -76,6 +84,18 @@ export function GovernedSwitchRow({
       Refresh change status
     </Button>
   );
+  const inbox = open ? (
+    <SettingsApprovalOwnerAction
+      plan={open.plan}
+      receipt={open.receipt}
+      owner={owner}
+      workspaceId="default"
+      viewIdentity={draft.key}
+      label="Open in Inbox"
+    />
+  ) : null;
+  // A change that can't be confirmed keeps both ways on in the row itself, so the dialog doesn't repeat them.
+  const unconfirmed = Boolean(open?.error);
   return (
     <section
       id={anchor}
@@ -142,21 +162,19 @@ export function GovernedSwitchRow({
                 return change.refresh();
               }}
               loadFailureActions={
-                <>
-                  {refresh}
-                  <SettingsApprovalOwnerAction
-                    plan={open.plan}
-                    receipt={open.receipt}
-                    owner={owner}
-                    workspaceId="default"
-                    viewIdentity={draft.key}
-                    label="Open in Inbox"
-                  />
-                </>
+                unconfirmed ? (
+                  <></>
+                ) : (
+                  <>
+                    {refresh}
+                    {inbox}
+                  </>
+                )
               }
             />
           ) : null}
-          {open && !approvalId ? refresh : null}
+          {open && (unconfirmed || !approvalId) ? refresh : null}
+          {unconfirmed ? inbox : null}
         </div>
       ) : null}
       {open && !approvalId ? <ApprovedSettingsContinuation plan={open.plan} onSettled={change.refresh} /> : null}
@@ -167,6 +185,7 @@ export function GovernedSwitchRow({
           showSentence={false}
           onCheckAgain={governed.refresh}
           installationSetting
+          {...(governed.waitingIsOwn ? { reviewLabel: "Review approval" } : {})}
         />
       ) : null}
       <GovernedSettingRecovery governed={governed} label={`Inspect ${label} setting activity`} />

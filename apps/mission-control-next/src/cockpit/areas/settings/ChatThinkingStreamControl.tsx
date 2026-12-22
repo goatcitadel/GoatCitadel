@@ -49,7 +49,7 @@ export function ChatThinkingStreamControl() {
     <GovernedSwitchRow
       governed={governed}
       label={SHIPPED_FEATURE_CONTROLS[FLAG].label}
-      description="Off by default. When on, a model's reasoning streams into Chat above its answer under “Thinking…”. While the model thinks, its newest line shows next to that label; the full text stays shut unless you open it."
+      description="When on, a model's reasoning streams into Chat above its answer under “Thinking…”. While the model thinks, its newest line shows next to that label; the full text stays shut unless you open it."
       anchor={CHAT_THINKING_STREAM_ANCHOR}
       owner="chat-thinking-stream"
       details={{ flag: FLAG, usedIn: SHIPPED_FEATURE_CONTROLS[FLAG].usedIn }}

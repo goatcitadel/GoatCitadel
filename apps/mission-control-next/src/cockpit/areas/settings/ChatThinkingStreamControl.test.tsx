@@ -70,13 +70,15 @@ afterEach(() => {
 });
 
 describe("cockpit model reasoning in Chat setting", () => {
-  it("names the setting plainly, says it is off by default, and states its limits", async () => {
+  it("names the setting plainly and states its limits", async () => {
     api.fetchSettings.mockResolvedValue(settingsAt(2, false));
     const { container, unmount } = await mount();
     try {
       await vi.waitFor(() => expect(position(container)).toBe("false"));
       expect(container.querySelector("h3")?.textContent).toBe("Model reasoning in Chat");
-      expect(container.textContent).toContain("Off by default.");
+      expect(container.textContent).toContain("When on, a model's reasoning streams into Chat");
+      // It ships on, so the row must not claim otherwise.
+      expect(container.textContent).not.toContain("Off by default");
       const facts = document.getElementById("chat-thinking-stream-facts")!;
       expect(toggle(container).getAttribute("aria-describedby")).toContain(facts.parentElement!.id);
       expect(facts.textContent).toContain("unreviewed text");

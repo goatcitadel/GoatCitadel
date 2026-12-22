@@ -61,6 +61,11 @@ async function mount() {
 
 const toggle = (container: HTMLElement) => container.querySelector<HTMLButtonElement>('[role="switch"]')!;
 const position = (container: HTMLElement) => toggle(container)?.getAttribute("aria-checked");
+const describedBy = (container: HTMLElement) =>
+  toggle(container)
+    .getAttribute("aria-describedby")!
+    .split(" ")
+    .map((id) => document.getElementById(id));
 const locked = (container: HTMLElement) => toggle(container).getAttribute("aria-disabled") === "true";
 
 async function flip(container: HTMLElement) {
@@ -100,6 +105,7 @@ describe("cockpit Claude Code CLI warm continuation setting", () => {
       await vi.waitFor(() => expect(position(container)).toBe("false"));
       expect(toggle(container).disabled).toBe(true);
       const note = document.getElementById("claude-cli-warm-continuation-note")!;
+      expect(describedBy(container).some((part) => part?.contains(note))).toBe(true);
       expect(note.textContent).toContain("Turn on “Claude Code CLI: let it use GoatCitadel tools” first.");
       expect(container.textContent).toContain(COPY);
       await flip(container);
@@ -143,6 +149,7 @@ describe("cockpit Claude Code CLI warm continuation setting", () => {
       expect(position(container)).toBe("true");
       expect(toggle(container).disabled).toBe(false);
       const note = document.getElementById("claude-cli-warm-continuation-note")!;
+      expect(describedBy(container).some((part) => part?.contains(note))).toBe(true);
       expect(note.textContent).toContain("Turn on “Claude Code CLI: let it use GoatCitadel tools” first.");
       await flip(container);
       expect(api.patchSettings).toHaveBeenLastCalledWith({

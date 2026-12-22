@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ApprovalRequest } from "@goatcitadel/contracts";
+import { freshReadsActive } from "@goatcitadel/mission-control-shared/api/fresh-reads";
 import {
   __resetSessionDraftsForTests,
   hasSessionDraft,
@@ -17,6 +18,8 @@ import {
 } from "../../../features/native-routes/settings/llama-setup.test-support";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { ChatThinkingStreamControl } from "./ChatThinkingStreamControl";
+import { ClaudeCliToolBridgeControl } from "./ClaudeCliToolBridgeControl";
+import { __resetLeftFlipsForTests } from "./left-flips";
 import { __resetSettingsApprovalDialogsForTests } from "./SettingsApprovalDialog";
 import { resetSettingsAttempt, settingsAttempt } from "./settings-attempt.test-support";
 
@@ -103,7 +106,7 @@ async function settle() {
     });
 }
 
-async function mount() {
+async function mount(controls: ReactNode = <ChatThinkingStreamControl />) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
@@ -111,9 +114,7 @@ async function mount() {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <CockpitNavigationProvider>
-          <ChatThinkingStreamControl />
-        </CockpitNavigationProvider>
+        <CockpitNavigationProvider>{controls}</CockpitNavigationProvider>
       </QueryClientProvider>,
     ),
   );
@@ -186,6 +187,7 @@ afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
   __resetSettingsChangesForTests();
+  __resetLeftFlipsForTests();
   __resetSessionDraftsForTests();
   __resetSettingsApprovalDialogsForTests();
   vi.resetAllMocks();
@@ -312,7 +314,11 @@ describe("a switch that applies when flipped", () => {
     mounted = await mount();
     await click(toggle());
     expect(position()).toBe("true");
-    expect(text()).toContain("already waiting for your approval");
+    // It is this flip's own request, so it reads like any other change waiting here.
+    expect(mounted.container.textContent).toContain("Waiting for your approval");
+    expect(text()).not.toContain("already waiting");
+    expect(buttons("Review approval")).toHaveLength(1);
+    expect(buttons("Review the waiting change")).toHaveLength(0);
     expect(toggle().getAttribute("aria-disabled")).toBe("true");
     decide(true);
     await clickDecide();
@@ -498,5 +504,240 @@ describe("a switch that applies when flipped", () => {
     // What the operator needs before deciding stays outside it.
     expect(more.textContent).not.toContain("unreviewed text");
     expect(text()).toContain("unreviewed text");
+  });
+});
+
+/** The Gateway refuses the save because an earlier change to this setting is still waiting. */
+function meetAnEarlierChange() {
+  gateway.plan = waitingPlan(true, 4);
+  api.patchSettings.mockRejectedValue({
+    status: 409,
+    kind: "http",
+    body: { code: "WRITE_CONFLICT", details: { resourceKind: "change_plan", resourceId: gateway.plan.planId } },
+  });
+}
+
+describe("a followed change that has ended", () => {
+  it("stays unconfirmed, locked and in the requested position when the settings can't be read", async () => {
+    meetAnEarlierChange();
+    mounted = await mount();
+    await click(toggle());
+    decide(true);
+    api.fetchSettings.mockRejectedValue(new Error("Failed to fetch"));
+    await clickDecide();
+    expect(text()).toContain("isn't confirmed yet");
+    expect(text()).not.toContain("Not changed");
+    expect(position()).toBe("true");
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    expect(buttons("Check again")).toHaveLength(1);
+    // Still unreadable: checking again keeps the switch on screen and locked.
+    await click(buttons("Check again")[0]!);
+    expect(position()).toBe("true");
+    expect(text()).not.toContain("Not changed");
+    api.fetchSettings.mockImplementation(async () => snapshot());
+    await click(buttons("Check again")[0]!);
+    expect(position()).toBe("true");
+    expect(text()).toContain("Turned on.");
+    expect(toggle().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("does not compare a read that began before the change applied", async () => {
+    meetAnEarlierChange();
+    mounted = await mount();
+    await click(toggle());
+    const before = snapshot();
+    decide(true);
+    // A plain read joins the poll already on its way; only a fresh one sees the applied change.
+    api.fetchSettings.mockImplementation(async () => (freshReadsActive() ? snapshot() : before));
+    await clickDecide();
+    expect(text()).not.toContain("Not changed");
+    expect(text()).toContain("Turned on.");
+    expect(position()).toBe("true");
+  });
+
+  it("says Not changed once a fresh read shows another value", async () => {
+    meetAnEarlierChange();
+    mounted = await mount();
+    await click(toggle());
+    decide(false);
+    gateway.approvalStatus = "approved";
+    await clickDecide();
+    expect(text()).toContain("Not changed. The change that was waiting has ended.");
+    expect(position()).toBe("false");
+    expect(toggle().getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("a change the row can't confirm", () => {
+  it("offers refresh and the Inbox while the change can't be checked", async () => {
+    gateway.needsApproval = true;
+    mounted = await mount();
+    await click(toggle());
+    api.fetchChangePlan.mockRejectedValue(new Error("offline"));
+    gateway.approvalStatus = "approved";
+    await clickDecide();
+    expect(text()).toContain("couldn't confirm this change yet");
+    expect(buttons("Refresh change status")).toHaveLength(1);
+    expect(text().split("Open in Inbox")).toHaveLength(2);
+    expect(position()).toBe("true");
+  });
+
+  it("ends a completed change whose value has moved on, and shows the saved value", async () => {
+    gateway.needsApproval = true;
+    mounted = await mount();
+    await click(toggle());
+    decide(true);
+    store({ [FLAG]: false });
+    await clickDecide();
+    expect(position()).toBe("false");
+    expect(toggle().getAttribute("aria-disabled")).toBeNull();
+    expect(text()).toContain("This change was applied, but the setting has changed again since.");
+    expect(buttons("Undo")).toHaveLength(0);
+    gateway.needsApproval = false;
+    await click(toggle());
+    expect(text()).toContain("Turned on.");
+  });
+
+  it("keeps a completed change locked while its saved value can't be read", async () => {
+    gateway.needsApproval = true;
+    mounted = await mount();
+    await click(toggle());
+    decide(true);
+    store({ [FLAG]: false });
+    api.fetchSettings.mockRejectedValue(new Error("Failed to fetch"));
+    await clickDecide();
+    expect(position()).toBe("true");
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    api.fetchSettings.mockImplementation(async () => snapshot());
+    await click(buttons("Refresh change status")[0]!);
+    expect(position()).toBe("false");
+    expect(text()).toContain("the setting has changed again since");
+  });
+
+  it("treats an edited approval as denied, never as approved", async () => {
+    gateway.needsApproval = true;
+    mounted = await mount();
+    await click(toggle());
+    gateway.approvalStatus = "edited";
+    await clickDecide();
+    expect(text()).not.toContain("Approved.");
+    expect(text()).toContain("Not changed. You denied it.");
+    expect(position()).toBe("false");
+  });
+
+  it("keeps the saved position after a denied Undo", async () => {
+    mounted = await mount();
+    await click(toggle());
+    gateway.needsApproval = true;
+    await click(buttons("Undo")[0]!);
+    expect(position()).toBe("false");
+    decide(false);
+    await clickDecide();
+    expect(position()).toBe("true");
+    expect(text()).toContain("Not changed. You denied it.");
+    expect(toggle().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("says to try again when a second switch moved the settings first", async () => {
+    const other = () => document.querySelectorAll<HTMLButtonElement>('[role="switch"]')[1]!;
+    gateway.features = { [FLAG]: false, claudeCliToolBridgeEnabled: false };
+    gateway.needsApproval = true;
+    mounted = await mount(
+      <>
+        <ChatThinkingStreamControl />
+        <ClaudeCliToolBridgeControl />
+      </>,
+    );
+    await click(toggle());
+    gateway.needsApproval = false;
+    await click(other());
+    expect(other().getAttribute("aria-checked")).toBe("true");
+    expect(position()).toBe("true");
+    // The Gateway checks the settings version when it applies the approved change, and refuses the older one.
+    gateway.approvalStatus = "approved";
+    gateway.plan = {
+      ...gateway.plan!,
+      revision: gateway.plan!.revision + 1,
+      status: "manual_required",
+      requiredAction: undefined,
+      result: {
+        summary: "Runtime settings changed after this Change Plan was prepared.",
+        failureCode: "adapter_failed",
+      },
+    } as unknown as typeof gateway.plan;
+    await clickDecide();
+    expect(position()).toBe("false");
+    expect(text()).toContain("Not changed. Another settings change was saved first. Try again if you still want this.");
+    expect(toggle().getAttribute("aria-disabled")).toBeNull();
+    expect(other().getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("a flip whose answer arrives after the operator left and came back", () => {
+  async function leaveMidSave() {
+    let fail!: (error: unknown) => void;
+    api.patchSettings.mockImplementation(() => new Promise((_resolve, reject) => (fail = reject)));
+    mounted = await mount();
+    await click(toggle());
+    mounted.unmount();
+    return async (error: unknown) => {
+      await act(async () => fail(error));
+      await settle();
+    };
+  }
+
+  it("shows a refusal on the row now on screen", async () => {
+    const answer = await leaveMidSave();
+    mounted = await mount();
+    expect(position()).toBe("true");
+    await answer({ status: 422, kind: "http", body: { error: "Managed." } });
+    expect(position()).toBe("false");
+    expect(text()).toContain("Not changed.");
+    expect(toggle().getAttribute("aria-disabled")).toBeNull();
+    expect(hasSessionDraft(DRAFT_KEY)).toBe(false);
+  });
+
+  it("leads to the earlier change the save met", async () => {
+    const answer = await leaveMidSave();
+    mounted = await mount();
+    gateway.plan = waitingPlan(true, 4);
+    await answer({
+      status: 409,
+      kind: "http",
+      body: { code: "WRITE_CONFLICT", details: { resourceKind: "change_plan", resourceId: gateway.plan.planId } },
+    });
+    expect(text()).toContain("already waiting for your approval");
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    decide(true);
+    await clickDecide();
+    expect(text()).toContain("Turned on.");
+  });
+
+  it.each(["before", "after"])("keeps a lost answer locked when it is lost %s the return", async (when) => {
+    settingsAttempt.read.mockResolvedValue({ status: "pending", claimExpired: false });
+    const answer = await leaveMidSave();
+    if (when === "before") await answer(new Error("Failed to fetch"));
+    mounted = await mount();
+    if (when === "after") await answer(new Error("Failed to fetch"));
+    expect(position()).toBe("true");
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    expect(text()).toContain("isn't confirmed yet");
+    store({ [FLAG]: true });
+    settingsAttempt.read.mockResolvedValue({ status: "completed", claimExpired: false });
+    await click(buttons("Check again")[0]!);
+    expect(position()).toBe("true");
+    expect(text()).toContain("Turned on.");
+  });
+
+  it("keeps an unknown outcome when the operator leaves after the answer was lost", async () => {
+    settingsAttempt.read.mockResolvedValue({ status: "pending", claimExpired: false });
+    api.patchSettings.mockRejectedValue(new Error("Failed to fetch"));
+    mounted = await mount();
+    await click(toggle());
+    mounted.unmount();
+    mounted = await mount();
+    expect(position()).toBe("true");
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    expect(text()).toContain("isn't confirmed yet");
   });
 });

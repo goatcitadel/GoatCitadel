@@ -26,6 +26,7 @@ export function WaitingSettingsChangeNotice({
   onCheckAgain,
   dangerReview,
   installationSetting,
+  reviewLabel = "Review the waiting change",
 }: {
   waiting: WaitingSettingsNotice;
   /** Called after a decision with the approval's status, as `SettingsApprovalDialog` reports it. */
@@ -39,6 +40,8 @@ export function WaitingSettingsChangeNotice({
   dangerReview?: boolean;
   /** The change is an install-wide Settings change, so it can be decided from any selected workspace. */
   installationSetting?: boolean;
+  /** The words of the button that opens the approval, for a change that is the control's own request. */
+  reviewLabel?: string;
 }) {
   const approvalId = "unreadable" in waiting || waiting.stage !== "approval" ? undefined : waiting.approvalId;
   useEffect(() => {
@@ -51,7 +54,7 @@ export function WaitingSettingsChangeNotice({
       <SettingsApprovalDialog
         approvalId={approvalId}
         {...(!("unreadable" in waiting) && waiting.title ? { title: waiting.title } : {})}
-        reviewLabel="Review the waiting change"
+        reviewLabel={reviewLabel}
         {...(dangerReview ? { dangerReview } : {})}
         {...(installationSetting ? { installationSetting } : {})}
         onResolved={onResolved}

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
 import { ClaudeCliToolBridgeControl } from "./ClaudeCliToolBridgeControl";
+import { __resetLeftFlipsForTests } from "./left-flips";
 import { freshReadsActive } from "@goatcitadel/mission-control-shared/api/fresh-reads";
 import { resetSettingsAttempt, settingsAttempt } from "./settings-attempt.test-support";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
@@ -91,6 +92,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/mutation-attempts", async (impo
 beforeEach(resetSettingsAttempt);
 afterEach(() => {
   __resetSettingsChangesForTests();
+  __resetLeftFlipsForTests();
   __resetSessionDraftsForTests();
   vi.resetAllMocks();
 });
@@ -344,10 +346,9 @@ describe("cockpit Claude Code CLI tool setting", () => {
       try {
         await vi.waitFor(() => expect(position(container)).toBe("true"));
         await flip(container);
-        await vi.waitFor(() =>
-          expect(container.textContent).toContain("One change to this setting is already waiting for your approval."),
-        );
-        // The change found is this very request, so its position still shows and stays locked.
+        // The change found is this very request, so it reads as one and its position still shows and stays locked.
+        await vi.waitFor(() => expect(container.textContent).toContain("Waiting for your approval"));
+        expect(container.textContent).not.toContain("already waiting");
         expect(position(container)).toBe("false");
         expect(locked(container)).toBe(true);
         expect(api.patchSettings).toHaveBeenCalledTimes(1);
@@ -667,6 +668,7 @@ describe("cockpit Claude Code CLI tool setting", () => {
       it("keeps the lock when the Gateway reports an expired claim or an unknown outcome", async () => {
         for (const record of [{ status: "pending", claimExpired: true }, { status: "unknown_after_send" }]) {
           __resetSettingsChangesForTests();
+          __resetLeftFlipsForTests();
           __resetSessionDraftsForTests();
           lostSetup();
           settingsAttempt.read.mockResolvedValue(record);
