@@ -91,6 +91,39 @@ export function assertCitadelClassicRetention({ before, after, submitted, displa
   assert.deepEqual(profile(owner), profile(receipt), "Navigation changed the canonical Citadel record.");
 }
 
+/** One keyboard activation per opening. Do not replay an action if the editor fails to render. */
+export async function openCitadelDraft(panel, editor) {
+  const deadline = performance.now() + 30_000;
+  const remaining = () => Math.max(1, Math.ceil(deadline - performance.now()));
+  const button = panel.getByRole("button", { name: "New Citadel", exact: true }).and(panel.locator("button:enabled"));
+  // The control is disabled during a directory refresh. Check actionability without sending a click.
+  await button.click({ trial: true, timeout: remaining() });
+  await button.focus({ timeout: remaining() });
+  await button.and(panel.locator(":focus")).press("Enter", { timeout: remaining() });
+  await editor.waitFor({ state: "visible", timeout: remaining() });
+  const name = editor.getByLabel("New Citadel name", { exact: true }).and(editor.locator("input:enabled:not([readonly])"));
+  await name.waitFor({ state: "visible", timeout: remaining() });
+  return name;
+}
+
+/** Report only control state and whether the known synthetic selection changed. */
+async function directoryState(page, panel, citadelId) {
+  const trigger = panel.getByRole("button", { name: "New Citadel", exact: true });
+  const editor = panel.getByRole("region", { name: "Citadel metadata editor", exact: true });
+  return {
+    ...await page.evaluate((expected) => ({
+      focus: document.activeElement?.tagName,
+      activeCitadelMatches: localStorage.getItem("goatcitadel.ui.citadel_id.v1") === expected,
+      defaultWorkspace: localStorage.getItem("goatcitadel.ui.workspace_id.v1") === "default",
+    }), citadelId),
+    triggerVisible: await trigger.isVisible(),
+    triggerEnabled: await trigger.isEnabled({ timeout: 500 }).catch(() => null),
+    triggerFocused: await trigger.and(panel.locator(":focus")).isVisible(),
+    editorVisible: await editor.isVisible(),
+    nameEditable: await editor.getByLabel("New Citadel name", { exact: true }).isEditable({ timeout: 500 }).catch(() => null),
+  };
+}
+
 /** Real directory writes against new disposable records only; no governance or active-selection changes. */
 export async function runCockpitCitadelDirectoryProof({ context, browser, stack, citadelId, viewports, deps }) {
   const { assertOk, auditPageAccessibility, axeSourcePath, buildVerificationUiUrl, emptyArtifacts,
@@ -134,23 +167,22 @@ export async function runCockpitCitadelDirectoryProof({ context, browser, stack,
         await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/citadel?shell=cockpit#workspace-directory"), { waitUntil: "domcontentloaded" });
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
         panel = page.getByRole("region", { name: "Citadel directory", exact: true });
-        const newCitadel = panel.getByRole("button", { name: "New Citadel", exact: true })
-          .and(panel.locator("button:enabled"));
-        await newCitadel.waitFor();
+        await panel.waitFor({ state: "visible" });
         const selection = () => page.evaluate(() => ({ citadel: window.localStorage.getItem("goatcitadel.ui.citadel_id.v1"), workspace: window.localStorage.getItem("goatcitadel.ui.workspace_id.v1") }));
         const originalSelection = await selection(); assert.equal(originalSelection.citadel, citadelId);
         const editor = panel.getByRole("region", { name: "Citadel metadata editor", exact: true });
+        stage = "open new Citadel editor by keyboard";
+        const draftName = await openCitadelDraft(panel, editor);
         stage = "draft and retain new Citadel without a write";
-        // Native keyboard activation avoids moving pointer coordinates while the
-        // mobile shell settles its initial directory scroll position.
-        await newCitadel.press("Enter");
-        await editor.getByLabel("New Citadel name", { exact: true }).fill(name);
+        await draftName.fill(name);
         await editor.getByLabel("Citadel slug", { exact: true }).fill(slug);
         await editor.getByLabel("Citadel kind", { exact: true }).selectOption("team");
         await editor.getByLabel("Citadel description", { exact: true }).fill(description);
         await editor.getByRole("button", { name: "Close Citadel editor and keep draft", exact: true }).click();
-        assert.deepEqual(writes, []); await newCitadel.press("Enter");
-        assert.equal(await editor.getByLabel("New Citadel name", { exact: true }).inputValue(), name); await capture("create-draft");
+        await editor.waitFor({ state: "hidden" });
+        assert.deepEqual(writes, []);
+        stage = "reopen retained Citadel draft by keyboard";
+        assert.equal(await (await openCitadelDraft(panel, editor)).inputValue(), name); await capture("create-draft");
         stage = "create exact directory record";
         const creation = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/v1/citadels");
         await editor.getByRole("button", { name: "Create Citadel", exact: true }).click();
@@ -294,8 +326,20 @@ export async function runCockpitCitadelDirectoryProof({ context, browser, stack,
           explicitCommandPaletteClassicRequest: true, classicReviewKept, sameDocumentClassicOwner: true, retainedDraftAndUnknownAcrossShells: true,
           blockingAxe: 0, limitation: "Disposable directory metadata only. Governance is inspected through the actual owner link; no charter, access policy, membership or runtime activation changes." }, artifacts: emptyArtifacts({ screenshots }) };
       } catch (error) {
-        if (page && !page.isClosed()) { try { await mkdir(screenshotDir, { recursive: true }); const file = path.join(screenshotDir, `ux-budgets-cockpit-citadel-directory-${variant}-failure.png`); await page.screenshot({ path: file, fullPage: false }); screenshots.push(relativeToRun(context, file)); } catch { /* Preserve original failure. */ } }
-        return { status: "failed", error: `${stage}: ${error instanceof Error ? error.stack ?? error.message : String(error)}`, metrics: { failedStage: stage, browserMutations: writes.length,
+        let controls;
+        if (page && !page.isClosed()) {
+          if (panel) controls = await directoryState(page, panel, citadelId).catch(() => ({ unavailable: true }));
+          try {
+            await mkdir(screenshotDir, { recursive: true });
+            const file = path.join(screenshotDir, `ux-budgets-cockpit-citadel-directory-${variant}-failure.png`);
+            await page.screenshot({ path: file, fullPage: false }); screenshots.push(relativeToRun(context, file));
+            if (panel && await panel.isVisible()) {
+              const region = path.join(screenshotDir, `ux-budgets-cockpit-citadel-directory-${variant}-failure-region.png`);
+              await panel.screenshot({ path: region, timeout: 3000 }); screenshots.push(relativeToRun(context, region));
+            }
+          } catch { /* Preserve the original failure and control state. */ }
+        }
+        return { status: "failed", error: `${stage}: ${error instanceof Error ? error.stack ?? error.message : String(error)}`, metrics: { failedStage: stage, controls, browserMutations: writes.length,
           mutationPaths: writes.map(({ method, pathname }) => `${method} ${pathname}`) }, artifacts: emptyArtifacts({ screenshots }) };
       } finally { await browserContext?.close(); }
       async function capture(name, target = panel) {
