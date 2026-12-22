@@ -10,6 +10,7 @@ const reasons: Record<string, string> = {
     "Skills learned from your own chats switch on after the safety checks. Others wait for your review.",
   drafts_require_review: "Drafts stay off until you switch them on.",
   provider_unavailable: "Set up a ready background model to suggest lessons.",
+  background_budget_exhausted: "Learning is waiting for background allowance, which resets each day.",
   budget_exhausted: "The background learning budget is used up.",
   budget_reserved: "Budget is held by unsettled background work.",
   usage_unknown: "Usage needs reconciliation before more background inference.",

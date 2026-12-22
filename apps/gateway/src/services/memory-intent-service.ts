@@ -1,4 +1,4 @@
-import { redactSecretText, type ChatMessageSourceAuthority } from "@goatcitadel/contracts";
+import { redactSecretText, type ChatMessageSourceAuthority, type MemoryClaim } from "@goatcitadel/contracts";
 
 export interface MemoryIntentProposal {
   kind: "explicit_save" | "correction" | "inferred_candidate";
@@ -16,6 +16,21 @@ export interface MemoryIntentResult {
 
 const WEEKLY_UPDATE_PREFERENCE =
   /^(?:(?:please\s+)?remember(?:\s+that)?\s+|actually[,\s]+|no[,\s]+|correction[:,\s]+)?I\s+prefer\s+(?:a\s+)?([1-9]\d?|one|two|three|four|five|six|seven|eight|nine|ten)[\s-]+bullets?\s+weekly\s+updates?[.!]?$/iu;
+/** "I want three options for dinner" is a request; "I want short answers" or "…from now on" is a preference. */
+const STANDING_WISH =
+  /\b(?:from\s+now\s+on|always|never|by\s+default|(?:short|brief|concise|long|detailed|simple|plain|direct|technical|formal|informal)(?:er)?\s+(?:replies|responses|answers|explanations|reports))\b/iu;
+/** "I want replies in Spanish" says how to answer; "a reply in Spanish to this email" is one piece of work. */
+const REPLY_STYLE_WISH =
+  /\b(?:(?:replies|responses|answers|explanations)\s+(?:in|as|with|using)\s+(?:english|spanish|french|german|japanese|bullets|bullet\s+points)|(?:english|spanish|french|german|japanese)\s+(?:replies|responses))\b/iu;
+/** Facts about the operator that stay true, said in their own words. Each still waits for a save. */
+const LASTING_FACTS: readonly RegExp[] = [
+  // A name is capitalized, which tells "Call me Sam" from "Call me when the build finishes".
+  // June, May and April are names too, so a month only counts as a date when a number follows.
+  /^(?:[Mm]y\s+name\s+is|[Cc]all\s+me)\s+(?!(?:ASAP|Today|Tonight|Tomorrow|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Feb|Sept?|Oct|Nov|Dec)\b|(?:Jan(?:uary)?|February|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|(?:Septem|Octo|Novem|Decem)ber|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)\.?\s+(?:(?:the|at|before|after|around)\s+)?\d)\p{Lu}/u,
+  /^i(?:\s+am|['’]m)\s+(?:an?\s+(?!(?:bit|little|lot|tad|few|couple|minute|hour|day|week|month|step)\b)|allergic\s+to\s|(?:vegan|vegetarian|diabetic|colou?r[\s-]?blind|deaf|blind|left-handed)\b)/iu,
+  /^i\s+(?:live\s+in|work\s+(?:at|as|for|in))\s/iu,
+  /^(?:i|we)\s+(?:(?:always|only|never)\s+use\s|use\s.+(?:,\s*not|\sinstead\s+of|\srather\s+than)\s)/iu,
+];
 const BULLET_COUNT_WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
 export function classifyMemoryIntent(input: {
   content: string;
@@ -49,9 +64,13 @@ export function classifyMemoryIntent(input: {
       // "I want you to…", "I want to…" and "I like that, now…" are requests or reactions, not standing preferences,
       // unless the wish holds from now on ("I want you to always…", "I want to never…", "I like it when…")
       // or asks to be remembered ("I want you to remember that…").
-      /^(?:i\s+(?:prefer|like(?!\s+(?:that|this)\b|\s+it\b(?!\s+when\b))|want(?!\s+(?:you|u|to)\b))|my\s+preference\s+is|prefiero|me\s+gusta(?:n)?|i\s+am\s+(?:a|an))\b/iu.test(
+      /^(?:i\s+(?:prefer|like(?!\s+(?:that|this)\b|\s+it\b(?!\s+when\b)))|my\s+preference\s+is|prefiero|me\s+gusta(?:n)?)\b/iu.test(
         content,
-      ) || /^i\s+want\s+(?:(?:you|u)\s+to\s+(?:always|never|remember)|to\s+(?:always|never))\b/iu.test(content);
+      ) ||
+      (/^i\s+want(?!\s+(?:you|u|to)\b)\b/iu.test(content) &&
+        (STANDING_WISH.test(content) || REPLY_STYLE_WISH.test(content))) ||
+      LASTING_FACTS.some((pattern) => pattern.test(content)) ||
+      /^i\s+want\s+(?:(?:you|u)\s+to\s+(?:always|never|remember)|to\s+(?:always|never))\b/iu.test(content);
     if (!explicit && !correction && !inferred) continue;
     if (content.length > 1000) {
       base.truncated = true;
@@ -148,6 +167,12 @@ function identifyProperty(content: string): MemoryIntentProposal["claimHint"] {
   if (/\b(?:dates?|fechas?)\b/iu.test(content) && /\bYYYY-MM-DD\b/u.test(content))
     return hint("date_format", "YYYY-MM-DD");
   return undefined;
+}
+
+/** A reworded lesson still answers the same question; its recorded answer follows the new words when they are known. */
+export function claimForRewordedLesson(claim: MemoryClaim | undefined, insight: string): MemoryClaim | undefined {
+  const hint = claim && identifyProperty(insight.normalize("NFKC"));
+  return hint && hint.predicate === claim.identity.predicate ? { ...claim, value: hint.value } : claim;
 }
 
 /** A property hint for review-only maintenance; it conveys no write or replacement authority. */

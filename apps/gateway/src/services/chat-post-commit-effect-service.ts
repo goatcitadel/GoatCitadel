@@ -32,6 +32,7 @@ import {
   type GeneralChatPostCommitStageCommitOptions,
   type GeneralChatPostCommitStageIdentity,
 } from "./chat-post-commit-effect-receipt.js";
+import { learningCanWait } from "./background-learning-readiness.js";
 import type { CommitmentClassifierService } from "./gateway/commitment-classifier-service.js";
 import { IDEMPOTENT_REALTIME_ENVELOPE_KEY } from "./realtime-event-service.js";
 
@@ -239,7 +240,7 @@ export class ChatPostCommitEffectService {
       return await this.commitResult(evidenceIdentity, context, { status: "skipped", reason: "delegated_child" });
     }
     const readiness = await this.readLearningReadiness(input);
-    if (!readiness.canExtractMemory && !readiness.canDraftSkill) {
+    if (!this.learningIsAdmitted(readiness)) {
       return await this.commitResult(evidenceIdentity, context, { status: "skipped", reason: "learning_not_ready" });
     }
 
@@ -259,9 +260,9 @@ export class ChatPostCommitEffectService {
     if (counter.disposition === "late_blocked") {
       return readGeneralChatPostCommitStageResult(counter);
     }
-    if (this.deps.enqueueLearningReview) {
+    if (this.queuesLearning()) {
       const current = await this.readLearningReadiness(input);
-      if (!current.canExtractMemory && !current.canDraftSkill)
+      if (!this.learningIsAdmitted(current))
         return await this.commitResult(evidenceIdentity, context, { status: "skipped", reason: "learning_not_ready" });
       const authority = this.resolveAuthority(context);
       if (!authority) throw new Error("Queued learning requires canonical parent authority.");
@@ -549,6 +550,17 @@ export class ChatPostCommitEffectService {
     const options = this.stageCommitOptions(context, settlement !== "intermediate");
     if (settlement === "late_blocked") options.forcedDisposition = "late_blocked";
     return await commitGeneralChatPostCommitStage(this.deps.storage, identity, apply, options);
+  }
+
+  /** The queue can hold a turn until the allowance is back; a review that runs here and now cannot wait. */
+  private learningIsAdmitted(readiness: BackgroundLearningReadiness): boolean {
+    return (
+      readiness.canExtractMemory || readiness.canDraftSkill || (this.queuesLearning() && learningCanWait(readiness))
+    );
+  }
+
+  private queuesLearning(): boolean {
+    return Boolean(this.deps.enqueueLearningReview);
   }
 
   private async readLearningReadiness(input: { workspaceId: string; sessionId: string }) {

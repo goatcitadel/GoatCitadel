@@ -7,7 +7,11 @@ import type {
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { LlmCompletionHost } from "./llm-completion-host.js";
-import { buildMemoryContextSystemMessage, extractPromptFromMessages } from "./llm-completion-helpers.js";
+import {
+  buildMemoryContextSystemMessage,
+  extractPromptFromMessages,
+  readMessageText,
+} from "./llm-completion-helpers.js";
 import { readCitadelWardDispatchReason } from "./chat-route-local-ward.js";
 
 export async function composeChatCompletionMemoryContext(
@@ -37,6 +41,7 @@ export async function composeChatCompletionMemoryContext(
     relationScope: memoryInput?.relationScope,
     maxContextTokens: memoryInput?.maxContextTokens,
     forceRefresh: memoryInput?.forceRefresh,
+    textAlreadySent: request.messages.map(readMessageText).filter(Boolean),
   };
   const attributionArgs = attribution
     ? ([

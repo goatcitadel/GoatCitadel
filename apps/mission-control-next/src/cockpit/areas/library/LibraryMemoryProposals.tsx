@@ -17,6 +17,7 @@ import { useRetryWhenSwitchTurnsOn } from "../settings/feature-switches";
 import { Dialog } from "../../ui/Dialog";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { StatusBadge } from "../../ui/StatusBadge";
+import { reviewedReplacement } from "@goatcitadel/mission-control-shared/content/memory-replacement";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { presentProposalStatus, proposalAuthorityLabel } from "./library-vocabulary";
 import { Section } from "../../ui/Section";
@@ -78,6 +79,7 @@ function LibraryMemoryProposalsContent({
             const result = await promoteTraceMemoryCandidate(fresh.candidateId, {
               workspaceId,
               expectedReviewHash: fresh.reviewHash ?? "",
+              ...reviewedReplacement(fresh),
             });
             if (
               result.workspaceId !== workspaceId ||
@@ -171,6 +173,9 @@ function LibraryMemoryProposalsContent({
         {proposals.map((item) => (
           <li key={item.candidateId} className="space-y-1 py-3">
             <p className="whitespace-pre-wrap break-words">{item.proposedInsight}</p>
+            {item.promotionEligibility?.replaces ? (
+              <p className="break-words">Replaces the saved lesson: {item.promotionEligibility.replaces.insight}</p>
+            ) : null}
             {item.promotionEligibility?.reason ? <p>{item.promotionEligibility.reason}</p> : null}
             <div className="flex flex-wrap items-center gap-1 text-sm text-fg-secondary">
               <StatusBadge status={presentProposalStatus(item.status)} />
@@ -220,6 +225,11 @@ function LibraryMemoryProposalsContent({
         <div className="grid gap-3">
           <p>Applies to this workspace.</p>
           <p className="whitespace-pre-wrap break-words">{review?.item.proposedInsight}</p>
+          {review?.action === "promote" && review.item.promotionEligibility?.replaces ? (
+            <p className="break-words">
+              Replaces the saved lesson: {review.item.promotionEligibility.replaces.insight}
+            </p>
+          ) : null}
           <Callout announce={false} tone="warning">
             {review?.action === "promote"
               ? "Promotion writes this proposed insight into trusted long-term memory."

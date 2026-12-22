@@ -113,13 +113,9 @@ export class AutomaticBackgroundBudget {
     const day = now.slice(0, 10);
     await this.reconcile(day);
     const from = `${day}T00:00:00.000Z`;
-    const [cost, availability] = await Promise.all([
-      this.deps.storage.costLedger.summary("day", from, now),
-      this.deps.storage.costLedger.usageAvailability(from, now),
-    ]);
-    if (availability.totalAgentEvents > 0 && !availability.metricAvailability.costUsd.complete) {
-      throw new AutomaticBackgroundBudgetError("budget_unavailable", "Installation model usage needs reconciliation.");
-    }
+    // A subscription call, or one to a model with no listed price, never gets a cost. It counts at its known cost, as
+    // for chat images, and does not stop this work: the automatic limit below meters every attempt made here.
+    const cost = await this.deps.storage.costLedger.summary("day", from, now);
     const installationSpend = cost.reduce((total, item) => total + item.costUsd, 0);
     await this.update(day, (book) => {
       if (Object.hasOwn(book.pending, input.usageEventId)) {

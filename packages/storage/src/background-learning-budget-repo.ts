@@ -43,10 +43,9 @@ export class BackgroundLearningBudgetRepository {
           throw new ConflictError({ message: "Learning operation already reserved." });
         if (Object.keys(book.reservations).length >= 2048)
           throw new LearningBudgetDenied("Too many unsettled learning reservations.");
-        const from = `${day}T00:00:00.000Z`,
-          availability = this.costs.usageAvailability(from, now);
-        if (availability.totalAgentEvents > 0 && !availability.metricAvailability.costUsd.complete)
-          throw new LearningBudgetDenied("Usage reconciliation is required.");
+        // A subscription call, or one to a model with no listed price, never gets a cost. It counts at its known cost;
+        // the Gateway's automatic allowance meters every learning call on its own.
+        const from = `${day}T00:00:00.000Z`;
         const known = this.costs.summary("day", from, now).reduce((sum, row) => sum + row.costUsd, 0);
         const reserved = Object.values(book.reservations).reduce((sum, row) => sum + row.reservedCostUsd, 0);
         if (Math.max(known, book.spentUsd) + reserved + budget.reservedCostUsd > budget.dailyCostCeilingUsd + 1e-10)
