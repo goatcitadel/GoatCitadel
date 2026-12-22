@@ -541,6 +541,44 @@ describe("a followed change that has ended", () => {
     expect(toggle().getAttribute("aria-disabled")).toBeNull();
   });
 
+  it.each([
+    ["applied", true, "true", "Turned on."],
+    ["did not apply", false, "false", "Not changed. The change that was waiting has ended."],
+  ])(
+    "stays locked when the earlier change had already ended, then settles it: %s",
+    async (_name, approved, settled, sentence) => {
+      mounted = await mount();
+      meetAnEarlierChange();
+      const refusal = api.patchSettings.getMockImplementation()!;
+      // The earlier change ends just before this save meets it, and the settings can't be read from then on.
+      api.patchSettings.mockImplementation(async (input) => {
+        decide(approved);
+        api.fetchSettings.mockRejectedValue(new Error("Failed to fetch"));
+        return refusal(input);
+      });
+      await click(toggle());
+      expect(position()).toBe("true");
+      expect(toggle().getAttribute("aria-disabled")).toBe("true");
+      expect(text()).toContain("isn't confirmed yet");
+      expect(text()).not.toContain("Not changed");
+      // It has ended, so there is nothing left to approve in the Inbox.
+      expect(text()).not.toContain("Open Inbox");
+      expect(buttons("Check again")).toHaveLength(1);
+      await click(toggle());
+      expect(api.patchSettings).toHaveBeenCalledTimes(1);
+      await click(buttons("Check again")[0]!);
+      expect(position()).toBe("true");
+      expect(toggle().getAttribute("aria-disabled")).toBe("true");
+      expect(text()).toContain("isn't confirmed yet");
+      api.fetchSettings.mockImplementation(async () => snapshot());
+      await click(buttons("Check again")[0]!);
+      expect(position()).toBe(settled);
+      expect(text()).toContain(sentence);
+      expect(toggle().getAttribute("aria-disabled")).toBeNull();
+      expect(buttons("Check again")).toHaveLength(0);
+    },
+  );
+
   it("does not compare a read that began before the change applied", async () => {
     meetAnEarlierChange();
     mounted = await mount();
@@ -670,6 +708,47 @@ describe("a change the row can't confirm", () => {
     expect(text()).toContain("Not changed. Another settings change was saved first. Try again if you still want this.");
     expect(toggle().getAttribute("aria-disabled")).toBeNull();
     expect(other().getAttribute("aria-checked")).toBe("true");
+  });
+});
+
+describe("a lost answer the Gateway can never settle", () => {
+  const RELOAD = "until you reload the app";
+  async function loseAnswer(record: object) {
+    settingsAttempt.read.mockResolvedValue(record);
+    api.patchSettings.mockRejectedValue(new Error("Failed to fetch"));
+    mounted = await mount();
+    await click(toggle());
+  }
+
+  it.each([{ status: "pending", claimExpired: true }, { status: "unknown_after_send" }])(
+    "stays locked and says what clears the lock, until the saved value confirms it: %o",
+    async (record) => {
+      await loseAnswer(record);
+      expect(position()).toBe("true");
+      expect(toggle().getAttribute("aria-disabled")).toBe("true");
+      expect(text()).toContain(RELOAD);
+      expect(text()).not.toContain("Not changed");
+      // A newer version with another value proves nothing about this request.
+      store({ somethingElse: true });
+      await click(buttons("Check again")[0]!);
+      expect(toggle().getAttribute("aria-disabled")).toBe("true");
+      expect(text()).toContain(RELOAD);
+      store({ [FLAG]: true });
+      await click(buttons("Check again")[0]!);
+      expect(text()).toContain("Turned on.");
+      expect(toggle().getAttribute("aria-disabled")).toBeNull();
+      expect(api.patchSettings).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("does not confirm or give up on a request that may still be running", async () => {
+    await loseAnswer({ status: "pending", claimExpired: false });
+    store({ [FLAG]: true });
+    await click(buttons("Check again")[0]!);
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+    expect(text()).toContain("GoatCitadel didn't answer, so this save isn't confirmed yet.");
+    expect(text()).not.toContain(RELOAD);
+    expect(text()).not.toContain("Turned on.");
   });
 });
 

@@ -6,6 +6,24 @@ import type { GovernedSettingValue } from "./use-governed-runtime-setting";
 
 type SettingsPatch = Omit<Parameters<typeof patchSettings>[0], "expectedRevision">;
 
+/** What a save says while its outcome is checked, and when it turns out not saved or stays unknown. */
+export const SAVE_COPY = {
+  checking: "Checking whether your change was saved…",
+  notSaved: "Your change was not saved. Your draft is kept, so you can save it again.",
+  unconfirmed:
+    "GoatCitadel didn't answer, so this save isn't confirmed yet. Saving stays paused until it can be checked.",
+} as const;
+
+/** A change to the runtime settings through this operation, for a control that names no closer match of its own. */
+export function isRuntimeSettingPlan(plan: ChangePlanRecord, operation: string): boolean {
+  return (
+    plan.kind === "runtime_configuration" &&
+    plan.request.kind === "runtime_configuration" &&
+    plan.request.change.operation === operation &&
+    plan.target.ownerId === "runtime_settings"
+  );
+}
+
 /** What each control supplies to `useGovernedRuntimeSetting`: its value, patch and copy. */
 export interface GovernedSettingOptions<T extends GovernedSettingValue> {
   settings: UseQueryResult<RuntimeSettingsResponse>;
