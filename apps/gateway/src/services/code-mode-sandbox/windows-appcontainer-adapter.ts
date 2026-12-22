@@ -121,10 +121,8 @@ export class WindowsAppContainerSandboxAdapter implements CodeModeHostSandboxAda
   }
 
   private resolvePowerShell(): string | undefined {
-    return (
-      this.dependencies.resolveCommand("powershell.exe", this.platform) ??
-      this.dependencies.resolveCommand("pwsh.exe", this.platform)
-    );
+    // The generated C# uses the .NET Framework filesystem ACL methods.
+    return this.dependencies.resolveCommand("powershell.exe", this.platform);
   }
 }
 
