@@ -7,6 +7,7 @@ import {
   promoteTraceMemoryCandidate,
   rejectTraceMemoryCandidate,
 } from "@goatcitadel/mission-control-shared/api/memory";
+import { reviewedReplacement } from "@goatcitadel/mission-control-shared/content/memory-replacement";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { queryKeys } from "../../data/query-keys";
@@ -80,6 +81,7 @@ export function InboxMemoryProposalDetail({ item, workspaceId }: { item: Operato
         const learning = await promoteTraceMemoryCandidate(candidateId, {
           workspaceId,
           expectedReviewHash: review.candidate.reviewHash ?? "",
+          ...reviewedReplacement(review.candidate),
         });
         if (
           learning.workspaceId !== workspaceId ||
@@ -164,6 +166,9 @@ export function InboxMemoryProposalDetail({ item, workspaceId }: { item: Operato
       {candidate && candidate.workspaceId === workspaceId ? (
         <>
           <p className="text-fg-secondary">Proposed insight: {candidate.proposedInsight}</p>
+          {candidate.promotionEligibility?.replaces ? (
+            <p className="break-words">Replaces the saved lesson: {candidate.promotionEligibility.replaces.insight}</p>
+          ) : null}
           {candidate.promotionEligibility?.reason ? <p>{candidate.promotionEligibility.reason}</p> : null}
           <p className="text-xs text-fg-muted">
             Type: {memoryCandidateTypeLabels[candidate.candidateType] ?? "Other"} · Source:{" "}

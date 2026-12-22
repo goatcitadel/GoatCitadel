@@ -14,6 +14,9 @@ import {
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { isImageMimeType } from "./chat-turn-helpers.js";
 
+/** Starts the file list that follows a user's own words in the text sent to a model. */
+export const ATTACHMENT_CONTEXT_HEADING = "Attached file context (from uploaded attachments):";
+
 export interface ChatTurnUserMessageDependencies {
   readonly storage: Pick<Storage, "chatAttachments">;
   readChatAttachmentContent(attachmentId: string): Promise<{
@@ -128,7 +131,7 @@ function formatAttachmentPromptContext(
     return `${descriptor}\n  Preview:\n${shown}\n${cutNotice}${fullRead}`;
   });
 
-  return ["Attached file context (from uploaded attachments):", ...lines].join("\n");
+  return [ATTACHMENT_CONTEXT_HEADING, ...lines].join("\n");
 }
 
 export async function buildAttachmentMessageParts(

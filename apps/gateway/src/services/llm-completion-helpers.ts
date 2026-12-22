@@ -77,20 +77,25 @@ export function extractPromptFromMessages(messages: ChatCompletionRequest["messa
     if (typeof message.content === "string") {
       return message.content;
     }
-    if (Array.isArray(message.content)) {
-      const text = message.content
-        .map((part) => {
-          const maybeText = (part as Record<string, unknown>).text;
-          return typeof maybeText === "string" ? maybeText : "";
-        })
-        .join("\n")
-        .trim();
-      if (text) {
-        return text;
-      }
+    const text = readMessageText(message);
+    if (text) {
+      return text;
     }
   }
   return "";
+}
+
+/** A message's text, joined from its parts when it has several. */
+export function readMessageText(message: ChatCompletionRequest["messages"][number]): string {
+  if (typeof message.content === "string") return message.content;
+  if (!Array.isArray(message.content)) return "";
+  return message.content
+    .map((part) => {
+      const maybeText = (part as Record<string, unknown>).text;
+      return typeof maybeText === "string" ? maybeText : "";
+    })
+    .join("\n")
+    .trim();
 }
 
 export function buildMemoryContextSystemMessage(pack: MemoryContextPack): string {

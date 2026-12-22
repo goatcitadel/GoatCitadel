@@ -71,7 +71,13 @@ vi.mock("../api/client", () => ({
 
 type HookValue = ReturnType<typeof useMemoryOperatorSnapshot>;
 
-function Harness({ onValue, options }: { onValue: (value: HookValue) => void; options?: Parameters<typeof useMemoryOperatorSnapshot>[1] }) {
+function Harness({
+  onValue,
+  options,
+}: {
+  onValue: (value: HookValue) => void;
+  options?: Parameters<typeof useMemoryOperatorSnapshot>[1];
+}) {
   const value = useMemoryOperatorSnapshot("default", options);
   onValue(value);
   return null;
@@ -515,6 +521,24 @@ describe("useMemoryOperatorSnapshot", () => {
     });
     expect(apiMocks.rejectTraceMemoryCandidate).not.toHaveBeenCalled();
     expect(latest?.notice).toEqual({ tone: "success", message: "Trace candidate promoted by operator." });
+
+    const replaces = { learningId: "lesson-1", insight: "Reply briefly.", sourceHash: "b".repeat(64) };
+    const listed = await apiMocks.fetchTraceMemoryCandidates();
+    apiMocks.fetchTraceMemoryCandidates.mockResolvedValueOnce({
+      ...listed,
+      items: listed.items.map((item: object) => ({ ...item, promotionEligibility: { allowed: true, replaces } })),
+    });
+    await act(async () => {
+      await latest?.reload();
+    });
+    await act(async () => {
+      await latest?.resolveTraceMemoryCandidate("candidate-1", "promote");
+    });
+    expect(apiMocks.promoteTraceMemoryCandidate).toHaveBeenLastCalledWith("candidate-1", {
+      workspaceId: "default",
+      expectedReviewHash: "a".repeat(64),
+      resolution: { kind: "replace", learningId: "lesson-1", expectedSourceHash: "b".repeat(64) },
+    });
 
     await act(async () => {
       await latest?.resolveTraceMemoryCandidate("candidate-1", "reject");
@@ -1093,13 +1117,18 @@ describe("useMemoryOperatorSnapshot", () => {
     await act(async () => {
       await latest?.resolveRecommendation("rec-1", "accept");
     });
-    expect(apiMocks.acceptMemoryMaintenanceRecommendation).toHaveBeenCalledWith("rec-1", { expectedRevision: "c".repeat(64), expectedPolicyRevision: "a".repeat(64) });
+    expect(apiMocks.acceptMemoryMaintenanceRecommendation).toHaveBeenCalledWith("rec-1", {
+      expectedRevision: "c".repeat(64),
+      expectedPolicyRevision: "a".repeat(64),
+    });
     expect(latest?.notice).toEqual({ tone: "success", message: "Recommendation accepted." });
 
     await act(async () => {
       await latest?.resolveRecommendation("rec-1", "reject");
     });
-    expect(apiMocks.rejectMemoryMaintenanceRecommendation).toHaveBeenCalledWith("rec-1", { expectedRevision: "c".repeat(64) });
+    expect(apiMocks.rejectMemoryMaintenanceRecommendation).toHaveBeenCalledWith("rec-1", {
+      expectedRevision: "c".repeat(64),
+    });
     expect(latest?.notice).toEqual({ tone: "success", message: "Recommendation rejected." });
   });
 
@@ -1284,142 +1313,296 @@ describe("useMemoryOperatorSnapshot", () => {
   });
   it("loads only item essentials and defers history until requested", async () => {
     let value!: HookValue;
-    await act(async () => { renderer = create(<Harness options={{ view: "items", itemDetailsOpen: false }} onValue={(next) => { value = next; }} />); });
+    await act(async () => {
+      renderer = create(
+        <Harness
+          options={{ view: "items", itemDetailsOpen: false }}
+          onValue={(next) => {
+            value = next;
+          }}
+        />,
+      );
+    });
     await flush();
     expect(apiMocks.fetchMemoryItems).toHaveBeenCalledWith({ workspaceId: "default", limit: 500, status: "all" });
-    for (const read of [apiMocks.fetchMemoryEntities, apiMocks.fetchMemoryRelations, apiMocks.fetchMemoryDecisions, apiMocks.fetchMemoryQualityIssues, apiMocks.fetchMemoryFiles, apiMocks.fetchMemoryQmdStats, apiMocks.fetchMemoryMaintenanceRuns, apiMocks.fetchMemoryItemHistory]) expect(read).not.toHaveBeenCalled();
+    for (const read of [
+      apiMocks.fetchMemoryEntities,
+      apiMocks.fetchMemoryRelations,
+      apiMocks.fetchMemoryDecisions,
+      apiMocks.fetchMemoryQualityIssues,
+      apiMocks.fetchMemoryFiles,
+      apiMocks.fetchMemoryQmdStats,
+      apiMocks.fetchMemoryMaintenanceRuns,
+      apiMocks.fetchMemoryItemHistory,
+    ])
+      expect(read).not.toHaveBeenCalled();
     expect(value.selectedItemId).toBeNull();
-    await act(async () => { value.setSelectedItemId("mem-1"); });
+    await act(async () => {
+      value.setSelectedItemId("mem-1");
+    });
     expect(apiMocks.fetchMemoryItemHistory).not.toHaveBeenCalled();
-    await act(async () => { renderer!.update(<Harness options={{ view: "items", itemDetailsOpen: true }} onValue={(next) => { value = next; }} />); });
+    await act(async () => {
+      renderer!.update(
+        <Harness
+          options={{ view: "items", itemDetailsOpen: true }}
+          onValue={(next) => {
+            value = next;
+          }}
+        />,
+      );
+    });
     await flush();
     expect(apiMocks.fetchMemoryItemHistory).toHaveBeenCalledWith("mem-1", 100);
   });
   it("uses the server query and rejects a superseded search response", async () => {
     const slow = deferred<any>();
-    apiMocks.fetchMemoryItems.mockImplementation(({ query }) => query === "first" ? slow.promise : Promise.resolve({ items: [{ itemId: "outside-initial-200", title: "Second match" }] }));
+    apiMocks.fetchMemoryItems.mockImplementation(({ query }) =>
+      query === "first"
+        ? slow.promise
+        : Promise.resolve({ items: [{ itemId: "outside-initial-200", title: "Second match" }] }),
+    );
     let value!: HookValue;
-    await act(async () => { renderer = create(<Harness options={{ view: "items", query: "first", itemDetailsOpen: false }} onValue={(next) => { value = next; }} />); });
+    await act(async () => {
+      renderer = create(
+        <Harness
+          options={{ view: "items", query: "first", itemDetailsOpen: false }}
+          onValue={(next) => {
+            value = next;
+          }}
+        />,
+      );
+    });
     await flush();
-    await act(async () => { renderer!.update(<Harness options={{ view: "items", query: "second", itemDetailsOpen: false }} onValue={(next) => { value = next; }} />); });
+    await act(async () => {
+      renderer!.update(
+        <Harness
+          options={{ view: "items", query: "second", itemDetailsOpen: false }}
+          onValue={(next) => {
+            value = next;
+          }}
+        />,
+      );
+    });
     await flush();
     expect(value.data?.memoryItems[0]?.itemId).toBe("outside-initial-200");
-    await act(async () => { slow.resolve({ items: [{ itemId: "stale-first-result" }] }); });
+    await act(async () => {
+      slow.resolve({ items: [{ itemId: "stale-first-result" }] });
+    });
     await flush();
     expect(value.data?.memoryItems[0]?.itemId).toBe("outside-initial-200");
-    expect(apiMocks.fetchMemoryItems).toHaveBeenLastCalledWith({ workspaceId: "default", limit: 500, status: "all", query: "second" });
+    expect(apiMocks.fetchMemoryItems).toHaveBeenLastCalledWith({
+      workspaceId: "default",
+      limit: 500,
+      status: "all",
+      query: "second",
+    });
   });
 
   it("loads beyond 500 without duplicate requests and stops at the canonical total", async () => {
     const items = Array.from({ length: 503 }, (_, index) => ({ itemId: `paged-${index}`, title: `Item ${index}` }));
     const page = { snapshotAt: "2026-09-13T00:00:00.000Z", total: 503 };
     const pending = deferred<any>();
-    apiMocks.fetchMemoryItems.mockResolvedValueOnce({ ...page, items: items.slice(0, 500), nextCursor: "page-two" }).mockImplementationOnce(() => pending.promise);
-    await act(async () => { renderer = create(<Harness options={{ view: "items", query: "needle", itemDetailsOpen: false }} onValue={value => { latest = value; }} />); });
+    apiMocks.fetchMemoryItems
+      .mockResolvedValueOnce({ ...page, items: items.slice(0, 500), nextCursor: "page-two" })
+      .mockImplementationOnce(() => pending.promise);
+    await act(async () => {
+      renderer = create(
+        <Harness
+          options={{ view: "items", query: "needle", itemDetailsOpen: false }}
+          onValue={(value) => {
+            latest = value;
+          }}
+        />,
+      );
+    });
     await flush();
     let loading!: Promise<void>;
-    await act(async () => { loading = latest!.loadMoreMemoryItems(); void latest!.loadMoreMemoryItems(); });
+    await act(async () => {
+      loading = latest!.loadMoreMemoryItems();
+      void latest!.loadMoreMemoryItems();
+    });
     expect(apiMocks.fetchMemoryItems).toHaveBeenCalledTimes(2);
-    expect(apiMocks.fetchMemoryItems).toHaveBeenLastCalledWith({ workspaceId: "default", status: "all", limit: 500, query: "needle", cursor: "page-two" });
+    expect(apiMocks.fetchMemoryItems).toHaveBeenLastCalledWith({
+      workspaceId: "default",
+      status: "all",
+      limit: 500,
+      query: "needle",
+      cursor: "page-two",
+    });
     expect(latest!.loadingMoreMemoryItems).toBe(true);
-    await act(async () => { pending.resolve({ ...page, items: items.slice(500) }); await loading; });
+    await act(async () => {
+      pending.resolve({ ...page, items: items.slice(500) });
+      await loading;
+    });
     expect(latest!.data?.memoryItems).toHaveLength(503);
     expect(latest!.data?.memoryItemsPage?.nextCursor).toBeUndefined();
     expect(latest!.loadingMoreMemoryItems).toBe(false);
-    await act(async () => { await latest!.loadMoreMemoryItems(); });
+    await act(async () => {
+      await latest!.loadMoreMemoryItems();
+    });
     expect(apiMocks.fetchMemoryItems).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["search", "reload"])("drops a page that finishes after a newer %s", async action => {
+  it.each(["search", "reload"])("drops a page that finishes after a newer %s", async (action) => {
     const page = { snapshotAt: "2026-09-13T00:00:00.000Z", total: 2 };
     const pending = deferred<any>();
-    apiMocks.fetchMemoryItems.mockResolvedValueOnce({ ...page, items: [{ itemId: "old-first" }], nextCursor: "old-next" })
+    apiMocks.fetchMemoryItems
+      .mockResolvedValueOnce({ ...page, items: [{ itemId: "old-first" }], nextCursor: "old-next" })
       .mockImplementationOnce(() => pending.promise)
       .mockResolvedValueOnce({ ...page, total: 1, items: [{ itemId: "new-first" }] });
-    renderer = await mountHook(value => { latest = value; });
+    renderer = await mountHook((value) => {
+      latest = value;
+    });
     let loading!: Promise<void>;
-    await act(async () => { loading = latest!.loadMoreMemoryItems(); });
     await act(async () => {
-      if (action === "search") renderer!.update(<Harness options={{ query: "new query" }} onValue={value => { latest = value; }} />);
+      loading = latest!.loadMoreMemoryItems();
+    });
+    await act(async () => {
+      if (action === "search")
+        renderer!.update(
+          <Harness
+            options={{ query: "new query" }}
+            onValue={(value) => {
+              latest = value;
+            }}
+          />,
+        );
       else await latest!.reload();
     });
     await flush();
-    await act(async () => { pending.resolve({ ...page, items: [{ itemId: "old-second" }] }); await loading; });
-    expect(latest!.data?.memoryItems.map(item => item.itemId)).toEqual(["new-first"]);
+    await act(async () => {
+      pending.resolve({ ...page, items: [{ itemId: "old-second" }] });
+      await loading;
+    });
+    expect(latest!.data?.memoryItems.map((item) => item.itemId)).toEqual(["new-first"]);
     expect(latest!.loadingMoreMemoryItems).toBe(false);
     expect(latest!.memoryItemsPageError).toBeNull();
   });
 
-  it.each(["conflict", "duplicate"])("keeps the loaded page and requires reload after a %s", async failure => {
+  it.each(["conflict", "duplicate"])("keeps the loaded page and requires reload after a %s", async (failure) => {
     const page = { snapshotAt: "2026-09-13T00:00:00.000Z", total: 2, items: [{ itemId: "first" }], nextCursor: "next" };
     apiMocks.fetchMemoryItems.mockResolvedValueOnce(page);
-    renderer = await mountHook(value => { latest = value; });
-    if (failure === "conflict") apiMocks.fetchMemoryItems.mockRejectedValueOnce(new ApiRequestError('API error 409: {"details":{"reason":"MEMORY_CURSOR_STALE"}}', {
-      kind: "http", method: "GET", path: "/api/v1/memory/items", status: 409,
-    }));
+    renderer = await mountHook((value) => {
+      latest = value;
+    });
+    if (failure === "conflict")
+      apiMocks.fetchMemoryItems.mockRejectedValueOnce(
+        new ApiRequestError('API error 409: {"details":{"reason":"MEMORY_CURSOR_STALE"}}', {
+          kind: "http",
+          method: "GET",
+          path: "/api/v1/memory/items",
+          status: 409,
+        }),
+      );
     else apiMocks.fetchMemoryItems.mockResolvedValueOnce({ ...page, nextCursor: undefined });
-    await act(async () => { await latest!.loadMoreMemoryItems(); });
-    expect(latest!.data?.memoryItems.map(item => item.itemId)).toEqual(["first"]);
+    await act(async () => {
+      await latest!.loadMoreMemoryItems();
+    });
+    expect(latest!.data?.memoryItems.map((item) => item.itemId)).toEqual(["first"]);
     expect(latest!.memoryItemsPageError).toMatch(/Reload memory/);
     expect(latest!.memoryItemsPageError).not.toMatch(/API error|MEMORY_CURSOR_STALE|details/);
-    await act(async () => { await latest!.loadMoreMemoryItems(); });
+    await act(async () => {
+      await latest!.loadMoreMemoryItems();
+    });
     expect(apiMocks.fetchMemoryItems).toHaveBeenCalledTimes(2);
     apiMocks.fetchMemoryItems.mockResolvedValueOnce({ ...page, total: 1, nextCursor: undefined });
-    await act(async () => { await latest!.reload(); });
+    await act(async () => {
+      await latest!.reload();
+    });
     expect(latest!.memoryItemsPageError).toBeNull();
     expect(latest!.data?.memoryItemsPage?.total).toBe(1);
   });
 
   it("rejects a changed policy before mutation and an unrelated policy acknowledgement", async () => {
-    renderer = await mountHook(value => { latest = value; });
-    await act(async () => { expect(await latest!.savePolicy(latest!.policyDraft, "older-revision")).toBeNull(); });
+    renderer = await mountHook((value) => {
+      latest = value;
+    });
+    await act(async () => {
+      expect(await latest!.savePolicy(latest!.policyDraft, "older-revision")).toBeNull();
+    });
     expect(apiMocks.patchMemoryMaintenancePolicy).not.toHaveBeenCalled();
     expect(latest!.notice?.message).toContain("policy changed");
-    apiMocks.patchMemoryMaintenancePolicy.mockResolvedValueOnce({ ...latest!.data!.maintenanceStatus!.policy, workspaceId: "another-workspace" });
-    await act(async () => { expect(await latest!.savePolicy()).toBeNull(); });
+    apiMocks.patchMemoryMaintenancePolicy.mockResolvedValueOnce({
+      ...latest!.data!.maintenanceStatus!.policy,
+      workspaceId: "another-workspace",
+    });
+    await act(async () => {
+      expect(await latest!.savePolicy()).toBeNull();
+    });
     expect(latest!.notice?.message).toContain("does not confirm");
   });
 
   it("preserves a dirty draft when the policy changes after the preflight read", async () => {
-    renderer = await mountHook(value => { latest = value; });
+    renderer = await mountHook((value) => {
+      latest = value;
+    });
     const observed = latest!.data!.maintenanceStatus!;
     const draft = { ...latest!.policyDraft!, model: "operator-draft" };
-    await act(async () => { latest!.setPolicyDraft(draft); latest!.setPolicyDirty(true); });
+    await act(async () => {
+      latest!.setPolicyDraft(draft);
+      latest!.setPolicyDirty(true);
+    });
     apiMocks.patchMemoryMaintenancePolicy.mockImplementationOnce(async () => {
-      apiMocks.fetchMemoryMaintenanceStatus.mockResolvedValue({ ...observed, policy: { ...observed.policy, revision: "b".repeat(64), model: "concurrent-model" } });
+      apiMocks.fetchMemoryMaintenanceStatus.mockResolvedValue({
+        ...observed,
+        policy: { ...observed.policy, revision: "b".repeat(64), model: "concurrent-model" },
+      });
       throw new ApiRequestError('API error 409: {"details":{"reason":"MEMORY_POLICY_REVISION_CONFLICT"}}', {
-        kind: "http", method: "PATCH", path: "/api/v1/memory/maintenance/policy", status: 409,
+        kind: "http",
+        method: "PATCH",
+        path: "/api/v1/memory/maintenance/policy",
+        status: 409,
       });
     });
-    await act(async () => { expect(await latest!.savePolicy()).toBeNull(); });
-    expect(apiMocks.patchMemoryMaintenancePolicy).toHaveBeenCalledWith("default", expect.objectContaining({ expectedRevision: "a".repeat(64), model: "operator-draft" }));
+    await act(async () => {
+      expect(await latest!.savePolicy()).toBeNull();
+    });
+    expect(apiMocks.patchMemoryMaintenancePolicy).toHaveBeenCalledWith(
+      "default",
+      expect.objectContaining({ expectedRevision: "a".repeat(64), model: "operator-draft" }),
+    );
     expect(latest!.policyDraft).toEqual(draft);
     expect(latest!.policyDirty).toBe(true);
     expect(latest!.data!.maintenanceStatus!.policy.model).toBe("concurrent-model");
     expect(latest!.notice?.message).toContain("draft is preserved");
     expect(latest!.notice?.message).not.toMatch(/API error|MEMORY_POLICY_REVISION_CONFLICT/);
-    await act(async () => { expect(await latest!.savePolicy()).toBeNull(); });
+    await act(async () => {
+      expect(await latest!.savePolicy()).toBeNull();
+    });
     expect(apiMocks.patchMemoryMaintenancePolicy).toHaveBeenCalledTimes(1);
   });
 
   it("keeps edits made while a save is pending dirty after the earlier draft is acknowledged", async () => {
-    renderer = await mountHook(value => { latest = value; });
+    renderer = await mountHook((value) => {
+      latest = value;
+    });
     const observed = latest!.data!.maintenanceStatus!;
     const submitted = { ...latest!.policyDraft!, model: "submitted-model" };
-    await act(async () => { latest!.setPolicyDraft(submitted); latest!.setPolicyDirty(true); });
+    await act(async () => {
+      latest!.setPolicyDraft(submitted);
+      latest!.setPolicyDirty(true);
+    });
     const response = deferred<unknown>();
     apiMocks.patchMemoryMaintenancePolicy.mockReturnValueOnce(response.promise);
     let save!: ReturnType<HookValue["savePolicy"]>;
-    await act(async () => { save = latest!.savePolicy(); await Promise.resolve(); });
+    await act(async () => {
+      save = latest!.savePolicy();
+      await Promise.resolve();
+    });
     const laterDraft = { ...submitted, model: "typed-after-submit" };
-    await act(async () => { latest!.setPolicyDraft(laterDraft); latest!.setPolicyDirty(true); });
+    await act(async () => {
+      latest!.setPolicyDraft(laterDraft);
+      latest!.setPolicyDirty(true);
+    });
     const saved = { ...observed.policy, model: submitted.model, revision: "b".repeat(64) };
     apiMocks.fetchMemoryMaintenanceStatus.mockResolvedValue({ ...observed, policy: saved });
-    await act(async () => { response.resolve(saved); await save; });
+    await act(async () => {
+      response.resolve(saved);
+      await save;
+    });
     expect(latest!.policyDraft).toEqual(laterDraft);
     expect(latest!.policyDirty).toBe(true);
     expect(latest!.data!.maintenanceStatus!.policy.model).toBe("submitted-model");
     expect(apiMocks.patchMemoryMaintenancePolicy).toHaveBeenCalledTimes(1);
   });
-
 });
