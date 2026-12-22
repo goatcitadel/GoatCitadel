@@ -16,9 +16,7 @@ interface AreaErrorBoundaryProps {
 }
 
 interface AreaErrorBoundaryState {
-  /** Kept apart from `error`: `throw null` and `throw undefined` are failures too. */
-  hasError: boolean;
-  error: Error | null;
+  failure: "load" | "render" | null;
 }
 
 function reloadDocument(): void {
@@ -28,10 +26,10 @@ function reloadDocument(): void {
 
 /** One failed view or lazy chunk must not blank the whole cockpit. */
 export class AreaErrorBoundary extends Component<AreaErrorBoundaryProps, AreaErrorBoundaryState> {
-  public override state: AreaErrorBoundaryState = { hasError: false, error: null };
+  public override state: AreaErrorBoundaryState = { failure: null };
 
   public static getDerivedStateFromError(error: unknown): AreaErrorBoundaryState {
-    return { hasError: true, error: error instanceof Error ? error : null };
+    return { failure: isModuleLoadError(error instanceof Error ? error : null) ? "load" : "render" };
   }
 
   public override componentDidCatch(error: Error, errorInfo: ErrorInfo): void {
@@ -44,18 +42,17 @@ export class AreaErrorBoundary extends Component<AreaErrorBoundaryProps, AreaErr
   }
 
   public override componentDidUpdate(previous: AreaErrorBoundaryProps): void {
-    if (this.state.hasError && previous.resetKey !== this.props.resetKey)
-      this.setState({ hasError: false, error: null });
+    if (this.state.failure && previous.resetKey !== this.props.resetKey) this.retry();
   }
 
   private readonly retry = () => {
-    this.setState({ hasError: false, error: null });
+    this.setState({ failure: null });
   };
 
   public override render(): ReactNode {
-    const { hasError, error } = this.state;
-    if (!hasError) return this.props.children;
-    const staleBuild = isModuleLoadError(error);
+    if (!this.state.failure) return this.props.children;
+    const staleBuild = this.state.failure === "load";
+    const pending = hasUnsettledChatContextMutation();
     return (
       <section
         role="alert"
@@ -64,10 +61,10 @@ export class AreaErrorBoundary extends Component<AreaErrorBoundaryProps, AreaErr
         <h2 className="font-display text-lg font-semibold text-fg">{this.props.label} couldn't be shown</h2>
         <p className="text-fg-secondary">
           {staleBuild
-            ? "Part of Mission Control didn't finish loading, usually because it was just updated. Reload to get the current version."
-            : "Something went wrong while showing this view. If you had just sent or approved something, check whether it went through before trying again."}
+            ? "Reload the app to load the current version."
+            : "If you just sent or approved something, check whether it went through before trying again."}
         </p>
-        {hasUnsettledChatContextMutation() ? <p role="status">{CHAT_CONTEXT_RELOAD_NOTE}</p> : null}
+        {pending ? <p role="status">{CHAT_CONTEXT_RELOAD_NOTE}</p> : null}
         <div className="flex flex-wrap gap-2">
           {staleBuild ? null : (
             <Button variant="primary" onClick={this.retry}>
@@ -76,8 +73,8 @@ export class AreaErrorBoundary extends Component<AreaErrorBoundaryProps, AreaErr
           )}
           <Button
             variant={staleBuild ? "primary" : "secondary"}
-            disabled={hasUnsettledChatContextMutation()}
-            title={hasUnsettledChatContextMutation() ? CHAT_CONTEXT_RELOAD_NOTE : undefined}
+            disabled={pending}
+            title={pending ? CHAT_CONTEXT_RELOAD_NOTE : undefined}
             onClick={reloadDocument}
           >
             Reload app

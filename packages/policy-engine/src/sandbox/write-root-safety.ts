@@ -151,6 +151,15 @@ export function classifyHardForbiddenWritePath(
   if (!p.isAbsolute(resolvedPath)) {
     return "not_absolute";
   }
+  // Git metadata includes linked worktree pointer files and nested repositories.
+  if (
+    p
+      .resolve(resolvedPath)
+      .split(p.sep)
+      .some((part) => /^(?:\.git|git~1)[. ]*(?::.*)?$/i.test(part))
+  ) {
+    return "runtime_protected_path";
+  }
   return classifyOperatorWriteRoot(stripTrailingSeparator(p.resolve(resolvedPath), ctx), ctx);
 }
 

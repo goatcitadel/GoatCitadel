@@ -8,7 +8,7 @@ vi.mock("node:sqlite", () => ({
 
 import { GatewayService } from "./gateway-service.js";
 import { insertMemoryContextMessage } from "./llm-completion-helpers.js";
-import { McpServerStore } from "./mcp-server-store.js";
+import { McpServerStore, mcpFirstApprovalKey } from "./mcp-server-store.js";
 import { SharedHostLifecycleService } from "./shared-host-lifecycle-service.js";
 import { commsSend, type CommsHost } from "./comms-service.js";
 import { sendQueuedChannelDelivery as sendQueuedChannelDeliveryHelper } from "./gateway/channel-delivery-helpers.js";
@@ -435,6 +435,9 @@ describe("GatewayService loop 27 large service coverage", () => {
     expect(
       (await GatewayService.prototype.listMcpTools.call(gateway, "server-1")).map((tool: any) => tool.toolName),
     ).toEqual(["browser.navigate", "browser.search"]);
+    expect(await GatewayService.prototype.listMcpBrowserFallbackTargets.call(gateway)).toEqual([]);
+    const search = { serverId: "server-1", toolName: "browser.search", enabled: true, updatedAt: "" };
+    settings.set("mcp_tool_first_approval_v1", { "server-1": [mcpFirstApprovalKey(search)] });
     expect(await GatewayService.prototype.listMcpBrowserFallbackTargets.call(gateway)).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

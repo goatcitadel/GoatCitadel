@@ -12,7 +12,7 @@ import type {
   OrchestrationRun,
 } from "@goatcitadel/contracts";
 import type { OrchestrationCheckpointRecord } from "../api/types";
-import type { ActiveChatDelegationRun } from "../pages/chat/useChatDelegationPolicyActions";
+import type { ActiveChatDelegationRun } from "../pages/chat/active-chat-delegation";
 import { describeChatUiError } from "../pages/chat/chat-error-copy";
 import type { CoworkTaskItem } from "./cowork-types";
 

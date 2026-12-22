@@ -141,8 +141,6 @@ export const PROMPT_LAB_SUGGESTED_FILE_PATHS = {
   ],
 } as const satisfies Record<string, readonly string[]>;
 
-export type PromptLabSuggestedFilePathSeed = keyof typeof PROMPT_LAB_SUGGESTED_FILE_PATHS;
-
 export const PROMPT_LAB_LOCAL_SEARCH_QUERIES = {
   promptPackOperatorSurface: ["prompt-pack-service.ts", "prompt-packs.ts", "chat.prompt-pack-benchmark.test.ts"],
   approvalWakeFlow: [
@@ -275,8 +273,6 @@ export const PROMPT_LAB_LOCAL_SEARCH_QUERIES = {
     "PromptPackFailureAttributionRecordV3",
   ],
 } as const satisfies Record<string, readonly string[]>;
-
-export type PromptLabLocalSearchQuerySeed = keyof typeof PROMPT_LAB_LOCAL_SEARCH_QUERIES;
 
 const CRON_REPORT_EVIDENCE_MATCHERS = {
   cron: /(?:^|\/)(?:apps\/gateway\/src\/services\/gateway\/cron-automation-service|packages\/storage\/src\/cron-job-repo)\.ts$/i,

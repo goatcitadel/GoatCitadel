@@ -20,22 +20,6 @@ export function approvalReviewRecord(approval: ApprovalRequest) {
   return review;
 }
 
-export function inboxApprovalReviewKey(
-  item: OperatorInboxItem | undefined,
-  approval: ApprovalRequest,
-  workspaceId: string,
-  activeWorkspaceId: string,
-): string {
-  return canonicalJsonString({
-    workspaceId,
-    activeWorkspaceId,
-    itemId: item?.id,
-    kind: item?.kind,
-    source: item?.source,
-    approval: approvalReviewRecord(approval),
-  });
-}
-
 function matchesScope(item: OperatorInboxItem | undefined, approval: ApprovalRequest, workspaceId: string): boolean {
   return (
     Boolean(workspaceId.trim()) &&

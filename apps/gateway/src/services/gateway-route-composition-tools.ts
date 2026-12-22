@@ -70,6 +70,7 @@ export function composeToolsMcpRouteDependencies(
   const storage = gateway.storage;
   // The engine is assigned once and readonly on the port, so one read serves the catalog and the switch list.
   const policyEngine = gateway.policyEngine;
+  const llmService = gateway.llmService;
   const mcpDiagnosticsDeps: mcpDiagnosticsService.McpDiagnosticsHost = {
     requireFeatureEnabled: (flag) => gateway.requireFeatureEnabled(flag as keyof RuntimeSettings["features"]),
     listMcpTemplates: async () => await gateway.listMcpTemplates(),
@@ -87,7 +88,7 @@ export function composeToolsMcpRouteDependencies(
   };
   const llmRuntimeTruth = new LlmRuntimeTruthService({
     storage,
-    listProviders: () => gateway.llmService.listProviders(),
+    listProviders: () => llmService.listProviders(),
   });
 
   return {
@@ -97,18 +98,18 @@ export function composeToolsMcpRouteDependencies(
       generateImage: createBudgetedImageGenerator({
         costLedger: storage.costLedger,
         readDailyUsdHardCap: () => gateway.config.assistant.budgets.dailyUsdHardCap,
-        runWithDispatchGuard: (guard, operation) => gateway.llmService.runWithDispatchGuard(guard, operation),
-        generate: (input, attribution) => gateway.llmService.generateImage(input, attribution),
+        runWithDispatchGuard: (guard, operation) => llmService.runWithDispatchGuard(guard, operation),
+        generate: (input, attribution) => llmService.generateImage(input, attribution),
       }),
-      getOpenAICodexOAuthStatus: () => gateway.llmService.getOpenAICodexOAuthStatus(),
+      getOpenAICodexOAuthStatus: () => llmService.getOpenAICodexOAuthStatus(),
       getLlmConfigWithDetails: () =>
-        gateway.llmService.withPublicCodexStatusSnapshot(() => ({
+        llmService.withPublicCodexStatusSnapshot(() => ({
           revision: gateway.readSettingsRevision(),
           ...getLlmConfigForGateway(gateway),
-          providerConfigs: gateway.llmService.exportConfigFile().providers,
+          providerConfigs: llmService.exportConfigFile().providers,
         })),
       getProviderAdvice: async (input) => {
-        const providers = await gateway.llmService.listProvidersWithProbedReadiness();
+        const providers = await llmService.listProvidersWithProbedReadiness();
         const latestMeasurements = new Map(
           await Promise.all(
             providers.map(
@@ -128,15 +129,23 @@ export function composeToolsMcpRouteDependencies(
       exportLlmEvalProofRuns: (limit) => llmRuntimeTruth.exportEvalProofRuns(limit),
       listLlmEvalProofRuns: (limit) => llmRuntimeTruth.listEvalProofRuns(limit),
       listLlmLocalEngines: () => llmRuntimeTruth.listLocalEngines(),
-      listLlmModels: (providerId) => gateway.llmService.listModelsWithSource(providerId),
-      listLlmProviders: () => gateway.llmService.listProviders({ warmProbedReadiness: true }),
+      listLlmModels: (providerId) => llmService.listModelsWithSource(providerId),
+      listLlmProviders: () => llmService.listProviders({ warmProbedReadiness: true }),
       listLlmRuntimeMeasurements: (query) => llmRuntimeTruth.listMeasurements(query),
-      pollOpenAICodexOAuthDeviceFlow: (flowId) => gateway.llmService.pollOpenAICodexOAuthDeviceFlow(flowId),
-      previewLlmModels: (input) => gateway.llmService.previewModels(input),
+      pollOpenAICodexOAuthDeviceFlow: (flowId) => llmService.pollOpenAICodexOAuthDeviceFlow(flowId),
+      previewLlmModels: (input) => llmService.previewModels(input),
       runLlmEvalProof: (input) => llmRuntimeTruth.runEvalProof(input),
-      startOpenAICodexOAuthDeviceFlow: () => gateway.llmService.startOpenAICodexOAuthDeviceFlow(),
-      deleteOpenAICodexOAuthCredential: () => gateway.llmService.deleteOpenAICodexOAuthCredential(),
-      updateLlmConfig: (input) => updateLlmConfigWithTransportReceipt(gateway, input),
+      startOpenAICodexOAuthDeviceFlow: () => llmService.startOpenAICodexOAuthDeviceFlow(),
+      deleteOpenAICodexOAuthCredential: () => llmService.deleteOpenAICodexOAuthCredential(),
+      updateLlmConfig: (input) =>
+        updateLlmConfigWithTransportReceipt(
+          {
+            llmService,
+            readSettingsRevision: gateway.readSettingsRevision,
+            updateSettings: gateway.settingsRuntime.updateSettings,
+          },
+          input,
+        ),
     },
     mcp: {
       elicitations: gateway.mcpElicitationService,
@@ -233,7 +242,7 @@ export function composeToolsMcpRouteDependencies(
       deleteProviderSecret: (providerId, expectedRevision, storage) =>
         gateway.deleteProviderSecret({ providerId, expectedRevision, storage }),
       getProviderSecretStatus: (providerId) => {
-        const status = gateway.llmService.getProviderSecretStatus(providerId);
+        const status = llmService.getProviderSecretStatus(providerId);
         return {
           providerId: status.providerId,
           hasSecret: status.hasApiKey,

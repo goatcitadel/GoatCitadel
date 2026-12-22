@@ -215,3 +215,7 @@ describe("canonicalizeOperatorWriteRoot (real filesystem)", () => {
     expect(result).toEqual({ ok: true, canonicalPath: fs.realpathSync.native(dir) });
   });
 });
+
+it("protects linked worktree metadata", () => {
+  expect(classifyHardForbiddenWritePath(path.resolve(".worktrees/demo/.git"), {})).toBe("runtime_protected_path");
+});

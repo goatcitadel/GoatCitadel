@@ -21,15 +21,15 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@a15d269cd4658e1107c09f1fabf4cbd7bd1f308a
         with:
           version: 10.31.0
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: pnpm
@@ -68,3 +68,10 @@ jobs:
           node scripts/check-mission-control-next-contrast.mjs
           node --test scripts/check-mission-control-next-scroll-contracts.test.mjs
           node scripts/check-mission-control-next-scroll-contracts.mjs
+
+      - name: Mission Control unused code (advisory)
+        continue-on-error: true
+        timeout-minutes: 2
+        run: |
+          node --test scripts/check-mission-control-next-unused.test.mjs
+          pnpm check:unused:next

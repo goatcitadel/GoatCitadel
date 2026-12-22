@@ -94,24 +94,36 @@ export function buildConnectorSetupPage(): SettingsIndexPage {
   return { id: "connector-setup", label: "Advanced setup", entries: buildConnectorSetupDestinations().map(indexEntry) };
 }
 
-const ERRAND_DESTINATIONS = [
+const SAFETY_CONTROLS = [
   {
+    section: "tools",
     label: "Browser errands",
     anchor: "browser-errands",
     description: "Manage errands in GoatCitadel’s Chrome window.",
   },
-  { label: "Desktop errands", anchor: "desktop-errands", description: "Manage errands in a Windows app you select." },
+  {
+    section: "tools",
+    label: "Desktop errands",
+    anchor: "desktop-errands",
+    description: "Manage errands in a Windows app you select.",
+  },
+  {
+    section: "budget",
+    label: "Automatic background budget",
+    anchor: "automatic-background-budget",
+    description: "Set a daily cap for paid background model calls.",
+    searchTerms: "daily cap daily limit spending limit background spending background calls",
+  },
 ];
 
-export function errandScrollTarget(hash: string) {
-  return ERRAND_DESTINATIONS.find((entry) => entry.anchor === hash)?.anchor;
+export function safetyControlDestination(hash: string) {
+  return SAFETY_CONTROLS.find((entry) => entry.anchor === hash);
 }
 
 /** Recognized links to controls within a section, in addition to the sections themselves. */
 const CONTROL_ANCHORS = new Set([
   "application-updates",
   "approval-mode",
-  ...ERRAND_DESTINATIONS.map((entry) => entry.anchor),
   "chat-thinking-stream",
   "claude-cli-tool-bridge",
   "claude-cli-warm-continuation",
@@ -123,6 +135,8 @@ const CONTROL_ANCHORS = new Set([
 ]);
 
 export function hasSettingsDestination(page: SettingsIndexPage, hash: string): boolean {
+  const control = safetyControlDestination(hash);
+  if (control) return page.entries.some((entry) => entry.section === control.section);
   return CONTROL_ANCHORS.has(hash) || page.entries.some((entry) => entry.anchor === hash || entry.section === hash);
 }
 
@@ -141,15 +155,19 @@ function normalizeSettingsQuery(query: string): string {
 
 function settingsEntriesForNeedle(entries: SettingsIndexEntry[], needle: string): SettingsIndexEntry[] {
   if (needle.length < 3) return entries;
-  const errands = ERRAND_DESTINATIONS.filter(
-    ({ label }) => label.toLowerCase().startsWith(needle) || "errands".startsWith(needle),
+  const controls = SAFETY_CONTROLS.filter(({ label, searchTerms }) =>
+    searchTerms
+      ? `${label} ${searchTerms}`.toLowerCase().includes(needle)
+      : label.toLowerCase().startsWith(needle) || "errands".startsWith(needle),
   );
-  if (!errands.length) return entries;
-  return entries.flatMap((entry) =>
-    entry.section === "tools"
-      ? errands.map((target) => ({ ...entry, ...target, href: `/settings/safety#${target.anchor}` }))
-      : [entry],
-  );
+  if (!controls.length) return entries;
+  return entries.flatMap((entry) => {
+    const links = controls
+      .filter((target) => target.section === entry.section)
+      .map((target) => ({ ...entry, ...target, href: `/settings/safety#${target.anchor}` }));
+    // A search for "budget" can mean the saved preference or the daily limit.
+    return links.length && entry.section === "tools" ? links : [entry, ...links];
+  });
 }
 
 export function searchSettingsPages(pages: SettingsIndexPage[], query: string): SettingsIndexPage[] {

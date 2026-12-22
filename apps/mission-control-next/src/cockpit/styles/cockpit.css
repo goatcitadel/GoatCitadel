@@ -2,6 +2,7 @@
 @import "./accessible-controls.css";
 @import "./gateway-access.css";
 @import "./cockpit-tokens.css";
+@import "../../styles/shared-sheet.css";
 @import "./cockpit-interaction-motion.css";
 @import "@fontsource-variable/geist";
 @import "@fontsource-variable/hanken-grotesk";
@@ -247,13 +248,19 @@ html[data-shell="cockpit"] .mc-dialog-content {
     scroll-padding-inline: 2rem;
   }
   .cockpit-overflow-fade[data-overflow-end] {
-    mask-image: linear-gradient(to right, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(to right, var(--mask-opaque) calc(100% - 2rem), transparent);
   }
   .cockpit-overflow-fade[data-overflow-start] {
-    mask-image: linear-gradient(to right, transparent, #000 2rem);
+    mask-image: linear-gradient(to right, transparent, var(--mask-opaque) 2rem);
   }
   .cockpit-overflow-fade[data-overflow-start][data-overflow-end] {
-    mask-image: linear-gradient(to right, transparent, #000 2rem, #000 calc(100% - 2rem), transparent);
+    mask-image: linear-gradient(
+      to right,
+      transparent,
+      var(--mask-opaque) 2rem,
+      var(--mask-opaque) calc(100% - 2rem),
+      transparent
+    );
   }
   /* Phone chrome at the bottom edge (tab bar, composer) clears the home indicator and rounded corners. */
   .cockpit-safe-bottom {
@@ -280,6 +287,7 @@ html[data-shell="cockpit"] .mc-dialog-content {
   .cockpit-definition-grid > dd {
     min-width: 0;
   }
+  html[data-shell="cockpit"] .mc-sheet-overlay,
   html[data-shell="cockpit"] .mc-dialog-overlay {
     position: fixed;
     inset: 0;
@@ -431,8 +439,8 @@ html[data-shell="cockpit"] .mc-dialog-content {
     margin-top: 1.25em;
   }
   .cockpit-chat-content .mc-assistant-markdown blockquote {
-    border-left: 2px solid var(--cockpit-border-strong);
-    padding-left: 0.75rem;
+    border-inline-start: 1px solid var(--cockpit-border-strong);
+    padding-inline-start: 0.75rem;
     color: var(--cockpit-text-secondary);
   }
   .cockpit-chat-content .mc-assistant-inline-code {

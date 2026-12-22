@@ -299,7 +299,7 @@ async function ingestSteer(
   await host.ingestEvent(
     randomUUID(),
     {
-      eventId: randomUUID(),
+      eventId: `steer:${input.turnId}:${randomUUID()}`,
       route: input.route,
       actor: { type: "user", id: "operator" },
       message: {

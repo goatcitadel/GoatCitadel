@@ -18,6 +18,7 @@ it.each(["fresh", "legacy"])("retains %s ownership and consumes a scoped continu
   };
   const identity = { ...ids, workspaceId: "work", authActorId: "owner", authActorSource: "token" };
   const patch = vi.fn(async (_id: string, update: Partial<ChatToolRunRecord>) => Object.assign(run, update));
+  let parentStatus = "running";
   const store = researchCheckpoints({
     chatToolRuns: { getForUpdate: async () => run, patch },
     chatTurnCapabilityProfiles: { findByTurn: async () => (kind === "legacy" ? { identity } : undefined) },
@@ -26,6 +27,7 @@ it.each(["fresh", "legacy"])("retains %s ownership and consumes a scoped continu
     durableRuns: {
       getRun: async () => ({
         runId: "durable",
+        status: parentStatus,
         workflowKey: "chat.turn.execute",
         payload: {
           version: "chat.turn.execute.v2",
@@ -71,6 +73,8 @@ it.each(["fresh", "legacy"])("retains %s ownership and consumes a scoped continu
   await expect(store.save({ ...req, workspaceId: "other" }, "attempt", 2, data)).rejects.toThrow();
   const key = { ...ids, actorId: "owner", actorSource: "token" };
   expect(await store.continuation(key)).toBeUndefined();
+  parentStatus = "failed";
+  expect(await store.continuation(key)).toContain("Research only");
   run.status = "failed";
   run.finishedAt = new Date().toISOString();
   await expect(store.save(req, "attempt", 2, data)).rejects.toThrow();

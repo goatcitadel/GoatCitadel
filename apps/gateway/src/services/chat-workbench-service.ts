@@ -1,3 +1,4 @@
+import { gitSafetyArgs, gitSafetyArgsSync } from "@goatcitadel/orchestration";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
@@ -1805,7 +1806,7 @@ function buildWorkbenchChildEnv(
 }
 
 function runGit(cwd: string, args: string[]): string {
-  return execFileSync("git", ["-C", cwd, ...args], {
+  return execFileSync("git", ["-C", cwd, ...gitSafetyArgsSync(["-C", cwd], buildWorkbenchChildEnv()), ...args], {
     encoding: "utf8",
     windowsHide: true,
     maxBuffer: 8 * 1024 * 1024,
@@ -1817,12 +1818,16 @@ function runGitWithInput(cwd: string, args: string[], input: string): WorkbenchC
   const stdout = createCappedOutputCapture(COMMAND_OUTPUT_CAPTURE_BYTES);
   const stderr = createCappedOutputCapture(COMMAND_OUTPUT_CAPTURE_BYTES);
   try {
-    const output = execFileSync("git", ["-C", cwd, ...args], {
-      input,
-      windowsHide: true,
-      maxBuffer: COMMAND_OUTPUT_CAPTURE_BYTES,
-      env: buildWorkbenchChildEnv({ GIT_TERMINAL_PROMPT: "0" }),
-    });
+    const output = execFileSync(
+      "git",
+      ["-C", cwd, ...gitSafetyArgsSync(["-C", cwd], buildWorkbenchChildEnv()), ...args],
+      {
+        input,
+        windowsHide: true,
+        maxBuffer: COMMAND_OUTPUT_CAPTURE_BYTES,
+        env: buildWorkbenchChildEnv({ GIT_TERMINAL_PROMPT: "0" }),
+      },
+    );
     stdout.append(output);
     return {
       exitCode: 0,
@@ -2017,6 +2022,10 @@ async function executeWorkbenchCommand(
 ): Promise<WorkbenchCommandExecutionResult> {
   let executable: ReturnType<typeof resolveExecutableCommand>;
   try {
+    if (/^git(?:\.exe)?$/i.test(command)) {
+      const env = buildWorkbenchChildEnv({ GIT_TERMINAL_PROMPT: "0" }, options.spawnEnvPassthrough);
+      args = [...(await gitSafetyArgs(["-C", options.cwd], env)), ...args];
+    }
     executable = resolveExecutableCommand(command, args);
   } catch (error) {
     // Arguments the Windows package-manager wrapper refuses (a line break or a

@@ -8,7 +8,6 @@ import {
   type ChangePlanScope,
   type CodeModeRunStatus,
   type CuratorReviewItem,
-  type DocumentPatchAuthorKind,
   type DocumentPatchProposalState,
   type DurableSupportedWorkflowKey,
   type ImprovementEvaluationStatus,
@@ -28,6 +27,7 @@ export const approvalEventLabels: Readonly<Record<ApprovalReplayEvent["eventType
   resolved: "Decision recorded",
   pending_action_registered: "Action queued for approval",
   pending_action_refused: "Action refused",
+  approved_action_started: "Approved action started",
   approved_action_executed: "Approved action ran",
   code_mode_execution_claim_lost: "Code run handed off",
   replayed: "Decision applied again",
@@ -144,11 +144,6 @@ const documentProposalStates: Readonly<Record<DocumentPatchProposalState, Status
 export function presentDocumentProposalState(value: DocumentPatchProposalState): StatusPresentation {
   return documentProposalStates[value] ?? status("Status unknown", "neutral");
 }
-
-export const documentAuthorLabels: Readonly<Record<DocumentPatchAuthorKind, string>> = {
-  assistant: "Assistant",
-  operator: "Operator",
-};
 
 const capabilityProposalStatuses: Readonly<Record<CapabilityProposalStatus, StatusPresentation>> = {
   proposed: status("Proposed", "neutral"),

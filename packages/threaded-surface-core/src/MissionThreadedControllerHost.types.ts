@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ThreadedGatewayStatusSummary, WorkTrustDescriptor } from "./chat/work-trust";
-import type { ComponentProps, DragEventHandler, RefObject } from "react";
+import type { DragEventHandler, RefObject } from "react";
 import type {
   ChatMode,
   ChatApprovalMode,
@@ -20,7 +20,7 @@ import type {
   ChatSessionWorkbenchCommandRunRequest,
   ChangePlanRecord,
 } from "@goatcitadel/contracts";
-import type { CoworkCanvasPanel as LegacyCoworkCanvasPanelComponent } from "@goatcitadel/mission-control-shared/components/CoworkCanvasPanel";
+import type { CoworkAgenticControlItem, CoworkRunViewModel } from "./cowork-view-model";
 import type { ChatContextDockPanelsProps } from "./chat/ChatContextDockPanels.types";
 import type { MissionControlActiveSessionSurfaceProps } from "./chat/MissionControlActiveSessionSurface";
 import type { MissionThreadedBtwSideChatProps } from "./chat/useBtwSideChatController";
@@ -97,6 +97,19 @@ export interface MissionThreadedDropTargetProps {
   onDrop: DragEventHandler<HTMLElement>;
 }
 
+export interface MissionThreadedCoworkWorkflowPanelProps {
+  viewModel: CoworkRunViewModel;
+  onRetryTurn?: () => void;
+  onStopTurn?: () => void;
+  onOpenTasks?: () => void;
+  onOpenDetails?: () => void;
+  onFocusComposer?: () => void;
+  onRefreshRunState?: () => void;
+  onAgenticControl?: (control: CoworkAgenticControlItem) => void;
+  agenticControlPending?: string | null;
+  agenticControlStatus?: string | null;
+}
+
 export interface MissionThreadedCodeWorkflowPanelProps {
   workbenchRuntimeStatus?: "loading" | "unavailable";
   workspaceId: string;
@@ -154,7 +167,7 @@ export interface MissionThreadedCodeWorkflowPanelProps {
 }
 
 export type MissionThreadedWorkflowPanel =
-  | { kind: "cowork"; props: ComponentProps<typeof LegacyCoworkCanvasPanelComponent> }
+  | { kind: "cowork"; props: MissionThreadedCoworkWorkflowPanelProps }
   | { kind: "code"; props: MissionThreadedCodeWorkflowPanelProps }
   | null;
 

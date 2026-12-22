@@ -1,3 +1,4 @@
+import { env } from "../../env.js";
 import path from "node:path";
 import type {
   ChannelSendInput,
@@ -111,7 +112,8 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
         profileDir: browserErrandProfileDir(config),
         channel: "chrome",
         // Errands browse the public web like Chat's full-web mode; private and LAN addresses stay blocked.
-        networkAllowlist: [...config.toolPolicy.sandbox.networkAllowlist, "*"],
+        networkAllowlist: ["*"],
+        blockedHosts: [env.GATEWAY_HOST],
         signal,
       }),
     callModel: (request, lineage) =>
@@ -143,6 +145,8 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
       },
     },
   };
-  const errandService = new BrowserErrandService(deps, researchCheckpoints(storage));
+  const errandService = new BrowserErrandService(deps, researchCheckpoints(storage), (entry) =>
+    storage.audit.append("approvals", { event: "browser_errand_remote_input", ...entry }),
+  );
   return errandService;
 }

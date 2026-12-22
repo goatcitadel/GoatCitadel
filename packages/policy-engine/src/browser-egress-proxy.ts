@@ -24,6 +24,7 @@ const SOCKS_REPLY_ADDRESS_UNSUPPORTED = 0x08;
 
 export interface BrowserEgressProxyOptions {
   allowlist: string[];
+  blockedHosts?: string[];
   additionalAllowlists?: string[][];
   signal?: AbortSignal;
   dnsLookup?: DnsLookupFunction;
@@ -50,6 +51,7 @@ interface PinnedTarget {
 
 interface ClientHandlerOptions {
   allowlist: string[];
+  blockedHosts?: string[];
   additionalAllowlists: string[][];
   dnsLookup?: DnsLookupFunction;
   handshakeTimeoutMs: number;
@@ -93,6 +95,7 @@ export async function startBrowserEgressProxy(options: BrowserEgressProxyOptions
     socket.setNoDelay(true);
     handleSocksClient(socket, {
       allowlist,
+      blockedHosts: options.blockedHosts,
       additionalAllowlists,
       dnsLookup: options.dnsLookup,
       handshakeTimeoutMs,
@@ -305,6 +308,10 @@ function connectPinnedTarget(
   let policyUrl: string;
   try {
     policyUrl = targetPolicyUrl(target);
+    const hostname = new URL(policyUrl).hostname.toLowerCase().replace(/\.$/, "");
+    if (options.blockedHosts?.some((host) => host.toLowerCase().replace(/\.$/, "") === hostname)) {
+      throw new Error("Blocked browser destination");
+    }
     assertHostAllowed(policyUrl, options.allowlist);
     for (const additionalAllowlist of options.additionalAllowlists) {
       if (additionalAllowlist.length > 0) {

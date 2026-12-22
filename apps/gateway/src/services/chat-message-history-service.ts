@@ -189,6 +189,17 @@ export async function buildLlmMessagesFromBranchPath(
   const sessionState = state ?? (await deps.loadChatTurnSessionState(sessionId));
   const orderedMessages: ChatMessageRecord[] = [];
   const turnRecordsById = new Map<string, ChatMessageRecord[]>();
+  // Only explicit turn links may cross into later history. Older unlinked
+  // steers cannot be safely assigned to a branch by timestamp.
+  const steers = new Map<string, ChatMessageRecord[]>();
+  for (const message of sessionState.messagesById.values()) {
+    if (!message.steered || message.role !== "user" || message.sessionId !== sessionId) continue;
+    const owner = /^steer:(.+):[a-f0-9-]{36}$/.exec(message.messageId)?.[1];
+    if (!owner) continue;
+    const records = steers.get(owner) ?? [];
+    records.push(message);
+    steers.set(owner, records);
+  }
   for (const turnId of pathTurnIds) {
     const trace = sessionState.tracesById.get(turnId);
     if (!trace) {
@@ -199,6 +210,10 @@ export async function buildLlmMessagesFromBranchPath(
     if (userMessage) {
       orderedMessages.push(userMessage);
       turnRecords.push(userMessage);
+    }
+    for (const steer of (steers.get(turnId) ?? []).sort((a, b) => a.timestamp.localeCompare(b.timestamp))) {
+      orderedMessages.push(steer);
+      turnRecords.push(steer);
     }
     if (trace.assistantMessageId) {
       const assistantMessage = sessionState.messagesById.get(trace.assistantMessageId);

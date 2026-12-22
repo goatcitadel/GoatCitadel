@@ -317,7 +317,7 @@ jobs:
 
   windows-assemble:
     runs-on: ${{ matrix.runner }}
-    needs: windows-component-sign
+    needs: [windows-component-sign, release-acceptance]
     if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     env:
       GOATCITADEL_WINDOWS_MSIX_PUBLISHER: ${{ vars.WINDOWS_MSIX_PUBLISHER }}
@@ -398,6 +398,22 @@ jobs:
 
       - name: Build packaged bundle
         run: pnpm package:bundle --target ${{ matrix.target }}
+
+      - name: Compare the assembled runtime with the accepted unsigned payload
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN: ${{ needs.release-acceptance.outputs.candidate_run }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          if ($env:CANDIDATE_RUN -notmatch '^[1-9][0-9]*$') { throw "Missing accepted installer run" }
+          $dir = Join-Path $env:RUNNER_TEMP "accepted-$env:TARGET"
+          gh run download $env:CANDIDATE_RUN --repo $env:GITHUB_REPOSITORY --name "$env:TARGET-unsigned-manifest" --dir $dir
+          if ($LASTEXITCODE) { throw "Candidate manifest download failed" }
+          $before = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter release-manifest.json)
+          if ($before.Count -ne 1) { throw "Require one accepted manifest" }
+          node scripts/release/compare-windows-payload.mjs $before[0].FullName "artifacts/installers/bundles/GoatCitadel-1.0.0-$env:TARGET/app/release-manifest.json" $env:TARGET $env:GITHUB_SHA
+          if ($LASTEXITCODE) { throw "Candidate comparison failed" }
 
       - name: Install Inno Setup
         shell: pwsh
@@ -578,6 +594,8 @@ jobs:
   # Verify the dedicated App's protected tag and re-derive acceptance from the
   # underlying runs before any Windows signer or release credential is used.
   release-acceptance:
+    outputs:
+      candidate_run: ${{ steps.evidence-runs.outputs.candidate_run }}
     runs-on: ubuntu-latest
     if: ${{ github.event_name == 'push' && github.repository == 'goatcitadel/GoatCitadel' && github.ref == 'refs/tags/v1.0.0' }}
     permissions:

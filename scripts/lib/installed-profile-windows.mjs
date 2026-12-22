@@ -140,6 +140,7 @@ if ([IO.Path]::GetFullPath($actualData) -ne $data) { exit 1 }
 $pgCtl = Join-Path ([IO.Path]::GetDirectoryName($server.ExecutablePath)) 'pg_ctl.exe'
 if (-not (Test-Path -LiteralPath $pgCtl -PathType Leaf)) { exit 1 }
 if ((Get-Content -LiteralPath $pidFile -TotalCount 1) -ne $lines[0]) { exit 1 }
+Set-Location -LiteralPath ([IO.Path]::GetDirectoryName($pgCtl)) -ErrorAction Stop
 & $pgCtl -D $data -w -t 30 stop -m fast
 if ($LASTEXITCODE -ne 0 -or (Test-Path -LiteralPath $pidFile)) { exit 1 }
 exit 0

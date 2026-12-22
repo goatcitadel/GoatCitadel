@@ -66,7 +66,7 @@
 }
 
 .mc-next-run-variables__error {
-  color: var(--status-danger-text, #ff8f9c);
+  color: var(--status-danger-text, var(--run-variable-error));
 }
 
 @media (width < 640px) {

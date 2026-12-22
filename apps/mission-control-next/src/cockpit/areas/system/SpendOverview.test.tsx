@@ -76,6 +76,11 @@ describe("cockpit Spend", () => {
       await vi.waitFor(() => expect(container.textContent).toContain("Models observed: Model A, Unnamed model"));
       expect(container.textContent).not.toContain("model-b");
       expect(container.textContent).toContain("The mode is not a spend limit");
+      expect(container.textContent).toContain("Installation-wide limits still apply");
+      expect(container.querySelector('a[href$="#budget-mode"]')?.textContent).toBe("Review budget preference");
+      expect(container.querySelector('a[href$="#automatic-background-budget"]')?.textContent).toBe(
+        "Review automatic background budget",
+      );
       expect(container.textContent).toContain("does not supply per-model cost totals");
       expect(container.textContent).toContain("Mon 28 Sep");
       expect(container.querySelector('time[datetime="2026-09-28"]')?.getAttribute("title")).toBe("Mon 28 Sep (UTC)");

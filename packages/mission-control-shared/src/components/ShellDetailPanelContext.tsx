@@ -3,7 +3,6 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 export interface ShellDetailPanelEntry {
   id: string;
   title: string;
-  kicker?: string;
   subtitle?: ReactNode;
   body: ReactNode;
   priority?: number;
