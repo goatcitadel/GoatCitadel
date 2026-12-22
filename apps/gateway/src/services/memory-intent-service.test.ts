@@ -28,6 +28,59 @@ describe("natural memory intent", () => {
       value,
     });
   });
+  it.each([
+    "My name is Sam.",
+    "Call me Sam.",
+    "Call me June.",
+    "Call me May Lee.",
+    "My name is April.",
+    "I'm allergic to peanuts.",
+    "I’m vegetarian.",
+    "I am a nurse.",
+    "I'm a night-shift nurse.",
+    "I live in Lisbon.",
+    "I work at a hospital.",
+    "We use pnpm, not npm.",
+    "We always use pnpm.",
+    "I use tabs instead of spaces.",
+    "I want short answers from now on.",
+    "I want detailed reports.",
+    "I want replies in Spanish.",
+    "I want your answers as bullet points.",
+    "I want Spanish replies.",
+  ])("offers a lasting fact for review: %s", (content) => {
+    expect(classify(content)).toMatchObject({ kind: "inferred_candidate", proposals: [{ content }] });
+  });
+  it.each([
+    "I want three options for dinner.",
+    "I want a haiku about rain.",
+    "I want the reports for Q3 by Friday.",
+    "I want answers about why the build failed.",
+    "I want three answers about the Spanish civil war.",
+    "I want a reply in Spanish to this email.",
+    "I want a report in French.",
+    "I'm a few minutes late.",
+    "I'm a couple of steps into the install and it failed.",
+    "I'm an hour behind.",
+    "Call me Monday.",
+    "Call me ASAP.",
+    "Call me June 1.",
+    "Call me June 1st at noon.",
+    "Call me Sept. 3.",
+    "Call me March the 3rd.",
+    "Call me Tomorrow.",
+    "Call me Mon at 5.",
+    "I'm a bit confused by this error.",
+    "I am a little lost here.",
+    "I'm not sure this works.",
+    "We use a loop here to retry.",
+    "We use the first row as the header.",
+    "Call me when the build finishes.",
+    "I work on this bug later.",
+    "My name is misspelled in the header.",
+  ])("does not offer a passing remark or a request: %s", (content) => {
+    expect(classify(content).kind).toBe("none");
+  });
   it('proposes "I want you to remember that…" for review', () => {
     expect(classify("I want you to remember that the project uses Rust.").kind).not.toBe("none");
   });

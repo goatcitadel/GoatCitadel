@@ -168,6 +168,25 @@ describe("Inbox memory proposal review", () => {
     expect(container.textContent).not.toContain("Promote to memory");
   });
 
+  it("shows the saved lesson a proposal replaces and names it in the decision", async () => {
+    api.fetchTraceMemoryCandidate.mockResolvedValue({
+      ...candidate,
+      promotionEligibility: {
+        allowed: true,
+        replaces: { learningId: "lesson-1", insight: "Use the old style guide.", sourceHash: "b".repeat(64) },
+      },
+    });
+    await render();
+    expect(container.textContent).toContain("Replaces the saved lesson: Use the old style guide.");
+    await act(async () => button("Promote to memory").click());
+    await settle();
+    expect(api.promoteTraceMemoryCandidate).toHaveBeenCalledWith("candidate-a", {
+      workspaceId: "workspace-a",
+      expectedReviewHash: "a".repeat(64),
+      resolution: { kind: "replace", learningId: "lesson-1", expectedSourceHash: "b".repeat(64) },
+    });
+  });
+
   it("keeps the proposal and its decisions, disabled, while it is rechecked", async () => {
     const client = await render();
     const finish = await startRecheck(client);

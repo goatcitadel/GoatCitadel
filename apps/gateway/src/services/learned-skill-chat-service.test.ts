@@ -8,7 +8,10 @@ import { LEARNED_SKILL_ACTOR_ID } from "./learned-skill-lifecycle.js";
 import { backgroundDraft, cleanupLearnedSkillFixtures, learnedCorrection } from "./learned-skill.test-support.js";
 import { MIGRATED_STORAGE_WARMUP_TIMEOUT_MS, warmMigratedStorage } from "./migrated-storage.test-support.js";
 
-vi.mock("./learned-skill-chat-provenance.js", () => ({ readLearnedSkillChatProvenance: vi.fn() }));
+vi.mock("./learned-skill-chat-provenance.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./learned-skill-chat-provenance.js")>()),
+  readLearnedSkillChatProvenance: vi.fn(),
+}));
 const readChat = vi.mocked(readLearnedSkillChatProvenance);
 const SAFE_CHAT = { privateOperatorChat: true, unattendedSource: false, outsideContent: false };
 const OUTSIDE_CHAT = { ...SAFE_CHAT, outsideContent: true };

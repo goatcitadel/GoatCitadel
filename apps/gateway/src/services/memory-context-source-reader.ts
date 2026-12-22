@@ -9,11 +9,13 @@ import type {
   MemoryRecallSourceType,
   MemoryRelationScope,
   RecallHit,
+  TranscriptEvent,
 } from "@goatcitadel/contracts";
-import type { MemoryItemSource, MemorySourceInput } from "@goatcitadel/memory-core";
+import { extractTranscriptText, type MemoryItemSource, type MemorySourceInput } from "@goatcitadel/memory-core";
 import { assertWritePathInJail } from "@goatcitadel/policy-engine";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
+import { ATTACHMENT_CONTEXT_HEADING } from "./chat-turn-user-message.js";
 import { walkMemoryFiles } from "./memory-file-walk.js";
 import {
   extractMemoryEmbedding,
@@ -57,7 +59,7 @@ export class MemoryContextSourceReader {
       const transcript = await readTranscriptOrEmpty(this.storage, sessionId);
       sources.push({
         type: "transcript",
-        events: transcript,
+        events: sessionId === input.sessionId ? withoutSentText(transcript, input.textAlreadySent) : transcript,
       });
     }
 
@@ -250,4 +252,22 @@ async function readTranscriptOrEmpty(storage: Pick<Storage, "transcripts">, sess
     }
     throw error;
   }
+}
+
+/** Recent messages are already in the request; repeating them here crowds out what was saved. */
+function withoutSentText(events: TranscriptEvent[], sent: readonly string[] | undefined): TranscriptEvent[] {
+  if (!sent?.length) return events;
+  const sentMessages = new Set(sent.map(withoutSendWrapper));
+  return events.filter((event) => {
+    const text = extractTranscriptText(event.payload);
+    return !text || !sentMessages.has(text);
+  });
+}
+
+/** The words as the conversation stores them: no mid-turn "[Steer]" mark, no attached file list. */
+function withoutSendWrapper(message: string): string {
+  return message
+    .split(`\n\n${ATTACHMENT_CONTEXT_HEADING}`, 1)[0]!
+    .replace(/^\[Steer\] /u, "")
+    .trim();
 }

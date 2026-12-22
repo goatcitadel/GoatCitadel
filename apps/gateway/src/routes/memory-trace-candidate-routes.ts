@@ -107,16 +107,30 @@ export function registerMemoryTraceCandidateRoutes(fastify: FastifyInstance): vo
     }
   });
 
+  const decisionSchema = z
+    .object({
+      workspaceId: z.string().trim().min(1).max(256),
+      expectedReviewHash: z.string().regex(/^[a-f0-9]{64}$/u),
+    })
+    .strict();
+  const promoteSchema = decisionSchema.extend({
+    resolution: z
+      .discriminatedUnion("kind", [
+        z.object({ kind: z.literal("new") }).strict(),
+        z
+          .object({
+            kind: z.literal("replace"),
+            learningId: z.string().trim().min(1).max(256),
+            expectedSourceHash: z.string().regex(/^[a-f0-9]{64}$/u),
+          })
+          .strict(),
+      ])
+      .optional(),
+  });
   for (const action of ["promote", "reject"] as const) {
     fastify.post(`/api/v1/memory/trace-candidates/:candidateId/${action}`, operatorOnly, async (request, reply) => {
       const parsed = traceCandidateParamsSchema.safeParse(request.params);
-      const review = z
-        .object({
-          workspaceId: z.string().trim().min(1).max(256),
-          expectedReviewHash: z.string().regex(/^[a-f0-9]{64}$/u),
-        })
-        .strict()
-        .safeParse(request.body);
+      const review = (action === "promote" ? promoteSchema : decisionSchema).safeParse(request.body);
       if (!parsed.success || !review.success) {
         return reply.code(400).send({ error: "Refresh the exact memory proposal before deciding." });
       }

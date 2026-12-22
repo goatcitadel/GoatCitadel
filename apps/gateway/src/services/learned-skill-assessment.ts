@@ -17,6 +17,7 @@ import {
 } from "./background-skill-candidate-evidence.js";
 import { readCandidateSkillArtifacts } from "./candidate-skill-artifact-review.js";
 import {
+  listLearnedSkillChatTurns,
   readLearnedSkillChatProvenance,
   type LearnedSkillChatProvenance,
   type LearnedSkillChatStorage,
@@ -132,11 +133,35 @@ async function readDraftSources(
     sessionId,
     sourceTurnIds,
     sourcesCurrent: await draftSourcesAreCurrent(deps, version),
-    chat: await readLearnedSkillChatProvenance(deps.storage, {
-      workspaceId: version.workspaceId,
-      sessionId,
-      turnId: sourceTurnIds.at(-1)!,
-    }),
+    chat: await readDraftChat(deps.storage, { workspaceId: version.workspaceId, sessionId, sourceTurnIds }),
+  };
+}
+
+/**
+ * The conversation behind every source turn. The last turn usually covers the others, but not one that was retried or
+ * edited: that turn is on another branch, and the draft was written from its answer all the same.
+ */
+async function readDraftChat(
+  storage: LearnedSkillAssessmentDeps["storage"],
+  input: { workspaceId: string; sessionId: string; sourceTurnIds: string[] },
+): Promise<LearnedSkillChatProvenance> {
+  const { sessionId, workspaceId, sourceTurnIds } = input;
+  const chats: LearnedSkillChatProvenance[] = [];
+  const covered = new Set<string>();
+  for (const turnId of [...sourceTurnIds].reverse()) {
+    if (covered.has(turnId)) continue;
+    chats.push(await readLearnedSkillChatProvenance(storage, { workspaceId, sessionId, turnId }));
+    for (const trace of await listLearnedSkillChatTurns(storage, { sessionId, turnId })) covered.add(trace.turnId);
+  }
+  return combineChats(chats);
+}
+
+/** Safe only when every chat is, and there is at least one. */
+function combineChats(chats: LearnedSkillChatProvenance[]): LearnedSkillChatProvenance {
+  return {
+    privateOperatorChat: chats.length > 0 && chats.every((chat) => chat.privateOperatorChat),
+    unattendedSource: chats.some((chat) => chat.unattendedSource),
+    outsideContent: chats.some((chat) => chat.outsideContent),
   };
 }
 
@@ -192,21 +217,12 @@ async function readCorrectionChats(
   storage: LearnedSkillAssessmentDeps["storage"],
   evidence: LearningEvidence[],
 ): Promise<LearnedSkillChatProvenance> {
-  let combined: LearnedSkillChatProvenance = {
-    privateOperatorChat: evidence.length > 0,
-    unattendedSource: false,
-    outsideContent: false,
-  };
+  const chats: LearnedSkillChatProvenance[] = [];
   for (const { workspaceId, sourceSessionId: sessionId, sourceTurnId: turnId } of evidence) {
     if (!sessionId || !turnId) return { privateOperatorChat: false, unattendedSource: true, outsideContent: true };
-    const chat = await readLearnedSkillChatProvenance(storage, { workspaceId, sessionId, turnId });
-    combined = {
-      privateOperatorChat: combined.privateOperatorChat && chat.privateOperatorChat,
-      unattendedSource: combined.unattendedSource || chat.unattendedSource,
-      outsideContent: combined.outsideContent || chat.outsideContent,
-    };
+    chats.push(await readLearnedSkillChatProvenance(storage, { workspaceId, sessionId, turnId }));
   }
-  return combined;
+  return combineChats(chats);
 }
 
 async function correctionsAreCurrent(

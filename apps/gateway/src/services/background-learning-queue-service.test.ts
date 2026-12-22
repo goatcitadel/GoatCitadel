@@ -231,55 +231,75 @@ it("foreground_preemption_does_not_retry_an_unknown_paid_dispatch", async () => 
   expect(f.deps.backgroundReview.extractTurnMemoryFacts).toHaveBeenCalledTimes(1);
   expect(f.propose).not.toHaveBeenCalled();
 });
-it.each(["changed", "oversized"])(
-  "records a %s coalesced source and drains valid neighbors across service restarts",
-  async (reason) => {
-    const f = fixture(),
-      queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true });
-    for (const index of [2, 3])
-      f.storage.backgroundLearningJobs.enqueue({ source: source(index), kind: "review", due: false });
-    f.deps.inspectSource = async (identity) =>
-      identity.sourceTurnId === "turn-2" && reason === "changed"
-        ? undefined
-        : {
-            source: { ...identity, sourceHash: "a".repeat(64) },
-            userText:
-              identity.sourceTurnId === "turn-2"
-                ? "ordinary evidence ".repeat(600)
-                : `Valid evidence ${identity.sourceTurnId}`,
-            assistantText: "Completed",
-          };
-    const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
-      runId: f.storage.backgroundLearningJobs.get(queued.jobId)!.runId,
-      workerId: "worker",
-      leaseDurationMs: 60_000,
-    })!;
-    for (let restart = 0; restart < 6; restart++) {
-      if ((await f.service().process(run)).disposition === "complete") break;
-    }
-    const job = f.storage.backgroundLearningJobs.get(queued.jobId)!;
-    expect(job.status).toBe("completed");
-    expect(job.cursor).toBe(3);
-    expect(job).toMatchObject({
-      sourceDispositions: [
-        expect.objectContaining({
-          sourceIndex: 1,
-          sourceTurnId: "turn-2",
-          sourceHash: "a".repeat(64),
-          reason: reason === "changed" ? "source_changed" : "source_size_limit",
-        }),
-      ],
-    });
-    expect(f.extract).toHaveBeenCalledTimes(2);
-    expect(f.extract.mock.calls.map((call) => String(call[0])).join("\n")).toContain("turn-1");
-    expect(f.extract.mock.calls.map((call) => String(call[0])).join("\n")).toContain("turn-3");
-    expect(
-      f.propose.mock.calls.flatMap((call) => (call[1] as LearningReviewSource[]).map((item) => item.sourceTurnId)),
-    ).toEqual(["turn-1", "turn-3"]);
-    await f.service().process(run);
-    expect(f.extract).toHaveBeenCalledTimes(2);
-  },
-);
+it("learns from a turn with a very long answer, and from its neighbors", async () => {
+  const f = fixture(),
+    queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true });
+  for (const index of [2, 3])
+    f.storage.backgroundLearningJobs.enqueue({ source: source(index), kind: "review", due: false });
+  f.deps.inspectSource = async (identity) => ({
+    source: { ...identity, sourceHash: "a".repeat(64) },
+    userText: `I prefer pnpm, said in ${identity.sourceTurnId}.`,
+    assistantText: identity.sourceTurnId === "turn-2" ? "A long explanation. ".repeat(2000) : "Completed",
+  });
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: f.storage.backgroundLearningJobs.get(queued.jobId)!.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  for (let restart = 0; restart < 6; restart++) {
+    if ((await f.service().process(run)).disposition === "complete") break;
+  }
+  const job = f.storage.backgroundLearningJobs.get(queued.jobId)!;
+  expect(job.status).toBe("completed");
+  expect(job.sourceDispositions ?? []).toEqual([]);
+  for (const index of [1, 2, 3])
+    expect(f.extract.mock.calls.map((call) => String(call[0])).join("\n")).toContain(`said in turn-${index}.`);
+  for (const [userText, assistantText] of f.extract.mock.calls as unknown as [string, string][])
+    expect(userText.length + assistantText.length).toBeLessThanOrEqual(7200);
+});
+it("records a changed coalesced source and drains valid neighbors across service restarts", async () => {
+  const f = fixture(),
+    queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true });
+  for (const index of [2, 3])
+    f.storage.backgroundLearningJobs.enqueue({ source: source(index), kind: "review", due: false });
+  f.deps.inspectSource = async (identity) =>
+    identity.sourceTurnId === "turn-2"
+      ? undefined
+      : {
+          source: { ...identity, sourceHash: "a".repeat(64) },
+          userText: `Valid evidence ${identity.sourceTurnId}`,
+          assistantText: "Completed",
+        };
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: f.storage.backgroundLearningJobs.get(queued.jobId)!.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  for (let restart = 0; restart < 6; restart++) {
+    if ((await f.service().process(run)).disposition === "complete") break;
+  }
+  const job = f.storage.backgroundLearningJobs.get(queued.jobId)!;
+  expect(job.status).toBe("completed");
+  expect(job.cursor).toBe(3);
+  expect(job).toMatchObject({
+    sourceDispositions: [
+      expect.objectContaining({
+        sourceIndex: 1,
+        sourceTurnId: "turn-2",
+        sourceHash: "a".repeat(64),
+        reason: "source_changed",
+      }),
+    ],
+  });
+  expect(f.extract).toHaveBeenCalledTimes(2);
+  expect(f.extract.mock.calls.map((call) => String(call[0])).join("\n")).toContain("turn-1");
+  expect(f.extract.mock.calls.map((call) => String(call[0])).join("\n")).toContain("turn-3");
+  expect(
+    f.propose.mock.calls.flatMap((call) => (call[1] as LearningReviewSource[]).map((item) => item.sourceTurnId)),
+  ).toEqual(["turn-1", "turn-3"]);
+  await f.service().process(run);
+  expect(f.extract).toHaveBeenCalledTimes(2);
+});
 it("reclaims an older oversized-source deferral", async () => {
   const f = fixture(),
     queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true });
@@ -297,8 +317,8 @@ it("reclaims an older oversized-source deferral", async () => {
     assistantText: "Completed",
   });
   expect(await f.service().isReadyToClaim(run)).toBe(true);
-  expect(await f.service().process(run)).toMatchObject({ disposition: "complete", reasonCode: "source_size_limit" });
-  expect(f.extract).not.toHaveBeenCalled();
+  expect(await f.service().process(run)).toMatchObject({ disposition: "complete", candidateIds: ["candidate-1"] });
+  expect(f.extract).toHaveBeenCalledTimes(1);
 });
 it.each(["turn-1", "turn-2"])(
   "discards settled output from a changed %s batch before separately reviewing its valid neighbor",

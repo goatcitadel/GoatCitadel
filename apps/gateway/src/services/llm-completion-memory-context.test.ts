@@ -39,6 +39,25 @@ function buildRequest(sessionId: string): ChatCompletionRequest {
   } as ChatCompletionRequest;
 }
 
+it("says which conversation text the request already carries, so recall doesn't repeat it", async () => {
+  const composeContext = vi.fn().mockResolvedValue(undefined);
+  const host = buildHost({ composeContext, resolveWorkspaceId: () => "workspace-a" });
+  const request = {
+    ...buildRequest("session-1"),
+    messages: [
+      { role: "user", content: "Alpha needs a logo." },
+      { role: "assistant", content: "Noted." },
+      { role: "user", content: [{ type: "text", text: "what did we decide about pricing?" }] },
+    ],
+  } as ChatCompletionRequest;
+  await composeChatCompletionMemoryContext(host, request, request.memory);
+  expect(composeContext.mock.calls[0]![0].textAlreadySent).toEqual([
+    "Alpha needs a logo.",
+    "Noted.",
+    "what did we decide about pricing?",
+  ]);
+});
+
 it("freezes source identities with their dispatch binding and does not claim memory removed by a request hook", async () => {
   const pack = {
     contextId: "context",

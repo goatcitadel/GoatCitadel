@@ -15,7 +15,10 @@ import {
 import { MIGRATED_STORAGE_WARMUP_TIMEOUT_MS, warmMigratedStorage } from "./migrated-storage.test-support.js";
 
 // The chat reader has its own suite. Here it answers per chat, so each test shows which chats and turns are asked about.
-vi.mock("./learned-skill-chat-provenance.js", () => ({ readLearnedSkillChatProvenance: vi.fn() }));
+vi.mock("./learned-skill-chat-provenance.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./learned-skill-chat-provenance.js")>()),
+  readLearnedSkillChatProvenance: vi.fn(),
+}));
 const readChat = vi.mocked(readLearnedSkillChatProvenance);
 const SAFE_CHAT = { privateOperatorChat: true, unattendedSource: false, outsideContent: false };
 
@@ -60,6 +63,17 @@ describe("a skill drafted from finished chats", () => {
     expect(readChat.mock.calls.map(([, input]) => input)).toEqual([
       { workspaceId: "default", sessionId: "chat", turnId: "turn-2" },
     ]);
+  });
+
+  it("checks an answer that a retry or edit replaced, because the draft was written from it too", async () => {
+    readChat.mockImplementation(async (_storage, { turnId }) => ({
+      ...SAFE_CHAT,
+      outsideContent: turnId === "turn-1",
+    }));
+    const f = await backgroundDraft(draftMarkdown(), { firstTurnReplaced: true });
+    const facts = await assessLearnedSkill(f.deps, f.version);
+    expect(facts.assessment.outsideContent).toBe(true);
+    expect(canAutoActivateLearnedSkill(f.version, facts.assessment, facts.envelope, facts.origin).ok).toBe(false);
   });
 
   it("reports what the chat reader found", async () => {

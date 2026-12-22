@@ -1269,6 +1269,9 @@ function MemoryWorkspace({ route, activeWorkspaceName, navigate, activeWorkspace
                       <StatusChip tone="muted">{item.candidateType}</StatusChip>
                     </div>
                     <p>{item.proposedInsight}</p>
+                    {item.promotionEligibility?.replaces ? (
+                      <p>{`Replaces the saved lesson: ${item.promotionEligibility.replaces.insight}`}</p>
+                    ) : null}
                     <span>
                       {formatSourceRefCount(item.sourceRefs.length)}
                       {item.authority === "external_channel" ? " · external channel" : ""}
