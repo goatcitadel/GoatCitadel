@@ -333,6 +333,8 @@ export async function markMutationCommittedFromError(request: FastifyRequest, er
 
 function shouldEnforceMutationIdempotency(request: FastifyRequest): boolean {
   const path = getNormalizedRoutePath(request);
+  // Template search is read-only. POST keeps drafts out of URLs. Never persist a fingerprint of the input.
+  if (request.method === "POST" && path === "/api/v1/prompt-packs/templates/search") return false;
   return path.startsWith("/api/v1/") && path !== GATEWAY_EVENTS_PATH && !isGenericChannelInboundPath(path);
 }
 

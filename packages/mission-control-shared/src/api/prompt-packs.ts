@@ -12,8 +12,11 @@ export async function fetchPromptPackTests(packId: string, limit = 2000): Promis
 }
 
 export async function searchPromptPackTemplates(query: string): Promise<{ items: PromptPackTemplateMatch[] }> {
-  const params = new URLSearchParams({ q: query.slice(0, 256) });
-  return request<{ items: PromptPackTemplateMatch[] }>(`/api/v1/prompt-packs/templates/search?${params}`);
+  // The palette may contain an unsent draft. Request URLs appear in exported diagnostics.
+  return request<{ items: PromptPackTemplateMatch[] }>("/api/v1/prompt-packs/templates/search", {
+    method: "POST",
+    body: JSON.stringify({ q: query.slice(0, 256) }),
+  });
 }
 
 // Optional destination operations retain their public bindings and shared request owner.
