@@ -192,16 +192,26 @@ test("missing manifests can use bounded failure markers without exposing the job
   assert.doesNotMatch(JSON.stringify(data), /private-output/);
 });
 
-test("an independent gate failure is preserved alongside an upstream failure", async () => {
-  const gate = { ...first, id: 5, name: "fast", steps: [{ name: "Verify artifact redaction", conclusion: "failure" }] };
-  const data = await collectReport([run], {
-    attempts: () => ({ missing: [], artifacts: [], failures: [{ job: first }, { job: gate }] }),
-    evidence: async () => ({ gap: "missing or ambiguous artifact" }),
-    readLog: () => "",
+for (const step of ["Verify artifact redaction", "Merge verification manifests"]) {
+  test(`fast retains an independent ${step} failure alongside a failed shard`, async () => {
+    const gate = {
+      ...first,
+      id: 5,
+      name: "fast",
+      steps: [
+        { name: step, conclusion: "failure" },
+        { name: "Enforce upstream job results", conclusion: "failure" },
+      ],
+    };
+    const data = await collectReport([run], {
+      attempts: () => ({ missing: [], artifacts: [], failures: [{ job: first }, { job: gate }] }),
+      evidence: async () => ({ gap: "missing or ambiguous artifact" }),
+      readLog: () => "",
+    });
+    assert.equal(data.rows.length, 2);
+    assert.equal(data.rows[1].step, step);
   });
-  assert.equal(data.rows.length, 2);
-  assert.equal(data.rows[1].step, "Verify artifact redaction");
-});
+}
 
 test("a failing beforeAll retains the file without inventing a test name or timing", () => {
   const files = new Map([

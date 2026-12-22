@@ -70,10 +70,11 @@ export function matchesLedgerEntry(signature, entry) {
     return false;
   }
   if (!entry.scenarioId || entry.scenarioId === "*" || entry.scenarioId !== signature.scenarioId) return false;
+  const disposition = typeof entry.disposition === "string" ? entry.disposition.trim() : "";
   if (
     !["environmental", "fixable", "scenario-drift", "held"].includes(entry.classification) ||
-    !entry.disposition?.trim() ||
-    /^TODO/iu.test(entry.disposition) ||
+    !disposition ||
+    /^TODO/iu.test(disposition) ||
     signature.scenarioId === "unknown" ||
     signature.scenarioId.endsWith(".manifest")
   )

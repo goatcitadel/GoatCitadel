@@ -161,10 +161,12 @@ export function inspectEvidence(files) {
 // Suppress only the exact dependency summaries. A redaction, coverage or other failure
 // in an aggregate job needs its own row even when an upstream test failed too.
 function repeatsUpstream(workflow, job) {
-  const steps = job.steps?.filter((s) => s.conclusion === "failure") ?? [];
+  const steps = job.steps?.filter((s) => ["failure", "timed_out"].includes(s.conclusion)) ?? [];
   if (!steps.length) return false;
   if (workflow === "Verification Fast" && job.name === "fast") {
-    return steps.every((step) => ["Merge verification manifests", "Enforce upstream job results"].includes(step.name));
+    // Merging also validates revision binding and scenario uniqueness. Never infer
+    // that a failed merge is redundant from the presence of a failed shard.
+    return steps.every((step) => step.name === "Enforce upstream job results");
   }
   return (
     workflow === DEFAULT_WORKFLOW &&

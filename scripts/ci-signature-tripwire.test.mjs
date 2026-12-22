@@ -96,6 +96,9 @@ test("wildcards, empty matches and unreviewed drafts never suppress failures", (
     { classification: "unclassified" },
     { classification: " " },
     { disposition: "TODO: classify" },
+    { disposition: " TODO: classify" },
+    { disposition: "\ntodo: triage" },
+    { disposition: 123 },
     { disposition: "" },
   ]) {
     assert.equal(matchesLedgerEntry(exact, { ...LEDGER_ENTRIES[0], ...change }), false);
