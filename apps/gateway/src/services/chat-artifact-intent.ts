@@ -70,7 +70,7 @@ const LEADS_TO_OUTPUT_RE =
 /** Leaves out presentations that are only what the request is about: "an email inviting my team to my presentation". */
 function withoutMentionedPresentations(object: string): string {
   return object
-    .replace(FILLER_RE, "")
+    .replace(FILLER_RE, " ")
     .replace(PARTICULAR_PRESENTATION_RE, (phrase, before: string) => (LEADS_TO_OUTPUT_RE.test(before) ? phrase : " "))
     .replace(FOR_A_PRESENTATION_RE, " ");
 }
