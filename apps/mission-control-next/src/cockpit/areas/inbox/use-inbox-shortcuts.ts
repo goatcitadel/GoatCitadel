@@ -51,8 +51,10 @@ export function useInboxShortcuts({
       // With nothing selected (after a decision) the keys continue from the row that has focus, not the first row.
       const focusedRow = document.activeElement?.closest("[data-inbox-row]")?.getAttribute("data-inbox-row");
       const selectedIndex = orderedItems.findIndex((item) => item.id === selectedId);
-      const currentIndex =
-        selectedIndex >= 0 ? selectedIndex : orderedItems.findIndex((item) => item.id === focusedRow);
+      const focusedIndex = orderedItems.findIndex((item) => item.id === focusedRow);
+      // A decision key belongs to the row being read, even while another one is selected.
+      const preferFocused = focusedIndex >= 0 && (key === "a" || key === "d");
+      const currentIndex = selectedIndex >= 0 && !preferFocused ? selectedIndex : focusedIndex;
       const nextIndex =
         currentIndex < 0
           ? 0

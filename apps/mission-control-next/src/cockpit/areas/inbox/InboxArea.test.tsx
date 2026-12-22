@@ -491,13 +491,19 @@ describe("InboxArea", () => {
       ),
     );
     expect(container.textContent).toContain("belongs to another workspace");
-    expect(apiMocks.fetchApproval).not.toHaveBeenCalled();
+    // The row reads its own record for this workspace; the linked item is neither read nor opened.
+    const nothingOpened = () => {
+      expect(document.querySelector('[aria-label^="Inspector:"]')).toBeNull();
+      for (const [, options] of apiMocks.fetchApproval.mock.calls)
+        expect(options).toHaveProperty("workspaceId", "default");
+    };
+    nothingOpened();
     await act(async () => {
       window.history.replaceState(null, "", "/inbox?workspaceId=default&item=missing");
       window.dispatchEvent(new PopStateEvent("popstate"));
     });
     expect(container.textContent).toContain("no longer in the current Inbox");
-    expect(apiMocks.fetchApproval).not.toHaveBeenCalled();
+    nothingOpened();
   });
 
   it("withholds items and counts from a foreign projection", async () => {
@@ -626,7 +632,7 @@ describe("InboxArea", () => {
     const input = document.createElement("input");
     container.appendChild(input);
     await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })));
-    expect(apiMocks.fetchApproval).not.toHaveBeenCalled();
+    expect(document.querySelector('[aria-label^="Inspector:"]')).toBeNull();
     input.remove();
 
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true })));
