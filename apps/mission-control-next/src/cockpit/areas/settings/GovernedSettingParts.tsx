@@ -1,4 +1,5 @@
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
+import { cn } from "../../lib/cn";
 import { Button } from "../../ui/Button";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { SettingsApprovalDialog } from "./SettingsApprovalDialog";
@@ -82,6 +83,59 @@ export function GovernedSettingDraftState<T extends GovernedSettingValue>({
   );
 }
 
+const NOTICE_TONES = {
+  done: "text-status-done",
+  waiting: "text-status-waiting",
+  failed: "text-status-failed",
+  quiet: "text-fg-secondary",
+} as const;
+
+/** The one announced sentence about a save: a failure is an alert, anything else a status. */
+export function GovernedSettingNoticeLine({
+  notice,
+  className,
+}: {
+  notice: { tone: keyof typeof NOTICE_TONES; message: string };
+  className?: string;
+}) {
+  return (
+    <p
+      role={notice.tone === "failed" ? "alert" : "status"}
+      className={cn("text-sm", NOTICE_TONES[notice.tone], className)}
+    >
+      {notice.message}
+    </p>
+  );
+}
+
+/** While a save's outcome is unknown: check it again, or look at the setting's activity. */
+export function GovernedSettingRecovery<T extends GovernedSettingValue>({
+  governed,
+  label,
+}: {
+  governed: GovernedRuntimeSetting<T>;
+  label: string;
+}) {
+  const { change, draft } = governed;
+  if (!governed.outcomeUncertain) return null;
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3">
+      {!governed.checkingOutcome ? (
+        <Button size="sm" onClick={() => void governed.checkOutcome()}>
+          Check again
+        </Button>
+      ) : null}
+      <NativeOwnerLink
+        href={governed.recoveryHref}
+        scope={[draft.key, change.change?.receipt.planId, change.change?.receipt.revision]}
+        className="inline-block text-sm font-medium text-accent hover:underline"
+      >
+        {label}
+      </NativeOwnerLink>
+    </div>
+  );
+}
+
 /** The submitted change's status, its approval and continuation, the save notice, and recovery after an unknown outcome. */
 export function GovernedSettingChangeStatus<T extends GovernedSettingValue>({
   governed,
@@ -145,12 +199,7 @@ export function GovernedSettingChangeStatus<T extends GovernedSettingValue>({
         </div>
       ) : null}
       {notice && !(confirmed && notice.message.startsWith("Change submitted.")) ? (
-        <p
-          role={notice.tone === "failed" ? "alert" : "status"}
-          className={`mt-3 text-sm ${notice.tone === "failed" ? "text-status-failed" : notice.tone === "waiting" ? "text-status-waiting" : "text-status-done"}`}
-        >
-          {notice.message}
-        </p>
+        <GovernedSettingNoticeLine notice={notice} className="mt-3" />
       ) : null}
       {governed.waiting ? (
         <WaitingSettingsChangeNotice
@@ -160,22 +209,7 @@ export function GovernedSettingChangeStatus<T extends GovernedSettingValue>({
           onCheckAgain={governed.refresh}
         />
       ) : null}
-      {governed.outcomeUncertain ? (
-        <div className="mt-3 flex flex-wrap items-center gap-3">
-          {!governed.checkingOutcome ? (
-            <Button size="sm" onClick={() => void governed.checkOutcome()}>
-              Check again
-            </Button>
-          ) : null}
-          <NativeOwnerLink
-            href={governed.recoveryHref}
-            scope={[draft.key, change.change?.receipt.planId, change.change?.receipt.revision]}
-            className="inline-block text-sm font-medium text-accent hover:underline"
-          >
-            {recoveryLabel}
-          </NativeOwnerLink>
-        </div>
-      ) : null}
+      <GovernedSettingRecovery governed={governed} label={recoveryLabel} />
     </>
   );
 }

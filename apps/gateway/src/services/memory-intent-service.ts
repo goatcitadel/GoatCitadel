@@ -25,7 +25,8 @@ const REPLY_STYLE_WISH =
 /** Facts about the operator that stay true, said in their own words. Each still waits for a save. */
 const LASTING_FACTS: readonly RegExp[] = [
   // A name is capitalized, which tells "Call me Sam" from "Call me when the build finishes".
-  /^(?:[Mm]y\s+name\s+is|[Cc]all\s+me)\s+(?!(?:ASAP|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day)\b)\p{Lu}/u,
+  // June, May and April are names too, so a month only counts as a date when a number follows.
+  /^(?:[Mm]y\s+name\s+is|[Cc]all\s+me)\s+(?!(?:ASAP|Today|Tonight|Tomorrow|(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day|Feb|Sept?|Oct|Nov|Dec)\b|(?:Jan(?:uary)?|February|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|(?:Septem|Octo|Novem|Decem)ber|Mon|Tues?|Wed|Thu(?:rs?)?|Fri|Sat|Sun)\.?\s+(?:(?:the|at|before|after|around)\s+)?\d)\p{Lu}/u,
   /^i(?:\s+am|['’]m)\s+(?:an?\s+(?!(?:bit|little|lot|tad|few|couple|minute|hour|day|week|month|step)\b)|allergic\s+to\s|(?:vegan|vegetarian|diabetic|colou?r[\s-]?blind|deaf|blind|left-handed)\b)/iu,
   /^i\s+(?:live\s+in|work\s+(?:at|as|for|in))\s/iu,
   /^(?:i|we)\s+(?:(?:always|only|never)\s+use\s|use\s.+(?:,\s*not|\sinstead\s+of|\srather\s+than)\s)/iu,

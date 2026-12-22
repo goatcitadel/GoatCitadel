@@ -26,6 +26,10 @@ describe("cockpit settings index", () => {
         found.map((entry) => entry.section),
         query,
       ).toContain("runtime");
+      expect(
+        found.map((entry) => entry.label),
+        query,
+      ).toContain("Voice");
     }
   });
   it("finds the model reasoning switch on Models by reasoning or thinking", () => {
@@ -43,6 +47,8 @@ describe("cockpit settings index", () => {
     expect(pages.every((page) => page.entries.length > 0)).toBe(true);
     // Every grouped section stays, except the four Connections sections that moved out of Settings.
     const moved = new Set(["channels", "integrations", "mcp", "web-search"]);
+    // Safety's tools section and Advanced's runtime section are three short sections each.
+    const split = new Set(["tools", "runtime"]);
     expect(pages.flatMap((page) => page.entries)).toHaveLength(
       (RAIL_GROUPS.settings ?? []).reduce(
         (total, group) =>
@@ -54,17 +60,22 @@ describe("cockpit settings index", () => {
                 (RAIL_ITEMS.settings.find((item) => item.section === section) ??
                   RAIL_ITEMS.library.find((item) => item.section === section))!,
               ),
-          ).length,
+          ).length +
+          2 * group.sections.filter((section) => split.has(section)).length,
         0,
       ),
     );
     expect(pages.flatMap((page) => page.entries).some((entry) => moved.has(entry.section))).toBe(false);
-    // Capability packs were retired; Advanced keeps only the managed runtime.
+    // Capability packs were retired; Advanced keeps only the runtime section, as three short ones.
     expect(
       buildSettingsIndex()
         .find((page) => page.id === "advanced")
-        ?.entries.map((entry) => [entry.section, entry.href, entry.discoverable]),
-    ).toEqual([["runtime", "/settings/advanced#managed-runtime", true]]);
+        ?.entries.map((entry) => [entry.section, entry.subsection, entry.href, entry.discoverable]),
+    ).toEqual([
+      ["runtime", "features", "/settings/advanced#feature-switches", true],
+      ["runtime", "voice", "/settings/advanced#voice-runtime", true],
+      ["runtime", "server", "/settings/advanced#managed-runtime", true],
+    ]);
     expect(pages.flatMap((page) => page.entries).find((entry) => entry.section === "providers")).toMatchObject({
       href: "/settings/models#providers",
       completeNative: true,
@@ -107,7 +118,7 @@ describe("cockpit settings index", () => {
       searchSettingsPages(pages, "scoped allow")
         .flatMap((page) => page.entries)
         .map((entry) => entry.label),
-    ).toEqual(["Tools"]);
+    ).toEqual(["Tool rules"]);
   });
 
   it("distinguishes the budget preference from the automatic background cap in search", () => {
@@ -140,10 +151,10 @@ describe("cockpit settings index", () => {
     ["select activate chat", "Permissions"],
     ["signing", "Hooks"],
     ["basic password", "Access & devices"],
-    ["voice transcription", "Runtime configuration"],
-    ["write root", "Tools"],
-    ["temp cleanup", "Tools"],
-    ["fs.delete", "Tools"],
+    ["voice transcription", "Voice"],
+    ["write root", "Errands and files"],
+    ["temp cleanup", "Errands and files"],
+    ["fs.delete", "Errands and files"],
   ])("finds actual control terms %s on their native Cockpit owner", (term, label) => {
     const entries = searchSettingsPages(buildSettingsIndex(), term).flatMap((page) => page.entries);
     expect(entries.find((entry) => entry.label === label)?.href).toMatch(/^\/settings\/[a-z-]+(#[a-z-]+)?$/u);
@@ -178,7 +189,7 @@ describe("cold Settings destination projection", () => {
       "Advanced",
     ]);
     // Four sections moved out with Connections, and Capability packs were retired.
-    expect(destinations.flatMap((page) => page.entries)).toHaveLength(discovery ? 20 : 22);
+    expect(destinations.flatMap((page) => page.entries)).toHaveLength(discovery ? 24 : 26);
     expect(
       fullPages.map((page) => ({
         ...page,

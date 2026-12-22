@@ -65,6 +65,28 @@ afterEach(() => {
 });
 
 describe("cockpit Browser errands setting", () => {
+  it("leads back to the Safety page while a save's outcome is unknown", async () => {
+    window.history.replaceState(null, "", "/settings/tools?shell=cockpit&workspaceId=a#browser-errands");
+    api.fetchSettings.mockResolvedValue(settingsAt(2, false));
+    api.patchSettings.mockRejectedValue(new Error("Failed to fetch"));
+    const { container, unmount } = await mount();
+    const recovery = () =>
+      [...container.querySelectorAll("a")].find((link) => link.textContent?.includes("Inspect Browser errands"));
+    try {
+      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await act(async () => checkbox(container).click());
+      await act(async () =>
+        [...container.querySelectorAll("button")].find((entry) => entry.textContent === "Save setting")!.click(),
+      );
+      await vi.waitFor(() => expect(recovery()).toBeDefined());
+      expect(recovery()!.getAttribute("href")).toContain("/settings/safety?workspaceId=a");
+      expect(recovery()!.getAttribute("href")).toContain("#browser-errands");
+    } finally {
+      unmount();
+      window.history.replaceState(null, "", "/");
+    }
+  });
+
   it("shows the shared description and the Web access note", async () => {
     api.fetchSettings.mockResolvedValue(settingsAt(2, false));
     const { container, unmount } = await mount();

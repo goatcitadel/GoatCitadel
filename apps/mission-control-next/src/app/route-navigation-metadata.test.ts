@@ -32,7 +32,11 @@ describe("compact navigation metadata", () => {
   );
 
   it("keeps all Settings page and section addresses without pulling discovery policy into routing", () => {
-    const slim = ({ section, href }: { section: string; href: string }) => ({ section, href });
+    const slim = ({ section, subsection, href }: { section: string; subsection?: string; href: string }) => ({
+      section,
+      ...(subsection ? { subsection } : {}),
+      href,
+    });
     expect(buildSettingsRouteHomes()).toEqual(
       buildSettingsDestinations().map((page) => ({ id: page.id, label: page.label, entries: page.entries.map(slim) })),
     );

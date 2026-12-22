@@ -23,7 +23,7 @@
 // "buy the item from <fixture url>". Expect the approval to arrive there at once with "GoatCitadel wants to: ..." and
 // "Page: ...", the screenshot in a private conversation only, and buttons (Telegram webhook mode, Discord bot mode)
 // or whole-message APPROVE / DENY / STOP replies elsewhere. Then start one at the PC and leave it unanswered for 30
-// seconds: it should also reach the conversation picked in Settings > Tools and the phone.
+// seconds: it should also reach the conversation picked in Settings > Safety > Errands and files and the phone.
 import { randomUUID } from "node:crypto";
 import http from "node:http";
 
@@ -137,7 +137,7 @@ async function driveErrand() {
   console.log(
     "Watch the errand window. For 'buy', approve \"Place your order\" in the window; for 'decline', answer Not now in Chat.\n" +
       "For 'signin', the banner should read \"Sign in, then press Hand back\".\n" +
-      "Requires: Settings > Tools > Browser errands ON, Chat Web access ON, and a logged-in model provider.\n",
+      "Requires: Settings > Safety > Errands and files > Browser errands ON, Chat Web access ON, and a logged-in model provider.\n",
   );
 
   const session = await api("/api/v1/chat/sessions", {

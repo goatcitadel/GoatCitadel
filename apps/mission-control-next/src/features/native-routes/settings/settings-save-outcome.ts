@@ -1,4 +1,9 @@
-import { CHANGE_PLAN_STATUSES, changePlanPhaseForStatus, type ChangePlanRecord } from "@goatcitadel/contracts";
+import {
+  CHANGE_PLAN_STATUSES,
+  changePlanPhaseForStatus,
+  type ChangePlanRecord,
+  type ChangePlanStatus,
+} from "@goatcitadel/contracts";
 import { fetchChangePlan, fetchChangePlans, isApiRequestError } from "@goatcitadel/mission-control-shared/api/client";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { withFreshReads } from "@goatcitadel/mission-control-shared/api/fresh-reads";
@@ -80,7 +85,7 @@ export type WaitingSettingsNotice = WaitingSettingsChange | { planId: string; un
 /** What a look at a named plan found: still open, finished, not a Settings change, or not readable. */
 export type WaitingLookup =
   | { kind: "open"; change: WaitingSettingsChange }
-  | { kind: "finished" }
+  | { kind: "finished"; status: ChangePlanStatus }
   | { kind: "foreign" }
   | { kind: "unreadable" };
 
@@ -125,7 +130,7 @@ export async function findWaitingSettingsChange(planId: string): Promise<Waiting
     return { kind: "unreadable" };
   }
   if (!isSettingsPlan(plan)) return { kind: "foreign" };
-  if (isTerminal(plan)) return { kind: "finished" };
+  if (isTerminal(plan)) return { kind: "finished", status: plan.status };
   return { kind: "open", change: describeWaiting(plan) };
 }
 

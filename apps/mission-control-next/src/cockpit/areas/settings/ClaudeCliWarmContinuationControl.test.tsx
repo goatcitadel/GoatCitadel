@@ -13,9 +13,11 @@ import {
 } from "../../../features/native-routes/settings/llama-setup.test-support";
 
 const api = vi.hoisted(() => ({ fetchSettings: vi.fn(), patchSettings: vi.fn(), fetchChangePlan: vi.fn() }));
-// The in-place approval dialog reads its approval; these tests cover the save, so the read never settles.
+// The approval can't be read in these tests, so the row keeps its Inbox link instead of opening the dialog.
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
-  fetchApproval: () => new Promise(() => undefined),
+  fetchApproval: async () => {
+    throw new Error("offline");
+  },
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
   fetchSettings: api.fetchSettings,
@@ -57,14 +59,18 @@ async function mount() {
   return { container, unmount };
 }
 
-function checkbox(container: HTMLElement) {
-  return container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-}
+const toggle = (container: HTMLElement) => container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+const position = (container: HTMLElement) => toggle(container)?.getAttribute("aria-checked");
+const describedBy = (container: HTMLElement) =>
+  toggle(container)
+    .getAttribute("aria-describedby")!
+    .split(" ")
+    .map((id) => document.getElementById(id));
+const locked = (container: HTMLElement) => toggle(container).getAttribute("aria-disabled") === "true";
 
-async function toggleAndSave(container: HTMLElement) {
-  await act(async () => checkbox(container).click());
+async function flip(container: HTMLElement) {
   await act(async () => {
-    [...container.querySelectorAll("button")].find((item) => item.textContent === "Save setting")!.click();
+    toggle(container).click();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
 }
@@ -80,12 +86,12 @@ describe("cockpit Claude Code CLI warm continuation setting", () => {
     api.fetchSettings.mockResolvedValue(settingsAt(2, { bridge: true, warm: false }));
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
+      await vi.waitFor(() => expect(position(container)).toBe("false"));
       expect(container.textContent).toContain(COPY);
       expect(container.textContent).toContain("Experimental and on by default.");
       expect(container.textContent).toContain("Turn it off to start a new Claude Code process for every tool step.");
-      expect(checkbox(container).checked).toBe(false);
-      expect(checkbox(container).disabled).toBe(false);
+      expect(position(container)).toBe("false");
+      expect(toggle(container).disabled).toBe(false);
       expect(container.textContent).not.toContain("Unsaved draft");
     } finally {
       unmount();
@@ -96,13 +102,14 @@ describe("cockpit Claude Code CLI warm continuation setting", () => {
     api.fetchSettings.mockResolvedValue(settingsAt(2, { bridge: false, warm: false }));
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
-      expect(checkbox(container).disabled).toBe(true);
-      const note = document.getElementById(checkbox(container).getAttribute("aria-describedby")!)!;
-      expect(note.textContent).toContain("Turn on “Let the Claude Code CLI use GoatCitadel tools” first.");
+      await vi.waitFor(() => expect(position(container)).toBe("false"));
+      expect(toggle(container).disabled).toBe(true);
+      const note = document.getElementById("claude-cli-warm-continuation-note")!;
+      expect(describedBy(container).some((part) => part?.contains(note))).toBe(true);
+      expect(note.textContent).toContain("Turn on “Claude Code CLI: let it use GoatCitadel tools” first.");
       expect(container.textContent).toContain(COPY);
-      await act(async () => checkbox(container).click());
-      expect(checkbox(container).checked).toBe(false);
+      await flip(container);
+      expect(position(container)).toBe("false");
       expect(api.patchSettings).not.toHaveBeenCalled();
     } finally {
       unmount();
@@ -138,17 +145,18 @@ describe("cockpit Claude Code CLI warm continuation setting", () => {
     api.fetchChangePlan.mockResolvedValue(canonical);
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: On"));
-      expect(checkbox(container).checked).toBe(true);
-      expect(checkbox(container).disabled).toBe(false);
-      const note = document.getElementById(checkbox(container).getAttribute("aria-describedby")!)!;
-      expect(note.textContent).toContain("Turn on “Let the Claude Code CLI use GoatCitadel tools” first.");
-      await toggleAndSave(container);
+      await vi.waitFor(() => expect(position(container)).toBe("true"));
+      expect(position(container)).toBe("true");
+      expect(toggle(container).disabled).toBe(false);
+      const note = document.getElementById("claude-cli-warm-continuation-note")!;
+      expect(describedBy(container).some((part) => part?.contains(note))).toBe(true);
+      expect(note.textContent).toContain("Turn on “Claude Code CLI: let it use GoatCitadel tools” first.");
+      await flip(container);
       expect(api.patchSettings).toHaveBeenLastCalledWith({
         expectedRevision: 2,
         features: { claudeCliWarmContinuationEnabled: false },
       });
-      expect(container.textContent).toContain("Approval required");
+      expect(container.textContent).toContain("Waiting for your approval");
     } finally {
       unmount();
     }
@@ -184,16 +192,16 @@ describe("cockpit Claude Code CLI warm continuation setting", () => {
     api.fetchChangePlan.mockResolvedValue(canonical);
     const { container, unmount } = await mount();
     try {
-      await vi.waitFor(() => expect(container.textContent).toContain("Current: Off"));
-      await toggleAndSave(container);
+      await vi.waitFor(() => expect(position(container)).toBe("false"));
+      await flip(container);
       expect(api.patchSettings).toHaveBeenLastCalledWith({
         expectedRevision: 2,
         features: { claudeCliWarmContinuationEnabled: true },
       });
-      expect(container.textContent).toContain("Approval required");
-      expect(container.textContent).toContain("draft remains unsaved");
-      expect(container.textContent).not.toContain("Setting saved.");
-      expect(checkbox(container).disabled).toBe(true);
+      expect(container.textContent).toContain("Waiting for your approval");
+      expect(position(container)).toBe("true");
+      expect(container.textContent).not.toContain("Turned on.");
+      expect(locked(container)).toBe(true);
       let link!: HTMLAnchorElement;
       await vi.waitFor(() => {
         link = container.querySelector<HTMLAnchorElement>('a[href^="/inbox?"]')!;
@@ -214,8 +222,7 @@ describe("cockpit Claude Code CLI warm continuation setting", () => {
     const { container, unmount } = await mount();
     try {
       await vi.waitFor(() => expect(container.textContent).toContain("GoatCitadel did not report this setting"));
-      expect(container.textContent).not.toContain("Current: Off");
-      expect(container.querySelector('input[type="checkbox"]')).toBeNull();
+      expect(container.querySelector('[role="switch"]')).toBeNull();
       expect(api.patchSettings).not.toHaveBeenCalled();
     } finally {
       unmount();

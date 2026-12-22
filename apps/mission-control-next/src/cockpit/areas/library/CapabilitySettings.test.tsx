@@ -109,11 +109,11 @@ describe("Library skill state requests", () => {
   it("opens native tool controls in the current document and preserves scope", async () => {
     renderSettings(vi.fn(), { ...item, capabilityId: "tool:shell.run", kind: "tool", toolName: "shell.run" });
     const link = container.querySelector<HTMLAnchorElement>("a")!;
-    expect(link.getAttribute("href")).toBe("/settings/safety?shell=cockpit#approval-mode");
+    expect(link.getAttribute("href")).toBe("/settings/safety?shell=cockpit#tool-grants");
     const documentBefore = window.document;
     await act(async () => link.click());
     expect(window.location.pathname + window.location.search + window.location.hash).toBe(
-      "/settings/safety?shell=cockpit#approval-mode",
+      "/settings/safety?shell=cockpit#tool-grants",
     );
     expect(window.document).toBe(documentBefore);
     expect(scope).toEqual({ activeWorkspaceId: "workspace-a", activeCitadelId: "citadel-a" });
