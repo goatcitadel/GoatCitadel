@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ErrandOperatorPointerEvent } from "@goatcitadel/policy-engine";
+import { ErrandPointerStillDownError, type ErrandOperatorPointerEvent } from "@goatcitadel/policy-engine";
 import {
   ERRAND_REMOTE_END_WAIT_MS,
   ERRAND_REMOTE_HOLD_CONTACT_MS,
@@ -389,6 +389,75 @@ describe("ErrandRemotePointer", () => {
       timers: fakeTimers(),
     });
     await expect(broken.apply({ type: "down", x: 1, y: 1 })).rejects.toThrow("browser gone");
+  });
+
+  it.each(["down", "tap"] as const)(
+    "keeps a failed %s whose button may still be down, and retries the release on its own",
+    async (type) => {
+      const sent: string[] = [];
+      const timers = fakeTimers();
+      const pointer = new ErrandRemotePointer({
+        relay: async (event) => {
+          sent.push(event.type);
+          if (event.type === "down") throw new ErrandPointerStillDownError();
+        },
+        timers,
+      });
+      await expect(pointer.apply({ type, x: 1, y: 1 })).rejects.toBeInstanceOf(ErrandPointerStillDownError);
+      expect(pointer.isPressed()).toBe(true);
+      expect(await pointer.apply({ type: "down", x: 2, y: 2 })).toEqual({
+        status: "refused",
+        reason: "already_pressed",
+      });
+      timers.advance(ERRAND_REMOTE_HOLD_CONTACT_MS);
+      await settle();
+      expect(sent).toEqual(["down", "up"]);
+      expect(pointer.isPressed()).toBe(false);
+    },
+  );
+
+  it("never drags with a failed press: a move only lets go of it", async () => {
+    const sent: string[] = [];
+    const pointer = new ErrandRemotePointer({
+      relay: async (event) => {
+        sent.push(event.type);
+        if (event.type === "down") throw new ErrandPointerStillDownError();
+      },
+      timers: fakeTimers(),
+    });
+    await expect(pointer.apply({ type: "down", x: 1, y: 1 })).rejects.toThrow();
+    expect(await pointer.apply({ type: "move", x: 9, y: 9 })).toEqual({ status: "refused", reason: "not_pressed" });
+    expect(sent).toEqual(["down", "up"]);
+  });
+
+  it("lets go of a failed press where it was made, even when the operator lets go elsewhere", async () => {
+    const sent: ErrandOperatorPointerEvent[] = [];
+    const pointer = new ErrandRemotePointer({
+      relay: async (event) => {
+        sent.push(event);
+        if (event.type === "down") throw new ErrandPointerStillDownError();
+      },
+      timers: fakeTimers(),
+    });
+    await expect(pointer.apply({ type: "down", x: 1, y: 1 })).rejects.toThrow();
+    expect(await pointer.apply({ type: "up", x: 9, y: 9 })).toMatchObject({ status: "accepted" });
+    expect(sent.at(-1)).toEqual({ type: "up", x: 1, y: 1 });
+  });
+
+  it("reports a failed press as not let go when the pause ends and it still cannot be released", async () => {
+    let paused = true;
+    const pointer = new ErrandRemotePointer({
+      relay: async (event) => {
+        // The pause ends while the press is failing: the refusal must not hide the held button.
+        paused = false;
+        throw event.type === "down" ? new ErrandPointerStillDownError() : new Error("up failed");
+      },
+      stillAllowed: () => paused,
+      timers: fakeTimers(),
+    });
+    expect(await pointer.apply({ type: "down", x: 1, y: 1 })).toEqual({ status: "refused", reason: "ended" });
+    // False tells the caller to close the errand's window.
+    await expect(pointer.end()).resolves.toBe(false);
   });
 
   it("does not wait on stalled input to end: it gives up after the bound and reports the press as not let go", async () => {

@@ -71,7 +71,8 @@ export interface ErrandBrowserSession extends ErrandSurfaceSession {
    * dispatch for a press or move, so one that waited behind other input never lands after the pause ended; a release
    * always goes through, even once the network proxy has closed, so a held button is never left down. A drag and the
    * release go to the page that took the press: a drag after another page took over is refused, and the release still
-   * lets go on the pressed page.
+   * lets go on the pressed page. A press that fails is let go at once; if that fails too, it rejects with
+   * `ErrandPointerStillDownError` and the caller must send a release later.
    */
   relayOperatorPointer?(event: ErrandOperatorPointerEvent, stillAllowed?: () => boolean): Promise<void>;
 }
@@ -81,6 +82,17 @@ export interface ErrandOperatorPointerEvent {
   type: "down" | "move" | "up";
   x: number;
   y: number;
+}
+
+/**
+ * A relayed press failed and so did the release that follows it, so the page may still hold the button down. The browser
+ * remembers the page that took the press; the caller must keep trying a release, or close the browser.
+ */
+export class ErrandPointerStillDownError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super("The press failed and could not be let go. The mouse button may still be down.", options);
+    this.name = "ErrandPointerStillDownError";
+  }
 }
 
 /** The managed browser also exposes its Playwright page for inspection by its callers. */
@@ -560,8 +572,13 @@ async function createErrandBrowser(
         try {
           await page.mouse.down();
         } catch (error) {
-          // A press that failed may still have reached the page, and the Gateway never records it: let go here at once.
-          await page.mouse.up().catch(() => undefined);
+          // A press that failed may still have reached the page, so let go here at once.
+          // If that fails too, keep the page that may still hold the button, so a later release goes there.
+          try {
+            await page.mouse.up();
+          } catch {
+            throw new ErrandPointerStillDownError({ cause: error });
+          }
           pressedPage = undefined;
           pressedRevision = undefined;
           throw error;
