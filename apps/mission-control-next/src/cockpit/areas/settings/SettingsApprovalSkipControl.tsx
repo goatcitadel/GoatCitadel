@@ -58,6 +58,7 @@ export function SettingsApprovalSkipControl() {
   return (
     <section
       id={SETTINGS_APPROVAL_SKIP_ANCHOR}
+      tabIndex={-1}
       aria-labelledby="settings-approval-skip-title"
       className="mt-4 border-t border-line-subtle pt-4"
     >

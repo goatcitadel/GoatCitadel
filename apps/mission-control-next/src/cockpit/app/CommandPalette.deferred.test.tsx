@@ -112,6 +112,8 @@ const review = () =>
   [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find(
     (node) => document.getElementById(node.getAttribute("aria-labelledby") ?? "")?.textContent === "Reload app?",
   );
+/** The palette's code is evaluated again for every test, which takes longer than the default second on a busy machine. */
+const shown = () => vi.waitFor(() => expect(sdk()).not.toBeNull(), { timeout: 10_000 });
 function render(open = true, close = vi.fn()) {
   root.render(
     <>
@@ -122,7 +124,7 @@ function render(open = true, close = vi.fn()) {
 }
 async function ready(held: ReturnType<typeof deferred>) {
   await act(async () => held.resolve());
-  await vi.waitFor(() => expect(sdk()).not.toBeNull());
+  await shown();
 }
 function type(node: HTMLInputElement, value: string) {
   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(node, value);
@@ -202,7 +204,7 @@ it("keeps the actual pending input through composition even when its real module
   await act(async () =>
     old.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "composed query" })),
   );
-  await vi.waitFor(() => expect(sdk()).not.toBeNull());
+  await shown();
   expect(sdk()?.value).toBe("composed query");
   expect(document.activeElement).toBe(sdk());
   expect(controls.create).not.toHaveBeenCalled();
@@ -233,7 +235,7 @@ it("keeps pending input across the pointerup microtask checkpoint, then releases
   } finally {
     vi.useRealTimers();
   }
-  await vi.waitFor(() => expect(sdk()).not.toBeNull());
+  await shown();
   expect(sdk()?.value).toBe("selected query");
   expect(sdk()?.selectionStart).toBe(3);
   expect(sdk()?.selectionEnd).toBe(10);
@@ -287,7 +289,7 @@ it("keeps one current created-conversation click through load between down and u
   await act(async () => button.dispatchEvent(new PointerEvent("pointerup", { button: 0, bubbles: true })));
   expect(button.isConnected).toBe(true);
   await act(async () => button.click());
-  await vi.waitFor(() => expect(sdk()).not.toBeNull());
+  await shown();
   expect(close).toHaveBeenCalledExactlyOnceWith(false);
   expect(controls.navigate).toHaveBeenCalledExactlyOnceWith("/chat?shell=cockpit&sessionId=created-session");
   expect(controls.create).not.toHaveBeenCalled();
@@ -332,7 +334,7 @@ it("does not reopen a closed palette after late code and retains its original un
   await act(async () => held.resolve());
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   await act(async () => render());
-  await vi.waitFor(() => expect(sdk()).not.toBeNull());
+  await shown();
   expect(document.body.textContent).toContain("Creation outcome is unconfirmed");
   expect(controls.create).not.toHaveBeenCalled();
 });

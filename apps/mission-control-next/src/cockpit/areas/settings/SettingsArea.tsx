@@ -1,4 +1,4 @@
-import { Suspense, useMemo } from "react";
+import { Suspense } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, RefreshCw, Search } from "lucide-react";
 import { fetchOnboardingState } from "@goatcitadel/mission-control-shared/api/client";
@@ -15,13 +15,13 @@ import { isModifiedClick } from "../../lib/modified-click";
 import {
   buildSettingsIndex,
   hasSettingsDestination,
-  searchSettingsPages,
   settingsControlTab,
   settingsEntryKey,
   type SettingsIndexEntry,
 } from "./settings-index";
 import { SettingsSectionTabs, selectedSettingsSection, useSettingsSectionHash } from "./SettingsSectionTabs";
-import { useSettingsSearch } from "./use-settings-search";
+import { SettingsSearchResults } from "./SettingsSearchResults";
+import { revealSetting, useSettingsSearch } from "./use-settings-search";
 import { FirstRunArea, preloadSettingsSection } from "./settings-controls";
 import { SettingsSectionControls } from "./SettingsSectionControls";
 import { isFeatureSwitchHash } from "./feature-switches";
@@ -45,6 +45,11 @@ function namesControlInTab(anchor: string) {
   return settingsControlTab(anchor) !== undefined && !TAB_ADDRESSES.has(anchor);
 }
 
+/** Whether opening a link again should scroll to what it names. The Features tab scrolls to its switches by itself, once. */
+function namesSetting(anchor: string) {
+  return namesControlInTab(anchor) || (isFeatureSwitchHash(anchor) && !TAB_ADDRESSES.has(anchor));
+}
+
 /** Warm a Settings page's first section when the pointer or focus reaches its tab in the area header. */
 function preloadPageTab(target: EventTarget) {
   const href = target instanceof Element ? target.closest("a")?.getAttribute("href") : null;
@@ -61,14 +66,13 @@ export function SettingsArea() {
   const locationHash = useSettingsSectionHash();
   // The update badge and Ops › Health link `/settings/general#updates`; the card itself is `#application-updates`.
   const hash = locationHash === "updates" ? "application-updates" : locationHash;
-  const [query, setQuery] = useSettingsSearch(pathname, search, hash, namesControlInTab(hash));
+  const [query, setQuery] = useSettingsSearch(pathname, search, hash, namesSetting(hash));
   const page =
     PAGES.find((item) => item.id === rest[0]) ??
     PAGES.find((item) => item.entries.some((entry) => entry.section === rest[0])) ??
     PAGES[0]!;
   const selectedId = page.id;
   const selectedSection = selectedSettingsSection(page, rest[0], hash);
-  const searched = useMemo(() => searchSettingsPages(DISCOVERABLE_PAGES, query), [query]);
   const searching = Boolean(query.trim());
   const queryClient = useQueryClient();
   // Get started stays in the header only until the first answer is verified (ST-N05); unknown progress keeps it.
@@ -78,6 +82,11 @@ export function SettingsArea() {
   const goTo = (href: string) => {
     setQuery("");
     navigate(href);
+  };
+  const openDestination = (href: string) => {
+    goTo(href);
+    const anchor = href.split("#")[1] ?? "";
+    if (namesSetting(anchor)) revealSetting(anchor);
   };
   const openSection = (entry: SettingsIndexEntry) => {
     const url = new URL(window.location.href);
@@ -118,7 +127,7 @@ export function SettingsArea() {
         >
           <AreaHeader
             title={searching ? "Settings" : page.label}
-            description={searching ? "Choose a result to open that setting." : page.description}
+            description={searching ? "Choose a result to open it." : page.description}
             actions={
               <>
                 <label className="relative flex w-full min-w-0 items-center sm:w-64">
@@ -167,9 +176,6 @@ export function SettingsArea() {
           />
         ) : (
           <>
-            {searching && searched.length === 0 ? (
-              <EmptyState title="No matching settings" description="Try a different name or topic." />
-            ) : null}
             <section
               key={JSON.stringify([page.id, activeCitadelId, activeWorkspaceId])}
               hidden={searching}
@@ -187,23 +193,14 @@ export function SettingsArea() {
                       citadelId={activeCitadelId ?? ""}
                       workspaceId={activeWorkspaceId ?? ""}
                     />
-                    {!entry.completeNative ? <SettingsDestinations entries={[entry]} onNavigate={goTo} /> : null}
+                    {!entry.completeNative ? (
+                      <SettingsDestinations entries={[entry]} onNavigate={openDestination} />
+                    ) : null}
                   </>
                 )}
               </SettingsSectionTabs>
             </section>
-            {searching
-              ? searched.map((result) => (
-                  <section
-                    key={result.id}
-                    aria-label={`${result.label} search results`}
-                    className="min-w-0 border-t border-line-subtle pt-4 first:border-t-0 first:pt-0"
-                  >
-                    <h2 className="font-display text-lg font-semibold text-fg">{result.label}</h2>
-                    <SettingsDestinations entries={result.entries} onNavigate={goTo} />
-                  </section>
-                ))
-              : null}
+            {searching ? <SettingsSearchResults query={query} onOpen={openDestination} /> : null}
           </>
         )}
       </section>
@@ -232,9 +229,6 @@ function SettingsDestinations({
               if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
               event.preventDefault();
               onNavigate(entry.href);
-              const anchor = entry.href.split("#")[1] ?? "";
-              if (namesControlInTab(anchor))
-                requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView?.({ block: "start" }));
             }}
           >
             <SettingsDestinationContent entry={entry} />
