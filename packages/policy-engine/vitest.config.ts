@@ -9,6 +9,19 @@ const browserSuites = [
   "src/errand-browser/errand-overlay.test.ts",
 ];
 
+// Prime Storage's validated schema for real on-disk fixtures before their existing
+// setup hooks. Each fixture retains its own database, audit and transcript directory.
+const sqliteSuites = [
+  "src/engine.code-mode-request.test.ts",
+  "src/engine.matrix-grant-hosts.test.ts",
+  "src/engine.ntfy-grant-hosts.test.ts",
+  "src/firecrawl-endpoint.test.ts",
+  "src/mcp-named-policy.test.ts",
+  "src/mesh-named-policy.test.ts",
+  "src/own-delivery.test.ts",
+  "src/tool-group-policy.test.ts",
+];
+
 export default defineConfig({
   test: {
     maxWorkers: resolveLocalTestMaxWorkers(),
@@ -20,7 +33,21 @@ export default defineConfig({
       })),
       {
         extends: true,
-        test: { name: "policy", exclude: browserSuites, sequence: { groupOrder: browserSuites.length } },
+        test: {
+          name: "policy-sqlite",
+          include: sqliteSuites,
+          sequence: { groupOrder: browserSuites.length },
+          env: { GOATCITADEL_SQLITE_SCHEMA_TEMPLATE: process.env.GOATCITADEL_SQLITE_SCHEMA_TEMPLATE ?? "1" },
+          setupFiles: ["./vitest.sqlite-setup.ts"],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: "policy",
+          exclude: [...browserSuites, ...sqliteSuites],
+          sequence: { groupOrder: browserSuites.length },
+        },
       },
     ],
   },
