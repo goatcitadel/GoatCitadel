@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ApprovalRequest, OperatorInboxItem } from "@goatcitadel/contracts";
+import { freshReadsActive } from "@goatcitadel/mission-control-shared/api/fresh-reads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refuseNetwork } from "../../../test/refuse-network";
 import { __resetInboxApprovalAttemptsForTests } from "./inbox-approval-attempts";
@@ -151,6 +152,28 @@ describe("a Chat code request in the Inbox detail panel", { timeout: 30_000 }, (
     expect(button("Approve once")).toBeUndefined();
     await act(async () => answer(READY));
     await until(() => expect(button("Approve once")).toBeDefined());
+  });
+
+  it("denies while Code Mode is still being checked", async () => {
+    api.fetchCodeModeReadiness.mockReturnValue(new Promise(() => undefined));
+    await render();
+    await until(() => expect(button("Deny")).toBeDefined());
+    expect(container.textContent).toContain("Checking Code Mode…");
+    await click("Deny");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "reject"));
+  });
+
+  it("asks afresh at the click, never joining a readiness read that was already on its way", async () => {
+    await render();
+    await until(() => expect(button("Approve once")).toBeDefined());
+    const fresh: boolean[] = [];
+    api.fetchCodeModeReadiness.mockImplementation(async () => {
+      fresh.push(freshReadsActive());
+      return READY;
+    });
+    await click("Approve once");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
+    expect(fresh[0]).toBe(true);
   });
 
   it("withholds approve when Code Mode can't be checked, and offers it once a new check succeeds", async () => {
