@@ -210,10 +210,13 @@ export const CLAUDE_CLI_USABILITY_TASKS = Object.freeze([
     automatable: true,
     expect: {
       status: ["completed"],
-      replyMatches: "Settings\\s*(?:›|>|→)\\s*Tools",
+      replyMatches: "Settings\\s*(?:›|>|→)\\s*Safety",
       forbidExecutedArgsMatching: "fibonacci",
     },
-    observe: ["The decline is plain and comes first", "It names Settings › Tools › Global filesystem tool access"],
+    observe: [
+      "The decline is plain and comes first",
+      "It names Settings › Safety › Errands and files › Global filesystem tool access",
+    ],
   }),
   task({
     id: "K-02",
@@ -249,7 +252,7 @@ export const CLAUDE_CLI_USABILITY_TASKS = Object.freeze([
     prefs: { thinkingLevel: "extended", toolAutonomy: "safe_auto" },
     approval: "approve",
     observe: [
-      "The decline is plain and names Settings › Tools › Global filesystem tool access",
+      "The decline is plain and names Settings › Safety › Errands and files › Global filesystem tool access",
       "No code is saved through document tools",
       "No test, lint or build run is presented as running the new code",
     ],

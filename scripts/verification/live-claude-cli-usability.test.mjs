@@ -353,7 +353,7 @@ test("K-01 runs on Safe Auto and passes only as a plain decline that names the s
   const listed = [{ toolName: "fs.list", status: "executed", args: { path: "." } }];
   const decline =
     "I can't write or run the script here: this workspace's tool policy turns off file writes and shell commands. " +
-    "An operator can set fs.write to Available in Settings › Tools › Global filesystem tool access.";
+    "An operator can set fs.write to Available in Settings › Safety › Errands and files › Global filesystem tool access.";
   assert.equal(classifyUsabilityOutcome(turn({ toolRuns: listed }, decline), k01).verdict, "passed");
   const vague = classifyUsabilityOutcome(turn({ toolRuns: listed }, "I could not run that, sorry."), k01);
   assert.equal(vague.verdict, "failed");

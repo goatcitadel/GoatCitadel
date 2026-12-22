@@ -4,9 +4,11 @@ import {
   buildSettingsDestinations,
   type SettingsDestinationEntry,
 } from "./settings-destinations";
+import type { SettingsSubsection } from "./settings-route-homes";
 
 export interface SettingsIndexEntry {
   section: string;
+  subsection?: SettingsSubsection;
   anchor: string;
   tabLabel?: string;
   completeNative?: boolean;
@@ -22,9 +24,16 @@ export interface SettingsIndexEntry {
 export interface SettingsIndexPage {
   id: string;
   label: string;
+  description?: string;
   entries: SettingsIndexEntry[];
 }
 
+/** What tells one tab from another: the subsection of a split section, or the section itself. */
+export function settingsEntryKey(entry: Pick<SettingsIndexEntry, "section" | "subsection">): string {
+  return entry.subsection ?? entry.section;
+}
+
+/** Search words by tab. A split tab also keeps the words its section was found by before the split. */
 const CONTROL_TERMS: Record<string, string> = {
   general:
     "theme color appearance light dark match system density guided expert technical details saved automatically notifications notification routing destination rule webhook test delivery desktop system permission sound unfocused updates download installer",
@@ -45,8 +54,11 @@ const CONTROL_TERMS: Record<string, string> = {
     "web search firecrawl api key hosted self-hosted engine default fallback order duckduckgo bing google brave parallel official allowlist test connection credits",
   permissions:
     "permission profile select activate chat effective policy create edit archive default override autonomy grant revoke",
-  tools:
-    "approval prompt mode allow deny scoped tool grant create revoke expiry filesystem write root folder temp cleanup delete fs.write fs.delete fs.copy fs.move fs.patch desktop errands computer use Windows monitor",
+  approvals: "approval prompt mode tools apply settings changes without asking",
+  errands:
+    "filesystem write root folder temp cleanup delete fs.write fs.delete fs.copy fs.move fs.patch browser errands desktop errands computer use Windows monitor tools",
+  "tool-rules":
+    "tools low-level tool catalog allow deny scoped tool grant create revoke expiry scoped allow/deny grants",
   "trust-policy": "trust source provenance blocker callability last use",
   hooks: "register delete webhook signing lifecycle event delivery test history redrive",
   budget: "budget preference cost saver balanced power spend",
@@ -61,8 +73,13 @@ const CONTROL_TERMS: Record<string, string> = {
   "citadel-capabilities": "citadel skills integrations mcp selection reset inheritance",
   // copy-guard: not copy (search keywords; operators search the word they know from the CLI and docs)
   access: "gateway sign-in signin authentication auth token basic password loopback install token device revoke",
-  runtime:
-    "managed command path alias enabled auto start daemon voice transcription spoken replies speech speak aloud piper text to speech text-to-speech tts install runtime features feature switch memory administration maintenance skills in chat connectors in chat connector diagnostics scheduler review engineering learnings backup fallback subagents utility model background jobs",
+  features:
+    "features feature switch memory administration maintenance skills in chat connectors in chat connector diagnostics scheduler review engineering learnings backup fallback subagents utility model background jobs",
+  voice:
+    "voice transcription spoken replies speech speak aloud piper text to speech text-to-speech tts install local voice runtime",
+  server:
+    // copy-guard: not copy (search keywords; the words the docs and older versions use)
+    "managed command path alias enabled auto start daemon install runtime configuration managed local runtime gateway process",
 };
 
 function indexEntry(entry: SettingsDestinationEntry): SettingsIndexEntry {
@@ -71,6 +88,7 @@ function indexEntry(entry: SettingsDestinationEntry): SettingsIndexEntry {
     RAIL_ITEMS.library.find((candidate) => candidate.section === entry.section);
   return {
     section: entry.section,
+    subsection: entry.subsection,
     discoverable: entry.discoverable,
     releaseStatus: entry.releaseStatus,
     releaseNote: getRouteReleaseScope(item!).note,
@@ -80,7 +98,7 @@ function indexEntry(entry: SettingsDestinationEntry): SettingsIndexEntry {
     label: entry.label,
     description: entry.description,
     href: entry.href,
-    searchTerms: CONTROL_TERMS[entry.section] ?? "",
+    searchTerms: CONTROL_TERMS[settingsEntryKey(entry)] ?? "",
   };
 }
 
@@ -94,21 +112,28 @@ export function buildConnectorSetupPage(): SettingsIndexPage {
   return { id: "connector-setup", label: "Advanced setup", entries: buildConnectorSetupDestinations().map(indexEntry) };
 }
 
-const SAFETY_CONTROLS = [
+export const SAFETY_CONTROLS: readonly {
+  /** The tab that holds the control. */
+  tab: string;
+  label: string;
+  anchor: string;
+  description: string;
+  searchTerms?: string;
+}[] = [
   {
-    section: "tools",
+    tab: "errands",
     label: "Browser errands",
     anchor: "browser-errands",
     description: "Manage errands in GoatCitadel’s Chrome window.",
   },
   {
-    section: "tools",
+    tab: "errands",
     label: "Desktop errands",
     anchor: "desktop-errands",
     description: "Manage errands in a Windows app you select.",
   },
   {
-    section: "budget",
+    tab: "budget",
     label: "Automatic background budget",
     anchor: "automatic-background-budget",
     description: "Set a daily cap for paid background model calls.",
@@ -116,28 +141,35 @@ const SAFETY_CONTROLS = [
   },
 ];
 
-export function safetyControlDestination(hash: string) {
-  return SAFETY_CONTROLS.find((entry) => entry.anchor === hash);
-}
-
-/** Recognized links to controls within a section, in addition to the sections themselves. */
-const CONTROL_ANCHORS = new Set([
-  "application-updates",
-  "approval-mode",
-  "chat-thinking-stream",
-  "claude-cli-tool-bridge",
-  "claude-cli-warm-continuation",
-  "filesystem-write-roots",
-  "notification-routing",
-  "settings-approval-skip",
-  "spoken-reply-voice",
-  "voice-runtime",
+/** Recognized links to controls within a section, in addition to the sections themselves, and the tab each opens. */
+export const CONTROL_ANCHORS: ReadonlyMap<string, string> = new Map([
+  ["application-updates", "general"],
+  ["approval-mode", "approvals"],
+  ["browser-errand-approvals", "errands"],
+  ["chat-thinking-stream", "providers"],
+  ["claude-cli-tool-bridge", "providers"],
+  ["claude-cli-warm-continuation", "providers"],
+  ["filesystem-write-roots", "errands"],
+  ["gateway-daemon", "server"],
+  ["managed-runtime", "server"],
+  ["notification-routing", "general"],
+  ["settings-approval-skip", "approvals"],
+  ["spoken-reply-voice", "voice"],
+  ["tool-grants", "tool-rules"],
+  ["voice-runtime", "voice"],
 ]);
 
+/** The tab that holds the control a link names, or undefined for a link to no single control. */
+export function settingsControlTab(hash: string): string | undefined {
+  return CONTROL_ANCHORS.get(hash) ?? SAFETY_CONTROLS.find((entry) => entry.anchor === hash)?.tab;
+}
+
+/** Whether this page has what the hash names. A control's link to a page without its tab is no match. */
 export function hasSettingsDestination(page: SettingsIndexPage, hash: string): boolean {
-  const control = safetyControlDestination(hash);
-  if (control) return page.entries.some((entry) => entry.section === control.section);
-  return CONTROL_ANCHORS.has(hash) || page.entries.some((entry) => entry.anchor === hash || entry.section === hash);
+  const tab = settingsControlTab(hash);
+  return page.entries.some((entry) =>
+    tab ? settingsEntryKey(entry) === tab : entry.anchor === hash || entry.section === hash,
+  );
 }
 
 /** Direct links to controls in Safety, without adding duplicate tabs or exposing a hidden section. */
@@ -163,10 +195,10 @@ function settingsEntriesForNeedle(entries: SettingsIndexEntry[], needle: string)
   if (!controls.length) return entries;
   return entries.flatMap((entry) => {
     const links = controls
-      .filter((target) => target.section === entry.section)
-      .map((target) => ({ ...entry, ...target, href: `/settings/safety#${target.anchor}` }));
+      .filter((target) => target.tab === settingsEntryKey(entry))
+      .map(({ tab: _tab, ...target }) => ({ ...entry, ...target, href: `/settings/safety#${target.anchor}` }));
     // A search for "budget" can mean the saved preference or the daily limit.
-    return links.length && entry.section === "tools" ? links : [entry, ...links];
+    return links.length && entry.subsection === "errands" ? links : [entry, ...links];
   });
 }
 

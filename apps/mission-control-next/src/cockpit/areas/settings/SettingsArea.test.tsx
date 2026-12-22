@@ -152,6 +152,7 @@ afterEach(() => {
   queryClient.clear();
   container.remove();
   window.history.replaceState(null, "", "/");
+  vi.restoreAllMocks();
 });
 
 describe("Settings page anatomy (ST-N01, ST-N02, ST-N05, ST-N18)", () => {
@@ -284,12 +285,42 @@ describe("Settings section tabs", () => {
       expect(container.textContent).not.toContain("Models owner");
     },
   );
+  it("leaves the tabs in view when the open tab's own address is chosen again in the palette", async () => {
+    await render("/settings/safety?shell=cockpit#browser-errands");
+    await vi.waitFor(() => expect(container.querySelector("#browser-errands h3")).not.toBeNull());
+    const target = container.querySelector<HTMLElement>("#browser-errands")!;
+    target.scrollIntoView = vi.fn();
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await fill(search, "unrelated");
+    await act(async () => root.render(settingsView(true)));
+    await act(async () => {
+      await import("../../app/CommandPaletteView");
+    });
+    await vi.waitFor(() => expect(document.querySelector("[cmdk-input]")).not.toBeNull());
+    await fill(document.querySelector<HTMLInputElement>("[cmdk-input]")!, "Browser errands");
+    const hit = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find((item) =>
+      item.textContent?.startsWith("Settings · Browser errands"),
+    );
+    await act(async () => hit!.click());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+    expect(search.value).toBe("");
+    expect(target.scrollIntoView).not.toHaveBeenCalled();
+  });
   it.each([
-    ["Browser errands", "browser-errands"],
-    ["Desktop errands", "desktop-errands"],
-    ["Automatic background budget", "automatic-background-budget"],
-  ])("opens the %s control from a search result", async (label, anchor) => {
-    await render();
+    // Browser errands is the first control of its tab, so its link opens the tab as clicking it does.
+    ["Browser errands", "browser-errands", false],
+    ["Desktop errands", "desktop-errands", true],
+    ["Automatic background budget", "automatic-background-budget", true],
+  ])("opens the %s control from a search result", async (label, anchor, scrolls) => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this.id);
+    });
+    // Visited first, so the control is already there when the result is clicked.
+    await render(`/settings/safety?shell=cockpit#${anchor}`);
+    await vi.waitFor(() => expect(container.querySelector(`#${anchor} h3`)).not.toBeNull());
+    await activate("Approvals");
+    scrolled.length = 0;
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     await fill(search, label);
     const link = container.querySelector<HTMLAnchorElement>(`a[href="/settings/safety#${anchor}"]`)!;
@@ -299,7 +330,9 @@ describe("Settings section tabs", () => {
     expect(window.location.pathname).toBe("/settings/safety");
     expect(window.location.hash).toBe(`#${anchor}`);
     expect(container.querySelector(`#${anchor}`)?.closest("[hidden]")).toBeNull();
-    expect(container.querySelector(`[data-cockpit-scroll-target="${anchor}"] #${anchor}`)).not.toBeNull();
+    expect(Boolean(container.querySelector(`[data-cockpit-scroll-target="${anchor}"] #${anchor}`))).toBe(scrolls);
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+    expect(scrolled.includes(anchor)).toBe(scrolls);
     expect(search.value).toBe("");
   });
   it("keeps the budget tab on the preference link and opens both controls there", async () => {
@@ -310,6 +343,30 @@ describe("Settings section tabs", () => {
     await vi.waitFor(() => expect(container.querySelector("#budget-mode select")).not.toBeNull());
     expect(container.querySelector("#automatic-background-budget input")?.closest("[hidden]")).toBeNull();
     expect(container.querySelector("[data-cockpit-scroll-target]")).toBeNull();
+  });
+  it.each([
+    ["/settings/safety", "filesystem-write-roots"],
+    ["/settings/tools", "filesystem-write-roots"],
+    ["/settings/safety", "desktop-errands"],
+    ["/settings/safety", "settings-approval-skip"],
+    ["/settings/advanced", "spoken-reply-voice"],
+    ["/settings/advanced", "gateway-daemon"],
+  ])("keeps the control %s#%s names in view while the blocks above it load", async (path, anchor) => {
+    await render(`${path}?shell=cockpit#${anchor}`);
+    expect(container.querySelector("[data-cockpit-scroll-target]")?.getAttribute("data-cockpit-scroll-target")).toBe(
+      anchor,
+    );
+  });
+  it("never scrolls to a tab's own address, which would hide the tabs", async () => {
+    await render("/settings/safety?shell=cockpit#hooks");
+    for (const page of buildSettingsIndex())
+      for (const entry of page.entries.filter((item) => item.href.includes("#"))) {
+        await act(async () => {
+          window.history.replaceState(null, "", entry.href.replace("#", "?shell=cockpit#"));
+          window.dispatchEvent(new Event("goatcitadel:cockpit-location"));
+        });
+        expect(container.querySelector("[data-cockpit-scroll-target]"), entry.href).toBeNull();
+      }
   });
   // ST-09: notification routing lives beside Attention on General, so its deep link is a valid General section.
   it("accepts the notification routing deep link on General", async () => {
@@ -329,9 +386,9 @@ describe("Settings section tabs", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("First run status"));
     expect(window.location.hash).toBe("#onboarding");
   });
-  it("keeps the real read-only Capabilities links in Tools and preserves unknown callability", async () => {
-    await render("/settings/safety?shell=cockpit#approval-mode");
-    expect(active()).toBe("Tools");
+  it("keeps the real read-only Capabilities links in Tool rules and preserves unknown callability", async () => {
+    await render("/settings/safety?shell=cockpit#tool-grants");
+    expect(active()).toBe("Tool rules");
     await vi.waitFor(() =>
       expect(container.querySelector('a[href="/capabilities/tools?shell=cockpit"]')).not.toBeNull(),
     );
@@ -356,7 +413,7 @@ describe("Settings section tabs", () => {
     expect(container.textContent).toContain("Llama owner");
     expect(container.textContent).not.toContain("Runtime owner");
     expect(container.querySelector('a[href="/settings/advanced#managed-runtime"]')?.textContent).toBe(
-      "Advanced › Runtime configuration",
+      "Advanced › Server",
     );
     await render("/settings/advanced?shell=cockpit#spoken-reply-voice");
     expect(container.textContent).toContain("Spoken voice owner");
@@ -379,6 +436,54 @@ describe("Settings section tabs", () => {
     expect(container.textContent).not.toContain("Add-ons owner");
     expect(container.textContent).not.toContain("Runtime owner");
     expect(container.querySelector('a[href^="/settings/connections"]')).toBeNull();
+  });
+  it("keeps unsaved input while another tab of the same page is open", async () => {
+    await render("/settings/safety?shell=cockpit#tool-grants");
+    await vi.waitFor(() => expect(container.textContent).toContain("Tool grants owner"));
+    const draft = container.querySelector<HTMLInputElement>('[aria-label="Tool grants owner retained draft"]')!;
+    await fill(draft, "fs.write");
+    await activate("Approvals");
+    expect(window.location.hash).toBe("#approval-mode");
+    await vi.waitFor(() => expect(container.textContent).toContain("Approval owner"));
+    expect(draft.closest("[hidden]")).not.toBeNull();
+    await activate("Tool rules");
+    expect(window.location.hash).toBe("#tool-grants");
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("fs.write");
+    expect(owner.unmounted).not.toHaveBeenCalled();
+  });
+  it("keeps unsaved input when a section's own link is followed by another tab", async () => {
+    await render("/settings/tools?shell=cockpit#tool-grants");
+    await vi.waitFor(() => expect(container.textContent).toContain("Tool grants owner"));
+    const draft = container.querySelector<HTMLInputElement>('[aria-label="Tool grants owner retained draft"]')!;
+    await fill(draft, "fs.write");
+    await activate("Approvals");
+    expect(window.location.pathname).toBe("/settings/safety");
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("fs.write");
+    expect(owner.unmounted).not.toHaveBeenCalled();
+  });
+  it.each([
+    ["voice transcription", "/settings/advanced#voice-runtime", "Voice", "Voice owner"],
+    ["daemon", "/settings/advanced#managed-runtime", "Server", "Runtime owner"],
+    ["write root", "/settings/safety#browser-errands", "Errands and files", "Filesystem write roots owner"],
+    ["scoped allow", "/settings/safety#tool-grants", "Tool rules", "Tool grants owner"],
+  ])("opens the tab that holds the control when %s is searched", async (query, href, label, name) => {
+    await render();
+    await fill(container.querySelector<HTMLInputElement>('input[type="search"]')!, query);
+    await act(async () => container.querySelector<HTMLAnchorElement>(`a[href="${href}"]`)!.click());
+    expect(active()).toBe(label);
+    await vi.waitFor(() => expect(container.textContent).toContain(name));
+  });
+  it("describes each page in its own words", async () => {
+    const said = new Set<string>();
+    for (const page of buildSettingsIndex()) {
+      await render(`/settings/${page.id}?shell=cockpit`);
+      expect(page.description).toMatch(/^[A-Z].+\.$/u);
+      expect(container.querySelector("header")?.textContent).toContain(page.description);
+      said.add(page.description!);
+    }
+    expect(said.size).toBe(6);
   });
   it("links Trust & policy to the one explanation of how rules combine", async () => {
     await render("/settings/safety?shell=cockpit#trust-policy");
@@ -501,7 +606,7 @@ describe("Settings section tabs", () => {
   });
   it("keeps all grouped owner destinations in ordered tabs with native hrefs", async () => {
     const pages = buildSettingsIndex();
-    expect(pages.flatMap((page) => page.entries)).toHaveLength(22);
+    expect(pages.flatMap((page) => page.entries)).toHaveLength(26);
     expect(pages.flatMap((page) => page.entries).every((entry) => !entry.href.includes("shell="))).toBe(true);
     for (const page of pages) {
       window.history.replaceState(null, "", `/settings/${page.id}?shell=cockpit`);
@@ -519,11 +624,11 @@ describe("Settings section tabs", () => {
       );
     }
     expect(selectedSettingsSection(pages.find((page) => page.id === "safety")!, "safety", "approval-mode")).toBe(
-      "tools",
+      "approvals",
     );
     expect(
       selectedSettingsSection(pages.find((page) => page.id === "safety")!, "safety", "filesystem-write-roots"),
-    ).toBe("tools");
+    ).toBe("errands");
     expect(selectedSettingsSection(pages[0]!, "general", "application-updates")).toBe("general");
   });
 });
@@ -557,6 +662,7 @@ it.each(["/settings/unknown?shell=cockpit", "/settings/general?shell=cockpit#unk
 const BLOCK_TARGET_OWNERS: Record<string, string> = {
   "/settings/safety#permission-profile": "Permission owner",
   "/settings/safety#approval-mode": "Approval owner",
+  "/settings/safety#tool-grants": "Tool grants owner",
   "/settings/safety#filesystem-write-roots": "Filesystem write roots owner",
   "/settings/citadel#citadel-wards": "Wards owner",
 };

@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { SHIPPED_FEATURE_CONTROLS, SHIPPED_FEATURE_FLAGS, type ShippedFeatureFlag } from "@goatcitadel/contracts";
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/client";
 
-/** Features with a switch on Settings › Advanced, in that section's display order. */
+/** Features with a switch on Settings › Advanced › Features, in catalog order; `feature-switch-groups` orders the page. */
 export const FEATURE_SWITCH_FLAGS = SHIPPED_FEATURE_FLAGS.filter((flag) => SHIPPED_FEATURE_CONTROLS[flag].switchable);
 export type FeatureSwitchFlag = ShippedFeatureFlag;
 

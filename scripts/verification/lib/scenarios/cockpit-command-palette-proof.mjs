@@ -279,9 +279,9 @@ export async function runCockpitCommandPaletteProof({ context, browser, stack, c
           assert.equal(sends.length, 0);
 
           stage = "leave consent before New chat creation";
-          await openPalette("approval prompt");
-          await palette().getByRole("option", { name: "Settings · Tools", exact: true }).click();
-          await page.waitForURL((url) => url.pathname === "/settings/safety" && url.hash === "#approval-mode");
+          await openPalette("scoped tool grant");
+          await palette().getByRole("option", { name: "Settings · Tool rules", exact: true }).click();
+          await page.waitForURL((url) => url.pathname === "/settings/safety" && url.hash === "#tool-grants");
           const grantsBefore = await api("/api/v1/tools/grants?limit=400");
           const grantWrites = [];
           page.on("request", (request) => {
@@ -344,7 +344,7 @@ export async function runCockpitCommandPaletteProof({ context, browser, stack, c
           });
           assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin);
           await page.goBack();
-          await page.waitForURL((url) => url.pathname === "/settings/safety" && url.hash === "#approval-mode");
+          await page.waitForURL((url) => url.pathname === "/settings/safety" && url.hash === "#tool-grants");
           await grantDraft.field.waitFor();
           assertNavigationDraftOwner({
             before: grantsCreated,

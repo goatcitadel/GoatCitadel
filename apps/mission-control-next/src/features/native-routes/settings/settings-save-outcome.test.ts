@@ -103,7 +103,7 @@ describe("findWaitingSettingsChange", () => {
     expect(api.fetchChangePlan).toHaveBeenCalledWith("plan-7", { workspaceId: "default" });
     for (const status of ["completed", "failed", "cancelled", "applied"]) {
       api.fetchChangePlan.mockResolvedValue(plan({ status }));
-      expect(await findWaitingSettingsChange("plan-7")).toEqual({ kind: "finished" });
+      expect(await findWaitingSettingsChange("plan-7")).toEqual({ kind: "finished", status });
     }
     api.fetchChangePlan.mockResolvedValue(plan({ origin: { surface: "chat", workspaceId: "default" } }));
     expect(await findWaitingSettingsChange("plan-7")).toEqual({ kind: "foreign" });
@@ -158,7 +158,7 @@ describe("describeWaitingChange and waitingNoticeFor", () => {
     const change = { planId: "p", stage: "review" as const };
     expect(waitingNoticeFor({ kind: "open", change }, "p")).toBe(change);
     expect(waitingNoticeFor({ kind: "unreadable" }, "p")).toEqual({ planId: "p", unreadable: true });
-    expect(waitingNoticeFor({ kind: "finished" }, "p")).toBeNull();
+    expect(waitingNoticeFor({ kind: "finished", status: "completed" }, "p")).toBeNull();
     expect(waitingNoticeFor({ kind: "foreign" }, "p")).toBeNull();
   });
 });

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
+import { requestCockpitSettingsPage } from "./cockpit-settings-page-navigation.mjs";
 
 export function assertRuntimeControlsBaseline({ before, after, request, modelId, writes, daemonBefore, daemonAfter }) {
   assert.deepEqual(after, before, "The intercepted fixture changed the actual voice runtime.");
@@ -48,9 +49,11 @@ export async function runCockpitRuntimeControlsProof({ context, browser, stack, 
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
         const navigationBaseline = navigations;
         const daemon = page.locator("#gateway-daemon"), voice = page.locator("#voice-runtime");
-        await daemon.getByText("Start, stop and restart remain with the external process owner.", { exact: false }).waitFor();
+        await daemon.getByText("Start, stop and restart the GoatCitadel server outside this app", { exact: false }).waitFor();
         assert.equal(await daemon.getByRole("button").count(), 1, "Daemon diagnostics exposed unsupported process actions.");
         assert.deepEqual(writes, []);
+        const openVoice = () => page.getByRole("tab", { name: "Voice", exact: true }).click();
+        await openVoice();
         await voice.getByRole("button", { name: "Install starter model", exact: true }).click();
         const review = page.getByRole("dialog", { name: "Change the local voice runtime?", exact: true });
         await review.waitFor();
@@ -81,12 +84,22 @@ export async function runCockpitRuntimeControlsProof({ context, browser, stack, 
         await voice.getByRole("alert").filter({ hasText: "voice runtime outcome is uncertain" }).waitFor();
         assert.equal(await voice.getByRole("button", { name: "Install starter model", exact: true }).isDisabled(), true);
         await voice.scrollIntoViewIfNeeded(); await capture("uncertain");
-        const pages = page.getByRole("navigation", { name: "Settings pages", exact: true });
-        await pages.getByRole("link", { name: "General", exact: true }).click();
-        await pages.getByRole("link", { name: "Advanced", exact: true }).click();
+        await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
+        await page.waitForURL(url => url.pathname === "/settings/general");
+        await requestCockpitSettingsPage(page, { label: "Advanced", href: "/settings/advanced" });
+        await page.waitForURL(url => url.pathname === "/settings/advanced");
+        await openVoice();
         await voice.getByRole("alert").filter({ hasText: "outcome is uncertain" }).waitFor();
         assert.equal(await voice.getByRole("button", { name: "Install starter model", exact: true }).isDisabled(), true);
-        await page.getByRole("link", { name: "Voice and runtime diagnostics", exact: true }).click();
+        await page.getByRole("tab", { name: "Server", exact: true }).click();
+        // The Server tab has no link to Classic; switch layouts where the shell offers it.
+        if (variant === "mobile") {
+          await page.getByRole("button", { name: "More areas and settings", exact: true }).click();
+          await page.getByRole("button", { name: "Switch to the classic view", exact: true }).click();
+        } else {
+          await page.getByRole("button", { name: "Settings and theme", exact: true }).click();
+          await page.getByRole("menuitem", { name: "Switch to the classic view", exact: true }).click();
+        }
         await page.waitForFunction(() => document.documentElement.dataset.shell === "classic");
         await page.getByRole("button", { name: "Voice setup", exact: true }).click();
         const classic = page.getByRole("region", { name: "Local voice runtime controls", exact: true });

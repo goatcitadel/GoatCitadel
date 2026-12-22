@@ -61,7 +61,7 @@ export function BrowserErrandsApprovalConversationField({ workspaceId }: { works
     settings: query,
     draftKey: "browser-errands:system:approval-conversation",
     draftLabel: "Where errand approvals go",
-    recovery: { path: "/settings/tools", anchor: BROWSER_ERRAND_APPROVALS_ANCHOR },
+    recovery: { path: "/settings/safety", anchor: BROWSER_ERRAND_APPROVALS_ANCHOR },
     read: readPick,
     fallback: "",
     patch: (value) => ({ browserErrandApprovalSessionId: value.trim() || null }),

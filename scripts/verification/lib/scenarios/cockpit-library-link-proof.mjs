@@ -72,7 +72,7 @@ export async function runCockpitLibraryLinkProof({ context, browser, stack, cita
         } else {
           await page.getByText("Nothing to review yet", { exact: true }).waitFor({ timeout: 30_000 });
         }
-        await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/safety?shell=cockpit#approval-mode"), { waitUntil: "domcontentloaded" });
+        await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/safety?shell=cockpit#tool-grants"), { waitUntil: "domcontentloaded" });
         // Leaving Safety for the tools link ends on the Tools tab in Capabilities, which the draft proof waits for.
         const draftNavigation = await proveCatalogDraftNavigation({ page, readGrants: async () => {
           const response = await requestJson(stack.gatewayUrl, "/api/v1/tools/grants?limit=400");
