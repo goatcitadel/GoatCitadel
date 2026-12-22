@@ -108,3 +108,41 @@ it("distinguishes requests to write memory while keeping the decision on the rev
   act(() => root.unmount());
   client.clear();
 });
+
+function renderedCard(value: OperatorInboxItem): string {
+  const client = new QueryClient();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <InboxItemCard
+          item={value}
+          workspaceId="w"
+          selected={false}
+          contextOpen={false}
+          onDetails={() => undefined}
+          onToggleContext={() => undefined}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  expect([...container.querySelectorAll("p")].every((line) => line.textContent !== "")).toBe(true);
+  const text = container.textContent ?? "";
+  act(() => root.unmount());
+  client.clear();
+  return text;
+}
+
+it("says nothing about expiry when there is none", () => {
+  for (const expiresAt of [undefined, "not a time"]) {
+    const text = renderedCard({ ...item, expiresAt });
+    expect(text).not.toContain("No expiry time was given.");
+    expect(text).not.toContain("Expire");
+  }
+});
+
+it("still shows the expiry when there is one", () => {
+  expect(renderedCard({ ...item, expiresAt: "2099-01-01T00:00:00Z" })).toContain("Expires in about");
+  expect(renderedCard({ ...item, expiresAt: "2020-01-01T00:00:00Z" })).toContain("Expired");
+});

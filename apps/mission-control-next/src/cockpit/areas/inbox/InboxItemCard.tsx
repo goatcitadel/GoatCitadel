@@ -38,6 +38,7 @@ export function InboxItemCard({
   const now = useMinuteClock(item.expiresAt);
   const expired = hasExpired(item.expiresAt, now);
   const isApproval = item.kind === "approval";
+  const expiryLabel = approvalExpiryLabel(item.expiresAt, now);
   const layout = (row?: InboxRowView) => {
     const quiet = row?.phase === "shown" || row?.phase === "idle";
     return (
@@ -63,11 +64,7 @@ export function InboxItemCard({
             {item.riskLevel ? <StatusBadge status={presentRiskLevel(item.riskLevel)} /> : null}
           </div>
         </div>
-        {item.expiresAt || item.group === "needs_decision" ? (
-          <p className="mt-2 text-xs text-fg-muted">
-            {approvalExpiryLabel(item.expiresAt, now) ?? "No expiry time was given."}
-          </p>
-        ) : null}
+        {expiryLabel ? <p className="mt-2 text-xs text-fg-muted">{expiryLabel}</p> : null}
         {row?.content}
         <div className="mt-3 flex flex-wrap items-center gap-3">
           {row?.showRequest}
