@@ -57,6 +57,7 @@ export function toolGroupIdFromSource(source: string | undefined): ToolGroupId |
 // each one), so a link never lands on "this link does not match a section".
 const PERMISSION_PROFILE_HREF = "/settings/safety#permission-profile";
 const APPROVAL_MODE_HREF = "/settings/safety#approval-mode";
+const TOOL_GRANTS_HREF = "/settings/safety#tool-grants";
 const WRITE_ROOTS_HREF = "/settings/safety#filesystem-write-roots";
 const CITADEL_WARDS_HREF = "/settings/citadel#citadel-wards";
 
@@ -75,6 +76,7 @@ export function toolBlockHref(block: CapabilityToolBlock, groupId: ToolGroupId):
     case "permission_profile":
       return PERMISSION_PROFILE_HREF;
     case "grant":
+      return TOOL_GRANTS_HREF;
     case "install_profile":
       return APPROVAL_MODE_HREF;
     case "citadel_ward":

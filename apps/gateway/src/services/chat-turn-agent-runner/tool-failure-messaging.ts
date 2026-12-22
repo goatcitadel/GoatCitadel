@@ -385,7 +385,7 @@ export function buildPolicyBlockedRecoveryText(failedOrBlocked: readonly ChatToo
   // A switched-off group is lifted in Capabilities › Tools (or, for a plugin's hold, Plugins), not by editing the policy.
   const closing = failedOrBlocked.every(isSwitchedOffRun)
     ? switchedOffClosing(failedOrBlocked)
-    : "The operator can review what this workspace's tools may do in Settings > Tools. Once the policy allows it, ask again and I'll retry.";
+    : "The operator can review what this workspace's tools may do in Settings > Safety. Once the policy allows it, ask again and I'll retry.";
   return [
     `I couldn't do that: this workspace's tool policy blocked ${tools}. A policy block is not caused by the input, so I stopped instead of retrying it with a different one.`,
     ...guidance.map((line) => `Why: ${line}`),

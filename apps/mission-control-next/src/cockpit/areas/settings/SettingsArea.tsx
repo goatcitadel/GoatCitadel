@@ -15,55 +15,16 @@ import { isModifiedClick } from "../../lib/modified-click";
 import {
   buildSettingsIndex,
   hasSettingsDestination,
-  safetyControlDestination,
   searchSettingsPages,
+  settingsControlTab,
+  settingsEntryKey,
   type SettingsIndexEntry,
 } from "./settings-index";
 import { SettingsSectionTabs, selectedSettingsSection, useSettingsSectionHash } from "./SettingsSectionTabs";
 import { useSettingsSearch } from "./use-settings-search";
-import {
-  FirstRunArea,
-  FirstRunStatus,
-  AppearanceSettings,
-  DeviceAccessSettings,
-  PersonalitySettings,
-  WorkspaceSettings,
-  ManagedRuntimeSettings,
-  BudgetModeControl,
-  ApprovalModeControl,
-  SettingsApprovalSkipControl,
-  BrowserErrandsControl,
-  DesktopErrandsControl,
-  FilesystemWriteRootsControl,
-  ModelsSettings,
-  ClaudeCliToolBridgeControl,
-  ClaudeCliWarmContinuationControl,
-  ChatThinkingStreamControl,
-  ToolGrantSettings,
-  SafetyCatalogSummary,
-  PermissionProfileSettings,
-  TrustPolicySettings,
-  LocalAiSettings,
-  MemorySearchSettings,
-  CitadelBlueprintSettings,
-  CitadelOverviewSettings,
-  CitadelMasonSettings,
-  CitadelWardsSettings,
-  CitadelCouncilSettings,
-  CitadelVaultSettings,
-  DaemonDiagnostics,
-  SpokenReplyVoiceSettings,
-  VoiceRuntimeSettings,
-  LlamaSetupSettings,
-  CapabilityScopesSettings,
-  HooksSettings,
-  preloadSettingsSection,
-} from "./settings-controls";
-import { RulesPrecedenceLink } from "./RulesPrecedence";
-import { ClaudeCliBackgroundJobsNotice } from "./ClaudeCliBackgroundJobsNotice";
-import { FeatureSwitchesSettings } from "./FeatureSwitchesSettings";
+import { FirstRunArea, preloadSettingsSection } from "./settings-controls";
+import { SettingsSectionControls } from "./SettingsSectionControls";
 import { isFeatureSwitchHash } from "./feature-switches";
-import { LLAMA_SETUP_HREF, MANAGED_RUNTIME_HREF, SettingsOwnerPointer } from "./SettingsOwnerPointer";
 
 const PAGES = buildSettingsIndex();
 const REFRESH_KEYS = [
@@ -77,11 +38,21 @@ const REFRESH_KEYS = [
 const DISCOVERABLE_PAGES = buildSettingsIndex({ discovery: true });
 const PAGE_TABS = DISCOVERABLE_PAGES.map((item) => ({ id: item.id, label: item.label, href: `/settings/${item.id}` }));
 
+const TAB_ADDRESSES = new Set(PAGES.flatMap((item) => item.entries.map((entry) => entry.anchor)));
+
+/** Whether a link names a control within a tab. A tab's own address doesn't: scrolling to it would hide the tabs. */
+function namesControlInTab(anchor: string) {
+  return settingsControlTab(anchor) !== undefined && !TAB_ADDRESSES.has(anchor);
+}
+
 /** Warm a Settings page's first section when the pointer or focus reaches its tab in the area header. */
 function preloadPageTab(target: EventTarget) {
   const href = target instanceof Element ? target.closest("a")?.getAttribute("href") : null;
   const item = DISCOVERABLE_PAGES.find((candidate) => `/settings/${candidate.id}` === href);
-  if (item) preloadSettingsSection(selectedSettingsSection(item, item.id, ""));
+  if (!item) return;
+  const tab = selectedSettingsSection(item, item.id, "");
+  const entry = item.entries.find((candidate) => settingsEntryKey(candidate) === tab);
+  if (entry) preloadSettingsSection(entry.section);
 }
 
 export function SettingsArea() {
@@ -90,7 +61,7 @@ export function SettingsArea() {
   const locationHash = useSettingsSectionHash();
   // The update badge and Ops › Health link `/settings/general#updates`; the card itself is `#application-updates`.
   const hash = locationHash === "updates" ? "application-updates" : locationHash;
-  const [query, setQuery] = useSettingsSearch(pathname, search, hash);
+  const [query, setQuery] = useSettingsSearch(pathname, search, hash, namesControlInTab(hash));
   const page =
     PAGES.find((item) => item.id === rest[0]) ??
     PAGES.find((item) => item.entries.some((entry) => entry.section === rest[0])) ??
@@ -114,113 +85,6 @@ export function SettingsArea() {
     url.hash = entry.anchor;
     navigate(`${url.pathname}${url.search}${url.hash}`);
   };
-  const renderControls = (section: string) => {
-    switch (section) {
-      case "onboarding":
-        return <FirstRunStatus />;
-      case "general":
-        return <AppearanceSettings />;
-      case "personalities":
-        return <PersonalitySettings />;
-      case "access":
-        return <DeviceAccessSettings />;
-      case "workspaces":
-        return <WorkspaceSettings citadelId={activeCitadelId ?? ""} activeWorkspaceId={activeWorkspaceId} />;
-      case "citadel-blueprint":
-        return <CitadelBlueprintSettings key={activeCitadelId} citadelId={activeCitadelId ?? ""} />;
-      case "citadel-overview":
-        return <CitadelOverviewSettings key={activeCitadelId} citadelId={activeCitadelId ?? ""} />;
-      case "citadel":
-        return <CitadelMasonSettings key={activeCitadelId} citadelId={activeCitadelId ?? ""} />;
-      case "citadel-wards":
-        return <CitadelWardsSettings key={activeCitadelId} citadelId={activeCitadelId ?? ""} />;
-      case "citadel-council":
-        return <CitadelCouncilSettings key={activeCitadelId} citadelId={activeCitadelId ?? ""} />;
-      case "citadel-vault":
-        return <CitadelVaultSettings key={activeCitadelId} citadelId={activeCitadelId ?? ""} />;
-      case "citadel-capabilities":
-        return (
-          <CapabilityScopesSettings
-            key={`citadel:${activeCitadelId}`}
-            scopeKind="citadel"
-            scopeId={activeCitadelId ?? ""}
-          />
-        );
-      case "workspace-capabilities":
-        return (
-          <CapabilityScopesSettings
-            key={`workspace:${activeWorkspaceId}`}
-            scopeKind="workspace"
-            scopeId={activeWorkspaceId ?? ""}
-          />
-        );
-      // MCP servers, Integrations and Web & Search are on Capabilities › Connectors › Advanced setup, and Channels on
-      // Chat › Messaging › Advanced channel setup. Plugins are on Capabilities › Plugins.
-      // One owner page per editor: llama.cpp setup lives on Models › Local AI, the managed runtime on Advanced.
-      case "runtime":
-        return (
-          <>
-            <ManagedRuntimeSettings />
-            <DaemonDiagnostics />
-            <VoiceRuntimeSettings />
-            <SpokenReplyVoiceSettings />
-            <FeatureSwitchesSettings />
-            <SettingsOwnerPointer text="llama.cpp setup is on" label="Models › Local AI" href={LLAMA_SETUP_HREF} />
-          </>
-        );
-      case "providers":
-        return (
-          <>
-            <ModelsSettings />
-            <ChatThinkingStreamControl />
-            <ClaudeCliToolBridgeControl />
-            <ClaudeCliWarmContinuationControl />
-            <ClaudeCliBackgroundJobsNotice />
-          </>
-        );
-      case "local-ai":
-        return (
-          <>
-            <LlamaSetupSettings workspaceId={activeWorkspaceId ?? ""} />
-            <LocalAiSettings key={activeCitadelId} />
-            <SettingsOwnerPointer
-              text="The managed local runtime is on"
-              label="Advanced › Runtime configuration"
-              href={MANAGED_RUNTIME_HREF}
-            />
-          </>
-        );
-      case "memory":
-        return <MemorySearchSettings />;
-      case "permissions":
-        return <PermissionProfileSettings key={activeWorkspaceId} workspaceId={activeWorkspaceId ?? ""} />;
-      case "hooks":
-        return <HooksSettings key={activeWorkspaceId} workspaceId={activeWorkspaceId ?? ""} />;
-      case "tools":
-        return (
-          <>
-            <ApprovalModeControl />
-            <SettingsApprovalSkipControl />
-            <BrowserErrandsControl workspaceId={activeWorkspaceId || "default"} />
-            <DesktopErrandsControl />
-            <FilesystemWriteRootsControl />
-            <ToolGrantSettings key={activeWorkspaceId} workspaceId={activeWorkspaceId ?? ""} />
-            <SafetyCatalogSummary />
-          </>
-        );
-      case "budget":
-        return <BudgetModeControl />;
-      case "trust-policy":
-        return (
-          <>
-            <RulesPrecedenceLink />
-            <TrustPolicySettings />
-          </>
-        );
-      default:
-        return null;
-    }
-  };
 
   if (rest[0] === "first-run")
     return (
@@ -234,7 +98,7 @@ export function SettingsArea() {
         <FirstRunArea />
       </Suspense>
     );
-  const selectedEntry = page.entries.find((entry) => entry.section === selectedSection);
+  const selectedEntry = page.entries.find((entry) => settingsEntryKey(entry) === selectedSection);
   const unavailable =
     selectedEntry?.releaseStatus === "hide"
       ? `${selectedEntry.label} is not part of this release, so it can't be opened here.`
@@ -254,7 +118,7 @@ export function SettingsArea() {
         >
           <AreaHeader
             title={searching ? "Settings" : page.label}
-            description="Find a setting, or change the ones on this page."
+            description={searching ? "Choose a result to open that setting." : page.description}
             actions={
               <>
                 <label className="relative flex w-full min-w-0 items-center sm:w-64">
@@ -309,7 +173,7 @@ export function SettingsArea() {
             <section
               key={JSON.stringify([page.id, activeCitadelId, activeWorkspaceId])}
               hidden={searching}
-              data-cockpit-scroll-target={searching ? undefined : safetyControlDestination(hash)?.anchor}
+              data-cockpit-scroll-target={!searching && namesControlInTab(hash) ? hash : undefined}
               aria-label={page.label}
               className="min-w-0"
             >
@@ -318,7 +182,11 @@ export function SettingsArea() {
               <SettingsSectionTabs page={page} value={selectedSection} onChange={openSection}>
                 {(entry) => (
                   <>
-                    {renderControls(entry.section)}
+                    <SettingsSectionControls
+                      tab={settingsEntryKey(entry)}
+                      citadelId={activeCitadelId ?? ""}
+                      workspaceId={activeWorkspaceId ?? ""}
+                    />
                     {!entry.completeNative ? <SettingsDestinations entries={[entry]} onNavigate={goTo} /> : null}
                   </>
                 )}
@@ -364,9 +232,9 @@ function SettingsDestinations({
               if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
               event.preventDefault();
               onNavigate(entry.href);
-              const sectionId = entry.href.split("#")[1];
-              if (sectionId)
-                requestAnimationFrame(() => document.getElementById(sectionId)?.scrollIntoView?.({ block: "start" }));
+              const anchor = entry.href.split("#")[1] ?? "";
+              if (namesControlInTab(anchor))
+                requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView?.({ block: "start" }));
             }}
           >
             <SettingsDestinationContent entry={entry} />

@@ -92,7 +92,7 @@ export async function runCockpitPermissionProfileProof({ context, browser, stack
             && pathname !== "/api/v1/tools/permission-profiles/selection-review") unrelatedWrites.push(`${request.method()} ${pathname}`);
         });
         stage = "open native permission owner";
-        await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/safety?shell=cockpit"), { waitUntil: "domcontentloaded" });
+        await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/safety?shell=cockpit#permission-profile"), { waitUntil: "domcontentloaded" });
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
         const panel = page.getByRole("region", { name: "Chat permission profile", exact: true });
         // The page marks the profile in effect Current and keeps Review disabled until a different profile is picked.
@@ -190,6 +190,7 @@ export async function runCockpitPermissionProfileProof({ context, browser, stack
         // A component remount within the current app session must retain the lock.
         await selectCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
         await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
+        await page.getByRole("tab", { name: "Permissions", exact: true }).click();
         await assertRemountedPermissionProfileLocked(panel);
         assert.equal(writes.length, 2); assert.deepEqual(unrelatedWrites, []);
         await audit("unknown-locked");

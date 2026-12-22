@@ -33,7 +33,7 @@ describe("rules precedence copy", () => {
     );
   });
 
-  it("counts the five places that hold rules in the explainer and in the one-line pointer", async () => {
+  it("counts the six places that hold rules in the explainer and in the one-line pointer", async () => {
     await render(
       <>
         <RulesPrecedenceExplainer />
@@ -43,14 +43,16 @@ describe("rules precedence copy", () => {
     const paragraphs = [...container.querySelectorAll("p")].map((item) => item.textContent ?? "");
     expect(paragraphs).toContainEqual(
       expect.stringContaining(
-        "Five places hold rules: Permissions, Tools, Trust & policy, Rules · Wards and the tool groups in Capabilities.",
+        "Six places hold rules: Permissions, Tool rules, Errands and files, Trust & policy, Rules · Wards and the tool groups in Capabilities.",
       ),
     );
     expect(paragraphs).toContainEqual(
       expect.stringContaining(
-        "Deny always wins across Permissions, Tools, Trust & policy, Rules · Wards and the tool groups in Capabilities.",
+        "Deny always wins across Permissions, Tool rules, Errands and files, Trust & policy, Rules · Wards and the tool groups in Capabilities.",
       ),
     );
-    expect(container.textContent).not.toContain("Four pages");
+    // "Tools" is no longer a tab of Safety.
+    expect(container.textContent).toContain("Tool rules · grants");
+    expect(container.textContent).not.toContain("Tools · grants");
   });
 });

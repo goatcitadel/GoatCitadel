@@ -56,45 +56,41 @@ afterEach(() => {
 });
 
 describe("Desktop errands setting", () => {
-  it.each([true, false])(
-    "submits only the requested preference and keeps the old value until approval (%s)",
-    async (enabled) => {
-      api.fetchSettings.mockResolvedValue(settings(!enabled));
-      const plan = {
-        ...awaitingLlamaApproval(llamaPlanFixture()),
-        summary: "Approval required",
-        origin: { workspaceId: "default", surface: "settings" as const },
-        request: {
-          kind: "runtime_configuration" as const,
-          change: {
-            operation: "feature_flag" as const,
-            flag: "desktopErrandsV1Enabled" as const,
-            enabled,
-          },
+  it.each([true, false])("submits only the requested preference and waits for approval (%s)", async (enabled) => {
+    api.fetchSettings.mockResolvedValue(settings(!enabled));
+    const plan = {
+      ...awaitingLlamaApproval(llamaPlanFixture()),
+      summary: "Approval required",
+      origin: { workspaceId: "default", surface: "settings" as const },
+      request: {
+        kind: "runtime_configuration" as const,
+        change: {
+          operation: "feature_flag" as const,
+          flag: "desktopErrandsV1Enabled" as const,
+          enabled,
         },
-        target: { ownerId: "runtime_settings", resourceId: "feature:desktopErrandsV1Enabled", expectedRevision: 4 },
-      };
-      api.patchSettings.mockResolvedValue({ ...settings(!enabled), changePlanReceipt: plan });
-      api.fetchChangePlan.mockResolvedValue(plan);
-      await withControl(async (container) => {
-        const current = `Current: ${enabled ? "Off" : "On"}`;
-        await vi.waitFor(() => expect(container.textContent).toContain(current));
-        expect(container.textContent).toContain("Windows");
-        expect(container.textContent).toContain("monitor");
-        const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]')!;
-        expect(toggle.getAttribute("aria-checked")).toBe(String(!enabled));
-        await act(async () => toggle.click());
-        const save = [...container.querySelectorAll("button")].find((button) => button.textContent === "Save setting")!;
-        await act(async () => save.click());
-        await vi.waitFor(() => expect(container.textContent).toContain("Approval required"));
-        expect(container.textContent).toContain(current);
-        expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({
-          expectedRevision: 4,
-          features: { desktopErrandsV1Enabled: enabled },
-        });
+      },
+      target: { ownerId: "runtime_settings", resourceId: "feature:desktopErrandsV1Enabled", expectedRevision: 4 },
+    };
+    api.patchSettings.mockResolvedValue({ ...settings(!enabled), changePlanReceipt: plan });
+    api.fetchChangePlan.mockResolvedValue(plan);
+    await withControl(async (container) => {
+      await vi.waitFor(() => expect(container.querySelector('[role="switch"]')).not.toBeNull());
+      expect(container.textContent).toContain("Windows");
+      expect(container.textContent).toContain("monitor");
+      const toggle = container.querySelector<HTMLButtonElement>('[role="switch"]')!;
+      expect(toggle.getAttribute("aria-checked")).toBe(String(!enabled));
+      await act(async () => toggle.click());
+      await vi.waitFor(() => expect(container.textContent).toContain("Waiting for your approval"));
+      // The requested position shows while it waits, and it can't be flipped again.
+      expect(toggle.getAttribute("aria-checked")).toBe(String(enabled));
+      expect(toggle.getAttribute("aria-disabled")).toBe("true");
+      expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({
+        expectedRevision: 4,
+        features: { desktopErrandsV1Enabled: enabled },
       });
-    },
-  );
+    });
+  });
 
   it("waits when an older Gateway does not report the flag", async () => {
     api.fetchSettings.mockResolvedValue(settings());

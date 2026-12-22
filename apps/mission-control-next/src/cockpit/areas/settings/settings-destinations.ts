@@ -5,11 +5,19 @@ import {
   type AppRoute,
   type ReleaseSurfaceStatus,
 } from "../../../app/route-model";
-import { CONNECTOR_SETUP_SECTIONS, cockpitSettingsGroups, settingsSectionHref } from "./settings-route-homes";
+import {
+  CONNECTOR_SETUP_SECTIONS,
+  cockpitSettingsGroups,
+  settingsSectionTabs,
+  type SettingsSubsection,
+} from "./settings-route-homes";
 export { CONNECTOR_SETUP_SECTIONS } from "./settings-route-homes";
 
 export interface SettingsDestinationEntry {
+  /** The rail section, which the route, release status and preload go by. */
   section: string;
+  /** The tab's own name when its rail section is split into several. */
+  subsection?: SettingsSubsection;
   anchor: string;
   tabLabel?: string;
   completeNative?: boolean;
@@ -23,6 +31,8 @@ export interface SettingsDestinationEntry {
 export interface SettingsDestinationPage {
   id: string;
   label: string;
+  /** What the page holds, in the sentence under its title. */
+  description?: string;
   entries: SettingsDestinationEntry[];
 }
 
@@ -55,29 +65,49 @@ const NATIVE_SECTIONS = new Set([
   "onboarding",
 ]);
 
-/** One rail section's destination; undefined when the rail has no such section, or discovery leaves it out. */
-function destinationEntry(
-  section: NonNullable<AppRoute["section"]>,
-  discovery: boolean,
-): SettingsDestinationEntry | undefined {
+const PAGE_DESCRIPTIONS: Partial<Record<string, string>> = {
+  general: "Choose how GoatCitadel looks, how it notifies you, and its tone.",
+  models: "Connect model providers, run models on your own hardware, and set up memory search.",
+  safety: "Choose what asks first, what tools may do, and how much may be spent.",
+  citadel: "Manage this Citadel’s workspaces, agents, rules, and secrets.",
+  access: "Choose how you sign in, and manage the devices that have access.",
+  advanced: "Turn features on or off, set up voice, and check the server.",
+};
+
+const SUBSECTION_COPY: Record<SettingsSubsection, { label: string; description: string }> = {
+  approvals: {
+    label: "Approvals",
+    description: "Choose which tools ask first, and whether your own settings changes do.",
+  },
+  errands: {
+    label: "Errands and files",
+    description: "Browser and desktop errands, and the folders tools may write to.",
+  },
+  "tool-rules": { label: "Tool rules", description: "The tool catalog, and scoped allow and deny grants." },
+  features: { label: "Features", description: "Turn GoatCitadel features on or off for the whole installation." },
+  voice: { label: "Voice", description: "Local voice transcription, and the voice that reads replies aloud." },
+  server: { label: "Server", description: "The managed local runtime, and the server GoatCitadel runs on." },
+};
+
+/** One rail section's tabs; none when the rail has no such section, or discovery leaves it out. */
+function destinationEntries(section: NonNullable<AppRoute["section"]>, discovery: boolean): SettingsDestinationEntry[] {
   const item =
     RAIL_ITEMS.settings.find((entry) => entry.section === section) ??
     RAIL_ITEMS.library.find((entry) => entry.section === section);
-  if (!item) return undefined;
+  if (!item) return [];
   const discoverable = isPrimaryRailRoute(item);
-  if (discovery && !discoverable) return undefined;
-  const href = settingsSectionHref(section, item);
-  return {
+  if (discovery && !discoverable) return [];
+  return settingsSectionTabs(section, item).map(({ subsection, href }) => ({
     section,
+    subsection,
     discoverable,
     releaseStatus: getRouteReleaseStatus(item),
     anchor: href.split("#")[1] ?? section,
     tabLabel: section === "general" ? "Appearance" : undefined,
     completeNative: NATIVE_SECTIONS.has(section),
-    label: item.label,
-    description: item.description,
+    ...(subsection ? SUBSECTION_COPY[subsection] : { label: item.label, description: item.description }),
     href,
-  };
+  }));
 }
 
 /** A destination describes the Cockpit settings page and anchor that own one rail section. */
@@ -85,15 +115,19 @@ export function buildSettingsDestinations({
   discovery = false,
 }: { discovery?: boolean } = {}): SettingsDestinationPage[] {
   return cockpitSettingsGroups()
-    .map((group) => ({
-      id: group.id.replace(/^settings-/, ""),
-      label: group.label,
-      entries: group.sections.flatMap((section) => destinationEntry(section, discovery) ?? []),
-    }))
+    .map((group) => {
+      const id = group.id.replace(/^settings-/, "");
+      return {
+        id,
+        label: group.label,
+        description: PAGE_DESCRIPTIONS[id],
+        entries: group.sections.flatMap((section) => destinationEntries(section, discovery)),
+      };
+    })
     .filter((page) => page.entries.length > 0);
 }
 
 /** The destinations of Capabilities › Connectors › Advanced setup's sections, in its tab order. */
 export function buildConnectorSetupDestinations(): SettingsDestinationEntry[] {
-  return CONNECTOR_SETUP_SECTIONS.flatMap((section) => destinationEntry(section, false) ?? []);
+  return CONNECTOR_SETUP_SECTIONS.flatMap((section) => destinationEntries(section, false));
 }
