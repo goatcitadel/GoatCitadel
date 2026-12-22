@@ -2,13 +2,12 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { ApprovalShellExplanations } from "./ApprovalShellExplanations";
 import { ApprovalCodeOutcome } from "./ApprovalCodeOutcome";
 import { ApprovalAuditRecovery } from "./ApprovalAuditRecovery";
-import { readSpecialistEvidence, specialistEvidenceMatches } from "./specialist-approval-evidence";
 import { SpecialistApprovalReview } from "./SpecialistApprovalReview";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import { ApprovalSettlement } from "./ApprovalSettlement";
 import { RiskBadge } from "../../ui/RiskBadge";
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { isGoogleWorkspaceReadTool, type OperatorInboxItem } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { isPracticeGateway } from "@goatcitadel/mission-control-shared/api/gateway-transport";
@@ -24,14 +23,14 @@ import { StatusBadge } from "../../ui/StatusBadge";
 import { approvalExpiryLabel, approvalExplanationLine, splitApprovalSupport } from "./approval-preview";
 import { InboxApprovalActions } from "./InboxApprovalActions";
 import { queryKeys } from "../../data/query-keys";
-import { inboxApprovalRecordKey, readInboxApproval } from "./inbox-record-read";
+import { useInboxApprovalReview } from "./use-inbox-approval-review";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { hasExpired, useMinuteClock } from "./use-minute-clock";
 import { ApprovalReviewSummaryContent, reviewsMemoryWrite } from "./ApprovalReviewSummaryContent";
 import { ignoreRepeatClick, requireCodeModeReady } from "../chat/require-code-mode";
 import { CODE_MODE_READINESS_KEY, readinessState, useCodeModeReadiness } from "../chat/useCodeModeReadiness";
 import { InboxCodeModeLine } from "./InboxCodeModeLine";
-import { codeRequestIsMasked } from "./code-request-masking";
+import { hasMaskedText } from "./approval-masking";
 
 export function InboxApprovalDetail({
   item,
@@ -56,8 +55,15 @@ export function InboxApprovalDetail({
   // An approval of no workspace (a skill change) is read and decided without one; the Inbox's workspace stays the
   // scope for everything else here (its refresh, the settlement, the audit).
   const installWide = item.source.installWide === true;
-  // The same key as Chat's blocker card, so moving between them is a cache hit (IN-11).
-  const queryKey = inboxApprovalRecordKey(workspaceId, installWide, approvalId!, access.identity);
+  const {
+    approval,
+    evidence,
+    specialistEvidence,
+    query,
+    queryKey,
+    specialistQuery,
+    needsSpecialist: specialist,
+  } = useInboxApprovalReview(item, workspaceId, { enabled: true, specialist: true });
   const decisionScope = JSON.stringify(queryKey);
   const [notice, setNotice] = useState<{ scope: string; message: string }>();
   const decisionNotice = notice?.scope === decisionScope ? notice.message : undefined;
@@ -66,12 +72,6 @@ export function InboxApprovalDetail({
   useEffect(() => {
     if (decisionNotice && !pageOwnsFocus) noticeRef.current?.focus();
   }, [decisionNotice, pageOwnsFocus]);
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => readInboxApproval(approvalId!, { workspaceId, installWide, signal }),
-    enabled: Boolean(approvalId),
-    staleTime: 0,
-  });
   // Re-read the owner after a decision or stale review; the settled receipt remains reachable
   // through LinkedApproval after the pending projection removes this selection.
   const rereadSettled = (notice: string, settled: boolean) => {
@@ -87,32 +87,14 @@ export function InboxApprovalDetail({
   const view = recordView(query);
   const checking = ownerChecking || view.phase === "checking";
   const lastVersion = lastVersionNote(view);
-  // Pending decisions and settled follow-on evidence are separate native views of the owner record.
-  const approval = view.record?.status === "pending" ? view.record : undefined;
   const googleRead = Boolean(approval && isGoogleWorkspaceReadTool(approval.kind));
   const allowanceSessionId =
     approval?.linkage?.turnId || isPracticeGateway() ? approval?.linkage?.sessionId : undefined;
   const settled = view.record && view.record.status !== "pending" ? view.record : undefined;
-  const evidence = approval ? buildApprovalEvidenceModel(approval.preview) : null;
   const memoryPreview =
     approval && reviewsMemoryWrite(approval) ? buildApprovalReviewEvidenceModel(approval.preview) : null;
   // A decided record stays evidence: its request is shown read-only, never with decision controls.
   const settledEvidence = settled ? buildApprovalEvidenceModel(settled.preview) : null;
-  const specialist = Boolean(approval && ["code_mode.run", "remote_worker.native_runtime"].includes(approval.kind));
-  const specialistQuery = useQuery({
-    queryKey: ["approvals", "specialist", access.identity, approval],
-    queryFn: () => readSpecialistEvidence(approval!),
-    enabled: specialist,
-    retry: false,
-    staleTime: 0,
-  });
-  const specialistEvidence =
-    approval &&
-    !specialistQuery.isError &&
-    specialistQuery.data &&
-    specialistEvidenceMatches(approval, specialistQuery.data)
-      ? specialistQuery.data
-      : undefined;
   // Still reading: say so, and raise an alert only once the read has failed or returned something else (IN-16).
   const specialistChecking = !specialistQuery.isError && (specialistQuery.isPending || specialistQuery.isFetching);
   const support = splitApprovalSupport(evidence?.supporting ?? []);
@@ -126,7 +108,7 @@ export function InboxApprovalDetail({
   // names the tool before the record loads, so both are read at once.
   const codeRequest = (view.record?.kind ?? item.source.toolName) === "code_mode.request";
   const codeMode = useCodeModeReadiness(codeRequest && !settled);
-  const codeMasked = Boolean(codeRequest && approval && codeRequestIsMasked(approval));
+  const codeMasked = Boolean(codeRequest && approval && hasMaskedText(approval));
 
   return (
     <section aria-label="Current approval" className="space-y-3 border-t border-line-subtle pt-3 text-sm">

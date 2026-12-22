@@ -16,6 +16,7 @@ import type {
 } from "@goatcitadel/contracts";
 import {
   CAPABILITY_DISCOVERY_LIMITS,
+  GIT_REPOSITORY_ENV_KEYS,
   buildScrubbedSpawnEnv,
   coerceRetryAfterMs,
   isChangePlanRequest,
@@ -66,6 +67,11 @@ import type { AcquireLocalEmbeddingLease, PrepareEmbeddingUsageDispatch } from "
 import { classifyShellRisk } from "./sandbox/shell-risk-gate.js";
 import { detectShellScriptSyntax, formatShellScriptSyntaxError } from "./sandbox/shell-command-syntax.js";
 import { resolveShellExecTimeout } from "./tool-executor/shell-timeout.js";
+import {
+  assertGitRepositoryAllowed,
+  gitCommandGuards,
+  requestedGitFolder,
+} from "./tool-executor/git-working-folder.js";
 import { captureBackgroundProcessIdentity } from "./tool-executor/background-process-identity.js";
 import { ShellOutputCapture, type CapturedShellOutput } from "./tool-executor/shell-output-capture.js";
 import {
@@ -689,21 +695,21 @@ export async function executeTool(
     case "shell.exec_background":
       return finalizeToolResult(await shellExecBackground(request, config, storage, runtimeHooks));
     case "git.status":
-      return finalizeToolResult(await gitStatus(config));
+      return finalizeToolResult(await gitStatus(request, config, storage));
     case "git.diff":
-      return finalizeToolResult(await gitDiff(request.args, config));
+      return finalizeToolResult(await gitDiff(request, config, storage));
     case "git.add":
-      return finalizeToolResult(await gitAdd(request.args, config));
+      return finalizeToolResult(await gitAdd(request, config, storage));
     case "git.commit":
-      return finalizeToolResult(await gitCommit(request.args, config));
+      return finalizeToolResult(await gitCommit(request, config, storage));
     case "git.branch.create":
-      return finalizeToolResult(await gitBranchCreate(request.args, config));
+      return finalizeToolResult(await gitBranchCreate(request, config, storage));
     case "git.branch.switch":
-      return finalizeToolResult(await gitBranchSwitch(request.args, config));
+      return finalizeToolResult(await gitBranchSwitch(request, config, storage));
     case "git.worktree.create":
-      return finalizeToolResult(await gitWorktreeCreate(request.args, config));
+      return finalizeToolResult(await gitWorktreeCreate(request, config, storage));
     case "git.worktree.remove":
-      return finalizeToolResult(await gitWorktreeRemove(request.args, config));
+      return finalizeToolResult(await gitWorktreeRemove(request, config, storage));
     case "tests.run":
       return finalizeToolResult(await runRestricted("test", request, config, storage, runtimeHooks));
     case "lint.run":
@@ -1235,24 +1241,77 @@ async function shellExecBackground(
   });
 }
 
-async function gitStatus(config: ToolPolicyConfig) {
-  const { stdout } = await execFileAsync("git", ["status", "--porcelain=v1", "--branch"], {
-    timeout: 15000,
-    windowsHide: true,
-    env: buildModelSpawnEnv(config),
-  });
-  return { summary: stdout.slice(0, 10000) };
+/**
+ * The folder a git tool runs in. A requested `cwd` passes the shell tools' resolver and path jail first; a tool that
+ * changes a repository also needs it inside the write jail.
+ */
+async function resolveGitFolder(
+  request: ToolInvokeRequest,
+  config: ToolPolicyConfig,
+  storage: AsyncStorage,
+  access: "read" | "write",
+): Promise<string> {
+  const folder = requestedGitFolder(request.args);
+  if (!folder) {
+    throw new Error(`${request.toolName} cwd must be a folder path`);
+  }
+  if (!(await resolveOptionalCwd(request.args.cwd, request, config, storage))) {
+    return folder;
+  }
+  const assertAllowed = async (location: string) => {
+    if (access === "write") {
+      assertWritePathInJail(location, config.sandbox.writeJailRoots);
+    } else {
+      await assertReadPathAllowedForRequest(location, request, config, storage);
+    }
+  };
+  await assertAllowed(folder);
+  await assertGitRepositoryAllowed(folder, buildGitSpawnEnv(config), assertAllowed);
+  return folder;
 }
 
-async function gitDiff(args: Record<string, unknown>, config: ToolPolicyConfig) {
-  const staged = asBoolean(args.staged, false);
-  const result = await readGitDiffBounded(staged ? ["diff", "--cached"] : ["diff"], config);
-  return { staged, diffSnippet: result.stdout, truncated: result.truncated };
+// Git would look inside a submodule with that submodule's own settings, which the command guards do not reach, so a
+// submodule is only ever reported by its commit.
+const GIT_SUBMODULE_COMMITS_ONLY = "--ignore-submodules=dirty";
+
+async function gitStatus(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
+  const cwd = await resolveGitFolder(request, config, storage, "read");
+  const guards = await gitCommandGuards(cwd, buildGitSpawnEnv(config));
+  const { stdout } = await execFileAsync(
+    "git",
+    [...guards.options, "status", "--porcelain=v1", "--branch", GIT_SUBMODULE_COMMITS_ONLY],
+    { cwd, timeout: 15000, windowsHide: true, env: guards.env },
+  );
+  return { summary: stdout.slice(0, 10000), cwd };
 }
 
-function readGitDiffBounded(args: string[], config: ToolPolicyConfig): Promise<{ stdout: string; truncated: boolean }> {
+async function gitDiff(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
+  const cwd = await resolveGitFolder(request, config, storage, "read");
+  const staged = asBoolean(request.args.staged, false);
+  const guards = await gitCommandGuards(cwd, buildGitSpawnEnv(config));
+  const result = await readGitDiffBounded(
+    [
+      ...guards.options,
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--submodule=short",
+      GIT_SUBMODULE_COMMITS_ONLY,
+      ...(staged ? ["--cached"] : []),
+    ],
+    cwd,
+    guards.env,
+  );
+  return { staged, diffSnippet: result.stdout, truncated: result.truncated, cwd };
+}
+
+function readGitDiffBounded(
+  args: string[],
+  cwd: string,
+  env: Record<string, string>,
+): Promise<{ stdout: string; truncated: boolean }> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", args, { windowsHide: true, env: buildModelSpawnEnv(config) });
+    const child = spawn("git", args, { cwd, windowsHide: true, env });
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
     let stdoutBytes = 0;
@@ -1333,76 +1392,89 @@ export function readGitAddPaths(value: unknown): string[] {
   return value.map((entry) => asString(entry)).filter((entry): entry is string => Boolean(entry));
 }
 
-async function gitAdd(args: Record<string, unknown>, config: ToolPolicyConfig) {
-  const paths = readGitAddPaths(args.paths).map((p) => assertGitOperand(p, "paths"));
+async function gitAdd(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
+  const cwd = await resolveGitFolder(request, config, storage, "write");
+  const paths = readGitAddPaths(request.args.paths).map((p) => assertGitOperand(p, "paths"));
   // SEC: Always run jail check on every path, including ".". Never allow
   // wildcard staging that bypasses write-jail enforcement.
   const resolvedPaths = paths.length > 0 ? paths : ["."];
-  const absolutePaths = resolvedPaths.map((p) => path.resolve(p));
+  const absolutePaths = resolvedPaths.map((p) => path.resolve(cwd, p));
   for (const p of absolutePaths) {
     assertWritePathInJail(p, config.sandbox.writeJailRoots);
   }
   await execFileAsync("git", ["add", "--", ...absolutePaths], {
+    cwd,
     timeout: 15000,
     windowsHide: true,
-    env: buildModelSpawnEnv(config),
+    env: buildGitSpawnEnv(config),
   });
-  return { staged: resolvedPaths };
+  return { staged: resolvedPaths, cwd };
 }
 
-async function gitCommit(args: Record<string, unknown>, config: ToolPolicyConfig) {
-  const message = required(args.message, "message");
+async function gitCommit(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
+  const message = required(request.args.message, "message");
+  const cwd = await resolveGitFolder(request, config, storage, "write");
   const { stdout } = await execFileAsync("git", ["commit", "-m", message], {
+    cwd,
     timeout: 20000,
     windowsHide: true,
-    env: buildModelSpawnEnv(config),
+    env: buildGitSpawnEnv(config),
   });
-  return { committed: true, output: stdout.slice(0, 4000) };
+  return { committed: true, output: stdout.slice(0, 4000), cwd };
 }
 
-async function gitBranchCreate(args: Record<string, unknown>, config: ToolPolicyConfig) {
-  const branch = assertGitOperand(required(args.branch, "branch"), "branch");
-  await execFileAsync("git", ["branch", branch], {
+async function gitBranchCreate(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
+  const branch = assertGitOperand(required(request.args.branch, "branch"), "branch");
+  const cwd = await resolveGitFolder(request, config, storage, "write");
+  const guards = await gitCommandGuards(cwd, buildGitSpawnEnv(config));
+  await execFileAsync("git", [...guards.options, "branch", branch], {
+    cwd,
     timeout: 10000,
     windowsHide: true,
-    env: buildModelSpawnEnv(config),
+    env: guards.env,
   });
-  return { created: true, branch };
+  return { created: true, branch, cwd };
 }
 
-async function gitBranchSwitch(args: Record<string, unknown>, config: ToolPolicyConfig) {
-  const branch = assertGitOperand(required(args.branch, "branch"), "branch");
+async function gitBranchSwitch(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
+  const branch = assertGitOperand(required(request.args.branch, "branch"), "branch");
+  const cwd = await resolveGitFolder(request, config, storage, "write");
   await execFileAsync("git", ["switch", branch], {
+    cwd,
     timeout: 15000,
     windowsHide: true,
-    env: buildModelSpawnEnv(config),
+    env: buildGitSpawnEnv(config),
   });
-  return { switched: true, branch };
+  return { switched: true, branch, cwd };
 }
 
-async function gitWorktreeCreate(args: Record<string, unknown>, config: ToolPolicyConfig) {
-  const p = assertGitOperand(required(args.path, "path"), "path");
-  const branch = assertGitOperand(required(args.branch, "branch"), "branch");
-  const absolutePath = path.resolve(p);
+async function gitWorktreeCreate(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
+  const p = assertGitOperand(required(request.args.path, "path"), "path");
+  const branch = assertGitOperand(required(request.args.branch, "branch"), "branch");
+  const cwd = await resolveGitFolder(request, config, storage, "write");
+  const absolutePath = path.resolve(cwd, p);
   assertWritePathInJail(absolutePath, config.sandbox.writeJailRoots);
   await execFileAsync("git", ["worktree", "add", "--", absolutePath, branch], {
+    cwd,
     timeout: 30000,
     windowsHide: true,
-    env: buildModelSpawnEnv(config),
+    env: buildGitSpawnEnv(config),
   });
-  return { created: true, path: absolutePath, branch };
+  return { created: true, path: absolutePath, branch, cwd };
 }
 
-async function gitWorktreeRemove(args: Record<string, unknown>, config: ToolPolicyConfig) {
-  const p = assertGitOperand(required(args.path, "path"), "path");
-  const absolutePath = path.resolve(p);
+async function gitWorktreeRemove(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
+  const p = assertGitOperand(required(request.args.path, "path"), "path");
+  const cwd = await resolveGitFolder(request, config, storage, "write");
+  const absolutePath = path.resolve(cwd, p);
   assertWritePathInJail(absolutePath, config.sandbox.writeJailRoots);
   await execFileAsync("git", ["worktree", "remove", "--", absolutePath], {
+    cwd,
     timeout: 30000,
     windowsHide: true,
-    env: buildModelSpawnEnv(config),
+    env: buildGitSpawnEnv(config),
   });
-  return { removed: true, path: absolutePath };
+  return { removed: true, path: absolutePath, cwd };
 }
 
 async function runRestricted(
@@ -1498,6 +1570,14 @@ function errorMessage(error: unknown): string {
  * so harness/operator credentials can never leak into tool output, artifacts,
  * or audit rows. `sandbox.spawnEnvPassthrough` is the operator opt-out.
  */
+/** Git finds its repository from the folder it runs in, never from an inherited location such as `GIT_DIR`. */
+function buildGitSpawnEnv(config: ToolPolicyConfig): Record<string, string> {
+  return buildScrubbedSpawnEnv(process.env, {
+    passthroughKeys: config.sandbox.spawnEnvPassthrough ?? [],
+    dropKeys: GIT_REPOSITORY_ENV_KEYS,
+  });
+}
+
 function buildModelSpawnEnv(config?: ToolPolicyConfig): Record<string, string> {
   return buildScrubbedSpawnEnv(process.env, {
     passthroughKeys: config?.sandbox.spawnEnvPassthrough ?? [],
