@@ -10,7 +10,9 @@ import { readinessState } from "./useCodeModeReadiness";
  * joins one. Throws a plain-words error unless the answer is yes.
  */
 export async function requireCodeModeReady(query: Pick<UseQueryResult<CodeModeReadiness>, "refetch">): Promise<void> {
-  if (readinessState(await withFreshReads(() => query.refetch())) !== "ready")
+  const latest = await withFreshReads(() => query.refetch());
+  // Still fetching means newer reads replaced this one more than once; it then hands back the answer from before the click.
+  if (latest.isFetching || readinessState(latest) !== "ready")
     throw new Error("Code Mode wasn't available, so nothing was sent.");
 }
 

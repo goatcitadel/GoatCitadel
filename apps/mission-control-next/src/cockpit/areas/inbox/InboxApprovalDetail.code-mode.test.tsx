@@ -176,6 +176,25 @@ describe("a Chat code request in the Inbox detail panel", { timeout: 30_000 }, (
     expect(fresh[0]).toBe(true);
   });
 
+  it.each([1, 2])("never approves on the older answer when newer reads replace the click's own: %i", async (times) => {
+    await render();
+    await until(() => expect(button("Approve once")).toBeDefined());
+    let answer!: (value: unknown) => void;
+    api.fetchCodeModeReadiness.mockClear();
+    api.fetchCodeModeReadiness.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await click("Approve once");
+    await until(() => expect(api.fetchCodeModeReadiness).toHaveBeenCalledTimes(1));
+    for (let replaced = 1; replaced <= times; replaced += 1) {
+      await act(async () => void client.invalidateQueries({ queryKey: ["code-mode", "readiness"] }));
+      await until(() => expect(api.fetchCodeModeReadiness.mock.calls.length).toBeGreaterThan(replaced));
+    }
+    await settle();
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+    await act(async () => answer(OFF));
+    await until(() => expect(container.textContent).toContain("nothing was sent"));
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+  });
+
   it("withholds approve when Code Mode can't be checked, and offers it once a new check succeeds", async () => {
     api.fetchCodeModeReadiness.mockRejectedValue(new Error("offline"));
     await render();
