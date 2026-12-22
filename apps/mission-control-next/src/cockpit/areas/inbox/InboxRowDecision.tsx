@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { OperatorInboxItem } from "@goatcitadel/contracts";
 import { queryKeys } from "../../data/query-keys";
 import { Button } from "../../ui/Button";
+import { ignoreRepeatClick, requireCodeModeReady } from "../chat/require-code-mode";
 import {
   CODE_MODE_READINESS_KEY,
   readinessState,
@@ -115,12 +116,6 @@ export function InboxRowDecision({
     target?.focus({ preventScroll: true });
   }, [asked, state]);
 
-  // Code Mode may have been switched off since the row read it, and a refused run still spends the approval, so the
-  // click asks again before anything is sent. The line above the buttons then says what is wrong.
-  const requireCodeMode = async () => {
-    if (readinessState(await readinessQuery.refetch()) !== "ready")
-      throw new Error("Code Mode isn't available now, so nothing was sent.");
-  };
   const recheckCodeMode = async (button: HTMLButtonElement) => {
     const latest = readinessState(await readinessQuery.refetch());
     // The button leaves once Code Mode is ready (or while a failed check repeats); focus stays in the row.
@@ -168,6 +163,7 @@ export function InboxRowDecision({
     shown && readiness !== "checking" ? (
       <div
         className="contents"
+        onClickCapture={shown.action.kind === "code" ? ignoreRepeatClick : undefined}
         onClick={() => {
           // Only a click that started a decision here; opening the danger review starts none.
           const started = currentInboxApprovalAttempt(workspaceId, shown.approval.approvalId);
@@ -185,7 +181,7 @@ export function InboxRowDecision({
           workspaceId={workspaceId}
           approveLabel={shown.action.kind === "code" ? "Run it" : undefined}
           withholdApprove={readiness !== "ready"}
-          prepareApprove={shown.action.kind === "code" ? requireCodeMode : undefined}
+          prepareApprove={shown.action.kind === "code" ? () => requireCodeModeReady(readinessQuery) : undefined}
           onResolved={(message) => report(message, true)}
           onInvalidated={(message) => report(message ?? CHANGED, false)}
         />

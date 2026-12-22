@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ApprovalRequest, OperatorInboxItem } from "@goatcitadel/contracts";
+import { freshReadsActive } from "@goatcitadel/mission-control-shared/api/fresh-reads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { refuseNetwork } from "../../../test/refuse-network";
 import {
@@ -434,6 +435,38 @@ describe("a Chat code request in its row", { timeout: 30_000 }, () => {
     await until(() => expect(button("Deny")).toBeDefined());
     expect(labels().join()).not.toMatch(/Run it|Turn on|Approve once/);
     expect(container.querySelector("[data-inbox-owner]")?.textContent).toContain("Open in Chat");
+  });
+
+  it("does not join an older readiness read when Run it is pressed", async () => {
+    api.fetchApproval.mockResolvedValue(code());
+    resolves(code());
+    await renderCard(row());
+    await until(() => expect(button("Run it")).toBeDefined());
+    // An earlier GET still reports ready. Only a fresh request sees the switch-off.
+    api.fetchCodeModeReadiness.mockImplementation(async () =>
+      freshReadsActive() ? { reason: "code_mode_off" } : { sandboxSupported: true, canRun: true },
+    );
+    await click("Run it");
+    await until(() => expect(container.textContent).toContain("nothing was sent"));
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+  });
+
+  it("ignores the second click on Deny when Run it disappears", async () => {
+    api.fetchApproval.mockResolvedValue(code());
+    resolves(code());
+    await renderCard(row());
+    await until(() => expect(button("Run it")).toBeDefined());
+    api.fetchCodeModeReadiness.mockResolvedValue({ reason: "code_mode_off" });
+    await click("Run it");
+    await until(() => expect(button("Run it")).toBeUndefined());
+    await until(() => expect(button("Deny")?.disabled).toBe(false));
+    await act(async () => {
+      button("Deny")!.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 2 }));
+    });
+    await settle();
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+    await click("Deny");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("a", "reject"));
   });
 
   it("sends nothing when Code Mode was switched off after the row was shown", async () => {
