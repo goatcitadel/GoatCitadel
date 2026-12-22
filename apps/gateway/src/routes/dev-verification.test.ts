@@ -427,6 +427,7 @@ describe("dev verification routes", () => {
         riskLevel: "caution",
         // The payload is the tool's arguments, as the policy engine writes it; the card reviews goal and source.
         payload: expect.objectContaining({ goal: "read the text of saturday-plan.pdf", source: expect.any(String) }),
+        preview: { toolName: "code_mode.request", sessionId: "session-1" },
         linkage: {
           sessionId: "session-1",
           turnId: expect.any(String),
@@ -1231,13 +1232,15 @@ describe("dev verification routes", () => {
     let sequence = 40;
     const rows: Array<{ sequence: number; timestamp: string; eventId: string }> = [];
     let lastPrunedSequence: number | undefined;
-    const append = vi.fn((_type: string, _source: string, _payload: unknown, _correlation: unknown, timestamp: string) => {
-      // Allocator holes must never be mistaken for deleted events.
-      sequence += 3;
-      const row = { sequence, timestamp, eventId: `seed-${sequence}` };
-      rows.push(row);
-      return row;
-    });
+    const append = vi.fn(
+      (_type: string, _source: string, _payload: unknown, _correlation: unknown, timestamp: string) => {
+        // Allocator holes must never be mistaken for deleted events.
+        sequence += 3;
+        const row = { sequence, timestamp, eventId: `seed-${sequence}` };
+        rows.push(row);
+        return row;
+      },
+    );
     const pruneOlderThan = vi.fn((cutoff: string) => {
       const deleted = rows.filter((row) => row.timestamp < cutoff);
       lastPrunedSequence = Math.max(...deleted.map((row) => row.sequence));

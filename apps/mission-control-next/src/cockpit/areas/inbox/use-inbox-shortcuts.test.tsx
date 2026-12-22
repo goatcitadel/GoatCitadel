@@ -97,3 +97,22 @@ it("does not approve when G then A jumps to Capabilities", async () => {
   expect(navigate).toHaveBeenCalledExactlyOnceWith("/capabilities");
   expect(inspect).not.toHaveBeenCalled();
 });
+
+it("focuses the decision of the row that holds focus, not of the selected one", async () => {
+  const row = document.createElement("div");
+  row.setAttribute("data-inbox-row", "b");
+  row.innerHTML = '<button type="button">Deny</button>';
+  container.after(row);
+  try {
+    row.querySelector("button")!.focus();
+    await pressOnDocument("d");
+    expect(inspect).toHaveBeenCalledExactlyOnceWith(items[1], "deny");
+    expect(select).toHaveBeenCalledExactlyOnceWith("b");
+    // Other keys still continue from the selection.
+    select.mockReset();
+    await pressOnDocument("k");
+    expect(select).toHaveBeenCalledExactlyOnceWith("a");
+  } finally {
+    row.remove();
+  }
+});

@@ -106,6 +106,7 @@ export function WindowedRecordList<T>({
   className = "h-96 min-h-48 flex-1",
   bounded = false,
   scopeKey = label,
+  focusSelector = "button:not(:disabled), a[href], [tabindex='0']",
   listRef,
   onVisibleRangeChange,
   rowAttributes,
@@ -119,6 +120,8 @@ export function WindowedRecordList<T>({
   className?: string;
   bounded?: boolean;
   scopeKey?: string;
+  /** The control in a row that takes focus on arrow, Home and End; by default its first focusable one. */
+  focusSelector?: string;
   rowAttributes?: (item: T) => RowAttributes;
   listRef?: Ref<WindowedRecordListHandle>;
   onVisibleRangeChange?: (range: ListRange) => void;
@@ -146,7 +149,7 @@ export function WindowedRecordList<T>({
     isCurrent,
   } = useDeferredVirtuoso({ needed: windowed, host, attribute: "data-record-key", keys: items.map(itemKey), scopeKey });
   const focusRecord = useCallback(
-    (key: string, selector = "button:not(:disabled), a[href], [tabindex='0']") => {
+    (key: string, selector = focusSelector) => {
       if (!isCurrent()) return;
       const index = items.findIndex((item) => itemKey(item) === key);
       if (index < 0) return;
@@ -156,7 +159,7 @@ export function WindowedRecordList<T>({
       setPendingFocus(request);
       if (windowed) virtual.current?.scrollToIndex({ index, align: "center", behavior: "auto" });
     },
-    [items, itemKey, windowed, scopeOwner, isCurrent],
+    [items, itemKey, windowed, scopeOwner, isCurrent, focusSelector],
   );
   useImperativeHandle(listRef, () => ({ focusRecord }), [focusRecord]);
   // Read the latest committed records without re-centering a retained focus intent

@@ -1,8 +1,9 @@
 /*
- * What an Inbox row says about a shell command or a code run it asks to approve. The row never shows the command's
- * arguments or the code's text: a model wrote them, they can carry a credential in forms no filter lists completely, and
- * partly hiding a shell line can hide its tail. The row names the kind of thing (the program, how many lines a command has) and the
- * approval detail shows the full text. Nothing here uses a regular expression on that text: each scan is bounded.
+ * What an Inbox list item and its toast say about a shell command or a code run that asks for approval. They never show
+ * the command's arguments or the code's text: a model wrote them, they can carry a credential in forms no filter lists
+ * completely, and partly hiding a shell line can hide its tail. They name the kind of thing (the program, how many lines
+ * a command has); the full text is read separately, from the approval record. Nothing here uses a regular expression on
+ * that text: each scan is bounded.
  */
 
 /** The most of a command or code text counted for lines; a longer text is said to be very long. */

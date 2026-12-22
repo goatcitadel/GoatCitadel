@@ -32,7 +32,11 @@ const record = (approvalId: string, extra: Partial<ApprovalRequest>): ApprovalRe
   ...extra,
 });
 const records: Record<string, ApprovalRequest> = {
-  linked: record("linked", { linkage: { workspaceId: "ws-a", toolName: "fs.read" }, preview: { path: "notes.md" } }),
+  linked: record("linked", {
+    kind: "fs.read",
+    linkage: { workspaceId: "ws-a", toolName: "fs.read" },
+    preview: { path: "notes.md" },
+  }),
   skill: record("skill", { kind: "skill.lifecycle", riskLevel: "caution" }),
 };
 const inboxItem = (approvalId: string, riskLevel: "safe" | "caution", installWide: boolean): OperatorInboxItem => ({
@@ -76,7 +80,7 @@ async function renderRow(item: OperatorInboxItem) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <InboxRowDecision item={item} workspaceId="ws-a" onDecision={() => undefined} />
+        <InboxRowDecision item={item} workspaceId="ws-a" loadReview onDecision={() => undefined} />
       </QueryClientProvider>,
     ),
   );
@@ -85,7 +89,7 @@ async function renderRow(item: OperatorInboxItem) {
 describe("Inbox row decision", () => {
   it("leaves an installation-wide approval to the review screen", async () => {
     await renderRow(inboxItem("skill", "safe", true));
-    expect(api.fetchApproval).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
     expect(bar.props).not.toHaveBeenCalled();
   });
 

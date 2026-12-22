@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 interface InboxApprovalAttempt {
   token: symbol;
@@ -27,6 +27,22 @@ export function useInboxApprovalAttempt(workspaceId: string, approvalId: string)
     () => attempts.get(keyFor(workspaceId, approvalId)),
     () => undefined,
   );
+}
+
+const attemptKeys = () => [...attempts.keys()].join("\n");
+
+/** Tells which approvals have an attempt here, running or finished; re-renders when that set changes. */
+export function useAttemptedApprovals(workspaceId: string): (approvalId: string | undefined) => boolean {
+  const keys = useSyncExternalStore(subscribe, attemptKeys, () => "");
+  return useMemo(() => {
+    const attempted = new Set(keys.split("\n"));
+    return (approvalId) => approvalId !== undefined && attempted.has(keyFor(workspaceId, approvalId));
+  }, [keys, workspaceId]);
+}
+
+/** The attempt as it is now, for a handler that runs before React renders again. */
+export function currentInboxApprovalAttempt(workspaceId: string, approvalId: string) {
+  return attempts.get(keyFor(workspaceId, approvalId));
 }
 
 export function beginInboxApprovalAttempt(workspaceId: string, approvalId: string): symbol | undefined {

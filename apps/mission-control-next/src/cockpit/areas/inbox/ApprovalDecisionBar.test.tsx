@@ -527,3 +527,23 @@ it("still refuses an opted-in Settings approval when the bar's own workspace is 
     preferences.activeWorkspaceId = "default";
   }
 });
+
+it("keeps its own divided block outside the Inbox row", async () => {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ApprovalDecisionBar
+          compact
+          approval={approval}
+          workspaceId="default"
+          onResolved={vi.fn()}
+          onInvalidated={vi.fn()}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(button("Deny")).toBeDefined());
+  const group = container.querySelector('[aria-label="Approval decisions"]')!;
+  expect(group.className).toBe("flex flex-wrap gap-2");
+  expect(group.parentElement!.className).toBe("space-y-2 border-t border-line-subtle pt-3");
+});
