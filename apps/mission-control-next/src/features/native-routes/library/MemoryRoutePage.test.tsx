@@ -30,7 +30,9 @@ const create: typeof createRenderer = (...args) => {
   return renderer;
 };
 afterEach(async () => {
-  await act(async () => { for (const renderer of renderers.splice(0)) renderer.unmount(); });
+  await act(async () => {
+    for (const renderer of renderers.splice(0)) renderer.unmount();
+  });
 });
 
 const memorySnapshot = vi.hoisted(() => ({
@@ -285,6 +287,10 @@ const memorySnapshot = vi.hoisted(() => ({
         status: "proposed",
         sourceText: "Tool outcome noted docs check is required.",
         proposedInsight: "Docs check should stay attached to release verification memory.",
+        promotionEligibility: {
+          allowed: true,
+          replaces: { learningId: "lesson-1", insight: "Docs check is optional.", sourceHash: "b".repeat(64) },
+        },
         confidence: 0.82,
         sourceRefs: [{ sourceType: "run", sourceRef: "run-1" }],
         metadata: { sourceAuthority: "external_channel", sourceSessionId: "shared-session-123456" },
@@ -590,14 +596,39 @@ describe("MemoryRoutePage", () => {
   });
 
   it("retains lifecycle-aware truth across the four views and explicit details", async () => {
-    const props = { activeWorkspaceId: "default", activeWorkspaceName: "Default", pendingApprovals: 0, navigate: vi.fn(), setActiveWorkspaceId: vi.fn() };
+    const props = {
+      activeWorkspaceId: "default",
+      activeWorkspaceName: "Default",
+      pendingApprovals: 0,
+      navigate: vi.fn(),
+      setActiveWorkspaceId: vi.fn(),
+    };
     let detailRenderer!: ReactTestRenderer;
-    await act(async () => { detailRenderer = create(<MemoryRoutePage {...props} route={{ area: "library", section: "memory" }} />); });
+    await act(async () => {
+      detailRenderer = create(<MemoryRoutePage {...props} route={{ area: "library", section: "memory" }} />);
+    });
     expect(detailRenderer.root.findAllByProps({ className: "mc-next-detail-inspector" })).toHaveLength(0);
-    await act(async () => { findButton(detailRenderer.root, "Deployment note").props.onClick(); });
-    await act(async () => { findButton(detailRenderer.root, "Sources").props.onClick(); });
-    function elementOf(node: any): ReactNode { return node === null ? null : typeof node === "string" ? node : Array.isArray(node) ? node.map(elementOf) : createElement(node.type, node.props, node.children?.map(elementOf)); }
-    const markup = [renderToStaticMarkup(elementOf(detailRenderer.toJSON())), ...["quality", "maintenance", "graph"].map((view) => renderToStaticMarkup(<MemoryRoutePage {...props} route={{ area: "library", section: "memory", view }} />))].join("");
+    await act(async () => {
+      findButton(detailRenderer.root, "Deployment note").props.onClick();
+    });
+    await act(async () => {
+      findButton(detailRenderer.root, "Sources").props.onClick();
+    });
+    function elementOf(node: any): ReactNode {
+      return node === null
+        ? null
+        : typeof node === "string"
+          ? node
+          : Array.isArray(node)
+            ? node.map(elementOf)
+            : createElement(node.type, node.props, node.children?.map(elementOf));
+    }
+    const markup = [
+      renderToStaticMarkup(elementOf(detailRenderer.toJSON())),
+      ...["quality", "maintenance", "graph"].map((view) =>
+        renderToStaticMarkup(<MemoryRoutePage {...props} route={{ area: "library", section: "memory", view }} />),
+      ),
+    ].join("");
     expect(markup).toContain("Memory items");
     const searchControl = markup.match(
       /<label[^>]*for="([^"]+)"[^>]*><span[^>]*>Search memory<\/span><input id="([^"]+)"[^>]*type="search"[^>]*\/><\/label>/u,
@@ -633,6 +664,7 @@ describe("MemoryRoutePage", () => {
     expect(markup).toContain("Release checklist citation helped the operator.");
     expect(markup).toContain("Trace candidates");
     expect(markup).toContain("Docs check should stay attached to release verification memory.");
+    expect(markup).toContain("Replaces the saved lesson: Docs check is optional.");
     expect(markup).toContain("external channel");
     expect(markup).toContain("session shared-s");
     expect(markup).toContain("Promote");
@@ -824,10 +856,25 @@ describe("MemoryRoutePage", () => {
       findButton(renderer!.root, "Deployment note").props.onClick();
     });
 
-    await act(async () => { findButton(renderer!.root, "Edit item").props.onClick(); });
+    await act(async () => {
+      findButton(renderer!.root, "Edit item").props.onClick();
+    });
     let maintenanceRenderer!: ReactTestRenderer;
-    await act(async () => { maintenanceRenderer = create(<MemoryRoutePage route={{ area: "library", section: "memory", view: "maintenance" }} activeWorkspaceId="default" activeWorkspaceName="Default" pendingApprovals={0} navigate={vi.fn()} setActiveWorkspaceId={vi.fn()} />); });
-    await act(async () => { findButton(maintenanceRenderer.root, "Edit policy").props.onClick(); });
+    await act(async () => {
+      maintenanceRenderer = create(
+        <MemoryRoutePage
+          route={{ area: "library", section: "memory", view: "maintenance" }}
+          activeWorkspaceId="default"
+          activeWorkspaceName="Default"
+          pendingApprovals={0}
+          navigate={vi.fn()}
+          setActiveWorkspaceId={vi.fn()}
+        />,
+      );
+    });
+    await act(async () => {
+      findButton(maintenanceRenderer.root, "Edit policy").props.onClick();
+    });
     const inputs = [...renderer!.root.findAllByType("input"), ...maintenanceRenderer.root.findAllByType("input")];
     const selects = [...renderer!.root.findAllByType("select"), ...maintenanceRenderer.root.findAllByType("select")];
     const policyEnabledLabel = maintenanceRenderer.root.findAll(
@@ -857,8 +904,12 @@ describe("MemoryRoutePage", () => {
       selects.find((node) => node.props.value === "true")?.props.onChange({ target: { value: "false" } });
       policyEnabledSelect.props.onChange({ target: { value: "false" } });
       selects.find((node) => node.props.value === "manual")?.props.onChange({ target: { value: "scheduled" } });
-      inputs.find((node) => node.props["aria-label"] === "Maintenance provider identifier")?.props.onChange({ target: { value: "anthropic" } });
-      inputs.find((node) => node.props["aria-label"] === "Maintenance model identifier")?.props.onChange({ target: { value: "claude-sonnet" } });
+      inputs
+        .find((node) => node.props["aria-label"] === "Maintenance provider identifier")
+        ?.props.onChange({ target: { value: "anthropic" } });
+      inputs
+        .find((node) => node.props["aria-label"] === "Maintenance model identifier")
+        ?.props.onChange({ target: { value: "claude-sonnet" } });
     });
 
     await act(async () => {
@@ -890,7 +941,15 @@ describe("MemoryRoutePage", () => {
       ttlOverrideSeconds: 7200,
     });
     expect(memorySnapshot.forgetSelectedItem).toHaveBeenCalledTimes(1);
-    expect(memorySnapshot.savePolicy).toHaveBeenCalledWith(expect.objectContaining({ enabled: false, runMode: "scheduled", providerId: "anthropic", model: "claude-sonnet" }), memorySnapshot.data.maintenanceStatus.policy.revision);
+    expect(memorySnapshot.savePolicy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        enabled: false,
+        runMode: "scheduled",
+        providerId: "anthropic",
+        model: "claude-sonnet",
+      }),
+      memorySnapshot.data.maintenanceStatus.policy.revision,
+    );
     expect(memorySnapshot.runMaintenance).toHaveBeenCalledTimes(1);
     expect(memorySnapshot.savePolicy).toHaveBeenCalledTimes(1);
     expect(memorySnapshot.reload).toHaveBeenCalledTimes(1);
@@ -902,26 +961,63 @@ describe("MemoryRoutePage", () => {
   it("retains policy input and its revision through refresh, Keep, and remount even when timestamps match", async () => {
     const original = memorySnapshot.data.maintenanceStatus.policy;
     let renderer!: ReactTestRenderer;
-    const element = () => <MemoryRoutePage route={{ area: "library", section: "memory", view: "maintenance" }} activeWorkspaceId="default" activeWorkspaceName="Default" pendingApprovals={0} navigate={vi.fn()} setActiveWorkspaceId={vi.fn()} />;
+    const element = () => (
+      <MemoryRoutePage
+        route={{ area: "library", section: "memory", view: "maintenance" }}
+        activeWorkspaceId="default"
+        activeWorkspaceName="Default"
+        pendingApprovals={0}
+        navigate={vi.fn()}
+        setActiveWorkspaceId={vi.fn()}
+      />
+    );
     try {
-      await act(async () => { renderer = create(element()); });
+      await act(async () => {
+        renderer = create(element());
+      });
       expect(renderer.root.findAllByProps({ "aria-label": "Maintenance model identifier" })).toHaveLength(0);
-      await act(async () => { findButton(renderer.root, "Edit policy").props.onClick(); });
-      await act(async () => { renderer.root.findByProps({ "aria-label": "Maintenance model identifier" }).props.onChange({ target: { value: "unsaved-model" } }); });
+      await act(async () => {
+        findButton(renderer.root, "Edit policy").props.onClick();
+      });
+      await act(async () => {
+        renderer.root
+          .findByProps({ "aria-label": "Maintenance model identifier" })
+          .props.onChange({ target: { value: "unsaved-model" } });
+      });
       memorySnapshot.data.maintenanceStatus.policy = { ...original, revision: "b".repeat(64) };
-      await act(async () => { renderer.update(element()); });
-      expect(renderer.root.findByProps({ "aria-label": "Maintenance model identifier" }).props.value).toBe("unsaved-model");
+      await act(async () => {
+        renderer.update(element());
+      });
+      expect(renderer.root.findByProps({ "aria-label": "Maintenance model identifier" }).props.value).toBe(
+        "unsaved-model",
+      );
       expect(collectText(renderer.root)).toContain("The policy changed since editing began");
-      await act(async () => { findButton(renderer.root, "Close policy editor").props.onClick(); });
+      await act(async () => {
+        findButton(renderer.root, "Close policy editor").props.onClick();
+      });
       const leave = renderer.root.findByType(DraftLeaveDialog);
       expect(leave.props.open).toBe(true);
-      await act(async () => { leave.props.onContinue(); });
+      await act(async () => {
+        leave.props.onContinue();
+      });
       expect(collectText(renderer.root)).toContain("Resume policy edit");
-      await act(async () => { renderer.unmount(); renderer = create(element()); });
-      await act(async () => { findButton(renderer.root, "Resume policy edit").props.onClick(); });
-      expect(renderer.root.findByProps({ "aria-label": "Maintenance model identifier" }).props.value).toBe("unsaved-model");
-      await act(async () => { findButton(renderer.root, "Save policy").props.onClick(); });
-      expect(memorySnapshot.savePolicy).toHaveBeenCalledWith(expect.objectContaining({ model: "unsaved-model" }), original.revision);
+      await act(async () => {
+        renderer.unmount();
+        renderer = create(element());
+      });
+      await act(async () => {
+        findButton(renderer.root, "Resume policy edit").props.onClick();
+      });
+      expect(renderer.root.findByProps({ "aria-label": "Maintenance model identifier" }).props.value).toBe(
+        "unsaved-model",
+      );
+      await act(async () => {
+        findButton(renderer.root, "Save policy").props.onClick();
+      });
+      expect(memorySnapshot.savePolicy).toHaveBeenCalledWith(
+        expect.objectContaining({ model: "unsaved-model" }),
+        original.revision,
+      );
     } finally {
       memorySnapshot.data.maintenanceStatus.policy = original;
       await act(async () => renderer?.unmount());
@@ -1055,16 +1151,20 @@ describe("MemoryRoutePage", () => {
         },
       } as any;
 
-      const markup = ["items", "maintenance", "quality"].map((view) => renderToStaticMarkup(
-        <MemoryRoutePage
-          route={{ area: "library", section: "memory", view, theme: "library" } as any}
-          activeWorkspaceId="default"
-          activeWorkspaceName="Default"
-          pendingApprovals={0}
-          navigate={vi.fn()}
-          setActiveWorkspaceId={vi.fn()}
-        />,
-      )).join("");
+      const markup = ["items", "maintenance", "quality"]
+        .map((view) =>
+          renderToStaticMarkup(
+            <MemoryRoutePage
+              route={{ area: "library", section: "memory", view, theme: "library" } as any}
+              activeWorkspaceId="default"
+              activeWorkspaceName="Default"
+              pendingApprovals={0}
+              navigate={vi.fn()}
+              setActiveWorkspaceId={vi.fn()}
+            />,
+          ),
+        )
+        .join("");
 
       expect(markup).toContain("Memory settings degraded.");
       expect(markup).toContain("Memory settings truth is unavailable");
@@ -1124,7 +1224,16 @@ describe("MemoryRoutePage", () => {
       const text = collectText(renderer!.root);
       expect(text).toContain("Memory lifecycle admin is disabled in settings.");
       expect(text).toContain("Continue without durable memory");
-      const maintenanceMarkup = renderToStaticMarkup(<MemoryRoutePage route={{ area: "library", section: "memory", view: "maintenance" }} activeWorkspaceId="default" activeWorkspaceName="Default" pendingApprovals={0} navigate={vi.fn()} setActiveWorkspaceId={vi.fn()} />);
+      const maintenanceMarkup = renderToStaticMarkup(
+        <MemoryRoutePage
+          route={{ area: "library", section: "memory", view: "maintenance" }}
+          activeWorkspaceId="default"
+          activeWorkspaceName="Default"
+          pendingApprovals={0}
+          navigate={vi.fn()}
+          setActiveWorkspaceId={vi.fn()}
+        />,
+      );
       expect(maintenanceMarkup).toContain("Memory maintenance is not enabled in this workspace.");
       expect(text).not.toContain("Memory item actions");
       await act(async () => {

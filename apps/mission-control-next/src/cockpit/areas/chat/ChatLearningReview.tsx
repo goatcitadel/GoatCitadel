@@ -36,6 +36,9 @@ export function ChatLearningReview({ candidate, pending, readOnly, onDecision, o
       </TechnicalDetails>
       {candidate.status === "proposed" ? (
         <>
+          {candidate.promotionEligibility?.replaces ? (
+            <p className="break-words">Replaces the saved lesson: {candidate.promotionEligibility.replaces.insight}</p>
+          ) : null}
           {candidate.promotionEligibility?.reason ? <p>{candidate.promotionEligibility.reason}</p> : null}
           <div className="flex flex-wrap gap-2">
             <Button

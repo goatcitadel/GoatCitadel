@@ -55,7 +55,8 @@ export function draftMarkdown(input: { frontmatter?: string[]; name?: string } =
   ].join("\n");
 }
 
-export async function backgroundDraft(markdown = draftMarkdown()) {
+/** Two turns, the second following the first, or replacing it when the first was retried or edited. */
+export async function backgroundDraft(markdown = draftMarkdown(), options: { firstTurnReplaced?: boolean } = {}) {
   const f = await open();
   const source = (index: number): LearningReviewSource => ({
     workspaceId: "default",
@@ -87,6 +88,7 @@ export async function backgroundDraft(markdown = draftMarkdown()) {
     f.storage.chatTurnTraces.create({
       turnId: sourceTurnId,
       sessionId: "chat",
+      ...(sourceTurnId === "turn-2" && !options.firstTurnReplaced ? { parentTurnId: "turn-1" } : {}),
       userMessageId: `user-${sourceTurnId}`,
       assistantMessageId: `assistant-${sourceTurnId}`,
       status: "completed",

@@ -54,6 +54,14 @@ const OWN_SKILL_ID = /^(?:bundled:|extra:reviewed-[0-9a-f]{12}$)/u;
 
 const UNSAFE: LearnedSkillChatProvenance = { privateOperatorChat: false, unattendedSource: true, outsideContent: true };
 
+/** The conversation behind one turn, newest first. A turn that was retried or edited away is not in it. */
+export async function listLearnedSkillChatTurns(
+  storage: LearnedSkillChatStorage,
+  input: { sessionId: string; turnId: string },
+): Promise<ChatTurnTraceRecord[]> {
+  return await storage.chatTurnTraces.listLineageFrom(input.sessionId, input.turnId, LEARNED_SKILL_MAX_CHAT_TURNS);
+}
+
 /**
  * What reached a chat up to one turn, read from stored records. The whole conversation behind that turn counts, not
  * only the turn itself: an earlier web page can shape a later answer. A fact that can't be read is the unsafe value.
@@ -63,7 +71,7 @@ export async function readLearnedSkillChatProvenance(
   input: { workspaceId: string; sessionId: string; turnId: string },
 ): Promise<LearnedSkillChatProvenance> {
   const { sessionId, turnId, workspaceId } = input;
-  const lineage = await storage.chatTurnTraces.listLineageFrom(sessionId, turnId, LEARNED_SKILL_MAX_CHAT_TURNS);
+  const lineage = await listLearnedSkillChatTurns(storage, { sessionId, turnId });
   const source = lineage[0];
   if (source?.turnId !== turnId) return UNSAFE;
 

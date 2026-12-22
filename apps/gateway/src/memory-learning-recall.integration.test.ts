@@ -317,6 +317,146 @@ it("promotes through the public API, recalls after restart, corrects and forgets
       payload: { workspaceId: workspace.workspaceId, expectedReviewHash: ambiguous!.reviewHash },
     });
     expect(unresolved.statusCode, unresolved.body).toBe(409);
+
+    const save = async (
+      proposal: TraceMemoryCandidateRecord,
+      resolution?: { kind: "new" } | { kind: "replace"; learningId: string; expectedSourceHash: string },
+    ) =>
+      await app.inject({
+        method: "POST",
+        url: `/api/v1/memory/trace-candidates/${proposal.candidateId}/promote`,
+        headers,
+        payload: {
+          workspaceId: workspace.workspaceId,
+          expectedReviewHash: proposal.reviewHash,
+          ...(resolution ? { resolution } : {}),
+        },
+      });
+    const replacing = (lesson: MemoryLearningRecord) => ({
+      kind: "replace" as const,
+      learningId: lesson.learningId,
+      expectedSourceHash: lesson.sourceHash!,
+    });
+
+    // A correction of something that was never saved can be kept as a new lesson.
+    expect(ambiguous!.promotionEligibility).toMatchObject({ allowed: false, needsChoice: true });
+    const keptAsNew = await save(ambiguous!, { kind: "new" });
+    expect(keptAsNew.statusCode, keptAsNew.body).toBe(200);
+    expect(keptAsNew.json<MemoryLearningRecord>()).toMatchObject({ status: "trusted", claim: { value: "bullets" } });
+
+    // A second answer to the same question says what it replaces, and is never saved half-way.
+    const spanish = (
+      await save((await capture("language-1", "Remember that I prefer Spanish replies."))!)
+    ).json<MemoryLearningRecord>();
+    expect(spanish.status).toBe("trusted");
+    const french = await capture("language-2", "Remember that I prefer French replies.");
+    expect(french!.promotionEligibility).toEqual({
+      allowed: true,
+      replaces: { learningId: spanish.learningId, insight: spanish.insight, sourceHash: spanish.sourceHash },
+    });
+    const unacknowledged = await save(french!);
+    expect(unacknowledged.statusCode, unacknowledged.body).toBe(409);
+    expect(unacknowledged.body).toContain("Spanish replies");
+    expect((await save(french!, { kind: "new" })).statusCode).toBe(409);
+    expect((await owner.getTraceMemoryCandidate(french!.candidateId, workspace.workspaceId)).status).toBe("proposed");
+    // Replacing some other lesson must not leave both answers saved.
+    const unrelated = await app.inject({
+      method: "POST",
+      url: "/api/v1/memory/learnings",
+      headers,
+      payload: { workspaceId: workspace.workspaceId, key: "office", insight: "The office closes at six." },
+    });
+    const besides = await save(french!, replacing(unrelated.json<MemoryLearningRecord>()));
+    expect(besides.statusCode, besides.body).toBe(409);
+    expect((await store.memoryLearnings.get(spanish.learningId))?.status).toBe("trusted");
+    const savedFrench = await save(french!, replacing(spanish));
+    expect(savedFrench.statusCode, savedFrench.body).toBe(200);
+    expect(savedFrench.json<MemoryLearningRecord>()).toMatchObject({ status: "trusted", claim: { value: "French" } });
+    expect((await store.memoryLearnings.get(spanish.learningId))?.status).toBe("superseded");
+
+    // A correction the Gateway can't place replaces the lesson the operator picks.
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/memory/learnings",
+      headers,
+      payload: { workspaceId: workspace.workspaceId, key: "packages", insight: "Install packages with npm." },
+    });
+    const npm = (await store.memoryLearnings.get(created.json<MemoryLearningRecord>().learningId))!;
+    const pnpm = await capture("package-manager", "Actually, I prefer pnpm.");
+    expect(pnpm!.promotionEligibility).toMatchObject({ allowed: false, needsChoice: true });
+    const wrongKind = await save(pnpm!, replacing(savedFrench.json<MemoryLearningRecord>()));
+    expect(wrongKind.statusCode, wrongKind.body).toBe(409);
+    const savedPnpm = await save(pnpm!, replacing(npm));
+    expect(savedPnpm.statusCode, savedPnpm.body).toBe(200);
+    expect(savedPnpm.json<MemoryLearningRecord>()).toMatchObject({
+      status: "trusted",
+      insight: "Actually, I prefer pnpm.",
+    });
+    expect(await store.memoryLearnings.get(npm.learningId)).toMatchObject({
+      status: "superseded",
+      supersededById: savedPnpm.json<MemoryLearningRecord>().learningId,
+    });
+
+    // Rewording a saved lesson keeps what it answers in step with its text.
+    const reworded = await app.inject({
+      method: "POST",
+      url: `/api/v1/memory/learnings/${savedFrench.json<MemoryLearningRecord>().learningId}/supersede`,
+      headers,
+      payload: { workspaceId: workspace.workspaceId, key: "language", insight: "I prefer German replies." },
+    });
+    expect(reworded.statusCode, reworded.body).toBe(200);
+    expect(reworded.json<{ next: MemoryLearningRecord }>().next.claim?.value).toBe("German");
+
+    // A suggestion whose stored claim can't be read is refused when made, and blocked, not fatal, when already stored.
+    const elsewhere = {
+      identity: {
+        subject: "operator",
+        predicate: "reply length",
+        scope: { kind: "workspace", id: other.workspaceId },
+        cardinality: "scalar",
+      },
+      value: "short",
+    };
+    const healthy = await capture("healthy", "Remember that I prefer dark mode.");
+    for (const [index, claim] of [{}, "text", elsewhere].entries()) {
+      const refused = await app.inject({
+        method: "POST",
+        url: "/api/v1/memory/trace-candidates",
+        headers,
+        payload: {
+          workspaceId: workspace.workspaceId,
+          sourceText: "The operator asked for short replies.",
+          proposedInsight: `Prefer short replies ${index}.`,
+          metadata: { memoryIntent: "explicit_save", claim },
+        },
+      });
+      expect(refused.statusCode, refused.body).toBe(400);
+
+      const damaged = (await capture(`damaged-${index}`, `Remember that my favourite number is ${index}.`))!;
+      await store.gatewaySql
+        .prepare("UPDATE memory_trace_candidates SET metadata_json = @metadata WHERE candidate_id = @id")
+        .run({ metadata: JSON.stringify({ ...damaged.metadata, claim }), id: damaged.candidateId });
+      const listed = await app.inject({
+        method: "GET",
+        url: `/api/v1/memory/trace-candidates?workspaceId=${workspace.workspaceId}&status=proposed`,
+        headers,
+      });
+      expect(listed.statusCode, listed.body).toBe(200);
+      const { items } = listed.json<{ items: TraceMemoryCandidateRecord[] }>();
+      expect(items.map((item) => item.candidateId)).toContain(healthy!.candidateId);
+      const shown = items.find((item) => item.candidateId === damaged.candidateId)!;
+      expect(shown.promotionEligibility).toEqual({ allowed: false, reason: expect.stringContaining("Reject it") });
+      const saved = await save(shown, { kind: "new" });
+      expect(saved.statusCode, saved.body).toBe(409);
+      expect(saved.body).toContain("Reject it");
+      const rejected = await app.inject({
+        method: "POST",
+        url: `/api/v1/memory/trace-candidates/${shown.candidateId}/reject`,
+        headers,
+        payload: { workspaceId: workspace.workspaceId, expectedReviewHash: shown.reviewHash },
+      });
+      expect(rejected.statusCode, rejected.body).toBe(200);
+    }
   } finally {
     await app.close();
     await store.close();

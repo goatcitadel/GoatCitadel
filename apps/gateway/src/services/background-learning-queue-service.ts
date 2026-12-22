@@ -15,6 +15,10 @@ import {
   type BackgroundReviewSkillSuggestion,
 } from "./background-review-service.js";
 import { isDurableWorkflowTimeout } from "./durable-control-error.js";
+import { fitLearningTurn } from "./learning-turn-text.js";
+
+/** The most source text one review sends, labels included. */
+const MAX_REVIEW_CHARS = 7200;
 
 type SourceInput = Omit<LearningReviewSource, "sourceHash">;
 type SourcePacket = { source: LearningReviewSource; userText: string; assistantText: string };
@@ -190,8 +194,8 @@ export class BackgroundLearningQueueService {
     const packets: SourcePacket[] = [];
     let chars = 0;
     for (const source of job.sources.slice(job.cursor)) {
-      const packet = await this.currentSource(source);
-      if (!packet) {
+      const current = await this.currentSource(source);
+      if (!current) {
         if (job.operation?.status === "settled") {
           job = await this.deps.storage.backgroundLearningJobs.discardSourceBatch(job.jobId, claim, job.revision);
           return outcome(job, "deferred", "source_batch_changed");
@@ -205,21 +209,10 @@ export class BackgroundLearningQueueService {
         );
         return outcome(job, job.status === "completed" ? "complete" : "deferred", "source_changed");
       }
-      const length = packet.userText.length + packet.assistantText.length + 2 * packet.source.sourceTurnId.length + 120;
-      if (chars + length > 7200) {
-        if (packets.length) break;
-        if (job.operation?.status === "settled") {
-          job = await this.deps.storage.backgroundLearningJobs.discardSourceBatch(job.jobId, claim, job.revision);
-          return outcome(job, "deferred", "source_batch_changed");
-        }
-        job = await this.deps.storage.backgroundLearningJobs.excludeCurrentSource(
-          job.jobId,
-          claim,
-          job.revision,
-          "source_size_limit",
-        );
-        return outcome(job, job.status === "completed" ? "complete" : "deferred", "source_size_limit");
-      }
+      const labels = 2 * current.source.sourceTurnId.length + 120;
+      const packet = { ...current, ...fitLearningTurn(current, MAX_REVIEW_CHARS - labels) };
+      const length = packet.userText.length + packet.assistantText.length + labels;
+      if (packets.length && chars + length > MAX_REVIEW_CHARS) break;
       packets.push(packet);
       chars += length;
     }

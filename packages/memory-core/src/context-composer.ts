@@ -46,6 +46,28 @@ export function composeDistilledContext(input: ComposeContextInput): {
   };
 }
 
+/** Every selected memory in full, or undefined when together they don't fit the context budget. */
+export function composeVerbatimContext(
+  candidates: RankedMemoryCandidate[],
+  maxContextTokens: number,
+): { contextText: string; citations: MemoryCitation[]; distilledTokenEstimate: number } | undefined {
+  const contextText = ["Saved context:", ...candidates.map((candidate) => `- ${candidate.text}`)].join("\n");
+  const distilledTokenEstimate = estimateTokensFromText(contextText);
+  if (candidates.length === 0 || distilledTokenEstimate > maxContextTokens) return undefined;
+  return { contextText, citations: candidates.map(citeCandidate), distilledTokenEstimate };
+}
+
+function citeCandidate(candidate: RankedMemoryCandidate): MemoryCitation {
+  return {
+    candidateId: candidate.candidateId,
+    sourceType: candidate.sourceType,
+    sourceRef: candidate.sourceRef,
+    ...(candidate.sourceHash ? { sourceHash: candidate.sourceHash } : {}),
+    snippet: candidate.text.slice(0, 180),
+    score: Number(candidate.rankScore.toFixed(3)),
+  };
+}
+
 export function composeFallbackContext(
   candidates: RankedMemoryCandidate[],
   maxContextTokens: number,
@@ -55,14 +77,7 @@ export function composeFallbackContext(
   const citations: MemoryCitation[] = [];
   for (const candidate of selected) {
     lines.push(`- ${candidate.text.slice(0, 280)}`);
-    citations.push({
-      candidateId: candidate.candidateId,
-      sourceType: candidate.sourceType,
-      sourceRef: candidate.sourceRef,
-      ...(candidate.sourceHash ? { sourceHash: candidate.sourceHash } : {}),
-      snippet: candidate.text.slice(0, 180),
-      score: Number(candidate.rankScore.toFixed(3)),
-    });
+    citations.push(citeCandidate(candidate));
   }
 
   const contextText = truncateByTokenEstimate(lines.join("\n"), maxContextTokens);

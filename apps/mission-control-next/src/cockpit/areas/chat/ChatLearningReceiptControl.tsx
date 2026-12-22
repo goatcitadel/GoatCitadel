@@ -9,6 +9,7 @@ import {
   rejectTraceMemoryCandidate,
 } from "@goatcitadel/mission-control-shared/api/memory";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
+import { reviewedReplacement } from "@goatcitadel/mission-control-shared/content/memory-replacement";
 import { subscribeRefresh } from "@goatcitadel/mission-control-shared/state/refresh-bus";
 import { Button } from "../../ui/Button";
 import { ChatLearningReceipt } from "./ChatLearningReceipt";
@@ -68,7 +69,8 @@ export function ChatLearningReceiptControl({
       const review = { workspaceId, expectedReviewHash: candidate.reviewHash };
       if (action === "edit")
         await editTraceMemoryCandidate(candidate.candidateId, { ...review, proposedInsight: content! });
-      else if (action === "promote") await promoteTraceMemoryCandidate(candidate.candidateId, review);
+      else if (action === "promote")
+        await promoteTraceMemoryCandidate(candidate.candidateId, { ...review, ...reviewedReplacement(candidate) });
       else await rejectTraceMemoryCandidate(candidate.candidateId, review);
       if (mounted.current) await query.refetch();
     } catch (cause) {

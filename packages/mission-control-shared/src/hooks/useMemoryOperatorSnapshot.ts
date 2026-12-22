@@ -32,6 +32,7 @@ import {
   runMemoryMaintenanceNow,
   runMemoryQualityScan,
 } from "../api/client";
+import { reviewedReplacement } from "../content/memory-replacement";
 import { MEMORY_BATCH_MAX_OPERATIONS, type MemoryItemListPage } from "@goatcitadel/contracts";
 import { isApiRequestError } from "../api/http-internal";
 import {
@@ -953,7 +954,7 @@ export function useMemoryOperatorSnapshot(
         if (!candidate?.reviewHash) throw new Error("Refresh the exact memory proposal before deciding.");
         const review = { workspaceId: candidate.workspaceId, expectedReviewHash: candidate.reviewHash };
         if (action === "promote") {
-          await promoteTraceMemoryCandidate(candidateId, review);
+          await promoteTraceMemoryCandidate(candidateId, { ...review, ...reviewedReplacement(candidate) });
         } else {
           await rejectTraceMemoryCandidate(candidateId, review);
         }

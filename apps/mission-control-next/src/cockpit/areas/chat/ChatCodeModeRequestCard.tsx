@@ -4,6 +4,7 @@ import { LoaderCircle } from "lucide-react";
 import type { ApprovalRequest, ChatThreadTurnRecord, ChatToolRunRecord } from "@goatcitadel/contracts";
 import { fetchApproval } from "@goatcitadel/mission-control-shared/api/approvals";
 import { formatDuration } from "@goatcitadel/mission-control-shared/content/format";
+import { hasMaskedText, MASKED_REQUEST_NOTE } from "../inbox/approval-masking";
 import { nullWhenMissing } from "../inbox/inbox-record-read";
 import {
   CODE_MODE_READINESS_KEY,
@@ -188,6 +189,8 @@ function RequestRow({
       <PendingRow
         reads={readsLine(readEntries(args), attachmentNames)}
         record={record}
+        // The code runs with the original, so neither the record nor the arguments this card shows may hide any of it.
+        masked={Boolean(record && hasMaskedText({ ...record, payload: { recorded: record.payload, shown: args } }))}
         workspaceId={workspaceId}
         sessionId={run.sessionId}
         readiness={readinessNow}
@@ -240,6 +243,8 @@ function PendingRow(props: {
   /** The files the code may read, by name; empty when it reads none. */
   reads: string;
   record: ApprovalRequest | undefined;
+  /** Part of the request is hidden from the operator, so it can only be denied. */
+  masked: boolean;
   workspaceId: string;
   sessionId: string;
   readiness: ReadinessState;
@@ -264,6 +269,7 @@ function PendingRow(props: {
       {props.reads ? <p className="text-fg-muted wrap-anywhere">Reads {props.reads}</p> : null}
       {/* Loading lines are not announced; the row's status line and the outcomes below are. */}
       {!record || readiness === "checking" ? <p className="text-fg-muted">Checking the request…</p> : null}
+      {props.masked ? <p className="text-fg-secondary">{MASKED_REQUEST_NOTE}</p> : null}
       {/* Denying never waits for Code Mode. */}
       {record ? (
         <Suspense fallback={<p className="text-fg-muted">Loading approval controls…</p>}>
@@ -288,7 +294,7 @@ function PendingRow(props: {
               reviewedInPlace
               approveLabel={off ? "Turn on Code Mode and run" : "Run it"}
               approveDanger={off}
-              withholdApprove={!off && readiness !== "ready"}
+              withholdApprove={props.masked || (!off && readiness !== "ready")}
               prepareApprove={prepareApprove}
               onResolved={props.onSettled}
               onInvalidated={props.onInvalidated}
