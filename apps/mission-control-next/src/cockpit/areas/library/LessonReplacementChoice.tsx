@@ -5,6 +5,9 @@ import { describeApiError } from "@goatcitadel/mission-control-shared/api/descri
 import { fetchTrustedMemoryLearnings } from "@goatcitadel/mission-control-shared/api/memory";
 import { replaceableLessons } from "@goatcitadel/mission-control-shared/content/memory-replacement";
 import { Button } from "../../ui/Button";
+import { Field } from "../../ui/Field";
+import { cockpitInputClass } from "../../ui/input-class";
+import { LIBRARY_SEARCH_DEBOUNCE_MS } from "./library-sections";
 
 /** The most saved lessons the Gateway lists in one read. */
 const LESSON_LIMIT = 500;
@@ -55,11 +58,27 @@ export function LessonReplacementChoice({
 }) {
   const id = useId();
   const { resolution, choose } = choice;
-  const saved = useQuery({
+  const [search, setSearch] = useState("");
+  const [words, setWords] = useState("");
+  useEffect(() => {
+    const timer = window.setTimeout(() => setWords(search.trim()), LIBRARY_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+  const newest = useQuery({
     queryKey: replaceableLessonsKey(candidate.workspaceId),
     queryFn: () => fetchTrustedMemoryLearnings(candidate.workspaceId, LESSON_LIMIT),
     staleTime: 0,
   });
+  // A full read may have left older lessons out, so they are found by search.
+  const more = (newest.data?.items.length ?? 0) >= LESSON_LIMIT;
+  const searching = more && words !== "";
+  const found = useQuery({
+    queryKey: [...replaceableLessonsKey(candidate.workspaceId), words],
+    queryFn: () => fetchTrustedMemoryLearnings(candidate.workspaceId, LESSON_LIMIT, words),
+    staleTime: 0,
+    enabled: searching,
+  });
+  const saved = searching ? found : newest;
   const lessons = saved.data ? replaceableLessons(candidate, saved.data.items) : undefined;
   const isChosen = (lesson: { learningId: string; sourceHash: string }) =>
     resolution?.kind === "replace" &&
@@ -67,12 +86,12 @@ export function LessonReplacementChoice({
     resolution.expectedSourceHash === lesson.sourceHash;
   const current = saved.isSuccess && !saved.isFetching ? lessons : undefined;
   const chosenIsGone = Boolean(current && resolution?.kind === "replace" && !current.some(isChosen));
-  const onlyNew = current?.length === 0 && resolution?.kind !== "new";
+  const onlyNew = !more && current?.length === 0 && resolution?.kind !== "new";
   useEffect(() => {
     if (onlyNew) choose({ kind: "new" });
     else if (chosenIsGone) choose(undefined);
   }, [onlyNew, chosenIsGone, choose]);
-  if (lessons?.length === 0 && !saved.isError)
+  if (!more && lessons?.length === 0 && !saved.isError)
     return <p>No saved lesson can be replaced by this one, so it will be saved as a new lesson.</p>;
   const option = (key: string, label: string, checked: boolean, value: TraceMemoryCandidateResolution) => (
     <label
@@ -93,6 +112,32 @@ export function LessonReplacementChoice({
   return (
     <fieldset disabled={disabled} className="min-w-0 text-sm">
       <legend className="pb-1 font-medium text-fg">Which saved lesson does this replace?</legend>
+      {more ? (
+        <div className="py-2">
+          <Field label="Find a lesson" help="Only the newest lessons are listed. Search to find an older one.">
+            {(props) => (
+              <input
+                {...props}
+                type="search"
+                className={cockpitInputClass}
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                onKeyDown={(event) => {
+                  // Enter searches; it must not save the suggestion.
+                  if (event.key !== "Enter") return;
+                  event.preventDefault();
+                  setWords(search.trim());
+                }}
+              />
+            )}
+          </Field>
+        </div>
+      ) : null}
+      {more && lessons?.length === 0 ? (
+        <p className="py-2 text-fg-muted">
+          {searching ? "No lesson you can replace matches." : "None of the newest lessons can be replaced by this one."}
+        </p>
+      ) : null}
       {saved.isPending ? <p className="py-2 text-fg-muted">Reading saved lessons…</p> : null}
       {saved.isError ? (
         <div className="space-y-2 py-2">

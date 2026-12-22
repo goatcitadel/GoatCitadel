@@ -161,3 +161,19 @@ it("shows nothing when there are no saved lessons", async () => {
   await render([]);
   expect(container.textContent).toBe("");
 });
+
+it("moves focus to the page heading when the only lesson is gone after a failed save", async () => {
+  const heading = document.body.insertBefore(document.createElement("h1"), container);
+  heading.textContent = "Memory";
+  api.rewordMemoryLearning.mockRejectedValue(conflict);
+  await render([npm]);
+  await press("Edit: Use npm.");
+  await type("Use pnpm.");
+  await press("Save change");
+  await render([]);
+  expect(container.querySelector("textarea")!.value).toBe("Use pnpm.");
+  await press("Cancel");
+  expect(container.textContent).toBe("");
+  expect(document.activeElement).toBe(heading);
+  heading.remove();
+});

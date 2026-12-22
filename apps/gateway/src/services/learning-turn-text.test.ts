@@ -16,22 +16,17 @@ describe("fitLearningTurn", () => {
   it("shortens a long answer and keeps everything the user said", () => {
     const long = turn(500, 20_000);
     const fitted = fitLearningTurn(long, 3000);
-    expect(fitted.userText).toBe(long.userText);
-    expect(fitted.assistantText).toMatch(/^ANSWER_START .*left out.* ANSWER_END$/su);
-    expect(size(fitted)).toBeLessThanOrEqual(3000);
+    expect(fitted?.userText).toBe(long.userText);
+    expect(fitted?.assistantText).toMatch(/^ANSWER_START .*left out.* ANSWER_END$/su);
+    expect(size(fitted!)).toBeLessThanOrEqual(3000);
   });
 
-  it("keeps the start and end of a message that is too long by itself, and some of the answer", () => {
-    const fitted = fitLearningTurn(turn(20_000, 20_000), 3000);
-    expect(fitted.userText).toMatch(/^USER_START .*left out.* USER_END$/su);
-    expect(fitted.assistantText).toMatch(/^ANSWER_START .*left out.* ANSWER_END$/su);
-    expect(fitted.userText.length).toBeGreaterThan(fitted.assistantText.length);
-    expect(size(fitted)).toBeLessThanOrEqual(3000);
-  });
-
-  it("does not take room from a long message for an answer that is short", () => {
-    const fitted = fitLearningTurn({ ...turn(20_000, 0), assistantText: "Done." }, 3000);
-    expect(fitted.assistantText).toBe("Done.");
-    expect(fitted.userText.length).toBeGreaterThan(2900);
+  it("never cuts what the user said, since a correction could be in the part left out", () => {
+    const long = turn(2900, 20_000);
+    const fitted = fitLearningTurn(long, 3000);
+    expect(fitted?.userText).toBe(long.userText);
+    expect(size(fitted!)).toBeLessThanOrEqual(3000);
+    expect(fitLearningTurn(turn(20_000, 100), 3000)).toBeUndefined();
+    expect(fitLearningTurn(turn(2970, 20_000), 3000)).toBeUndefined();
   });
 });

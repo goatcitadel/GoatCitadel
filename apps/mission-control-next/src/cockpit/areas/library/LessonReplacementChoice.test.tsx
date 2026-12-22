@@ -133,3 +133,38 @@ it("asks nothing, and keeps a refused suggestion blocked, when there is no choic
   expect(button().disabled).toBe(true);
   expect(api.fetchTrustedMemoryLearnings).not.toHaveBeenCalled();
 });
+
+it("finds an older lesson by search when there are more than one read returns", async () => {
+  const claim = {
+    identity: {
+      subject: "operator",
+      predicate: "date_format",
+      scope: { kind: "workspace", id: "one" },
+      cardinality: "scalar",
+    },
+    value: "YYYY-MM-DD",
+  };
+  const newest = Array.from({ length: 500 }, (_, index) => ({ ...npm, learningId: `new-${index}`, claim }));
+  api.fetchTrustedMemoryLearnings.mockImplementation(async (_workspace: string, _limit: number, query?: string) => ({
+    items: !query ? newest : query === "npm" ? [npm] : [],
+  }));
+  await render();
+  await vi.waitFor(() => expect(container.querySelector('input[type="search"]')).not.toBeNull());
+  // An older lesson may still fit, so nothing is decided for the operator.
+  expect(container.textContent).not.toContain("No saved lesson can be replaced by this one");
+  expect(button().textContent).toBe("Save to memory");
+  const search = async (value: string) =>
+    act(async () => {
+      const field = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  await search("npm");
+  await vi.waitFor(() => expect(radio("Use npm.")).toBeDefined());
+  await act(async () => radio("Use npm.")!.click());
+  expect(button().textContent).toBe("Replace lesson");
+  // A lesson no longer on screen is no longer chosen.
+  await search("yarn");
+  await vi.waitFor(() => expect(container.textContent).toContain("No lesson you can replace matches."));
+  expect(button().textContent).toBe("Save to memory");
+});

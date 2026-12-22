@@ -407,6 +407,15 @@ it("promotes through the public API, recalls after restart, corrects and forgets
     expect(reworded.statusCode, reworded.body).toBe(200);
     const german = reworded.json<{ next: MemoryLearningRecord }>().next;
     expect(german.claim?.value).toBe("German");
+    const offTopic = await app.inject({
+      method: "POST",
+      url: `/api/v1/memory/learnings/${german.learningId}/supersede`,
+      headers,
+      payload: { workspaceId: workspace.workspaceId, key: "language", insight: "I prefer concise replies." },
+    });
+    expect(offTopic.statusCode, offTopic.body).toBe(422);
+    expect(offTopic.body).toContain("about something else");
+    expect((await store.memoryLearnings.get(german.learningId))?.status).toBe("trusted");
 
     // Forgetting names the version the operator saw, so a lesson reworded meanwhile is not reported as forgotten.
     const forget = async (learningId: string, expectedSourceHash?: string) =>

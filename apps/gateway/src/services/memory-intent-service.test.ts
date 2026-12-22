@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildNaturalMemoryReviewInstruction, classifyMemoryIntent } from "./memory-intent-service.js";
+import {
+  claimForRewordedLesson,
+  buildNaturalMemoryReviewInstruction,
+  classifyMemoryIntent,
+} from "./memory-intent-service.js";
 
 const classify = (content: string) =>
   classifyMemoryIntent({ content, sourceAuthority: "operator", sourceMessageId: "canonical-message" });
@@ -139,4 +143,23 @@ it.each([
   { content: "Remember that I prefer concise replies.", sourceAuthority: "external_channel" as const },
 ])("does not promise natural review for an ineligible input %j", (input) => {
   expect(buildNaturalMemoryReviewInstruction({ ...input, sourceMessageId: "canonical-message" })).toBeUndefined();
+});
+
+it("keeps a reworded lesson on its own question, and refuses words that answer another one", () => {
+  const french = {
+    identity: {
+      subject: "operator",
+      predicate: "reply_language",
+      scope: { kind: "workspace" as const, id: "one" },
+      cardinality: "scalar" as const,
+    },
+    value: "French",
+  };
+  expect(claimForRewordedLesson(french, "I prefer German replies.")).toEqual({ ...french, value: "German" });
+  // It says more now, but still answers the language question.
+  expect(claimForRewordedLesson(french, "I prefer short replies in German.")).toEqual({ ...french, value: "German" });
+  // Words that can't be recognized are the operator's to judge.
+  expect(claimForRewordedLesson(french, "Write to me in Breton.")).toEqual(french);
+  expect(() => claimForRewordedLesson(french, "I prefer concise replies.")).toThrow("about something else");
+  expect(claimForRewordedLesson(undefined, "I prefer concise replies.")).toBeUndefined();
 });

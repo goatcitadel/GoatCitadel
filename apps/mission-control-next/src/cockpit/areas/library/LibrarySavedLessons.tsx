@@ -7,6 +7,7 @@ import { forgetMemoryLearning, rewordMemoryLearning } from "@goatcitadel/mission
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { Section } from "../../ui/Section";
+import { restoreFocus } from "../../ui/focus-return";
 import { cockpitInputClass } from "../../ui/input-class";
 
 type Action = "edit" | "forget";
@@ -51,8 +52,11 @@ export function LibrarySavedLessons({
   // The row's buttons exist again only once it has closed.
   useEffect(() => {
     if (open || !returnTo.current) return;
-    // A lesson that changed elsewhere has no button to return to, so focus stays with the list.
-    (document.getElementById(returnTo.current) ?? list.current)?.focus();
+    // A lesson that changed elsewhere has no button to return to, so focus stays with the list, or goes to the page's
+    // heading when that was the last lesson.
+    const target = document.getElementById(returnTo.current) ?? list.current;
+    if (target) target.focus();
+    else restoreFocus(null, null);
     returnTo.current = undefined;
   }, [open]);
 

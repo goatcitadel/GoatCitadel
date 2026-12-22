@@ -365,9 +365,11 @@ export async function rejectTraceMemoryCandidate(
 export function fetchTrustedMemoryLearnings(
   workspaceId: string,
   limit?: number,
+  query?: string,
 ): Promise<{ items: MemoryLearningRecord[] }> {
   const params = new URLSearchParams({ workspaceId, status: "trusted" });
   if (limit) params.set("limit", String(limit));
+  if (query) params.set("query", query);
   return request<{ items: MemoryLearningRecord[] }>(`/api/v1/memory/learnings?${params.toString()}`);
 }
 

@@ -210,7 +210,22 @@ export class BackgroundLearningQueueService {
         return outcome(job, job.status === "completed" ? "complete" : "deferred", "source_changed");
       }
       const labels = 2 * current.source.sourceTurnId.length + 120;
-      const packet = { ...current, ...fitLearningTurn(current, MAX_REVIEW_CHARS - labels) };
+      const fitted = fitLearningTurn(current, MAX_REVIEW_CHARS - labels);
+      if (!fitted) {
+        if (packets.length) break;
+        if (job.operation?.status === "settled") {
+          job = await this.deps.storage.backgroundLearningJobs.discardSourceBatch(job.jobId, claim, job.revision);
+          return outcome(job, "deferred", "source_batch_changed");
+        }
+        job = await this.deps.storage.backgroundLearningJobs.excludeCurrentSource(
+          job.jobId,
+          claim,
+          job.revision,
+          "source_size_limit",
+        );
+        return outcome(job, job.status === "completed" ? "complete" : "deferred", "source_size_limit");
+      }
+      const packet = { ...current, ...fitted };
       const length = packet.userText.length + packet.assistantText.length + labels;
       if (packets.length && chars + length > MAX_REVIEW_CHARS) break;
       packets.push(packet);
