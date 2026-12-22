@@ -1,74 +1,176 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import type { OperatorInboxItem } from "@goatcitadel/contracts";
-import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import { queryKeys } from "../../data/query-keys";
+import { Button } from "../../ui/Button";
+import { readinessState, useCodeModeReadiness, type ReadinessState } from "../chat/useCodeModeReadiness";
 import { ApprovalDecisionBar } from "./ApprovalDecisionBar";
-import { inboxApprovalRecordKey, readInboxApproval } from "./inbox-record-read";
+import { approvalDecisionMessage } from "./approval-settlement";
+import { currentInboxApprovalAttempt, useInboxApprovalAttempt } from "./inbox-approval-attempts";
+import { inboxRowAction } from "./inbox-row-action";
+import { InboxRowRequest } from "./InboxRowRequest";
+import { useInboxApprovalReview } from "./use-inbox-approval-review";
+import { hasExpired, useMinuteClock } from "./use-minute-clock";
 
-/** Quick decisions are limited to safe reads whose single destination can be shown in full on the row. */
-export function canDecideInRow(item: OperatorInboxItem): boolean {
-  return (
-    item.kind === "approval" &&
-    Boolean(item.source.approvalId) &&
-    item.riskLevel === "safe" &&
-    !item.source.installWide &&
-    item.source.toolName === "fs.read" &&
-    /^Path: \S/u.test(item.summary)
-  );
+/** What the row's card shows around the decision. */
+export interface InboxRowView {
+  /** `review`: the request is decided in the panel. `shown`: the row shows the exact action, or what was decided. */
+  phase: "idle" | "loading" | "review" | "shown";
+  /** Replaces the item's title once the record says more. */
+  heading?: string;
+  /** The exact action and its decision. */
+  content: ReactNode;
+  /** The button that reads a record this row has not read yet. */
+  showRequest: ReactNode;
 }
 
+const CHANGED = "The approval changed. Review the refreshed record before deciding.";
+const NOT_READY: Readonly<Record<Exclude<ReadinessState, "ready">, string>> = {
+  checking: "Checking Code Mode…",
+  failed: "Couldn't check Code Mode.",
+  off: "Code Mode is off, so this code can't run yet.",
+  unsupported: "This computer can't run Code Mode.",
+};
+
 /**
- * In-row "Approve once" and "Deny". It reads the same owner record as the detail panel (same cache key) and mounts the
- * same decision bar, so the pre-dispatch re-read, risk gate, idempotency lock and settlement are identical.
+ * Decides an approval in its Inbox row, once the row shows all of what it would do. It reads the same owner record as
+ * the detail panel (same cache key) and mounts the same decision bar, so the pre-dispatch re-read, risk gate,
+ * idempotency lock and settlement are identical. A request it cannot show whole stays with the panel.
  */
 export function InboxRowDecision({
   item,
   workspaceId,
+  loadReview,
   onDecision,
+  children = (view) => view.content,
 }: {
   item: OperatorInboxItem;
   workspaceId: string;
+  /** Read the record on sight; otherwise the row waits for "Show request". */
+  loadReview: boolean;
   onDecision: (message: string, settled: boolean) => void;
+  children?: (view: InboxRowView) => ReactNode;
 }) {
-  const access = useProjectAccess(workspaceId);
   const queryClient = useQueryClient();
-  const approvalId = item.source.approvalId;
-  const eligible = canDecideInRow(item);
-  const queryKey = inboxApprovalRecordKey(workspaceId, false, approvalId!, access.identity);
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => readInboxApproval(approvalId!, { workspaceId, installWide: false, signal }),
-    enabled: eligible,
-    staleTime: 15_000,
-  });
-  const approval = query.data;
-  if (
-    !eligible ||
-    !approval ||
-    approval.status !== "pending" ||
-    approval.riskLevel !== "safe" ||
-    (approval.linkage?.toolName ?? approval.kind) !== "fs.read" ||
-    approval.mcpElicitation ||
-    approval.preview?.outsideRootRead === true ||
-    typeof approval.preview?.path !== "string" ||
-    item.summary !== `Path: ${approval.preview.path}`
-  )
-    return null;
-  const refresh = (message: string, settled: boolean) => {
+  // A record this row has read stays shown when other rows move ahead of it.
+  const [requested, setRequested] = useState(loadReview);
+  if (loadReview && !requested) setRequested(true);
+  const review = useInboxApprovalReview(item, workspaceId, { enabled: requested });
+  const { approval, state, queryKey } = review;
+  const expired = hasExpired(approval?.expiresAt, useMinuteClock(approval?.expiresAt));
+  const action = approval && !expired ? inboxRowAction(item, approval, workspaceId) : null;
+  const readinessQuery = useCodeModeReadiness(action?.kind === "code");
+  const readiness = action?.kind === "code" ? readinessState(readinessQuery) : "ready";
+
+  const [notice, setNotice] = useState<{ message: string; takesFocus: boolean }>();
+  const [outcome, setOutcome] = useState<string>();
+  const decidingHere = useRef(false);
+  const report = (message: string, settled: boolean) => {
+    decidingHere.current = false;
+    if (settled) setOutcome(message);
+    setNotice(settled ? undefined : { message, takesFocus: true });
     onDecision(message, settled);
     void queryClient.resetQueries({ queryKey, exact: true });
     void queryClient.invalidateQueries({ queryKey: queryKeys.inbox(workspaceId) });
   };
-  return (
-    <ApprovalDecisionBar
-      compact
-      item={item}
-      approval={approval}
-      workspaceId={workspaceId}
-      onResolved={(message) => refresh(message, true)}
-      onInvalidated={(message) =>
-        refresh(message ?? "The approval changed. Review the refreshed record before deciding.", false)
-      }
-    />
+
+  // Approving can return only after the approved work ran (a code run). The live event re-reads the record first and
+  // the decision bar unmounts before it hears back, so the row reports the recorded decision itself.
+  const attempt = useInboxApprovalAttempt(workspaceId, item.source.approvalId!);
+  const decided = review.query.data && review.query.data.status !== "pending" ? review.query.data : undefined;
+  useEffect(() => {
+    if (decided && decidingHere.current && attempt?.phase === "submitted")
+      report(approvalDecisionMessage(decided), true);
+  });
+
+  // "Show request" is replaced by what it loaded, so focus moves there, or to the review button when nothing is shown.
+  const rowRef = useRef<HTMLDivElement>(null);
+  const requestRef = useRef<HTMLDivElement>(null);
+  const [asked, setAsked] = useState(false);
+  useEffect(() => {
+    if (!asked || state === "idle" || state === "loading") return;
+    setAsked(false);
+    const active = document.activeElement;
+    if (active && active !== document.body) return;
+    const target =
+      requestRef.current ?? rowRef.current?.closest("article")?.querySelector<HTMLElement>("[data-inbox-detail]");
+    target?.focus({ preventScroll: true });
+  }, [asked, state]);
+
+  const settledLine = outcome ?? (decided ? approvalDecisionMessage(decided) : undefined);
+  const shown = !settledLine && approval && action ? { approval, action } : undefined;
+  const loading = !settledLine && state === "loading";
+  const content = (
+    <div ref={rowRef} className="mt-3 space-y-3 empty:hidden">
+      {shown ? <InboxRowRequest action={shown.action} focusRef={requestRef} /> : null}
+      {loading ? <p className="text-sm text-fg-muted">Loading the request…</p> : null}
+      {settledLine ? <p className="text-sm text-fg-secondary">{settledLine}</p> : null}
+      {notice && !settledLine ? (
+        // Not a live region: the page announces the message and moves focus here once.
+        <p
+          tabIndex={-1}
+          data-inbox-decision-notice={notice.takesFocus ? "" : undefined}
+          onFocus={() => setNotice({ ...notice, takesFocus: false })}
+          className="text-sm text-fg-secondary"
+        >
+          {notice.message}
+        </p>
+      ) : null}
+      {shown && readiness !== "ready" ? (
+        <p className="text-sm text-fg-muted">
+          {NOT_READY[readiness]}{" "}
+          {readiness === "failed" ? (
+            <button
+              type="button"
+              className="font-medium text-accent hover:underline"
+              onClick={() => void readinessQuery.refetch()}
+            >
+              Try again
+            </button>
+          ) : null}
+        </p>
+      ) : null}
+      {shown && readiness !== "checking" ? (
+        <div
+          onClick={() => {
+            // Only a click that started a decision here; opening the danger review starts none.
+            const started = currentInboxApprovalAttempt(workspaceId, shown.approval.approvalId);
+            if (started && started.token !== attempt?.token) decidingHere.current = true;
+          }}
+        >
+          <ApprovalDecisionBar
+            compact
+            inlineDangerReview
+            item={item}
+            approval={shown.approval}
+            workspaceId={workspaceId}
+            approveLabel={shown.action.kind === "code" ? "Run it" : undefined}
+            withholdApprove={readiness !== "ready"}
+            onResolved={(message) => report(message, true)}
+            onInvalidated={(message) => report(message ?? CHANGED, false)}
+          />
+        </div>
+      ) : null}
+    </div>
   );
+  // The button stays while it loads, so a click on it never drops keyboard focus.
+  const waiting = !settledLine && (state === "idle" || (loading && asked));
+  return children({
+    phase: shown || settledLine ? "shown" : waiting ? "idle" : loading ? "loading" : "review",
+    heading: shown?.action.kind === "code" ? `Run code to ${shown.action.goal}` : undefined,
+    content,
+    showRequest: waiting ? (
+      <Button
+        size="sm"
+        variant="primary"
+        loading={loading}
+        onClick={() => {
+          setAsked(true);
+          setRequested(true);
+        }}
+      >
+        Show request
+      </Button>
+    ) : null,
+  });
 }

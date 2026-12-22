@@ -1,16 +1,16 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { LoaderCircle } from "lucide-react";
-import type {
-  ApprovalRequest,
-  ChatThreadTurnRecord,
-  ChatToolRunRecord,
-  CodeModeReadiness,
-} from "@goatcitadel/contracts";
+import type { ApprovalRequest, ChatThreadTurnRecord, ChatToolRunRecord } from "@goatcitadel/contracts";
 import { fetchApproval } from "@goatcitadel/mission-control-shared/api/approvals";
 import { formatDuration } from "@goatcitadel/mission-control-shared/content/format";
 import { nullWhenMissing } from "../inbox/inbox-record-read";
-import { CODE_MODE_READINESS_KEY, useCodeModeReadiness } from "./useCodeModeReadiness";
+import {
+  CODE_MODE_READINESS_KEY,
+  readinessState,
+  useCodeModeReadiness,
+  type ReadinessState,
+} from "./useCodeModeReadiness";
 import { enableCodeMode } from "./enable-code-mode";
 import { ChatCodeModeKeepAsTool } from "./ChatCodeModeKeepAsTool";
 import { ChatCodeModeRequestDetails } from "./ChatCodeModeRequestDetails";
@@ -231,22 +231,6 @@ function RequestRow({
       <ChatCodeModeRequestDetails run={run} args={args} workspaceId={workspaceId} />
     </div>
   );
-}
-
-/** What the row may offer: run, turn Code Mode on and run, Deny only, or nothing until it knows. */
-type ReadinessState = "checking" | "failed" | "ready" | "off" | "unsupported";
-
-/**
- * Code Mode readiness for the buttons. Only an answer read since this row mounted counts: a cached one from an earlier
- * request may predate Code Mode being turned on or off. A failed read offers no run (the server would only refuse it
- * and spend the approval), and a host that can't run the sandbox is never offered the switch.
- */
-function readinessState(query: UseQueryResult<CodeModeReadiness>): ReadinessState {
-  if (query.isError) return query.isFetching ? "checking" : "failed"; // refetch-guard: allow a failed read has no record to keep
-  if (!query.isFetchedAfterMount || !query.data) return "checking";
-  const { reason, sandboxSupported } = query.data;
-  if (reason === "sandbox_unsupported" || sandboxSupported === false) return "unsupported";
-  return reason === "code_mode_off" || reason === "sandbox_off" ? "off" : "ready";
 }
 
 /** The controls under a pending request's line: what it reads, then the decision once readiness is known. */

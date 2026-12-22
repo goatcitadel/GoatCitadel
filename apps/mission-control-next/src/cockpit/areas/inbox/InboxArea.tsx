@@ -38,6 +38,7 @@ import { InboxUpdatesControls } from "./InboxUpdatesControls";
 import { useInboxShortcutsPreference } from "./inbox-shortcuts-preference";
 import { InboxInspectorBody } from "./InboxInspectorBody";
 import { InboxItemCard } from "./InboxItemCard";
+import { requestsShownOnSight } from "./inbox-row-action";
 import { useInboxLinkedItem } from "./use-inbox-linked-item";
 import { useInboxSelection, type InboxOpenArguments } from "./use-inbox-selection";
 import { inboxUpdateVersion, useInboxViewedUpdates } from "./inbox-viewed-updates";
@@ -95,6 +96,10 @@ export function InboxArea() {
       ),
     [visibleItems, groupOf, filters],
   );
+  const requestsOnSight = useMemo(
+    () => requestsShownOnSight(orderedItems.filter((item) => groupOf(item) === "needs_decision")),
+    [orderedItems, groupOf],
+  );
   // Empty groups are hidden; a group shows once it has a shown or read item or a known count (IN-10).
   // The Gateway already left out decisions that had expired when it read them; only later expiries are subtracted here.
   const generatedAt = projection ? Date.parse(projection.generatedAt) : Number.NaN;
@@ -131,15 +136,22 @@ export function InboxArea() {
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const coarsePointer = useCoarsePointer();
   const priorItems = useRef<OperatorInboxItem[]>([]);
+  const focusedRow = useRef<string | null>(null);
   const listHandles = useRef(new Map<string, WindowedRecordListHandle>());
   const decisionFocus = useInboxDecisionFocus({ orderedItems, groupOf, listHandles, select: selectItem, announce });
   useEffect(() => {
     const previous = priorItems.current;
     priorItems.current = orderedItems;
-    if (inbox.isFetching || !projection || !selectedId || orderedItems.some((item) => item.id === selectedId)) return;
-    if (previous.find((item) => item.id === selectedId)?.group !== "needs_decision") return;
+    if (inbox.isFetching || !projection) return;
+    // The selected row, or the row whose own buttons decided it.
+    const left = [selectedId, focusedRow.current].filter(
+      (id) =>
+        previous.find((item) => item.id === id)?.group === "needs_decision" &&
+        !orderedItems.some((item) => item.id === id),
+    );
+    if (!left.length) return;
     // A decided item leaves the list: nothing else is marked Selected, and focus goes to the next row (U-IN-008).
-    selectItem(null);
+    if (left.includes(selectedId)) selectItem(null);
     const next = orderedItems.find((item) => groupOf(item) === "needs_decision");
     if (!next) return;
     // A decision made here moves focus through its own owner; this only recovers focus lost with a removed row.
@@ -234,7 +246,12 @@ export function InboxArea() {
   });
 
   return (
-    <section className={AREA_PAGE}>
+    <section
+      className={AREA_PAGE}
+      onFocusCapture={(event) => {
+        focusedRow.current = event.target.closest("[data-inbox-row]")?.getAttribute("data-inbox-row") ?? null;
+      }}
+    >
       <AreaHeader
         title="Inbox"
         description="Decisions and work that need your attention in this workspace."
@@ -372,6 +389,7 @@ export function InboxArea() {
                     item={item}
                     workspaceId={workspaceId}
                     selected={selectedId === item.id}
+                    loadReview={requestsOnSight.has(item.id)}
                     contextOpen={contextSelection?.scope === scopeKey && contextSelection.id === item.id}
                     onDecision={(message, settled) => decisionRef.current(item, message, settled)}
                     onDetails={() => {

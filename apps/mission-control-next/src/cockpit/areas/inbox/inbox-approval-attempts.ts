@@ -29,6 +29,11 @@ export function useInboxApprovalAttempt(workspaceId: string, approvalId: string)
   );
 }
 
+/** The attempt as it is now, for a handler that runs before React renders again. */
+export function currentInboxApprovalAttempt(workspaceId: string, approvalId: string) {
+  return attempts.get(keyFor(workspaceId, approvalId));
+}
+
 export function beginInboxApprovalAttempt(workspaceId: string, approvalId: string): symbol | undefined {
   const key = keyFor(workspaceId, approvalId);
   if (attempts.has(key)) return undefined;

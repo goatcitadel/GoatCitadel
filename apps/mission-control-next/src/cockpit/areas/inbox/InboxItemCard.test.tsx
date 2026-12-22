@@ -43,18 +43,7 @@ it("names the target from the Inbox summary and never reads the approval record 
   client.clear();
 });
 
-it("reserves quick decisions for safe file reads with the path visible", async () => {
-  const { canDecideInRow } = await import("./InboxRowDecision");
-  const read = { ...item, summary: "Path: notes.md", source: { ...item.source, toolName: "fs.read" } };
-  expect(canDecideInRow({ ...read, riskLevel: "safe" })).toBe(true);
-  expect(canDecideInRow({ ...read, riskLevel: "caution" })).toBe(false);
-  expect(canDecideInRow({ ...read, riskLevel: "safe", source: { ...read.source, installWide: true } })).toBe(false);
-  expect(
-    canDecideInRow({ ...read, riskLevel: "safe", summary: "Target details are available in the approval record." }),
-  ).toBe(false);
-  expect(canDecideInRow({ ...item, riskLevel: "danger" })).toBe(false);
-  expect(canDecideInRow({ ...item, riskLevel: "nuclear" })).toBe(false);
-  expect(canDecideInRow({ ...item, kind: "failed_run", riskLevel: "safe" })).toBe(false);
+it("shows no decision until the request itself has been read", async () => {
   const container = document.createElement("div"),
     root = createRoot(container);
   const client = new QueryClient();
@@ -73,7 +62,7 @@ it("reserves quick decisions for safe file reads with the path visible", async (
       </QueryClientProvider>,
     ),
   );
-  expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toContain("Review request");
+  expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toContain("Show request");
   expect(container.textContent).not.toContain("Approve once");
   expect(container.querySelector("article")?.className).not.toContain("rounded-lg");
   act(() => root.unmount());

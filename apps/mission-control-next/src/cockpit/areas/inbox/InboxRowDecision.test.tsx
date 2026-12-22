@@ -76,7 +76,7 @@ async function renderRow(item: OperatorInboxItem) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <InboxRowDecision item={item} workspaceId="ws-a" onDecision={() => undefined} />
+        <InboxRowDecision item={item} workspaceId="ws-a" loadReview onDecision={() => undefined} />
       </QueryClientProvider>,
     ),
   );
@@ -85,7 +85,7 @@ async function renderRow(item: OperatorInboxItem) {
 describe("Inbox row decision", () => {
   it("leaves an installation-wide approval to the review screen", async () => {
     await renderRow(inboxItem("skill", "safe", true));
-    expect(api.fetchApproval).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(client.isFetching()).toBe(0));
     expect(bar.props).not.toHaveBeenCalled();
   });
 
