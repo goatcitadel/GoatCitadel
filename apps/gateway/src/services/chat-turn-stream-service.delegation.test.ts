@@ -1,25 +1,18 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChatSendMessageResponse, ChatSessionRecord, ChatTurnTraceRecord } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type Storage } from "@goatcitadel/storage";
 import type { OrchestrationRouterInput } from "../orchestration/types.js";
 import type { PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
 import { executeDelegatedPlanStep, type ChatTurnStreamHost } from "./chat-turn-stream-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
 
-const storages: Storage[] = [];
-const createdDirs: string[] = [];
-
-afterEach(() => {
-  for (const storage of storages.splice(0)) {
-    storage.close();
-  }
-  for (const dir of createdDirs.splice(0)) {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-});
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("executeDelegatedPlanStep", () => {
   it("persists a delegated child as running while the child turn is still in flight", async () => {
@@ -149,16 +142,7 @@ describe("executeDelegatedPlanStep", () => {
 });
 
 function createHarness(): { storage: Storage } {
-  const root = path.join(os.tmpdir(), `goatcitadel-chat-turn-stream-${randomUUID()}`);
-  createdDirs.push(root);
-  fs.mkdirSync(root, { recursive: true });
-  const storage = new Storage({
-    dbPath: path.join(root, "gateway.db"),
-    transcriptsDir: path.join(root, "transcripts"),
-    auditDir: path.join(root, "audit"),
-  });
-  storages.push(storage);
-  return { storage };
+  return { storage: storages.open() };
 }
 
 function createHost(

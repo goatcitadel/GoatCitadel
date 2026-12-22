@@ -1,17 +1,20 @@
-import fsSync from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createLocalAsyncStorage, Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createLocalAsyncStorage, type Storage } from "@goatcitadel/storage";
 import type { ApprovalRequest, DurableRunRecord, RealtimeEvent } from "@goatcitadel/contracts";
 import {
   ImprovementService,
   type ImprovementServiceCallbacks,
   type ImprovementServiceContext,
 } from "./improvement-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  openMigratedStorage,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
 
 interface Harness {
-  rootDir: string;
   storage: Storage;
   service: ImprovementService;
   published: Array<{
@@ -29,7 +32,6 @@ afterEach(() => {
   for (const harness of harnesses.splice(0)) {
     harness.service.stopScheduler();
     harness.storage.close();
-    fsSync.rmSync(harness.rootDir, { recursive: true, force: true });
   }
 });
 
@@ -186,19 +188,9 @@ describe("ImprovementService loop25 runtime signals", () => {
 });
 
 async function createHarness(options: { featureEnabled?: boolean } = {}): Promise<Harness> {
-  const rootDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "gc-improvement-loop25-"));
-  const transcriptsDir = path.join(rootDir, "transcripts");
-  const auditDir = path.join(rootDir, "audit");
-  fsSync.mkdirSync(transcriptsDir, { recursive: true });
-  fsSync.mkdirSync(auditDir, { recursive: true });
-  const storage = new Storage({
-    dbPath: path.join(rootDir, "gateway.sqlite"),
-    transcriptsDir,
-    auditDir,
-  });
+  const storage = openMigratedStorage();
   const published: Harness["published"] = [];
   const harness = {
-    rootDir,
     storage,
     service: undefined as unknown as ImprovementService,
     published,
@@ -235,8 +227,8 @@ async function createHarness(options: { featureEnabled?: boolean } = {}): Promis
   } as unknown as ImprovementServiceCallbacks;
 
   harness.service = new ImprovementService(ctx, callbacks);
-  await harness.service.initialize();
   harnesses.push(harness);
+  await harness.service.initialize();
   return harness;
 }
 

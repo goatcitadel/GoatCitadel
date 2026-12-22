@@ -2,12 +2,19 @@ import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type { Storage } from "@goatcitadel/storage";
 import type { SkillLifecycleRecord } from "@goatcitadel/contracts";
 import { SkillMutationService, type SkillMutationLifecycleStore } from "./skill-mutation-service.js";
 import { __internal } from "./capability-system-service.js";
 import { SKILL_CONTENT_INTEGRITY_LIMITS } from "./skill-content-integrity.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  openMigratedStorage,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
 
 const { isSkillCallable } = __internal;
 
@@ -32,7 +39,7 @@ function createHarness(): Harness {
   const auditDir = path.join(rootDir, "audit");
   fsSync.mkdirSync(transcriptsDir, { recursive: true });
   fsSync.mkdirSync(auditDir, { recursive: true });
-  const storage = new Storage({ dbPath: path.join(rootDir, "gateway.sqlite"), transcriptsDir, auditDir });
+  const storage = openMigratedStorage({ transcriptsDir, auditDir });
   const service = new SkillMutationService({
     rootDir,
     skillLifecycle: {

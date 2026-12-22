@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,10 @@ import {
   createChatCompactionBreakerActionServiceForGateway,
   type ChatCompactionBreakerRuntimeHost,
 } from "./chat-compaction-breaker-runtime-service.js";
+import { MIGRATED_DATABASE_WARMUP_TIMEOUT_MS, warmMigratedDatabase } from "./migrated-database.test-support.js";
+import { openOnMigratedFile } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 
 const NOW = new Date("2026-07-14T08:00:00.000Z");
 const createdFiles: string[] = [];
@@ -272,7 +276,7 @@ describe("Gateway chat compaction breaker runtime adapter", () => {
 function createFixture(wards: CitadelWard[] = []) {
   const dbPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-compaction-runtime-")), "test.db");
   createdFiles.push(dbPath);
-  const db = createDatabase({ dbPath });
+  const db = openOnMigratedFile(dbPath, () => createDatabase({ dbPath }));
   const repo = new ChatConversationSummaryRepository(db);
   const auditAppend = vi.fn(async () => undefined);
   const fixture: {

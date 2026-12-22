@@ -1,9 +1,6 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { FeatureDisabledError, PolicyViolationError, type CommitmentClassification } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { createSqliteAsyncStorage, type Storage } from "@goatcitadel/storage";
 import type { BackgroundReviewService } from "./background-review-service.js";
 import {
   buildBackgroundReviewCounterSettingKey,
@@ -17,18 +14,15 @@ import type {
 } from "./chat-post-commit-effect-receipt.js";
 import type { CommitmentClassifierService } from "./gateway/commitment-classifier-service.js";
 import type { BackgroundLearningReadiness } from "@goatcitadel/contracts";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
 
-const roots: string[] = [];
-const storages: Storage[] = [];
-
-afterEach(() => {
-  for (const storage of storages.splice(0)) {
-    storage.close();
-  }
-  for (const root of roots.splice(0)) {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
-});
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 describe("ChatPostCommitEffectService D3 authority and safe disposition", () => {
   it("queues each eligible source under its owner fence without performing extraction inline", async () => {
@@ -866,15 +860,7 @@ describe("ChatPostCommitEffectService D3 authority and safe disposition", () => 
 });
 
 function createStorage(): Storage {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-post-commit-effects-"));
-  roots.push(root);
-  const storage = new Storage({
-    dbPath: path.join(root, "goatcitadel.db"),
-    transcriptsDir: path.join(root, "transcripts"),
-    auditDir: path.join(root, "audit"),
-  });
-  storages.push(storage);
-  return storage;
+  return storages.open();
 }
 
 function seedEffectRun(

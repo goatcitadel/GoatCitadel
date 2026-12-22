@@ -1,30 +1,20 @@
-import { afterEach, describe, expect, it } from "vitest";
-import os from "node:os";
-import path from "node:path";
-import fs from "node:fs";
-import { createDatabase } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { CapabilityScopeRepository } from "../../../../packages/storage/src/capability-scope-repo.js";
 import type { CapabilityScopeAssignment } from "@goatcitadel/contracts";
 import { CapabilityScopeResolver } from "./capability-scope-resolver.js";
 import { CapabilityScopeRouteService, type CapabilityRegistryEntry } from "./capability-scope-route-service.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
 
-const createdDirs: string[] = [];
-const openedDbs: Array<ReturnType<typeof createDatabase>> = [];
-
-// Close before deleting: on Windows an open SQLite handle blocks removal.
-function cleanup() {
-  for (const db of openedDbs.splice(0)) db.close();
-  for (const dir of createdDirs.splice(0)) {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  }
-}
+const databases = new TempMigratedDatabases();
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+afterEach(() => databases.cleanup());
 
 function createRepo(): CapabilityScopeRepository {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gc-capscope-svc-"));
-  createdDirs.push(dir);
-  const db = createDatabase({ dbPath: path.join(dir, "test.db") });
-  openedDbs.push(db);
-  return new CapabilityScopeRepository(db);
+  return new CapabilityScopeRepository(databases.open());
 }
 
 const REGISTRY: Record<string, CapabilityRegistryEntry[]> = {
@@ -76,8 +66,6 @@ function makeSvc(repo: CapabilityScopeRepository, extraRows: CapabilityScopeAssi
 }
 
 describe("CapabilityScopeRouteService.getView", () => {
-  afterEach(cleanup);
-
   it("unconfigured citadel → mode:inherit, all items available+inherited, effectiveRefs=all", async () => {
     const repo = createRepo();
     const svc = makeSvc(repo);
