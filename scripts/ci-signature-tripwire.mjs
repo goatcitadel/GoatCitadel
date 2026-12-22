@@ -1,15 +1,5 @@
-// Failure-signature tripwire for the scheduled Release Proof workflow.
-//
-// A lane that has been red for days stops carrying information: nobody can
-// tell a known-chronic failure from a fresh regression by conclusion color
-// alone. This script re-arms that signal. It downloads the newest completed
-// run's failure artifacts, extracts one normalized signature per failed
-// scenario, and diffs them against the classified ledger in
-// docs/ci/known-chronic-signatures.json:
-//
-//   - every signature matched by a ledger entry is "chronic red, no new
-//     information";
-//   - any unmatched signature is NEW and exits non-zero.
+// Failure-signature tripwire for Release Proof. Inspect failed attempts even when a later
+// attempt succeeded. Missing evidence and unclassified drafts always need review.
 //
 // Usage:
 //   node scripts/ci-signature-tripwire.mjs                  # newest completed run
@@ -22,26 +12,27 @@
 // drafts entries (classification "unclassified") that a human must finish.
 // Requires the GitHub CLI (`gh`) authenticated for the repository in cwd.
 
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, writeFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import {
+  actions,
+  DEFAULT_MAX_ARTIFACT_MB,
+  loadAttempts,
+  readEvidence,
+  resolveCompletedRun,
+} from "./ci-attempt-evidence.mjs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 export const DEFAULT_WORKFLOW = "Verification 1.0 Release Proof";
-export const DEFAULT_MAX_ARTIFACT_MB = 25;
+export { DEFAULT_MAX_ARTIFACT_MB };
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const LEDGER_PATH = path.join(REPO_ROOT, "docs", "ci", "known-chronic-signatures.json");
 
 /** "required-lanes (verify:realtime:truth, realtime-truth, ubuntu-latest)" -> "realtime-truth" */
 export function parseJobLane(jobName) {
-  const match = /\(([^)]*)\)/.exec(jobName ?? "");
-  if (!match) {
-    return undefined;
-  }
-  const segments = match[1].split(",").map((part) => part.trim());
-  return segments.length >= 2 ? segments[1] : undefined;
+  return /^required-lanes \([^,]+, ([a-z0-9-]+), /u.exec(jobName ?? "")?.[1];
 }
 
 /**
@@ -78,15 +69,17 @@ export function matchesLedgerEntry(signature, entry) {
   if (!lanes.includes(signature.lane)) {
     return false;
   }
-  const scenarioOk = entry.scenarioId === "*" || entry.scenarioId === signature.scenarioId;
-  if (!scenarioOk) {
+  if (!entry.scenarioId || entry.scenarioId === "*" || entry.scenarioId !== signature.scenarioId) return false;
+  if (
+    !["environmental", "fixable", "scenario-drift", "held"].includes(entry.classification) ||
+    !entry.disposition?.trim() ||
+    /^TODO/iu.test(entry.disposition) ||
+    signature.scenarioId === "unknown" ||
+    signature.scenarioId.endsWith(".manifest")
+  )
     return false;
-  }
-  if (entry.match === "*") {
-    return true;
-  }
   const needle = normalizeSignatureText(entry.match);
-  return signature.text.includes(needle) || signature.scenarioId.includes(entry.match);
+  return Boolean(needle && needle !== "*" && signature.text.includes(needle));
 }
 
 export function diffSignatures(signatures, ledgerEntries) {
@@ -116,98 +109,58 @@ export function appendFreshToLedger(ledger, freshSignatures, runId) {
   return { ...ledger, signatures: [...(ledger.signatures ?? []), ...additions] };
 }
 
-function gh(args, options = {}) {
-  return execFileSync("gh", args, { encoding: "utf8", cwd: REPO_ROOT, ...options });
-}
-
-function ghJson(args) {
-  return JSON.parse(gh(args));
-}
-
-function resolveRun(runIdArg, workflow) {
-  if (runIdArg) {
-    const run = ghJson(["run", "view", String(runIdArg), "--json", "databaseId,conclusion,headSha,createdAt,status"]);
-    return { id: run.databaseId, conclusion: run.conclusion, headSha: run.headSha, createdAt: run.createdAt };
-  }
-  const runs = ghJson([
-    "run",
-    "list",
-    "--workflow",
-    workflow,
-    "--limit",
-    "10",
-    "--json",
-    "databaseId,conclusion,headSha,createdAt,status",
-  ]);
-  const completed = runs.find((run) => run.status === "completed");
-  if (!completed) {
-    throw new Error(`No completed runs found for workflow "${workflow}".`);
-  }
-  return {
-    id: completed.databaseId,
-    conclusion: completed.conclusion,
-    headSha: completed.headSha,
-    createdAt: completed.createdAt,
-  };
-}
-
-function collectRunSignatures(run, maxArtifactMb) {
-  const view = ghJson(["run", "view", String(run.id), "--json", "jobs"]);
-  const failedLanes = [
-    ...new Set(
-      (view.jobs ?? [])
-        .filter((job) => job.conclusion === "failure")
-        .map((job) => parseJobLane(job.name))
-        .filter(Boolean),
-    ),
-  ];
-  const artifacts = ghJson(["api", `repos/{owner}/{repo}/actions/runs/${run.id}/artifacts`, "--jq", "."]).artifacts ?? [];
-  const signatures = [];
+export async function collectRunSignatures(
+  run,
+  maxArtifactMb,
+  { attempts = loadAttempts, evidence = readEvidence } = {},
+) {
+  const { failures, artifacts, missing } = attempts(run);
+  const signatures = missing.map((attempt) => ({
+    lane: "workflow",
+    scenarioId: "*",
+    attempt,
+    text: "missing attempt evidence",
+  }));
   const skipped = [];
-  const scratch = mkdtempSync(path.join(tmpdir(), "ci-tripwire-"));
-  try {
-    for (const lane of failedLanes) {
-      const artifactName = `verification-release-proof-${lane}-artifacts`;
-      const artifact = artifacts.find((item) => item.name === artifactName);
-      if (!artifact) {
-        signatures.push({ lane, scenarioId: "*", text: `no artifact uploaded for failed lane ${lane}` });
-        continue;
-      }
-      const sizeMb = artifact.size_in_bytes / (1024 * 1024);
-      if (sizeMb > maxArtifactMb) {
-        skipped.push({ lane, sizeMb: Math.round(sizeMb) });
-        signatures.push({ lane, scenarioId: "*", text: `artifact too large to inspect (${Math.round(sizeMb)}MB)` });
-        continue;
-      }
-      const dest = path.join(scratch, lane);
-      gh(["run", "download", String(run.id), "-n", artifactName, "-D", dest]);
-      const reviews = findFiles(dest, "review.json");
-      if (reviews.length === 0) {
-        signatures.push({ lane, scenarioId: "*", text: "artifact contains no review.json" });
-        continue;
-      }
-      for (const reviewPath of reviews) {
-        const review = JSON.parse(readFileSync(reviewPath, "utf8"));
-        signatures.push(...extractLaneSignatures(lane, review));
+  if (!failures.length && !missing.length && run.conclusion !== "success") {
+    signatures.push({ lane: "workflow", scenarioId: "*", text: "no failed job evidence" });
+  }
+  for (const { job, recovered } of failures) {
+    // The aggregate repeats an upstream failure. Keep a stand-alone gate failure visible.
+    const failedSteps = job.steps?.filter((step) => step.conclusion === "failure") ?? [];
+    if (
+      job.name === "release-proof-result" &&
+      failedSteps.length &&
+      failedSteps.every((step) => step.name === "Require the matrix and security gate to pass") &&
+      failures.some((other) => other.job.run_attempt === job.run_attempt && other.job.name !== job.name)
+    )
+      continue;
+    const slug = parseJobLane(job.name);
+    const lane = slug ?? job.name;
+    const source = { attempt: job.run_attempt, jobId: job.id, recoveredOn: recovered?.run_attempt };
+    const result = slug
+      ? await evidence(job, artifacts, `verification-release-proof-${slug}-artifacts`, maxArtifactMb)
+      : { gap: "failed job without a release lane artifact" };
+    if (result.sizeMb) skipped.push({ lane, ...source, sizeMb: result.sizeMb });
+    const items = [];
+    let gap = result.gap;
+    for (const [name, content] of result.files ?? []) {
+      if (!name.endsWith("/review.json") && name !== "review.json") continue;
+      try {
+        items.push(...extractLaneSignatures(lane, JSON.parse(content)));
+      } catch {
+        gap = "invalid review.json";
       }
     }
-  } finally {
-    rmSync(scratch, { recursive: true, force: true });
+    if (gap || !items.length) items.push({ lane, scenarioId: "*", text: gap ?? "no failure in review.json" });
+    for (const item of items) signatures.push({ ...item, ...source, artifactId: result.artifactId });
   }
-  return { signatures, skipped, failedLanes };
+  return { signatures, skipped };
 }
 
-function findFiles(root, name) {
-  const results = [];
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    const full = path.join(root, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...findFiles(full, name));
-    } else if (entry.name === name) {
-      results.push(full);
-    }
-  }
-  return results;
+function attemptLabel(item) {
+  if (!item.attempt) return "";
+  return ` (attempt ${item.attempt}${item.recoveredOn ? `, job passed on ${item.recoveredOn}` : ""})`;
 }
 
 export function formatReport(run, diff, skipped, { json = false } = {}) {
@@ -218,10 +171,10 @@ export function formatReport(run, diff, skipped, { json = false } = {}) {
     `Release Proof run ${run.id} (${run.createdAt}, ${String(run.headSha).slice(0, 9)}) concluded: ${run.conclusion}`,
   ];
   for (const item of diff.chronic) {
-    lines.push(`  chronic  ${item.lane} / ${item.scenarioId} [${item.classification}]`);
+    lines.push(`  chronic  ${item.lane} / ${item.scenarioId} [${item.classification}]${attemptLabel(item)}`);
   }
   for (const item of diff.fresh) {
-    lines.push(`  NEW      ${item.lane} / ${item.scenarioId}: ${item.text.slice(0, 160)}`);
+    lines.push(`  NEW      ${item.lane} / ${item.scenarioId}: ${item.text.slice(0, 160)}${attemptLabel(item)}`);
   }
   for (const item of skipped) {
     lines.push(`  (skipped ${item.lane} artifact download: ${item.sizeMb}MB over cap)`);
@@ -235,29 +188,39 @@ export function formatReport(run, diff, skipped, { json = false } = {}) {
 }
 
 async function main() {
-  const args = process.argv.slice(2);
-  const readFlag = (name) => {
-    const index = args.indexOf(name);
-    return index >= 0 ? args[index + 1] : undefined;
-  };
-  const runIdArg = readFlag("--run");
-  const maxArtifactMb = Number(readFlag("--max-artifact-mb") ?? DEFAULT_MAX_ARTIFACT_MB);
-  const wantJson = args.includes("--json");
-  const updateLedger = args.includes("--update-ledger");
-
-  const ledger = JSON.parse(readFileSync(LEDGER_PATH, "utf8"));
-  const run = resolveRun(runIdArg, ledger.workflow ?? DEFAULT_WORKFLOW);
-  if (run.conclusion === "success") {
-    console.log(`Release Proof run ${run.id} concluded: success — 0 new signatures.`);
-    return;
+  const { values } = parseArgs({
+    options: {
+      run: { type: "string" },
+      "max-artifact-mb": { type: "string" },
+      json: { type: "boolean" },
+      "update-ledger": { type: "boolean" },
+    },
+  });
+  const maxArtifactMb = Number(values["max-artifact-mb"] ?? DEFAULT_MAX_ARTIFACT_MB);
+  if (!Number.isFinite(maxArtifactMb) || maxArtifactMb <= 0 || maxArtifactMb > DEFAULT_MAX_ARTIFACT_MB) {
+    throw new Error(`The artifact limit must be positive and at most ${DEFAULT_MAX_ARTIFACT_MB} MiB.`);
   }
-  const { signatures, skipped } = collectRunSignatures(run, maxArtifactMb);
+  const ledger = JSON.parse(readFileSync(LEDGER_PATH, "utf8"));
+  const raw = values.run
+    ? resolveCompletedRun(values.run)
+    : actions("workflows/verification-1-0-release-proof.yml/runs?status=completed&per_page=1").workflow_runs[0];
+  if (!raw || raw.name !== (ledger.workflow ?? DEFAULT_WORKFLOW))
+    throw new Error("Expected a completed Release Proof run.");
+  const run = {
+    id: raw.id,
+    createdAt: raw.created_at,
+    headSha: raw.head_sha,
+    conclusion: raw.conclusion,
+    attempts: raw.run_attempt,
+  };
+  const { signatures, skipped } = await collectRunSignatures(raw, maxArtifactMb);
   const diff = diffSignatures(signatures, ledger.signatures);
-  console.log(formatReport(run, diff, skipped, { json: wantJson }));
-  if (diff.fresh.length > 0 && updateLedger) {
-    const next = appendFreshToLedger(ledger, diff.fresh, run.id);
+  console.log(formatReport(run, diff, skipped, { json: values.json }));
+  const drafts = diff.fresh.filter((item) => item.scenarioId !== "*");
+  if (drafts.length > 0 && values["update-ledger"]) {
+    const next = appendFreshToLedger(ledger, drafts, run.id);
     writeFileSync(LEDGER_PATH, `${JSON.stringify(next, null, 2)}\n`);
-    console.log(`Drafted ${diff.fresh.length} unclassified entr(ies) into ${path.relative(REPO_ROOT, LEDGER_PATH)}.`);
+    console.error(`Drafted ${drafts.length} unclassified entries in ${path.relative(REPO_ROOT, LEDGER_PATH)}.`);
   }
   if (diff.fresh.length > 0) {
     process.exitCode = 1;

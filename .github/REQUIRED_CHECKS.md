@@ -21,6 +21,9 @@ pass**, then add these as required (also tick "Require branches to be up to date
 | **Code Mode Hostile Sandbox Canary** | `.github/workflows/code-mode-sandbox-canary.yml` | Windows AppContainer hostile-code canary proof and claim gating |
 | **Security Trivy** | `.github/workflows/security-trivy.yml` | vuln / secret / misconfig scan (HIGH/CRITICAL) |
 
+[CI Reliability](../docs/ci/ci-reliability.md) reports previous failed attempts on `main` with read-only
+access to Actions. It is advisory. Code Quality checks its offline regression tests on pull requests.
+
 Code Quality also runs `pnpm check:unused:next` in a **nonblocking** step. It reports test-only
 and unreferenced JS/TS files in Mission Control Next, Mission Control Shared and Threaded
 Surface Core. It follows the app, demo, testbench and explicit package exports. Check computed
@@ -28,7 +31,7 @@ test imports, external consumers and intentional entry points before removing an
 
 > ⚠️ **Verification Fast** is the only always-on workflow that runs the full test suite, `docs:check`,
 > production coverage gate, and real-Postgres storage lane — it MUST be in the required set (Code
-> Quality alone does not run tests). It also re-runs on `v*` tags (finding F-M16), so the exact
+> Quality alone does not run the full suite). It also re-runs on `v*` tags (finding F-M16), so the exact
 > release SHA is re-proven before a release.
 
 ## Option B — API (`gh`)
