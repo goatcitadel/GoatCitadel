@@ -136,9 +136,8 @@ function toolAction(approval: ApprovalRequest): InboxRowAction | null {
   const supporting = evidence.supporting.map(plainLabel);
   // One plain command stands alone; any other field keeps the label that says what it is.
   const commands = evidence.commands.map((line) => plainLabel(line).replace(/^Command: /u, ""));
-  // A commit has neither a command nor a place: its message is the action.
-  const block = [commands, targets, supporting.filter((line) => line.startsWith("Input: "))].find((l) => l.length);
-  if (!block) return null;
+  const block = commands.length ? commands : targets;
+  if (!block.length) return null;
   const plain = plainFacts(approval);
   if (!plain) return null;
   const facts = [...targets, ...outsideReadFact(approval), ...supporting, ...plain, ...recoveryFact(approval)];
@@ -163,30 +162,34 @@ function plainLabel(line: string): string {
 const DESCRIPTIVE_FIELDS: readonly string[] = ["toolName", "reviewKind", "rememberFacts", "outsideRootRead"];
 const LINKED_IDS = ["sessionId", "turnId", "taskId", "workspaceId"] as const;
 
+interface PlainField {
+  label: string;
+  type: "string" | "number" | "boolean";
+  tools: readonly string[];
+}
+
 /**
  * The only fields the row prints although the evidence does not: settings and places that are never secret. The
  * Gateway's preview leaves other arguments out on purpose (it hides cookie, storage and credential values), so any
- * name not listed here sends the request to its review, unprinted.
+ * name not listed here sends the request to its review, unprinted. `tools` are the ones whose executor uses the field:
+ * for any other tool the row would state something that does not happen.
  */
-const PLAIN_FIELDS: ReadonlyMap<string, { label: string; type: "string" | "number" | "boolean" }> = new Map([
-  ["cwd", { label: "Working directory", type: "string" }],
-  ["timeoutMs", { label: "Timeout (ms)", type: "number" }],
-  ["recursive", { label: "Recursive", type: "boolean" }],
-  ["limit", { label: "Limit", type: "number" }],
-  ["maxResults", { label: "Maximum results", type: "number" }],
-  ["maxChars", { label: "Maximum characters", type: "number" }],
-  ["backend", { label: "Backend", type: "string" }],
+const PLAIN_FIELDS: ReadonlyMap<string, PlainField> = new Map<string, PlainField>([
+  ["cwd", { label: "Working directory", type: "string", tools: ["shell.exec", "tests.run", "lint.run", "build.run"] }],
+  ["timeoutMs", { label: "Timeout (ms)", type: "number", tools: ["shell.exec"] }],
+  ["recursive", { label: "Recursive", type: "boolean", tools: ["fs.delete"] }],
+  ["limit", { label: "Limit", type: "number", tools: ["browser.search"] }],
+  ["maxResults", { label: "Maximum results", type: "number", tools: ["browser.search"] }],
+  ["maxChars", { label: "Maximum characters", type: "number", tools: ["browser.navigate"] }],
+  ["backend", { label: "Backend", type: "string", tools: ["browser.search", "browser.navigate"] }],
 ]);
 
 /** Arguments the Gateway's preview shows under another field, by tool ("*" is every tool). */
 const SHOWN_AS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "*": { url: "target", host: "target" },
   "browser.search": { query: "input" },
-  "git.commit": { message: "input" },
   "browser.errand": { goal: "input" },
   "desktop.errand": { goal: "input" },
-  "git.branch.create": { branch: "branchTarget" },
-  "git.worktree.create": { branch: "branchTarget" },
 };
 
 /**
@@ -200,7 +203,7 @@ function plainFacts(approval: ApprovalRequest): string[] | null {
   for (const [key, value] of Object.entries(preview)) {
     if (isEmpty(value) || DESCRIPTIVE_FIELDS.includes(key) || isLinkedId(approval, key, value)) continue;
     if (isEvidence(key, value)) continue;
-    const line = plainLine(key, value);
+    const line = plainLine(approval.kind, key, value);
     if (!line) return null;
     lines.add(line);
   }
@@ -213,7 +216,7 @@ function plainFacts(approval: ApprovalRequest): string[] | null {
       continue;
     }
     if (isShownAs(approval, key, value)) continue;
-    const line = plainLine(key, value);
+    const line = plainLine(approval.kind, key, value);
     if (!line) return null;
     lines.add(line);
   }
@@ -238,9 +241,11 @@ function isLinkedId({ linkage }: ApprovalRequest, key: string, value: unknown): 
   return LINKED_IDS.some((id) => id === key && linkage?.[id] === value);
 }
 
-function plainLine(key: string, value: unknown): string | undefined {
+function plainLine(tool: string, key: string, value: unknown): string | undefined {
   const field = PLAIN_FIELDS.get(key);
-  return field && value !== "" && typeof value === field.type ? `${field.label}: ${String(value)}` : undefined;
+  return field?.tools.includes(tool) && value !== "" && typeof value === field.type
+    ? `${field.label}: ${String(value)}`
+    : undefined;
 }
 
 function isEmpty(value: unknown): boolean {

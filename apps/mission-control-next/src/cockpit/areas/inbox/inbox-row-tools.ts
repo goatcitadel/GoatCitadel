@@ -2,7 +2,9 @@
  * The tools whose request an Inbox row may decide. Each was read in packages/policy-engine (tool-registry.ts, the
  * executor and the approval preview): when an optional argument is absent it does nothing the row leaves unsaid, such as
  * replacing or deleting a file, sending, publishing, or acting more widely. Any other tool, a new one included, keeps
- * its own review. Check a tool the same way before adding it. Chat's code request (`code_mode.request`) has its own path.
+ * its own review. Git tools stay out: they run in the Gateway's own folder and ignore a `cwd`, so the row could not say
+ * which repository they change. Check a tool the same way before adding it. Chat's code request (`code_mode.request`)
+ * has its own path.
  */
 const CHECKED_TOOLS: ReadonlySet<string> = new Set([
   // One exact program and its arguments; the folder and time limit are shown when given.
@@ -19,16 +21,10 @@ const CHECKED_TOOLS: ReadonlySet<string> = new Set([
   // The preview says when the errand asks again; a desktop errand also asks for control on the PC first.
   "browser.errand",
   "desktop.errand",
-  // The preview is the exact command and its folder.
-  "git.status",
-  "git.diff",
+  // The preview is the exact package script command and its folder.
   "tests.run",
   "lint.run",
   "build.run",
-  // These need every argument, and git refuses to replace what exists.
-  "git.commit",
-  "git.branch.create",
-  "git.worktree.create",
 ]);
 
 export const isCheckedRowTool = (toolName: string): boolean => CHECKED_TOOLS.has(toolName);

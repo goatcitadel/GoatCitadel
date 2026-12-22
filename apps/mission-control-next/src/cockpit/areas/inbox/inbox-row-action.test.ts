@@ -54,11 +54,6 @@ describe("rows that may be decided in place", () => {
       "browser.navigate",
       "browser.errand",
       "desktop.errand",
-      "git.status",
-      "git.diff",
-      "git.commit",
-      "git.branch.create",
-      "git.worktree.create",
       "tests.run",
       "lint.run",
       "build.run",
@@ -77,6 +72,12 @@ describe("rows that may be decided in place", () => {
       // These replace an existing destination.
       "fs.copy",
       "fs.move",
+      // Git runs in the Gateway's own folder, which the request does not name.
+      "git.status",
+      "git.diff",
+      "git.commit",
+      "git.branch.create",
+      "git.worktree.create",
       "git.branch.switch",
       "shell.exec_background",
       "http.post",
@@ -124,12 +125,12 @@ describe("the action a row shows", () => {
 
   it("still names an argument whose value another field already shows", () => {
     const record = approval({
-      kind: "fs.read",
-      payload: { path: "notes.md", cwd: "notes.md" },
-      preview: { toolName: "fs.read", path: "notes.md" },
-      linkage: { workspaceId: "w", toolName: "fs.read" },
+      kind: "tests.run",
+      payload: { cwd: "app" },
+      preview: { toolName: "tests.run", target: "app", command: "pnpm run test" },
+      linkage: { workspaceId: "w", toolName: "tests.run" },
     });
-    expect(actionOf(record, { summary: "Path: notes.md" })).toMatchObject({ facts: ["Working directory: notes.md"] });
+    expect(actionOf(record)).toMatchObject({ facts: ["Target: app", "Working directory: app"] });
   });
 
   it("says that a read leaves the workspace", () => {
@@ -239,20 +240,35 @@ describe("arguments the preview does not show", () => {
     expect(tool("browser.search", { query: "goat breeds" }, preview)?.facts).toEqual(
       expect.arrayContaining(["Mode: Research", "Freshness: Any time"]),
     );
-    expect(tool("git.branch.create", { branch: "next" }, { branchTarget: "next" })).toMatchObject({
-      block: ["Branch target: next"],
+    expect(tool("fs.read", { path: "a.md" }, { path: "a.md", fileName: "a.md" })).toMatchObject({
+      block: ["Path: a.md", "File name: a.md"],
     });
   });
 
-  it("decides a commit whose preview shows the whole message", () => {
-    const preview = { input: "fix: herd\n\nbody", summary: "Commit the changes currently staged in this repository." };
-    expect(tool("git.commit", { message: "fix: herd\n\nbody" }, preview)).toEqual({
-      kind: "tool",
-      block: ["Input: fix: herd\n\nbody"],
-      facts: ["Commit the changes currently staged in this repository."],
-    });
-    expect(tool("git.commit", { message: "fix: other" }, preview)).toBeNull();
-    expect(tool("git.commit", { message: "fix: herd\n\nbody", amend: true }, preview)).toBeNull();
+  it("shows a folder or time limit only for a tool that uses it", () => {
+    for (const kind of ["tests.run", "lint.run", "build.run"]) {
+      const preview = { target: "app", command: "pnpm run x" };
+      expect(tool(kind, { cwd: "app" }, preview)).toMatchObject({
+        block: ["pnpm run x"],
+        facts: ["Target: app", "Working directory: app"],
+      });
+      expect(tool(kind, { cwd: "app", timeoutMs: 5000 }, preview)).toBeNull();
+    }
+    const url = "https://example.com";
+    for (const extra of [{ cwd: "app" }, { timeoutMs: 5000 }, { recursive: true }, { maxChars: 500 }, { limit: 3 }]) {
+      expect(tool("fs.read", { path: "a.md", ...extra }, { path: "a.md" })).toBeNull();
+      expect(tool("http.get", { url, ...extra }, { target: url })).toBeNull();
+    }
+    expect(tool("fs.delete", { path: "a", recursive: true }, { path: "a" })?.facts).toEqual(["Recursive: true"]);
+    expect(tool("browser.navigate", { url, maxChars: 500 }, { target: url })?.facts).toEqual([
+      "Maximum characters: 500",
+    ]);
+  });
+
+  it("never decides a commit, with or without a folder", () => {
+    const preview = { input: "fix: herd", summary: "Commit the changes currently staged in this repository." };
+    expect(tool("git.commit", { message: "fix: herd" }, preview)).toBeNull();
+    expect(tool("git.commit", { message: "fix: herd", cwd: "app" }, preview)).toBeNull();
   });
 
   it("is withheld for an argument that is empty rather than absent", () => {
@@ -292,11 +308,11 @@ describe("arguments the preview does not show", () => {
   });
 
   it("keeps a preview field whose value another field also has", () => {
-    const preview = { path: "notes.md", cwd: "notes.md" };
-    expect(tool("fs.read", preview, preview)).toEqual({
+    const preview = { command: "app", cwd: "app" };
+    expect(tool("shell.exec", preview, preview)).toEqual({
       kind: "tool",
-      block: ["Path: notes.md"],
-      facts: ["Working directory: notes.md"],
+      block: ["app"],
+      facts: ["Working directory: app"],
     });
   });
 });
