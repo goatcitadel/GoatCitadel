@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using GoatCitadel.MissionControl.Windows.Services;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 
@@ -6,6 +7,69 @@ namespace GoatCitadel.MissionControl.Windows.Tests;
 [TestClass]
 public sealed class RuntimeStatusServiceTests
 {
+    [TestMethod]
+    public async Task CancellingStatusRetiresDescendantAfterLauncherExits()
+    {
+        if (!OperatingSystem.IsWindows()) Assert.Inconclusive("The probe job is Windows-specific.");
+        var root = Path.Join(Path.GetTempPath(), "goatcitadel probe job " + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var launcher = Path.Join(root, "probe.mjs");
+        var marker = Path.Join(root, "processes");
+        await File.WriteAllTextAsync(launcher, """
+            import { spawn } from "node:child_process";
+            import { renameSync, writeFileSync } from "node:fs";
+            const child = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 20"],
+              { detached: true, stdio: ["ignore", "inherit", "inherit"] });
+            child.on("error", (error) => { throw error; });
+            child.on("spawn", () => {
+              child.unref();
+              writeFileSync("processes.tmp", process.pid + "\n" + child.pid + "\n");
+              renameSync("processes.tmp", "processes");
+            });
+            """);
+        var service = new LauncherService(new LauncherEnvironment(
+            new Dictionary<string, string?> { ["GOATCITADEL_HOME"] = root, ["GOATCITADEL_DESKTOP_LAUNCHER"] = launcher }));
+        using var cancel = new CancellationTokenSource();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var pending = service.RunAsync(new[] { "status", "--json" }, cancel.Token);
+        try
+        {
+            while (!File.Exists(marker))
+            {
+                if (pending.IsCompleted) await pending;
+                await Task.Delay(20, deadline.Token);
+            }
+            var ids = (await File.ReadAllLinesAsync(marker)).Select(int.Parse).ToArray();
+            if (pending.IsCompleted) Assert.Fail($"Probe finished before cancellation: {await pending}");
+            using var descendant = Process.GetProcessById(ids[1]);
+            try
+            {
+                using var launcherProcess = Process.GetProcessById(ids[0]);
+                await launcherProcess.WaitForExitAsync(deadline.Token);
+            }
+            catch (ArgumentException) { /* The launcher has already exited. */ }
+            Assert.IsFalse(pending.IsCompleted, "The descendant must be holding the output pipe.");
+            cancel.Cancel();
+            try
+            {
+                await pending;
+                Assert.Fail("Operator cancellation was ignored.");
+            }
+            catch (OperationCanceledException cancelled)
+            {
+                Assert.IsFalse(cancelled.Data.Contains("LauncherCleanup"));
+            }
+            await descendant.WaitForExitAsync(deadline.Token);
+        }
+        finally
+        {
+            await cancel.CancelAsync();
+            try { await pending; }
+            catch (OperationCanceledException) { }
+            finally { Directory.Delete(root, recursive: true); }
+        }
+    }
+
     [TestMethod]
     public async Task StatusDeadlineIsDistinctFromOperatorCancellation()
     {

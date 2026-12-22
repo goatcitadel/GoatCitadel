@@ -26,6 +26,7 @@
     <Compile Include="..\Services\GatewayWatchdogLog.cs" Link="Services\GatewayWatchdogLog.cs" />
     <Compile Include="..\Services\GatewayWatchdogSettings.cs" Link="Services\GatewayWatchdogSettings.cs" />
     <Compile Include="..\Services\LauncherService.cs" Link="Services\LauncherService.cs" />
+    <Compile Include="..\Services\LauncherProbeJob.cs" Link="Services\LauncherProbeJob.cs" />
     <Compile Include="..\Services\NavigationPolicy.cs" Link="Services\NavigationPolicy.cs" />
     <Compile Include="..\Services\CanvasNavigationPolicy.cs" Link="Services\CanvasNavigationPolicy.cs" />
     <Compile Include="..\Services\WebPermissionPolicy.cs" Link="Services\WebPermissionPolicy.cs" />
