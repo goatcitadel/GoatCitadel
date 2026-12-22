@@ -151,6 +151,21 @@ describe("deciding an Inbox request in its row", { timeout: 30_000 }, () => {
     expect(onDecision).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Decision recorded: Approved"), true);
   });
 
+  it("keeps the line breaks of a fact that has several lines", async () => {
+    const input = "Cookie name: sid\nDomain: example.com";
+    const record = shell({
+      kind: "browser.cookies.get",
+      payload: {},
+      preview: { toolName: "browser.cookies.get", target: "Read cookies", input },
+      linkage: { workspaceId: "default", sessionId: "s", toolName: "browser.cookies.get" },
+    });
+    api.fetchApproval.mockResolvedValue(record);
+    await renderCard(itemFor(record));
+    await until(() => expect(button("Approve once")).toBeDefined());
+    const blocks = [...container.querySelectorAll("pre")].map((block) => block.textContent);
+    expect(blocks).toEqual(["Target: Read cookies", `Input: ${input}`]);
+  });
+
   it("denies in one click", async () => {
     const record = shell();
     api.fetchApproval.mockResolvedValue(record);
@@ -310,6 +325,67 @@ describe("a Chat code request in its row", { timeout: 30_000 }, () => {
     await until(() => expect(button("Deny")).toBeDefined());
     expect(labels().join()).not.toMatch(/Run it|Turn on|Approve once/);
     expect(container.querySelector("[data-inbox-owner]")?.textContent).toContain("Open in Chat");
+  });
+
+  it("sends nothing when Code Mode was switched off after the row was shown", async () => {
+    api.fetchApproval.mockResolvedValue(code());
+    resolves(code());
+    await renderCard(row());
+    await until(() => expect(button("Run it")).toBeDefined());
+    api.fetchCodeModeReadiness.mockResolvedValue({ reason: "code_mode_off" });
+    await click("Run it");
+    await until(() => expect(container.textContent).toContain("nothing was sent"));
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Code Mode is off");
+    expect(button("Run it")).toBeUndefined();
+    expect(button("Deny")).toBeDefined();
+
+    // Switched back on elsewhere: checking again offers the run, and focus stays in the row.
+    api.fetchCodeModeReadiness.mockResolvedValue({ sandboxSupported: true, canRun: true });
+    button("Check again")!.focus();
+    await click("Check again");
+    await until(() => expect(button("Run it")).toBeDefined());
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Requested action");
+    await click("Run it");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("a", "approve"));
+  });
+
+  it("sends nothing when Code Mode could not be checked at the click, but still denies", async () => {
+    api.fetchApproval.mockResolvedValue(code());
+    resolves(code());
+    await renderCard(row());
+    await until(() => expect(button("Run it")).toBeDefined());
+    api.fetchCodeModeReadiness.mockRejectedValue(new Error("offline"));
+    await click("Run it");
+    await until(() => expect(button("Try again")).toBeDefined());
+    expect(api.resolveApproval).not.toHaveBeenCalled();
+    await click("Deny");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("a", "reject"));
+  });
+
+  it("marks readiness stale after a decision", async () => {
+    api.fetchApproval.mockResolvedValue(code());
+    resolves(code());
+    await renderCard(row());
+    await until(() => expect(button("Deny")).toBeDefined());
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await click("Deny");
+    await until(() => expect(onDecision).toHaveBeenCalled());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["code-mode", "readiness"] });
+  });
+
+  it("marks readiness stale when the run is recorded before its call returns", async () => {
+    api.fetchApproval.mockResolvedValue(code());
+    api.resolveApproval.mockReturnValue(new Promise(() => undefined));
+    await renderCard(row());
+    await until(() => expect(button("Run it")).toBeDefined());
+    await click("Run it");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalled());
+    api.fetchApproval.mockResolvedValue({ ...code(), status: "approved" });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    await act(async () => client.invalidateQueries({ queryKey: ["approvals", "record"] }));
+    await until(() => expect(onDecision).toHaveBeenCalled());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["code-mode", "readiness"] });
   });
 
   it("does not read Code Mode readiness for other requests", async () => {

@@ -119,13 +119,93 @@ describe("the action a row shows", () => {
   });
 });
 
+describe("arguments the preview does not show", () => {
+  const tool = (toolName: string, payload: Record<string, unknown>, preview: Record<string, unknown>) =>
+    actionOf(
+      approval({
+        kind: toolName,
+        payload,
+        preview: { toolName, sessionId: "s", ...preview },
+        linkage: { workspaceId: "w", sessionId: "s", toolName },
+      }),
+      { summary: "Review the requested action." },
+    );
+  const HIDDEN = "Cookie, storage, and credential values are hidden. Existing session and host restrictions apply.";
+
+  it("never shows or approves a cookie or storage value the preview hides", () => {
+    const cookies = { target: "Set cookies in this conversation’s browser session", summary: HIDDEN };
+    const cookie = { name: "sid", value: "cookie-value" };
+    expect(tool("browser.cookies.set", cookie, { ...cookies, input: "Cookie name: sid" })).toBeNull();
+    expect(tool("browser.cookies.set", { cookies: [cookie] }, { ...cookies, input: "Cookie name: sid" })).toBeNull();
+    const storage = { target: "Set browser storage in this conversation’s browser session", summary: HIDDEN };
+    expect(
+      tool("browser.storage.set", { key: "k", value: "v" }, { ...storage, input: "Storage: local\nEntry: k" }),
+    ).toBeNull();
+  });
+
+  it("is withheld for an argument it does not know, however short", () => {
+    expect(tool("shell.exec", { command: COMMAND, elevated: true }, { command: COMMAND })).toBeNull();
+    expect(tool("shell.exec", { command: COMMAND }, { command: COMMAND, elevated: true })).toBeNull();
+    // A known name with an unexpected type is not known either.
+    expect(tool("shell.exec", { command: COMMAND, timeoutMs: "soon" }, { command: COMMAND })).toBeNull();
+  });
+
+  it("does not take another field's equal value for the argument", () => {
+    expect(tool("shell.exec", { command: COMMAND, note: COMMAND }, { command: COMMAND })).toBeNull();
+  });
+
+  const search = {
+    target: "Configured web search",
+    input: "goat breeds",
+    optionsSummary: "Maximum results: 5",
+    summary: "Send this query to web search and return matching results.",
+  };
+  it("still decides a web search whose preview shows the query under its own field", () => {
+    expect(tool("browser.search", { query: "goat breeds", maxResults: 5 }, search)).toEqual({
+      kind: "tool",
+      block: ["Target: Configured web search"],
+      facts: [
+        "Input: goat breeds",
+        "Options Summary: Maximum results: 5",
+        "Summary: Send this query to web search and return matching results.",
+        "Maximum results: 5",
+      ],
+    });
+    expect(tool("browser.search", { query: "something else" }, search)).toBeNull();
+    // Only the search tool's preview shows a query as its input.
+    expect(tool("other.search", { query: "goat breeds" }, search)).toBeNull();
+  });
+
+  it("decides an errand only when the preview shows its whole goal", () => {
+    const preview = { target: "GoatCitadel's own browser window on this PC", input: "find a train" };
+    expect(tool("browser.errand", { goal: "find a train" }, preview)).not.toBeNull();
+    expect(tool("browser.errand", { goal: "find a train and buy it" }, preview)).toBeNull();
+  });
+
+  it("reads an address shown as the target", () => {
+    const url = "https://example.com/status";
+    expect(tool("http.get", { url }, { target: url })).toEqual({ kind: "tool", block: [`Target: ${url}`], facts: [] });
+    expect(tool("http.get", { url: "https://other.example" }, { target: url })).toBeNull();
+  });
+
+  it("keeps a preview field whose value another field also has", () => {
+    const preview = { path: "notes.md", from: "notes.md" };
+    expect(tool("fs.move", preview, preview)).toEqual({
+      kind: "tool",
+      block: ["Path: notes.md"],
+      facts: ["From: notes.md"],
+    });
+  });
+});
+
 describe("a code request", () => {
-  const code = (payload: Record<string, unknown>) =>
+  const code = (payload: Record<string, unknown>, extra: Partial<ApprovalRequest> = {}) =>
     approval({
       kind: "code_mode.request",
       payload,
       preview: { toolName: "code_mode.request" },
       linkage: { workspaceId: "w", toolName: "code_mode.request" },
+      ...extra,
     });
 
   it("carries its goal, reads, input, language and whole script", () => {
@@ -143,7 +223,25 @@ describe("a code request", () => {
       language: "typescript",
       reads: payload.reads,
       input: '{"path":"docs/plan.pdf"}',
+      facts: [],
     });
+  });
+
+  it("shows how to recover and that a read leaves the workspace", () => {
+    const shown = actionOf(
+      code(
+        { goal: "g", source: "x" },
+        { rollbackNote: "Nothing to undo.", preview: { toolName: "code_mode.request", outsideRootRead: true } },
+      ),
+    );
+    expect(shown?.facts).toEqual([expect.stringContaining("Outside the workspace"), "Recovery: Nothing to undo."]);
+  });
+
+  it("is withheld for a preview field it cannot show", () => {
+    for (const field of [{ summary: "Also sends mail" }, { reviewKind: "x" }, { outsideRootWrite: { path: "/x" } }])
+      expect(
+        actionOf(code({ goal: "g", source: "x" }, { preview: { toolName: "code_mode.request", ...field } })),
+      ).toBeNull();
   });
 
   it("is withheld without a goal or script, or with something it cannot name", () => {

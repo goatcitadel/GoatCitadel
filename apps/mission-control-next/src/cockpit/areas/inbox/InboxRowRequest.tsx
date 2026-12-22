@@ -42,15 +42,28 @@ export function InboxRowRequest({ action, focusRef }: { action: InboxRowAction; 
   );
 }
 
+const LINE_MAX_CHARS = 300;
+
+/** Labelled lines; one with several lines, or too long to read as one, keeps its exact text in its own block. */
+function Facts({ facts }: { facts: string[] }) {
+  return facts.map((fact) =>
+    fact.length > LINE_MAX_CHARS || /[\r\n]/u.test(fact) ? (
+      <ExactBlock key={fact} label={fact.slice(0, fact.indexOf(":"))}>
+        {fact}
+      </ExactBlock>
+    ) : (
+      <p key={fact} className="wrap-anywhere">
+        {fact}
+      </p>
+    ),
+  );
+}
+
 function ToolRequest({ action }: { action: Extract<InboxRowAction, { kind: "tool" }> }) {
   return (
     <>
       <ExactBlock label="Exact action">{action.block.join("\n")}</ExactBlock>
-      {action.facts.map((fact) => (
-        <p key={fact} className="wrap-anywhere">
-          {fact}
-        </p>
-      ))}
+      <Facts facts={action.facts} />
     </>
   );
 }
@@ -61,7 +74,7 @@ function CodeRequest({ action }: { action: Extract<InboxRowAction, { kind: "code
       <p className="wrap-anywhere">
         {action.reads.length ? `Reads ${readsLine(action.reads, NO_ATTACHMENT_NAMES)}` : "Reads no files"}
       </p>
-      {action.input ? <p className="wrap-anywhere">Input: {action.input}</p> : null}
+      <Facts facts={[...(action.input ? [`Input: ${action.input}`] : []), ...action.facts]} />
       <details>
         <summary className="cursor-pointer font-medium text-accent">Show code</summary>
         <div className="mt-2 space-y-2">

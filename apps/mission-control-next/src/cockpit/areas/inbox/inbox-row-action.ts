@@ -9,7 +9,15 @@ import { readEntries, text } from "../chat/code-mode-request-copy";
 /** Everything a request would do, as its Inbox row shows it. */
 export type InboxRowAction =
   | { kind: "tool"; block: string[]; facts: string[] }
-  | { kind: "code"; goal: string; source: string; language?: string; reads: string[]; input?: string };
+  | {
+      kind: "code";
+      goal: string;
+      source: string;
+      language?: string;
+      reads: string[];
+      input?: string;
+      facts: string[];
+    };
 
 const CODE_REQUEST = "code_mode.request";
 const ROW_RISKS: readonly unknown[] = ["safe", "caution", "danger"];
@@ -78,11 +86,17 @@ export function inboxRowAction(
 }
 
 const CODE_ARGUMENTS: readonly string[] = ["goal", "source", "language", "reads", "input"];
+const CODE_PREVIEW_FIELDS: readonly string[] = ["toolName", "rememberFacts", "outsideRootRead"];
 
-function codeAction({ payload }: ApprovalRequest): InboxRowAction | null {
+function codeAction(approval: ApprovalRequest): InboxRowAction | null {
+  const { payload, preview } = approval;
   const goal = text(payload?.goal);
   if (!goal || typeof payload.source !== "string" || !payload.source.trim()) return null;
   if (Object.keys(payload).some((key) => !CODE_ARGUMENTS.includes(key))) return null;
+  const unknown = Object.entries(preview ?? {}).some(
+    ([key, value]) => !isEmpty(value) && !CODE_PREVIEW_FIELDS.includes(key) && !isLinkedId(approval, key, value),
+  );
+  if (unknown) return null;
   const reads = readEntries(payload);
   // An entry the row cannot name would be a file it does not mention.
   if (payload.reads !== undefined && (!Array.isArray(payload.reads) || payload.reads.length !== reads.length))
@@ -96,22 +110,21 @@ function codeAction({ payload }: ApprovalRequest): InboxRowAction | null {
     reads,
     ...(language ? { language } : {}),
     ...(input ? { input } : {}),
+    facts: [...outsideReadFact(approval), ...recoveryFact(approval)],
   };
 }
 
-/** Preview fields that describe the approval, not what the action does; the outside-root read gets its own sentence. */
-const DESCRIPTIVE_FIELDS: readonly string[] = ["toolName", "reviewKind", "rememberFacts", "outsideRootRead"];
-const LINKED_IDS = ["sessionId", "turnId", "taskId", "workspaceId"] as const;
 const OUTSIDE_READ =
   "Outside the workspace: this reads a file outside the workspace and project folders. Approve only if you meant to share it.";
+const outsideReadFact = ({ preview }: ApprovalRequest) => (preview?.outsideRootRead === true ? [OUTSIDE_READ] : []);
+const recoveryFact = ({ rollbackNote }: ApprovalRequest) => (rollbackNote ? [`Recovery: ${rollbackNote}`] : []);
 
 function toolAction(approval: ApprovalRequest): InboxRowAction | null {
   const evidence = buildApprovalReviewEvidenceModel(approval.preview);
   if (!evidence || evidence.changes.length || evidence.technicalDetails?.length) return null;
   if (!evidence.commands.length && !evidence.targets.length) return null;
-  const listed = [...evidence.targets, ...evidence.commands, ...evidence.supporting];
-  const unlisted = unlistedFacts(approval, new Set(listed.map((line) => line.slice(line.indexOf(": ") + 2))));
-  if (!unlisted) return null;
+  const plain = plainFacts(approval);
+  if (!plain) return null;
   // One plain command stands alone; any other field keeps the label that says what it is.
   const commands = evidence.commands.map((line) => line.replace(/^Command: /u, ""));
   return {
@@ -119,68 +132,100 @@ function toolAction(approval: ApprovalRequest): InboxRowAction | null {
     block: commands.length ? commands : evidence.targets,
     facts: [
       ...(commands.length ? evidence.targets : []),
-      ...(approval.preview.outsideRootRead === true ? [OUTSIDE_READ] : []),
+      ...outsideReadFact(approval),
       ...evidence.supporting,
-      ...unlisted,
-      ...(approval.rollbackNote ? [`Recovery: ${approval.rollbackNote}`] : []),
+      ...plain,
+      ...recoveryFact(approval),
     ],
   };
 }
 
+/** Preview fields that describe the approval, not what the action does; the outside-root read gets its own sentence. */
+const DESCRIPTIVE_FIELDS: readonly string[] = ["toolName", "reviewKind", "rememberFacts", "outsideRootRead"];
+const LINKED_IDS = ["sessionId", "turnId", "taskId", "workspaceId"] as const;
+
 /**
- * The preview fields and tool arguments the evidence leaves out, such as a working directory, as lines; null when one
- * is too long or structured for a line, or when the preview and the arguments disagree.
+ * The only fields the row prints although the evidence does not: settings and places that are never secret. The
+ * Gateway's preview leaves other arguments out on purpose (it hides cookie, storage and credential values), so any
+ * name not listed here sends the request to its review, unprinted.
  */
-function unlistedFacts(approval: ApprovalRequest, listed: ReadonlySet<string>): string[] | null {
-  const { preview, linkage } = approval;
+const PLAIN_FIELDS: ReadonlyMap<string, { label: string; type: "string" | "number" | "boolean" }> = new Map([
+  ["cwd", { label: "Working directory", type: "string" }],
+  ["timeoutMs", { label: "Timeout (ms)", type: "number" }],
+  ["from", { label: "From", type: "string" }],
+  ["to", { label: "To", type: "string" }],
+  ["recursive", { label: "Recursive", type: "boolean" }],
+  ["limit", { label: "Limit", type: "number" }],
+  ["maxResults", { label: "Maximum results", type: "number" }],
+  ["maxChars", { label: "Maximum characters", type: "number" }],
+  ["offset", { label: "Offset", type: "number" }],
+  ["backend", { label: "Backend", type: "string" }],
+]);
+
+/** Arguments the Gateway's preview shows under another field, by tool ("*" is every tool). */
+const SHOWN_AS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  "*": { url: "target", host: "target" },
+  "browser.search": { query: "input" },
+  "browser.errand": { goal: "input" },
+  "desktop.errand": { goal: "input" },
+  "git.branch.create": { branch: "branchTarget" },
+  "git.branch.switch": { branch: "branchTarget" },
+  "git.worktree.create": { branch: "branchTarget" },
+};
+
+/**
+ * The plain fields the evidence leaves out, such as a working directory, as lines; null when the request has a field
+ * the row neither shows nor may print, or when the preview and the arguments disagree.
+ */
+function plainFacts(approval: ApprovalRequest): string[] | null {
+  const { preview } = approval;
   const payload = approval.payload ?? {};
   const lines = new Set<string>();
-  for (const [key, value] of [...Object.entries(preview), ...Object.entries(payload)]) {
-    if (isEmpty(value) || LINKED_IDS.some((id) => id === key && linkage?.[id] === value)) continue;
-    if (preview[key] === value && DESCRIPTIVE_FIELDS.includes(key)) continue;
-    if (
-      !isEmpty(preview[key]) &&
-      !isEmpty(payload[key]) &&
-      JSON.stringify(preview[key]) !== JSON.stringify(payload[key])
-    )
-      return null;
-    // The evidence lines come from the preview, so an argument the preview lacks is never already listed.
-    if (!isEmpty(preview[key]) && isListed(value, listed)) continue;
-    if (!isShortValue(value)) return null;
-    lines.add(`${fieldLabel(key)}: ${String(value)}`);
+  for (const [key, value] of Object.entries(preview)) {
+    if (isEmpty(value) || DESCRIPTIVE_FIELDS.includes(key) || isLinkedId(approval, key, value)) continue;
+    if (isEvidence(key, value)) continue;
+    const line = plainLine(key, value);
+    if (!line) return null;
+    lines.add(line);
+  }
+  for (const [key, value] of Object.entries(payload)) {
+    if (isEmpty(value) || isLinkedId(approval, key, value)) continue;
+    if (!isEmpty(preview[key])) {
+      // The preview's own field is shown above, so the argument only has to be the same.
+      if (JSON.stringify(preview[key]) !== JSON.stringify(value)) return null;
+      continue;
+    }
+    if (isShownAs(approval, key, value)) continue;
+    const line = plainLine(key, value);
+    if (!line) return null;
+    lines.add(line);
   }
   return [...lines];
 }
 
+/** Whether the evidence has a line for exactly this field: its own label with this value. */
+function isEvidence(key: string, value: unknown): boolean {
+  if (typeof value === "object" && !(Array.isArray(value) && value.every((entry) => typeof entry === "string")))
+    return false;
+  const own = buildApprovalReviewEvidenceModel({ [key]: value });
+  return Boolean(own && own.targets.length + own.commands.length + own.supporting.length);
+}
+
+function isShownAs({ kind, preview }: ApprovalRequest, key: string, value: unknown): boolean {
+  const field = SHOWN_AS[kind]?.[key] ?? SHOWN_AS["*"]?.[key];
+  // The preview trims what it shows; the action is the same without the outer spaces.
+  return Boolean(field && text(value) && text(value) === text(preview[field]) && isEvidence(field, preview[field]));
+}
+
+function isLinkedId({ linkage }: ApprovalRequest, key: string, value: unknown): boolean {
+  return LINKED_IDS.some((id) => id === key && linkage?.[id] === value);
+}
+
+function plainLine(key: string, value: unknown): string | undefined {
+  const field = PLAIN_FIELDS.get(key);
+  return field && typeof value === field.type ? `${field.label}: ${String(value)}` : undefined;
+}
+
 function isEmpty(value: unknown): boolean {
   return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
-}
-
-function isListed(value: unknown, listed: ReadonlySet<string>): boolean {
-  if (typeof value === "string") return listed.has(value);
-  return (
-    Array.isArray(value) &&
-    value.every((entry) => typeof entry === "string") &&
-    (listed.has(value.join(", ")) || listed.has(value.join(" | ")))
-  );
-}
-
-const FACT_MAX_CHARS = 300;
-
-function isShortValue(value: unknown): boolean {
-  if (typeof value === "string") return value.length <= FACT_MAX_CHARS && !/[\r\n]/u.test(value);
-  return typeof value === "number" || typeof value === "boolean";
-}
-
-const FIELD_LABELS: ReadonlyMap<string, string> = new Map([
-  ["cwd", "Working directory"],
-  ["timeoutMs", "Timeout (ms)"],
-]);
-
-function fieldLabel(key: string): string {
-  const words = key
-    .replace(/([a-z0-9])([A-Z])/gu, "$1 $2")
-    .replace(/[_-]+/gu, " ")
-    .trim();
-  return FIELD_LABELS.get(key) ?? words.charAt(0).toUpperCase() + words.slice(1).toLowerCase();
 }

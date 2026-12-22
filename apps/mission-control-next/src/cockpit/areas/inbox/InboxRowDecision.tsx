@@ -3,7 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { OperatorInboxItem } from "@goatcitadel/contracts";
 import { queryKeys } from "../../data/query-keys";
 import { Button } from "../../ui/Button";
-import { readinessState, useCodeModeReadiness, type ReadinessState } from "../chat/useCodeModeReadiness";
+import {
+  CODE_MODE_READINESS_KEY,
+  readinessState,
+  useCodeModeReadiness,
+  type ReadinessState,
+} from "../chat/useCodeModeReadiness";
 import { ApprovalDecisionBar } from "./ApprovalDecisionBar";
 import { approvalDecisionMessage } from "./approval-settlement";
 import { currentInboxApprovalAttempt, useInboxApprovalAttempt } from "./inbox-approval-attempts";
@@ -72,6 +77,8 @@ export function InboxRowDecision({
     onDecision(message, settled);
     void queryClient.resetQueries({ queryKey, exact: true });
     void queryClient.invalidateQueries({ queryKey: queryKeys.inbox(workspaceId) });
+    if (review.query.data?.kind === "code_mode.request")
+      void queryClient.invalidateQueries({ queryKey: CODE_MODE_READINESS_KEY });
   };
 
   // Approving can return only after the approved work ran (a code run). The live event re-reads the record first and
@@ -97,6 +104,20 @@ export function InboxRowDecision({
     target?.focus({ preventScroll: true });
   }, [asked, state]);
 
+  // Code Mode may have been switched off since the row read it, and a refused run still spends the approval, so the
+  // click asks again before anything is sent. The line above the buttons then says what is wrong.
+  const requireCodeMode = async () => {
+    if (readinessState(await readinessQuery.refetch()) !== "ready")
+      throw new Error("Code Mode isn't available now, so nothing was sent.");
+  };
+  const recheckCodeMode = async (button: HTMLButtonElement) => {
+    const latest = readinessState(await readinessQuery.refetch());
+    // The button leaves once Code Mode is ready (or while a failed check repeats); focus stays in the row.
+    const active = document.activeElement;
+    if (!active || active === document.body || (latest === "ready" && active === button))
+      requestRef.current?.focus({ preventScroll: true });
+  };
+
   const settledLine = outcome ?? (decided ? approvalDecisionMessage(decided) : undefined);
   const shown = !settledLine && approval && action ? { approval, action } : undefined;
   const loading = !settledLine && state === "loading";
@@ -119,13 +140,13 @@ export function InboxRowDecision({
       {shown && readiness !== "ready" ? (
         <p className="text-sm text-fg-muted">
           {NOT_READY[readiness]}{" "}
-          {readiness === "failed" ? (
+          {readiness !== "checking" ? (
             <button
               type="button"
               className="font-medium text-accent hover:underline"
-              onClick={() => void readinessQuery.refetch()}
+              onClick={(event) => void recheckCodeMode(event.currentTarget)}
             >
-              Try again
+              {readiness === "failed" ? "Try again" : "Check again"}
             </button>
           ) : null}
         </p>
@@ -146,6 +167,7 @@ export function InboxRowDecision({
             workspaceId={workspaceId}
             approveLabel={shown.action.kind === "code" ? "Run it" : undefined}
             withholdApprove={readiness !== "ready"}
+            prepareApprove={shown.action.kind === "code" ? requireCodeMode : undefined}
             onResolved={(message) => report(message, true)}
             onInvalidated={(message) => report(message ?? CHANGED, false)}
           />
