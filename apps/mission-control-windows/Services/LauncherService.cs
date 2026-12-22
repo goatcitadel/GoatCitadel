@@ -140,6 +140,12 @@ public sealed class LauncherService
         startInfo.Environment.Remove("GOATCITADEL_WINDOWS_ERRAND_BRIDGE");
         if (requestedArgs.FirstOrDefault() == "launch" && DesktopErrandLaunchValue is { } bridge)
             startInfo.Environment["GOATCITADEL_WINDOWS_ERRAND_BRIDGE"] = bridge;
+        if (OperatingSystem.IsWindows() && requestedArgs.FirstOrDefault() == "status")
+        {
+            var result = await LauncherProbeJob.RunAsync(startInfo, cancellationToken);
+            return LauncherOutput(result.ExitCode, result.Stdout, result.Stderr);
+        }
+
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start GoatCitadel launcher.");
         // Keep draining both pipes if the caller cancels. A descendant can hold a pipe open after cmd exits.
         var stdout = process.StandardOutput.ReadToEndAsync();
@@ -156,12 +162,17 @@ public sealed class LauncherService
             throw;
         }
 
-        var stdoutValue = (await stdout).Trim();
-        if (process.ExitCode != 0)
+        return LauncherOutput(process.ExitCode, await stdout, await stderr);
+    }
+
+    private static string LauncherOutput(int exitCode, string stdout, string stderr)
+    {
+        var stdoutValue = stdout.Trim();
+        if (exitCode != 0)
         {
-            var stderrValue = (await stderr).Trim();
+            var stderrValue = stderr.Trim();
             var detail = string.IsNullOrWhiteSpace(stderrValue) ? stdoutValue : stderrValue;
-            throw new InvalidOperationException($"GoatCitadel launcher exited with {process.ExitCode}: {detail}");
+            throw new InvalidOperationException($"GoatCitadel launcher exited with {exitCode}: {detail}");
         }
 
         return stdoutValue;
@@ -179,15 +190,22 @@ public sealed class LauncherService
             Trace.TraceWarning("Launcher tree termination reported {0}.", error.GetType().Name);
         }
 
-        try
+        await ObserveLauncherCleanupAsync(completed, original);
+    }
+
+    internal static async Task ObserveLauncherCleanupAsync(Task completed, Exception original)
+    {
+        using var stopTimer = new CancellationTokenSource();
+        var timeout = Task.Delay(TimeSpan.FromSeconds(5), stopTimer.Token);
+        var finished = await Task.WhenAny(completed, timeout);
+        await stopTimer.CancelAsync();
+        var failure = finished != completed ? nameof(TimeoutException)
+            : completed.Exception?.InnerException?.GetType().Name
+                ?? (completed.IsCanceled ? nameof(TaskCanceledException) : null);
+        if (failure is not null)
         {
-            await completed.WaitAsync(TimeSpan.FromSeconds(5));
-        }
-        catch (Exception cleanup)
-        {
-            // Do not log launcher output or replace an operator cancellation with a cleanup failure.
-            original.Data["LauncherCleanup"] = cleanup.GetType().Name;
-            Trace.TraceWarning("Launcher exit and pipe closure were not confirmed ({0}).", cleanup.GetType().Name);
+            original.Data["LauncherCleanup"] = failure;
+            Trace.TraceWarning("Launcher exit and pipe closure were not confirmed ({0}).", failure);
         }
     }
 

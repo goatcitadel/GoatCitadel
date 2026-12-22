@@ -129,27 +129,14 @@ function installRealtimeBrowserMocks() {
       return peerConnection;
     }),
   });
-  Object.defineProperty(globalThis, "navigator", {
-    configurable: true,
-    value: {
-      mediaDevices: {
-        getUserMedia,
-      },
-    },
+  vi.stubGlobal("navigator", {
+    mediaDevices: { getUserMedia },
   });
-  Object.defineProperty(globalThis, "document", {
-    configurable: true,
-    value: {
-      body: {
-        appendChild: vi.fn(),
-      },
-      createElement: vi.fn(() => audioElement),
-    },
+  vi.stubGlobal("document", {
+    body: { appendChild: vi.fn() },
+    createElement: vi.fn(() => audioElement),
   });
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: fetchMock,
-  });
+  vi.stubGlobal("fetch", fetchMock);
   return {
     audioElement,
     audioTrack,
@@ -161,32 +148,23 @@ function installRealtimeBrowserMocks() {
 }
 
 function installWindow() {
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: {
-      localStorage: {
-        getItem: (key: string) => localStorageState.get(key) ?? null,
-        setItem: (key: string, value: string) => {
-          localStorageState.set(key, value);
-        },
-      },
-      speechSynthesis,
-      SpeechSynthesisUtterance: class {
-        text: string;
-        constructor(text: string) {
-          this.text = text;
-        }
+  vi.stubGlobal("window", {
+    localStorage: {
+      getItem: (key: string) => localStorageState.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        localStorageState.set(key, value);
       },
     },
+    speechSynthesis,
+    SpeechSynthesisUtterance: class {
+      text: string;
+      constructor(text: string) {
+        this.text = text;
+      }
+    },
   });
-  Object.defineProperty(globalThis, "FileReader", {
-    configurable: true,
-    value: FakeFileReader,
-  });
-  Object.defineProperty(globalThis, "atob", {
-    configurable: true,
-    value: (value: string) => Buffer.from(value, "base64").toString("binary"),
-  });
+  vi.stubGlobal("FileReader", FakeFileReader);
+  vi.stubGlobal("atob", (value: string) => Buffer.from(value, "base64").toString("binary"));
 }
 
 function Harness(props: {
@@ -318,11 +296,15 @@ describe("live voice first-use implementation", () => {
     ({ useChatMultimodalControls } = await import("./useChatMultimodalControls"));
   });
   afterEach(async () => {
-    release();
-    await act(async () => renderer?.unmount());
-    renderer = undefined;
-    vi.doUnmock("./multimodal-live-voice-start.js");
-    vi.resetModules();
+    try {
+      release();
+      await act(async () => renderer?.unmount());
+    } finally {
+      renderer = undefined;
+      vi.unstubAllGlobals();
+      vi.doUnmock("./multimodal-live-voice-start.js");
+      vi.resetModules();
+    }
   });
 
   it.each(["cancel", "unmount"] as const)(

@@ -224,6 +224,22 @@ test("artifact redaction scan fails closed on an unreadable zip structure", asyn
   ]);
 });
 
+test("artifact redaction scan fails closed on invalid deflate data", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-redaction-bad-deflate-"));
+  try {
+    const name = "trace.trace";
+    const archive = createDeflatedZip(name, Buffer.from("fixture"));
+    // A reserved DEFLATE block type makes the inflater reject the entry.
+    archive[30 + Buffer.byteLength(name)] = 0x07;
+    await fs.writeFile(path.join(root, "failure-trace.zip"), archive);
+    assert.deepEqual(await findArtifactRedactionFindings(root), [
+      { file: "failure-trace.zip", ruleId: "unscanned-archive" },
+    ]);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("artifact redaction scan streams secret-bearing files larger than ten MiB across chunk boundaries", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-redaction-large-"));
   const prefix = `${"x".repeat(65_529)}\n`;
@@ -247,8 +263,9 @@ test("names at most ten offending files, strips control characters, and counts t
     ruleId: "openai-style-key",
   }));
   findings[0] = { file: "run/odd\nname.log", ruleId: "openai-style-key" };
+  findings.splice(1, 0, { file: findings[0].file, ruleId: "authorization-header" }, findings[0]);
   const described = describeFindingFiles(findings);
-  assert.match(described, /^run\/odd\?name\.log \(openai-style-key\)/u);
+  assert.match(described, /^run\/odd\?name\.log \(authorization-header,openai-style-key\)/u);
   assert.match(described, /run\/file-9\.log \(openai-style-key\), and 2 more$/u);
   assert.doesNotMatch(described, /file-10/u);
 });
