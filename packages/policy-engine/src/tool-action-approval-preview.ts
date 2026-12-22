@@ -1,4 +1,5 @@
 import { redactSecretText, nativeGoogleAction } from "@goatcitadel/contracts";
+import { gitFolderLabel, redactFolder } from "./tool-executor/git-working-folder.js";
 
 const MAX_REVIEW_BYTES = 16_384;
 const DEFAULT_WORKING_FOLDER = "GoatCitadel working folder";
@@ -220,7 +221,7 @@ function workspacePreview(toolName: string, command: string, target: string, sum
   return {
     reviewKind: "workspace.operation",
     toolName,
-    target: redactSecretText(target, { env: process.env }).value,
+    target: redactFolder(target),
     command: redactSecretText(command, { env: process.env }).value,
     summary,
   };
@@ -262,7 +263,7 @@ export function toolActionApprovalPreview(
     return workspacePreview(
       toolName,
       "git status --porcelain=v1 --branch",
-      DEFAULT_WORKING_FOLDER,
+      gitFolderLabel(args),
       "Read repository status.",
     );
   }
@@ -271,7 +272,7 @@ export function toolActionApprovalPreview(
     return workspacePreview(
       toolName,
       staged ? "git diff --cached" : "git diff",
-      DEFAULT_WORKING_FOLDER,
+      gitFolderLabel(args),
       staged ? "Read staged changes in the repository." : "Read unstaged changes in the repository.",
     );
   }

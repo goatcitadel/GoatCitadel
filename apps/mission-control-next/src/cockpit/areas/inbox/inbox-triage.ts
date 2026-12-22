@@ -1,4 +1,4 @@
-import type { OperatorInboxItem } from "@goatcitadel/contracts";
+import type { OperatorInboxItem, OperatorInboxResponse } from "@goatcitadel/contracts";
 import { INBOX_GROUPS, inboxItemKindLabel } from "./inbox-presentation";
 import { hasExpired } from "./use-minute-clock";
 
@@ -25,6 +25,23 @@ const RISK_RANK: Readonly<Record<InboxRisk, number>> = { nuclear: 4, danger: 3, 
 
 export function inboxViewGroup(item: OperatorInboxItem, now: number): InboxViewGroupId {
   return item.group === "needs_decision" && hasExpired(item.expiresAt, now) ? "expired" : item.group;
+}
+
+/**
+ * Open decisions in one Inbox read: the Gateway count, less those whose time ran out after the Gateway read them
+ * (it had already left out the earlier ones). Inbox's "Needs decision" heading and Work both show this number.
+ * `groupOf` is Inbox's own grouping, which keeps a decision that is still being recorded in place.
+ */
+export function openDecisionCount(
+  projection: OperatorInboxResponse,
+  now: number,
+  groupOf: (item: OperatorInboxItem) => InboxViewGroupId = (item) => inboxViewGroup(item, now),
+): number {
+  const generatedAt = Date.parse(projection.generatedAt);
+  const expiredSinceRead = projection.items.filter(
+    (item) => groupOf(item) === "expired" && item.expiresAt && Date.parse(item.expiresAt) > generatedAt,
+  ).length;
+  return Math.max(0, projection.counts.needs_decision.known - expiredSinceRead);
 }
 
 /** Highest risk first, then the soonest expiry, then the oldest item. */

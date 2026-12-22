@@ -30,6 +30,49 @@ describe("resolveToolRequestPaths", () => {
     },
   );
 
+  it.each([
+    "git.status",
+    "git.diff",
+    "git.add",
+    "git.commit",
+    "git.branch.create",
+    "git.branch.switch",
+    "git.worktree.create",
+    "git.worktree.remove",
+  ])("gives %s the project folder, resolving a relative one and filling in a missing one", async (toolName) => {
+    const { projectRoot, workspaceRoot } = await createWorkspaceFixture();
+    const context = { workspaceRoot, projectRoot, projectWorkspacePath: "fixtures/prompt-pack-workspace" };
+    const cwdFor = (args: Record<string, unknown>) =>
+      resolveToolRequestPaths({ toolName, args, agentId: "agent", sessionId: "session" }, context).args.cwd;
+
+    expect(cwdFor({})).toBe(projectRoot);
+    expect(cwdFor({ cwd: "." })).toBe(projectRoot);
+    expect(cwdFor({ cwd: "src" })).toBe(path.join(projectRoot, "src"));
+    expect(() => cwdFor({ cwd: "../../../elsewhere" })).toThrow(ValidationError);
+  });
+
+  it.each(["git.worktree.create", "git.worktree.remove"])(
+    "resolves a relative %s path from the chosen folder, inside the same write boundary",
+    async (toolName) => {
+      const { projectRoot, workspaceRoot } = await createWorkspaceFixture();
+      const context = { workspaceRoot, projectRoot, projectWorkspacePath: "fixtures/prompt-pack-workspace" };
+      const repo = path.join(workspaceRoot, "repo");
+      await fs.mkdir(repo);
+      const pathFor = (args: Record<string, unknown>, extra = {}) =>
+        resolveToolRequestPaths({ toolName, args, agentId: "agent", sessionId: "session" }, { ...context, ...extra })
+          .args.path;
+
+      expect(pathFor({ cwd: repo, path: "../tree" })).toBe(path.join(workspaceRoot, "tree"));
+      expect(pathFor({ cwd: repo, path: "tree" })).toBe(path.join(repo, "tree"));
+      expect(pathFor({ cwd: "src", path: "../tree" })).toBe(path.join(projectRoot, "tree"));
+      expect(pathFor({ path: "tree" })).toBe(path.join(projectRoot, "tree"));
+      expect(() => pathFor({ cwd: repo, path: "../../tree" })).toThrow(ValidationError);
+      expect(() => pathFor({ cwd: repo, path: "../tree" }, { confineWritesTo: [projectRoot] })).toThrow(
+        ValidationError,
+      );
+    },
+  );
+
   it("leaves a docs helper request that names an attachment unchanged", () => {
     const request: ToolInvokeRequest = {
       toolName: "docs.extract_text",

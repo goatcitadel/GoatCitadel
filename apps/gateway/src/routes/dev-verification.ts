@@ -65,7 +65,8 @@ function chatApprovalScenarioTool(
       riskLevel: "caution" as const,
       args: { ...VERIFICATION_CODE_MODE_REQUEST_ARGS },
       payload: { ...VERIFICATION_CODE_MODE_REQUEST_ARGS },
-      preview: { title: `Run code to ${VERIFICATION_CODE_MODE_REQUEST_ARGS.goal}` },
+      // The policy engine's preview for this tool says nothing about the code; a title here once hid a review bug.
+      preview: { toolName: tool, sessionId: scope.sessionId },
       linkage: { ...scope, toolName: tool },
       content: "Read saturday-plan.pdf and review it.",
     };

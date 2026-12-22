@@ -209,7 +209,7 @@ export function WorkBoard() {
           </>
         }
       />
-      <WorkWaitingDecisions workspaceId={workspaceId} hideEmpty={boardEmpty} />
+      <WorkWaitingDecisions workspaceId={workspaceId} />
       {boardEmpty || unavailable ? null : (
         <div className="flex flex-wrap items-center gap-2">
           <label htmlFor={searchId} className="sr-only">

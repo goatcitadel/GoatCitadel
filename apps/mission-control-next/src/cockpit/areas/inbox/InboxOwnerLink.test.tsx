@@ -141,3 +141,8 @@ it("opens the conversation of a user input request, and nothing for a change pla
   expect(new URL(input!.href).searchParams.get("sessionId")).toBe("s2");
   expect(plan).toBeUndefined();
 });
+
+it("is tall enough to tap on a phone", () => {
+  const [link] = renderLinks([base]);
+  expect(link?.className.split(" ")).toContain("max-sm:min-h-11");
+});

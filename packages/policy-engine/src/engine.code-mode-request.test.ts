@@ -117,6 +117,21 @@ describe("code_mode.request approval", () => {
     expect(runCodeModeRequest).not.toHaveBeenCalled();
   });
 
+  it("records the exact arguments as the payload, and nothing about them in the preview", async () => {
+    const engine = new ToolPolicyEngine(policyConfig, storage, undefined, { runCodeModeRequest: vi.fn() });
+    const args = {
+      goal: "count the pages of plan.pdf",
+      source: "return 3;",
+      reads: ["plan.pdf"],
+      input: { path: "plan.pdf" },
+    };
+    const { approvalId } = await engine.invoke(codeModeRequest({ args }));
+    const approval = await storage.approvals.get(approvalId!);
+    // The Inbox panel and the Chat card review the payload; both must work with a preview this bare.
+    expect(approval).toMatchObject({ kind: "code_mode.request", riskLevel: "caution", payload: args });
+    expect(approval.preview).toEqual({ toolName: "code_mode.request", sessionId: "session-code-mode" });
+  });
+
   it("does not run from a re-sent approval reference", async () => {
     const runCodeModeRequest = vi.fn(async () => ({ status: "completed" }));
     const engine = new ToolPolicyEngine(policyConfig, storage, undefined, { runCodeModeRequest });

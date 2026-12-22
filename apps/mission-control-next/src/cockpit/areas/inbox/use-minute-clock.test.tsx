@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { approvalExpiryLabel } from "./approval-preview";
-import { __resetMinuteClockForTests, hasExpired, useMinuteClock } from "./use-minute-clock";
+import { __resetMinuteClockForTests, earliestUpcomingExpiry, hasExpired, useMinuteClock } from "./use-minute-clock";
 
 let root: Root;
 let container: HTMLDivElement;
@@ -53,4 +53,11 @@ it("ticks expiry labels once a minute from one shared clock, then expires on tim
   await act(async () => vi.advanceTimersByTime(30_001));
   expect(container.textContent).toBe("ExpiredExpired");
   expect(vi.getTimerCount()).toBe(1);
+});
+
+it("finds the earliest expiry still ahead", () => {
+  const at = (expiresAt?: string) => ({ expiresAt });
+  const items = [at(), at("bad"), at("2026-10-16T11:59:00Z"), at("2026-10-16T14:00:00Z"), at("2026-10-16T13:00:00Z")];
+  expect(earliestUpcomingExpiry(items)).toBe("2026-10-16T13:00:00Z");
+  expect(earliestUpcomingExpiry([])).toBeUndefined();
 });

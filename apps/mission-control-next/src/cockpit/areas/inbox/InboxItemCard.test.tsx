@@ -43,18 +43,7 @@ it("names the target from the Inbox summary and never reads the approval record 
   client.clear();
 });
 
-it("reserves quick decisions for safe file reads with the path visible", async () => {
-  const { canDecideInRow } = await import("./InboxRowDecision");
-  const read = { ...item, summary: "Path: notes.md", source: { ...item.source, toolName: "fs.read" } };
-  expect(canDecideInRow({ ...read, riskLevel: "safe" })).toBe(true);
-  expect(canDecideInRow({ ...read, riskLevel: "caution" })).toBe(false);
-  expect(canDecideInRow({ ...read, riskLevel: "safe", source: { ...read.source, installWide: true } })).toBe(false);
-  expect(
-    canDecideInRow({ ...read, riskLevel: "safe", summary: "Target details are available in the approval record." }),
-  ).toBe(false);
-  expect(canDecideInRow({ ...item, riskLevel: "danger" })).toBe(false);
-  expect(canDecideInRow({ ...item, riskLevel: "nuclear" })).toBe(false);
-  expect(canDecideInRow({ ...item, kind: "failed_run", riskLevel: "safe" })).toBe(false);
+it("shows no decision until the request itself has been read", async () => {
   const container = document.createElement("div"),
     root = createRoot(container);
   const client = new QueryClient();
@@ -62,7 +51,7 @@ it("reserves quick decisions for safe file reads with the path visible", async (
     root.render(
       <QueryClientProvider client={client}>
         <InboxItemCard
-          item={{ ...item, riskLevel: "danger" }}
+          item={{ ...item, riskLevel: "danger", source: { ...item.source, toolName: "shell.exec" } }}
           workspaceId="w"
           selected={false}
           contextOpen={false}
@@ -73,7 +62,7 @@ it("reserves quick decisions for safe file reads with the path visible", async (
       </QueryClientProvider>,
     ),
   );
-  expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toContain("Review request");
+  expect([...container.querySelectorAll("button")].map((button) => button.textContent)).toContain("Show request");
   expect(container.textContent).not.toContain("Approve once");
   expect(container.querySelector("article")?.className).not.toContain("rounded-lg");
   act(() => root.unmount());
@@ -118,4 +107,42 @@ it("distinguishes requests to write memory while keeping the decision on the rev
   expect(client.isFetching()).toBe(0);
   act(() => root.unmount());
   client.clear();
+});
+
+function renderedCard(value: OperatorInboxItem): string {
+  const client = new QueryClient();
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  act(() =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <InboxItemCard
+          item={value}
+          workspaceId="w"
+          selected={false}
+          contextOpen={false}
+          onDetails={() => undefined}
+          onToggleContext={() => undefined}
+        />
+      </QueryClientProvider>,
+    ),
+  );
+  expect([...container.querySelectorAll("p")].every((line) => line.textContent !== "")).toBe(true);
+  const text = container.textContent ?? "";
+  act(() => root.unmount());
+  client.clear();
+  return text;
+}
+
+it("says nothing about expiry when there is none", () => {
+  for (const expiresAt of [undefined, "not a time"]) {
+    const text = renderedCard({ ...item, expiresAt });
+    expect(text).not.toContain("No expiry time was given.");
+    expect(text).not.toContain("Expire");
+  }
+});
+
+it("still shows the expiry when there is one", () => {
+  expect(renderedCard({ ...item, expiresAt: "2099-01-01T00:00:00Z" })).toContain("Expires in about");
+  expect(renderedCard({ ...item, expiresAt: "2020-01-01T00:00:00Z" })).toContain("Expired");
 });
