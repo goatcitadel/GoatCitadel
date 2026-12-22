@@ -22,13 +22,16 @@ import {
   inboxViewGroup,
   matchesInboxFilters,
   NO_INBOX_FILTERS,
+  openDecisionCount,
   type InboxFilters,
 } from "./inbox-triage";
 import { InboxFilterBar } from "./InboxFilterBar";
 import { InboxGroupSection } from "./InboxGroupSection";
 import { useInboxShortcuts } from "./use-inbox-shortcuts";
 import { useInboxDecisionFocus } from "./use-inbox-decision-focus";
-import { useMinuteClock } from "./use-minute-clock";
+import { earliestUpcomingExpiry, useMinuteClock } from "./use-minute-clock";
+import { useAttemptedApprovals } from "./inbox-approval-attempts";
+import { useExpiredRowFocus } from "./use-expired-row-focus";
 import { useInboxAnnouncer } from "./use-inbox-announcer";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { AREA_PAGE } from "../../ui/area-layout";
@@ -38,6 +41,7 @@ import { InboxUpdatesControls } from "./InboxUpdatesControls";
 import { useInboxShortcutsPreference } from "./inbox-shortcuts-preference";
 import { InboxInspectorBody } from "./InboxInspectorBody";
 import { InboxItemCard } from "./InboxItemCard";
+import { requestsShownOnSight } from "./inbox-row-action";
 import { useInboxLinkedItem } from "./use-inbox-linked-item";
 import { useInboxSelection, type InboxOpenArguments } from "./use-inbox-selection";
 import { inboxUpdateVersion, useInboxViewedUpdates } from "./inbox-viewed-updates";
@@ -84,8 +88,13 @@ export function InboxArea() {
   const [filterState, setFilterState] = useState<{ scope: string; filters: InboxFilters } | null>(null);
   const filters = filterState?.scope === scopeKey ? filterState.filters : NO_INBOX_FILTERS;
   const filtered = inboxFiltersActive(filters);
-  const now = useMinuteClock();
-  const groupOf = useCallback((item: OperatorInboxItem) => inboxViewGroup(item, now), [now]);
+  const now = useMinuteClock(earliestUpcomingExpiry(projection?.items ?? []));
+  const attempted = useAttemptedApprovals(workspaceId);
+  // A decision that started in time keeps its row in place past the expiry, so its result is still reported there.
+  const groupOf = useCallback(
+    (item: OperatorInboxItem) => (attempted(item.source.approvalId) ? item.group : inboxViewGroup(item, now)),
+    [now, attempted],
+  );
   const orderedItems = useMemo(
     () =>
       INBOX_VIEW_GROUPS.flatMap((group) =>
@@ -95,20 +104,18 @@ export function InboxArea() {
       ),
     [visibleItems, groupOf, filters],
   );
+  const requestsOnSight = useMemo(
+    () => requestsShownOnSight(orderedItems.filter((item) => groupOf(item) === "needs_decision")),
+    [orderedItems, groupOf],
+  );
   // Empty groups are hidden; a group shows once it has a shown or read item or a known count (IN-10).
-  // The Gateway already left out decisions that had expired when it read them; only later expiries are subtracted here.
-  const generatedAt = projection ? Date.parse(projection.generatedAt) : Number.NaN;
-  const expiredSinceReadCount =
-    projection?.items.filter(
-      (item) => groupOf(item) === "expired" && item.expiresAt && Date.parse(item.expiresAt) > generatedAt,
-    ).length ?? 0;
   const shownGroups = projection
     ? INBOX_VIEW_GROUPS.map((group) => {
         const allItems = projection.items.filter((item) => groupOf(item) === group.id);
         if (group.id === "expired") return { group, allItems, known: allItems.length, complete: true };
         const count = projection.counts[group.id];
         // Expired decisions are listed under Expired, so Needs decision counts only those still open (IN-05).
-        const known = group.id === "needs_decision" ? Math.max(0, count.known - expiredSinceReadCount) : count.known;
+        const known = group.id === "needs_decision" ? openDecisionCount(projection, now, groupOf) : count.known;
         return { group, allItems, known, complete: count.complete };
       }).filter(({ allItems, known }) => allItems.length > 0 || known > 0)
     : [];
@@ -132,14 +139,21 @@ export function InboxArea() {
   const coarsePointer = useCoarsePointer();
   const priorItems = useRef<OperatorInboxItem[]>([]);
   const listHandles = useRef(new Map<string, WindowedRecordListHandle>());
+  const { focusedRow, trackFocus } = useExpiredRowFocus({ orderedItems, groupOf, listHandles });
   const decisionFocus = useInboxDecisionFocus({ orderedItems, groupOf, listHandles, select: selectItem, announce });
   useEffect(() => {
     const previous = priorItems.current;
     priorItems.current = orderedItems;
-    if (inbox.isFetching || !projection || !selectedId || orderedItems.some((item) => item.id === selectedId)) return;
-    if (previous.find((item) => item.id === selectedId)?.group !== "needs_decision") return;
+    if (inbox.isFetching || !projection) return;
+    // The selected row, or the row whose own buttons decided it.
+    const left = [selectedId, focusedRow.current].filter(
+      (id) =>
+        previous.find((item) => item.id === id)?.group === "needs_decision" &&
+        !orderedItems.some((item) => item.id === id),
+    );
+    if (!left.length) return;
     // A decided item leaves the list: nothing else is marked Selected, and focus goes to the next row (U-IN-008).
-    selectItem(null);
+    if (left.includes(selectedId)) selectItem(null);
     const next = orderedItems.find((item) => groupOf(item) === "needs_decision");
     if (!next) return;
     // A decision made here moves focus through its own owner; this only recovers focus lost with a removed row.
@@ -147,7 +161,7 @@ export function InboxArea() {
     const lost = !active || active === document.body || !active.isConnected;
     if (lost && !decisionFocus.focusPending() && !document.querySelector('[role="dialog"]'))
       listHandles.current.get(groupOf(next))?.focusRecord(next.id, "[data-inbox-detail]");
-  }, [orderedItems, selectedId, inbox.isFetching, projection, groupOf, decisionFocus, selectItem]);
+  }, [orderedItems, selectedId, inbox.isFetching, projection, groupOf, decisionFocus, selectItem, focusedRow]);
   const mounted = useRef(true);
   const current = useRef({ installation, workspaceId, projection, fetching: inbox.isFetching });
   current.current = { installation, workspaceId, projection, fetching: inbox.isFetching };
@@ -234,7 +248,7 @@ export function InboxArea() {
   });
 
   return (
-    <section className={AREA_PAGE}>
+    <section className={AREA_PAGE} onFocusCapture={trackFocus}>
       <AreaHeader
         title="Inbox"
         description="Decisions and work that need your attention in this workspace."
@@ -372,6 +386,7 @@ export function InboxArea() {
                     item={item}
                     workspaceId={workspaceId}
                     selected={selectedId === item.id}
+                    loadReview={requestsOnSight.has(item.id)}
                     contextOpen={contextSelection?.scope === scopeKey && contextSelection.id === item.id}
                     onDecision={(message, settled) => decisionRef.current(item, message, settled)}
                     onDetails={() => {

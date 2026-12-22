@@ -59,6 +59,13 @@ export function hasExpired(expiresAt: string | undefined, at: number): boolean {
   return Number.isFinite(expiry) && expiry <= at;
 }
 
+/** The earliest expiry still ahead, to pass to `useMinuteClock` so a list changes at that moment. */
+export function earliestUpcomingExpiry(items: readonly { expiresAt?: string }[]): string | undefined {
+  return items
+    .flatMap(({ expiresAt }) => (expiresAt && Date.parse(expiresAt) > Date.now() ? [expiresAt] : []))
+    .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
+}
+
 export function __resetMinuteClockForTests() {
   if (timer) clearInterval(timer);
   timer = undefined;
