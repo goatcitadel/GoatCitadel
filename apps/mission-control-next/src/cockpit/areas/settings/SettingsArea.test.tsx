@@ -152,6 +152,7 @@ afterEach(() => {
   queryClient.clear();
   container.remove();
   window.history.replaceState(null, "", "/");
+  vi.restoreAllMocks();
 });
 
 describe("Settings page anatomy (ST-N01, ST-N02, ST-N05, ST-N18)", () => {
@@ -284,12 +285,42 @@ describe("Settings section tabs", () => {
       expect(container.textContent).not.toContain("Models owner");
     },
   );
+  it("leaves the tabs in view when the open tab's own address is chosen again in the palette", async () => {
+    await render("/settings/safety?shell=cockpit#browser-errands");
+    await vi.waitFor(() => expect(container.querySelector("#browser-errands h3")).not.toBeNull());
+    const target = container.querySelector<HTMLElement>("#browser-errands")!;
+    target.scrollIntoView = vi.fn();
+    const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    await fill(search, "unrelated");
+    await act(async () => root.render(settingsView(true)));
+    await act(async () => {
+      await import("../../app/CommandPaletteView");
+    });
+    await vi.waitFor(() => expect(document.querySelector("[cmdk-input]")).not.toBeNull());
+    await fill(document.querySelector<HTMLInputElement>("[cmdk-input]")!, "Browser errands");
+    const hit = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find((item) =>
+      item.textContent?.startsWith("Settings · Browser errands"),
+    );
+    await act(async () => hit!.click());
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+    expect(search.value).toBe("");
+    expect(target.scrollIntoView).not.toHaveBeenCalled();
+  });
   it.each([
-    ["Browser errands", "browser-errands"],
-    ["Desktop errands", "desktop-errands"],
-    ["Automatic background budget", "automatic-background-budget"],
-  ])("opens the %s control from a search result", async (label, anchor) => {
-    await render();
+    // Browser errands is the first control of its tab, so its link opens the tab as clicking it does.
+    ["Browser errands", "browser-errands", false],
+    ["Desktop errands", "desktop-errands", true],
+    ["Automatic background budget", "automatic-background-budget", true],
+  ])("opens the %s control from a search result", async (label, anchor, scrolls) => {
+    const scrolled: string[] = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this.id);
+    });
+    // Visited first, so the control is already there when the result is clicked.
+    await render(`/settings/safety?shell=cockpit#${anchor}`);
+    await vi.waitFor(() => expect(container.querySelector(`#${anchor} h3`)).not.toBeNull());
+    await activate("Approvals");
+    scrolled.length = 0;
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     await fill(search, label);
     const link = container.querySelector<HTMLAnchorElement>(`a[href="/settings/safety#${anchor}"]`)!;
@@ -299,7 +330,9 @@ describe("Settings section tabs", () => {
     expect(window.location.pathname).toBe("/settings/safety");
     expect(window.location.hash).toBe(`#${anchor}`);
     expect(container.querySelector(`#${anchor}`)?.closest("[hidden]")).toBeNull();
-    expect(container.querySelector(`[data-cockpit-scroll-target="${anchor}"] #${anchor}`)).not.toBeNull();
+    expect(Boolean(container.querySelector(`[data-cockpit-scroll-target="${anchor}"] #${anchor}`))).toBe(scrolls);
+    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));
+    expect(scrolled.includes(anchor)).toBe(scrolls);
     expect(search.value).toBe("");
   });
   it("keeps the budget tab on the preference link and opens both controls there", async () => {
@@ -314,12 +347,26 @@ describe("Settings section tabs", () => {
   it.each([
     ["/settings/safety", "filesystem-write-roots"],
     ["/settings/tools", "filesystem-write-roots"],
-    ["/settings/advanced", "voice-runtime"],
+    ["/settings/safety", "desktop-errands"],
+    ["/settings/safety", "settings-approval-skip"],
+    ["/settings/advanced", "spoken-reply-voice"],
+    ["/settings/advanced", "gateway-daemon"],
   ])("keeps the control %s#%s names in view while the blocks above it load", async (path, anchor) => {
     await render(`${path}?shell=cockpit#${anchor}`);
     expect(container.querySelector("[data-cockpit-scroll-target]")?.getAttribute("data-cockpit-scroll-target")).toBe(
       anchor,
     );
+  });
+  it("never scrolls to a tab's own address, which would hide the tabs", async () => {
+    await render("/settings/safety?shell=cockpit#hooks");
+    for (const page of buildSettingsIndex())
+      for (const entry of page.entries.filter((item) => item.href.includes("#"))) {
+        await act(async () => {
+          window.history.replaceState(null, "", entry.href.replace("#", "?shell=cockpit#"));
+          window.dispatchEvent(new Event("goatcitadel:cockpit-location"));
+        });
+        expect(container.querySelector("[data-cockpit-scroll-target]"), entry.href).toBeNull();
+      }
   });
   // ST-09: notification routing lives beside Attention on General, so its deep link is a valid General section.
   it("accepts the notification routing deep link on General", async () => {

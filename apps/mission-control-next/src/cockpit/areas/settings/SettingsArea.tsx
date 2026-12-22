@@ -38,6 +38,13 @@ const REFRESH_KEYS = [
 const DISCOVERABLE_PAGES = buildSettingsIndex({ discovery: true });
 const PAGE_TABS = DISCOVERABLE_PAGES.map((item) => ({ id: item.id, label: item.label, href: `/settings/${item.id}` }));
 
+const TAB_ADDRESSES = new Set(PAGES.flatMap((item) => item.entries.map((entry) => entry.anchor)));
+
+/** Whether a link names a control within a tab. A tab's own address doesn't: scrolling to it would hide the tabs. */
+function namesControlInTab(anchor: string) {
+  return settingsControlTab(anchor) !== undefined && !TAB_ADDRESSES.has(anchor);
+}
+
 /** Warm a Settings page's first section when the pointer or focus reaches its tab in the area header. */
 function preloadPageTab(target: EventTarget) {
   const href = target instanceof Element ? target.closest("a")?.getAttribute("href") : null;
@@ -54,7 +61,7 @@ export function SettingsArea() {
   const locationHash = useSettingsSectionHash();
   // The update badge and Ops › Health link `/settings/general#updates`; the card itself is `#application-updates`.
   const hash = locationHash === "updates" ? "application-updates" : locationHash;
-  const [query, setQuery] = useSettingsSearch(pathname, search, hash);
+  const [query, setQuery] = useSettingsSearch(pathname, search, hash, namesControlInTab(hash));
   const page =
     PAGES.find((item) => item.id === rest[0]) ??
     PAGES.find((item) => item.entries.some((entry) => entry.section === rest[0])) ??
@@ -166,7 +173,7 @@ export function SettingsArea() {
             <section
               key={JSON.stringify([page.id, activeCitadelId, activeWorkspaceId])}
               hidden={searching}
-              data-cockpit-scroll-target={!searching && settingsControlTab(hash) ? hash : undefined}
+              data-cockpit-scroll-target={!searching && namesControlInTab(hash) ? hash : undefined}
               aria-label={page.label}
               className="min-w-0"
             >
@@ -225,9 +232,9 @@ function SettingsDestinations({
               if (event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
               event.preventDefault();
               onNavigate(entry.href);
-              const sectionId = entry.href.split("#")[1];
-              if (sectionId)
-                requestAnimationFrame(() => document.getElementById(sectionId)?.scrollIntoView?.({ block: "start" }));
+              const anchor = entry.href.split("#")[1] ?? "";
+              if (namesControlInTab(anchor))
+                requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView?.({ block: "start" }));
             }}
           >
             <SettingsDestinationContent entry={entry} />

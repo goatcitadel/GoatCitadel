@@ -115,7 +115,7 @@ export function FeatureSwitchesSettings() {
           More features ({MORE_FEATURES.length})
           {unsettled ? <span className="text-sm text-status-waiting"> · {unsettled} waiting</span> : null}
           <span className="mt-1 block text-sm font-normal text-fg-secondary">
-            More switches for Chat, memory, schedules, connectors and notifications.
+            Switches for features used in Chat, Capabilities, Library, Work, System and Settings.
           </span>
         </DisclosureSummary>
         {rows(MORE_FEATURES, reportUnsettled)}

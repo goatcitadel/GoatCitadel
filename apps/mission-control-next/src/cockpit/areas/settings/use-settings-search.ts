@@ -13,7 +13,8 @@ export function openPaletteDestination(href: string, navigate: (path: string) =>
   } else navigate(href);
 }
 
-export function useSettingsSearch(pathname: string, search: string, anchor: string) {
+/** `reveals`: the anchor names a control within a tab. A tab's own address opens it with the tabs still in view. */
+export function useSettingsSearch(pathname: string, search: string, anchor: string, reveals: boolean) {
   const [query, setQuery] = useState("");
   useLayoutEffect(() => {
     setQuery("");
@@ -21,7 +22,7 @@ export function useSettingsSearch(pathname: string, search: string, anchor: stri
     const reveal = () => {
       setQuery("");
       if (frame !== undefined) cancelAnimationFrame(frame);
-      if (anchor)
+      if (reveals)
         frame = requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView?.({ block: "start" }));
     };
     currentSetting.addEventListener("reveal", reveal);
@@ -29,6 +30,6 @@ export function useSettingsSearch(pathname: string, search: string, anchor: stri
       currentSetting.removeEventListener("reveal", reveal);
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
-  }, [pathname, search, anchor]);
+  }, [pathname, search, anchor, reveals]);
   return [query, setQuery] as const;
 }

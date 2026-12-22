@@ -180,7 +180,14 @@ describe("cockpit Features switches", () => {
       ]);
       const groupLine = container.querySelector(`#${MORE_FEATURES[0]!.anchor}`)!.closest("details")!.firstElementChild!;
       expect(groupLine.textContent).toContain("More features (35)");
-      expect(groupLine.textContent).toContain("Chat");
+      // The line names every area the switches inside are used in.
+      const named = /used in (.+)\./u.exec(groupLine.textContent!)![1]!.split(/, | and /u);
+      for (const { flag, usedIn } of MORE_FEATURES)
+        expect(
+          named.some((area) => usedIn.startsWith(area) || usedIn.endsWith(` in ${area}`)),
+          flag,
+        ).toBe(true);
+      expect(named.filter((area) => !MORE_FEATURES.some((entry) => entry.usedIn.includes(area)))).toEqual([]);
       expect(container.textContent).not.toContain("Less common");
       expect(container.querySelector("#feature-switch-memory-administration")).not.toBeNull();
       await act(async () => {
