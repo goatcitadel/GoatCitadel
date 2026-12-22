@@ -1,4 +1,4 @@
-import type { ApprovalRequest, OperatorInboxItem } from "@goatcitadel/contracts";
+import { redactStructuredSecrets, type ApprovalRequest, type OperatorInboxItem } from "@goatcitadel/contracts";
 import { describe, expect, it } from "vitest";
 import { canDecideInRow, inboxRowAction } from "./inbox-row-action";
 
@@ -40,6 +40,21 @@ describe("rows that may be decided in place", () => {
     expect(canDecideInRow({ ...base, kind: "failed_run" })).toBe(false);
     expect(canDecideInRow({ ...base, source: { ...base.source, installWide: true } })).toBe(false);
     expect(canDecideInRow({ ...base, source: { ...base.source, planId: "p" } })).toBe(false);
+  });
+
+  it("skips tools that do something unsaid when an argument is missing", () => {
+    // An absent content empties the file, an absent body still posts, an absent key or document clears or redoes all.
+    for (const toolName of [
+      "fs.write",
+      "http.post",
+      "webhook.send",
+      "browser.cookies.clear",
+      "browser.storage.clear",
+      "embeddings.index",
+      // The Gateway leaves this kind's paths out of the public record.
+      "delegation_scope_expansion",
+    ])
+      expect(canDecideInRow({ ...base, source: { ...base.source, toolName } })).toBe(false);
   });
 
   it("skips tools whose request always needs its own review", () => {
@@ -164,16 +179,63 @@ describe("arguments the preview does not show", () => {
     expect(tool("browser.search", { query: "goat breeds", maxResults: 5 }, search)).toEqual({
       kind: "tool",
       block: ["Target: Configured web search"],
-      facts: [
-        "Input: goat breeds",
-        "Options Summary: Maximum results: 5",
-        "Summary: Send this query to web search and return matching results.",
-        "Maximum results: 5",
-      ],
+      facts: ["Input: goat breeds", "Maximum results: 5", "Send this query to web search and return matching results."],
     });
+    // A limit that differs from the one shown is a fact of its own.
+    expect(tool("browser.search", { query: "goat breeds", maxResults: 9 }, search)?.facts).toEqual([
+      "Input: goat breeds",
+      "Maximum results: 5",
+      "Send this query to web search and return matching results.",
+      "Maximum results: 9",
+    ]);
     expect(tool("browser.search", { query: "something else" }, search)).toBeNull();
     // Only the search tool's preview shows a query as its input.
     expect(tool("other.search", { query: "goat breeds" }, search)).toBeNull();
+  });
+
+  it("keeps what a short summary is about, in sentence case", () => {
+    const preview = { ...search, modeSummary: "Research", freshnessSummary: "Any time" };
+    expect(tool("browser.search", { query: "goat breeds" }, preview)?.facts).toEqual(
+      expect.arrayContaining(["Mode: Research", "Freshness: Any time"]),
+    );
+    expect(tool("git.branch.switch", { branch: "next" }, { branchTarget: "next" })).toMatchObject({
+      block: ["Branch target: next"],
+    });
+  });
+
+  it("decides a commit whose preview shows the whole message", () => {
+    const preview = { input: "fix: herd\n\nbody", summary: "Commit the changes currently staged in this repository." };
+    expect(tool("git.commit", { message: "fix: herd\n\nbody" }, preview)).toEqual({
+      kind: "tool",
+      block: ["Input: fix: herd\n\nbody"],
+      facts: ["Commit the changes currently staged in this repository."],
+    });
+    expect(tool("git.commit", { message: "fix: other" }, preview)).toBeNull();
+    expect(tool("git.commit", { message: "fix: herd\n\nbody", amend: true }, preview)).toBeNull();
+  });
+
+  it("is withheld for an argument that is empty rather than absent", () => {
+    for (const empty of ["", null, []])
+      for (const key of ["content", "cwd"])
+        expect(tool("shell.exec", { command: COMMAND, [key]: empty }, { command: COMMAND })).toBeNull();
+    expect(tool("shell.exec", { command: COMMAND, cwd: undefined }, { command: COMMAND })).not.toBeNull();
+  });
+
+  it("is withheld for masked text anywhere in the request", () => {
+    // What the approvals route does to the whole record: the mask swallows the rest of the line in both copies.
+    const command = "curl -H 'cookie: a=b; rm -rf ~; echo done'";
+    const masked = redactStructuredSecrets({ command: "cookie: a=b; rm -rf ~; echo done" }).value.command;
+    expect(masked).not.toContain("rm -rf");
+    expect(tool("shell.exec", { command: masked }, { command: masked })).toBeNull();
+    expect(tool("shell.exec", { command }, { command })).not.toBeNull();
+    const url = "https://example.com/hooks?token=[REDACTED]";
+    expect(tool("http.get", { url }, { target: url })).toBeNull();
+    for (const mark of ["[REDACTED_ENV:API_KEY]", "[redacted]", "[redacted-userinfo]", "%5BREDACTED%5D", "[Circular]"])
+      expect(tool("shell.exec", { command: `x ${mark}` }, { command: `x ${mark}` })).toBeNull();
+    expect(
+      tool("shell.exec", { command: COMMAND }, { command: COMMAND, rememberFacts: { a: [{ b: "[REDACTED]" }] } }),
+    ).toBeNull();
+    expect(actionOf(approval({ rollbackNote: "Run [REDACTED]" }))).toBeNull();
   });
 
   it("decides an errand only when the preview shows its whole goal", () => {
@@ -235,6 +297,24 @@ describe("a code request", () => {
       ),
     );
     expect(shown?.facts).toEqual([expect.stringContaining("Outside the workspace"), "Recovery: Nothing to undo."]);
+  });
+
+  it("names an input that is empty, and only leaves out an absent one", () => {
+    for (const [input, shown] of [
+      [null, "null"],
+      [{}, "{}"],
+      ["", '""'],
+      [[], "[]"],
+    ])
+      expect(actionOf(code({ goal: "g", source: "x", input }))).toMatchObject({ input: shown });
+    expect(actionOf(code({ goal: "g", source: "x" }))).not.toHaveProperty("input");
+  });
+
+  it("is withheld for masked code, goal or input", () => {
+    expect(actionOf(code({ goal: "g", source: "send('[REDACTED]')" }))).toBeNull();
+    expect(actionOf(code({ goal: "use [REDACTED]", source: "x" }))).toBeNull();
+    expect(actionOf(code({ goal: "g", source: "x", input: { deep: ["[REDACTED]"] } }))).toBeNull();
+    expect(actionOf(code({ goal: "g", source: "x", language: "" }))).toBeNull();
   });
 
   it("is withheld for a preview field it cannot show", () => {

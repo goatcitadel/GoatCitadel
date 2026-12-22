@@ -29,7 +29,9 @@ import { InboxFilterBar } from "./InboxFilterBar";
 import { InboxGroupSection } from "./InboxGroupSection";
 import { useInboxShortcuts } from "./use-inbox-shortcuts";
 import { useInboxDecisionFocus } from "./use-inbox-decision-focus";
-import { useMinuteClock } from "./use-minute-clock";
+import { earliestUpcomingExpiry, useMinuteClock } from "./use-minute-clock";
+import { useAttemptedApprovals } from "./inbox-approval-attempts";
+import { useExpiredRowFocus } from "./use-expired-row-focus";
 import { useInboxAnnouncer } from "./use-inbox-announcer";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { AREA_PAGE } from "../../ui/area-layout";
@@ -86,8 +88,13 @@ export function InboxArea() {
   const [filterState, setFilterState] = useState<{ scope: string; filters: InboxFilters } | null>(null);
   const filters = filterState?.scope === scopeKey ? filterState.filters : NO_INBOX_FILTERS;
   const filtered = inboxFiltersActive(filters);
-  const now = useMinuteClock();
-  const groupOf = useCallback((item: OperatorInboxItem) => inboxViewGroup(item, now), [now]);
+  const now = useMinuteClock(earliestUpcomingExpiry(projection?.items ?? []));
+  const attempted = useAttemptedApprovals(workspaceId);
+  // A decision that started in time keeps its row in place past the expiry, so its result is still reported there.
+  const groupOf = useCallback(
+    (item: OperatorInboxItem) => (attempted(item.source.approvalId) ? item.group : inboxViewGroup(item, now)),
+    [now, attempted],
+  );
   const orderedItems = useMemo(
     () =>
       INBOX_VIEW_GROUPS.flatMap((group) =>
@@ -108,7 +115,7 @@ export function InboxArea() {
         if (group.id === "expired") return { group, allItems, known: allItems.length, complete: true };
         const count = projection.counts[group.id];
         // Expired decisions are listed under Expired, so Needs decision counts only those still open (IN-05).
-        const known = group.id === "needs_decision" ? openDecisionCount(projection, now) : count.known;
+        const known = group.id === "needs_decision" ? openDecisionCount(projection, now, groupOf) : count.known;
         return { group, allItems, known, complete: count.complete };
       }).filter(({ allItems, known }) => allItems.length > 0 || known > 0)
     : [];
@@ -131,8 +138,8 @@ export function InboxArea() {
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const coarsePointer = useCoarsePointer();
   const priorItems = useRef<OperatorInboxItem[]>([]);
-  const focusedRow = useRef<string | null>(null);
   const listHandles = useRef(new Map<string, WindowedRecordListHandle>());
+  const { focusedRow, trackFocus } = useExpiredRowFocus({ orderedItems, groupOf, listHandles });
   const decisionFocus = useInboxDecisionFocus({ orderedItems, groupOf, listHandles, select: selectItem, announce });
   useEffect(() => {
     const previous = priorItems.current;
@@ -154,7 +161,7 @@ export function InboxArea() {
     const lost = !active || active === document.body || !active.isConnected;
     if (lost && !decisionFocus.focusPending() && !document.querySelector('[role="dialog"]'))
       listHandles.current.get(groupOf(next))?.focusRecord(next.id, "[data-inbox-detail]");
-  }, [orderedItems, selectedId, inbox.isFetching, projection, groupOf, decisionFocus, selectItem]);
+  }, [orderedItems, selectedId, inbox.isFetching, projection, groupOf, decisionFocus, selectItem, focusedRow]);
   const mounted = useRef(true);
   const current = useRef({ installation, workspaceId, projection, fetching: inbox.isFetching });
   current.current = { installation, workspaceId, projection, fetching: inbox.isFetching };
@@ -241,12 +248,7 @@ export function InboxArea() {
   });
 
   return (
-    <section
-      className={AREA_PAGE}
-      onFocusCapture={(event) => {
-        focusedRow.current = event.target.closest("[data-inbox-row]")?.getAttribute("data-inbox-row") ?? null;
-      }}
-    >
+    <section className={AREA_PAGE} onFocusCapture={trackFocus}>
       <AreaHeader
         title="Inbox"
         description="Decisions and work that need your attention in this workspace."

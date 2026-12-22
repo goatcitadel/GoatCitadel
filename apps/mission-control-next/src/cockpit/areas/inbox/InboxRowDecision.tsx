@@ -46,6 +46,7 @@ export function InboxRowDecision({
   item,
   workspaceId,
   loadReview,
+  headingId,
   onDecision,
   children = (view) => view.content,
 }: {
@@ -53,6 +54,8 @@ export function InboxRowDecision({
   workspaceId: string;
   /** Read the record on sight; otherwise the row waits for "Show request". */
   loadReview: boolean;
+  /** The row's heading, which names its request and its decision buttons for assistive technology. */
+  headingId?: string;
   onDecision: (message: string, settled: boolean) => void;
   children?: (view: InboxRowView) => ReactNode;
 }) {
@@ -63,7 +66,9 @@ export function InboxRowDecision({
   const review = useInboxApprovalReview(item, workspaceId, { enabled: requested });
   const { approval, state, queryKey } = review;
   const expired = hasExpired(approval?.expiresAt, useMinuteClock(approval?.expiresAt));
-  const action = approval && !expired ? inboxRowAction(item, approval, workspaceId) : null;
+  const attempt = useInboxApprovalAttempt(workspaceId, item.source.approvalId!);
+  // A decision that started in time stays on screen past the expiry until its result is known.
+  const action = approval && (!expired || attempt) ? inboxRowAction(item, approval, workspaceId) : null;
   const readinessQuery = useCodeModeReadiness(action?.kind === "code");
   const readiness = action?.kind === "code" ? readinessState(readinessQuery) : "ready";
 
@@ -83,7 +88,6 @@ export function InboxRowDecision({
 
   // Approving can return only after the approved work ran (a code run). The live event re-reads the record first and
   // the decision bar unmounts before it hears back, so the row reports the recorded decision itself.
-  const attempt = useInboxApprovalAttempt(workspaceId, item.source.approvalId!);
   const decided = review.query.data && review.query.data.status !== "pending" ? review.query.data : undefined;
   useEffect(() => {
     if (decided && decidingHere.current && attempt?.phase === "submitted")
@@ -123,7 +127,7 @@ export function InboxRowDecision({
   const loading = !settledLine && state === "loading";
   const content = (
     <div ref={rowRef} className="mt-3 space-y-3 empty:hidden">
-      {shown ? <InboxRowRequest action={shown.action} focusRef={requestRef} /> : null}
+      {shown ? <InboxRowRequest action={shown.action} headingId={headingId} focusRef={requestRef} /> : null}
       {loading ? <p className="text-sm text-fg-muted">Loading the request…</p> : null}
       {settledLine ? <p className="text-sm text-fg-secondary">{settledLine}</p> : null}
       {notice && !settledLine ? (
@@ -162,6 +166,8 @@ export function InboxRowDecision({
           <ApprovalDecisionBar
             compact
             inlineDangerReview
+            keepAttemptPastExpiry
+            labelledBy={headingId}
             item={item}
             approval={shown.approval}
             workspaceId={workspaceId}

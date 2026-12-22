@@ -10,7 +10,12 @@ import { InspectorPanel, InspectorProvider } from "../../app/inspector";
 import { __resetInboxApprovalAttemptsForTests } from "./inbox-approval-attempts";
 import { InboxArea } from "./InboxArea";
 
-const api = vi.hoisted(() => ({ fetchApproval: vi.fn(), fetchApprovals: vi.fn(), resolveApproval: vi.fn() }));
+const api = vi.hoisted(() => ({
+  fetchApproval: vi.fn(),
+  fetchApprovals: vi.fn(),
+  resolveApproval: vi.fn(),
+  fetchCodeModeReadiness: vi.fn(),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => api);
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
   fetchApproval: api.fetchApproval,
@@ -209,4 +214,89 @@ it("puts focus on the reason when a changed request was not sent", async () => {
   await until(() => expect(row("r00").textContent).toContain("rm -rf build"));
   expect(api.resolveApproval).not.toHaveBeenCalled();
   expect(announced()).not.toContain("rm -rf");
+});
+
+it("lands arrow, Home and End on each row's Details button, never inside a closed disclosure", async () => {
+  const code = (id: string): ApprovalRequest => ({
+    ...record(id),
+    kind: "code_mode.request",
+    payload: { goal: "count", source: "return 1;" },
+    preview: { toolName: "code_mode.request" },
+    linkage: { workspaceId: "default", toolName: "code_mode.request" },
+  });
+  api.fetchCodeModeReadiness.mockResolvedValue({ reason: "code_mode_off" });
+  api.fetchApproval.mockImplementation(async (id: string) => (id === "r01" ? code(id) : record(id)));
+  show(
+    rows.map((item, index) =>
+      index === 1 ? { ...item, source: { ...item.source, toolName: "code_mode.request" } } : item,
+    ),
+  );
+  await render();
+  await until(() => expect(row("r01").querySelector("details")).not.toBeNull());
+  rowButton("r00", "Deny")!.focus();
+  for (const [key, id] of [
+    ["ArrowDown", "r01"],
+    ["End", "r11"],
+    ["Home", "r00"],
+  ] as const) {
+    await act(
+      async () => void document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })),
+    );
+    expect(focusedRow()).toBe(`approval:${id}`);
+    expect(document.activeElement?.hasAttribute("data-inbox-detail")).toBe(true);
+  }
+});
+
+const later = () => vi.spyOn(Date, "now").mockReturnValue(Date.now() + 7_200_000);
+const expiring = (item: OperatorInboxItem) => ({ ...item, expiresAt: new Date(Date.now() + 3_600_000).toISOString() });
+
+it("keeps a deciding row in place when it expires, so its result is still reported", async () => {
+  const [first, ...rest] = rows;
+  show([expiring(first!), ...rest]);
+  let finish!: (value: unknown) => void;
+  api.resolveApproval.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  await render();
+  await until(() => expect(rowButton("r00", "Approve once")).toBeDefined());
+  await act(async () => rowButton("r00", "Approve once")!.click());
+  await until(() => expect(api.resolveApproval).toHaveBeenCalled());
+  const element = row("r00");
+  const clock = later();
+  try {
+    await render();
+    expect(row("r00")).toBe(element);
+    // The heading still counts the row it shows.
+    expect(container.querySelector('[data-inbox-count="needs_decision"]')?.textContent).toBe("12");
+    expect(row("r00").textContent).toContain("Recording the approval decision…");
+    await act(async () => finish({ approval: { ...record("r00"), status: "approved" }, effects: [] }));
+    await until(() => expect(announced()).toContain("Approved"));
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("moves focus with a row that expires while it holds focus", async () => {
+  const [first, ...rest] = rows;
+  show([expiring(first!), ...rest]);
+  await render();
+  await until(() => expect(rowButton("r00", "Approve once")).toBeDefined());
+  rowButton("r00", "Approve once")!.focus();
+  const clock = later();
+  try {
+    await render();
+    await until(() => expect(focusedRow()).toBe("approval:r00"));
+    expect(row("r00").closest("section")?.textContent).toContain("Expired");
+    expect(document.activeElement?.textContent).toBe("Details");
+    expect(rowButton("r00", "Approve once")).toBeUndefined();
+  } finally {
+    clock.mockRestore();
+  }
+});
+
+it("drops an expiring decision from its group at its deadline, not at the next minute", async () => {
+  const [first, ...rest] = rows;
+  show([{ ...first!, expiresAt: new Date(Date.now() + 700).toISOString() }, ...rest]);
+  const count = () => container.querySelector('[data-inbox-count="needs_decision"]')?.textContent;
+  await render();
+  await until(() => expect(count()).toBe("11"));
+  expect(container.querySelector('[data-inbox-count="expired"]')?.textContent).toBe("1");
 });

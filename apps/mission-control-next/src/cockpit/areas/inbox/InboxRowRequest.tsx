@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type Ref } from "react";
+import { useId, useRef, type KeyboardEvent, type Ref } from "react";
 import { readsLine } from "../chat/code-mode-request-copy";
 import type { InboxRowAction } from "./inbox-row-action";
 
@@ -28,11 +28,23 @@ function ExactBlock({ label, children }: { label?: string; children: string }) {
 }
 
 /** The whole action of a request, shown in its Inbox row before anything can be approved there. */
-export function InboxRowRequest({ action, focusRef }: { action: InboxRowAction; focusRef: Ref<HTMLDivElement> }) {
+export function InboxRowRequest({
+  action,
+  headingId,
+  focusRef,
+}: {
+  action: InboxRowAction;
+  /** The row's heading, which joins this group's name. */
+  headingId?: string;
+  focusRef: Ref<HTMLDivElement>;
+}) {
+  const id = useId();
   return (
     <div
       ref={focusRef}
+      id={id}
       role="group"
+      aria-labelledby={headingId ? `${id} ${headingId}` : undefined}
       aria-label="Requested action"
       tabIndex={-1}
       className="min-w-0 space-y-2 text-sm text-fg-secondary"
@@ -48,7 +60,7 @@ const LINE_MAX_CHARS = 300;
 function Facts({ facts }: { facts: string[] }) {
   return facts.map((fact) =>
     fact.length > LINE_MAX_CHARS || /[\r\n]/u.test(fact) ? (
-      <ExactBlock key={fact} label={fact.slice(0, fact.indexOf(":"))}>
+      <ExactBlock key={fact} label="Request detail">
         {fact}
       </ExactBlock>
     ) : (

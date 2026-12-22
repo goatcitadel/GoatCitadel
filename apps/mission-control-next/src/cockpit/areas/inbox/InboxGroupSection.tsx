@@ -45,6 +45,8 @@ export function InboxGroupSection({
           items={items}
           itemKey={(item) => item.id}
           label={group.label}
+          // Every row has this button; its first focusable element may sit inside a closed disclosure.
+          focusSelector="[data-inbox-detail]"
           rowAttributes={(item) => ({
             "data-inbox-item": true,
             "data-inbox-row": item.id,

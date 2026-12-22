@@ -1,3 +1,4 @@
+import { useId } from "react";
 import type { OperatorInboxItem } from "@goatcitadel/contracts";
 import {
   presentApprovalOutcome,
@@ -8,6 +9,7 @@ import { StatusBadge } from "../../ui/StatusBadge";
 import { TimeText } from "../../ui/TimeText";
 import { approvalExpiryLabel } from "./approval-preview";
 import { inboxItemKindLabel, inboxItemTitle, inboxMemorySubject } from "./inbox-presentation";
+import { useInboxApprovalAttempt } from "./inbox-approval-attempts";
 import { InboxOwnerLink } from "./InboxOwnerLink";
 import { canDecideInRow } from "./inbox-row-action";
 import { InboxRowDecision, type InboxRowView } from "./InboxRowDecision";
@@ -37,19 +39,24 @@ export function InboxItemCard({
 }) {
   const now = useMinuteClock(item.expiresAt);
   const expired = hasExpired(item.expiresAt, now);
+  const attempt = useInboxApprovalAttempt(workspaceId, item.source.approvalId ?? "");
+  const headingId = useId();
   const isApproval = item.kind === "approval";
   const expiryLabel = approvalExpiryLabel(item.expiresAt, now);
   const layout = (row?: InboxRowView) => {
     const quiet = row?.phase === "shown" || row?.phase === "idle";
     return (
       <article
+        aria-labelledby={headingId}
         data-selected={selected}
         aria-current={selected ? "true" : undefined}
         className="border-b border-line-subtle px-3 py-4 data-[selected=true]:bg-accent/8"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
-            <h3 className="text-md font-semibold text-fg">{row?.heading ?? inboxItemTitle(item)}</h3>
+            <h3 id={headingId} className="text-md font-semibold text-fg wrap-anywhere">
+              {row?.heading ?? inboxItemTitle(item)}
+            </h3>
             <p className="mt-1 text-xs font-medium text-fg-muted">
               {inboxItemKindLabel(item.kind)} · <TimeText value={item.createdAt} />
               {selected ? <span className="font-semibold text-accent"> · Selected</span> : null}
@@ -91,9 +98,16 @@ export function InboxItemCard({
       </article>
     );
   };
-  if (!onDecision || expired || !canDecideInRow(item)) return layout();
+  // An expired request offers no decision, but one that is already running keeps its row until its result is known.
+  if (!onDecision || (expired && !attempt) || !canDecideInRow(item)) return layout();
   return (
-    <InboxRowDecision item={item} workspaceId={workspaceId} loadReview={loadReview} onDecision={onDecision}>
+    <InboxRowDecision
+      item={item}
+      workspaceId={workspaceId}
+      loadReview={loadReview}
+      headingId={headingId}
+      onDecision={onDecision}
+    >
       {layout}
     </InboxRowDecision>
   );

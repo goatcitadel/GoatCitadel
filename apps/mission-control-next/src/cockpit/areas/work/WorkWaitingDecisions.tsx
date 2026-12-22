@@ -2,7 +2,7 @@ import { useOperatorInbox } from "../../data/use-operator-inbox";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { inboxCountIsExact, inboxMatchesWorkspace } from "../inbox/inbox-presentation";
 import { openDecisionCount } from "../inbox/inbox-triage";
-import { useMinuteClock } from "../inbox/use-minute-clock";
+import { earliestUpcomingExpiry, useMinuteClock } from "../inbox/use-minute-clock";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 
@@ -12,11 +12,7 @@ export function WorkWaitingDecisions({ workspaceId }: { workspaceId: string }) {
   const projection = !inbox.isError && inboxMatchesWorkspace(inbox.data, workspaceId) ? inbox.data : undefined;
   // The shared expiry clock re-renders at the earliest upcoming deadline, so a decision leaves the count when it
   // expires rather than at the next Inbox read.
-  const nextDeadline = projection?.items
-    .map((item) => item.expiresAt)
-    .filter((at): at is string => Boolean(at) && Date.parse(at!) > Date.now())
-    .sort((a, b) => Date.parse(a) - Date.parse(b))[0];
-  const now = useMinuteClock(nextDeadline);
+  const now = useMinuteClock(earliestUpcomingExpiry(projection?.items ?? []));
   const count = projection ? openDecisionCount(projection, now) : 0;
   // A snapshot for another workspace is not counted, so nothing is known to be checked here.
   const exact = projection ? inboxCountIsExact(projection, projection.counts.needs_decision.complete) : false;

@@ -30,11 +30,16 @@ export function inboxViewGroup(item: OperatorInboxItem, now: number): InboxViewG
 /**
  * Open decisions in one Inbox read: the Gateway count, less those whose time ran out after the Gateway read them
  * (it had already left out the earlier ones). Inbox's "Needs decision" heading and Work both show this number.
+ * `groupOf` is Inbox's own grouping, which keeps a decision that is still being recorded in place.
  */
-export function openDecisionCount(projection: OperatorInboxResponse, now: number): number {
+export function openDecisionCount(
+  projection: OperatorInboxResponse,
+  now: number,
+  groupOf: (item: OperatorInboxItem) => InboxViewGroupId = (item) => inboxViewGroup(item, now),
+): number {
   const generatedAt = Date.parse(projection.generatedAt);
   const expiredSinceRead = projection.items.filter(
-    (item) => inboxViewGroup(item, now) === "expired" && item.expiresAt && Date.parse(item.expiresAt) > generatedAt,
+    (item) => groupOf(item) === "expired" && item.expiresAt && Date.parse(item.expiresAt) > generatedAt,
   ).length;
   return Math.max(0, projection.counts.needs_decision.known - expiredSinceRead);
 }

@@ -85,6 +85,10 @@ interface ApprovalDecisionBarProps {
    * workspace; it is still read and decided in the workspace it was created in.
    */
   installationSetting?: boolean;
+  /** The id of the heading that names this request, where several requests share a page: it joins the group's name. */
+  labelledBy?: string;
+  /** Keeps a decision that is already running, or whose outcome is uncertain, in view after the request expires. */
+  keepAttemptPastExpiry?: boolean;
   /** Lets the conversation card open its ordinary danger review without an overlay. */
   inlineDangerReview?: boolean;
   /** A matching Chat control requested the details or denial before the decision code was loaded. */
@@ -164,6 +168,8 @@ function ApprovalDecisionReview({
   stickyDecisions = false,
   reviewedInPlace = false,
   installationSetting = false,
+  labelledBy,
+  keepAttemptPastExpiry = false,
   inlineDangerReview = false,
   deferredIntent,
   reviewAgain = false,
@@ -374,7 +380,7 @@ function ApprovalDecisionReview({
         showExpiry={!expiryShownNearby}
       />
     );
-  if (expired)
+  if (expired && !(keepAttemptPastExpiry && attempt))
     return (
       // The surrounding detail or card shows the Expired badge; the bar says only what it means (IN-R04).
       <p className="text-fg-muted">This approval has expired and can no longer be decided.</p>
@@ -400,6 +406,9 @@ function ApprovalDecisionReview({
       <div
         role="group"
         aria-label="Approval decisions"
+        {...(labelledBy
+          ? { id: `${labelledBy}-decisions`, "aria-labelledby": `${labelledBy}-decisions ${labelledBy}` }
+          : {})}
         className={
           stickyDecisions
             ? "sticky bottom-0 z-10 flex flex-wrap gap-2 border-t border-line-subtle bg-raised py-2"

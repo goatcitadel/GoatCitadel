@@ -1,4 +1,4 @@
-import type { ApprovalRequest, OperatorInboxItem } from "@goatcitadel/contracts";
+import { SECRET_REDACTION_MARKER, type ApprovalRequest, type OperatorInboxItem } from "@goatcitadel/contracts";
 import {
   buildApprovalReviewEvidenceModel,
   hasPurposeSpecificApprovalEvidence,
@@ -21,12 +21,22 @@ export type InboxRowAction =
 
 const CODE_REQUEST = "code_mode.request";
 const ROW_RISKS: readonly unknown[] = ["safe", "caution", "danger"];
-/** These always carry content or evidence with a review of its own. */
 const REVIEWED_ELSEWHERE: readonly string[] = [
+  // These always carry content or evidence with a review of its own.
   "memory.write",
   "memory.upsert",
   "code_mode.run",
   "remote_worker.native_runtime",
+  // The Gateway leaves this one's paths out of the public record.
+  "delegation_scope_expansion",
+  // These act on an argument that is missing, which the row could not say: no content empties the file, no body still
+  // posts, and no key or document clears or redoes everything.
+  "fs.write",
+  "http.post",
+  "webhook.send",
+  "browser.cookies.clear",
+  "browser.storage.clear",
+  "embeddings.index",
 ];
 
 function needsOwnReview(tool: string): boolean {
@@ -59,6 +69,18 @@ export function requestsShownOnSight(waiting: readonly OperatorInboxItem[]): Rea
 }
 
 /**
+ * Every form a hidden value takes in a public record: the redactor's marker with or without a suffix
+ * ("[REDACTED_ENV:NAME]"), the lower-case ones some previews write, either inside an encoded address, and its marker
+ * for a circular value.
+ */
+const MASKED = new RegExp(`(?:\\[|%5B)${SECRET_REDACTION_MARKER.slice(1, -1)}|\\[Circular\\]`, "iu");
+
+/** A mask can stand for more than a secret (the rest of a command line), so nothing that has one is decided here. */
+function hasMaskedText({ payload, preview, rollbackNote }: ApprovalRequest): boolean {
+  return MASKED.test(JSON.stringify([payload, preview, rollbackNote]));
+}
+
+/**
  * The exact action of an approval record, or null when the row could not show all of it or the record is not the one
  * the list describes. Only a non-null action may be approved in the row.
  */
@@ -76,7 +98,8 @@ export function inboxRowAction(
     toolName !== item.source.toolName ||
     (approval.linkage?.workspaceId ?? workspaceId) !== workspaceId ||
     approval.mcpElicitation ||
-    needsOwnReview(approval.kind)
+    needsOwnReview(approval.kind) ||
+    hasMaskedText(approval)
   )
     return null;
   const previewTool = approval.preview?.toolName;
@@ -101,8 +124,10 @@ function codeAction(approval: ApprovalRequest): InboxRowAction | null {
   // An entry the row cannot name would be a file it does not mention.
   if (payload.reads !== undefined && (!Array.isArray(payload.reads) || payload.reads.length !== reads.length))
     return null;
-  const input = codeModeRequestInput(payload.input);
+  // An empty input is still named; only an absent one is left out.
+  const input = codeModeRequestInput(payload.input) ?? JSON.stringify(payload.input);
   const language = text(payload.language);
+  if (payload.language !== undefined && !language) return null;
   return {
     kind: "code",
     goal,
@@ -122,22 +147,31 @@ const recoveryFact = ({ rollbackNote }: ApprovalRequest) => (rollbackNote ? [`Re
 function toolAction(approval: ApprovalRequest): InboxRowAction | null {
   const evidence = buildApprovalReviewEvidenceModel(approval.preview);
   if (!evidence || evidence.changes.length || evidence.technicalDetails?.length) return null;
-  if (!evidence.commands.length && !evidence.targets.length) return null;
+  const targets = evidence.targets.map(plainLabel);
+  const supporting = evidence.supporting.map(plainLabel);
+  // One plain command stands alone; any other field keeps the label that says what it is.
+  const commands = evidence.commands.map((line) => plainLabel(line).replace(/^Command: /u, ""));
+  // A commit has neither a command nor a place: its message is the action.
+  const block = [commands, targets, supporting.filter((line) => line.startsWith("Input: "))].find((l) => l.length);
+  if (!block) return null;
   const plain = plainFacts(approval);
   if (!plain) return null;
-  // One plain command stands alone; any other field keeps the label that says what it is.
-  const commands = evidence.commands.map((line) => line.replace(/^Command: /u, ""));
-  return {
-    kind: "tool",
-    block: commands.length ? commands : evidence.targets,
-    facts: [
-      ...(commands.length ? evidence.targets : []),
-      ...outsideReadFact(approval),
-      ...evidence.supporting,
-      ...plain,
-      ...recoveryFact(approval),
-    ],
-  };
+  const facts = [...targets, ...outsideReadFact(approval), ...supporting, ...plain, ...recoveryFact(approval)];
+  return { kind: "tool", block, facts: [...new Set(facts)].filter((fact) => !block.includes(fact)) };
+}
+
+/**
+ * An evidence line with its generated label in plain words. A "… Summary" field is written as a line of its own
+ * ("Maximum results: 5", or a sentence), so its label goes; a bare value ("Quick") keeps the part that says what it is.
+ */
+function plainLabel(line: string): string {
+  const end = line.indexOf(": ");
+  const label = line.slice(0, Math.max(end, 0));
+  if (!/^[\p{L}\p{N} ]+$/u.test(label)) return line;
+  const value = line.slice(end + 2);
+  const subject = label.replace(/ ?\bSummary$/iu, "");
+  if (subject !== label && (!subject || /: |[.!?]$/u.test(value))) return value;
+  return `${subject.charAt(0)}${subject.slice(1).toLowerCase()}: ${value}`;
 }
 
 /** Preview fields that describe the approval, not what the action does; the outside-root read gets its own sentence. */
@@ -166,6 +200,7 @@ const PLAIN_FIELDS: ReadonlyMap<string, { label: string; type: "string" | "numbe
 const SHOWN_AS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   "*": { url: "target", host: "target" },
   "browser.search": { query: "input" },
+  "git.commit": { message: "input" },
   "browser.errand": { goal: "input" },
   "desktop.errand": { goal: "input" },
   "git.branch.create": { branch: "branchTarget" },
@@ -189,7 +224,8 @@ function plainFacts(approval: ApprovalRequest): string[] | null {
     lines.add(line);
   }
   for (const [key, value] of Object.entries(payload)) {
-    if (isEmpty(value) || isLinkedId(approval, key, value)) continue;
+    // An empty argument can be the whole point (an empty file), so only an absent one is left out.
+    if (value === undefined || isLinkedId(approval, key, value)) continue;
     if (!isEmpty(preview[key])) {
       // The preview's own field is shown above, so the argument only has to be the same.
       if (JSON.stringify(preview[key]) !== JSON.stringify(value)) return null;
@@ -223,7 +259,7 @@ function isLinkedId({ linkage }: ApprovalRequest, key: string, value: unknown): 
 
 function plainLine(key: string, value: unknown): string | undefined {
   const field = PLAIN_FIELDS.get(key);
-  return field && typeof value === field.type ? `${field.label}: ${String(value)}` : undefined;
+  return field && value !== "" && typeof value === field.type ? `${field.label}: ${String(value)}` : undefined;
 }
 
 function isEmpty(value: unknown): boolean {

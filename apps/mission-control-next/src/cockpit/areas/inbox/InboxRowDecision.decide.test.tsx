@@ -151,6 +151,80 @@ describe("deciding an Inbox request in its row", { timeout: 30_000 }, () => {
     expect(onDecision).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Decision recorded: Approved"), true);
   });
 
+  it("names the row, its request and its decisions after the row's heading", async () => {
+    const record = shell();
+    api.fetchApproval.mockResolvedValue(record);
+    const item = itemFor(record);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          {["one", "two"].map((key) => (
+            <InboxItemCard
+              key={key}
+              item={item}
+              workspaceId="default"
+              loadReview
+              selected={false}
+              contextOpen={false}
+              onDetails={onDetails}
+              onToggleContext={() => undefined}
+              onDecision={onDecision}
+            />
+          ))}
+        </QueryClientProvider>,
+      ),
+    );
+    await until(() => expect(container.querySelectorAll('[aria-label="Approval decisions"]')).toHaveLength(2));
+    const ids = [...container.querySelectorAll("[id]")].map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const nameOf = (element: Element) =>
+      element
+        .getAttribute("aria-labelledby")!
+        .split(" ")
+        .map((id) => {
+          const part = document.getElementById(id)!;
+          return part.getAttribute("aria-label") ?? part.textContent;
+        })
+        .join(" ");
+    for (const card of container.querySelectorAll("article")) {
+      const title = card.querySelector("h3")!.textContent;
+      expect(card.getAttribute("aria-labelledby")).toBe(card.querySelector("h3")!.id);
+      const names = ["Requested action", "Approval decisions"].map((label) =>
+        nameOf(card.querySelector(`[aria-label="${label}"]`)!),
+      );
+      expect(names).toEqual([`Requested action ${title}`, `Approval decisions ${title}`]);
+      expect(names.join()).not.toContain(COMMAND);
+    }
+  });
+
+  it("keeps the running decision, its uncertain outcome and Check again when the request expires", async () => {
+    const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+    const record = shell({ expiresAt });
+    const item = itemFor(record, { expiresAt });
+    api.fetchApproval.mockResolvedValue(record);
+    let fail!: (cause: Error) => void;
+    api.resolveApproval.mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
+    await renderCard(item);
+    await until(() => expect(button("Approve once")).toBeDefined());
+    await click("Approve once");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalled());
+    const later = Date.now() + 7_200_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      await renderCard({ ...item });
+      expect(container.textContent).toContain("Expired");
+      expect(container.textContent).toContain("Recording the approval decision…");
+      await act(async () => fail(new Error("network")));
+      await until(() => expect(container.textContent).toContain("Decision outcome is uncertain."));
+      // Checking again finds it still pending: nothing was sent, and an expired request offers no decision.
+      await click("Check again");
+      await until(() => expect(labels()).toEqual(["Details"]));
+      expect(api.resolveApproval).toHaveBeenCalledTimes(1);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("keeps the line breaks of a fact that has several lines", async () => {
     const input = "Cookie name: sid\nDomain: example.com";
     const record = shell({
