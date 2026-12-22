@@ -151,6 +151,7 @@ import {
   type ToolExecutorRuntimeHooks,
   type ToolProcessSpawnBoundary,
 } from "./tool-executor.js";
+import { gitApprovalPreview, isGitTool, requestedGitFolder } from "./tool-executor/git-working-folder.js";
 import {
   buildInternalToolCall,
   buildInternalToolResult,
@@ -2901,20 +2902,13 @@ export class ToolPolicyEngine {
       };
     }
 
-    if (request.toolName === "git.add") {
+    if (isGitTool(request.toolName)) {
       const paths = readGitAddPaths(request.args.paths);
-      preview.paths = (paths.length ? paths : ["."]).map(redact);
-    }
-    if (request.toolName === "git.commit" && typeof request.args.message === "string" && request.args.message.trim()) {
-      preview.input = redact(request.args.message.trim());
-      preview.summary = "Commit the changes currently staged in this repository.";
-    }
-    if (
-      ["git.branch.create", "git.branch.switch", "git.worktree.create"].includes(request.toolName) &&
-      typeof request.args.branch === "string" &&
-      request.args.branch.trim()
-    ) {
-      preview.branchTarget = redact(request.args.branch.trim());
+      return {
+        ...preview,
+        ...gitApprovalPreview(request.toolName, request.args, redact),
+        ...(request.toolName === "git.add" ? { paths: (paths.length ? paths : ["."]).map(redact) } : {}),
+      };
     }
     if (request.toolName === "schedule.manage") return { ...preview, ...scheduleApprovalPreview(request.args, redact) };
     if (request.toolName === "notify.request") {
@@ -3997,10 +3991,14 @@ function extractGrantPathCandidates(request: Pick<ToolAccessEvaluateRequest, "to
   const args = request.args;
   // A scoped staging grant requires explicit operands. Generic aliases cannot
   // authorize the executor's whole-directory fallback.
+  const gitFolder = isGitTool(request.toolName) ? requestedGitFolder(args) : undefined;
   if (request.toolName === "git.add") {
-    return readGitAddPaths(args?.paths);
+    return gitFolder ? readGitAddPaths(args?.paths).map((entry) => path.resolve(gitFolder, entry)) : [];
   }
-  const candidates = extractPathCandidates(args);
+  // Every other git tool acts on the repository around its folder, so a default folder counts as well.
+  const candidates = gitFolder
+    ? [gitFolder, ...extractPathCandidates({ ...args, cwd: undefined }).map((entry) => path.resolve(gitFolder, entry))]
+    : extractPathCandidates(args);
   if (readDocsIngestSourceTypeIfValid(request) === "file" && typeof args?.source === "string" && args.source.trim()) {
     candidates.push(args.source.trim());
   }

@@ -132,6 +132,12 @@ export const SUBMIT_WORK_RESULT_TOOL_NAME = "submit_work_result";
 /** Hard cap on subtasks per `agent.fanout` call (and thus on child concurrency). */
 export const SUBAGENT_FANOUT_MAX_SUBTASKS = 3;
 
+const GIT_FOLDER_ARG = {
+  type: "string",
+  description:
+    "Folder of the repository to use, such as the project folder. It and its repository must be inside the allowed folders. Omit for the default working folder.",
+} as const;
+
 const ARTIFACT_DESIGN_ARG_SCHEMA = {
   type: "object",
   properties: {
@@ -1664,6 +1670,10 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "safe",
     requiresApproval: false,
     description: "Get repository status summary.",
+    argSchema: {
+      type: "object",
+      properties: { cwd: GIT_FOLDER_ARG },
+    },
     pack: "devops",
   },
   {
@@ -1672,6 +1682,13 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "safe",
     requiresApproval: false,
     description: "Get repository diff summary.",
+    argSchema: {
+      type: "object",
+      properties: {
+        staged: { type: "boolean", description: "Compare staged changes instead of unstaged ones." },
+        cwd: GIT_FOLDER_ARG,
+      },
+    },
     pack: "devops",
   },
   {
@@ -1680,6 +1697,18 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "danger",
     requiresApproval: true,
     description: "Stage files by path.",
+    argSchema: {
+      type: "object",
+      properties: {
+        paths: {
+          type: "array",
+          items: { type: "string" },
+          description:
+            "Files or folders to stage. Relative paths start from the folder in cwd; omit to stage that whole folder.",
+        },
+        cwd: GIT_FOLDER_ARG,
+      },
+    },
     pack: "devops",
   },
   {
@@ -1688,6 +1717,11 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "danger",
     requiresApproval: true,
     description: "Create git commit from staged changes.",
+    argSchema: {
+      type: "object",
+      properties: { message: { type: "string", description: "Commit message." }, cwd: GIT_FOLDER_ARG },
+      required: ["message"],
+    },
     pack: "devops",
   },
   {
@@ -1696,6 +1730,11 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description: "Create a new git branch.",
+    argSchema: {
+      type: "object",
+      properties: { branch: { type: "string", description: "Name of the new branch." }, cwd: GIT_FOLDER_ARG },
+      required: ["branch"],
+    },
     pack: "devops",
   },
   {
@@ -1704,6 +1743,11 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "danger",
     requiresApproval: true,
     description: "Switch git branch.",
+    argSchema: {
+      type: "object",
+      properties: { branch: { type: "string", description: "Existing branch to switch to." }, cwd: GIT_FOLDER_ARG },
+      required: ["branch"],
+    },
     pack: "devops",
   },
   {
@@ -1712,6 +1756,15 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "danger",
     requiresApproval: true,
     description: "Create git worktree at target path.",
+    argSchema: {
+      type: "object",
+      properties: {
+        path: { type: "string", description: "Folder to create for the new worktree." },
+        branch: { type: "string", description: "Existing branch to check out there." },
+        cwd: GIT_FOLDER_ARG,
+      },
+      required: ["path", "branch"],
+    },
     pack: "devops",
   },
   {
@@ -1720,6 +1773,11 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "danger",
     requiresApproval: true,
     description: "Remove git worktree at target path.",
+    argSchema: {
+      type: "object",
+      properties: { path: { type: "string", description: "Folder of the worktree to remove." }, cwd: GIT_FOLDER_ARG },
+      required: ["path"],
+    },
     pack: "devops",
   },
   {
