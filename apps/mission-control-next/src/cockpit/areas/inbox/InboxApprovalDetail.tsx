@@ -31,6 +31,7 @@ import { ApprovalReviewSummaryContent, reviewsMemoryWrite } from "./ApprovalRevi
 import { ignoreRepeatClick, requireCodeModeReady } from "../chat/require-code-mode";
 import { CODE_MODE_READINESS_KEY, readinessState, useCodeModeReadiness } from "../chat/useCodeModeReadiness";
 import { InboxCodeModeLine } from "./InboxCodeModeLine";
+import { codeRequestIsMasked } from "./code-request-masking";
 
 export function InboxApprovalDetail({
   item,
@@ -125,6 +126,7 @@ export function InboxApprovalDetail({
   // names the tool before the record loads, so both are read at once.
   const codeRequest = (view.record?.kind ?? item.source.toolName) === "code_mode.request";
   const codeMode = useCodeModeReadiness(codeRequest && !settled);
+  const codeMasked = Boolean(codeRequest && approval && codeRequestIsMasked(approval));
 
   return (
     <section aria-label="Current approval" className="space-y-3 border-t border-line-subtle pt-3 text-sm">
@@ -327,14 +329,24 @@ export function InboxApprovalDetail({
             </>
           ) : null}
           {codeRequest && !expired ? <InboxCodeModeLine query={codeMode} /> : null}
+          {codeMasked && !expired ? (
+            <p className="text-fg-secondary">
+              Part of this request is hidden because it looks like a secret, so it can&apos;t be approved here. You can
+              still deny it.
+            </p>
+          ) : null}
           <div onClickCapture={codeRequest ? ignoreRepeatClick : undefined}>
             <InboxApprovalActions
               // This detail states the expiry above, so the decision summary leaves it out.
               expiryShownNearby
               summaryShownNearby={Boolean(memoryPreview)}
               stickyDecisions
+              // A code request's preview never describes its code: the decision bar reviews the goal, reads, input and
+              // code in its payload, and offers no approve without them.
               withholdApprove={
-                (!evidence && !specialist && !googleRead) || (codeRequest && readinessState(codeMode) !== "ready")
+                codeRequest
+                  ? codeMasked || readinessState(codeMode) !== "ready"
+                  : !evidence && !specialist && !googleRead
               }
               prepareApprove={codeRequest ? () => requireCodeModeReady(codeMode) : undefined}
               specialistEvidence={specialistEvidence}

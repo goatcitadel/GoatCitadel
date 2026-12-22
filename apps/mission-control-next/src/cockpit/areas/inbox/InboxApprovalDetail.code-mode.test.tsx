@@ -41,8 +41,14 @@ const record = (extra: Partial<ApprovalRequest> = {}): ApprovalRequest => ({
   kind: "code_mode.request",
   riskLevel: "caution",
   status: "pending",
-  payload: { goal: "count the pages", source: "return 2;", reads: ["docs/plan.pdf"] },
-  preview: { title: "Run code to count the pages" },
+  payload: {
+    goal: "count the pages",
+    source: "const doc = await open(input.path);\nreturn doc.pages;",
+    reads: ["docs/plan.pdf", "docs/notes.txt"],
+    input: { path: "docs/plan.pdf" },
+  },
+  // What the policy engine writes for this tool (engine.code-mode-request.test.ts): nothing about the code itself.
+  preview: { toolName: "code_mode.request", sessionId: "s" },
   linkage: { workspaceId: "default", sessionId: "s", toolName: "code_mode.request" },
   createdAt: "2026-12-21T00:00:00Z",
   explanationStatus: "not_requested",
@@ -118,6 +124,49 @@ describe("a Chat code request in the Inbox detail panel", { timeout: 30_000 }, (
     expect(container.textContent).not.toMatch(/Code Mode is off|Checking Code Mode/);
     await click("Approve once");
     await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
+  });
+
+  it("shows the goal, the files read, the input and the code in full before it offers approve", async () => {
+    await render();
+    await until(() => expect(button("Approve once")).toBeDefined());
+    const review = container.querySelector('[aria-label="Approval scope and consequences"]')!;
+    expect(review.textContent).toContain("Goal: count the pages");
+    expect(review.textContent).toContain("Reads: docs/plan.pdf, docs/notes.txt");
+    expect(review.textContent).toContain('Input: {"path":"docs/plan.pdf"}');
+    const code = [...review.querySelectorAll("pre")].find((pre) => pre.textContent === record().payload.source)!;
+    // Not folded away: the operator sees the code without opening anything, above the button.
+    expect(code.closest("details")?.open).toBe(true);
+    expect(code.compareDocumentPosition(button("Approve once")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it.each([
+    ["no code", { goal: "count the pages" }],
+    ["no goal", { source: "return 2;" }],
+    ["nothing", {}],
+  ])("offers only Deny when the request carries %s, whatever its preview says", async (_name, payload) => {
+    api.fetchApproval.mockResolvedValue(record({ payload, preview: { title: "Run code to count the pages" } }));
+    await render();
+    await until(() => expect(container.textContent).toContain("The exact action preview is unavailable."));
+    await until(() => expect(container.textContent).toContain("Code Mode is on."));
+    expect(button("Approve once")).toBeUndefined();
+    await click("Deny");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "reject"));
+  });
+
+  it.each([
+    ["code", { source: "const token = [REDACTED];" }],
+    ["input", { input: { token: "[REDACTED]" } }],
+    ["reads", { reads: ["[REDACTED]"] }],
+    ["goal", { goal: "use [REDACTED]" }],
+  ])("offers only Deny, and says why, when the Gateway masked part of the %s", async (_name, masked) => {
+    api.fetchApproval.mockResolvedValue(record({ payload: { ...record().payload, ...masked } }));
+    await render();
+    await until(() => expect(container.textContent).toContain("Code Mode is on."));
+    await until(() => expect(container.textContent).toContain("Consequence:"));
+    expect(container.textContent).toContain("Part of this request is hidden because it looks like a secret");
+    expect(button("Approve once")).toBeUndefined();
+    await click("Deny");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "reject"));
   });
 
   it.each([
