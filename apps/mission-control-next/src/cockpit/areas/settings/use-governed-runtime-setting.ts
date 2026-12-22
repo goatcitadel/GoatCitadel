@@ -24,7 +24,6 @@ import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { leaveFlip, useLeftFlip, type SentWrite } from "./left-flips";
 import { isDenied, SWITCH_COPY, waitingSentence } from "./governed-switch-state";
 import { isRuntimeSettingPlan, SAVE_COPY, type GovernedSettingOptions } from "./governed-setting-options";
-import { attemptNeverSettles } from "./attempt-never-settles";
 import { readSavedNow } from "./read-saved-now";
 
 /** A single runtime setting value that one Settings control drafts and saves. */
@@ -312,7 +311,7 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
     const latest = await readSavedNow(options.read);
     if (!mounted.current || getGatewayApiBaseUrl() !== installation) return;
     if (!latest) {
-      setWaiting((held) => (held && !("unreadable" in held) ? held : { planId, stage: "applying" }));
+      setWaiting({ planId, stage: "applying" });
       setRequested(submitted);
       setNotice({ tone: "waiting", message: SWITCH_COPY.unconfirmed });
       return;
@@ -359,23 +358,22 @@ export function useGovernedRuntimeSetting<T extends GovernedSettingValue>(option
    * open changes and the saved value say "not saved" only once it has, because a request still running can apply after
    * both reads. Then it reads the open changes first and the saved value second, so a change that finishes in between
    * shows up as the saved value. All reads are made after the write, never joined to an older one. Saving stays paused
-   * while the request may still be running or a read fails; neither is ever reported as "not saved". When the Gateway
-   * can never say how a flip ended, only the saved value can confirm it; otherwise the switch stays locked.
+   * while the request may still be running or a read fails; neither is ever reported as "not saved". A Gateway that
+   * stopped mid-save never finishes the request, so for a flip the saved value on a newer version confirms it too.
    */
   async function checkOutcome(): Promise<void> {
     const sent = attempt.current;
     if (!sent || checking.current) return;
     checking.current = true;
     setCheckingOutcome(true);
-    const keepLocked = () => setNotice({ tone: "failed", message: SAVE_COPY.unconfirmed });
+    const keepLocked = () =>
+      setNotice({ tone: "failed", message: sent.applying ? SWITCH_COPY.unanswered : SAVE_COPY.unconfirmed });
     try {
       // Without an attempt identity nothing can say the request is over, so "not saved" cannot be concluded below.
       const finished = sent.transport ? await settingsSaveFinished(sent.transport) : false;
       if (sent.transport && !finished) {
-        if (!sent.applying || !(await attemptNeverSettles(sent.transport))) return keepLocked();
-        const saved = await readSavedNow(options.read);
-        if (!saved || !(await confirmSaved(sent, saved)))
-          setNotice({ tone: "failed", message: SWITCH_COPY.neverSettles });
+        const saved = sent.applying ? await readSavedNow(options.read) : undefined;
+        if (!saved || !(await confirmSaved(sent, saved))) keepLocked();
         return;
       }
       const active = await findActiveSettingsChange(

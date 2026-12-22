@@ -579,6 +579,22 @@ describe("a followed change that has ended", () => {
     },
   );
 
+  it("offers no approval for a change that ended while it was waiting here", async () => {
+    meetAnEarlierChange();
+    mounted = await mount();
+    await click(toggle());
+    expect(buttons("Review the waiting change")).toHaveLength(1);
+    // Approved elsewhere: this row still holds the approval it showed.
+    decide(true);
+    api.fetchSettings.mockRejectedValue(new Error("Failed to fetch"));
+    await click(buttons("Check again")[0]!);
+    expect(text()).toContain("isn't confirmed yet");
+    expect(buttons("Review the waiting change")).toHaveLength(0);
+    expect(buttons("Review approval")).toHaveLength(0);
+    expect(buttons("Check again")).toHaveLength(1);
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
+  });
+
   it("does not compare a read that began before the change applied", async () => {
     meetAnEarlierChange();
     mounted = await mount();
@@ -711,44 +727,38 @@ describe("a change the row can't confirm", () => {
   });
 });
 
-describe("a lost answer the Gateway can never settle", () => {
-  const RELOAD = "until you reload the app";
-  async function loseAnswer(record: object) {
-    settingsAttempt.read.mockResolvedValue(record);
+describe("a lost answer whose request never reports back", () => {
+  const RELOAD =
+    "isn't confirmed yet. Saving stays paused until it can be checked. If this doesn't clear, reload the app.";
+  // A Gateway that stopped mid-save leaves the attempt pending for good.
+  async function loseAnswer() {
+    settingsAttempt.read.mockResolvedValue({ status: "pending", claimExpired: false });
     api.patchSettings.mockRejectedValue(new Error("Failed to fetch"));
     mounted = await mount();
     await click(toggle());
   }
 
-  it.each([{ status: "pending", claimExpired: true }, { status: "unknown_after_send" }])(
-    "stays locked and says what clears the lock, until the saved value confirms it: %o",
-    async (record) => {
-      await loseAnswer(record);
-      expect(position()).toBe("true");
-      expect(toggle().getAttribute("aria-disabled")).toBe("true");
-      expect(text()).toContain(RELOAD);
-      expect(text()).not.toContain("Not changed");
-      // A newer version with another value proves nothing about this request.
-      store({ somethingElse: true });
-      await click(buttons("Check again")[0]!);
-      expect(toggle().getAttribute("aria-disabled")).toBe("true");
-      expect(text()).toContain(RELOAD);
-      store({ [FLAG]: true });
-      await click(buttons("Check again")[0]!);
-      expect(text()).toContain("Turned on.");
-      expect(toggle().getAttribute("aria-disabled")).toBeNull();
-      expect(api.patchSettings).toHaveBeenCalledTimes(1);
-    },
-  );
-
-  it("does not confirm or give up on a request that may still be running", async () => {
-    await loseAnswer({ status: "pending", claimExpired: false });
+  it("settles once the saved value matches on a newer version", async () => {
+    await loseAnswer();
+    expect(toggle().getAttribute("aria-disabled")).toBe("true");
     store({ [FLAG]: true });
     await click(buttons("Check again")[0]!);
+    expect(position()).toBe("true");
+    expect(text()).toContain("Turned on.");
+    expect(toggle().getAttribute("aria-disabled")).toBeNull();
+    expect(api.patchSettings).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays locked and says how to clear it while the saved value doesn't match", async () => {
+    await loseAnswer();
+    // A newer version with another value proves nothing about this request.
+    store({ somethingElse: true });
+    await click(buttons("Check again")[0]!);
+    expect(position()).toBe("true");
     expect(toggle().getAttribute("aria-disabled")).toBe("true");
-    expect(text()).toContain("GoatCitadel didn't answer, so this save isn't confirmed yet.");
-    expect(text()).not.toContain(RELOAD);
-    expect(text()).not.toContain("Turned on.");
+    expect(text()).toContain(RELOAD);
+    expect(text()).not.toContain("Not changed");
+    expect(buttons("Check again")).toHaveLength(1);
   });
 });
 

@@ -4,6 +4,7 @@ import {
   type WaitingSettingsNotice,
 } from "../../../features/native-routes/settings/settings-save-outcome";
 import { settingsChangeIsConfirmed } from "../../../features/native-routes/settings/use-settings-change";
+import { SAVE_COPY } from "./governed-setting-options";
 import type { GovernedRuntimeSetting, GovernedSettingNotice } from "./use-governed-runtime-setting";
 
 /**
@@ -18,8 +19,7 @@ export const SWITCH_COPY = {
   notSaved: "Not changed. GoatCitadel didn't save this. Try again.",
   earlierEnded: "Not changed. The change that was waiting has ended. Try again if you still want this.",
   unconfirmed: "The change that was waiting has ended, but its result isn't confirmed yet. Check again to see it.",
-  neverSettles:
-    "This change isn't confirmed yet, and GoatCitadel has no record of how it ended. The switch stays locked until you reload the app.",
+  unanswered: `${SAVE_COPY.unconfirmed} If this doesn't clear, reload the app.`,
   movedOn: "This change was applied, but the setting has changed again since. The switch shows the saved setting.",
   settingsMoved: "Not changed. Another settings change was saved first. Try again if you still want this.",
   denied: "Not changed. You denied it.",
