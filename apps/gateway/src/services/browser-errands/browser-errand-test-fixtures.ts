@@ -1,6 +1,11 @@
 /** Fakes for the browser errand service and route tests: a scripted browser, gate and loop. */
 import type { ToolInvokeRequest } from "@goatcitadel/contracts";
-import { COMPUTER_SCREEN, type ErrandBrowserSession, type ErrandOverlayEvent } from "@goatcitadel/policy-engine";
+import {
+  COMPUTER_SCREEN,
+  type ErrandBrowserSession,
+  type ErrandOperatorPointerEvent,
+  type ErrandOverlayEvent,
+} from "@goatcitadel/policy-engine";
 import type { ErrandApprovalGate, ErrandApprovalGateDeps } from "./errand-approval-gate.js";
 import type { ErrandOriginDeps } from "./errand-origin.js";
 import type { ErrandLoopDeps, ErrandOutcome } from "./errand-loop.js";
@@ -14,6 +19,8 @@ export interface FakeBrowser extends ErrandBrowserSession {
   fireOverlay(event: ErrandOverlayEvent): void;
   fireClosed(): void;
   renders: unknown[];
+  /** What the operator's relayed pointer sent to the page. */
+  pointerEvents: ErrandOperatorPointerEvent[];
 }
 
 export function fakeBrowser(spy: Spy): FakeBrowser {
@@ -21,9 +28,14 @@ export function fakeBrowser(spy: Spy): FakeBrowser {
   const closedListeners = new Set<() => void>();
   let closed = false;
   const renders: unknown[] = [];
+  const pointerEvents: ErrandOperatorPointerEvent[] = [];
   const browser = {
     geometry: { ...COMPUTER_SCREEN, monitorId: null, dpi: 96 },
     renders,
+    pointerEvents,
+    relayOperatorPointer: async (event: ErrandOperatorPointerEvent) => {
+      pointerEvents.push(event);
+    },
     currentUrl: () => "https://shop.example/",
     navigationRevision: () => 0,
     captureForModel: async () => Buffer.from("model-png"),
@@ -114,7 +126,11 @@ export function missionOrigin(overrides: Partial<ErrandOriginDeps> = {}): Errand
   };
 }
 
-export function buildService(spy: Spy, overrides: Partial<BrowserErrandServiceDeps> = {}) {
+export function buildService(
+  spy: Spy,
+  overrides: Partial<BrowserErrandServiceDeps> = {},
+  remoteAudit?: ConstructorParameters<typeof BrowserErrandService>[2],
+) {
   const browser = fakeBrowser(spy);
   const gate = fakeGate(spy);
   const uploads: Array<{ fileName: string; bytes: Buffer }> = [];
@@ -143,5 +159,12 @@ export function buildService(spy: Spy, overrides: Partial<BrowserErrandServiceDe
     runLoop: async () => outcome("done", { answer: "Found one." }),
     ...overrides,
   };
-  return { service: new BrowserErrandService(deps), browser, gate, uploads, launchBrowser, createGate };
+  return {
+    service: new BrowserErrandService(deps, undefined, remoteAudit),
+    browser,
+    gate,
+    uploads,
+    launchBrowser,
+    createGate,
+  };
 }

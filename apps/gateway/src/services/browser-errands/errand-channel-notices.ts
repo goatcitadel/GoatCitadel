@@ -1,7 +1,7 @@
 /**
  * Plain channel messages about a running errand, beyond approvals:
- * - a sign-in pause: "GoatCitadel needs you at the PC to sign in."; a bot-check pause: "GoatCitadel needs you at the
- *   PC." A channel-started errand says so in its own conversation at once; a PC-started errand says so in the conversation the operator picked for errand
+ * - a sign-in pause: "GoatCitadel needs you at the PC to sign in."; a bot-check pause: "GoatCitadel hit a bot check",
+ *   which can also be cleared from Chat's errand card on another device. A channel-started errand says so in its own conversation at once; a PC-started errand says so in the conversation the operator picked for errand
  *   approvals, once the pause has lasted ERRAND_ESCALATE_AFTER_MS and only while it is still going. Never a phone push.
  * - the final screenshot of a channel-started errand, sent only into a private conversation; a group gets the
  *   private-only line once instead.
@@ -16,7 +16,8 @@ import { ERRAND_ESCALATE_AFTER_MS } from "./errand-constants.js";
 import type { ErrandOrigin } from "./errand-origin.js";
 
 export const ERRAND_SIGN_IN_NOTICE_COPY = "GoatCitadel needs you at the PC to sign in. The errand is paused.";
-export const ERRAND_BOT_CHECK_NOTICE_COPY = "GoatCitadel needs you at the PC. The errand is paused.";
+export const ERRAND_BOT_CHECK_NOTICE_COPY =
+  "GoatCitadel hit a bot check. The errand is paused. Clear it at the PC, or from the errand card in Chat on another device.";
 
 /** Why an errand paused for the operator at the PC. */
 export type ErrandPauseReason = "sign_in" | "bot_check";

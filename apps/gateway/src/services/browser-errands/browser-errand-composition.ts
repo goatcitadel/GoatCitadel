@@ -145,6 +145,8 @@ export function createGatewayBrowserErrandService(inputs: GatewayBrowserErrandIn
       },
     },
   };
-  const errandService = new BrowserErrandService(deps, researchCheckpoints(storage));
+  const errandService = new BrowserErrandService(deps, researchCheckpoints(storage), (entry) =>
+    storage.audit.append("approvals", { event: "browser_errand_remote_input", ...entry }),
+  );
   return errandService;
 }
