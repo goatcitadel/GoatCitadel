@@ -275,3 +275,46 @@ describe("a Chat code request in the Inbox detail panel", { timeout: 30_000 }, (
     expect(api.fetchCodeModeReadiness).not.toHaveBeenCalled();
   });
 });
+
+describe("a change request in the Inbox detail panel", { timeout: 30_000 }, () => {
+  const changeItem = { ...item, source: { ...item.source, toolName: "change.request" } };
+  // The policy engine's preview (change-request-approval-preview.ts): the intent is listed only in `requestSummary`.
+  const changeRequest = (requestSummary?: Array<{ label: string; value: string }>) =>
+    record({
+      kind: "change.request",
+      riskLevel: "safe",
+      payload: { intent: { kind: "provider_connection", providerId: "google" } },
+      preview: {
+        reviewKind: "change.request",
+        toolName: "change.request",
+        sessionId: "s",
+        ...(requestSummary ? { requestSummary } : {}),
+      },
+      linkage: { workspaceId: "default", sessionId: "s", toolName: "change.request" },
+    });
+
+  it("offers approve below the requested change, without asking about Code Mode", async () => {
+    api.fetchApproval.mockResolvedValue(
+      changeRequest([
+        { label: "Kind", value: "provider_connection" },
+        { label: "Provider id", value: "google" },
+      ]),
+    );
+    await render(changeItem);
+    await until(() => expect(button("Approve once")).toBeDefined());
+    expect(container.textContent).toContain("Provider id: google");
+    expect(container.textContent).toContain("never confirms or applies the change");
+    expect(api.fetchCodeModeReadiness).not.toHaveBeenCalled();
+    await click("Approve once");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
+  });
+
+  it("offers only Deny when the change could not be listed exactly", async () => {
+    api.fetchApproval.mockResolvedValue(changeRequest());
+    await render(changeItem);
+    await until(() => expect(container.textContent).toContain("The exact action preview is unavailable."));
+    expect(button("Approve once")).toBeUndefined();
+    await click("Deny");
+    await until(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "reject"));
+  });
+});

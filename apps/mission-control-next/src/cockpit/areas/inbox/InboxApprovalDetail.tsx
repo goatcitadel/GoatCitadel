@@ -341,12 +341,12 @@ export function InboxApprovalDetail({
               expiryShownNearby
               summaryShownNearby={Boolean(memoryPreview)}
               stickyDecisions
-              // A code request's preview never describes its code: the decision bar reviews the goal, reads, input and
-              // code in its payload, and offers no approve without them.
+              // The decision bar holds the exact review these two need, and offers no approve without it: a change
+              // request's listed intent, and the goal, reads, input and code in a code request's payload.
               withholdApprove={
                 codeRequest
                   ? codeMasked || readinessState(codeMode) !== "ready"
-                  : !evidence && !specialist && !googleRead
+                  : !evidence && !specialist && !googleRead && approval.kind !== "change.request"
               }
               prepareApprove={codeRequest ? () => requireCodeModeReady(codeMode) : undefined}
               specialistEvidence={specialistEvidence}
