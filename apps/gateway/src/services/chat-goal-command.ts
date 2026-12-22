@@ -118,21 +118,16 @@ export async function handleGoalCommand(
 ): Promise<{ ok: boolean; message: string }> {
   const parsedGoal = parseGoalCommandArgs(args);
   if (parsedGoal.action === "status") {
-    const learnedMemory = await deps.listChatSessionLearnedMemory(sessionId, 200);
-    return {
-      ok: true,
-      message: formatGoalMemoryList(learnedMemory.items),
-    };
+    return { ok: true, message: formatGoalMemoryList(await readGoalMemory(deps, sessionId)) };
   }
   if (parsedGoal.action === "pause" || parsedGoal.action === "clear") {
-    const learnedMemory = await deps.listChatSessionLearnedMemory(sessionId, 200);
-    const goals = listGoalMemoryItems(learnedMemory.items);
+    const goals = await readGoalMemory(deps, sessionId);
     const targets =
       parsedGoal.action === "pause"
         ? goals.filter((item) => item.status === "active" || item.status === "conflict")
         : goals.filter((item) => item.status !== "disabled");
     for (const item of targets) {
-      await deps.updateChatSessionLearnedMemory(sessionId, item.itemId, { status: "disabled" });
+      await updateGoalMemory(deps, sessionId, item.itemId, { status: "disabled" });
     }
     return {
       ok: true,
@@ -159,12 +154,13 @@ export async function handleGoalCommand(
   let pendingDelegation: Promise<unknown> | undefined;
   try {
     if (parsedGoal.action === "resume") {
-      const learnedMemory = await deps.listChatSessionLearnedMemory(sessionId, 200);
-      const paused = listGoalMemoryItems(learnedMemory.items).find((item) => item.status === "disabled");
+      const paused = (await readGoalMemory(deps, sessionId)).find(
+        (item) => item.status === "disabled" && isGoalCommandMemory(item),
+      );
       if (!paused) {
         return { ok: false, message: "No paused session goal found to resume." };
       }
-      await deps.updateChatSessionLearnedMemory(sessionId, paused.itemId, { status: "active" });
+      await updateGoalMemory(deps, sessionId, paused.itemId, { status: "active" });
       const storedGoal = parseStoredGoalMemory(paused.content);
       objective = storedGoal.objective;
       loopOptions = storedGoal.options ?? {
@@ -186,9 +182,26 @@ export async function handleGoalCommand(
       policyContext,
     });
     pendingDelegation = loop.pendingDelegation;
+    // A goal that stopped early is paused, which is the state `/goal resume` continues from.
+    const nextStep = await storeWholeGoal(
+      deps,
+      sessionId,
+      objective,
+      loopOptions,
+      loop.stopReason === "goal_hit" ? "active" : "disabled",
+    ).then(
+      (remembered) =>
+        remembered && loop.stopReason !== "goal_hit" && !loop.pendingDelegation
+          ? "Use /goal resume to continue the latest paused goal, or /goal clear to clear stored goals."
+          : undefined,
+      (error: unknown) =>
+        loop.stopReason === "goal_hit"
+          ? undefined
+          : `The goal could not be paused for later: ${(error as Error).message}`,
+    );
     return {
       ok: loop.ok,
-      message: formatGoalLoopResult(loop),
+      message: formatGoalLoopResult(loop, nextStep),
     };
   } finally {
     if (pendingDelegation) {
@@ -197,6 +210,44 @@ export async function handleGoalCommand(
       release();
     }
   }
+}
+
+/**
+ * Stores the whole goal under one item. Learned memory keeps only a goal's first sentence and drops its limits, and each
+ * run's own instructions can file it again. False when the goal was not remembered at all.
+ */
+async function storeWholeGoal(
+  deps: ChatGoalCommandDependencies,
+  sessionId: string,
+  objective: string,
+  options: GoalLoopOptions,
+  status: "active" | "disabled",
+): Promise<boolean> {
+  const goals = await readGoalMemory(deps, sessionId);
+  const [stored, ...copies] = goals.filter((item) => remembersObjective(item, objective));
+  if (!stored) return false;
+  for (const copy of copies) {
+    await updateGoalMemory(deps, sessionId, copy.itemId, { status: "superseded" });
+  }
+  await updateGoalMemory(deps, sessionId, stored.itemId, {
+    status,
+    content: serializeGoalMemory(objective, options),
+  });
+  return true;
+}
+
+function remembersObjective(item: LearnedMemoryItemRecord, objective: string): boolean {
+  if (!isGoalCommandMemory(item)) return false;
+  const stored = parseStoredGoalMemory(item.content);
+  const wanted = objective.normalize("NFKC");
+  if (stored.objective === objective || stored.objective === wanted) return true;
+  // Without its limits an item may hold only the first sentence.
+  return !stored.options && /[.!?]$/.test(stored.objective) && wanted.startsWith(`${stored.objective} `);
+}
+
+/** Learned memory also files ordinary sentences that mention a goal; only these came from `/goal`. */
+function isGoalCommandMemory(item: LearnedMemoryItemRecord): boolean {
+  return /^goal:/i.test(item.content);
 }
 
 async function runGoalLoop(
@@ -211,6 +262,7 @@ async function runGoalLoop(
       role: "user",
       sourceRef: "chat-command:/goal",
     });
+    await storeWholeGoal(deps, sessionId, objective, options, "active");
   }
 
   const iterations: GoalLoopIteration[] = [];
@@ -464,7 +516,7 @@ async function estimateDelegationRunCostUsd(
   return roundCurrency(cost);
 }
 
-function formatGoalLoopResult(result: GoalLoopResult): string {
+function formatGoalLoopResult(result: GoalLoopResult, nextStep?: string): string {
   const status =
     result.stopReason === "goal_hit"
       ? "Goal hit"
@@ -490,14 +542,11 @@ function formatGoalLoopResult(result: GoalLoopResult): string {
   if (result.latestOutput) {
     lines.push("", "Latest verifier output:", result.latestOutput.slice(0, 1200));
   }
-  if (result.stopReason !== "goal_hit" && !result.pendingDelegation) {
-    lines.push("", "Use /goal resume to continue the latest paused goal, or /goal clear to clear stored goals.");
-  }
+  if (nextStep) lines.push("", nextStep);
   return lines.join("\n");
 }
 
-function formatGoalMemoryList(items: LearnedMemoryItemRecord[]): string {
-  const goals = listGoalMemoryItems(items);
+function formatGoalMemoryList(goals: LearnedMemoryItemRecord[]): string {
   if (goals.length === 0) {
     return [
       "No session goals recorded.",
@@ -513,8 +562,21 @@ function formatGoalMemoryList(items: LearnedMemoryItemRecord[]): string {
   ].join("\n");
 }
 
-function listGoalMemoryItems(items: LearnedMemoryItemRecord[]): LearnedMemoryItemRecord[] {
+async function readGoalMemory(
+  deps: ChatGoalCommandDependencies,
+  sessionId: string,
+): Promise<LearnedMemoryItemRecord[]> {
+  const { items } = await deps.listChatSessionLearnedMemory(sessionId, 200);
   return items.filter((item) => item.itemType === "goal" && item.status !== "superseded" && item.status !== "dropped");
+}
+
+async function updateGoalMemory(
+  deps: ChatGoalCommandDependencies,
+  sessionId: string,
+  itemId: string,
+  input: Parameters<ChatGoalCommandDependencies["updateChatSessionLearnedMemory"]>[2],
+): Promise<void> {
+  await deps.updateChatSessionLearnedMemory(sessionId, itemId, input);
 }
 
 function stripGoalPrefix(value: string): string {

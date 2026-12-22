@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatGoalCommandDependencies } from "./chat-goal-command.js";
 import { handleGoalCommand } from "./chat-goal-command.js";
+import { ChatLearnedMemoryService } from "./chat-learned-memory-service.js";
 
 describe("handleGoalCommand", () => {
   it("reports stored goals and usage when no goal is stored", async () => {
@@ -90,6 +91,100 @@ describe("handleGoalCommand", () => {
     );
   });
 
+  it.each([
+    ["reaches its iteration limit", qaStep("GOAL_STATUS: fail\nGOAL_REASON: red"), "Iteration cap hit"],
+    ["is blocked", { role: "qa", status: "failed", error: "tests failed", childSessionId: "child-9" }, "Blocked"],
+  ])("lets /goal resume continue a goal that %s", async (_case, step, message) => {
+    const { deps, items, outcome } = depsWithLearnedMemory(["Goal: Older goal"]);
+    const args = "Finish the release. Keep the docs green. --max-iterations 1 --budget-usd 1.5 --surface chat".split(
+      " ",
+    );
+    outcome.mockResolvedValue({ runId: "run-1", steps: [step] });
+
+    for (const attempt of [args, ["resume"]]) {
+      const stopped = await handleGoalCommand(deps, "session-1", attempt);
+      expect(stopped.message).toContain(message);
+      expect(stopped.message).toContain("/goal resume");
+      expect(items.filter((item) => item.status === "disabled").map((item) => item.content)).toEqual([
+        "Goal: Finish the release. Keep the docs green.\nGOAL_OPTIONS: maxIterations=1; budgetUsd=1.5; surface=chat",
+      ]);
+      expect(items.find((item) => item.content === "Goal: Older goal")?.status).toBe("active");
+    }
+
+    outcome.mockResolvedValue({
+      runId: "run-2",
+      steps: [qaStep("GOAL_STATUS: pass\nGOAL_REASON: green")],
+    });
+    const resumed = await handleGoalCommand(deps, "session-1", ["resume"]);
+    expect(resumed.message).toContain("Goal hit: Finish the release. Keep the docs green.");
+    expect(resumed.message).toContain("/ $1.50");
+    expect((await handleGoalCommand(deps, "session-1", ["resume"])).message).toBe(
+      "No paused session goal found to resume.",
+    );
+  });
+
+  it("resumes the goal itself, not a line remembered from its instructions", async () => {
+    const { deps, items, outcome } = depsWithLearnedMemory([]);
+    outcome.mockResolvedValue({ runId: "run-1", steps: [qaStep("GOAL_STATUS: fail")] });
+    await handleGoalCommand(deps, "session-1", ["Finish", "the", "release", "--max-iterations", "1"]);
+    await handleGoalCommand(deps, "session-1", ["pause"]);
+    expect(items.map((item) => item.content)).toContain("Implement the smallest safe change that advances the goal.");
+    const resumed = await handleGoalCommand(deps, "session-1", ["resume"]);
+    expect(resumed.message).toContain("Iteration cap hit: Finish the release");
+  });
+
+  it("does not resume a stopped goal that a later run finished", async () => {
+    const { deps, outcome } = depsWithLearnedMemory([]);
+    const args = ["Finish", "the", "release", "--max-iterations", "1"];
+    outcome.mockResolvedValue({ runId: "run-1", steps: [qaStep("GOAL_STATUS: fail")] });
+    await handleGoalCommand(deps, "session-1", args);
+    outcome.mockResolvedValue({ runId: "run-2", steps: [qaStep("GOAL_STATUS: pass")] });
+    expect((await handleGoalCommand(deps, "session-1", args)).message).toContain("Goal hit");
+    expect((await handleGoalCommand(deps, "session-1", ["resume"])).message).toBe(
+      "No paused session goal found to resume.",
+    );
+  });
+
+  it("keeps the whole goal when it is paused or interrupted during a run", async () => {
+    const { deps, items, outcome } = depsWithLearnedMemory([]);
+    const whole =
+      "Goal: Finish the release. Keep the docs green.\nGOAL_OPTIONS: maxIterations=1; budgetUsd=1.5; surface=code";
+    outcome.mockImplementation(async () => {
+      expect(items.filter((item) => item.status === "active").map((item) => item.content)).toContain(whole);
+      await handleGoalCommand(deps, "session-1", ["pause"]);
+      return { runId: "run-1", steps: [qaStep("GOAL_STATUS: fail")] };
+    });
+    const args = "Finish the release. Keep the docs green. --max-iterations 1 --budget-usd 1.5".split(" ");
+    const stopped = await handleGoalCommand(deps, "session-1", args);
+    expect(stopped.message).toContain("Iteration cap hit");
+    expect(stopped.message).toContain("/goal resume");
+    expect((await handleGoalCommand(deps, "session-1", ["resume"])).message).toContain(
+      "Iteration cap hit: Finish the release. Keep the docs green.",
+    );
+  });
+
+  it("still reports the run when the goal cannot be paused", async () => {
+    const { deps, outcome } = depsWithLearnedMemory([]);
+    outcome.mockResolvedValue({ runId: "run-1", steps: [qaStep("GOAL_STATUS: fail")] });
+    const update = deps.updateChatSessionLearnedMemory;
+    deps.updateChatSessionLearnedMemory = async (sessionId, itemId, input) => {
+      if (input.status === "disabled") throw new Error("database is locked");
+      return update(sessionId, itemId, input);
+    };
+    const stopped = await handleGoalCommand(deps, "session-1", ["Finish", "it", "--max-iterations", "1"]);
+    expect(stopped.message).toContain("Iteration cap hit");
+    expect(stopped.message).toContain("could not be paused");
+    expect(stopped.message).not.toContain("/goal resume");
+  });
+
+  it("does not offer /goal resume for a goal that was not remembered", async () => {
+    const { deps, outcome } = depsWithLearnedMemory([]);
+    outcome.mockResolvedValue({ runId: "run-1", steps: [qaStep("GOAL_STATUS: fail")] });
+    const stopped = await handleGoalCommand(deps, "session-1", ["Is", "it", "done?", "--max-iterations", "1"]);
+    expect(stopped.message).toContain("Iteration cap hit");
+    expect(stopped.message).not.toContain("/goal resume");
+  });
+
   it("admits only one concurrent resume of the same paused goal", async () => {
     const deps = fakeDeps();
     deps.listChatSessionLearnedMemory.mockReturnValue({
@@ -108,7 +203,10 @@ describe("handleGoalCommand", () => {
 
     expect(first.ok).toBe(true);
     expect(second).toEqual({ ok: false, message: expect.stringContaining("already running") });
-    expect(deps.updateChatSessionLearnedMemory).toHaveBeenCalledTimes(1);
+    const reopened = deps.updateChatSessionLearnedMemory.mock.calls.filter(
+      ([, , input]) => JSON.stringify(input) === JSON.stringify({ status: "active" }),
+    );
+    expect(reopened).toHaveLength(1);
     expect(deps.runChatDelegation).toHaveBeenCalledTimes(1);
   });
 
@@ -238,10 +336,7 @@ describe("handleGoalCommand", () => {
     const coderOutput = "Implementation finished.\nGOAL_STATUS: pass";
     deps.runChatDelegation.mockResolvedValueOnce({
       runId: "run-without-qa-verdict",
-      steps: [
-        { ...qaStep(coderOutput, "coder-child"), role: "coder" },
-        qaStep(undefined, "qa-child"),
-      ],
+      steps: [{ ...qaStep(coderOutput, "coder-child"), role: "coder" }, qaStep(undefined, "qa-child")],
       stitchedOutput: coderOutput,
     });
 
@@ -273,6 +368,54 @@ function fakeDeps() {
     runChatDelegation: vi.fn(),
     updateChatSessionLearnedMemory: vi.fn((_, itemId: string, input: unknown) => ({ itemId, ...input })),
   } satisfies ChatGoalCommandDependencies;
+}
+
+/** The real learned-memory service over an in-memory table, fed by each run's objective as delegation does. */
+function depsWithLearnedMemory(seed: string[]) {
+  let clock = 0;
+  const items = seed.map((content, index) => ({ ...goalMemory(`seed-${index}`, content), updatedAt: ++clock }));
+  const change = (itemId: string, fields: object) => {
+    const index = items.findIndex((item) => item.itemId === itemId);
+    items[index] = { ...items[index]!, ...fields, updatedAt: ++clock };
+  };
+  const newestFirst = () => [...items].sort((left, right) => right.updatedAt - left.updatedAt);
+  const service = new ChatLearnedMemoryService({
+    storage: {
+      sessions: { getBySessionId: async () => ({}) },
+      learnedMemory: {
+        listItemsBySession: async () => newestFirst(),
+        listConflictsBySession: async () => [],
+        findActiveByType: async (_session: string, itemType: string) =>
+          newestFirst()
+            .filter((item) => item.itemType === itemType && ["active", "conflict"].includes(item.status))
+            .slice(0, 5),
+        getItem: async (itemId: string) => {
+          const item = items.find((candidate) => candidate.itemId === itemId);
+          return item && { ...item, sessionId: "session-1" };
+        },
+        insertItem: async (input: { itemType: string; content: string; status: string }) => {
+          const item = { ...goalMemory(`item-${items.length}`, input.content, input.status), itemType: input.itemType };
+          items.push({ ...item, updatedAt: ++clock });
+          return item;
+        },
+        updateItemFields: async (itemId: string, fields: object) => change(itemId, fields),
+        updateItemConfidence: async (itemId: string, confidence: number) => change(itemId, { confidence }),
+        appendSource: async () => undefined,
+      },
+    },
+  } as never);
+  const outcome = vi.fn();
+  const deps = {
+    ...fakeDeps(),
+    extractAndPersistLearnedMemory: service.extractAndPersistLearnedMemory.bind(service),
+    listChatSessionLearnedMemory: service.listChatSessionLearnedMemory.bind(service),
+    updateChatSessionLearnedMemory: service.updateChatSessionLearnedMemory.bind(service),
+    runChatDelegation: async (sessionId: string, input: { objective: string }) => {
+      await service.extractAndPersistLearnedMemory(sessionId, input.objective, { role: "user", sourceRef: "run" });
+      return outcome();
+    },
+  } satisfies ChatGoalCommandDependencies;
+  return { deps, items, outcome };
 }
 
 function goalMemory(itemId: string, content: string, status = "active") {

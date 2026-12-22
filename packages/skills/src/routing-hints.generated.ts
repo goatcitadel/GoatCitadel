@@ -73,9 +73,9 @@ export const GENERATED_SKILL_ROUTING_HINTS: Record<string, SkillRoutingHints> = 
       "build a website",
       "website design",
     ],
-    // Activation is a substring match on the prompt, so short or generic words (ux, html, report,
-    // brief, component, dashboard, website, landing, artifact) live in the phrases above instead:
-    // bare, they fire on ordinary engineering prompts ("Linux build", "coverage report", "index.html").
+    // Activation matches whole words in the prompt, so generic words (html, report, brief, component,
+    // dashboard, website, landing, artifact) live in the phrases above instead: bare, they fire on
+    // ordinary engineering prompts ("coverage report", "landing page tests").
     keywords: [
       "impeccable",
       "design",

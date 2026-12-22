@@ -378,6 +378,41 @@ describe("fresh Chat feature skill admission", () => {
     ]);
   });
 
+  it("keeps the matched skills that fit when another match is too large", async () => {
+    const large = await harness("# Reports\n" + "Read source evidence. ".repeat(1_200));
+    const smallDir = await fs.mkdtemp(path.join(os.tmpdir(), "chat-feature-skill-"));
+    roots.push(smallDir);
+    const body = "# Budgets\n\nCheck the totals.\n";
+    await fs.writeFile(path.join(smallDir, "SKILL.md"), body);
+    const small = skillHarness("budgets", smallDir, body);
+    const content = "Can you compare reports and budgets for me?";
+    const [first, second] = [await large.resolveSkills("reports"), await small.resolveSkills("budgets")];
+    const host: ChatFeatureAdmissionHost = {
+      ...large.host,
+      getModelContextWindow: () => 131_072,
+      resolveSkills: async () => ({
+        ...first,
+        selected: [...first.selected, ...second.selected],
+        reasons: { ...first.reasons, ...second.reasons },
+      }),
+      listCallable: async () => [...large.catalog, ...small.catalog],
+      listLifecycle: async () => [large.lifecycle, small.lifecycle],
+      listLoadedSkills: async () => [
+        ...(await large.host.listLoadedSkills()),
+        ...(await small.host.listLoadedSkills()),
+      ],
+    };
+    const binding = await resolveChatFeatureAdmission(host, {
+      ...request("partial"),
+      admission: { ...admission("partial"), admittedRequest: { content } },
+      content,
+    });
+    const selected = binding?.references.selectedSkills;
+    expect(first.selected).toHaveLength(1);
+    expect(selected?.activatedSkills.map((skill) => skill.skillId)).toEqual(["bundled:budgets"]);
+    expect(selected?.trustedSkills.map((skill) => skill.skillId)).toEqual(["bundled:budgets"]);
+  });
+
   it("does not admit governed skills from quoted evidence in a skill capture draft", async () => {
     const h = await harness("# Reports\n" + "Read source evidence. ".repeat(1_200));
     const evidence = "Use @skill reports to summarize the supplied reports.";
