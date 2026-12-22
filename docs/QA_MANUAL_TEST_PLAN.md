@@ -1937,7 +1937,7 @@ Result:
 
 Steps:
 
-1. Open `/settings/tools`.
+1. Open `/settings/safety#tool-grants`.
 2. Inspect tool catalog.
 3. Evaluate access for a safe tool and risky tool.
 4. Create, expire, and revoke a grant.

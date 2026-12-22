@@ -29,12 +29,16 @@ const PAGE_SIZE = 48;
 const fieldClass = "mt-1 block min-h-11 w-full rounded-md border border-line-control bg-canvas px-2 text-sm text-fg";
 const OWNER_LINKS: Record<string, string> = {
   "Settings / Permissions": "/settings/safety#permission-profile",
-  "Settings / Tools": "/settings/safety#approval-mode",
+  "Settings / Tools": "/settings/safety#tool-grants",
   "Settings / MCP": "/capabilities/connectors/advanced#mcp-servers",
   "Library / Candidates and mesh": "/library?shell=cockpit",
   "Capabilities / Skills": "/capabilities/skills?shell=cockpit",
   "Ops / Approvals": "/inbox?view=history&shell=cockpit",
 };
+
+/** The Tools section Classic names is three tabs here; grants and the tool catalog are on Tool rules. */
+const ownerLabel = (owner: string | undefined) =>
+  owner === "Settings / Tools" ? "Settings / Tool rules" : (owner ?? "");
 
 export function TrustPolicySettings() {
   const { navigate } = useCockpitRoute();
@@ -179,7 +183,7 @@ export function TrustPolicySettings() {
                   >
                     <span className="block break-words text-sm font-medium text-fg">{row.label}</span>
                     <span className="mt-1 block text-xs text-fg-secondary">
-                      {labelForKind(row.kind)} · {labelForTrustPolicyStatus(row.status)} · {row.owner}
+                      {labelForKind(row.kind)} · {labelForTrustPolicyStatus(row.status)} · {ownerLabel(row.owner)}
                     </span>
                     <span className="mt-1 block break-words text-xs text-fg-muted">
                       {row.blockers?.[0] ?? row.actionNeeded}
@@ -224,7 +228,7 @@ export function TrustPolicySettings() {
                   navigate(ownerHref);
                 }}
               >
-                Open {selected.owner}
+                Open {ownerLabel(selected.owner)}
               </a>
             ) : null}
           </>

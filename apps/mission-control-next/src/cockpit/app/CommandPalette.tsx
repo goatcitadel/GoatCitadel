@@ -150,8 +150,12 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const destinations = [...DESTINATIONS, ...(query.trim() ? TAB_DESTINATIONS : [])].filter((entry) =>
     matches(`Go to ${entry.label} ${entry.terms}`),
   );
-  const settingsMatches = settingsSearchEntries(SETTINGS, needle).filter((entry) =>
-    matches(`settings ${entry.label} ${entry.searchTerms}`),
+  // "settings tools" also means the setting "tools", as in the Settings search box: the words need not follow each other.
+  const settingsNeedle = needle.replace(/^settings /u, "");
+  const settingsMatches = settingsSearchEntries(SETTINGS, needle).filter(
+    (entry) =>
+      matches(`settings ${entry.label} ${entry.searchTerms}`) ||
+      normalizeForMatch(`${entry.label} ${entry.searchTerms}`).includes(settingsNeedle),
   );
   const commandMatches = matches("New chat conversation") || matches("Choose default model provider models switch");
   const themeOptions = otherThemeOptions(themePreference).filter(

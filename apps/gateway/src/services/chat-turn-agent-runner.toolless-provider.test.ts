@@ -133,7 +133,7 @@ describe("ChatTurnAgentRunner file requests on a text-only provider", () => {
     expect(result.assistantContent).toContain(
       "No file was created: this workspace's tool policy turns off file writes (fs.write)",
     );
-    expect(result.assistantContent).toContain("Settings › Tools › Global filesystem tool access");
+    expect(result.assistantContent).toContain("Settings › Safety › Errands and files › Global filesystem tool access");
     expect(result.assistantContent).toContain(decline);
     expect(result.assistantContent).not.toContain("There is no successful artifact result");
   });

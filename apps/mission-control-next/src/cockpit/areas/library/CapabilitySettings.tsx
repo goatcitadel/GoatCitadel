@@ -24,7 +24,7 @@ function CapabilityOwnerLink({ item }: { item: CapabilityCatalogEntry }) {
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
   const { navigate } = useCockpitRoute();
   if (item.kind === "tool") {
-    const href = "/settings/safety?shell=cockpit#approval-mode";
+    const href = "/settings/safety?shell=cockpit#tool-grants";
     return (
       <a
         href={href}

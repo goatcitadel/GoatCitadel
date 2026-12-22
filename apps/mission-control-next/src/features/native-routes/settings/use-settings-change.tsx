@@ -18,6 +18,8 @@ type PendingChange = {
   message: string;
   error?: string;
   plan?: ChangePlanRecord;
+  /** The Gateway completed the change, but the saved settings have not confirmed it. */
+  planCompleted?: boolean;
 };
 // Settings compatibility saves create plans in the Gateway's installation workspace.
 // Retain their identities for this app session; never persist credentials or draft input.
@@ -134,6 +136,7 @@ export function useSettingsChange<T, R extends SettingsAcknowledgement = Runtime
     const pending = changes.get(key);
     if (!pending || activeReads.has(key)) return false;
     activeReads.add(key);
+    let planCompleted = false;
     try {
       const plan = await fetchChangePlan(pending.receipt.planId, {
         workspaceId: "default",
@@ -171,6 +174,7 @@ export function useSettingsChange<T, R extends SettingsAcknowledgement = Runtime
         message: completed(plan.status) ? (plan.result?.summary ?? plan.summary) : plan.summary,
       };
       if (completed(plan.status)) {
+        planCompleted = true;
         const settings = owner.read
           ? await owner.read(pending.submitted as T)
           : ((await fetchSettings()) as unknown as R);
@@ -201,6 +205,7 @@ export function useSettingsChange<T, R extends SettingsAcknowledgement = Runtime
         publish(key, {
           ...pending,
           error: error instanceof Error ? error.message : "Change status unavailable. Your draft is preserved.",
+          ...(planCompleted ? { planCompleted } : {}),
         });
       return false;
     } finally {
@@ -226,6 +231,12 @@ export function useSettingsChange<T, R extends SettingsAcknowledgement = Runtime
       savesInFlight.add(options.key);
       for (const listener of listeners) listener();
       return true;
+    },
+    /** Stops holding a completed change once its owner has read that the setting moved on after it. */
+    release: (planId: string) => {
+      const held = changes.get(options.key);
+      if (held?.blocking && held.planCompleted && held.receipt.planId === planId)
+        publish(options.key, { ...held, blocking: false });
     },
     endSave: () => {
       savesInFlight.delete(options.key);
