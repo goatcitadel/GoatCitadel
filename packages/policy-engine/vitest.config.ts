@@ -18,6 +18,7 @@ const sqliteSuites = [
   "src/firecrawl-endpoint.test.ts",
   "src/mcp-named-policy.test.ts",
   "src/mesh-named-policy.test.ts",
+  "src/native-runtime-admission.test.ts",
   "src/own-delivery.test.ts",
   "src/tool-group-policy.test.ts",
 ];
