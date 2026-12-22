@@ -146,12 +146,17 @@ export class DelegatedWorkResultService {
       return;
     }
     if (request.toolName === "git.add") {
+      const cwd = request.args?.cwd;
+      if (typeof cwd !== "string" || !cwd.trim()) {
+        throw new Error("Delegated tool git.add requires a server-resolved cwd inside scope.");
+      }
+      assertResolvedPathWithinDelegatedScope(scope, cwd);
       const rawPaths = Array.isArray(request.args?.paths) ? request.args.paths : ["."];
       for (const raw of rawPaths) {
         if (typeof raw !== "string" || !raw.trim()) {
           throw new Error("Delegated git.add paths must be non-empty strings.");
         }
-        assertResolvedPathWithinDelegatedScope(scope, raw);
+        assertResolvedPathWithinDelegatedScope(scope, path.resolve(cwd, raw));
       }
       return;
     }
@@ -161,7 +166,10 @@ export class DelegatedWorkResultService {
       if (typeof raw !== "string" || !raw.trim()) {
         throw new Error(`Delegated tool ${request.toolName} requires a server-resolved ${key} inside scope.`);
       }
-      assertResolvedPathWithinDelegatedScope(scope, raw);
+      // Git resolves a relative worktree path from the folder it runs in, so check that same target.
+      const base = request.toolName.startsWith("git.worktree.") ? request.args?.cwd : undefined;
+      const target = key === "path" && typeof base === "string" && base.trim() ? path.resolve(base, raw) : raw;
+      assertResolvedPathWithinDelegatedScope(scope, target);
     }
   }
 
@@ -732,9 +740,10 @@ function delegatedToolPathKeys(toolName: string): string[] {
     case "code.search_files":
     case "fs.write":
     case "fs.delete":
+      return ["path"];
     case "git.worktree.create":
     case "git.worktree.remove":
-      return ["path"];
+      return ["path", "cwd"];
     case "fs.copy":
       return ["from", "to"];
     case "fs.move":
@@ -744,6 +753,11 @@ function delegatedToolPathKeys(toolName: string): string[] {
     case "tests.run":
     case "lint.run":
     case "build.run":
+    case "git.status":
+    case "git.diff":
+    case "git.commit":
+    case "git.branch.create":
+    case "git.branch.switch":
       return ["cwd"];
     default:
       return [];
