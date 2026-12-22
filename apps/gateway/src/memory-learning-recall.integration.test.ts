@@ -406,6 +406,57 @@ it("promotes through the public API, recalls after restart, corrects and forgets
     });
     expect(reworded.statusCode, reworded.body).toBe(200);
     expect(reworded.json<{ next: MemoryLearningRecord }>().next.claim?.value).toBe("German");
+
+    // A suggestion whose stored claim can't be read is refused when made, and blocked, not fatal, when already stored.
+    const elsewhere = {
+      identity: {
+        subject: "operator",
+        predicate: "reply length",
+        scope: { kind: "workspace", id: other.workspaceId },
+        cardinality: "scalar",
+      },
+      value: "short",
+    };
+    const healthy = await capture("healthy", "Remember that I prefer dark mode.");
+    for (const [index, claim] of [{}, "text", elsewhere].entries()) {
+      const refused = await app.inject({
+        method: "POST",
+        url: "/api/v1/memory/trace-candidates",
+        headers,
+        payload: {
+          workspaceId: workspace.workspaceId,
+          sourceText: "The operator asked for short replies.",
+          proposedInsight: `Prefer short replies ${index}.`,
+          metadata: { memoryIntent: "explicit_save", claim },
+        },
+      });
+      expect(refused.statusCode, refused.body).toBe(400);
+
+      const damaged = (await capture(`damaged-${index}`, `Remember that my favourite number is ${index}.`))!;
+      await store.gatewaySql
+        .prepare("UPDATE memory_trace_candidates SET metadata_json = @metadata WHERE candidate_id = @id")
+        .run({ metadata: JSON.stringify({ ...damaged.metadata, claim }), id: damaged.candidateId });
+      const listed = await app.inject({
+        method: "GET",
+        url: `/api/v1/memory/trace-candidates?workspaceId=${workspace.workspaceId}&status=proposed`,
+        headers,
+      });
+      expect(listed.statusCode, listed.body).toBe(200);
+      const { items } = listed.json<{ items: TraceMemoryCandidateRecord[] }>();
+      expect(items.map((item) => item.candidateId)).toContain(healthy!.candidateId);
+      const shown = items.find((item) => item.candidateId === damaged.candidateId)!;
+      expect(shown.promotionEligibility).toEqual({ allowed: false, reason: expect.stringContaining("Reject it") });
+      const saved = await save(shown, { kind: "new" });
+      expect(saved.statusCode, saved.body).toBe(409);
+      expect(saved.body).toContain("Reject it");
+      const rejected = await app.inject({
+        method: "POST",
+        url: `/api/v1/memory/trace-candidates/${shown.candidateId}/reject`,
+        headers,
+        payload: { workspaceId: workspace.workspaceId, expectedReviewHash: shown.reviewHash },
+      });
+      expect(rejected.statusCode, rejected.body).toBe(200);
+    }
   } finally {
     await app.close();
     await store.close();

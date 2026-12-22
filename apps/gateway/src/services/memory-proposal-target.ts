@@ -17,10 +17,22 @@ export interface ReplacementTarget {
 
 const NATURAL_INTENTS: ReadonlySet<unknown> = new Set(["explicit_save", "correction", "inferred_candidate"]);
 const WHICH_LESSON = "Which saved preference should this replace? Choose one, or save this as a new lesson.";
+const UNREADABLE = "This suggestion is damaged and can't be saved. Reject it, then say the preference again in Chat.";
 
 /** True for a suggestion made from the operator's own words, the only kind that can take over a saved lesson here. */
 export function isNaturalMemoryIntent(value: unknown): boolean {
   return NATURAL_INTENTS.has(value);
+}
+
+/** True when a suggestion from the operator's words says what it answers in a form that can't be used here. */
+export function hasUnreadableClaim(workspaceId: string, metadata: TraceMemoryCandidateRecord["metadata"]): boolean {
+  if (!metadata?.claim || !isNaturalMemoryIntent(metadata.memoryIntent)) return false;
+  try {
+    memoryClaimKey(workspaceId, metadata.claim as MemoryClaim);
+    return false;
+  } catch {
+    return true;
+  }
 }
 
 /**
@@ -32,6 +44,9 @@ export async function withReplacementChoice(
   learnings: Learnings | undefined,
 ): Promise<TraceMemoryCandidateRecord> {
   if (candidate.status !== "proposed" || !isNaturalMemoryIntent(candidate.metadata?.memoryIntent)) return candidate;
+  // One damaged suggestion must not keep the others from being listed.
+  if (hasUnreadableClaim(candidate.workspaceId, candidate.metadata))
+    return { ...candidate, promotionEligibility: { allowed: false, reason: UNREADABLE } };
   const matches = await savedAnswers(candidate, learnings);
   const [only] = matches;
   if (matches.length === 1 && only?.sourceHash) {
@@ -48,6 +63,7 @@ export async function resolveReplacementTarget(
   resolution: TraceMemoryCandidateResolution | undefined,
   learnings: Learnings | undefined,
 ): Promise<ReplacementTarget | undefined> {
+  if (hasUnreadableClaim(candidate.workspaceId, candidate.metadata)) throw new ConflictError({ message: UNREADABLE });
   if (resolution?.kind === "replace") return await requireChosenLesson(candidate, resolution, learnings);
   if (!resolution && candidate.metadata?.memoryIntent === "correction") return requireRecordedTarget(candidate);
   const [saved] = await savedAnswers(candidate, learnings);

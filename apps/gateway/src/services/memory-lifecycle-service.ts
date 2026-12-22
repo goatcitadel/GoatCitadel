@@ -118,7 +118,7 @@ import {
   type BrowserContentGuardResult,
 } from "@goatcitadel/contracts";
 import type { AsyncGatewaySqlRepository, AsyncStorage } from "@goatcitadel/storage";
-import { normalizeMemoryClaim } from "@goatcitadel/contracts";
+import { normalizeMemoryClaim, type MemoryClaim } from "@goatcitadel/contracts";
 import type { MemorySourceInput } from "@goatcitadel/memory-core";
 import { logger } from "@goatcitadel/gateway-core";
 import { claimForRewordedLesson, identifyReviewMemoryProperty } from "./memory-intent-service.js";
@@ -160,6 +160,7 @@ import { buildMemoryActionLedgerEntry } from "./memory-action-ledger.js";
 import { MemoryWriteGateService } from "./memory-write-gate-service.js";
 import { matchesMemoryWorkspaceScope } from "./memory-lifecycle-policy.js";
 import {
+  hasUnreadableClaim,
   isNaturalMemoryIntent,
   resolveReplacementTarget,
   withReplacementChoice,
@@ -3512,6 +3513,8 @@ export class MemoryLifecycleService {
     });
     await this.assertTraceCandidateContentAllowed(contentForGuard, input.workspaceId);
     const workspaceId = normalizeStructuredWorkspaceId(input.workspaceId);
+    if (hasUnreadableClaim(workspaceId, input.metadata))
+      throw new ValidationError({ field: "metadata.claim", message: "This suggestion's memory claim is not valid." });
     const candidateType = normalizeTraceCandidateType(input.candidateType);
     const dedupeKey = buildTraceMemoryCandidateDedupeKey({
       workspaceId,
@@ -3880,12 +3883,12 @@ export class MemoryLifecycleService {
       await this.requireCurrentQueuedSource(current, "promote");
       const intentKind = current.metadata?.memoryIntent;
       const isNaturalIntent = isNaturalMemoryIntent(intentKind);
-      let naturalClaim =
-        isNaturalIntent && current.metadata?.claim ? normalizeMemoryClaim(current.metadata.claim as never) : undefined;
+      let naturalClaim: MemoryClaim | undefined;
       let supersedeTarget: ReplacementTarget | undefined;
       if (isNaturalIntent) {
         await this.requireCurrentNaturalSource(current);
         supersedeTarget = await resolveReplacementTarget(current, review?.resolution, this.deps.learnings);
+        if (current.metadata?.claim) naturalClaim = normalizeMemoryClaim(current.metadata.claim as MemoryClaim);
       } else if (review?.resolution) {
         throw new ValidationError({ message: "This proposal does not replace a saved lesson you choose." });
       }
