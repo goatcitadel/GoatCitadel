@@ -263,6 +263,7 @@ describe("gateway service host guard", () => {
         | "chatDelegationSteps"
         | "chatSessionMeta"
         | "chatSessionLifecycles"
+        | "chatSessionProjects"
         | "chatTurnTraces"
         | "durableRuns"
         | "durableChildWatchers"

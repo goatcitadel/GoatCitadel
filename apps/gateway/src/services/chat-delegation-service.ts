@@ -53,6 +53,12 @@ import {
   buildStableDelegationTurnIdentity,
   type DelegationTurnIdentity,
 } from "./chat-delegation-identity.js";
+import { CONFIRMED_DELEGATION_WORKFLOW } from "./chat-confirmed-delegation-service.js";
+import {
+  buildOperatorDelegationRunId,
+  isOperatorDelegationRunId,
+  type DelegationParentRequest,
+} from "./chat-delegation-parent.js";
 import { CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE } from "./chat-durable-fanout-service.js";
 import { buildDeterministicAgentDurableRunId } from "./chat-turn-entry-service.js";
 import type { ChildTimeoutLateSettleEvent } from "./subagent-budget-enforcer.js";
@@ -709,6 +715,8 @@ export interface ChatDelegationServiceHost {
     role: string;
     status?: ChatDelegationStepRecord["status"];
   }): Promise<void>;
+  /** The durable turn an ordinary delegation runs under when its request names none. */
+  resolveOperatorDelegationParent?(input: DelegationParentRequest): Promise<string | undefined>;
   validateReadOnlyExplorerParent?(input: {
     sessionId: string;
     policyRunId: string;
@@ -1175,11 +1183,16 @@ export class ChatDelegationService {
 
   public async runChatDelegation(
     sessionId: string,
-    input: ChatDelegateRequest,
+    request: ChatDelegateRequest,
     callbacks?: ChatDelegationProgressCallbacks,
     options: ChatDelegationRunOptions = {},
   ): Promise<ChatDelegateResponse> {
     const deps = this.deps;
+    const operatorParentRunId =
+      request.executionProfile === "read_only_explorer" || options.persistedResume || options.workflowTemplate
+        ? undefined
+        : await deps.resolveOperatorDelegationParent?.({ ...request, sessionId });
+    const input = operatorParentRunId ? { ...request, policyRunId: operatorParentRunId } : request;
     const stablePolicyRunId = input.policyRunId?.trim();
     await deps.assertChatDelegationAllowed?.(sessionId, stablePolicyRunId);
     const objective = input.objective.trim();
@@ -1286,23 +1299,27 @@ export class ChatDelegationService {
           workflowTemplate,
           executionPlanId: options.executionPlanId,
         })
-      : await findStableParentDelegationRun(deps, {
-          sessionId,
-          policyRunId: input.policyRunId,
-          objective,
-          mode,
-          roles,
-          workflowTemplate,
-          executionPlanId: options.executionPlanId,
-        });
+      : operatorParentRunId
+        ? undefined
+        : await findStableParentDelegationRun(deps, {
+            sessionId,
+            policyRunId: input.policyRunId,
+            objective,
+            mode,
+            roles,
+            workflowTemplate,
+            executionPlanId: options.executionPlanId,
+          });
     let repairStableParentBeforeDispatch = false;
     const runId =
       stableParentRun?.runId ??
-      (stablePolicyRunId
-        ? stableRunKey
-          ? buildStableDelegationId("delegation-run", sessionId, stablePolicyRunId, stableRunKey)
-          : buildStableDelegationId("delegation-run", sessionId, stablePolicyRunId)
-        : randomUUID());
+      (operatorParentRunId
+        ? buildOperatorDelegationRunId(sessionId, operatorParentRunId, randomUUID())
+        : stablePolicyRunId
+          ? stableRunKey
+            ? buildStableDelegationId("delegation-run", sessionId, stablePolicyRunId, stableRunKey)
+            : buildStableDelegationId("delegation-run", sessionId, stablePolicyRunId)
+          : randomUUID());
     const stepRepository = deps.storage.chatDelegationSteps;
     let existingSteps = stableParentRun ? await stepRepository.listByRun(runId) : [];
     const normalizedRequestedSteps = stablePolicyRunId
@@ -1869,6 +1886,7 @@ export class ChatDelegationService {
           parentDelegationStepId: step.stepId,
           sharedContext: dependencyContext,
           readOnlyExplorer: explorerProfile,
+          reportsWorkResult: Boolean(delegatedScope),
         });
         for (const dependency of dependencyContext) {
           if (!dependency.withheld) {
@@ -1946,7 +1964,9 @@ export class ChatDelegationService {
         const liveAdmittedChild =
           !explorerProfile &&
           !options.admittedProfile &&
-          (!workflowTemplate || workflowTemplate === CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE);
+          (!workflowTemplate ||
+            workflowTemplate === CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE ||
+            workflowTemplate === CONFIRMED_DELEGATION_WORKFLOW);
         let locallyAdmittedStep: ChatDelegationStepRecord | undefined;
         const bindChildDurableRun = async (durableRunId: string, atomic = false): Promise<ChatDelegationStepRecord> => {
           let bound: ChatDelegationStepRecord;
@@ -4077,11 +4097,15 @@ async function findStableParentDelegationRun(
       parentRunId,
       limit: 100,
     })
-  ).filter((run) => run.sessionId === input.sessionId && run.parentRunId === parentRunId);
+  ).filter(
+    (run) =>
+      run.sessionId === input.sessionId && run.parentRunId === parentRunId && !isOperatorDelegationRunId(run.runId),
+  );
   if (candidates.length === 0) {
     return undefined;
   }
-  // A durable parent run owns exactly one persisted delegation plan. Pick an
+  // Apart from operator-started delegations, which are independent of it, a
+  // durable parent run owns exactly one persisted delegation plan. Pick an
   // exact candidate when present, but deliberately retain an incompatible
   // candidate long enough to fail closed below. Otherwise a caller could
   // change a normal delegation into a filesystem explorer and cause scope
@@ -4478,6 +4502,8 @@ export interface BuildSubagentTaskFirstMessageInput {
   /** Screened by `screenDelegatedDependencyOutputs`; rendered as fenced data, not instructions. */
   sharedContext: DelegatedDependencyOutput[];
   readOnlyExplorer?: boolean;
+  /** The step has a verified filesystem scope, so it completes only through submit_work_result. */
+  reportsWorkResult?: boolean;
 }
 
 /** A completed dependency step's output, screened before a dependent child sees it. */
@@ -4560,6 +4586,12 @@ export function buildSubagentTaskFirstMessage(input: BuildSubagentTaskFirstMessa
           "Do not write files, run shell commands, use browser, MCP, network, or delegate further.",
           "Return Answer, Evidence, Searched scope, and Gaps; state partial results explicitly.",
           "Request additional paths only through the existing scope-expansion work-result envelope.",
+          "",
+        ]
+      : []),
+    ...(input.reportsWorkResult
+      ? [
+          "Finish by calling the submit_work_result tool exactly once, then give your role output. The step counts as failed without that call. Use disposition completed, a short summary, every file you changed in changedFiles (an empty list if none) and evidenceRefs (may be empty); use disposition blocked when you could not finish.",
           "",
         ]
       : []),

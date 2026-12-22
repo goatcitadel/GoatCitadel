@@ -1,5 +1,6 @@
 import { applySettingsRuntimeCandidate } from "./gateway/settings-runtime-candidate.js";
-import { readRealGitTopLevel } from "./chat-delegation-git-scope.js";
+import { readDelegationProjectRepository } from "./chat-delegation-git-scope.js";
+import { resolveOperatorDelegationParent } from "./chat-delegation-parent.js";
 import { cleanupSilentHeartbeatTurn } from "./heartbeat-silent-turn-cleanup.js";
 import {
   readConsolidationChatScope,
@@ -2728,6 +2729,7 @@ export class GatewayService {
           // delegation outcome stands.
         }
       },
+      resolveOperatorDelegationParent: async (input) => await resolveOperatorDelegationParent(this.storage, input),
       validateReadOnlyExplorerParent: async ({ sessionId, policyRunId }) => {
         const sessionMeta = await this.storage.chatSessionMeta.get(sessionId);
         if (!sessionMeta) {
@@ -12340,26 +12342,15 @@ export class GatewayService {
         ? path.resolve(this.config.rootDir, workbench.worktreePath.replace(/^\.\//, ""))
         : undefined;
     const optionalScope = !current && !worktreePath;
-    let projectPath: string;
-    try {
-      projectPath = fsSync.realpathSync(configuredProjectPath);
-    } catch (error) {
-      if (!optionalScope || (error as NodeJS.ErrnoException)?.code !== "ENOENT") {
-        throw error;
-      }
-      assertWritePathInJail(configuredProjectPath, this.config.toolPolicy.sandbox.writeJailRoots);
-      return undefined;
-    }
-    const sourceRepoRoot = readRealGitTopLevel(projectPath, optionalScope);
-    if (!sourceRepoRoot) {
-      assertWritePathInJail(projectPath, this.config.toolPolicy.sandbox.writeJailRoots);
-      return undefined;
-    }
+    const { writeJailRoots } = this.config.toolPolicy.sandbox;
+    const repository = readDelegationProjectRepository(configuredProjectPath, optionalScope, writeJailRoots);
+    if (!repository) return undefined;
+    const { projectPath, sourceRepoRoot } = repository;
     const sourceScope = path.relative(sourceRepoRoot, projectPath).replaceAll("\\", "/") || ".";
     const rootPath = fsSync.realpathSync(worktreePath ?? sourceRepoRoot);
     const scopedTarget = sourceScope === "." ? rootPath : path.resolve(rootPath, sourceScope);
-    assertWritePathInJail(rootPath, this.config.toolPolicy.sandbox.writeJailRoots);
-    assertWritePathInJail(scopedTarget, this.config.toolPolicy.sandbox.writeJailRoots);
+    assertWritePathInJail(rootPath, writeJailRoots);
+    assertWritePathInJail(scopedTarget, writeJailRoots);
     const sameRoot = current && path.resolve(current.rootPath).toLowerCase() === path.resolve(rootPath).toLowerCase();
     return buildDelegatedFilesystemScopeControl({
       rootPath,
