@@ -6,6 +6,7 @@ import path from "node:path";
 import type { CDPSession } from "playwright";
 import sharp from "sharp";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { finishBrowserCleanup } from "./browser-cleanup.test-support.js";
 import { launchErrandBrowser, type ErrandBrowser } from "./errand-browser.js";
 import {
   ErrandOverlayError,
@@ -54,14 +55,10 @@ describe("errand overlay", () => {
   });
 
   afterEach(async () => {
-    for (const browser of openBrowsers.splice(0)) {
-      await browser.close().catch(() => undefined);
-    }
-    for (const dir of profileDirs.splice(0)) {
-      // Chromium can write to the profile after close() resolves. On Node 22, rmSync retries only the final rmdir, so a
-      // late file fails every retry; the async rm deletes the contents again each time.
-      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    }
+    await finishBrowserCleanup(
+      openBrowsers.splice(0).map((browser) => browser.close()),
+      profileDirs.splice(0),
+    );
   });
 
   async function openErrand(): Promise<{ browser: ErrandBrowser; events: ErrandOverlayEvent[] }> {

@@ -140,42 +140,72 @@ public sealed class LauncherService
         startInfo.Environment.Remove("GOATCITADEL_WINDOWS_ERRAND_BRIDGE");
         if (requestedArgs.FirstOrDefault() == "launch" && DesktopErrandLaunchValue is { } bridge)
             startInfo.Environment["GOATCITADEL_WINDOWS_ERRAND_BRIDGE"] = bridge;
+        if (OperatingSystem.IsWindows() && requestedArgs.FirstOrDefault() == "status")
+        {
+            var result = await LauncherProbeJob.RunAsync(startInfo, cancellationToken);
+            return LauncherOutput(result.ExitCode, result.Stdout, result.Stderr);
+        }
+
         using var process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start GoatCitadel launcher.");
-        string stdoutValue;
-        string stderrValue;
+        // Keep draining both pipes if the caller cancels. A descendant can hold a pipe open after cmd exits.
+        var stdout = process.StandardOutput.ReadToEndAsync();
+        var stderr = process.StandardError.ReadToEndAsync();
+        var completed = Task.WhenAll(process.WaitForExitAsync(), stdout, stderr);
         try
         {
-            var stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
-            var stderr = process.StandardError.ReadToEndAsync(cancellationToken);
-            await process.WaitForExitAsync(cancellationToken);
-            stdoutValue = (await stdout).Trim();
-            stderrValue = (await stderr).Trim();
+            await completed.WaitAsync(cancellationToken);
         }
-        catch
+        catch (Exception error)
         {
-            // A cancelled or timed-out call must not leave the launcher (and the bundled node.exe it holds) running.
-            KillProcessTree(process);
+            // A cancelled status token must not cancel our wait for termination or change the original error.
+            await TerminateLauncherAsync(process, completed, error);
             throw;
         }
 
-        if (process.ExitCode != 0)
+        return LauncherOutput(process.ExitCode, await stdout, await stderr);
+    }
+
+    private static string LauncherOutput(int exitCode, string stdout, string stderr)
+    {
+        var stdoutValue = stdout.Trim();
+        if (exitCode != 0)
         {
+            var stderrValue = stderr.Trim();
             var detail = string.IsNullOrWhiteSpace(stderrValue) ? stdoutValue : stderrValue;
-            throw new InvalidOperationException($"GoatCitadel launcher exited with {process.ExitCode}: {detail}");
+            throw new InvalidOperationException($"GoatCitadel launcher exited with {exitCode}: {detail}");
         }
 
         return stdoutValue;
     }
 
-    private static void KillProcessTree(Process process)
+    private static async Task TerminateLauncherAsync(Process process, Task completed, Exception original)
     {
         try
         {
             if (!process.HasExited) process.Kill(entireProcessTree: true);
         }
-        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception or AggregateException)
         {
-            // The process already exited or cannot be signalled; nothing more to clean up.
+            // The process can exit between HasExited and Kill. Check completion in either case.
+            Trace.TraceWarning("Launcher tree termination reported {0}.", error.GetType().Name);
+        }
+
+        await ObserveLauncherCleanupAsync(completed, original);
+    }
+
+    internal static async Task ObserveLauncherCleanupAsync(Task completed, Exception original)
+    {
+        using var stopTimer = new CancellationTokenSource();
+        var timeout = Task.Delay(TimeSpan.FromSeconds(5), stopTimer.Token);
+        var finished = await Task.WhenAny(completed, timeout);
+        await stopTimer.CancelAsync();
+        var failure = finished != completed ? nameof(TimeoutException)
+            : completed.Exception?.InnerException?.GetType().Name
+                ?? (completed.IsCanceled ? nameof(TaskCanceledException) : null);
+        if (failure is not null)
+        {
+            original.Data["LauncherCleanup"] = failure;
+            Trace.TraceWarning("Launcher exit and pipe closure were not confirmed ({0}).", failure);
         }
     }
 

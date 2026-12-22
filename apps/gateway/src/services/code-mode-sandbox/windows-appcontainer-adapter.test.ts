@@ -6,6 +6,7 @@ import type { CodeModeSandboxConfig } from "../../config.js";
 import {
   APPCONTAINER_PROFILE_NAME_MAX_LENGTH,
   buildAppContainerProfileName,
+  removeTimedOutCanaryProfile,
   WindowsAppContainerSandboxAdapter,
 } from "./windows-appcontainer-adapter.js";
 
@@ -16,6 +17,12 @@ afterEach(async () => {
 });
 
 describe("WindowsAppContainerSandboxAdapter", () => {
+  it("rejects ordinary run IDs and arbitrary profile names before launching cleanup", async () => {
+    for (const runId of ["code-run-example", "GoatCitadel.CodeMode.demo", "canary-not-a-uuid"]) {
+      await expect(removeTimedOutCanaryProfile("unused", runId)).rejects.toThrow("Expected a unique canary run ID");
+    }
+  });
+
   it("reports missing PowerShell and unsupported Windows releases as fail-closed probe checks", async () => {
     const root = await createTempRoot();
     const adapter = new WindowsAppContainerSandboxAdapter({
@@ -47,7 +54,7 @@ describe("WindowsAppContainerSandboxAdapter", () => {
     const adapter = new WindowsAppContainerSandboxAdapter({
       platform: "win32",
       osRelease: "10.0.22631",
-      resolveCommand: (command) => (command === "pwsh.exe" ? "C:\\Program Files\\PowerShell\\7\\pwsh.exe" : undefined),
+      resolveCommand: (command) => (command === "powershell.exe" ? "powershell.exe" : undefined),
     });
 
     const metadata = adapter.probe(baseConfig());
@@ -76,7 +83,7 @@ describe("WindowsAppContainerSandboxAdapter", () => {
     const launch = await adapter.prepareLaunch(launchInput(root));
     expect(launch).toMatchObject({
       transport: "stdio_jsonrpc",
-      executable: "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+      executable: "powershell.exe",
       cwd: path.join(root, "run"),
       advisoryUnsandboxed: false,
     });
@@ -93,6 +100,21 @@ describe("WindowsAppContainerSandboxAdapter", () => {
     expect(launcher).toContain("GrantFileAccess(nodePath, sid");
     expect(launcher).toContain("GrantFileAccess(harnessPath, sid");
     await expect(fs.stat(path.join(root, "run", "code-mode-harness.mjs"))).resolves.toBeTruthy();
+  });
+
+  it("fails closed on a host with only PowerShell 7", async () => {
+    const adapter = new WindowsAppContainerSandboxAdapter({
+      platform: "win32",
+      osRelease: "10.0.22631",
+      resolveCommand: (command) => (command === "pwsh.exe" ? "pwsh.exe" : undefined),
+    });
+    expect(adapter.probe(baseConfig())).toMatchObject({
+      available: false,
+      checksFailed: expect.arrayContaining(["win32_powershell_missing"]),
+    });
+    await expect(adapter.prepareLaunch(launchInput(await createTempRoot()))).rejects.toThrow(
+      /win32_powershell_missing/,
+    );
   });
 
   it("rejects launcher paths with unsafe profile characters before writing launch artifacts", async () => {
@@ -154,7 +176,7 @@ describe("buildAppContainerProfileName", () => {
     const adapter = new WindowsAppContainerSandboxAdapter({
       platform: "win32",
       osRelease: "10.0.22631",
-      resolveCommand: (command) => (command === "pwsh.exe" ? "C:\\Program Files\\PowerShell\\7\\pwsh.exe" : undefined),
+      resolveCommand: (command) => (command === "powershell.exe" ? "powershell.exe" : undefined),
     });
     adapter.probe(baseConfig());
     await fs.writeFile(path.join(root, "harness.mjs"), "process.exit(0);\n", "utf8");

@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 import { createInflateRaw } from "node:zlib";
@@ -138,16 +139,22 @@ const MAX_NAMED_FILE_LENGTH = 160;
  * name (an archive is named as a whole).
  */
 export function describeFindingFiles(findings) {
-  const named = findings.slice(0, MAX_NAMED_FINDING_FILES).map(({ file, ruleId }) => {
+  const byFile = new Map();
+  for (const { file, ruleId } of findings) {
+    const rules = byFile.get(file) ?? new Set();
+    rules.add(ruleId);
+    byFile.set(file, rules);
+  }
+  const named = [...byFile].slice(0, MAX_NAMED_FINDING_FILES).map(([file, rules]) => {
     const safe = Array.from(String(file), (character) => {
       const code = character.codePointAt(0) ?? 0;
       return code < 0x20 || code === 0x7f ? "?" : character;
     })
       .join("")
       .slice(0, MAX_NAMED_FILE_LENGTH);
-    return `${safe} (${ruleId})`;
+    return `${safe} (${[...rules].sort().join(",")})`;
   });
-  const more = findings.length - named.length;
+  const more = byFile.size - named.length;
   return named.join(", ") + (more > 0 ? `, and ${more} more` : "");
 }
 
@@ -233,18 +240,23 @@ async function scanZipEntries(filePath, matchedRuleIds) {
           end: dataStart + entry.compressedSize - 1,
         });
       }
-      const content = entry.compressionMethod === 8 ? compressed.pipe(createInflateRaw()) : compressed;
-      await scanReadableForSecrets(content, matchedRuleIds, {
-        expectedBytes: entry.uncompressedSize,
-        maxBytes: MAX_ZIP_ENTRY_BYTES,
-      });
+      const scanEntry = (content) =>
+        scanReadableForSecrets(content, matchedRuleIds, {
+          expectedBytes: entry.uncompressedSize,
+          maxBytes: MAX_ZIP_ENTRY_BYTES,
+        });
+      if (entry.compressionMethod === 8) {
+        await pipeline(compressed, createInflateRaw(), scanEntry);
+      } else {
+        await scanEntry(compressed);
+      }
     }
   } finally {
     await handle.close();
   }
 }
 
-async function readZipDirectory(handle, fileSize) {
+export async function readZipDirectory(handle, fileSize) {
   const tailSize = Math.min(fileSize, 22 + 0xffff);
   const tail = Buffer.alloc(tailSize);
   await readExact(handle, tail, fileSize - tailSize);
@@ -327,7 +339,7 @@ async function readZipDirectory(handle, fileSize) {
   return { centralOffset, entries };
 }
 
-async function resolveZipEntryDataStart(handle, entry, centralOffset) {
+export async function resolveZipEntryDataStart(handle, entry, centralOffset) {
   const localHeader = Buffer.alloc(30);
   await readExact(handle, localHeader, entry.localOffset);
   if (

@@ -1,33 +1,20 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { randomUUID } from "node:crypto";
 import { DURABLE_CHILD_WATCHER_LIMITS } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DurableRunService } from "./durable-run-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
 
-const cleanups: Array<() => void> = [];
-
-afterEach(() => {
-  for (const cleanup of cleanups.splice(0).reverse()) {
-    cleanup();
-  }
-});
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function createHarness() {
-  const root = path.join(os.tmpdir(), `goatcitadel-durable-watcher-service-${randomUUID()}`);
-  fs.mkdirSync(root, { recursive: true });
-  const storage = new Storage({
-    dbPath: path.join(root, "runtime.db"),
-    transcriptsDir: path.join(root, "transcripts"),
-    auditDir: path.join(root, "audit"),
-  });
+  const storage = storages.open();
   const asyncStorage = createSqliteAsyncStorage(storage);
-  cleanups.push(() => {
-    storage.close();
-    fs.rmSync(root, { recursive: true, force: true });
-  });
   const publishRealtime = vi.fn();
   const context = {
     storage: asyncStorage,

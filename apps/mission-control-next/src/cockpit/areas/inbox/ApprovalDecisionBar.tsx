@@ -235,7 +235,8 @@ function ApprovalDecisionReview({
   const { approveRef, denyRef } = useApprovalDecisionFocus(
     focusAction,
     approval.approvalId,
-    hasPreview,
+    // A withheld Approve may still be offered (Code Mode is being checked), so the request waits for it.
+    hasPreview && !withholdApprove,
     specialistReady,
   );
 

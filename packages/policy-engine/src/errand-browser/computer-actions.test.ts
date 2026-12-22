@@ -4,10 +4,11 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { finishBrowserCleanup } from "./browser-cleanup.test-support.js";
 import { normalizeComputerActions, type ComputerAction } from "./computer-actions.js";
 import { loadPlaywright } from "../playwright-runtime.js";
 import { createErrandOverlay } from "./errand-overlay.js";
-import { launchErrandBrowser, type ErrandBrowser } from "./errand-browser.js";
+import { hasGatewayErrandEgress, launchErrandBrowser, type ErrandBrowser } from "./errand-browser.js";
 
 const HEADLESS = process.env.ERRAND_BROWSER_HEADED !== "1";
 
@@ -216,6 +217,7 @@ describe("errand browser computer actions", () => {
   let otherServer: http.Server;
   let baseUrl: string;
   let otherUrl: string;
+  let slowRequest: ((response: http.ServerResponse) => void) | undefined;
   const openBrowsers: ErrandBrowser[] = [];
   const profileDirs: string[] = [];
 
@@ -229,8 +231,8 @@ describe("errand browser computer actions", () => {
     server = http.createServer((req, res) => {
       res.setHeader("content-type", "text/html");
       const route = req.url ?? "/";
-      if (route.startsWith("/slow")) {
-        setTimeout(() => res.end(INNER_PAGE), 3_000);
+      if (route === "/slow" && slowRequest) {
+        slowRequest(res);
         return;
       }
       if (route.startsWith("/innerclosed")) res.end(INNER_CLOSED_PAGE);
@@ -254,26 +256,38 @@ describe("errand browser computer actions", () => {
   });
 
   afterEach(async () => {
-    for (const browser of openBrowsers.splice(0)) {
-      await browser.close().catch(() => undefined);
-    }
-    for (const dir of profileDirs.splice(0)) {
-      // Chromium can write to the profile after close() resolves. On Node 22, rmSync retries only the final rmdir, so a
-      // late file fails every retry; the async rm deletes the contents again each time.
-      await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-    }
+    await finishBrowserCleanup(
+      openBrowsers.splice(0).map((browser) => browser.close()),
+      profileDirs.splice(0),
+    );
   });
 
   async function launch(route = ""): Promise<ErrandBrowser> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "errand-actions-"));
     profileDirs.push(dir);
+    const started = performance.now();
     const browser = await launchErrandBrowser({
       profileDir: dir,
       headless: HEADLESS,
       networkAllowlist: ["127.0.0.1"],
     });
     openBrowsers.push(browser);
-    await browser.page().goto(baseUrl + route);
+    const ready = performance.now();
+    try {
+      const response = await browser.page().goto(baseUrl + route);
+      expect(response?.status()).toBe(200);
+    } catch (cause) {
+      const state = {
+        proxyListening: hasGatewayErrandEgress(browser),
+        fixtureListening: server.listening,
+        closed: browser.isClosed(),
+        launchMs: Math.round(ready - started),
+        navigationMs: Math.round(performance.now() - ready),
+      };
+      throw new Error(`Computer action fixture navigation failed ${JSON.stringify(state)}: ${String(cause)}`, {
+        cause,
+      });
+    }
     return browser;
   }
 
@@ -555,14 +569,32 @@ describe("errand browser computer actions", () => {
     const events: string[] = [];
     browser.overlay.onEvent((event) => events.push(event.type));
     await browser.overlay.render({ mode: "driving", bannerText: "Working", cursor: { x: 5, y: 5 } });
-    // Past the grace period that follows any automated input.
-    await new Promise((resolve) => setTimeout(resolve, 400));
     const { actions } = normalizeComputerActions([{ type: "navigate", url: baseUrl + "slow" }]);
+    // Hold the actual HTTP response until Stop is observed. A sleep could land before dispatch
+    // or after the page loaded and would miss a regression in operator control during navigation.
+    const arrived = new Promise<http.ServerResponse>((resolve) => {
+      slowRequest = resolve;
+    });
     const running = browser.runActions(actions, async () => "proceed");
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    await browser.page().keyboard.press("Escape");
-    await expect.poll(() => events, { timeout: 2_000 }).toContain("stop");
-    await running;
+    try {
+      const response = await Promise.race([
+        arrived,
+        running.then((result) => {
+          throw new Error(`Navigation ended before the slow request: ${JSON.stringify(result)}`);
+        }),
+      ]);
+      try {
+        await browser.page().keyboard.press("Escape");
+        await expect.poll(() => events, { timeout: 2_000 }).toContain("stop");
+        expect(response.writableEnded).toBe(false);
+      } finally {
+        response.end(INNER_PAGE);
+      }
+    } finally {
+      slowRequest = undefined;
+      await running;
+    }
+    expect(await running).toEqual({ ran: 1, halted: false });
   }, 60_000);
 
   it("runActions halts before the second action", async () => {

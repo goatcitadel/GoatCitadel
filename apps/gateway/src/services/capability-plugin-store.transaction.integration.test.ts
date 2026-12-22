@@ -1,10 +1,14 @@
-import fs from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { CapabilityPluginStore } from "./capability-plugin-store.js";
 import { feedPluginToolGroupHolds } from "./capability-plugins-composition.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  openMigratedStorage,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -12,14 +16,7 @@ afterEach(async () => {
 });
 
 async function fixture() {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), "goat-plugin-record-lock-"));
-  const storage = createSqliteAsyncStorage(
-    new Storage({
-      dbPath: path.join(root, "runtime.sqlite"),
-      transcriptsDir: path.join(root, "transcripts"),
-      auditDir: path.join(root, "audit"),
-    }),
-  );
+  const storage = createSqliteAsyncStorage(openMigratedStorage());
   const store = new CapabilityPluginStore(storage.systemSettings);
   const setHolds = vi.fn();
   const report = vi.fn();
@@ -48,7 +45,6 @@ async function fixture() {
     for (const resume of waits.splice(0)) resume();
     await new Promise((resolve) => setImmediate(resolve));
     await storage.close();
-    await fs.rm(root, { recursive: true, force: true });
   });
   await feed.load();
   const transaction = async <T>(work: () => T | Promise<T>): Promise<Awaited<T>> => {

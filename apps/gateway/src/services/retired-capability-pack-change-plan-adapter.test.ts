@@ -1,10 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import type { ChangePlanCapabilityPackRequest, ChangePlanRecord } from "@goatcitadel/contracts";
 import { createDefaultToolRegistry } from "@goatcitadel/policy-engine";
-import { ChangePlanRepository, createChangePlanSchema, createDatabase } from "@goatcitadel/storage";
+import { ChangePlanRepository, createChangePlanSchema } from "@goatcitadel/storage";
 import {
   EvolutionControlPlaneAdapterRegistry,
   type EvolutionControlPlaneAdapter,
@@ -15,6 +12,15 @@ import {
   CapabilityPacksRetiredError,
   RetiredCapabilityPackChangePlanAdapter,
 } from "./retired-capability-pack-change-plan-adapter.js";
+import {
+  MIGRATED_DATABASE_WARMUP_TIMEOUT_MS,
+  TempMigratedDatabases,
+  warmMigratedDatabase,
+} from "./migrated-database.test-support.js";
+
+const databases = new TempMigratedDatabases();
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
+afterEach(() => databases.cleanup());
 
 // Capability packs were replaced by plugins. A plan an older Gateway made still lists and reads, and startup settles a
 // still-live one once, but nothing acts on it any more.
@@ -24,15 +30,6 @@ const RETIRED = {
   httpStatus: 409,
   message: "Capability packs were replaced by plugins.",
 };
-const files: string[] = [];
-const databases: Array<ReturnType<typeof createDatabase>> = [];
-
-afterEach(() => {
-  for (const database of databases.splice(0)) database.close();
-  for (const file of files.splice(0)) {
-    fs.rmSync(path.dirname(file), { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
-  }
-});
 
 const actor = { workspaceId: "default", actorId: "operator-1", surface: "settings" as const };
 const request: ChangePlanCapabilityPackRequest = {
@@ -87,11 +84,8 @@ class OldPackAdapter implements EvolutionControlPlaneAdapter<ChangePlanCapabilit
 }
 
 function fixture() {
-  const dbPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-retired-packs-")), "test.db");
-  files.push(dbPath);
-  const database = createDatabase({ dbPath });
+  const database = databases.open();
   createChangePlanSchema(database);
-  databases.push(database);
   const sync = new ChangePlanRepository(database);
   const repository = {
     create: async (input: Parameters<ChangePlanRepository["create"]>[0]) => sync.create(input),

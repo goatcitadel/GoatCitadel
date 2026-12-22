@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -120,10 +121,8 @@ export class WindowsAppContainerSandboxAdapter implements CodeModeHostSandboxAda
   }
 
   private resolvePowerShell(): string | undefined {
-    return (
-      this.dependencies.resolveCommand("powershell.exe", this.platform) ??
-      this.dependencies.resolveCommand("pwsh.exe", this.platform)
-    );
+    // The generated C# uses the .NET Framework filesystem ACL methods.
+    return this.dependencies.resolveCommand("powershell.exe", this.platform);
   }
 }
 
@@ -155,11 +154,47 @@ export function buildAppContainerProfileName(runId: string): string {
   return `${APPCONTAINER_PROFILE_PREFIX}${digest.slice(0, APPCONTAINER_PROFILE_NAME_MAX_LENGTH - APPCONTAINER_PROFILE_PREFIX.length)}`;
 }
 
+// Forced termination can skip the launcher's finally block. Only accept a parent-generated
+// proof ID, never a name provided by a report, the launched process or a normal Code Mode run.
+export async function removeTimedOutCanaryProfile(powerShell: string, runId: string): Promise<void> {
+  if (!/^canary-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(runId)) {
+    throw new Error("Expected a unique canary run ID.");
+  }
+  const cleanup = String.raw`$ErrorActionPreference = 'Stop'
+Add-Type -Namespace GoatCitadel -Name CanaryCleanup -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("userenv.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+public static extern int DeleteAppContainerProfile(string name);
+'@
+if ([GoatCitadel.CanaryCleanup]::DeleteAppContainerProfile($env:GOATCITADEL_CANARY_PROFILE) -ne 0) { exit 1 }
+`;
+  await new Promise<void>((resolve, reject) => {
+    execFile(
+      powerShell,
+      ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", cleanup],
+      {
+        windowsHide: true,
+        timeout: 5_000,
+        maxBuffer: 64 * 1024,
+        env: {
+          SystemRoot: process.env.SystemRoot,
+          TEMP: process.env.TEMP,
+          TMP: process.env.TMP,
+          GOATCITADEL_CANARY_PROFILE: buildAppContainerProfileName(runId),
+        },
+      },
+      (error) => (error ? reject(new Error("AppContainer profile cleanup failed.")) : resolve()),
+    );
+  });
+}
+
 function buildPowerShellLauncher(input: CodeModeSandboxLaunchInput, nodeArguments: string[]): string {
   rejectUnsafeProfilePath(input.runTempRoot);
   rejectUnsafeProfilePath(input.nodePath);
   rejectUnsafeProfilePath(input.harnessPath);
   const profileName = buildAppContainerProfileName(input.runId);
+  // Emit fixed diagnostic markers for the synthetic proof only. Regular Code Mode transport is unchanged.
+  const canary = Boolean(input.env.GOATCITADEL_HOSTILE_CANARY_REPORT_PATH);
+  const trace = (phase: string) => (canary ? `Console.Error.WriteLine("[canary:${phase}]");` : "");
   return String.raw`$ErrorActionPreference = 'Stop'
 $profileName = ${quotePowerShell(profileName)}
 $displayName = 'GoatCitadel Code Mode'
@@ -167,7 +202,7 @@ $workspace = ${quotePowerShell(input.runTempRoot)}
 $nodePath = ${quotePowerShell(input.nodePath)}
 $harnessPath = ${quotePowerShell(input.harnessPath)}
 $arguments = @(${nodeArguments.map((argument) => quotePowerShell(argument)).join(", ")})
-
+${canary ? "[Console]::Error.WriteLine('[canary:compile]')" : ""}
 Add-Type -TypeDefinition @"
 using System;
 using System.ComponentModel;
@@ -320,6 +355,7 @@ public static class GoatCitadelAppContainerLauncher {
   }
 
   public static int Launch(string profileName, string displayName, string workspace, string nodePath, string harnessPath, string[] arguments) {
+    ${trace("profile")}
     IntPtr sid;
     int result = CreateAppContainerProfile(profileName, displayName, "GoatCitadel Code Mode temporary sandbox", IntPtr.Zero, 0, out sid);
     if (result != 0) {
@@ -330,6 +366,7 @@ public static class GoatCitadelAppContainerLauncher {
     }
 
     try {
+      ${trace("permissions")}
       GrantWorkspaceAccess(workspace, sid);
       GrantFileAccess(nodePath, sid, FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize);
       GrantFileAccess(harnessPath, sid, FileSystemRights.Read | FileSystemRights.Synchronize);
@@ -367,6 +404,7 @@ public static class GoatCitadelAppContainerLauncher {
         if (!UpdateProcThreadAttribute(startupInfo.lpAttributeList, 0, new IntPtr(PROC_THREAD_ATTRIBUTE_HANDLE_LIST), handlesPtr, new IntPtr(IntPtr.Size * 3), IntPtr.Zero, IntPtr.Zero)) {
           throw new Win32Exception(Marshal.GetLastWin32Error(), "Stdio handle allowlist failed.");
         }
+        ${trace("job")}
         job = CreateJobObject(IntPtr.Zero, null);
         if (job == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateJobObject failed.");
         ApplyJobLimits(job);
@@ -378,6 +416,7 @@ public static class GoatCitadelAppContainerLauncher {
           throw new Win32Exception(Marshal.GetLastWin32Error(), "AssignProcessToJobObject failed.");
         }
         // No workload instruction runs before the process is inside the bounded job.
+        ${trace("resume")}
         if (ResumeThread(processInfo.hThread) == UInt32.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error(), "ResumeThread failed.");
         if (WaitForSingleObject(processInfo.hProcess, INFINITE) != 0) throw new Win32Exception(Marshal.GetLastWin32Error(), "Process wait failed.");
         int exitCode;
@@ -395,6 +434,7 @@ public static class GoatCitadelAppContainerLauncher {
         Marshal.FreeHGlobal(capabilitiesPtr);
       }
     } finally {
+      ${trace("dispose")}
       if (sid != IntPtr.Zero) {
         FreeSid(sid);
       }

@@ -12,6 +12,7 @@ import {
   type ReadinessState,
 } from "./useCodeModeReadiness";
 import { enableCodeMode } from "./enable-code-mode";
+import { ignoreRepeatClick, requireCodeModeReady } from "./require-code-mode";
 import { ChatCodeModeKeepAsTool } from "./ChatCodeModeKeepAsTool";
 import { ChatCodeModeRequestDetails } from "./ChatCodeModeRequestDetails";
 import {
@@ -192,6 +193,7 @@ function RequestRow({
         readiness={readinessNow}
         onRetryReadiness={() => void readiness.refetch()}
         turnOnCodeMode={turnOnCodeMode}
+        requireCodeMode={() => requireCodeModeReady(readiness)}
         note={note}
         onSettled={() => {
           setNote("");
@@ -243,6 +245,8 @@ function PendingRow(props: {
   readiness: ReadinessState;
   onRetryReadiness(): void;
   turnOnCodeMode(progress: (message: string) => void): Promise<void>;
+  /** Asks again whether Code Mode can run, right before the approval is sent; throws when it can't. */
+  requireCodeMode(): Promise<void>;
   /** Why the last click was not sent, kept while the buttons remount; empty when there is nothing to say. */
   note: ReactNode;
   onSettled(): void;
@@ -250,14 +254,18 @@ function PendingRow(props: {
 }) {
   const { record, readiness } = props;
   const off = readiness === "off";
-  const unsupported = readiness === "unsupported";
+  // Code Mode is on for the last answer, or this click turns it on first; either way it is asked again before sending.
+  const prepareApprove = async (progress: (message: string) => void) => {
+    if (off) await props.turnOnCodeMode(progress);
+    await props.requireCodeMode();
+  };
   return (
     <div className="space-y-2">
       {props.reads ? <p className="text-fg-muted wrap-anywhere">Reads {props.reads}</p> : null}
       {/* Loading lines are not announced; the row's status line and the outcomes below are. */}
-      {!record || readiness === "checking" ? (
-        <p className="text-fg-muted">Checking the request…</p>
-      ) : (
+      {!record || readiness === "checking" ? <p className="text-fg-muted">Checking the request…</p> : null}
+      {/* Denying never waits for Code Mode. */}
+      {record ? (
         <Suspense fallback={<p className="text-fg-muted">Loading approval controls…</p>}>
           {readiness === "failed" ? (
             <p role="status" className="text-fg-muted">
@@ -271,21 +279,23 @@ function PendingRow(props: {
               </button>
             </p>
           ) : null}
-          <ApprovalDecisionBar
-            approval={record}
-            workspaceId={props.workspaceId}
-            sessionId={props.sessionId}
-            compact
-            reviewedInPlace
-            approveLabel={off ? "Turn on Code Mode and run" : "Run it"}
-            approveDanger={off}
-            withholdApprove={unsupported || readiness === "failed"}
-            prepareApprove={off ? props.turnOnCodeMode : undefined}
-            onResolved={props.onSettled}
-            onInvalidated={props.onInvalidated}
-          />
+          <div onClickCapture={ignoreRepeatClick}>
+            <ApprovalDecisionBar
+              approval={record}
+              workspaceId={props.workspaceId}
+              sessionId={props.sessionId}
+              compact
+              reviewedInPlace
+              approveLabel={off ? "Turn on Code Mode and run" : "Run it"}
+              approveDanger={off}
+              withholdApprove={!off && readiness !== "ready"}
+              prepareApprove={prepareApprove}
+              onResolved={props.onSettled}
+              onInvalidated={props.onInvalidated}
+            />
+          </div>
         </Suspense>
-      )}
+      ) : null}
       {props.note && record ? (
         <p role="status" className="text-fg-muted">
           {props.note}

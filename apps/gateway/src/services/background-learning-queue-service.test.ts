@@ -1,20 +1,20 @@
-import { afterEach, expect, it, vi } from "vitest";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage, type Storage } from "@goatcitadel/storage";
 import type { BackgroundLearningReadiness, LearningReviewSource } from "@goatcitadel/contracts";
 import {
   BackgroundLearningQueueService,
   type BackgroundLearningQueueDeps,
 } from "./background-learning-queue-service.js";
-const fixtures: Array<{ storage: Storage; root: string }> = [];
-afterEach(() => {
-  for (const fixture of fixtures.splice(0)) {
-    fixture.storage.close();
-    fs.rmSync(fixture.root, { recursive: true, force: true });
-  }
-});
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
+
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
+
 const source = (index: number): LearningReviewSource => ({
   workspaceId: "default",
   sessionId: "s",
@@ -38,13 +38,7 @@ const ready = (): BackgroundLearningReadiness => ({
   canEvaluateMaintenance: false,
 });
 function fixture() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learning-queue-"));
-  const storage = new Storage({
-    dbPath: path.join(root, "fixture.sqlite"),
-    transcriptsDir: path.join(root, "transcripts"),
-    auditDir: path.join(root, "audit"),
-  });
-  fixtures.push({ storage, root });
+  const storage = storages.open();
   let now = Date.now(),
     foreground = false;
   const asynchronous = createSqliteAsyncStorage(storage);

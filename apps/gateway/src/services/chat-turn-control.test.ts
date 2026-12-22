@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   assertChatTurnToolUseOpen,
@@ -18,6 +18,10 @@ import {
 } from "./chat-confirmed-delegation-service.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { commitDurableWakeTransition } from "./durable-wake-transition-service.js";
+import { MIGRATED_DATABASE_WARMUP_TIMEOUT_MS, warmMigratedDatabase } from "./migrated-database.test-support.js";
+import { openOnMigratedFile } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 
 const opened: { root: string; db: Storage }[] = [];
 afterEach(() => {
@@ -35,7 +39,8 @@ function fixture() {
     transcriptsDir: path.join(root, "transcripts"),
     auditDir: path.join(root, "audit"),
   };
-  const db = new Storage(options);
+  // Seed only the first open. The reopen below must read the committed file unchanged.
+  const db = openOnMigratedFile(options.dbPath, () => new Storage(options));
   const resource = { root, db };
   opened.push(resource);
   let storage = createSqliteAsyncStorage(db);

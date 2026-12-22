@@ -138,6 +138,7 @@
     "verify:journeys": "node scripts/verification/run.mjs journeys",
     "verify:architecture:metrics": "node scripts/verification/run.mjs architecture-metrics",
     "verify:ci:signature-tripwire": "node --test scripts/ci-signature-tripwire.test.mjs && node scripts/ci-signature-tripwire.mjs",
+    "ci:reliability": "node scripts/ci-reliability.mjs",
     "architecture:baseline:update": "node scripts/update-architecture-metrics-baseline.mjs",
     "verify:code-mode:sandbox": "node scripts/verification/run.mjs code-mode-sandbox",
     "verify:code-mode:hostile-sandbox": "node scripts/verification/run.mjs code-mode-hostile-sandbox",
