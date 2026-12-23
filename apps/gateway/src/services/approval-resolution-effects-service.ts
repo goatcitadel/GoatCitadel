@@ -75,6 +75,7 @@ import {
   type MeshCapabilityActivationApprovalPayload,
 } from "@goatcitadel/contracts";
 import {
+  APPROVAL_ACTION_EFFECT_KINDS,
   buildApprovalEffectIdempotencyKey,
   getRequestAttribution,
   runWithIsolatedRequestAttribution,
@@ -128,6 +129,7 @@ import type { ExternalSourceRequestActor } from "./external-source-service.js";
 import { materializeApprovedSkillHubIntent, type SkillHubLifecycleApplyResult } from "./skill-hub-lifecycle-service.js";
 import type { ApprovalRemoteTokenSecretService } from "./approval-remote-token-secret.js";
 import { trackBackgroundTask } from "./background-scheduler.js";
+import { WorkerLanes } from "./worker-lanes.js";
 import {
   AUTONOMOUS_CHAT_POST_COMMIT_PENDING_METADATA_KEY,
   GENERAL_CHAT_POST_COMMIT_PENDING_METADATA_KEY,
@@ -193,6 +195,10 @@ interface ApprovalEffectEnqueueOptions {
 
 const APPROVAL_EFFECT_LEASE_TTL_MS = 15_000;
 const APPROVAL_EFFECT_HEARTBEAT_MS = 5_000;
+/** Approved actions that may run at once, each for a different approval and chat. Other effects run one at a time. */
+const MAX_CONCURRENT_APPROVED_ACTIONS = 4;
+/** Wide enough to see past a busy chat's queued actions, which a claim skips. */
+const APPROVAL_EFFECT_CLAIM_CANDIDATES = 100;
 const APPROVAL_EFFECT_POLL_MIN_MS = 1_000;
 const APPROVAL_EFFECT_POLL_JITTER_MS = 500;
 const APPROVAL_EFFECT_CHILD_WAIT_RETRY_MS = 2_000;
@@ -598,6 +604,10 @@ export interface ApprovalEffectsServiceContext {
   ): Promise<unknown>;
 }
 
+function approvalEffectGroup(effect: ApprovalEffectRecord): "actions" | "follow_up" {
+  return APPROVAL_ACTION_EFFECT_KINDS.includes(effect.effectKind) ? "actions" : "follow_up";
+}
+
 export class ApprovalEffectsService {
   private workerActive = false;
   private observabilityWorkerActive = false;
@@ -608,6 +618,7 @@ export class ApprovalEffectsService {
   private readonly workerId = randomUUID();
   private readonly observabilityWorkerId = randomUUID();
   private readonly activeEffectAbortControllers = new Map<string, AbortController>();
+  private readonly actionLanes = new WorkerLanes<{ approvalId: string; group: "actions" | "follow_up" }>();
   private actionWorkerTask: Promise<void> | undefined;
   private lastExpirySweepAtMs = Number.NEGATIVE_INFINITY;
 
@@ -660,6 +671,7 @@ export class ApprovalEffectsService {
     }
     this.workerRequested = true;
     if (this.workerActive) {
+      this.actionLanes.wake();
       return;
     }
     this.workerActive = true;
@@ -1391,42 +1403,74 @@ export class ApprovalEffectsService {
     return effect;
   }
 
+  /** Starts pending effects while there is room, then waits. Returns once nothing is running or claimable. */
   private async drainPendingEffects(): Promise<void> {
     await this.reconcileExpiredApprovalsIfDue();
     while (true) {
-      const now = new Date().toISOString();
-      const effect = await this.ctx.storage.approvalEffects.claimNextPendingEffect(
-        this.workerId,
-        now,
-        new Date(Date.now() + APPROVAL_EFFECT_LEASE_TTL_MS).toISOString(),
-      );
-      if (!effect) {
-        return;
-      }
       try {
-        await this.executeWithLeaseHeartbeat(effect, (signal) => this.executeClaimedEffect(effect.effectId, signal));
-      } catch (error) {
-        // Settling a failed effect must never abort the drain: later effects still need their
-        // turn, and an unsettled one is recovered when its lease expires.
-        try {
-          const current = await this.ctx.storage.approvalEffects.get(effect.effectId);
-          const ownsClaim = current.status === "running" && current.claimedBy === this.workerId;
-          if (ownsClaim && RETRYABLE_WAKE_EFFECT_KINDS.has(current.effectKind) && !(error instanceof NotFoundError)) {
-            await this.deferClaimedEffectForRetry(current, this.workerId, error, {
-              deliveryState: "retry_scheduled",
-              reason: "wake_error",
-            });
-          } else if (ownsClaim) {
-            await this.ctx.storage.approvalEffects.failEffect(effect.effectId, this.workerId, current.version, {
-              lastError: error instanceof Error ? error.message : "Approval effect execution failed.",
-              result: {
-                error: error instanceof Error ? error.message : "Approval effect execution failed.",
-              },
-            });
-          }
-        } catch (settleError) {
-          this.publishWorkerFailure("action", settleError);
+        const effect = await this.claimNextEffect();
+        if (effect) {
+          this.actionLanes.start(
+            effect.effectId,
+            { approvalId: effect.approvalId, group: approvalEffectGroup(effect) },
+            () => this.executeAndSettleEffect(effect),
+          );
+          continue;
         }
+      } catch (error) {
+        if (this.actionLanes.size === 0) throw error;
+        // Running effects keep this loop alive, so report the failed claim and try again at the next change.
+        this.publishWorkerFailure("action", error);
+      }
+      if (this.actionLanes.size === 0) return;
+      await this.actionLanes.waitForChange();
+      this.workerRequested = false;
+      await this.reconcileExpiredApprovalsIfDue();
+    }
+  }
+
+  private async claimNextEffect(): Promise<ApprovalEffectRecord | undefined> {
+    if (this.workerStopped) return undefined;
+    const running = this.actionLanes.facts();
+    const actionsFull = running.filter((lane) => lane.group === "actions").length >= MAX_CONCURRENT_APPROVED_ACTIONS;
+    const followUpBusy = running.some((lane) => lane.group === "follow_up");
+    if (actionsFull && followUpBusy) return undefined;
+    return await this.ctx.storage.approvalEffects.claimNextPendingEffect(
+      this.workerId,
+      new Date().toISOString(),
+      new Date(Date.now() + APPROVAL_EFFECT_LEASE_TTL_MS).toISOString(),
+      APPROVAL_EFFECT_CLAIM_CANDIDATES,
+      {
+        skipApprovalIds: running.map((lane) => lane.approvalId),
+        ...(actionsFull ? { only: "follow_up" as const } : followUpBusy ? { only: "actions" as const } : {}),
+      },
+    );
+  }
+
+  private async executeAndSettleEffect(effect: ApprovalEffectRecord): Promise<void> {
+    try {
+      await this.executeWithLeaseHeartbeat(effect, (signal) => this.executeClaimedEffect(effect.effectId, signal));
+    } catch (error) {
+      // A failed effect must never stop the worker: other effects still need their turn, and an
+      // unsettled one is recovered when its lease expires.
+      try {
+        const current = await this.ctx.storage.approvalEffects.get(effect.effectId);
+        const ownsClaim = current.status === "running" && current.claimedBy === this.workerId;
+        if (ownsClaim && RETRYABLE_WAKE_EFFECT_KINDS.has(current.effectKind) && !(error instanceof NotFoundError)) {
+          await this.deferClaimedEffectForRetry(current, this.workerId, error, {
+            deliveryState: "retry_scheduled",
+            reason: "wake_error",
+          });
+        } else if (ownsClaim) {
+          await this.ctx.storage.approvalEffects.failEffect(effect.effectId, this.workerId, current.version, {
+            lastError: error instanceof Error ? error.message : "Approval effect execution failed.",
+            result: {
+              error: error instanceof Error ? error.message : "Approval effect execution failed.",
+            },
+          });
+        }
+      } catch (settleError) {
+        this.publishWorkerFailure("action", settleError);
       }
     }
   }

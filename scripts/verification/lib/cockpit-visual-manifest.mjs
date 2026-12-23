@@ -1,5 +1,5 @@
 /**
- * The current view in an area's navigation: a tab link on wider screens, or the phone section picker
+ * The current tab in an area's navigation (a page inside a tab passes its tab's address): a tab link on wider screens, or the phone section picker
  * (`OverflowTabs` swaps the tab strip for a select when an area has many views) with that view selected.
  */
 function currentAreaViewSelector(label, href) {
@@ -45,31 +45,31 @@ export const COCKPIT_VISUAL_MANIFEST = [
     readySelector: currentAreaViewSelector("Work views", href),
   })),
   ...[
-    ["capabilities", "/library", "Candidates and mesh"],
+    ["capabilities", "/library/shared", "Suggested skills and tools", "/library/agents"],
     ["memory", "/library/memory", "Memory"],
-    ["notes", "/library/notes", "Notes"],
+    ["notes", "/library/notes", "Notes", "/library/files"],
     ["files", "/library/files", "Files"],
-    ["artifacts", "/library/artifacts", "Artifacts"],
-  ].map(([slug, href, readyText]) => ({
+    ["artifacts", "/library/artifacts", "Artifacts", "/library/files"],
+  ].map(([slug, href, readyText, tabHref = href]) => ({
     slug: `cockpit-library-${slug}`,
     href,
     shell: "cockpit",
     readyText,
-    readySelector: currentAreaViewSelector("Library sections", `${href}?shell=cockpit`),
+    readySelector: currentAreaViewSelector("Library sections", `${tabHref}?shell=cockpit`),
   })),
   ...[
     ["health", "/system", "Health"],
     ["spend", "/system/spend", "Spend"],
-    ["quality", "/system/quality", "Quality"],
+    ["quality", "/system/quality", "Quality", "/system/diagnostics"],
     ["diagnostics", "/system/diagnostics", "Diagnostics"],
     ["activity", "/system/activity", "Activity log"],
-    ["dashboards", "/system/dashboards", "Dashboards"],
-  ].map(([slug, href, readyText]) => ({
+    ["dashboards", "/system/dashboards", "Dashboards", "/system"],
+  ].map(([slug, href, readyText, tabHref = href]) => ({
     slug: `cockpit-system-${slug}`,
     href,
     shell: "cockpit",
     readyText,
-    readySelector: currentAreaViewSelector("System views", href),
+    readySelector: currentAreaViewSelector("System views", tabHref),
   })),
   // These pages print "Loading…" as plain text, not a status region, so wait for a section only loaded data renders.
   {
@@ -77,7 +77,7 @@ export const COCKPIT_VISUAL_MANIFEST = [
     href: "/system/runtime",
     shell: "cockpit",
     readyText: "Runtime",
-    readySelector: "#main-content #runtime-server",
+    readySelector: "#main-content #runtime-integrations",
   },
   {
     slug: "cockpit-system-spend-details",

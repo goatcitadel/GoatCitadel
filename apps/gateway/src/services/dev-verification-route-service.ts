@@ -322,6 +322,8 @@ export class DevVerificationRouteService {
       markGeneralChatPostCommitPending(
         {
           surface: "chat",
+          // Ordinary Chat runs record their request here, and Work names a run by it.
+          objective: input.content,
           retryPolicy: { ...DURABLE_RETRY_POLICY_DEFAULT },
           waitForEvent: input.waitForEvent,
         },

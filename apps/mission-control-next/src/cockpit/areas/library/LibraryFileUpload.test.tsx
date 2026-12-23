@@ -49,6 +49,7 @@ async function setup(path = "proof.txt") {
       </QueryClientProvider>,
     ),
   );
+  if (!container.querySelector("textarea")) await click("Upload text file");
   for (const [selector, value] of [
     ['input:not([type="file"])', path],
     ["textarea", "proof"],
@@ -104,6 +105,7 @@ async function renderForm() {
       </QueryClientProvider>,
     ),
   );
+  await click("Upload text file");
 }
 it("fills the path and the text from a chosen file", async () => {
   await renderForm();
@@ -230,13 +232,7 @@ it("treats a case-only name match as a replacement of the existing file", async 
 });
 it("keeps the cautious wording when the file check cannot run or is still running", async () => {
   vi.mocked(fetchFilesList).mockReturnValue(new Promise(() => undefined));
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={client}>
-        <LibraryFileUpload workspaceId="one" citadelId="personal" />
-      </QueryClientProvider>,
-    ),
-  );
+  await renderForm();
   for (const [selector, value] of [
     ['input:not([type="file"])', "proof.txt"],
     ["textarea", "proof"],
@@ -263,4 +259,31 @@ it("keeps the cautious wording when the file check cannot run or is still runnin
   );
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("may replace existing content");
   expect(cta("Upload or replace file")?.className).toContain("border-status-failed");
+});
+it("shows its button while a form is open or a draft is kept, even where Add hides it", async () => {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <LibraryFileUpload workspaceId="one" citadelId="personal" triggerClassName="hidden-until-add" />
+      </QueryClientProvider>,
+    ),
+  );
+  const hidden = () => container.querySelector("button[aria-expanded]")!.classList.contains("hidden-until-add");
+  expect(hidden()).toBe(true);
+  await click("Upload text file");
+  expect(hidden()).toBe(false);
+  await choose(new File(["hello"], "note.txt"));
+  await vi.waitFor(() => expect(container.querySelector("textarea")?.value).toBe("hello"));
+  await click("Upload text file · Unsaved draft");
+  expect(hidden()).toBe(false);
+});
+it("keeps an unsaved draft while the form is closed, and says so on its button", async () => {
+  await renderForm();
+  await choose(new File(["hello"], "note.txt"));
+  await vi.waitFor(() => expect(container.querySelector("textarea")?.value).toBe("hello"));
+  await click("Upload text file · Unsaved draft");
+  expect(container.querySelector("textarea")).toBeNull();
+  await click("Upload text file · Unsaved draft");
+  expect(container.querySelector("textarea")?.value).toBe("hello");
+  expect(pathInput().value).toBe("note.txt");
 });

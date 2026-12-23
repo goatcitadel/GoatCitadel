@@ -35,6 +35,30 @@ export function NativeStartupDraftGate(props: ComponentProps<typeof StartupDraft
   );
 }
 
+const ChatTalkShortcut = lazy(async () => ({ default: (await import("./ChatTalkShortcut")).ChatTalkShortcut }));
+
+/** Only the desktop app has a Talk shortcut key, so a browser never loads this. */
+export function NativeTalkShortcutGate({
+  active,
+  blocked,
+}: {
+  active: MissionThreadedActiveSessionSurfaceProps | null | undefined;
+  /** True where Chat shows no Talk button. */
+  blocked?: boolean;
+}) {
+  const host =
+    typeof window !== "undefined" && window.top === window
+      ? (window as Window & { chrome?: { webview?: ComponentProps<typeof ChatTalkShortcut>["host"] } }).chrome?.webview
+      : undefined;
+  if (!host || !active) return null;
+  const allowed = !blocked && !active.historicalReadOnly && !active.sending && !active.sessionControlBanner;
+  return (
+    <Suspense fallback={null}>
+      <ChatTalkShortcut {...active} host={host} allowed={allowed} sessionId={active.selectedSessionId ?? undefined} />
+    </Suspense>
+  );
+}
+
 const ChromeShareDraft = lazy(async () => ({ default: (await import("./ChromeShareDraft")).ChromeShareDraft }));
 
 function getChromeShareHost() {

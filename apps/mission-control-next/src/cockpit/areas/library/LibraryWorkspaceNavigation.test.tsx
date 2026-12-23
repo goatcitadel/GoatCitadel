@@ -96,8 +96,10 @@ async function click(name: string) {
   await act(async () => button.click());
 }
 async function input(label: string, value: string) {
-  const id = [...container.querySelectorAll("label")].find((item) => item.textContent?.startsWith(label))!.htmlFor;
-  const element = document.getElementById(id) as HTMLInputElement;
+  const id = [...container.querySelectorAll("label")].find((item) => item.textContent?.startsWith(label))?.htmlFor;
+  const element = (
+    id ? document.getElementById(id) : container.querySelector(`[aria-label="${label}"]`)
+  ) as HTMLInputElement;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(element, value);
     element.dispatchEvent(new Event("input", { bubbles: true }));
@@ -161,7 +163,7 @@ it("distinguishes failed and empty notes, with a single create action and no fil
   expect(container.textContent).not.toContain("No notes yet");
   await click("Refresh notes");
   await vi.waitFor(() => expect(container.textContent).toContain("No notes yet"));
-  expect(container.querySelector("select")).toBeNull();
+  expect([...container.querySelectorAll("select")].map((select) => select.value)).toEqual(["notes"]);
   expect(container.textContent).not.toContain("Narrow your search");
   expect([...container.querySelectorAll("button")].filter((button) => button.textContent === "New note")).toHaveLength(
     1,

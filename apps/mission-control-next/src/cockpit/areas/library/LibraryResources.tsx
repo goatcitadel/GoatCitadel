@@ -4,8 +4,10 @@ import { LibraryLinkedArtifact } from "./LibraryLinkedArtifact";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { chatSelectionHref } from "../chat/chat-selection-evidence";
 import type { ChatGeneratedArtifactMediaFilter } from "@goatcitadel/contracts";
+import { LibraryArtifactFilters } from "./LibraryArtifactFilters";
 import { LibraryMediaThumbnail, MEDIA_FILTERS } from "./LibraryArtifactMedia";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { FilePlus } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { CHECKING_FOR_CHANGES, keepRecordForSameItem, lastVersionNote, recordView } from "../../data/record-view";
@@ -18,6 +20,8 @@ import { LibraryFileTemplates } from "./LibraryFileTemplates";
 import { LibraryNotesWorkspace } from "./LibraryNotesWorkspace";
 import { LibraryMemoryWorkspace } from "./LibraryMemoryWorkspace";
 import { LibraryFileFolders } from "./LibraryFileFolders";
+import { LibraryKindFilter } from "./LibraryKindFilter";
+import { LIBRARY_SEARCH, LIBRARY_SEARCH_SLOT, LIBRARY_TOOLBAR } from "./library-toolbar";
 import {
   loadLibraryResources,
   RESOURCE_LIMIT,
@@ -55,12 +59,11 @@ function LibraryResourceDirectory({
   workspaceId,
   citadelId,
 }: {
-  kind: ResourceKind;
+  kind: "files" | "artifacts";
   workspaceId: string;
   citadelId: string;
 }) {
   const route = useCockpitRoute();
-  const mediaTypeLabelId = useId();
   const params = new URLSearchParams(route.search);
   const projectId = kind === "artifacts" ? (params.get("projectId") ?? undefined) : undefined;
   const artifactId = kind === "artifacts" ? (params.get("artifactId") ?? undefined) : undefined;
@@ -142,6 +145,9 @@ function LibraryResourceDirectory({
     // "Load more" keeps focus while it is still there; once everything is loaded, focus the last record.
     else if (!data?.hasMore) listRef.current?.querySelector<HTMLButtonElement>("li:last-child button")?.focus();
   }, [resourceQuery.isFetching, data]);
+  // On a phone the two ways to add a file wait behind Add, so Show, Search and the list stay near the top.
+  const [adding, setAdding] = useState(false);
+  const addClassName = adding ? undefined : "max-sm:hidden";
   function reset() {
     setSelected(undefined);
     setLimit(RESOURCE_LIMIT);
@@ -158,7 +164,7 @@ function LibraryResourceDirectory({
         title={TITLES[kind]}
         description={
           kind === "files"
-            ? "Installation shared files. Workspace selection does not change this file root."
+            ? "Files, artifacts, notes and scripts. Shared files are the same in every workspace."
             : `Read-only ${TITLES[kind].toLowerCase()} inspection for the selected workspace.`
         }
         actions={
@@ -191,88 +197,50 @@ function LibraryResourceDirectory({
           </TechnicalDetails>
         </div>
       ) : null}
-      {kind === "files" ? (
-        <>
-          <LibraryFileUpload workspaceId={workspaceId} citadelId={citadelId} />
-          <LibraryFileTemplates workspaceId={workspaceId} citadelId={citadelId} />
-        </>
-      ) : null}
-      <form
-        role="search"
-        className="flex flex-wrap items-end gap-2"
-        onSubmit={(event) => {
-          event.preventDefault();
-          reset();
-          setQuery(draftQuery.trim());
-        }}
-      >
-        <label className="min-w-0 basis-full text-sm text-fg-secondary sm:flex-1">
-          {searchLabel}
-          <input
-            type="search"
-            className="mt-1 block min-h-10 w-full rounded-md border border-line-control bg-raised px-3 text-fg"
-            maxLength={200}
-            value={draftQuery}
-            onChange={(event) => setDraftQuery(event.target.value)}
-          />
-        </label>
-        {kind === "artifacts" ? (
-          <label className="text-sm text-fg-secondary">
-            <span id={mediaTypeLabelId}>Type</span>
-            <select
-              aria-labelledby={mediaTypeLabelId}
-              className="mt-1 block min-h-10 rounded-md border border-line-control bg-raised px-2 text-fg"
-              value={mediaType ?? "all"}
-              onChange={(event) => {
-                if (!access.current()) return;
-                reset();
-                const next = new URLSearchParams(route.search);
-                next.set("shell", "cockpit");
-                next.delete("shellScope");
-                if (event.target.value === "all") next.delete("mediaType");
-                else next.set("mediaType", event.target.value);
-                route.navigate(route.pathname + (next.size ? "?" + next : "") + route.hash);
-              }}
-            >
-              <option value="all">All types</option>
-              {Object.entries(MEDIA_FILTERS).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+      <div className={LIBRARY_TOOLBAR}>
+        <LibraryKindFilter value={kind} />
+        {kind === "files" ? (
+          <Button className="sm:hidden" aria-expanded={adding} onClick={() => setAdding((value) => !value)}>
+            <FilePlus aria-hidden="true" className="size-4" /> Add
+          </Button>
         ) : null}
-        {kind === "artifacts" ? (
-          <label className="text-sm text-fg-secondary">
-            Recorded source
-            <select
-              className="mt-1 block min-h-10 rounded-md border border-line-control bg-raised px-2 text-fg"
-              value={sourceSurface}
-              onChange={(event) => {
-                if (!access.current()) return;
-                reset();
-                const next = new URLSearchParams(route.search);
-                next.set("shell", "cockpit");
-                next.delete("shellScope");
-                if (event.target.value === "all") next.delete("sourceSurface");
-                else next.set("sourceSurface", event.target.value);
-                route.navigate(route.pathname + (next.size ? "?" + next : "") + route.hash);
-              }}
-            >
-              <option value="all">All recorded sources</option>
-              <option value="chat">Conversation</option>
-              <option value="cowork">Planning history</option>
-              <option value="code">Code history</option>
-              {!sourceAvailable ? (
-                <option value={sourceSurface} disabled>
-                  Unsupported recorded source
-                </option>
-              ) : null}
-            </select>
-          </label>
+        <form
+          role="search"
+          className={`${LIBRARY_TOOLBAR} ${LIBRARY_SEARCH_SLOT}`}
+          onSubmit={(event) => {
+            event.preventDefault();
+            reset();
+            setQuery(draftQuery.trim());
+          }}
+        >
+          <div className={LIBRARY_SEARCH_SLOT}>
+            <input
+              type="search"
+              aria-label={searchLabel}
+              placeholder={searchLabel}
+              className={LIBRARY_SEARCH}
+              maxLength={200}
+              value={draftQuery}
+              onChange={(event) => setDraftQuery(event.target.value)}
+            />
+          </div>
+          {kind === "artifacts" ? (
+            <LibraryArtifactFilters
+              mediaType={mediaType}
+              sourceSurface={sourceSurface}
+              sourceAvailable={sourceAvailable}
+              isCurrent={access.current}
+              onChange={reset}
+            />
+          ) : null}
+        </form>
+        {kind === "files" ? (
+          <>
+            <LibraryFileUpload workspaceId={workspaceId} citadelId={citadelId} triggerClassName={addClassName} />
+            <LibraryFileTemplates workspaceId={workspaceId} citadelId={citadelId} triggerClassName={addClassName} />
+          </>
         ) : null}
-      </form>
+      </div>
       {kind === "files" ? (
         <LibraryFileFolders
           ref={folderRef}
@@ -320,19 +288,19 @@ function LibraryResourceDirectory({
       ) : null}
       {data ? (
         <>
-          <p className="text-xs text-fg-muted">{data.coverage}</p>
+          {data.coverage ? <p className="text-xs text-fg-muted">{data.coverage}</p> : null}
           {data.items.length ? (
             <ul ref={listRef} className="divide-y divide-line-subtle">
               {data.items.map((resource) => (
                 <li key={resourceId(resource)} className="py-3">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex items-center justify-between gap-3">
                     {resource.kind === "artifacts" && resource.item.media ? (
                       <LibraryMediaThumbnail kind={resource.item.kind} media={resource.item.media} />
                     ) : null}
                     <div className="min-w-0 flex-1">
                       <h2 className="break-words text-sm font-semibold text-fg">{resourceTitle(resource)}</h2>
-                      <p className="mt-1 text-xs text-fg-muted">{resourceDescription(resource)}</p>
-                      <p className="text-xs text-fg-muted">
+                      <p className="mt-1 text-xs text-fg-muted">
+                        {resourceDescription(resource)} ·{" "}
                         <TimeText prefix={resourceTime(resource).label} value={resourceTime(resource).value} />
                       </p>
                     </div>

@@ -37,13 +37,19 @@ export const AREA_SEARCH_ENTRIES: readonly SearchEntry[] = [
   page("Settings", "/settings/general", "preferences account configuration"),
 ];
 
+/** Library pages whose address is not their section name. */
+const LIBRARY_SECTION_PATHS: Readonly<Record<string, string>> = {
+  capabilities: "/library/shared",
+  scripts: "/scripts",
+};
+
 /** Pages inside each area. They are found by typing, so the empty palette stays a short list of areas. */
 const PAGE_SEARCH_ENTRIES: readonly SearchEntry[] = [
   ...SYSTEM_VIEWS.map((view) => page(`System › ${view.label}`, view.path)),
   ...WORK_VIEWS.map((view) => page(`Work › ${view.label}`, view.href)),
   ...CAPABILITIES_TABS.map((tab) => page(`Capabilities › ${tab.label}`, tab.href)),
   ...Object.entries(LIBRARY_SECTION_LABELS).map(([section, label]) =>
-    page(`Library › ${label}`, section === "capabilities" ? "/library" : `/library/${section}`),
+    page(`Library › ${label}`, LIBRARY_SECTION_PATHS[section] ?? `/library/${section}`),
   ),
   // The two pages that hold what Settings › Connections did, found by the names of the sections they took over.
   page(
@@ -99,9 +105,9 @@ export const STATIC_SEARCH_ENTRIES: readonly SearchEntry[] = [
     id: "restore-a-backup",
     label: "Restore a backup",
     terms: "recover offline",
-    place: "System › Runtime",
+    place: "System › Health",
     note: "Restoring is an offline step you run yourself. This opens your backup records.",
-    href: "/system/runtime#ops-runtime-backups",
+    href: "/system#ops-runtime-backups",
   },
   ...CHANNEL_SEARCH_ENTRIES,
 ];
