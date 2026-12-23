@@ -58,6 +58,7 @@ describe("RealtimeEventRepository", () => {
       oldestSequence: delayed.sequence,
       newestSequence: last.sequence,
       lastPrunedSequence: first.sequence,
+      lastAllocatedSequence: last.sequence,
     });
   });
 
@@ -83,7 +84,12 @@ describe("RealtimeEventRepository", () => {
       "UPDATE realtime_event_sequence_state SET last_sequence = last_sequence + 1 WHERE stream_name = 'events'",
     ).run();
     assert.equal(repo.pruneOlderThan("2026-11-01T00:00:00.000Z"), 1);
-    const empty = { oldestSequence: undefined, newestSequence: undefined, lastPrunedSequence: event.sequence };
+    const empty = {
+      oldestSequence: undefined,
+      newestSequence: undefined,
+      lastPrunedSequence: event.sequence,
+      lastAllocatedSequence: event.sequence + 1,
+    };
     assert.deepEqual(repo.getSequenceBounds(), empty);
     assert.deepEqual(new RealtimeEventRepository(db).getSequenceBounds(), empty);
     assert.equal(repo.pruneOlderThan("2026-11-01T00:00:00.000Z"), 0);
@@ -101,7 +107,19 @@ describe("RealtimeEventRepository", () => {
       repo.listAfterSequence(0, 10).map((item) => item.sequence),
       [event.sequence],
     );
-    assert.deepEqual(repo.getSequenceBounds(), { oldestSequence: event.sequence, newestSequence: event.sequence });
+    assert.deepEqual(repo.getSequenceBounds(), {
+      oldestSequence: event.sequence,
+      newestSequence: event.sequence,
+      lastAllocatedSequence: event.sequence,
+    });
+  });
+
+  it("reports the last sequence it ever handed out, starting at zero for a new store", () => {
+    const repo = createRepo();
+    assert.equal(repo.getSequenceBounds().lastAllocatedSequence, 0);
+    const event = repo.append("heartbeat", "tests", {}, undefined, "2026-10-01T00:00:00.000Z");
+    assert.equal(repo.pruneOlderThan("2026-11-01T00:00:00.000Z"), 1);
+    assert.equal(repo.getSequenceBounds().lastAllocatedSequence, event.sequence);
   });
 
   it("preserves valid allocation gaps inside the retained suffix", () => {
@@ -596,6 +614,7 @@ describe("RealtimeEventRepository", () => {
     assert.deepEqual(repo.getSequenceBounds(), {
       oldestSequence: notification.sequence,
       newestSequence: operational.sequence,
+      lastAllocatedSequence: operational.sequence,
     });
     assert.deepEqual(
       repo.list(10, `${operational.timestamp}|${operational.eventId}`).map((event) => event.eventId),

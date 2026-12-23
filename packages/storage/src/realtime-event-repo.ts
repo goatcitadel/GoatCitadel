@@ -90,7 +90,9 @@ export class RealtimeEventRepository {
         MIN(sequence) AS oldest_sequence,
         MAX(sequence) AS newest_sequence,
         (SELECT last_sequence FROM realtime_event_sequence_state
-          WHERE stream_name = 'events:retention-floor') AS last_pruned_sequence
+          WHERE stream_name = 'events:retention-floor') AS last_pruned_sequence,
+        (SELECT last_sequence FROM realtime_event_sequence_state
+          WHERE stream_name = 'events') AS last_allocated_sequence
       FROM realtime_events
     `);
 
@@ -253,12 +255,22 @@ export class RealtimeEventRepository {
     return rows.map(mapRealtimeEventRow);
   }
 
-  public getSequenceBounds(): { oldestSequence?: number; newestSequence?: number; lastPrunedSequence?: number } {
+  /**
+   * `lastAllocatedSequence` is the highest sequence this store ever handed out. Pruning never lowers it, so a
+   * cursor above it came from another store, such as this one before a restore.
+   */
+  public getSequenceBounds(): {
+    oldestSequence?: number;
+    newestSequence?: number;
+    lastPrunedSequence?: number;
+    lastAllocatedSequence?: number;
+  } {
     const row = this.boundsStmt.get() as
       | {
           oldest_sequence?: number | null;
           newest_sequence?: number | null;
           last_pruned_sequence?: number | null;
+          last_allocated_sequence?: number | null;
         }
       | undefined;
     return {
@@ -266,6 +278,9 @@ export class RealtimeEventRepository {
       newestSequence: typeof row?.newest_sequence === "number" ? row.newest_sequence : undefined,
       ...(typeof row?.last_pruned_sequence === "number" && row.last_pruned_sequence > 0
         ? { lastPrunedSequence: row.last_pruned_sequence }
+        : {}),
+      ...(typeof row?.last_allocated_sequence === "number"
+        ? { lastAllocatedSequence: row.last_allocated_sequence }
         : {}),
     };
   }

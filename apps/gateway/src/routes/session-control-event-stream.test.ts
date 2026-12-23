@@ -252,9 +252,9 @@ describe("session-control event stream route", () => {
     expect(text.indexOf("event: control-event", revokedAt)).toBe(-1);
   });
 
-  it("emits replay-gap and closes ONLY when the client cursor is before the oldest retained event", async () => {
+  it("emits replay-gap and closes when the client cursor is before the oldest retained event", async () => {
     // oldest retained is 50, so a client claiming it has through 10 is missing an
-    // unreachable range (11..49) — a genuine gap, unlike a cursor merely ahead of newest.
+    // unreachable range (11..49) — a genuine gap.
     const pageFn = vi.fn(() => page([], { oldestSequence: 50, newestSequence: 100 }));
     const built = await buildStreamApp(pageFn, "scc");
     app = built.app;
@@ -267,6 +267,42 @@ describe("session-control event stream route", () => {
     expect(text).toContain('"requestedCursor":10');
     expect(text).toContain('"oldestRetainedCursor":50');
     expect(text).not.toContain("event: stream-ready");
+  });
+
+  for (const { name, cursor, bounds } of [
+    { name: "ahead of a restored, older log", cursor: 50, bounds: { oldestSequence: 1, newestSequence: 30 } },
+    { name: "ahead of an empty log", cursor: 1, bounds: { oldestSequence: 0, newestSequence: 0 } },
+  ]) {
+    it(`emits replay-gap and closes when the client cursor is ${name}`, async () => {
+      const pageFn = vi.fn(() => page([], bounds));
+      const built = await buildStreamApp(pageFn, "scc");
+      app = built.app;
+
+      const response = await fetch(`${built.address}${STREAM_PATH}?afterCursor=${cursor}`, {
+        headers: companionStreamHeaders,
+      });
+      const text = await readSseUntil(
+        response,
+        (buffer) => buffer.includes("event: replay-gap") || buffer.includes("event: stream-ready"),
+      );
+      expect(text).toContain("event: replay-gap");
+      expect(text).toContain('"reason":"cursor_ahead_of_newest"');
+      expect(text).toContain(`"requestedCursor":${cursor}`);
+      expect(text).not.toContain("event: stream-ready");
+    });
+  }
+
+  it("keeps streaming when the client cursor is exactly at the newest event", async () => {
+    const built = await buildStreamApp(
+      vi.fn(() => page([], { oldestSequence: 1, newestSequence: 30 })),
+      "scc",
+    );
+    app = built.app;
+
+    const response = await fetch(`${built.address}${STREAM_PATH}?afterCursor=30`, { headers: companionStreamHeaders });
+    const text = await readSseUntil(response, (buffer) => buffer.includes("event: stream-ready"));
+    expect(text).toContain("event: stream-ready");
+    expect(text).not.toContain("event: replay-gap");
   });
 
   it("closes with backpressure when a single live batch crosses the frozen high watermark", async () => {

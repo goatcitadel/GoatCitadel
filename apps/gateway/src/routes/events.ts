@@ -293,6 +293,20 @@ export const eventsRoutes: FastifyPluginAsync = async (fastify) => {
       return;
     }
 
+    if (requestedCursor !== undefined && isCursorAheadOfStore(requestedCursor, bounds)) {
+      // Every live event would look already delivered, so the stream would report ready and stay silent.
+      // The gap tells the client to drop its cursor and reconnect.
+      await sendNamedEvent("replay-gap", {
+        error: "replay_gap",
+        reason: "cursor_ahead_of_store",
+        requestedCursor,
+        oldestCursor: bounds.oldestSequence,
+        newestCursor: bounds.newestSequence,
+      });
+      cleanup("replay_gap");
+      return;
+    }
+
     let replay: RealtimeEvent[];
     try {
       replay =
@@ -456,6 +470,14 @@ function isCursorBehindRetention(
   // legacy stores with no marker retain their conservative oldest-row check.
   const floor = bounds.lastPrunedSequence ?? bounds.oldestSequence;
   return floor !== undefined && cursor < floor;
+}
+
+/**
+ * True when the cursor is higher than any sequence this store has handed out, which happens after restoring an
+ * older database. Compares with the allocator, not the newest row, because pruning can empty the stream.
+ */
+function isCursorAheadOfStore(cursor: number, bounds: { lastAllocatedSequence?: number }): boolean {
+  return bounds.lastAllocatedSequence !== undefined && cursor > bounds.lastAllocatedSequence;
 }
 
 function readLastEventId(value: string | string[] | undefined): string | undefined {

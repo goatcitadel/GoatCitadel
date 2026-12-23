@@ -222,7 +222,11 @@ describe("storage loop13 branch tails", () => {
     const db = createDb("goatcitadel-storage-loop13-events");
     const repo = new RealtimeEventRepository(db);
 
-    assert.deepEqual(repo.getSequenceBounds(), { oldestSequence: undefined, newestSequence: undefined });
+    assert.deepEqual(repo.getSequenceBounds(), {
+      oldestSequence: undefined,
+      newestSequence: undefined,
+      lastAllocatedSequence: 0,
+    });
     assert.equal(repo.pruneOlderThan("2026-05-01T00:00:00.000Z"), 0);
     assert.equal(repo.pruneToMaxRows(10), 0);
 
