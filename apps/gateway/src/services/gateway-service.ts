@@ -1514,11 +1514,6 @@ export class GatewayService {
       },
       // Canonical approval creation registers the durable wait run and retryable observability envelope.
       createApproval: async (input, onCreated, authority) => await this.createApproval(input, onCreated, authority),
-      allowsOwnerChatShell: (request) =>
-        isOwnerChatShellEligible(request, {
-          storage: this.storage,
-          isEnabled: () => this.isFeatureEnabled("shellCommandsInChatEnabled"),
-        }),
       resolveOutsideRootWriteEligibility: (request) => isOutsideRootWriteEligible(request, { storage: this.storage }),
       readAttachmentBytes: async (request, attachmentId, window) => {
         // Session-scoped (checked before any bytes are read) and ranged: only the call's window is read.
@@ -1592,6 +1587,11 @@ export class GatewayService {
           request,
           slides,
           generateImage: (imageRequest, attribution) => this.llmService.generateImage(imageRequest, attribution),
+        }),
+      allowsOwnerChatShell: (request) =>
+        isOwnerChatShellEligible(request, {
+          storage: this.storage,
+          isEnabled: () => this.isFeatureEnabled("shellCommandsInChatEnabled"),
         }),
     });
     this.approvalRemoteTokenSecrets = new ApprovalRemoteTokenSecretService(
