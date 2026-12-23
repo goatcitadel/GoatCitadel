@@ -302,9 +302,11 @@ function classifyTeamsWebhookUrl(value: string): "workflow" | "legacy_workflow" 
   if (url.protocol !== "https:" || url.username || url.password || url.hash || (url.port && url.port !== "443"))
     return undefined;
   const hostname = url.hostname.toLowerCase();
-  const label = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
-  const microsoftSubdomain = (suffix: string) =>
-    new RegExp("^(?:" + label + "\\.)+" + suffix.replaceAll(".", "\\.") + "$", "i").test(hostname);
+  const microsoftSubdomain = (suffix: string) => {
+    if (!hostname.endsWith(`.${suffix}`)) return false;
+    const labels = hostname.slice(0, -suffix.length - 1).split(".");
+    return labels.every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label));
+  };
   if (
     (hostname === "outlook.office.com" || microsoftSubdomain("webhook.office.com")) &&
     /^\/webhook(?:b2)?\/[^\s]+$/i.test(url.pathname)

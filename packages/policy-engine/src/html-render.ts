@@ -208,11 +208,12 @@ function isAllowedRenderRequest(url: string): boolean {
 }
 
 function sanitizeViewportName(name: string): string {
-  const cleaned = name
-    .toLowerCase()
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  return cleaned.length > 0 ? cleaned : "viewport";
+  const cleaned = name.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+  let start = 0;
+  let end = cleaned.length;
+  while (start < end && cleaned[start] === "-") start += 1;
+  while (end > start && cleaned[end - 1] === "-") end -= 1;
+  return cleaned.slice(start, end) || "viewport";
 }
 
 /** Insert the CSP meta tag as the first child of `<head>`; synthesize a head when the document has none. */

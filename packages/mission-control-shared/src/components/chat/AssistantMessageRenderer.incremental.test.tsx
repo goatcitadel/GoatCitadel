@@ -256,9 +256,8 @@ describe("StreamingMarkdown incremental wiring", () => {
     expect(streamedFinal).toBe(directFinal);
     expect(renderer.root.findAllByType("table")).toHaveLength(1);
     expect(renderer.root.findAllByType("script")).toHaveLength(0);
-    expect(renderer.root.findAllByType("a").some((link) => String(link.props.href).startsWith("javascript:"))).toBe(
-      false,
-    );
+    const links = renderer.root.findAllByType("a").map((link) => link.props.href).filter(Boolean);
+    expect(links.map((href) => new URL(href).href)).toEqual(["https://example.com/"]);
   });
 
   it("does not leak fence parsing across a turn-id change while running", () => {

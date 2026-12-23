@@ -267,13 +267,6 @@ export const remoteWorkersRoutes: FastifyPluginAsync = async (fastify) => {
     },
   });
   const operatorJoinAuthorityMutation = withRouteAccess(fastify, "operator", {
-    config: {
-      rateLimit: {
-        max: JOIN_AUTHORITY_RATE_LIMIT_MAX,
-        hook: "preHandler",
-        keyGenerator: resolveRateLimitKey,
-      },
-    },
     onSend: async (_request, reply, payload) => {
       setNoStoreHeaders(reply);
       return payload;
@@ -383,7 +376,13 @@ export const remoteWorkersRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.post(
     "/api/v1/ops/workspaces/:workspaceId/remote-workers/:workerId/generations/:workerGeneration/mesh-node-join-authorities",
-    operatorJoinAuthorityMutation,
+    {
+      ...operatorJoinAuthorityMutation,
+      config: {
+        ...operatorJoinAuthorityMutation.config,
+        rateLimit: { max: JOIN_AUTHORITY_RATE_LIMIT_MAX, hook: "preHandler", keyGenerator: resolveRateLimitKey },
+      },
+    },
     async (request, reply) => {
       const params = generationParamsSchema.safeParse(request.params);
       const query = emptyQuerySchema.safeParse(request.query);
@@ -412,7 +411,13 @@ export const remoteWorkersRoutes: FastifyPluginAsync = async (fastify) => {
 
   fastify.post(
     "/api/v1/ops/workspaces/:workspaceId/remote-workers/:workerId/generations/:workerGeneration/mesh-node-join-authorities/:joinAuthorityGeneration/revoke",
-    operatorJoinAuthorityMutation,
+    {
+      ...operatorJoinAuthorityMutation,
+      config: {
+        ...operatorJoinAuthorityMutation.config,
+        rateLimit: { max: JOIN_AUTHORITY_RATE_LIMIT_MAX, hook: "preHandler", keyGenerator: resolveRateLimitKey },
+      },
+    },
     async (request, reply) => {
       const params = joinAuthorityParamsSchema.safeParse(request.params);
       const query = emptyQuerySchema.safeParse(request.query);

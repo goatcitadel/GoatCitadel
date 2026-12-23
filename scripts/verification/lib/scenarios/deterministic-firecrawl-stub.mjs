@@ -135,8 +135,8 @@ export async function startDeterministicFirecrawlStub(options = {}) {
     let payload;
     try {
       payload = JSON.parse(await readBody(request));
-    } catch (error) {
-      writeJson(response, 400, { error: error instanceof Error ? error.message : String(error) });
+    } catch {
+      writeJson(response, 400, { error: "invalid_request" });
       return;
     }
     const query = typeof payload?.query === "string" ? payload.query.trim() : "";

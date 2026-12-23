@@ -174,10 +174,10 @@ interface BuildOrchestrationCommandSuggestionsInput {
   draft: string;
 }
 
-const STEER_PREFIX = /^\/steer(?:\s+(.*))?$/i;
-const QUEUE_PREFIX = /^\/queue(?:\s+(.*))?$/i;
-const GOAL_PREFIX = /^\/goal(?:\s+(.*))?$/i;
-const BTW_PREFIX = /^\/btw(?:\s+(.*))?$/i;
+const STEER_PREFIX = /^\/steer(?:\s+(\S.*)?)?$/i;
+const QUEUE_PREFIX = /^\/queue(?:\s+(\S.*)?)?$/i;
+const GOAL_PREFIX = /^\/goal(?:\s+(\S.*)?)?$/i;
+const BTW_PREFIX = /^\/btw(?:\s+(\S.*)?)?$/i;
 
 export function buildOrchestrationCommandSuggestions({
   draft,

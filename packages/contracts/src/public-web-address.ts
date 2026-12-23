@@ -56,7 +56,9 @@ export function checkPublicWebAddress(input: string): PublicWebAddressCheck {
  */
 export function publicWebAddressFor(publicWebAddress: string | undefined, path: string): string | undefined {
   if (!publicWebAddress) return undefined;
-  const base = publicWebAddress.replace(/\/+$/, "");
+  let end = publicWebAddress.length;
+  while (end > 0 && publicWebAddress[end - 1] === "/") end -= 1;
+  const base = publicWebAddress.slice(0, end);
   return `${base}${path.startsWith("/") ? path : `/${path}`}`;
 }
 

@@ -164,10 +164,15 @@ const TARGET_SCRIPT_BODY = String.raw`
   }
 `;
 
+function coordinateLiteral(value: number): string {
+  if (!Number.isFinite(value)) throw new TypeError("Viewport coordinates must be finite numbers.");
+  return String(value);
+}
+
 /** An expression resolving the element at a viewport point, then the nearest interactive ancestor, to its description. */
 export function buildDescribePointExpression(x: number, y: number): string {
   return `(function () {${TARGET_SCRIPT_BODY}
-    var cx = ${JSON.stringify(x)}, cy = ${JSON.stringify(y)}, ox = 0, oy = 0, opaque = false;
+    var cx = ${coordinateLiteral(x)}, cy = ${coordinateLiteral(y)}, ox = 0, oy = 0, opaque = false;
     var hit = document.elementFromPoint(cx, cy);
     if (!hit) return null;
     for (var depth = 0; depth < 20; depth += 1) {
@@ -190,7 +195,7 @@ export function buildDescribePointExpression(x: number, y: number): string {
       break;
     }
     var target = hit.closest(INTERACTIVE) || hit;
-    return describe(target, ${JSON.stringify(x)}, ${JSON.stringify(y)}, ox, oy, opaque);
+    return describe(target, ${coordinateLiteral(x)}, ${coordinateLiteral(y)}, ox, oy, opaque);
   })()`;
 }
 
@@ -233,6 +238,6 @@ export function buildDescribeNodeFunction(x: number, y: number): string {
     if (!hit || hit.ownerDocument !== document) return undefined;
     var target = hit.closest(INTERACTIVE) || hit;
     var offset = frameOffset(target);
-    return describe(target, ${JSON.stringify(x)}, ${JSON.stringify(y)}, offset.x, offset.y, false);
+    return describe(target, ${coordinateLiteral(x)}, ${coordinateLiteral(y)}, offset.x, offset.y, false);
   }`;
 }
