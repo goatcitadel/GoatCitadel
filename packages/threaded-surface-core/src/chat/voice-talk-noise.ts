@@ -15,6 +15,8 @@ const VOICE_LOWEST = 0.75;
 const VOICE_HIGHEST = 1.3;
 /** Nobody talks this long without a breath, so by then even a level like the talker's is the room. */
 const LONGEST_BREATH_SECONDS = 15;
+/** About a third of a second of quiet in that time is a talker pausing; a fan does not pause. */
+const BREATH_QUANTILE = 0.02;
 const START_OVER_FLOOR = 2;
 /** Lower than starting, so a quiet talker's softer words do not end the turn they are in. */
 const CONTINUE_OVER_FLOOR = 1.5;
@@ -34,16 +36,11 @@ function quantile(levels: readonly number[], portion: number): number {
   return [...levels].sort((left, right) => left - right)[Math.floor(levels.length * portion)] ?? 0;
 }
 
-/** The level the last `seconds` rarely fell below. */
-function floorOver(levels: readonly number[], frameSeconds: number, seconds: number): number {
-  return quantile(levels.slice(-Math.ceil(seconds / frameSeconds)), FLOOR_QUANTILE);
-}
-
 /** The room's level, or undefined while too little has been heard to say. */
 export function roomFloor(levels: readonly number[], frameSeconds: number): number | undefined {
   return levels.length * frameSeconds < MIN_HISTORY_SECONDS
     ? undefined
-    : floorOver(levels, frameSeconds, WINDOW_SECONDS);
+    : quantile(levels.slice(-Math.ceil(WINDOW_SECONDS / frameSeconds)), FLOOR_QUANTILE);
 }
 
 /** Collects the levels that say how loud the talker is. */
@@ -66,7 +63,7 @@ export function floorInTurn(
   const talker = quantile(voice, 0.5);
   if (recent < talker * VOICE_LOWEST || recent > talker * VOICE_HIGHEST) return recent;
   if (levels.length * frameSeconds < LONGEST_BREATH_SECONDS) return Math.min(before, recent);
-  return Math.min(recent, Math.max(before, floorOver(levels, frameSeconds, LONGEST_BREATH_SECONDS)));
+  return Math.min(recent, Math.max(before, quantile(levels, BREATH_QUANTILE)));
 }
 
 /** The level a frame must reach to count as loud: `base` in a quiet room, higher over steady noise. */

@@ -388,6 +388,37 @@ describe("voice talk loop", () => {
   });
 
   it.each([
+    [0.018, 0.022, 0.4],
+    [0.018, 0.022, 0.16],
+    [0.02, 0.03, 0.24],
+  ])("keeps long soft speech, %f to %f, in one turn when its pauses last only %f seconds", async (low, high, pause) => {
+    const { loop, deps, hear, uneven } = setup();
+    await loop.start();
+    hear(0.001, 1);
+    for (let breath = 0; breath < 8; breath += 1) {
+      uneven(low, high, 5 - pause);
+      hear(0.001, pause);
+    }
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+    hear(0.001, 3.1);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes a finished turn in the end when the talker paused before a fan as loud as they are", async () => {
+    const { loop, deps, hear, uneven } = setup();
+    await loop.start();
+    hear(0.001, 1);
+    uneven(0.02, 0.03, 4.6);
+    hear(0.001, 0.4);
+    uneven(0.02, 0.03, 1);
+    uneven(0.02, 0.03, 20);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
     ["quieter than the talker", 0.08, 0.02, 0.03],
     ["louder than the talker", 0.014, 0.03, 0.04],
   ])("closes a finished turn soon after an uneven fan starts, %s", async (_name, level, low, high) => {
