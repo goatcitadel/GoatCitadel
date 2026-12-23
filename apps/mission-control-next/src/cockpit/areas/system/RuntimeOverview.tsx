@@ -11,20 +11,12 @@ import { StatusBadge } from "../../ui/StatusBadge";
 import { TimeText } from "../../ui/TimeText";
 import { RuntimeModelPerformance } from "./RuntimeModelPerformance";
 import { RuntimeRecordSections } from "./RuntimeRecordSections";
-import { RuntimeServerSection } from "./RuntimeServerSection";
 import { RUNTIME_SOURCE_LABELS, runtimeSectionForHash } from "./runtime-page-model";
 import { SystemOwnerLink } from "./SystemOwnerLink";
 
-const REQUESTED_SOURCES = [
-  "llamaCpp",
-  "backups",
-  "mcpServers",
-  "runtimeMeasurements",
-  "localEngines",
-  "evalProofRuns",
-] as const;
+const REQUESTED_SOURCES = ["llamaCpp", "mcpServers", "runtimeMeasurements", "localEngines", "evalProofRuns"] as const;
 
-/** System › Runtime: the server, local models, backups and integrations, each in its own words. */
+/** System › Runtime: local models, integrations and measured performance, each in its own words. */
 export function RuntimeOverview({ workspaceId, sessionId }: { workspaceId: string; sessionId?: string }) {
   const runtime = useOpsRuntimeSnapshot("runtime", { requestedSources: REQUESTED_SOURCES });
   const { hash } = useCockpitRoute();
@@ -41,7 +33,7 @@ export function RuntimeOverview({ workspaceId, sessionId }: { workspaceId: strin
     <section className={AREA_PAGE}>
       <AreaHeader
         title="Runtime"
-        description="The GoatCitadel server, local models, backups and integrations, as each reports itself."
+        description="Local models that GoatCitadel starts and stops, configured integrations, and measured performance."
         actions={
           <>
             {runtime.isStale ? <StatusBadge status={{ label: "Data stale", tone: "waiting" }} /> : null}
@@ -83,8 +75,7 @@ export function RuntimeOverview({ workspaceId, sessionId }: { workspaceId: strin
               <p className="mt-2">What these sources report reads Unknown below until they answer again.</p>
             </details>
           ) : null}
-          <RuntimeServerSection data={data} runtime={runtime} />
-          <RuntimeRecordSections data={data} workspaceId={workspaceId} onRefresh={runtime.reload} />
+          <RuntimeRecordSections data={data} workspaceId={workspaceId} />
           <RuntimeModelPerformance data={data} />
           {sessionId ? (
             <SystemOwnerLink

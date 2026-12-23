@@ -589,6 +589,7 @@ export const COCKPIT_RELEASE_SURFACE_STATUS_BY_PATH = {
   "/capabilities/connectors/advanced": "ship",
   "/capabilities/tools": "ship",
   "/library": "ship",
+  "/library/shared": "ship",
   "/library/memory": "ship",
   "/library/notes": "ship",
   "/library/files": "ship",

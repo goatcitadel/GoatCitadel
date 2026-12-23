@@ -8,13 +8,9 @@ import { RESOURCE_KINDS, type ResourceKind } from "./library-resources";
 import { isLibraryGovernanceSection, LibraryGovernanceRoute } from "./LibraryGovernanceRoute";
 import { AREA_COLUMN, AREA_PAGE } from "../../ui/area-layout";
 import { AreaHeader, AreaTabsProvider } from "../../ui/AreaHeader";
-import {
-  getRouteReleaseScope,
-  isPrimaryRailRoute,
-  describeReleaseSurfaceStatus,
-  type AppRoute,
-} from "../../../app/route-model";
-import { readCatalogLocation } from "./capability-catalog-route";
+import { getRouteReleaseScope, describeReleaseSurfaceStatus, type AppRoute } from "../../../app/route-model";
+import { isCatalogListAddress, readCatalogLocation } from "./capability-catalog-route";
+import { ScriptsArea } from "../scripts/ScriptsArea";
 import { EmptyState } from "../../ui/EmptyState";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { LibraryAgentsWorkspace } from "./LibraryAgentsWorkspace";
@@ -27,13 +23,25 @@ import { LIBRARY_SECTION_LABELS } from "./library-sections";
 const NATIVE_SECTIONS = ["agents", "knowledge", "communications", "curator", "journey", "prompt-packs"] as const;
 type NativeSection = (typeof NATIVE_SECTIONS)[number];
 
-export function LibraryArea() {
+/** Library's five tabs. Files also holds artifacts, notes and scripts; Agents also holds the suggested items. */
+const TABS = (["files", "memory", "knowledge", "agents", "communications"] as const).map((section) => ({
+  id: section,
+  label: LIBRARY_SECTION_LABELS[section],
+  href: `/library/${section}?shell=cockpit`,
+}));
+const AGENTS_TAB = TABS.find((tab) => tab.id === "agents");
+
+export function LibraryArea({ accessRevision }: { accessRevision?: number }) {
   const route = useCockpitRoute();
   const { activeWorkspaceId, activeCitadelId } = useUiPreferences();
+  const catalogList = isCatalogListAddress(route.rest, route.search);
+  const scripts = route.rest.length === 1 && route.rest[0] === "scripts";
   const kind =
-    route.rest.length === 1 && RESOURCE_KINDS.includes(route.rest[0] as ResourceKind)
-      ? (route.rest[0] as ResourceKind)
-      : undefined;
+    route.rest.length === 0 && !catalogList
+      ? "files"
+      : route.rest.length === 1 && RESOURCE_KINDS.includes(route.rest[0] as ResourceKind)
+        ? (route.rest[0] as ResourceKind)
+        : undefined;
   const workspaceId = activeWorkspaceId ?? "default";
   const citadelId = activeCitadelId ?? "personal";
   const nativeSection =
@@ -49,20 +57,21 @@ export function LibraryArea() {
     !governance &&
     !kind &&
     !nativeSection &&
+    !scripts &&
     (readCatalogLocation(route.rest, "").invalidSelection ||
       (route.rest.length > 1 && RESOURCE_KINDS.includes(route.rest[0] as ResourceKind)));
-  const tabs = (["files", ...RESOURCE_KINDS.filter((kind) => kind !== "files"), ...NATIVE_SECTIONS, undefined] as const)
-    .filter((section) => isPrimaryRailRoute({ area: "library", section: section ?? "capabilities" }))
-    .map((section) => ({
-      id: section ?? "capabilities",
-      label: LIBRARY_SECTION_LABELS[section ?? "capabilities"],
-      href: `/library${section ? `/${section}` : ""}?shell=cockpit`,
-    }));
+  const catalog = !governance && !nativeSection && !kind && !scripts && !invalid;
+  const current = catalog
+    ? "agents"
+    : scripts || kind === "artifacts" || kind === "notes"
+      ? "files"
+      : (nativeSection ?? kind ?? "");
   return (
     <AreaTabsProvider
       label="Library sections"
-      tabs={tabs}
-      current={governance ? "" : (nativeSection ?? kind ?? "capabilities")}
+      tabs={TABS}
+      current={current}
+      parent={catalog ? AGENTS_TAB : undefined}
       navigate={(href) => route.navigate(href)}
     >
       <div className="flex h-full min-h-0 flex-col">
@@ -85,6 +94,8 @@ export function LibraryArea() {
               }
             />
           </div>
+        ) : scripts ? (
+          <ScriptsArea key={accessRevision} />
         ) : nativeSection === "agents" ? (
           <LibraryAgentsWorkspace key={workspaceId} workspaceId={workspaceId} />
         ) : nativeSection === "knowledge" ? (
@@ -111,9 +122,7 @@ export function LibraryArea() {
         ) : (
           <CapabilityCatalog
             footer={() =>
-              route.rest.length === 0 ? (
-                <MeshCapabilityPublications key={workspaceId} workspaceId={workspaceId} />
-              ) : null
+              catalogList ? <MeshCapabilityPublications key={workspaceId} workspaceId={workspaceId} /> : null
             }
           />
         )}

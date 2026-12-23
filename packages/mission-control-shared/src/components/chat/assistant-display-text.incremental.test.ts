@@ -24,6 +24,8 @@ const CORPUS: Array<{ name: string; content: string }> = [
   { name: "unterminated fence", content: "text\n```py\nstill open\nmore code" },
   { name: "fence chars inside text", content: "not `` a fence\n````\nfour\n````\ndone" },
   { name: "html comment inline", content: "keep <!-- drop this --> rest" },
+  { name: "alternate HTML comment close", content: "keep\n<!-- private\n--!>after\nnext\n" },
+  { name: "abrupt comment endings", content: "a<!-->visible --!> tail\nb<!--->after --> end" },
   { name: "html comment spanning lines", content: "keep\n<!-- drop\nacross\nlines --> tail\nend" },
   {
     name: "HTML comment with backticks spanning lines",
@@ -112,6 +114,11 @@ function chunkings(content: string): number[][] {
 }
 
 describe("normalizeAssistantDisplayTextIncremental", () => {
+  it("keeps visible text after either HTML comment terminator", () => {
+    expect(normalizeAssistantDisplayText("a<!-- private --!>b<!-- private -->c")).toBe("abc");
+    expect(normalizeAssistantDisplayText("a<!-->visible --!> tail")).toBe("avisible --!> tail");
+  });
+
   for (const sample of CORPUS) {
     it(`matches the from-scratch normalizer at every prefix: ${sample.name}`, () => {
       for (const plan of chunkings(sample.content)) {

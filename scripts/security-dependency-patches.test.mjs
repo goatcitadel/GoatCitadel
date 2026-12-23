@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -14,6 +14,18 @@ const imageSizePath = pptxgenjsRequire.resolve("image-size");
 const parserDeadlineMs = 2_000;
 const probeStartupDeadlineMs = 30_000;
 const probeReadyMarker = "probe:ready\n";
+
+test("CycloneDX's Cheerio selector adapter works with patched domutils", () => {
+  const cdxRequire = createRequire(realpathSync(path.join(root, "node_modules/@cyclonedx/cdxgen/package.json")));
+  const cheerio = cdxRequire("cheerio");
+  for (const options of [{}, { xml: true }]) {
+    const $ = cheerio.load("<main><ul><li>one</li><li>two</li></ul></main>", options);
+    assert.equal($("main").find("li:nth-child(2)").text(), "two");
+    assert.equal($("li:first-child").next().text(), "two");
+    assert.equal($("main, ul").find("li").length, 2);
+    assert.equal($("li").parents("main").length, 1);
+  }
+});
 
 const malformedPayloads = {
   heif: [

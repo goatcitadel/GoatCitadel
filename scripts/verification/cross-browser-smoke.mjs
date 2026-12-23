@@ -29,7 +29,7 @@ export const SMOKE_ROUTES = [
   ...["/inbox", "/work"].map((href) => COCKPIT_VISUAL_MANIFEST.find((route) => route.href === href)),
   // Capabilities has no visual-lane capture yet, so it waits on its page title (a first visit opens Connectors).
   { href: "/capabilities", readyText: "Connectors" },
-  ...["/library", "/system", "/settings/general"].map((href) =>
+  ...["/library/files", "/system", "/settings/general"].map((href) =>
     COCKPIT_VISUAL_MANIFEST.find((route) => route.href === href),
   ),
 ];

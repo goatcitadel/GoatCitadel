@@ -570,6 +570,54 @@ describe("MemoryContextService", () => {
     expect(generateEmbedding).toHaveBeenCalledTimes(2);
   });
 
+  describe("with /dream output in the memory folder", () => {
+    const compose = async (files: Record<string, string>) => {
+      const rootDir = await createWorkspaceRoot();
+      const memoryDir = path.join(rootDir, "workspace", "memory");
+      for (const [name, content] of Object.entries(files)) {
+        await fs.mkdir(path.dirname(path.join(memoryDir, name)), { recursive: true });
+        await fs.writeFile(path.join(memoryDir, name), content);
+      }
+      const service = new MemoryContextService(
+        createStorage() as never,
+        createLlmService() as never,
+        createConfig(rootDir) as never,
+        vi.fn(),
+      );
+      const pack = await service.compose({
+        scope: "chat",
+        sessionId: "session-1",
+        prompt: "Recall which day the Alpha gateway ships.",
+      });
+      return pack.citations.map((citation) => citation.sourceRef).sort();
+    };
+
+    it("recalls the latest summary and the operator's own notes, not dated snapshots", async () => {
+      expect(
+        await compose({
+          "maintenance/20261101-030000-1a2b3c4d.md": "The Alpha gateway ships on Monday.",
+          "maintenance/latest.md": "The Alpha gateway ships on Thursday.",
+          "maintenance/gateway-upkeep.md": "The Alpha gateway ship day is checked weekly.",
+        }),
+      ).toEqual([
+        expect.stringContaining("memory/maintenance/gateway-upkeep.md"),
+        expect.stringContaining("memory/maintenance/latest.md"),
+      ]);
+    });
+
+    it("does not let snapshots use up the file limit", async () => {
+      const snapshots = Object.fromEntries(
+        Array.from({ length: 12 }, (_, day) => [
+          `maintenance/202611${String(day + 10)}-030000-1a2b3c4d.md`,
+          "The Alpha gateway ships on Monday.",
+        ]),
+      );
+      expect(await compose({ ...snapshots, "release.md": "The Alpha gateway ships on Thursday." })).toEqual([
+        expect.stringContaining("memory/release.md"),
+      ]);
+    });
+  });
+
   it("expires query embeddings and partitions them by exact prompt, profile, run and canonical access", async () => {
     const rootDir = await createWorkspaceRoot();
     const sessionKinds: Record<string, "dm" | "group" | "thread"> = { "session-1": "dm" };

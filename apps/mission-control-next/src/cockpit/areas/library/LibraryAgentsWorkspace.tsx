@@ -13,6 +13,9 @@ import { LibraryAgentEditor } from "./LibraryAgentEditor";
 import { LibraryImportedAgents } from "./LibraryImportedAgents";
 import { LIBRARY_SECTION_LABELS } from "./library-sections";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { RELATED_PAGES_LIST, RelatedPageRow } from "../../ui/RelatedPageRow";
+import { Section } from "../../ui/Section";
+import { CATALOG_PATH } from "./capability-catalog-route";
 import { AREA_PAGE } from "../../ui/area-layout";
 
 const AGENT_VIEWS = [
@@ -176,6 +179,16 @@ function AgentsWorkspace({ workspaceId, identity }: { workspaceId: string; ident
       ) : (
         <LibraryImportedAgents workspaceId={workspaceId} />
       )}
+      <Section title="Related pages">
+        <ul className={RELATED_PAGES_LIST}>
+          <RelatedPageRow
+            href={CATALOG_PATH}
+            scope={["library-agents-related", workspaceId]}
+            name={LIBRARY_SECTION_LABELS.capabilities}
+            about="Proposed by GoatCitadel or offered by your other devices"
+          />
+        </ul>
+      </Section>
     </section>
   );
 }

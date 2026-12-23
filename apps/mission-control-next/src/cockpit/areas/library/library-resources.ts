@@ -93,7 +93,7 @@ export function resourceDescription(resource: LibraryResource) {
       return `${noteLifecycleLabel(resource.item.lifecycleStatus)} · Version ${resource.item.revision}`;
     case "files": {
       const folder = resourceFolder(resource);
-      return `${folder ? `In ${folder} · ` : ""}${formatBytes(resource.item.size)} · Installation shared files`;
+      return `${folder ? `In ${folder} · ` : ""}${formatBytes(resource.item.size)}`;
     }
     case "artifacts": {
       const kind = artifactKindLabel(resource.item.kind);
@@ -201,6 +201,14 @@ export async function loadLibraryResources(input: ResourceQuery): Promise<Resour
     items: response.items.map((item) => ({ kind, item: { ...item, relativePath: prefix + item.relativePath } })),
     folders: response.folders,
     hasMore,
-    coverage: `${response.items.length} newest ${query.trim() ? "matching " : ""}files in ${dir === "." ? "the shared file root" : dir} and its subfolders. ${hasMore ? "Load more to see older files." : "No more files."}${response.complete ? "" : " GoatCitadel stopped scanning at its limit, so some files may be missing."} This list is shared across workspaces.`,
+    // Said only when the list is not everything there is.
+    coverage: [
+      hasMore
+        ? `${response.items.length} newest ${query.trim() ? "matching " : ""}files in ${dir === "." ? "the shared file root" : dir} and its subfolders. Load more to see older files.`
+        : "",
+      response.complete ? "" : "GoatCitadel stopped scanning at its limit, so some files may be missing.",
+    ]
+      .filter(Boolean)
+      .join(" "),
   };
 }

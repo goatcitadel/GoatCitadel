@@ -232,6 +232,10 @@ describe("publicWebAddressFor", () => {
     expect(publicWebAddressFor("https://example.com/goat", "api/v1/x")).toBe("https://example.com/goat/api/v1/x");
     expect(publicWebAddressFor("https://example.com/goat/", "/api/v1/x")).toBe("https://example.com/goat/api/v1/x");
   });
+  it("handles long runs without removing interior slashes", () => {
+    const prefix = "https://example.com/" + "/".repeat(50_000) + "keep";
+    expect(publicWebAddressFor(prefix + "/".repeat(50_000), "api")).toBe(prefix + "/api");
+  });
 
   it("gives nothing for an address that is not set", () => {
     expect(publicWebAddressFor("", "/api/v1/x")).toBeUndefined();

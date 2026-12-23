@@ -328,7 +328,8 @@ describe("Capabilities skills over the real Gateway", { timeout: 300_000 }, () =
     const realFetch = globalThis.fetch;
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input instanceof Request ? input.url : input);
-      if (url.includes("agentskill.sh") || url.includes("skillsmp.com")) {
+      const { hostname } = new URL(url);
+      if (hostname === "agentskill.sh" || hostname === "skillsmp.com") {
         marketplaceCalls.push(url);
         throw new Error("marketplace offline");
       }

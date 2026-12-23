@@ -1,6 +1,8 @@
 import { useLibraryOperation } from "./use-library-operation";
 import { useSessionViewState } from "../../../hooks/use-session-view-state";
 import { useState } from "react";
+import { Upload } from "lucide-react";
+import { LIBRARY_TOOLBAR_PANEL } from "./library-toolbar";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchFilesList, uploadFile } from "@goatcitadel/mission-control-shared/api/operators-agents-files";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -50,7 +52,17 @@ export function LibraryFileUpload(props: Parameters<typeof LibraryFileUploadCont
   const access = useLibraryOperation(JSON.stringify(["file-upload", props.workspaceId, props.citadelId]));
   return <LibraryFileUploadContent key={access.identity} {...props} />;
 }
-function LibraryFileUploadContent({ workspaceId, citadelId }: { workspaceId: string; citadelId: string }) {
+function LibraryFileUploadContent({
+  workspaceId,
+  citadelId,
+  triggerClassName,
+}: {
+  workspaceId: string;
+  citadelId: string;
+  /** Applies while there is nothing to come back to: an open form or a kept draft always shows its button. */
+  triggerClassName?: string;
+}) {
+  const [open, setOpen] = useState(false);
   const operation = useLibraryOperation(JSON.stringify(["file-upload", workspaceId, citadelId]));
   const client = useQueryClient();
   const draft = useSessionDraft(operation.presentationScope, EMPTY, undefined, { label: "Upload text file" });
@@ -149,14 +161,24 @@ function LibraryFileUploadContent({ workspaceId, citadelId }: { workspaceId: str
   }
   return (
     <>
+      <Button
+        className={open || draft.isDirty ? undefined : triggerClassName}
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <Upload aria-hidden="true" className="size-4" />
+        Upload text file{draft.isDirty ? " · Unsaved draft" : ""}
+      </Button>
       {operation.locked && operation.attempt?.message ? (
-        <Callout tone="warning">{operation.attempt.message}</Callout>
+        <div className={LIBRARY_TOOLBAR_PANEL}>
+          <Callout tone="warning">{operation.attempt.message}</Callout>
+        </div>
       ) : null}
-      <details className="border-t border-line-subtle pt-4">
-        <summary className="cursor-pointer text-sm font-medium text-fg">
-          Upload text file{draft.isDirty ? " · Unsaved draft" : ""}
-        </summary>
-        <div className="mt-3 grid gap-3">
+      {open ? (
+        <section
+          aria-label="Upload text file"
+          className={`${LIBRARY_TOOLBAR_PANEL} grid gap-3 border-t border-line-subtle pt-4`}
+        >
           <p className="text-sm text-fg-secondary">
             UTF-8 text in the installation shared file root. All workspaces share this destination. GoatCitadel path and
             size limits apply.
@@ -215,8 +237,8 @@ function LibraryFileUploadContent({ workspaceId, citadelId }: { workspaceId: str
               Discard upload draft
             </Button>
           </div>
-        </div>
-      </details>
+        </section>
+      ) : null}
       <Dialog
         open={Boolean(review)}
         onOpenChange={(open) => {

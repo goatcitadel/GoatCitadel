@@ -7,6 +7,12 @@ describe("buildOrchestrationCommandSuggestions", () => {
     expect(buildOrchestrationCommandSuggestions({ draft: "hello" })).toEqual([]);
     expect(buildOrchestrationCommandSuggestions({ draft: "/model claude" })).toEqual([]);
   });
+  it("handles long whitespace runs and keeps the instruction", () => {
+    const draft = "/steer" + "\t".repeat(50_000) + "\n retry";
+    expect(buildOrchestrationCommandSuggestions({ draft })[0]?.applyValue).toBe("/steer retry");
+    expect(buildOrchestrationCommandSuggestions({ draft: draft + "\nother" })).toEqual([]);
+  });
+
 
   it("suggests steer variant when draft begins with /steer and an instruction", () => {
     const suggestions = buildOrchestrationCommandSuggestions({ draft: "/steer please retry the last step" });

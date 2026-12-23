@@ -4,7 +4,13 @@ import { channelAdvancedSetupHref, connectorSetupHref } from "../../app/routes";
 import { currentGatewayHost } from "../../app/gateway-host-hint";
 import type { BackupTrustState } from "./backup-trust";
 import type { HealthCheck } from "./health-overview";
-import { backupHealthCheck, BACKUP_INSPECT_PATH, RUNTIME_INSPECT_PATH, deriveHealthChecks } from "./health-overview";
+import {
+  backupHealthCheck,
+  BACKUP_INSPECT_PATH,
+  SERVER_INSPECT_PATH,
+  WORKERS_INSPECT_PATH,
+  deriveHealthChecks,
+} from "./health-overview";
 import { firstRunModelSummary } from "../settings/first-run-model-summary";
 import { projectFirstRunState } from "../settings/first-run-state";
 import { retainedHealthObservations, staleHealthSources, type SystemHealthSources } from "./system-health-sources";
@@ -82,18 +88,18 @@ function deriveCurrentSystemHealthChecks(
     sources.summary.state === "current"
       ? deriveHealthChecks(sources.summary.value, backupTrust, currentGatewayHost())
       : [
-          unknown("gateway", "Gateway", "The health summary could not be read.", RUNTIME_INSPECT_PATH),
+          unknown("gateway", "Gateway", "The health summary could not be read.", SERVER_INSPECT_PATH),
           unknown(
             "database",
             "Database",
             "Database health could not be checked because the runtime summary is unavailable.",
-            RUNTIME_INSPECT_PATH,
+            SERVER_INSPECT_PATH,
           ),
           unknown(
             "service",
             "Runtime service",
             "Service status could not be checked because the runtime summary is unavailable.",
-            RUNTIME_INSPECT_PATH,
+            SERVER_INSPECT_PATH,
           ),
           backupTrust && backupTrust !== "unknown"
             ? backupHealthCheck(backupTrust, false)
@@ -252,7 +258,7 @@ function deriveCurrentSystemHealthChecks(
         "remote_workers",
         "Remote workers",
         "The scoped worker registry could not be read.",
-        RUNTIME_INSPECT_PATH,
+        WORKERS_INSPECT_PATH,
       );
     const registry = sources.workers.value;
     const quarantined = registry.items.filter((item) => item.posture.value === "quarantined").length;
@@ -260,7 +266,7 @@ function deriveCurrentSystemHealthChecks(
       return {
         id: "remote_workers",
         title: "Remote workers",
-        inspectPath: RUNTIME_INSPECT_PATH,
+        inspectPath: WORKERS_INSPECT_PATH,
         detail: `${quarantined} ${quarantined === 1 ? "worker is" : "workers are"} quarantined. Connection health is not supplied by this registry.`,
         status: { label: "Needs review", tone: "waiting" },
       } satisfies HealthCheck;
@@ -269,13 +275,13 @@ function deriveCurrentSystemHealthChecks(
         "remote_workers",
         "Remote workers",
         "No worker is registered in this workspace.",
-        RUNTIME_INSPECT_PATH,
+        WORKERS_INSPECT_PATH,
       );
     return unknown(
       "remote_workers",
       "Remote workers",
       `${registry.nextCursor ? "At least " : ""}${plural(registry.items.length, "worker record")} ${registry.items.length === 1 && !registry.nextCursor ? "is" : "are"} visible. Connection health is not supplied by this registry.`,
-      RUNTIME_INSPECT_PATH,
+      WORKERS_INSPECT_PATH,
     );
   })();
 

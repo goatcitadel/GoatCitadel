@@ -13,6 +13,8 @@ vi.mock("../settings/FirstRunVerification", () => ({
 vi.mock("./RuntimeAuthorityMap", () => ({
   RuntimeAuthorityMap: ({ workspaceId }: { workspaceId: string }) => <p>Runtime authority owner {workspaceId}</p>,
 }));
+vi.mock("./DiagnosticsServerSection", () => ({ DiagnosticsServerSection: () => <p>Server section</p> }));
+vi.mock("./RelatedSystemPages", () => ({ RelatedSystemPages: () => <p>Related pages</p> }));
 vi.mock("./DiagnosticsHostSection", () => ({ DiagnosticsHostSection: () => <p>Host section</p> }));
 vi.mock("./ReleaseReadinessSection", () => ({ ReleaseReadinessSection: () => <p>Readiness section</p> }));
 vi.mock("@goatcitadel/mission-control-shared/api/system", () => ({
@@ -92,11 +94,12 @@ describe("cockpit Diagnostics", () => {
       expect(container.textContent).toContain("Runtime authority owner ws-1");
       expect(container.textContent).not.toContain("Open full diagnostics and export controls");
       expect(container.textContent).toContain("Host section");
+      expect(container.textContent).toContain("Server section");
       expect(container.textContent).toContain("Readiness section");
       const backups = [...container.querySelectorAll("a")].find(
-        (anchor) => anchor.textContent === "Open System › Runtime",
+        (anchor) => anchor.textContent === "Open System › Health",
       );
-      expect(new URL(backups!.href).pathname).toBe("/system/runtime");
+      expect(new URL(backups!.href).pathname).toBe("/system");
       expect(new URL(backups!.href).hash).toBe("#ops-runtime-backups");
     } finally {
       act(() => root.unmount());

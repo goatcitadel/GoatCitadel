@@ -584,9 +584,16 @@ function sanitizeContext(context: Record<string, unknown> | undefined): Record<s
   ) as Record<string, unknown>;
 }
 
+let diagnosticSequence = 0;
+
 export function createCorrelationId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-  return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  // Diagnostics-only fallback for runtimes without Web Crypto.
+  return `${Date.now()}-${++diagnosticSequence}`;
 }
