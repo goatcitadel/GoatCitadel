@@ -37,6 +37,7 @@ import {
   MEMORY_RECOMMENDATION_DEDUP_WINDOW_MS,
   shouldSuppressMaintenanceRecommendation,
 } from "./memory-lifecycle-policy.js";
+import { buildMaintenanceSnapshotFileName } from "./memory-maintenance-snapshot.js";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
 
 const MEMORY_MAINTENANCE_WORKFLOW_KEY = "memory.maintenance";
@@ -1146,7 +1147,7 @@ export class MemoryMaintenanceService {
     const maintenanceDir = path.resolve(workspaceRoot, ...maintenanceRelativeDir.split("/"));
     await fs.mkdir(maintenanceDir, { recursive: true });
 
-    const snapshotPath = `${maintenanceRelativeDir}/${formatTimestampForFile(createdAt)}-${input.runId.slice(-8)}.md`;
+    const snapshotPath = `${maintenanceRelativeDir}/${buildMaintenanceSnapshotFileName(createdAt, input.runId)}`;
     const latestPath = `${maintenanceRelativeDir}/latest.md`;
     const snapshotAbs = path.resolve(workspaceRoot, ...snapshotPath.split("/"));
     const latestAbs = path.resolve(workspaceRoot, ...latestPath.split("/"));
@@ -1712,10 +1713,6 @@ function formatSchedule(policy: MemoryMaintenancePolicyRecord): string {
     return `weekly weekday=${policy.schedule.weekday ?? 0} ${String(policy.schedule.hour).padStart(2, "0")}:${String(policy.schedule.minute).padStart(2, "0")} ${policy.timeZone}`;
   }
   return `daily ${String(policy.schedule.hour).padStart(2, "0")}:${String(policy.schedule.minute).padStart(2, "0")} ${policy.timeZone}`;
-}
-
-function formatTimestampForFile(value: string): string {
-  return value.replace(/[-:]/g, "").replace(/\..+$/, "").replace("T", "-");
 }
 
 async function walkMemoryFiles(

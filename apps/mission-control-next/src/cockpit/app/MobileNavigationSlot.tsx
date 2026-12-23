@@ -5,6 +5,9 @@ import { cockpitHref } from "./cockpit-history";
 import { isModifiedClick } from "../lib/modified-click";
 import { useCockpitRoute } from "./use-cockpit-route";
 
+/** Scripts is inside Library, so the bar does not list it beside Library. */
+const AREA_LINKS = COCKPIT_AREA_SHORTCUTS.filter((entry) => entry.area !== "scripts");
+
 type Runtime = typeof MobileTabBar;
 let loaded: Runtime | undefined;
 let loading: Promise<Runtime> | undefined;
@@ -68,7 +71,7 @@ export function MobileNavigationSlot(props: ComponentProps<Runtime>) {
   return (
     <div className="cockpit-safe-bottom shrink-0 border-t border-line-subtle bg-raised sm:hidden">
       <nav ref={fallback} aria-label="Areas on small screens" className="flex min-h-12 overflow-x-auto">
-        {COCKPIT_AREA_SHORTCUTS.map(({ area: destination, label, path }) => (
+        {AREA_LINKS.map(({ area: destination, label, path }) => (
           <a
             key={destination}
             href={cockpitHref(path) ?? path}

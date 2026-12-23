@@ -983,6 +983,8 @@ async function assertLinkedChatTurnActive(
 }
 
 const CHAT_TURN_FAMILY_SESSION_LIMIT = 64;
+/** Once approved, a tool action must start within this time, however long the request waited for its decision. */
+const APPROVED_ACTION_START_WINDOW_MS = 15 * 60_000;
 
 /** Sessions that can hold approvals owned by a Chat turn: the roots plus every
  * delegated child session reachable through delegation runs (bounded). */
@@ -1236,6 +1238,13 @@ async function commitStandardApprovalResolution(
           resolutionNote: input.resolutionNote ?? "Approval withdrawn.",
         })
       : await storage.approvals.resolve(approvalId, input, options.allowExpired ? { allowExpired: true } : undefined);
+  if (
+    outcome === "approved" &&
+    pendingAction?.actionType === "tool.invoke" &&
+    pendingAction.resolutionStatus === "pending"
+  ) {
+    await storage.pendingApprovalActions.limitPendingWindow(approvalId, APPROVED_ACTION_START_WINDOW_MS);
+  }
   const expiredRemoteTokenCount = await storage.remoteActionTokens.expirePendingByApprovalId(approvalId);
   const chatReadAllowance = outcome === "approved" ? await options.commitChatReadAllowance?.() : undefined;
 

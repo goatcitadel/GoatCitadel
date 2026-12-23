@@ -423,6 +423,8 @@ export interface MissionControlActiveSessionSurfaceProps {
   onToggleLiveVoice?: () => void;
   onToggleLiveVoiceMute?: () => void;
   onToggleVoiceTalk?: () => void;
+  /** Stops Talk, also while it is still starting. Never starts it. */
+  onStopVoiceTalk?: () => void;
   onOpenAudioTranscribe?: () => void;
   onAudioFileSelected?: (files: FileList | null) => void;
   onToggleSpeakResponses?: () => void;

@@ -625,6 +625,113 @@ describe("ApprovalEffectRepository", () => {
     );
   });
 
+  it("claims around approvals that are busy and kinds of work that have no room", () => {
+    const { repo, db } = createRepoWithDb();
+    const createdAt = "2026-08-06T00:00:00.000Z";
+    const add = (approvalId: string, effectKind: "pending_action_execute" | "approval_after_hooks") =>
+      repo.upsert({
+        approvalId,
+        effectKind,
+        targetKind: "approval",
+        targetId: approvalId,
+        createdAt: approvalId === "busy" ? createdAt : "2026-08-06T00:00:01.000Z",
+        updatedAt: createdAt,
+      }).effectId;
+    for (const approvalId of ["busy", "free"]) insertApproval(db, approvalId);
+    const busyAction = add("busy", "pending_action_execute");
+    const busyHooks = add("busy", "approval_after_hooks");
+    const freeAction = add("free", "pending_action_execute");
+    const freeHooks = add("free", "approval_after_hooks");
+    const claim = (scope?: { skipApprovalIds?: string[]; only?: "actions" | "follow_up" }) =>
+      repo.claimNextPendingEffect("worker", createdAt, "2026-08-06T00:05:00.000Z", 25, scope)?.effectId;
+
+    assert.equal(claim(), busyAction);
+    assert.equal(claim({ skipApprovalIds: ["busy"], only: "follow_up" }), freeHooks);
+    assert.equal(claim({ skipApprovalIds: ["busy"], only: "follow_up" }), undefined);
+    assert.equal(claim({ skipApprovalIds: ["busy"] }), freeAction);
+    assert.equal(claim({ skipApprovalIds: ["busy", "free"] }), undefined);
+    assert.equal(claim({ only: "actions" }), undefined);
+    assert.equal(claim(), busyHooks);
+  });
+
+  it("runs one approved action per chat at a time, beside other chats", () => {
+    const { repo, db } = createRepoWithDb();
+    const add = (approvalId: string, second: number, linkage?: Record<string, unknown>) => {
+      insertApproval(db, approvalId, linkage);
+      const createdAt = `2026-08-06T00:00:0${second}.000Z`;
+      return repo.upsert({
+        approvalId,
+        effectKind: "pending_action_execute",
+        targetKind: "approval",
+        targetId: approvalId,
+        createdAt,
+        updatedAt: createdAt,
+      }).effectId;
+    };
+    const first = add("a-1", 1, { sessionId: "chat-a" });
+    const second = add("a-2", 2, { sessionId: "chat-a" });
+    const other = add("b-1", 3, { sessionId: "chat-b" });
+    const noChat = [add("none-1", 4), add("none-2", 5)];
+    const claim = (...skipApprovalIds: string[]) =>
+      repo.claimNextPendingEffect("worker", "2026-08-06T00:00:00.000Z", "2026-08-06T00:05:00.000Z", 25, {
+        skipApprovalIds,
+      })?.effectId;
+
+    assert.equal(claim(), first);
+    assert.equal(claim("a-1"), other);
+    assert.deepEqual([claim("a-1", "b-1"), claim("a-1", "b-1", "none-1")], noChat);
+    assert.equal(claim("a-1", "b-1", "none-1", "none-2"), undefined);
+    assert.equal(claim("b-1", "none-1", "none-2"), second);
+  });
+
+  it("keeps an approval's first steps ahead of its action when only actions have room", () => {
+    const { repo, db } = createRepoWithDb();
+    insertApproval(db, "approval");
+    const createdAt = "2026-08-06T00:00:00.000Z";
+    for (const effectKind of ["pending_action_execute", "approval_resolution_signals"] as const) {
+      repo.upsert({
+        approvalId: "approval",
+        effectKind,
+        targetKind: "approval",
+        targetId: "approval",
+        createdAt,
+        updatedAt: createdAt,
+      });
+    }
+    const claimKind = () =>
+      repo.claimNextPendingEffect("worker", createdAt, "2026-08-06T00:05:00.000Z", 25, { only: "actions" })?.effectKind;
+    assert.deepEqual([claimKind(), claimKind()], ["approval_resolution_signals", "pending_action_execute"]);
+  });
+
+  it("finds free work behind a busy approval's backlog", () => {
+    const { repo, db } = createRepoWithDb();
+    const createdAt = "2026-08-06T00:00:00.000Z";
+    for (const approvalId of ["busy", "free"]) insertApproval(db, approvalId);
+    for (let index = 0; index < 30; index += 1) {
+      repo.upsert({
+        approvalId: "busy",
+        effectKind: "approval_after_hooks",
+        targetKind: "approval",
+        targetId: `hook-${index}`,
+        createdAt,
+        updatedAt: createdAt,
+      });
+    }
+    const free = repo.upsert({
+      approvalId: "free",
+      effectKind: "approval_after_hooks",
+      targetKind: "approval",
+      targetId: "free",
+      createdAt: "2026-08-06T00:00:01.000Z",
+      updatedAt: "2026-08-06T00:00:01.000Z",
+    });
+    assert.equal(
+      repo.claimNextPendingEffect("worker", createdAt, "2026-08-06T00:05:00.000Z", 25, { skipApprovalIds: ["busy"] })
+        ?.effectId,
+      free.effectId,
+    );
+  });
+
   it("keeps delegated scope wake and resume behind the atomic scope-apply effect", () => {
     const { repo, db } = createRepoWithDb();
     insertApproval(db, "approval-scope-before-resume");

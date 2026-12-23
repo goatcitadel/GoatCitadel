@@ -17,6 +17,7 @@ All notable changes to GoatCitadel are documented in this file.
 ### Added
 
 - **Shell commands in Chat** (Settings › Safety › Errands and files, off by default) lets Chat ask to run commands on this computer, in your own chats only. Each command shows its exact text and folder and asks first. You can remember an exact command in its folder for that chat, or for the workspace for 30 days, and end either one from Settings › Safety › Tool rules. Commands that delete, run `git push`, start another shell or take code on the command line ask every time, and so do background commands. Chat can also read what a background command printed and whether it finished; because GoatCitadel now reads that output, a background command may stop when GoatCitadel restarts.
+- The Windows app starts or stops hands-free Talk from any program with **Ctrl+Alt+T**, or from its tray menu. It brings the window forward, presses Chat's own Talk button, and says why when Talk can't start. The keys can be changed or turned off (see [Packaging](./docs/PACKAGING.md#talk-shortcut)).
 - A skill a plugin left behind can be removed from Capabilities › Skills (**Remove skill**, `POST /api/v1/capabilities/skills/removals`). It is a Skill Hub `remove` step that always waits for your approval, with the two-step review, even when "Apply my Settings and Capabilities changes without asking first" is on, and it deletes only the skill's runtime folder (when it still matches its check), its runtime record and its saved state (on or off, pinned, its saved note and stored idle snapshot), so installing it again doesn't bring those back. Its past use in Chat is still counted in Capabilities › Skills. The check and every approval, settlement and evidence record stay, and the same source can be checked and installed again afterwards.
 - Channel setup warns when a channel's provider hosts aren't allowed on the network.
 - A new connection's webhook address shows before Finalize.
@@ -62,6 +63,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Fixed
 
+- Talk ends your turn about 3 seconds after you stop, even with most fans running or a stray click. A turn that holds only sounds the speech model labels as noise, such as typing or a beep, is no longer sent as a message. Talk stops and says so when the microphone disconnects, and says what went wrong instead of "The request failed". A TV or other people talking nearby can still hold a turn open.
 - Git tools act in the folder they are asked to use (`cwd`), or the project folder when none is given, instead of the folder the Gateway runs in. A folder is refused when it, or the repository around it, is outside the allowed folders. Every git approval names the folder that will be used. Checking status, reading a diff and creating a branch no longer run commands the repository defines, such as hooks or filters; changes inside a submodule are not listed.
 - Editing a channel keeps its saved key. Google Chat and the webhook channels asked for it again.
 - The Discord bot logs in with its saved token, not its secure-storage reference.

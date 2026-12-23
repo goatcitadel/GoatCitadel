@@ -486,6 +486,12 @@ export class ToolExecutionPreconditionError extends Error {
 /** A concurrent replay may not settle an approval already owned by another attempt. */
 export class ToolExecutionAlreadyClaimedError extends Error {}
 
+/**
+ * How long a tool request waits for a decision. Approving it starts a far shorter window in which the action must
+ * begin (see the Gateway's approval resolution), so a long wait never leaves an approved action open for long.
+ */
+const APPROVAL_DECISION_TTL_MS = 24 * 60 * 60_000;
+/** Age limit for a pending action stored without its own expiry. */
 const DEFAULT_APPROVAL_TTL_MS = 15 * 60_000;
 
 /**
@@ -1161,7 +1167,7 @@ export class ToolPolicyEngine {
             },
           };
         },
-        { ttlMs: DEFAULT_APPROVAL_TTL_MS },
+        { ttlMs: APPROVAL_DECISION_TTL_MS },
       );
       const approvalExpiresAt = approval.expiresAt;
       if (!approvalExpiresAt) {
@@ -1393,7 +1399,7 @@ export class ToolPolicyEngine {
           expiresAt: approval.expiresAt,
         });
       },
-      { ttlMs: DEFAULT_APPROVAL_TTL_MS },
+      { ttlMs: APPROVAL_DECISION_TTL_MS },
     );
   }
 

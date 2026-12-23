@@ -91,7 +91,8 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
       setStrip(null);
     }
     if (running.talkSessionId) {
-      await stopVoiceTalkSession(running.talkSessionId).catch(() => undefined);
+      // A reload straight after a stop must not cancel it, or the next page is told Talk is on in another tab.
+      await stopVoiceTalkSession(running.talkSessionId, { keepalive: true }).catch(() => undefined);
     }
     await inputRef.current.refreshVoiceState();
   }, []);
@@ -155,7 +156,7 @@ export function useVoiceTalkLoop(input: VoiceTalkLoopInput) {
         sessionId: inputRef.current.selectedSessionId ?? undefined,
       });
       if (running.stopped) {
-        await stopVoiceTalkSession(session.talkSessionId).catch(() => undefined);
+        await stopVoiceTalkSession(session.talkSessionId, { keepalive: true }).catch(() => undefined);
         return;
       }
       running.talkSessionId = session.talkSessionId;

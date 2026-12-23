@@ -1980,7 +1980,7 @@ describe("ToolPolicyEngine invocation coverage", () => {
           target: "https://example.com/api",
         }),
       }),
-      15 * 60_000,
+      24 * 60 * 60_000,
     );
     expect(storage.approvals.createWithTtlDuration).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -1989,7 +1989,7 @@ describe("ToolPolicyEngine invocation coverage", () => {
           workingPath: "packages/other",
         }),
       }),
-      15 * 60_000,
+      24 * 60 * 60_000,
     );
   });
 
@@ -2343,7 +2343,7 @@ describe("ToolPolicyEngine policy edge coverage", () => {
       expect.objectContaining({
         preview: expect.objectContaining({ command: "rm -rf ./build" }),
       }),
-      15 * 60_000,
+      24 * 60 * 60_000,
     );
   });
 
@@ -3331,7 +3331,7 @@ describe("ToolPolicyEngine policy edge coverage", () => {
           localOperatorOverrideId: undefined,
         },
       }),
-      15 * 60_000,
+      24 * 60 * 60_000,
     );
     expect(storage.audit.append).toHaveBeenCalledWith(
       "tool_invocations",
@@ -4331,14 +4331,14 @@ describe("ToolPolicyEngine outside-root read access", () => {
       });
 
       expect(result.outcome).toBe("approval_required");
-      expect(result.expiresAt).toBe("2026-03-22T12:15:00.000Z");
+      expect(result.expiresAt).toBe("2026-03-23T12:00:00.000Z");
       expect(vi.mocked(storage.approvals.createWithTtlDuration)).toHaveBeenCalledWith(
         expect.not.objectContaining({ expiresAt: expect.anything() }),
-        15 * 60_000,
+        24 * 60 * 60_000,
       );
       expect(vi.mocked(storage.pendingApprovalActions.upsertPending)).toHaveBeenCalledWith(
         expect.objectContaining({
-          expiresAt: "2026-03-22T12:15:00.000Z",
+          expiresAt: "2026-03-23T12:00:00.000Z",
         }),
       );
     } finally {

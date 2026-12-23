@@ -11,10 +11,20 @@ import { MetricList } from "../../ui/MetricList";
 import { Section } from "../../ui/Section";
 import { StatusBadge } from "../../ui/StatusBadge";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
-import { runtimeDiagnosticRows, runtimeServerMetrics, runtimeServerStatus } from "./runtime-page-model";
+import { TimeText } from "../../ui/TimeText";
+import {
+  RUNTIME_SOURCE_LABELS,
+  runtimeDiagnosticRows,
+  runtimeServerMetrics,
+  runtimeServerStatus,
+} from "./runtime-page-model";
 
 type DaemonAction = "start" | "restart" | "stop";
-type RuntimeControls = Pick<ReturnType<typeof useOpsRuntimeSnapshot>, "notice" | "daemonBusy" | "runDaemonAction">;
+type RuntimeControls = Pick<ReturnType<typeof useOpsRuntimeSnapshot>, "notice" | "daemonBusy" | "runDaemonAction"> &
+  Partial<Pick<ReturnType<typeof useOpsRuntimeSnapshot>, "isStale" | "lastFetchedAt">>;
+
+/** The two reads this section is built from. */
+const SERVER_SOURCES = ["daemon", "health"] as const;
 
 const ACTION_WORDS: Readonly<Record<DaemonAction, { label: string; busy: string }>> = {
   start: { label: "Start server", busy: "Starting…" },
@@ -69,6 +79,10 @@ function ServerControls({ running, runtime }: { running: boolean; runtime: Runti
 
 export function RuntimeServerSection({ data, runtime }: { data: OpsRuntimeData; runtime: RuntimeControls }) {
   const status = runtimeServerStatus(data);
+  const failed = SERVER_SOURCES.flatMap((key) => {
+    const read = data.sourceStatus[key];
+    return read?.status === "error" ? [{ key, message: read.message }] : [];
+  });
   const diagnostics = runtimeDiagnosticRows(data);
   const repairs = readDaemonRepairActions(data);
   const handoff = readDaemonControlHandoff(data);
@@ -79,8 +93,27 @@ export function RuntimeServerSection({ data, runtime }: { data: OpsRuntimeData; 
       id="runtime-server"
       title="GoatCitadel server"
       description={status.detail}
-      actions={<StatusBadge status={status} />}
+      actions={
+        <>
+          {runtime.isStale ? <StatusBadge status={{ label: "Data stale", tone: "waiting" }} /> : null}
+          <StatusBadge status={status} />
+        </>
+      }
     >
+      {runtime.isStale && runtime.lastFetchedAt ? (
+        <p className="mb-2 text-xs text-fg-muted">
+          <TimeText value={runtime.lastFetchedAt} prefix="Last read" />
+        </p>
+      ) : null}
+      {failed.length ? (
+        <ul className="mb-2 text-sm text-status-failed" aria-label="Server reads that failed">
+          {failed.map((item) => (
+            <li key={item.key}>
+              {RUNTIME_SOURCE_LABELS[item.key]} is unavailable: {item.message}
+            </li>
+          ))}
+        </ul>
+      ) : null}
       <MetricList label="Server measurements" items={runtimeServerMetrics(data)} />
       {runtime.notice ? (
         <p role="status" className="mt-3 text-sm text-fg-secondary">
