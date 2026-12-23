@@ -6211,6 +6211,13 @@ export class ChatTurnAgentRunner {
               await this.patchTurnTrace(input, input.turnId, {
                 status: "waiting_for_tool",
               });
+              // Saving the trace takes time too, so the total may have run out since the check above.
+              const lateCeiling = toolRuns.length > 0 ? reachedTurnCeiling(toolRunBudgetCost) : undefined;
+              if (lateCeiling) {
+                stopAtTurnCeiling(lateCeiling);
+                shortCircuitedOnBudget = true;
+                break;
+              }
             }
             toolRunCount += toolRunBudgetCost;
             if (codingState) codingTotalToolRuns += toolRunBudgetCost;

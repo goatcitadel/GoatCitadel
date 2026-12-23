@@ -21,7 +21,13 @@ describe("chat turn work digest", () => {
       10_000,
     );
     expect(digest).not.toContain("Hidden instructions");
-    const order = ["about the coast", "five miles", "same for the hills", 'memory_search({"query":"hills"})', "north"];
+    const order = [
+      "about the coast",
+      "five miles",
+      "same for the hills",
+      'Tool call a: memory_search({"query":"hills"})',
+      "Tool result a: The hills are north.",
+    ];
     const positions = order.map((text) => digest.indexOf(text));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((left, right) => left - right)).toEqual(positions);
@@ -38,8 +44,8 @@ describe("chat turn work digest", () => {
     );
     expect(digest.length).toBeLessThanOrEqual(2_000);
     expect(digest).toContain("Short question.");
-    expect(digest).toContain("first x");
-    expect(digest).toContain("second y");
+    expect(digest).toContain("Tool result a: first x");
+    expect(digest).toContain("Tool result b: second y");
     expect(digest).toContain("[shortened]");
   });
 
@@ -52,6 +58,8 @@ describe("chat turn work digest", () => {
       200,
     );
     expect(digest.length).toBeLessThanOrEqual(200);
-    expect(digest.split("\n")).toHaveLength(20);
+    const lines = digest.split("\n");
+    expect(lines).toHaveLength(20);
+    for (const [index, line] of lines.entries()) expect(line.startsWith(`User: ${index} `)).toBe(true);
   });
 });

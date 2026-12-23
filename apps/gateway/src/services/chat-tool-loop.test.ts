@@ -349,6 +349,25 @@ describe("listNewToolResults", () => {
     ).toBe(2);
   });
 
+  it("ignores the request a search repeats back in its result", () => {
+    const empty = (toolName: string, query: string, namespace: string) => ({
+      toolName,
+      args: { query, namespace },
+      result: { query, namespace, results: [] },
+    });
+    expect(count(empty("memory.search", "coast", "a"), empty("memory.search", "sea", "b"))).toBe(1);
+    expect(count(empty("custom.action", "coast", "a"), empty("custom.action", "sea", "b"))).toBe(2);
+  });
+
+  it("keeps lookups of different files apart", () => {
+    expect(
+      count(
+        { toolName: "fs.stat", args: { path: "a" }, result: { path: "a", size: 1 } },
+        { toolName: "fs.stat", args: { path: "b" }, result: { path: "b", size: 1 } },
+      ),
+    ).toBe(2);
+  });
+
   it("counts a repeated lookup whose result changed", () => {
     const args = { query: "coast" };
     expect(

@@ -271,6 +271,9 @@ const LOOKUP_TOOLS: ReadonlySet<string> = new Set([
   "session.search",
 ]);
 
+/** Request fields that searches repeat back; two empty searches would otherwise look like two findings. */
+const ECHOED_REQUEST_FIELDS: ReadonlySet<string> = new Set(["namespace", "query"]);
+
 /**
  * The tool calls that returned something the turn did not have yet. A read that returns what an earlier read already
  * returned is not new, even with other arguments. Any other tool is compared with its arguments too, because two
@@ -285,11 +288,19 @@ export function listNewToolResults(
     toolRuns
       .filter(hasConcreteToolResult)
       .map((run) => [
-        stableStringify([run.toolName, isLookup(run.toolName) ? null : (run.args ?? {}), run.result]),
+        stableStringify(
+          isLookup(run.toolName)
+            ? [run.toolName, null, omitEchoedRequest(run.result)]
+            : [run.toolName, run.args ?? {}, run.result],
+        ),
         run,
       ]),
   );
   return [...byResult.values()];
+}
+
+function omitEchoedRequest(result: ChatToolRunRecord["result"]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(result ?? {}).filter(([field]) => !ECHOED_REQUEST_FIELDS.has(field)));
 }
 
 export function hasConcreteToolResult(run: ChatToolRunRecord): boolean {

@@ -40,8 +40,9 @@ function resolveEntryLimit(lengths: number[], budget: number): number {
 function describeMessage(message: ChatCompletionRequest["messages"][number]): string[] {
   if (message.role === "system") return [];
   const text = readText(message.content);
-  if (message.role === "tool") return [`Tool result: ${text}`];
-  const calls = readToolCalls(message).map((call) => `Tool call: ${call}`);
+  // The id comes first, so a shortened entry still shows which call a result belongs to.
+  if (message.role === "tool") return [`Tool result ${message.tool_call_id}: ${text}`];
+  const calls = readToolCalls(message).map((call) => `Tool call ${call}`);
   const speaker = message.role === "user" ? "User" : "Assistant";
   return [...(text ? [`${speaker}: ${text}`] : []), ...calls];
 }
@@ -60,9 +61,12 @@ function readToolCalls(message: unknown): string[] {
   const calls = isRecord(message) ? message.tool_calls : undefined;
   if (!Array.isArray(calls)) return [];
   return calls.flatMap((call: unknown) => {
-    const fn = isRecord(call) ? call.function : undefined;
+    if (!isRecord(call)) return [];
+    const fn = call.function;
     return isRecord(fn) && typeof fn.name === "string"
-      ? [`${fn.name}(${typeof fn.arguments === "string" ? fn.arguments : ""})`]
+      ? [
+          `${typeof call.id === "string" ? call.id : ""}: ${fn.name}(${typeof fn.arguments === "string" ? fn.arguments : ""})`,
+        ]
       : [];
   });
 }

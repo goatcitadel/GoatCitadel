@@ -81,6 +81,7 @@ function harness(
     sameResult?: boolean;
     modelMs?: number;
     onAccess?: () => void;
+    onToolStarting?: () => void;
     toolResult?: Record<string, unknown>;
     loopDetection?: boolean;
     closing?: () => ChatCompletionResponse;
@@ -116,9 +117,18 @@ function harness(
           }),
     };
   });
+  const storage = createMockStorage();
+  const { chatTurnTraces } = storage;
   const runner = new ChatTurnAgentRunner({
     storage: {
-      ...(createMockStorage() as object),
+      ...(storage as object),
+      chatTurnTraces: {
+        ...chatTurnTraces,
+        patch: (turnId: string, patch: Parameters<typeof chatTurnTraces.patch>[1]) => {
+          if (patch.status === "waiting_for_tool") options.onToolStarting?.();
+          return chatTurnTraces.patch(turnId, patch);
+        },
+      },
       chatDelegationSteps: {
         get: async (stepId: string) => ({ stepId, runId: "run-1", role: "Researcher", childSessionId: SESSION_ID }),
       },
@@ -205,6 +215,26 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     expect(invokeTool.mock.calls.length).toBeLessThanOrEqual(ORDINARY_TURN_EXTENSION.totalBudgetMs / 200_000);
     expect(invokeTool.mock.calls.length).toBeGreaterThan(5);
     expect(result.turnTrace.status).toBe("partial");
+    expect(result.turnTrace.failure).toMatchObject({
+      failureClass: "turn_budget_exceeded",
+      recommendedAction: "continue_from_partial",
+    });
+    expect(result.assistantContent).toContain("Here is what the notes I reached say");
+  });
+
+  it("starts no tool when saving its progress used up the time for gathering", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    let starting = 0;
+    const { runner, invokeTool } = harness(Infinity, {
+      toolMs: 100_000,
+      onToolStarting: () => {
+        starting += 1;
+        if (starting === 16) vi.setSystemTime(Date.now() + 150_000);
+      },
+    });
+    const result = await runner.run(turnInput());
+    expect(starting).toBe(16);
+    expect(invokeTool).toHaveBeenCalledTimes(15);
     expect(result.turnTrace.failure).toMatchObject({
       failureClass: "turn_budget_exceeded",
       recommendedAction: "continue_from_partial",
