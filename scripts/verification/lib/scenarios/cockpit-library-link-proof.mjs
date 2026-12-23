@@ -63,12 +63,12 @@ export async function runCockpitLibraryLinkProof({ context, browser, stack, cita
         await page.screenshot({ path: screenshot, fullPage: false });
         const pluginPanel = await provePluginPanel({ page, variant, workspaceId: seeded.body.workspaceId, screenshotDir });
         const claudeCodePanel = await proveClaudeCodePanel({ page, variant, workspaceId: seeded.body.workspaceId, screenshotDir });
-        await page.goto(buildVerificationUiUrl(stack.uiUrl, "/library?shell=cockpit"), { waitUntil: "domcontentloaded" });
+        await page.goto(buildVerificationUiUrl(stack.uiUrl, "/library/shared?shell=cockpit"), { waitUntil: "domcontentloaded" });
         const typeFilter = page.getByRole("combobox", { name: /^Type(?:\s|$)/u });
         await typeFilter.waitFor({ timeout: 30_000 });
         if (libraryKind) {
           await typeFilter.selectOption(libraryKind);
-          await page.waitForURL((url) => url.pathname === "/library" && url.searchParams.get("type") === libraryKind);
+          await page.waitForURL((url) => url.pathname === "/library/shared" && url.searchParams.get("type") === libraryKind);
         } else {
           await page.getByText("Nothing to review yet", { exact: true }).waitFor({ timeout: 30_000 });
         }

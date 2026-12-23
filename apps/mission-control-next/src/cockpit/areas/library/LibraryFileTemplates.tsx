@@ -1,5 +1,7 @@
 import { useRef, useState, useSyncExternalStore } from "react";
+import { FilePlus } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { LIBRARY_TOOLBAR_PANEL } from "./library-toolbar";
 import {
   createFileFromTemplate,
   fetchFileTemplates,
@@ -26,7 +28,7 @@ const INPUT = "w-full rounded-md border border-line bg-raised p-2 text-fg";
 const sameTemplate = (left: FileTemplate, right: FileTemplate) =>
   (["templateId", "title", "description", "defaultPath", "body"] as const).every((key) => left[key] === right[key]);
 
-export function LibraryFileTemplates(props: { workspaceId: string; citadelId: string }) {
+export function LibraryFileTemplates(props: { workspaceId: string; citadelId: string; triggerClassName?: string }) {
   const access = useLibraryOperation(JSON.stringify(["file-template", props.workspaceId, props.citadelId]));
   const callerRevision = useSyncExternalStore(subscribeGatewayCallerScope, getGatewayCallerScopeRevision, () => 0);
   const history = useSyncExternalStore(subscribeCockpitHistory, readCockpitHistory, () => "server");
@@ -45,9 +47,11 @@ function LibraryFileTemplatesContent({
   citadelId,
   callerRevision,
   history,
+  triggerClassName,
 }: {
   workspaceId: string;
   citadelId: string;
+  triggerClassName?: string;
   callerRevision: number;
   history: string;
 }) {
@@ -136,12 +140,24 @@ function LibraryFileTemplatesContent({
   }
   return (
     <>
-      <Button onClick={() => setOpen(true)}>Create from template</Button>
+      <Button
+        className={open || draft.isDirty ? undefined : triggerClassName}
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        <FilePlus aria-hidden="true" className="size-4" />
+        Create from template
+      </Button>
       {operation.locked && operation.attempt?.message ? (
-        <Callout tone="warning">{operation.attempt.message}</Callout>
+        <div className={LIBRARY_TOOLBAR_PANEL}>
+          <Callout tone="warning">{operation.attempt.message}</Callout>
+        </div>
       ) : null}
       {open ? (
-        <section aria-label="File from template" className="grid gap-3 border-t border-line-subtle pt-4">
+        <section
+          aria-label="File from template"
+          className={`${LIBRARY_TOOLBAR_PANEL} grid gap-3 border-t border-line-subtle pt-4`}
+        >
           <p className="text-sm text-fg-secondary">
             Create a text file in the installation shared file root. All workspaces share this destination. GoatCitadel
             access and path restrictions apply.

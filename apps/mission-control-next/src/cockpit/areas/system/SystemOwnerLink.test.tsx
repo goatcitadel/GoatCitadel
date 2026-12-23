@@ -37,9 +37,9 @@ it("uses actual runtime and backup owners, retaining owner context and missing o
     // Legacy runtime URLs reach the unchanged full native control owner.
     expect(links[1]?.getAttribute("href")).toBe("/system/runtime?workspaceId=w&shell=cockpit");
     expect(links[1]?.textContent).toBe("Review runtime");
-    expect(links[2]?.getAttribute("href")).toBe("/system/runtime?workspaceId=w&shell=cockpit#ops-runtime-backups");
+    expect(links[2]?.getAttribute("href")).toBe("/system?workspaceId=w&shell=cockpit#ops-runtime-backups");
     expect(links[2]?.textContent).toBe("Review backups");
-    expect(BACKUP_INSPECT_PATH).toBe("/system/runtime#ops-runtime-backups");
+    expect(BACKUP_INSPECT_PATH).toBe("/system#ops-runtime-backups");
     expect(links[3]?.getAttribute("href")).toBe("/system/runtime?shell=cockpit&workspaceId=w#backups");
     expect(links[3]?.textContent).toBe("Legacy runtime continuation");
     expect(container.textContent).toContain("This page is not available here");

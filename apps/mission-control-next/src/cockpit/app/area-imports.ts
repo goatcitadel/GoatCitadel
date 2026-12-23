@@ -14,9 +14,6 @@ export const loadSystemArea = async () => ({
   default: (await import("../areas/system/SystemArea")).SystemArea,
 });
 export const loadGallery = async () => ({ default: (await import("./Gallery")).Gallery });
-export const loadScriptsArea = async () => ({
-  default: (await import("../areas/scripts/ScriptsArea")).ScriptsArea,
-});
 
 export const loadChatProjects = async () => ({
   default: (await import("../areas/chat/ChatProjects")).ChatProjects,

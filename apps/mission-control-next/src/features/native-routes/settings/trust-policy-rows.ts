@@ -214,7 +214,7 @@ function ownerForTrustPolicyRow(row: TrustPolicyMatrixRow): string {
     case "tools.localOperatorOverrides":
       return "Ops / Approvals";
     case "capabilities.catalog":
-      return "Library / Candidates and mesh";
+      return "Library / Suggested skills and tools";
     case "mcp.servers":
     case "mcp.tools":
       return "Settings / MCP";
@@ -224,7 +224,7 @@ function ownerForTrustPolicyRow(row: TrustPolicyMatrixRow): string {
       return row.kind === "tool"
         ? "Settings / Tools"
         : row.kind === "capability"
-          ? "Library / Candidates and mesh"
+          ? "Library / Suggested skills and tools"
           : "Settings";
   }
 }

@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   fetchRemoteWorkerRegistry: vi.fn(),
   fetchOnboardingState: vi.fn(),
 }));
+// Its own tests cover the related pages and their reads.
+vi.mock("./RelatedSystemPages", () => ({ RelatedSystemPages: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => api);
 vi.mock("@goatcitadel/mission-control-shared/api/remote-workers", () => ({
   fetchRemoteWorkerRegistry: api.fetchRemoteWorkerRegistry,

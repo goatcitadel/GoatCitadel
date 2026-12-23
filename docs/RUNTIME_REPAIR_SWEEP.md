@@ -187,7 +187,7 @@ Phase 0 differs from the general model above in these deliberate ways:
 - **Cadence and lifecycle.** The Gateway maintenance tick (every 60 seconds) calls the sweep, which runs at most every 5 minutes, starting 60 seconds after boot, inside shared-host `cron` admission. The maintenance scheduler already owns start, stop, and shutdown, so the sweep adds two lines to `GatewayService`.
 - **No flag.** Phase 0 only reads and records, so it runs without `runtimeRepairSweepV1Enabled`. The flag arrives with the first Tier A recipe.
 - **Route.** `GET /api/v1/ops/runtime-repairs` (operator-only, `no-store`) returns the in-memory snapshot of the Gateway process that answers. It has no mutating methods.
-- **Page.** System › Repairs lives at `/system/repairs` (release status `experimental`). Like System › Improvement it has no tab yet: adding a tab changes the tab row in every System visual baseline, so the tab waits for a deliberate rebaseline. The page only reads; each finding links to its run (`/work/runs/…`) or approval (`/inbox?approvalId=…`). A run with no recorded workspace, which includes many approval waits, opens Work's "Run workspace unknown" notice rather than the run.
+- **Page.** System › Repairs lives at `/system/repairs` (release status `experimental`). It belongs to the Health tab, which lists it under Related pages. The page only reads; each finding links to its run (`/work/runs/…`) or approval (`/inbox?approvalId=…`). A run with no recorded workspace, which includes many approval waits, opens Work's "Run workspace unknown" notice rather than the run.
 - **Thresholds** are constants in Phase 0 (`RUNTIME_REPAIR_THRESHOLDS`). Moving them into validated configuration is part of Phase 1.
 
 ## Phase 1 as Built

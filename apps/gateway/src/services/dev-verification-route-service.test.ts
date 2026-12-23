@@ -42,6 +42,7 @@ describe("DevVerificationRouteService durable Chat waits", () => {
       });
       const run = storage.durableRuns.getRun(seeded.runId);
       const payload = parseDurableChatTurnPayload(run);
+      expect(run.metadata?.objective).toBe("Choose the deterministic continuation.");
       expect(payload).toMatchObject({
         version: "chat.turn.execute.v2",
         workspaceId: "workspace-verification",

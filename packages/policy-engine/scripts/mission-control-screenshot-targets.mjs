@@ -55,7 +55,7 @@ export const PUBLIC_SCREENSHOT_TARGETS = Object.freeze([
     routeSlug: "cockpit-library-capabilities",
     file: "library-capabilities.png",
     theme: "dark",
-    title: "Library · Candidates and mesh",
+    title: "Library · Suggested skills and tools",
     description: "Skill candidates, proposals, and mesh entries with trust and provenance.",
   },
   {

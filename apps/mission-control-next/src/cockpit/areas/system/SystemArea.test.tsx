@@ -5,24 +5,26 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { SystemArea } from "./SystemArea";
 
-const route = vi.hoisted(() => ({ rest: [] as string[] }));
-vi.mock("../../app/use-cockpit-route", () => ({ useCockpitRoute: () => ({ rest: route.rest, navigate: vi.fn() }) }));
-vi.mock("../../app/scope-line", () => ({ ScopeLine: () => null }));
-vi.mock("./HealthOverview", () => ({ HealthOverview: () => <p>Health page</p> }));
-vi.mock("./SystemRuntime", () => ({
-  SystemRuntime: ({ section }: { section?: string }) => <p>Runtime page {section ?? ""}</p>,
+const route = vi.hoisted(() => ({ rest: [] as string[], navigate: vi.fn() }));
+vi.mock("../../app/use-cockpit-route", () => ({
+  useCockpitRoute: () => ({ rest: route.rest, navigate: route.navigate }),
 }));
-vi.mock("./workers/SystemWorkers", () => ({ SystemWorkers: () => <p>Workers page</p> }));
-vi.mock("./SpendDetails", () => ({ SpendDetails: () => <p>Spend details page</p> }));
-vi.mock("./SpendOverview", () => ({ SpendOverview: () => <p>Spend page</p> }));
-vi.mock("./SystemActivity", () => ({ SystemActivity: () => <p>Activity page</p> }));
-vi.mock("./SystemSessions", () => ({ SystemSessions: () => <p>Sessions page</p> }));
-vi.mock("./SystemDashboards", () => ({ SystemDashboards: () => <p>Dashboards page</p> }));
+vi.mock("../../app/scope-line", () => ({ ScopeLine: () => null }));
+vi.mock("./HealthOverview", () => ({ HealthOverview: () => <AreaHeader title="Health page" /> }));
+vi.mock("./SystemRuntime", () => ({ SystemRuntime: () => <AreaHeader title="Runtime page" /> }));
+vi.mock("./workers/SystemWorkers", () => ({ SystemWorkers: () => <AreaHeader title="Workers page" /> }));
+vi.mock("./SpendDetails", () => ({ SpendDetails: () => <AreaHeader title="Spend details page" /> }));
+vi.mock("./SpendOverview", () => ({ SpendOverview: () => <AreaHeader title="Spend page" /> }));
+vi.mock("./SystemActivity", () => ({ SystemActivity: () => <AreaHeader title="Activity page" /> }));
+vi.mock("./SystemSessions", () => ({ SystemSessions: () => <AreaHeader title="Sessions page" /> }));
+vi.mock("./SystemDashboards", () => ({ SystemDashboards: () => <AreaHeader title="Dashboards page" /> }));
 vi.mock("./SystemDiagnostics", () => ({ SystemDiagnostics: () => <AreaHeader title="Diagnostics page" /> }));
-vi.mock("./SystemQuality", () => ({ SystemQuality: () => <p>Quality page</p> }));
-vi.mock("./SystemBrowserSessions", () => ({ SystemBrowserSessions: () => <p>Browser sessions page</p> }));
-vi.mock("./SystemImprovement", () => ({ SystemImprovement: () => <p>Improvement page</p> }));
-vi.mock("./SystemRepairs", () => ({ SystemRepairs: () => <AreaHeader title="Repairs" /> }));
+vi.mock("./SystemQuality", () => ({ SystemQuality: () => <AreaHeader title="Quality page" /> }));
+vi.mock("./SystemBrowserSessions", () => ({
+  SystemBrowserSessions: () => <AreaHeader title="Browser sessions page" />,
+}));
+vi.mock("./SystemImprovement", () => ({ SystemImprovement: () => <AreaHeader title="Improvement page" /> }));
+vi.mock("./SystemRepairs", () => ({ SystemRepairs: () => <AreaHeader title="Repairs page" /> }));
 
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
@@ -35,36 +37,59 @@ afterEach(() => {
   host.remove();
 });
 
-it("keeps old runtime diagnostics bookmarks on the native Diagnostics page", () => {
-  route.rest = ["runtime", "diagnostics"];
+const tabRow = () => host.querySelector('nav[aria-label="System views"]')!;
+const open = (path: string) => {
+  route.rest = path.split("/").filter(Boolean).slice(1);
   act(() => root.render(<SystemArea />));
-  expect(host.querySelector("h1")?.textContent).toBe("Diagnostics page");
-  expect(host.querySelector('[href="/system/diagnostics"]')?.getAttribute("aria-current")).toBe("page");
+};
+
+it("shows exactly four tabs", () => {
+  open("/system/diagnostics");
+  expect([...tabRow().querySelectorAll("a")].map((tab) => tab.textContent)).toEqual([
+    "Health",
+    "Activity",
+    "Spend",
+    "Diagnostics",
+  ]);
 });
 
-it("selects the Repairs tab on the Repairs page", () => {
-  route.rest = ["repairs"];
-  act(() => root.render(<SystemArea />));
-  expect(host.querySelector("h1")?.textContent).toBe("Repairs");
-  const tab = host.querySelector('nav[aria-label="System views"] a[href="/system/repairs"]');
-  expect(tab?.textContent).toBe("Repairs");
-  expect(tab?.getAttribute("aria-current")).toBe("page");
+it.each([
+  ["/system", "Health page", "/system"],
+  ["/system/runtime", "Runtime page", "/system"],
+  ["/system/repairs", "Repairs page", "/system"],
+  ["/system/dashboards", "Dashboards page", "/system"],
+  ["/system/spend", "Spend page", "/system/spend"],
+  ["/system/spend/details", "Spend details page", "/system/spend"],
+  ["/system/activity", "Activity page", "/system/activity"],
+  ["/system/sessions", "Sessions page", "/system/activity"],
+  ["/system/browser-sessions", "Browser sessions page", "/system/activity"],
+  ["/system/diagnostics", "Diagnostics page", "/system/diagnostics"],
+  ["/system/quality", "Quality page", "/system/diagnostics"],
+  ["/system/runtime/workers", "Workers page", "/system/diagnostics"],
+  ["/system/runtime/diagnostics", "Diagnostics page", "/system/diagnostics"],
+])("opens %s as %s under the tab at %s", (path, title, tab) => {
+  open(path);
+  expect(host.querySelector("h1")?.textContent).toBe(title);
+  const current = tabRow().querySelectorAll('[aria-current="page"]');
+  expect(current).toHaveLength(1);
+  expect(current[0]!.getAttribute("href")).toBe(tab);
 });
 
-it("opens the native Runtime page at System › Runtime", () => {
-  route.rest = ["runtime"];
-  act(() => root.render(<SystemArea />));
-  expect(host.textContent?.trim()).toBe("Runtime page");
+it.each([
+  ["/system/runtime", "Back to Health", "/system"],
+  ["/system/browser-sessions", "Back to Activity", "/system/activity"],
+  ["/system/runtime/workers", "Back to Diagnostics", "/system/diagnostics"],
+])("leads back from %s", (path, label, parent) => {
+  open(path);
+  const back = [...host.querySelectorAll("a")].find((link) => link.textContent === label)!;
+  expect(back.getAttribute("href")).toBe(parent);
+  act(() => back.click());
+  expect(route.navigate).toHaveBeenCalledWith(parent);
 });
 
-it("opens the native Spend details page", () => {
-  route.rest = ["spend", "details"];
-  act(() => root.render(<SystemArea />));
-  expect(host.textContent).toBe("Spend details page");
-});
-
-it("opens the native Workers page with no Classic page behind it", () => {
-  route.rest = ["runtime", "workers"];
-  act(() => root.render(<SystemArea />));
-  expect(host.textContent).toBe("Workers page");
+it("offers no way back on a tab's own page, or on a saved board that has its own", () => {
+  for (const path of ["/system", "/system/activity", "/system/runtime/diagnostics", "/system/dashboards/board-1"]) {
+    open(path);
+    expect(host.textContent, path).not.toContain("Back to");
+  }
 });
