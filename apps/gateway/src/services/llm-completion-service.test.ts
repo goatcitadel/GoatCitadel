@@ -1747,6 +1747,36 @@ describe("createChatCompletion", () => {
     );
   });
 
+  it.each(["completion", "stream"] as const)(
+    "sends no memory note on a %s when the lookup found nothing, but still reports the lookup",
+    async (kind) => {
+      const host = createCompletionHost({
+        memoryEnabled: true,
+        completion: async () => ({
+          choices: [{ index: 0, message: { role: "assistant", content: "hello" }, finish_reason: "stop" }],
+        }),
+      });
+      vi.mocked(host.llmService.chatCompletionsStream).mockImplementation(async function* () {
+        yield { choices: [{ index: 0, delta: { content: "hello" }, finish_reason: "stop" }] };
+      } as never);
+      const found = await host.memoryLifecycleService.composeContext({} as never);
+      vi.mocked(host.memoryLifecycleService.composeContext).mockResolvedValue({
+        ...found,
+        contextText: "",
+        citations: [],
+      });
+      const request = { ...createRequest(), memory: { enabled: true, sessionId: "session-1" } };
+      const reported =
+        kind === "completion"
+          ? (await createChatCompletion(host, request)).memoryContext
+          : (await collectStream(createChatCompletionStream(host, request))).chunks.find((chunk) => chunk.memoryContext)
+              ?.memoryContext;
+      const admitted = vi.mocked(host.persistContextManifestForCompletionRequest).mock.calls[0]![0];
+      expect(admitted.request.messages).toEqual(request.messages);
+      expect(reported).toMatchObject({ contextId: "ctx-1", citationsCount: 0 });
+    },
+  );
+
   it("drops a fallback target the Citadel Ward dispatch check refuses", async () => {
     const calls: string[] = [];
     const host = createCompletionHost({
