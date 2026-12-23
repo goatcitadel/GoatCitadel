@@ -6,6 +6,9 @@ namespace GoatCitadel.MissionControl.Windows.Services;
 public sealed class TrayActions
 {
     public required Action OpenMissionControl { get; init; }
+    public required Action ToggleTalk { get; init; }
+    /// <summary>Shown beside the Talk item; null when no shortcut key is registered.</summary>
+    public string? TalkShortcutKeys { get; init; }
     public required Action OpenInBrowser { get; init; }
     public required Action RuntimeStatus { get; init; }
     public required Action CheckForUpdates { get; init; }
@@ -40,8 +43,9 @@ public sealed class TrayService : IDisposable
         _menuActions[1008] = actions.Quit;
         _menuActions[1009] = actions.CheckForUpdates;
         if (actions.ProfileRecovery is not null) _menuActions[1010] = actions.ProfileRecovery;
+        _menuActions[1011] = actions.ToggleTalk;
 
-        _contextMenu = BuildContextMenu();
+        _contextMenu = BuildContextMenu(actions.TalkShortcutKeys);
         _ownedTrayIcon = LoadTrayIcon();
         _notifyIcon = new NotifyIcon
         {
@@ -95,10 +99,11 @@ public sealed class TrayService : IDisposable
         return null;
     }
 
-    private ContextMenuStrip BuildContextMenu()
+    private ContextMenuStrip BuildContextMenu(string? talkShortcutKeys)
     {
         var menu = new ContextMenuStrip();
         AddMenuItem(menu, "Open Mission Control", 1001);
+        AddMenuItem(menu, "Start or Stop Talk", 1011, talkShortcutKeys);
         AddMenuItem(menu, "Open in Browser", 1002);
         AddMenuItem(menu, "Runtime Status", 1003);
         AddMenuItem(menu, "Check for updates", 1009);
@@ -119,13 +124,15 @@ public sealed class TrayService : IDisposable
         return menu;
     }
 
-    private void AddMenuItem(ContextMenuStrip menu, string label, int id) => AddMenuItem(menu.Items, label, id);
+    private void AddMenuItem(ContextMenuStrip menu, string label, int id, string? shortcutKeys = null) =>
+        AddMenuItem(menu.Items, label, id, shortcutKeys);
 
-    private void AddMenuItem(ToolStripItemCollection items, string label, int id)
+    private void AddMenuItem(ToolStripItemCollection items, string label, int id, string? shortcutKeys = null)
     {
         var item = new ToolStripMenuItem(label)
         {
             Tag = id,
+            ShortcutKeyDisplayString = shortcutKeys,
         };
         item.Click += OnMenuItemClick;
         items.Add(item);
