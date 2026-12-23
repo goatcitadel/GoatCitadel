@@ -41,6 +41,13 @@ describe("createChatMediaProps talk control while viewing older messages", () =>
     expect(idle.handleToggleLiveVoice).not.toHaveBeenCalled();
   });
 
+  it("stops Talk that is only starting, and never starts it", () => {
+    const { props, handleToggleVoiceTalk, blockHistoricalMutation } = build(false);
+    props.onStopVoiceTalk?.();
+    expect(handleToggleVoiceTalk).toHaveBeenCalledExactlyOnceWith("stop");
+    expect(blockHistoricalMutation).not.toHaveBeenCalled();
+  });
+
   it("does not start Talk", () => {
     const { props, handleToggleVoiceTalk, blockHistoricalMutation } = build(false);
     props.onToggleVoiceTalk?.();

@@ -170,6 +170,7 @@ public sealed partial class MainWindow
     private async Task SwitchProfileAsync(ProfileBackup? backup)
     {
         _profileRecoveryChanging = true;
+        CancelWaitingTalk();
         ResetStartupDraftDestination(clearText: true);
         _chromeShareDestination = null;
         ClearChromeShare();

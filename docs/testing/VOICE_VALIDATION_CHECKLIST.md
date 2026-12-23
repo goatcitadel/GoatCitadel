@@ -27,6 +27,7 @@ Voice in 1.0 is speech to text with the managed whisper.cpp runtime, spoken repl
 
 - On first use of Talk or Live voice the microphone is granted without a browser prompt, because the page is Mission Control's own. No other page or frame gets the microphone, and no other browser permission is granted. System notifications keep WebView2's own prompt.
 - Start Talk, then close the window to the tray. Voice stops. Open the window from the tray: Chat shows "Voice paused while GoatCitadel is hidden. Start it again when you're back." Do the same with live voice.
+- With another program in front, press Ctrl+Alt+T: GoatCitadel comes forward and Talk listens. Press it again: Talk stops. Repeat with the window hidden in the tray, from the tray menu's **Start or Stop Talk**, on a page other than Chat, and just after starting the app.
 - Minimizing to the taskbar does not pause voice. Windows' own microphone indicator shows while it listens.
 - Deny the microphone in Windows privacy settings and start Talk. Chat shows the microphone message and Talk does not start.
 

@@ -1,0 +1,160 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatTalkShortcut, TALK_START_WAIT_MS, type ChatTalkShortcutProps } from "./ChatTalkShortcut";
+
+let container: HTMLDivElement;
+let root: Root;
+let listeners: Set<(event: MessageEvent) => void>;
+let props: ChatTalkShortcutProps;
+
+const TALK = "goatcitadel.host.talk";
+const send = (data: unknown) =>
+  act(() => listeners.forEach((listener) => listener(new MessageEvent("message", { data }))));
+const press = () => send({ type: TALK, version: 1, action: "toggle" });
+const render = (changes: Partial<ChatTalkShortcutProps> = {}) => {
+  props = { ...props, ...changes };
+  act(() => root.render(<ChatTalkShortcut {...props} />));
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  listeners = new Set();
+  props = {
+    host: {
+      postMessage: vi.fn(),
+      addEventListener: (_type, listener) => void listeners.add(listener),
+      removeEventListener: (_type, listener) => void listeners.delete(listener),
+    },
+    allowed: true,
+    voiceTalkLoopEnabled: true,
+    voiceTalkActive: false,
+    voiceInputAvailable: true,
+    voiceBusy: false,
+    liveVoiceActive: false,
+    voiceUnavailableReason: null,
+    sessionId: "first",
+    onToggleVoiceTalk: vi.fn(),
+    onStopVoiceTalk: vi.fn(),
+    onMediaControlsOpenChange: vi.fn(),
+  };
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("ChatTalkShortcut", () => {
+  it("tells the desktop app when Chat can take the shortcut and when it no longer can", () => {
+    render();
+    expect(props.host.postMessage).toHaveBeenLastCalledWith({ type: TALK, version: 1, action: "ready" });
+    act(() => root.render(null));
+    expect(props.host.postMessage).toHaveBeenLastCalledWith({ type: TALK, version: 1, action: "gone" });
+    expect(listeners.size).toBe(0);
+  });
+
+  it("starts Talk", () => {
+    render();
+    press();
+    expect(props.onToggleVoiceTalk).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops Talk even when Chat would not let it start", () => {
+    render({ voiceTalkActive: true, allowed: false, voiceBusy: true });
+    press();
+    expect(props.onStopVoiceTalk).toHaveBeenCalledTimes(1);
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("checks that voice is ready first, then starts once", () => {
+    render({ voiceInputAvailable: false, voiceUnavailableReason: "Voice readiness has not been confirmed yet." });
+    press();
+    expect(props.onMediaControlsOpenChange).toHaveBeenCalledWith(true);
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+    render({ voiceInputAvailable: true, voiceUnavailableReason: null });
+    render({ voiceBusy: true });
+    render({ voiceBusy: false });
+    expect(props.onToggleVoiceTalk).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [{ voiceInputAvailable: false, voiceUnavailableReason: "Speech to text isn't installed." }, "isn't installed"],
+    [{ voiceTalkLoopEnabled: false }, "Hands-free talk is off"],
+    [{ allowed: false }, "in this conversation right now"],
+  ])("says why Talk did not start, and never starts it later (%#)", (blocked, reason) => {
+    render(blocked);
+    press();
+    act(() => vi.advanceTimersByTime(TALK_START_WAIT_MS));
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(reason);
+    render({ allowed: true, voiceTalkLoopEnabled: true, voiceInputAvailable: true });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+    press();
+    expect(container.querySelector('[role="status"]')?.textContent ?? "").toBe("");
+  });
+
+  it("does not take the microphone from live voice", () => {
+    render({ liveVoiceActive: true, voiceBusy: true });
+    press();
+    expect(container.textContent).toContain("Live voice is using the microphone");
+    render({ liveVoiceActive: false, voiceBusy: false });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("stops Talk that is still starting, and does not restart it", () => {
+    render({ voiceBusy: true });
+    press();
+    expect(props.onStopVoiceTalk).toHaveBeenCalledTimes(1);
+    render({ voiceBusy: false });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("cancels a waiting press when pressed again", () => {
+    render({ voiceInputAvailable: false });
+    press();
+    press();
+    render({ voiceInputAvailable: true });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("never starts Talk in a conversation opened after the press", () => {
+    render({ voiceInputAvailable: false });
+    press();
+    render({ sessionId: "second" });
+    render({ voiceInputAvailable: true });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("stops and never starts on the app's stop message", () => {
+    render({ voiceInputAvailable: false });
+    press();
+    send({ type: TALK, version: 1, action: "stop" });
+    expect(props.onStopVoiceTalk).toHaveBeenCalledTimes(1);
+    render({ voiceInputAvailable: true });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("drops a waiting press when the window hides", () => {
+    render({ voiceInputAvailable: false });
+    press();
+    send({ type: "goatcitadel.host.visibility", hidden: true });
+    render({ voiceInputAvailable: true });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("ignores other messages", () => {
+    render();
+    send(null);
+    send({ type: TALK, version: 2, action: "toggle" });
+    send({ type: TALK, version: 1, action: "ready" });
+    send({ type: "goatcitadel.chrome-share", version: 1, action: "toggle" });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+});

@@ -51,12 +51,13 @@ export async function runCockpitTalkRealSpeechProof(context, deps) {
     };
     const shared = { context, deps, stack, stub, api };
     // One Talk session is allowed per Gateway, so these run one at a time.
-    for (const [name, title, check] of [
+    for (const [name, title, check, start = pressTalk] of [
       ["speech", "a spoken question is written down, sent and answered aloud", expectAnswered],
       ["fan", "a spoken question over a steady fan ends on time and is answered", expectAnswered],
       ["typing", "typing sends nothing", expectNothingSent],
       ["beep", "a beep the model writes down as a sound sends nothing", expectBeepDropped],
       ["unplugged", "a disconnected microphone stops Talk and says so", expectUnpluggedStops],
+      ["shortcut", "the desktop app's shortcut starts and stops Talk", expectShortcutToggles, pressShortcut],
     ]) {
       const wavPath = path.join(audioDir, `${name}.wav`);
       await fs.writeFile(wavPath, encodeWav(clips[name] ?? clips.speech));
@@ -68,7 +69,7 @@ export async function runCockpitTalkRealSpeechProof(context, deps) {
           subsystem: "mission-control",
           title: `Talk with the real speech model: ${title}`,
         },
-        () => runTalk(shared, name, wavPath, check),
+        () => runTalk(shared, name, wavPath, check, start),
       );
     }
   } finally {
@@ -77,7 +78,7 @@ export async function runCockpitTalkRealSpeechProof(context, deps) {
   }
 }
 
-async function runTalk(shared, name, wavPath, check) {
+async function runTalk(shared, name, wavPath, check, start) {
   const { context, deps, stack, api } = shared;
   // Chromium reads its fake microphone file at launch, so each clip needs its own browser.
   const browser = await deps.chromium.launch({
@@ -98,6 +99,7 @@ async function runTalk(shared, name, wavPath, check) {
     await opened.browserContext.grantPermissions(["microphone"], { origin: stack.uiUrl });
     await opened.browserContext.addInitScript(installSpeechRecorder);
     await opened.browserContext.addInitScript(recordMicrophone);
+    if (start === pressShortcut) await opened.browserContext.addInitScript(installDesktopHost);
     page = await opened.browserContext.newPage();
     page.on("response", (response) => {
       if (new URL(response.url()).pathname !== "/api/v1/voice/transcribe") return;
@@ -107,7 +109,7 @@ async function runTalk(shared, name, wavPath, check) {
         .catch((error) => transcripts.push(`unreadable: ${error.message}`));
     });
     await loadChat(shared, page, opened.session, VARIANT.theme);
-    await pressTalk(page);
+    await start(page);
     await page.getByText(LISTENING_DETAIL, { exact: true }).waitFor({ timeout: 15_000 });
     const listeningAt = Date.now();
     const metrics = await check({ page, transcripts, listeningAt, turns: () => readTurns(api, route) });
@@ -175,6 +177,65 @@ async function expectUnpluggedStops({ page }) {
   await page.getByRole("alert").filter({ hasText: MICROPHONE_LOST, visible: true }).waitFor({ timeout: 5_000 });
   assert.equal(await page.getByText("The response was interrupted", { exact: false }).count(), 0);
   await page.getByText(LISTENING_DETAIL, { exact: true }).waitFor({ state: "hidden", timeout: 5_000 });
+}
+
+/** Stands in for the Windows app (MainWindow.Talk.cs): keeps a press until Chat says it is ready, then sends it. */
+function installDesktopHost() {
+  const TALK = "goatcitadel.host.talk";
+  const listeners = new Set();
+  const post = (data) => listeners.forEach((listener) => listener(new window.MessageEvent("message", { data })));
+  const host = { ready: false, waiting: window.sessionStorage.getItem("talk-press") === "waiting" };
+  window.sessionStorage.removeItem("talk-press");
+  const toggle = () => post({ type: TALK, version: 1, action: "toggle" });
+  window.__desktopHost = { host, toggle, hide: () => post({ type: "goatcitadel.host.visibility", hidden: true }) };
+  window.chrome = {
+    ...window.chrome,
+    webview: {
+      addEventListener: (_type, listener) => listeners.add(listener),
+      removeEventListener: (_type, listener) => listeners.delete(listener),
+      postMessage: (message) => {
+        if (message?.type !== TALK) return;
+        host.ready = message.action === "ready";
+        if (!host.ready || !host.waiting) return;
+        host.waiting = false;
+        toggle();
+      },
+    },
+  };
+}
+
+async function pressShortcut(page) {
+  await page.waitForFunction(() => window.__desktopHost.host.ready, undefined, { timeout: 30_000 });
+  await page.evaluate(() => window.__desktopHost.toggle());
+}
+
+async function expectShortcutToggles({ page }) {
+  const listening = page.getByText(LISTENING_DETAIL, { exact: true });
+  const openMicrophones = () =>
+    page.evaluate(
+      () => window.__talkMicrophones.flatMap((s) => s.getTracks()).filter((t) => t.readyState === "live").length,
+    );
+  assert.equal(await openMicrophones(), 1);
+  await pressShortcut(page);
+  await listening.waitFor({ state: "hidden", timeout: 10_000 });
+  assert.equal(await openMicrophones(), 0, "A second press closes the microphone");
+
+  // The keys were pressed before Chat was open: the app opens /chat and the press waits for it.
+  await page.evaluate(() => window.sessionStorage.setItem("talk-press", "waiting"));
+  await page.goto(new URL("/chat", page.url()).href);
+  await listening.waitFor({ timeout: 30_000 });
+  await page.evaluate(() => window.__desktopHost.hide());
+  await listening.waitFor({ state: "hidden", timeout: 10_000 });
+  assert.equal(await openMicrophones(), 0, "Hiding the window closes the microphone");
+  await pressShortcut(page);
+  await listening.waitFor({ timeout: 15_000 });
+
+  // Speech isn't available: Chat says why instead of doing nothing.
+  await page.route("**/api/v1/voice/status*", (route) => route.abort());
+  await page.goto(new URL("/chat", page.url()).href);
+  await pressShortcut(page);
+  await page.getByRole("status").filter({ hasText: "Talk didn't start.", visible: true }).waitFor({ timeout: 20_000 });
+  assert.equal(await openMicrophones(), 0, "A press that can't start Talk opens no microphone");
 }
 
 function recordMicrophone() {
