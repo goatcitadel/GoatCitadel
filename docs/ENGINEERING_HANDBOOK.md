@@ -780,7 +780,7 @@ Current convention:
   - `memory-consolidation-weekly` (seeded disabled; also requires `memoryConsolidationV1Enabled`)
   - `cost-report-hourly`
   - `update-review-daily`
-- Every schedule except the improvement replay is due-dispatched only by the Gateway cron due sweep (`CronAutomationService.runDueTaskCronJobs`); a paused job does not fire, a run missed while the Gateway was off is caught up once (only the latest missed occurrence, at most seven days old, and for operator schedules only occurrences since the schedule was last saved; event wakes, commitment follow-ups and other built-in jobs are not caught up, and a missed one-shot still fires once at the next start), and a run that fails inside its window is not retried until the next occurrence.
+- Every schedule except the improvement replay is due-dispatched only by the Gateway cron due sweep (`CronAutomationService.runDueTaskCronJobs`); a paused job does not fire, a run missed while the Gateway was off is caught up once (only the latest missed occurrence, at most seven days old, and for operator schedules only occurrences since the schedule was last saved; the built-in backup, memory flush and update review also catch up, while event wakes, commitment follow-ups and the watchdog, cost report, curator and memory consolidation jobs do not, and a missed one-shot still fires once at the next start), and a run that fails inside its window is not retried until the next occurrence.
 - Non-runtime placeholders are marked with `[planned]` in name and `enabled: false`.
 
 ## 12. Development and Operations
