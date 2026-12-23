@@ -7,6 +7,7 @@ import type { TraceMemoryCandidateRecord } from "@goatcitadel/contracts";
 import {
   fetchTraceMemoryCandidate,
   fetchTraceMemoryCandidates,
+  fetchTrustedMemoryLearnings,
   promoteTraceMemoryCandidate,
 } from "@goatcitadel/mission-control-shared/api/memory";
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/settings";
@@ -21,6 +22,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/memory", () => ({
   fetchTraceMemoryCandidate: vi.fn(),
   promoteTraceMemoryCandidate: vi.fn(),
   rejectTraceMemoryCandidate: vi.fn(),
+  fetchTrustedMemoryLearnings: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/settings", () => ({ fetchSettings: vi.fn() }));
 
@@ -117,6 +119,57 @@ it("shows the saved lesson a proposal replaces and names it when it is saved", a
   };
   await press("Review promotion");
   await press("Confirm memory promotion");
+  await vi.waitFor(() =>
+    expect(promoteTraceMemoryCandidate).toHaveBeenCalledWith("cand-1", {
+      workspaceId: "one",
+      expectedReviewHash: "a".repeat(64),
+      resolution: { kind: "replace", learningId: "lesson-1", expectedSourceHash: "b".repeat(64) },
+    }),
+  );
+});
+
+it("asks which lesson a proposal replaces when it is reviewed", async () => {
+  const unclear = {
+    ...proposal,
+    reviewHash: "a".repeat(64),
+    promotionEligibility: { allowed: false, needsChoice: true, reason: "Which saved preference should this replace?" },
+  };
+  vi.mocked(fetchTraceMemoryCandidates).mockResolvedValue({ items: [unclear] } as unknown as Awaited<
+    ReturnType<typeof fetchTraceMemoryCandidates>
+  >);
+  vi.mocked(fetchTraceMemoryCandidate).mockResolvedValue(unclear);
+  vi.mocked(fetchTrustedMemoryLearnings).mockResolvedValue({
+    items: [
+      {
+        learningId: "lesson-1",
+        workspaceId: "one",
+        status: "trusted",
+        insight: "Prefers long status updates",
+        sourceHash: "b".repeat(64),
+      },
+    ],
+  } as unknown as Awaited<ReturnType<typeof fetchTrustedMemoryLearnings>>);
+  vi.mocked(promoteTraceMemoryCandidate).mockResolvedValue({
+    workspaceId: "one",
+    status: "trusted",
+    insight: unclear.proposedInsight,
+    sourceRefs: unclear.sourceRefs,
+  } as unknown as Awaited<ReturnType<typeof promoteTraceMemoryCandidate>>);
+  await render();
+  const press = async (label: string) => {
+    const find = () => [...document.body.querySelectorAll("button")].find((entry) => entry.textContent === label);
+    await vi.waitFor(() => expect(find()?.disabled).toBe(false));
+    await act(async () => find()!.click());
+  };
+  await press("Review promotion");
+  await press("Confirm memory promotion");
+  expect(document.body.textContent).toContain("Choose a lesson to replace, or save this as a new one.");
+  expect(promoteTraceMemoryCandidate).not.toHaveBeenCalled();
+  const option = () =>
+    [...document.body.querySelectorAll("label")].find((label) => label.textContent === "Prefers long status updates");
+  await vi.waitFor(() => expect(option()).toBeDefined());
+  await act(async () => option()!.querySelector("input")!.click());
+  await press("Replace lesson");
   await vi.waitFor(() =>
     expect(promoteTraceMemoryCandidate).toHaveBeenCalledWith("cand-1", {
       workspaceId: "one",

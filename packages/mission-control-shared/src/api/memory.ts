@@ -362,9 +362,48 @@ export async function rejectTraceMemoryCandidate(
   );
 }
 
-export function fetchTrustedMemoryLearnings(workspaceId: string): Promise<{ items: MemoryLearningRecord[] }> {
+export function fetchTrustedMemoryLearnings(
+  workspaceId: string,
+  limit?: number,
+  query?: string,
+): Promise<{ items: MemoryLearningRecord[] }> {
   const params = new URLSearchParams({ workspaceId, status: "trusted" });
+  if (limit) params.set("limit", String(limit));
+  if (query) params.set("query", query);
   return request<{ items: MemoryLearningRecord[] }>(`/api/v1/memory/learnings?${params.toString()}`);
+}
+
+/** Saves new words for a saved lesson, keeping where it came from. Refused if the lesson changed since it was read. */
+export function rewordMemoryLearning(
+  lesson: Pick<
+    MemoryLearningRecord,
+    "learningId" | "workspaceId" | "key" | "type" | "confidence" | "sourceHash" | "sourceRefs" | "fileRefs"
+  >,
+  insight: string,
+): Promise<{ previous: MemoryLearningRecord; next: MemoryLearningRecord }> {
+  return request(`/api/v1/memory/learnings/${encodeURIComponent(lesson.learningId)}/supersede`, {
+    method: "POST",
+    body: JSON.stringify({
+      workspaceId: lesson.workspaceId,
+      key: lesson.key,
+      type: lesson.type,
+      insight,
+      confidence: lesson.confidence,
+      sourceRefs: lesson.sourceRefs,
+      fileRefs: lesson.fileRefs,
+      correctionTarget: { sourceRef: lesson.learningId, expectedSourceHash: lesson.sourceHash },
+    }),
+  });
+}
+
+/** Forgets a saved lesson. Refused if the lesson changed since it was read. */
+export function forgetMemoryLearning(
+  lesson: Pick<MemoryLearningRecord, "learningId" | "sourceHash">,
+): Promise<MemoryLearningRecord> {
+  return request(`/api/v1/memory/learnings/${encodeURIComponent(lesson.learningId)}/forget`, {
+    method: "POST",
+    body: JSON.stringify({ expectedSourceHash: lesson.sourceHash }),
+  });
 }
 
 export async function fetchMemoryItems(input?: MemoryItemListQuery): Promise<MemoryItemListPage> {

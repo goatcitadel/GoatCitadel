@@ -19,6 +19,7 @@ import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { StatusBadge } from "../../ui/StatusBadge";
 import { reviewedReplacement } from "@goatcitadel/mission-control-shared/content/memory-replacement";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
+import { LessonReplacementChoice, replaceableLessonsKey, useLessonChoice } from "./LessonReplacementChoice";
 import { presentProposalStatus, proposalAuthorityLabel } from "./library-vocabulary";
 import { Section } from "../../ui/Section";
 
@@ -58,7 +59,9 @@ function LibraryMemoryProposalsContent({
   const [review, setReview] = useState<{ item: TraceMemoryCandidateRecord; action: "promote" | "reject" }>(),
     [busy, setBusy] = useState(false),
     [outcome, setOutcome] = useState<{ error: boolean; text: string }>();
+  const choice = useLessonChoice(review?.action === "promote" ? review.item : undefined);
   async function confirm() {
+    if (!choice.confirm()) return;
     if (!review || operation.locked || outcome || !enabled || query.isFetching || query.isError) return;
     setBusy(true);
     try {
@@ -79,7 +82,7 @@ function LibraryMemoryProposalsContent({
             const result = await promoteTraceMemoryCandidate(fresh.candidateId, {
               workspaceId,
               expectedReviewHash: fresh.reviewHash ?? "",
-              ...reviewedReplacement(fresh),
+              ...reviewedReplacement(fresh, choice.resolution),
             });
             if (
               result.workspaceId !== workspaceId ||
@@ -115,6 +118,7 @@ function LibraryMemoryProposalsContent({
       // A promotion adds a saved lesson. Refresh the directory so the trusted record appears.
       if (review.action === "promote") await client.invalidateQueries({ queryKey: ["library", "memory", workspaceId] });
     } catch (cause) {
+      void client.invalidateQueries({ queryKey: replaceableLessonsKey(workspaceId) });
       if (operation.current())
         setOutcome({
           error: true,
@@ -198,7 +202,9 @@ function LibraryMemoryProposalsContent({
                       query.isFetching ||
                       query.isError ||
                       busy ||
-                      (action === "promote" && item.promotionEligibility?.allowed === false)
+                      (action === "promote" &&
+                        item.promotionEligibility?.allowed === false &&
+                        !item.promotionEligibility.needsChoice)
                     }
                     onClick={() => {
                       if (operation.locked || !operation.current()) return;
@@ -230,6 +236,9 @@ function LibraryMemoryProposalsContent({
               Replaces the saved lesson: {review.item.promotionEligibility.replaces.insight}
             </p>
           ) : null}
+          {review && choice.needed ? (
+            <LessonReplacementChoice candidate={review.item} choice={choice} disabled={busy || Boolean(outcome)} />
+          ) : null}
           <Callout announce={false} tone="warning">
             {review?.action === "promote"
               ? "Promotion writes this proposed insight into trusted long-term memory."
@@ -245,11 +254,11 @@ function LibraryMemoryProposalsContent({
               !enabled ||
               query.isFetching ||
               query.isError ||
-              (review?.action === "promote" && review.item.promotionEligibility?.allowed === false)
+              choice.blocked
             }
             onClick={() => void confirm()}
           >
-            {review?.action === "promote" ? "Confirm memory promotion" : "Confirm memory rejection"}
+            {review?.action === "promote" ? choice.label("Confirm memory promotion") : "Confirm memory rejection"}
           </Button>
         </div>
       </Dialog>

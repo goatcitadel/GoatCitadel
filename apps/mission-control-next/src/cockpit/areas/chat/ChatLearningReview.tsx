@@ -1,19 +1,25 @@
 import { useId, useState } from "react";
-import type { TraceMemoryCandidateRecord } from "@goatcitadel/contracts";
+import type { TraceMemoryCandidateRecord, TraceMemoryCandidateResolution } from "@goatcitadel/contracts";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { Button } from "../../ui/Button";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { cockpitInputClass } from "../../ui/input-class";
+import { LessonReplacementChoice, useLessonChoice } from "../library/LessonReplacementChoice";
 export interface ChatLearningReviewProps {
   candidate: TraceMemoryCandidateRecord;
   pending?: boolean;
   readOnly?: boolean;
-  onDecision: (candidate: TraceMemoryCandidateRecord, action: "promote" | "reject") => void | Promise<void>;
+  onDecision: (
+    candidate: TraceMemoryCandidateRecord,
+    action: "promote" | "reject",
+    resolution?: TraceMemoryCandidateResolution,
+  ) => void | Promise<void>;
   onEdit?: (candidate: TraceMemoryCandidateRecord, content: string) => void | Promise<void>;
 }
 export function ChatLearningReview({ candidate, pending, readOnly, onDecision, onEdit }: ChatLearningReviewProps) {
   const id = useId(),
     [edit, setEdit] = useState<{ hash: string; content: string }>();
+  const choice = useLessonChoice(candidate);
   const stale = edit && edit.hash !== candidate.reviewHash,
     eligible = candidate.status === "proposed" && Boolean(candidate.reviewHash) && !pending && !readOnly;
   return (
@@ -39,15 +45,24 @@ export function ChatLearningReview({ candidate, pending, readOnly, onDecision, o
           {candidate.promotionEligibility?.replaces ? (
             <p className="break-words">Replaces the saved lesson: {candidate.promotionEligibility.replaces.insight}</p>
           ) : null}
-          {candidate.promotionEligibility?.reason ? <p>{candidate.promotionEligibility.reason}</p> : null}
+          {choice.needed ? (
+            <LessonReplacementChoice candidate={candidate} choice={choice} disabled={!eligible} />
+          ) : candidate.promotionEligibility?.reason ? (
+            <p>{candidate.promotionEligibility.reason}</p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <Button
               size="sm"
-              disabled={!eligible || Boolean(edit) || candidate.promotionEligibility?.allowed === false}
+              variant="primary"
+              disabled={!eligible || Boolean(edit) || choice.blocked}
               data-learning-save
-              onClick={() => void onDecision(candidate, "promote")}
+              onClick={() => {
+                if (!choice.confirm()) return;
+                if (choice.resolution) void onDecision(candidate, "promote", choice.resolution);
+                else void onDecision(candidate, "promote");
+              }}
             >
-              Save to memory
+              {choice.label("Save to memory")}
             </Button>
             <Button
               size="sm"

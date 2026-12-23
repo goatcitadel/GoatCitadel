@@ -61,3 +61,12 @@ export function memoryClaimKey(workspaceId: string, claim: MemoryClaim): string 
     identity.cardinality,
   ]);
 }
+
+/** Whether a new claim may take over a saved lesson: one that records no question, or that answers the same one. */
+export function canReplaceLessonClaim(
+  workspaceId: string,
+  next: MemoryClaim | undefined,
+  saved: MemoryClaim | undefined,
+): boolean {
+  return !saved || Boolean(next && memoryClaimKey(workspaceId, next) === memoryClaimKey(workspaceId, saved));
+}
