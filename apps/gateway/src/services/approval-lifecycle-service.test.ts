@@ -342,6 +342,29 @@ describe("approval lifecycle service", () => {
     expect(host.storage.approvals.create).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["approve", "tool.invoke", true],
+    ["reject", "tool.invoke", false],
+    ["approve", "code_mode.run", false],
+  ] as const)(
+    "on %s of %s, limits how long the action may take to start: %s",
+    async (decision, actionType, limited) => {
+      const host = createApprovalHarness({
+        pendingAction: {
+          approvalId: "approval-1",
+          actionType,
+          request: { toolName: "documents.create" },
+          createdAt: "2026-09-19T00:00:00.000Z",
+          resolutionStatus: "pending",
+        },
+      });
+      await resolveApproval(host, "approval-1", { decision, resolvedBy: "operator" });
+      const { limitPendingWindow } = host.storage.pendingApprovalActions;
+      if (limited) expect(limitPendingWindow).toHaveBeenCalledExactlyOnceWith("approval-1", 15 * 60_000);
+      else expect(limitPendingWindow).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects cancelled-turn approvals through the canonical owner, including an unprojected approval", async () => {
     const host = createApprovalHarness({
       approvalLinkage: { sessionId: "session-1", turnId: "turn-1", workspaceId: "workspace-1" },
@@ -3481,6 +3504,7 @@ describe("approval lifecycle service", () => {
     });
     host.storage.pendingApprovalActions = {
       find: vi.fn(() => pendingAction),
+      limitPendingWindow: vi.fn(),
       markResolved: vi.fn((_approvalId: string, resolutionStatus: string, result?: Record<string, unknown>) => {
         pendingAction = {
           ...pendingAction,
@@ -3943,6 +3967,7 @@ function createApprovalHarness(input?: {
       pendingApprovalActions: {
         find: vi.fn(() => pendingAction),
         markResolved: vi.fn(),
+        limitPendingWindow: vi.fn(),
       },
       remoteActionTokens,
       audit: {

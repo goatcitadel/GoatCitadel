@@ -13,7 +13,6 @@ import {
   computeDurableBaselineDrift,
   DurableRunService,
   DurableWorkerInterruptionError,
-  resolveDurableWorkflowTimeoutMs,
   type DurableRunServiceLogger,
 } from "./durable-run-service.js";
 import {
@@ -37,6 +36,9 @@ import {
   computeFrozenChatTurnAdmissionMaterialSha256,
 } from "./session-control-service.js";
 import { SharedHostLifecycleService } from "./shared-host-lifecycle-service.js";
+import { resolveDurableWorkflowTimeoutMs } from "./durable-run-lanes.js";
+import { ERRAND_MAX_ACTIVE_MS } from "./browser-errands/errand-constants.js";
+import { CHAT_TURN_BUDGET_MS_BY_MODE, SUSTAINED_LOCAL_CODING_ACTIVE_BUDGET_MS } from "./chat-agent-budget.js";
 
 const TEST_POST_COMMIT_ELIGIBILITY = {
   version: 1 as const,
@@ -53,32 +55,6 @@ const TEST_HEARTBEAT_POST_COMMIT_ELIGIBILITY = {
 };
 
 describe("DurableRunService", () => {
-  it("applies the workflow timeout to Cowork chat turn runs as a watchdog", () => {
-    const run = {
-      ...createRun("run-cowork", "queued", "chat.turn.execute"),
-      payload: {
-        version: "chat.turn.execute.v1",
-        request: { mode: "cowork" },
-      },
-    };
-
-    expect(resolveDurableWorkflowTimeoutMs(run, 300_000)).toBe(300_000);
-  });
-
-  it("keeps the default workflow timeout for non-Cowork durable runs", () => {
-    const chatRun = {
-      ...createRun("run-chat", "queued", "chat.turn.execute"),
-      payload: {
-        version: "chat.turn.execute.v1",
-        request: { mode: "chat" },
-      },
-    };
-    const connectorRun = createRun("run-connector", "queued", "connector.delivery");
-
-    expect(resolveDurableWorkflowTimeoutMs(chatRun, 300_000)).toBe(300_000);
-    expect(resolveDurableWorkflowTimeoutMs(connectorRun, 300_000)).toBe(300_000);
-  });
-
   it("updates run state against the current version and preserves unspecified fields (moved from the gateway facade, B2)", async () => {
     const current = {
       runId: "run-1",
@@ -5578,6 +5554,219 @@ describe("DurableRunService — task auto-block bridge", () => {
     // Direct invocation simulates the bridge code path
     taskLifecycle.autoBlockOnIncompleteExit("t-1", "run-1");
     expect(calls).toEqual([{ taskId: "t-1", runId: "run-1" }]);
+  });
+});
+
+describe("DurableRunService — running work side by side", () => {
+  const settle = async () => {
+    for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  };
+  const chat = (runId: string, sessionId: string, extra: Partial<DurableRunRecord> = {}): DurableRunRecord => ({
+    ...createRun(runId, "queued"),
+    payload: { sessionId },
+    ...extra,
+  });
+
+  function startWith(queued: DurableRunRecord[], options: { maxConcurrentChatTurns?: number } = {}) {
+    const runs = new Map(queued.map((run) => [run.runId, run]));
+    const backgroundTasks = new Set<Promise<void>>();
+    const timeline: Array<{ runId: string; eventType: string }> = [];
+    const started: string[] = [];
+    const running = new Set<string>();
+    const finish = new Map<string, () => void>();
+    const signals = new Map<string, AbortSignal>();
+    const context = createContext(runs, [], timeline);
+    if (options.maxConcurrentChatTurns !== undefined) {
+      Object.assign(context.config.assistant.durable, { maxConcurrentChatTurns: options.maxConcurrentChatTurns });
+    }
+    const service = new DurableRunService(context as unknown as ServiceContext, {
+      backgroundTasks,
+      workflowRegistry: {
+        executeWorkflow: async (run, execution) => {
+          started.push(run.runId);
+          running.add(run.runId);
+          if (execution?.signal) signals.set(run.runId, execution.signal);
+          await new Promise<void>((resolve) => finish.set(run.runId, resolve));
+          running.delete(run.runId);
+          updateRun(runs, run.runId, { status: "completed", finishedAt: new Date().toISOString(), clearLease: true });
+        },
+        isWorkflowRecoverable: () => ({ recoverable: true }),
+        markWorkflowUnrecoverable: vi.fn(),
+      },
+    });
+    const finishAll = async () => {
+      while (running.size > 0) {
+        for (const runId of [...running]) finish.get(runId)?.();
+        await settle();
+      }
+      service.stopAdmission();
+      await Promise.all([...backgroundTasks]);
+    };
+    service.startWorker();
+    return { runs, service, started, running, finish, signals, timeline, backgroundTasks, finishAll };
+  }
+
+  it("starts a second chat while the first is still answering", async () => {
+    const worker = startWith([chat("long", "chat-a"), chat("short", "chat-b")]);
+    await settle();
+    expect(worker.started).toEqual(["long", "short"]);
+    worker.finish.get("short")?.();
+    await settle();
+    expect(worker.runs.get("short")?.status).toBe("completed");
+    expect(worker.runs.get("long")?.status).toBe("running");
+    await worker.finishAll();
+  });
+
+  it("picks up a chat that is queued while another one is running", async () => {
+    const worker = startWith([chat("long", "chat-a")]);
+    await settle();
+    worker.runs.set("later", chat("later", "chat-b"));
+    worker.service.requestRunProcessing("later");
+    await settle();
+    expect(worker.started).toEqual(["long", "later"]);
+    await worker.finishAll();
+  });
+
+  it("never runs two pieces of work for the same chat at once", async () => {
+    const followUp: DurableRunRecord = {
+      ...createRun("follow-up", "queued", "chat.post_commit.effect"),
+      payload: { input: { sessionId: "chat-a" } },
+    };
+    const worker = startWith([chat("first", "chat-a"), followUp, chat("second", "chat-a"), chat("other", "chat-b")]);
+    await settle();
+    expect(worker.started).toEqual(["first", "other"]);
+    worker.finish.get("first")?.();
+    await settle();
+    expect(worker.started).toEqual(["first", "other", "follow-up"]);
+    worker.finish.get("follow-up")?.();
+    await settle();
+    expect(worker.started).toEqual(["first", "other", "follow-up", "second"]);
+    await worker.finishAll();
+  });
+
+  it("holds a chat's proactive check until its turn ends, without holding up other background work", async () => {
+    const check: DurableRunRecord = {
+      ...createRun("check", "queued", "proactive.tick"),
+      payload: { sessionId: "chat-a" },
+    };
+    const worker = startWith([chat("turn", "chat-a"), check, createRun("upkeep", "queued", "memory.maintenance")]);
+    await settle();
+    expect(worker.started).toEqual(["turn", "upkeep"]);
+    worker.finish.get("upkeep")?.();
+    await settle();
+    expect(worker.started).toEqual(["turn", "upkeep"]);
+    worker.finish.get("turn")?.();
+    await settle();
+    expect(worker.started).toEqual(["turn", "upkeep", "check"]);
+    await worker.finishAll();
+  });
+
+  it("waits for room instead of sweeping nonstop when recovery keeps asking for a run that has to wait", async () => {
+    const worker = startWith([chat("turn", "chat-a"), chat("next", "chat-a")]);
+    const internals = worker.service as unknown as { reconcileRecoverableRuns: () => Promise<void> };
+    const sweep = internals.reconcileRecoverableRuns.bind(worker.service);
+    let sweeps = 0;
+    internals.reconcileRecoverableRuns = async () => {
+      sweeps += 1;
+      await sweep();
+      // Recovery asks again for every follow-up it still finds queued. The cap keeps a regression from hanging here.
+      if (sweeps < 200) worker.service.requestRunProcessing("next");
+    };
+    await settle();
+    worker.service.requestRunProcessing();
+    await settle();
+    expect(worker.started).toEqual(["turn"]);
+    expect(sweeps).toBeLessThanOrEqual(4);
+    worker.finish.get("turn")?.();
+    await settle();
+    expect(worker.started).toEqual(["turn", "next"]);
+    await worker.finishAll();
+  });
+
+  it("limits how many chats run at once and starts the next as soon as one ends", async () => {
+    const worker = startWith(
+      ["a", "b", "c"].map((id) => chat(id, `chat-${id}`)),
+      { maxConcurrentChatTurns: 2 },
+    );
+    await settle();
+    expect(worker.started).toEqual(["a", "b"]);
+    worker.finish.get("a")?.();
+    await settle();
+    expect(worker.started).toEqual(["a", "b", "c"]);
+    await worker.finishAll();
+  });
+
+  it("keeps a place free for the operator's own chat when jobs and delegated work fill the rest", async () => {
+    const worker = startWith([
+      chat("job-1", "s1", { metadata: { autonomous: { kind: "scheduled" } } }),
+      chat("child-1", "s2", { payload: { sessionId: "s2", request: { parentDelegationStepId: "step" } } }),
+      chat("job-2", "s3", { metadata: { autonomousAdmission: {} } }),
+      chat("job-3", "s4", { metadata: { autonomous: { kind: "scheduled" } } }),
+      chat("mine", "s5"),
+    ]);
+    await settle();
+    expect(worker.started).toEqual(["job-1", "child-1", "job-2", "mine"]);
+    await worker.finishAll();
+  });
+
+  it("sends messages and runs background jobs in order, one of each at a time, beside chats", async () => {
+    const worker = startWith([
+      chat("long", "chat-a"),
+      createRun("message-1", "queued", "connector.delivery"),
+      createRun("message-2", "queued", "connector.delivery"),
+      createRun("upkeep", "queued", "memory.maintenance"),
+      createRun("review", "queued", "learning.review"),
+    ]);
+    await settle();
+    expect(worker.started).toEqual(["long", "message-1", "upkeep"]);
+    worker.finish.get("message-1")?.();
+    worker.finish.get("upkeep")?.();
+    await settle();
+    expect(worker.started).toEqual(["long", "message-1", "upkeep", "message-2", "review"]);
+    await worker.finishAll();
+  });
+
+  it("does not requeue a run this Gateway is still executing when its lease lapses", async () => {
+    const worker = startWith([chat("asleep", "chat-a")]);
+    await settle();
+    // The PC slept: the lease ran out, but this process still holds the run.
+    updateRun(worker.runs, "asleep", { leaseExpiresAt: "2020-01-01T00:00:00.000Z" });
+    worker.service.requestRunProcessing();
+    await settle();
+    expect(worker.started).toEqual(["asleep"]);
+    expect(worker.timeline.map((event) => event.eventType)).not.toContain("run_reclaimed");
+    await worker.finishAll();
+  });
+
+  it("stops every running chat when the worker stops, and starts no more", async () => {
+    const worker = startWith(
+      ["a", "b", "c"].map((id) => chat(id, `chat-${id}`)),
+      { maxConcurrentChatTurns: 2 },
+    );
+    await settle();
+    const stopped = worker.service.stopWorker();
+    await settle();
+    await stopped;
+    expect([...worker.signals.values()].map((signal) => signal.aborted)).toEqual([true, true]);
+    for (const resolve of worker.finish.values()) resolve();
+    await settle();
+    await Promise.allSettled([...worker.backgroundTasks]);
+    expect(worker.started).toEqual(["a", "b"]);
+    expect(worker.runs.get("c")?.status).toBe("queued");
+  });
+});
+
+describe("resolveDurableWorkflowTimeoutMs", () => {
+  it("lets a chat turn reach its own limits before the worker cuts it off", () => {
+    const limit = resolveDurableWorkflowTimeoutMs(createRun("chat", "running"), 5 * 60_000);
+    expect(limit).toBeGreaterThan(SUSTAINED_LOCAL_CODING_ACTIVE_BUDGET_MS);
+    expect(limit).toBeGreaterThan(CHAT_TURN_BUDGET_MS_BY_MODE.deepResearchArtifact + ERRAND_MAX_ACTIVE_MS);
+  });
+
+  it("keeps the configured limit for other work", () => {
+    expect(resolveDurableWorkflowTimeoutMs(createRun("send", "running", "connector.delivery"), 5 * 60_000)).toBe(
+      5 * 60_000,
+    );
   });
 });
 

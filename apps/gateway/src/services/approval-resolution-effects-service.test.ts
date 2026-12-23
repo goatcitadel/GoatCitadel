@@ -5281,7 +5281,7 @@ describe("approval-resolution-effects-service", () => {
         {
           storage: {
             approvalEffects: {
-              claimNextPendingEffect: vi.fn(() => (effectState.status === "running" ? effectState : undefined)),
+              claimNextPendingEffect: vi.fn(() => undefined).mockImplementationOnce(() => effectState as never),
               listByApproval: vi.fn(() => []),
               get: vi.fn(() => effectState),
               renewEffectLease: vi.fn(() => {
@@ -5324,6 +5324,149 @@ describe("approval-resolution-effects-service", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("running approved actions side by side", () => {
+    type Scope = { skipApprovalIds: string[]; only?: "actions" | "follow_up" };
+    const settle = async () => {
+      for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve));
+    };
+
+    function startWith(queue: ApprovalEffectRecord[]) {
+      const pending = [...queue];
+      const effects = new Map(queue.map((effect) => [effect.effectId, effect]));
+      const started: string[] = [];
+      const finish = new Map<string, (error?: Error) => void>();
+      const backgroundTasks = new Set<Promise<void>>();
+      const failEffect = vi.fn();
+      const publishRealtime = vi.fn(async () => undefined);
+      const claimNextPendingEffect = vi.fn(
+        (workerId: string, _now: string, _lease: string, _limit: number, scope: Scope) => {
+          const index = pending.findIndex(
+            (effect) =>
+              !scope.skipApprovalIds.includes(effect.approvalId) &&
+              (!scope.only || (scope.only === "actions") === (effect.effectKind === "pending_action_execute")),
+          );
+          if (index < 0) return undefined;
+          const [effect] = pending.splice(index, 1);
+          const claimed = { ...effect!, status: "running" as const, claimedBy: workerId };
+          effects.set(claimed.effectId, claimed);
+          return claimed;
+        },
+      );
+      const service = new ApprovalEffectsService(
+        {
+          storage: {
+            approvalEffects: {
+              claimNextPendingEffect,
+              claimNextPendingObservabilityEffect: vi.fn(() => undefined),
+              listByApproval: vi.fn(() => []),
+              get: vi.fn((effectId: string) => effects.get(effectId)),
+              failEffect,
+            },
+          },
+          publishRealtime,
+        } as unknown as ServiceContext,
+        { ...createApprovalEffectDeps(), backgroundTasks },
+      );
+      (service as unknown as { executeClaimedEffect(effectId: string): Promise<void> }).executeClaimedEffect = async (
+        effectId,
+      ) => {
+        started.push(effectId);
+        await new Promise<void>((resolve, reject) =>
+          finish.set(effectId, (error) => (error ? reject(error) : resolve())),
+        );
+      };
+      const stop = async () => {
+        service.stopAdmission();
+        for (const done of finish.values()) done();
+        await Promise.all([...backgroundTasks]);
+      };
+      service.requestEffectProcessing();
+      return { service, pending, started, finish, failEffect, publishRealtime, claimNextPendingEffect, stop };
+    }
+    const action = (id: string) =>
+      createEffect({ effectId: id, approvalId: `approval-${id}`, effectKind: "pending_action_execute" });
+    const hooks = (id: string, approvalId = `approval-${id}`) => createEffect({ effectId: id, approvalId });
+
+    it("does not make one approved action wait for another", async () => {
+      const worker = startWith([action("slow"), action("quick")]);
+      await settle();
+      expect(worker.started).toEqual(["slow", "quick"]);
+      worker.pending.push(action("later"));
+      worker.service.requestEffectProcessing();
+      await settle();
+      expect(worker.started).toEqual(["slow", "quick", "later"]);
+      await worker.stop();
+    });
+
+    it("runs at most four actions, and other effects one at a time", async () => {
+      const worker = startWith([hooks("h1"), hooks("h2"), ...["1", "2", "3", "4", "5"].map(action)]);
+      await settle();
+      expect(worker.started).toEqual(["h1", "1", "2", "3", "4"]);
+      worker.finish.get("2")?.();
+      await settle();
+      expect(worker.started.slice(5)).toEqual(["5"]);
+      worker.finish.get("h1")?.();
+      await settle();
+      expect(worker.started.slice(6)).toEqual(["h2"]);
+      await worker.stop();
+    });
+
+    it("keeps one approval's effects in order", async () => {
+      const worker = startWith([action("run"), hooks("after", "approval-run")]);
+      await settle();
+      expect(worker.started).toEqual(["run"]);
+      worker.finish.get("run")?.();
+      await settle();
+      expect(worker.started).toEqual(["run", "after"]);
+      await worker.stop();
+    });
+
+    it("lets the others finish when one fails", async () => {
+      const worker = startWith([action("bad"), action("good")]);
+      await settle();
+      worker.finish.get("bad")?.(new Error("tool broke"));
+      await settle();
+      expect(worker.failEffect).toHaveBeenCalledWith(
+        "bad",
+        expect.any(String),
+        1,
+        expect.objectContaining({ lastError: "tool broke" }),
+      );
+      worker.pending.push(action("next"));
+      worker.service.requestEffectProcessing();
+      await settle();
+      expect(worker.started).toEqual(["bad", "good", "next"]);
+      await worker.stop();
+    });
+
+    it("keeps going when looking for the next effect fails while one runs", async () => {
+      const worker = startWith([action("slow")]);
+      await settle();
+      worker.claimNextPendingEffect.mockImplementationOnce(() => {
+        throw new Error("database busy");
+      });
+      worker.pending.push(action("next"));
+      worker.service.requestEffectProcessing();
+      await settle();
+      worker.service.requestEffectProcessing();
+      await settle();
+      expect(worker.started).toEqual(["slow", "next"]);
+      expect(worker.publishRealtime).toHaveBeenCalledWith(
+        "approval_effect_worker_failed",
+        "approvals",
+        expect.objectContaining({ lane: "action", error: "database busy" }),
+      );
+      await worker.stop();
+    });
+
+    it("starts nothing new once told to stop, and lets running actions settle", async () => {
+      const worker = startWith([1, 2, 3, 4, 5].map((id) => action(String(id))));
+      await settle();
+      await worker.stop();
+      expect(worker.started).toEqual(["1", "2", "3", "4"]);
+    });
   });
 
   it("aborts pending-action execution without terminal writes after lease ownership moves", async () => {
