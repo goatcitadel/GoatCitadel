@@ -1,0 +1,18 @@
+diff --git a/dist/index.js b/dist/index.js
+--- a/dist/index.js
++++ b/dist/index.js
+@@ -5,3 +5,5 @@
+ export * from "./querying.js";
+ export * from "./stringify.js";
+ export * from "./traversal.js";
++// Preserve the domutils 3 adapter API until Cheerio upgrades its selector stack.
++export { isTag, isCDATA, isText, isComment, isDocument, hasChildren } from "domhandler";
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -5,3 +5,5 @@
+ export * from "./querying.js";
+ export * from "./stringify.js";
+ export * from "./traversal.js";
++// Preserve the domutils 3 adapter API until Cheerio upgrades its selector stack.
++export { isTag, isCDATA, isText, isComment, isDocument, hasChildren } from "domhandler";

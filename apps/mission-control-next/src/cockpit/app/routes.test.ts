@@ -6,6 +6,7 @@ import {
   channelPageHref,
   channelPickerHref,
   channelSetupHref,
+  COCKPIT_AREA_SHORTCUTS,
   COCKPIT_AREAS,
   CONNECTOR_SETUP_PATH,
   connectorSetupHref,
@@ -138,13 +139,20 @@ describe("cockpit routes", () => {
       ["Work", "w"],
       ["Capabilities", "a"],
       ["Library", "l"],
-      ["Scripts", "p"],
       ["System", "s"],
     ]);
   });
 
+  it("keeps the Scripts shortcut after Scripts moved into Library", () => {
+    expect(COCKPIT_AREA_SHORTCUTS.find((entry) => entry.shortcut === "p")).toMatchObject({
+      label: "Scripts",
+      path: "/scripts",
+    });
+    expect(new Set(COCKPIT_AREA_SHORTCUTS.map((entry) => entry.shortcut)).size).toBe(COCKPIT_AREA_SHORTCUTS.length);
+  });
+
   it("maps the Capabilities area and its tab sub-routes", () => {
-    expect(parseCockpitLocation("/scripts")).toEqual({ area: "scripts", rest: [] });
+    expect(parseCockpitLocation("/scripts")).toEqual({ area: "library", rest: ["scripts"] });
     expect(parseCockpitLocation("/capabilities")).toEqual({ area: "capabilities", rest: [] });
     expect(parseCockpitLocation("/capabilities/connectors")).toEqual({ area: "capabilities", rest: ["connectors"] });
   });

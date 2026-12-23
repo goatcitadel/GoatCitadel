@@ -189,7 +189,7 @@ describe("native Trust evidence", () => {
     expect(window.history.state).toEqual(stateBefore);
     expect(fetch).not.toHaveBeenCalled();
   });
-  it("names Library's Candidates and mesh tab as the page that manages a capability record", async () => {
+  it("names Library's Suggested skills and tools as the page that manages a capability record", async () => {
     snapshot.capabilities.inspectable.push({
       capabilityId: "skill:candidate-one",
       kind: "skill",
@@ -204,12 +204,12 @@ describe("native Trust evidence", () => {
     });
     await render();
     const row = buttons().find((item) => item.querySelector("span")?.textContent === "Candidate one")!;
-    expect(row.textContent).toContain("Library / Candidates and mesh");
+    expect(row.textContent).toContain("Library / Suggested skills and tools");
     expect(row.textContent).not.toContain("Library / Capabilities");
     await act(async () => row.click());
     const link = container.querySelector<HTMLAnchorElement>('[role="dialog"] a')!;
-    expect(link.textContent).toBe("Open Library / Candidates and mesh");
-    expect(new URL(link.href).pathname).toBe("/library");
+    expect(link.textContent).toBe("Open Library / Suggested skills and tools");
+    expect(new URL(link.href).pathname).toBe("/library/shared");
   });
   it("labels partial sources and replaces old posture with unavailable evidence after a failed refresh", async () => {
     snapshot.sources.push({

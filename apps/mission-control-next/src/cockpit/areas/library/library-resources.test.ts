@@ -169,8 +169,9 @@ describe("scoped native Library owner reads", () => {
     });
     const page = await loadLibraryResources({ ...query, kind: "files" });
     expect(api.files).toHaveBeenCalledExactlyOnceWith({ dir: ".", limit: 100, query: "" });
-    expect(page.coverage).toContain("shared across workspaces");
-    expect(resourceDescription(page.items[0]!)).toBe("In notes · 3 B · Installation shared files");
+    // The page heading says shared files are the same in every workspace; a complete list needs no caveat.
+    expect(page.coverage).toBe("");
+    expect(resourceDescription(page.items[0]!)).toBe("In notes · 3 B");
     expect(resourceTitle(page.items[0]!)).toBe("test.md");
   });
   it("withholds artifacts without exact workspace binding", async () => {

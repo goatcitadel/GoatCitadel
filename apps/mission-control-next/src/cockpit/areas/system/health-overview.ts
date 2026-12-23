@@ -4,9 +4,10 @@ import { describeRuntimeService } from "@goatcitadel/mission-control-shared/cont
 import { formatDate, plural } from "@goatcitadel/mission-control-shared/content/format";
 import type { BackupTrustState } from "./backup-trust";
 
-/** Runtime controls and backup records live on the native System › Runtime page. */
-export const RUNTIME_INSPECT_PATH = "/system/runtime";
-export const BACKUP_INSPECT_PATH = "/system/runtime#ops-runtime-backups";
+/** The server's own details live on Diagnostics, backup records beside Health, and worker records on Workers. */
+export const SERVER_INSPECT_PATH = "/system/diagnostics#runtime-server";
+export const BACKUP_INSPECT_PATH = "/system#ops-runtime-backups";
+export const WORKERS_INSPECT_PATH = "/system/runtime/workers";
 
 export interface HealthCheck {
   id:
@@ -139,7 +140,7 @@ export function deriveHealthChecks(
       title: "GoatCitadel server",
       detail: "The health summary is responding.",
       status: { label: "Responding", tone: "done" },
-      inspectPath: RUNTIME_INSPECT_PATH,
+      inspectPath: SERVER_INSPECT_PATH,
     },
     {
       id: "database",
@@ -158,7 +159,7 @@ export function deriveHealthChecks(
           : database.issues.length
             ? { label: "Needs review", tone: "waiting" }
             : { label: "Reachable", tone: "done" },
-      inspectPath: RUNTIME_INSPECT_PATH,
+      inspectPath: SERVER_INSPECT_PATH,
     },
     {
       id: "service",
@@ -166,7 +167,7 @@ export function deriveHealthChecks(
       detail: service.detail,
       // A service that cannot be read here is unconfirmed, not "not set up": it needs attention.
       status: { label: service.label, tone: service.label === "Unavailable" ? "waiting" : service.tone },
-      inspectPath: RUNTIME_INSPECT_PATH,
+      inspectPath: SERVER_INSPECT_PATH,
     },
     backupHealthCheck(backupTrust, Boolean(health.backups.latest)),
     ...skillCleanupChecks(health.skillRemovalCleanup),

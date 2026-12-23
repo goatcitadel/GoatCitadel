@@ -86,6 +86,7 @@ export function createChatMediaProps({
   | "onToggleLiveVoice"
   | "onToggleLiveVoiceMute"
   | "onToggleVoiceTalk"
+  | "onStopVoiceTalk"
   | "onOpenAudioTranscribe"
   | "onAudioFileSelected"
   | "onToggleSpeakResponses"
@@ -154,6 +155,7 @@ export function createChatMediaProps({
       if (multimodal.voiceTalkActive) void handleToggleVoiceTalk("stop");
       else if (!blockHistoricalMutation()) void handleToggleVoiceTalk();
     },
+    onStopVoiceTalk: () => void handleToggleVoiceTalk("stop"),
     onOpenAudioTranscribe: () => {
       if (!blockHistoricalMutation()) handleOpenAudioTranscribe();
     },

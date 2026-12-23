@@ -30,7 +30,6 @@ import {
   WorkArea,
   CapabilitiesArea,
   LibraryArea,
-  ScriptsArea,
   SystemArea,
   Gallery,
   ChatProjects,
@@ -273,9 +272,7 @@ function CockpitShellContent({
                       ) : area === "inbox" ? (
                         <InboxArea />
                       ) : area === "library" ? (
-                        <LibraryArea />
-                      ) : area === "scripts" ? (
-                        <ScriptsArea key={accessRevision} />
+                        <LibraryArea accessRevision={accessRevision} />
                       ) : area === "system" ? (
                         <SystemArea />
                       ) : area === "work" ? (

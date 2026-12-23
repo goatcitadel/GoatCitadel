@@ -103,7 +103,7 @@ export async function runCockpitChatVoiceTalkProof(context, deps) {
   }
 }
 
-async function openVariantPage({ deps, api, stub, browser }, variant, title) {
+export async function openVariantPage({ deps, api, stub, browser }, variant, title) {
   const session = await api("/api/v1/chat/sessions", { method: "POST", body: { title } });
   const route = `/api/v1/chat/sessions/${encodeURIComponent(session.sessionId)}`;
   const prefs = await api(`${route}/prefs`);
@@ -130,7 +130,7 @@ async function openVariantPage({ deps, api, stub, browser }, variant, title) {
   return { session, route, browserContext };
 }
 
-async function loadChat({ deps, stack }, page, session, theme) {
+export async function loadChat({ deps, stack }, page, session, theme) {
   await page.goto(
     `${stack.uiUrl}/chat?shell=cockpit&theme=${theme}&sessionId=${encodeURIComponent(session.sessionId)}`,
     {
@@ -150,7 +150,7 @@ let composerHelpers;
 const loadComposerHelpers = async () => (composerHelpers ??= await import("./cockpit-chat-composer-proof.mjs"));
 
 /** Talk sits under "Voice and images" behind + on wide layouts and in the Options sheet on phones. */
-async function pressTalk(page) {
+export async function pressTalk(page) {
   const { closeComposerOptions, revealAttachControl } = await loadComposerHelpers();
   await revealAttachControl(page);
   const summary = page
@@ -174,7 +174,7 @@ async function pressTalk(page) {
 }
 
 /** A failed variant must not leave its Talk session running, or the next variant reads "Talk is on in another tab". */
-async function stopLeftoverTalk(api) {
+export async function stopLeftoverTalk(api) {
   const active = (await api("/api/v1/voice/status").catch(() => undefined))?.talk?.activeSessionId;
   if (active)
     await api(`/api/v1/voice/talk/sessions/${encodeURIComponent(active)}/stop`, { method: "POST", body: {} }).catch(
