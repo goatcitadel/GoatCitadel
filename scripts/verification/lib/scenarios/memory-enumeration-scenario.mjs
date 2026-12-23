@@ -132,14 +132,14 @@ export async function runMemoryEnumerationScenario(context, stack, deps) {
       assert.ok(insertedDuringContinuation);
       assert.equal(staleResponse.status(), 409, "a mutation committed before continuation must invalidate its cursor");
       assert.equal((await staleResponse.json()).details?.reason, "MEMORY_CURSOR_STALE");
-      await page.getByRole("button", { name: "Reload memory directory", exact: true }).waitFor();
-      await page.getByRole("alert").filter({ hasText: "Memory changed while paging. Reload the directory to read the current records." }).waitFor();
+      await page.getByRole("button", { name: "Refresh", exact: true }).waitFor();
+      await page.getByRole("alert").filter({ hasText: "Memory changed while paging. Refresh to read the current records." }).waitFor();
       assert.equal(await page.getByRole("button", { name: "Next memory page", exact: true }).isDisabled(), true);
       assert.equal(await page.getByText("API error 409", { exact: false }).count(), 0);
       assert.equal(await page.getByText("MEMORY_CURSOR_STALE", { exact: false }).count(), 0);
       const staleArtifacts = await captureMemoryRecoveryVisual(context, stack, deps, {
         slug: "memory-stale-enumeration", page, browserLog, correlationId, logCursor: browserCursor });
-      const [reloaded] = await Promise.all([memoryResponse(), page.getByRole("button", { name: "Reload memory directory", exact: true }).click()]);
+      const [reloaded] = await Promise.all([memoryResponse(), page.getByRole("button", { name: "Refresh", exact: true }).click()]);
       const afterIds = await enumerateBrowser(await reloaded.json(), 504);
       assert.deepEqual(new Set(afterIds), new Set([...expectedIds, insertedId]));
       const diagnostics = path.join(context.artifactRoot, "diagnostics", "memory-enumeration.json");

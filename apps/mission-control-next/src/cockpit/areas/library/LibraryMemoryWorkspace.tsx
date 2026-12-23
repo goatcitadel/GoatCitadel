@@ -258,7 +258,7 @@ function MemoryWorkspace({ workspaceId, citadelId }: { workspaceId: string; cita
       {list.error && !listFeatureOff ? (
         <Callout tone="error">
           {stalePage
-            ? "Memory changed while paging. Reload the directory to read the current records."
+            ? "Memory changed while paging. Refresh to read the current records."
             : describeApiError(list.error).summary}
         </Callout>
       ) : null}
