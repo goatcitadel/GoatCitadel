@@ -10,37 +10,43 @@ import type { PaletteObject } from "./command-palette-search";
 import type { useCommandPaletteSearch } from "./use-command-palette-search";
 import { Button } from "../ui/Button";
 import { TechnicalDetails } from "../ui/TechnicalDetails";
-import type { UiTheme } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { CLASSIC_VIEW_SEARCH_TERMS, type ThemeOption } from "./theme-options";
+import { paletteMatches, paletteStart, type PaletteActions, type PaletteChoice } from "./palette-choices";
 export { PaletteResourcePreview } from "./CommandPaletteResults";
-export interface CommandPaletteViewProps {
+export interface CommandPaletteViewProps extends PaletteActions {
   query: string;
   setQuery: (value: string) => void;
   inputRef: Ref<HTMLInputElement>;
   activeWorkspaceId: string | null | undefined;
   workspaceName: string | null | undefined;
   creationNotice: ReactNode;
-  newChatBlocked: boolean;
-  modelSummary: string;
-  matches: (text: string) => boolean;
-  commandMatches: boolean;
-  preferenceMatches: boolean;
-  noMatches: boolean;
-  destinations: { key: string; label: string; path: string }[];
-  settingsMatches: { section: string; label: string; href: string; releaseStatus?: string }[];
-  themeOptions: readonly ThemeOption[];
-  densityAction: string | undefined;
   search: ReturnType<typeof useCommandPaletteSearch>;
-  onNewChat: () => void;
-  onChooseModel: () => void;
-  onTheme: (theme: UiTheme) => void;
-  onDensity: () => void;
-  onClassic: () => void;
-  onDestination: (path: string) => void;
-  onSetting: (href: string) => void;
   selectObject: (item: PaletteObject) => void;
 }
-/** Presentation only. State, reads, uncertainty and all dispatch callbacks remain in CommandPalette. */
+
+function ChoiceGroup({ heading, choices }: { heading: string; choices: readonly PaletteChoice[] }) {
+  return (
+    <Command.Group heading={heading} className={PALETTE_GROUP_CLASS}>
+      {choices.map((choice) => {
+        const place = [choice.place, choice.experimental ? "Experimental" : undefined].filter(Boolean).join(" · ");
+        const detail = [place, choice.note].filter(Boolean).join(" · ");
+        return (
+          <Command.Item
+            key={choice.id}
+            value={choice.id}
+            disabled={choice.disabled}
+            onSelect={choice.run}
+            className={PALETTE_ITEM_CLASS}
+          >
+            {choice.title ?? choice.label}
+            {detail ? <span className="block break-words text-xs text-fg-secondary">{detail}</span> : null}
+          </Command.Item>
+        );
+      })}
+    </Command.Group>
+  );
+}
+
+/** Presentation and matching only. State, reads, uncertainty and all dispatch callbacks remain in CommandPalette. */
 export function CommandPaletteView({
   query,
   setQuery,
@@ -48,26 +54,14 @@ export function CommandPaletteView({
   activeWorkspaceId,
   workspaceName,
   creationNotice,
-  newChatBlocked,
-  modelSummary,
-  matches,
-  commandMatches,
-  preferenceMatches,
-  noMatches,
-  destinations,
-  settingsMatches,
-  themeOptions,
-  densityAction,
   search,
-  onNewChat,
-  onChooseModel,
-  onTheme,
-  onDensity,
-  onClassic,
-  onDestination,
-  onSetting,
   selectObject,
+  ...actions
 }: CommandPaletteViewProps) {
+  const typed = Boolean(query.trim());
+  const matches = typed ? paletteMatches(query, actions) : [];
+  const nothingFound =
+    typed && !matches.length && !search.loading && !search.groups.some((group) => group.items.length);
   return (
     <Command label="Search or run a command" shouldFilter={false} className="flex min-w-0 flex-col">
       <Command.Input
@@ -86,90 +80,18 @@ export function CommandPaletteView({
       <div className="max-h-80 overflow-y-auto p-1">
         <Command.List aria-busy={search.loading}>
           {/* cmdk overrides a `hidden` prop on Group, so an empty group is left out instead of hidden. */}
-          {commandMatches ? (
-            <Command.Group heading="Commands" className={PALETTE_GROUP_CLASS}>
-              {matches("New chat conversation") ? (
-                <Command.Item
-                  value="new-chat"
-                  disabled={newChatBlocked}
-                  onSelect={onNewChat}
-                  className={PALETTE_ITEM_CLASS}
-                >
-                  New chat
-                  <span className="block text-xs text-fg-secondary">
-                    Create one conversation in this workspace; nothing is sent.
-                  </span>
-                </Command.Item>
-              ) : null}
-              {matches("Choose default model provider models switch") ? (
-                <Command.Item value="choose-model" onSelect={onChooseModel} className={PALETTE_ITEM_CLASS}>
-                  Choose default model…
-                  <span className="block break-words text-xs text-fg-secondary">
-                    {modelSummary} {"Opens Settings to change it. Conversation overrides stay in Chat."}
-                  </span>
-                </Command.Item>
-              ) : null}
-            </Command.Group>
-          ) : null}
-          {destinations.length ? (
-            <Command.Group heading="Go to" className={PALETTE_GROUP_CLASS}>
-              {destinations.map((entry) => (
-                <Command.Item
-                  key={entry.key}
-                  value={`go-${entry.key}`}
-                  onSelect={() => onDestination(entry.path)}
-                  className={PALETTE_ITEM_CLASS}
-                >
-                  Go to {entry.label}
-                </Command.Item>
-              ))}
-            </Command.Group>
-          ) : null}
-          {preferenceMatches ? (
-            <Command.Group heading="Preferences" className={PALETTE_GROUP_CLASS}>
-              {themeOptions.map((option) => (
-                <Command.Item
-                  key={option.value}
-                  value={`theme-${option.value}`}
-                  onSelect={() => onTheme(option.value)}
-                  className={PALETTE_ITEM_CLASS}
-                >
-                  {option.action}
-                </Command.Item>
-              ))}
-              {densityAction ? (
-                <Command.Item value="density" onSelect={onDensity} className={PALETTE_ITEM_CLASS}>
-                  {densityAction}
-                </Command.Item>
-              ) : null}
-              {matches(CLASSIC_VIEW_SEARCH_TERMS) ? (
-                <Command.Item value="classic" onSelect={onClassic} className={PALETTE_ITEM_CLASS}>
-                  Switch to the classic view
-                </Command.Item>
-              ) : null}
-            </Command.Group>
-          ) : null}
-          {settingsMatches.length ? (
-            <Command.Group heading="Settings" className={PALETTE_GROUP_CLASS}>
-              {settingsMatches.map((entry) => (
-                <Command.Item
-                  key={entry.href}
-                  value={`settings-${entry.href}`}
-                  onSelect={() => onSetting(entry.href)}
-                  className={PALETTE_ITEM_CLASS}
-                >
-                  Settings · {entry.label}
-                  {entry.releaseStatus === "experimental" ? " · Experimental" : ""}
-                </Command.Item>
-              ))}
-            </Command.Group>
-          ) : null}
+          {typed ? (
+            matches.length ? (
+              <ChoiceGroup heading="Best matches" choices={matches} />
+            ) : null
+          ) : (
+            paletteStart(actions).map((group) => <ChoiceGroup key={group.heading} {...group} />)
+          )}
           <CommandPaletteResults groups={search.groups} onSelect={selectObject} />
         </Command.List>
-        {noMatches ? (
+        {nothingFound ? (
           <p role="status" className="px-3 py-2 text-sm text-fg-secondary">
-            No matching commands or returned records. Try a destination such as Settings, approvals, health, or a
-            different search term.
+            Nothing matches “{query.trim()}”. Try fewer words, or a page name such as Settings or Health.
           </p>
         ) : null}
         {search.loading || search.retrying ? (

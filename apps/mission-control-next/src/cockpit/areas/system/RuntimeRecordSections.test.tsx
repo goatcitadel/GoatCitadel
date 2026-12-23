@@ -41,6 +41,8 @@ it("reads a backup whose verification has not been read as Not verified yet, as 
   render(withBackup());
   const backups = section("Backups");
   expect(backups.id).toBe("ops-runtime-backups");
+  // The page scroller only goes to a linked region that names itself.
+  expect(backups.getAttribute("data-cockpit-scroll-target")).toBe("ops-runtime-backups");
   expect(backups.textContent).toContain("Not verified yet");
   expect(backups.textContent).not.toContain("Verified ");
 });

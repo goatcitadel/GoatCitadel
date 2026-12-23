@@ -13,6 +13,16 @@ export function openPaletteDestination(href: string, navigate: (path: string) =>
   } else navigate(href);
 }
 
+/** Scrolls to a setting on the page that is already open, opening the closed group that holds it. */
+export function revealSetting(anchor: string): number {
+  return requestAnimationFrame(() => {
+    const setting = document.getElementById(anchor);
+    const group = setting?.closest("details");
+    if (group) group.open = true;
+    setting?.scrollIntoView?.({ block: "start" });
+  });
+}
+
 /** `reveals`: the anchor names a control within a tab. A tab's own address opens it with the tabs still in view. */
 export function useSettingsSearch(pathname: string, search: string, anchor: string, reveals: boolean) {
   const [query, setQuery] = useState("");
@@ -22,8 +32,7 @@ export function useSettingsSearch(pathname: string, search: string, anchor: stri
     const reveal = () => {
       setQuery("");
       if (frame !== undefined) cancelAnimationFrame(frame);
-      if (reveals)
-        frame = requestAnimationFrame(() => document.getElementById(anchor)?.scrollIntoView?.({ block: "start" }));
+      if (reveals) frame = revealSetting(anchor);
     };
     currentSetting.addEventListener("reveal", reveal);
     return () => {

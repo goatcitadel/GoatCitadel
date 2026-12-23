@@ -7,17 +7,11 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchLlmConfig } from "@goatcitadel/mission-control-shared/api/platform";
 import { useCockpitShellSwitch } from "./use-cockpit-shell-switch";
 import { useUiPreferences, type UiTheme } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { CLASSIC_VIEW_SEARCH_TERMS, otherThemeOptions } from "./theme-options";
-import { buildSettingsIndex, settingsSearchEntries } from "../areas/settings/settings-index";
+import { otherThemeOptions } from "./theme-options";
 import { openPaletteDestination } from "../areas/settings/use-settings-search";
 import { resourceTitle } from "../areas/library/resource-title";
-import { LIBRARY_SECTION_LABELS } from "../areas/library/library-sections";
-import { CAPABILITIES_TABS } from "../areas/capabilities/capabilities-tabs";
-import { SYSTEM_VIEWS } from "../areas/system/system-views";
-import { WORK_VIEWS } from "../areas/work/work-views";
 import { Dialog } from "../ui/Dialog";
 import { Button } from "../ui/Button";
-import { channelAdvancedSetupHref, COCKPIT_AREAS, connectorSetupHref } from "./routes";
 import { useCockpitRoute } from "./use-cockpit-route";
 import { useInspector } from "./inspector";
 import { useCommandPaletteSearch } from "./use-command-palette-search";
@@ -33,58 +27,6 @@ import {
   readChatSessionCreation,
 } from "@goatcitadel/mission-control-shared/state/chat-session-creation";
 import type { PaletteObject } from "./command-palette-search";
-
-const SETTINGS = buildSettingsIndex({ discovery: true }).flatMap((page) => page.entries);
-/** Tabs inside each area, matched on a typed query only so the empty palette stays a short list of areas. */
-const TAB_DESTINATIONS = [
-  ...SYSTEM_VIEWS.map((view) => ({ area: "system", label: `System › ${view.label}`, path: view.path })),
-  ...WORK_VIEWS.map((view) => ({ area: "work", label: `Work › ${view.label}`, path: view.href })),
-  ...CAPABILITIES_TABS.map((tab) => ({ area: "capabilities", label: `Capabilities › ${tab.label}`, path: tab.href })),
-  ...Object.entries(LIBRARY_SECTION_LABELS).map(([section, label]) => ({
-    area: "library",
-    label: `Library › ${label}`,
-    path: section === "capabilities" ? "/library" : `/library/${section}`,
-  })),
-]
-  .map((entry) => ({ ...entry, key: entry.path, terms: "" }))
-  .concat([
-    // The two pages that hold what Settings › Connections did, found by the names of the sections they took over.
-    {
-      area: "capabilities",
-      label: "Capabilities › Advanced setup",
-      path: connectorSetupHref(),
-      key: connectorSetupHref(),
-      terms: "settings connections mcp servers integrations web search firecrawl brave parallel api keys",
-    },
-    {
-      area: "chat",
-      label: "Chat › Advanced channel setup",
-      path: channelAdvancedSetupHref(),
-      key: channelAdvancedSetupHref(),
-      terms: "settings connections channels messaging public web address webhook",
-    },
-  ]);
-const DESTINATIONS = [
-  ...COCKPIT_AREAS.map((entry) => ({
-    ...entry,
-    key: entry.area,
-    terms:
-      entry.area === "inbox"
-        ? "approvals attention decisions"
-        : entry.area === "capabilities"
-          ? "skills plugins connectors tools mcp integrations apps install"
-          : entry.area === "system"
-            ? "health diagnostics status operations"
-            : entry.label,
-  })),
-  {
-    area: "settings",
-    key: "settings",
-    label: "Settings",
-    path: "/settings/general",
-    terms: "settings preferences account configuration",
-  },
-];
 
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const shellSwitch = useCockpitShellSwitch();
@@ -142,37 +84,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     !(newChat.attempt === attemptAtOpen && newChat.attempt.state === "confirmed" && !newChat.attempt.openFailed)
       ? newChat.attempt
       : undefined;
-  // Labels such as "Work › Schedules" are compared as plain words, so "work schedules" matches them.
-  const normalizeForMatch = (text: string) => text.replace(/[›»]/gu, " ").replace(/\s+/gu, " ").toLowerCase();
-  const needle = normalizeForMatch(query).trim();
-  const matches = (text: string) => normalizeForMatch(text).includes(needle);
-  // Static destinations are matched here, synchronously; remote records stream in below them.
-  const destinations = [...DESTINATIONS, ...(query.trim() ? TAB_DESTINATIONS : [])].filter((entry) =>
-    matches(`Go to ${entry.label} ${entry.terms}`),
-  );
-  // "settings tools" also means the setting "tools", as in the Settings search box: the words need not follow each other.
-  const settingsNeedle = needle.replace(/^settings /u, "");
-  const settingsMatches = settingsSearchEntries(SETTINGS, needle).filter(
-    (entry) =>
-      matches(`settings ${entry.label} ${entry.searchTerms}`) ||
-      normalizeForMatch(`${entry.label} ${entry.searchTerms}`).includes(settingsNeedle),
-  );
-  const commandMatches = matches("New chat conversation") || matches("Choose default model provider models switch");
-  const themeOptions = otherThemeOptions(themePreference).filter(
-    (option) => matches(option.action) || matches(`Switch theme ${option.value}`),
-  );
   const nextDensity = density === "compact" ? "comfortable" : "compact";
-  const densityLabel = `Switch to ${nextDensity} density`;
-  const densityAction = matches(densityLabel) || matches(`Switch density ${nextDensity}`) ? densityLabel : undefined;
-  const preferenceMatches = themeOptions.length > 0 || Boolean(densityAction) || matches(CLASSIC_VIEW_SEARCH_TERMS);
-  const noMatches =
-    Boolean(query.trim()) &&
-    !commandMatches &&
-    !preferenceMatches &&
-    !destinations.length &&
-    !settingsMatches.length &&
-    !search.groups.some((group) => group.items.length) &&
-    !search.loading;
   const onNewChat = () => {
     requestTransition(async (review) => {
       await newChat.create({
@@ -246,7 +158,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         open={open}
         onOpenChange={onOpenChange}
         title="Command palette"
-        description="Find commands, workspace conversations, Inbox items, and Library records."
+        description="Find commands, settings, conversations, Inbox items, and Library records."
         onOpenAutoFocus={viewCode.onOpenAutoFocus}
         getReturnFocus={selectedSettingTarget}
       >
@@ -260,14 +172,8 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             creationNotice={creationNotice}
             newChatBlocked={newChat.blocked || !activeWorkspaceId || !activeCitadelId}
             modelSummary={modelSummary}
-            matches={matches}
-            commandMatches={commandMatches}
-            preferenceMatches={preferenceMatches}
-            noMatches={noMatches}
-            destinations={destinations}
-            settingsMatches={settingsMatches}
-            themeOptions={themeOptions}
-            densityAction={densityAction}
+            themeOptions={otherThemeOptions(themePreference)}
+            densityAction={`Switch to ${nextDensity} density`}
             search={search}
             onNewChat={onNewChat}
             onChooseModel={onChooseModel}
@@ -275,7 +181,6 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             onDensity={onDensity}
             onClassic={onClassic}
             onDestination={onDestination}
-            onSetting={onDestination}
             selectObject={selectObject}
           />
         ) : (

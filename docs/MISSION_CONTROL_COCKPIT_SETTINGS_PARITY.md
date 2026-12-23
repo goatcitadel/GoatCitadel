@@ -98,6 +98,7 @@ This document audit made no runtime mutation. The task checkout remains isolated
 - [Settings grouping](../apps/mission-control-next/src/app/route-model.ts)
 - [Native composition](../apps/mission-control-next/src/cockpit/areas/settings/SettingsArea.tsx)
 - [Destination/search metadata](../apps/mission-control-next/src/cockpit/areas/settings/settings-index.ts)
+- [Search entries for both searches](../apps/mission-control-next/src/cockpit/areas/settings/settings-search.ts) and the [shared matcher](../apps/mission-control-next/src/cockpit/app/search-match.ts)
 - [Classic dispatch](../apps/mission-control-next/src/features/native-routes/SettingsNativePage.tsx)
 - [Shared grant lifecycle](../apps/mission-control-next/src/features/native-routes/settings/use-autonomous-grant-revocation.ts)
 - [Native Permission composition](../apps/mission-control-next/src/cockpit/areas/settings/PermissionProfileSettings.tsx)
