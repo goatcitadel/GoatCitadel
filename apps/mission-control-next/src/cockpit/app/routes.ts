@@ -1,13 +1,4 @@
-export type CockpitArea =
-  | "chat"
-  | "inbox"
-  | "work"
-  | "capabilities"
-  | "library"
-  | "scripts"
-  | "system"
-  | "settings"
-  | "gallery";
+export type CockpitArea = "chat" | "inbox" | "work" | "capabilities" | "library" | "system" | "settings" | "gallery";
 
 export const COCKPIT_AREAS = [
   { area: "chat", label: "Chat", path: "/chat", shortcut: "c" },
@@ -15,12 +6,13 @@ export const COCKPIT_AREAS = [
   { area: "work", label: "Work", path: "/work", shortcut: "w" },
   { area: "capabilities", label: "Capabilities", path: "/capabilities", shortcut: "a" },
   { area: "library", label: "Library", path: "/library/files", shortcut: "l" },
-  { area: "scripts", label: "Scripts", path: "/scripts", shortcut: "p" },
   { area: "system", label: "System", path: "/system", shortcut: "s" },
 ] as const satisfies readonly { area: CockpitArea; label: string; path: string; shortcut: string }[];
 
+/** What `g` then a key opens: every area, and Scripts, which kept its key when it moved into Library › Files. */
 export const COCKPIT_AREA_SHORTCUTS = [
   ...COCKPIT_AREAS,
+  { area: "scripts", label: "Scripts", path: "/scripts", shortcut: "p" },
   { area: "settings", label: "Settings", path: "/settings", shortcut: "t" },
 ] as const;
 
@@ -31,7 +23,6 @@ const AREA_BY_SEGMENT: Readonly<Record<string, CockpitArea>> = {
   work: "work",
   capabilities: "capabilities",
   library: "library",
-  scripts: "scripts",
   system: "system",
   ops: "system",
   settings: "settings",
@@ -40,6 +31,8 @@ const AREA_BY_SEGMENT: Readonly<Record<string, CockpitArea>> = {
 
 export function parseCockpitLocation(pathname: string): { area: CockpitArea; rest: string[] } {
   const segments = pathname.split("/").filter(Boolean);
+  // Scripts is one of the things Library › Files shows. It keeps its own address.
+  if (segments[0] === "scripts") return { area: "library", rest: segments };
   return { area: AREA_BY_SEGMENT[segments[0] ?? ""] ?? "chat", rest: segments.slice(1) };
 }
 

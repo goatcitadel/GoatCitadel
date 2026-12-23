@@ -7,8 +7,15 @@ import { useAuthorizedQueryData } from "../../data/use-authorized-query-data";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { EmptyState } from "../../ui/EmptyState";
-import { Field } from "../../ui/Field";
 import { LibraryNoteEditor } from "./LibraryNoteEditor";
+import { LibraryKindFilter } from "./LibraryKindFilter";
+import {
+  LIBRARY_FILTER_LABEL,
+  LIBRARY_SEARCH,
+  LIBRARY_SEARCH_SLOT,
+  LIBRARY_SELECT,
+  LIBRARY_TOOLBAR,
+} from "./library-toolbar";
 import { LibraryReminders } from "./LibraryReminders";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { AREA_PAGE } from "../../ui/area-layout";
@@ -80,6 +87,37 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
           </>
         }
       />
+      <div className={LIBRARY_TOOLBAR}>
+        <LibraryKindFilter value="notes" />
+        {scoped.length ? (
+          <>
+            <div className={LIBRARY_SEARCH_SLOT}>
+              <input
+                ref={searchInput}
+                type="search"
+                aria-label="Search notes"
+                placeholder="Search notes"
+                className={LIBRARY_SEARCH}
+                value={filter}
+                onChange={(event) => setFilter(event.target.value)}
+              />
+            </div>
+            <label className={LIBRARY_FILTER_LABEL}>
+              Note status
+              <select
+                aria-label="Note status"
+                className={LIBRARY_SELECT}
+                value={status}
+                onChange={(event) => setStatus(event.target.value as typeof status)}
+              >
+                <option value="active">Active</option>
+                <option value="archived">Archived</option>
+                <option value="all">All notes</option>
+              </select>
+            </label>
+          </>
+        ) : null}
+      </div>
       {notes.isPending ? <p role="status">Loading notes…</p> : null}
       {notes.error ? (
         <Callout tone="error">{describeApiError(notes.error).summary} Refresh notes to resume editing.</Callout>
@@ -109,36 +147,6 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
         />
       ) : noteId && !notes.isPending && !notes.isError ? (
         <Callout tone="warning">The selected note was not found in this workspace. Check its link or access.</Callout>
-      ) : null}
-      {scoped.length ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Search notes">
-            {(props) => (
-              <input
-                {...props}
-                ref={searchInput}
-                type="search"
-                className="rounded-md border border-line bg-raised p-2 text-fg"
-                value={filter}
-                onChange={(event) => setFilter(event.target.value)}
-              />
-            )}
-          </Field>
-          <Field label="Note status">
-            {(props) => (
-              <select
-                {...props}
-                className="rounded-md border border-line bg-raised p-2 text-fg"
-                value={status}
-                onChange={(event) => setStatus(event.target.value as typeof status)}
-              >
-                <option value="active">Active</option>
-                <option value="archived">Archived</option>
-                <option value="all">All notes</option>
-              </select>
-            )}
-          </Field>
-        </div>
       ) : null}
       {scoped.length > 0 && !visible.length && notes.isSuccess ? (
         <EmptyState

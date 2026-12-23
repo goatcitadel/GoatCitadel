@@ -297,7 +297,6 @@ describe("CockpitShell", () => {
       "Work",
       "Capabilities",
       "Library",
-      "Scripts",
       "System",
     ]);
     expect(nav!.querySelector('[aria-current="page"]')?.textContent).toContain("Inbox");

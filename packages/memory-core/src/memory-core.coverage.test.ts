@@ -497,6 +497,7 @@ describe("memory context composition and distillation", () => {
     });
     expect(empty.contextText).toBe("");
     expect(empty.distilledTokenEstimate).toBe(0);
+    expect(composeFallbackContext([], 80)).toEqual({ contextText: "", citations: [], distilledTokenEstimate: 0 });
 
     const fallback = composeFallbackContext(
       Array.from({ length: 7 }, (_, index) =>

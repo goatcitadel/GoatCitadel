@@ -68,14 +68,13 @@ it("reads a missing figure as Unknown, not zero", async () => {
   expect(metric("Free memory")).toBe("Unknown");
 });
 
-it("lists server checks with their severity", async () => {
+it("leaves the server's checks to the server section", async () => {
   api.fetchHealthSummary.mockResolvedValue({
     systemVitals: vitals,
     daemonStatus: { diagnostics: [{ id: "x", title: "Port busy", detail: "8787 is taken", severity: "critical" }] },
   });
   await render();
-  expect(host.textContent).toContain("Port busy");
-  expect(host.textContent).toContain("Needs attention");
+  expect(host.textContent).not.toContain("Port busy");
 });
 
 it("says the host could not be read when the health summary fails", async () => {

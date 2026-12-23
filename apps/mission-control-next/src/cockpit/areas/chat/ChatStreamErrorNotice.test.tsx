@@ -86,4 +86,23 @@ describe("Chat stream error notice", () => {
     expect(container.textContent).not.toContain("The response was interrupted");
     expect(container.querySelector("details")).toBeNull();
   });
+
+  it("shows a Talk problem in its own words, with no reload that cannot help", async () => {
+    const raw = "The microphone disconnected, so Talk stopped. Reconnect it, then start Talk again.";
+    await act(async () => root.render(<ChatStreamErrorNotice error={raw} source="talk" onReload={vi.fn()} />));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(raw);
+  });
+
+  it.each([
+    ["Network error POST /api/v1/voice/transcribe: Failed to fetch", "Can't reach the GoatCitadel gateway"],
+    ['API error 500: {"error":"spawn failed"}', "The provider request failed"],
+    ["Protocol error POST /api/v1/voice/transcribe: malformed JSON response", "The request failed."],
+  ])("explains a failed Talk request and keeps its raw text in technical details: %s", async (raw, summary) => {
+    await act(async () => root.render(<ChatStreamErrorNotice error={raw} source="talk" onReload={vi.fn()} />));
+    const text = container.querySelector('[role="alert"] > p')?.textContent;
+    expect(text).toContain(summary);
+    expect(text).not.toMatch(/\/api\/|API error|[{}]/);
+    expect(container.querySelector("details")?.textContent).toContain(raw);
+    expect(container.querySelector("button")).toBeNull();
+  });
 });

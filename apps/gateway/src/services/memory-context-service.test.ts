@@ -734,7 +734,7 @@ describe("MemoryContextService", () => {
       scope: "chat",
       sessionId: "session-1",
       relationScope: "self",
-      contextText: "Fallback Context:",
+      contextText: "",
       citations: [],
       quality: {
         status: "fallback",
@@ -910,6 +910,36 @@ describe("MemoryContextService", () => {
 
     expect(pack.citations.map((citation) => citation.sourceRef).sort()).toEqual(["old", "short-1", "short-2"]);
     expect(pack.contextText).toContain("- The Alpha launch moved to March.");
+  });
+
+  it("has nothing to say when the question itself was the only match", async () => {
+    const question = "What did we decide about the Zephyr permit deadline?";
+    const service = new MemoryContextService(
+      createStorage({
+        transcripts: {
+          "session-new": [
+            {
+              eventId: "question",
+              sessionId: "session-new",
+              timestamp: "2026-05-15T00:00:00.000Z",
+              type: "message.user",
+              payload: { message: { role: "user", content: question } },
+            } as unknown as TranscriptEvent,
+          ],
+        },
+      }) as never,
+      createLlmService() as never,
+      createConfig(await createWorkspaceRoot()) as never,
+      vi.fn(),
+    );
+    const pack = await service.compose({
+      scope: "chat",
+      prompt: question,
+      sessionId: "session-new",
+      workspace: "memory",
+      textAlreadySent: [question],
+    });
+    expect(pack).toMatchObject({ contextText: "", citations: [], quality: { reason: "no_candidates" } });
   });
 
   it("does not serve a cached context used as written once the operator sets a distiller", async () => {
@@ -2356,7 +2386,7 @@ describe("MemoryContextService", () => {
         status: "fallback",
         reason: "no_candidates",
       },
-      contextText: "Fallback Context:",
+      contextText: "",
       originalTokenEstimate: 0,
       citations: [],
     });

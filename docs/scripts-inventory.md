@@ -1,6 +1,6 @@
 # Scripts inventory
 
-Scripts is a Cockpit navigation destination for recorded creations in the selected workspace. The Gateway owns the projection; the browser never scans files or reconstructs ownership.
+Scripts lists recorded creations in the selected workspace. Open it from Library › Files (Show: Scripts), at `/scripts`, or with the `g p` shortcut. The Gateway owns the projection; the browser never scans files or reconstructs ownership.
 
 ## Owner audit
 

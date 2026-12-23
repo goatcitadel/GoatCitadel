@@ -10,6 +10,8 @@ import { SHOW_BACKGROUND_KEY, SystemActivity } from "./SystemActivity";
 
 const stream = vi.hoisted(() => ({ state: "open" }));
 const api = vi.hoisted(() => ({ fetchRealtimeEvents: vi.fn() }));
+// Its own tests cover the related pages and their reads.
+vi.mock("./RelatedSystemPages", () => ({ RelatedSystemPages: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/hooks/useEventStreamStatus", () => ({
   useEventStreamStatus: () => ({ state: stream.state, reconnectAttempts: 0 }),
 }));

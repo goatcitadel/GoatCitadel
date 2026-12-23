@@ -122,18 +122,9 @@ export function integrationRows(
   }));
 }
 
-export type RuntimeSectionId =
-  | "runtime-server"
-  | "ops-runtime-backups"
-  | "runtime-integrations"
-  | "ops-runtime-efficiency";
+export type RuntimeSectionId = "runtime-integrations" | "ops-runtime-efficiency";
 
 const LEGACY_SECTIONS: Readonly<Record<string, RuntimeSectionId>> = {
-  "ops-runtime-posture": "runtime-server",
-  "ops-runtime-recovery": "runtime-server",
-  "ops-runtime-handoff": "runtime-server",
-  "runtime-server": "runtime-server",
-  "ops-runtime-backups": "ops-runtime-backups",
   "ops-runtime-integrations": "runtime-integrations",
   "runtime-integrations": "runtime-integrations",
   "ops-runtime-efficiency": "ops-runtime-efficiency",
