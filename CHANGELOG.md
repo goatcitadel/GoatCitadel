@@ -16,6 +16,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Added
 
+- An ordinary Chat turn keeps working while its tool calls return new results, up to 30 minutes or 80 tool calls, instead of stopping after about seven calls or four minutes. At the limit it answers from everything gathered and says what is left. Answers and files written in Chat also have more room before they are cut off. Quick web mode, scheduled jobs and helpers keep their short limits.
 - A skill a plugin left behind can be removed from Capabilities › Skills (**Remove skill**, `POST /api/v1/capabilities/skills/removals`). It is a Skill Hub `remove` step that always waits for your approval, with the two-step review, even when "Apply my Settings and Capabilities changes without asking first" is on, and it deletes only the skill's runtime folder (when it still matches its check), its runtime record and its saved state (on or off, pinned, its saved note and stored idle snapshot), so installing it again doesn't bring those back. Its past use in Chat is still counted in Capabilities › Skills. The check and every approval, settlement and evidence record stay, and the same source can be checked and installed again afterwards.
 - Channel setup warns when a channel's provider hosts aren't allowed on the network.
 - A new connection's webhook address shows before Finalize.

@@ -230,6 +230,10 @@ When claims conflict, resolve them in this order:
 
 - Cockpit Chat Canvas renders structured reports and separately framed interactive HTML widgets. Canvas and HTML have separate operator switches. The browser policy blocks ordinary network requests, and WebRTC egress remains a browser residual. [Canvas verification](./testing/CANVAS_VALIDATION_CHECKLIST.md)
 
+## How long a Chat turn can work
+
+An ordinary Chat turn keeps going while its tool calls return new results. Its time limit counts from the last new result, and it stops when two windows of tool calls in a row bring nothing new. It never goes past 30 minutes, 80 tool calls, or about 85% of the model's context window; at any of those it answers from everything gathered, is marked partial, and says what is left. Time spent waiting for an approval or an answer does not count, and a turn that resumes after one gets a new 30 minutes; its earlier tool calls still count. Quick web mode, heartbeats, scheduled jobs, delegated helpers, Prompt Lab runs, and local models whose context window is not known keep one short window. Spending limits, approvals, and tool policy apply to every call as before.
+
 ## Ordered Chat backup models
 
 A Cockpit conversation can save up to three distinct provider/model backups and set their attempt order. Another model from the primary provider is allowed. The Gateway revalidates each attempt, uses the original turn budget and deadline, requires explicit per-backup consent for a local-to-hosted route, and stops on the first success. The running Gateway tracks a two-minute cooldown for a rate-limited backup in that conversation, with recovery probes at least 30 seconds apart. Fallback is suppressed after tool execution, partial output, cancellation, or uncertain effects. Older single-backup preferences remain readable.
