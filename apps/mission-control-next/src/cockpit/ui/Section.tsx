@@ -19,7 +19,7 @@ export function Section({
   children: ReactNode;
   headingLevel?: 2 | 3;
   className?: string;
-  /** A fragment target, for links that land on this region. */
+  /** A fragment target. The page scrolls to this region when a link names it. */
   id?: string;
 }) {
   const headingId = useId();
@@ -27,6 +27,7 @@ export function Section({
   return (
     <section
       id={id}
+      data-cockpit-scroll-target={id}
       aria-labelledby={headingId}
       className={`border-t border-line-subtle pt-4 first:border-t-0 first:pt-0 ${className ?? ""}`}
     >

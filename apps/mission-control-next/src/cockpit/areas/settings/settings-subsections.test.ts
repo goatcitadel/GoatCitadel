@@ -14,9 +14,10 @@ import {
   CONTROL_ANCHORS,
   hasSettingsDestination,
   SAFETY_CONTROLS,
-  searchSettingsPages,
   settingsEntryKey,
 } from "./settings-index";
+import { rankSearch } from "../../app/search-match";
+import { buildSettingsSearchEntries } from "./settings-search";
 import { cockpitSettingsGroups, SETTINGS_SUBSECTIONS, settingsSectionHref } from "./settings-route-homes";
 import { selectedSettingsSection } from "./SettingsSectionTabs";
 
@@ -173,7 +174,7 @@ describe("the short sections", () => {
     ["connector diagnostics", "features"],
     ["scheduler review", "features"],
     ["engineering learnings", "features"],
-    ["backup fallback", "features"],
+    ["provider fallback", "features"],
     ["subagents", "features"],
     ["utility model", "features"],
     ["background jobs", "features"],
@@ -187,13 +188,16 @@ describe("the short sections", () => {
     ["tool catalog", "tool-rules"],
     ["tools", "tool-rules"],
   ])("finds %s on the %s tab", (term, tab) => {
-    const found = searchSettingsPages(pages, term).flatMap((page) => page.entries);
-    expect(found.map((entry) => entry.subsection)).toContain(tab);
+    const holder = pages.flatMap((page) => page.entries).find((entry) => entry.subsection === tab)!;
+    const found = rankSearch(term, buildSettingsSearchEntries(pages));
+    expect(found.map((entry) => entry.href)).toContain(holder.href);
   });
 
   it("offers the errand links once, in place of the tab that holds both", () => {
-    const safety = searchSettingsPages(pages, "errands").find((page) => page.id === "safety")!;
-    expect(safety.entries.map((entry) => entry.label)).toEqual(["Browser errands", "Desktop errands"]);
+    const found = rankSearch("errands", buildSettingsSearchEntries(pages)).filter((entry) =>
+      entry.href.startsWith("/settings/safety"),
+    );
+    expect(found.map((entry) => entry.label)).toEqual(["Browser errands", "Desktop errands"]);
   });
 
   it("puts every switch in exactly one group", () => {

@@ -442,7 +442,8 @@ describe("cockpit tool approval rule", () => {
       ),
     );
     expect(button("Check saved rule")).toBeUndefined();
-    expect(button("Save approval rule").disabled).toBe(false);
+    // The notice comes first; saving unlocks once the settings have been read again.
+    await vi.waitFor(() => expect(button("Save approval rule").disabled).toBe(false));
     expect(api.patchSettings).toHaveBeenCalledTimes(1);
   });
 

@@ -271,8 +271,8 @@ export class MemoryRouteService {
     return this.memory.supersedeMemoryLearning(learningId, input, actorId);
   }
 
-  public forgetLearning(learningId: string, actorId: string) {
-    return this.memory.forgetMemoryLearning(learningId, actorId);
+  public forgetLearning(learningId: string, actorId: string, expectedSourceHash?: string) {
+    return this.memory.forgetMemoryLearning(learningId, actorId, expectedSourceHash);
   }
 
   public checkLearningStaleness(input: Parameters<MemoryRoutePort["checkMemoryLearningStaleness"]>[0]) {
