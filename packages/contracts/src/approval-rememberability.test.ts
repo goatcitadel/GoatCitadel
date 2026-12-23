@@ -57,7 +57,6 @@ describe("rememberability floor table", () => {
     "chat.tool_batch",
     "fs.write",
     "fs.delete",
-    "shell.exec",
     "shell.exec_background",
     "git.commit",
     "http.post",
@@ -78,6 +77,15 @@ describe("rememberability floor table", () => {
 
   it.each(["danger", "nuclear"] as const)("%s risk is never remembered", (riskLevel) => {
     expect(classifyApprovalRememberability(approval("http.get", page, { riskLevel }))).toBe("none");
+  });
+
+  it("a shell command is remembered at danger risk only, bound to its arguments, and never when it asks every time", () => {
+    const shell = (facts: Partial<ApprovalRememberFacts>, riskLevel: ApprovalRequest["riskLevel"] = "danger") =>
+      classifyApprovalRememberability(approval("shell.exec", facts, { riskLevel }));
+    expect(shell({ argsSha256: ARGS_SHA256 })).toBe("repeat");
+    expect(shell({})).toBe("none");
+    expect(shell({ argsSha256: ARGS_SHA256, floors: ["risky_arguments"] })).toBe("none");
+    expect(shell({ argsSha256: ARGS_SHA256 }, "nuclear")).toBe("none");
   });
 
   it("an MCP question is never remembered", () => {

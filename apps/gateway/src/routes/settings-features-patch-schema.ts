@@ -52,6 +52,7 @@ export const settingsFeaturesPatchSchema = z.object({
   claudeCliWarmContinuationEnabled: z.boolean().optional(),
   browserErrandsEnabled: z.boolean().optional(),
   desktopErrandsV1Enabled: z.boolean().optional(),
+  shellCommandsInChatEnabled: z.boolean().optional(),
   inboundTriggersV1Enabled: z.boolean().optional(),
   canvasWidgetsV1Enabled: z.boolean().optional(),
   canvasHtmlWidgetsV1Enabled: z.boolean().optional(),

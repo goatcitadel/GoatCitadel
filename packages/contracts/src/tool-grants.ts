@@ -95,6 +95,8 @@ export interface ToolGrantRecord {
   sourceApprovalId?: string;
   /** SHA-256 of the only arguments this grant covers, as canonical JSON. */
   argsSha256?: string;
+  /** Added when listed: the command a remembered shell grant covers, as its approval showed it. */
+  rememberedCommand?: { command: string; cwd?: string };
   lastUsedAt?: string;
   useCount?: number;
 }
@@ -135,6 +137,11 @@ export interface ToolAccessEvaluateRequest {
   runId?: string;
   /** Server-authored active turn. Remembered approvals apply only to a request that has one. */
   turnId?: string;
+  /**
+   * Server-authored active turn for a policy check that must not see remembered approvals. It proves only whose turn
+   * this is.
+   */
+  admittedTurnId?: string;
   args?: Record<string, unknown>;
   /** Internal. Bound by the Gateway from the currently connected Google sign-in. */
   googleReadSignInId?: string;

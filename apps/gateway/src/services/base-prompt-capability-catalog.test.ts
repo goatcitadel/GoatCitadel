@@ -19,6 +19,15 @@ function decision(toolName: string, allowed: boolean, requiresApproval = false):
 }
 
 describe("filterBasePromptToolsetByPolicy", () => {
+  it("names the admitted turn, so the owner's own turn is told it can run shell commands", async () => {
+    const inspect = async (request: ToolAccessEvaluateRequest) =>
+      decision(request.toolName, request.admittedTurnId === "turn-1", true);
+    const names = async (turnId?: string) =>
+      (await filterBasePromptToolsetByPolicy({ toolNames: ["shell.exec"] }, { ...SCOPE, turnId }, inspect)).toolNames;
+    expect(await names("turn-1")).toEqual(["shell.exec"]);
+    expect(await names()).toEqual([]);
+  });
+
   it("drops tools the turn's policy denies, so the prompt never advertises a tool the step cannot offer", async () => {
     // #494: the safe profile denies fs.write and shell.exec, the step's tool schema left them out,
     // but the prompt catalog still listed them and the model called fs_write.

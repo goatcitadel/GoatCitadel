@@ -126,6 +126,7 @@ const TOOL_CATEGORY: Record<string, ToolCategory> = {
   "http.get": "read",
   "shell.exec": "run",
   "shell.exec_background": "run",
+  "shell.background_output": "read",
   "tests.run": "run",
   "lint.run": "run",
   "build.run": "run",

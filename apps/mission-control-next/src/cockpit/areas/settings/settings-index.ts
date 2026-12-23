@@ -133,6 +133,13 @@ export const SAFETY_CONTROLS: readonly {
     description: "Manage errands in a Windows app you select.",
   },
   {
+    tab: "errands",
+    label: "Shell commands in Chat",
+    anchor: "shell-commands",
+    description: "Let Chat ask to run commands on this computer.",
+    searchTerms: "terminal powershell bash command line shell exec",
+  },
+  {
     tab: "budget",
     label: "Automatic background budget",
     anchor: "automatic-background-budget",

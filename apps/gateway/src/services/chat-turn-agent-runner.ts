@@ -1010,6 +1010,7 @@ type ChatToolAccessProbe = (
   request: {
     toolName: string;
     sessionId: string;
+    admittedTurnId?: string;
     agentId: string;
     taskId?: string;
     runId?: string;
@@ -1723,6 +1724,7 @@ export class ChatTurnAgentRunner {
       const access = await this.toolAccessProbe({
         toolName,
         sessionId: input.sessionId,
+        admittedTurnId: input.turnId,
         agentId: "assistant",
         taskId: input.policyTaskId,
         runId: input.policyRunId,
@@ -7710,7 +7712,8 @@ export class ChatTurnAgentRunner {
         filteredCatalog.push(tool);
       }
     }
-    const scoredCatalog = filteredCatalog
+    const ownerShellTools = selectOwnerShellTools(filteredCatalog, policyDecisions);
+    const scoredCatalog = withoutUnusableOutputReader(filteredCatalog)
       .map((tool) => ({
         tool,
         score: scoreToolForTurn({
@@ -7758,6 +7761,7 @@ export class ChatTurnAgentRunner {
       essentialToolNames.push("chat.reminder.preview");
     // Only offered when policy already left the tool in this turn's catalog.
     if (!quickWebProfile && hasEmailDraftIntent(input.content)) essentialToolNames.push("gmail.save_draft");
+    essentialToolNames.push(...ownerShellTools);
     if (boundedExposure) {
       essentialToolNames.push(...CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES);
       const essentials = new Set(essentialToolNames);
@@ -7985,10 +7989,12 @@ export class ChatTurnAgentRunner {
     let current: Awaited<ReturnType<ChatToolAccessProbe>>;
     try {
       // No turnId: an approval remembered for this call must not read as a broadened posture. The invocation
-      // itself carries the turn, so the engine still applies the remembered grant there.
+      // itself carries the turn, so the engine still applies the remembered grant there. `admittedTurnId` only
+      // shows whose turn this is, for tools offered in the owner's own turns.
       const probeRequest = {
         toolName: tool.toolName,
         sessionId: input.sessionId,
+        admittedTurnId: input.turnId,
         agentId: "assistant",
         taskId: input.policyTaskId,
         runId: input.policyRunId,
@@ -10810,6 +10816,34 @@ function looksLikePromptLabDelegatedNonCodeTurn(content: string, taskContent = "
     return false;
   }
   return true;
+}
+
+const BACKGROUND_SHELL_TOOL_NAME = "shell.exec_background";
+const BACKGROUND_OUTPUT_TOOL_NAME = "shell.background_output";
+
+/**
+ * The shell tools offered because the owner switched them on for their own chats. Scoring cannot foresee when a
+ * command is the right step, so they are pinned.
+ */
+function selectOwnerShellTools(
+  catalog: readonly ToolCatalogEntry[],
+  decisions: ResolvedChatTurnToolSchema["policyDecisions"],
+): string[] {
+  const offered = catalog.flatMap(({ toolName }) =>
+    decisions.some(
+      (decision) =>
+        decision.toolName === toolName && decision.reasonCodes.includes("owner_chat_shell_requires_approval"),
+    )
+      ? [toolName]
+      : [],
+  );
+  return offered.includes(BACKGROUND_SHELL_TOOL_NAME) ? [...offered, BACKGROUND_OUTPUT_TOOL_NAME] : offered;
+}
+
+/** Reading background output is offered only beside the tool that starts background commands. */
+function withoutUnusableOutputReader(catalog: readonly ToolCatalogEntry[]): ToolCatalogEntry[] {
+  const canStart = catalog.some((tool) => tool.toolName === BACKGROUND_SHELL_TOOL_NAME);
+  return catalog.filter((tool) => canStart || tool.toolName !== BACKGROUND_OUTPUT_TOOL_NAME);
 }
 
 function buildEssentialToolSet(input: {

@@ -16,6 +16,8 @@ import { Field } from "../../ui/Field";
 import { cockpitInputClass } from "../../ui/input-class";
 import { ToolGrantDetails } from "./ToolGrantDetails";
 import { ToolGrantFields } from "./ToolGrantFields";
+import { ToolGrantRevokeReview } from "./ToolGrantRevokeReview";
+import { isActiveRememberedCommand, RememberedCommands } from "./RememberedCommands";
 import { RulesPrecedenceLink } from "./RulesPrecedence";
 import { ToolGrantSourceFilter } from "./ToolGrantSourceFilter";
 import { ToolGrantSummary } from "./ToolGrantSummary";
@@ -27,7 +29,6 @@ import {
   TOOL_GRANT_TYPE_LABELS,
 } from "./tool-grant-labels";
 import { useToolGrantScopeLabel } from "./use-tool-grant-scope";
-import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
 
 const PAGE_SIZE = 30;
@@ -64,6 +65,7 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
   );
   const actions = useToolGrantActions(editor.key, () => owner.refetch());
   const createAttempt = actions.attemptFor("create");
+  const revokeAttempt = (grant: ToolGrantRecord) => actions.attemptFor(`revoke:${grant.grantId}`);
   const toolsReady = Boolean(
     owner.data && !owner.isError && !owner.data.issues.some((item) => item.label === "Tool catalog"),
   );
@@ -80,6 +82,7 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
   const grants = grantsReady
     ? owner.data!.grants.filter(
         (item) =>
+          !isActiveRememberedCommand(item) &&
           (!fromChat || isFromChatApproval(item)) &&
           (!selectedTool || matchesToolGrant(item, selectedTool)) &&
           `${grantName(item)} ${item.toolPattern} ${item.scope} ${item.scopeRef} ${item.decision} ${item.grantId}`
@@ -204,6 +207,11 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
           </Button>
         </div>
       </div>
+      <RememberedCommands
+        grants={grantsReady ? owner.data!.grants : []}
+        isPending={(grant) => Boolean(revokeAttempt(grant) || owner.isFetching)}
+        onEnd={actions.requestRevoke}
+      />
       <div className="space-y-3 border-t border-line-subtle pt-3">
         <h4 className="text-sm font-semibold text-fg">Recorded grants</h4>
         <ToolGrantSourceFilter
@@ -237,7 +245,7 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
         ) : null}
         <ul className="divide-y divide-line-subtle">
           {grants.slice(0, limit).map((grant) => {
-            const attempt = actions.attemptFor(`revoke:${grant.grantId}`);
+            const attempt = revokeAttempt(grant);
             const name = grantName(grant);
             return (
               <li key={grant.grantId} className="min-w-0 space-y-2 py-3">
@@ -256,7 +264,7 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
                     size="sm"
                     variant="danger"
                     aria-label={`Revoke grant: ${name}`}
-                    disabled={Boolean(grant.revokedAt || attempt || owner.isFetching || review)}
+                    disabled={Boolean(grant.revokedAt || attempt || owner.isFetching)}
                     onClick={() => actions.requestRevoke(grant)}
                   >
                     Revoke grant
@@ -332,24 +340,7 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
             Review every matching target before proceeding.
           </p>
         ) : null}
-        {record ? (
-          <div className="space-y-2 break-words text-sm text-fg">
-            {isFromChatApproval(record) ? <p>{rememberedGrantSubject(record)}</p> : null}
-            <p>
-              {record.toolPattern} · {TOOL_GRANT_DECISION_LABELS[record.decision] ?? "Unknown decision"}
-            </p>
-            <p>{scopeLabel(record)}</p>
-            <p>Revocation cannot be undone.</p>
-            <TechnicalDetails label="Grant identity">
-              <dl className="cockpit-definition-grid grid gap-x-3 gap-y-2">
-                <dt>Grant ID</dt>
-                <dd className="break-all font-mono text-xs">{record.grantId}</dd>
-                <dt>Scope reference</dt>
-                <dd className="break-all font-mono text-xs">{record.scopeRef}</dd>
-              </dl>
-            </TechnicalDetails>
-          </div>
-        ) : null}
+        {record ? <ToolGrantRevokeReview grant={record} /> : null}
         <p className="my-3 text-sm text-fg-secondary">
           Deny rules, approval gates and other runtime boundaries still apply.
         </p>

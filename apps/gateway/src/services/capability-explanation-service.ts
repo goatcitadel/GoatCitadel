@@ -405,6 +405,7 @@ export class CapabilityExplanationService {
         ...(request.runId ? { runId: request.runId } : {}),
         ...(request.trustLevel ? { trustLevel: request.trustLevel } : {}),
         ...(request.sourceAttribution ? { sourceAttribution: request.sourceAttribution } : {}),
+        ...(request.turnId ? { admittedTurnId: request.turnId } : {}),
         args: buildToolAccessProbeArgs(entry.toolName),
         ...(request.permissionProfileId ? { permissionProfileId: request.permissionProfileId } : {}),
         ...(request.localOperatorOverrideId ? { localOperatorOverrideId: request.localOperatorOverrideId } : {}),

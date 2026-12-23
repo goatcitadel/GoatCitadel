@@ -59,6 +59,7 @@ function probeRequest(request: ToolInvokeRequest, toolName: string, workspaceId:
     ...(request.runId ? { runId: request.runId } : {}),
     ...(request.trustLevel ? { trustLevel: request.trustLevel } : {}),
     ...(request.sourceAttribution ? { sourceAttribution: request.sourceAttribution } : {}),
+    ...(request.turnId ? { admittedTurnId: request.turnId } : {}),
     args: buildToolAccessProbeArgs(toolName),
     ...(request.permissionProfileId ? { permissionProfileId: request.permissionProfileId } : {}),
     ...(request.localOperatorOverrideId ? { localOperatorOverrideId: request.localOperatorOverrideId } : {}),

@@ -125,6 +125,11 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS: Partial<
     label: "Desktop errands",
     description: "Allow errands in a Windows app you select on the PC.",
   },
+  shellCommandsInChatEnabled: {
+    label: "Shell commands in Chat",
+    description:
+      "Let Chat ask to run commands on this computer. You approve each one unless you choose to remember it. Commands run with your account's access and aren't limited to your write folders. Scheduled jobs, helpers, messaging channels and remote workers can't use this.",
+  },
   inboundTriggersV1Enabled: {
     label: "Inbound triggers",
     description: "Let signed webhooks and selected Gmail labels start reviewed jobs.",

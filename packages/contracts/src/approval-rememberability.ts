@@ -45,7 +45,11 @@ const REMEMBERABLE_TOOLS: ReadonlyMap<string, RememberBinding> = new Map([
   ["tests.run", "arguments"],
   ["lint.run", "arguments"],
   ["build.run", "arguments"],
+  ["shell.exec", "arguments"],
 ]);
+
+/** Danger-risk tools whose exact arguments may still be remembered. Every other one asks every time. */
+const REMEMBERABLE_AT_DANGER: ReadonlySet<string> = new Set(["shell.exec"]);
 
 /** Offered before the engine recorded facts, so approvals still pending from then keep their choices. */
 const OFFERED_WITHOUT_FACTS: ReadonlySet<string> = new Set([
@@ -65,9 +69,11 @@ export function classifyApprovalRememberability(
   approval: Pick<ApprovalRequest, "kind" | "riskLevel" | "preview" | "mcpElicitation">,
 ): ApprovalRememberability {
   const binding = rememberBindingFor(approval.kind);
-  if (!binding || approval.mcpElicitation || (approval.riskLevel !== "safe" && approval.riskLevel !== "caution")) {
-    return "none";
-  }
+  const riskAllows =
+    approval.riskLevel === "safe" ||
+    approval.riskLevel === "caution" ||
+    (approval.riskLevel === "danger" && REMEMBERABLE_AT_DANGER.has(approval.kind));
+  if (!binding || approval.mcpElicitation || !riskAllows) return "none";
   const recorded = approval.preview?.rememberFacts;
   const facts = recorded === undefined ? undefined : readApprovalRememberFacts(recorded);
   if (!facts && (recorded !== undefined || !OFFERED_WITHOUT_FACTS.has(approval.kind))) return "none";

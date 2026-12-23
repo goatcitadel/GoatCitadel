@@ -15,6 +15,7 @@ import {
   ClaudeCliWarmContinuationControl,
   DaemonDiagnostics,
   DesktopErrandsControl,
+  ShellCommandsControl,
   DeviceAccessSettings,
   FilesystemWriteRootsControl,
   FirstRunStatus,
@@ -140,6 +141,7 @@ export function SettingsSectionControls({
         <>
           <BrowserErrandsControl workspaceId={workspaceId || "default"} />
           <DesktopErrandsControl />
+          <ShellCommandsControl />
           <FilesystemWriteRootsControl />
         </>
       );

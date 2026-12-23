@@ -816,6 +816,7 @@ import { buildDelegatedSessionToolGrantCopies } from "./delegated-session-tool-g
 import { resolveToolRequestPathsForSessionScope, withSharedSessionPathScopeReads } from "./tool-path-session-scope.js";
 import { buildToolRuntimeOwnerBinding } from "./tool-runtime-interposition.js";
 import { isOutsideRootWriteEligible } from "./outside-root-write-eligibility.js";
+import { isOwnerChatShellEligible } from "./owner-chat-shell-eligibility.js";
 import {
   configurationFeatureFlags,
   featurePreferenceMetadata,
@@ -1513,6 +1514,11 @@ export class GatewayService {
       },
       // Canonical approval creation registers the durable wait run and retryable observability envelope.
       createApproval: async (input, onCreated, authority) => await this.createApproval(input, onCreated, authority),
+      allowsOwnerChatShell: (request) =>
+        isOwnerChatShellEligible(request, {
+          storage: this.storage,
+          isEnabled: () => this.isFeatureEnabled("shellCommandsInChatEnabled"),
+        }),
       resolveOutsideRootWriteEligibility: (request) => isOutsideRootWriteEligible(request, { storage: this.storage }),
       readAttachmentBytes: async (request, attachmentId, window) => {
         // Session-scoped (checked before any bytes are read) and ranged: only the call's window is read.

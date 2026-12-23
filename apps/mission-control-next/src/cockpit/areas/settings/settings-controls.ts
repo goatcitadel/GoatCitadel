@@ -51,6 +51,9 @@ export const BrowserErrandsControl = preloadable(async () => ({
 export const DesktopErrandsControl = preloadable(async () => ({
   default: (await import("./DesktopErrandsControl")).DesktopErrandsControl,
 }));
+export const ShellCommandsControl = preloadable(async () => ({
+  default: (await import("./ShellCommandsControl")).ShellCommandsControl,
+}));
 export const ChatThinkingStreamControl = preloadable(async () => ({
   default: (await import("./ChatThinkingStreamControl")).ChatThinkingStreamControl,
 }));
@@ -142,6 +145,7 @@ const SECTION_CONTROLS: Record<string, readonly { preload: () => Promise<void> }
     SettingsApprovalSkipControl,
     BrowserErrandsControl,
     DesktopErrandsControl,
+    ShellCommandsControl,
     FilesystemWriteRootsControl,
     ToolGrantSettings,
     SafetyCatalogSummary,

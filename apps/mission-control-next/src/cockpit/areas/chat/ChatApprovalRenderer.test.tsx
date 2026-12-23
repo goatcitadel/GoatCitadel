@@ -33,6 +33,11 @@ const api = vi.hoisted(() => ({
   fetchRuntimeLifecycle: vi.fn(),
   fetchDurableRun: vi.fn(),
 }));
+const chatApi = vi.hoisted(() => ({ approveChatToolRepeatedly: vi.fn() }));
+vi.mock("@goatcitadel/mission-control-shared/api/chat", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/chat")>()),
+  ...chatApi,
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => api);
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => api);
 vi.mock("@goatcitadel/mission-control-shared/api/client-core", () => ({
@@ -172,6 +177,7 @@ function renderDirect({
   onResolved = resolved,
   connectionLost = false,
   inlineDangerReview = false,
+  onTemporaryGrantResolved = undefined as (() => void) | undefined,
 } = {}) {
   root.render(
     <QueryClientProvider client={client}>
@@ -188,6 +194,7 @@ function renderDirect({
         onInvalidated={invalidated}
         connectionLost={connectionLost}
         inlineDangerReview={inlineDangerReview}
+        onTemporaryGrantResolved={onTemporaryGrantResolved}
       />
     </QueryClientProvider>,
   );
@@ -284,6 +291,62 @@ it("shows the exact shell command and folder before any decision code loads", as
   });
   await settleCode();
   await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
+});
+const rememberableShell = (floors: string[] = []) => ({
+  ...shellRecord(),
+  preview: { command: "pnpm test", toolName: "shell.exec", rememberFacts: { floors, argsSha256: "a".repeat(64) } },
+  linkage: {
+    ...shellRecord().linkage,
+    actionType: "tool.invoke",
+    toolName: "shell.exec",
+    turnId: "turn-a",
+  },
+});
+it("offers to remember an exact command for this chat or this workspace, before any decision code loads", async () => {
+  record = rememberableShell() as typeof record;
+  await act(async () => renderDirect({ inlineDangerReview: true, onTemporaryGrantResolved: () => undefined }));
+  expect(host.textContent).toContain("Approve and remember this exact command in this folder");
+  expect(host.textContent).toContain("This workspace: for 30 days.");
+  expect(button("Always in this chat")).toBeDefined();
+  expect(button("Always in this workspace")).toBeDefined();
+  expect(host.textContent).not.toContain("1 hour");
+  expect(loader.load).not.toHaveBeenCalled();
+});
+it.each([
+  ["Always in this chat", "session"],
+  ["Always in this workspace", "workspace"],
+])("%s approves and remembers the command once", async (label, scope) => {
+  record = rememberableShell() as typeof record;
+  api.fetchApproval.mockResolvedValue(record);
+  chatApi.approveChatToolRepeatedly.mockReset().mockResolvedValue({ approval: { ...record, status: "approved" } });
+  await act(async () => renderDirect({ inlineDangerReview: true, onTemporaryGrantResolved: () => undefined }));
+  await act(async () => {
+    button(label).click();
+    button(label).click();
+  });
+  await settleCode();
+  await vi.waitFor(() => expect(chatApi.approveChatToolRepeatedly).toHaveBeenCalledTimes(1));
+  expect(JSON.stringify(chatApi.approveChatToolRepeatedly.mock.calls[0])).toContain(`"${scope}"`);
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
+it("does not offer to remember a command that changed until it is reviewed again", async () => {
+  record = rememberableShell() as typeof record;
+  const props = { inlineDangerReview: true, onTemporaryGrantResolved: () => undefined };
+  await act(async () => renderDirect(props));
+  expect(button("Always in this chat")).toBeDefined();
+  record = { ...record, preview: { ...record.preview, command: "pnpm deploy" } };
+  await act(async () => renderDirect(props));
+  await settleCode();
+  await vi.waitFor(() => expect(button("Review danger approval")).toBeDefined());
+  expect(button("Always in this chat")).toBeUndefined();
+  expect(button("Always in this workspace")).toBeUndefined();
+});
+it("offers only one approval for a command that asks every time", async () => {
+  record = rememberableShell(["risky_arguments"]) as typeof record;
+  await act(async () => renderDirect({ inlineDangerReview: true, onTemporaryGrantResolved: () => undefined }));
+  expect(host.textContent).toContain("GoatCitadel asks every time for this kind of command.");
+  expect(button("Always in this chat")).toBeUndefined();
+  expect(button("Approve once")).toBeDefined();
 });
 it("sends an early denial once", async () => {
   record = shellRecord();

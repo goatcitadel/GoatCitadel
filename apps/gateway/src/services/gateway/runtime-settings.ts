@@ -27,6 +27,8 @@ export interface RuntimeSettings {
   environment: string;
   deploymentProfile: DeploymentProfile;
   toolApprovalMode: ToolApprovalMode;
+  /** How shell commands would run here: whether the tool policy file already allows them, and on what host. */
+  shellCommandsHost?: { allowedByPolicyFile: boolean; blockedByToolRules: boolean; windows: boolean };
   automaticBackgroundUsdCap?: number;
   automaticBackground?: import("@goatcitadel/contracts").AutomaticBackgroundSettings;
   budgetMode: "saver" | "balanced" | "power";
@@ -187,6 +189,7 @@ export interface RuntimeSettings {
     chatVideoGenerationV1Enabled?: boolean;
     inboundTriggersV1Enabled?: boolean;
     desktopErrandsV1Enabled?: boolean;
+    shellCommandsInChatEnabled?: boolean;
     /** Inbound channel voice ingestion (B2a). On by default; an explicit false restores the pre-voice placeholder/drop behavior for Telegram/WhatsApp/Slack/Discord. */
     channelVoiceInboundV1Enabled?: boolean;
     /** Round-3 kill switch: planner triviality-skip + speed-model drafting. Absent/false ⇒ feature ON. */

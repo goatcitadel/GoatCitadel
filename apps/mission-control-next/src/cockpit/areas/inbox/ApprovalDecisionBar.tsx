@@ -223,9 +223,10 @@ function ApprovalDecisionReview({
   );
   const offerRepeatGrant = Boolean(
     offerTemporaryGrant &&
-    sessionId &&
+    // A danger action is remembered in one click only where approving it once also takes one: after its review.
+    (approval.riskLevel !== "danger" || dangerReviewShown) &&
     !isPracticeGateway() &&
-    canOfferChatToolRepeatGrant(approval, sessionId, workspaceId),
+    canOfferChatToolRepeatGrant(approval, sessionId ?? "", workspaceId),
   );
   const specializedReview =
     Boolean(approval.mcpElicitation) || ["remote_worker.native_runtime", "code_mode.run"].includes(approval.kind);
@@ -358,7 +359,7 @@ function ApprovalDecisionReview({
     }
   }
 
-  useDeferredApprovalDecision(deferredIntent, hasPreview, (decision) => void decide(decision));
+  useDeferredApprovalDecision(deferredIntent, hasPreview, (decision, remember) => void decide(decision, remember));
   const allowance = useChatAllowanceControls(
     offerTemporaryGrant,
     offerRepeatGrant,

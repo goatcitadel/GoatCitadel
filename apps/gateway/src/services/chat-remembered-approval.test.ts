@@ -91,7 +91,8 @@ const PAGE_FACTS = { floors: [], hosts: ["docs.example.com"] };
 describe("remembering a Chat approval", () => {
   it.each([
     ["scoped-beyond-once nuclear approval mints no grant", "http.get", "nuclear", PAGE_FACTS],
-    ["a scoped shell approval stays pending", "shell.exec", "danger", undefined],
+    ["a shell command with no recorded facts", "shell.exec", "danger", undefined],
+    ["a shell command that asks every time", "shell.exec", "danger", { floors: ["risky_arguments"], argsSha256: HASH }],
     ["a Gmail read is never remembered without a time limit", "gmail.read", "safe", { floors: [] }],
     ["a page read in a scheduled run", "http.get", "caution", { ...PAGE_FACTS, floors: ["unattended"] }],
     ["a page read with no recorded facts", "http.get", "caution", undefined],
@@ -113,6 +114,18 @@ describe("remembering a Chat approval", () => {
     const allowed = setup("http.get", { facts: PAGE_FACTS, previewFacts: forged });
     await allowed.approve("session");
     expect(allowed.createGrant.mock.calls[0]?.[0].constraints).toEqual({ allowedHosts: ["docs.example.com"] });
+  });
+
+  it("remembers one exact shell command, for the chat or for 30 days in the workspace", async () => {
+    const facts = { floors: [], argsSha256: HASH };
+    const { approve, createGrant } = setup("shell.exec", { riskLevel: "danger", facts });
+    await approve("session");
+    expect(createGrant.mock.calls[0]?.[0]).toMatchObject({ grantType: "persistent", argsSha256: HASH });
+    await approve("workspace");
+    expect(createGrant.mock.calls[1]).toEqual([
+      expect.objectContaining({ toolPattern: "shell.exec", scope: "workspace", argsSha256: HASH }),
+      WORKSPACE_REMEMBERED_GRANT_MS,
+    ]);
   });
 
   it("workspace grant expires after 30 days", async () => {

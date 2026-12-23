@@ -30,6 +30,8 @@ export interface BasePromptCatalogScope {
   sessionId: string;
   workspaceId?: string;
   mode: ChatMode;
+  /** The admitted turn the prompt is for, so tools only the owner's own turn may use are described correctly. */
+  turnId?: string;
 }
 
 export type BasePromptToolAccessProbe = (request: ToolAccessEvaluateRequest) => Promise<ToolAccessEvaluateResponse>;
@@ -55,6 +57,7 @@ export async function filterBasePromptToolsetByPolicy(
         sessionId: scope.sessionId,
         ...(scope.workspaceId ? { workspaceId: scope.workspaceId } : {}),
         surface: scope.mode,
+        ...(scope.turnId ? { admittedTurnId: scope.turnId } : {}),
         args: buildToolAccessProbeArgs(toolName, safeWriteFallbackDir),
       });
       // A tool that is also denied reports policy_deny, not tool_group_off, so a switched-off tool here is

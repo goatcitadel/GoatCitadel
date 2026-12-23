@@ -197,6 +197,7 @@ function ChatAllowanceList(chat: ChatScope) {
       ) : active.length ? (
         <ul aria-label="Active Chat allowances" className="mt-2 divide-y divide-line-subtle">
           {active.map((grant) => {
+            const command = grant.rememberedCommand;
             const tool = presentApprovalAction(grant.toolPattern);
             const googleRead = grant.constraints?.googleRead;
             const targets = [
@@ -205,12 +206,14 @@ function ChatAllowanceList(chat: ChatScope) {
               ...(grant.constraints?.writeRoots ?? []),
               ...(grant.constraints?.referenceRoots?.map((root) => root.label) ?? []),
               ...(googleRead ? [`Google connection ${googleRead.connectionId}`] : []),
-              ...(grant.argsSha256 ? ["Only with exactly the same settings"] : []),
+              ...(command?.cwd ? [`Only in ${command.cwd}`] : []),
+              ...(grant.argsSha256 && !command ? ["Only with exactly the same settings"] : []),
               ...(googleRead?.calendarId ? [`Calendar ${googleRead.calendarId}`] : []),
             ];
             return (
               <li key={grant.grantId} className="space-y-1 py-2">
                 <p className="font-medium">{tool}</p>
+                {command ? <code className="block font-mono wrap-anywhere">{command.command}</code> : null}
                 {targets.length ? <p className="break-words text-fg-muted">{targets.join(", ")}</p> : null}
                 <p className="text-fg-muted">
                   {grant.expiresAt ? (

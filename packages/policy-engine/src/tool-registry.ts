@@ -3,6 +3,7 @@ import {
   CAPABILITY_DISCOVERY_LIMITS,
   CAPABILITY_EXPLANATION_LIMITS,
   CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
+  OPERATOR_ONLY_FEATURE_FLAGS,
   CURATED_FS_MUTATION_TOOLS,
   GLOBAL_TOOL_ACCESS_POSTURES,
   OPERATOR_WRITE_ROOT_LABEL_MAX,
@@ -662,7 +663,9 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
                         operation: { const: "feature_flag" },
                         flag: {
                           type: "string",
-                          enum: CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
+                          enum: CHANGE_PLAN_RUNTIME_FEATURE_FLAGS.filter(
+                            (flag) => !OPERATOR_ONLY_FEATURE_FLAGS.has(flag),
+                          ),
                         },
                         enabled: { type: "boolean" },
                       },
@@ -1661,8 +1664,28 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     recommendedContexts: ["cowork", "code", "project_bound"],
     preferredForIntents: ["background_process", "long_running_command", "project_task"],
     usageHints: [
+      "Read what it printed and whether it finished with shell.background_output and the returned pid. It may stop when GoatCitadel restarts.",
       "Use for long-running dev servers or watchers that should not block the turn. For a one-off command whose result you need, such as a file conversion, use shell.exec so you see its exit code and output.",
     ],
+  },
+  {
+    name: "shell.background_output",
+    category: "shell",
+    riskLevel: "safe",
+    requiresApproval: false,
+    description:
+      "Read what a background command started in this chat has printed, and whether it is still running or how it finished.",
+    argSchema: {
+      type: "object",
+      properties: {
+        pid: { type: "integer", minimum: 1, description: "The pid shell.exec_background returned." },
+      },
+      required: ["pid"],
+    },
+    examples: [{ title: "Check a dev server's output", args: { pid: 4242 } }],
+    pack: "devops",
+    recommendedContexts: ["cowork", "code", "project_bound"],
+    preferredForIntents: ["background_process"],
   },
   {
     name: "git.status",

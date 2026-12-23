@@ -269,6 +269,18 @@ describe("remember facts", () => {
   });
 
   it("records no facts for a tool that always asks", async () => {
-    expect((await raise({ toolName: "shell.exec", args: { command: "echo hi" } })).registered).toBeUndefined();
+    expect(
+      (await raise({ toolName: "shell.exec_background", args: { command: "echo hi" } })).registered,
+    ).toBeUndefined();
+  });
+
+  it("remembers a shell command only with its folder, and never a risky one", async () => {
+    const cwd = process.platform === "win32" ? "C:\\work" : "/work";
+    const level = async (args: Record<string, unknown>, allowsOwnerChatShell = async () => true) =>
+      (await raise({ toolName: "shell.exec", args }, { allowsOwnerChatShell })).level;
+    expect(await level({ command: "echo hi", cwd })).toBe("repeat");
+    expect(await level({ command: "echo hi", cwd }, async () => false)).toBe("none");
+    expect(await level({ command: "echo hi" })).toBe("none");
+    expect(await level({ command: "git push", cwd })).toBe("none");
   });
 });

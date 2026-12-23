@@ -3581,6 +3581,22 @@
       "evidence": "chat-message-history-service.hysteresis.test.ts covers unknown, small and large windows.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/owner-chat-shell-eligibility.ts",
+      "planStep": "C0",
+      "reason": "Decides whether a request comes from the owner's own live Chat turn while shell commands in Chat are on.",
+      "evidence": "owner-chat-shell-eligibility.test.ts covers the setting, turn and chat ownership, helpers, channels, schedules, peers and failed reads.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 5
+    },
+    {
+      "path": "apps/gateway/src/services/remembered-command-projection.ts",
+      "planStep": "C0",
+      "reason": "Adds the reviewed command text to remembered shell grants when they are listed.",
+      "evidence": "remembered-command-projection.test.ts covers shell grants, other grants and missing approvals.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
     }
   ]
 }

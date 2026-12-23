@@ -7,6 +7,7 @@ import {
   type ChatToolRepeatGrantScope,
 } from "@goatcitadel/contracts";
 import { Button } from "../../ui/Button";
+import { AlwaysAsksNote, isRememberableShellTool, RememberCommandChoices } from "./RememberCommandChoices";
 import { rememberedSubject } from "./remembered-subject";
 
 export type ChatAllowanceChoice = ChatToolGrantDuration | ChatToolRepeatGrantScope;
@@ -35,6 +36,13 @@ export function useChatAllowanceControls(
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const timedLabelId = useId();
+  if (isRememberableShellTool(approval.kind)) {
+    return offerRepeatGrant ? (
+      <RememberCommandChoices disabled={pending} onChoose={approve} />
+    ) : (
+      <AlwaysAsksNote approval={approval} />
+    );
+  }
   if (!offerTemporaryGrant) return null;
   const subject = rememberedSubject(approval);
   return (

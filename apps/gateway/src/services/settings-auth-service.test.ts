@@ -1896,6 +1896,17 @@ describe("settings-auth-service operator write access", () => {
       expect((await getSettings(host)).switchedOffToolGroups).toEqual([]);
     }
 
+    // Shell commands in Chat cannot work while its group is off or a wildcard denies it.
+    const blocked = async () => (await getSettings(host)).shellCommandsHost?.blockedByToolRules;
+    expect(await blocked()).toBe(false);
+    host.config.toolPolicy.tools.disabledGroups = ["shell_and_code"];
+    expect(await blocked()).toBe(true);
+    host.config.toolPolicy.tools.disabledGroups = [];
+    const { deny } = host.config.toolPolicy.tools;
+    host.config.toolPolicy.tools.deny = ["shell.*"];
+    expect(await blocked()).toBe(true);
+    host.config.toolPolicy.tools.deny = deny;
+
     // The next switch replaces a malformed list with a clean one.
     const settings = await updateSettings(host, { toolGroupChange: { groupId: "browser", enabled: false } });
     expect(settings.switchedOffToolGroups).toEqual(["browser"]);

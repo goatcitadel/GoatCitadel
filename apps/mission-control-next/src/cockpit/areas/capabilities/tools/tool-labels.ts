@@ -55,6 +55,7 @@ export const TOOL_LABELS: Readonly<Record<string, string>> = {
   // Shell and code
   "shell.exec": "Run a shell command",
   "shell.exec_background": "Start a command in the background",
+  "shell.background_output": "Read a background command's output",
   "tests.run": "Run the project's tests",
   "lint.run": "Check the project's code for problems",
   "build.run": "Build the project",

@@ -21,6 +21,7 @@ const SITE_SUBJECTS: Readonly<Record<string, readonly [onSite: string, anySite: 
 };
 
 function describeSubject(toolName: string, hosts: readonly string[] | undefined, exactArguments: boolean): string {
+  if (toolName === "shell.exec") return "One exact shell command";
   const site = SITE_SUBJECTS[toolName];
   if (site) return hosts?.length ? `${site[0]} ${hosts.join(" and ")}` : site[1];
   const subject = SUBJECTS[toolName] ?? toolName;
@@ -35,8 +36,9 @@ export function rememberedSubject(approval: Pick<ApprovalRequest, "kind" | "prev
 
 /** The same words for a recorded grant. A limit the grant does not record is never claimed. */
 export function rememberedGrantSubject(
-  grant: Pick<ToolGrantRecord, "toolPattern" | "constraints" | "argsSha256">,
+  grant: Pick<ToolGrantRecord, "toolPattern" | "constraints" | "argsSha256" | "rememberedCommand">,
 ): string {
+  if (grant.rememberedCommand) return grant.rememberedCommand.command;
   const folders = grant.constraints?.writeRoots;
   if (folders?.length) return `${grant.toolPattern} in ${folders.join(" and ")}`;
   return describeSubject(grant.toolPattern, grant.constraints?.allowedHosts, Boolean(grant.argsSha256));

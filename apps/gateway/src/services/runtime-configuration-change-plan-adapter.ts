@@ -791,16 +791,14 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
       const description = Object.entries(request.change.flags)
         .map(([flag, enabled]) => `${featureFlagName(flag)}: ${enabled ? "on" : "off"}`)
         .join("; ");
-      const count = Object.keys(request.change.flags).length;
+      const { flags } = request.change;
+      const count = Object.keys(flags).length;
       return {
         title: `Change ${count} ${count === 1 ? "feature" : "features"}`,
         summary: description,
         completedSummary: `Features saved: ${description}`,
         impact: "These features change together. Your approval rule, tool permissions and memory settings still apply.",
-        risk:
-          request.change.flags.productSourceEvolutionV1Enabled || request.change.flags.settingsApprovalSkipEnabled
-            ? ("danger" as const)
-            : ("caution" as const),
+        risk: DANGER_FEATURE_FLAGS.some((flag) => flags[flag]) ? ("danger" as const) : ("caution" as const),
       };
     }
   }
@@ -839,6 +837,13 @@ function describePublicWebAddress(publicWebAddress: string | null) {
   };
 }
 
+/** Turning one of these on is a danger-risk change. */
+const DANGER_FEATURE_FLAGS: readonly ChangePlanRuntimeFeatureFlag[] = [
+  "productSourceEvolutionV1Enabled",
+  "settingsApprovalSkipEnabled",
+  "shellCommandsInChatEnabled",
+];
+
 function featureFlagName(flag: string): string {
   return featureFlagLabel(flag as ChangePlanRuntimeFeatureFlag)?.label ?? flag;
 }
@@ -866,10 +871,7 @@ function describeFeatureFlagChange(flag: ChangePlanRuntimeFeatureFlag, enabled: 
       : `${enabled ? "Enable" : "Disable"} the registered ${flag} rollout gate.`,
     completedSummary: `${name} is now ${state}.`,
     impact: `Only ${named ? "this setting" : `this setting (${flag})`} changes. You can turn it ${enabled ? "off" : "on"} again the same way.`,
-    risk:
-      (flag === "productSourceEvolutionV1Enabled" || flag === "settingsApprovalSkipEnabled") && enabled
-        ? ("danger" as const)
-        : ("caution" as const),
+    risk: DANGER_FEATURE_FLAGS.includes(flag) && enabled ? ("danger" as const) : ("caution" as const),
   };
 }
 

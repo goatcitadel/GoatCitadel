@@ -166,6 +166,8 @@ export function canOfferChatToolGrant(approval: ApprovalRequest, sessionId: stri
 }
 
 export function chatToolGrantDurationsFor(toolName: string): readonly ChatToolGrantDuration[] {
+  // A command is remembered for this chat or this workspace, never for a few minutes.
+  if (toolName === "shell.exec") return [];
   return isGoogleWorkspaceReadTool(toolName) ? CHAT_TOOL_GRANT_DURATIONS : STANDARD_CHAT_TOOL_GRANT_DURATIONS;
 }
 

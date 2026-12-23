@@ -138,6 +138,7 @@ const NAMED_TOOL_PROOFS = new Map([
   ["fs.delete", ["route.library-files.file-list-upload-download"]],
   ["shell.exec", ["route.chat.code-mode-artifacts"]],
   ["shell.exec_background", ["route.chat.code-mode-artifacts"]],
+  ["shell.background_output", ["route.chat.code-mode-artifacts"]],
   ["git.status", ["route.chat.code-mode-artifacts"]],
   ["git.diff", ["route.chat.code-mode-artifacts"]],
   ["git.add", ["route.chat.code-mode-artifacts"]],
@@ -319,11 +320,12 @@ async function probeSafeContract(input) {
       probeKind: "deterministic-contract-invocation",
       probeOutcome: response.body?.outcome ?? "ok",
       executed: true,
-      reason: resultContract.availability === "unavailable"
-        ? "The real Gateway invocation reports unavailable memory recall and admits no sources; this is a disabled-state proof, not successful retrieval."
-        : resultContract.nonMemoryDocumentExcluded === true
-          ? "The real memory boundary excludes the plain ingested document; this probe asserts source isolation, not positive memory retrieval."
-          : "Deterministic fixture tool executed through the real Gateway policy/executor boundary and its result contract passed.",
+      reason:
+        resultContract.availability === "unavailable"
+          ? "The real Gateway invocation reports unavailable memory recall and admits no sources; this is a disabled-state proof, not successful retrieval."
+          : resultContract.nonMemoryDocumentExcluded === true
+            ? "The real memory boundary excludes the plain ingested document; this probe asserts source isolation, not positive memory retrieval."
+            : "Deterministic fixture tool executed through the real Gateway policy/executor boundary and its result contract passed.",
       httpStatus: response.status,
       approvalId,
       auditEventId: response.body?.auditEventId,

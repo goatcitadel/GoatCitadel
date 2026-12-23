@@ -190,6 +190,7 @@ export interface FeatureFlagsConfig {
   chatVideoGenerationV1Enabled?: boolean;
   inboundTriggersV1Enabled?: boolean;
   desktopErrandsV1Enabled?: boolean;
+  shellCommandsInChatEnabled?: boolean;
   /** Makes voice replies available on configured audio-capable channels. */
   channelVoiceReplyV1Enabled?: boolean;
   /**
@@ -992,6 +993,7 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["claudeCliWarmContinuationEnabled", process.env.GOATCITADEL_FEATURE_CLAUDE_CLI_WARM_CONTINUATION_ENABLED],
     ["browserErrandsEnabled", process.env.GOATCITADEL_FEATURE_BROWSER_ERRANDS_ENABLED],
     ["evolutionControlPlaneV1Enabled", process.env.GOATCITADEL_FEATURE_EVOLUTION_CONTROL_PLANE_V1_ENABLED],
+    ["shellCommandsInChatEnabled", process.env.GOATCITADEL_FEATURE_SHELL_COMMANDS_IN_CHAT_ENABLED],
     ["settingsApprovalSkipEnabled", process.env.GOATCITADEL_FEATURE_SETTINGS_APPROVAL_SKIP_ENABLED],
     ["improvementLocalObservationV1Enabled", process.env.GOATCITADEL_FEATURE_IMPROVEMENT_LOCAL_OBSERVATION_V1_ENABLED],
     ["improvementModelEvaluationV1Enabled", process.env.GOATCITADEL_FEATURE_IMPROVEMENT_MODEL_EVALUATION_V1_ENABLED],

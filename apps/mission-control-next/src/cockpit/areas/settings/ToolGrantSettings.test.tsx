@@ -424,3 +424,34 @@ it("defaults a new grant to an expiring one-hour grant and preserves until-revok
   expect(input("Grant type").props.value).toBe("persistent");
   expect(api.createToolGrant).not.toHaveBeenCalled();
 });
+it("lists a remembered command with its folder and ends it after a review", async () => {
+  const grant = {
+    grantId: "grant-command",
+    toolPattern: "shell.exec",
+    decision: "allow",
+    scope: "workspace",
+    scopeRef: "workspace-a",
+    grantType: "persistent",
+    createdBy: "operator",
+    createdAt: "2026-12-20T00:00:00Z",
+    sourceApprovalId: "approval-a",
+    argsSha256: "a".repeat(64),
+    useCount: 0,
+    rememberedCommand: { command: "pnpm test", cwd: "/work/project" },
+  };
+  api.fetchToolGrants.mockResolvedValue({ items: [grant, { ...grant, grantId: "ended", revokedAt: grant.createdAt }] });
+  api.revokeToolGrant.mockResolvedValue({ ...grant, revokedAt: grant.createdAt });
+  await render();
+  const section = view!.root.findByProps({
+    "aria-labelledby": "remembered-commands",
+    className: "divide-y divide-line-subtle",
+  });
+  expect(section.findAllByType("li")).toHaveLength(1);
+  expect(JSON.stringify(view!.toJSON())).toContain("/work/project");
+  await act(async () => button("End").props.onClick());
+  const dialog = view!.root.findByProps({ role: "dialog", "aria-label": "Revoke tool grant" });
+  expect(dialog.findAllByType("p").map((item) => item.children.join(""))).toContain("In /work/project");
+  expect(api.revokeToolGrant).not.toHaveBeenCalled();
+  await act(async () => button("Confirm revocation").props.onClick());
+  await vi.waitFor(() => expect(api.revokeToolGrant.mock.calls[0]?.[0]).toBe("grant-command"));
+});

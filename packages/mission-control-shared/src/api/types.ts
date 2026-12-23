@@ -443,6 +443,8 @@ export interface RuntimeSettingsResponse {
   environment: string;
   deploymentProfile: "local_dev" | "trusted_local" | "remote_hardened";
   toolApprovalMode: "approve_all" | "approve_risky" | "bypass";
+  /** How shell commands would run on the Gateway. Absent from an older Gateway. */
+  shellCommandsHost?: { allowedByPolicyFile: boolean; blockedByToolRules: boolean; windows: boolean };
   automaticBackgroundUsdCap?: number;
   automaticBackground?: import("@goatcitadel/contracts").AutomaticBackgroundSettings;
   budgetMode: "saver" | "balanced" | "power";
@@ -684,6 +686,7 @@ export interface RuntimeSettingsResponse {
     /** Browser errands in GoatCitadel's own Chrome window on this PC (off by default). */
     browserErrandsEnabled?: boolean;
     desktopErrandsV1Enabled?: boolean;
+    shellCommandsInChatEnabled?: boolean;
     evolutionControlPlaneV1Enabled?: boolean;
     settingsApprovalSkipEnabled?: boolean;
     improvementLocalObservationV1Enabled?: boolean;

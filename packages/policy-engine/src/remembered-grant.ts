@@ -10,6 +10,8 @@ import {
   type ToolGrantRecord,
   type WardEffect,
 } from "@goatcitadel/contracts";
+import path from "node:path";
+import { shellCommandAlwaysAsks } from "./sandbox/shell-always-ask.js";
 import { resolveToolTrustLevel } from "./tool-security.js";
 
 const FLOOR_BY_REASON_CODE: ReadonlyMap<string, ApprovalRememberFloor> = new Map([
@@ -42,6 +44,7 @@ export function buildApprovalRememberFacts(
   );
   if (evaluation.wardEffect && evaluation.wardEffect !== "allow") floors.add("ward");
   if (context.readsOutsideRoots) floors.add("outside_root");
+  if (isUnrememberableCommand(request)) floors.add("risky_arguments");
   for (const code of evaluation.reasonCodes) {
     const floor = FLOOR_BY_REASON_CODE.get(code);
     if (floor) floors.add(floor);
@@ -74,9 +77,19 @@ export function rememberedGrantApplies(
   const binding = rememberBindingFor(request.toolName);
   if (!binding || grant.toolPattern !== request.toolName || context.readsOutsideRoots) return false;
   if (originFloors(request, context.permissionProfileId, context.remoteHardened).length > 0) return false;
+  if (isUnrememberableCommand(request)) return false;
   if (binding === "page_host" || binding === "search_hosts") return Boolean(grant.constraints?.allowedHosts?.length);
   if (binding === "arguments") return grant.argsSha256 === hashToolArgs(request.args);
   return true;
+}
+
+/** A shell command is remembered only with its resolved folder, and never when it is one that asks every time. */
+function isUnrememberableCommand(request: ToolAccessEvaluateRequest): boolean {
+  if (request.toolName !== "shell.exec") return false;
+  const { command, cwd } = request.args ?? {};
+  return (
+    typeof command !== "string" || typeof cwd !== "string" || !path.isAbsolute(cwd) || shellCommandAlwaysAsks(command)
+  );
 }
 
 /** Floors set by who is asking. These apply when a grant is used as well as when it is made. */
@@ -95,7 +108,7 @@ function originFloors(
   const floors: ApprovalRememberFloor[] = [];
   // Only a Chat turn carries a turn id, and only the Gateway can set one. Proactive runs can use the
   // operator's own profile in the same Chat, so a profile check alone would let them through.
-  if (!request.turnId || profileIds.some(isUnattendedProfile)) floors.push("unattended");
+  if (!request.turnId || profileIds.some(isUnattendedPermissionProfile)) floors.push("unattended");
   if (policyContext?.authActorSource === "a2a_peer" || policyContext?.authActorSource === "mesh_node") {
     floors.push("remote_peer");
   }
@@ -105,7 +118,8 @@ function originFloors(
   return floors;
 }
 
-function isUnattendedProfile(profileId: string | undefined): boolean {
+/** The profiles GoatCitadel uses when nobody is at the Chat. */
+export function isUnattendedPermissionProfile(profileId: string | undefined): boolean {
   return (
     profileId === SCHEDULED_TURN_PERMISSION_PROFILE_ID ||
     profileId === HEARTBEAT_PERMISSION_PROFILE_ID ||

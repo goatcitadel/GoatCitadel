@@ -77,4 +77,4 @@ These stay blocked whatever the mode, approval or grant:
 ## Not implemented
 
 - Typing "I approve" in Chat changes nothing. Only the approval card, the governed Settings path and Change Plans widen write scope.
-- Shell commands (`shell.exec`, `shell.exec_background`) are not limited by write roots. Their working directory is an execution context, not a write boundary; risky-shell approval and deny rules govern them.
+- Shell commands (`shell.exec`, `shell.exec_background`) are not limited by write roots. Their working directory is an execution context, not a write boundary; risky-shell approval and deny rules govern them. Turning on Shell commands in Chat does not change this: each command asks first, and an approved command can write wherever the Gateway account can.

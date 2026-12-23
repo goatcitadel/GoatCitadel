@@ -208,6 +208,7 @@ export async function scoutCapabilityUpgradeSuggestions(
         workspaceId: input.policyContext?.workspaceId,
         permissionProfileId: input.policyContext?.permissionProfileId,
         surface: input.policyContext?.surface,
+        ...(input.trace?.turnId ? { admittedTurnId: input.trace.turnId } : {}),
         policyContext: input.policyContext,
       });
     } catch {

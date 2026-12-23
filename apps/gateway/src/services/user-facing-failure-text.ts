@@ -18,6 +18,7 @@ export function redactLocalHomePaths(text: string): string {
 const TOOL_DISPLAY_NAMES: Record<string, string> = {
   "shell.exec": "Run command",
   "shell.exec_background": "Background command",
+  "shell.background_output": "Background command output",
   "fs.read": "Read file",
   "fs.write": "Write file",
   "fs.patch": "Edit file",

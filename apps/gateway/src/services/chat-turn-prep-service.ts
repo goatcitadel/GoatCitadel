@@ -1215,7 +1215,7 @@ export async function prepareAgentChatTurn(
       try {
         promptCapabilityCatalog = withoutUnofferedCodeModeTools(
           withoutUnadmittedFanout(
-            await host.resolveBasePromptCapabilityCatalog({ sessionId, workspaceId, mode: effectiveMode }),
+            await host.resolveBasePromptCapabilityCatalog({ sessionId, workspaceId, mode: effectiveMode, turnId }),
             prefs.subagentPolicy,
           ),
           codeModeRequestEligible,
