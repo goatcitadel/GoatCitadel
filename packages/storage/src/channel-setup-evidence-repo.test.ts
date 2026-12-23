@@ -36,7 +36,7 @@ describe("Channel setup evidence", () => {
       assert.ok(!raw.includes("synthetic-secret-value-for-channel-test"));
       assert.ok(!raw.includes("private-reference"));
       assert.ok(!raw.includes("synthetic-private-signature"));
-      assert.ok(!raw.includes("tenant.environment.api.powerplatform.com"));
+      assert.doesNotMatch(raw, /tenant\.environment\.api\.powerplatform\.com/i);
       assert.ok(!raw.includes("never persist"));
       assert.throws(() => db.prepare("UPDATE channel_setup_evidence SET status='ok' WHERE evidence_id=?").run(created.evidenceId), /immutable/);
       assert.throws(() => db.prepare("DELETE FROM channel_setup_evidence WHERE evidence_id=?").run(created.evidenceId), /immutable/);

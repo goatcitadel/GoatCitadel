@@ -1319,40 +1319,47 @@ describe("executeTool", () => {
     ).rejects.toThrow(/exit code 7[\s\S]*stdout:[\s\S]*\nassertion failed[ \t]*\r?\n/u);
   }, 45_000);
 
-  it("uses cmd.exe to resolve restricted package-manager commands on Windows", () => {
-    const resolved = resolveRestrictedCommand("pnpm", ["--filter", "workspace/pkg", "run", "test"], "win32");
-
-    expect(resolved).toEqual({
-      file: process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe",
-      args: ["/d", "/s", "/v:off", "/c", '"pnpm --filter workspace/pkg run test"'],
-      windowsVerbatimArguments: true,
-    });
+  it("passes Windows package-manager arguments directly to Node regardless of ComSpec", () => {
+    vi.stubEnv("ComSpec", "C:\\untrusted\\cmd.exe");
+    vi.stubEnv("PNPM_HOME", ".");
+    vi.stubEnv("PATH", ".;node_modules\\.bin");
+    try {
+      const args = ["--filter", "workspace/pkg", "run", "test"];
+      const restricted = resolveRestrictedCommand("pnpm", args, "win32");
+      expect(restricted.file).toBe(process.execPath);
+      expect(restricted.args[0]).toMatch(/[\\/]pnpm\.(?:cjs|js)$/i);
+      expect(restricted.args.slice(1)).toEqual(args);
+      const npm = resolveExecutableCommand("npm", ["run", "test:unit", "--", "path with spaces"], "win32");
+      expect(npm.file).toBe(process.execPath);
+      expect(npm.args[0]).toMatch(/[\\/]npm-cli\.js$/i);
+      expect(npm.args.slice(1)).toEqual(["run", "test:unit", "--", "path with spaces"]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
-  it("uses cmd.exe to resolve shell package-manager commands on Windows", () => {
-    const resolved = resolveExecutableCommand("pnpm", ["exec", "vitest", "run"], "win32");
-
-    expect(resolved).toEqual({
-      file: process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe",
-      args: ["/d", "/s", "/v:off", "/c", '"pnpm exec vitest run"'],
-      windowsVerbatimArguments: true,
-    });
-  });
-
-  it("quotes shell package-manager args with spaces on Windows", () => {
-    const resolved = resolveExecutableCommand("npm", ["run", "test:unit", "--", "path with spaces"], "win32");
-
-    expect(resolved).toEqual({
-      file: process.env.ComSpec ?? process.env.COMSPEC ?? "cmd.exe",
-      args: ["/d", "/s", "/v:off", "/c", '"npm run test:unit -- ^"path^ with^ spaces^""'],
-      windowsVerbatimArguments: true,
-    });
+  it.runIf(process.platform === "win32")("uses a standalone pnpm executable without a shell", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "pnpm standalone "));
+    const executable = path.join(home, "pnpm.exe");
+    try {
+      await fs.writeFile(executable, "");
+      const args = ["run", "a&b", "two words"];
+      vi.stubEnv("PNPM_HOME", home);
+      vi.stubEnv("PATH", "");
+      expect(resolveRestrictedCommand("pnpm", args)).toEqual({ file: executable, args });
+      vi.stubEnv("PNPM_HOME", "");
+      vi.stubEnv("PATH", home);
+      expect(resolveExecutableCommand("pnpm", args)).toEqual({ file: executable, args });
+      vi.stubEnv("PATH", ".");
+      expect(resolveExecutableCommand("pnpm", args).file).toBe(process.execPath);
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
+    }
   });
 
   it("refuses double quotes in Windows package-manager arguments", () => {
-    // npm.cmd and pnpm.cmd re-parse their arguments through cmd.exe, and pnpm
-    // can relaunch itself through cmd.exe again. An embedded quote could end
-    // the quoted span there and let & or | start another command.
+    // A package manager may relaunch itself through a version-specific shim.
     for (const value of ['x" & echo INJECTED & "y', '"&echo INJECTED', 'q\\" | more', 'two "words"']) {
       expect(() => resolveExecutableCommand("npm", ["run", "x", value], "win32")).toThrow(/double quotes/);
       expect(() => resolveRestrictedCommand("pnpm", ["run", value], "win32")).toThrow(/double quotes/);
@@ -1384,7 +1391,7 @@ describe("executeTool", () => {
     for (const arg of ["%PATH%", "prefix%TEMP%suffix", "two trailing \\\\"]) {
       expect(() => resolveExecutableCommand("pnpm", ["run", arg], "win32")).toThrow(/cannot preserve/);
       expect(resolveExecutableCommand("pnpm", ["run", arg], "linux").args).toEqual(["run", arg]);
-      expect(resolveExecutableCommand("npm", ["run", arg], "win32").windowsVerbatimArguments).toBe(true);
+      expect(resolveExecutableCommand("npm", ["run", arg], "win32").args.slice(1)).toEqual(["run", arg]);
     }
   });
 
@@ -1411,7 +1418,6 @@ describe("executeTool", () => {
     const result = spawnSync(resolved.file, resolved.args, {
       cwd,
       encoding: "utf8",
-      windowsVerbatimArguments: resolved.windowsVerbatimArguments,
     });
     expect(result.status, result.stderr).toBe(0);
     expect(JSON.parse(result.stdout)).toEqual(values);

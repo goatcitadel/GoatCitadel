@@ -569,7 +569,7 @@ export type GoalCommand = { kind: "set"; text: string } | { kind: "status" } | {
  * for other local command handlers.
  */
 export function parseGoalCommand(draft: string): GoalCommand | null {
-  const match = draft.trimStart().match(/^\/goal(?:\s+(.*))?$/i);
+  const match = draft.trimStart().match(/^\/goal(?:\s+(\S.*)?)?$/i);
   if (!match) {
     return null;
   }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import rateLimit from "@fastify/rate-limit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import {
@@ -21,42 +22,6 @@ const DEVICE_GRANT_ID = "grant-1";
 const CLIENT_INSTANCE_ID = "client-a";
 
 type Principal = "operator" | "scc" | "generic-companion" | "anon";
-
-function stampAuth(request: FastifyRequest, principal: Principal): void {
-  const target = request as unknown as {
-    authActorSource: string;
-    authActorId: string;
-    authPrincipalPurpose?: string;
-    authCompanionSessionId?: string;
-    authGrantId?: string;
-  };
-  target.authPrincipalPurpose = undefined;
-  target.authCompanionSessionId = undefined;
-  target.authGrantId = undefined;
-  switch (principal) {
-    case "operator":
-      target.authActorSource = "token";
-      target.authActorId = "operator:1";
-      break;
-    case "scc":
-      target.authActorSource = "companion";
-      target.authActorId = "companion:1";
-      target.authPrincipalPurpose = "session_control_client";
-      target.authCompanionSessionId = COMPANION_SESSION_ID;
-      target.authGrantId = DEVICE_GRANT_ID;
-      break;
-    case "generic-companion":
-      target.authActorSource = "companion";
-      target.authActorId = "companion:g";
-      target.authPrincipalPurpose = "general_companion";
-      target.authCompanionSessionId = "companion-g";
-      target.authGrantId = "grant-g";
-      break;
-    default:
-      target.authActorSource = "none";
-      target.authActorId = "anonymous";
-  }
-}
 
 interface MockServices {
   sessionControl: Record<string, ReturnType<typeof vi.fn>>;
@@ -87,6 +52,7 @@ function buildServices(overrides: Partial<MockServices> = {}): MockServices {
 
 async function buildApp(services: MockServices, principal: Principal): Promise<FastifyInstance> {
   const app = Fastify();
+  await app.register(rateLimit, { max: 180, timeWindow: "1 minute" });
   app.addHook("preSerialization", async (_request, _reply, payload) => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     return payload;
@@ -102,14 +68,15 @@ async function buildApp(services: MockServices, principal: Principal): Promise<F
     return reply.code(403).send({ error: "Operator authentication is required." });
   });
   app.decorate("services", services as never);
-  app.decorateRequest("authActorSource", "none");
-  app.decorateRequest("authActorId", "anonymous");
-  app.decorateRequest("authPrincipalPurpose", undefined);
-  app.decorateRequest("authCompanionSessionId", undefined);
-  app.decorateRequest("authGrantId", undefined);
-  app.addHook("onRequest", async (request) => {
-    stampAuth(request, principal);
-  });
+  const companion = principal === "scc" || principal === "generic-companion";
+  const suffix = principal === "scc" ? "1" : "g";
+  app.decorateRequest("authActorSource", companion ? "companion" : principal === "operator" ? "token" : "none");
+  app.decorateRequest("authActorId", companion ? `companion:${suffix}` : principal === "operator" ? "operator:1" : "anonymous");
+  app.decorateRequest("authPrincipalPurpose",
+    principal === "scc" ? "session_control_client" : companion ? "general_companion" : undefined,
+  );
+  app.decorateRequest("authCompanionSessionId", principal === "scc" ? COMPANION_SESSION_ID : companion ? "companion-g" : undefined);
+  app.decorateRequest("authGrantId", principal === "scc" ? DEVICE_GRANT_ID : companion ? "grant-g" : undefined);
   await app.register(idempotencyHeaderPlugin, {});
   registerSessionControlRoutes(app);
   registerChatMessageRoutes(app);

@@ -20,6 +20,10 @@ const contentTypes = {
 };
 
 const routes = await buildSite();
+const redirects = new Map();
+for (const route of routes.keys()) {
+  if (/^\/[a-z0-9-]+\/$/.test(route)) redirects.set(route.slice(0, -1), route);
+}
 createServer(async (request, response) => {
   if (request.method !== "GET" && request.method !== "HEAD") {
     response.writeHead(405, { Allow: "GET, HEAD" }).end();
@@ -29,8 +33,9 @@ createServer(async (request, response) => {
   const pathname = request.url.split("?", 1)[0];
   const file = routes.get(pathname);
   if (!file) {
-    if (routes.has(`${pathname}/`)) {
-      response.writeHead(308, { Location: `${pathname}/` }).end();
+    const destination = redirects.get(pathname);
+    if (destination) {
+      response.writeHead(308, { Location: destination }).end();
       return;
     }
     response.writeHead(404, { "Content-Type": contentTypes[".txt"] }).end("Page not found");

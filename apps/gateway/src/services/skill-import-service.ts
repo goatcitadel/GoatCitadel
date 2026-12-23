@@ -1294,6 +1294,7 @@ export class SkillImportService {
         const candidate = manifest.candidate;
         if (candidate?.canonicalKey) {
           keys.add(candidate.canonicalKey);
+          keys.add(currentSourceKey(candidate));
         }
         const repoRef = candidate?.repositoryUrl ?? candidate?.sourceUrl ?? candidate?.sourceRef;
         if (repoRef) {
@@ -1368,11 +1369,11 @@ export class SkillImportService {
                 parsed.candidate?.sourceUrl ??
                 entry.name,
             })?.duplicateFamily;
-          if (parsed.candidate?.canonicalKey && parsed.candidate.canonicalKey === input.canonicalKey) {
+          if (parsed.candidate?.canonicalKey && currentSourceKey(parsed.candidate) === input.canonicalKey) {
             matches.push({
               scope: "extra",
               identifier: `skills/extra/${entry.name}`,
-              canonicalKey: parsed.candidate.canonicalKey,
+              canonicalKey: input.canonicalKey,
               duplicateFamily: manifestFamily,
             });
             continue;
@@ -2226,6 +2227,15 @@ function inferSourceProvider(sourceRef: string, explicit?: SkillSourceProvider):
   return "local";
 }
 
+// Older local imports stored a truncated digest. Recompute from the manifest's
+// source reference for duplicate detection without rewriting installed metadata.
+function currentSourceKey(candidate: NonNullable<InstalledSkillSourceManifest["candidate"]>): string {
+  const key = candidate.canonicalKey ?? "";
+  const legacy = /^((?:agentskill|skillsmp|clawhub|github|local|external|goatcitadel_plugin):(?:local_path|local_zip|git_url|remote_bundle):)[a-f0-9]{12}$/.exec(key);
+  if (!legacy || typeof candidate.sourceRef !== "string") return key;
+  return legacy[1] + createHash("sha256").update(candidate.sourceRef).digest("hex");
+}
+
 function buildCanonicalKey(input: {
   sourceProvider: SkillSourceProvider;
   sourceType: SkillImportSourceType;
@@ -2238,7 +2248,7 @@ function buildCanonicalKey(input: {
   if (normalizedRepo) {
     return normalizedRepo;
   }
-  const hash = createHash("sha1").update(input.sourceRef).digest("hex").slice(0, 12);
+  const hash = createHash("sha256").update(input.sourceRef).digest("hex");
   return `${input.sourceProvider}:${input.sourceType}:${hash}`;
 }
 

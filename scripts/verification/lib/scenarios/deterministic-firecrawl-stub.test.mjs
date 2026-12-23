@@ -22,6 +22,17 @@ test("deterministic Firecrawl stub returns bounded external evidence for known q
   }
 });
 
+test("malformed requests receive a constant error without parser details", async () => {
+  const stub = await startDeterministicFirecrawlStub({ port: 0 });
+  try {
+    const response = await fetch(`${stub.baseUrl}/v2/search`, { method: "POST", body: "invalid JSON" });
+    assert.equal(response.status, 400);
+    assert.deepEqual(await response.json(), { error: "invalid_request" });
+  } finally {
+    await stub.close();
+  }
+});
+
 test("the automatic opening search has evidence before the scripted gap queries", async () => {
   const stub = await startDeterministicFirecrawlStub({ port: 0 });
   try {

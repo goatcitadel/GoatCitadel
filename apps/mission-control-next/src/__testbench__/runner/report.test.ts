@@ -27,7 +27,7 @@ const CHECKS: CheckDef[] = [
 ];
 
 const EVENTS: RunEvent[] = [
-  { type: "check-finished", checkId: "a", status: "fail", summary: "Broke\nhere | badly", durationMs: 3 },
+  { type: "check-finished", checkId: "a", status: "fail", summary: "Broke\nhere \\| badly `C:\\tmp`", durationMs: 3 },
   { type: "check-finished", checkId: "b", status: "pass", summary: "ok", durationMs: 3 },
 ];
 
@@ -44,7 +44,7 @@ describe("buildMarkdownReport", () => {
     expect(markdown).toContain("# GoatCitadel test bench report");
     expect(markdown).toContain("- Coverage: 1 / 4 routes (25%)");
     expect(markdown).toContain("- Results: 1 pass, 1 fail, 0 blocked, 0 skipped, 0 cancelled, 0 not run");
-    expect(markdown).toContain("| fail | chat | Chat \\| sessions | Broke here \\| badly |");
+    expect(markdown).toContain("| fail | chat | Chat \\| sessions | Broke here \\\\\\| badly `C:\\tmp` |");
   });
 
   it("omits the problem table when nothing failed", () => {

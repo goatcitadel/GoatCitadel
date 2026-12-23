@@ -19,7 +19,7 @@
 // the live-PG check FAILS. The lane's single declared skip is the packet's
 // own conditional two-node mTLS proof (row 10), reported with its reason.
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -162,7 +162,7 @@ function provisionHermeticPostgres() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "gc-hx408-lane-pg-"));
   // Random port: sequential lane runs must never share a port with a
   // lingering postmaster from a previous run.
-  const port = 54_000 + (randomBytes(2).readUInt16BE(0) % 8_000);
+  const port = randomInt(54_000, 62_000);
   const tool = (name) => path.join(binDir, isWindows ? `${name}.exe` : name);
   const removeDataDir = () => {
     try {
