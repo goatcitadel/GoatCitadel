@@ -18,7 +18,7 @@ import { CHAT_SHELL_FRAME } from "./ChatHostStatus";
 import { ChatTranscript } from "./ChatTranscript";
 import { ChatNoticeText } from "./ChatNoticeText";
 import { ChatTextComposer } from "./ChatTextComposer";
-import { startupDraftFor } from "./NativeStartupDraftGate";
+import { NativeTalkShortcutGate, startupDraftFor } from "./NativeStartupDraftGate";
 import { ChatManagedFilesSlot, useChatApprovalModeIntent } from "./chat-managed-files-surface";
 import { artifactInspectorHistoryMatches, buildEditorTurnId, inspectorTabFor } from "./chat-area-inspector-target";
 import { chatSelectionHref } from "./chat-selection-evidence";
@@ -94,9 +94,7 @@ export function ChatArea(props: ChatAreaProps) {
         onOpenOpsRuntime={() => navigate("/system")}
         renderSurface={(input: MissionThreadedRenderSurfaceInput) => (
           <ChatOwnerNavigationBoundary input={input} owner={conversationNavigation}>
-            {(reviewedInput, onStarter) => (
-              <ChatAreaView {...props} input={reviewedInput} onStarter={onStarter} />
-            )}
+            {(reviewedInput, onStarter) => <ChatAreaView {...props} input={reviewedInput} onStarter={onStarter} />}
           </ChatOwnerNavigationBoundary>
         )}
       />
@@ -320,6 +318,10 @@ export function ChatAreaView({
         {active ? (
           <DeferredProjectAssignmentReview active={active} search={search} identity={inspectorIdentity} />
         ) : null}
+        <NativeTalkShortcutGate
+          active={active}
+          blocked={buildOpen || gatewayUnavailable || isChannelConversation(session)}
+        />
         {!setupInMenu &&
         !buildOpen &&
         active &&

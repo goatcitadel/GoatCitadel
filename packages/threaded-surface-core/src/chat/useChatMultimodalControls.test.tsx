@@ -508,7 +508,7 @@ describe("useChatMultimodalControls", () => {
         await flushAsyncEffects();
       });
       expect(microphoneMocks.close).toHaveBeenCalled();
-      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9", { keepalive: true });
       expect(latest!.controls.voiceTalkStrip).toBeNull();
       await act(async () => unmount(renderer));
     });
@@ -552,7 +552,7 @@ describe("useChatMultimodalControls", () => {
         await flushAsyncEffects();
       });
       expect(microphoneMocks.open).not.toHaveBeenCalled();
-      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9", { keepalive: true });
       expect(latest!.controls.voiceTalkActive).toBe(false);
       expect(latest!.snapshot().notices).toContainEqual({
         message: "Voice paused while GoatCitadel is hidden. Start it again when you're back.",
@@ -669,7 +669,7 @@ describe("useChatMultimodalControls", () => {
         await flushAsyncEffects();
       });
       expect(microphoneMocks.close).toHaveBeenCalled();
-      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9", { keepalive: true });
       expect(latest!.controls.voiceTalkStrip).toBeNull();
       await act(async () => unmount(renderer));
     });
@@ -687,7 +687,7 @@ describe("useChatMultimodalControls", () => {
       });
       expect(latest!.controls.voiceTalkStrip).toBe("blocked");
       expect(latest!.controls.voiceTalkActive).toBe(false);
-      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9");
+      expect(apiMocks.stopVoiceTalkSession).toHaveBeenCalledWith("talk-9", { keepalive: true });
       expect(latest!.snapshot().errors.filter((entry) => entry.value)).toEqual([]);
       await act(async () => unmount(renderer));
     });
