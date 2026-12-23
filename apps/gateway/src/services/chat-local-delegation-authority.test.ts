@@ -3,8 +3,14 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
-import { readDurableChatTurnExecutionPayloadAuthority } from "@goatcitadel/contracts";
+import {
+  readDurableChatTurnExecutionPayloadAuthority,
+  type DelegatedFilesystemScopeControl,
+} from "@goatcitadel/contracts";
+import { CONFIRMED_DELEGATION_WORKFLOW } from "./chat-confirmed-delegation-service.js";
 import { assertLocalDelegationTurnAuthority } from "./chat-local-delegation-authority.js";
+import { CHAT_TURN_CONTROL_KEY } from "./chat-turn-control.js";
+import { buildDelegatedFilesystemScopeControl } from "./delegated-work-result-service.js";
 import { seedLocalDelegationAuthority } from "../../test/fixtures/local-delegation.js";
 
 describe("canonical local delegation authority", () => {
@@ -92,6 +98,108 @@ describe("canonical local delegation authority", () => {
     },
   );
 
+  describe("a child with a server-owned Git scope", () => {
+    /** Puts the parent chat in a new project and scopes the child to it, then applies the drift under test. */
+    const scopeChild = async (drift: Partial<DelegatedFilesystemScopeControl> = {}) => {
+      const { projectId } = await storage.chatProjects.create({ name: "Local", workspacePath: "local" });
+      await storage.chatSessionProjects.assign("local-parent-session", projectId);
+      const scope = buildDelegatedFilesystemScopeControl({
+        rootPath: root,
+        projectId,
+        workingPath: ".",
+        approvedPaths: ["src", "."],
+        dispatchGeneration: "a".repeat(64),
+      });
+      await storage.chatDelegationSteps.patch("local-step", { scopeControl: { ...scope, ...drift } });
+    };
+
+    it("accepts the scope of the parent chat's current project", async () => {
+      await changed(
+        () => scopeChild(),
+        async () => {
+          await expect(assertLocalDelegationTurnAuthority(storage, fixture.input)).resolves.toBeUndefined();
+        },
+      );
+    });
+
+    it.each<[string, () => Promise<unknown>]>([
+      ["was widened after it was issued", () => scopeChild({ approvedPaths: [".", "elsewhere"] })],
+      ["names no project", () => scopeChild({ projectId: undefined })],
+      [
+        "belongs to a project the parent chat has left",
+        async () => {
+          await scopeChild();
+          const next = await storage.chatProjects.create({ name: "Next", workspacePath: "next" });
+          await storage.chatSessionProjects.assign("local-parent-session", next.projectId);
+        },
+      ],
+    ])("rejects a scope that %s", async (_case, drift) => {
+      await changed(drift, async () => {
+        await expect(assertLocalDelegationTurnAuthority(storage, fixture.input)).rejects.toThrow(
+          "Local delegated Chat requires",
+        );
+      });
+    });
+  });
+
+  const confirmedProposal = {
+    promptId: "confirmed-prompt",
+    bindingHash: "b".repeat(64),
+    objective: "One reviewed child",
+    roles: ["researcher"],
+  };
+  async function confirmPlan(control: Record<string, unknown>, optionId = "run_plan"): Promise<void> {
+    const parent = await storage.durableRuns.getRun("local-parent-run");
+    await storage.durableRuns.updateRun({
+      runId: parent.runId,
+      status: parent.status,
+      payload: {
+        ...parent.payload,
+        userInputResponses: [{ promptId: confirmedProposal.promptId, response: { kind: "single_select", optionId } }],
+      },
+      metadata: { ...parent.metadata, [CHAT_TURN_CONTROL_KEY]: control },
+    });
+    await storage.chatDelegationRuns.patch("local-delegation", {
+      workflowTemplate: CONFIRMED_DELEGATION_WORKFLOW,
+      executionPlanId: confirmedProposal.promptId,
+    });
+  }
+
+  describe("a child of a plan the operator confirmed", () => {
+    const proposal = confirmedProposal;
+
+    it("accepts the exact accepted plan", async () => {
+      await changed(
+        () => confirmPlan({ delegationProposal: proposal }),
+        async () => {
+          await expect(assertLocalDelegationTurnAuthority(storage, fixture.input)).resolves.toBeUndefined();
+        },
+      );
+    });
+
+    it.each<[string, Record<string, unknown>, string?]>([
+      ["has no stored proposal", {}],
+      ["was declined", { delegationProposal: { ...proposal, declined: true } }],
+      ["was answered with a direct reply", { delegationProposal: proposal }, "answer_directly"],
+      ["has another prompt", { delegationProposal: { ...proposal, promptId: "other" } }],
+      ["has another objective", { delegationProposal: { ...proposal, objective: "Something else" } }],
+      ["has another role", { delegationProposal: { ...proposal, roles: ["coder"] } }],
+      [
+        "belongs to a turn whose tool use was closed",
+        { delegationProposal: proposal, toolClosure: { outcome: "denied", actorId: "operator", closedAt: "now" } },
+      ],
+    ])("rejects a plan that %s", async (_case, control, optionId) => {
+      await changed(
+        () => confirmPlan(control, optionId),
+        async () => {
+          await expect(assertLocalDelegationTurnAuthority(storage, fixture.input)).rejects.toThrow(
+            "Local delegated Chat requires",
+          );
+        },
+      );
+    });
+  });
+
   it("does not accept a hash-valid generic durable row without its actual Chat admission binding", async () => {
     await changed(
       async () => {
@@ -144,6 +252,17 @@ describe("canonical local delegation authority", () => {
         }),
       ).rejects.toThrow();
     }
+    // A denial inside a confirmed child closes the parent's tool use, and the child must still be able to finish.
+    await changed(
+      () =>
+        confirmPlan({
+          delegationProposal: confirmedProposal,
+          toolClosure: { outcome: "denied", actorId: "operator", closedAt: "now" },
+        }),
+      async () => {
+        await expect(assertLocalDelegationTurnAuthority(storage, input)).resolves.toBeUndefined();
+      },
+    );
     await changed(
       () => storage.chatDelegationSteps.patch("local-step", { durableRunId: "other" }),
       async () => {
