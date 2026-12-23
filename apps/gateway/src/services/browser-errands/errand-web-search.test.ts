@@ -61,6 +61,8 @@ describe("errand web search", () => {
     const read = readErrandSearchResults({
       results: [
         { title: "Bad", url: "javascript:alert(1)" },
+        { title: "Embedded", url: "data:text/plain,hidden" },
+        { title: "Legacy", url: "vbscript:msgbox(1)" },
         { url: "https://untitled.example/", description: "d".repeat(500) },
         null,
         ...many,
@@ -72,7 +74,7 @@ describe("errand web search", () => {
       url: "https://untitled.example/",
       snippet: "d".repeat(240),
     });
-    expect(read.results.some((result) => result.url.startsWith("javascript:"))).toBe(false);
+    for (const result of read.results) expect(["http:", "https:"]).toContain(new URL(result.url).protocol);
     expect(readErrandSearchResults(undefined)).toEqual({ results: [] });
   });
 });

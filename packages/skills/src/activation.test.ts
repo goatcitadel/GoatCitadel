@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LoadedSkill } from "@goatcitadel/contracts";
 import { resolveSkillActivation } from "./activation.js";
+import { stripSkillFileReferences } from "./activation-text.js";
 import { GENERATED_SKILL_ROUTING_HINTS } from "./routing-hints.generated.js";
 
 function skill(name: string, requires: string[] = [], keywords: string[] = []): LoadedSkill {
@@ -18,6 +19,12 @@ function skill(name: string, requires: string[] = [], keywords: string[] = []): 
 }
 
 describe("resolveSkillActivation", () => {
+  it("matches quoted paths in source order even with other quotes inside", () => {
+    const prose = stripSkillFileReferences("Read 'docs/x use deploy \"foo/bar' use audit \"hello\"");
+    expect(prose).not.toContain("use deploy");
+    expect(prose).toContain("use audit");
+  });
+
   it("matches supplied names and qualified IDs regardless of case, preserving empty overrides", () => {
     const skills = [skill("Audit"), { ...skill("Plan"), skillId: "bundled:Plan" }];
     expect(resolveSkillActivation({ text: "", explicitSkills: ["AuDiT", " BUNDLED:PLAN "] }, skills).reasons).toEqual({

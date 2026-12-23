@@ -19,7 +19,7 @@
 // pass its just-created loopback URL to the isolated storage proof. If local
 // PostgreSQL binaries do not exist, the live-PG check FAILS rather than skips.
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -181,7 +181,7 @@ function provisionHermeticPostgres() {
   // Random port: sequential lane runs must never share a port — a lingering
   // postmaster from a previous run would otherwise answer the readiness probe
   // for a cluster whose files are already gone.
-  const port = 54_000 + (randomBytes(2).readUInt16BE(0) % 8_000);
+  const port = randomInt(54_000, 62_000);
   const tool = (name) => path.join(binDir, isWindows ? `${name}.exe` : name);
   const removeDataDir = () => {
     try {

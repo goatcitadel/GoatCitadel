@@ -2051,7 +2051,6 @@ async function executeWorkbenchCommand(
       cwd: options.cwd,
       env: buildWorkbenchChildEnv({ CI: process.env.CI ?? "1", GIT_TERMINAL_PROMPT: "0" }, options.spawnEnvPassthrough),
       windowsHide: true,
-      windowsVerbatimArguments: executable.windowsVerbatimArguments,
       shell: false,
     });
 

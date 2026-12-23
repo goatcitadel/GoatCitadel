@@ -56,5 +56,7 @@ export function describeCoverage(coverage: CoverageReport | undefined): string {
 }
 
 function escapeCell(text: string): string {
-  return text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+  return text
+    .replace(/\r\n?|\n/g, " ")
+    .replace(/\x60[^\x60]*\x60|[\\|]/g, (part) => part.length === 1 ? "\\" + part : part.split("|").join("\\|"));
 }

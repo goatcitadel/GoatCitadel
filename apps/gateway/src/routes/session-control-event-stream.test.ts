@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import rateLimit from "@fastify/rate-limit";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { ConflictError, SESSION_CONTROL_CLIENT_INSTANCE_HEADER } from "@goatcitadel/contracts";
 import { installRouteAccessTracking } from "./route-access.js";
@@ -7,32 +8,6 @@ import { registerSessionControlRoutes } from "./session-control.js";
 const CLIENT_INSTANCE_ID = "client-a";
 
 type Principal = "operator" | "scc" | "anon";
-
-function stampAuth(request: FastifyRequest, principal: Principal): void {
-  const target = request as unknown as {
-    authActorSource: string;
-    authActorId: string;
-    authPrincipalPurpose?: string;
-    authCompanionSessionId?: string;
-    authGrantId?: string;
-  };
-  target.authPrincipalPurpose = undefined;
-  target.authCompanionSessionId = undefined;
-  target.authGrantId = undefined;
-  if (principal === "operator") {
-    target.authActorSource = "token";
-    target.authActorId = "operator:1";
-  } else if (principal === "scc") {
-    target.authActorSource = "companion";
-    target.authActorId = "companion:1";
-    target.authPrincipalPurpose = "session_control_client";
-    target.authCompanionSessionId = "companion-1";
-    target.authGrantId = "grant-1";
-  } else {
-    target.authActorSource = "none";
-    target.authActorId = "anonymous";
-  }
-}
 
 function controlEventRecord(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -71,6 +46,7 @@ async function buildStreamApp(
   principal: Principal,
 ): Promise<{ app: FastifyInstance; address: string }> {
   const app = Fastify();
+  await app.register(rateLimit, { max: 180, timeWindow: "1 minute" });
   installRouteAccessTracking(app);
   app.decorate("gatewayConfig", { assistant: { auth: { mode: "token", allowLoopbackBypass: false } } } as never);
   app.decorate("requireOperatorAuth", async (request: FastifyRequest, reply: FastifyReply) => {
@@ -80,14 +56,12 @@ async function buildStreamApp(
     return reply.code(403).send({ error: "Operator authentication is required." });
   });
   app.decorate("services", { sessionControl: { pageControlEventStream } } as never);
-  app.decorateRequest("authActorSource", "none");
-  app.decorateRequest("authActorId", "anonymous");
-  app.decorateRequest("authPrincipalPurpose", undefined);
-  app.decorateRequest("authCompanionSessionId", undefined);
-  app.decorateRequest("authGrantId", undefined);
-  app.addHook("onRequest", async (request) => {
-    stampAuth(request, principal);
-  });
+  const companion = principal === "scc";
+  app.decorateRequest("authActorSource", companion ? "companion" : principal === "operator" ? "token" : "none");
+  app.decorateRequest("authActorId", companion ? "companion:1" : principal === "operator" ? "operator:1" : "anonymous");
+  app.decorateRequest("authPrincipalPurpose", companion ? "session_control_client" : undefined);
+  app.decorateRequest("authCompanionSessionId", companion ? "companion-1" : undefined);
+  app.decorateRequest("authGrantId", companion ? "grant-1" : undefined);
   registerSessionControlRoutes(app);
   const address = await app.listen({ host: "127.0.0.1", port: 0 });
   return { app, address };

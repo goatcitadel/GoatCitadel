@@ -155,7 +155,7 @@ function escapeDeskQuote(text: string, channel: { key: string; config: Record<st
   const parseMode = channel?.key === "telegram" ? channel.config.parseMode : undefined;
   switch (typeof parseMode === "string" ? parseMode.trim().toLowerCase() : "") {
     case "markdown":
-      return text.replace(/[_*`[]/g, "\\$&");
+      return text.replace(/[_*`[\\]/g, "\\$&");
     case "markdownv2":
       return text.replace(/[_*[\]()~`>#+\-=|{}.!\\]/g, "\\$&");
     case "html":
