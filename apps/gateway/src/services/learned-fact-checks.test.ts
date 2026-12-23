@@ -104,6 +104,12 @@ describe("findOwnWords", () => {
     ["something temporary", "The operator prefers tabs.", "I prefer tabs for now."],
     ["something past", "The operator likes tabs.", "I used to like tabs."],
     ["nothing", "The operator prefers.", "I prefer tabs."],
+    ["another person in the same sentence", "The operator prefers tea.", "I prefer coffee and my wife prefers tea."],
+    ["another person without an and", "The operator prefers tea.", "I know my wife prefers tea."],
+    ["what others prefer", "The operator prefers coffee and tea.", "I prefer coffee and they prefer tea."],
+    ["which of the two was refused", "The operator likes coffee, not tea.", "I like tea, not coffee."],
+    ["a dropped condition", "The operator prefers tabs.", "I prefer tabs, unless it is Python."],
+    ["a dropped detail", "The operator prefers short answers.", "I prefer short answers about cooking."],
   ])("is not fooled by %s", (_label, fact, message) => {
     expect(findOwnWords(fact, said(message))).toBeUndefined();
   });
@@ -131,6 +137,16 @@ describe("findOwnWords", () => {
     expect(findOwnWords("The operator prefers short answers.", said(content))).toBe("m1");
   });
 
+  it.each([
+    ["The operator prefers coffee.", "I prefer coffee and my wife prefers tea."],
+    ["The operator prefers coffee and tea.", "I prefer coffee and tea."],
+    ["The operator uses pnpm, not npm.", "I use pnpm, not npm."],
+    ["The operator wants metric units.", "I want you to always use metric units."],
+    ["The operator likes tea.", "I like tea but my boss likes coffee."],
+  ])("takes the operator's own part: %s / %s", (fact, content) => {
+    expect(findOwnWords(fact, said(content))).toBe("m1");
+  });
+
   it("does not trust a message long enough to have been pasted", () => {
     expect(findOwnWords("The operator prefers tabs.", said(`I prefer tabs. ${"More text. ".repeat(300)}`))).toBe(
       undefined,
@@ -147,6 +163,10 @@ describe("compareFacts", () => {
     ["I prefer tabs over spaces", "I prefer spaces over tabs", "related"],
     ["I prefer short replies", "The operator prefers detailed answers.", "related"],
     ["I prefer tea", "I prefer Python", undefined],
+    ["I prefer short answers in English.", "I prefer short answers in Spanish.", "related"],
+    ["I prefer short answers", "I prefer brief replies in Spanish", "related"],
+    ["I prefer short answers", "I prefer brief replies about cooking", "related"],
+    ["I prefer short answers in bullet points", "I prefer brief replies with bullets", "same"],
   ])("%s / %s: %s", (left, right, expected) => {
     expect(compareFacts(left, right)).toBe(expected);
     expect(compareFacts(right, left)).toBe(expected);

@@ -318,11 +318,12 @@ export interface MemoryLifecycleDependencies {
   ) => Promise<MemoryCorpusSearchResult>;
   readonly learnings?: Pick<
     AsyncStorage["memoryLearnings"],
-    "list" | "get" | "insert" | "supersede" | "findClaim" | "readOperatorSource"
+    "list" | "get" | "insert" | "supersede" | "findClaim" | "readOperatorSource" | "readFactHistory"
   >;
   readonly recallStorage?: Pick<AsyncStorage, "sessions" | "chatSessionMeta" | "chatSessionProjects" | "chatProjects"> &
     Partial<Pick<AsyncStorage, "chatTurnTraces" | "contextManifests">>;
   isLearningRecallEnabled?: () => Promise<boolean>;
+  factsMayAutoSave?: () => Promise<boolean>;
   readonly context: MemoryContextService;
   readonly learned: ChatLearnedMemoryService;
   readonly maintenance: MemoryMaintenanceService;
@@ -3483,25 +3484,13 @@ export class MemoryLifecycleService {
   ): Promise<{ saved: string[]; declined: string[]; complete: boolean }> {
     await this.requireAdminSchema("learnings");
     await this.requireAdminSchema("trace_candidates");
-    const rows = await this.deps.admin.gatewaySql
-      .prepare(
-        `SELECT status, insight FROM memory_learnings
-           WHERE workspace_id = @workspaceId AND status IN ('trusted', 'forgotten')
-         UNION ALL
-         SELECT status, proposed_insight AS insight FROM memory_trace_candidates
-           WHERE workspace_id = @workspaceId AND status = 'rejected' AND COALESCE(actor_id, '') <> @ignored
-         LIMIT @limit`,
-      )
-      .all<{ status: string; insight: string }>({
-        workspaceId: normalizeStructuredWorkspaceId(workspaceId),
-        ignored: options.ignoreRejectionsBy,
-        limit: options.limit + 1,
-      });
-    return {
-      saved: rows.filter((row) => row.status === "trusted").map((row) => row.insight),
-      declined: rows.filter((row) => row.status !== "trusted").map((row) => row.insight),
-      complete: rows.length <= options.limit,
-    };
+    // What can't be compared can't be saved without asking.
+    const { learnings } = this.deps;
+    if (!learnings) return { saved: [], declined: [], complete: false };
+    return await learnings.readFactHistory({
+      workspaceId: normalizeStructuredWorkspaceId(workspaceId),
+      ...options,
+    });
   }
 
   /** For a proposal whose capture deferred its signal, so an open Chat can show the question. */

@@ -54,6 +54,7 @@ beforeEach(() => {
     learnings: store.memoryLearnings,
     recallStorage: store,
     isLearningRecallEnabled: async () => true,
+    factsMayAutoSave: () => service.isOpen(),
     evidence: { createEnvelope: envelopes } as never,
     resolveLearnedMemoryPolicy: async () => ({ allowWrite: true, reason: "allowed" }),
     readTranscriptOrEmpty: async () => [],
@@ -178,6 +179,7 @@ async function reviewed(fact: string, turnIds: string[], extra: Record<string, u
         learningJobId: "blj-1",
         learningReviewSources: turnIds.map((sourceTurnId) => ({ sourceTurnId, sessionId: "chat" })),
         learnedFact: true,
+        autoSave: settings.on,
         ...extra,
       },
     },
@@ -502,10 +504,20 @@ describe("recovery", () => {
     expect(await saved()).toEqual([]);
   });
 
+  it.each(["a restart", "a quick switch"])("leaves alone what was said while it was off, after %s", async (how) => {
+    settings.on = false;
+    await tell("I prefer 24-hour times.");
+    settings.on = true;
+    await (how === "a restart" ? create() : service).recoverPending();
+    expect(await saved()).toEqual([]);
+    await tell("I prefer 24-hour times.");
+    expect(await saved()).toEqual(["I prefer 24-hour times."]);
+  });
+
   it("gives up after three failures", async () => {
     settings.on = false;
     say("I prefer 24-hour times.");
-    await reviewed("The operator prefers 24-hour times.", ["turn-1"]);
+    await reviewed("The operator prefers 24-hour times.", ["turn-1"], { autoSave: true });
     settings.on = true;
     sourcesCurrent = false;
     const now = Date.now();

@@ -643,6 +643,8 @@ export async function prepareAgentChatTurn(
     skipProviderPreparation?: boolean;
     /** Server configuration snapshot for review-only memory writes. */
     naturalMemoryReviewConfigured?: boolean;
+    /** Whether an ordinary fact may save itself, so the model is told what will happen. */
+    factsMayAutoSave?: () => Promise<boolean>;
     /** Exact server-only posture; never accepted from a client request. */
     serverOnlyPosture?: SystemHeartbeatTurnPrepPosture;
   },
@@ -1183,7 +1185,7 @@ export async function prepareAgentChatTurn(
             sourceAuthority: userMessage.sourceAuthority ?? "unknown",
             sourceMessageId: userMessage.messageId,
           },
-          { mayAutoSave: await isFeatureEnabled("learnedMemoryAutoSaveV1Enabled") },
+          { mayAutoSave: (await options?.factsMayAutoSave?.()) === true },
         )
       : undefined;
   const naturalMemoryReviewOnly = Boolean(

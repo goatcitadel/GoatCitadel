@@ -1,5 +1,5 @@
 import { redactSecretText } from "@goatcitadel/contracts";
-import { identifyReviewMemoryProperty, memoryIntentSentences } from "./memory-intent-service.js";
+import { identifyProperties, memoryIntentSentences } from "./memory-intent-service.js";
 
 /**
  * Reads of a fact's own words, used to decide whether it may be saved without asking. They are word lists, not
@@ -99,10 +99,9 @@ function contentWords(text: string): string[] {
 
 const isNegative = (text: string) => (withoutLead(text).match(NEGATION)?.length ?? 0) > 0;
 const topicWords = (text: string) => contentWords(text).filter((word) => !ATTITUDE.has(word));
-const isSubsequence = (part: readonly string[], whole: readonly string[]) => {
-  let at = 0;
-  for (const word of whole) if (word === part[at]) at += 1;
-  return at === part.length;
+const sameWords = (left: readonly string[], right: readonly string[]) => {
+  const [a, b] = [new Set(left), new Set(right)];
+  return a.size === b.size && [...a].every((word) => b.has(word));
 };
 
 /** A pasted page or email is written in the first person too, so a long message proves little. */
@@ -118,9 +117,22 @@ const NOT_A_STATEMENT =
 const NOT_LASTING =
   /\b(?:used\s+to|for\s+now|right\s+now|this\s+(?:time|once|week|month|session|chat|one)|today|tonight|tomorrow|yesterday|just\s+once|at\s+the\s+moment|currently|temporarily|maybe|perhaps|might)\b/iu;
 
+/** A part of such a sentence says more than the operator did. */
+const CONDITIONAL = /\b(?:unless|except|if|when|whenever|while|until|only|depend\w*)\b/iu;
+const CLAUSE_END = /[,;]|\s[-–—]\s|\b(?:and|but|whereas|though|although|yet)\b/iu;
+/** "they prefer" and "you prefer" are not the operator; "I want you to" is. */
+const OTHER_SUBJECT = /\b(?:they|you)\b(?!\s+to\b)/iu;
+
+/** The sentence, and each part of it in which the operator is the subject. */
+function ownStatements(sentence: string): string[] {
+  const parts = CONDITIONAL.test(sentence) ? [] : sentence.split(CLAUSE_END);
+  return [sentence, ...parts].map((part) => withoutLead(part).replace(ASIDE, "")).filter(isAboutOperator);
+}
+
 /**
- * The message in which the operator said this, or undefined. One sentence must hold every word that carries the fact,
- * with the same yes or no and, for a comparison, in the same order.
+ * The message in which the operator said this, or undefined. One sentence, or the operator's own part of one, must
+ * hold the words that carry the fact and no others: a word left over may be a condition or someone else. The yes or
+ * no must match too and, for a comparison or a refusal, the order.
  */
 export function findOwnWords(
   fact: string,
@@ -129,26 +141,39 @@ export function findOwnWords(
   const needed = topicWords(fact).filter((word) => !FILLER.has(word));
   if (!needed.length) return undefined;
   const negative = isNegative(fact);
-  const ordered = ORDERED.test(fact);
+  const says = (statement: string): boolean => {
+    if (isNegative(statement) !== negative || (OTHER_SUBJECT.test(statement) && !OTHER_SUBJECT.test(fact)))
+      return false;
+    const said = topicWords(statement).filter((word) => !FILLER.has(word));
+    return negative || ORDERED.test(fact) || ORDERED.test(statement)
+      ? said.join(" ") === needed.join(" ")
+      : sameWords(said, needed);
+  };
   return messages.find(
     ({ content }) =>
       content.length <= MAX_OWN_MESSAGE &&
       !MAY_HOLD_OTHER_TEXT.test(withoutLead(content)) &&
       memoryIntentSentences(content).some((sentence) => {
         const plain = sentence.replace(/[’‘]/gu, "'");
-        if (
-          NOT_A_STATEMENT.test(withoutLead(plain)) ||
-          NOT_LASTING.test(plain) ||
-          !isAboutOperator(withoutLead(plain).replace(ASIDE, ""))
-        )
-          return false;
-        if (isNegative(plain) !== negative) return false;
-        const saidWords = topicWords(plain);
-        return ordered || ORDERED.test(plain)
-          ? isSubsequence(needed, saidWords)
-          : needed.every((word) => saidWords.includes(word));
+        return !NOT_A_STATEMENT.test(withoutLead(plain)) && !NOT_LASTING.test(plain) && ownStatements(plain).some(says);
       }),
   )?.messageId;
+}
+
+/** Different words for one answer to a known question, such as "short" and "brief". */
+const ANSWER_WORDS = new Set("concise brief short terse detailed thorough long bullet point".split(" "));
+
+/** Whether both answer a known question, and if so whether they say the same in other words. */
+function compareAnswers(left: string, right: string): "same" | "related" | undefined {
+  const [a, b] = [identifyProperties(left), identifyProperties(right)];
+  if (!a.some(({ predicate }) => b.some((other) => other.predicate === predicate))) return undefined;
+  const answers = (hints: typeof a) => hints.map(({ predicate, value }) => `${predicate}=${value}`);
+  const rest = (text: string) => topicWords(text).filter((word) => !FILLER.has(word) && !ANSWER_WORDS.has(word));
+  return sameWords(answers(a), answers(b)) &&
+    sameWords(rest(left), rest(right)) &&
+    isNegative(left) === isNegative(right)
+    ? "same"
+    : "related";
 }
 
 /** `same`: saying it again adds nothing. `related`: about the same thing, so one may contradict the other. */
@@ -160,9 +185,8 @@ export function compareFacts(left: string, right: string): "same" | "related" | 
     // The same words in another order can say the opposite, so that asks.
     return isNegative(left) === isNegative(right) && a.join(" ") === b.join(" ") ? "same" : "related";
   }
-  const [first, second] = [identifyReviewMemoryProperty(left), identifyReviewMemoryProperty(right)];
-  if (first && second && first.predicate === second.predicate)
-    return first.value === second.value && isNegative(left) === isNegative(right) ? "same" : "related";
+  const answers = compareAnswers(left, right);
+  if (answers) return answers;
   return shared && shared / Math.min(setA.size, setB.size) >= 0.5 ? "related" : undefined;
 }
 

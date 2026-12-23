@@ -24,13 +24,14 @@ interface BackgroundLearningQueueRuntimeDeps {
   memory: Pick<MemoryLifecycleService, "prepareMemoryMaintenancePlan" | "proposeTraceMemoryCandidate">;
   skillDrafts: Pick<BackgroundSkillDraftService, "proposeBackgroundSkillDraft">;
   learnedSkills: Pick<LearnedSkillAutoActivationService, "activateProposals">;
-  learnedFacts: Pick<LearnedFactService, "saveCandidates">;
+  learnedFacts: Pick<LearnedFactService, "isOpen" | "saveCandidates">;
   publishRealtime(eventType: "system", source: "memory" | "skills", payload: Record<string, unknown>): Promise<unknown>;
 }
 
 export function createBackgroundLearningQueueRuntime(
   deps: BackgroundLearningQueueRuntimeDeps,
 ): BackgroundLearningQueueService {
+  const { learnedFacts } = deps;
   return new BackgroundLearningQueueService({
     storage: deps.storage,
     backgroundReview: deps.review,
@@ -77,6 +78,7 @@ export function createBackgroundLearningQueueRuntime(
     },
     proposeMemory: async (job, sources, facts) => {
       const ids: string[] = [];
+      const autoSave = await learnedFacts.isOpen();
       for (const fact of facts) {
         const first = sources[0]!;
         const governedMemoryPlan =
@@ -109,7 +111,7 @@ export function createBackgroundLearningQueueRuntime(
               learningReviewSources: sources,
               operatorProfileReviewCandidate: true,
               operatorProfileFactKind: fact.kind,
-              ...(governedMemoryPlan ? { governedMemoryPlan } : { learnedFact: true }),
+              ...(governedMemoryPlan ? { governedMemoryPlan } : { learnedFact: true, autoSave }),
             },
           },
           "background-reviewer",
@@ -133,7 +135,7 @@ export function createBackgroundLearningQueueRuntime(
     },
     publishCommittedProposals: async (input) => {
       // Before the refresh below, so Chat reads each fact's and skill's final state.
-      await deps.learnedFacts.saveCandidates(input.candidateIds, input.workspaceId);
+      await learnedFacts.saveCandidates(input.candidateIds, input.workspaceId);
       await deps.learnedSkills.activateProposals(input.skillProposalIds);
       const signals = input.candidateIds.map((candidateId) =>
         deps.publishRealtime("system", "memory", {

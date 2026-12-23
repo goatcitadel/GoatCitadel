@@ -106,8 +106,6 @@ export class LearnedFactService {
   private readonly settled = new Set<string>();
   private readonly attempts = new Map<string, number>();
   private recoveredAt = Number.NEGATIVE_INFINITY;
-  /** When this was last seen off. What was said until then was said to a Chat that asks. */
-  private closedUntil = Number.NEGATIVE_INFINITY;
 
   public constructor(private readonly deps: LearnedFactDeps) {}
 
@@ -140,20 +138,17 @@ export class LearnedFactService {
 
   /** Finishes what a stopped Gateway left undone. Older proposals are left for the operator. */
   public async recoverPending(now = new Date()): Promise<void> {
-    if (!(await this.isOpen())) {
-      this.closedUntil = now.getTime();
-      return;
-    }
+    if (!(await this.isOpen())) return;
     if (now.getTime() - this.recoveredAt < RECOVERY_INTERVAL_MS) return;
     this.recoveredAt = now.getTime();
-    const since = new Date(Math.max(now.getTime() - RECOVERY_WINDOW_MS, this.closedUntil)).toISOString();
+    const since = new Date(now.getTime() - RECOVERY_WINDOW_MS).toISOString();
     for (const { workspaceId } of await this.deps.storage.workspaces.list("active", SCAN_LIMIT)) {
       const waiting = await this.deps.memory.listTraceMemoryCandidates({
         workspaceId,
         status: "proposed",
         limit: SCAN_LIMIT,
       });
-      for (const { candidateId, createdAt } of waiting.filter(isLearnedFact)) {
+      for (const { candidateId, createdAt } of waiting.filter(mayAutoSave)) {
         if (createdAt < since || this.settled.has(candidateId)) continue;
         const attempts = (this.attempts.get(candidateId) ?? 0) + 1;
         if ((await this.settle(candidateId, workspaceId)) === "failed" && attempts < MAX_ATTEMPTS) {
@@ -255,7 +250,7 @@ export class LearnedFactService {
   private async trySave(candidateId: string, workspaceId: string): Promise<boolean> {
     if (!(await this.isOpen())) return false;
     const candidate = await this.deps.memory.getTraceMemoryCandidate(candidateId, workspaceId);
-    if (candidate.status !== "proposed" || !isLearnedFact(candidate) || !candidate.reviewHash) return false;
+    if (candidate.status !== "proposed" || !mayAutoSave(candidate) || !candidate.reviewHash) return false;
     let { kind } = judge(candidate, await this.readKnown(workspaceId));
     if (kind === "save") {
       const source = await this.readSource(candidate);
@@ -374,7 +369,8 @@ export class LearnedFactService {
     return this.deps.memoryEnabled() && (await this.deps.readFeatureFlags()).memoryLifecycleAdminV1Enabled === true;
   }
 
-  private async isOpen(): Promise<boolean> {
+  /** Whether facts may save themselves right now. */
+  public async isOpen(): Promise<boolean> {
     if (this.deps.deploymentProfile() === "remote_hardened" || !this.deps.memoryEnabled()) return false;
     const flags = await this.deps.readFeatureFlags();
     return (
@@ -385,7 +381,7 @@ export class LearnedFactService {
   }
 }
 
-export function createLearnedFacts(
+export function wireFactSaver(
   config: Pick<GatewayRuntimeConfig, "assistant">,
   storage: LearnedFactDeps["storage"],
   memory: LearnedFactDeps["memory"],
@@ -410,6 +406,10 @@ const isLearnedFact = (candidate: TraceMemoryCandidateRecord) =>
   candidate.authority === "agent_proposed" &&
   !candidate.metadata.governedMemoryPlan &&
   Boolean(candidate.sourceSessionId);
+
+/** Recorded when proposed: a fact told to a Chat that asks stays a question after the setting is switched on. */
+const mayAutoSave = (candidate: TraceMemoryCandidateRecord) =>
+  isLearnedFact(candidate) && candidate.metadata?.autoSave === true;
 
 const isNatural = (candidate: TraceMemoryCandidateRecord) => isNaturalMemoryIntent(candidate.metadata?.memoryIntent);
 

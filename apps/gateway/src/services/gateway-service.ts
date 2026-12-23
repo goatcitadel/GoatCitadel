@@ -128,8 +128,8 @@ import {
   CapabilityScopeResolver,
   isCapabilityAllowed,
   reportCapabilityScopeFault,
+  type EffectiveCapabilitySet,
 } from "./capability-scope-resolver.js";
-import type { EffectiveCapabilitySet } from "./capability-scope-resolver.js";
 import { isOperatorPrivateSession, WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 import { createCapabilityKnowledge } from "./capability-knowledge-runtime.js";
 import {
@@ -534,7 +534,7 @@ import { GatewayTurnRuntime } from "./chat-turn-runtime.js";
 import { ResearchService } from "./research-service.js";
 import { ObsidianVaultService } from "./obsidian-vault-service.js";
 import { SkillImportService, type SkillImportRedirectResult } from "./skill-import-service.js";
-import { createLearnedFacts, type LearnedFactService } from "./learned-fact-service.js";
+import { wireFactSaver, type LearnedFactService } from "./learned-fact-service.js";
 import { LearnedSkillAutoActivationService } from "./learned-skill-auto-activation-service.js";
 import { SkillLearningService } from "./skill-learning-service.js";
 import {
@@ -655,7 +655,6 @@ import {
 } from "./provider-secret-persistence.js";
 import * as onboardingStateService from "./onboarding-state-service.js";
 import * as mcpDiagnosticsService from "./mcp-diagnostics-service.js";
-import type { McpRequesterScopePosture } from "./mcp-diagnostics-service.js";
 import * as mcpServerAdminService from "./mcp-server-admin-service.js";
 import { McpOAuthTokenService } from "./mcp-oauth-token-service.js";
 import {
@@ -3213,6 +3212,7 @@ export class GatewayService {
       validateQueuedLearningCandidate: (candidate) => validateQueuedLearningCandidate(this.storage, candidate),
       recallStorage: this.storage,
       noteRepository: this.storage.memoryNotes,
+      factsMayAutoSave: () => this.learnedFacts.isOpen(),
       isLearningRecallEnabled: async () =>
         config.assistant.memory.enabled && (await this.isFeatureEnabled("memoryLifecycleAdminV1Enabled")),
       context: this.memoryContextService,
@@ -3310,8 +3310,7 @@ export class GatewayService {
         passive ? this.readBackgroundModelWithoutProbe() : this.getBackgroundJobModelDefaults(),
       isReplayScratchSession: (sessionId) => this.isReplayScratchSession(sessionId),
     });
-    const readLearningFlags = () => this.readFeatureFlags();
-    this.learnedFacts = createLearnedFacts(config, this.storage, this.memoryLifecycleService, readLearningFlags);
+    this.learnedFacts = wireFactSaver(config, this.storage, this.memoryLifecycleService, () => this.readFeatureFlags());
     this.backgroundLearningQueueService = createBackgroundLearningQueueRuntime({
       storage: this.storage,
       review: this.backgroundReviewService,
@@ -7605,6 +7604,7 @@ export class GatewayService {
     return chatTurnPrepService.prepareAgentChatTurn(this, sessionId, input, {
       ...options,
       naturalMemoryReviewConfigured: this.config.assistant.memory.enabled,
+      factsMayAutoSave: () => this.learnedFacts.isOpen(),
     });
   }
 
@@ -11277,7 +11277,7 @@ export class GatewayService {
    * never an endpoint, header, URL component, actor/channel identifier,
    * resolver cause text, or secret-derived hash.
    */
-  public async listMcpRequesterScopePostures(): Promise<McpRequesterScopePosture[]> {
+  public async listMcpRequesterScopePostures(): Promise<mcpDiagnosticsService.McpRequesterScopePosture[]> {
     const servers = await this.readMcpServers();
     return mcpDiagnosticsService.listMcpRequesterScopePostures({
       listMcpServers: () => servers,

@@ -137,7 +137,7 @@ function identifyProperty(content: string): PropertyHint | undefined {
 }
 
 /** Every known question the words answer, the most telling first. */
-function identifyProperties(content: string): PropertyHint[] {
+export function identifyProperties(content: string): PropertyHint[] {
   const hints: PropertyHint[] = [];
   const add = (predicate: string, value: string) =>
     hints.push({ subject: "operator", predicate, cardinality: "scalar", value });
