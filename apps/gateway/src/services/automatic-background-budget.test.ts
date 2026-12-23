@@ -3,6 +3,7 @@ import type { ModelUsageEventRecord } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { AutomaticBackgroundBudget, estimateAutomaticDispatchUsd } from "./automatic-background-budget.js";
 import type { LlmDispatchGuard, LlmDispatchGuardInput } from "./llm-dispatch-guard.js";
+import { resolveModelPricingLineage } from "./llm-pricing.js";
 
 function dispatch(usageEventId: string): LlmDispatchGuardInput {
   return {
@@ -73,6 +74,8 @@ function fixture() {
       };
       await budget.run(operation, authorize);
     },
+    record: (record: Partial<ModelUsageEventRecord> & { eventId: string }) =>
+      records.set(record.eventId, record as ModelUsageEventRecord),
     settle: (eventId: string, costUsd: number) =>
       records.set(eventId, {
         eventId,
@@ -82,6 +85,95 @@ function fixture() {
       } as ModelUsageEventRecord),
   };
 }
+
+function subscriptionDispatch(usageEventId: string, route: Partial<LlmDispatchGuardInput["route"]> = {}) {
+  const base = dispatch(usageEventId);
+  return {
+    ...base,
+    // ChatGPT sign-in rejects an output limit, so none is ever sent.
+    effectiveOutputTokenCap: undefined,
+    route: {
+      ...base.route,
+      providerId: "openai-codex",
+      modelId: "gpt-6-sol",
+      credential: { credentialType: "oauth", credentialSource: "oauth", usagePool: "subscription" },
+      pricing: undefined,
+      ...route,
+    },
+  } satisfies LlmDispatchGuardInput;
+}
+const apiPrice = resolveModelPricingLineage("openai", "gpt-6-sol")!;
+const atApiPrice = (inputTokens: number, outputTokens: number) =>
+  (inputTokens * apiPrice.inputRateUsdPerMillion + outputTokens * apiPrice.outputRateUsdPerMillion) / 1_000_000;
+
+describe("subscription calls in the automatic allowance", () => {
+  const run = async (f: ReturnType<typeof fixture>, input: LlmDispatchGuardInput, after?: () => void) => {
+    const operation = async () => {
+      await f.guardFor(operation)(input);
+      after?.();
+    };
+    await f.budget.run(operation, undefined, undefined, { meterSubscriptions: true });
+  };
+
+  it("reserves at the matching API price, then keeps only what the tokens used are worth", async () => {
+    const f = fixture();
+    await run(f, subscriptionDispatch("held"));
+    expect((await f.budget.snapshot()).reservedUsd).toBeCloseTo(atApiPrice(12_000, 4_000), 10);
+    f.record({
+      eventId: "held",
+      transportStatus: "accepted",
+      terminalOutcome: "succeeded",
+      usagePool: "subscription",
+      effectiveProviderId: "openai-codex",
+      dispatchedModelId: "gpt-6-sol",
+      inputTokens: 2_000,
+      outputTokens: 300,
+    });
+    const settled = await f.budget.snapshot();
+    expect(settled).toMatchObject({ reservedUsd: 0, pendingCount: 0 });
+    expect(settled.spentUsd).toBeCloseTo(atApiPrice(2_000, 300), 10);
+  });
+
+  it.each([
+    ["failed_before_usage", 0],
+    ["cancelled", 1],
+  ] as const)("after a %s call, still holds %i reservation(s)", async (terminalOutcome, pendingCount) => {
+    const f = fixture();
+    await run(f, subscriptionDispatch("ended"));
+    f.record({ eventId: "ended", transportStatus: "accepted", terminalOutcome, usagePool: "subscription" });
+    expect(await f.budget.snapshot()).toMatchObject({ pendingCount, spentUsd: 0 });
+  });
+
+  it("stops at the daily allowance", async () => {
+    const f = fixture();
+    const calls = Array.from({ length: 40 }, (_, index) => run(f, subscriptionDispatch(`call-${index}`)));
+    const results = await Promise.allSettled(calls);
+    expect(results).toContainEqual({
+      status: "rejected",
+      reason: expect.objectContaining({ reason: "background_budget_exhausted" }),
+    });
+    expect((await f.budget.snapshot()).reservedUsd).toBeLessThanOrEqual(0.25);
+  });
+
+  it("keeps refusing subscriptions for work that did not ask to meter them", async () => {
+    const f = fixture();
+    const operation = async () => {
+      await f.guardFor(operation)(subscriptionDispatch("heartbeat"));
+    };
+    await expect(f.budget.run(operation)).rejects.toMatchObject({ reason: "pricing_unavailable" });
+  });
+
+  it("refuses a subscription model with no listed API price, and an API key borrowing the price", async () => {
+    const f = fixture();
+    await expect(run(f, subscriptionDispatch("unlisted", { modelId: "unlisted" }))).rejects.toMatchObject({
+      reason: "pricing_unavailable",
+    });
+    const apiKey = { credentialType: "api_key", credentialSource: "env", usagePool: "standard" } as const;
+    await expect(run(f, subscriptionDispatch("api-key", { credential: apiKey }))).rejects.toMatchObject({
+      reason: "pricing_unavailable",
+    });
+  });
+});
 
 describe("automatic background dispatch budget", () => {
   it("reserves only automatic spend against its cap even after foreground usage", async () => {

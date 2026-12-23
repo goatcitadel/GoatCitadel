@@ -474,7 +474,7 @@ export class BackgroundLearningJobRepository {
     if (!operationId || operationId.length > 500) throw new ValidationError({ message: "Invalid learning operation." });
     const rows = this.db
       .prepare(
-        `SELECT transport_status,dispatch_reconciliation,terminal_outcome,input_tokens,output_tokens,cost_usd FROM model_usage_events WHERE operation_id = ? ORDER BY started_at LIMIT 65`,
+        `SELECT transport_status,dispatch_reconciliation,terminal_outcome,input_tokens,output_tokens,cost_usd,usage_pool FROM model_usage_events WHERE operation_id = ? ORDER BY started_at LIMIT 65`,
       )
       .all<DispatchedUsageRow & { dispatch_reconciliation: string | null }>(operationId);
     if (rows.length > 64) return "unknown";
@@ -583,11 +583,15 @@ interface DispatchedUsageRow {
   input_tokens: number | null;
   output_tokens: number | null;
   cost_usd: number | null;
+  usage_pool: string;
 }
 /** Zero-cost (local) providers record cost 0 on every terminal attempt, so a
- * local provider error lands as failed_after_usage with no tokens. */
+ * local provider error lands as failed_after_usage with no tokens. A
+ * subscription never bills per call, so once its call ends nothing is left to
+ * reconcile: an answer is complete, and anything else counts as a failed try. */
 function classifyDispatchedUsage(row: DispatchedUsageRow): "complete" | "no_usage" | "unknown" {
   if (row.transport_status !== "accepted" || row.terminal_outcome === "in_flight") return "unknown";
+  if (row.usage_pool === "subscription") return row.terminal_outcome === "succeeded" ? "complete" : "no_usage";
   if (row.input_tokens !== null && row.output_tokens !== null && row.cost_usd !== null) return "complete";
   if (row.terminal_outcome === "failed_before_usage" && row.input_tokens === null && row.output_tokens === null)
     return "no_usage";

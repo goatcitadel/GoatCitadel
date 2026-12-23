@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { estimateBackgroundReviewReservation } from "./background-review-service.js";
 import {
   BackgroundLearningReadinessRuntime,
   learningCanWait,
@@ -136,6 +137,9 @@ function runtime(input: {
 }
 const LOCAL = { providerId: "llamacpp", model: "local" };
 const PRICED = { providerId: "openai", model: "gpt-4.1-mini" };
+const CHATGPT = { providerId: "openai-codex", model: "gpt-6-sol" };
+const CLAUDE = { providerId: "claude-code", model: "claude-sonnet-5-5" };
+const CLAUDE_CLI = { providerId: "claude-code-cli", model: "claude-opus-5-5" };
 const chat = { workspaceId: "A", sessionId: "s" };
 
 it.each([
@@ -146,6 +150,49 @@ it.each([
     budget: { state: "ready" },
     canExtractMemory: true,
     canDraftSkill: true,
+  });
+});
+it.each([
+  ["ChatGPT", CHATGPT],
+  ["Claude", CLAUDE],
+  ["Claude Code CLI", CLAUDE_CLI],
+])("learns on a %s subscription inside the same daily allowance", async (_label, model) => {
+  expect(await runtime({ model }).resolve(chat)).toMatchObject({ budget: { state: "ready" }, canExtractMemory: true });
+  const usedUp = await runtime({ model, allowance: { limitUsd: 0.25, spentUsd: 0.25 } }).resolve(chat);
+  expect(usedUp.budget).toEqual({ state: "blocked", reasonCode: "background_budget_exhausted" });
+  expect(learningCanWait(usedUp)).toBe(true);
+});
+it("is ready only when the largest review would also pass the allowance check", async () => {
+  const largest = ["memory", "skill"].map((stage) => {
+    const review = estimateBackgroundReviewReservation({
+      stage: stage as "memory" | "skill",
+      userText: "\u4e00".repeat(20_000),
+      assistantText: "",
+      ...CLAUDE,
+      dailyCostCeilingUsd: 50,
+    })!;
+    expect(review.reservedCostUsd).toBe(0);
+    return review.allowanceUsd;
+  });
+  const short = estimateBackgroundReviewReservation({
+    stage: "memory",
+    userText: "",
+    assistantText: "",
+    ...CLAUDE,
+    dailyCostCeilingUsd: 50,
+  })!;
+  expect(short.allowanceUsd).toBe(Math.max(...largest));
+  // 8,000 characters of three bytes each, plus the output allowance.
+  expect(short.allowanceUsd).toBeGreaterThan((24_000 * 2 + 4_000 * 10) / 1_000_000);
+  const left = short.allowanceUsd - 0.001;
+  const blocked = await runtime({ model: CLAUDE, allowance: { limitUsd: 0.25, spentUsd: 0.25 - left } }).resolve(chat);
+  expect(blocked.budget).toEqual({ state: "blocked", reasonCode: "background_budget_exhausted" });
+});
+it("still refuses a subscription model with no listed API price", async () => {
+  const unlisted = { providerId: "claude-code", model: "claude-unlisted" };
+  expect((await runtime({ model: unlisted }).resolve(chat)).budget).toEqual({
+    state: "blocked",
+    reasonCode: "pricing_unavailable",
   });
 });
 it("still needs known token use for the chat's own token limit", async () => {
