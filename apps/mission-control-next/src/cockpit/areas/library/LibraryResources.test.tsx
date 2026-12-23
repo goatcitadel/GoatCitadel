@@ -63,7 +63,8 @@ describe("Library resource inspection lifecycle", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("Visible file"));
     expect(api.preview).not.toHaveBeenCalled();
     expect(button("Create from template")).toBeDefined();
-    expect(button("Review upload")).toBeDefined();
+    expect(button("Upload text file")).toBeDefined();
+    expect(button("Review upload")).toBeUndefined();
     expect(container.querySelector('a[href*="shell=classic"]')).toBeNull();
     await act(async () => button("Inspect").click());
     expect(container.textContent).toContain("Visible content");

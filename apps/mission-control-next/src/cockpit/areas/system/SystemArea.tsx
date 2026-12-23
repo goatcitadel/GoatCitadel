@@ -1,3 +1,4 @@
+import type { ComponentType } from "react";
 import { HealthOverview } from "./HealthOverview";
 import { SystemRuntime } from "./SystemRuntime";
 import { SpendOverview } from "./SpendOverview";
@@ -13,53 +14,47 @@ import { SystemImprovement } from "./SystemImprovement";
 import { SystemRepairs } from "./SystemRepairs";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { AreaTabsProvider } from "../../ui/AreaHeader";
-import { SYSTEM_VIEWS as VIEWS } from "./system-views";
+import { SYSTEM_TABS, systemViewFor, type SystemViewId } from "./system-views";
 
-const TABS = VIEWS.map((item) => ({ id: item.id, label: item.label, href: item.path }));
+const TABS = SYSTEM_TABS.map((item) => ({ id: item.id, label: item.label, href: item.path }));
+
+const PAGES: Readonly<Record<SystemViewId, ComponentType>> = {
+  health: HealthOverview,
+  runtime: SystemRuntime,
+  repairs: SystemRepairs,
+  dashboards: SystemDashboards,
+  activity: SystemActivity,
+  sessions: SystemSessions,
+  "browser-sessions": SystemBrowserSessions,
+  spend: SpendOverview,
+  diagnostics: SystemDiagnostics,
+  quality: SystemQuality,
+  workers: SystemWorkers,
+};
 
 export function SystemArea() {
   const { rest, navigate } = useCockpitRoute();
-  // The experimental Improvement page is reachable by direct link.
-  const view = rest[0] === "improvement" ? rest[0] : (VIEWS.find((item) => item.id === rest[0])?.id ?? "health");
+  // The experimental Improvement page is reachable by direct link and belongs to no tab.
+  const improvement = rest[0] === "improvement";
+  const view = systemViewFor(rest);
+  const Page = improvement
+    ? SystemImprovement
+    : view.id === "spend" && rest[1] === "details"
+      ? SpendDetails
+      : PAGES[view.id];
+  // A saved board already leads back to Dashboards.
+  const savedBoard = view.id === "dashboards" && rest.length > 1;
+  const parent =
+    improvement || savedBoard || view.id === view.tab ? undefined : TABS.find((tab) => tab.id === view.tab);
   return (
     <AreaTabsProvider
       label="System views"
       tabs={TABS}
-      current={view === "runtime" && rest[1] === "diagnostics" ? "diagnostics" : view}
+      current={improvement ? "improvement" : view.tab}
+      parent={parent}
       navigate={(href) => navigate(href)}
     >
-      {view === "spend" ? (
-        rest[1] === "details" ? (
-          <SpendDetails />
-        ) : (
-          <SpendOverview />
-        )
-      ) : view === "quality" ? (
-        <SystemQuality />
-      ) : view === "diagnostics" ? (
-        <SystemDiagnostics />
-      ) : view === "activity" ? (
-        <SystemActivity />
-      ) : view === "sessions" ? (
-        <SystemSessions />
-      ) : view === "dashboards" ? (
-        <SystemDashboards />
-      ) : view === "browser-sessions" ? (
-        <SystemBrowserSessions />
-      ) : view === "improvement" ? (
-        <SystemImprovement />
-      ) : view === "repairs" ? (
-        <SystemRepairs />
-      ) : view === "runtime" && rest[1] === "diagnostics" ? (
-        // Runtime diagnostics folded into System › Diagnostics; old bookmarks keep working.
-        <SystemDiagnostics />
-      ) : view === "runtime" && rest[1] === "workers" ? (
-        <SystemWorkers />
-      ) : view === "runtime" ? (
-        <SystemRuntime />
-      ) : (
-        <HealthOverview />
-      )}
+      <Page />
     </AreaTabsProvider>
   );
 }

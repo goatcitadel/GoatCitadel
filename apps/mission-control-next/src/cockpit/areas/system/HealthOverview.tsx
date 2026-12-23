@@ -1,5 +1,7 @@
 import { SystemOwnerLink } from "./SystemOwnerLink";
 import { HealthBackupAction } from "./HealthBackupAction";
+import { BACKUP_RECORDS_KEY, BackupRecords } from "./BackupRecords";
+import { RelatedSystemPages } from "./RelatedSystemPages";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import {
@@ -96,10 +98,7 @@ function HealthCard({
       </div>
       <p className="mt-1 text-sm leading-relaxed text-fg-secondary">{check.detail}</p>
       {check.lastKnown ? <p className="mt-1 text-xs text-fg-muted">{check.lastKnown}</p> : null}
-      <SystemOwnerLink
-        href={check.id === "remote_workers" ? "/system/runtime/workers" : check.inspectPath}
-        scope={[workspaceId, check.id]}
-      >
+      <SystemOwnerLink href={check.inspectPath} scope={[workspaceId, check.id]}>
         Review {check.title.toLowerCase()}
       </SystemOwnerLink>
       {check.id === "remote_workers" ? (
@@ -229,6 +228,7 @@ export function HealthOverview() {
                       Promise.all([
                         client.invalidateQueries({ queryKey: queryKeys.healthAll() }),
                         client.invalidateQueries({ queryKey: queryKeys.inboxAll() }),
+                        client.invalidateQueries({ queryKey: BACKUP_RECORDS_KEY }),
                       ])
                     }
                   />
@@ -238,6 +238,15 @@ export function HealthOverview() {
           </Section>
         </>
       ) : null}
+      <RelatedSystemPages
+        tab="health"
+        workspaceId={workspaceId}
+        states={{
+          runtime:
+            checks.find((check) => check.id === "models")?.status.label ?? (health.isPending ? "Checking…" : "Unknown"),
+        }}
+      />
+      <BackupRecords />
     </section>
   );
 }

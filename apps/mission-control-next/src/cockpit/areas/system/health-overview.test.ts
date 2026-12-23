@@ -4,7 +4,7 @@ import type { HealthSummaryResponse } from "@goatcitadel/mission-control-shared/
 import { backupTrustFromInbox } from "./backup-trust";
 import {
   BACKUP_INSPECT_PATH,
-  RUNTIME_INSPECT_PATH,
+  SERVER_INSPECT_PATH,
   backupHealthCheck,
   deriveHealthChecks,
   describeRuntimeService,
@@ -150,11 +150,11 @@ describe("system health checks", () => {
     expect(pending?.status).toEqual({ label: "Not verified yet", tone: "neutral" });
   });
 
-  it("opens the native runtime controls and the real backup record tab", () => {
-    expect(RUNTIME_INSPECT_PATH).toBe("/system/runtime");
-    expect(BACKUP_INSPECT_PATH).toBe("/system/runtime#ops-runtime-backups");
+  it("opens the server details and the real backup record tab", () => {
+    expect(SERVER_INSPECT_PATH).toBe("/system/diagnostics#runtime-server");
+    expect(BACKUP_INSPECT_PATH).toBe("/system#ops-runtime-backups");
     for (const check of deriveHealthChecks(healthy, "verified"))
-      expect(check.inspectPath).toBe(check.id === "backups" ? BACKUP_INSPECT_PATH : RUNTIME_INSPECT_PATH);
+      expect(check.inspectPath).toBe(check.id === "backups" ? BACKUP_INSPECT_PATH : SERVER_INSPECT_PATH);
   });
 
   it("reads backup verification from the Inbox projection", () => {

@@ -33,7 +33,7 @@ describe("search entries", () => {
   });
   it("says that restoring a backup is an offline step", () => {
     expect(STATIC_SEARCH_ENTRIES.find((entry) => entry.label === "Restore a backup")).toMatchObject({
-      href: "/system/runtime#ops-runtime-backups",
+      href: "/system#ops-runtime-backups",
       note: expect.stringContaining("offline step you run yourself"),
     });
   });

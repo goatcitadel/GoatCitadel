@@ -19,10 +19,12 @@ export function assertLibraryResourceOwnerAgreement(kind, items, workspaceId, ex
   return item;
 }
 
-const LIBRARY_INSPECTION_SECTIONS={memory:"Memory",notes:"Notes",files:"Files",artifacts:"Artifacts"};
+/** The tab each kind sits under. Files shows notes and artifacts too, through its Show select. */
+const LIBRARY_INSPECTION_TABS={memory:"memory",files:"files",notes:"files",artifacts:"files"};
+const LIBRARY_TAB_LABELS={memory:"Memory",files:"Files"};
 export async function navigateLibraryResourceSection(page,kind,expectedScope) {
-  assert.ok(Object.hasOwn(LIBRARY_INSPECTION_SECTIONS,kind),"Unknown Library inspection owner");
-  const href=`/library/${kind}?shell=cockpit`,before=await page.evaluate(()=>performance.timeOrigin),origin=new URL(page.url()).origin;
+  assert.ok(Object.hasOwn(LIBRARY_INSPECTION_TABS,kind),"Unknown Library inspection owner");
+  const tab=LIBRARY_INSPECTION_TABS[kind],href=`/library/${tab}?shell=cockpit`,before=await page.evaluate(()=>performance.timeOrigin),origin=new URL(page.url()).origin;
   const navigation=page.getByRole("navigation",{name:"Library sections",exact:true});
   await navigation.waitFor({state:"visible",timeout:30000});
   assert.equal(await navigation.count(),1,"Library sections owner is missing or ambiguous");
@@ -33,10 +35,17 @@ export async function navigateLibraryResourceSection(page,kind,expectedScope) {
     assert.equal(await option.count(),1,"Exact Library picker destination is missing or duplicated");
     assert.equal(await option.getAttribute("value"),href);await picker.selectOption(href);
   }else{
-    const link=navigation.getByRole("link",{name:LIBRARY_INSPECTION_SECTIONS[kind],exact:true});
+    const link=navigation.getByRole("link",{name:LIBRARY_TAB_LABELS[tab],exact:true});
     assert.equal(await link.count(),1,"Exact Library link is missing or duplicated");assert.equal(await link.getAttribute("href"),href);await link.click();
   }
-  await page.waitForURL(url=>url.origin===origin&&url.pathname===`/library/${kind}`&&url.searchParams.get("shell")==="cockpit");
+  const arrived=section=>page.waitForURL(url=>url.origin===origin&&url.pathname===`/library/${section}`&&url.searchParams.get("shell")==="cockpit");
+  await arrived(tab);
+  if(kind!==tab){
+    const show=page.getByRole("combobox",{name:"Show",exact:true});
+    await show.waitFor({state:"visible",timeout:30000});
+    assert.equal(await show.count(),1,"The Show choice is missing or ambiguous");
+    await show.selectOption(kind);await arrived(kind);
+  }
   assert.equal(await page.evaluate(()=>performance.timeOrigin),before,"Library selection replaced the document");
   const scope=await page.evaluate(()=>({workspaceId:window.localStorage.getItem("goatcitadel.ui.workspace_id.v1"),citadelId:window.localStorage.getItem("goatcitadel.ui.citadel_id.v1")}));
   assert.deepEqual(scope,expectedScope,"Library selection changed active scope");
@@ -131,7 +140,7 @@ export async function runCockpitLibraryResourcesProof({ context, browser, stack,
           const inspect = section.getByRole("button", { name: editable?`Open ${entry.title}`:`Inspect ${entry.title.slice(0, 300)}`, exact: true });
           await inspect.waitFor({ timeout: 30_000 });
           assert.equal(await inspect.count(),1,"Library inspection control is ambiguous");
-          if (entry.kind === "files") await section.getByText("Installation shared files. Workspace selection does not change this file root.", { exact: true }).waitFor();
+          if (entry.kind === "files") await section.getByText("Files, artifacts, notes and scripts. Shared files are the same in every workspace.", { exact: true }).waitFor();
           if (entry.kind === "artifacts") assert.equal(reads.filter((url) => new URL(url).pathname === `/api/v1/chat/generated-artifacts/${encodeURIComponent(entry.id)}`).length, 0);
           if (entry.kind === "files") assert.equal(reads.filter((url) => new URL(url).pathname === "/api/v1/files/download").length, 0);
           const artifactResponse = entry.kind === "artifacts" ? page.waitForResponse((response) =>

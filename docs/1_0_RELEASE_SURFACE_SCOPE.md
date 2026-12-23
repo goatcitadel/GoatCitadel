@@ -33,7 +33,8 @@ The Cockpit router owns path resolution. The launch registry anchors these statu
 | `/capabilities/connectors` | `ship` | Review connector availability and open its setup path or blocked explanation. |
 | `/capabilities/connectors/advanced` | `ship` | Open the supported MCP, integration and web search editors. |
 | `/capabilities/tools` | `ship` | Search the tool catalog and inspect or change tool groups through Gateway policy. |
-| `/library` | `ship` | Inspect capability candidates, provenance and mesh availability. |
+| `/library` | `ship` | Open Library on Files. An address with catalog filters opens Suggested skills and tools. |
+| `/library/shared` | `ship` | Inspect capability candidates, provenance and mesh availability. |
 | `/library/memory` | `ship` | Inspect and manage workspace memory through its saved records. |
 | `/library/notes` | `ship` | Browse and edit workspace notes. |
 | `/library/files` | `ship` | Browse the installation’s shared files. Switching workspaces does not change this root. |
@@ -52,7 +53,7 @@ The Cockpit router owns path resolution. The launch registry anchors these statu
 | `/library/citadel-vault` | `experimental` | Storing and revealing secrets are disabled while the production Vault key is held. Metadata and removal of existing records remain governed. |
 | `/scripts` | `ship` | Review workspace-scoped recorded files and artifacts, open read-only previews or the original record, and manage inert retention labels. |
 | `/system` | `ship` | Inspect health and follow checks to their details. |
-| `/system/runtime` | `ship` | Inspect services, runtime settings and backups. |
+| `/system/runtime` | `ship` | Inspect local models, integrations and measured performance. |
 | `/system/runtime/workers` | `experimental` | Inspect the explicit live-data hold for remote workers. |
 | `/system/spend` | `ship` | Inspect spend and supporting evidence. |
 | `/system/spend/details` | `ship` | Change the time window and inspect spend entries. |

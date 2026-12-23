@@ -115,6 +115,15 @@ describe("shell preference", () => {
     expect(classicFallbackPath("/chat/projects/%E0%A4%A")).toBe("/projects");
   });
 
+  it.each([
+    ["/library/shared", "all"],
+    ["/library/shared?status=available", "available"],
+  ])("opens %s on Classic's capability list without replacing a chosen filter", (path, status) => {
+    const target = new URL(buildShellSwitchUrl(`http://localhost${path}`, "classic"));
+    expect(target.pathname).toBe("/library");
+    expect(target.searchParams.getAll("status")).toEqual([status]);
+  });
+
   it("keeps the browser-session view and record through Classic rollback", () => {
     const target = new URL(
       buildShellSwitchUrl("http://localhost/system/browser-sessions?sessionId=s1#grants", "classic"),

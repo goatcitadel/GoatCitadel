@@ -12,6 +12,8 @@ vi.mock("@goatcitadel/mission-control-shared/api/scripts", () => ({
   fetchScriptPreview: vi.fn(),
   updateScriptRetention: vi.fn(),
 }));
+const settings = vi.hoisted(() => ({ fetchSettings: vi.fn() }));
+vi.mock("@goatcitadel/mission-control-shared/api/client", () => settings);
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({ activeWorkspaceId: "one", activeCitadelId: "personal" }),
 }));
@@ -27,6 +29,7 @@ let accessIdentity: string;
 
 beforeEach(() => {
   accessIdentity = "access";
+  settings.fetchSettings.mockReset().mockResolvedValue({ auth: { mode: "token" } });
   vi.mocked(fetchScripts).mockReset();
   vi.mocked(fetchScriptPreview).mockReset();
   host = document.body.appendChild(document.createElement("div"));
@@ -139,9 +142,20 @@ it("links an initial permission error to Settings › Access without offering Re
   await vi.waitFor(() => expect(host.querySelector("h2")?.textContent).toBe("Scripts needs operator access"));
   const access = host.querySelector('a[href^="/settings/access"]');
   expect(access?.textContent).toBe("Open Settings › Access");
-  expect(host.textContent).toContain("You don't have permission to do that.");
+  expect(host.textContent).toContain("Open GoatCitadel on the computer that runs it");
   expect(host.textContent).not.toContain("Refresh");
   expect(findButton("Try again")).toBeUndefined();
+});
+
+it("says to turn sign-in on when it is off, without the raw refusal", async () => {
+  settings.fetchSettings.mockResolvedValue({ auth: { mode: "none" } });
+  vi.mocked(fetchScripts).mockRejectedValue(apiError(403));
+  render();
+  await vi.waitFor(() => expect(host.querySelector("h2")?.textContent).toBe("Scripts needs sign-in"));
+  expect(host.querySelector('a[href^="/settings/access"]')?.textContent).toBe("Open Settings › Access");
+  expect(host.textContent).not.toMatch(/403|permission/);
+  // The way back to the other kinds stays.
+  expect(host.querySelector("select")?.value).toBe("scripts");
 });
 
 it("offers a working retry after an initial server error", async () => {
@@ -154,7 +168,7 @@ it("offers a working retry after an initial server error", async () => {
   await vi.waitFor(() => expect(host.querySelector("h2")?.textContent).toBe("No scripts yet"));
   expect(host.querySelector('a[href^="/chat"]')?.textContent).toBe("Open Chat");
   expect(host.textContent).not.toContain("Temporary items");
-  expect(host.querySelector("select")).toBeNull();
+  expect(host.querySelectorAll("select")).toHaveLength(1);
 });
 
 it("clears the script search and both filters without reloading", async () => {
@@ -176,7 +190,7 @@ it("clears the script search and both filters without reloading", async () => {
   render();
   await vi.waitFor(() => expect(host.textContent).toContain("Example script"));
   const input = host.querySelector<HTMLInputElement>('input[type="search"]')!;
-  const selects = [...host.querySelectorAll("select")];
+  const selects = [...host.querySelectorAll<HTMLSelectElement>("select[aria-label]")];
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "absent");
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -205,7 +219,7 @@ it.each([401, 403])("withholds cached scripts and filters after Refresh returns 
   });
   expect(findButton("Clear filters")).toBeDefined();
   act(() => findButton("Refresh")!.click());
-  await vi.waitFor(() => expect(host.textContent).toMatch(/permission|credentials/));
+  await vi.waitFor(() => expect(host.textContent).toMatch(/operator access|credentials/));
   expect(host.textContent).not.toMatch(/Showing the last loaded list|Protected|Clear filters|No matching scripts/);
   expect(host.querySelector('input[type="search"]')).toBeNull();
   if (status === 403) expect(host.querySelector('a[href^="/settings/access"]')).not.toBeNull();

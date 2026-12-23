@@ -16,7 +16,7 @@ vi.mock("./CapabilityCatalog", async () => {
   return {
     CapabilityCatalog: ({ footer }: { footer?: ReactNode | ((search: string) => ReactNode) }) => (
       <div>
-        <AreaHeader title="Candidates and mesh" />
+        <AreaHeader title="Suggested skills and tools" />
         Capability directory
         {typeof footer === "function" ? footer("") : footer}
       </div>
@@ -53,6 +53,28 @@ vi.mock("./LibraryResources", async () => {
       <div>
         <AreaHeader title="Resources" />
         {kind} in {workspaceId}
+      </div>
+    ),
+  };
+});
+vi.mock("../scripts/ScriptsArea", async () => {
+  const AreaHeader = await areaHeader();
+  return {
+    ScriptsArea: () => (
+      <div>
+        <AreaHeader title="Scripts" />
+        scripts page
+      </div>
+    ),
+  };
+});
+vi.mock("./LibraryAgentsWorkspace", async () => {
+  const AreaHeader = await areaHeader();
+  return {
+    LibraryAgentsWorkspace: ({ workspaceId }: { workspaceId: string }) => (
+      <div>
+        <AreaHeader title="Agents" />
+        agents in {workspaceId}
       </div>
     ),
   };
@@ -137,26 +159,54 @@ async function navigate(path: string) {
   });
 }
 describe("native Library prompt packs", () => {
-  it("opens the prompt-pack workbench as a native Library section", async () => {
+  it("opens the prompt-pack workbench by its address, without a tab", async () => {
     await navigate("/library/prompt-packs?shell=cockpit");
     expect(container.textContent).toContain("prompt packs in scoped-workspace");
     expect(container.textContent).not.toContain("Capability directory");
-    const tab = container.querySelector('[aria-current="page"]');
-    expect(tab?.textContent).toBe("Prompt packs");
+    expect(container.querySelector('[aria-current="page"]')).toBeNull();
   });
-  it("names every section tab with the label its page heading uses", async () => {
-    await navigate("/library?shell=cockpit");
-    const tabs = [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Library sections"] a')];
-    expect(tabs.length).toBeGreaterThan(0);
-    expect(tabs[0]?.textContent).toBe("Files");
-    expect(tabs.at(-1)?.textContent).toBe("Candidates and mesh");
-    expect(LIBRARY_SECTION_LABELS.capabilities).toBe("Candidates and mesh");
-    for (const tab of tabs) {
-      const section = (new URL(tab.href, "http://cockpit.invalid").pathname.split("/")[2] ??
-        "capabilities") as keyof typeof LIBRARY_SECTION_LABELS;
-      expect(tab.textContent).toBe(LIBRARY_SECTION_LABELS[section]);
-    }
-  });
+});
+
+const tabs = () => [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Library sections"] a')];
+
+it("shows exactly five tabs, named as their pages are", async () => {
+  await navigate("/library/files?shell=cockpit");
+  expect(tabs().map((tab) => tab.textContent)).toEqual(["Files", "Memory", "Knowledge", "Agents", "Mail"]);
+  for (const tab of tabs()) {
+    const section = new URL(tab.href).pathname.split("/")[2] as keyof typeof LIBRARY_SECTION_LABELS;
+    expect(tab.textContent).toBe(LIBRARY_SECTION_LABELS[section]);
+  }
+});
+
+it.each([
+  ["/library", "files in scoped-workspace", "Files"],
+  ["/library/files", "files in scoped-workspace", "Files"],
+  ["/library/artifacts", "artifacts in scoped-workspace", "Files"],
+  ["/library/notes", "notes in scoped-workspace", "Files"],
+  ["/scripts", "scripts page", "Files"],
+  ["/library/memory", "memory in scoped-workspace", "Memory"],
+  ["/library/knowledge", "knowledge in scoped-workspace", "Knowledge"],
+  ["/library/agents", "agents in scoped-workspace", "Agents"],
+  ["/library/shared", "mesh publications in scoped-workspace", "Agents"],
+  ["/library?type=proposal", "mesh publications in scoped-workspace", "Agents"],
+  ["/library?q=review", "mesh publications in scoped-workspace", "Agents"],
+  ["/library/proposal/proposal%3Areview", "Capability directory", "Agents"],
+  ["/library/communications", "mail in scoped-workspace", "Mail"],
+])("opens %s under the right tab", async (path, content, tab) => {
+  await navigate(path);
+  expect(container.textContent).toContain(content);
+  expect([...container.querySelectorAll('nav [aria-current="page"]')].map((node) => node.textContent)).toEqual([tab]);
+});
+
+it("leads back to Agents from the suggested items, and nowhere from the other pages", async () => {
+  await navigate("/library/shared");
+  const back = [...container.querySelectorAll("a")].find((link) => link.textContent === "Back to Agents")!;
+  await act(async () => back.click());
+  expect(window.location.pathname).toBe("/library/agents");
+  for (const path of ["/library/agents", "/library/notes", "/library/prompt-packs"]) {
+    await navigate(path);
+    expect(container.textContent, path).not.toContain("Back to");
+  }
 });
 
 describe("native Library resource routes", () => {
@@ -195,14 +245,14 @@ describe("native Library resource routes", () => {
     await navigate("/library/memory?shell=cockpit");
     expect(container.textContent).toContain("memory in scoped-workspace");
     expect(container.querySelector('[aria-current="page"]')?.textContent).toBe("Memory");
-    const notes = [...container.querySelectorAll("a")].find((link) => link.textContent === "Notes")!;
-    await act(async () => notes.click());
-    expect(window.location.pathname).toBe("/library/notes");
+    const knowledge = [...container.querySelectorAll("a")].find((link) => link.textContent === "Knowledge")!;
+    await act(async () => knowledge.click());
+    expect(window.location.pathname).toBe("/library/knowledge");
     expect(window.location.search).toBe("?shell=cockpit");
-    expect(container.textContent).toContain("notes in scoped-workspace");
+    expect(container.textContent).toContain("knowledge in scoped-workspace");
   });
   it("keeps exact capability links and unsupported resource suffixes with the existing catalog route owner", async () => {
-    await navigate("/library?shell=cockpit");
+    await navigate("/library/shared?shell=cockpit");
     expect(container.textContent).toContain("mesh publications in scoped-workspace");
     await navigate("/library/proposal/proposal%3Areview?shell=cockpit");
     expect(container.textContent).toContain("Capability directory");
@@ -258,16 +308,16 @@ it("reveals direct and history-selected tabs by scrolling only the Library row",
   const width = vi.spyOn(prototype, "clientWidth", "get").mockReturnValue(120);
   const tabWidth = vi.spyOn(prototype, "offsetWidth", "get").mockReturnValue(40);
   const offset = vi.spyOn(prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
-    return this.textContent === "Artifacts" ? 180 : 260;
+    return this.textContent === "Memory" ? 180 : 260;
   });
   const row = () => container.querySelector<HTMLElement>('nav[aria-label="Library sections"]')!;
   try {
-    await navigate("/library/artifacts?shell=cockpit");
-    expect(row().querySelector('[aria-current="page"]')?.textContent).toBe("Artifacts");
+    await navigate("/library/memory?shell=cockpit");
+    expect(row().querySelector('[aria-current="page"]')?.textContent).toBe("Memory");
     expect(row().scrollLeft).toBe(100);
     const focused = document.activeElement;
-    await navigate("/library/notes?shell=cockpit");
-    expect(row().querySelector('[aria-current="page"]')?.textContent).toBe("Notes");
+    await navigate("/library/knowledge?shell=cockpit");
+    expect(row().querySelector('[aria-current="page"]')?.textContent).toBe("Knowledge");
     expect(row().scrollLeft).toBe(180);
     expect(scroll).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(focused);

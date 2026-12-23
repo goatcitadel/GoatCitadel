@@ -11,6 +11,14 @@ import {
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
+import { LibraryKindFilter } from "../library/LibraryKindFilter";
+import {
+  LIBRARY_FILTER_LABEL,
+  LIBRARY_SEARCH,
+  LIBRARY_SEARCH_SLOT,
+  LIBRARY_SELECT,
+  LIBRARY_TOOLBAR,
+} from "../library/library-toolbar";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { AREA_COLUMN, AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
@@ -19,6 +27,7 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { Sheet } from "../../ui/Sheet";
 import { TimeText } from "../../ui/TimeText";
 import { ScriptRunDetail } from "./ScriptRunDetail";
+import { ScriptsUnavailable } from "./ScriptsUnavailable";
 
 const labels: Record<ScriptInventoryItem["kind"], string> = {
   generated: "Chat artifact",
@@ -72,7 +81,6 @@ function ScriptsDirectory({
   const inventory = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchScripts(workspaceId, signal) });
   const directory = useAuthorizedQueryData(key, inventory);
   const loadError = inventory.isError && !directory ? describeApiError(inventory.error) : null;
-  const needsOperatorAccess = loadError?.category === "permission";
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [retention, setRetention] = useState("all");
@@ -137,6 +145,54 @@ function ScriptsDirectory({
             )
           }
         />
+        <div className={LIBRARY_TOOLBAR}>
+          <LibraryKindFilter value="scripts" />
+          {directory?.items.length ? (
+            <>
+              <div className={LIBRARY_SEARCH_SLOT}>
+                <input
+                  ref={searchInput}
+                  type="search"
+                  aria-label="Search scripts"
+                  placeholder="Search scripts"
+                  value={search}
+                  maxLength={200}
+                  onChange={(event) => setSearch(event.target.value)}
+                  className={LIBRARY_SEARCH}
+                />
+              </div>
+              <label className={LIBRARY_FILTER_LABEL}>
+                Retention
+                <select
+                  aria-label="Retention"
+                  className={LIBRARY_SELECT}
+                  value={retention}
+                  onChange={(event) => setRetention(event.target.value)}
+                >
+                  <option value="all">All retention</option>
+                  <option value="temporary">Temporary</option>
+                  <option value="permanent">Permanent</option>
+                </select>
+              </label>
+              <label className={LIBRARY_FILTER_LABEL}>
+                Created as
+                <select
+                  aria-label="Created as"
+                  className={LIBRARY_SELECT}
+                  value={kind}
+                  onChange={(event) => setKind(event.target.value)}
+                >
+                  <option value="all">All types</option>
+                  {Object.entries(labels).map(([value, label]) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>
+          ) : null}
+        </div>
         {directory?.items.length ? (
           <p className="text-sm text-fg-secondary">
             Temporary items have no automatic expiration. Changing retention does not delete files or change execution
@@ -152,65 +208,10 @@ function ScriptsDirectory({
           {change.isError ? <p>{describeApiError(change.error).summary} Refresh Scripts before trying again.</p> : null}
         </div>
         {loadError ? (
-          <EmptyState
-            tone="error"
-            title={needsOperatorAccess ? "Scripts needs operator access" : "Scripts unavailable"}
-            description={loadError.summary}
-            action={
-              needsOperatorAccess ? (
-                <NativeOwnerLink href="/settings/access" scope={key}>
-                  Open Settings › Access
-                </NativeOwnerLink>
-              ) : (
-                <Button onClick={() => void inventory.refetch()}>Try again</Button>
-              )
-            }
-          />
+          <ScriptsUnavailable error={loadError} scope={key} onRetry={() => void inventory.refetch()} />
         ) : null}
         {directory?.items.length ? (
           <>
-            <div className="flex flex-wrap items-end gap-3">
-              <label className="min-w-0 flex-1 basis-full text-sm sm:basis-64">
-                Search Scripts
-                <input
-                  ref={searchInput}
-                  type="search"
-                  value={search}
-                  maxLength={200}
-                  onChange={(event) => setSearch(event.target.value)}
-                  className="mt-1 block min-h-10 w-full rounded-md border border-line-control bg-raised px-3 text-fg"
-                />
-              </label>
-              <label className="text-sm">
-                Retention
-                <select
-                  aria-label="Retention"
-                  value={retention}
-                  onChange={(event) => setRetention(event.target.value)}
-                  className="mt-1 block min-h-10 rounded-md border border-line-control bg-raised px-2 text-fg"
-                >
-                  <option value="all">All retention</option>
-                  <option value="temporary">Temporary</option>
-                  <option value="permanent">Permanent</option>
-                </select>
-              </label>
-              <label className="text-sm">
-                Created as
-                <select
-                  aria-label="Created as"
-                  value={kind}
-                  onChange={(event) => setKind(event.target.value)}
-                  className="mt-1 block min-h-10 rounded-md border border-line-control bg-raised px-2 text-fg"
-                >
-                  <option value="all">All types</option>
-                  {Object.entries(labels).map(([value, label]) => (
-                    <option key={value} value={value}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
             <ul className="divide-y divide-line-subtle">
               {items.slice(0, visibleLimit).map((item) => (
                 <li key={item.id} className="grid min-w-0 gap-3 py-4">

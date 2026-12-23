@@ -56,7 +56,11 @@ export function buildShellSwitchUrl(href: string, shell: ShellPreference, sessio
     // The fallback may carry the query its Classic owner needs (for example `?view=browser-sessions`).
     const fallback = new URL(classicFallbackPath(next.pathname), next.origin);
     next.pathname = fallback.pathname;
-    fallback.searchParams.forEach((value, key) => next.searchParams.set(key, value));
+    fallback.searchParams.forEach((value, key) => {
+      // A status filter already in the address is the operator's own, and it opens the same Classic list.
+      if (key === "status" && next.searchParams.has(key)) return;
+      next.searchParams.set(key, value);
+    });
   }
   if (sessionId !== undefined) {
     if (sessionId) next.searchParams.set("sessionId", sessionId);
@@ -113,6 +117,8 @@ export function classicFallbackPath(pathname: string): string {
   if (segment === "work") return detail === "schedules" ? "/ops/schedules" : "/ops/kanban";
   if (pathname === "/system/runtime/workers") return "/ops/workers";
   if (segment === "system") return (detail && classicSystemViews[detail]) || "/ops/runtime";
+  // Classic's catalog is the bare Library page. A filter in the address brings the operator back to this one.
+  if (pathname === "/library/shared") return "/library?status=all";
   if (segment === "chat" && detail === "projects") {
     const projectId = record ? decodedSegment(record) : null;
     return projectId ? `/projects?${new URLSearchParams({ projectId })}` : "/projects";

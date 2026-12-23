@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 
 export async function assertTrustProofOwnerLink(dialog, capability) {
-  const destination = ({ "capabilities.catalog": ["Open Library / Candidates and mesh", "/library?shell=cockpit#trust-policy"],
+  const destination = ({ "capabilities.catalog": ["Open Library / Suggested skills and tools", "/library/shared?shell=cockpit#trust-policy"],
     "skills.lifecycle": ["Open Capabilities / Skills", "/capabilities/skills?shell=cockpit"] })[capability.source];
   assert.ok(destination, "Unknown Trust record owner source");
   const [label, href] = destination;

@@ -23,7 +23,7 @@ Mission Control and the Gateway run on your machine or a host you manage. You ch
   </picture>
 </p>
 
-*Chat in the October 2026 demo. The examples use fictional data. The current sidebar also includes Scripts.*
+*Chat in the October 2026 demo. The examples use fictional data.*
 
 ## Quickstart
 
