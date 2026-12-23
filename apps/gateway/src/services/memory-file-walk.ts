@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { MemoryFileSource } from "@goatcitadel/memory-core";
+import { isMaintenanceSnapshotFile } from "./memory-maintenance-snapshot.js";
 
 /** Bounded walk of a workspace memory folder for the memory context composer. */
 export interface WalkOptions {
@@ -45,6 +46,10 @@ async function walkRecursive(
       continue;
     }
     if (!entry.isFile()) {
+      continue;
+    }
+    // Past `/dream` summaries are history: recalling them would bring back outdated facts and use up the file limit.
+    if (isMaintenanceSnapshotFile(fullPath)) {
       continue;
     }
     const ext = path.extname(entry.name).toLowerCase();
