@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { SCHEDULED_TURN_PERMISSION_PROFILE_ID } from "@goatcitadel/contracts";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   assertChatTurnToolUseOpen,
@@ -197,6 +198,33 @@ describe("active-turn delegation confirmation", () => {
     ).toBeUndefined();
     expect(runDelegation).not.toHaveBeenCalled();
   });
+  it.each([
+    ["an operator", { actorKind: "operator" }, {}, true],
+    ["a channel or scheduled", { actorKind: "system" }, {}, false],
+    ["an agent peer's", { actorKind: "operator" }, { authActorSource: "a2a_peer" as const }, false],
+    [
+      "a restricted scheduled",
+      { actorKind: "operator" },
+      { permissionProfileId: SCHEDULED_TURN_PERMISSION_PROFILE_ID },
+      false,
+    ],
+  ])(
+    "asks on %s turn without a frozen profile only when someone can answer",
+    async (_case, requestActor, change, asks) => {
+      const h = fixture();
+      const run = await h.storage.durableRuns.getRun(h.parent.runId);
+      await h.storage.durableRuns.updateRun({
+        runId: run.runId,
+        status: run.status,
+        payload: { ...run.payload, requestActor },
+      });
+      const outcome = await resolveConfirmedDelegation(
+        { storage: h.storage, runDelegation: vi.fn() },
+        { ...input(h), capabilityProfile: undefined, ...change },
+      );
+      expect(outcome !== undefined).toBe(asks);
+    },
+  );
   it("persists a single-specialist plan and resumes only its exact confirmation", async () => {
     const h = fixture();
     const request = input(h);
