@@ -354,6 +354,7 @@ import {
   shouldUseStrictBlockerTemplate,
 } from "./improvement-tune-reads.js";
 import {
+  countNewToolResults,
   createLoopGuardTrace,
   detectToolLoopRisk,
   initializeToolLoopGuardState,
@@ -3216,7 +3217,7 @@ export class ChatTurnAgentRunner {
         clock: progressClock,
         deadline: turnBudgetDeadline,
         windowMs: executionBudget.turnBudgetMs,
-        productiveToolRuns: toolRuns.filter(hasConcreteToolResult).length,
+        productiveToolRuns: countNewToolResults(toolRuns, listReadOnlyBuiltinToolNames()),
         now: Date.now(),
       }));
     };
@@ -5835,6 +5836,8 @@ export class ChatTurnAgentRunner {
                 call.toolName !== "browser.search" ||
                 !findReusableBrowserSearchEvidence(toolRuns, call.args.query, !intents.presentationArtifact),
             ) &&
+            // Past a total, the serial loop below stops the turn; a first batch may still run, as a first call may.
+            !(toolRuns.length > 0 && reachedTurnCeiling()) &&
             // Mirror the serial path's wall-clock gate before starting ANY
             // work: with the turn budget effectively spent, fall back to the
             // serial loop so its budget-exceeded handling runs unchanged.
@@ -6766,6 +6769,7 @@ export class ChatTurnAgentRunner {
         steerMessages: deliveredSteerMessages,
         ...(stoppedAtTurnCeiling
           ? {
+              maxTokens: executionBudget.maxTokens,
               workSoFar: buildTurnWorkDigest(
                 conversationMessages,
                 resolveTurnDigestChars(this.readModelContextWindow(input.providerId, input.model)),
@@ -6796,10 +6800,14 @@ export class ChatTurnAgentRunner {
         // Retain the useful partial answer reconstructed from existing evidence,
         // without treating it as a successful model repair or dispatching again.
         if (repairedContent.length > 0) assistantContent = repairedContent;
-        terminalExecutionFailure = true;
         suppressIncompleteCompletionRepair = true;
-        finalStatus = "failed";
-        completionState = { ...completionState, status: "interrupted", repaired: false, repair: undefined };
+        // A turn that stopped at its total already has a partial result to continue from. Losing only the closing
+        // wording does not make it a failure.
+        if (!stoppedAtTurnCeiling) {
+          terminalExecutionFailure = true;
+          finalStatus = "failed";
+          completionState = { ...completionState, status: "interrupted", repaired: false, repair: undefined };
+        }
         noteDegradedOutcome("degraded_answer_synthesis");
         if (degradedOutcome) degradedOutcome = { ...degradedOutcome, recoveredByModel: false };
       }
@@ -10420,6 +10428,8 @@ export class ChatTurnAgentRunner {
     steerMessages?: ChatCompletionRequest["messages"];
     /** A long turn that reached its total: the whole conversation and all results, instead of the latest few. */
     workSoFar?: string;
+    /** Room for the visible answer. Without it, some providers use a much smaller default. */
+    maxTokens?: number;
   }): Promise<{
     content: string;
     deterministic: boolean;
@@ -10471,9 +10481,10 @@ export class ChatTurnAgentRunner {
     let preparedForDispatch = false;
     try {
       await this.assertExternalDispatch(input.input);
-      const request = await this.bindExplicitContextRequest(
+      const boundRequest = await this.bindExplicitContextRequest(
         input.input,
         markChatProviderFallbackRequired({
+          ...(input.maxTokens !== undefined ? { max_tokens: input.maxTokens } : {}),
           providerId: input.input.providerId,
           model: input.input.model,
           stream: false,
@@ -10524,6 +10535,7 @@ export class ChatTurnAgentRunner {
           ],
         }),
       );
+      const request = input.maxTokens !== undefined ? markChatVisibleAnswerCap(boundRequest) : boundRequest;
       // Admission and context reads share the original turn budget. Recheck
       // after those awaits; a final pass never buys a fresh minimum timeout.
       request.timeoutMs = remainingFinalPassTimeoutMs(input.turnBudgetDeadline);
@@ -12377,7 +12389,7 @@ function captureCoworkContinuationProgress(input: {
 }): CoworkContinuationProgressSnapshot {
   const localBusinessProgress = collectCoworkLocalBusinessProgress(input.toolRuns);
   return {
-    toolResultCount: input.toolRuns.filter(hasConcreteToolResult).length,
+    toolResultCount: countNewToolResults(input.toolRuns, listReadOnlyBuiltinToolNames()),
     sourceUrls: collectCoworkContinuationSourceUrls(input.toolRuns, input.citations),
     childCompletionCount: countCoworkChildCompletions(input.toolRuns),
     missingRequiredEvidenceCount: listMissingPromptLabRequiredToolEvidence(input.promptLabContract, input.toolRuns)
@@ -12408,10 +12420,6 @@ function hasCoworkContinuationProgress(
     after.localBusinessBlockedSourceKeys.size > before.localBusinessBlockedSourceKeys.size ||
     after.localBusinessUnresolvedNextStepKeys.size > before.localBusinessUnresolvedNextStepKeys.size
   );
-}
-
-function hasConcreteToolResult(run: ChatToolRunRecord): boolean {
-  return run.status === "executed" && Boolean(run.result) && Object.keys(run.result ?? {}).length > 0;
 }
 
 interface CoworkLocalBusinessProgress {

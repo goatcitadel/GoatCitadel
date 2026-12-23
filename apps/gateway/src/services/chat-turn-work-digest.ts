@@ -15,11 +15,14 @@ export function buildTurnWorkDigest(messages: ChatCompletionRequest["messages"],
     maxChars - separators,
   );
   return entries
-    .map((entry) =>
-      entry.length <= limit ? entry : `${entry.slice(0, Math.max(0, limit - SHORTENED.length))}${SHORTENED}`,
-    )
+    .map((entry) => (entry.length <= limit ? entry : shorten(entry, limit)))
     .join("\n")
     .slice(0, maxChars);
+}
+
+function shorten(entry: string, limit: number): string {
+  // With almost no room, the marker alone would take the whole share.
+  return limit <= SHORTENED.length ? entry.slice(0, limit) : `${entry.slice(0, limit - SHORTENED.length)}${SHORTENED}`;
 }
 
 /** The largest per-entry length at which all entries together fit in the budget. */

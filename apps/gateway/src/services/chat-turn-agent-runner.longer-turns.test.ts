@@ -7,9 +7,11 @@ import {
   type ChatCompletionResponse,
   type ToolInvokeResult,
 } from "@goatcitadel/contracts";
+import { isChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
 import { ORDINARY_TURN_EXTENSION } from "./chat-agent-budget.js";
 import { ChatTurnAgentRunner, type ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { createMockStorage, createToolCatalog } from "./chat-turn-agent-runner-test-fixtures.js";
+import { TURN_FINAL_ANSWER_RESERVE_MS } from "./chat-turn-progress-clock.js";
 
 const CONTENT = "Compare my saved notes about the coast, the hills and the river, then summarise them.";
 const SESSION_ID = "sess-longer-turn";
@@ -75,14 +77,19 @@ function harness(
     contextWindow?: number;
     callsPerStep?: number;
     toolName?: string;
+    sameResult?: boolean;
+    modelMs?: number;
+    closing?: () => ChatCompletionResponse;
   } = {},
 ) {
   let calls = 0;
   const createChatCompletion = vi.fn(async (request: ChatCompletionRequest) => {
     if ((request.tools?.length ?? 0) === 0) {
+      if (options.closing) return options.closing();
       return textCompletion("Here is what the notes I reached say about the coast and hills.");
     }
     calls += 1;
+    if (options.modelMs) vi.setSystemTime(Date.now() + options.modelMs);
     return calls <= Math.min(searches, RUNAWAY_CALLS)
       ? searchCompletion(calls, options.callsPerStep, options.toolName)
       : textCompletion("The coast, hills and river notes agree on the main points.");
@@ -90,6 +97,7 @@ function harness(
   let invoked = 0;
   const invokeTool = vi.fn(async (): Promise<ToolInvokeResult> => {
     invoked += 1;
+    const finding = options.sameResult ? 1 : invoked;
     if (options.toolMs) vi.setSystemTime(Date.now() + options.toolMs);
     return {
       outcome: "executed",
@@ -99,7 +107,7 @@ function harness(
         ? {}
         : {
             result: {
-              results: [{ title: `Note ${invoked}`, snippet: `Finding number ${invoked}. ${options.snippet ?? ""}` }],
+              results: [{ title: `Note ${finding}`, snippet: `Finding number ${finding}. ${options.snippet ?? ""}` }],
             },
           }),
     };
@@ -214,6 +222,65 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     const result = await runner.run(turnInput());
     expect(invokeTool.mock.calls.length).toBeLessThanOrEqual(14);
     expect(result.turnTrace.failure?.failureClass).toBe("tool_loop_guard");
+  });
+
+  it("does not count the same result again as progress", async () => {
+    const { runner, invokeTool } = harness(Infinity, { sameResult: true });
+    const result = await runner.run(turnInput());
+    expect(invokeTool.mock.calls.length).toBeLessThanOrEqual(21);
+    expect(result.turnTrace.failure?.failureClass).toBe("tool_loop_guard");
+  });
+
+  it("starts no batch of reads once only the answer time is left", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const startedAt = Date.now();
+    const { runner, invokeTool, createChatCompletion } = harness(Infinity, {
+      callsPerStep: 3,
+      toolName: "memory_read",
+      modelMs: 100_000,
+    });
+    const starts: number[] = [];
+    const invoke = invokeTool.getMockImplementation()!;
+    invokeTool.mockImplementation(async () => {
+      starts.push(Date.now() - startedAt);
+      return invoke();
+    });
+    const result = await runner.run(turnInput({ webMode: "deep" }));
+    expect(result.turnTrace.failure?.failureClass).toBe("turn_budget_exceeded");
+    expect(starts.length).toBeGreaterThan(5);
+    const completionTimeoutMs = createChatCompletion.mock.calls[0]![0].timeoutMs!;
+    expect(Math.max(...starts)).toBeLessThan(
+      ORDINARY_TURN_EXTENSION.totalBudgetMs - completionTimeoutMs - TURN_FINAL_ANSWER_RESERVE_MS,
+    );
+  });
+
+  it.each<[string, () => ChatCompletionResponse]>([
+    ["comes back empty", () => textCompletion("")],
+    [
+      "fails",
+      () => {
+        throw new Error("provider unavailable");
+      },
+    ],
+  ])("stays partial when the closing answer %s", async (_name, closing) => {
+    const { runner } = harness(Infinity, { closing });
+    const result = await runner.run(turnInput());
+    expect(result.turnTrace.status).toBe("partial");
+    expect(result.turnTrace.failure).toMatchObject({
+      failureClass: "tool_run_budget_exceeded",
+      recommendedAction: "continue_from_partial",
+    });
+    expect(result.assistantContent.trim()).not.toBe("");
+  });
+
+  it("gives the closing answer the same room as any other answer", async () => {
+    const { runner, createChatCompletion } = harness(Infinity);
+    await runner.run(turnInput());
+    const gathering = createChatCompletion.mock.calls[0]![0];
+    const closing = createChatCompletion.mock.calls.at(-1)![0];
+    expect(gathering.max_tokens).toBeGreaterThan(0);
+    expect(closing.max_tokens).toBe(gathering.max_tokens);
+    expect(isChatVisibleAnswerCap(closing)).toBe(true);
   });
 
   it.each<[string, Partial<ChatTurnAgentRunnerInput>, number]>([

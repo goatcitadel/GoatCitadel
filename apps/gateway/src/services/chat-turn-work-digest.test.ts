@@ -42,4 +42,16 @@ describe("chat turn work digest", () => {
     expect(digest).toContain("second y");
     expect(digest).toContain("[shortened]");
   });
+
+  it("keeps a little of every entry when there is almost no room", () => {
+    const digest = buildTurnWorkDigest(
+      Array.from({ length: 20 }, (_, index) => ({
+        role: "user" as const,
+        content: `${index} ${"z".repeat(500)}`,
+      })),
+      200,
+    );
+    expect(digest.length).toBeLessThanOrEqual(200);
+    expect(digest.split("\n")).toHaveLength(20);
+  });
 });

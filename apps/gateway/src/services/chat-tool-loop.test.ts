@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  countNewToolResults,
   createLoopGuardTrace,
   detectToolLoopRisk,
   initializeToolLoopGuardState,
@@ -326,5 +327,45 @@ describe("chat-tool-loop", () => {
   it("normalizes failure signatures for retry and circuit-breaker grouping", () => {
     expect(normalizeFailureSignature("  Network   TIMEOUT  ")).toBe("network timeout");
     expect(normalizeFailureSignature(undefined)).toBe("unknown");
+  });
+});
+
+describe("countNewToolResults", () => {
+  const readOnly = new Set(["memory.read"]);
+  const count = (...runs: Parameters<typeof toolRun>[0][]): number =>
+    countNewToolResults(
+      runs.map((run) => toolRun({ ...run, status: "executed" })),
+      readOnly,
+    );
+
+  it("does not count the same finding again from another lookup", () => {
+    expect(
+      count(
+        { toolName: "memory.search", args: { query: "coast" }, result: { results: ["a"] } },
+        { toolName: "memory.search", args: { query: "sea" }, result: { results: ["a"] } },
+        { toolName: "memory.read", args: { id: "1" }, result: { text: "b" } },
+        { toolName: "memory.read", args: { id: "2" }, result: { text: "b" } },
+      ),
+    ).toBe(2);
+  });
+
+  it("counts a repeated lookup whose result changed", () => {
+    const args = { query: "coast" };
+    expect(
+      count(
+        { toolName: "memory.search", args, result: { results: ["a"] } },
+        { toolName: "memory.search", args, result: { results: ["a", "b"] } },
+      ),
+    ).toBe(2);
+  });
+
+  it("counts different actions that answer alike, and leaves out empty results", () => {
+    expect(
+      count(
+        { toolName: "shell.exec", args: { command: "one" }, result: { exitCode: 0 } },
+        { toolName: "shell.exec", args: { command: "two" }, result: { exitCode: 0 } },
+        { toolName: "shell.exec", args: { command: "three" }, result: {} },
+      ),
+    ).toBe(2);
   });
 });

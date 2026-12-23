@@ -249,6 +249,49 @@ function looksLikePollingTool(toolName: string): boolean {
   );
 }
 
+/** Tools that only look something up but are not tagged read-only, because that tag also means safe to run in parallel. */
+const LOOKUP_TOOLS: ReadonlySet<string> = new Set([
+  "browser.extract",
+  "browser.navigate",
+  "browser.search",
+  "code.search",
+  "code.search_files",
+  "docs.extract_text",
+  "docs.search",
+  "embeddings.query",
+  "file.find",
+  "file.read_range",
+  "fs.read",
+  "fs.stat",
+  "git.diff",
+  "git.status",
+  "http.get",
+  "memory.search",
+  "session.history",
+  "session.search",
+]);
+
+/**
+ * How many tool calls returned something the turn did not have yet. A read that returns what an earlier read already
+ * returned is not new, even with other arguments. Any other tool is compared with its arguments too, because two
+ * different actions can both answer with just "ok".
+ */
+export function countNewToolResults(
+  toolRuns: readonly ChatToolRunRecord[],
+  readOnlyTools: ReadonlySet<string>,
+): number {
+  const isLookup = (toolName: string): boolean => readOnlyTools.has(toolName) || LOOKUP_TOOLS.has(toolName);
+  return new Set(
+    toolRuns
+      .filter(hasConcreteToolResult)
+      .map((run) => stableStringify([run.toolName, isLookup(run.toolName) ? null : (run.args ?? {}), run.result])),
+  ).size;
+}
+
+export function hasConcreteToolResult(run: ChatToolRunRecord): boolean {
+  return run.status === "executed" && Boolean(run.result) && Object.keys(run.result ?? {}).length > 0;
+}
+
 function stableStringify(value: unknown): string {
   if (Array.isArray(value)) {
     return `[${value.map((item) => stableStringify(item)).join(",")}]`;
