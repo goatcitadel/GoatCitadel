@@ -22,6 +22,7 @@ import { CronJobRepository } from "../cron-job-repo.js";
 import { CronRunRepository } from "../cron-run-repo.js";
 import { CHANNEL_DELIVERY_PARTS_POSTGRES_SQL } from "../channel-delivery-parts-schema.js";
 import { ApprovalEffectRepository } from "../approval-effect-repo.js";
+import { PendingApprovalActionRepository } from "../pending-approval-action-repo.js";
 import { DurableRunRepository } from "../durable-run-repo.js";
 import { ChatDelegationStepRepository } from "../chat-delegation-step-repo.js";
 import { MutationIdempotencyRepository } from "../mutation-idempotency-repo.js";
@@ -6235,6 +6236,57 @@ test(
         effects.completeEffect(effect.effectId, "slow-worker", reclaimed!.version, { result: { fresh: true } })?.status,
         "completed",
       );
+
+      const pendingActions = new PendingApprovalActionRepository(syncClient);
+      const addAction = (sessionId: string, second: number) => {
+        const { approvalId } = approvals.create({
+          kind: "tool.invoke",
+          riskLevel: "danger",
+          payload: {},
+          preview: {},
+          linkage: { sessionId },
+        });
+        const createdAt = `2026-01-01T00:00:0${second}.000Z`;
+        effects.upsert({
+          approvalId,
+          effectKind: "pending_action_execute",
+          targetKind: "pending_action",
+          targetId: approvalId,
+          createdAt,
+          updatedAt: createdAt,
+        });
+        return approvalId;
+      };
+      const [busy, sameChat, otherChat] = [addAction("chat-a", 1), addAction("chat-a", 2), addAction("chat-b", 3)];
+      const claimAround = (skipApprovalIds: string[], only?: "actions" | "follow_up") => {
+        const next = effects.claimNextPendingEffect(
+          "lane-worker",
+          "2026-01-01T00:00:00.000Z",
+          "2026-01-01T00:05:00.000Z",
+          100,
+          { skipApprovalIds, ...(only ? { only } : {}) },
+        );
+        if (next) effects.completeEffect(next.effectId, "lane-worker", next.version, {});
+        return next?.approvalId;
+      };
+      assert.equal(claimAround([], "follow_up"), undefined);
+      assert.equal(claimAround([], "actions"), busy);
+      assert.equal(claimAround([busy]), otherChat);
+      assert.equal(claimAround([busy]), undefined);
+      assert.equal(claimAround([]), sameChat);
+
+      const databaseNow = Date.now();
+      pendingActions.upsertPending({
+        approvalId: busy,
+        actionType: "tool.invoke",
+        request: {},
+        expiresAt: new Date(databaseNow + 24 * 60 * 60_000).toISOString(),
+      });
+      pendingActions.limitPendingWindow(busy, 15 * 60_000);
+      pendingActions.limitPendingWindow(busy, 60 * 60_000);
+      const startBy = Date.parse(pendingActions.get(busy).expiresAt ?? "");
+      assert.ok(Math.abs(startBy - databaseNow - 15 * 60_000) < 10_000);
+      assert.equal(pendingActions.findFreshPending(busy, 15 * 60_000)?.approvalId, busy);
 
       const heartbeatEffect = effects.upsert({
         approvalId: approvalForEffect.approvalId,
