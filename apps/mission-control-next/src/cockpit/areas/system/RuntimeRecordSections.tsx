@@ -67,7 +67,7 @@ function RecordsAndCapabilitiesSection({ workspaceId }: { workspaceId: string })
           The GoatCitadel server: its process, checks and controls.
           <br />
           <SystemOwnerLink href={SERVER_INSPECT_PATH} scope={[workspaceId, "server"]} className={LINK}>
-            Open server details
+            Open System › Diagnostics › GoatCitadel server
           </SystemOwnerLink>
         </li>
         <li className="py-2 text-sm text-fg-secondary">

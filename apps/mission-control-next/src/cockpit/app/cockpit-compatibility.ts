@@ -227,7 +227,7 @@ export function resolveCockpitCompatibility(input: string): CockpitResolution {
   const [area, section] = parts;
   const native = (path?: string): CockpitResolution => {
     if (path) url.pathname = path;
-    if (url.pathname === "/system/runtime" && Object.hasOwn(MOVED_RUNTIME_SECTIONS, url.hash)) {
+    if (url.pathname.replace(/\/+$/, "") === "/system/runtime" && Object.hasOwn(MOVED_RUNTIME_SECTIONS, url.hash)) {
       const moved = new URL(MOVED_RUNTIME_SECTIONS[url.hash]!, url);
       url.pathname = moved.pathname;
       url.hash = moved.hash;
@@ -309,6 +309,11 @@ export function resolveCockpitCompatibility(input: string): CockpitResolution {
     ) {
       url.searchParams.set("noteId", parts[2]!);
       return native("/library/notes");
+    }
+    // Classic's catalog, reached from Suggested skills and tools, goes back there.
+    if (parts.length === 2 && section === "capabilities" && url.searchParams.get("view") === "shared") {
+      url.searchParams.delete("view");
+      return native("/library/shared");
     }
     // Skills and tools moved to the Capabilities area. The catalog filters and the fragment mean nothing there; the
     // workspace and the shell keep travelling. (An explicit Classic rollback returned earlier and stays on the Library.)

@@ -7,6 +7,7 @@ import {
   writeShellPreference,
 } from "./shell-preference";
 import { buildClassicOwnerUrl } from "./app/classic-owner-url";
+import { parseAppRoute } from "./app/route-model";
 import { resolveCockpitCompatibility } from "./cockpit/app/cockpit-compatibility";
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -115,14 +116,15 @@ describe("shell preference", () => {
     expect(classicFallbackPath("/chat/projects/%E0%A4%A")).toBe("/projects");
   });
 
-  it.each([
-    ["/library/shared", "all"],
-    ["/library/shared?status=available", "available"],
-  ])("opens %s on Classic's capability list without replacing a chosen filter", (path, status) => {
-    const target = new URL(buildShellSwitchUrl(`http://localhost${path}`, "classic"));
-    expect(target.pathname).toBe("/library");
-    expect(target.searchParams.getAll("status")).toEqual([status]);
-  });
+  it.each(["/library/shared", "/library/shared?status=available"])(
+    "opens %s on Classic's capability list and brings it back unchanged",
+    (path) => {
+      const target = new URL(buildShellSwitchUrl(`http://localhost${path}`, "classic"));
+      expect(parseAppRoute(target)).toMatchObject({ area: "library", section: "capabilities" });
+      target.searchParams.delete("shell");
+      expect(resolveCockpitCompatibility(target.pathname + target.search)).toEqual({ kind: "native", href: path });
+    },
+  );
 
   it("keeps the browser-session view and record through Classic rollback", () => {
     const target = new URL(

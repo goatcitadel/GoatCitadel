@@ -35,10 +35,13 @@ export function DaemonDiagnostics() {
             : ""}
         </p>
       ) : null}
-      <p>Its checks, process details and how to start, stop or restart it are in System › Diagnostics.</p>
-      <NativeOwnerLink href={SERVER_INSPECT_PATH} scope="settings-server-details" className="inline-block font-medium">
-        Open server details
-      </NativeOwnerLink>
+      <p>
+        Its checks, process details and how to start, stop or restart it are in{" "}
+        <NativeOwnerLink href={SERVER_INSPECT_PATH} scope="settings-server-details" className="font-medium underline">
+          System › Diagnostics
+        </NativeOwnerLink>
+        .
+      </p>
     </section>
   );
 }

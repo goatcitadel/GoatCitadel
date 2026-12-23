@@ -45,6 +45,17 @@ it("never reads a failed server as running", async () => {
   await render();
   expect(host.textContent).toContain("Unknown");
   expect(host.textContent).not.toContain("Running");
+  expect(host.textContent).toContain("Server process is unavailable: down");
+  expect(host.textContent).toContain("Health summary is unavailable: down");
+});
+
+it("says when what it shows is old", async () => {
+  await render();
+  expect(host.textContent).not.toContain("Data stale");
+  snapshot.value = { ...(snapshot.value as object), isStale: true, lastFetchedAt: Date.now() - 120_000 };
+  await render();
+  expect(host.textContent).toContain("Data stale");
+  expect(host.textContent).toContain("Last read");
 });
 
 it("closes an open stop confirmation without stopping when access changes", async () => {

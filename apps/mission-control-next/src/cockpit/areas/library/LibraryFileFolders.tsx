@@ -20,7 +20,13 @@ export const LibraryFileFolders = forwardRef<
 >(function LibraryFileFolders({ dir, folders, disabled, onOpen }, currentRef) {
   const trail = folderTrail(dir);
   const atRoot = trail.length === 1;
-  if (atRoot && !folders.length) return null;
+  // Coming back to a root whose folders are gone still needs somewhere for focus to land.
+  if (atRoot && !folders.length)
+    return (
+      <span ref={currentRef} tabIndex={-1} className="sr-only">
+        No folders in Shared files
+      </span>
+    );
   return (
     <div className={atRoot ? "flex flex-wrap items-center gap-2" : "grid gap-2"}>
       {atRoot ? (

@@ -95,7 +95,7 @@ describe("Inbox capability proposal detail", () => {
     expect(container.textContent).toContain("A candidate is linked to this proposal");
     expect(container.textContent).toContain("Decisions for this proposal are unavailable in Inbox");
     expect(container.textContent).toContain("Use Open proposals to review its current version");
-    expect(container.textContent).toContain("Candidates are promoted from Library › Candidates and mesh.");
+    expect(container.textContent).toContain("Candidates are promoted from Library › Suggested skills and tools.");
     expect(container.textContent).not.toContain("Open capabilities");
     expect(container.textContent).not.toContain("Open candidates");
     expect(container.textContent).not.toContain("workspace-a");

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { LIST_LIMIT } from "./browser-sessions-model";
 import { RelatedSystemPages } from "./RelatedSystemPages";
 import type { SystemTab } from "./system-views";
 
@@ -70,11 +71,47 @@ it("reads an unanswered source as Unknown, never as none", async () => {
 });
 
 it("lists Diagnostics' pages", async () => {
-  api.fetchOpsQualitySnapshot.mockResolvedValue({ metrics: { evalRunCount: 1 } });
+  api.fetchOpsQualitySnapshot.mockResolvedValue({ metrics: { evalRunCount: 1 }, evalProof: { state: "available" } });
   api.fetchRemoteWorkerRegistry.mockResolvedValue({ items: [] });
   await render("diagnostics");
   await vi.waitFor(() => expect(row("Quality").textContent).toContain("1 saved result"));
   await vi.waitFor(() => expect(row("Workers").textContent).toContain("None yet"));
+});
+
+it("says a full answer is a lower bound", async () => {
+  api.fetchOpsQualitySnapshot.mockResolvedValue({ metrics: { evalRunCount: 25 }, evalProof: { state: "available" } });
+  api.fetchRemoteWorkerRegistry.mockResolvedValue({ items: [] });
+  await render("diagnostics");
+  await vi.waitFor(() => expect(row("Quality").textContent).toContain("At least 25 saved results"));
+  api.fetchSessions.mockResolvedValue({ items: [] });
+  api.fetchBrowserSessions.mockResolvedValue(Array.from({ length: LIST_LIMIT }, () => ({ workspaceId: "ws-1" })));
+  await render("activity");
+  await vi.waitFor(() => expect(row("Browser sessions").textContent).toContain(`At least ${LIST_LIMIT} active`));
+});
+
+it("does not read a failed results read as none", async () => {
+  api.fetchOpsQualitySnapshot.mockResolvedValue({
+    metrics: { evalRunCount: 0 },
+    evalProof: { state: "unknown", error: "down" },
+  });
+  api.fetchRemoteWorkerRegistry.mockResolvedValue({ items: [] });
+  await render("diagnostics");
+  await vi.waitFor(() => expect(row("Quality").textContent).toContain("Unknown"));
+});
+
+it("reads the states again while the page stays open", async () => {
+  vi.useFakeTimers();
+  try {
+    api.fetchRuntimeRepairs.mockResolvedValue({ ready: true, detectors: [], open: [], recentlyCleared: [] });
+    api.fetchOpsSavedBoards.mockResolvedValueOnce({ items: [] }).mockResolvedValue({ items: [{}] });
+    await render("health", { runtime: "Not set up" });
+    await act(async () => vi.advanceTimersByTimeAsync(10));
+    expect(row("Dashboards").textContent).toContain("None yet");
+    await act(async () => vi.advanceTimersByTimeAsync(60_100));
+    expect(row("Dashboards").textContent).toContain("1 saved");
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("does not pass one page of workers off as all of them", async () => {

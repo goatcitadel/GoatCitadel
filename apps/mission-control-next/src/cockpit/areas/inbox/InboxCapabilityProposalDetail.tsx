@@ -137,8 +137,8 @@ export function InboxCapabilityProposalDetail({ item, workspaceId }: { item: Ope
             {plural(current.events.length, "recorded event")}. Proposal review here does not activate a capability.
           </p>
           <p className="text-xs text-fg-muted">
-            Decisions for this proposal are unavailable in Inbox. Candidates are promoted from Library › Candidates and
-            mesh.
+            Decisions for this proposal are unavailable in Inbox. Candidates are promoted from Library › Suggested
+            skills and tools.
           </p>
         </div>
       ) : null}

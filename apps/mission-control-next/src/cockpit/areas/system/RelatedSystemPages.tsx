@@ -1,5 +1,6 @@
 import { useQuery, type QueryKey } from "@tanstack/react-query";
 import { fetchBrowserSessions } from "@goatcitadel/mission-control-shared/api/browser-sessions";
+import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { fetchOpsQualitySnapshot } from "@goatcitadel/mission-control-shared/api/ops-quality";
 import { fetchOpsSavedBoards } from "@goatcitadel/mission-control-shared/api/ops-saved-boards";
 import { fetchRemoteWorkerRegistry } from "@goatcitadel/mission-control-shared/api/remote-workers";
@@ -13,8 +14,13 @@ import { LIST_LIMIT } from "./browser-sessions-model";
 import { buildRepairsPage } from "./repairs-page-model";
 import { SYSTEM_VIEWS, type SystemTab, type SystemView } from "./system-views";
 
-/** These states sit beside a link, so they may lag the page behind it by a minute. */
+/** These states sit beside a link, so they may lag the page behind it by a minute: each is read again that often. */
 const STATE_FRESH_MS = 60_000;
+/** The Gateway answers with at most this many evaluations, so a full answer is a lower bound. */
+const EVAL_LIMIT = 25;
+
+/** A count read from a limited list: once the list is full, there may be more. */
+const atLeast = (full: boolean, words: string) => (full ? `At least ${words}` : words);
 
 interface StateSource {
   queryKey: QueryKey;
@@ -53,21 +59,24 @@ function stateSource(id: string, workspaceId: string): StateSource | undefined {
         () => fetchBrowserSessions({ workspaceId, status: "active", limit: LIST_LIMIT }),
         (items) => {
           const active = items.filter((item) => item.workspaceId === workspaceId).length;
-          return active ? `${active} active` : "None active";
+          return active ? atLeast(items.length >= LIST_LIMIT, `${active} active`) : "None active";
         },
       );
     case "quality":
       return source(
-        [...queryKeys.systemQuality(), "snapshot", 200, 25],
-        () => fetchOpsQualitySnapshot({ packLimit: 200, evalLimit: 25 }),
-        ({ metrics }) => (metrics.evalRunCount ? plural(metrics.evalRunCount, "saved result") : "None yet"),
+        [...queryKeys.systemQuality(), "snapshot", 200, EVAL_LIMIT],
+        () => fetchOpsQualitySnapshot({ packLimit: 200, evalLimit: EVAL_LIMIT }),
+        ({ metrics: { evalRunCount: count }, evalProof }) => {
+          // A failed read of the results still arrives as an answer, with a count of zero.
+          if (evalProof.state === "unknown" || evalProof.error) return "Unknown";
+          return count ? atLeast(count >= EVAL_LIMIT, plural(count, "saved result")) : "None yet";
+        },
       );
     case "workers":
       return source(
         ["system", "workers", workspaceId, "related"],
         () => fetchRemoteWorkerRegistry(workspaceId),
-        ({ items, nextCursor }) =>
-          items.length ? `${nextCursor ? "At least " : ""}${items.length} saved` : "None yet",
+        ({ items, nextCursor }) => (items.length ? atLeast(Boolean(nextCursor), `${items.length} saved`) : "None yet"),
       );
     default:
       return undefined;
@@ -82,6 +91,8 @@ function RelatedPage({ view, workspaceId, known }: { view: SystemView; workspace
     select: read?.select,
     enabled: read !== undefined,
     staleTime: STATE_FRESH_MS,
+    refetchInterval: (query) =>
+      query.state.error && describeApiError(query.state.error).retryable === false ? false : STATE_FRESH_MS,
   });
   const words = known ?? (state.isError || !read ? "Unknown" : state.isPending ? "Checking…" : String(state.data));
   return (

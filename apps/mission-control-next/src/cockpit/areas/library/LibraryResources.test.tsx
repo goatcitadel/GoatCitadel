@@ -165,4 +165,20 @@ describe("Library resource inspection lifecycle", () => {
     await act(async () => button("Shared files").click());
     await vi.waitFor(() => expect(api.load).toHaveBeenLastCalledWith(expect.objectContaining({ dir: "." })));
   });
+  it("keeps focus in the page when the shared root has no folders left", async () => {
+    let rootFolders = ["docs"];
+    api.load.mockImplementation(async (input: { dir?: string }) => ({
+      items: [resource(input.dir === "docs" ? "docs" : "root")],
+      folders: input.dir === "docs" ? [] : rootFolders,
+      hasMore: false,
+      coverage: "Gateway search",
+    }));
+    await render();
+    await vi.waitFor(() => expect(container.querySelector('[aria-label="Open folder docs"]')).not.toBeNull());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open folder docs"]')!.click());
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("docs"));
+    rootFolders = [];
+    await act(async () => button("Shared files").click());
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("No folders in Shared files"));
+  });
 });

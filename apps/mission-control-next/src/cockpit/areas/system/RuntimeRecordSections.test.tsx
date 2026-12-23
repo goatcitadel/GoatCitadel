@@ -43,7 +43,9 @@ it("points the server, runtime authority and mesh capabilities at the pages that
     (node) => node.textContent === "Open System › Diagnostics",
   );
   expect(new URL(diagnostics!.href).pathname).toBe("/system/diagnostics");
-  const server = [...records.querySelectorAll("a")].find((node) => node.textContent === "Open server details");
+  const server = [...records.querySelectorAll("a")].find(
+    (node) => node.textContent === "Open System › Diagnostics › GoatCitadel server",
+  );
   expect(new URL(server!.href).pathname).toBe("/system/diagnostics");
   expect(new URL(server!.href).hash).toBe("#runtime-server");
   const library = [...records.querySelectorAll("a")].find(

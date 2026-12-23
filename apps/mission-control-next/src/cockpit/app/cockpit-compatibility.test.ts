@@ -639,6 +639,8 @@ it.each([
   ],
   ["/system/runtime?workspaceId=w#ops-runtime-posture", "/system/diagnostics?workspaceId=w#runtime-server"],
   ["/system/runtime#ops-runtime-backups", "/system#ops-runtime-backups"],
+  ["/system/runtime/?workspaceId=w#ops-runtime-backups", "/system?workspaceId=w#ops-runtime-backups"],
+  ["/system/runtime/?workspaceId=w#ops-runtime-posture", "/system/diagnostics?workspaceId=w#runtime-server"],
   ["/system/runtime?workspaceId=w#ops-runtime-integrations", "/system/runtime?workspaceId=w#ops-runtime-integrations"],
   [
     "/system/runtime/diagnostics?workspaceId=w&keep=yes#release",

@@ -33,7 +33,17 @@ export function ScriptsUnavailable({
       />
     );
   if (settings.isPending) return <p className="text-sm text-fg-secondary">Loading Scripts…</p>;
-  const signInOff = settings.data?.auth?.mode === "none";
+  // Without the settings there is no telling which reason applies, so name neither.
+  if (!settings.data)
+    return (
+      <EmptyState
+        tone="error"
+        title="Scripts can't be shown"
+        description="GoatCitadel refused the request, and its sign-in settings couldn't be read to say why."
+        action={<Button onClick={() => void settings.refetch()}>Try again</Button>}
+      />
+    );
+  const signInOff = settings.data.auth?.mode === "none";
   return (
     <EmptyState
       tone="error"

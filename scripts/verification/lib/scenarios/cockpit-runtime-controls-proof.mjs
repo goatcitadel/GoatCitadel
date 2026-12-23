@@ -49,7 +49,7 @@ export async function runCockpitRuntimeControlsProof({ context, browser, stack, 
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
         const navigationBaseline = navigations;
         const daemon = page.locator("#gateway-daemon"), voice = page.locator("#voice-runtime");
-        await daemon.getByRole("link", { name: "Open server details", exact: true }).waitFor();
+        await daemon.getByRole("link", { name: "System › Diagnostics", exact: true }).waitFor();
         assert.equal(await daemon.getByRole("button").count(), 1, "Daemon diagnostics exposed unsupported process actions.");
         assert.deepEqual(writes, []);
         const openVoice = () => page.getByRole("tab", { name: "Voice", exact: true }).click();

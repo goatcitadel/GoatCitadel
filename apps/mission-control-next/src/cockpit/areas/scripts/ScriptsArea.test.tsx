@@ -158,6 +158,15 @@ it("says to turn sign-in on when it is off, without the raw refusal", async () =
   expect(host.querySelector("select")?.value).toBe("scripts");
 });
 
+it("names neither reason when the sign-in settings cannot be read, and retries them", async () => {
+  settings.fetchSettings.mockRejectedValueOnce(apiError(500)).mockResolvedValue({ auth: { mode: "none" } });
+  vi.mocked(fetchScripts).mockRejectedValue(apiError(403));
+  render();
+  await vi.waitFor(() => expect(host.querySelector("h2")?.textContent).toBe("Scripts can't be shown"));
+  act(() => findButton("Try again")!.click());
+  await vi.waitFor(() => expect(host.querySelector("h2")?.textContent).toBe("Scripts needs sign-in"));
+});
+
 it("offers a working retry after an initial server error", async () => {
   vi.mocked(fetchScripts).mockRejectedValueOnce(apiError(500)).mockResolvedValue({ items: [], coverage: "" });
   render();

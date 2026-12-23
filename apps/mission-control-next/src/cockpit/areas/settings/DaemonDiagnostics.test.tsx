@@ -43,7 +43,7 @@ it("says whether the server runs and leaves its details to System › Diagnostic
   expect(renderer.root.findAllByType("button").map((item) => item.children.join(""))).toEqual([
     "Refresh process status",
   ]);
-  const link = renderer.root.findAllByType("a").find((item) => item.children.includes("Open server details"))!;
+  const link = renderer.root.findAllByType("a").find((item) => item.children.includes("System › Diagnostics"))!;
   const target = new URL(link.props.href, "http://cockpit.invalid");
   expect(target.pathname + target.hash).toBe("/system/diagnostics#runtime-server");
 });
