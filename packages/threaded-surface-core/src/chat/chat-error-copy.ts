@@ -15,6 +15,8 @@ export type ChatErrorSource =
   | "user_input"
   | "branch_select"
   | "refresh"
+  /** Hands-free Talk. Its errors are already written for the operator. */
+  | "talk"
   | "other";
 
 const RETRY_NOTE = " Your prompt was kept in the composer so you can edit and resend it.";

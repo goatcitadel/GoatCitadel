@@ -623,6 +623,7 @@ describe("useChatMultimodalControls", () => {
       expect(microphoneMocks.close).toHaveBeenCalled();
       expect(latest!.controls.voiceTalkStrip).toBeNull();
       expect(latest!.snapshot().errors.at(-1)?.value).toMatch(/ended in another tab or window/);
+      expect(latest!.snapshot().errors.at(-1)?.source).toBe("talk");
       await act(async () => unmount(renderer));
     });
 

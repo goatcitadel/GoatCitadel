@@ -9,7 +9,7 @@ function installFakeAudio(
   options: { getUserMedia?: () => Promise<unknown>; contextFails?: boolean; nodeFails?: boolean } = {},
 ) {
   const failures = options;
-  const track = { stop: vi.fn() };
+  const track = Object.assign(new EventTarget(), { stop: vi.fn(), readyState: "live" });
   const stream = { getTracks: () => [track] };
   const getUserMedia = vi.fn(options.getUserMedia ?? (async () => stream));
   const addModule = vi.fn(async () => undefined);
@@ -104,6 +104,27 @@ describe("voice talk microphone", () => {
     expect(fake.source.disconnect).toHaveBeenCalled();
     expect(fake.close).toHaveBeenCalled();
     expect(fake.nodes[0]?.port.onmessage).toBeNull();
+  });
+
+  it("reports a device that disconnects, but not once it is closed", async () => {
+    const fake = installFakeAudio();
+    const ended = vi.fn();
+    const microphone = await openVoiceTalkMicrophone(() => undefined, undefined, ended);
+    fake.track.dispatchEvent(new Event("ended"));
+    expect(ended).toHaveBeenCalledTimes(1);
+    microphone.close();
+    fake.track.dispatchEvent(new Event("ended"));
+    expect(ended).toHaveBeenCalledTimes(1);
+  });
+
+  it("fails to open when the device disconnects during setup", async () => {
+    const fake = installFakeAudio();
+    fake.addModule.mockImplementationOnce(async () => {
+      fake.track.readyState = "ended";
+      return undefined;
+    });
+    await expect(openVoiceTalkMicrophone(() => undefined)).rejects.toThrow(/disconnected/i);
+    expect(fake.close).toHaveBeenCalled();
   });
 
   it("releases the device when the capture code fails to load", async () => {

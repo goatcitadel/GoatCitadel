@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { createVoiceTalkLoop, type VoiceTalkLoopDeps, type VoiceTalkTurnOutcome } from "./voice-talk-loop";
+import {
+  createVoiceTalkLoop,
+  VOICE_TALK_MICROPHONE_LOST_MESSAGE,
+  type VoiceTalkLoopDeps,
+  type VoiceTalkTurnOutcome,
+} from "./voice-talk-loop";
 
 const FRAME_SAMPLES = 1_280;
 const FRAMES_PER_SECOND = 12.5;
@@ -20,13 +25,17 @@ async function settle() {
 
 function setup(overrides: Partial<VoiceTalkLoopDeps> = {}) {
   let onFrame: ((frame: Float32Array) => void) | undefined;
+  let onEnded: (() => void) | undefined;
   const close = vi.fn();
   const states: string[] = [];
   const deps = {
-    openMicrophone: vi.fn(async (listener: (frame: Float32Array) => void) => {
-      onFrame = listener;
-      return { sampleRate: 16_000, close };
-    }),
+    openMicrophone: vi.fn(
+      async (listener: (frame: Float32Array) => void, _signal?: AbortSignal, ended?: () => void) => {
+        onFrame = listener;
+        onEnded = ended;
+        return { sampleRate: 16_000, close };
+      },
+    ),
     transcribe: vi.fn(async (_wav: Uint8Array, _signal: AbortSignal) => "what is on today"),
     sendTurn: vi.fn(
       async (_text: string, _signal: AbortSignal): Promise<VoiceTalkTurnOutcome> => ({
@@ -47,7 +56,16 @@ function setup(overrides: Partial<VoiceTalkLoopDeps> = {}) {
       onFrame?.(new Float32Array(FRAME_SAMPLES).fill(level));
     }
   };
-  return { loop, deps, close, states, hear };
+  const unplug = () => onEnded?.();
+  /** Talk with the rise and fall of syllables, around `level`, over steady `noise`. */
+  const talk = (level: number, noise: number, seconds: number) => {
+    const syllables = [0.7, 1.1, 1.2, 1.1, 1.3, 1.2, 1.1, 1.2];
+    for (let index = 0; index < Math.ceil(seconds * FRAMES_PER_SECOND); index += 1) {
+      const spoken = level * syllables[index % syllables.length]!;
+      onFrame?.(new Float32Array(FRAME_SAMPLES).fill(Math.hypot(spoken, noise)));
+    }
+  };
+  return { loop, deps, close, states, hear, talk, unplug };
 }
 
 describe("voice talk loop", () => {
@@ -119,6 +137,37 @@ describe("voice talk loop", () => {
     await settle();
     expect(deps.sendTurn).not.toHaveBeenCalled();
     expect(states).toEqual(["listening", "transcribing", "listening"]);
+  });
+
+  it("hears what was said while a noise was being transcribed", async () => {
+    const noise = deferred<string>();
+    const transcribe = vi.fn(async () => "what is on today").mockImplementationOnce(() => noise.promise);
+    const { loop, deps, hear } = setup({ transcribe });
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    hear(0.2, 1);
+    noise.resolve("(upbeat music)");
+    await settle();
+    expect(deps.sendTurn).not.toHaveBeenCalled();
+    hear(0, 3.1);
+    await settle();
+    expect(deps.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not treat what was said over an understood turn as another one", async () => {
+    const words = deferred<string>();
+    const transcribe = vi.fn(async () => "again").mockImplementationOnce(() => words.promise);
+    const { loop, deps, hear } = setup({ transcribe });
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    hear(0.2, 1);
+    words.resolve("what is on today");
+    await settle();
+    hear(0, 3.1);
+    await settle();
+    expect(deps.sendTurn).toHaveBeenCalledTimes(1);
   });
 
   it("barge-in stops playback", async () => {
@@ -235,5 +284,96 @@ describe("voice talk loop", () => {
     await loop.start();
     expect(deps.onError).toHaveBeenCalledWith(refused);
     expect(loop.snapshot().state).toBe("idle");
+  });
+
+  it("ends the turn on time over a steady fan", async () => {
+    const { loop, deps, hear } = setup();
+    await loop.start();
+    hear(0.002, 0.5);
+    hear(0.08, 1);
+    hear(0.012, 9);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+    hear(0.012, 6);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+    hear(0.08, 2);
+    hear(0.012, 3.1);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(2);
+  });
+
+  it("still hears a talker over loud steady noise", async () => {
+    const { loop, deps, hear } = setup();
+    await loop.start();
+    hear(0.04, 9);
+    await settle();
+    deps.transcribe.mockClear();
+    hear(0.08, 2);
+    hear(0.04, 3.1);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not let a single click hold a finished turn open", async () => {
+    const { loop, deps, hear } = setup();
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 1.5);
+    hear(0.2, 0.08);
+    hear(0, 1.5);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["(beep) (beep)", "[BLANK_AUDIO]"])("sends no turn for the sound label %s", async (label) => {
+    const { loop, deps, states, hear } = setup({ transcribe: vi.fn(async () => label) });
+    await loop.start();
+    hear(0.2, 1);
+    hear(0, 3.1);
+    await settle();
+    expect(deps.sendTurn).not.toHaveBeenCalled();
+    expect(states).toEqual(["listening", "transcribing", "listening"]);
+  });
+
+  it("stops and says so when the microphone disconnects", async () => {
+    const { loop, deps, close, unplug } = setup();
+    await loop.start();
+    unplug();
+    expect(deps.onError).toHaveBeenCalledWith(new Error(VOICE_TALK_MICROPHONE_LOST_MESSAGE));
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(loop.snapshot().state).toBe("idle");
+  });
+
+  it("ignores a microphone that ends after Talk stopped", async () => {
+    const { loop, deps, unplug } = setup();
+    await loop.start();
+    loop.stop();
+    unplug();
+    expect(deps.onError).not.toHaveBeenCalled();
+  });
+
+  it("does not cut off a quiet talker whose voice barely dips between words", async () => {
+    const { loop, deps, hear, talk } = setup();
+    await loop.start();
+    talk(0.03, 0.006, 28);
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+    hear(0.006, 3.1);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not transcribe a fan that was already running, and hears what is said over it", async () => {
+    const { loop, deps, states, hear } = setup();
+    await loop.start();
+    hear(0.02, 5);
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+    expect(states).toEqual(["listening"]);
+    hear(0.08, 2);
+    hear(0.02, 3.1);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
   });
 });

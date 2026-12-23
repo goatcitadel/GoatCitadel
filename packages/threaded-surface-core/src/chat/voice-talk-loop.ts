@@ -1,4 +1,6 @@
 import type { VoiceTalkLoopState } from "@goatcitadel/contracts";
+import { isVoice, loudThreshold, trackLevel, trackLoud } from "./voice-talk-noise";
+import { spokenWords } from "./voice-talk-transcript";
 
 const SPEECH_RMS = 0.01;
 /** Higher than speech, so the reply leaking from the speakers into the microphone does not interrupt itself. */
@@ -12,6 +14,8 @@ const MAX_TURN_SECONDS = 60;
 const PRE_ROLL_SECONDS = 0.4;
 
 export const VOICE_TALK_APPROVAL_NOTICE = "This needs your approval in Chat.";
+export const VOICE_TALK_MICROPHONE_LOST_MESSAGE =
+  "The microphone disconnected, so Talk stopped. Reconnect it, then start Talk again.";
 
 export type VoiceTalkTurnOutcome =
   | { kind: "reply"; text: string }
@@ -29,7 +33,12 @@ export interface VoiceTalkLoopSnapshot {
 }
 
 export interface VoiceTalkLoopDeps {
-  openMicrophone: (onFrame: (frame: Float32Array) => void, signal?: AbortSignal) => Promise<VoiceTalkMicrophone>;
+  /** `onEnded` reports that the device went away without being closed. */
+  openMicrophone: (
+    onFrame: (frame: Float32Array) => void,
+    signal?: AbortSignal,
+    onEnded?: () => void,
+  ) => Promise<VoiceTalkMicrophone>;
   transcribe: (wav: Uint8Array, signal: AbortSignal) => Promise<string>;
   /** Sends an ordinary Chat turn. The loop never decides an approval. */
   sendTurn: (text: string, signal: AbortSignal) => Promise<VoiceTalkTurnOutcome>;
@@ -52,9 +61,18 @@ interface Capture {
   quietSeconds: number;
   turnSeconds: number;
   speaking: boolean;
+  /** Whether each of the last few frames was loud. */
+  recentLoud: readonly boolean[];
 }
 
-const EMPTY_CAPTURE: Capture = { frames: [], loudSeconds: 0, quietSeconds: 0, turnSeconds: 0, speaking: false };
+const EMPTY_CAPTURE: Capture = {
+  frames: [],
+  loudSeconds: 0,
+  quietSeconds: 0,
+  turnSeconds: 0,
+  speaking: false,
+  recentLoud: [],
+};
 const IDLE: VoiceTalkLoopSnapshot = { state: "idle", waitingForApproval: false };
 
 function measure(frame: Float32Array): { rms: number; peak: number } {
@@ -98,6 +116,10 @@ function encodeWav(frames: readonly Float32Array[], sampleRate: number): Uint8Ar
 export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
   let current = IDLE;
   let capture = EMPTY_CAPTURE;
+  /** Recent microphone levels while listening, kept between turns because the room does not change with them. */
+  let levels: readonly number[] = [];
+  /** Heard while transcribing. It is listened to only if the transcript turns out to be noise. */
+  let heardMeanwhile: readonly Float32Array[] = [];
   let microphone: VoiceTalkMicrophone | undefined;
   /** Aborted by stop. */
   let run: AbortController | undefined;
@@ -133,9 +155,13 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
   };
 
   const openMicrophone = async (owner: AbortController) => {
-    const opened = await deps.openMicrophone((frame) => {
-      if (!owner.signal.aborted && microphone) hear(owner, frame, microphone.sampleRate);
-    }, owner.signal);
+    const opened = await deps.openMicrophone(
+      (frame) => {
+        if (!owner.signal.aborted && microphone) hear(owner, frame, microphone.sampleRate);
+      },
+      owner.signal,
+      () => fail(owner, new Error(VOICE_TALK_MICROPHONE_LOST_MESSAGE)),
+    );
     if (owner.signal.aborted) opened.close();
     else microphone = opened;
   };
@@ -174,10 +200,13 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
     return owner.signal.aborted ? undefined : outcome;
   };
 
-  const runTurn = async (owner: AbortController, wav: Uint8Array) => {
+  const runTurn = async (owner: AbortController, wav: Uint8Array, sampleRate: number) => {
+    heardMeanwhile = [];
     change("transcribing");
-    const text = (await deps.transcribe(wav, owner.signal)).trim();
+    const text = spokenWords(await deps.transcribe(wav, owner.signal));
     if (owner.signal.aborted) return;
+    const missed = text ? [] : heardMeanwhile;
+    heardMeanwhile = [];
     if (text) {
       change("thinking");
       let outcome: VoiceTalkTurnOutcome | undefined = await deps.sendTurn(text, owner.signal);
@@ -190,21 +219,27 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
     }
     capture = EMPTY_CAPTURE;
     change("listening");
+    for (const frame of missed) hear(owner, frame, sampleRate);
   };
 
   const hear = (owner: AbortController, frame: Float32Array, sampleRate: number) => {
+    if (current.state === "transcribing") heardMeanwhile = [...heardMeanwhile, frame.slice()];
     if (current.state !== "listening" && current.state !== "speaking") return;
     const interrupting = current.state === "speaking";
     const seconds = frame.length / sampleRate;
     const { rms, peak } = measure(frame);
-    const loud = interrupting ? rms >= BARGE_IN_RMS && peak >= BARGE_IN_PEAK : rms >= SPEECH_RMS;
+    // The reply leaking into the microphone is not the room, so only listening teaches the noise floor.
+    if (!interrupting) levels = trackLevel(levels, rms, seconds);
+    const threshold = loudThreshold(interrupting ? BARGE_IN_RMS : SPEECH_RMS, levels, seconds, capture.speaking);
+    const loud = rms >= threshold && (!interrupting || peak >= BARGE_IN_PEAK);
+    const recentLoud = trackLoud(capture.recentLoud, loud);
 
     if (!capture.speaking) {
       const loudSeconds = loud ? capture.loudSeconds + seconds : 0;
       const kept = Math.ceil((PRE_ROLL_SECONDS + loudSeconds) / seconds);
       const frames = [...capture.frames, frame.slice()].slice(-kept);
       const speaking = loudSeconds >= (interrupting ? MIN_BARGE_IN_SECONDS : MIN_SPEECH_SECONDS);
-      capture = { frames, loudSeconds, quietSeconds: 0, turnSeconds: frames.length * seconds, speaking };
+      capture = { frames, loudSeconds, quietSeconds: 0, turnSeconds: frames.length * seconds, speaking, recentLoud };
       if (speaking && interrupting) {
         playback?.abort();
         playback = undefined;
@@ -216,13 +251,18 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
     capture = {
       ...capture,
       frames: [...capture.frames, frame.slice()],
-      quietSeconds: loud ? 0 : capture.quietSeconds + seconds,
+      quietSeconds: loud && isVoice(recentLoud) ? 0 : capture.quietSeconds + seconds,
       turnSeconds: capture.turnSeconds + seconds,
+      recentLoud,
     };
     if (capture.quietSeconds < END_OF_TURN_SILENCE_SECONDS && capture.turnSeconds < MAX_TURN_SECONDS) return;
-    const wav = encodeWav(capture.frames, sampleRate);
+    const { frames } = capture;
     capture = EMPTY_CAPTURE;
-    runTurn(owner, wav).catch((error: unknown) => fail(owner, error));
+    // Noise that was already there when Talk started opens a turn before its level is known; it needs no transcript.
+    const spokenSeconds = frames.filter((captured) => measure(captured).rms >= threshold).length * seconds;
+    if (spokenSeconds < MIN_SPEECH_SECONDS) return;
+    const wav = encodeWav(frames, sampleRate);
+    runTurn(owner, wav, sampleRate).catch((error: unknown) => fail(owner, error));
   };
 
   return {
