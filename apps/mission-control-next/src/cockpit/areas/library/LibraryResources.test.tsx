@@ -63,7 +63,8 @@ describe("Library resource inspection lifecycle", () => {
     await vi.waitFor(() => expect(container.textContent).toContain("Visible file"));
     expect(api.preview).not.toHaveBeenCalled();
     expect(button("Create from template")).toBeDefined();
-    expect(button("Review upload")).toBeDefined();
+    expect(button("Upload text file")).toBeDefined();
+    expect(button("Review upload")).toBeUndefined();
     expect(container.querySelector('a[href*="shell=classic"]')).toBeNull();
     await act(async () => button("Inspect").click());
     expect(container.textContent).toContain("Visible content");
@@ -163,5 +164,21 @@ describe("Library resource inspection lifecycle", () => {
     expect(document.activeElement?.textContent).toBe("docs");
     await act(async () => button("Shared files").click());
     await vi.waitFor(() => expect(api.load).toHaveBeenLastCalledWith(expect.objectContaining({ dir: "." })));
+  });
+  it("keeps focus in the page when the shared root has no folders left", async () => {
+    let rootFolders = ["docs"];
+    api.load.mockImplementation(async (input: { dir?: string }) => ({
+      items: [resource(input.dir === "docs" ? "docs" : "root")],
+      folders: input.dir === "docs" ? [] : rootFolders,
+      hasMore: false,
+      coverage: "Gateway search",
+    }));
+    await render();
+    await vi.waitFor(() => expect(container.querySelector('[aria-label="Open folder docs"]')).not.toBeNull());
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open folder docs"]')!.click());
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("docs"));
+    rootFolders = [];
+    await act(async () => button("Shared files").click());
+    await vi.waitFor(() => expect(document.activeElement?.textContent).toBe("No folders in Shared files"));
   });
 });

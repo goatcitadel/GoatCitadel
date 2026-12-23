@@ -22,6 +22,9 @@ import { buildRecentDiagnosticsExport } from "./recent-diagnostics-export";
 import { FirstRunVerification } from "../settings/FirstRunVerification";
 import { RuntimeAuthorityMap } from "./RuntimeAuthorityMap";
 import { DiagnosticsHostSection } from "./DiagnosticsHostSection";
+import { DiagnosticsServerSection } from "./DiagnosticsServerSection";
+import { RelatedSystemPages } from "./RelatedSystemPages";
+import { BACKUP_INSPECT_PATH } from "./health-overview";
 import { ReleaseReadinessSection } from "./ReleaseReadinessSection";
 import { cockpitInputClass } from "../../ui/input-class";
 import { TimeText } from "../../ui/TimeText";
@@ -35,7 +38,8 @@ export function SystemDiagnostics() {
   const [showAllEvents, setShowAllEvents] = useState(false);
   const [logQuery, setLogQuery] = useState("");
   const [exportNotice, setExportNotice] = useState<{ tone: "success" | "error"; message: string } | null>(null);
-  const { activeWorkspaceId } = useUiPreferences();
+  const { activeWorkspaceId, activeCitadelId } = useUiPreferences();
+  const [refreshes, setRefreshes] = useState(0);
   const workspaceId = activeWorkspaceId ?? "default";
   const diagnostics = useQuery({
     queryKey: queryKeys.systemDiagnostics(),
@@ -119,7 +123,7 @@ export function SystemDiagnostics() {
     <section className={AREA_PAGE}>
       <AreaHeader
         title="Diagnostics"
-        description="Recent events, daemon logs, and unresolved recovery records."
+        description="The GoatCitadel server, recent events, its logs, and unresolved recovery records."
         actions={
           <>
             <Button
@@ -137,6 +141,7 @@ export function SystemDiagnostics() {
                 void logs.refetch();
                 void host.refetch();
                 void inbox.refetch();
+                setRefreshes((value) => value + 1);
               }}
             >
               <RefreshCw aria-hidden="true" className="size-4" /> Refresh
@@ -158,7 +163,9 @@ export function SystemDiagnostics() {
         </p>
       ) : null}
       <FirstRunVerification />
+      <DiagnosticsServerSection workspaceId={workspaceId} citadelId={activeCitadelId} refreshes={refreshes} />
       <DiagnosticsHostSection />
+      <RelatedSystemPages tab="diagnostics" workspaceId={workspaceId} />
 
       <section aria-labelledby="diagnostics-recovery-title" className="border-t border-line-subtle pt-4">
         <h2 id="diagnostics-recovery-title" className="text-base font-semibold text-fg">
@@ -347,13 +354,13 @@ export function SystemDiagnostics() {
       <RuntimeAuthorityMap key={workspaceId} workspaceId={workspaceId} />
       <ReleaseReadinessSection />
       <p className="border-t border-line-subtle pt-4 text-sm text-fg-secondary">
-        Backups and offline restore are on the Runtime page; restoring stays an offline step you run yourself.{" "}
+        Backups are on the Health page; restoring stays an offline step you run yourself.{" "}
         <SystemOwnerLink
-          href="/system/runtime#ops-runtime-backups"
+          href={BACKUP_INSPECT_PATH}
           scope={workspaceId}
           className="font-medium text-accent hover:underline"
         >
-          Open System › Runtime
+          Open System › Health
         </SystemOwnerLink>
       </p>
     </section>

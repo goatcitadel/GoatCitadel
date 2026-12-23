@@ -4,9 +4,7 @@ import { fetchHealthSummary } from "@goatcitadel/mission-control-shared/api/syst
 import { formatBytes, formatSeconds, plural } from "@goatcitadel/mission-control-shared/content/format";
 import { MetricList, type Metric } from "../../ui/MetricList";
 import { Section } from "../../ui/Section";
-import { StatusBadge } from "../../ui/StatusBadge";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
-import { daemonSeverityStatus } from "./runtime-page-model";
 
 type Vitals = Awaited<ReturnType<typeof fetchHealthSummary>>["systemVitals"];
 
@@ -34,7 +32,7 @@ function hostMetrics(vitals: Partial<Vitals> | undefined): Metric[] {
   ];
 }
 
-/** The machine the GoatCitadel server runs on, and the checks the server runs on itself. */
+/** The machine the GoatCitadel server runs on. The server's own checks are in the server section. */
 export function DiagnosticsHostSection() {
   const health = useQuery({
     queryKey: ["system", "diagnostics-host"],
@@ -43,7 +41,6 @@ export function DiagnosticsHostSection() {
   });
   // A failed background refresh keeps the last reported figures on screen, marked stale.
   const vitals = health.data?.systemVitals;
-  const checks = health.data?.daemonStatus?.diagnostics ?? [];
   return (
     <Section title="Host" description="The machine the GoatCitadel server runs on.">
       {health.isLoading ? <p className="text-sm text-fg-muted">Loading host figures…</p> : null}
@@ -67,22 +64,6 @@ export function DiagnosticsHostSection() {
               {vitals?.release ?? "release not reported"}
             </p>
           </TechnicalDetails>
-          <h3 className="mt-4 text-sm font-semibold text-fg">Server checks</h3>
-          {checks.length ? (
-            <ul className="divide-y divide-line-subtle" aria-label="Server checks">
-              {checks.map((item, index) => (
-                <li key={`${index}:${item.id}`} className="py-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-fg">{item.title}</span>
-                    <StatusBadge status={daemonSeverityStatus(item.severity)} />
-                  </div>
-                  <p className="mt-0.5 text-sm text-fg-secondary">{item.detail}</p>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-1 text-sm text-fg-muted">The server reported no checks.</p>
-          )}
         </>
       ) : null}
     </Section>

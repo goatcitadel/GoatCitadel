@@ -31,7 +31,7 @@ const OWNER_LINKS: Record<string, string> = {
   "Settings / Permissions": "/settings/safety#permission-profile",
   "Settings / Tools": "/settings/safety#tool-grants",
   "Settings / MCP": "/capabilities/connectors/advanced#mcp-servers",
-  "Library / Candidates and mesh": "/library?shell=cockpit",
+  "Library / Suggested skills and tools": "/library/shared?shell=cockpit",
   "Capabilities / Skills": "/capabilities/skills?shell=cockpit",
   "Ops / Approvals": "/inbox?view=history&shell=cockpit",
 };
