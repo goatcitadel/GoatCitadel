@@ -5,6 +5,9 @@ import { Button } from "../../ui/Button";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { cockpitInputClass } from "../../ui/input-class";
 import { LessonReplacementChoice, useLessonChoice } from "../library/LessonReplacementChoice";
+/** The Gateway sets aside a lesson that says what is already saved. Nobody rejected it. */
+const AUTO_SAVE_ACTOR_ID = "system:learned-memory-auto-save";
+
 export interface ChatLearningReviewProps {
   candidate: TraceMemoryCandidateRecord;
   pending?: boolean;
@@ -28,8 +31,12 @@ export function ChatLearningReview({ candidate, pending, readOnly, onDecision, o
         {candidate.status === "proposed"
           ? "Proposed lesson · awaiting your review"
           : candidate.status === "rejected"
-            ? "Lesson rejected"
-            : "Lesson review recorded"}
+            ? candidate.actorId === AUTO_SAVE_ACTOR_ID
+              ? "Already saved to memory"
+              : "Lesson rejected"
+            : candidate.status === "promoted"
+              ? "Saved to memory"
+              : "Lesson review recorded"}
       </p>
       <p className="whitespace-pre-wrap break-words text-fg">{candidate.proposedInsight}</p>
       <details>

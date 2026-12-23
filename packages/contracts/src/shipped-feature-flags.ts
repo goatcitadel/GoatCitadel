@@ -6,6 +6,7 @@ export const SHIPPED_FEATURE_SWITCHABILITY = {
   memoryCorpusRecallV1Enabled: true,
   backgroundSkillDraftsV1Enabled: true,
   learnedSkillsAutoActivateV1Enabled: true,
+  learnedMemoryAutoSaveV1Enabled: true,
   memoryMaintenanceV1Enabled: true,
   chatSkillInstructionsV1Enabled: true,
   chatStaticMcpV1Enabled: true,

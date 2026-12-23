@@ -82,6 +82,7 @@ export const settingsFeaturesPatchSchema = z.object({
   memoryCorpusRecallV1Enabled: z.boolean().optional(),
   backgroundSkillDraftsV1Enabled: z.boolean().optional(),
   learnedSkillsAutoActivateV1Enabled: z.boolean().optional(),
+  learnedMemoryAutoSaveV1Enabled: z.boolean().optional(),
   // signalInboundV1Enabled is retired: old clients may still send it, and this
   // non-strict object strips unknown keys, so it is ignored rather than rejected.
   channelVoiceInboundV1Enabled: z.boolean().optional(),

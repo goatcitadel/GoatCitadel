@@ -63,6 +63,16 @@ export const SHIPPED_FEATURE_CONTROLS = {
     switchable: true,
     firstRunGroup: "learning",
   },
+  learnedMemoryAutoSaveV1Enabled: {
+    setup: { label: "Open memory", href: "/library/memory" },
+    label: "Save ordinary facts automatically",
+    description:
+      "When on, a fact you state in your own private chats is saved by itself, and Chat shows a notice with Undo. Text that looks like a password or code is never saved. Personal details, and facts that conflict with a saved one, ask first. When off, and on shared remote installs, every fact waits for your review.",
+    usedIn: "Chat and Library › Memory",
+    slug: "learned-memory-auto-save",
+    switchable: true,
+    firstRunGroup: "learning",
+  },
   memoryMaintenanceV1Enabled: {
     legacyDefaultCouldBeOff: true,
     setup: { label: "Open memory", href: "/library/memory" },

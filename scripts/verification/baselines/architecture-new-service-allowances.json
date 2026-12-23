@@ -2977,10 +2977,10 @@
     {
       "path": "apps/gateway/src/services/chat-assistant-support-route-service.ts",
       "planStep": "C0",
-      "reason": "Dispatches the dedicated readiness, setup, follow-through, recovery and receipt endpoints through typed owners. F5 adds the learned-skill list and change endpoints.",
+      "reason": "Dispatches the dedicated readiness, setup, follow-through, recovery and receipt endpoints through typed owners. F5 adds the learned-skill list and change endpoints. The learned-fact list and change endpoints add two.",
       "evidence": "Operator-approved November 20 parity scope and verify:architecture:metrics measurement.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 11
+      "maxDependencyMemberAccesses": 13
     },
     {
       "path": "apps/gateway/src/services/chat-continuation-composition.ts",
@@ -3089,10 +3089,10 @@
     {
       "path": "apps/gateway/src/services/gateway/background-learning-queue-runtime.ts",
       "planStep": "C0",
-      "reason": "Wires provider and budget checks, canonical proposal writers and post-commit notifications. F5 adds one call that checks committed skill drafts for activation.",
+      "reason": "Wires provider and budget checks, canonical proposal writers and post-commit notifications. F5 adds one call that checks committed skill drafts for activation. One more call saves stated facts from committed proposals.",
       "evidence": "Operator-approved November 20 parity scope and verify:architecture:metrics measurement.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 18
+      "maxDependencyMemberAccesses": 19
     },
     {
       "path": "apps/gateway/src/services/gateway/cron-agent-workspace-scope.ts",
@@ -3517,6 +3517,14 @@
       "evidence": "Focused artifact and attachment tests cover media scope, persistence, and Library filtering.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/learned-fact-service.ts",
+      "planStep": "C0",
+      "reason": "Saves facts the operator stated in a private Chat through the existing proposal promotion, recovers after a restart, and lists them with Undo, Save and Don't save.",
+      "evidence": "learned-fact-service.test.ts, chat.learned-facts.test.ts and learned-skills.integration.test.ts cover the gates, races, scope, repeats and recovery.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 26
     },
     {
       "path": "apps/gateway/src/services/learned-skill-assessment.ts",

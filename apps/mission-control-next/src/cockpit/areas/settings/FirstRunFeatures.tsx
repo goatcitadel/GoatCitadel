@@ -84,6 +84,12 @@ export const FIRST_RUN_FEATURE_ROWS: readonly FeatureRow[] = [
     detail: "Each skill passes the safety checks first, and Chat offers Undo.",
   },
   {
+    group: "learning",
+    flags: ["learnedMemoryAutoSaveV1Enabled"],
+    label: "Save ordinary facts automatically",
+    detail: "From your own private chats. Personal details ask first, and Chat offers Undo.",
+  },
+  {
     group: "automation",
     flags: ["inboundTriggersV1Enabled"],
     label: "Inbound triggers",

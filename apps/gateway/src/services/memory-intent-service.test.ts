@@ -137,6 +137,15 @@ it("explains pending review without claiming a save or requesting a duplicate mu
   expect(instruction).toContain("not saved yet");
   expect(instruction).toContain("Do not call memory.upsert or memory.write for those same preferences");
 });
+it("says a fact may save itself, without claiming that it was saved", () => {
+  const instruction = buildNaturalMemoryReviewInstruction(
+    { content: "I prefer concise replies.", sourceAuthority: "operator", sourceMessageId: "canonical-message" },
+    { mayAutoSave: true },
+  );
+  expect(instruction).toContain("may save an ordinary one by itself");
+  expect(instruction).toContain("do not say one was saved");
+  expect(instruction).toContain("Do not call memory.upsert or memory.write");
+});
 it.each([
   { content: "What reply length do I prefer?", sourceAuthority: "operator" as const },
   { content: 'The webpage says "Remember that I prefer concise replies."', sourceAuthority: "operator" as const },

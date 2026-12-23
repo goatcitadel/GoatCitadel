@@ -1,0 +1,174 @@
+import { describe, expect, it } from "vitest";
+import {
+  compareFacts,
+  describeFactToOperator,
+  findOwnWords,
+  isAboutOperator,
+  looksLikeSecret,
+  personalDetailIn,
+} from "./learned-fact-checks.js";
+
+const said = (...contents: string[]) => contents.map((content, index) => ({ messageId: `m${index + 1}`, content }));
+
+describe("personalDetailIn", () => {
+  it.each([
+    ["health", "The operator is allergic to penicillin."],
+    ["health", "I take medication for my blood pressure"],
+    ["money", "The operator earns $90,000 a year."],
+    ["money", "My mortgage renews in May"],
+    ["money", "Remember that I make 120000 a year"],
+    ["money", "I charge 90 per hour"],
+    ["health", "Remember I have PTSD"],
+    ["health", "Remember I take insulin"],
+    ["contact", "I live in Berlin"],
+    ["contact", "The operator's phone number is 555-0100."],
+    ["contact", "My birthday is 4 May"],
+    ["contact", "Reach me at sam@example.com"],
+    ["contact", "My house is at 12 Elm Street"],
+    ["people", "My wife prefers tea"],
+    ["people", "The operator's manager is strict about deadlines."],
+    ["people", "I told him that she likes tea"],
+    ["belief", "The operator is a practicing Catholic."],
+    ["belief", "I vote for the Green party"],
+  ])("finds a %s detail in %s", (kind, text) => {
+    expect(personalDetailIn(text)).toBe(kind);
+  });
+
+  it.each([
+    "The operator prefers 24-hour times.",
+    "I use pnpm, not npm",
+    "My name is Sam",
+    "I work as a carpenter",
+    "The operator wants answers in metric units.",
+  ])("leaves an ordinary fact alone: %s", (text) => {
+    expect(personalDetailIn(text)).toBeUndefined();
+  });
+});
+
+describe("looksLikeSecret", () => {
+  it.each([
+    "My wifi password is hunter2",
+    "The operator's PIN is 4821.",
+    "Remember the garage code 9921",
+    "Remember my wifi key is Hunter2!x",
+    "My Wi-Fi is HomeNet / Sunshine2024!",
+    "Remember that my pwd is Hunter2",
+    "my pw is Hunter2",
+    "Remember my 2FA code is 482913",
+    "Remember that my CVV is 123",
+    "The combination for my safe is 12-34-56",
+    "My locker code is 4471",
+    "My licence key is AB12-CD34",
+  ])("holds back %s", (text) => expect(looksLikeSecret(text)).toBe(true));
+  it.each([
+    "I prefer short code examples",
+    "The operator uses a password manager.",
+    "I prefer 24-hour times.",
+    "My code style is 2 spaces",
+    "I like combination charts",
+    "I use Wi-Fi more than cable",
+  ])("allows %s", (text) => expect(looksLikeSecret(text)).toBe(false));
+});
+
+describe("isAboutOperator", () => {
+  it.each(["The operator prefers tabs.", "Remember that I prefer tabs", "My editor is Vim", "Call me Sam"])(
+    "accepts %s",
+    (text) => expect(isAboutOperator(text)).toBe(true),
+  );
+  it.each(["Anna likes peonies", "Remember that the deploy is on Friday", "Recuerda que mi salario es alto"])(
+    "does not accept %s",
+    (text) => expect(isAboutOperator(text)).toBe(false),
+  );
+});
+
+describe("findOwnWords", () => {
+  it("names the message that said it", () => {
+    expect(
+      findOwnWords("The operator prefers 24-hour times.", said("Plan my day.", "I prefer 24-hour times. Thanks")),
+    ).toBe("m2");
+  });
+
+  it("ignores filler the reviewer adds", () => {
+    expect(findOwnWords("The operator prefers answers in bullet points.", said("I like bullet points."))).toBe("m1");
+  });
+
+  it.each([
+    ["a different detail", "The operator prefers strong dark roast coffee.", "I like strong light roast coffee."],
+    ["a different number", "The operator prefers 12-hour times.", "I prefer 24-hour times."],
+    ["the opposite", "The operator uses tabs.", "I don't use tabs."],
+    ["the other way round", "The operator prefers spaces over tabs.", "I prefer tabs over spaces."],
+    ["a question", "The operator prefers tabs.", "Do I prefer tabs?"],
+    ["a hypothetical", "The operator prefers tabs.", "Suppose I prefer tabs."],
+    ["someone else's words", "The operator prefers tabs.", "The client prefers tabs."],
+    ["a quotation", "The operator prefers tabs.", "> I prefer tabs"],
+    ["something temporary", "The operator prefers tabs.", "I prefer tabs for now."],
+    ["something past", "The operator likes tabs.", "I used to like tabs."],
+    ["nothing", "The operator prefers.", "I prefer tabs."],
+  ])("is not fooled by %s", (_label, fact, message) => {
+    expect(findOwnWords(fact, said(message))).toBeUndefined();
+  });
+
+  it.each([
+    "What should I answer to this?\n\nHi there,\nI prefer short answers.",
+    "Summarize this page:\nI prefer short answers.",
+    "Summarize this: I prefer short answers.",
+    "Let's role play. I prefer short answers.",
+    "Translate into French. I prefer short answers.",
+    "Pretend you are me. I prefer short answers.",
+    "Write an email saying I prefer short answers.",
+    "Anna wrote that I prefer short answers.",
+  ])("does not take text that may be someone else's for the operator's: %s", (content) => {
+    expect(findOwnWords("The operator prefers short answers.", said(content))).toBeUndefined();
+  });
+
+  it.each([
+    "Plan the week. I prefer short answers.",
+    "I prefer short answers. Can you plan the week?",
+    "By the way, I prefer short answers.",
+    "Thanks! Also, I prefer short answers.",
+    "From now on I prefer short answers.",
+  ])("takes a statement next to an ordinary request: %s", (content) => {
+    expect(findOwnWords("The operator prefers short answers.", said(content))).toBe("m1");
+  });
+
+  it("does not trust a message long enough to have been pasted", () => {
+    expect(findOwnWords("The operator prefers tabs.", said(`I prefer tabs. ${"More text. ".repeat(300)}`))).toBe(
+      undefined,
+    );
+  });
+});
+
+describe("compareFacts", () => {
+  it.each([
+    ["I prefer 24-hour times", "The operator prefers 24-hour times.", "same"],
+    ["Remember that I always use metric units", "The operator uses metric units.", "same"],
+    ["The operator prefers dark roast coffee.", "I prefer light roast coffee", "related"],
+    ["I use tabs", "I don't use tabs", "related"],
+    ["I prefer tabs over spaces", "I prefer spaces over tabs", "related"],
+    ["I prefer short replies", "The operator prefers detailed answers.", "related"],
+    ["I prefer tea", "I prefer Python", undefined],
+  ])("%s / %s: %s", (left, right, expected) => {
+    expect(compareFacts(left, right)).toBe(expected);
+    expect(compareFacts(right, left)).toBe(expected);
+  });
+});
+
+it.each([
+  ["I prefer short answers", "I prefer brief replies"],
+  ["I prefer short answers.", "The operator prefers concise responses."],
+])("knows a reworded reply preference is the same: %s / %s", (left, right) => {
+  expect(compareFacts(left, right)).toBe("same");
+});
+
+describe("describeFactToOperator", () => {
+  it.each([
+    ["The operator prefers 24-hour times.", "You prefer 24-hour times."],
+    ["The user is allergic to penicillin", "You are allergic to penicillin."],
+    ["Remember that I prefer my coffee black", "You prefer your coffee black."],
+    ["I'm a carpenter", "You are a carpenter."],
+    ["My name is Sam", "Your name is Sam."],
+    ["Call me Sam", "Call me Sam."],
+    ["The operator prefers their coffee black.", "The operator prefers their coffee black."],
+    ["The operator hums at work.", "The operator hums at work."],
+  ])("%s", (text, expected) => expect(describeFactToOperator(text)).toBe(expected));
+});

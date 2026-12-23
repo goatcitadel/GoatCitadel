@@ -97,7 +97,7 @@ export const structuredStatusLabel = (value: string) => lookup(STRUCTURED_STATUS
 const AUTHORITY: Record<StructuredMemoryAuthority, string> = {
   operator: "Recorded by an operator",
   agent_proposed: "Proposed by an agent",
-  trusted_lifecycle: "Promoted through review",
+  trusted_lifecycle: "Saved automatically",
   imported_skill: "Imported with a skill",
 };
 export const authorityLabel = (value: string) => lookup(AUTHORITY, value, "Source not recorded");

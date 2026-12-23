@@ -1177,11 +1177,14 @@ export async function prepareAgentChatTurn(
     (await isFeatureEnabled("memoryLifecycleAdminV1Enabled"));
   const naturalMemoryReviewInstruction =
     !options?.skipProviderPreparation && naturalMemoryReviewEligible
-      ? buildNaturalMemoryReviewInstruction({
-          content: userMessage.content,
-          sourceAuthority: userMessage.sourceAuthority ?? "unknown",
-          sourceMessageId: userMessage.messageId,
-        })
+      ? buildNaturalMemoryReviewInstruction(
+          {
+            content: userMessage.content,
+            sourceAuthority: userMessage.sourceAuthority ?? "unknown",
+            sourceMessageId: userMessage.messageId,
+          },
+          { mayAutoSave: await isFeatureEnabled("learnedMemoryAutoSaveV1Enabled") },
+        )
       : undefined;
   const naturalMemoryReviewOnly = Boolean(
     naturalMemoryReviewEligible &&

@@ -106,6 +106,7 @@ export class ChatMemoryCaptureService {
         workspaceId: input.workspaceId,
         sessionId: input.sessionId,
         sourceRef: input.messageId,
+        turnId: input.turnId,
         content: input.content,
         intent,
       },
@@ -283,7 +284,15 @@ export class ChatMemoryCaptureService {
   }
 
   private async proposeNaturalMemoryIntents(
-    input: { workspaceId: string; sessionId: string; sourceRef: string; content: string; intent: MemoryIntentResult },
+    input: {
+      workspaceId: string;
+      sessionId: string;
+      sourceRef: string;
+      /** Known once the turn has finished, which saving without asking needs. */
+      turnId?: string;
+      content: string;
+      intent: MemoryIntentResult;
+    },
     options: { deferNotification?: boolean } = {},
   ): Promise<void> {
     const sourceHash = createHash("sha256").update(input.content).digest("hex");
@@ -330,6 +339,7 @@ export class ChatMemoryCaptureService {
           metadata: {
             memoryIntent: proposal.kind,
             sourceMessageHash: sourceHash,
+            ...(input.turnId ? { learnedFact: true, sourceTurnId: input.turnId } : {}),
             ...(claim ? { claim } : {}),
             ...(correctionTarget
               ? { correctionTarget }

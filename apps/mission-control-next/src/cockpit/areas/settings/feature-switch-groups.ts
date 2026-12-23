@@ -45,7 +45,12 @@ const SHOWN_FLAGS: readonly { id: string; label: string; flags: readonly Feature
   {
     id: "memory",
     label: "Memory",
-    flags: ["memoryCorpusRecallV1Enabled", "memoryLifecycleAdminV1Enabled", "memoryMaintenanceV1Enabled"],
+    flags: [
+      "learnedMemoryAutoSaveV1Enabled",
+      "memoryCorpusRecallV1Enabled",
+      "memoryLifecycleAdminV1Enabled",
+      "memoryMaintenanceV1Enabled",
+    ],
   },
   {
     id: "automation",

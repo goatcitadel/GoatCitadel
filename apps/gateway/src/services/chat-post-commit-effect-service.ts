@@ -69,6 +69,8 @@ interface ChatPostCommitEffectServiceBaseDeps {
   evaluateGovernedMemoryMaintenance?(
     input: Omit<LearningReviewSource, "sourceHash">,
   ): Promise<{ status: "skipped" | "queued_for_review"; jobId?: string; reasonCode?: string }>;
+  /** Saves the ordinary facts the turn's message stated, once its proposals are committed. Never throws. */
+  saveStatedFacts?(input: { workspaceId: string; sessionId: string; turnId: string }): Promise<void>;
   /** Existing governed review owner. This files proposals; it never promotes them. */
   proposeTraceMemoryCandidate(
     input: TraceMemoryCandidateInput,
@@ -108,6 +110,16 @@ type EligibilityAwareEffectInput = GeneralChatPostCommitDurableEffectExecutionIn
   postCommitEligibility?: unknown;
 };
 
+/** Skipped for whose turn it was, or because autonomy was off, rather than for how the review is set up. */
+const NOT_THE_OPERATORS_TURN: ReadonlySet<string> = new Set([
+  "autonomous_turn",
+  "autonomy_disabled",
+  "delegated_child",
+  "eval_integrity",
+  "frozen_eligibility_invalid",
+  "non_human_session",
+]);
+
 /**
  * Canonical downstream owner for deterministic `chat.post_commit.effect`
  * children. Background review may file evidence-only trace candidates through
@@ -132,6 +144,12 @@ export class ChatPostCommitEffectService {
         break;
       case "background_review":
         result = await this.executeBackgroundReview(input, context);
+        if (result.status !== "late_blocked" && !NOT_THE_OPERATORS_TURN.has(String(result.reason)))
+          await this.deps.saveStatedFacts?.({
+            workspaceId: input.workspaceId,
+            sessionId: input.sessionId,
+            turnId: input.turnId,
+          });
         break;
       case "memory_maintenance":
         result = await this.executeMemoryMaintenance(input, context);
@@ -369,10 +387,8 @@ export class ChatPostCommitEffectService {
     }
     if (input.delegatedChild)
       return await this.commitResult(identity, context, { status: "skipped", reason: "delegated_child" });
-    if (
-      !this.deps.evaluateGovernedMemoryMaintenance ||
-      !(await this.readLearningReadiness(input)).canEvaluateMaintenance
-    )
+    const evaluateMaintenance = this.deps.evaluateGovernedMemoryMaintenance;
+    if (!evaluateMaintenance || !(await this.readLearningReadiness(input)).canEvaluateMaintenance)
       return await this.commitResult(identity, context, { status: "skipped", reason: "learning_not_ready" });
     const authority = this.resolveAuthority(context);
     if (!authority) throw new Error("Governed maintenance requires canonical parent authority.");
@@ -380,7 +396,7 @@ export class ChatPostCommitEffectService {
       identity,
       context,
       async () => {
-        const result = await this.deps.evaluateGovernedMemoryMaintenance!({
+        const result = await evaluateMaintenance({
           workspaceId: input.workspaceId,
           sessionId: input.sessionId,
           sourceTurnId: input.turnId,
