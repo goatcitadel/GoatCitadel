@@ -5,6 +5,8 @@ import {
   NotFoundError,
   type ChatDelegateRequest,
   type ChatDelegateResponse,
+  type ChatDelegationRunRecord,
+  type ChatDelegationStepRecord,
   type ChatUserInputPromptRecord,
   type ChatTurnTraceRecord,
   type DurableRunRecord,
@@ -12,6 +14,7 @@ import {
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import type { ChatDelegationRunOptions } from "./chat-delegation-service.js";
+import { isRestrictedAutonomousPermissionProfile } from "./code-mode-request-eligibility.js";
 import {
   assertChatTurnToolUseOpen,
   CHAT_TURN_CONTROL_KEY,
@@ -45,6 +48,59 @@ export type ConfirmedDelegationResult =
   | { prompt: ChatUserInputPromptRecord }
   | { result: ChatDelegateResponse; waiting: boolean; proposalId: string };
 
+/** The stored plan the operator answered "Run this plan" to, read from the parent turn's own durable run. */
+function readAcceptedProposal(run: DurableRunRecord): ConfirmedDelegationProposal | undefined {
+  const proposal = (run.metadata?.[CHAT_TURN_CONTROL_KEY] as ChatTurnControl | undefined)?.delegationProposal;
+  if (
+    !proposal ||
+    proposal.declined ||
+    typeof proposal.bindingHash !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(proposal.bindingHash) ||
+    !Array.isArray(proposal.roles) ||
+    !proposal.roles.length
+  )
+    return undefined;
+  const answers = Array.isArray(run.payload.userInputResponses) ? run.payload.userInputResponses : [];
+  const answer = answers.find((value) => value && typeof value === "object" && value.promptId === proposal.promptId);
+  return answer?.response?.kind === "single_select" && answer.response.optionId === "run_plan" ? proposal : undefined;
+}
+
+function matchesProposal(
+  delegation: ChatDelegationRunRecord,
+  run: DurableRunRecord,
+  proposal: ConfirmedDelegationProposal,
+): boolean {
+  return (
+    delegation.parentRunId === run.runId &&
+    delegation.workflowTemplate === CONFIRMED_DELEGATION_WORKFLOW &&
+    delegation.executionPlanId === proposal.promptId &&
+    delegation.mode === "sequential" &&
+    delegation.objective === proposal.objective &&
+    canonicalJsonString(delegation.roles) === canonicalJsonString(proposal.roles)
+  );
+}
+
+/**
+ * Whether a child step belongs to the exact plan the operator accepted on its parent turn. A parent whose tool use was
+ * closed starts no more children, but one already running may still finish: its runner ends it without tools.
+ */
+export function isAcceptedDelegationPlan(
+  parent: DurableRunRecord,
+  delegation: ChatDelegationRunRecord,
+  step: ChatDelegationStepRecord,
+  newDispatch: boolean,
+): boolean {
+  const proposal = readAcceptedProposal(parent);
+  const control = parent.metadata?.[CHAT_TURN_CONTROL_KEY] as ChatTurnControl | undefined;
+  return (
+    proposal !== undefined &&
+    !(newDispatch && control?.toolClosure) &&
+    matchesProposal(delegation, parent, proposal) &&
+    step.role === proposal.roles[step.index] &&
+    step.instructionSnapshot?.objective === proposal.objective
+  );
+}
+
 /** A projection alone cannot authorize recovery of a parked delegation. */
 export async function hasConfirmedDelegationWaitingEvidence(
   storage: Pick<Storage, "chatDelegationRuns">,
@@ -53,7 +109,7 @@ export async function hasConfirmedDelegationWaitingEvidence(
 ): Promise<boolean> {
   const link = trace.routing?.confirmedDelegation;
   const wait = run.metadata?.waitForEvent as { eventKey?: unknown; correlationId?: unknown } | undefined;
-  const proposal = (run.metadata?.[CHAT_TURN_CONTROL_KEY] as ChatTurnControl | undefined)?.delegationProposal;
+  const proposal = readAcceptedProposal(run);
   if (
     trace.status !== "waiting_for_tool" ||
     link?.waiting !== true ||
@@ -64,29 +120,12 @@ export async function hasConfirmedDelegationWaitingEvidence(
     run.payload.turnId !== trace.turnId ||
     wait?.eventKey !== CONFIRMED_DELEGATION_WAKE_EVENT ||
     wait.correlationId !== link.runId ||
-    !proposal ||
-    proposal.declined ||
-    proposal.promptId !== link.proposalId ||
-    typeof proposal.bindingHash !== "string" ||
-    !/^[a-f0-9]{64}$/u.test(proposal.bindingHash) ||
-    !Array.isArray(proposal.roles) ||
-    !proposal.roles.length
+    proposal?.promptId !== link.proposalId
   )
     return false;
-  const answers = Array.isArray(run.payload.userInputResponses) ? run.payload.userInputResponses : [];
-  const answer = answers.find((value) => value && typeof value === "object" && value.promptId === proposal.promptId);
-  if (answer?.response?.kind !== "single_select" || answer.response.optionId !== "run_plan") return false;
   try {
     const delegation = await storage.chatDelegationRuns.get(link.runId);
-    return (
-      delegation.parentRunId === run.runId &&
-      delegation.sessionId === trace.sessionId &&
-      delegation.workflowTemplate === CONFIRMED_DELEGATION_WORKFLOW &&
-      delegation.executionPlanId === proposal.promptId &&
-      delegation.mode === "sequential" &&
-      delegation.objective === proposal.objective &&
-      canonicalJsonString(delegation.roles) === canonicalJsonString(proposal.roles)
-    );
+    return delegation.sessionId === trace.sessionId && matchesProposal(delegation, run, proposal);
   } catch (error) {
     if (error instanceof NotFoundError) return false;
     throw error;
@@ -153,13 +192,13 @@ export function suggestActiveTurnDelegationRoles(content: string): string[] {
   return selected.length ? selected.slice(0, 3) : ["researcher"];
 }
 
-function bindingHash(input: ChatTurnAgentRunnerInput): string {
+function bindingHash(input: ChatTurnAgentRunnerInput, content: string): string {
   return createHash("sha256")
     .update(
       canonicalJsonString({
         sessionId: input.sessionId,
         turnId: input.turnId,
-        content: input.capabilityProfileContent ?? input.content,
+        content,
         profileHash: input.capabilityProfile?.hashes.profileHash,
         providerId: input.providerId,
         model: input.model,
@@ -168,6 +207,24 @@ function bindingHash(input: ChatTurnAgentRunnerInput): string {
       }),
     )
     .digest("hex");
+}
+
+/** Only an operator can answer the question; a scheduled, channel or agent-peer turn would wait for it forever. */
+function isOperatorTurn(run: DurableRunRecord, input: ChatTurnAgentRunnerInput): boolean {
+  if (isRestrictedAutonomousPermissionProfile(input.permissionProfileId)) return false;
+  // Peer turns are admitted with an operator actor kind, so the authentication source tells them apart.
+  if (input.authActorSource === "a2a_peer" || input.authActorSource === "mesh_node") return false;
+  const actor = run.payload.requestActor;
+  return Boolean(actor && typeof actor === "object" && "actorKind" in actor && actor.actorKind === "operator");
+}
+
+/** The message as admitted. A resumed turn's own content also carries the answers given while it waited. */
+function readAdmittedContent(run: DurableRunRecord, input: ChatTurnAgentRunnerInput): string {
+  if (input.capabilityProfileContent) return input.capabilityProfileContent;
+  const request = run.payload.request;
+  return request && typeof request === "object" && "content" in request && typeof request.content === "string"
+    ? request.content
+    : input.content;
 }
 
 /** Reuses durable prompt response seals and the existing manual delegation aggregate. */
@@ -182,16 +239,18 @@ export async function resolveConfirmedDelegation(
     input.normalizationProfile === "prompt_pack_harness"
   )
     return;
-  const content = input.capabilityProfileContent ?? input.content;
+  const trace = await storage.chatTurnTraces.get(input.turnId);
+  if (!trace.durable?.runId) return;
+  const runId = trace.durable.runId;
+  const run = await storage.durableRuns.getRun(runId);
+  if (!input.capabilityProfile && !isOperatorTurn(run, input)) return;
+  const content = readAdmittedContent(run, input);
   const control = await readChatTurnControl(storage, input.sessionId, input.turnId);
   let proposal = control.delegationProposal;
   if (proposal?.declined) return;
   const roles = proposal?.roles ?? suggestActiveTurnDelegationRoles(content);
   if (!roles.length) return;
-  const trace = await storage.chatTurnTraces.get(input.turnId);
-  if (!trace.durable?.runId || !input.capabilityProfile) return;
-  const runId = trace.durable.runId;
-  const expectedHash = bindingHash(input);
+  const expectedHash = bindingHash(input, content);
   if (!proposal) {
     const proposed: ConfirmedDelegationProposal = {
       promptId: randomUUID(),
@@ -208,7 +267,6 @@ export async function resolveConfirmedDelegation(
   if (proposal.bindingHash !== expectedHash)
     throw new ConflictError({ message: "The delegation proposal no longer matches its admitted turn." });
   await assertChatTurnToolUseOpen(storage, input.sessionId, input.turnId);
-  const run = await storage.durableRuns.getRun(runId);
   const answers = Array.isArray(run.payload.userInputResponses) ? run.payload.userInputResponses : [];
   const answer = answers.find((value) => value && typeof value === "object" && value.promptId === proposal!.promptId);
   if (!answer)
@@ -271,7 +329,7 @@ export async function resolveConfirmedDelegation(
       fullWebAccess: input.fullWebAccess,
     },
     {
-      admittedProfile: input.capabilityProfile,
+      ...(input.capabilityProfile ? { admittedProfile: input.capabilityProfile } : {}),
       abortSignal: input.signal,
       workflowTemplate: CONFIRMED_DELEGATION_WORKFLOW,
       executionPlanId: proposal.promptId,
