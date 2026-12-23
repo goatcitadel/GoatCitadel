@@ -7,19 +7,16 @@ describe("tool executor loop 30 command branch matrix", () => {
     expect(resolveRestrictedCommand("npm", ["test"], "linux")).toEqual({ file: "npm", args: ["test"] });
   });
 
-  it("wraps Windows package-manager invocations through ComSpec with shell-safe quoting", () => {
+  it("keeps Windows package-manager arguments separate from the executable", () => {
     const resolved = resolveExecutableCommand(
       "pnpm",
       ["--filter", "@goatcitadel/policy-engine", "run", "test"],
       "win32",
     );
-    expect(resolved.file.toLowerCase()).toContain("cmd");
-    expect(resolved.args.slice(0, 4)).toEqual(["/d", "/s", "/v:off", "/c"]);
-    expect(resolved.args.at(-1)).toContain("pnpm");
-    expect(resolved.args.at(-1)).toContain("@goatcitadel/policy-engine");
+    expect(resolved.file === process.execPath || /[\\/]pnpm\.exe$/i.test(resolved.file)).toBe(true);
+    expect(resolved.args.slice(-4)).toEqual(["--filter", "@goatcitadel/policy-engine", "run", "test"]);
 
     const quoted = resolveExecutableCommand("npm", ["run", "test:coverage", "--", "name with spaces", "a&b"], "win32");
-    expect(quoted.args.at(-1)).toContain('^"name^ with^ spaces^"');
-    expect(quoted.args.at(-1)).toContain('^"a^&b^"');
+    expect(quoted.args.slice(1)).toEqual(["run", "test:coverage", "--", "name with spaces", "a&b"]);
   });
 });

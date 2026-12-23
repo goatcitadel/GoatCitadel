@@ -929,7 +929,7 @@ test("writes UPSTREAM.md with the commit, per-file hashes, exclusions, transform
   fs.writeFileSync(path.join(outDir, "reference", "artifacts.md"), "# Artifacts\n\nGoatCitadel-authored.\n");
   runSync(makeUpstream(), outDir);
   const upstreamDoc = read(outDir, "UPSTREAM.md");
-  assert.ok(upstreamDoc.includes("https://github.com/pbakaus/impeccable"));
+  assert.match(upstreamDoc, /^- Repository: https:\/\/github\.com\/pbakaus\/impeccable$/m);
   assert.ok(upstreamDoc.includes(`Commit: \`${SHA}\``));
   const craftFloorHash = sha256(fs.readFileSync(path.join(outDir, "reference", "craft-floor.md")));
   assert.ok(upstreamDoc.includes(`| reference/craft-floor.md | skill/reference/craft-floor.md |`));

@@ -73,6 +73,56 @@ describe("artifact creation intent", () => {
   });
 
   it.each([
+    "Write an email inviting my team to my presentation.",
+    "Write a thank-you note after my presentation.",
+    "Create an agenda for the presentation on Friday.",
+    "Generate three jokes to open my presentation.",
+    "Write a short bio for my slides.",
+    "Make a checklist before the presentation.",
+    "Create a checklist for a presentation.",
+    "Write feedback on my presentation.",
+    "Write an email saying I enjoyed your presentation.",
+    "Create a follow-up email regarding the presentation.",
+    "Write an email with the slides attached.",
+    "Write a reminder for Monday's sales presentation.",
+    "Write an email about only my slides.",
+  ])("does not treat a presentation that is only mentioned as the thing to make: %s", (content) => {
+    expect(detectPresentationArtifactIntent(content)).toBe(false);
+  });
+
+  it.each([
+    "Create slides for my talk.",
+    "Make me a presentation about tides.",
+    "Create just the presentation.",
+    "Create only the slides.",
+    "Create please the slides.",
+    "Make me just the slides.",
+    "Create for me a slide deck.",
+    "Convert the report to a presentation.",
+    "Turn my notes into slides for the board.",
+    "Create a one-page summary for the board as a PowerPoint.",
+    "Write an email to my team and create slides for the launch.",
+    "Create a go-to-market pitch deck.",
+    "Create a how-to presentation.",
+    "Build an easy to follow presentation on tides.",
+    "Make an introduction to Kubernetes slide deck.",
+    "Create a back to school presentation.",
+    "Make a year-to-date results presentation.",
+    "Make a before and after slide deck.",
+    "Make the slides for my talk.",
+    "Create an agenda and the slides for Monday.",
+    "Put this into the presentation.",
+    "Export the plan for the board to PowerPoint.",
+    "Turn the report for execs to slides.",
+    "Convert the Q3 report for the board to a presentation.",
+    "Create a summary for the board in a short slide deck.",
+    "Create a report for investors (pptx).",
+    "Make something for Monday's meeting - a slide deck.",
+  ])("still recognizes a presentation that is the thing to make: %s", (content) => {
+    expect(detectPresentationArtifactIntent(content)).toBe(true);
+  });
+
+  it.each([
     "find me fun things to do around my area, 91303, tonight, and put it into a powerpoint deck style but saved as a pdf",
     "Make a slide deck and export it as a PDF.",
     "Create a PowerPoint presentation as a PDF.",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { LoadedSkill } from "@goatcitadel/contracts";
 import { resolveSkillActivation } from "./activation.js";
+import { stripSkillFileReferences } from "./activation-text.js";
 import { GENERATED_SKILL_ROUTING_HINTS } from "./routing-hints.generated.js";
 
 function skill(name: string, requires: string[] = [], keywords: string[] = []): LoadedSkill {
@@ -18,6 +19,12 @@ function skill(name: string, requires: string[] = [], keywords: string[] = []): 
 }
 
 describe("resolveSkillActivation", () => {
+  it("matches quoted paths in source order even with other quotes inside", () => {
+    const prose = stripSkillFileReferences("Read 'docs/x use deploy \"foo/bar' use audit \"hello\"");
+    expect(prose).not.toContain("use deploy");
+    expect(prose).toContain("use audit");
+  });
+
   it("matches supplied names and qualified IDs regardless of case, preserving empty overrides", () => {
     const skills = [skill("Audit"), { ...skill("Plan"), skillId: "bundled:Plan" }];
     expect(resolveSkillActivation({ text: "", explicitSkills: ["AuDiT", " BUNDLED:PLAN "] }, skills).reasons).toEqual({
@@ -129,6 +136,36 @@ describe("resolveSkillActivation", () => {
       [impeccable],
     );
     expect(backend.selected).toEqual([]);
+  });
+
+  it.each([
+    ["Give me an explanation of tides.", "plan"],
+    ["Which laptops are good value?", "ops"],
+    ["Is there water on that planet?", "plan"],
+    ["I love devops podcasts.", "ops"],
+    ["Write a PRD for the launch.", "pr"],
+    ["Is this pred right?", "pr"],
+    ["Pick a card.", "car"],
+  ])("does not match a trigger inside another word: %s", (text, keyword) => {
+    expect(resolveSkillActivation({ text }, [skill("s", [], [keyword])]).selected).toEqual([]);
+  });
+
+  it.each([
+    ["Help with planning a trip.", "plan"],
+    ["Compare both plans.", "plan"],
+    ["I am refactoring this.", "refactor"],
+    ["She fixed the bugs, then released it.", "fix"],
+    ["Is it released yet?", "release"],
+    ["Check the anti-slop rules.", "anti-slop"],
+    ["Is this C++ okay?", "c++"],
+    ["Review both PRs.", "pr"],
+    ["배포를 도와줘", "배포"],
+    ["请帮我制定旅行计划吧", "旅行计划"],
+    ["GitHubのPRを確認して", "github"],
+    ["GitHubのPRを確認して", "pr"],
+    ["请检查PR和release。", "release"],
+  ])("still matches ordinary word endings and other scripts: %s", (text, keyword) => {
+    expect(resolveSkillActivation({ text }, [skill("s", [], [keyword])]).selected).toHaveLength(1);
   });
 
   it("treats a $skillId mention as an explicit activation", () => {

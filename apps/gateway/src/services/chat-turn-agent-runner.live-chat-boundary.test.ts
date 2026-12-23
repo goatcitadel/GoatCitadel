@@ -204,6 +204,49 @@ describe("ChatTurnAgentRunner live-chat and harness boundary behavior", () => {
     expect(result.assistantContent).not.toContain("top failure signals");
   });
 
+  it.each([
+    ["asks how many of something are here", "How many chairs fit here if the room is 4 by 5 metres?"],
+    ["mentions a recent change", "Explain the recent change in our pricing that I described above."],
+    ["reviews a project in words", "Review my project idea: a birdhouse kit for schools. Is it any good?"],
+  ])("lets the model answer first when the message %s", async (_case, content) => {
+    const answer = "Here is a direct answer from the model.";
+    const createChatCompletion = vi.fn<() => Promise<ChatCompletionResponse>>().mockResolvedValue({
+      model: "gemma-3",
+      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: answer } }],
+    });
+    const invokeTool = vi.fn<(request: ToolInvokeRequest) => Promise<ToolInvokeResult>>().mockResolvedValue({
+      outcome: "executed",
+      policyReason: "allowed",
+      auditEventId: "audit-unrequested-scan",
+      result: { matches: [] },
+    });
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () => createToolCatalog(["code.search_files", "code.search", "file.read_range"]),
+      createChatCompletion,
+      invokeTool,
+    });
+
+    const result = await runner.run({
+      sessionId: "sess-model-first",
+      turnId: randomUUID(),
+      userMessageId: "msg-model-first",
+      content,
+      mode: "chat",
+      providerId: "ollama",
+      model: "gemma-3",
+      webMode: "off",
+      memoryMode: "off",
+      thinkingLevel: "standard",
+      toolAutonomy: "safe_auto",
+      historyMessages: [{ role: "user", content }],
+    });
+
+    expect(invokeTool).not.toHaveBeenCalled();
+    expect(createChatCompletion).toHaveBeenCalled();
+    expect(result.assistantContent).toContain(answer);
+  });
+
   it("does not apply repo-grounded harness repair logic to ordinary live prompts", async () => {
     const prompt =
       "Inspect the repo and explain the current implementation for approval wake handling. Show the exact files used.";

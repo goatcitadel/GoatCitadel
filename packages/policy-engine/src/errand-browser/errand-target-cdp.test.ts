@@ -2,6 +2,19 @@ import type { BrowserContext, Page } from "playwright";
 import { describe, expect, it } from "vitest";
 import type { ErrandTargetInfo } from "./computer-actions.js";
 import { describeFocusedOverCdp, describePointOverCdp } from "./errand-target-cdp.js";
+import { buildDescribeNodeFunction, buildDescribePointExpression } from "./errand-target-script.js";
+
+describe("errand target coordinates", () => {
+  for (const build of [buildDescribeNodeFunction, buildDescribePointExpression]) {
+    it(`${build.name} emits only finite numeric literals`, () => {
+      expect(build(1.25, 2.5)).toContain("1.25");
+      for (const value of [NaN, Infinity, { toJSON: () => 0 }, "3"]) {
+        expect(() => build(value as number, 1)).toThrow(/finite/);
+        expect(() => build(1, value as number)).toThrow(/finite/);
+      }
+    });
+  }
+});
 
 const BASE_INFO: ErrandTargetInfo = {
   x: 5,

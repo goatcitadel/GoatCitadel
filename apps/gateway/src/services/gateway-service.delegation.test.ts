@@ -367,6 +367,7 @@ function createDelegationHarness() {
     publishDelegationDeliverable: vi.fn(),
   };
   gateway.extractAndPersistLearnedMemory = vi.fn();
+  gateway.listChatSessionLearnedMemory = vi.fn(async () => ({ items: [], conflicts: [] }));
   gateway.scheduleChatMemoryContextPrewarm = vi.fn();
   gateway.createChatSession = vi.fn((input: { title: string }) => {
     childSessionCounter += 1;

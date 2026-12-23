@@ -315,6 +315,7 @@ function stripRawHtmlComments(content: string): string {
 
 function stripRawHtmlCommentsOnce(content: string): string {
   let output = "";
+  const closer = /--!?>/g;
   let cursor = 0;
   while (cursor < content.length) {
     const start = content.indexOf("<!--", cursor);
@@ -323,8 +324,12 @@ function stripRawHtmlCommentsOnce(content: string): string {
       break;
     }
     output += content.slice(cursor, start);
-    const end = content.indexOf("-->", start + 4);
-    if (end === -1) {
+    if (content.startsWith(">", start + 4) || content.startsWith("->", start + 4)) {
+      cursor = start + (content[start + 4] === ">" ? 5 : 6);
+      continue;
+    }
+    closer.lastIndex = start + 4;
+    if (!closer.test(content)) {
       const residualClose = content.indexOf(">", start + 4);
       if (residualClose !== -1 && residualClose - start <= 8) {
         cursor = residualClose + 1;
@@ -332,7 +337,7 @@ function stripRawHtmlCommentsOnce(content: string): string {
       }
       break;
     }
-    cursor = end + 3;
+    cursor = closer.lastIndex;
   }
   return output;
 }
@@ -367,7 +372,7 @@ function decodeCodePoint(value: number): string | undefined {
 }
 
 function looksLikeHtml(content: string): boolean {
-  return (content.includes("<!--") && content.includes("-->")) || /<\/?[A-Za-z][^>\n]{0,1000}>/.test(content);
+  return (content.includes("<!--") && /--!?>/.test(content)) || /<\/?[A-Za-z][^>\n]{0,1000}>/.test(content);
 }
 
 // ---------------------------------------------------------------------------
@@ -464,7 +469,7 @@ function lineBlocksTextFinalization(line: string): boolean {
   return line.includes("&") && TEXT_FINALIZE_BLOCKER_RE.test(decodeBasicHtmlEntities(line));
 }
 
-const TEXT_FINALIZE_CLOSER_CANDIDATE_RE = /-->|<\/(?:script|style|svg|math|canvas)\b/i;
+const TEXT_FINALIZE_CLOSER_CANDIDATE_RE = /--!?>|<\/(?:script|style|svg|math|canvas)\b/i;
 
 /** A block closer whose terminating `>` has not arrived yet (`</script` at region end). */
 const TEXT_FINALIZE_DANGLING_CLOSER_RE = /<\/(?:script|style|svg|math|canvas)\b[^>]*$/i;
@@ -519,7 +524,7 @@ function blockedRegionCanFinalize(region: string): boolean {
   const prose = decodeBasicHtmlEntities(parts.join(""));
   // Backticks are also close candidates now. They must not finalize an HTML
   // comment before its own closer arrives and expose the following lines.
-  if (prose.lastIndexOf("<!--") > prose.lastIndexOf("-->")) return false;
+  if (prose.lastIndexOf("<!--") > Math.max(prose.lastIndexOf("-->"), prose.lastIndexOf("--!>"))) return false;
   const residual = stripRawHtmlComments(prose).replace(RAW_HTML_BLOCK_RE, " ");
   if (TEXT_FINALIZE_BLOCKER_RE.test(residual)) return false;
   // An unmatched opener can pair with a later line. Do not finalize its HTML
@@ -667,7 +672,7 @@ function collapseNewlineRuns(value: string): string {
 
 function noteLooksLikeHtmlSignals(state: IncrementalDisplayTextState, piece: string): void {
   state.seenCommentOpen = state.seenCommentOpen || piece.includes("<!--");
-  state.seenCommentClose = state.seenCommentClose || piece.includes("-->");
+  state.seenCommentClose = state.seenCommentClose || /--!?>/.test(piece);
   state.seenTag = state.seenTag || /<\/?[A-Za-z][^>\n]{0,1000}>/.test(piece);
 }
 
@@ -855,7 +860,7 @@ export function normalizeAssistantDisplayTextIncremental(state: IncrementalDispl
     return assembled;
   }
   const commentPair =
-    (state.seenCommentOpen || tail.includes("<!--")) && (state.seenCommentClose || tail.includes("-->"));
+    (state.seenCommentOpen || tail.includes("<!--")) && (state.seenCommentClose || /--!?>/.test(tail));
   const anyTag = state.seenTag || /<\/?[A-Za-z][^>\n]{0,1000}>/.test(tail);
   return commentPair || anyTag ? "HTML-only content omitted." : "";
 }

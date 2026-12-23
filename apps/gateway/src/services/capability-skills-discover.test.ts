@@ -48,9 +48,12 @@ type MarketplaceAnswer = { html: string } | { down: true };
 function stubMarketplaces(answers: () => { agentskill: MarketplaceAnswer; skillsmp: MarketplaceAnswer }) {
   const calls: string[] = [];
   const stub = vi.fn(async (input: string | URL | Request) => {
-    const url = String(input);
-    calls.push(url);
-    const provider = url.startsWith("https://agentskill.sh") ? "agentskill" : "skillsmp";
+    const url = new URL(input instanceof Request ? input.url : input);
+    calls.push(url.href);
+    if (url.origin !== "https://agentskill.sh" && url.origin !== "https://skillsmp.com") {
+      throw new Error("Unexpected marketplace origin");
+    }
+    const provider = url.hostname === "agentskill.sh" ? "agentskill" : "skillsmp";
     const answer = answers()[provider];
     if ("down" in answer) throw new Error("marketplace offline");
     return new Response(answer.html, { status: 200 });

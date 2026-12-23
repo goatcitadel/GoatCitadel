@@ -2621,6 +2621,7 @@ export class ChatTurnAgentRunner {
       ...new Set([...promptLabFilePaths, ...promptLabCompanionFilePaths, ...promptLabSuggestedFilePaths]),
     ];
     const promptLabRepoInspectionAssist =
+      isPromptLabHarnessContent(input.content) &&
       !workflowSkillCapture &&
       !promptLabEvalIntegrityTurn &&
       promptLabFilePaths.length === 0 &&
@@ -11861,7 +11862,6 @@ function promptLabContractRequiresArtifactTools(input: { requiredNamedTools: str
 const LOCAL_RESEARCH_LOCATION_QUESTION = "What city or ZIP code should I use for nearby recommendations?";
 
 function buildClarificationPromptIfNeeded(userPrompt: string): string | undefined {
-  const normalized = userPrompt.toLowerCase();
   const questions: string[] = [];
 
   if (
@@ -11871,32 +11871,6 @@ function buildClarificationPromptIfNeeded(userPrompt: string): string | undefine
     !hasNamedLocalResearchLocation(userPrompt)
   ) {
     questions.push(LOCAL_RESEARCH_LOCATION_QUESTION);
-  }
-
-  // Detect estimation prompts with ambiguous scope.
-  const isEstimate = /\b(estimate|estimation|how many|count|number of|size of)\b/.test(normalized);
-  const hasVagueGeography =
-    /\b(the|this|my|our)\s+(area|region|city|county|metro|state|country|neighborhood)\b/.test(normalized) ||
-    /\b(here|near me|locally|nearby)\b/.test(normalized);
-  if (isEstimate && hasVagueGeography) {
-    questions.push("What geographic area do you mean exactly: city, metro, county, state, or country?");
-  }
-
-  // Detect subjective/qualitative terms that need an operational definition.
-  const hasSubjectiveTerm =
-    /\b(genuinely|chronic(?:ally)?|true|real|actual)\s+\w+/.test(normalized) &&
-    /\b(lonely|isolated|engaged|active|committed|poor|wealthy|healthy)\b/.test(normalized);
-  if (isEstimate && hasSubjectiveTerm) {
-    questions.push("How are you defining that qualifier -- what threshold or criteria should I use?");
-  }
-
-  // Detect timeframe ambiguity for trend or comparison prompts.
-  const isTrend = /\b(trend|growth|change|decline|increase|decrease|over time)\b/.test(normalized);
-  const hasVagueTimeframe =
-    /\b(recent|recently|lately|last few|past few)\b/.test(normalized) &&
-    !/\b(last|past)\s+\d+\s+(year|month|week|day|quarter)/i.test(normalized);
-  if (isTrend && hasVagueTimeframe) {
-    questions.push("What timeframe should I use -- last 12 months, 5 years, or something else?");
   }
 
   if (questions.length === 0) {
