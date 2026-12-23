@@ -8,7 +8,7 @@ const SHORTENED = " [shortened]";
  * not fit, the longest entries are shortened first, so early findings are not lost to later ones.
  */
 export function buildTurnWorkDigest(messages: ChatCompletionRequest["messages"], maxChars: number): string {
-  const entries = messages.flatMap(describeMessage);
+  const entries = describeMessages(messages);
   const separators = Math.max(0, entries.length - 1);
   const limit = resolveEntryLimit(
     entries.map((entry) => entry.length),
@@ -37,12 +37,31 @@ function resolveEntryLimit(lengths: number[], budget: number): number {
   return Number.POSITIVE_INFINITY;
 }
 
-function describeMessage(message: ChatCompletionRequest["messages"][number]): string[] {
+/** Calls are numbered in order. The number links a result to its call and, unlike a provider's id, survives shortening. */
+function describeMessages(messages: ChatCompletionRequest["messages"]): string[] {
+  const numberById = new Map<string, number>();
+  let callCount = 0;
+  return messages.flatMap((message) => {
+    const calls = readToolCalls(message).map((call) => {
+      callCount += 1;
+      numberById.set(call.id, callCount);
+      return `Tool call ${callCount}: ${call.text}`;
+    });
+    return describeMessage(message, calls, numberById);
+  });
+}
+
+function describeMessage(
+  message: ChatCompletionRequest["messages"][number],
+  calls: string[],
+  numberById: ReadonlyMap<string, number>,
+): string[] {
   if (message.role === "system") return [];
   const text = readText(message.content);
-  // The id comes first, so a shortened entry still shows which call a result belongs to.
-  if (message.role === "tool") return [`Tool result ${message.tool_call_id}: ${text}`];
-  const calls = readToolCalls(message).map((call) => `Tool call ${call}`);
+  if (message.role === "tool") {
+    const number = numberById.get(message.tool_call_id ?? "");
+    return [`Tool result${number === undefined ? "" : ` ${number}`}: ${text}`];
+  }
   const speaker = message.role === "user" ? "User" : "Assistant";
   return [...(text ? [`${speaker}: ${text}`] : []), ...calls];
 }
@@ -57,7 +76,7 @@ function readText(content: unknown): string {
     .trim();
 }
 
-function readToolCalls(message: unknown): string[] {
+function readToolCalls(message: unknown): { id: string; text: string }[] {
   const calls = isRecord(message) ? message.tool_calls : undefined;
   if (!Array.isArray(calls)) return [];
   return calls.flatMap((call: unknown) => {
@@ -65,7 +84,10 @@ function readToolCalls(message: unknown): string[] {
     const fn = call.function;
     return isRecord(fn) && typeof fn.name === "string"
       ? [
-          `${typeof call.id === "string" ? call.id : ""}: ${fn.name}(${typeof fn.arguments === "string" ? fn.arguments : ""})`,
+          {
+            id: typeof call.id === "string" ? call.id : "",
+            text: `${fn.name}(${typeof fn.arguments === "string" ? fn.arguments : ""})`,
+          },
         ]
       : [];
   });
