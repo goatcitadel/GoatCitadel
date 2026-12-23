@@ -21,6 +21,10 @@ test("whisper comes from the Gateway's overrides, then an install's manifest, an
     };
     await writeFile(path.join(voiceDir, "manifest.json"), JSON.stringify(manifest));
     assert.deepEqual(await resolveWhisper({ LOCALAPPDATA: home }, home), { binary: "cli.exe", model: "base.bin" });
+    const modelOnly = { LOCALAPPDATA: home, GOATCITADEL_WHISPER_CPP_MODEL_PATH: "m.bin" };
+    assert.deepEqual(await resolveWhisper(modelOnly, home), { binary: "cli.exe", model: "m.bin" });
+    const binaryOnly = { LOCALAPPDATA: home, GOATCITADEL_WHISPER_CPP_BIN: "w.exe" };
+    assert.deepEqual(await resolveWhisper(binaryOnly, home), { binary: "w.exe", model: "base.bin" });
   } finally {
     await rm(home, { recursive: true, force: true });
   }

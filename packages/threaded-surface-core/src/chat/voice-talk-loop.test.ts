@@ -65,7 +65,14 @@ function setup(overrides: Partial<VoiceTalkLoopDeps> = {}) {
       onFrame?.(new Float32Array(FRAME_SAMPLES).fill(Math.hypot(spoken, noise)));
     }
   };
-  return { loop, deps, close, states, hear, talk, unplug };
+  /** Levels that wander between `low` and `high`, the same way on every run. */
+  const uneven = (low: number, high: number, seconds: number) => {
+    const steps = [0, 0.7, 0.3, 1, 0.5, 0.1, 0.9];
+    for (let index = 0; index < Math.ceil(seconds * FRAMES_PER_SECOND); index += 1) {
+      onFrame?.(new Float32Array(FRAME_SAMPLES).fill(low + (high - low) * steps[index % steps.length]!));
+    }
+  };
+  return { loop, deps, close, states, hear, talk, uneven, unplug };
 }
 
 describe("voice talk loop", () => {
@@ -360,6 +367,55 @@ describe("voice talk loop", () => {
     await settle();
     expect(deps.transcribe).not.toHaveBeenCalled();
     hear(0.006, 3.1);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [0.018, 0.022],
+    [0.019, 0.021],
+    [0.02, 0.02],
+  ])("keeps soft speech at an even level, %f to %f, in one turn", async (low, high) => {
+    const { loop, deps, hear, uneven } = setup();
+    await loop.start();
+    hear(0.001, 1);
+    uneven(low, high, 10);
+    await settle();
+    expect(deps.transcribe).not.toHaveBeenCalled();
+    hear(0.001, 3.1);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["quieter than the talker", 0.08, 0.02, 0.03],
+    ["louder than the talker", 0.014, 0.03, 0.04],
+  ])("closes a finished turn soon after an uneven fan starts, %s", async (_name, level, low, high) => {
+    const { loop, deps, hear, talk, uneven } = setup();
+    await loop.start();
+    hear(0.001, 1);
+    talk(level, 0, 2);
+    uneven(low, high, 9);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("closes a finished turn in the end when a fan starts that is as loud as the talker", async () => {
+    const { loop, deps, hear, uneven } = setup();
+    await loop.start();
+    hear(0.001, 1);
+    uneven(0.02, 0.03, 2);
+    uneven(0.02, 0.03, 20);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not wait on an uneven fan that was running before Talk started", async () => {
+    const { loop, deps, talk, uneven } = setup();
+    await loop.start();
+    uneven(0.02, 0.03, 0.4);
+    talk(0.1, 0.025, 2);
+    uneven(0.02, 0.03, 5);
     await settle();
     expect(deps.transcribe).toHaveBeenCalledTimes(1);
   });

@@ -15,7 +15,7 @@ export type ChatErrorSource =
   | "user_input"
   | "branch_select"
   | "refresh"
-  /** Hands-free Talk. Its errors are already written for the operator. */
+  /** Hands-free Talk. Its errors are already written for the operator, except a failed request's. */
   | "talk"
   | "other";
 
