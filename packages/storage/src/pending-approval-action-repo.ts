@@ -24,6 +24,7 @@ export class PendingApprovalActionRepository {
   private readonly upsertStmt;
   private readonly getStmt;
   private readonly findFreshPendingStmt;
+  private readonly limitPendingWindowStmt;
   private readonly resolveStmt;
   private readonly reclassifyExecutedAsFailedStmt;
   private readonly options: PendingApprovalActionRepositoryOptions;
@@ -71,6 +72,23 @@ export class PendingApprovalActionRepository {
           )
         )
       LIMIT 1
+    `);
+
+    const windowEnd =
+      db.dialect === "postgres"
+        ? "(statement_timestamp() + (CAST(@windowMs AS DOUBLE PRECISION) * INTERVAL '1 millisecond'))"
+        : "(julianday('now') + (CAST(@windowMs AS REAL) / 86400000.0))";
+    const windowEndText =
+      db.dialect === "postgres"
+        ? `to_char(${windowEnd} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+        : `strftime('%Y-%m-%dT%H:%M:%fZ', ${windowEnd})`;
+    this.limitPendingWindowStmt = db.prepare(`
+      UPDATE pending_approval_actions
+      SET expires_at = ${windowEndText}
+      WHERE approval_id = @approvalId
+        AND resolution_status = 'pending'
+        AND expires_at IS NOT NULL
+        AND ${explicitExpiry} > ${windowEnd}
     `);
 
     this.resolveStmt = db.prepare(`
@@ -129,6 +147,14 @@ export class PendingApprovalActionRepository {
       defaultTtlMs: normalizedDefaultTtlMs,
     }) as PendingActionRow | undefined;
     return row ? this.mapRow(row) : undefined;
+  }
+
+  /**
+   * Ends a pending action's authority at most `windowMs` from now on the database clock. A request may wait
+   * for a decision far longer than an approved action may wait to run. Never extends an earlier expiry.
+   */
+  public limitPendingWindow(approvalId: string, windowMs: number): void {
+    this.limitPendingWindowStmt.run({ approvalId, windowMs: Math.max(0, Math.floor(windowMs)) });
   }
 
   public markResolved(

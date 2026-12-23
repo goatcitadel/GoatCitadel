@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- Durable run lifecycle service intentionally centralizes lease, recovery, timeline, and diagnostics behavior. */
 import { createHash, randomUUID } from "node:crypto";
 import { hostname } from "node:os";
+import { setImmediate as yieldToEventLoop } from "node:timers/promises";
 import type {
   ChatTurnTraceRecord,
   DurableChildWatcherCatchUpResult,
@@ -46,6 +47,12 @@ import type { GatewayRuntimeConfig } from "../config.js";
 import type { RuntimeSettings } from "./gateway/runtime-settings.js";
 import { trackBackgroundTask } from "./background-scheduler.js";
 import type { DurableWorkflowExecutorRegistry } from "./durable-execution-service.js";
+import {
+  canStartDurableRun,
+  describeDurableRunLane,
+  resolveDurableWorkflowTimeoutMs,
+  type DurableRunLaneFacts,
+} from "./durable-run-lanes.js";
 import type { EvidenceEnvelopeCreateRequest } from "./evidence-envelope-service.js";
 import type { SharedHostLifecycleAdmissionPort } from "./shared-host-lifecycle-service.js";
 import { validIdentifier } from "./inbox-change-signal.js";
@@ -54,6 +61,7 @@ import { projectDurableBackgroundTaskRail } from "./durable-background-task-proj
 import { verifySettledChatWaitingAuthority } from "./chat-durable-waiting-authority.js";
 import { commitDurableWakeTransition } from "./durable-wake-transition-service.js";
 import { ChatFanoutLedger } from "./chat-durable-fanout-service.js";
+import { WorkerLanes } from "./worker-lanes.js";
 import {
   CHAT_TERMINAL_OUTPUT_METADATA_KEYS,
   CHAT_TURN_RUNTIME_AUTHORITY_METADATA_KEY,
@@ -716,6 +724,9 @@ export class DurableRunService {
   private readonly fanoutLedger: ChatFanoutLedger;
   private readonly workerId = buildDurableLocalProcessLeaseOwnerId();
   private readonly activeRunAbortControllers = new Map<string, { controller: AbortController; leaseOwnerId: string }>();
+  private readonly lanes = new WorkerLanes<DurableRunLaneFacts>();
+  /** Lane facts of queued runs that had no free place, so a full worker does not re-read them on every pass. */
+  private readonly heldQueuedRuns = new Map<string, DurableRunLaneFacts>();
   private readonly generalChatPostCommitInFlight = new Map<string, GeneralChatPostCommitInFlight>();
   private readonly admissionWaiters = new Map<string, Set<() => void>>();
   private readonly recoveryFailureBackoff = new Map<string, RecoveryFailureBackoff>();
@@ -1236,12 +1247,16 @@ export class DurableRunService {
     }
   }
 
-  requestRunProcessing(_runId?: string): void {
+  requestRunProcessing(runId?: string): void {
     if (!this.isDurableFoundationEnabled() || !this.deps || this.workerStopped) {
       return;
     }
+    // This run already waits for room, and whatever holds its place wakes the worker when it ends. Recovery asks for
+    // each queued follow-up on every pass, so waking here would repeat the pass for as long as the run has to wait.
+    if (this.workerActive && runId !== undefined && this.heldQueuedRuns.has(runId)) return;
     this.workerRequested = true;
     if (this.workerActive) {
+      this.lanes.wake();
       return;
     }
     this.workerActive = true;
@@ -1275,14 +1290,29 @@ export class DurableRunService {
   }
 
   private async runWorkerProcessingLoop(): Promise<void> {
-    do {
-      this.workerRequested = false;
-      if (!(await this.ctx.isFeatureEnabled("autonomyV1Disabled"))) {
-        await this.resumeRunsWaitingForAutonomyKillSwitch();
-      }
-      await this.reconcileRecoverableRuns();
-      await this.drainQueuedRuns();
-    } while (this.workerRequested && !this.workerStopped);
+    const preferredChildren = new Set<string>();
+    try {
+      do {
+        this.workerRequested = false;
+        try {
+          if (!(await this.ctx.isFeatureEnabled("autonomyV1Disabled"))) {
+            await this.resumeRunsWaitingForAutonomyKillSwitch();
+          }
+          await this.reconcileRecoverableRuns();
+          await this.drainQueuedRuns(preferredChildren);
+        } catch (error) {
+          if (this.lanes.size === 0) throw error;
+          // Runs in progress keep this loop alive, so report the failed pass and try again at the next change.
+          await this.reportWorkerBackgroundFailure("run_processing", error);
+          await this.lanes.waitForChange();
+        }
+        // SQLite passes finish without yielding, so repeated requests could otherwise starve the runs in progress.
+        await yieldToEventLoop();
+      } while ((this.workerRequested || this.lanes.size > 0) && !this.workerStopped);
+    } finally {
+      await this.lanes.settled();
+      this.heldQueuedRuns.clear();
+    }
   }
 
   // ── mutations ────────────────────────────────────────────────────
@@ -4506,7 +4536,9 @@ export class DurableRunService {
     const storage = this.ctx.storage;
     const runningRunIds = await storage.durableRuns.listExpiredRunningRunIds(recoveryObservedAt);
     for (const runId of runningRunIds) {
-      if (this.isRecoveryBackedOff(runId)) {
+      // A lapsed lease (the PC slept, say) is not a crash while this process still executes the run. Its own
+      // heartbeat ends it first; requeueing it here would run it twice.
+      if (this.lanes.has(runId) || this.isRecoveryBackedOff(runId)) {
         continue;
       }
       try {
@@ -5190,131 +5222,140 @@ export class DurableRunService {
     return backoff;
   }
 
-  private async drainQueuedRuns(): Promise<void> {
+  /** Starts queued runs while there is room, then waits. Returns when idle, stopped, or asked for a new pass. */
+  private async drainQueuedRuns(preferredChildren: Set<string>): Promise<void> {
+    if (!this.deps) {
+      return;
+    }
+    while (!this.workerStopped) {
+      const run = this.isLeaseAcquisitionPaused() ? undefined : await this.claimNextQueuedRun(preferredChildren);
+      if (run) {
+        this.lanes.start(run.runId, describeDurableRunLane(run), () =>
+          this.executeClaimedRun(run, preferredChildren).catch((error: unknown) =>
+            this.reportWorkerBackgroundFailure("run_processing", error),
+          ),
+        );
+        continue;
+      }
+      if (this.lanes.size === 0) return;
+      await this.lanes.waitForChange();
+      if (this.workerRequested) return;
+    }
+  }
+
+  private async executeClaimedRun(run: DurableRunRecord, preferredChildren: Set<string>): Promise<void> {
     if (!this.deps) {
       return;
     }
     const deps = this.deps;
-    const preferredChildren = new Set<string>();
-    while (true) {
-      if (this.workerStopped || this.isLeaseAcquisitionPaused()) {
-        return;
-      }
-      const run = await this.claimNextQueuedRun(preferredChildren);
-      if (!run) {
-        return;
-      }
-      let preserveForLeaseRecovery = false;
-      try {
-        const gateDecision = await deps.evaluateContinuationGate?.(run);
-        if (gateDecision && gateDecision.decision !== "continue") {
-          if (await this.recordContinuationGateDecision(run, gateDecision, deps)) {
-            continue;
-          }
+    let preserveForLeaseRecovery = false;
+    try {
+      const gateDecision = await deps.evaluateContinuationGate?.(run);
+      if (gateDecision && gateDecision.decision !== "continue") {
+        if (await this.recordContinuationGateDecision(run, gateDecision, deps)) {
+          return;
         }
-        const timeoutMs = resolveDurableWorkflowTimeoutMs(run, this.ctx.config.assistant.durable.workflowTimeoutMs);
-        await this.executeWithLeaseHeartbeat(run, ({ signal, controller }) =>
-          timeoutMs === undefined
-            ? deps.workflowRegistry.executeWorkflow(run, { signal })
-            : this.executeWithTimeout(
-                () => deps.workflowRegistry.executeWorkflow(run, { signal }),
-                timeoutMs,
-                run.runId,
-                controller,
-              ),
-        );
-      } catch (error) {
-        if (error instanceof DurableWorkerInterruptionError) {
-          preserveForLeaseRecovery = true;
-        } else if (isDurableWorkflowTimeoutError(error) && isCoworkDurableChatTurnRun(run)) {
-          await this.markCoworkRunWaitingForOperator(run, error);
-        } else if (isAutonomousDurableRunDisabledError(error)) {
-          await this.markAutonomousRunWaitingForKillSwitch(run, error);
-        } else {
-          try {
-            await this.failWorkflowRun(
-              run,
-              error instanceof Error ? error.message : "Durable workflow execution failed.",
-            );
-          } catch (settlementError) {
-            // Preserve the initiating failure if settlement itself rejects;
-            // ordinary cancellation must not produce a recovery-failure event.
-            await this.reportDurableRunRecoveryFailure(run.runId, error);
-            throw settlementError;
-          }
+      }
+      const timeoutMs = resolveDurableWorkflowTimeoutMs(run, this.ctx.config.assistant.durable.workflowTimeoutMs);
+      await this.executeWithLeaseHeartbeat(run, ({ signal, controller }) =>
+        this.executeWithTimeout(
+          () => deps.workflowRegistry.executeWorkflow(run, { signal }),
+          timeoutMs,
+          run.runId,
+          controller,
+        ),
+      );
+    } catch (error) {
+      if (error instanceof DurableWorkerInterruptionError) {
+        preserveForLeaseRecovery = true;
+      } else if (isDurableWorkflowTimeoutError(error) && isCoworkDurableChatTurnRun(run)) {
+        await this.markCoworkRunWaitingForOperator(run, error);
+      } else if (isAutonomousDurableRunDisabledError(error)) {
+        await this.markAutonomousRunWaitingForKillSwitch(run, error);
+      } else {
+        try {
+          await this.failWorkflowRun(
+            run,
+            error instanceof Error ? error.message : "Durable workflow execution failed.",
+          );
+        } catch (settlementError) {
+          // Preserve the initiating failure if settlement itself rejects;
+          // ordinary cancellation must not produce a recovery-failure event.
+          await this.reportDurableRunRecoveryFailure(run.runId, error);
+          throw settlementError;
         }
-      } finally {
-        const current = await this.ctx.storage.durableRuns.getRun(run.runId);
-        if (!preserveForLeaseRecovery && current.status === "running" && current.leaseOwnerId === run.leaseOwnerId) {
-          const incompleteMessage = "Durable workflow exited without marking a terminal or waiting state.";
-          const failedByThisPass = await this.failWorkflowRun(current, incompleteMessage);
-          if (failedByThisPass) {
-            await this.recordDurableTimelineEventSafely(current.runId, "run_incomplete_worker_exit", {
-              leaseOwnerId: current.leaseOwnerId,
-              leaseExpiresAt: current.leaseExpiresAt,
-            });
-            const taskId = typeof current.payload?.taskId === "string" ? current.payload.taskId : undefined;
-            if (taskId && this.deps?.taskLifecycle) {
-              try {
-                await this.deps.taskLifecycle.autoBlockOnIncompleteExit(taskId, current.runId);
-              } catch (error) {
-                await this.publishDurableRealtimeSafely(
-                  current.runId,
-                  {
-                    kind: "task_auto_block_failed",
-                    runId: current.runId,
-                    taskId,
-                    error: error instanceof Error ? error.message : String(error),
-                  },
-                  runWorkspaceId(current),
-                );
-              }
+      }
+    } finally {
+      const current = await this.ctx.storage.durableRuns.getRun(run.runId);
+      if (!preserveForLeaseRecovery && current.status === "running" && current.leaseOwnerId === run.leaseOwnerId) {
+        const incompleteMessage = "Durable workflow exited without marking a terminal or waiting state.";
+        const failedByThisPass = await this.failWorkflowRun(current, incompleteMessage);
+        if (failedByThisPass) {
+          await this.recordDurableTimelineEventSafely(current.runId, "run_incomplete_worker_exit", {
+            leaseOwnerId: current.leaseOwnerId,
+            leaseExpiresAt: current.leaseExpiresAt,
+          });
+          const taskId = typeof current.payload?.taskId === "string" ? current.payload.taskId : undefined;
+          if (taskId && this.deps?.taskLifecycle) {
+            try {
+              await this.deps.taskLifecycle.autoBlockOnIncompleteExit(taskId, current.runId);
+            } catch (error) {
+              await this.publishDurableRealtimeSafely(
+                current.runId,
+                {
+                  kind: "task_auto_block_failed",
+                  runId: current.runId,
+                  taskId,
+                  error: error instanceof Error ? error.message : String(error),
+                },
+                runWorkspaceId(current),
+              );
             }
           }
         }
-        const finalized = await this.ctx.storage.durableRuns.getRun(run.runId);
-        if (
-          finalized.workflowKey === "chat.post_commit.effect" &&
-          typeof finalized.payload?.parentRunId === "string" &&
-          isDurableRunTerminal(finalized.status)
-        ) {
-          this.signalAdmissionProgress(finalized.payload.parentRunId);
-        }
-        if (
-          !preserveForLeaseRecovery &&
-          isRepresentableTerminalChatRun(finalized) &&
-          isExactChatRunProjection(finalized, {
-            expectedSessionId: String(finalized.payload?.sessionId ?? ""),
-            expectedTurnId: String(finalized.payload?.turnId ?? ""),
-          })
-        ) {
-          // The persisted terminal stream event can be observed before the
-          // workflow handler returns. Start canonical post-commit settlement in
-          // this same worker pass so admission release is not deferred until a
-          // later poll/restart recovery sweep.
-          try {
-            await settleTerminalChatReconciliationBeforeDeadline(
-              this.reconcileGeneralChatPostCommit(finalized.runId),
-              Date.now() + TERMINAL_CHAT_ADMISSION_RECOVERY_TIMEOUT_MS,
-            );
-            // Give this parent's finite handoff one pass ahead of unrelated
-            // queued work. Never dispatch directly or carry priority into retries.
-            const parent = await this.ctx.storage.durableRuns.getRun(finalized.runId);
-            const marker = readGeneralChatPostCommitPendingMarker(parent);
-            if (marker) {
-              for (const effect of GENERAL_CHAT_POST_COMMIT_DURABLE_EFFECTS) {
-                const id = marker.durableEffectRunIds[effect];
-                if (id && id === buildGeneralChatPostCommitEffectRunId(parent.runId, marker.generationId, effect)) {
-                  preferredChildren.add(id);
-                }
+      }
+      const finalized = await this.ctx.storage.durableRuns.getRun(run.runId);
+      if (
+        finalized.workflowKey === "chat.post_commit.effect" &&
+        typeof finalized.payload?.parentRunId === "string" &&
+        isDurableRunTerminal(finalized.status)
+      ) {
+        this.signalAdmissionProgress(finalized.payload.parentRunId);
+      }
+      if (
+        !preserveForLeaseRecovery &&
+        isRepresentableTerminalChatRun(finalized) &&
+        isExactChatRunProjection(finalized, {
+          expectedSessionId: String(finalized.payload?.sessionId ?? ""),
+          expectedTurnId: String(finalized.payload?.turnId ?? ""),
+        })
+      ) {
+        // The persisted terminal stream event can be observed before the
+        // workflow handler returns. Start canonical post-commit settlement in
+        // this same worker pass so admission release is not deferred until a
+        // later poll/restart recovery sweep.
+        try {
+          await settleTerminalChatReconciliationBeforeDeadline(
+            this.reconcileGeneralChatPostCommit(finalized.runId),
+            Date.now() + TERMINAL_CHAT_ADMISSION_RECOVERY_TIMEOUT_MS,
+          );
+          // Give this parent's finite handoff one pass ahead of unrelated
+          // queued work. Never dispatch directly or carry priority into retries.
+          const parent = await this.ctx.storage.durableRuns.getRun(finalized.runId);
+          const marker = readGeneralChatPostCommitPendingMarker(parent);
+          if (marker) {
+            for (const effect of GENERAL_CHAT_POST_COMMIT_DURABLE_EFFECTS) {
+              const id = marker.durableEffectRunIds[effect];
+              if (id && id === buildGeneralChatPostCommitEffectRunId(parent.runId, marker.generationId, effect)) {
+                preferredChildren.add(id);
               }
             }
-          } catch (error) {
-            // Terminal reconciliation is owned by this run and remains
-            // recoverable on a later sweep. One corrupt/incomplete run must not
-            // abort the shared drain before unrelated queued work can execute.
-            await this.reportDurableRunRecoveryFailure(finalized.runId, error);
           }
+        } catch (error) {
+          // Terminal reconciliation is owned by this run and remains
+          // recoverable on a later sweep. One corrupt/incomplete run must not
+          // abort the shared drain before unrelated queued work can execute.
+          await this.reportDurableRunRecoveryFailure(finalized.runId, error);
         }
       }
     }
@@ -5800,6 +5841,10 @@ export class DurableRunService {
     return this.leaseAcquisitionPausedUntilMs > Date.now();
   }
 
+  private hasRoomFor(lane: DurableRunLaneFacts): boolean {
+    return canStartDurableRun(lane, this.lanes.facts(), this.ctx.config.assistant.durable.maxConcurrentChatTurns);
+  }
+
   private async claimNextQueuedRun(preferredChildren = new Set<string>()): Promise<DurableRunRecord | undefined> {
     const queued = await this.ctx.storage.durableRuns.listRunIdsByStatus("queued");
     // The oldest 500 queued rows can exclude every newly committed child.
@@ -5807,7 +5852,11 @@ export class DurableRunService {
     const queuedRunIds = preferredChildren.size ? new Set([...preferredChildren, ...queued]) : queued;
     let run: DurableRunRecord | undefined;
     for (const runId of queuedRunIds) {
-      preferredChildren.delete(runId);
+      const held = this.heldQueuedRuns.get(runId);
+      if (held && !this.hasRoomFor(held)) {
+        continue;
+      }
+      const preferred = preferredChildren.delete(runId);
       // A run whose claim check keeps failing waits out its backoff instead of being re-reported every poll.
       if (this.isRecoveryBackedOff(runId)) {
         continue;
@@ -5817,6 +5866,13 @@ export class DurableRunService {
         if (candidate?.status !== "queued" || (await this.terminalizeQueuedLegacyUnadmittedChatTurn(candidate))) {
           continue;
         }
+        const lane = describeDurableRunLane(candidate);
+        if (!this.hasRoomFor(lane)) {
+          this.heldQueuedRuns.set(runId, lane);
+          if (preferred) preferredChildren.add(runId);
+          continue;
+        }
+        this.heldQueuedRuns.delete(runId);
         this.assertExactAdmittedChatRetryAuthority(candidate);
         if (
           this.deps?.workflowRegistry.isWorkflowReadyToClaim &&
@@ -6365,8 +6421,8 @@ export class DurableRunService {
         if (this.workerStopped) {
           return;
         }
-        // The serial worker may be waiting on an active child's provider/tool.
-        // Cancellation cleanup must still progress without dispatching work.
+        // A worker pass can be held up by one slow recovery step. Cancellation
+        // cleanup must still progress without dispatching work.
         if (this.workerActive && this.activeRunAbortControllers.size > 0) this.pollCancelledFanoutParents();
         this.requestRunProcessing();
         scheduleNext();
@@ -6479,10 +6535,6 @@ async function settleTerminalChatReconciliationBeforeDeadline(
 
 function safeRecoveryError(error: unknown): string {
   return redactRawRemoteApprovalBearerText(error instanceof Error ? error.message : String(error));
-}
-
-export function resolveDurableWorkflowTimeoutMs(_run: DurableRunRecord, defaultTimeoutMs: number): number | undefined {
-  return defaultTimeoutMs;
 }
 
 function isDurableWorkflowTimeoutError(error: unknown): error is DurableWorkflowTimeoutError {
