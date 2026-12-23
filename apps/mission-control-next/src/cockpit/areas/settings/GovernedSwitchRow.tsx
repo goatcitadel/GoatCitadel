@@ -101,6 +101,7 @@ export function GovernedSwitchRow({
   return (
     <section
       id={anchor}
+      tabIndex={-1}
       aria-labelledby={inList ? undefined : titleId}
       className={cn("border-line-subtle", inList ? "border-b py-4 last:border-b-0" : "mt-4 border-t pt-4")}
     >

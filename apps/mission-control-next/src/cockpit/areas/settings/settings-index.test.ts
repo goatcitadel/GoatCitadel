@@ -1,9 +1,28 @@
 import { describe, expect, it } from "vitest";
 import { RAIL_GROUPS, RAIL_ITEMS, getRouteReleaseScope, isPrimaryRailRoute } from "../../../app/route-model";
-import { buildConnectorSetupPage, buildSettingsIndex, searchSettingsPages } from "./settings-index";
+import { rankSearch } from "../../app/search-match";
+import { buildConnectorSetupPage, buildSettingsIndex, type SettingsIndexPage } from "./settings-index";
+import { buildSettingsSearchEntries, SETTINGS_SEARCH_ENTRIES } from "./settings-search";
 import { buildConnectorSetupDestinations, buildSettingsDestinations } from "./settings-destinations";
 
+const find = (query: string, pages: SettingsIndexPage[] = buildSettingsIndex()) =>
+  rankSearch(query, buildSettingsSearchEntries(pages));
+
 describe("cockpit settings index", () => {
+  it("still finds every tab by any run of up to three of its search words", () => {
+    const pages = buildSettingsIndex({ discovery: true });
+    const missed = pages
+      .flatMap((page) => page.entries)
+      .flatMap((entry) => {
+        const words = entry.searchTerms.split(/\s+/u).filter((word) => /[a-z0-9]/iu.test(word));
+        const runs = words.flatMap((_, at) => [1, 2, 3].map((length) => words.slice(at, at + length).join(" ")));
+        return [...new Set(runs)]
+          .filter((run) => !find(run, pages).some((found) => found.href === entry.href))
+          .map((run) => `${run} → ${entry.label}`);
+      });
+    expect(missed).toEqual([]);
+  });
+
   it("names Citadel pages plain name first, with unchanged slugs", () => {
     const citadel = buildSettingsIndex().find((page) => page.id === "citadel")!;
     const labels = Object.fromEntries(citadel.entries.map((entry) => [entry.section, entry.label]));
@@ -21,7 +40,7 @@ describe("cockpit settings index", () => {
   });
   it("finds the spoken-reply voice by the words operators use for it", () => {
     for (const query of ["text to speech", "text-to-speech", "tts", "spoken replies"]) {
-      const found = searchSettingsPages(buildSettingsIndex(), query).flatMap((page) => page.entries);
+      const found = find(query);
       expect(
         found.map((entry) => entry.section),
         query,
@@ -34,7 +53,7 @@ describe("cockpit settings index", () => {
   });
   it("finds the model reasoning switch on Models by reasoning or thinking", () => {
     for (const query of ["reasoning", "thinking"]) {
-      const found = searchSettingsPages(buildSettingsIndex(), query).flatMap((page) => page.entries);
+      const found = find(query);
       expect(
         found.map((entry) => entry.section),
         query,
@@ -107,26 +126,21 @@ describe("cockpit settings index", () => {
   });
 
   it("finds a setting by label or description across groups", () => {
-    const pages = buildSettingsIndex();
-    expect(searchSettingsPages(pages, "provider").map((page) => page.label)).toEqual(["Models"]);
-    // ST-09: notification routing lives beside General › Attention, so search sends it there and only there.
-    expect(searchSettingsPages(pages, "notification routing").map((page) => page.label)).toEqual(["General"]);
-    expect(
-      searchSettingsPages(pages, "routing").flatMap((page) => page.entries.map((entry) => entry.section)),
-    ).not.toContain("integrations");
-    expect(
-      searchSettingsPages(pages, "scoped allow")
-        .flatMap((page) => page.entries)
-        .map((entry) => entry.label),
-    ).toEqual(["Tool rules"]);
+    expect(find("provider")[0]).toMatchObject({ label: "Providers & models", href: "/settings/models#providers" });
+    // ST-09: notification routing lives beside General › Attention, so search sends it there first.
+    expect(find("notification routing")[0]).toMatchObject({ href: "/settings/general#notification-routing" });
+    expect(find("routing").map((entry) => entry.section)).not.toContain("integrations");
+    expect(find("scoped allow").map((entry) => entry.label)).toEqual(["Tool rules"]);
+    // A phrase from a description still finds the setting it describes.
+    expect(find("the voice that reads").map((entry) => entry.label)).toEqual(["Voice"]);
   });
 
   it("distinguishes the budget preference from the automatic background cap in search", () => {
     const pages = buildSettingsIndex({ discovery: true });
     const budgetLinks = (query: string) =>
-      searchSettingsPages(pages, query).flatMap((page) =>
-        page.entries.filter((entry) => entry.section === "budget").map((entry) => entry.href),
-      );
+      find(query, pages)
+        .filter((entry) => entry.section === "budget")
+        .map((entry) => entry.href);
     const preference = "/settings/safety#budget-mode";
     const limit = "/settings/safety#automatic-background-budget";
     expect(budgetLinks("budget")).toEqual([preference, limit]);
@@ -139,13 +153,13 @@ describe("cockpit settings index", () => {
   it.each(["Claude Code CLI", "let it use GoatCitadel tools", "tool bridge"])(
     "finds the Claude Code CLI tools switch by %s on Models",
     (term) => {
-      const entries = searchSettingsPages(buildSettingsIndex(), term).flatMap((page) => page.entries);
+      const entries = find(term);
       expect(entries.find((entry) => entry.section === "providers")?.href).toBe("/settings/models#providers");
     },
   );
 
   it.each([
-    ["desktop system permission", "General"],
+    ["desktop system permission", "Appearance"],
     ["archive restore", "Workspaces"],
     // Integrations moved to Capabilities › Connectors › Advanced setup; Capability packs were retired.
     ["select activate chat", "Permissions"],
@@ -156,7 +170,7 @@ describe("cockpit settings index", () => {
     ["temp cleanup", "Errands and files"],
     ["fs.delete", "Errands and files"],
   ])("finds actual control terms %s on their native Cockpit owner", (term, label) => {
-    const entries = searchSettingsPages(buildSettingsIndex(), term).flatMap((page) => page.entries);
+    const entries = find(term);
     expect(entries.find((entry) => entry.label === label)?.href).toMatch(/^\/settings\/[a-z-]+(#[a-z-]+)?$/u);
   });
 });
@@ -173,7 +187,8 @@ it("keeps hidden destinations direct-only and labels discoverable experimental e
     href: "/settings/citadel#citadel-vault",
     releaseStatus: "experimental",
   });
-  expect(searchSettingsPages(buildSettingsIndex({ discovery: true }), "workspace skills")).toEqual([]);
+  expect(SETTINGS_SEARCH_ENTRIES.some((entry) => entry.section.endsWith("-capabilities"))).toBe(false);
+  expect(find("workspace skills", buildSettingsIndex({ discovery: true }))).toEqual([]);
 });
 
 describe("cold Settings destination projection", () => {
@@ -232,10 +247,6 @@ describe("the retired Connections sections' new homes", () => {
 });
 
 it("finds the Browser errands controls with a Settings-qualified query", () => {
-  expect(
-    searchSettingsPages(buildSettingsIndex(), " Settings  Browser errands ").flatMap((page) => page.entries),
-  ).toEqual(searchSettingsPages(buildSettingsIndex(), "browser errands").flatMap((page) => page.entries));
-  expect(
-    searchSettingsPages(buildSettingsIndex(), "settings browser errands").flatMap((page) => page.entries),
-  ).toContainEqual(expect.objectContaining({ label: "Browser errands" }));
+  expect(find(" Settings  Browser errands ")).toEqual(find("browser errands"));
+  expect(find("settings browser errands")).toContainEqual(expect.objectContaining({ label: "Browser errands" }));
 });
