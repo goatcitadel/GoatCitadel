@@ -2231,7 +2231,7 @@ function inferSourceProvider(sourceRef: string, explicit?: SkillSourceProvider):
 // source reference for duplicate detection without rewriting installed metadata.
 function currentSourceKey(candidate: NonNullable<InstalledSkillSourceManifest["candidate"]>): string {
   const key = candidate.canonicalKey ?? "";
-  const legacy = /^([^:]+:[^:]+:)[a-f0-9]{12}$/.exec(key);
+  const legacy = /^((?:agentskill|skillsmp|clawhub|github|local|external|goatcitadel_plugin):(?:local_path|local_zip|git_url|remote_bundle):)[a-f0-9]{12}$/.exec(key);
   if (!legacy || typeof candidate.sourceRef !== "string") return key;
   return legacy[1] + createHash("sha256").update(candidate.sourceRef).digest("hex");
 }

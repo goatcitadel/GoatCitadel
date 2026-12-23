@@ -42,7 +42,9 @@ for (const f of findings) {
   if (!SEVERITIES.includes(f.severity)) fail(`phase1-summary: findings.json ${f.id} has unknown severity ${JSON.stringify(f.severity)}`);
 }
 
-const esc = (value) => String(value ?? "").replace(/\r\n?|\n/g, " ").replace(/[\\|]/g, "\\$&");
+const esc = (value) => String(value ?? "")
+  .replace(/\r\n?|\n/g, " ")
+  .replace(/\x60[^\x60]*\x60|[\\|]/g, (part) => part.length === 1 ? "\\" + part : part.split("|").join("\\|"));
 const areaRank = (area) => {
   const i = AREA_ORDER.indexOf(area);
   return i === -1 ? AREA_ORDER.length : i;

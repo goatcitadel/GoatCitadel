@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { GIT_REPOSITORY_ENV_KEYS, SECRET_ENV_KEY_PATTERN, buildScrubbedSpawnEnv } from "./spawn-env.js";
+import { GIT_REPOSITORY_ENV_KEYS, SECRET_ENV_KEY_PATTERN, buildScrubbedSpawnEnv, windowsCommandProcessor } from "./spawn-env.js";
 
 describe("SECRET_ENV_KEY_PATTERN", () => {
   it("matches secret-shaped key names case-insensitively", () => {
@@ -90,9 +90,15 @@ describe("buildScrubbedSpawnEnv", () => {
     expect(Object.keys(env).sort()).toEqual(["ComSpec", "Path"]);
   });
 
+  it("selects the Windows installation drive and rejects arbitrary interpreter directories", () => {
+    expect(windowsCommandProcessor("D:\\WINDOWS")).toBe("D:\\Windows\\System32\\cmd.exe");
+    expect(() => windowsCommandProcessor("D:\\tools")).toThrow("system root");
+    expect(() => windowsCommandProcessor("..\\Windows")).toThrow("system root");
+  });
+
   it.runIf(process.platform === "win32")("pins the interpreter for nested child shells", () => {
     const env = buildScrubbedSpawnEnv({ cOmSpEc: "C:\\untrusted\\cmd.exe" });
-    expect(env.cOmSpEc).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(env.cOmSpEc).toBe(windowsCommandProcessor());
   });
 
   it("rescues passthrough keys case-insensitively while other secret keys stay dropped", () => {

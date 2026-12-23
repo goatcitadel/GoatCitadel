@@ -141,9 +141,8 @@ function redactCredentialUrl(value: string): string {
   const hostname = URL.canParse(authority) ? new URL(authority).hostname.toLowerCase().replace(/\.$/, "") : "";
   // This is redaction, not an allowlist. Also mask credential-shaped paths
   // on proxy hosts, and err on the side of masking malformed provider URLs.
-  const labels = hostname.split(".");
-  const slack = hostname === "hooks.slack.com" || labels.includes("slack") || !hostname;
-  const telegram = hostname === "api.telegram.org" || labels.includes("telegram") || !hostname;
+  const slack = hostname === "hooks.slack.com" || !hostname;
+  const telegram = hostname === "api.telegram.org" || !hostname;
   for (let index = 0; index < segments.length; index += 1) {
     const decoded = safeDecodeURIComponent(segments[index] ?? "");
     if (CREDENTIAL_PATH_LABEL_PATTERN.test(decoded) && segments[index + 1]) {

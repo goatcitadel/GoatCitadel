@@ -15,6 +15,11 @@ describe("conversation discovery preview", () => {
     expect(chatListPreview("<p><think>one<div>private</div></think>visible")).toBe("visible");
     expect(chatListPreview("<textarea><think>private</think></textarea>visible")).toBe("visible");
     expect(chatListPreview("1 < 2")).toBe("1 < 2");
+    expect(chatListPreview("if (a<b) and c")).toBe("if (a<b) and c");
+    expect(chatListPreview("<div <think>private reasoning</think>>Hello")).toBe("Hello");
+    expect(chatListPreview("<x<tool_result>private tool data</tool_result>>Hello")).toBe("Hello");
+    expect(chatListPreview("visible <div <analysis>unfinished")).not.toContain("unfinished");
+    expect(chatListPreview('<think title="</think>">private</think>Hello')).toBe("Hello");
   });
   it("bounds visible Unicode characters and handles empty and captured messages", () => {
     expect(Array.from(chatListPreview("😀".repeat(200))!)).toHaveLength(160);

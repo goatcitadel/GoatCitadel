@@ -41,6 +41,9 @@ describe("public secret projection", () => {
   it("masks provider paths on lookalikes and proxies without obscuring ordinary links", () => {
     const docs = "https://example.org/services/docs/guide/start";
     expect(projectCredentialUrlsInText(docs)).toBe(docs);
+    for (const link of ["https://core.telegram.org/bots/tutorial", "https://slack.example.dev/services/docs/guide"]) {
+      expect(projectCredentialUrlsInText(link)).toBe(link);
+    }
     for (const url of [
       "https://hooks.slack.com.example.org/services/T000/B000/private",
       "https://example.org/services/T000/B000/private",

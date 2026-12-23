@@ -324,6 +324,10 @@ function stripRawHtmlCommentsOnce(content: string): string {
       break;
     }
     output += content.slice(cursor, start);
+    if (content.startsWith(">", start + 4) || content.startsWith("->", start + 4)) {
+      cursor = start + (content[start + 4] === ">" ? 5 : 6);
+      continue;
+    }
     closer.lastIndex = start + 4;
     if (!closer.test(content)) {
       const residualClose = content.indexOf(">", start + 4);

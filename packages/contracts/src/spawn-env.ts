@@ -47,6 +47,16 @@ export interface ScrubbedSpawnEnvOptions {
   readonly dropKeys?: readonly string[];
 }
 
+// Only a fixed interpreter under a drive-root Windows installation is eligible.
+// Neither a custom ComSpec nor the child working directory selects the binary.
+const WINDOWS_ROOTS = Array.from("ABCDEFGHIJKLMNOPQRSTUVWXYZ", (drive) => drive + ":\\Windows");
+export function windowsCommandProcessor(systemRoot = process.env.SystemRoot): string {
+  const root = systemRoot?.toLowerCase().replace(/\\$/, "") ?? "c:\\windows";
+  const installed = WINDOWS_ROOTS.find((candidate) => candidate.toLowerCase() === root);
+  if (!installed) throw new Error("Unsupported Windows system root");
+  return installed + "\\System32\\cmd.exe";
+}
+
 /**
  * Build a child-process environment from `baseEnv` with secret-shaped keys
  * removed. Returns a new object; `baseEnv` is never mutated. Key matching is
@@ -73,7 +83,7 @@ export function buildScrubbedSpawnEnv(
       continue;
     }
     scrubbed[key] =
-      process.platform === "win32" && key.toUpperCase() === "COMSPEC" ? "C:\\Windows\\System32\\cmd.exe" : value;
+      process.platform === "win32" && key.toUpperCase() === "COMSPEC" ? windowsCommandProcessor() : value;
   }
   return {
     ...scrubbed,

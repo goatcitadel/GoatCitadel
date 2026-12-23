@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import type { McpServerRecord } from "@goatcitadel/contracts";
+import { windowsCommandProcessor, type McpServerRecord } from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
 import { normalizeSafeEnvKeyNames } from "@goatcitadel/policy-engine";
 import type { McpRuntimeTransportOptions, JsonRpcEnvelope } from "./mcp-runtime.js";
@@ -214,7 +214,7 @@ export async function createStdioMcpClient(
   const childEnv = buildMcpChildEnv(server, options);
   if (process.platform === "win32") {
     for (const key of Object.keys(childEnv)) {
-      if (key.toUpperCase() === "COMSPEC") childEnv[key] = "C:\\Windows\\System32\\cmd.exe";
+      if (key.toUpperCase() === "COMSPEC") childEnv[key] = windowsCommandProcessor();
     }
   }
   const child = spawn(spawnSpec.command, spawnSpec.args, {
@@ -493,7 +493,7 @@ export function resolveSpawnSpec(
   if (platform === "win32" && /\.(?:cmd|bat)$/i.test(command)) {
     return {
       // Never resolve the interpreter through ComSpec, PATH or the MCP working directory.
-      command: "C:\\Windows\\System32\\cmd.exe",
+      command: windowsCommandProcessor(),
       args: ["/d", "/s", "/v:off", "/c", buildWindowsCommand([command, ...args])],
     };
   }

@@ -566,7 +566,7 @@ describe("mcp runtime", () => {
   it("wraps Windows command shims through cmd.exe for stdio MCP process launch", () => {
     const spec = __internal.resolveSpawnSpec("npx.cmd", ["--yes", "@modelcontextprotocol/server-filesystem"], "win32");
 
-    expect(spec.command).toBe("C:\\Windows\\System32\\cmd.exe");
+    expect(spec.command).toMatch(/^[A-Z]:\\Windows\\System32\\cmd\.exe$/);
     expect(spec.args.slice(0, 4)).toEqual(["/d", "/s", "/v:off", "/c"]);
     expect(spec.args[4]).toBe("npx.cmd --yes @modelcontextprotocol/server-filesystem");
     expect(__internal.resolveSpawnSpec("node", ["server.js"], "linux")).toEqual({

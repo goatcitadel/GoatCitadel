@@ -507,6 +507,10 @@ describe("SkillImportService source catalog", () => {
     const canonicalKey = "local:local_path:" + createHash("sha256").update(sourceRef).digest("hex");
     expect(service.findDuplicateInstallMatches({ canonicalKey })).toHaveLength(1);
     expect(fs.readFileSync(path.join(directory, "source.json"), "utf8")).toBe(manifest);
+    const repository = "git.example.org/team:release:0123456789ab";
+    const candidate = { sourceRef: `https://${repository}.git`, canonicalKey: repository };
+    fs.writeFileSync(path.join(directory, "source.json"), JSON.stringify({ candidate }));
+    expect(service.findDuplicateInstallMatches({ canonicalKey: repository })).toHaveLength(1);
   });
 
   it("never lists or matches Skill Hub's staging and recovery folders as installed skills", async () => {
