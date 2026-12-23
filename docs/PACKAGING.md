@@ -89,10 +89,10 @@ The watchdog never undoes a deliberate stop. Stopping from the desktop app or th
 
 ### Talk shortcut
 
-While the desktop app is running, including hidden in the tray, **Ctrl+Alt+T** starts hands-free Talk from any program, and pressing it again stops it. The tray menu's **Start or Stop Talk** does the same. The window always comes forward, so the microphone is never on out of sight; this also takes you out of a full-screen game.
+While the desktop app is running, including hidden in the tray, **Ctrl+Alt+T** starts hands-free Talk from any program, and pressing it again stops it. The tray menu's **Start or Stop Talk** does the same. The window comes forward before Talk starts, which also takes you out of a full-screen game. Once Talk is on, switching to another program does not stop it; hiding the app to the tray does.
 
 - The shortcut presses Chat's own Talk button, so Talk starts only where that button would work. If it can't start, Chat says why.
-- Pressed while the app is starting, it waits up to a minute for Chat. Pressing again, or moving to another window, cancels it.
+- Pressed while the app is starting, it waits up to a minute for Chat, then starts in the conversation on screen. Pressing again, or moving to another window, cancels it.
 - Change the keys or turn the shortcut off in `%LOCALAPPDATA%\GoatCitadel\runtime\desktop\talk-shortcut.json`, then restart the app: `{ "keys": "Ctrl+Shift+Space" }` or `{ "enabled": false }`. Keys need Ctrl or Alt, optionally Shift, and one letter, digit, Space or F1–F24 except F12. Anything else falls back to Ctrl+Alt+T, and the app says so. On keyboards with an AltGr key, Windows treats AltGr as Ctrl+Alt, so choose keys you don't use to type a character.
 - If another program already uses the keys, the app says so and the tray item still works.
 - There is no `goatcitadel://` link that starts Talk, because any website could open one and turn the microphone on.

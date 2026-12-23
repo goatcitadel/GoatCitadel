@@ -44,13 +44,13 @@ internal sealed class TalkShortcutRequest
         return waiting ? TalkShortcutStep.Cancelled : TalkShortcutStep.Wait;
     }
 
-    /// <summary>Returns true when a waiting press should go to Chat now.</summary>
-    public bool ChatReady(DateTimeOffset now)
+    /// <summary>Returns what is left of a waiting press's time when it should go to Chat now; null when none waits.</summary>
+    public TimeSpan? ChatReady(DateTimeOffset now)
     {
         _chatReady = true;
-        var send = _waitsUntil >= now;
+        var left = _waitsUntil - now;
         _waitsUntil = null;
-        return send;
+        return left >= TimeSpan.Zero ? left : null;
     }
 
     public void ChatGone() => _chatReady = false;

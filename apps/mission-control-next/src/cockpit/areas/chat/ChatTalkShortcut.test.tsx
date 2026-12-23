@@ -4,6 +4,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatTalkShortcut, TALK_START_WAIT_MS, type ChatTalkShortcutProps } from "./ChatTalkShortcut";
 
+vi.mock("../settings/FeatureOffLink", () => ({
+  FeatureOffLink: ({ flag }: { flag: string }) => <a href={`#${flag}`}>Turn it on in Settings</a>,
+}));
+
 let container: HTMLDivElement;
 let root: Root;
 let listeners: Set<(event: MessageEvent) => void>;
@@ -12,7 +16,7 @@ let props: ChatTalkShortcutProps;
 const TALK = "goatcitadel.host.talk";
 const send = (data: unknown) =>
   act(() => listeners.forEach((listener) => listener(new MessageEvent("message", { data }))));
-const press = () => send({ type: TALK, version: 1, action: "toggle" });
+const press = (waitMs?: number) => send({ type: TALK, version: 1, action: "toggle", waitMs });
 const render = (changes: Partial<ChatTalkShortcutProps> = {}) => {
   props = { ...props, ...changes };
   act(() => root.render(<ChatTalkShortcut {...props} />));
@@ -98,6 +102,49 @@ describe("ChatTalkShortcut", () => {
     expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
     press();
     expect(container.querySelector('[role="status"]')?.textContent ?? "").toBe("");
+  });
+
+  it("links to the switch when hands-free talk is off", () => {
+    render({ voiceTalkLoopEnabled: false });
+    press();
+    act(() => vi.advanceTimersByTime(TALK_START_WAIT_MS));
+    expect(container.querySelector('[role="status"] a')?.getAttribute("href")).toBe("#voiceTalkLoopV1Enabled");
+  });
+
+  it("waits only for what is left of a press that already waited in the desktop app", () => {
+    render({ voiceInputAvailable: false });
+    press(1_000);
+    act(() => vi.advanceTimersByTime(1_000));
+    expect(container.textContent).toContain("Talk didn't start.");
+    render({ voiceInputAvailable: true });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("starts at once however little of the wait is left", () => {
+    render();
+    press(0);
+    act(() => vi.advanceTimersByTime(0));
+    expect(props.onToggleVoiceTalk).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe("");
+  });
+
+  it.each([60_000, -1, Number.NaN, "1000"])("never waits longer than its own limit when told %s", (waitMs) => {
+    render({ voiceInputAvailable: false });
+    press(waitMs as number);
+    act(() => vi.advanceTimersByTime(TALK_START_WAIT_MS));
+    render({ voiceInputAvailable: true });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("drops a waiting press when live voice takes the microphone first", () => {
+    render({ voiceInputAvailable: false });
+    press();
+    render({ liveVoiceActive: true });
+    render({ voiceInputAvailable: true });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Live voice is using the microphone");
+    render({ liveVoiceActive: false });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
   });
 
   it("does not take the microphone from live voice", () => {

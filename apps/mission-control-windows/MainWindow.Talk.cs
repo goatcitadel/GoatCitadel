@@ -69,7 +69,7 @@ public sealed partial class MainWindow
         if (_profileRecoveryChanging || _cleanedUp) return;
         var wait = IsChatVisible ? TalkChatWait : TalkStartupWait;
         var step = _talkRequest.Press(DateTimeOffset.UtcNow, IsChatVisible, wait, fromTray);
-        // The window always comes forward, so the microphone is never on out of sight.
+        // The window comes forward first, so Talk never starts out of sight.
         ShowAndFocus();
         switch (step)
         {
@@ -128,11 +128,13 @@ public sealed partial class MainWindow
         if (!StartupDraftHandoff.IsExpectedOrigin(source, sender.Source, _lastRuntime?.UiUrl)) return true;
         if (action == "gone") _talkRequest.ChatGone();
         else if (action == "dropped") _talkRequest.Dropped(DateTimeOffset.UtcNow);
-        else if (_talkRequest.ChatReady(DateTimeOffset.UtcNow) && IsChatVisible) PostTalk("toggle");
+        else if (_talkRequest.ChatReady(DateTimeOffset.UtcNow) is { } left && IsChatVisible) PostTalk("toggle", left);
         return true;
     }
 
-    private void PostTalk(string action)
+    /// <param name="action">What Chat should do.</param>
+    /// <param name="left">What is left of the time a press may wait. Chat waits no longer than this.</param>
+    private void PostTalk(string action, TimeSpan? left = null)
     {
         if (_profileRecoveryChanging || MissionWebView.CoreWebView2 is not { } core
             || !StartupDraftHandoff.IsExpectedOrigin(core.Source, core.Source, _lastRuntime?.UiUrl)) return;
@@ -141,6 +143,7 @@ public sealed partial class MainWindow
             type = TalkShortcutRequest.MessageType,
             version = 1,
             action,
+            waitMs = left?.TotalMilliseconds,
         })));
     }
 }

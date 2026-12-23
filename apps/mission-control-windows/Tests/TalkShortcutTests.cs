@@ -100,9 +100,9 @@ public sealed class TalkShortcutRequestTests
     public void SendsAtOnceWhenChatIsReadyAndOnScreen()
     {
         var request = new TalkShortcutRequest();
-        Assert.IsFalse(request.ChatReady(Now));
+        Assert.IsNull(request.ChatReady(Now));
         Assert.AreEqual(TalkShortcutStep.Toggle, request.Press(Now, chatVisible: true, Wait));
-        Assert.IsFalse(request.ChatReady(Now), "A sent press must not be sent again.");
+        Assert.IsNull(request.ChatReady(Now), "A sent press must not be sent again.");
     }
 
     [TestMethod]
@@ -111,7 +111,7 @@ public sealed class TalkShortcutRequestTests
         var request = new TalkShortcutRequest();
         request.ChatReady(Now);
         Assert.AreEqual(TalkShortcutStep.Stop, request.Press(Now, chatVisible: false, Wait));
-        Assert.IsFalse(request.ChatReady(Now), "A stop must never become a later start.");
+        Assert.IsNull(request.ChatReady(Now), "A stop must never become a later start.");
     }
 
     [TestMethod]
@@ -119,8 +119,8 @@ public sealed class TalkShortcutRequestTests
     {
         var request = new TalkShortcutRequest();
         Assert.AreEqual(TalkShortcutStep.Wait, request.Press(Now, chatVisible: false, Wait));
-        Assert.IsTrue(request.ChatReady(Now.AddSeconds(5)));
-        Assert.IsFalse(request.ChatReady(Now.AddSeconds(6)));
+        Assert.AreEqual(TimeSpan.FromSeconds(5), request.ChatReady(Now.AddSeconds(5)), "Chat gets only what is left of the wait.");
+        Assert.IsNull(request.ChatReady(Now.AddSeconds(6)));
     }
 
     [TestMethod]
@@ -129,7 +129,7 @@ public sealed class TalkShortcutRequestTests
         var request = new TalkShortcutRequest();
         request.Press(Now, chatVisible: true, Wait);
         Assert.AreEqual(TalkShortcutStep.Cancelled, request.Press(Now.AddSeconds(1), chatVisible: true, Wait));
-        Assert.IsFalse(request.ChatReady(Now.AddSeconds(2)));
+        Assert.IsNull(request.ChatReady(Now.AddSeconds(2)));
     }
 
     [TestMethod]
@@ -137,7 +137,7 @@ public sealed class TalkShortcutRequestTests
     {
         var request = new TalkShortcutRequest();
         request.Press(Now, chatVisible: true, Wait);
-        Assert.IsFalse(request.ChatReady(Now + Wait + TimeSpan.FromSeconds(1)));
+        Assert.IsNull(request.ChatReady(Now + Wait + TimeSpan.FromSeconds(1)));
         request.ChatGone();
         Assert.AreEqual(TalkShortcutStep.Wait, request.Press(Now.AddMinutes(1), chatVisible: true, Wait));
         Assert.AreEqual(TalkShortcutStep.Wait, request.Press(Now.AddMinutes(2), chatVisible: true, Wait));
@@ -150,7 +150,7 @@ public sealed class TalkShortcutRequestTests
         Assert.IsFalse(request.Cancel());
         request.Press(Now, chatVisible: true, Wait);
         Assert.IsTrue(request.Cancel());
-        Assert.IsFalse(request.ChatReady(Now.AddSeconds(1)));
+        Assert.IsNull(request.ChatReady(Now.AddSeconds(1)));
     }
 
     [TestMethod]
@@ -160,7 +160,7 @@ public sealed class TalkShortcutRequestTests
         request.Press(Now, chatVisible: true, Wait, fromTray: true);
         request.Drop(Now.AddSeconds(1));
         Assert.AreEqual(TalkShortcutStep.Cancelled, request.Press(Now.AddSeconds(3), chatVisible: true, Wait, fromTray: true));
-        Assert.IsFalse(request.ChatReady(Now.AddSeconds(4)));
+        Assert.IsNull(request.ChatReady(Now.AddSeconds(4)));
 
         request.Dropped(Now.AddSeconds(5));
         Assert.AreEqual(TalkShortcutStep.Cancelled, request.Press(Now.AddSeconds(7), chatVisible: true, Wait, fromTray: true));

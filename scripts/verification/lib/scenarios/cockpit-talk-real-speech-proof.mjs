@@ -118,7 +118,7 @@ async function runTalk(shared, name, wavPath, check, start) {
       status: "passed",
       notes: ["whisper.cpp ran for real. The model's reply is a stub and the browser voice is recorded, not voiced."],
       metrics: { transcripts, ...metrics },
-      artifacts: { screenshots: [screenshot] },
+      artifacts: { screenshots: [path.relative(context.artifactRoot, screenshot).replaceAll("\\", "/")] },
     };
   } catch (error) {
     await page?.screenshot({ path: screenshot }).catch(() => undefined);

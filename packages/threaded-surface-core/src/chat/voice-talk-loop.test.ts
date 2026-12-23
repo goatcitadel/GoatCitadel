@@ -19,6 +19,16 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** How many seconds of a WAV are at `low` or louder. */
+function secondsAtLeast(wav: Uint8Array, low: number): number {
+  const view = new DataView(wav.buffer, wav.byteOffset, wav.byteLength);
+  let samples = 0;
+  for (let offset = 44; offset < wav.byteLength; offset += 2) {
+    if (Math.abs(view.getInt16(offset, true)) >= low * 32_767) samples += 1;
+  }
+  return samples / 16_000;
+}
+
 async function settle() {
   for (let index = 0; index < 20; index += 1) await Promise.resolve();
 }
@@ -148,7 +158,9 @@ describe("voice talk loop", () => {
 
   it("hears what was said while a noise was being transcribed", async () => {
     const noise = deferred<string>();
-    const transcribe = vi.fn(async () => "what is on today").mockImplementationOnce(() => noise.promise);
+    const transcribe = vi
+      .fn(async (_wav: Uint8Array) => "what is on today")
+      .mockImplementationOnce(() => noise.promise);
     const { loop, deps, hear } = setup({ transcribe });
     await loop.start();
     hear(0.2, 1);
@@ -160,6 +172,7 @@ describe("voice talk loop", () => {
     hear(0, 3.1);
     await settle();
     expect(deps.sendTurn).toHaveBeenCalledTimes(1);
+    expect(secondsAtLeast(transcribe.mock.calls[1]![0], 0.15)).toBeCloseTo(1, 0);
   });
 
   it("does not treat what was said over an understood turn as another one", async () => {
@@ -471,6 +484,8 @@ describe("voice talk loop", () => {
     talk(0.022, 0, 2);
     hear(0.04, 9);
     await settle();
-    expect(deps.transcribe).toHaveBeenCalled();
+    // The talk is the only part between silence and the fan's level.
+    const wav = deps.transcribe.mock.calls[0]![0];
+    expect(secondsAtLeast(wav, 0.01) - secondsAtLeast(wav, 0.035)).toBeCloseTo(2, 0);
   });
 });

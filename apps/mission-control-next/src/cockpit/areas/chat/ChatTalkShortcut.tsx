@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
+import { FeatureOffLink } from "../settings/FeatureOffLink";
 
 const MESSAGE_TYPE = "goatcitadel.host.talk";
 /** Posted when the window hides to the tray (voice-pause-while-hidden.ts). */
 const HOST_VISIBILITY_MESSAGE = "goatcitadel.host.visibility";
 /** Voice readiness is checked on the first press. A press never starts Talk later than this. */
 export const TALK_START_WAIT_MS = 10_000;
+const LIVE_VOICE_NOTICE = "Live voice is using the microphone. Stop it, then start Talk.";
 
 export interface TalkShortcutHost {
   postMessage: (message: unknown) => void;
@@ -33,9 +35,19 @@ export type ChatTalkShortcutProps = Pick<
   sessionId?: string;
 };
 
-function whyNot(props: ChatTalkShortcutProps): string {
+/** A press that already waited in the desktop app brings what is left of its wait. */
+function waitFor(left: unknown): number {
+  return typeof left === "number" && left >= 0 ? Math.min(left, TALK_START_WAIT_MS) : TALK_START_WAIT_MS;
+}
+
+function whyNot(props: ChatTalkShortcutProps): ReactNode {
   if (!props.allowed) return "Talk can't start in this conversation right now.";
-  if (!props.voiceTalkLoopEnabled) return "Hands-free talk is off. Turn it on in Settings › Advanced › Features.";
+  if (!props.voiceTalkLoopEnabled)
+    return (
+      <>
+        Hands-free talk is off. <FeatureOffLink flag="voiceTalkLoopV1Enabled" />
+      </>
+    );
   return `Talk didn't start. ${props.voiceUnavailableReason ?? "Try again."}`;
 }
 
@@ -44,29 +56,30 @@ function whyNot(props: ChatTalkShortcutProps): string {
  * the message box, because Talk keeps running while the build editor hides the box and must still be stoppable.
  */
 export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
-  const { host, sessionId } = props;
+  const { host, sessionId, liveVoiceActive } = props;
   /** The conversation a waiting press was made in. A press counts only there. */
-  const [pressedIn, setPressedIn] = useState<{ sessionId: string | undefined } | null>(null);
+  const [pressedIn, setPressedIn] = useState<{ sessionId: string | undefined; waitMs: number } | null>(null);
   const wanted = pressedIn !== null && pressedIn.sessionId === sessionId;
+  const waitMs = pressedIn?.waitMs;
   const wantedRef = useRef(wanted);
   wantedRef.current = wanted;
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<ReactNode>(null);
   const latest = useRef(props);
   latest.current = props;
 
   useEffect(() => {
-    const onToggle = () => {
+    const onToggle = (left: unknown) => {
       const now = latest.current;
       setNotice(null);
       if (wantedRef.current) {
         setPressedIn(null);
       } else if (now.liveVoiceActive) {
-        setNotice("Live voice is using the microphone. Stop it, then start Talk.");
+        setNotice(LIVE_VOICE_NOTICE);
       } else if (now.voiceTalkActive || now.voiceBusy) {
         now.onStopVoiceTalk?.();
       } else {
         now.onMediaControlsOpenChange?.(true);
-        setPressedIn({ sessionId: now.sessionId });
+        setPressedIn({ sessionId: now.sessionId, waitMs: waitFor(left) });
       }
     };
     const onStop = () => {
@@ -80,10 +93,10 @@ export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
       host.postMessage({ type: MESSAGE_TYPE, version: 1, action: "dropped" });
     };
     const listener = (event: MessageEvent) => {
-      const data = event.data as { type?: unknown; version?: unknown; action?: unknown; hidden?: unknown } | null;
+      const data = event.data as Partial<Record<"type" | "version" | "action" | "hidden" | "waitMs", unknown>> | null;
       if (data?.type === HOST_VISIBILITY_MESSAGE && data.hidden === true) setPressedIn(null);
       if (data?.type !== MESSAGE_TYPE || data.version !== 1) return;
-      if (data.action === "toggle") onToggle();
+      if (data.action === "toggle") onToggle(data.waitMs);
       else if (data.action === "stop") onStop();
       else if (data.action === "cancel") onCancel();
     };
@@ -101,19 +114,26 @@ export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
     props.allowed && props.voiceTalkLoopEnabled && props.voiceInputAvailable && !props.voiceBusy,
   );
   useEffect(() => {
-    if (!wanted || !startable) return;
+    if (!wanted) return;
+    // Live voice can take the microphone while a press waits.
+    if (liveVoiceActive) {
+      setPressedIn(null);
+      setNotice(LIVE_VOICE_NOTICE);
+      return;
+    }
+    if (!startable) return;
     setPressedIn(null);
     if (!latest.current.voiceTalkActive) latest.current.onToggleVoiceTalk?.();
-  }, [wanted, startable]);
+  }, [wanted, startable, liveVoiceActive]);
 
   useEffect(() => {
     if (!wanted) return undefined;
     const timer = setTimeout(() => {
       setPressedIn(null);
       setNotice(whyNot(latest.current));
-    }, TALK_START_WAIT_MS);
+    }, waitMs);
     return () => clearTimeout(timer);
-  }, [wanted]);
+  }, [wanted, waitMs]);
 
   return notice ? (
     <div role="status" className="border-b border-line-subtle bg-sunken px-3 py-2 text-sm text-fg-secondary">
