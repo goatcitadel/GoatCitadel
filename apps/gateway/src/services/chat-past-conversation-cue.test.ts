@@ -10,9 +10,16 @@ describe("past conversation cue", () => {
     "Carry on with the budget we talked about",
     "remind me what the wifi password hint was",
     "Find our chats about the roof",
+    "search  previous conversations for the roof",
     "like last time",
   ])("offers past-chat search for: %s", (text) => {
     expect(mayReferToPastConversation(text)).toBe(true);
+  });
+
+  it("stays fast on a long run of spaces that never matches", () => {
+    const startedAt = performance.now();
+    expect(mayReferToPastConversation(`find${" ".repeat(5_000)}x`)).toBe(false);
+    expect(performance.now() - startedAt).toBeLessThan(500);
   });
 
   it.each([

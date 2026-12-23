@@ -21,8 +21,17 @@ describe("scheduled run prompt", () => {
     );
   });
 
+  it.each(["2026-12-10T10:35:00.000Z", "2026-12-10T10:36:00.000Z"])(
+    "says so as soon as the five-minute window has closed (%s)",
+    (createdAt) => {
+      expect(renderCronRunPrompt("Write my morning brief.", run({ createdAt }))).toContain(
+        "This scheduled run is late",
+      );
+    },
+  );
+
   it.each([
-    ["on time", { createdAt: "2026-12-10T10:35:20.000Z" }],
+    ["on time", { createdAt: "2026-12-10T10:34:59.000Z" }],
     ["started by hand", { trigger: "manual" as const, admissionKey: "manual:1" }],
     ["a one-time reminder", { admissionKey: "one-shot:2026-12-10T10:30:00.000Z" }],
     ["missing a usable time", { scheduledFor: "never" }],

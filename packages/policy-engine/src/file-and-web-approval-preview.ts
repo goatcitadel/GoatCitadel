@@ -1,3 +1,5 @@
+import { redactStructuredSecrets } from "@goatcitadel/contracts";
+
 /** Longer content is not something a reviewer can check on a card, so its size is named rather than showing part of it. */
 const MAX_CONTENT_PREVIEW_BYTES = 16_384;
 
@@ -60,7 +62,8 @@ export function fileAndWebApprovalPreview(
   }
   if (toolName === "http.post" && isPath(args.url)) {
     return withContent({ target: args.url }, "Send this request.", {
-      requestBody: JSON.stringify(args.body ?? {}, null, 2),
+      // By field name first: once this is text, a name such as "api key" is no longer recognized.
+      requestBody: JSON.stringify(redactStructuredSecrets(args.body ?? {}, { env: process.env }).value, null, 2),
     });
   }
   return undefined;

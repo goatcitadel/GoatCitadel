@@ -162,14 +162,17 @@ describe("current scheduled Chat authority", () => {
     await expect(assertScheduledOccurrenceCurrent(f.host, f)).rejects.toThrow(/trigger evidence/);
   });
 
-  it("admits a run that started late only when its text says so", async () => {
+  it("admits a late run with its notice, or with the plain prompt an older version stored", async () => {
     const f = fixture();
     f.run.scheduledFor = "2026-10-11T09:00:00Z";
     f.run.admissionKey = `scheduled:${f.run.scheduledFor}`;
     f.run.trigger = "scheduled_due";
-    await expect(assertScheduledOccurrenceCurrent(f.host, f)).rejects.toThrow(/does not match the exact occurrence/);
+    // Admitted before late runs carried a notice, and still unfinished at the upgrade.
+    await expect(assertScheduledOccurrenceCurrent(f.host, f)).resolves.toMatchObject({ identity: f.identity });
     f.request.content = renderCronRunPrompt(f.request.content, f.run);
     await expect(assertScheduledOccurrenceCurrent(f.host, f)).resolves.toMatchObject({ identity: f.identity });
+    f.request.content += " Also do this.";
+    await expect(assertScheduledOccurrenceCurrent(f.host, f)).rejects.toThrow(/does not match the exact occurrence/);
   });
 
   it("reuses deterministic occurrence and creator intersection material across repeated validation", async () => {

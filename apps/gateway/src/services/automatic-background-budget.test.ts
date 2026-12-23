@@ -207,8 +207,25 @@ describe("automatic background dispatch budget", () => {
           pricing: { inputRateUsdPerMillion: 0.1, outputRateUsdPerMillion: 0.5 },
         },
       });
-    expect(estimate(98_976)).toBeCloseTo((100_000 * 0.1 + 1000 * 0.5) / 1_000_000, 10);
-    expect(estimate(198_976)).toBeCloseTo((200_000 * 0.5 + 1000 * 2.5) / 1_000_000, 10);
+    // Every prompt token may be written to the cache, which costs more than reading it in.
+    expect(estimate(98_976)).toBeCloseTo((100_000 * 0.125 + 1000 * 0.5) / 1_000_000, 10);
+    expect(estimate(198_976)).toBeCloseTo((200_000 * 0.625 + 1000 * 2.5) / 1_000_000, 10);
+  });
+
+  it("reserves enough for a prompt written entirely to Claude's cache", () => {
+    const base = dispatch("cache-write");
+    const reserved = estimateAutomaticDispatchUsd({
+      ...base,
+      requestInputBytes: 98_976,
+      route: {
+        ...base.route,
+        providerId: "anthropic",
+        modelId: "claude-sonnet-5-5",
+        configuredContextWindowTokens: 1_000_000,
+        pricing: { inputRateUsdPerMillion: 2, outputRateUsdPerMillion: 10 },
+      },
+    });
+    expect(reserved).toBeCloseTo((100_000 * 2.5 + 1000 * 10) / 1_000_000, 10);
   });
 
   it("keeps the refusal as the reported error and reports a failed record as a diagnostic", async () => {

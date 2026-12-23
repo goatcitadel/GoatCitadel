@@ -5,6 +5,7 @@ import { requireClaimedCommitmentOccurrence } from "../scheduled-cron-storage-gu
 import { ScheduledChatProviderRouteError } from "../chat-feature-admission-service.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  CRON_DUE_WINDOW_MS,
   ConflictError,
   canReadCitadel,
   isCronRunTerminalStatus,
@@ -870,7 +871,7 @@ export class CronAutomationService {
   }
 
   private async processCanonicalAgentTurnCronRunOwned(observed: CronRunRecord): Promise<CronRunResult> {
-    const current = await this.deps.storage.cronRuns.get(observed.runId);
+    const current = await this.readCronRun(observed.runId);
     if (!current) {
       throw new Error(`Canonical cron run disappeared before processing: ${observed.runId}`);
     }
@@ -1095,7 +1096,7 @@ export class CronAutomationService {
   }
 
   private async reconcileCanonicalAgentTurnChild(observed: CronRunRecord): Promise<CronRunResult> {
-    let current = await this.deps.storage.cronRuns.get(observed.runId);
+    let current = await this.readCronRun(observed.runId);
     if (!current) {
       throw new Error(`Canonical cron run disappeared during settlement: ${observed.runId}`);
     }
@@ -1412,6 +1413,21 @@ export class CronAutomationService {
     };
   }
 
+  private async readCronRun(runId: string): Promise<CronRunRecord | undefined> {
+    return await this.deps.storage.cronRuns.get(runId);
+  }
+
+  /**
+   * The slot an operator schedule's last run was for. A catch-up can finish on the day of the next slot, and must not
+   * count as that slot. Maintenance keeps using the time it ran, so one run a day is enough.
+   */
+  private async lastCoveredAt(job: CronJobRecord, now: Date, dueNow: boolean): Promise<string | undefined> {
+    if (!CRON_OPERATOR_CATCH_UP_ACTIONS.has(job.action) || !job.lastRunId) return job.lastRunAt;
+    if (!dueNow && job.nextRunAt && Date.parse(job.nextRunAt) > now.getTime()) return job.lastRunAt;
+    const run = await this.readCronRun(job.lastRunId);
+    return run?.trigger === "scheduled_due" ? run.scheduledFor : job.lastRunAt;
+  }
+
   public async runDueTaskCronJobs(now = new Date()): Promise<CronDueRunSummary> {
     // Restart reconciliation is an explicit startup phase. Running it inside
     // every cadence sweep can misclassify an inline occurrence that is still
@@ -1468,12 +1484,14 @@ export class CronAutomationService {
       if (!isCronJobActive(job, now)) {
         continue;
       }
-      const missedOccurrence = isExplicitCronJobDueNow(job, now) ? undefined : findMissedCronOccurrence(job, now);
-      if (!missedOccurrence && !isExplicitCronJobDueNow(job, now)) {
+      const dueNow = isExplicitCronJobDueNow(job, now);
+      const coveredAt = await this.lastCoveredAt(job, now, dueNow);
+      const missedOccurrence = dueNow ? undefined : findMissedCronOccurrence(job, now, { coveredAt });
+      if (!missedOccurrence && !dueNow) {
         continue;
       }
       if (job.actionConfig?.agentTurn?.oneShot && (await this.findOneShotOccurrence(job))) continue;
-      if (!missedOccurrence && didCronJobRunInCurrentWindow(job, now)) {
+      if (!missedOccurrence && didCronJobRunInCurrentWindow(job, now, coveredAt)) {
         continue;
       }
       summary.dueCount += 1;
@@ -2389,7 +2407,6 @@ const CRON_OPERATOR_CATCH_UP_ACTIONS: ReadonlySet<CronJobRecord["action"]> = new
 ]);
 
 const CRON_CATCH_UP_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
-const CRON_DUE_WINDOW_MS = 5 * 60_000;
 
 /** Slots after this instant may be caught up. NaN when the job does not catch up or has no recorded next run. */
 function operatorCatchUpFloorMs(job: CronJobRecord, lastRunMs: number): number {
@@ -2409,7 +2426,7 @@ function operatorCatchUpFloorMs(job: CronJobRecord, lastRunMs: number): number {
 export function findMissedCronOccurrence(
   job: CronJobRecord,
   now: Date,
-  lookbackMs = CRON_CATCH_UP_LOOKBACK_MS,
+  options: { coveredAt?: string } = {},
 ): string | undefined {
   const agentTurn = job.actionConfig?.agentTurn;
   if (agentTurn?.oneShot || agentTurn?.eventWake || agentTurn?.commitment) return undefined;
@@ -2419,7 +2436,7 @@ export function findMissedCronOccurrence(
   const parsed = parseSimpleCronSchedule(job.schedule);
   // Every-minute schedules have no window to miss.
   if (!parsed || parsed.wildcardMinute || parsed.minute === undefined) return undefined;
-  const floorMs = Math.max(afterMs, now.getTime() - lookbackMs);
+  const floorMs = Math.max(afterMs, now.getTime() - CRON_CATCH_UP_LOOKBACK_MS);
   // Time zone offsets are whole quarter hours, so a window start in any zone falls on a UTC minute that matches the
   // schedule's minute modulo 15. Step back one quarter hour at a time from the latest such minute.
   const stepMs = 15 * 60_000;
@@ -2432,26 +2449,27 @@ export function findMissedCronOccurrence(
     if (getZonedDateParts(candidate, parsed.timeZone ?? "UTC").minute !== parsed.minute) continue;
     if (!doesCronScheduleMatch(parsed, candidate)) continue;
     // A run earlier in the same window (a catch-up before the scheduled time, or Run now) already covered it.
-    return Number.isFinite(lastRunMs) &&
-      cronRunWindowKey(parsed, candidate) === cronRunWindowKey(parsed, new Date(lastRunMs))
+    const coveredMs = options.coveredAt ? Date.parse(options.coveredAt) : lastRunMs;
+    return Number.isFinite(coveredMs) &&
+      cronRunWindowKey(parsed, candidate) === cronRunWindowKey(parsed, new Date(coveredMs))
       ? undefined
       : candidate.toISOString();
   }
   return undefined;
 }
 
-export function didCronJobRunInCurrentWindow(job: CronJobRecord, now: Date): boolean {
+export function didCronJobRunInCurrentWindow(job: CronJobRecord, now: Date, coveredAt = job.lastRunAt): boolean {
   // One-shot deduplication belongs to its canonical occurrence identity, even
   // when the spec was edited or the selected instant falls in a DST fold.
   if (job.actionConfig?.agentTurn?.oneShot || job.actionConfig?.agentTurn?.eventWake) return false;
-  if (!job.lastRunAt) {
+  if (!job.lastRunAt || !coveredAt) {
     return false;
   }
   const parsed = parseSimpleCronSchedule(job.schedule);
   if (!parsed) {
     return false;
   }
-  const lastRun = new Date(job.lastRunAt);
+  const lastRun = new Date(coveredAt);
   if (Number.isNaN(lastRun.getTime())) {
     return false;
   }
