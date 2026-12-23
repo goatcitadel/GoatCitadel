@@ -1,4 +1,5 @@
 import {
+  canReplaceLessonClaim,
   ConflictError,
   memoryClaimKey,
   normalizeMemoryClaim,
@@ -97,12 +98,7 @@ async function requireChosenLesson(
     lesson.sourceHash !== chosen.expectedSourceHash
   )
     throw new ConflictError({ message: "The lesson to replace changed. Refresh and choose again." });
-  const claim = readClaim(candidate);
-  const sameQuestion =
-    claim &&
-    lesson.claim &&
-    memoryClaimKey(lesson.workspaceId, lesson.claim) === memoryClaimKey(candidate.workspaceId, claim);
-  if (lesson.claim && !sameQuestion)
+  if (!canReplaceLessonClaim(candidate.workspaceId, readClaim(candidate), lesson.claim))
     throw new ConflictError({
       message: `“${lesson.insight}” is about something else. Choose another lesson, or save this as a new one.`,
     });

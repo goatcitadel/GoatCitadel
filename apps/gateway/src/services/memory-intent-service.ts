@@ -1,4 +1,9 @@
-import { redactSecretText, type ChatMessageSourceAuthority, type MemoryClaim } from "@goatcitadel/contracts";
+import {
+  redactSecretText,
+  SemanticValidationError,
+  type ChatMessageSourceAuthority,
+  type MemoryClaim,
+} from "@goatcitadel/contracts";
 
 export interface MemoryIntentProposal {
   kind: "explicit_save" | "correction" | "inferred_candidate";
@@ -125,17 +130,21 @@ export function memoryIntentSentences(content: string): string[] {
     .filter(Boolean);
 }
 
-function identifyProperty(content: string): MemoryIntentProposal["claimHint"] {
-  const hint = (predicate: string, value: string) => ({
-    subject: "operator",
-    predicate,
-    cardinality: "scalar" as const,
-    value,
-  });
+type PropertyHint = NonNullable<MemoryIntentProposal["claimHint"]>;
+
+function identifyProperty(content: string): PropertyHint | undefined {
+  return identifyProperties(content)[0];
+}
+
+/** Every known question the words answer, the most telling first. */
+function identifyProperties(content: string): PropertyHint[] {
+  const hints: PropertyHint[] = [];
+  const add = (predicate: string, value: string) =>
+    hints.push({ subject: "operator", predicate, cardinality: "scalar", value });
   const weeklyCount = WEEKLY_UPDATE_PREFERENCE.exec(content)?.[1]?.toLowerCase();
   if (weeklyCount) {
     const count = Number(weeklyCount) || BULLET_COUNT_WORDS.indexOf(weeklyCount) + 1;
-    return hint("weekly_update_bullet_count", String(count));
+    add("weekly_update_bullet_count", String(count));
   }
   if (
     /\b(?:repl(?:y|ies)|responses?|answers?|explanations?|reports?|respuestas?|explicaciones?|informes?)\b/iu.test(
@@ -144,8 +153,8 @@ function identifyProperty(content: string): MemoryIntentProposal["claimHint"] {
   ) {
     const concise = /\b(?:concise|brief|short|terse|concisas?|concisos?|breves?|cortas?)\b/iu.test(content);
     const detailed = /\b(?:detailed|thorough|long|detalladas?|detallados?|extensas?)\b/iu.test(content);
-    if (concise !== detailed) return hint("reply_length", concise ? "concise" : "detailed");
-    if (/\b(?:bullet\s+points?|bullets|vi[nñ]etas)\b/iu.test(content)) return hint("reply_format", "bullets");
+    if (concise !== detailed) add("reply_length", concise ? "concise" : "detailed");
+    if (/\b(?:bullet\s+points?|bullets|vi[nñ]etas)\b/iu.test(content)) add("reply_format", "bullets");
     const language =
       /\b(english|spanish|french|german|japanese|ingl[eé]s|espa[nñ]ol|franc[eé]s|alem[aá]n|japon[eé]s)\b/iu
         .exec(content)?.[1]
@@ -162,17 +171,39 @@ function identifyProperty(content: string): MemoryIntentProposal["claimHint"] {
       alemán: "German",
       japonés: "Japanese",
     };
-    if (language && languages[language]) return hint("reply_language", languages[language]!);
+    if (language && languages[language]) add("reply_language", languages[language]!);
   }
-  if (/\b(?:dates?|fechas?)\b/iu.test(content) && /\bYYYY-MM-DD\b/u.test(content))
-    return hint("date_format", "YYYY-MM-DD");
-  return undefined;
+  if (/\b(?:dates?|fechas?)\b/iu.test(content) && /\bYYYY-MM-DD\b/u.test(content)) add("date_format", "YYYY-MM-DD");
+  return hints;
 }
 
-/** A reworded lesson still answers the same question; its recorded answer follows the new words when they are known. */
+/** Words that bring up a known question, even when their answer to it is not one this file can read. */
+const QUESTION_WORDS: Readonly<Record<string, RegExp>> = {
+  weekly_update_bullet_count: /\bweekly\s+updates?\b/iu,
+  reply_length: /\b(?:length|sentences?|words?|paragraphs?|lines?|pages?|shorter|longer)\b/iu,
+  reply_format: /\b(?:format(?:ted|ting)?|lists?|tables?|prose|markdown|headings?|plain\s+text)\b/iu,
+  // Language names are written with a capital: "in Breton", "Breton replies".
+  reply_language:
+    /\b(?:[Ll]anguages?|[Ii]dioma)\b|\bin\s+\p{Lu}\p{Ll}+|\s\p{Lu}\p{Ll}+\s+(?:repl(?:y|ies)|responses?|answers?)\b/u,
+  date_format: /\bdates?\b/iu,
+};
+
+/**
+ * A reworded lesson still answers the same question, and its recorded answer follows the new words when they are known.
+ * Words that only answer another question are refused: a later suggestion about the old one would replace them.
+ */
 export function claimForRewordedLesson(claim: MemoryClaim | undefined, insight: string): MemoryClaim | undefined {
-  const hint = claim && identifyProperty(insight.normalize("NFKC"));
-  return hint && hint.predicate === claim.identity.predicate ? { ...claim, value: hint.value } : claim;
+  const hints = claim ? identifyProperties(insight.normalize("NFKC")) : [];
+  if (!claim || !hints.length) return claim;
+  const same = hints.find((hint) => hint.predicate === claim.identity.predicate);
+  if (!same) {
+    // The new answer may just be one that can't be read here, so the lesson keeps its question.
+    if (QUESTION_WORDS[claim.identity.predicate]?.test(insight)) return claim;
+    throw new SemanticValidationError(
+      "These words are about something else than this lesson. Say the new preference in Chat instead, and forget this lesson if you no longer want it.",
+    );
+  }
+  return { ...claim, value: same.value };
 }
 
 /** A property hint for review-only maintenance; it conveys no write or replacement authority. */
