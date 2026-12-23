@@ -16,6 +16,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Added
 
+- Photos, documents and videos people send on Telegram, WhatsApp, Slack (signed web address) and Discord reach the turn as Chat attachments: 20 MB a file, up to 6 a message. They are downloaded only after the sender passes the connection's gates. A file that can't be received never drops the message; the text says which file and why. Slack needs the `files:read` scope, and Slack and Discord need their file hosts in the network allowlist.
 - A skill a plugin left behind can be removed from Capabilities › Skills (**Remove skill**, `POST /api/v1/capabilities/skills/removals`). It is a Skill Hub `remove` step that always waits for your approval, with the two-step review, even when "Apply my Settings and Capabilities changes without asking first" is on, and it deletes only the skill's runtime folder (when it still matches its check), its runtime record and its saved state (on or off, pinned, its saved note and stored idle snapshot), so installing it again doesn't bring those back. Its past use in Chat is still counted in Capabilities › Skills. The check and every approval, settlement and evidence record stay, and the same source can be checked and installed again afterwards.
 - Channel setup warns when a channel's provider hosts aren't allowed on the network.
 - A new connection's webhook address shows before Finalize.

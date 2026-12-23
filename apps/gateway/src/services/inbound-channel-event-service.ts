@@ -22,6 +22,7 @@ import {
   type DurableInboundChannelAcceptResult,
   type IngestChannelMessageInput,
 } from "./channel-inbound-dispatch.js";
+import { receiveInboundMedia, type ChannelInboundMediaDeps } from "./channel-inbound-media.js";
 import type { BotLoopGuardDecision } from "./channel-bot-loop-guard.js";
 import type { SharedHostLifecycleAdmissionPort } from "./shared-host-lifecycle-service.js";
 import { withChannelProgressHeartbeat } from "./channel-progress-heartbeat.js";
@@ -148,6 +149,8 @@ export interface InboundChannelEventServiceDeps {
     input: ChannelVoiceInboundRequest,
     owner: ChannelSecretOwner,
   ) => Promise<ChannelVoiceTranscriptionResult>;
+  /** Downloads and saves the photos and files sent with a message. */
+  inboundMedia: ChannelInboundMediaDeps;
   executeInboundCommand: (input: InboundChannelCommandExecutionInput) => Promise<{ resultText: string }>;
   decideBotLoop: (input: {
     scope: string;
@@ -590,10 +593,27 @@ export class InboundChannelEventService {
       return;
     }
     assertCurrent();
+    // Bytes are fetched only now: after the sender gate, the connection check and any errand answer.
+    const received = await receiveInboundMedia(this.deps.inboundMedia, {
+      requests: payload.mediaRequests,
+      connectionConfig: connection.config,
+      owner: { connectionId: claim.event.connectionId },
+      sessionId: initializedSession.sessionId,
+      messageId,
+      content,
+      onFailure: (reason, detail) =>
+        this.diagnostic("warn", "channel.media_receive_failed", "A photo or file could not be received.", {
+          inboundEventId: claim.eventId,
+          channel: claim.event.channelKey,
+          reason,
+          ...(detail === undefined ? {} : { detail: normalizeError(detail) }),
+        }),
+      assertCurrent,
+    });
     const ingestResult = await this.deps.ingestChannelMessage(
       claim.event.channelKey,
       claim.event.eventId,
-      { ...payload.message, eventId: messageId, content },
+      { ...payload.message, eventId: messageId, ...received },
       ...(desk ? ([OPERATOR_DESK_INGEST_ORIGIN] as const) : ([] as const)),
     );
     if (
@@ -612,7 +632,7 @@ export class InboundChannelEventService {
           sessionId: ingestResult.session.sessionId,
           sessionKey: ingestResult.session.sessionKey,
           messageId,
-          messageContentHash: sha256(content),
+          messageContentHash: sha256(received.content),
         },
       }),
     );

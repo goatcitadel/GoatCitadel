@@ -69,7 +69,11 @@ type DiscordInboundEnvelope = {
   metadata?: Record<string, unknown>;
   /** Audio attachment reference; the bridge decides (voice flag) whether it becomes a voice turn. */
   voiceAttachment?: DiscordVoiceAttachmentRef;
+  /** Photos and files on the message: secret-free references. */
+  files?: DiscordFileRef[];
 };
+
+export type DiscordFileRef = { attachmentId: string; url: string; fileName?: string; mimeType?: string };
 
 /** Secret-free reference to a Discord audio attachment (pre-signed CDN URL, no credential). */
 export type DiscordVoiceAttachmentRef = {
@@ -78,7 +82,10 @@ export type DiscordVoiceAttachmentRef = {
   mimeType?: string;
 };
 
-type DiscordSlashCommandEnvelope = Omit<DiscordInboundEnvelope, "content" | "sourceMessageId" | "voiceAttachment"> & {
+type DiscordSlashCommandEnvelope = Omit<
+  DiscordInboundEnvelope,
+  "content" | "sourceMessageId" | "voiceAttachment" | "files"
+> & {
   commandText: string;
   sourceCommandId: string;
   /** Set for an Approve / Deny button press; a slash command leaves it unset. */
@@ -723,7 +730,11 @@ export class DiscordRuntimeService {
     if (message.author.bot) {
       return;
     }
-    if (!message.content.trim() && !(readDiscordVoiceAttachment(message) && (await this.isVoiceInboundEnabled()))) {
+    if (
+      !message.content.trim() &&
+      readDiscordFiles(message).length === 0 &&
+      !(readDiscordVoiceAttachment(message) && (await this.isVoiceInboundEnabled()))
+    ) {
       return;
     }
     const connections = await this.listRuntimeConnections(runtime);
@@ -1020,7 +1031,8 @@ export class DiscordRuntimeService {
       ? message.content.replace(new RegExp(`<@!?${runtime.connectedBotId}>`, "g"), "").trim()
       : message.content.trim();
     const voiceAttachment = readDiscordVoiceAttachment(message);
-    if (!normalizedContent && !voiceAttachment) {
+    const files = readDiscordFiles(message);
+    if (!normalizedContent && !voiceAttachment && files.length === 0) {
       return false;
     }
     await this.handleAcceptedMessage(message, async () => {
@@ -1042,6 +1054,7 @@ export class DiscordRuntimeService {
           runtimeMode: "gateway",
         },
         ...(voiceAttachment ? { voiceAttachment } : {}),
+        ...(files.length > 0 ? { files } : {}),
       });
     });
     return true;
@@ -1130,6 +1143,7 @@ export class DiscordRuntimeService {
       return false;
     }
     const voiceAttachment = readDiscordVoiceAttachment(message);
+    const files = readDiscordFiles(message);
     const conversation = buildDiscordDirectConversation(message.author);
     // The person who made the bot (an owner who is also on the allowlist) is let in the way an approved pairing is,
     // but with no pairing to find or touch.
@@ -1151,6 +1165,7 @@ export class DiscordRuntimeService {
             runtimeMode: "gateway",
           },
           ...(voiceAttachment ? { voiceAttachment } : {}),
+          ...(files.length > 0 ? { files } : {}),
         });
       });
       return true;
@@ -1173,6 +1188,7 @@ export class DiscordRuntimeService {
             runtimeMode: "gateway",
           },
           ...(voiceAttachment ? { voiceAttachment } : {}),
+          ...(files.length > 0 ? { files } : {}),
         });
       });
       return true;
@@ -2130,6 +2146,29 @@ function readDiscordVoiceAttachment(message: Pick<Message, "attachments">): Disc
     }
   }
   return undefined;
+}
+
+/** Every attachment that isn't audio, as a reference; the media service re-checks the CDN host before downloading. */
+function readDiscordFiles(message: Pick<Message, "attachments">): DiscordFileRef[] {
+  const attachments = message.attachments as unknown as
+    | { values?: () => Iterable<{ id?: unknown; url?: unknown; name?: unknown; contentType?: unknown }> }
+    | undefined;
+  if (typeof attachments?.values !== "function") {
+    return [];
+  }
+  return [...attachments.values()].flatMap(({ id, url, name, contentType }) => {
+    const mimeType = typeof contentType === "string" ? contentType : undefined;
+    return typeof id === "string" && typeof url === "string" && !mimeType?.toLowerCase().startsWith("audio/")
+      ? [
+          {
+            attachmentId: id,
+            url,
+            ...(typeof name === "string" && name ? { fileName: name } : {}),
+            ...(mimeType ? { mimeType } : {}),
+          },
+        ]
+      : [];
+  });
 }
 
 export const __discordRuntimeServiceInternals = {

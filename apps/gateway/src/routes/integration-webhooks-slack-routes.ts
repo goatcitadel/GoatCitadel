@@ -87,6 +87,7 @@ export function registerSlackWebhookRoutes(fastify: FastifyInstance): void {
           botUserId: asString(connection.config.slackBotUserId),
           appId: asString(connection.config.slackAppId),
           voiceInboundEnabled: await readWebhookVoiceInboundEnabled(fastify, request, "slack"),
+          fileInboundEnabled: true,
         });
         if (normalized.kind === "challenge") {
           return {

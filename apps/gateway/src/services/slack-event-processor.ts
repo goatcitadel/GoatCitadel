@@ -69,6 +69,11 @@ export async function dispatchSlackEvent(
       content: parsed.content,
       metadata: parsed.metadata,
     },
+    ...(parsed.files?.length
+      ? {
+          mediaRequests: parsed.files.map((file) => ({ channel: "slack" as const, connectionConfig: {}, ...file })),
+        }
+      : {}),
     responseOptions: {
       deliveryReplyToMessageId: parsed.deliveryReplyToMessageId,
     },

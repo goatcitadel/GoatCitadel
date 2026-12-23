@@ -20,6 +20,9 @@ export type WhatsAppVoiceMediaRef = {
   mimeType?: string;
 };
 
+/** A photo or file on a WhatsApp message: the Cloud API media id only, never bytes. */
+export type WhatsAppFileMediaRef = { mediaId: string; fileName?: string; mimeType?: string };
+
 export type WhatsAppWebhookNormalization =
   | {
       kind: "message";
@@ -35,6 +38,8 @@ export type WhatsAppWebhookNormalization =
       metadata: Record<string, unknown>;
       /** Present only when channelVoiceInboundV1Enabled and the message is audio with a media id. */
       voiceMedia?: WhatsAppVoiceMediaRef;
+      /** The image, video or document on the message; one per message. */
+      fileMedia?: WhatsAppFileMediaRef;
     }
   | {
       kind: "ignore";
@@ -204,6 +209,8 @@ function normalizeWhatsAppMessage(
   const voiceMedia =
     input.voiceInboundEnabled === true && eventType === "audio" ? readWhatsAppVoiceMedia(message) : undefined;
 
+  const fileMedia = readWhatsAppFileMedia(message, eventType);
+
   return {
     kind: "message",
     eventType,
@@ -214,6 +221,7 @@ function normalizeWhatsAppMessage(
     displayName: asString(profile.name),
     content,
     ...(voiceMedia ? { voiceMedia } : {}),
+    ...(fileMedia ? { fileMedia } : {}),
     peer: actorId,
     deliveryReplyToMessageId: eventId,
     metadata: compactRecord({
@@ -279,6 +287,22 @@ function readWhatsAppVoiceMedia(message: JsonRecord): WhatsAppVoiceMediaRef | un
     mediaId,
     ...(mimeType ? { mimeType } : {}),
   };
+}
+
+/** The image, video or document on the message. WhatsApp names only documents. */
+function readWhatsAppFileMedia(message: JsonRecord, eventType: string): WhatsAppFileMediaRef | undefined {
+  if (eventType !== "image" && eventType !== "video" && eventType !== "document") {
+    return undefined;
+  }
+  const media = asRecord(message[eventType]);
+  const mediaId = asString(media.id);
+  if (!mediaId) {
+    return undefined;
+  }
+  const mimeType = asString(media.mime_type);
+  const fallbackName = { image: "photo.jpg", video: "video.mp4", document: undefined }[eventType];
+  const fileName = asString(media.filename) ?? fallbackName;
+  return { mediaId, ...(fileName ? { fileName } : {}), ...(mimeType ? { mimeType } : {}) };
 }
 
 function compactRecord(record: JsonRecord): JsonRecord {

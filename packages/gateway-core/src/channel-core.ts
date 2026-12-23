@@ -227,6 +227,7 @@ const CHANNEL_RULES: Record<string, ChannelRule> = {
             ...(!isSlackSocketInboundEnabled(config) && hasAnyConfigured(config, ["signingSecret", "signingSecretEnv"])
               ? [
                   "When inbound channel voice is enabled, Slack audio file shares are transcribed: the gateway downloads the file from files.slack.com with the bot token (needs the files:read scope, 8 MB cap) and routes the transcript as an untrusted voice turn. files.slack.com must be in the network allowlist (toolPolicy.sandbox.networkAllowlist); otherwise the download is refused and the turn runs on the [voice message] fallback.",
+                  "Photos and files shared in Slack are saved as Chat attachments (needs the files:read scope and files.slack.com in the network allowlist; 20 MB each, up to 6 per message).",
                 ]
               : []),
             "With a bot token, guided setup can send a test message and delete it again before finalize.",
@@ -315,6 +316,7 @@ const CHANNEL_RULES: Record<string, ChannelRule> = {
         ? [
             "Gateway-mode Discord connections keep a persistent Discord gateway session, so the bot can appear online and route inbound DMs or allowlisted guild messages.",
             "When inbound channel voice is enabled, Discord voice messages and audio attachments that pass the same pairing and guild allowlist gates as text are downloaded from the Discord CDN (8 MB cap) and transcribed into an untrusted voice turn. Voice messages cannot mention the bot, so in mention-gated guild channels they are not routed. cdn.discordapp.com and media.discordapp.net must be in the network allowlist (toolPolicy.sandbox.networkAllowlist; discord.com does not cover them); otherwise the download is refused and the turn runs on the [voice message] fallback.",
+            "Photos and files sent on Discord are saved as Chat attachments (needs cdn.discordapp.com and media.discordapp.net in the network allowlist; 20 MB each, up to 6 per message).",
             "Outbound replies still use the shared Discord send bridge, so reactions and unsend follow the same REST constraints as bridge mode.",
             "Guided setup can check the token, channel and runtime, and send a test message and delete it again, before finalize.",
           ]
@@ -390,6 +392,7 @@ const CHANNEL_RULES: Record<string, ChannelRule> = {
       "Telegram rich sends use photo/document delivery and apply the message body as the first caption when it fits provider limits.",
       "Telegram rich-message preflight blocks metadata-only attachments, caps rich batches at 10 attachments, and records provider delivery evidence before send.",
       resolveTelegramInboundNote(config),
+      "Photos, documents and videos sent to the bot are saved as Chat attachments (20 MB each). Each picture of an album arrives as its own message.",
       "Guided setup can send a test message and delete it again before finalize.",
     ],
     requiredAnyOf: [["botTokenEnv", "botToken", "tokenEnv", "token"]],
@@ -566,6 +569,7 @@ const CHANNEL_RULES: Record<string, ChannelRule> = {
       hasAnyConfigured(config, ["webhookVerifyToken", "webhookVerifyTokenEnv", "verifyToken", "verifyTokenEnv"])
         ? "WhatsApp inbound routing is enabled through the signed Cloud API webhook path when both the app secret and webhook verify token are configured."
         : "WhatsApp inbound routing remains disabled until both the app secret and webhook verify token are configured.",
+      "Photos, documents and videos people send on WhatsApp are saved as Chat attachments (20 MB each).",
     ],
     requiredAnyOf: [["phoneNumberId"], ["accessTokenEnv", "accessToken", "tokenEnv", "token"]],
   },

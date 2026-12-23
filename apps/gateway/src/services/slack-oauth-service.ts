@@ -11,6 +11,7 @@ const DEFAULT_SLACK_SCOPES = [
   "im:read",
   "mpim:read",
   "app_mentions:read",
+  "files:read",
 ].join(",");
 
 export interface SlackOAuthConfig {
@@ -129,8 +130,12 @@ export function verifySlackOAuthState(state: string, stateSecret: string, maxAge
   }
   try {
     const payload = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as { issuedAt?: unknown };
-    return typeof payload.issuedAt === "number" && Number.isFinite(payload.issuedAt)
-      && payload.issuedAt <= Date.now() && Date.now() - payload.issuedAt <= maxAgeMs;
+    return (
+      typeof payload.issuedAt === "number" &&
+      Number.isFinite(payload.issuedAt) &&
+      payload.issuedAt <= Date.now() &&
+      Date.now() - payload.issuedAt <= maxAgeMs
+    );
   } catch {
     return false;
   }
@@ -138,7 +143,9 @@ export function verifySlackOAuthState(state: string, stateSecret: string, maxAge
 
 /** Definite provider rejection, distinct from an interrupted exchange with unknown outcome. */
 export class SlackOAuthExchangeRejectedError extends Error {
-  public constructor() { super("Slack rejected the OAuth code exchange."); }
+  public constructor() {
+    super("Slack rejected the OAuth code exchange.");
+  }
 }
 
 export async function exchangeSlackOAuthCode(input: {

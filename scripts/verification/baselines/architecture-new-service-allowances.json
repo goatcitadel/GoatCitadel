@@ -3565,6 +3565,14 @@
       "evidence": "recommended-skill-catalog.test.ts covers the shipped inventory and invalid manifest boundaries.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/channel-inbound-media.ts",
+      "planStep": "C0",
+      "reason": "Receives a channel message's photos and files: reads the recorded message, downloads the bytes and saves them as Chat attachments.",
+      "evidence": "channel-inbound-media.test.ts and inbound-channel-event-service.test.ts cover saving, limits, failure notes, safe types and retries.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 3
     }
   ]
 }

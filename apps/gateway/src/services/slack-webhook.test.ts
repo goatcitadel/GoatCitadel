@@ -521,3 +521,50 @@ describe("slack webhook helpers", () => {
     );
   });
 });
+
+describe("slack photos and files", () => {
+  const normalize = (fileInboundEnabled: boolean | undefined, event: Record<string, unknown> = {}) =>
+    normalizeSlackWebhookPayload({
+      connectionId: "conn-1",
+      fileInboundEnabled,
+      payload: {
+        type: "event_callback",
+        event: {
+          type: "message",
+          subtype: "file_share",
+          user: "U1",
+          channel: "D1",
+          channel_type: "im",
+          ts: "1.2",
+          files: [
+            {
+              id: "F1",
+              name: "bill.pdf",
+              mimetype: "application/pdf",
+              url_private_download: "https://files.slack.com/f1",
+            },
+            { id: "F2", mimetype: "audio/webm", url_private_download: "https://files.slack.com/f2" },
+            { id: "F3", mode: "external", name: "linked doc" },
+          ],
+          ...event,
+        },
+      },
+    });
+  const files = [
+    { fileId: "F1", downloadUrl: "https://files.slack.com/f1", fileName: "bill.pdf", mimeType: "application/pdf" },
+  ];
+  it("reads shared files that are not audio, with or without text", () => {
+    expect(normalize(true)).toMatchObject({
+      kind: "message",
+      content: expect.stringMatching(/^\[slack file\]\n.*: 1\]$/),
+      files,
+    });
+    expect(normalize(true, { text: "file this" })).toMatchObject({
+      content: expect.stringMatching(/^file this\n/),
+      files,
+    });
+  });
+  it("ignores a file share where files are not read", () => {
+    expect(normalize(undefined)).toMatchObject({ kind: "ignore" });
+  });
+});
