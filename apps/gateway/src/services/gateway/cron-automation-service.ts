@@ -1418,14 +1418,19 @@ export class CronAutomationService {
   }
 
   /**
-   * The slot an operator schedule's last run was for. A catch-up can finish on the day of the next slot, and must not
-   * count as that slot. Maintenance keeps using the time it ran, so one run a day is enough.
+   * The slot an operator schedule's last run was for. A catch-up can finish shortly before the next slot, and must not
+   * count as that slot. Maintenance keeps using the time it ran, so one run a day is enough. So does a schedule that
+   * repeats within a day when its run ended inside a later due window, so that run is not followed by another at once.
    */
   private async lastCoveredAt(job: CronJobRecord, now: Date, dueNow: boolean): Promise<string | undefined> {
     if (!CRON_OPERATOR_CATCH_UP_ACTIONS.has(job.action) || !job.lastRunId) return job.lastRunAt;
     if (!dueNow && job.nextRunAt && Date.parse(job.nextRunAt) > now.getTime()) return job.lastRunAt;
     const run = await this.readCronRun(job.lastRunId);
-    return run?.trigger === "scheduled_due" ? run.scheduledFor : job.lastRunAt;
+    if (run?.trigger !== "scheduled_due") return job.lastRunAt;
+    const parsed = parseSimpleCronSchedule(job.schedule);
+    const endedInDueWindow =
+      parsed && parsed.hour === undefined && job.lastRunAt && doesCronScheduleMatch(parsed, new Date(job.lastRunAt));
+    return endedInDueWindow ? job.lastRunAt : run.scheduledFor;
   }
 
   public async runDueTaskCronJobs(now = new Date()): Promise<CronDueRunSummary> {

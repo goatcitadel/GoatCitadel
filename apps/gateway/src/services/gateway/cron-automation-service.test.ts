@@ -1989,6 +1989,67 @@ describe("missed runs catch up once", () => {
     ]);
   });
 
+  it("does not start an hourly schedule again when its last run ended inside the next hour's window", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const task = vi.fn(async () => {
+      if (task.mock.calls.length === 1) vi.setSystemTime(new Date("2026-12-11T10:00:30.000Z"));
+      return { taskId: "task-1" };
+    });
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "hourly-task",
+        action: "task",
+        schedule: "0 * * * * UTC",
+        lastRunAt: "2026-12-11T08:00:00.000Z",
+        nextRunAt: "2026-12-11T09:00:00.000Z",
+      }),
+    );
+    const service = createService(new FakeDb(), vi.fn(), { cronJobs, cronRuns, handlers: { task } });
+    vi.useFakeTimers();
+    try {
+      for (const now of ["2026-12-11T09:00:00.000Z", "2026-12-11T10:01:00.000Z", "2026-12-11T11:00:00.000Z"]) {
+        vi.setSystemTime(new Date(now));
+        await service.runDueTaskCronJobs(new Date(now));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(cronRuns.list().map((run) => run.scheduledFor)).toEqual([
+      "2026-12-11T09:00:00.000Z",
+      "2026-12-11T11:00:00.000Z",
+    ]);
+  });
+
+  it.each([
+    ["30 * * * * UTC", "2026-12-11T09:30:00.000Z"],
+    ["30 */2 * * * UTC", "2026-12-11T08:30:00.000Z"],
+  ])("still runs the next slot of %s after a catch-up earlier in that hour", async (schedule, missed) => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const task = vi.fn(async () => ({ taskId: "task-1" }));
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "half-past-task",
+        action: "task",
+        schedule,
+        lastRunAt: "2026-12-11T06:30:00.000Z",
+        nextRunAt: "2026-12-11T08:30:00.000Z",
+      }),
+    );
+    const service = createService(new FakeDb(), vi.fn(), { cronJobs, cronRuns, handlers: { task } });
+    vi.useFakeTimers();
+    try {
+      for (const now of ["2026-12-11T10:05:00.000Z", "2026-12-11T10:30:00.000Z", "2026-12-11T10:36:00.000Z"]) {
+        vi.setSystemTime(new Date(now));
+        await service.runDueTaskCronJobs(new Date(now));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(cronRuns.list().map((run) => run.scheduledFor)).toEqual([missed, "2026-12-11T10:30:00.000Z"]);
+  });
+
   it("never runs a commitment follow-up late", () => {
     const job = buildTaskJob({
       jobId: "follow-up",
