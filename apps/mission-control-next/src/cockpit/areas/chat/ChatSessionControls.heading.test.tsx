@@ -17,7 +17,7 @@ afterEach(() => {
   container.remove();
 });
 
-it("the conversation title is a page title (text-xl) that truncates instead of pushing the controls (U-GL-035)", async () => {
+it("the conversation title is a page title (text-lg) that truncates instead of pushing the controls (U-GL-035)", async () => {
   const dock = {
     renameTitle: "t",
     onRenameTitleChange: vi.fn(),
@@ -27,7 +27,7 @@ it("the conversation title is a page title (text-xl) that truncates instead of p
   for (const withDock of [dock, null]) {
     await act(async () => root.render(<ChatSessionTitle title="A long conversation title" dock={withDock} />));
     const h1 = container.querySelector("h1")!;
-    expect(h1.className).toContain("text-xl");
+    expect(h1.className).toContain("text-lg");
     expect(h1.className).toContain("truncate");
     expect(h1.className).not.toContain("text-base");
   }

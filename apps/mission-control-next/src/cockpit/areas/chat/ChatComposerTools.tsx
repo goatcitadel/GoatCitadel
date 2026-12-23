@@ -7,13 +7,14 @@ import {
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { useDeferredOverlay } from "../../ui/deferred-overlay-owner";
-import { ListPlus, SendHorizontal, SlidersHorizontal, Square } from "lucide-react";
+import { Command, ListPlus, SendHorizontal, SlidersHorizontal, Square } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { IconButton } from "../../ui/IconButton";
 import { Sheet } from "../../ui/Sheet";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { warmControlWave } from "../../ui/use-control-wave";
+import { ChatOptionRow } from "./ChatOptionRow";
 import { ChatComposerNotices } from "./ChatComposerNotices";
 import { attachmentUploadErrorText } from "./chat-upload-error-copy";
 import { loadChatComposerSources } from "./load-chat-composer-sources";
@@ -190,6 +191,18 @@ export function ChatComposerTools({
         <ChatUploadStatus upload={props.attachmentUpload} />
       </>
     );
+  const commands = (
+    <ChatOptionRow
+      icon={<Command aria-hidden="true" className="size-4 shrink-0" />}
+      label="Commands and context"
+      hint="/ @ $"
+      disabled={!props.composerPalette?.enabled}
+      onClick={() => {
+        onOptionsOpenChange(false);
+        props.composerPalette?.onOpen();
+      }}
+    />
+  );
   return (
     <>
       {queue}
@@ -199,39 +212,29 @@ export function ChatComposerTools({
       />
       <ChatUploadStatus upload={props.attachmentUpload} />
       <Sheet open={optionsOpen} onOpenChange={onOptionsOpenChange} title="Message options">
-        <div className="space-y-3">
-          {channelConversation ? null : (
-            <>
-              {phoneOptions ? (
-                <phoneOptions.ChatComposerPhoneOptions
-                  props={controlsProps}
-                  reasoningEfforts={reasoningEfforts}
-                  sources={sources}
-                />
-              ) : phoneOptionsFailed ? (
-                <p role="alert" className="text-sm text-status-failed">
-                  Message options could not load. Close the sheet and try again, or reload the app.
-                </p>
-              ) : (
-                <p aria-busy="true" className="text-sm text-fg-muted">
-                  Loading message options…
-                </p>
-              )}
-              {sourcesPanel}
-              {phoneOptions ? <phoneOptions.ChatMediaControls props={props} /> : null}
-            </>
-          )}
-          <Button
-            className="h-11"
-            disabled={!props.composerPalette?.enabled}
-            onClick={() => {
-              onOptionsOpenChange(false);
-              props.composerPalette?.onOpen();
-            }}
-          >
-            Commands and context
-          </Button>
-        </div>
+        {channelConversation ? null : phoneOptions ? (
+          <>
+            <phoneOptions.ChatComposerPhoneOptions
+              props={controlsProps}
+              reasoningEfforts={reasoningEfforts}
+              sources={sources}
+              sourcesPanel={sourcesPanel}
+              commands={commands}
+            />
+            <div className="mt-2 border-t border-line-subtle pt-2">
+              <phoneOptions.ChatMediaControls props={props} />
+            </div>
+          </>
+        ) : phoneOptionsFailed ? (
+          <p role="alert" className="text-sm text-status-failed">
+            Message options could not load. Close the sheet and try again, or reload the app.
+          </p>
+        ) : (
+          <p aria-busy="true" className="text-sm text-fg-muted">
+            Loading message options…
+          </p>
+        )}
+        {channelConversation || !phoneOptions ? commands : null}
       </Sheet>
     </>
   );

@@ -1,6 +1,6 @@
 // Cockpit Chat keeps one conversation list (ConversationListPanel): the desktop rail
 // (complementary "Conversations") and, below md, a "Conversations" sheet opened from the
-// header's "Conversations" button. Both hold the filters, Recent/Archived, the rows in
+// header's "Conversations" button. Both hold search, Filter (Recent/Archived, project, folder), the rows in
 // navigation "Conversations" (the current row has aria-current="page") and Load more.
 // These helpers drive either layout by accessible name.
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-/** A row's accessible name starts with the conversation label, then its time, status and preview. */
+/** A row's accessible name starts with the conversation label, then its status, preview, project and time. */
 export function conversationRowName(title) {
   return new RegExp(`^${escapeRegex(title)}`, "u");
 }

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type MutableRefObject } from "react";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
-import { SlidersHorizontal } from "lucide-react";
+import { ChevronRight, SlidersHorizontal } from "lucide-react";
 import { useDeferredOverlay } from "../../ui/deferred-overlay-owner";
 import { Dialog } from "../../ui/Dialog";
 import { Button } from "../../ui/Button";
@@ -43,13 +43,14 @@ export function ChatModelOptionsButton({
   reasoningEfforts,
   scopeKey = "",
   requestRef,
-  className = "",
+  row = false,
 }: {
   props: Controls;
   reasoningEfforts?: ChatCompletionReasoningEffort[];
   scopeKey?: string;
   requestRef?: ModelOptionsRequest;
-  className?: string;
+  /** A list row in the phone's Message options, instead of the chip beside Send. */
+  row?: boolean;
 }) {
   const options = useDeferredOverlay({ scopeKey, load: loadModelPopover });
   const contentId = useId();
@@ -90,10 +91,16 @@ export function ChatModelOptionsButton({
         aria-busy={options.loading || undefined}
         data-state={options.open ? "open" : "closed"}
         onClick={() => options.request(!options.open)}
-        className={`inline-flex min-h-9 min-w-0 max-w-64 items-center gap-2 max-sm:max-w-full max-sm:basis-1/2 max-sm:flex-1 rounded-md border border-line-control px-2 text-left text-fg-secondary hover:border-line-strong max-sm:min-h-11 ${className}`}
+        className={
+          row
+            ? "flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-fg hover:bg-sunken"
+            : "inline-flex min-h-9 min-w-0 max-w-64 items-center gap-2 rounded-md border border-line-control px-2 text-left text-fg-secondary hover:border-line-strong max-sm:min-h-11 max-sm:max-w-full max-sm:flex-1 max-sm:basis-1/2"
+        }
       >
         <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0" />
-        <span className="min-w-0 truncate">{optionsSummary}</span>
+        {row ? <span className="flex-1 whitespace-nowrap">Model and reasoning</span> : null}
+        <span className={row ? "min-w-0 truncate text-xs text-fg-muted" : "min-w-0 truncate"}>{optionsSummary}</span>
+        {row ? <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-fg-muted" /> : null}
       </button>
       {options.loading || options.failure ? (
         <span ref={options.status} role="status" className="text-xs text-fg-muted">

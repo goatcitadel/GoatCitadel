@@ -266,7 +266,7 @@ async function openPlusPanel(): Promise<HTMLElement> {
 /** Matches a button's text, or a + panel row's label (its first span; the row also shows a shortcut hint). */
 const buttonIn = (scope: ParentNode, label: string) =>
   [...scope.querySelectorAll("button")].find(
-    (button) => button.textContent?.trim() === label || button.querySelector("span")?.textContent === label,
+    (button) => button.textContent?.trim() === label || button.getAttribute("aria-label") === label,
   );
 
 describe("cockpit text composer", () => {
@@ -446,7 +446,7 @@ describe("cockpit text composer", () => {
       expect(personalityButton()?.disabled).toBe(false);
     });
     const button = personalityButton()!;
-    expect(button.textContent?.trim()).toBe("Personality");
+    expect(button.textContent?.trim()).toBe("Choose");
     await act(async () => button.click());
     expect(props.onOpenPersonalitiesSettings).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(personalityButton()).toBeNull());

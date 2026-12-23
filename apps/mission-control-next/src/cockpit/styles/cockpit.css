@@ -397,12 +397,13 @@ html[data-shell="cockpit"] .mc-dialog-content {
   .cockpit-chat-user-bubble {
     max-width: 85%;
   }
+  /* A panel taller than the room above or below its button scrolls instead of leaving the screen. */
+  .cockpit-popover-scroll {
+    max-height: var(--radix-popover-content-available-height);
+    overflow-y: auto;
+  }
   .cockpit-chat-draft {
     max-height: 40dvh;
-  }
-  .cockpit-chat-controls > * {
-    flex-shrink: 0;
-    white-space: nowrap;
   }
   .cockpit-chat-content .mc-assistant-renderer {
     color: var(--cockpit-text);
@@ -701,22 +702,6 @@ html[data-shell="cockpit"] .mc-dialog-content {
       border-top: 1px solid var(--cockpit-border-strong);
       border-left: 0;
       border-radius: var(--r-lg) var(--r-lg) 0 0;
-    }
-    .cockpit-chat-controls > * {
-      max-width: 100%;
-    }
-    .cockpit-chat-controls > label {
-      min-width: 0;
-    }
-    .cockpit-chat-controls > label select {
-      min-width: 0;
-    }
-    .cockpit-chat-controls > button {
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .cockpit-chat-controls > span {
-      white-space: normal;
     }
   }
 }

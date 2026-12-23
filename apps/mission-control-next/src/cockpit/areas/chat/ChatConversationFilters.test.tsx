@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatConversationFilters } from "./ChatConversationFilters";
 
 let root: Root;
@@ -12,6 +12,8 @@ const rail = () => ({
   onSelectFolderId: vi.fn(),
   selectedProjectId: "project-a",
   onSelectProjectId: vi.fn(),
+  historyView: "active" as "active" | "archived",
+  onHistoryViewChange: vi.fn(),
   search: "retained query",
   onSearchChange: vi.fn(),
 });
@@ -30,8 +32,25 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const filterButton = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Filter"]')!;
+const panel = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Filter conversations"]');
+async function openFilter() {
+  await act(async () => filterButton().click());
+  return vi.waitFor(() => {
+    expect(panel()).not.toBeNull();
+    return panel()!;
+  });
+}
+const choice = (group: string, label: string) =>
+  [...panel()!.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${group}"] button`)].find(
+    (button) => button.querySelector("span")?.textContent === label,
+  )!;
+
 describe("shared cockpit conversation filters", () => {
-  it("uses the exact project and folder owner callbacks without assigning the active conversation", async () => {
+  // The panel loads on first use; loading it here keeps a busy machine from timing out the first test.
+  beforeAll(async () => void (await import("../../ui/PopoverRuntime")));
+
+  it("uses the exact view, project and folder owner callbacks and keeps the panel open", async () => {
     const owner = rail();
     await act(async () =>
       root.render(
@@ -44,43 +63,70 @@ describe("shared cockpit conversation filters", () => {
         />,
       ),
     );
-    const projects = container.querySelector("select")!;
-    expect(projects.value).toBe("project-a");
-    await act(async () => {
-      projects.value = "project-b";
-      projects.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await openFilter();
+    expect(choice("Project", "Project A").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => choice("Project", "Project B").click());
     expect(owner.onSelectProjectId).toHaveBeenCalledExactlyOnceWith("project-b");
     expect(owner.onSelectFolderId).not.toHaveBeenCalled();
-    const all = [...container.querySelectorAll("button")].find((button) => button.textContent === "All conversations")!;
-    await act(async () => all.click());
+    await act(async () => choice("Folder", "All folders").click());
     expect(owner.onSelectFolderId).toHaveBeenCalledExactlyOnceWith("all");
+    await act(async () => choice("Show", "Archived").click());
+    expect(owner.onHistoryViewChange).toHaveBeenCalledExactlyOnceWith("archived");
+    expect(panel()).not.toBeNull();
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
+
+  it("names what is filtering the list, and Clear resets only what is on", async () => {
+    const owner = { ...rail(), selectedProjectId: "none", historyView: "archived" as const };
+    await act(async () => root.render(<ChatConversationFilters rail={owner} />));
+    expect(filterButton().getAttribute("aria-label")).toBe("Filter, on: No project, Folder A, Archived");
+    expect(container.textContent).toContain("Showing No project, Folder A, Archived");
+    const clear = container.querySelector<HTMLButtonElement>('button[aria-label="Clear filters"]')!;
+    await act(async () => clear.click());
+    expect(owner.onSelectProjectId).toHaveBeenCalledExactlyOnceWith("all");
+    expect(owner.onSelectFolderId).toHaveBeenCalledExactlyOnceWith("all");
+    expect(owner.onHistoryViewChange).toHaveBeenCalledExactlyOnceWith("active");
+    expect(document.activeElement).toBe(filterButton());
+    // The search is its own visible field, so clearing the filters leaves it.
+    expect(owner.onSearchChange).not.toHaveBeenCalled();
+    const unfiltered = { ...rail(), selectedProjectId: "all", selectedFolderId: "all" };
+    await act(async () => root.render(<ChatConversationFilters rail={unfiltered} />));
+    expect(filterButton().getAttribute("aria-label")).toBe("Filter");
+    expect(container.textContent).not.toContain("Showing");
+  });
+
   it("retains missing project/folder filters visibly until the operator clears them", async () => {
     const owner = { ...rail(), availableFolders: [] };
     await act(async () => root.render(<ChatConversationFilters rail={owner} />));
-    expect(container.querySelector("select")?.value).toBe("project-a");
     expect(container.textContent).toContain("Current project · unavailable in this catalog");
-    expect(container.textContent).toContain("The selected folder has no conversations in these results");
     expect(container.querySelector("input")?.value).toBe("retained query");
+    await openFilter();
+    expect(choice("Project", "Current project · unavailable in this catalog").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(panel()!.textContent).toContain("The selected folder has no conversations in these results");
     expect(owner.onSelectProjectId).not.toHaveBeenCalled();
     expect(owner.onSelectFolderId).not.toHaveBeenCalled();
     expect(globalThis.fetch).not.toHaveBeenCalled();
   });
-  it("accessible name starts with the visible text", async () => {
-    await act(async () => root.render(<ChatConversationFilters rail={rail()} />));
-    const project = container.querySelector("select")!;
-    expect(project.closest("label")?.firstChild?.textContent?.trim()).toBe("Project");
-    expect(project.getAttribute("aria-label")).toMatch(/^Project/);
-    expect(container.querySelector("input")?.getAttribute("aria-label")).toMatch(/^Search/);
+
+  it("leaves folders out when there are none", async () => {
+    await act(async () =>
+      root.render(<ChatConversationFilters rail={{ ...rail(), availableFolders: [], selectedFolderId: "all" }} />),
+    );
+    await openFilter();
+    expect(panel()!.querySelector('[aria-label="Folder"]')).toBeNull();
   });
-  it("opens Projects from beside the project filter", async () => {
+
+  it("opens Projects from the filter panel and closes the panel", async () => {
     const onOpenProjects = vi.fn();
     await act(async () => root.render(<ChatConversationFilters rail={rail()} onOpenProjects={onOpenProjects} />));
-    const projects = [...container.querySelectorAll("button")].find((button) => button.textContent === "Projects")!;
-    expect(projects.parentElement).toBe(container.querySelector("select")!.closest("label")!.parentElement);
+    await openFilter();
+    const projects = [...panel()!.querySelectorAll("button")].find(
+      (button) => button.textContent?.trim() === "Open Projects",
+    )!;
     await act(async () => projects.click());
     expect(onOpenProjects).toHaveBeenCalledOnce();
+    expect(panel()).toBeNull();
   });
 });

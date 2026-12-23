@@ -12,6 +12,13 @@ export function scheduleTimezone(value: string): string | null {
 }
 /** The Gateway evaluates an expression that names no timezone in UTC (cron-automation-service: `timeZone ?? "UTC"`). */
 export const GATEWAY_DEFAULT_SCHEDULE_ZONE = "UTC";
+const UTC_NAMES = new Set(["UTC", "Etc/UTC", "Etc/GMT", "GMT"]);
+/** "Los Angeles time" for America/Los_Angeles; a zone that names no place stays as written. */
+function zoneWording(zone: string): string {
+  if (UTC_NAMES.has(zone)) return GATEWAY_DEFAULT_SCHEDULE_ZONE;
+  if (!zone.includes("/") || zone.startsWith("Etc/")) return zone;
+  return `${zone.split("/").at(-1)!.replaceAll("_", " ")} time`;
+}
 const hasZoneSuffix = (value: string) => value.trim().split(/\s+/).length > 5;
 /** The zone a schedule actually runs in: its valid suffix, UTC when it names none, or null for an unrecognized suffix. */
 function effectiveScheduleZone(value: string): string | null {
@@ -43,7 +50,7 @@ function timedCadence(expression: string): { day: string; time: string } | null 
 export const CUSTOM_SCHEDULE = "Custom schedule";
 export function scheduleCadence(value: string): string {
   const zone = effectiveScheduleZone(value);
-  const suffix = zone ? ` ${zone}` : "";
+  const suffix = zone ? `, ${zoneWording(zone)}` : "";
   // Strip only a recognized zone; an unrecognized suffix stays a custom expression rather than an unlabelled time.
   const expression = cronFields(value);
   const timed = timedCadence(expression);
@@ -100,8 +107,6 @@ export function buildScheduleExpression(
   const [hour = 9, minute = 0] = (time ?? "09:00").split(":").map(Number);
   return `${minute} ${hour} * * ${cadence === "weekdays" ? "1-5" : "*"}${suffix}`;
 }
-
-const UTC_NAMES = new Set(["UTC", "Etc/UTC", "Etc/GMT", "GMT"]);
 
 /** The browser's IANA timezone, or the Gateway default when the browser does not report one. */
 export function browserTimeZone(): string {

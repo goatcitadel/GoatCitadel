@@ -16,7 +16,7 @@ export function ThreadRowStatus({ record }: { record?: ThreadActivityRecord }) {
   const label = threadActivityLabel(shown);
   return (
     <span
-      className="flex items-center gap-1 text-xs text-fg-muted"
+      className="flex min-w-0 items-center gap-1.5 text-xs text-fg"
       title={
         record?.observedAt
           ? `Status checked ${formatAbsoluteTime(record.observedAt)}`
