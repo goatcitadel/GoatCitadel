@@ -364,16 +364,26 @@ describe("voice talk loop", () => {
     expect(deps.transcribe).toHaveBeenCalledTimes(1);
   });
 
-  it("does not transcribe a fan that was already running, and hears what is said over it", async () => {
-    const { loop, deps, states, hear } = setup();
+  it("hears what is said over a fan that was already running", async () => {
+    const transcribe = vi.fn(async () => "what is on today").mockImplementationOnce(async () => "(drum roll)");
+    const { loop, deps, hear, talk } = setup({ transcribe });
     await loop.start();
-    hear(0.02, 5);
+    hear(0.03, 6);
     await settle();
-    expect(deps.transcribe).not.toHaveBeenCalled();
-    expect(states).toEqual(["listening"]);
-    hear(0.08, 2);
-    hear(0.02, 3.1);
+    expect(deps.sendTurn).not.toHaveBeenCalled();
+    talk(0.2, 0.03, 2);
+    hear(0.03, 3.1);
     await settle();
-    expect(deps.transcribe).toHaveBeenCalledTimes(1);
+    expect(deps.sendTurn).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps what was said before a fan started", async () => {
+    const { loop, deps, hear, talk } = setup();
+    await loop.start();
+    hear(0, 1);
+    talk(0.022, 0, 2);
+    hear(0.04, 9);
+    await settle();
+    expect(deps.transcribe).toHaveBeenCalled();
   });
 });

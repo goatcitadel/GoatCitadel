@@ -258,9 +258,6 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
     if (capture.quietSeconds < END_OF_TURN_SILENCE_SECONDS && capture.turnSeconds < MAX_TURN_SECONDS) return;
     const { frames } = capture;
     capture = EMPTY_CAPTURE;
-    // Noise that was already there when Talk started opens a turn before its level is known; it needs no transcript.
-    const spokenSeconds = frames.filter((captured) => measure(captured).rms >= threshold).length * seconds;
-    if (spokenSeconds < MIN_SPEECH_SECONDS) return;
     const wav = encodeWav(frames, sampleRate);
     runTurn(owner, wav, sampleRate).catch((error: unknown) => fail(owner, error));
   };
