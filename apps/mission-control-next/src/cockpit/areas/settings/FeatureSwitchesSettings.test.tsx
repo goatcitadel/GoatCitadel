@@ -128,6 +128,8 @@ describe("cockpit Features switches", () => {
       expect(scrolled()).toEqual([row]);
       // The cockpit's page scroller keeps a marked link in view instead of restoring the old position.
       expect(row.closest("[data-cockpit-scroll-target]")?.getAttribute("data-cockpit-scroll-target")).toBe(row.id);
+      // Search moves focus to the switch it opened.
+      expect(row.getAttribute("tabindex")).toBe("-1");
       await settle(400);
       expect(scrolled()).toEqual([row]);
     });

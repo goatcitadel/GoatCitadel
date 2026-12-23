@@ -36,13 +36,13 @@ export function settingsEntryKey(entry: Pick<SettingsIndexEntry, "section" | "su
 /** Search words by tab. A split tab also keeps the words its section was found by before the split. */
 const CONTROL_TERMS: Record<string, string> = {
   general:
-    "theme color appearance light dark match system density guided expert technical details saved automatically notifications notification routing destination rule webhook test delivery desktop system permission sound unfocused updates download installer",
+    "change theme color appearance mode light dark match system density guided expert technical details saved automatically notifications notification routing destination rule webhook test delivery desktop system permission sound unfocused updates download installer",
   personalities: "tone style overlay create edit delete work default personality",
   onboarding: "first run setup choose model test message safety network allowlist safe demo",
   providers:
-    "provider api key credential secret endpoint base url oauth login model catalog routing default llm guided expert diagnostics connection ollama openai compatible claude code cli let it use goatcitadel tools tool bridge model reasoning thinking thought process",
+    "change switch provider api key credential secret endpoint base url oauth login model catalog routing default llm guided expert diagnostics connection ollama openai compatible claude code cli let it use goatcitadel tools tool bridge model reasoning thinking thought process",
   "local-ai":
-    "hardware memory model fit download serve endpoint jobs local inference llama.cpp llamacpp gguf gpu cpu npu",
+    "run hardware memory model fit download serve endpoint jobs local inference llama.cpp llamacpp gguf gpu cpu npu",
   memory:
     "memory search embeddings meaning word match re-index reindex recall semantic local model download remote embeddings service opt-in allowlist nomic bge",
   channels:
@@ -74,7 +74,7 @@ const CONTROL_TERMS: Record<string, string> = {
   // copy-guard: not copy (search keywords; operators search the word they know from the CLI and docs)
   access: "gateway sign-in signin authentication auth token basic password loopback install token device revoke",
   features:
-    "features feature switch memory administration maintenance skills in chat connectors in chat connector diagnostics scheduler review engineering learnings backup fallback subagents utility model background jobs",
+    "features feature switch memory administration maintenance skills in chat connectors in chat connector diagnostics scheduler review engineering learnings provider fallback subagents utility model background jobs",
   voice:
     "voice transcription spoken replies speech speak aloud piper text to speech text-to-speech tts install local voice runtime",
   server:
@@ -170,48 +170,4 @@ export function hasSettingsDestination(page: SettingsIndexPage, hash: string): b
   return page.entries.some((entry) =>
     tab ? settingsEntryKey(entry) === tab : entry.anchor === hash || entry.section === hash,
   );
-}
-
-/** Direct links to controls in Safety, without adding duplicate tabs or exposing a hidden section. */
-export function settingsSearchEntries(entries: SettingsIndexEntry[], query: string): SettingsIndexEntry[] {
-  return settingsEntriesForNeedle(entries, normalizeSettingsQuery(query));
-}
-
-function normalizeSettingsQuery(query: string): string {
-  return query
-    .trim()
-    .toLowerCase()
-    .replace(/^settings\s+/u, "")
-    .replace(/\s+/gu, " ");
-}
-
-function settingsEntriesForNeedle(entries: SettingsIndexEntry[], needle: string): SettingsIndexEntry[] {
-  if (needle.length < 3) return entries;
-  const controls = SAFETY_CONTROLS.filter(({ label, searchTerms }) =>
-    searchTerms
-      ? `${label} ${searchTerms}`.toLowerCase().includes(needle)
-      : label.toLowerCase().startsWith(needle) || "errands".startsWith(needle),
-  );
-  if (!controls.length) return entries;
-  return entries.flatMap((entry) => {
-    const links = controls
-      .filter((target) => target.tab === settingsEntryKey(entry))
-      .map(({ tab: _tab, ...target }) => ({ ...entry, ...target, href: `/settings/safety#${target.anchor}` }));
-    // A search for "budget" can mean the saved preference or the daily limit.
-    return links.length && entry.subsection === "errands" ? links : [entry, ...links];
-  });
-}
-
-export function searchSettingsPages(pages: SettingsIndexPage[], query: string): SettingsIndexPage[] {
-  const needle = normalizeSettingsQuery(query);
-  if (!needle) return pages;
-  return pages.flatMap((page) => {
-    const pageMatches = page.label.toLowerCase().includes(needle);
-    const entries = pageMatches
-      ? page.entries
-      : settingsEntriesForNeedle(page.entries, needle).filter((entry) =>
-          `${entry.label} ${entry.description} ${entry.searchTerms}`.toLowerCase().includes(needle),
-        );
-    return entries.length ? [{ ...page, entries }] : [];
-  });
 }
