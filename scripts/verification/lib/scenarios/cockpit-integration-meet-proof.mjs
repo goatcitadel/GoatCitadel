@@ -130,7 +130,9 @@ export async function runCockpitIntegrationMeetProof({ context, browser, stack, 
           const dialog = page.getByRole("dialog", { name: "Prepare Google Meet voice?", exact: true });
           await dialog.waitFor();
           const text = await dialog.innerText();
-          assert.ok(text.split(/\s+/).includes(meetingUrl) && text.includes("fixture-reference-unverified"));
+          const confirmation = /\bPrepare (\S+) using account reference (\S+)\./.exec(text);
+          assert.equal(confirmation?.[1], meetingUrl);
+          assert.equal(confirmation?.[2], "fixture-reference-unverified");
           assert.ok(text.includes("microphone permission") && text.includes("may contact OpenAI"));
           assert.ok(
             text.includes("do not join Google Meet or establish live audio") && text.includes("is not blocked"),

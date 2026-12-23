@@ -219,7 +219,7 @@ describe("tool executor edge coverage", () => {
   it("preserves empty arguments, metacharacters and trailing slashes on Windows", () => {
     const resolved = resolveExecutableCommand("pnpm", ["", "run", "test&lint", "C:\\tmp\\path with spaces\\"], "win32");
 
-    expect(resolved.args.slice(1)).toEqual(["", "run", "test&lint", "C:\\tmp\\path with spaces\\"]);
+    expect(resolved.args.slice(-4)).toEqual(["", "run", "test&lint", "C:\\tmp\\path with spaces\\"]);
     expect(() => resolveExecutableCommand("pnpm", ["run", 'C:\\tmp\\path with "quote"\\'], "win32")).toThrow(
       /double quotes/,
     );

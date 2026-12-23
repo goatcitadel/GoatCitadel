@@ -77,8 +77,8 @@ describe("policy-engine branch-tail coverage", () => {
     expect(direct).toEqual({ file: "node", args: ["--version"] });
 
     const wrapped = resolveExecutableCommand("pnpm", ["run", "test unit"], "win32");
-    expect(wrapped.file).toBe(process.execPath);
-    expect(wrapped.args.slice(1)).toEqual(["run", "test unit"]);
+    expect(wrapped.file === process.execPath || /[\\/]pnpm\.exe$/i.test(wrapped.file)).toBe(true);
+    expect(wrapped.args.slice(-2)).toEqual(["run", "test unit"]);
 
     const citations = await executeTool(
       request("citations.build", {

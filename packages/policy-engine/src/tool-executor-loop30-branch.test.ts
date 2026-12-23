@@ -13,8 +13,8 @@ describe("tool executor loop 30 command branch matrix", () => {
       ["--filter", "@goatcitadel/policy-engine", "run", "test"],
       "win32",
     );
-    expect(resolved.file).toBe(process.execPath);
-    expect(resolved.args.slice(1)).toEqual(["--filter", "@goatcitadel/policy-engine", "run", "test"]);
+    expect(resolved.file === process.execPath || /[\\/]pnpm\.exe$/i.test(resolved.file)).toBe(true);
+    expect(resolved.args.slice(-4)).toEqual(["--filter", "@goatcitadel/policy-engine", "run", "test"]);
 
     const quoted = resolveExecutableCommand("npm", ["run", "test:coverage", "--", "name with spaces", "a&b"], "win32");
     expect(quoted.args.slice(1)).toEqual(["run", "test:coverage", "--", "name with spaces", "a&b"]);

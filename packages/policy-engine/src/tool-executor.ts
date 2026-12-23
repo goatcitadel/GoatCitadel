@@ -1,6 +1,6 @@
 /* eslint-disable max-lines -- This established owner exceeds the line limit; decomposition belongs in a separate behavior-preserving tranche. */
 import path from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -1618,7 +1618,37 @@ export function resolveExecutableCommand(
   }
   // Pass an argv array to the installed CLI. Never let cmd.exe reparse
   // approved arguments or look up a shim in the workspace.
+  if (file === "pnpm") {
+    const installed = resolveWindowsPnpm(args);
+    if (installed) return installed;
+  }
   return { file: process.execPath, args: [windowsPackageManagerCli(file), ...args] };
+}
+
+/** Only look up fixed entry names in absolute operator toolchain directories. */
+function resolveWindowsPnpm(args: string[]): ResolvedExecutableCommand | undefined {
+  const home = process.env.PNPM_HOME;
+  for (const root of [home, ...(process.env.PATH ?? "").split(";")]) {
+    if (!root || !/^[A-Za-z]:[\\/]/.test(root) || root.includes("\0")) continue;
+    const directory = path.win32.resolve(root);
+    if (path.win32.basename(directory).toLowerCase() === ".bin") continue;
+    const entries = root === home ? ["pnpm.exe", "node_modules/pnpm/bin/pnpm.cjs", "bin/pnpm.cjs"] : ["pnpm.exe"];
+    for (const entry of entries) {
+      const candidate = path.join(directory, entry);
+      try {
+        if (!lstatSync(candidate, { throwIfNoEntry: false })?.isFile()) continue;
+        const resolved = realpathSync.native(candidate);
+        if (resolved.toLowerCase() !== candidate.toLowerCase()) continue;
+        const relative = path.relative(process.cwd(), resolved);
+        if (!path.isAbsolute(relative) && !relative.startsWith(".." + path.sep)) continue;
+        return entry === "pnpm.exe" ? { file: resolved, args } : { file: process.execPath, args: [resolved, ...args] };
+      } catch {
+        // An inaccessible search directory cannot supply an executable.
+        continue;
+      }
+    }
+  }
+  return undefined;
 }
 
 function windowsPackageManagerCli(manager: "npm" | "pnpm"): string {

@@ -278,8 +278,8 @@ describe("policy engine loop13 branch tails", () => {
 
   it("preserves Windows package-manager argv and leaves non-package managers untouched", async () => {
     const win = resolveRestrictedCommand("pnpm", ["--filter", "@scope/pkg name", "run", "test"], "win32");
-    expect(win.file).toBe(process.execPath);
-    expect(win.args.slice(1)).toEqual(["--filter", "@scope/pkg name", "run", "test"]);
+    expect(win.file === process.execPath || /[\\/]pnpm\.exe$/i.test(win.file)).toBe(true);
+    expect(win.args.slice(-4)).toEqual(["--filter", "@scope/pkg name", "run", "test"]);
 
     const npm = resolveExecutableCommand("npm", ["run", "build&check", "C:\\temp tail\\"], "win32");
     expect(npm.args.slice(1)).toEqual(["run", "build&check", "C:\\temp tail\\"]);

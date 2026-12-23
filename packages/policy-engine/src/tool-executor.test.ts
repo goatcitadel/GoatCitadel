@@ -1321,6 +1321,8 @@ describe("executeTool", () => {
 
   it("passes Windows package-manager arguments directly to Node regardless of ComSpec", () => {
     vi.stubEnv("ComSpec", "C:\\untrusted\\cmd.exe");
+    vi.stubEnv("PNPM_HOME", ".");
+    vi.stubEnv("PATH", ".;node_modules\\.bin");
     try {
       const args = ["--filter", "workspace/pkg", "run", "test"];
       const restricted = resolveRestrictedCommand("pnpm", args, "win32");
@@ -1333,6 +1335,26 @@ describe("executeTool", () => {
       expect(npm.args.slice(1)).toEqual(["run", "test:unit", "--", "path with spaces"]);
     } finally {
       vi.unstubAllEnvs();
+    }
+  });
+
+  it.runIf(process.platform === "win32")("uses a standalone pnpm executable without a shell", async () => {
+    const home = await fs.mkdtemp(path.join(os.tmpdir(), "pnpm standalone "));
+    const executable = path.join(home, "pnpm.exe");
+    try {
+      await fs.writeFile(executable, "");
+      const args = ["run", "a&b", "two words"];
+      vi.stubEnv("PNPM_HOME", home);
+      vi.stubEnv("PATH", "");
+      expect(resolveRestrictedCommand("pnpm", args)).toEqual({ file: executable, args });
+      vi.stubEnv("PNPM_HOME", "");
+      vi.stubEnv("PATH", home);
+      expect(resolveExecutableCommand("pnpm", args)).toEqual({ file: executable, args });
+      vi.stubEnv("PATH", ".");
+      expect(resolveExecutableCommand("pnpm", args).file).toBe(process.execPath);
+    } finally {
+      vi.unstubAllEnvs();
+      await fs.rm(home, { recursive: true, force: true });
     }
   });
 
