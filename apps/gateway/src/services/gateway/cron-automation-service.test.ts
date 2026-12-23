@@ -1989,6 +1989,36 @@ describe("missed runs catch up once", () => {
     ]);
   });
 
+  it("still catches up today's slot when an earlier catch-up ended just before it and the app was closed over it", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const task = vi.fn(async () => ({ taskId: "task-1" }));
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "daily-task",
+        action: "task",
+        schedule: "30 10 * * * UTC",
+        lastRunAt: "2026-12-01T10:30:00.000Z",
+        nextRunAt: "2026-12-02T10:30:00.000Z",
+      }),
+    );
+    const service = createService(new FakeDb(), vi.fn(), { cronJobs, cronRuns, handlers: { task } });
+    vi.useFakeTimers();
+    try {
+      for (const now of ["2026-12-11T10:26:00.000Z", "2026-12-11T10:36:00.000Z", "2026-12-11T10:37:00.000Z"]) {
+        vi.setSystemTime(new Date(now));
+        await service.runDueTaskCronJobs(new Date(now));
+        if (now.includes("10:26")) expect(cronJobs.get("daily-task")?.nextRunAt).toBe("2026-12-11T10:30:00.000Z");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(cronRuns.list().map((run) => run.scheduledFor)).toEqual([
+      "2026-12-10T10:30:00.000Z",
+      "2026-12-11T10:30:00.000Z",
+    ]);
+  });
+
   it("does not start an hourly schedule again when its last run ended inside the next hour's window", async () => {
     const cronJobs = new FakeCronJobs();
     const cronRuns = new FakeCronRuns(cronJobs);

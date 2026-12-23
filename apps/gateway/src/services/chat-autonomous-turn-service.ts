@@ -13,6 +13,7 @@ import {
   hasCurrentCronCreatorAuthority,
   isInboundTriggerEventType,
   renderCronRunPrompt,
+  renderTriggeredCronPrompt,
   NotFoundError,
 } from "@goatcitadel/contracts";
 import type {
@@ -344,6 +345,10 @@ export async function runCronAgentTurn(
   const run = await enqueueAutonomousChatTurn(deps, {
     sessionId,
     prompt: renderCronRunPrompt(input.config.prompt, currentOccurrence?.run),
+    // Versions before the late notice stored a late run without it.
+    olderPrompt: currentOccurrence
+      ? renderTriggeredCronPrompt(input.config.prompt, currentOccurrence.run.actionSnapshot.eventSource)
+      : undefined,
     runId: input.runId,
     systemActorId,
     reason: `cron agent_turn:${input.job.jobId}`,
@@ -800,6 +805,8 @@ export async function enqueueAutonomousChatTurn(
   input: {
     sessionId: string;
     prompt: string;
+    /** Only for recovering a child that is already stored; a new turn always gets `prompt`. */
+    olderPrompt?: string;
     runId: string;
     systemActorId: string;
     reason: string;
@@ -908,6 +915,7 @@ export async function enqueueAutonomousChatTurn(
       kind,
       sourceRunId: input.runId,
       prompt: input.prompt,
+      olderPrompt: input.olderPrompt,
       reason: input.reason,
       deliverMode: input.deliverMode,
       deliveryChannel: input.deliveryChannel,

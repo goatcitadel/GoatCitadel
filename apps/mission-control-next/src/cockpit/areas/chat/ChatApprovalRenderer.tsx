@@ -5,6 +5,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -141,7 +142,8 @@ export function ChatApprovalRenderer({
   const owner = useMemo<Owner>(() => ({ scope, kind }), [scope, kind]);
   const committedOwner = useRef(owner);
   const committedRecord = useRef({ record, connectionLost });
-  useLayoutEffect(() => {
+  // Before any layout effect: a decision bar mounting in this commit reads it from its own, which runs first.
+  useInsertionEffect(() => {
     committedRecord.current = { record, connectionLost };
   }, [record, connectionLost]);
   const [intent, setIntent] = useState<{

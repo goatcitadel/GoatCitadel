@@ -308,6 +308,21 @@ it.each(["Approve once", "Deny"])("drops an early %s when the conversation chang
   });
   expect(api.resolveApproval).not.toHaveBeenCalled();
 });
+it.each(["Approve once", "Deny"])("drops an early %s when the connection is lost as its code arrives", async (name) => {
+  record = shellRecord();
+  const delayed = deferCode();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => button(name).click());
+  // Both land in one commit: the decision bar mounts already paused.
+  await act(async () => {
+    delayed.resolve(undefined);
+    await Promise.all([...bodyLoads]);
+    renderDirect({ connectionLost: true, inlineDangerReview: true });
+  });
+  await settleCode();
+  expect(button("Approve once")?.closest("fieldset")?.disabled).toBe(true);
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
 it("drops an early approval when the command changes during the import", async () => {
   record = shellRecord();
   const delayed = deferCode();

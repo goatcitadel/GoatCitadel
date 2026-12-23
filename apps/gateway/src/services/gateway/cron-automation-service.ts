@@ -2546,8 +2546,10 @@ function computeNextCronRunAfterOccurrence(job: CronJobRecord, scheduledFor: str
   // Fixed-minute schedules match a five-minute due window. Start the search at
   // its final minute so nextRunAt cannot point back into the occurrence that
   // was just admitted; wildcard-minute schedules intentionally advance once
-  // per minute and therefore need no window offset.
-  const windowOffsetMs = parsed.wildcardMinute ? 0 : 4 * 60_000;
+  // per minute and therefore need no window offset. A run that ended outside
+  // any window has none to skip, and skipping would step into the next one.
+  const inWindow = !parsed.wildcardMinute && doesCronScheduleMatch(parsed, new Date(occurrenceMs));
+  const windowOffsetMs = inWindow ? 4 * 60_000 : 0;
   return computeNextCronRunAt(job.schedule, new Date(occurrenceMs + windowOffsetMs), job.endAt);
 }
 
