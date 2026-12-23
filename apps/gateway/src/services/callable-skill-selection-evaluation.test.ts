@@ -31,7 +31,10 @@ const entries: CapabilityCatalogEntry[] = skills.slice(0, 2).map((skill, index) 
 
 describe("callable skill-selection evaluation", () => {
   it("defaults to legacy and keeps shadow ranking observational", () => {
-    const input = selectionInput([loaded("coding", ["code"]), loaded("networking", [], "Unreachable containers")], "decode containers");
+    const input = selectionInput(
+      [loaded("coding", ["code"]), loaded("networking", [], "Unreachable containers")],
+      "coded containers",
+    );
     const legacy = resolveCallableSkillSelection(input);
     const shadow = resolveCallableSkillSelection(input, { mode: "shadow" });
     expect(legacy.mode).toBe("legacy");
@@ -42,7 +45,10 @@ describe("callable skill-selection evaluation", () => {
   });
 
   it("uses metadata relevance without promoting the match into explicit authority", () => {
-    const input = selectionInput([loaded("coding", ["code"]), loaded("networking", [], "Unreachable containers")], "decode containers");
+    const input = selectionInput(
+      [loaded("coding", ["code"]), loaded("networking", [], "Unreachable containers")],
+      "decode containers",
+    );
     const result = resolveCallableSkillSelection(input, { mode: "ranked" });
     expect(result.decision.selected.map((skill) => skill.name)).toEqual(["networking"]);
     expect(result.decision.reasons).toEqual({ networking: ["metadata_ranked"] });
@@ -50,12 +56,17 @@ describe("callable skill-selection evaluation", () => {
   });
 
   it("caps evidence at five candidates and automatic base selection at three", () => {
-    const input = selectionInput(Array.from({ length: 8 }, (_, index) => loaded(`skill-${index}`, ["research"])), "research");
+    const input = selectionInput(
+      Array.from({ length: 8 }, (_, index) => loaded(`skill-${index}`, ["research"])),
+      "research",
+    );
     const result = resolveCallableSkillSelection(input, { mode: "ranked" });
     expect(result.ranking?.candidates).toHaveLength(5);
     expect(result.decision.selected).toHaveLength(3);
     expect(result.decision.selected.map((skill) => skill.name)).toEqual(["skill-0", "skill-1", "skill-2"]);
-    expect(result.decision.selected.every((skill) => !result.decision.reasons[skill.name]?.includes("explicit"))).toBe(true);
+    expect(result.decision.selected.every((skill) => !result.decision.reasons[skill.name]?.includes("explicit"))).toBe(
+      true,
+    );
   });
 
   it("preserves every callable explicit request and required callable dependency", () => {
@@ -130,14 +141,30 @@ describe("callable skill-selection evaluation", () => {
 });
 
 function loaded(name: string, keywords: string[] = [], description?: string): LoadedSkill {
-  return { skillId: `extra:${name}`, name, description, keywords, source: "extra", dir: `/skills/${name}`,
-    declaredTools: [], requires: [], instructionBody: "Private instructions must not participate in discovery", mtime: "" };
+  return {
+    skillId: `extra:${name}`,
+    name,
+    description,
+    keywords,
+    source: "extra",
+    dir: `/skills/${name}`,
+    declaredTools: [],
+    requires: [],
+    instructionBody: "Private instructions must not participate in discovery",
+    mtime: "",
+  };
 }
 
 function selectionInput(loadedSkills: LoadedSkill[], text: string): CallableSkillSelectionInput {
   const catalog: CapabilityCatalogEntry[] = loadedSkills.map((skill) => ({
-    capabilityId: `skill:${skill.skillId}`, kind: "skill", category: "community_imported", title: skill.name,
-    summary: skill.description ?? "", callable: true, lifecycleState: "approved", skillId: skill.skillId,
+    capabilityId: `skill:${skill.skillId}`,
+    kind: "skill",
+    category: "community_imported",
+    title: skill.name,
+    summary: skill.description ?? "",
+    callable: true,
+    lifecycleState: "approved",
+    skillId: skill.skillId,
   }));
   return { request: { text }, loadedSkills, callableCatalog: [...catalog], inspectableCatalog: [...catalog] };
 }

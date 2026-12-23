@@ -16,7 +16,7 @@ import { classifyMemoryIntent, identifyReviewMemoryProperty } from "./memory-int
 
 // ── pure helpers ─────────────────────────────────────────────────────
 
-function looksSensitive(value: string): boolean {
+export function looksSensitive(value: string): boolean {
   return redactSecretText(value.normalize("NFKC"), { env: process.env }).redactionCount > 0;
 }
 
