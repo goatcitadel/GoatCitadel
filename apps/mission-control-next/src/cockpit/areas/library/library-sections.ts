@@ -1,10 +1,11 @@
 /** One label per Library section, shared by the section tab and the page heading (LB-17). */
 export const LIBRARY_SECTION_LABELS = {
-  capabilities: "Candidates and mesh",
+  capabilities: "Suggested skills and tools",
   memory: "Memory",
   notes: "Notes",
   files: "Files",
   artifacts: "Artifacts",
+  scripts: "Scripts",
   agents: "Agents",
   knowledge: "Knowledge",
   communications: "Mail",

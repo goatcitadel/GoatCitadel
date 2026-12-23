@@ -41,6 +41,7 @@ import {
   assertConfigGenerationSettled,
   recoverLastGoodConfigGeneration,
 } from "./services/config-generation-service.js";
+import { DEFAULT_MAX_CONCURRENT_CHAT_TURNS, MAX_CONCURRENT_CHAT_TURNS_LIMIT } from "./services/durable-run-lanes.js";
 import { DEFAULT_LLAMACPP_ALIAS } from "./services/llama-cpp-runtime-service.js";
 import { normalizeLlamaCppEmbeddingConfig } from "./services/memory-embedding-model-catalog.js";
 import type { VideoGenerationSettings } from "./services/media-generation/video-generation-governance.js";
@@ -446,8 +447,10 @@ export interface DurableConfig {
   executionEnabled: boolean;
   chatAutoPromoteEnabled: boolean;
   maxAttemptsDefault: number;
-  /** Default wall-clock timeout (ms) for bounded workflows. Live Cowork chat-turn workflows opt out. */
+  /** Wall-clock timeout (ms) for one pass of background work. A Chat turn has its own, longer backstop. */
   workflowTimeoutMs: number;
+  /** How many Chat turns may run at once, each in a different chat. */
+  maxConcurrentChatTurns?: number;
 }
 
 export interface SqliteTuningConfig {
@@ -1586,6 +1589,12 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
       chatAutoPromoteEnabled: true,
       maxAttemptsDefault: Math.max(1, Math.floor(durableInput.maxAttemptsDefault ?? 3)),
       workflowTimeoutMs: clampInt(durableInput.workflowTimeoutMs, 5 * 60_000, 10_000, 30 * 60_000),
+      maxConcurrentChatTurns: clampInt(
+        durableInput.maxConcurrentChatTurns,
+        DEFAULT_MAX_CONCURRENT_CHAT_TURNS,
+        1,
+        MAX_CONCURRENT_CHAT_TURNS_LIMIT,
+      ),
     },
     features: resolveGatewayFeatureFlags(featuresInput, {
       codeModeV1Enabled: capabilitiesInput.codeModeSandbox?.required === false ? false : undefined,

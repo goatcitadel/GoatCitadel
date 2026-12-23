@@ -3,22 +3,23 @@ import { test } from "node:test";
 import * as library from "./cockpit-library-resources-proof.mjs";
 import * as grants from "./cockpit-tool-grants-proof.mjs";
 const scopes={workspaceId:"workspace-owned",citadelId:"citadel-owned"};
-function libraryPage({picker=false,count=1,href="/library/notes?shell=cockpit",scope=scopes}={}){
+function libraryPage({picker=false,count=1,href="/library/files?shell=cockpit",scope=scopes}={}){
  let current="http://fixture.invalid/library/memory?shell=cockpit";const actions=[];
  const link={async count(){return count;},async getAttribute(name){assert.equal(name,"href");return href;},async click(){actions.push("click");current=new URL(href,current).href;}};
  const select={async count(){return picker?1:0;},locator(){return {async count(){return count;},async getAttribute(){return href;}};},async selectOption(value){actions.push(value);current=new URL(value,current).href;}};
  const navigation={async waitFor(options){assert.deepEqual(options,{state:"visible",timeout:30000});},async count(){return 1;},getByRole(role){return role==="combobox"?select:link;}};
  return {actions,url:()=>current,async evaluate(fn){return fn.toString().includes("timeOrigin")?111:{workspaceId:scope.workspaceId,citadelId:scope.citadelId};},
- getByRole(role,{name}){assert.equal(role,"navigation");assert.equal(name,"Library sections");return navigation;},async waitForURL(predicate){assert.equal(predicate(new URL(current)),true);}};
+ getByRole(role,{name}){if(role==="combobox"){assert.equal(name,"Show");return {async waitFor(){},async count(){return 1;},async selectOption(kind){actions.push("show:"+kind);current=new URL(`/library/${kind}?shell=cockpit`,current).href;}};}
+  assert.equal(role,"navigation");assert.equal(name,"Library sections");return navigation;},async waitForURL(predicate){assert.equal(predicate(new URL(current)),true);}};
 }
 
 test("actual Library helper uses native picker or unique exact link, preserves same document/cockpit/scope",async()=>{
  assert.equal(typeof library.navigateLibraryResourceSection,"function","Actual owner navigation helper missing");
- for(const picker of [false,true]){const page=libraryPage({picker});await library.navigateLibraryResourceSection(page,"notes",scopes);assert.deepEqual(page.actions,picker?["/library/notes?shell=cockpit"]:["click"]);}
+ for(const picker of [false,true]){const page=libraryPage({picker});await library.navigateLibraryResourceSection(page,"notes",scopes);assert.deepEqual(page.actions,[picker?"/library/files?shell=cockpit":"click","show:notes"]);}
 });
 test("Library navigation rejects duplicate missing wrong-destination and foreign-scope owners",async()=>{
  assert.equal(typeof library.navigateLibraryResourceSection,"function");
- for(const options of [{count:0},{count:2},{href:"/library/files?shell=cockpit"},{scope:{...scopes,workspaceId:"foreign"}},{picker:true,count:2},{picker:true,href:"/library/files?shell=cockpit"}])await assert.rejects(library.navigateLibraryResourceSection(libraryPage(options),"notes",scopes));
+ for(const options of [{count:0},{count:2},{href:"/library/memory?shell=cockpit"},{scope:{...scopes,workspaceId:"foreign"}},{picker:true,count:2},{picker:true,href:"/library/memory?shell=cockpit"}])await assert.rejects(library.navigateLibraryResourceSection(libraryPage(options),"notes",scopes));
  await assert.rejects(library.navigateLibraryResourceSection(libraryPage(),"unknown",scopes));
 });
 test("editable Memory/Notes selected identity is exact URL plus independent workspace owner, never title uniqueness",()=>{

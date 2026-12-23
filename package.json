@@ -243,11 +243,12 @@
       "brace-expansion@^5.0.0": "5.0.12",
       "browserslist@^4.0.0": "4.28.7",
       "dompurify": "3.5.1",
+      "domutils@^3.0.0": "4.1.2",
       "esbuild": "0.28.1",
       "ip-address": "10.7.4",
       "fast-uri": "3.1.9",
       "@hono/node-server": "2.1.6",
-      "hono": "4.13.16",
+      "hono": "4.13.26",
       "lodash": "4.18.1",
       "find-my-way": "9.7.0",
       "postcss": "8.5.23",
@@ -283,7 +284,8 @@
       "cross-spawn@^7.0.0": "7.1.2"
     },
     "patchedDependencies": {
-      "distortion-wave@0.4.0": "patches/distortion-wave@0.4.0.patch"
+      "distortion-wave@0.4.0": "patches/distortion-wave@0.4.0.patch",
+      "domutils@4.1.2": "patches/domutils@4.1.2.patch"
     }
   },
   "devDependencies": {

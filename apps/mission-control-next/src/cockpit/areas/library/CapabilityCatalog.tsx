@@ -166,7 +166,7 @@ function CatalogDetail({
 /** Above this many capabilities the list windows instead of rendering every row. */
 const CATALOG_WINDOW_THRESHOLD = 200;
 
-/** `footer` is page content under the catalog (the skill packs and Mesh publications on the Candidates and mesh tab). */
+/** `footer` is page content under the catalog (the skill packs and Mesh publications on Suggested skills and tools). */
 export function CapabilityCatalog({ footer }: { footer?: ReactNode | ((search: string) => ReactNode) } = {}) {
   const route = useCockpitRoute();
   const location = readCatalogLocation(route.rest, route.search);

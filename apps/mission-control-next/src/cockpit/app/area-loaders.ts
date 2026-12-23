@@ -10,7 +10,6 @@ export const CapabilitiesArea = preloadable(async () => (await destinations()).l
 export const LibraryArea = preloadable(async () => (await destinations()).loadLibraryArea());
 export const SystemArea = preloadable(async () => (await destinations()).loadSystemArea());
 export const Gallery = preloadable(async () => (await destinations()).loadGallery());
-export const ScriptsArea = preloadable(async () => (await destinations()).loadScriptsArea());
 export const ChatProjects = preloadable(async () => (await destinations()).loadChatProjects());
 
 const LOADERS = {
@@ -18,7 +17,6 @@ const LOADERS = {
   work: WorkArea,
   capabilities: CapabilitiesArea,
   library: LibraryArea,
-  scripts: ScriptsArea,
   system: SystemArea,
   settings: SettingsArea,
   gallery: Gallery,

@@ -1,5 +1,6 @@
 import { RAIL_GROUPS, readRouteSectionLabel } from "../../app/route-navigation-metadata";
 import { CAPABILITIES_TABS } from "../areas/capabilities/capabilities-tabs";
+import { LIBRARY_SECTION_LABELS } from "../areas/library/library-sections";
 import { SYSTEM_IMPROVEMENT_VIEW, SYSTEM_VIEWS } from "../areas/system/system-views";
 import { WORK_VIEWS } from "../areas/work/work-views";
 
@@ -23,6 +24,7 @@ const COCKPIT_TAB_LABELS: Readonly<Record<string, Readonly<Record<string, string
   system: labelsById([...SYSTEM_VIEWS, SYSTEM_IMPROVEMENT_VIEW]),
   work: labelsById(WORK_VIEWS),
   capabilities: { ...labelsById(CAPABILITIES_TABS), advanced: "Advanced setup" },
+  library: { shared: LIBRARY_SECTION_LABELS.capabilities },
   settings: { "first-run": "Get started" },
 };
 

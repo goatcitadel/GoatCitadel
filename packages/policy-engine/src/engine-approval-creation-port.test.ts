@@ -233,7 +233,8 @@ describe("ToolPolicyEngine canonical approval creation", () => {
         },
       }),
       expect.any(Function),
-      { ttlMs: 15 * 60_000 },
+      // A request waits up to a day for a decision; approving it starts the much shorter time it may take to run.
+      { ttlMs: 24 * 60 * 60_000 },
     );
     expect(harness.create).toHaveBeenCalledTimes(1);
     expect(harness.upsertPending).toHaveBeenCalledWith(

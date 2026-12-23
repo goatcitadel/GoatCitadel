@@ -167,6 +167,31 @@ describe("PendingApprovalActionRepository", () => {
     }
   });
 
+  it("shortens how long an approved action may still run, and never lengthens it", () => {
+    const { repo } = createRepoWithDb();
+    const now = Date.now();
+    const register = (approvalId: string, expiresInMs: number) =>
+      repo.upsertPending({
+        approvalId,
+        actionType: "tool.invoke",
+        request: { toolName: "fs.write" },
+        createdAt: new Date(now).toISOString(),
+        expiresAt: new Date(now + expiresInMs).toISOString(),
+      });
+    register("ap-long", 24 * 60 * 60_000);
+    register("ap-short", 60_000);
+    register("ap-done", 24 * 60 * 60_000);
+    repo.markResolved("ap-done", "executed");
+
+    for (const approvalId of ["ap-long", "ap-short", "ap-done"]) repo.limitPendingWindow(approvalId, 15 * 60_000);
+
+    const remaining = (approvalId: string) => Date.parse(repo.get(approvalId).expiresAt!) - now;
+    assert.ok(Math.abs(remaining("ap-long") - 15 * 60_000) < 5_000);
+    assert.equal(remaining("ap-short"), 60_000);
+    assert.equal(remaining("ap-done"), 24 * 60 * 60_000);
+    assert.equal(repo.findFreshPending("ap-long", 15 * 60_000)?.approvalId, "ap-long");
+  });
+
   it("creates the SQLite expiry column", () => {
     const { db } = createRepoWithDb();
     const columns = db.prepare("PRAGMA table_info(pending_approval_actions)").all() as Array<{ name: string }>;

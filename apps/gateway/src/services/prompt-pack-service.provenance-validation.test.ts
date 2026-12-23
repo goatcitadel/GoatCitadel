@@ -148,10 +148,7 @@ describe("prompt-pack structure validation", () => {
   });
 
   it("reports duplicate test codes", () => {
-    const content = PACK_WITH_HEADER.replace("### TEST-W901: Cowork fixture", "### TEST-C901: Duplicate code").replace(
-      "- 1 Cowork tests",
-      "- 1 Cowork tests".replace("1", "1"),
-    );
+    const content = PACK_WITH_HEADER.replace("### TEST-W901: Cowork fixture", "### TEST-C901: Duplicate code");
     const tests = parsePromptPackTests(content);
     const issues = validatePromptPackStructure(content, tests);
     expect(issues.some((issue) => issue.startsWith("duplicate test codes: TEST-C901"))).toBe(true);

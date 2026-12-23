@@ -531,9 +531,7 @@ describe("Google Workspace sign-in", { timeout: 60_000 }, () => {
     });
     await expect(
       ctx.service.resolveToolAccessToken({ connectionId: connection.connectionId, toolName: "gmail.send" }),
-    ).rejects.toThrow(
-      new RegExp(`^blocked: Google did not grant Send Gmail \\(${GMAIL_SEND.replace(/\./g, "\\.")}\\)`),
-    );
+    ).rejects.toThrow(`blocked: Google did not grant Send Gmail (${GMAIL_SEND})`);
     await expect(
       ctx.service.resolveToolAccessToken({ connectionId: connection.connectionId, toolName: "calendar.create_event" }),
     ).rejects.toThrow(/^blocked: Change Calendar events is turned off/);
