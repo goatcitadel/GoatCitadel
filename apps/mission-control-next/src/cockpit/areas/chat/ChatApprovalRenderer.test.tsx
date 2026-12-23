@@ -270,6 +270,67 @@ it("approves a danger action in one click once the exact action is on the card",
   await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
+it("shows the exact shell command and folder before any decision code loads", async () => {
+  record = { ...shellRecord(), preview: { command: "pnpm test", workingPath: "packages/other" } };
+  api.fetchApproval.mockResolvedValue(record);
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  const shown = host.querySelector('section[aria-label="Exact approval review"]')?.textContent;
+  expect(shown).toContain("pnpm test");
+  expect(shown).toContain("packages/other");
+  expect(loader.load).not.toHaveBeenCalled();
+  await act(async () => {
+    button("Approve once").click();
+    button("Approve once").click();
+  });
+  await settleCode();
+  await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
+});
+it("sends an early denial once", async () => {
+  record = shellRecord();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  const deny = button("Deny");
+  await act(async () => {
+    deny.click();
+    deny.click();
+  });
+  await settleCode();
+  await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "reject"));
+});
+it.each(["Approve once", "Deny"])("drops an early %s when the conversation changes during the import", async (name) => {
+  record = shellRecord();
+  const delayed = deferCode();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => button(name).click());
+  await act(async () => renderDirect({ sessionId: "session-b", inlineDangerReview: true }));
+  await act(async () => {
+    delayed.resolve(undefined);
+    await Promise.all([...bodyLoads]);
+  });
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
+it("drops an early approval when the command changes during the import", async () => {
+  record = shellRecord();
+  const delayed = deferCode();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => button("Approve once").click());
+  record = { ...record, preview: { command: "pnpm deploy" } };
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => {
+    delayed.resolve(undefined);
+    await Promise.all([...bodyLoads]);
+  });
+  await vi.waitFor(() => expect(button("Review danger approval")).toBeDefined());
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
+it("opens the full details of a shell command without deciding", async () => {
+  record = shellRecord();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => button("More details").click());
+  await settleCode();
+  await vi.waitFor(() => expect(host.textContent).toContain("Action: Shell exec"));
+  expect(button("Approve once")).toBeDefined();
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
 it("unfolds what a danger action would write before offering one click", async () => {
   record = {
     ...shellRecord(),

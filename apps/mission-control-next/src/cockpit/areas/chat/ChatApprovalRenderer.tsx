@@ -25,13 +25,18 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { ChatApprovalPausedFieldset } from "./ChatApprovalPausedFieldset";
 import { importChatApprovalRendererBody, importChatApprovalSettlement } from "./load-chat-approval-renderer";
+import { fitsShellApprovalCard, ShellApprovalCard, type ShellApprovalChoice } from "./ShellApprovalCard";
 
 type DecisionCode = Awaited<ReturnType<typeof importChatApprovalRendererBody>>;
 type SettlementCode = Awaited<ReturnType<typeof importChatApprovalSettlement>>;
 type RendererCode = ({ kind: "decision" } & DecisionCode) | ({ kind: "settlement" } & SettlementCode);
 type RendererKind = RendererCode["kind"];
 type DecisionProps = ComponentProps<DecisionCode["ApprovalDecisionBar"]>;
-type ChatApprovalRendererProps = Omit<DecisionProps, "approval" | "workspaceId"> & {
+type DecisionIntent = NonNullable<DecisionProps["deferredIntent"]>;
+type ChatApprovalRendererProps = Omit<
+  DecisionProps,
+  "approval" | "workspaceId" | "deferredIntent" | "dangerReviewShown"
+> & {
   /** Chat reads and decides its approvals in the conversation's workspace. */
   workspaceId: string;
   approvalId: string;
@@ -135,6 +140,26 @@ export function ChatApprovalRenderer({
   const kind = record ? (record.status === "pending" ? "decision" : "settlement") : undefined;
   const owner = useMemo<Owner>(() => ({ scope, kind }), [scope, kind]);
   const committedOwner = useRef(owner);
+  const committedRecord = useRef({ record, connectionLost });
+  useLayoutEffect(() => {
+    committedRecord.current = { record, connectionLost };
+  }, [record, connectionLost]);
+  const [intent, setIntent] = useState<{
+    owner: Owner;
+    record: ApprovalRequest;
+    decision?: DecisionIntent;
+    trigger: HTMLButtonElement;
+  }>();
+  const matchingIntent = intent?.owner === owner && intent.record === record ? intent.decision : undefined;
+  // What the card showed first. If the action changes after that, one click is no longer offered for it.
+  const actionKey = JSON.stringify([record?.kind, record?.riskLevel, record?.preview]);
+  const [firstShown, setFirstShown] = useState({ owner, actionKey });
+  if (firstShown.owner !== owner) setFirstShown({ owner, actionKey });
+  const actionChanged = firstShown.owner === owner && firstShown.actionKey !== actionKey;
+  const lightShellCard = kind === "decision" && !actionChanged && fitsShellApprovalCard(record, decisionProps);
+  const shouldLoad = !lightShellCard || intent?.owner === owner;
+  const requested = useRef<Owner | undefined>(undefined);
+  const [focusOnLoad, setFocusOnLoad] = useState<{ owner: Owner; action: "approve" | "deny" }>();
   const mounted = useRef(true);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const activeReview = useRef<ReloadReview | undefined>(undefined);
@@ -167,13 +192,16 @@ export function ChatApprovalRenderer({
     setReview(undefined);
   }, [owner, history]);
   useEffect(() => {
-    if (!approvalId || !kind) return;
+    if (!approvalId || !kind || !shouldLoad) return;
     let active = true;
     const owned = () => active && current();
     // The signal may be stale. Only the current record chooses which branch to load.
     void loadRendererCode(kind).then(
       (code) => {
         if (owned()) {
+          // Opening the details lands on Deny, so a second key press there can never approve.
+          if (intent?.owner === owner && document.activeElement === intent.trigger)
+            setFocusOnLoad({ owner, action: intent.decision?.action ?? "deny" });
           setState({ owner, code });
         }
       },
@@ -184,10 +212,33 @@ export function ChatApprovalRenderer({
     return () => {
       active = false;
     };
-  }, [approvalId, kind, owner, current]);
+  }, [approvalId, kind, owner, current, intent, shouldLoad]);
   const ownedState = state?.owner === owner ? state : undefined;
   const code = ownedState && "code" in ownedState ? ownedState.code : undefined;
   const failed = Boolean(ownedState && "failed" in ownedState);
+  const requestFromLightCard = (action: ShellApprovalChoice, trigger: HTMLButtonElement) => {
+    if (!record || !current() || connectionLost || requested.current === owner) return;
+    requested.current = owner;
+    if (action === "details") {
+      setIntent({ owner, record, trigger });
+      return;
+    }
+    const capturedHistory = readCockpitHistory();
+    let claimed = false;
+    const claim = () => {
+      if (
+        claimed ||
+        !current() ||
+        committedRecord.current.record !== record ||
+        committedRecord.current.connectionLost ||
+        capturedHistory !== readCockpitHistory()
+      )
+        return false;
+      claimed = true;
+      return true;
+    };
+    setIntent({ owner, record, trigger, decision: { action, claim } });
+  };
   const hasRecord = Boolean(record);
   useLayoutEffect(() => {
     if (hasRecord && failed) return;
@@ -217,7 +268,7 @@ export function ChatApprovalRenderer({
     window.location.reload();
   };
   return (
-    <div aria-busy={Boolean(record && !code && !failed)}>
+    <div aria-busy={Boolean(record && shouldLoad && !code && !failed)}>
       {!record ? (
         <ApprovalRecordRecovery pending={recordPending} recovery={recovery} />
       ) : (
@@ -233,6 +284,10 @@ export function ChatApprovalRenderer({
                 Reload app
               </Button>
             </div>
+          ) : !code && lightShellCard ? (
+            <ChatApprovalPausedFieldset paused={connectionLost}>
+              <ShellApprovalCard approval={record} busy={shouldLoad} onChoose={requestFromLightCard} />
+            </ChatApprovalPausedFieldset>
           ) : !code ? (
             <p className="min-h-10">
               {record.status === "pending" ? "Loading approval controls…" : "Loading follow-on work…"}
@@ -247,7 +302,11 @@ export function ChatApprovalRenderer({
                   decisionProps.withholdApprove ||
                   (record.kind === "video.generate" && !code.approvalTargetLine(record.kind, record.preview))
                 }
-                dangerReviewShown={decisionProps.inlineDangerReview && !decisionProps.reviewAgain}
+                dangerReviewShown={decisionProps.inlineDangerReview && !decisionProps.reviewAgain && !actionChanged}
+                deferredIntent={matchingIntent}
+                focusAction={
+                  decisionProps.focusAction ?? (focusOnLoad?.owner === owner ? focusOnLoad.action : undefined)
+                }
               />
               {decisionProps.sessionId ? (
                 <code.DeferredOutsideRootWriteGrantOptions

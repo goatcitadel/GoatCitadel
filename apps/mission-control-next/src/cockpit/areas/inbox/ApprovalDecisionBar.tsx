@@ -1,3 +1,5 @@
+import { useDeferredApprovalDecision, type DeferredApprovalDecision } from "./use-deferred-approval-decision";
+import { useActionUnchanged } from "./use-action-unchanged";
 import { useApprovalDecisionFocus } from "./use-approval-decision-focus";
 import { useChatAllowanceControls, type ChatAllowanceChoice } from "./use-chat-allowance-controls";
 import { isPracticeGateway } from "@goatcitadel/mission-control-shared/api/gateway-transport";
@@ -99,6 +101,8 @@ interface ApprovalDecisionBarProps {
   inlineDangerReview?: boolean;
   /** Shows that danger review from the start, so approving is one click. A request that changes meanwhile is closed. */
   dangerReviewShown?: boolean;
+  /** A decision clicked on Chat's light card before this code was loaded. */
+  deferredIntent?: DeferredApprovalDecision;
   /** The conversation refreshed an MCP action after a stale decision. */
   reviewAgain?: boolean;
   /** Wording for the one-click approve button, when the action has its own ("Run it"). */
@@ -132,12 +136,6 @@ export function ApprovalDecisionBar(props: ApprovalDecisionBarProps) {
   const { activeWorkspaceId } = useUiPreferences();
   const scope = activeWorkspaceId ?? "default";
   const access = useProjectAccess(scope);
-  const detached = props.workspaceId === null;
-  // A request that changes under the pointer must not be approved by a click aimed at the one shown first.
-  // Its model-written explanation arrives later and changes nothing about the action.
-  const { explanation: _explanation, explanationStatus: _status, explanationError: _error, ...action } = props.approval;
-  const reviewKey = canonicalJsonString(action);
-  const [firstReviewKey] = useState(reviewKey);
   return (
     <ApprovalDecisionReview
       key={canonicalJsonString([
@@ -150,11 +148,11 @@ export function ApprovalDecisionBar(props: ApprovalDecisionBarProps) {
         props.specialistEvidence ? specialistEvidenceKey(props.specialistEvidence) : undefined,
       ])}
       {...props}
-      dangerReviewShown={props.dangerReviewShown && reviewKey === firstReviewKey}
+      dangerReviewShown={useActionUnchanged(props.approval) && props.dangerReviewShown}
       // A detached approval is shown in the active workspace: the scope check below then follows only the session,
       // and the review remounts (by its key) when the active workspace changes.
       workspaceId={props.workspaceId ?? scope}
-      detached={detached}
+      detached={props.workspaceId === null}
       activeWorkspaceId={scope}
     />
   );
@@ -185,6 +183,7 @@ function ApprovalDecisionReview({
   keepAttemptPastExpiry = false,
   inlineDangerReview = false,
   dangerReviewShown = false,
+  deferredIntent,
   reviewAgain = false,
   approveLabel,
   approveDanger = false,
@@ -359,6 +358,7 @@ function ApprovalDecisionReview({
     }
   }
 
+  useDeferredApprovalDecision(deferredIntent, hasPreview, (decision) => void decide(decision));
   const allowance = useChatAllowanceControls(
     offerTemporaryGrant,
     offerRepeatGrant,
