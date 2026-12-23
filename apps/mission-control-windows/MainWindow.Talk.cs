@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using GoatCitadel.MissionControl.Windows.Services;
 using Microsoft.UI.Dispatching;
@@ -59,11 +60,15 @@ public sealed partial class MainWindow
         }
     }
 
-    private void ToggleTalk()
+    private void ToggleTalk() => PressTalk(fromTray: false);
+
+    private void ToggleTalkFromTray() => PressTalk(fromTray: true);
+
+    private void PressTalk(bool fromTray)
     {
         if (_profileRecoveryChanging || _cleanedUp) return;
         var wait = IsChatVisible ? TalkChatWait : TalkStartupWait;
-        var step = _talkRequest.Press(DateTimeOffset.UtcNow, IsChatVisible, wait);
+        var step = _talkRequest.Press(DateTimeOffset.UtcNow, IsChatVisible, wait, fromTray);
         // The window always comes forward, so the microphone is never on out of sight.
         ShowAndFocus();
         switch (step)
@@ -101,10 +106,20 @@ public sealed partial class MainWindow
         _talkWaitTimer.Start();
     }
 
+    /// <summary>Drops a press that is waiting here or in Chat. Talk that is already on keeps going.</summary>
     private void CancelWaitingTalk()
     {
         _talkWaitTimer?.Stop();
-        _talkRequest.Cancel();
+        _talkRequest.Drop(DateTimeOffset.UtcNow);
+        if (_cleanedUp) return;
+        try
+        {
+            PostTalk("cancel");
+        }
+        catch (Exception error) when (error is COMException or InvalidOperationException)
+        {
+            // The page has crashed or closed, so no press is waiting in it. Switching windows must not fail over that.
+        }
     }
 
     private bool TryHandleTalk(CoreWebView2 sender, string source, JsonElement message)
@@ -112,6 +127,7 @@ public sealed partial class MainWindow
         if (TalkShortcutRequest.ReadAction(message) is not { } action) return false;
         if (!StartupDraftHandoff.IsExpectedOrigin(source, sender.Source, _lastRuntime?.UiUrl)) return true;
         if (action == "gone") _talkRequest.ChatGone();
+        else if (action == "dropped") _talkRequest.Dropped(DateTimeOffset.UtcNow);
         else if (_talkRequest.ChatReady(DateTimeOffset.UtcNow) && IsChatVisible) PostTalk("toggle");
         return true;
     }

@@ -180,7 +180,7 @@ public sealed partial class MainWindow : Window
         _trayService.Initialize(new TrayActions
         {
             OpenMissionControl = () => DispatcherQueue.TryEnqueue(ShowAndFocus),
-            ToggleTalk = () => DispatcherQueue.TryEnqueue(ToggleTalk),
+            ToggleTalk = () => DispatcherQueue.TryEnqueue(ToggleTalkFromTray),
             TalkShortcutKeys = _talkShortcutKeys,
             OpenInBrowser = () => DispatcherQueue.TryEnqueue(OpenBrowserFallback),
             RuntimeStatus = () => DispatcherQueue.TryEnqueue(() => _ = RefreshRuntimeStatusAsync(notify: true, syncShell: true)),

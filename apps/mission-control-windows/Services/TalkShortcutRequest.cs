@@ -22,11 +22,22 @@ internal sealed class TalkShortcutRequest
 {
     public const string MessageType = "goatcitadel.host.talk";
 
+    /// <summary>Time to open the tray menu and pick an item.</summary>
+    private static readonly TimeSpan TrayPick = TimeSpan.FromSeconds(5);
+
     private bool _chatReady;
     private DateTimeOffset? _waitsUntil;
+    /// <summary>
+    /// Opening the tray menu takes the window's focus, which drops a waiting press. Until this time, picking the tray
+    /// item means taking that press back, not making a new one.
+    /// </summary>
+    private DateTimeOffset? _trayTakesBackUntil;
 
-    public TalkShortcutStep Press(DateTimeOffset now, bool chatVisible, TimeSpan wait)
+    public TalkShortcutStep Press(DateTimeOffset now, bool chatVisible, TimeSpan wait, bool fromTray = false)
     {
+        var takesBack = fromTray && _trayTakesBackUntil >= now;
+        _trayTakesBackUntil = null;
+        if (takesBack) return TalkShortcutStep.Cancelled;
         if (_chatReady) return chatVisible ? TalkShortcutStep.Toggle : TalkShortcutStep.Stop;
         var waiting = _waitsUntil >= now;
         _waitsUntil = waiting ? null : now + wait;
@@ -52,12 +63,21 @@ internal sealed class TalkShortcutRequest
         return waiting;
     }
 
+    /// <summary>Drops a waiting press because the operator moved away.</summary>
+    public void Drop(DateTimeOffset now)
+    {
+        if (Cancel()) Dropped(now);
+    }
+
+    /// <summary>A waiting press was dropped, here or in Chat.</summary>
+    public void Dropped(DateTimeOffset now) => _trayTakesBackUntil = now + TrayPick;
+
     /// <summary>True when the page is already Chat, so opening it again would only reload it.</summary>
     public static bool IsChatPage(string? page, string? uiUrl) =>
         StartupDraftHandoff.IsExpectedOrigin(page, page, uiUrl)
         && Uri.TryCreate(page, UriKind.Absolute, out var uri) && uri.AbsolutePath.TrimEnd('/') == "/chat";
 
-    /// <summary>Reads Chat's "ready" or "gone"; null for anything else.</summary>
+    /// <summary>Reads Chat's "ready", "gone" or "dropped"; null for anything else.</summary>
     public static string? ReadAction(JsonElement message) =>
         message.ValueKind == JsonValueKind.Object
         && message.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String
@@ -65,7 +85,7 @@ internal sealed class TalkShortcutRequest
         && message.TryGetProperty("version", out var version) && version.ValueKind == JsonValueKind.Number
         && version.TryGetInt32(out var number) && number == 1
         && message.TryGetProperty("action", out var action) && action.ValueKind == JsonValueKind.String
-        && action.GetString() is "ready" or "gone"
+        && action.GetString() is "ready" or "gone" or "dropped"
             ? action.GetString()
             : null;
 }

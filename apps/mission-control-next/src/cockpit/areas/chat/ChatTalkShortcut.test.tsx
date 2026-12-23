@@ -132,6 +132,30 @@ describe("ChatTalkShortcut", () => {
     expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
   });
 
+  it("never starts Talk in another conversation that opens with voice already ready", () => {
+    render({ voiceInputAvailable: false });
+    press();
+    render({ sessionId: "second", voiceInputAvailable: true });
+    render({ sessionId: "first" });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("drops a waiting press when the operator moves to another program", () => {
+    render({ voiceInputAvailable: false });
+    press();
+    send({ type: TALK, version: 1, action: "cancel" });
+    expect(props.host.postMessage).toHaveBeenLastCalledWith({ type: TALK, version: 1, action: "dropped" });
+    render({ voiceInputAvailable: true });
+    expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
+  });
+
+  it("keeps Talk running when the operator moves to another program", () => {
+    render({ voiceTalkActive: true });
+    send({ type: TALK, version: 1, action: "cancel" });
+    expect(props.onStopVoiceTalk).not.toHaveBeenCalled();
+    expect(props.host.postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ action: "dropped" }));
+  });
+
   it("stops and never starts on the app's stop message", () => {
     render({ voiceInputAvailable: false });
     press();

@@ -45,7 +45,9 @@ function whyNot(props: ChatTalkShortcutProps): string {
  */
 export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
   const { host, sessionId } = props;
-  const [wanted, setWanted] = useState(false);
+  /** The conversation a waiting press was made in. A press counts only there. */
+  const [pressedIn, setPressedIn] = useState<{ sessionId: string | undefined } | null>(null);
+  const wanted = pressedIn !== null && pressedIn.sessionId === sessionId;
   const wantedRef = useRef(wanted);
   wantedRef.current = wanted;
   const [notice, setNotice] = useState<string | null>(null);
@@ -57,26 +59,33 @@ export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
       const now = latest.current;
       setNotice(null);
       if (wantedRef.current) {
-        setWanted(false);
+        setPressedIn(null);
       } else if (now.liveVoiceActive) {
         setNotice("Live voice is using the microphone. Stop it, then start Talk.");
       } else if (now.voiceTalkActive || now.voiceBusy) {
         now.onStopVoiceTalk?.();
       } else {
         now.onMediaControlsOpenChange?.(true);
-        setWanted(true);
+        setPressedIn({ sessionId: now.sessionId });
       }
     };
     const onStop = () => {
-      setWanted(false);
+      setPressedIn(null);
       latest.current.onStopVoiceTalk?.();
+    };
+    // The operator moved to another program. That drops a waiting press, but Talk that is on keeps going.
+    const onCancel = () => {
+      if (!wantedRef.current) return;
+      setPressedIn(null);
+      host.postMessage({ type: MESSAGE_TYPE, version: 1, action: "dropped" });
     };
     const listener = (event: MessageEvent) => {
       const data = event.data as { type?: unknown; version?: unknown; action?: unknown; hidden?: unknown } | null;
-      if (data?.type === HOST_VISIBILITY_MESSAGE && data.hidden === true) setWanted(false);
+      if (data?.type === HOST_VISIBILITY_MESSAGE && data.hidden === true) setPressedIn(null);
       if (data?.type !== MESSAGE_TYPE || data.version !== 1) return;
       if (data.action === "toggle") onToggle();
       else if (data.action === "stop") onStop();
+      else if (data.action === "cancel") onCancel();
     };
     host.addEventListener("message", listener);
     host.postMessage({ type: MESSAGE_TYPE, version: 1, action: "ready" });
@@ -86,21 +95,21 @@ export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
     };
   }, [host]);
 
-  useEffect(() => () => setWanted(false), [sessionId]);
+  useEffect(() => () => setPressedIn(null), [sessionId]);
 
   const startable = Boolean(
     props.allowed && props.voiceTalkLoopEnabled && props.voiceInputAvailable && !props.voiceBusy,
   );
   useEffect(() => {
     if (!wanted || !startable) return;
-    setWanted(false);
+    setPressedIn(null);
     if (!latest.current.voiceTalkActive) latest.current.onToggleVoiceTalk?.();
   }, [wanted, startable]);
 
   useEffect(() => {
     if (!wanted) return undefined;
     const timer = setTimeout(() => {
-      setWanted(false);
+      setPressedIn(null);
       setNotice(whyNot(latest.current));
     }, TALK_START_WAIT_MS);
     return () => clearTimeout(timer);

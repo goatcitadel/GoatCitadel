@@ -154,6 +154,33 @@ public sealed class TalkShortcutRequestTests
     }
 
     [TestMethod]
+    public void PickingTheTrayItemAgainTakesBackAPressThatTheMenuDropped()
+    {
+        var request = new TalkShortcutRequest();
+        request.Press(Now, chatVisible: true, Wait, fromTray: true);
+        request.Drop(Now.AddSeconds(1));
+        Assert.AreEqual(TalkShortcutStep.Cancelled, request.Press(Now.AddSeconds(3), chatVisible: true, Wait, fromTray: true));
+        Assert.IsFalse(request.ChatReady(Now.AddSeconds(4)));
+
+        request.Dropped(Now.AddSeconds(5));
+        Assert.AreEqual(TalkShortcutStep.Cancelled, request.Press(Now.AddSeconds(7), chatVisible: true, Wait, fromTray: true));
+        Assert.AreEqual(TalkShortcutStep.Toggle, request.Press(Now.AddSeconds(8), chatVisible: true, Wait, fromTray: true));
+    }
+
+    [TestMethod]
+    public void OnlyAPromptTrayPickTakesBackADroppedPress()
+    {
+        var request = new TalkShortcutRequest();
+        request.ChatReady(Now);
+        request.Drop(Now);
+        Assert.AreEqual(TalkShortcutStep.Toggle, request.Press(Now.AddSeconds(1), chatVisible: true, Wait, fromTray: true), "Nothing was waiting.");
+        request.Dropped(Now);
+        Assert.AreEqual(TalkShortcutStep.Toggle, request.Press(Now.AddSeconds(6), chatVisible: true, Wait, fromTray: true));
+        request.Dropped(Now);
+        Assert.AreEqual(TalkShortcutStep.Toggle, request.Press(Now.AddSeconds(1), chatVisible: true, Wait), "The key does not take focus.");
+    }
+
+    [TestMethod]
     [DataRow("http://127.0.0.1:4310/chat?sessionId=a", true)]
     [DataRow("http://127.0.0.1:4310/chat", true)]
     [DataRow("http://127.0.0.1:4310/chat/projects", false)]
@@ -168,6 +195,7 @@ public sealed class TalkShortcutRequestTests
     [TestMethod]
     [DataRow("""{"type":"goatcitadel.host.talk","version":1,"action":"ready"}""", "ready")]
     [DataRow("""{"type":"goatcitadel.host.talk","version":1,"action":"gone"}""", "gone")]
+    [DataRow("""{"type":"goatcitadel.host.talk","version":1,"action":"dropped"}""", "dropped")]
     [DataRow("""{"type":"goatcitadel.host.talk","version":1,"action":"toggle"}""", null)]
     [DataRow("""{"type":"goatcitadel.host.talk","version":2,"action":"ready"}""", null)]
     [DataRow("""{"type":"goatcitadel.host.talk","version":"1","action":"ready"}""", null)]
