@@ -957,6 +957,8 @@ Chat send, retry, edit, route-preflight, delegate, delegate-accept, command-pars
 
 Server-side callers that set these ids themselves, such as orchestration phases and delegation children, do not pass through these routes.
 
+A delegation always needs a durable parent turn. When `policyRunId` is missing or names a delegation run, `apps/gateway/src/services/chat-delegation-parent.ts` resolves the parent from the active branch: the newest turn with a verified `chat.turn.execute` payload for this session, workspace, session incarnation and operator, whose run is active or completed. If that turn's tool use was closed by a denial, the delegation is refused rather than moved to an older turn. Child admission (`chat-local-delegation-authority.ts`) verifies that parent again. A turn can own several of these operator-started delegations; they are separate from the single plan a durable run owns when it is named explicitly. Child admission also requires a Git filesystem scope to be intact and bound to the parent chat's current project, and a confirmed plan (`chat.confirmed-delegation.v1`) to match the proposal the operator accepted on the parent turn.
+
 ## Read Precedence
 
 Operator-facing runtime lifecycle reads should follow this order:
