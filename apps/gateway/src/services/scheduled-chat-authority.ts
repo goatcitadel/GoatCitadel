@@ -105,6 +105,8 @@ export async function assertScheduledOccurrenceCurrent(
   input: {
     reference: ScheduledOccurrenceReference;
     admission: Pick<ActiveTurnAdmission, "identity" | "requestActor" | "admittedRequest" | "durableClaim">;
+    /** The admission was read back from its stored durable run. */
+    stored?: boolean;
   },
 ) {
   if (
@@ -139,9 +141,12 @@ export async function assertScheduledOccurrenceCurrent(
     (run.childSessionId && run.childSessionId !== admission.identity.sessionId) ||
     (run.childTurnId && run.childTurnId !== identity.turnId) ||
     (run.childDurableRunId && run.childDurableRunId !== identity.durableRunId) ||
-    // The second form is the same prompt without the late notice, as versions before the notice stored it.
+    // The second form is the same prompt without the late notice, as versions before the notice stored it. A new
+    // admission must match exactly.
     (admission.admittedRequest.content !== renderCronRunPrompt(config.prompt, run) &&
-      admission.admittedRequest.content !== renderTriggeredCronPrompt(config.prompt, run.actionSnapshot.eventSource)) ||
+      ((run.status === "admitting" && !input.stored && !admission.durableClaim) ||
+        admission.admittedRequest.content !==
+          renderTriggeredCronPrompt(config.prompt, run.actionSnapshot.eventSource))) ||
     admission.admittedRequest.permissionProfileId !== SCHEDULED_TURN_PERMISSION_PROFILE_ID ||
     (config.sessionId && config.sessionId !== admission.identity.sessionId)
   )
@@ -298,6 +303,7 @@ async function readScheduledChatDispatchAuthority(
       admittedRequest: payload.request as ActiveTurnAdmission["admittedRequest"],
       requestActor: payload.requestActor as ActiveTurnAdmission["requestActor"],
     },
+    stored: true,
   });
   if (
     current.identity.durableRunId !== runId ||

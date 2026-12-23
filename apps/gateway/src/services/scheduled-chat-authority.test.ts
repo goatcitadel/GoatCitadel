@@ -162,14 +162,19 @@ describe("current scheduled Chat authority", () => {
     await expect(assertScheduledOccurrenceCurrent(f.host, f)).rejects.toThrow(/trigger evidence/);
   });
 
-  it("admits a late run with its notice, or with the plain prompt an older version stored", async () => {
+  it("admits a new late run only with its notice, and one already under way with the plain prompt an older version stored", async () => {
     const f = fixture();
     f.run.scheduledFor = "2026-10-11T09:00:00Z";
     f.run.admissionKey = `scheduled:${f.run.scheduledFor}`;
     f.run.trigger = "scheduled_due";
+    // A new run is still being admitted, so it has to carry the notice.
+    await expect(assertScheduledOccurrenceCurrent(f.host, f)).rejects.toThrow(/does not match the exact occurrence/);
     // Admitted before late runs carried a notice, and still unfinished at the upgrade.
+    f.run.status = "admitted";
     await expect(assertScheduledOccurrenceCurrent(f.host, f)).resolves.toMatchObject({ identity: f.identity });
     f.request.content = renderCronRunPrompt(f.request.content, f.run);
+    await expect(assertScheduledOccurrenceCurrent(f.host, f)).resolves.toMatchObject({ identity: f.identity });
+    f.run.status = "admitting";
     await expect(assertScheduledOccurrenceCurrent(f.host, f)).resolves.toMatchObject({ identity: f.identity });
     f.request.content += " Also do this.";
     await expect(assertScheduledOccurrenceCurrent(f.host, f)).rejects.toThrow(/does not match the exact occurrence/);
@@ -314,6 +319,23 @@ describe("current scheduled Chat authority", () => {
       canonicalWriteFence,
     };
     await assertScheduledChatDispatchCurrent(host, input);
+    // An older version stored this late run without the notice and stopped before marking it admitted.
+    Object.assign(f.run, {
+      admissionKey: "scheduled:2026-10-11T09:00:00Z",
+      scheduledFor: "2026-10-11T09:00:00Z",
+      trigger: "scheduled_due",
+      status: "admitting",
+    });
+    await assertScheduledChatDispatchCurrent(host, input);
+    await expect(
+      assertScheduledOccurrenceCurrent(f.host, {
+        ...f,
+        admission: {
+          ...f.admission,
+          durableClaim: { durableRunId: f.identity.durableRunId, leaseOwnerId: "worker", attemptCount: 1 },
+        },
+      }),
+    ).resolves.toMatchObject({ identity: f.identity });
     const request = {
       toolName: "calendar.list",
       runId: f.identity.durableRunId,
@@ -352,7 +374,7 @@ describe("current scheduled Chat authority", () => {
     f.creator.deny = [...f.creator.deny, "fs.read"];
     await expect(assertScheduledChatDispatchCurrent(host, input)).rejects.toThrow("policy changed");
     await expect(resolveScheduledApprovalReplayPolicy(host, approval, request)).rejects.toThrow("policy changed");
-    expect(canonicalWriteFence).toHaveBeenCalledTimes(2);
+    expect(canonicalWriteFence).toHaveBeenCalledTimes(3);
     await expect(
       assertScheduledChatDispatchCurrent(host, { ...input, canonicalWriteFence: undefined }),
     ).rejects.toThrow("fence");
