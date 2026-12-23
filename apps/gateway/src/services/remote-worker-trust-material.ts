@@ -341,7 +341,9 @@ function assertCertificateValidity(certificate: X509Certificate, nowMs: number, 
   }
 }
 
-function serverKeyAlgorithm(key: KeyObject): RemoteWorkerTrustMaterialDiagnostics["serverKeyAlgorithm"] {
+export function serverKeyAlgorithm(
+  key: Pick<KeyObject, "asymmetricKeyType" | "asymmetricKeyDetails">,
+): RemoteWorkerTrustMaterialDiagnostics["serverKeyAlgorithm"] {
   if (key.asymmetricKeyType === "rsa" || key.asymmetricKeyType === "rsa-pss") {
     if ((key.asymmetricKeyDetails?.modulusLength ?? 0) < 2_048) {
       throw invalid("Remote worker server RSA key is below the minimum strength.");

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, describe, expect, it } from "vitest";
 import type { EnabledRemoteWorkerRuntimeConfig } from "./remote-worker-runtime-config.js";
-import { REMOTE_WORKER_TRUST_MATERIAL_LIMITS, loadRemoteWorkerTrustMaterial } from "./remote-worker-trust-material.js";
+import { REMOTE_WORKER_TRUST_MATERIAL_LIMITS, loadRemoteWorkerTrustMaterial, serverKeyAlgorithm } from "./remote-worker-trust-material.js";
 
 // Public, non-secret test fixture generated solely for HX-501 validation.
 const CA_PEM = `-----BEGIN CERTIFICATE-----
@@ -122,6 +122,16 @@ async function fixture(overrides: Partial<Record<"cert" | "key" | "ca" | "signer
 }
 
 describe("remote worker trust material", () => {
+  it("checks RSA strength at the minimum without generating weak private keys", () => {
+    for (const asymmetricKeyType of ["rsa", "rsa-pss"] as const) {
+      const check = (modulusLength: number) =>
+        serverKeyAlgorithm({ asymmetricKeyType, asymmetricKeyDetails: { modulusLength } });
+      expect(() => check(1024)).toThrow("minimum strength");
+      expect(() => check(2047)).toThrow("minimum strength");
+      expect(check(2048)).toBe(asymmetricKeyType);
+    }
+  });
+
   it.runIf(process.platform === "win32")(
     "loads exact DER/SPKI-pinned material through no-follow handles and exposes no raw key bytes",
     async () => {
@@ -192,7 +202,7 @@ describe("remote worker trust material", () => {
   );
 
   it.runIf(process.platform === "win32")(
-    "rejects private-key prefix, suffix, second material, weak RSA, and unsupported EC curves",
+    "rejects private-key prefix, suffix, second material, and unsupported EC curves",
     async () => {
       for (const key of [
         `ignored-prefix\n${SERVER_KEY_PEM}`,
@@ -210,13 +220,6 @@ describe("remote worker trust material", () => {
         const injected = await fixture(overrides);
         await expect(loadRemoteWorkerTrustMaterial(injected.config, NOW)).rejects.toThrow(/extra data|invalid/u);
       }
-      const weakRsa = generateKeyPairSync("rsa", { modulusLength: 1_024 }).privateKey.export({
-        format: "pem",
-        type: "pkcs8",
-      });
-      const weak = await fixture({ key: weakRsa });
-      await expect(loadRemoteWorkerTrustMaterial(weak.config, NOW)).rejects.toThrow("minimum strength");
-
       const unsupportedEc = generateKeyPairSync("ec", { namedCurve: "secp256k1" }).privateKey.export({
         format: "pem",
         type: "pkcs8",

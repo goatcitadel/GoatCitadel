@@ -20,9 +20,15 @@ const staticAssets = [
 
 function plainText(html) {
   const entities = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
-  return html
-    .replace(/<\/?(?:p|li|h[2-6]|pre|figcaption|div)\b[^>]*>/gi, " ")
-    .replace(/<[^>]+>/g, "")
+  // Index text runs from the authored markup. Never splice tag fragments
+  // together by deleting an inner match from the source string.
+  const runs = [];
+  for (const token of html.matchAll(/[^<]+|<[^<>]*>/g)) {
+    const value = token[0];
+    if (!value.startsWith("<")) runs.push(value);
+    else if (/^<\/?(?:p|li|h[2-6]|pre|figcaption|div)\b/i.test(value)) runs.push(" ");
+  }
+  return runs.join("")
     .replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => entities[entity])
     .replace(/\s+/g, " ")
     .trim();
