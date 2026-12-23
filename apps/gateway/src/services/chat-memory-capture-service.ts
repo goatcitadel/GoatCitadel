@@ -33,7 +33,6 @@ interface ChatMemoryCaptureDependencies {
   resolveLearnedMemoryPolicy(sessionId: string): Promise<{ allowWrite: boolean }>;
   resolveSessionWorkspaceId?: (sessionId: string) => Promise<string | undefined>;
   isLearningRecallEnabled?: () => Promise<boolean>;
-  factsMayAutoSave?: () => Promise<boolean>;
 }
 
 interface ChatMemoryCaptureHost {
@@ -297,8 +296,7 @@ export class ChatMemoryCaptureService {
     options: { deferNotification?: boolean } = {},
   ): Promise<void> {
     const sourceHash = createHash("sha256").update(input.content).digest("hex");
-    const { learnings, factsMayAutoSave } = this.deps;
-    const autoSave = input.turnId !== undefined && (await factsMayAutoSave?.()) === true;
+    const { learnings } = this.deps;
     if (
       (
         await this.deps.learnings?.readOperatorSource({
@@ -342,7 +340,7 @@ export class ChatMemoryCaptureService {
           metadata: {
             memoryIntent: proposal.kind,
             sourceMessageHash: sourceHash,
-            ...(input.turnId ? { learnedFact: true, autoSave, sourceTurnId: input.turnId } : {}),
+            ...(input.turnId ? { learnedFact: true, sourceTurnId: input.turnId } : {}),
             ...(claim ? { claim } : {}),
             ...(correctionTarget
               ? { correctionTarget }

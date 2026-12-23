@@ -323,7 +323,6 @@ export interface MemoryLifecycleDependencies {
   readonly recallStorage?: Pick<AsyncStorage, "sessions" | "chatSessionMeta" | "chatSessionProjects" | "chatProjects"> &
     Partial<Pick<AsyncStorage, "chatTurnTraces" | "contextManifests">>;
   isLearningRecallEnabled?: () => Promise<boolean>;
-  factsMayAutoSave?: () => Promise<boolean>;
   readonly context: MemoryContextService;
   readonly learned: ChatLearnedMemoryService;
   readonly maintenance: MemoryMaintenanceService;

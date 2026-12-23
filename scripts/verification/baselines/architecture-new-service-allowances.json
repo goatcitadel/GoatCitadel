@@ -3521,10 +3521,10 @@
     {
       "path": "apps/gateway/src/services/learned-fact-service.ts",
       "planStep": "C0",
-      "reason": "Saves facts the operator stated in a private Chat through the existing proposal promotion, recovers after a restart, and lists them with Undo, Save and Don't save.",
+      "reason": "Saves facts the operator stated in a private Chat through the existing proposal promotion, recovers after a restart, and lists them with Undo, Save and Don't save. Four more accesses keep since when saving has been available.",
       "evidence": "learned-fact-service.test.ts, chat.learned-facts.test.ts and learned-skills.integration.test.ts cover the gates, races, scope, repeats and recovery.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 26
+      "maxDependencyMemberAccesses": 30
     },
     {
       "path": "apps/gateway/src/services/learned-skill-assessment.ts",

@@ -41,6 +41,8 @@ import { isNaturalMemoryIntent } from "./memory-proposal-target.js";
 /** Saves facts without the operator, and sets aside ones that are saved already. */
 export const LEARNED_FACT_ACTOR_ID = "system:learned-memory-auto-save";
 
+/** Since when saving has been available without a break. Anything said earlier was said to a Chat that asks. */
+const OPEN_SINCE_KEY = "learned_facts_open_since_v1";
 const SCAN_LIMIT = 500;
 const SESSION_SCAN_LIMIT = 200;
 /** More than this can't be compared, so nothing saves by itself. */
@@ -51,7 +53,7 @@ const MAX_ATTEMPTS = 3;
 const MAX_REMEMBERED = 1_000;
 
 export interface LearnedFactDeps {
-  storage: LearnedSkillChatStorage & Pick<AsyncStorage, "memoryLearnings" | "workspaces">;
+  storage: LearnedSkillChatStorage & Pick<AsyncStorage, "memoryLearnings" | "systemSettings" | "workspaces">;
   memory: Pick<
     MemoryLifecycleService,
     | "announceTraceMemoryCandidate"
@@ -70,6 +72,7 @@ export interface LearnedFactDeps {
   }>;
   deploymentProfile(): string | undefined;
   onError(candidateId: string, error: unknown): void;
+  now?(): Date;
 }
 
 export interface LearnedFactChangeInput {
@@ -106,6 +109,9 @@ export class LearnedFactService {
   private readonly settled = new Set<string>();
   private readonly attempts = new Map<string, number>();
   private recoveredAt = Number.NEGATIVE_INFINITY;
+  private openSince: string | null = null;
+  private openSinceStored = true;
+  private openSinceLoaded: Promise<void> | undefined;
 
   public constructor(private readonly deps: LearnedFactDeps) {}
 
@@ -148,7 +154,7 @@ export class LearnedFactService {
         status: "proposed",
         limit: SCAN_LIMIT,
       });
-      for (const { candidateId, createdAt } of waiting.filter(mayAutoSave)) {
+      for (const { candidateId, createdAt } of waiting.filter(isLearnedFact)) {
         if (createdAt < since || this.settled.has(candidateId)) continue;
         const attempts = (this.attempts.get(candidateId) ?? 0) + 1;
         if ((await this.settle(candidateId, workspaceId)) === "failed" && attempts < MAX_ATTEMPTS) {
@@ -250,15 +256,18 @@ export class LearnedFactService {
   private async trySave(candidateId: string, workspaceId: string): Promise<boolean> {
     if (!(await this.isOpen())) return false;
     const candidate = await this.deps.memory.getTraceMemoryCandidate(candidateId, workspaceId);
-    if (candidate.status !== "proposed" || !mayAutoSave(candidate) || !candidate.reviewHash) return false;
+    if (candidate.status !== "proposed" || !isLearnedFact(candidate) || !candidate.reviewHash) return false;
+    const since = this.openSince;
     let { kind } = judge(candidate, await this.readKnown(workspaceId));
     if (kind === "save") {
-      const source = await this.readSource(candidate);
+      const source = await this.readSource(candidate, since);
       if (!source.messageId || !(await this.chatIsSafe(candidate, source))) return false;
       // Reading the chats takes a while; the operator may have undone or turned down the same fact meanwhile.
       kind = judge(candidate, await this.readKnown(workspaceId)).kind;
     }
     if ((kind !== "save" && kind !== "repeat") || !(await this.isOpen())) return false;
+    // Switched off and on again meanwhile.
+    if (since === null || this.openSince !== since) return false;
     const review = { workspaceId, expectedReviewHash: candidate.reviewHash };
     if (kind === "repeat")
       await this.deps.memory.rejectTraceMemoryCandidate(candidateId, LEARNED_FACT_ACTOR_ID, review);
@@ -279,7 +288,7 @@ export class LearnedFactService {
     return chat.privateOperatorChat && !chat.unattendedSource && !chat.outsideContent;
   }
 
-  private async readSource(candidate: TraceMemoryCandidateRecord): Promise<FactSource> {
+  private async readSource(candidate: TraceMemoryCandidateRecord, saidSince?: string | null): Promise<FactSource> {
     const turnIds = sourceTurnIds(candidate);
     const traces = await this.deps.storage.chatTurnTraces.getByTurnIds(turnIds);
     const messageIds = turnIds.flatMap((turnId) => {
@@ -289,6 +298,7 @@ export class LearnedFactService {
     const messages = await this.deps.storage.chatMessages.listByMessageIds(messageIds);
     const own = messageIds.flatMap((messageId) => {
       const message = messages.get(messageId);
+      if (saidSince && message && !(Date.parse(message.timestamp) >= Date.parse(saidSince))) return [];
       return message?.role === "user" && message.actorType === "user" && message.sourceAuthority === "operator"
         ? [{ messageId, content: message.content }]
         : [];
@@ -369,8 +379,44 @@ export class LearnedFactService {
     return this.deps.memoryEnabled() && (await this.deps.readFeatureFlags()).memoryLifecycleAdminV1Enabled === true;
   }
 
-  /** Whether facts may save themselves right now. */
-  public async isOpen(): Promise<boolean> {
+  /** For the start of every turn, before its message exists, so what is said while this is off is known to be. */
+  public async noteTurn(): Promise<boolean> {
+    try {
+      return await this.isOpen();
+    } catch (error) {
+      this.deps.onError("turn", error);
+      return false;
+    }
+  }
+
+  /** Whether facts may save themselves right now. Looking also records since when. */
+  private async isOpen(): Promise<boolean> {
+    const open = await this.readGate();
+    // Shared, so turns that begin together can't overwrite what the first one recorded.
+    this.openSinceLoaded ??= this.loadOpenSince();
+    await this.openSinceLoaded;
+    if (open !== (this.openSince !== null)) {
+      this.openSince = open ? (this.deps.now?.() ?? new Date()).toISOString() : null;
+      this.openSinceStored = false;
+    }
+    if (!this.openSinceStored) {
+      const since = this.openSince;
+      await this.deps.storage.systemSettings.set(OPEN_SINCE_KEY, since);
+      if (this.openSince === since) this.openSinceStored = true;
+    }
+    return open;
+  }
+
+  private async loadOpenSince(): Promise<void> {
+    try {
+      this.openSince = (await this.deps.storage.systemSettings.get<string | null>(OPEN_SINCE_KEY))?.value ?? null;
+    } catch (error) {
+      this.openSinceLoaded = undefined;
+      throw error;
+    }
+  }
+
+  private async readGate(): Promise<boolean> {
     if (this.deps.deploymentProfile() === "remote_hardened" || !this.deps.memoryEnabled()) return false;
     const flags = await this.deps.readFeatureFlags();
     return (
@@ -406,10 +452,6 @@ const isLearnedFact = (candidate: TraceMemoryCandidateRecord) =>
   candidate.authority === "agent_proposed" &&
   !candidate.metadata.governedMemoryPlan &&
   Boolean(candidate.sourceSessionId);
-
-/** Recorded when proposed: a fact told to a Chat that asks stays a question after the setting is switched on. */
-const mayAutoSave = (candidate: TraceMemoryCandidateRecord) =>
-  isLearnedFact(candidate) && candidate.metadata?.autoSave === true;
 
 const isNatural = (candidate: TraceMemoryCandidateRecord) => isNaturalMemoryIntent(candidate.metadata?.memoryIntent);
 

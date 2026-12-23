@@ -110,6 +110,36 @@ describe("findOwnWords", () => {
     ["which of the two was refused", "The operator likes coffee, not tea.", "I like tea, not coffee."],
     ["a dropped condition", "The operator prefers tabs.", "I prefer tabs, unless it is Python."],
     ["a dropped detail", "The operator prefers short answers.", "I prefer short answers about cooking."],
+    ["a place named first", "The operator prefers tabs.", "In Makefiles, I prefer tabs."],
+    ["a language named first", "The operator prefers tabs.", "For Go code, I prefer tabs."],
+    ["two languages named first", "The operator prefers tabs.", "For Go and Rust I prefer tabs."],
+    ["an exception after but", "The operator prefers tabs.", "I prefer tabs but not in Python."],
+    ["a second wish that limits the first", "The operator prefers tabs.", "I prefer tabs but I want spaces in Python."],
+    ["a time limit", "The operator prefers tabs.", "I prefer tabs, at least for the next hour."],
+    ["a claim about them", "The operator prefers tabs.", "I prefer tabs, or so Sam claims."],
+    ["a joke", "The operator prefers tabs.", "I prefer tabs; just kidding."],
+    ["a joke after and", "The operator prefers tabs.", "I prefer tabs and I am joking."],
+    [
+      "a place that may cover both parts",
+      "The operator prefers tabs.",
+      "I prefer tabs and I like short lines in Python.",
+    ],
+    [
+      "a second part that limits the first",
+      "The operator prefers dark mode.",
+      "I prefer dark mode and I use it after sunset.",
+    ],
+    [
+      "a second part that takes it back",
+      "The operator prefers dark mode.",
+      "I prefer dark mode and I want that changed.",
+    ],
+    ["half of what was said", "The operator prefers coffee.", "I prefer coffee and my wife prefers tea."],
+    ["half of a pair", "The operator likes black photos.", "I like black and white photos."],
+    ["the language Go left out", "The operator prefers Python and Go.", "I prefer Python."],
+    ["the language Go refused", "The operator prefers Python and Go.", "I prefer Python and dislike Go."],
+    ["US left out", "The operator prefers spelling.", "I prefer US spelling."],
+    ["work left out", "The operator prefers tabs.", "I prefer tabs at work."],
   ])("is not fooled by %s", (_label, fact, message) => {
     expect(findOwnWords(fact, said(message))).toBeUndefined();
   });
@@ -138,12 +168,10 @@ describe("findOwnWords", () => {
   });
 
   it.each([
-    ["The operator prefers coffee.", "I prefer coffee and my wife prefers tea."],
     ["The operator prefers coffee and tea.", "I prefer coffee and tea."],
     ["The operator uses pnpm, not npm.", "I use pnpm, not npm."],
     ["The operator wants metric units.", "I want you to always use metric units."],
-    ["The operator likes tea.", "I like tea but my boss likes coffee."],
-  ])("takes the operator's own part: %s / %s", (fact, content) => {
+  ])("takes a whole sentence that says exactly this: %s / %s", (fact, content) => {
     expect(findOwnWords(fact, said(content))).toBe("m1");
   });
 
@@ -163,6 +191,8 @@ describe("compareFacts", () => {
     ["I prefer tabs over spaces", "I prefer spaces over tabs", "related"],
     ["I prefer short replies", "The operator prefers detailed answers.", "related"],
     ["I prefer tea", "I prefer Python", undefined],
+    ["The operator prefers Rust.", "The operator prefers Rust and Go.", "related"],
+    ["I prefer short answers", "I prefer brief answers at work", "related"],
     ["I prefer short answers in English.", "I prefer short answers in Spanish.", "related"],
     ["I prefer short answers", "I prefer brief replies in Spanish", "related"],
     ["I prefer short answers", "I prefer brief replies about cooking", "related"],

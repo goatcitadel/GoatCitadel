@@ -76,11 +76,9 @@ const IGNORED = new Set(
   ).split(" "),
 );
 /** How a preference is put rather than what it is about. */
-const ATTITUDE = new Set("prefer preference like love enjoy want use need favor favour dislike hate go".split(" "));
+const ATTITUDE = new Set("prefer preference like love enjoy want use need favor favour dislike hate".split(" "));
 /** Words a summary adds around what was said. They change nothing about the fact. */
-const FILLER = new Set(
-  "answer reply response explanation format formatted style default standing general work writing written".split(" "),
-);
+const FILLER = new Set("answer reply response explanation format formatted style default standing general".split(" "));
 
 function stem(word: string): string {
   if (/\d/u.test(word) || word.length < 4 || /(?:ss|us|is)$/u.test(word)) return word;
@@ -88,13 +86,13 @@ function stem(word: string): string {
   return word.endsWith("s") ? word.slice(0, -1) : word;
 }
 
-/** The words that carry the fact, in the order said. */
+/** The words that carry the fact, in the order said. "US" and "IT" are names, not "us" and "it". */
 function contentWords(text: string): string[] {
-  const words =
-    withoutLead(text)
-      .toLowerCase()
-      .match(/[\p{L}\p{N}]+(?:['.:/+#-][\p{L}\p{N}]+)*[+#]*/gu) ?? [];
-  return words.filter((word) => !IGNORED.has(word) && !word.endsWith("n't")).map(stem);
+  const words = withoutLead(text).match(/[\p{L}\p{N}]+(?:['.:/+#-][\p{L}\p{N}]+)*[+#]*/gu) ?? [];
+  return words
+    .map((word) => ({ word: word.toLowerCase(), isName: /^\p{Lu}{2,}$/u.test(word) }))
+    .filter(({ word, isName }) => isName || (!IGNORED.has(word) && !word.endsWith("n't")))
+    .map(({ word }) => stem(word));
 }
 
 const isNegative = (text: string) => (withoutLead(text).match(NEGATION)?.length ?? 0) > 0;
@@ -117,20 +115,11 @@ const NOT_A_STATEMENT =
 const NOT_LASTING =
   /\b(?:used\s+to|for\s+now|right\s+now|this\s+(?:time|once|week|month|session|chat|one)|today|tonight|tomorrow|yesterday|just\s+once|at\s+the\s+moment|currently|temporarily|maybe|perhaps|might)\b/iu;
 
-/** A part of such a sentence says more than the operator did. */
-const CONDITIONAL = /\b(?:unless|except|if|when|whenever|while|until|only|depend\w*)\b/iu;
-const CLAUSE_END = /[,;]|\s[-–—]\s|\b(?:and|but|whereas|though|although|yet)\b/iu;
 /** "they prefer" and "you prefer" are not the operator; "I want you to" is. */
 const OTHER_SUBJECT = /\b(?:they|you)\b(?!\s+to\b)/iu;
 
-/** The sentence, and each part of it in which the operator is the subject. */
-function ownStatements(sentence: string): string[] {
-  const parts = CONDITIONAL.test(sentence) ? [] : sentence.split(CLAUSE_END);
-  return [sentence, ...parts].map((part) => withoutLead(part).replace(ASIDE, "")).filter(isAboutOperator);
-}
-
 /**
- * The message in which the operator said this, or undefined. One sentence, or the operator's own part of one, must
+ * The message in which the operator said this, or undefined. One whole sentence must
  * hold the words that carry the fact and no others: a word left over may be a condition or someone else. The yes or
  * no must match too and, for a comparison or a refusal, the order.
  */
@@ -155,7 +144,10 @@ export function findOwnWords(
       !MAY_HOLD_OTHER_TEXT.test(withoutLead(content)) &&
       memoryIntentSentences(content).some((sentence) => {
         const plain = sentence.replace(/[’‘]/gu, "'");
-        return !NOT_A_STATEMENT.test(withoutLead(plain)) && !NOT_LASTING.test(plain) && ownStatements(plain).some(says);
+        const own = withoutLead(plain).replace(ASIDE, "");
+        return (
+          !NOT_A_STATEMENT.test(withoutLead(plain)) && !NOT_LASTING.test(plain) && isAboutOperator(own) && says(own)
+        );
       }),
   )?.messageId;
 }

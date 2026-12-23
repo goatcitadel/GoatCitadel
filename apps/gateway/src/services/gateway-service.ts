@@ -3212,7 +3212,6 @@ export class GatewayService {
       validateQueuedLearningCandidate: (candidate) => validateQueuedLearningCandidate(this.storage, candidate),
       recallStorage: this.storage,
       noteRepository: this.storage.memoryNotes,
-      factsMayAutoSave: () => this.learnedFacts.isOpen(),
       isLearningRecallEnabled: async () =>
         config.assistant.memory.enabled && (await this.isFeatureEnabled("memoryLifecycleAdminV1Enabled")),
       context: this.memoryContextService,
@@ -7604,7 +7603,7 @@ export class GatewayService {
     return chatTurnPrepService.prepareAgentChatTurn(this, sessionId, input, {
       ...options,
       naturalMemoryReviewConfigured: this.config.assistant.memory.enabled,
-      factsMayAutoSave: () => this.learnedFacts.isOpen(),
+      factsMayAutoSave: () => this.learnedFacts.noteTurn(),
     });
   }
 

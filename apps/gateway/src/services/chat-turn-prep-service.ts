@@ -650,6 +650,8 @@ export async function prepareAgentChatTurn(
   },
 ): Promise<PreparedAgentChatTurn> {
   const preparationStartedAt = performance.now();
+  // Before the message exists: whether a fact may save itself is settled by when it was said.
+  const mayAutoSave = (await options?.factsMayAutoSave?.()) === true;
   const turnId = options?.turnId ?? randomUUID();
   const isFeatureEnabled = (flag: string) => host.isFeatureEnabled(flag);
   const isDurableChatExecution = async () => (await host.isDurableChatExecutionEnabled?.()) ?? false;
@@ -1185,7 +1187,7 @@ export async function prepareAgentChatTurn(
             sourceAuthority: userMessage.sourceAuthority ?? "unknown",
             sourceMessageId: userMessage.messageId,
           },
-          { mayAutoSave: (await options?.factsMayAutoSave?.()) === true },
+          { mayAutoSave },
         )
       : undefined;
   const naturalMemoryReviewOnly = Boolean(

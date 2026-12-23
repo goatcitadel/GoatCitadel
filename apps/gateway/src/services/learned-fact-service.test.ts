@@ -27,10 +27,13 @@ let sourcesCurrent: boolean;
 let signals: unknown[];
 const settings = { on: true, admin: true, memory: true, autonomyOff: false, profile: "local" };
 let turns = 0;
+/** Seconds since the last turn. */
+let later = 0;
 
 beforeEach(() => {
   Object.assign(settings, { on: true, admin: true, memory: true, autonomyOff: false, profile: "local" });
   turns = 0;
+  later = 0;
   sourcesCurrent = true;
   signals = [];
   root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learned-facts-"));
@@ -54,7 +57,6 @@ beforeEach(() => {
     learnings: store.memoryLearnings,
     recallStorage: store,
     isLearningRecallEnabled: async () => true,
-    factsMayAutoSave: () => service.isOpen(),
     evidence: { createEnvelope: envelopes } as never,
     resolveLearnedMemoryPolicy: async () => ({ allowWrite: true, reason: "allowed" }),
     readTranscriptOrEmpty: async () => [],
@@ -81,6 +83,7 @@ function create() {
       autonomyV1Disabled: settings.autonomyOff,
     }),
     deploymentProfile: () => settings.profile,
+    now: () => new Date(at(turns, later)),
     onError,
   });
 }
@@ -101,6 +104,7 @@ function openChat(sessionId: string, kind: "dm" | "group" = "dm") {
 /** One finished turn in which the operator said this. */
 function say(content: string, options: { sessionId?: string; tool?: string; authority?: string } = {}) {
   turns += 1;
+  later = 0;
   const sessionId = options.sessionId ?? "chat";
   const turnId = `turn-${turns}`;
   const base = { sessionId, timestamp: at(turns) };
@@ -161,7 +165,11 @@ async function finish(turn: ReturnType<typeof say>) {
   await memory.captureNaturalChatMemoryIntent({ workspaceId: "default", sessionId, turnId, messageId, content });
   await service.saveFromTurn({ workspaceId: "default", sessionId, turnId });
 }
-const tell = async (content: string, options?: Parameters<typeof say>[1]) => await finish(say(content, options));
+const tell = async (content: string, options?: Parameters<typeof say>[1]) => {
+  const turn = say(content, options);
+  await service.noteTurn();
+  await finish(turn);
+};
 
 /** A background review's summary of the given turns. */
 async function reviewed(fact: string, turnIds: string[], extra: Record<string, unknown> = {}) {
@@ -179,7 +187,6 @@ async function reviewed(fact: string, turnIds: string[], extra: Record<string, u
         learningJobId: "blj-1",
         learningReviewSources: turnIds.map((sourceTurnId) => ({ sourceTurnId, sessionId: "chat" })),
         learnedFact: true,
-        autoSave: settings.on,
         ...extra,
       },
     },
@@ -187,7 +194,7 @@ async function reviewed(fact: string, turnIds: string[], extra: Record<string, u
     "agent_proposed",
     { deferEmbedding: true },
   );
-  await service.saveCandidates([candidate.candidateId], "default");
+  if (!extra.skipSave) await service.saveCandidates([candidate.candidateId], "default");
   return candidate.candidateId;
 }
 
@@ -226,6 +233,7 @@ describe("saving without asking", () => {
   });
 
   it("saves a review's summary only when the operator's own words say it", async () => {
+    await service.noteTurn();
     say("Plan the week. I like bullet points.");
     say("Thanks");
     await reviewed("The operator prefers answers in bullet points.", ["turn-1", "turn-2"]);
@@ -402,7 +410,7 @@ describe("Undo and Don't save", () => {
 
   it("hears an Undo given while a repeat was being checked", async () => {
     await tell("I prefer 24-hour times.");
-    say("I prefer 24-hour times and dark charts.");
+    say("I prefer 24-hour times. I like dark charts.");
     const [item] = await notices();
     const read = memory.readFactHistory.bind(memory);
     vi.spyOn(memory, "readFactHistory").mockImplementationOnce(async () => {
@@ -500,6 +508,7 @@ describe("recovery", () => {
     await tell("I prefer 24-hour times.");
     await service.recoverPending(new Date(Date.now() + 1_000));
     settings.on = true;
+    later = 30;
     await service.recoverPending(new Date(Date.now() + 10 * 60_000));
     expect(await saved()).toEqual([]);
   });
@@ -508,18 +517,76 @@ describe("recovery", () => {
     settings.on = false;
     await tell("I prefer 24-hour times.");
     settings.on = true;
-    await (how === "a restart" ? create() : service).recoverPending();
+    later = 30;
+    if (how === "a restart") service = create();
+    await service.recoverPending();
     expect(await saved()).toEqual([]);
     await tell("I prefer 24-hour times.");
     expect(await saved()).toEqual(["I prefer 24-hour times."]);
   });
 
-  it("gives up after three failures", async () => {
+  it.each(["a restart", "a quick switch"])("asks about it when the review of it ran late, after %s", async (how) => {
     settings.on = false;
     say("I prefer 24-hour times.");
-    await reviewed("The operator prefers 24-hour times.", ["turn-1"], { autoSave: true });
+    await service.noteTurn();
     settings.on = true;
+    later = 30;
+    if (how === "a restart") service = create();
+    await reviewed("The operator prefers 24-hour times.", ["turn-1"]);
+    expect(await saved()).toEqual([]);
+  });
+
+  it("saves what was said while it was on when the review ran after a restart", async () => {
+    say("I prefer 24-hour times.");
+    await service.noteTurn();
+    later = 30;
+    service = create();
+    await reviewed("The operator prefers 24-hour times.", ["turn-1"]);
+    expect(await saved()).toEqual(["The operator prefers 24-hour times."]);
+  });
+
+  it("does not save when it was switched off and on while the save was being checked", async () => {
+    const turn = say("I prefer 24-hour times.");
+    await service.noteTurn();
+    const read = memory.readFactHistory.bind(memory);
+    vi.spyOn(memory, "readFactHistory").mockImplementationOnce(async (...args) => {
+      settings.on = false;
+      await service.noteTurn();
+      settings.on = true;
+      later = 30;
+      await service.noteTurn();
+      return await read(...args);
+    });
+    await finish(turn);
+    expect(await saved()).toEqual([]);
+  });
+
+  it("looks once at the start for turns that begin together", async () => {
+    await service.noteTurn();
+    later = 30;
+    service = create();
+    await Promise.all([service.noteTurn(), service.noteTurn(), service.recoverPending()]);
+    expect(storage.systemSettings.get("learned_facts_open_since_v1")?.value).toBe(at(0));
+  });
+
+  it("never fails a turn when it can't record the setting", async () => {
+    const failing = vi.spyOn(storage.systemSettings, "set").mockImplementation(() => {
+      throw new Error("disk full");
+    });
+    expect(await service.noteTurn()).toBe(false);
+    expect(onError).toHaveBeenCalledOnce();
+    failing.mockRestore();
+    expect(await service.noteTurn()).toBe(true);
+  });
+
+  it("gives up after three failures", async () => {
     sourcesCurrent = false;
+    say("I prefer 24-hour times.");
+    await service.noteTurn();
+    settings.on = false;
+    // Filed but not tried: saving is off for the moment, and nobody has looked.
+    await reviewed("The operator prefers 24-hour times.", ["turn-1"], { skipSave: true });
+    settings.on = true;
     const now = Date.now();
     for (let pass = 0; pass < 5; pass += 1) await service.recoverPending(new Date(now + pass * 6 * 60_000));
     expect(onError).toHaveBeenCalledTimes(3);
