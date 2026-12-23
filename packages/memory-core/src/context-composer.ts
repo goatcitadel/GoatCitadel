@@ -72,6 +72,8 @@ export function composeFallbackContext(
   candidates: RankedMemoryCandidate[],
   maxContextTokens: number,
 ): { contextText: string; citations: MemoryCitation[]; distilledTokenEstimate: number } {
+  // A heading with nothing under it would read as evidence to the model and to the recall check.
+  if (candidates.length === 0) return { contextText: "", citations: [], distilledTokenEstimate: 0 };
   const selected = candidates.slice(0, 6);
   const lines: string[] = ["Fallback Context:"];
   const citations: MemoryCitation[] = [];
