@@ -11,7 +11,7 @@ const API_PROVIDER_BY_SUBSCRIPTION: Readonly<Record<string, string>> = {
  * Output tokens set aside for a subscription call that sends no output limit: ChatGPT sign-in rejects one and the
  * Claude Code CLI has none. It is an allowance, not a cap. The call then counts at the tokens it really used.
  */
-export const SUBSCRIPTION_OUTPUT_TOKEN_ALLOWANCE = 4_000;
+export const SUBSCRIPTION_OUTPUT_TOKEN_ALLOWANCE = 3_000;
 
 /**
  * What a subscription's model costs on the matching public API. A subscription sends no bill per call, so this never

@@ -138,6 +138,7 @@ function runtime(input: {
 const LOCAL = { providerId: "llamacpp", model: "local" };
 const PRICED = { providerId: "openai", model: "gpt-4.1-mini" };
 const CHATGPT = { providerId: "openai-codex", model: "gpt-6-sol" };
+const CHATGPT_55 = { providerId: "openai-codex", model: "gpt-5.5" };
 const CLAUDE = { providerId: "claude-code", model: "claude-sonnet-5-5" };
 const CLAUDE_CLI = { providerId: "claude-code-cli", model: "claude-opus-5-5" };
 const chat = { workspaceId: "A", sessionId: "s" };
@@ -154,6 +155,7 @@ it.each([
 });
 it.each([
   ["ChatGPT", CHATGPT],
+  ["ChatGPT (gpt-5.5)", CHATGPT_55],
   ["Claude", CLAUDE],
   ["Claude Code CLI", CLAUDE_CLI],
 ])("learns on a %s subscription inside the same daily allowance", async (_label, model) => {
@@ -183,7 +185,7 @@ it("is ready only when the largest review would also pass the allowance check", 
   })!;
   expect(short.allowanceUsd).toBe(Math.max(...largest));
   // 8,000 characters of three bytes each, plus the output allowance.
-  expect(short.allowanceUsd).toBeGreaterThan((24_000 * 2 + 4_000 * 10) / 1_000_000);
+  expect(short.allowanceUsd).toBeGreaterThan((24_000 * 2 + 3_000 * 10) / 1_000_000);
   const left = short.allowanceUsd - 0.001;
   const blocked = await runtime({ model: CLAUDE, allowance: { limitUsd: 0.25, spentUsd: 0.25 - left } }).resolve(chat);
   expect(blocked.budget).toEqual({ state: "blocked", reasonCode: "background_budget_exhausted" });

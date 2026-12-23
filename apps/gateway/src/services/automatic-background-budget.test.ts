@@ -118,7 +118,7 @@ describe("subscription calls in the automatic allowance", () => {
   it("reserves at the matching API price, then keeps only what the tokens used are worth", async () => {
     const f = fixture();
     await run(f, subscriptionDispatch("held"));
-    expect((await f.budget.snapshot()).reservedUsd).toBeCloseTo(atApiPrice(12_000, 4_000), 10);
+    expect((await f.budget.snapshot()).reservedUsd).toBeCloseTo(atApiPrice(12_000, 3_000), 10);
     f.record({
       eventId: "held",
       transportStatus: "accepted",
