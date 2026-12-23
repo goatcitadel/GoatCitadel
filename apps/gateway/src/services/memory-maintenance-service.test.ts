@@ -22,6 +22,7 @@ import type {
   TranscriptEvent,
 } from "@goatcitadel/contracts";
 import { MemoryMaintenanceService } from "./memory-maintenance-service.js";
+import { isMaintenanceSnapshotFile } from "./memory-maintenance-snapshot.js";
 import { matchesMemoryWorkspaceScope } from "./memory-lifecycle-policy.js";
 import type { ServiceContext } from "./service-context.js";
 
@@ -32,7 +33,9 @@ type EligibleSession = {
 
 class FakeMemoryMaintenanceRepo {
   private generation = 0;
-  private nextRevision(): string { return (++this.generation).toString(16).padStart(64, "0"); }
+  private nextRevision(): string {
+    return (++this.generation).toString(16).padStart(64, "0");
+  }
   public readonly policies = new Map<string, MemoryMaintenancePolicyRecord>();
   public readonly states = new Map<string, MemoryMaintenanceStateRecord>();
   public readonly runs = new Map<string, MemoryMaintenanceRunRecord>();
@@ -179,7 +182,9 @@ class FakeMemoryMaintenanceRepo {
   }
 
   public createRecommendation(
-    record: Omit<MemoryMaintenanceRecommendationRecord, "recommendationId" | "revision"> & { recommendationId?: string },
+    record: Omit<MemoryMaintenanceRecommendationRecord, "recommendationId" | "revision"> & {
+      recommendationId?: string;
+    },
   ): MemoryMaintenanceRecommendationRecord {
     const recommendationId = record.recommendationId ?? `mmrec_${this.recommendations.size + 1}`;
     const created = {
@@ -206,15 +211,29 @@ class FakeMemoryMaintenanceRepo {
 
   public acceptRecommendation(recommendationId: string, input: MemoryMaintenanceRecommendationAcceptInput) {
     const recommendation = this.getRecommendation(recommendationId);
-    if (recommendation.revision !== input.expectedRevision || recommendation.status !== "queued") throw new ConflictError({ message: "Recommendation changed" });
-    const policy = this.patchPolicy(recommendation.workspaceId, recommendation.proposedPatch, input.expectedPolicyRevision);
+    if (recommendation.revision !== input.expectedRevision || recommendation.status !== "queued")
+      throw new ConflictError({ message: "Recommendation changed" });
+    const policy = this.patchPolicy(
+      recommendation.workspaceId,
+      recommendation.proposedPatch,
+      input.expectedPolicyRevision,
+    );
     const now = new Date().toISOString();
-    return { policy, recommendation: this.updateRecommendation({ ...recommendation, status: "applied", updatedAt: now, appliedAt: now }) };
+    return {
+      policy,
+      recommendation: this.updateRecommendation({
+        ...recommendation,
+        status: "applied",
+        updatedAt: now,
+        appliedAt: now,
+      }),
+    };
   }
 
   public rejectRecommendation(recommendationId: string, input: MemoryMaintenanceRecommendationDecisionInput) {
     const recommendation = this.getRecommendation(recommendationId);
-    if (recommendation.revision !== input.expectedRevision || recommendation.status !== "queued") throw new ConflictError({ message: "Recommendation changed" });
+    if (recommendation.revision !== input.expectedRevision || recommendation.status !== "queued")
+      throw new ConflictError({ message: "Recommendation changed" });
     return this.updateRecommendation({ ...recommendation, status: "rejected", updatedAt: new Date().toISOString() });
   }
 
@@ -778,7 +797,7 @@ describe("MemoryMaintenanceService durable execution", () => {
       );
 
       await harness.service.patchPolicy("default", {
-      expectedRevision: (await harness.service.getPolicy("default")).revision,
+        expectedRevision: (await harness.service.getPolicy("default")).revision,
         enabled: true,
         runMode: "manual",
         timingStrategy: "recommendation_first",
@@ -835,6 +854,11 @@ describe("MemoryMaintenanceService durable execution", () => {
         targetRef: "memory/maintenance/latest.md",
         beforeRef: `memory/maintenance/${previousSnapshotName}`,
       });
+
+      // Recall skips the dated copy by its name, and keeps reading `latest.md`.
+      const snapshotRef = provenance.changes[0]!.targetRef;
+      expect(isMaintenanceSnapshotFile(path.join(harness.workspaceRoot, snapshotRef))).toBe(true);
+      expect(isMaintenanceSnapshotFile(latestAbs)).toBe(false);
 
       const latestMarkdown = await fs.readFile(latestAbs, "utf8");
       expect(latestMarkdown).toContain("workspace: default");
@@ -943,7 +967,7 @@ describe("MemoryMaintenanceService durable execution", () => {
       const harness = createHarness();
       harness.chatCompletions.mockResolvedValueOnce(completionWithContent(""));
       await harness.service.patchPolicy("default", {
-      expectedRevision: (await harness.service.getPolicy("default")).revision,
+        expectedRevision: (await harness.service.getPolicy("default")).revision,
         enabled: true,
         runMode: "manual",
         timingStrategy: "recommendation_first",
@@ -1256,7 +1280,7 @@ describe("MemoryMaintenanceService recommendations", () => {
     try {
       const harness = createHarness();
       await harness.service.patchPolicy("default", {
-      expectedRevision: (await harness.service.getPolicy("default")).revision,
+        expectedRevision: (await harness.service.getPolicy("default")).revision,
         enabled: true,
         runMode: "hybrid",
         timingStrategy: "recommendation_first",
@@ -1316,7 +1340,9 @@ describe("MemoryMaintenanceService recommendations", () => {
       updatedAt: "2026-04-02T11:00:00.000Z",
     });
 
-    const rejected = await harness.service.rejectRecommendation(recommendation.recommendationId, { expectedRevision: recommendation.revision });
+    const rejected = await harness.service.rejectRecommendation(recommendation.recommendationId, {
+      expectedRevision: recommendation.revision,
+    });
 
     expect(rejected).toMatchObject({
       recommendationId: recommendation.recommendationId,
