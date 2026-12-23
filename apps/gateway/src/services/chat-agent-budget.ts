@@ -152,7 +152,7 @@ export class ChatTurnBudgetExceededError extends BudgetExceededError {
   }
 }
 
-export function defaultThinkingTokens(level: ChatThinkingLevel): number | undefined {
+export function defaultThinkingTokens(level: ChatThinkingLevel): number {
   if (level === "off") {
     return 300;
   }
@@ -424,11 +424,7 @@ function applyWorkingTurnExtension(
       ? {}
       : {
           maxTokens: Math.min(
-            Math.max(
-              budget.maxTokens ?? 0,
-              defaultThinkingTokens(input.thinkingLevel) ?? 0,
-              WORKING_TURN_MIN_MAX_TOKENS,
-            ),
+            Math.max(budget.maxTokens ?? 0, defaultThinkingTokens(input.thinkingLevel), WORKING_TURN_MIN_MAX_TOKENS),
             input.modelOutputTokenLimit && input.modelOutputTokenLimit > 0
               ? Math.floor(input.modelOutputTokenLimit)
               : Number.POSITIVE_INFINITY,
