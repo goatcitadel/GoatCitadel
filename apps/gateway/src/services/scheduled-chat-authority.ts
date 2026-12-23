@@ -7,7 +7,7 @@ import {
   readDurableChatTurnExecutionPayloadAuthority,
   hasCurrentCronCreatorAuthority,
   isInboundTriggerEventType,
-  renderTriggeredCronPrompt,
+  renderCronRunPrompt,
   type ApprovalRequest,
   type ChatTurnFeatureReferences,
   type CronAgentTurnConfig,
@@ -138,7 +138,7 @@ export async function assertScheduledOccurrenceCurrent(
     (run.childSessionId && run.childSessionId !== admission.identity.sessionId) ||
     (run.childTurnId && run.childTurnId !== identity.turnId) ||
     (run.childDurableRunId && run.childDurableRunId !== identity.durableRunId) ||
-    admission.admittedRequest.content !== renderTriggeredCronPrompt(config.prompt, run.actionSnapshot.eventSource) ||
+    admission.admittedRequest.content !== renderCronRunPrompt(config.prompt, run) ||
     admission.admittedRequest.permissionProfileId !== SCHEDULED_TURN_PERMISSION_PROFILE_ID ||
     (config.sessionId && config.sessionId !== admission.identity.sessionId)
   )

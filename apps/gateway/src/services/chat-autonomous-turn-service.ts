@@ -12,7 +12,7 @@ import {
   ConflictError,
   hasCurrentCronCreatorAuthority,
   isInboundTriggerEventType,
-  renderTriggeredCronPrompt,
+  renderCronRunPrompt,
   NotFoundError,
 } from "@goatcitadel/contracts";
 import type {
@@ -343,7 +343,7 @@ export async function runCronAgentTurn(
   }
   const run = await enqueueAutonomousChatTurn(deps, {
     sessionId,
-    prompt: renderTriggeredCronPrompt(input.config.prompt, currentOccurrence?.run.actionSnapshot.eventSource),
+    prompt: renderCronRunPrompt(input.config.prompt, currentOccurrence?.run),
     runId: input.runId,
     systemActorId,
     reason: `cron agent_turn:${input.job.jobId}`,

@@ -12,6 +12,7 @@ import {
   didCronJobRunInCurrentWindow,
   IMPROVEMENT_WEEKLY_JOB_ID,
   isCronJobActive,
+  findMissedCronOccurrence,
   isExplicitCronJobDueNow,
   MEMORY_CONSOLIDATION_WEEKLY_JOB_ID,
   MEMORY_FLUSH_DAILY_JOB_ID,
@@ -1794,7 +1795,7 @@ describe("system maintenance cron jobs on the due sweep", () => {
   });
 });
 
-describe("missed maintenance runs catch up once", () => {
+describe("missed runs catch up once", () => {
   const backupSchedule = "30 2 * * * America/Los_Angeles";
 
   async function sweep(
@@ -1868,25 +1869,113 @@ describe("missed maintenance runs catch up once", () => {
     expect(effect).toHaveBeenCalledTimes(1);
   });
 
-  it("does not catch up agent_turn jobs", async () => {
+  it.each(["agent_turn", "task", "no_agent"] as const)(
+    "finds only the latest slot a recurring %s schedule missed",
+    (action) => {
+      const job = buildTaskJob({
+        jobId: "morning-brief",
+        action,
+        schedule: backupSchedule,
+        lastRunAt: "2026-12-01T10:30:00.000Z",
+        nextRunAt: "2026-12-02T10:30:00.000Z",
+      });
+      expect(findMissedCronOccurrence(job, new Date("2026-12-11T06:00:00.000Z"))).toBe("2026-12-10T10:30:00.000Z");
+    },
+  );
+
+  it("finds a new schedule's first slot when the app was closed for it", () => {
+    const job = buildTaskJob({
+      jobId: "new-brief",
+      action: "agent_turn",
+      schedule: backupSchedule,
+      nextRunAt: "2026-12-10T10:30:00.000Z",
+    });
+    expect(findMissedCronOccurrence(job, new Date("2026-12-11T06:00:00.000Z"))).toBe("2026-12-10T10:30:00.000Z");
+  });
+
+  it("does not run a schedule for slots that passed before it was edited or switched back on", () => {
+    // Saving a schedule moves its next run into the future; the old last run stays.
+    const job = buildTaskJob({
+      jobId: "resumed-brief",
+      action: "agent_turn",
+      schedule: backupSchedule,
+      lastRunAt: "2026-12-01T10:30:00.000Z",
+      nextRunAt: "2026-12-11T10:30:00.000Z",
+    });
+    expect(findMissedCronOccurrence(job, new Date("2026-12-11T06:00:00.000Z"))).toBeUndefined();
+  });
+
+  it("does not chase slots that passed while a long run was still going", () => {
+    // Every 15 minutes, and the 10:00 run took until 10:32.
+    const job = buildTaskJob({
+      jobId: "slow-check",
+      action: "agent_turn",
+      schedule: "*/15 * * * * UTC",
+      lastRunAt: "2026-12-11T10:32:00.000Z",
+      nextRunAt: "2026-12-11T10:15:00.000Z",
+    });
+    expect(findMissedCronOccurrence(job, new Date("2026-12-11T10:36:00.000Z"))).toBeUndefined();
+  });
+
+  it("never runs a commitment follow-up late", () => {
+    const job = buildTaskJob({
+      jobId: "follow-up",
+      action: "agent_turn",
+      schedule: backupSchedule,
+      nextRunAt: "2026-12-10T10:30:00.000Z",
+      actionConfig: {
+        agentTurn: {
+          prompt: "Follow up",
+          commitment: { commitmentId: "c-1", revision: 1, materialSha256: "a".repeat(64) },
+        },
+      },
+    });
+    expect(findMissedCronOccurrence(job, new Date("2026-12-11T06:00:00.000Z"))).toBeUndefined();
+  });
+
+  it("runs a missed task schedule once, then waits for its next slot", async () => {
     const cronJobs = new FakeCronJobs();
     const cronRuns = new FakeCronRuns(cronJobs);
     cronJobs.upsert(
       buildTaskJob({
-        jobId: "agent-check",
-        action: "agent_turn",
+        jobId: "weekly-plan",
+        action: "task",
         schedule: backupSchedule,
         lastRunAt: "2026-12-01T10:30:00.000Z",
-        actionConfig: { agentTurn: { prompt: "Check" } },
+        nextRunAt: "2026-12-02T10:30:00.000Z",
       }),
     );
     await sweep(
       cronJobs,
       cronRuns,
       vi.fn(async () => {}),
-      ["2026-12-11T06:00:00.000Z"],
+      ["2026-12-11T06:00:00.000Z", "2026-12-11T06:01:00.000Z", "2026-12-11T06:10:00.000Z"],
     );
-    expect(cronRuns.list()).toEqual([]);
+    expect(cronRuns.list()).toMatchObject([{ jobId: "weekly-plan", scheduledFor: "2026-12-10T10:30:00.000Z" }]);
+    expect(cronJobs.get("weekly-plan")?.nextRunAt).toBe("2026-12-11T10:30:00.000Z");
+  });
+
+  it("does not guess when a recurring schedule has no recorded next run", () => {
+    const job = buildTaskJob({
+      jobId: "old-brief",
+      action: "agent_turn",
+      schedule: backupSchedule,
+      lastRunAt: "2026-12-01T10:30:00.000Z",
+    });
+    expect(findMissedCronOccurrence(job, new Date("2026-12-11T06:00:00.000Z"))).toBeUndefined();
+  });
+
+  it("does not catch up built-in jobs that only report on the current moment", () => {
+    for (const action of ["watchdog", "cost_report", "curator", "memory_consolidation"] as const) {
+      const job = buildTaskJob({
+        jobId: action,
+        action,
+        schedule: backupSchedule,
+        lastRunAt: "2026-12-01T10:30:00.000Z",
+        nextRunAt: "2026-12-02T10:30:00.000Z",
+      });
+      expect(findMissedCronOccurrence(job, new Date("2026-12-11T06:00:00.000Z"))).toBeUndefined();
+    }
   });
 
   it("does not catch up a never-run job", async () => {

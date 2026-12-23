@@ -193,6 +193,24 @@ describe("automatic background dispatch budget", () => {
     expect(work).not.toHaveBeenCalled();
   });
 
+  it("reserves at the long-prompt price when the prompt may pass the model's limit", () => {
+    const base = dispatch("long-prompt");
+    const estimate = (requestInputBytes: number) =>
+      estimateAutomaticDispatchUsd({
+        ...base,
+        requestInputBytes,
+        route: {
+          ...base.route,
+          providerId: "anthropic",
+          modelId: "claude-haiku-5-5",
+          configuredContextWindowTokens: 1_000_000,
+          pricing: { inputRateUsdPerMillion: 0.1, outputRateUsdPerMillion: 0.5 },
+        },
+      });
+    expect(estimate(98_976)).toBeCloseTo((100_000 * 0.1 + 1000 * 0.5) / 1_000_000, 10);
+    expect(estimate(198_976)).toBeCloseTo((200_000 * 0.5 + 1000 * 2.5) / 1_000_000, 10);
+  });
+
   it("keeps the refusal as the reported error and reports a failed record as a diagnostic", async () => {
     const f = fixture();
     const unpriced = dispatch("subscription");

@@ -253,47 +253,78 @@ const shellRecord = () => ({
   riskLevel: "danger" as const,
   preview: { command: "pnpm test" },
 });
-it("shows shell decision controls before their code loads and opens the exact review on the first click", async () => {
+const settleCode = () =>
+  act(async () => {
+    await Promise.all([...bodyLoads]);
+  });
+it("approves a danger action in one click once the exact action is on the card", async () => {
   record = shellRecord();
+  api.fetchApproval.mockResolvedValue(record);
   await act(async () => renderDirect({ inlineDangerReview: true }));
-  expect(button("Review danger approval")).toBeDefined();
+  await settleCode();
+  await vi.waitFor(() => expect(button("Approve once")).toBeDefined());
+  expect(host.querySelector('section[aria-label="Exact approval review"]')?.textContent).toContain("pnpm test");
+  expect(button("Review danger approval")).toBeUndefined();
   expect(button("Deny")).toBeDefined();
-  expect(loader.load).not.toHaveBeenCalled();
+  await act(async () => button("Approve once").click());
+  await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});
+it("unfolds what a danger action would write before offering one click", async () => {
+  record = {
+    ...shellRecord(),
+    kind: "fs.write",
+    preview: { reviewKind: "content.operation", path: "notes.txt", newContent: "the exact new text" },
+  };
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await settleCode();
+  await vi.waitFor(() => expect(button("Approve once")).toBeDefined());
+  const change = [...host.querySelectorAll("details")].find((item) => item.textContent?.includes("the exact new text"));
+  expect(change?.open).toBe(true);
+});
+it("asks for a review again when the action changes while its card is open", async () => {
+  record = shellRecord();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await settleCode();
+  await vi.waitFor(() => expect(button("Approve once")).toBeDefined());
+  record = { ...record, preview: { command: "pnpm deploy" } };
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  expect(button("Approve once")).toBeUndefined();
   await act(async () => button("Review danger approval").click());
-  await act(async () => {
-    await Promise.all([...bodyLoads]);
-  });
-  await vi.waitFor(() =>
-    expect(host.querySelector('section[aria-label="Exact approval review"]:not([hidden])')).toBeTruthy(),
-  );
-  expect(host.textContent).toContain("pnpm test");
-  expect(api.resolveApproval).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("pnpm deploy");
+  expect(button("Approve once")).toBeDefined();
 });
-it("does not replay a deferred denial when the conversation changes during the import", async () => {
-  record = shellRecord();
-  const delayed = deferCode();
+it("keeps one click when only the background explanation arrives", async () => {
+  record = { ...shellRecord(), explanationStatus: "pending" };
   await act(async () => renderDirect({ inlineDangerReview: true }));
-  await act(async () => button("Deny").click());
-  await act(async () => renderDirect({ sessionId: "session-b", inlineDangerReview: true }));
-  await act(async () => {
-    delayed.resolve(undefined);
-    await Promise.all([...bodyLoads]);
-  });
-  expect(api.resolveApproval).not.toHaveBeenCalled();
+  await settleCode();
+  await vi.waitFor(() => expect(button("Approve once")).toBeDefined());
+  record = {
+    ...record,
+    explanationStatus: "completed",
+    explanation: { summary: "Runs tests", riskExplanation: "Low", generatedAt: "2026-10-01T00:00:05Z" },
+  };
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  expect(button("Approve once")).toBeDefined();
+  expect(button("Review danger approval")).toBeUndefined();
 });
-it("rechecks the exact shell approval and dispatches a deferred denial once", async () => {
-  record = shellRecord();
+it("asks for a review when the content is too long to show", async () => {
+  record = {
+    ...shellRecord(),
+    kind: "fs.write",
+    preview: { reviewKind: "content.operation", path: "big.txt", contentOmitted: true, summary: "Too long." },
+  };
   await act(async () => renderDirect({ inlineDangerReview: true }));
-  const deny = button("Deny");
-  await act(async () => {
-    deny.click();
-    deny.click();
-  });
-  await act(async () => {
-    await Promise.all([...bodyLoads]);
-  });
-  await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "reject"));
-  expect(api.fetchApproval).toHaveBeenCalled();
+  await settleCode();
+  await vi.waitFor(() => expect(button("Review danger approval")).toBeDefined());
+  expect(button("Approve once")).toBeUndefined();
+});
+it("keeps the typed confirmation for a nuclear action", async () => {
+  record = { ...shellRecord(), riskLevel: "nuclear" };
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await settleCode();
+  await vi.waitFor(() => expect(button("Review nuclear approval")).toBeDefined());
+  expect(button("Approve once")).toBeUndefined();
 });
 it.each([{}, { outsideRootWrite: {} }, { outsideRootWrite: { kind: "outside_root_write", candidates: [] } }])(
   "keeps ordinary and malformed grant previews cold while ordinary decisions remain available %j",

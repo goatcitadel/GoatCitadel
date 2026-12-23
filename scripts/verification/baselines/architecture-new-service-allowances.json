@@ -3565,6 +3565,22 @@
       "evidence": "recommended-skill-catalog.test.ts covers the shipped inventory and invalid manifest boundaries.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-past-conversation-cue.ts",
+      "planStep": "C0",
+      "reason": "Pure text check that decides whether a Chat turn is offered past-chat search.",
+      "evidence": "chat-past-conversation-cue.test.ts covers matches and near misses. chat-turn-agent-runner.tool-budget.test.ts covers the offered tools.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-compaction-thresholds.ts",
+      "planStep": "C0",
+      "reason": "Pure arithmetic that scales the Chat summary thresholds to the model's context window.",
+      "evidence": "chat-message-history-service.hysteresis.test.ts covers unknown, small and large windows.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
     }
   ]
 }

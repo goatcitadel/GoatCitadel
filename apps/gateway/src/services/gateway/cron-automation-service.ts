@@ -2381,26 +2381,45 @@ export const CRON_CATCH_UP_ACTIONS: ReadonlySet<CronJobRecord["action"]> = new S
   "update_review",
 ]);
 
+/** Recurring work the operator set up. Also one catch-up run, but only for slots that passed since the schedule was last saved. */
+const CRON_OPERATOR_CATCH_UP_ACTIONS: ReadonlySet<CronJobRecord["action"]> = new Set([
+  "agent_turn",
+  "task",
+  "no_agent",
+]);
+
 const CRON_CATCH_UP_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 const CRON_DUE_WINDOW_MS = 5 * 60_000;
 
+/** Slots after this instant may be caught up. NaN when the job does not catch up or has no recorded next run. */
+function operatorCatchUpFloorMs(job: CronJobRecord, lastRunMs: number): number {
+  if (!CRON_OPERATOR_CATCH_UP_ACTIONS.has(job.action) || !job.nextRunAt) return Number.NaN;
+  // The recorded next run is itself the first slot that can have been missed.
+  const beforeNextRunMs = Date.parse(job.nextRunAt) - 1;
+  return Number.isFinite(lastRunMs) ? Math.max(beforeNextRunMs, lastRunMs) : beforeNextRunMs;
+}
+
 /**
- * The latest scheduled occurrence a maintenance job missed: after its last run, within the lookback, and not the window
- * that is open now (the ordinary due check owns that). A job that never ran waits for its first window.
+ * The latest scheduled occurrence a job missed: after its last run, within the lookback, and not the window that is
+ * open now (the ordinary due check owns that). A maintenance job that never ran waits for its first window.
+ *
+ * Operator schedules also start from the recorded next run. Creating, editing or switching on a schedule moves that
+ * into the future, so doing so never runs a slot that had already passed. Commitment follow-ups never run late.
  */
 export function findMissedCronOccurrence(
   job: CronJobRecord,
   now: Date,
   lookbackMs = CRON_CATCH_UP_LOOKBACK_MS,
 ): string | undefined {
-  if (!CRON_CATCH_UP_ACTIONS.has(job.action)) return undefined;
-  if (job.actionConfig?.agentTurn?.oneShot || job.actionConfig?.agentTurn?.eventWake) return undefined;
+  const agentTurn = job.actionConfig?.agentTurn;
+  if (agentTurn?.oneShot || agentTurn?.eventWake || agentTurn?.commitment) return undefined;
   const lastRunMs = job.lastRunAt ? Date.parse(job.lastRunAt) : Number.NaN;
-  if (!Number.isFinite(lastRunMs)) return undefined;
+  const afterMs = CRON_CATCH_UP_ACTIONS.has(job.action) ? lastRunMs : operatorCatchUpFloorMs(job, lastRunMs);
+  if (!Number.isFinite(afterMs)) return undefined;
   const parsed = parseSimpleCronSchedule(job.schedule);
   // Every-minute schedules have no window to miss.
   if (!parsed || parsed.wildcardMinute || parsed.minute === undefined) return undefined;
-  const floorMs = Math.max(lastRunMs, now.getTime() - lookbackMs);
+  const floorMs = Math.max(afterMs, now.getTime() - lookbackMs);
   // Time zone offsets are whole quarter hours, so a window start in any zone falls on a UTC minute that matches the
   // schedule's minute modulo 15. Step back one quarter hour at a time from the latest such minute.
   const stepMs = 15 * 60_000;
@@ -2413,7 +2432,8 @@ export function findMissedCronOccurrence(
     if (getZonedDateParts(candidate, parsed.timeZone ?? "UTC").minute !== parsed.minute) continue;
     if (!doesCronScheduleMatch(parsed, candidate)) continue;
     // A run earlier in the same window (a catch-up before the scheduled time, or Run now) already covered it.
-    return cronRunWindowKey(parsed, candidate) === cronRunWindowKey(parsed, new Date(lastRunMs))
+    return Number.isFinite(lastRunMs) &&
+      cronRunWindowKey(parsed, candidate) === cronRunWindowKey(parsed, new Date(lastRunMs))
       ? undefined
       : candidate.toISOString();
   }

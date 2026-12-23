@@ -1,6 +1,7 @@
 import { ConflictError, type ModelUsageEventRecord } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { LlmDispatchGuard, LlmDispatchGuardInput, LlmDispatchRoute } from "./llm-dispatch-guard.js";
+import { resolveLongPromptRates } from "./llm-pricing.js";
 
 export const DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD = 0.25;
 const SETTING_PREFIX = "automatic_background_budget_v1:";
@@ -274,5 +275,10 @@ export function estimateAutomaticDispatchUsd({
       "Automatic background work needs a priced model with known token limits.",
     );
   }
-  return (inputTokens * inputRate + effectiveOutputTokenCap * outputRate) / 1_000_000;
+  const longPrompt = resolveLongPromptRates(route.providerId, route.modelId, inputTokens);
+  return (
+    (inputTokens * Math.max(inputRate, longPrompt?.inputUsdPerMillion ?? 0) +
+      effectiveOutputTokenCap * Math.max(outputRate, longPrompt?.outputUsdPerMillion ?? 0)) /
+    1_000_000
+  );
 }
