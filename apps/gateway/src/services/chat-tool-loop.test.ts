@@ -2,10 +2,10 @@ import { randomUUID } from "node:crypto";
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
 import { describe, expect, it } from "vitest";
 import {
-  countNewToolResults,
   createLoopGuardTrace,
   detectToolLoopRisk,
   initializeToolLoopGuardState,
+  listNewToolResults,
   normalizeFailureSignature,
   rememberToolLoopHistory,
 } from "./chat-tool-loop.js";
@@ -330,13 +330,13 @@ describe("chat-tool-loop", () => {
   });
 });
 
-describe("countNewToolResults", () => {
+describe("listNewToolResults", () => {
   const readOnly = new Set(["memory.read"]);
   const count = (...runs: Parameters<typeof toolRun>[0][]): number =>
-    countNewToolResults(
+    listNewToolResults(
       runs.map((run) => toolRun({ ...run, status: "executed" })),
       readOnly,
-    );
+    ).length;
 
   it("does not count the same finding again from another lookup", () => {
     expect(

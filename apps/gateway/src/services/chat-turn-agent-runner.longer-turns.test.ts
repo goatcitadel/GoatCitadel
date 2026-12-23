@@ -11,6 +11,7 @@ import { isChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
 import { ORDINARY_TURN_EXTENSION } from "./chat-agent-budget.js";
 import { ChatTurnAgentRunner, type ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { createMockStorage, createToolCatalog } from "./chat-turn-agent-runner-test-fixtures.js";
+import { initializeToolLoopGuardState } from "./chat-tool-loop.js";
 import { TURN_FINAL_ANSWER_RESERVE_MS } from "./chat-turn-progress-clock.js";
 
 const CONTENT = "Compare my saved notes about the coast, the hills and the river, then summarise them.";
@@ -79,6 +80,9 @@ function harness(
     toolName?: string;
     sameResult?: boolean;
     modelMs?: number;
+    onAccess?: () => void;
+    toolResult?: Record<string, unknown>;
+    loopDetection?: boolean;
     closing?: () => ChatCompletionResponse;
   } = {},
 ) {
@@ -106,7 +110,7 @@ function harness(
       ...(options.result === false
         ? {}
         : {
-            result: {
+            result: options.toolResult ?? {
               results: [{ title: `Note ${finding}`, snippet: `Finding number ${finding}. ${options.snippet ?? ""}` }],
             },
           }),
@@ -122,7 +126,13 @@ function harness(
     listToolCatalog: () => createToolCatalog(["memory.search", "memory.read"]),
     createChatCompletion: createChatCompletion as never,
     invokeTool,
-    inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
+    inspectToolAccess: async () => {
+      options.onAccess?.();
+      return { allowed: true, requiresApproval: false, reasonCodes: [] };
+    },
+    ...(options.loopDetection === false
+      ? { toolLoopDetection: { ...initializeToolLoopGuardState().config, enabled: false } }
+      : {}),
     ...(options.contextWindow ? { getModelContextWindow: () => options.contextWindow } : {}),
   });
   return { runner, createChatCompletion, invokeTool };
@@ -231,14 +241,39 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     expect(result.turnTrace.failure?.failureClass).toBe("tool_loop_guard");
   });
 
-  it("starts no batch of reads once only the answer time is left", async () => {
+  it("does not count the same finished helper again as progress", async () => {
+    const { runner, invokeTool } = harness(Infinity, {
+      toolResult: { status: "completed", content: "same" },
+      loopDetection: false,
+    });
+    const result = await runner.run(turnInput());
+    expect(invokeTool.mock.calls.length).toBeLessThanOrEqual(21);
+    expect(result.turnTrace.failure?.failureClass).toBe("tool_loop_guard");
+  });
+
+  it.each([
+    ["the model call", 0],
+    ["the access check", 100_000],
+  ])("starts no batch of reads once %s used up the gathering time", async (_name, accessMs) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const startedAt = Date.now();
     const { runner, invokeTool, createChatCompletion } = harness(Infinity, {
       callsPerStep: 3,
       toolName: "memory_read",
       modelMs: 100_000,
+      // One slow check that begins just before the cut-off and ends after it.
+      onAccess: () => {
+        if (createChatCompletion.mock.calls.length === 0) return;
+        const elapsed = Date.now() - startedAt;
+        if (accessMs > 0 && elapsed < lastStartMs() && elapsed + accessMs >= lastStartMs()) {
+          vi.setSystemTime(Date.now() + accessMs);
+        }
+      },
     });
+    const lastStartMs = (): number =>
+      ORDINARY_TURN_EXTENSION.totalBudgetMs -
+      createChatCompletion.mock.calls[0]![0].timeoutMs! -
+      TURN_FINAL_ANSWER_RESERVE_MS;
     const starts: number[] = [];
     const invoke = invokeTool.getMockImplementation()!;
     invokeTool.mockImplementation(async () => {
@@ -248,10 +283,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     const result = await runner.run(turnInput({ webMode: "deep" }));
     expect(result.turnTrace.failure?.failureClass).toBe("turn_budget_exceeded");
     expect(starts.length).toBeGreaterThan(5);
-    const completionTimeoutMs = createChatCompletion.mock.calls[0]![0].timeoutMs!;
-    expect(Math.max(...starts)).toBeLessThan(
-      ORDINARY_TURN_EXTENSION.totalBudgetMs - completionTimeoutMs - TURN_FINAL_ANSWER_RESERVE_MS,
-    );
+    expect(Math.max(...starts)).toBeLessThan(lastStartMs());
   });
 
   it.each<[string, () => ChatCompletionResponse]>([

@@ -354,10 +354,10 @@ import {
   shouldUseStrictBlockerTemplate,
 } from "./improvement-tune-reads.js";
 import {
-  countNewToolResults,
   createLoopGuardTrace,
   detectToolLoopRisk,
   initializeToolLoopGuardState,
+  listNewToolResults,
   normalizeFailureSignature,
   rememberToolLoopHistory,
 } from "./chat-tool-loop.js";
@@ -3217,7 +3217,7 @@ export class ChatTurnAgentRunner {
         clock: progressClock,
         deadline: turnBudgetDeadline,
         windowMs: executionBudget.turnBudgetMs,
-        productiveToolRuns: countNewToolResults(toolRuns, listReadOnlyBuiltinToolNames()),
+        productiveToolRuns: listNewToolResults(toolRuns, listReadOnlyBuiltinToolNames()).length,
         now: Date.now(),
       }));
     };
@@ -5836,8 +5836,6 @@ export class ChatTurnAgentRunner {
                 call.toolName !== "browser.search" ||
                 !findReusableBrowserSearchEvidence(toolRuns, call.args.query, !intents.presentationArtifact),
             ) &&
-            // Past a total, the serial loop below stops the turn; a first batch may still run, as a first call may.
-            !(toolRuns.length > 0 && reachedTurnCeiling()) &&
             // Mirror the serial path's wall-clock gate before starting ANY
             // work: with the turn budget effectively spent, fall back to the
             // serial loop so its budget-exceeded handling runs unchanged.
@@ -5860,8 +5858,11 @@ export class ChatTurnAgentRunner {
             // Frozen snapshot: parallel siblings deliberately do not see each
             // other's results (pinned by the serial-parity tests).
             const priorToolRunsSnapshot = [...toolRuns];
+            // Checked after the waits above, which take time too. Past a total nothing starts here, and the serial loop
+            // below stops the turn. A first batch may still run, as a first call may.
+            const callsToStart = toolRuns.length > 0 && reachedTurnCeiling() ? [] : toolCalls;
             await Promise.all(
-              toolCalls.map(async (parallelToolCall) => {
+              callsToStart.map(async (parallelToolCall) => {
                 try {
                   const executed = await this.executeToolCall({
                     input,
@@ -12388,10 +12389,11 @@ function captureCoworkContinuationProgress(input: {
   toolRuns: ChatToolRunRecord[];
 }): CoworkContinuationProgressSnapshot {
   const localBusinessProgress = collectCoworkLocalBusinessProgress(input.toolRuns);
+  const newResults = listNewToolResults(input.toolRuns, listReadOnlyBuiltinToolNames());
   return {
-    toolResultCount: countNewToolResults(input.toolRuns, listReadOnlyBuiltinToolNames()),
+    toolResultCount: newResults.length,
     sourceUrls: collectCoworkContinuationSourceUrls(input.toolRuns, input.citations),
-    childCompletionCount: countCoworkChildCompletions(input.toolRuns),
+    childCompletionCount: countCoworkChildCompletions(newResults),
     missingRequiredEvidenceCount: listMissingPromptLabRequiredToolEvidence(input.promptLabContract, input.toolRuns)
       .length,
     localBusinessResearchExpected: input.localBusinessResearchExpected,

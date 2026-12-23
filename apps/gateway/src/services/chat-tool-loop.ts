@@ -272,20 +272,24 @@ const LOOKUP_TOOLS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * How many tool calls returned something the turn did not have yet. A read that returns what an earlier read already
+ * The tool calls that returned something the turn did not have yet. A read that returns what an earlier read already
  * returned is not new, even with other arguments. Any other tool is compared with its arguments too, because two
  * different actions can both answer with just "ok".
  */
-export function countNewToolResults(
+export function listNewToolResults(
   toolRuns: readonly ChatToolRunRecord[],
   readOnlyTools: ReadonlySet<string>,
-): number {
+): ChatToolRunRecord[] {
   const isLookup = (toolName: string): boolean => readOnlyTools.has(toolName) || LOOKUP_TOOLS.has(toolName);
-  return new Set(
+  const byResult = new Map(
     toolRuns
       .filter(hasConcreteToolResult)
-      .map((run) => stableStringify([run.toolName, isLookup(run.toolName) ? null : (run.args ?? {}), run.result])),
-  ).size;
+      .map((run) => [
+        stableStringify([run.toolName, isLookup(run.toolName) ? null : (run.args ?? {}), run.result]),
+        run,
+      ]),
+  );
+  return [...byResult.values()];
 }
 
 export function hasConcreteToolResult(run: ChatToolRunRecord): boolean {
