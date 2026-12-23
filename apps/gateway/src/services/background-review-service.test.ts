@@ -8,6 +8,7 @@ import {
   type BackgroundReviewServiceDeps,
   type BackgroundReviewTurnInput,
 } from "./background-review-service.js";
+import { fitLearningTurn } from "./learning-turn-text.js";
 
 function modelResponse(content: string): ChatCompletionResponse {
   return { choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }] };
@@ -165,6 +166,25 @@ describe("BackgroundReviewService evidence-only contract", () => {
     expect(prompt).toContain("draftMarkdown");
     expect(prompt).toContain("no Markdown or commands");
   });
+
+  it("says an answer was shortened, so a missing step or outcome is not guessed", async () => {
+    const harness = createHarness([
+      modelResponse(factsPayload([])),
+      modelResponse(JSON.stringify({ shouldAuthor: false })),
+    ]);
+    const turn = fitLearningTurn({ userText: "Show me the review flow.", assistantText: "step ".repeat(1000) }, 600)!;
+    await harness.service.extractTurnMemoryFacts(turn.userText, turn.assistantText);
+    await harness.service.suggestTurnSkill(turn.userText, turn.assistantText);
+
+    const [memory, skill] = harness.createChatCompletion.mock.calls.map(([request]) => request.messages);
+    const marker = "[… middle of this message left out …]";
+    for (const messages of [memory, skill]) {
+      expect(messages?.[0]?.content).toContain(`"${marker}" marks where an answer was shortened`);
+      expect(messages?.[1]?.content).toContain(marker);
+    }
+    expect(skill?.[0]?.content).toContain("set shouldAuthor=false when the missing part could hold a step");
+  });
+
   it("admits a validated draft but refuses partial or unsafe draft instructions", async () => {
     const draftMarkdown = [
       "---",

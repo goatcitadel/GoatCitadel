@@ -3,24 +3,24 @@ interface LearningTurnText {
   assistantText: string;
 }
 
-const LEFT_OUT = "\n[… middle of this message left out …]\n";
-/** Room kept for the answer when both sides are long. What the user said matters more, so it gets the rest. */
-const ANSWER_SHARE = 0.25;
+/** Stands where the middle of an answer was cut; the review prompts explain it to the model. */
+export const LEFT_OUT_MARKER = "[… middle of this message left out …]";
+const LEFT_OUT = `\n${LEFT_OUT_MARKER}\n`;
 
 /**
- * Shortens one turn to a review's size limit, so a long answer or a pasted text does not keep the turn from being
- * learned from. A shortened message keeps its start and end.
+ * Fits one turn to a review's size limit by shortening the answer to its start and end, so a long answer does not keep
+ * the turn from being learned from. What the user said is never cut, because a correction could be in the part left
+ * out; undefined means it does not fit whole.
  */
-export function fitLearningTurn({ userText, assistantText }: LearningTurnText, maxChars: number): LearningTurnText {
-  if (userText.length + assistantText.length <= maxChars) return { userText, assistantText };
-  const answerRoom = Math.min(assistantText.length, Math.floor(maxChars * ANSWER_SHARE));
-  const user = shorten(userText, maxChars - answerRoom);
-  return { userText: user, assistantText: shorten(assistantText, maxChars - user.length) };
-}
-
-function shorten(text: string, maxChars: number): string {
-  if (text.length <= maxChars) return text;
-  const room = Math.max(0, maxChars - LEFT_OUT.length);
-  const end = Math.floor(room / 2);
-  return `${text.slice(0, room - end)}${LEFT_OUT}${text.slice(text.length - end)}`;
+export function fitLearningTurn(
+  { userText, assistantText }: LearningTurnText,
+  maxChars: number,
+): LearningTurnText | undefined {
+  const room = maxChars - userText.length;
+  if (assistantText.length <= room) return { userText, assistantText };
+  const kept = room - LEFT_OUT.length;
+  if (kept < 0) return undefined;
+  const end = Math.floor(kept / 2);
+  const answer = `${assistantText.slice(0, kept - end)}${LEFT_OUT}${assistantText.slice(assistantText.length - end)}`;
+  return { userText, assistantText: answer };
 }

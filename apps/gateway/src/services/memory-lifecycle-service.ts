@@ -1223,22 +1223,30 @@ export class MemoryLifecycleService {
     return { previous: await this.requireMemoryLearning(learningId), next };
   }
 
-  public async forgetMemoryLearning(learningId: string, actorId = "operator"): Promise<MemoryLearningRecord> {
+  public async forgetMemoryLearning(
+    learningId: string,
+    actorId = "operator",
+    expectedSourceHash?: string,
+  ): Promise<MemoryLearningRecord> {
     await this.ensureLearningSchema();
     const current = await this.requireMemoryLearning(learningId);
     if (current.status === "forgotten") {
       return current;
     }
+    const changed = () => new ConflictError({ message: "This lesson changed. Refresh to see its current words." });
+    if (expectedSourceHash && current.sourceHash !== expectedSourceHash) throw changed();
     const now = new Date().toISOString();
-    await this.deps.admin.gatewaySql
+    // The status read above still has to hold, or a lesson reworded meanwhile would be reported as forgotten.
+    const forgotten = await this.deps.admin.gatewaySql
       .prepare(
         `
       UPDATE memory_learnings
       SET status = 'forgotten', updated_at = @updatedAt
-      WHERE learning_id = @learningId
+      WHERE learning_id = @learningId AND status = @status
     `,
       )
-      .run({ learningId, updatedAt: now });
+      .run({ learningId, status: current.status, updatedAt: now });
+    if (forgotten.changes !== 1) throw changed();
     await this.publishMemorySignal("system", "memory", {
       type: "memory_learning_forgotten",
       learningId,

@@ -415,6 +415,46 @@ describe("shared API wrappers", () => {
       "/api/v1/memory/trace-candidates",
       { method: "POST", body: JSON.stringify({ proposedInsight: "Review this." }) },
     );
+    await expectCall(
+      memory.fetchTrustedMemoryLearnings("workspace 1"),
+      "/api/v1/memory/learnings?workspaceId=workspace+1&status=trusted",
+    );
+    await expectCall(
+      memory.fetchTrustedMemoryLearnings("workspace 1", 500),
+      "/api/v1/memory/learnings?workspaceId=workspace+1&status=trusted&limit=500",
+    );
+    const lesson = {
+      learningId: "lesson/1",
+      workspaceId: "workspace 1",
+      key: "trace.preference.1",
+      type: "operator_preference" as const,
+      insight: "Use npm.",
+      confidence: 0.9,
+      sourceHash: "c".repeat(64),
+      sourceRefs: [{ sourceType: "session" as const, sourceRef: "s1" }],
+      fileRefs: [{ path: "package.json", contentHash: "d" }],
+    };
+    await expectCall(
+      memory.rewordMemoryLearning(lesson, "Use pnpm."),
+      "/api/v1/memory/learnings/lesson%2F1/supersede",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          workspaceId: "workspace 1",
+          key: lesson.key,
+          type: lesson.type,
+          insight: "Use pnpm.",
+          confidence: 0.9,
+          sourceRefs: lesson.sourceRefs,
+          fileRefs: lesson.fileRefs,
+          correctionTarget: { sourceRef: "lesson/1", expectedSourceHash: lesson.sourceHash },
+        }),
+      },
+    );
+    await expectCall(memory.forgetMemoryLearning(lesson), "/api/v1/memory/learnings/lesson%2F1/forget", {
+      method: "POST",
+      body: JSON.stringify({ expectedSourceHash: lesson.sourceHash }),
+    });
     const review = { workspaceId: "workspace 1", expectedReviewHash: "b".repeat(64) };
     await expectCall(
       memory.promoteTraceMemoryCandidate("trace/1", review),
