@@ -183,7 +183,7 @@ describe("Settings page anatomy (ST-N01, ST-N02, ST-N05, ST-N18)", () => {
     await render("/settings/general?shell=cockpit");
     const search = container.querySelector<HTMLInputElement>('input[type="search"]')!;
     await fill(search, "no-such-setting");
-    expect(container.textContent).toContain("No matching settings");
+    expect(container.textContent).toContain("Nothing matches “no-such-setting”.");
     await act(async () => {
       window.history.pushState(null, "", "/settings/general?shell=cockpit#work-personality");
       window.dispatchEvent(new PopStateEvent("popstate"));
@@ -206,6 +206,36 @@ describe("Settings page anatomy (ST-N01, ST-N02, ST-N05, ST-N18)", () => {
     expect(heading).not.toBeNull();
     expect(heading.className).toContain("text-lg");
     expect(heading.className).toContain("font-display");
+  });
+  it.each([
+    ["dark mode", "Appearance", "/settings/general#appearance"],
+    ["change model", "Choose default model", "/settings/models#providers"],
+    ["allow without asking", "Approval prompts", "/settings/safety#approval-mode"],
+    ["image generation", "Image generation in Chat", "/settings/advanced#feature-switch-chat-image-generation"],
+  ])("finds %s in Settings as %s", async (query, label, href) => {
+    await render();
+    await fill(container.querySelector('input[type="search"]')!, query);
+    const found = [...container.querySelectorAll('section[aria-label="In Settings search results"] a')].slice(0, 2);
+    const link = found.find((item) => item.textContent?.startsWith(label));
+    expect(link?.getAttribute("href")).toBe(href);
+    expect(link?.textContent).toContain("Settings › ");
+  });
+  it.each([
+    ["telegram", ["Add Telegram"]],
+    ["backup", ["Back up now", "Restore a backup"]],
+  ])("shows what %s finds outside Settings under Elsewhere", async (query, expected) => {
+    await render();
+    await fill(container.querySelector('input[type="search"]')!, query);
+    expect(container.textContent).toContain(`No setting matches “${query}”.`);
+    expect(container.querySelector('section[aria-label="In Settings search results"]')).toBeNull();
+    const found = [...container.querySelectorAll('section[aria-label="Elsewhere search results"] a')];
+    expect(found.map((link) => link.querySelector("span span")?.textContent)).toEqual(expected);
+  });
+  it("finds nothing for two words that belong to different things", async () => {
+    await render();
+    await fill(container.querySelector('input[type="search"]')!, "telegram budget");
+    expect(container.querySelector('section[aria-label$="search results"]')).toBeNull();
+    expect(container.textContent).toContain("Nothing matches “telegram budget”.");
   });
   it("renders no section tablist on a page with one section", async () => {
     await render("/settings/access");
@@ -263,7 +293,7 @@ describe("Settings section tabs", () => {
     await vi.waitFor(() => expect(document.querySelector("[cmdk-input]")).not.toBeNull());
     await fill(document.querySelector<HTMLInputElement>("[cmdk-input]")!, label);
     const hit = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find((item) =>
-      item.textContent?.startsWith(`Settings · ${label}`),
+      item.textContent?.startsWith(label),
     );
     await act(async () => hit!.click());
     expect(search.value).toBe("");
@@ -299,7 +329,7 @@ describe("Settings section tabs", () => {
     await vi.waitFor(() => expect(document.querySelector("[cmdk-input]")).not.toBeNull());
     await fill(document.querySelector<HTMLInputElement>("[cmdk-input]")!, "Browser errands");
     const hit = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find((item) =>
-      item.textContent?.startsWith("Settings · Browser errands"),
+      item.textContent?.startsWith("Browser errands"),
     );
     await act(async () => hit!.click());
     await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 50))));

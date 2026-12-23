@@ -1085,6 +1085,45 @@ describe("prepareAgentChatTurn personality overlay", () => {
     expect(vi.mocked(harness.host.buildLlmMessagesFromBranchPath).mock.calls[0]?.[1]).toEqual(["turn-prior"]);
   });
 
+  it.each([
+    ["a channel message", {}],
+    ["a retry", { branchKind: "retry" as const, parentTurnId: "turn-prior" }],
+  ])("keeps the conversation for %s that only looks like a web lookup", async (_case, options) => {
+    const harness = createHost("chat", { toolAutonomy: "safe_auto" });
+    const priorUser = {
+      messageId: "user-prior",
+      sessionId: "session-1",
+      role: "user",
+      actorType: "user",
+      actorId: "operator",
+      content: "Let's ship on Friday",
+      timestamp: "2026-05-04T00:00:00.000Z",
+    } as ChatMessageRecord;
+    vi.mocked(harness.host.loadChatTurnSessionState).mockResolvedValue({
+      activeLeafTurnId: "turn-prior",
+      traces: [],
+      tracesById: new Map([
+        ["turn-prior", { turnId: "turn-prior", sessionId: "session-1", userMessageId: "user-prior" }],
+      ]),
+      messages: [],
+      messagesById: new Map([["user-prior", priorUser]]),
+      childrenByTurnId: new Map(),
+      turnLineageById: new Map([["turn-prior", { turnId: "turn-prior" }]]),
+    } as never);
+
+    const prepared = await prepareAgentChatTurn(
+      harness.host,
+      "session-1",
+      { content: "What did we decide today?" },
+      options,
+    );
+
+    expect(prepared.normalized.normalizationProfile).toBe("live");
+    expect(prepared.conversationMessages.map((message) => message.messageId)).toContain("user-prior");
+    expect(harness.host.resolveThreadKnowledgeContext).toHaveBeenCalled();
+    expect(harness.readGuidance()).not.toContain("quick web answer");
+  });
+
   it("gives a Plan first coding-shaped turn on a local provider the standard profile, and keeps sustained coding otherwise", async () => {
     const content = "Implement a sorting module in sorter.ts and run tests";
     const planFirst = createHost("chat", { planningMode: "advisory", providerId: "ollama", toolAutonomy: "safe_auto" });

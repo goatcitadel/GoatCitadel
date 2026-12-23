@@ -131,6 +131,36 @@ describe("resolveSkillActivation", () => {
     expect(backend.selected).toEqual([]);
   });
 
+  it.each([
+    ["Give me an explanation of tides.", "plan"],
+    ["Which laptops are good value?", "ops"],
+    ["Is there water on that planet?", "plan"],
+    ["I love devops podcasts.", "ops"],
+    ["Write a PRD for the launch.", "pr"],
+    ["Is this pred right?", "pr"],
+    ["Pick a card.", "car"],
+  ])("does not match a trigger inside another word: %s", (text, keyword) => {
+    expect(resolveSkillActivation({ text }, [skill("s", [], [keyword])]).selected).toEqual([]);
+  });
+
+  it.each([
+    ["Help with planning a trip.", "plan"],
+    ["Compare both plans.", "plan"],
+    ["I am refactoring this.", "refactor"],
+    ["She fixed the bugs, then released it.", "fix"],
+    ["Is it released yet?", "release"],
+    ["Check the anti-slop rules.", "anti-slop"],
+    ["Is this C++ okay?", "c++"],
+    ["Review both PRs.", "pr"],
+    ["배포를 도와줘", "배포"],
+    ["请帮我制定旅行计划吧", "旅行计划"],
+    ["GitHubのPRを確認して", "github"],
+    ["GitHubのPRを確認して", "pr"],
+    ["请检查PR和release。", "release"],
+  ])("still matches ordinary word endings and other scripts: %s", (text, keyword) => {
+    expect(resolveSkillActivation({ text }, [skill("s", [], [keyword])]).selected).toHaveLength(1);
+  });
+
   it("treats a $skillId mention as an explicit activation", () => {
     const impeccable = { ...skill("impeccable"), skillId: "bundled:impeccable" };
 

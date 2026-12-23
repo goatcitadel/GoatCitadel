@@ -2,8 +2,13 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import type { TraceMemoryCandidateRecord, TurnLearningReceipt } from "@goatcitadel/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { replaceableLessonsKey } from "../library/LessonReplacementChoice";
 import { ChatLearningReview } from "./ChatLearningReview";
 import { ChatLearningReceipt } from "./ChatLearningReceipt";
+vi.mock("@goatcitadel/mission-control-shared/api/memory", () => ({
+  fetchTrustedMemoryLearnings: async () => ({ items: [] }),
+}));
 let tree: ReactTestRenderer;
 afterEach(async () => {
   if (tree) await act(async () => tree.unmount());
@@ -43,6 +48,28 @@ it("shows which saved lesson a new one replaces", async () => {
   expect(text).toContain("Replaces the saved lesson: ");
   expect(text).toContain("Use quick checks");
   expect(tree.root.findByProps({ "data-learning-save": true }).props.disabled).toBe(false);
+});
+it("asks which lesson a new one replaces and passes the choice with the decision", async () => {
+  const unclear = {
+    ...candidate,
+    promotionEligibility: { allowed: false, needsChoice: true, reason: "Which saved preference should this replace?" },
+  };
+  const decide = vi.fn();
+  const client = new QueryClient();
+  client.setQueryData(replaceableLessonsKey("A"), { items: [] });
+  await act(async () => {
+    tree = create(
+      <QueryClientProvider client={client}>
+        <ChatLearningReview candidate={unclear} onDecision={decide} />
+      </QueryClientProvider>,
+    );
+  });
+  const save = () => tree.root.findByProps({ "data-learning-save": true });
+  await vi.waitFor(() => expect(save().props.children).toBe("Save new lesson"));
+  expect(JSON.stringify(tree.toJSON())).not.toContain("Which saved preference should this replace?");
+  await act(async () => save().props.onClick());
+  expect(decide).toHaveBeenCalledWith(unclear, "promote", { kind: "new" });
+  client.clear();
 });
 it("keeps saved, recall-ready and actually-used evidence separate", async () => {
   const receipt = {

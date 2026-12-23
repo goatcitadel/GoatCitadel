@@ -5972,8 +5972,12 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
     expect(result.turnTrace.toolRuns.every((run) => run.result?.reusedResult !== true)).toBe(true);
   });
 
-  it("asks for clarification instead of faking an estimate for ambiguous local-area prompts", async () => {
-    const createChatCompletion = vi.fn<() => Promise<ChatCompletionResponse>>();
+  it("leaves an ambiguous estimate to the model, which can ask its own question", async () => {
+    const question = "Which city do you mean, and how would you define genuinely lonely?";
+    const createChatCompletion = vi.fn<() => Promise<ChatCompletionResponse>>().mockResolvedValue({
+      model: "glm-5",
+      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: question } }],
+    });
     const invokeTool = vi.fn<() => Promise<ToolInvokeResult>>();
     const orchestrator = new ChatTurnAgentRunner({
       storage: createMockStorage() as never,
@@ -6004,11 +6008,10 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
       ],
     });
 
-    expect(createChatCompletion).not.toHaveBeenCalled();
+    expect(createChatCompletion).toHaveBeenCalled();
     expect(invokeTool).not.toHaveBeenCalled();
-    expect(result.assistantContent).toContain("answering that responsibly");
-    expect(result.assistantContent).toContain("geographic area");
-    expect(result.assistantContent).toContain("threshold");
+    expect(result.assistantContent).toContain(question);
+    expect(result.assistantContent).not.toContain("answering that responsibly");
   });
 
   it("asks for a local search location and resumes the original research after a city reply", async () => {
@@ -6248,44 +6251,6 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
     expect((result.turnTrace.citations ?? []).map((citation) => citation.url)).not.toContain(
       "https://example.com/clown-c",
     );
-  });
-
-  it("still asks about subjective qualifier when geography is named but definition is ambiguous", async () => {
-    const createChatCompletion = vi.fn<() => Promise<ChatCompletionResponse>>();
-    const invokeTool = vi.fn<() => Promise<ToolInvokeResult>>();
-    const orchestrator = new ChatTurnAgentRunner({
-      storage: createMockStorage() as never,
-      listToolCatalog: () => createToolCatalog(["browser.search"]),
-      createChatCompletion,
-      invokeTool,
-    });
-
-    const result = await orchestrator.run({
-      sessionId: "sess-lonely-seattle-1",
-      turnId: randomUUID(),
-      userMessageId: "msg-lonely-seattle-1",
-      content:
-        "Estimate the number of genuinely lonely singles in Seattle by combining demographic data, social indicators, and digital behavior patterns.",
-      mode: "chat",
-      providerId: "glm",
-      model: "glm-5",
-      webMode: "auto",
-      memoryMode: "off",
-      thinkingLevel: "standard",
-      toolAutonomy: "safe_auto",
-      historyMessages: [
-        {
-          role: "user",
-          content:
-            "Estimate the number of genuinely lonely singles in Seattle by combining demographic data, social indicators, and digital behavior patterns.",
-        },
-      ],
-    });
-
-    expect(createChatCompletion).not.toHaveBeenCalled();
-    expect(result.assistantContent).toContain("answering that responsibly");
-    expect(result.assistantContent).toContain("threshold");
-    expect(result.assistantContent).not.toContain("geographic area");
   });
 
   it("does not force clarification when both geography and qualifier are concrete", async () => {

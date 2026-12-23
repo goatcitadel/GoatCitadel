@@ -1,13 +1,13 @@
 import type { LoadedSkill, SkillActivationDecision, SkillResolveInput } from "@goatcitadel/contracts";
 import { resolveDependencies } from "./deps.js";
-import { extractQualifiedSkillMentions, stripSkillFileReferences } from "./activation-text.js";
+import { extractQualifiedSkillMentions, matchesSkillTrigger, stripSkillFileReferences } from "./activation-text.js";
 
 export function resolveSkillActivation(input: SkillResolveInput, allSkills: LoadedSkill[]): SkillActivationDecision {
   const text = stripSkillFileReferences(input.text).toLowerCase();
   const explicit = new Set(
     input.explicitSkills?.map((name) => name.trim().toLowerCase()) ?? extractExplicitSkills(input.text),
   );
-  const matches = (trigger: string) => trigger.trim().length > 0 && text.includes(trigger.toLowerCase());
+  const matches = (trigger: string) => matchesSkillTrigger(text, trigger);
 
   const selectedBase: LoadedSkill[] = [];
   const reasons: Record<string, string[]> = {};

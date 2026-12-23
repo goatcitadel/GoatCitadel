@@ -140,6 +140,9 @@ it("shows a trusted lesson in Library when the memory items page is empty", asyn
   expect(container.textContent).toContain("No active memory items.");
   expect(container.textContent).not.toContain("Other workspace lesson");
   expect(container.textContent).not.toContain("Superseded lesson");
+  expect(button("Edit")).toBeDefined();
+  expect(button("Forget")).toBeDefined();
+  expect(container.textContent).toContain("Editing or forgetting a memory item asks for approval first");
   expect(container.querySelector('input[type="checkbox"]')).toBeNull();
   await act(async () => button("Show all statuses")!.click());
   await vi.waitFor(() => expect(api.load).toHaveBeenLastCalledWith(expect.objectContaining({ status: "all" })));

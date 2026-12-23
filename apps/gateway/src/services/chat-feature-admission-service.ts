@@ -22,6 +22,7 @@ import {
   renderGovernedSkillInstructions,
   SkillInstructionBudgetExceededError,
 } from "./governed-skill-instruction-service.js";
+import { keepSkillsWithinBudget } from "./skill-instruction-budget-fit.js";
 import { assertScheduledOccurrenceCurrent } from "./scheduled-chat-authority.js";
 import { assertHeartbeatOccurrenceCurrent } from "./heartbeat-chat-authority.js";
 import {
@@ -228,23 +229,40 @@ export async function resolveChatFeatureAdmission(
           : undefined;
       // The bundled design modules alone exceed 4,096 tokens. Allow only their verified bytes
       // above the ordinary allowance, within the model share and the feature reference ceiling.
-      const design = activatedSkills.find((skill) => skill.skillId === IMPECCABLE_SKILL_ID);
-      const allowance = 4_096 + estimateGovernedSkillTokensFromBytes(design?.instructionBytes ?? 0);
-      const instructionBudgetTokens = Math.max(
-        1,
-        Math.min(allowance, 32_768, Math.floor((contextWindow ?? 8_192) / 8)),
-      );
-      const selectedSkills = readChatTurnFeatureReferences({
-        version: references.version,
-        selectedSkills: {
-          selectionMode: await host.getSkillSelectionMode(),
-          trustedSkills,
-          activatedSkills,
-          instructionBudgetTokens,
-        },
-      }).selectedSkills;
+      const instructionBudgetFor = (skills: readonly { skillId: string; instructionBytes: number }[]) => {
+        const design = skills.find((skill) => skill.skillId === IMPECCABLE_SKILL_ID);
+        const allowance = 4_096 + estimateGovernedSkillTokensFromBytes(design?.instructionBytes ?? 0);
+        return Math.max(1, Math.min(allowance, 32_768, Math.floor((contextWindow ?? 8_192) / 8)));
+      };
+      const selectionMode = await host.getSkillSelectionMode();
+      const selectSkills = (skills: readonly { skillId: string }[]) => {
+        const ids = new Set(skills.map((skill) => skill.skillId));
+        const activated = activatedSkills.filter((skill) => ids.has(skill.skillId));
+        return readChatTurnFeatureReferences({
+          version: references.version,
+          selectedSkills: {
+            selectionMode,
+            trustedSkills: trustedSkills.filter((skill) => ids.has(skill.skillId)),
+            activatedSkills: activated,
+            instructionBudgetTokens: instructionBudgetFor(activated),
+          },
+        }).selectedSkills;
+      };
       // Validate the exact rendered bytes and budget before making the immutable binding.
-      if (await fitsSkillInstructionBudget(host, { ...references, selectedSkills }, workspaceId)) {
+      const fits = async (skills: readonly { skillId: string }[]) =>
+        skills.length === 0 ||
+        fitsSkillInstructionBudget(host, { ...references, selectedSkills: selectSkills(skills) }, workspaceId);
+      const kept = await keepSkillsWithinBudget(
+        activatedSkills.map((skill) => {
+          const source = decision.selected.find((entry) => entry.skillId === skill.skillId);
+          return { ...skill, name: source?.name ?? skill.skillId, requires: source?.requires ?? [] };
+        }),
+        fits,
+      );
+      if (kept.length > 0) {
+        const selectedSkills = selectSkills(kept);
+        // Skills the operator named are never left out, so this reports the ones that are too large together.
+        await renderAdmittedSkillInstructions(host, { ...references, selectedSkills }, workspaceId);
         references.selectedSkills = selectedSkills;
       }
     }
@@ -357,8 +375,6 @@ async function fitsSkillInstructionBudget(
     return true;
   } catch (error) {
     if (!(error instanceof SkillInstructionBudgetExceededError)) throw error;
-    const activated = references.selectedSkills?.activatedSkills ?? [];
-    if (activated.some((receipt) => receipt.reasons.includes("explicit"))) throw error;
     return false;
   }
 }

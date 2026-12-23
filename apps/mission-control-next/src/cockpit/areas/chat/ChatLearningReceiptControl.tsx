@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import type { TraceMemoryCandidateRecord } from "@goatcitadel/contracts";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TraceMemoryCandidateRecord, TraceMemoryCandidateResolution } from "@goatcitadel/contracts";
 import { fetchTurnLearningReceipt } from "@goatcitadel/mission-control-shared/api/chat-learning";
 import {
   fetchTraceMemoryCandidate,
@@ -12,6 +12,7 @@ import { describeApiError } from "@goatcitadel/mission-control-shared/api/descri
 import { reviewedReplacement } from "@goatcitadel/mission-control-shared/content/memory-replacement";
 import { subscribeRefresh } from "@goatcitadel/mission-control-shared/state/refresh-bus";
 import { Button } from "../../ui/Button";
+import { replaceableLessonsKey } from "../library/LessonReplacementChoice";
 import { ChatLearningReceipt } from "./ChatLearningReceipt";
 interface Props {
   sessionId: string;
@@ -43,6 +44,7 @@ export function ChatLearningReceiptControl({
   const mounted = useRef(true),
     lock = useRef(false);
   const { refetch } = query;
+  const queryClient = useQueryClient();
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -56,7 +58,11 @@ export function ChatLearningReceiptControl({
     );
     return () => unsub.forEach((callback) => callback());
   }, [open, refetch]);
-  async function run(candidate: TraceMemoryCandidateRecord, action: "promote" | "reject" | "edit", content?: string) {
+  async function run(
+    candidate: TraceMemoryCandidateRecord,
+    action: "promote" | "reject" | "edit",
+    { content, resolution }: { content?: string; resolution?: TraceMemoryCandidateResolution } = {},
+  ) {
     if (lock.current || readOnly || !candidate.reviewHash || !isCurrent()) return;
     lock.current = true;
     setPending(true);
@@ -70,7 +76,10 @@ export function ChatLearningReceiptControl({
       if (action === "edit")
         await editTraceMemoryCandidate(candidate.candidateId, { ...review, proposedInsight: content! });
       else if (action === "promote")
-        await promoteTraceMemoryCandidate(candidate.candidateId, { ...review, ...reviewedReplacement(candidate) });
+        await promoteTraceMemoryCandidate(candidate.candidateId, {
+          ...review,
+          ...reviewedReplacement(candidate, resolution),
+        });
       else await rejectTraceMemoryCandidate(candidate.candidateId, review);
       if (mounted.current) await query.refetch();
     } catch (cause) {
@@ -80,6 +89,7 @@ export function ChatLearningReceiptControl({
       }
       throw cause;
     } finally {
+      void queryClient.invalidateQueries({ queryKey: replaceableLessonsKey(workspaceId) });
       lock.current = false;
       if (mounted.current) setPending(false);
     }
@@ -92,12 +102,12 @@ export function ChatLearningReceiptControl({
           receipt={query.data}
           pending={pending}
           readOnly={readOnly}
-          onDecision={(candidate, action) => {
-            void run(candidate, action).catch(() => {
+          onDecision={(candidate, action, resolution) => {
+            void run(candidate, action, { resolution }).catch(() => {
               // The mutation handler already surfaced the error and refreshed the recorded outcome.
             });
           }}
-          onEdit={(candidate, content) => run(candidate, "edit", content)}
+          onEdit={(candidate, content) => run(candidate, "edit", { content })}
         />
       ) : null}
       {error || query.error ? (

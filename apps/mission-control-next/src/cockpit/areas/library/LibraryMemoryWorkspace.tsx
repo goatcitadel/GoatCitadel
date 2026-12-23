@@ -13,6 +13,7 @@ import { Field } from "../../ui/Field";
 import { loadLibraryResources } from "./library-resources";
 import { LibraryMemoryEditor } from "./LibraryMemoryEditor";
 import { LibraryMemoryProposals } from "./LibraryMemoryProposals";
+import { LibrarySavedLessons } from "./LibrarySavedLessons";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import {
   KNOWN_MEMORY_NAMESPACES,
@@ -148,33 +149,27 @@ function MemoryWorkspace({ workspaceId, citadelId }: { workspaceId: string; cita
     <section className={`${AREA_PAGE} min-w-0 wrap-anywhere`} aria-label="Library Memory">
       <AreaHeader
         title={LIBRARY_SECTION_LABELS.memory}
-        description="Workspace and global memory. Editing and forgetting ask for approval first; the change is confirmed separately after approval."
+        description="Workspace and global memory. Editing or forgetting a memory item asks for approval first; the change is confirmed separately after approval."
         actions={
           <Button size="sm" disabled={list.isFetching || learnings.isFetching} onClick={reloadDirectory}>
             {stalePage ? "Reload memory directory" : "Refresh memory directory"}
           </Button>
         }
       />
-      {savedLessons.length || learnings.isFetching || showLearningError ? (
-        <Section title="Saved workspace lessons" description="Recent trusted lessons in this workspace.">
-          {learnings.isFetching ? <p aria-busy="true">Reading saved lessons…</p> : null}
-          {showLearningError && learningsFeatureOff ? <FeatureOffNotice flag={learningsFeatureOff} /> : null}
-          {showLearningError && !learningsFeatureOff ? (
+      <LibrarySavedLessons
+        workspaceId={workspaceId}
+        lessons={savedLessons}
+        reading={learnings.isFetching}
+        problem={
+          !showLearningError ? null : learningsFeatureOff ? (
+            <FeatureOffNotice flag={learningsFeatureOff} />
+          ) : (
             <Callout announce={false} tone="error">
               Couldn’t read saved lessons. {describeApiError(learnings.error).summary}
             </Callout>
-          ) : null}
-          {savedLessons.length ? (
-            <ul className="min-w-0 divide-y divide-line-subtle">
-              {savedLessons.map((lesson) => (
-                <li key={lesson.learningId} className="min-w-0 whitespace-pre-wrap py-3">
-                  {lesson.insight}
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </Section>
-      ) : null}
+          )
+        }
+      />
       {noActiveMemoryItems ? (
         savedLessons.length ? (
           <Section title="Memory items" actions={emptyItemActions}>
