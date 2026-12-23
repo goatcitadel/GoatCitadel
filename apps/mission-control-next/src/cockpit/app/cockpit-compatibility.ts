@@ -51,6 +51,7 @@ const libraryViews = new Set([
   "curator",
   "journey",
   "prompt-packs",
+  "shared",
   "citadel",
   "citadel-overview",
   "citadel-blueprint",
@@ -112,6 +113,15 @@ function capabilitiesAddressFor(parts: readonly string[], url: URL): string | un
   if (selection?.kind === "tool") return toolHref(toolNameFromCapabilityId(selection.id));
   return undefined;
 }
+
+/** Sections that left System › Runtime: backups are beside Health, the server's own details on Diagnostics. */
+const MOVED_RUNTIME_SECTIONS: Readonly<Record<string, string>> = {
+  "#ops-runtime-backups": "/system#ops-runtime-backups",
+  "#ops-runtime-posture": "/system/diagnostics#runtime-server",
+  "#ops-runtime-recovery": "/system/diagnostics#runtime-server",
+  "#ops-runtime-handoff": "/system/diagnostics#runtime-server",
+  "#runtime-server": "/system/diagnostics#runtime-server",
+};
 
 /** The hashes and section paths of the retired Settings › Connections, by where each lives now. */
 const RETIRED_CONNECTIONS_HOMES: Readonly<Record<string, string>> = {
@@ -217,6 +227,11 @@ export function resolveCockpitCompatibility(input: string): CockpitResolution {
   const [area, section] = parts;
   const native = (path?: string): CockpitResolution => {
     if (path) url.pathname = path;
+    if (url.pathname.replace(/\/+$/, "") === "/system/runtime" && Object.hasOwn(MOVED_RUNTIME_SECTIONS, url.hash)) {
+      const moved = new URL(MOVED_RUNTIME_SECTIONS[url.hash]!, url);
+      url.pathname = moved.pathname;
+      url.hash = moved.hash;
+    }
     return { kind: "native", href: url.pathname + url.search + url.hash };
   };
   if (
@@ -294,6 +309,11 @@ export function resolveCockpitCompatibility(input: string): CockpitResolution {
     ) {
       url.searchParams.set("noteId", parts[2]!);
       return native("/library/notes");
+    }
+    // Classic's catalog, reached from Suggested skills and tools, goes back there.
+    if (parts.length === 2 && section === "capabilities" && url.searchParams.get("view") === "shared") {
+      url.searchParams.delete("view");
+      return native("/library/shared");
     }
     // Skills and tools moved to the Capabilities area. The catalog filters and the fragment mean nothing there; the
     // workspace and the shell keep travelling. (An explicit Classic rollback returned earlier and stays on the Library.)

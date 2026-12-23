@@ -1,4 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
+import { ArrowLeft } from "lucide-react";
+import { isModifiedClick } from "../lib/modified-click";
 import { OverflowTabs } from "./OverflowTabs";
 import { ScopeLine } from "../app/scope-line";
 
@@ -11,6 +13,8 @@ interface AreaTabsValue {
   label: string;
   tabs: readonly AreaTab[];
   current: string;
+  /** The tab that owns this page, when the page is not a tab itself. The header then leads back to it. */
+  parent?: AreaTab;
   navigate: (href: string) => void;
 }
 
@@ -77,7 +81,25 @@ export function AreaHeader({
       {area ? (
         <OverflowTabs label={area.label} tabs={area.tabs} current={area.current} navigate={area.navigate} />
       ) : null}
+      {area?.parent ? <BackToParent parent={area.parent} navigate={area.navigate} /> : null}
       {area && children ? <div className="min-w-0">{children}</div> : null}
     </header>
+  );
+}
+
+function BackToParent({ parent, navigate }: { parent: AreaTab; navigate: (href: string) => void }) {
+  return (
+    <a
+      href={parent.href}
+      onClick={(event) => {
+        if (isModifiedClick(event)) return;
+        event.preventDefault();
+        navigate(parent.href);
+      }}
+      className="inline-flex min-h-8 items-center gap-2 self-start text-sm font-medium text-accent hover:underline max-sm:min-h-11"
+    >
+      <ArrowLeft aria-hidden="true" className="size-4" />
+      Back to {parent.label}
+    </a>
   );
 }

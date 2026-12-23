@@ -495,7 +495,7 @@ Viewports:
 
 Steps:
 
-1. Open `/chat`, `/projects`, `/library` (Library › Candidates and mesh), `/library/citadel`, `/ops/boards`, `/ops/runtime`, `/settings/providers`, and `/settings/hooks`.
+1. Open `/chat`, `/projects`, `/library` (Files), `/library/shared` (Library › Suggested skills and tools), `/library/citadel`, `/ops/boards`, `/ops/runtime`, `/settings/providers`, and `/settings/hooks`.
 2. Repeat in light and dark theme.
 3. Test primary navigation and secondary nav at each viewport.
 
@@ -1108,7 +1108,7 @@ Result:
 
 Steps:
 
-1. Open Library › Candidates and mesh (`/library`). `/library/capabilities` now redirects to Capabilities › Skills, which lists installed skills only.
+1. Open Library › Agents, then Suggested skills and tools (`/library/shared`). `/library/capabilities` now redirects to Capabilities › Skills, which lists installed skills only.
 2. Compare inspectable and callable catalog concepts in the UI.
 3. Inspect degraded, inactive, proposed, and active entries where available.
 

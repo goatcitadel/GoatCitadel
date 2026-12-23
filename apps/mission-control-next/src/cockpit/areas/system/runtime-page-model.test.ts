@@ -87,8 +87,6 @@ describe("integrationRows", () => {
 
 describe("runtimeSectionForHash", () => {
   it("maps legacy runtime anchors to native sections", () => {
-    expect(runtimeSectionForHash("#ops-runtime-posture")).toBe("runtime-server");
-    expect(runtimeSectionForHash("#ops-runtime-backups")).toBe("ops-runtime-backups");
     expect(runtimeSectionForHash("#ops-runtime-integrations")).toBe("runtime-integrations");
     expect(runtimeSectionForHash("#nope")).toBeNull();
   });

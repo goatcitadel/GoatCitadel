@@ -1,4 +1,4 @@
-import type { VoiceTalkMicrophone } from "./voice-talk-loop";
+import { VOICE_TALK_MICROPHONE_LOST_MESSAGE, type VoiceTalkMicrophone } from "./voice-talk-loop";
 
 /** Served from Mission Control's own origin; see apps/mission-control-next/public/voice-capture-worklet.js. */
 export const VOICE_CAPTURE_WORKLET_URL = "/voice-capture-worklet.js";
@@ -20,11 +20,13 @@ function stoppedError(): Error {
 
 /**
  * Opens the microphone for talk mode and forwards 16 kHz frames of 1,280 samples. When `signal` aborts during setup,
- * the device is released at once rather than when setup settles.
+ * the device is released at once rather than when setup settles. `onEnded` reports a device that went away on its own,
+ * such as an unplugged headset; closing the microphone does not report it.
  */
 export async function openVoiceTalkMicrophone(
   onFrame: (frame: Float32Array) => void,
   signal?: AbortSignal,
+  onEnded?: () => void,
 ): Promise<VoiceTalkMicrophone> {
   if (
     typeof navigator === "undefined" ||
@@ -56,6 +58,9 @@ export async function openVoiceTalkMicrophone(
     node = new AudioWorkletNode(context, WORKLET_NAME, { numberOfInputs: 1, numberOfOutputs: 0 });
     node.port.onmessage = (event: MessageEvent<Float32Array>) => onFrame(event.data);
     source.connect(node);
+    if (stream.getTracks().some((track) => track.readyState === "ended")) {
+      throw new Error(VOICE_TALK_MICROPHONE_LOST_MESSAGE);
+    }
   } catch (error) {
     stopTracks();
     void context?.close().catch(() => undefined);
@@ -64,11 +69,14 @@ export async function openVoiceTalkMicrophone(
     signal?.removeEventListener("abort", stopTracks);
   }
   const openContext = context;
+  const reportEnded = () => onEnded?.();
+  for (const track of stream.getTracks()) track.addEventListener("ended", reportEnded);
   return {
     sampleRate: CAPTURE_SAMPLE_RATE,
     close: () => {
       node.port.onmessage = null;
       source.disconnect();
+      for (const track of stream.getTracks()) track.removeEventListener("ended", reportEnded);
       stopTracks();
       void openContext.close().catch(() => undefined);
     },

@@ -2451,6 +2451,11 @@ export async function runCockpitChatVoiceTalkProof(context) {
   return await run(context, verificationLaneDeps());
 }
 
+export async function runCockpitTalkRealSpeechProof(context) {
+  const { runCockpitTalkRealSpeechProof: run } = await import("./scenarios/cockpit-talk-real-speech-proof.mjs");
+  return await run(context, verificationLaneDeps());
+}
+
 export async function runUsabilityLane(context, options = {}) {
   return await runUsabilityLaneImpl(context, options, verificationLaneDeps());
 }

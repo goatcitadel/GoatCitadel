@@ -631,13 +631,17 @@ describe("Exact native approval record compatibility", () => {
 it.each([
   [
     "/ops/runtime?workspaceId=w&citadelId=c&sessionId=s&runId=r&keep=yes#ops-runtime-backups",
-    "/system/runtime?workspaceId=w&citadelId=c&sessionId=s&runId=r&keep=yes#ops-runtime-backups",
+    "/system?workspaceId=w&citadelId=c&sessionId=s&runId=r&keep=yes#ops-runtime-backups",
   ],
   [
     "/ops/diagnostics?workspaceId=w&sessionId=s&keep=yes#release",
     "/system/diagnostics?workspaceId=w&sessionId=s&keep=yes#release",
   ],
-  ["/system/runtime?workspaceId=w#ops-runtime-posture", "/system/runtime?workspaceId=w#ops-runtime-posture"],
+  ["/system/runtime?workspaceId=w#ops-runtime-posture", "/system/diagnostics?workspaceId=w#runtime-server"],
+  ["/system/runtime#ops-runtime-backups", "/system#ops-runtime-backups"],
+  ["/system/runtime/?workspaceId=w#ops-runtime-backups", "/system?workspaceId=w#ops-runtime-backups"],
+  ["/system/runtime/?workspaceId=w#ops-runtime-posture", "/system/diagnostics?workspaceId=w#runtime-server"],
+  ["/system/runtime?workspaceId=w#ops-runtime-integrations", "/system/runtime?workspaceId=w#ops-runtime-integrations"],
   [
     "/system/runtime/diagnostics?workspaceId=w&keep=yes#release",
     "/system/runtime/diagnostics?workspaceId=w&keep=yes#release",

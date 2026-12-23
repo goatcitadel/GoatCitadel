@@ -20,6 +20,7 @@ import { queryKeys } from "../../data/query-keys";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { RecentSessions } from "./RecentSessions";
+import { RelatedSystemPages } from "./RelatedSystemPages";
 import { ActivityOlderFooter } from "./ActivityOlderFooter";
 import { MAX_OLDER_SIGNALS, useOlderActivity } from "./use-older-activity";
 import { AreaHeader } from "../../ui/AreaHeader";
@@ -166,6 +167,7 @@ export function SystemActivity() {
           </p>
         ) : null}
       </AreaHeader>
+      <RelatedSystemPages tab="activity" workspaceId={activeWorkspaceId ?? "default"} />
       <label className="flex items-center gap-2 self-start text-sm text-fg-secondary">
         <input
           type="checkbox"

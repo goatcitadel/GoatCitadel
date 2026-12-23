@@ -44,17 +44,7 @@ const snapshot = vi.hoisted(() => ({ value: null as unknown, runDaemonAction: vi
 vi.mock("@goatcitadel/mission-control-shared/hooks/useOpsRuntimeSnapshot", () => ({
   useOpsRuntimeSnapshot: () => snapshot.value,
 }));
-vi.mock("../../data/use-operator-inbox", () => ({ useOperatorInbox: () => ({ data: undefined, isError: false }) }));
 vi.mock("../../data/use-model-label", () => ({ useProviderLabelLookup: () => () => undefined }));
-vi.mock("./HealthBackupAction", () => ({ HealthBackupAction: () => null }));
-vi.mock("../../ui/Dialog", () => ({
-  Dialog: ({ open, title, children }: { open: boolean; title: string; children: React.ReactNode }) =>
-    open ? (
-      <div role="dialog" aria-label={title}>
-        {children}
-      </div>
-    ) : null,
-}));
 let host: HTMLDivElement, root: Root, client: QueryClient, previousCaller: string;
 function render(_section: "runtime" = "runtime") {
   root.render(
@@ -70,7 +60,7 @@ beforeEach(() => {
   fixture.citadelId = "citadel-a";
   fixture.search =
     "?workspaceId=requested&citadelId=carried&sessionId=s%2F1&runId=r%2F1&keep=yes&shell=cockpit&shellScope=visit";
-  fixture.hash = "#ops-runtime-backups";
+  fixture.hash = "#runtime-integrations";
   fixture.workspaces.mockResolvedValue({ items: [] });
   previousCaller = getGatewayCallerScope();
   setGatewayCallerScope("runtime-caller-a");
@@ -111,8 +101,6 @@ describe("native Runtime page", () => {
     expect(host.textContent).not.toContain("Existing runtime control owner");
     expect(host.querySelector("h1")?.textContent).toBe("Runtime");
     expect([...host.querySelectorAll("h2")].map((node) => node.textContent)).toEqual([
-      "GoatCitadel server",
-      "Backups",
       "Local model runtime",
       "Integrations",
       "Runtime records and capabilities",
@@ -120,26 +108,10 @@ describe("native Runtime page", () => {
     ]);
   });
 
-  it("names unavailable sources and never reads a failed server as running", () => {
-    ready(["daemon", "health"]);
+  it("names unavailable sources", () => {
+    ready(["llamaCpp", "mcpServers"]);
     act(() => render("runtime"));
     expect(host.querySelector("summary")?.textContent).toBe("2 runtime sources are unavailable");
-    const server = [...host.querySelectorAll("section")].find(
-      (node) => node.querySelector("h2")?.textContent === "GoatCitadel server",
-    )!;
-    expect(server.textContent).toContain("Unknown");
-    expect(server.textContent).not.toContain("Running");
-  });
-
-  it("closes an open stop confirmation without stopping when access changes", async () => {
-    act(() => render("runtime"));
-    const stop = [...host.querySelectorAll("button")].find((node) => node.textContent === "Stop server")!;
-    await act(async () => stop.click());
-    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
-    fixture.identity = "owner-after-access-change";
-    act(() => render("runtime"));
-    expect(host.querySelector('[role="dialog"]')).toBeNull();
-    expect(snapshot.runDaemonAction).not.toHaveBeenCalled();
   });
 
   it("gives Refresh an accessible name that starts with its visible text", () => {
