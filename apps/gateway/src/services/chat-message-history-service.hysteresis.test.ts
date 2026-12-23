@@ -265,15 +265,19 @@ describe("chat branch compaction hysteresis", () => {
     expect(messages.find((entry) => Array.isArray(entry.content))).toBeTruthy();
   });
 
-  it("retains every original turn when the combined substantive continuity cannot fit the global budget", async () => {
+  it("summarizes the largest older part that fits, and keeps every later turn", async () => {
     const repo = createInMemorySummaryRepo();
     const turnCount = 526;
 
     const messages = await build(repo, createBranchState(turnCount), pathIds(turnCount), DIMENSION_A);
 
-    expect(repo.states).toHaveLength(0);
-    expect(messages).toHaveLength(turnCount * 2);
-    for (let turn = 1; turn <= turnCount; turn += 1) {
+    expect(repo.states).toHaveLength(1);
+    const summarized = repo.states[0]!.boundaryTurnIds.length;
+    expect(summarized).toBeGreaterThan(0);
+    expect(summarized % 8).toBe(0);
+    expect(summarized).toBeLessThan(turnCount - 6);
+    expect(messages.length).toBeGreaterThan((turnCount - summarized) * 2);
+    for (let turn = summarized + 1; turn <= turnCount; turn += 1) {
       expect(messages.filter((entry) => String(entry.content).includes(`user ${turn} `))).toHaveLength(1);
       expect(messages.filter((entry) => String(entry.content).includes(`assistant ${turn} `))).toHaveLength(1);
     }

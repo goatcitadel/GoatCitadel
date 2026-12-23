@@ -1906,15 +1906,87 @@ describe("missed runs catch up once", () => {
   });
 
   it("does not chase slots that passed while a long run was still going", () => {
-    // Every 15 minutes, and the 10:00 run took until 10:32.
+    // Every hour, and the 10:00 run took until 11:32.
     const job = buildTaskJob({
       jobId: "slow-check",
       action: "agent_turn",
-      schedule: "*/15 * * * * UTC",
-      lastRunAt: "2026-12-11T10:32:00.000Z",
-      nextRunAt: "2026-12-11T10:15:00.000Z",
+      schedule: "0 * * * * UTC",
+      lastRunAt: "2026-12-11T11:32:00.000Z",
+      nextRunAt: "2026-12-11T11:00:00.000Z",
     });
-    expect(findMissedCronOccurrence(job, new Date("2026-12-11T10:36:00.000Z"))).toBeUndefined();
+    const now = new Date("2026-12-11T11:36:00.000Z");
+    expect(findMissedCronOccurrence(job, now)).toBeUndefined();
+    // The same slot counts as missed when no run was in progress.
+    expect(findMissedCronOccurrence({ ...job, lastRunAt: "2026-12-11T10:01:00.000Z" }, now)).toBe(
+      "2026-12-11T11:00:00.000Z",
+    );
+  });
+
+  it.each([
+    ["when it is due", "2026-12-11T10:30:00.000Z"],
+    ["late, when that window was missed too", "2026-12-11T10:36:00.000Z"],
+  ])("still runs an operator schedule's own slot after a catch-up earlier that day, %s", async (_label, at) => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const task = vi.fn(async () => ({ taskId: "task-1" }));
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "daily-task",
+        action: "task",
+        schedule: backupSchedule,
+        lastRunAt: "2026-12-01T10:30:00.000Z",
+        nextRunAt: "2026-12-02T10:30:00.000Z",
+      }),
+    );
+    const service = createService(new FakeDb(), vi.fn(), { cronJobs, cronRuns, handlers: { task } });
+    vi.useFakeTimers();
+    try {
+      // 01:00 Los Angeles time catches up yesterday; the sweep repeats once the slot has run.
+      for (const now of ["2026-12-11T09:00:00.000Z", at, "2026-12-11T10:37:00.000Z"]) {
+        vi.setSystemTime(new Date(now));
+        await service.runDueTaskCronJobs(new Date(now));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(cronRuns.list().map((run) => run.scheduledFor)).toEqual([
+      "2026-12-10T10:30:00.000Z",
+      "2026-12-11T10:30:00.000Z",
+    ]);
+    expect(task).toHaveBeenCalledTimes(2);
+  });
+
+  it("still runs today's slot when the catch-up finished inside its window", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    // The catch-up starts at 02:26 Los Angeles time and ends at 02:31, a minute into today's slot.
+    const task = vi.fn(async () => {
+      if (task.mock.calls.length === 1) vi.setSystemTime(new Date("2026-12-11T10:31:00.000Z"));
+      return { taskId: "task-1" };
+    });
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "daily-task",
+        action: "task",
+        schedule: backupSchedule,
+        lastRunAt: "2026-12-01T10:30:00.000Z",
+        nextRunAt: "2026-12-02T10:30:00.000Z",
+      }),
+    );
+    const service = createService(new FakeDb(), vi.fn(), { cronJobs, cronRuns, handlers: { task } });
+    vi.useFakeTimers();
+    try {
+      for (const now of ["2026-12-11T10:26:00.000Z", "2026-12-11T10:32:00.000Z", "2026-12-11T10:33:00.000Z"]) {
+        vi.setSystemTime(new Date(now));
+        await service.runDueTaskCronJobs(new Date(now));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(cronRuns.list().map((run) => run.scheduledFor)).toEqual([
+      "2026-12-10T10:30:00.000Z",
+      "2026-12-11T10:30:00.000Z",
+    ]);
   });
 
   it("never runs a commitment follow-up late", () => {

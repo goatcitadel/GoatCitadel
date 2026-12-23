@@ -447,6 +447,21 @@ export function resolveLongPromptRates(
   return longPrompt && maxInputTokens > longPrompt.aboveInputTokens ? longPrompt : undefined;
 }
 
+/** The most one prompt token of this request can cost, counting the premium for writing it to a cache. */
+export function resolveHighestInputRate(
+  providerId: string | undefined,
+  model: string | undefined,
+  maxInputTokens: number,
+): number | undefined {
+  const normalizedProviderId = normalizeId(providerId);
+  const pricing = normalizedProviderId ? findPricing(normalizedProviderId, model) : undefined;
+  if (!pricing) return undefined;
+  const { longPrompt } = pricing;
+  const applicable: TokenRates[] =
+    longPrompt && maxInputTokens > longPrompt.aboveInputTokens ? [pricing, longPrompt] : [pricing];
+  return Math.max(...applicable.flatMap((rates) => [rates.inputUsdPerMillion, rates.cacheWriteUsdPerMillion ?? 0]));
+}
+
 /** Frozen, secret-free pricing evidence captured before provider dispatch. */
 export function resolveModelPricingLineage(
   providerId: string | undefined,

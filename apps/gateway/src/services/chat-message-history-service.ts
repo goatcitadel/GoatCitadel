@@ -631,10 +631,17 @@ async function compactBranchMappedMessages(
     // prompt is safer than silently rolling a durable boundary backward.
     return input.mapped;
   }
-  const completedBoundaryTurnIds = targetBoundaryTurnIds.slice(0, completedBoundaryCount);
   // Validate the *combined* continuity context before committing a durable
   // boundary. A per-window budget would grow without bound over long chats.
-  if (completedBoundaryCount > 0 && !renderBoundaryContinuity(completedBoundaryCount)) return input.mapped;
+  // When it is too large, summarize the largest older part that still fits and keep the rest word for word.
+  while (completedBoundaryCount > 0 && !renderBoundaryContinuity(completedBoundaryCount)) {
+    completedBoundaryCount -= CHAT_COMPACTION_WINDOW_SIZE;
+    // No new part fits. Keep what was already summarized; this is a size limit, not a failed attempt.
+    if (completedBoundaryCount <= existingBoundaryCount) {
+      return renderBoundaryContinuity(existingBoundaryCount) ?? input.mapped;
+    }
+  }
+  const completedBoundaryTurnIds = targetBoundaryTurnIds.slice(0, completedBoundaryCount);
   const attemptedNewBoundary = canCreateInitialBoundary || canExtendBoundary;
   if (supportsBreaker && attemptedNewBoundary && completedBoundaryCount === existingBoundaryCount) {
     const attemptedSourceHash = hashBranchTurnSource(targetBoundaryTurnIds, grouped);
@@ -676,8 +683,11 @@ async function compactBranchMappedMessages(
       observedTurnCount: input.branchTurnIds.length,
       armed: false,
     };
-    const existingWindowCount = existingBoundaryCount / CHAT_COMPACTION_WINDOW_SIZE;
-    const disposition = summaryDispositions.slice(existingWindowCount).includes("fallback") ? "fallback" : "structured";
+    const newDispositions = summaryDispositions.slice(
+      existingBoundaryCount / CHAT_COMPACTION_WINDOW_SIZE,
+      completedBoundaryCount / CHAT_COMPACTION_WINDOW_SIZE,
+    );
+    const disposition = newDispositions.includes("fallback") ? "fallback" : "structured";
     const attemptId = buildChatCompactionAttemptId({
       ...breakerIdentity,
       branchHeadTurnId: input.branchHeadTurnId,

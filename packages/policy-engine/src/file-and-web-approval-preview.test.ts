@@ -40,6 +40,14 @@ describe("file and web approval preview", () => {
     });
   });
 
+  it("hides a credential field by its name, even when the name has a space", () => {
+    const body = { "api key": "rosebud", note: "hello" };
+    const shown = String(preview("http.post", { url: "https://example.com/x", body })?.requestBody);
+    expect(shown).not.toContain("rosebud");
+    expect(shown).toContain('"note": "hello"');
+    expect(body["api key"]).toBe("rosebud");
+  });
+
   it("shows the empty object that a post without a body sends", () => {
     expect(preview("http.post", { url: "https://example.com/x" })).toMatchObject({ requestBody: "{}" });
   });

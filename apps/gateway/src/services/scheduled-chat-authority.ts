@@ -8,6 +8,7 @@ import {
   hasCurrentCronCreatorAuthority,
   isInboundTriggerEventType,
   renderCronRunPrompt,
+  renderTriggeredCronPrompt,
   type ApprovalRequest,
   type ChatTurnFeatureReferences,
   type CronAgentTurnConfig,
@@ -138,7 +139,9 @@ export async function assertScheduledOccurrenceCurrent(
     (run.childSessionId && run.childSessionId !== admission.identity.sessionId) ||
     (run.childTurnId && run.childTurnId !== identity.turnId) ||
     (run.childDurableRunId && run.childDurableRunId !== identity.durableRunId) ||
-    admission.admittedRequest.content !== renderCronRunPrompt(config.prompt, run) ||
+    // The second form is the same prompt without the late notice, as versions before the notice stored it.
+    (admission.admittedRequest.content !== renderCronRunPrompt(config.prompt, run) &&
+      admission.admittedRequest.content !== renderTriggeredCronPrompt(config.prompt, run.actionSnapshot.eventSource)) ||
     admission.admittedRequest.permissionProfileId !== SCHEDULED_TURN_PERMISSION_PROFILE_ID ||
     (config.sessionId && config.sessionId !== admission.identity.sessionId)
   )

@@ -34,8 +34,8 @@ export function renderTriggeredCronPrompt(prompt: string, source?: import("./cro
   ].join("\n");
 }
 
-/** The due check allows five minutes, so anything past this was missed while GoatCitadel was not running. */
-const LATE_CRON_RUN_MS = 10 * 60 * 1000;
+/** How long after its time a scheduled run is still on time. The scheduler catches up a slot once this has passed. */
+export const CRON_DUE_WINDOW_MS = 5 * 60 * 1000;
 
 /**
  * The exact text a scheduled run sends to Chat. The sender and the admission check both call this, and it reads only
@@ -48,7 +48,7 @@ export function renderCronRunPrompt(
   if (!run) return prompt;
   const rendered = renderTriggeredCronPrompt(prompt, run.actionSnapshot.eventSource);
   if (run.trigger !== "scheduled_due" || !run.admissionKey.startsWith("scheduled:")) return rendered;
-  if (!(Date.parse(run.createdAt) - Date.parse(run.scheduledFor) > LATE_CRON_RUN_MS)) return rendered;
+  if (!(Date.parse(run.createdAt) - Date.parse(run.scheduledFor) >= CRON_DUE_WINDOW_MS)) return rendered;
   return [
     rendered,
     "",
