@@ -47,6 +47,27 @@ export interface ApprovalEffectBatch {
   total: number;
 }
 
+/** An approved action and the steps that must settle before it, in the claim order below. */
+export const APPROVAL_ACTION_EFFECT_KINDS: readonly ApprovalEffectKind[] = [
+  "approval_wait_materialize",
+  "approval_resolution_signals",
+  "pending_action_execute",
+];
+
+/** Narrows a claim for a worker that already has some of this work running. */
+export interface ApprovalEffectClaimScope {
+  /**
+   * Approvals with an effect in progress. Their next effect waits, so each approval keeps its order, and so does
+   * an approved action for the same chat, so one chat's actions never run over each other.
+   */
+  readonly skipApprovalIds?: readonly string[];
+  /**
+   * `actions` runs approved tools, after the bookkeeping that must come first for the same approval.
+   * `follow_up` is everything else. Omit for either.
+   */
+  readonly only?: "actions" | "follow_up";
+}
+
 export class ApprovalEffectRepository {
   private readonly getByIdStmt;
   private readonly getByIdempotencyKeyStmt;
@@ -65,7 +86,7 @@ export class ApprovalEffectRepository {
   private readonly skipEffectStmt;
   private readonly failEffectStmt;
   private readonly recoverExpiredStmt;
-  private readonly getApprovalJourneyOwnerStmt;
+  private readonly getApprovalLinkageStmt;
   private readonly journeyEvents: GovernanceJourneyEventRepository;
 
   public constructor(private readonly db: DatabaseClient) {
@@ -85,6 +106,11 @@ export class ApprovalEffectRepository {
             'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
           )`
         : "strftime('%Y-%m-%dT%H:%M:%fZ', julianday('now') + (CAST(@leaseDurationMs AS REAL) / 86400000.0))";
+    const actionEffectKinds = APPROVAL_ACTION_EFFECT_KINDS.map((kind) => `'${kind}'`).join(", ");
+    const skippedApprovalIds =
+      db.dialect === "postgres"
+        ? "SELECT jsonb_array_elements_text(CAST(@skipApprovalIdsJson AS jsonb))"
+        : "SELECT value FROM json_each(@skipApprovalIdsJson)";
     this.getByIdStmt = db.prepare(`
       SELECT *
       FROM approval_effects
@@ -103,7 +129,7 @@ export class ApprovalEffectRepository {
       WHERE approval_id = ? AND effect_kind = ? AND target_kind = ? AND target_id = ?
       LIMIT 1
     `);
-    this.getApprovalJourneyOwnerStmt = db.prepare(`
+    this.getApprovalLinkageStmt = db.prepare(`
       SELECT linkage_json
       FROM approvals
       WHERE approval_id = ?
@@ -160,6 +186,12 @@ export class ApprovalEffectRepository {
           )
         )
         AND effect_kind <> 'approval_observability'
+        AND approval_id NOT IN (${skippedApprovalIds})
+        AND (
+          CAST(@only AS TEXT) = 'any'
+          OR (CAST(@only AS TEXT) = 'actions' AND effect_kind IN (${actionEffectKinds}))
+          OR (CAST(@only AS TEXT) = 'follow_up' AND effect_kind NOT IN (${actionEffectKinds}))
+        )
         -- Priority is only a scheduling hint: another worker may already own
         -- the approved action while this worker scans for the linked Chat wake.
         -- Keep continuation effects unclaimable until the same-approval
@@ -548,8 +580,9 @@ export class ApprovalEffectRepository {
     now: string,
     leaseExpiresAt: string,
     limit = 25,
+    scope: ApprovalEffectClaimScope = {},
   ): ApprovalEffectRecord | undefined {
-    return this.claimNextEffectFrom(this.claimCandidatesStmt, workerId, now, leaseExpiresAt, limit);
+    return this.claimNextEffectFrom(this.claimCandidatesStmt, workerId, now, leaseExpiresAt, limit, scope);
   }
 
   public claimNextPendingObservabilityEffect(
@@ -567,12 +600,25 @@ export class ApprovalEffectRepository {
     now: string,
     leaseExpiresAt: string,
     limit: number,
+    scope?: ApprovalEffectClaimScope,
   ): ApprovalEffectRecord | undefined {
     const leaseDurationMs = leaseDurationMsFromInstants(now, leaseExpiresAt);
     const candidates = candidatesStmt.all({
       limit: Math.max(1, limit),
+      ...(scope ? { skipApprovalIdsJson: JSON.stringify(scope.skipApprovalIds ?? []), only: scope.only ?? "any" } : {}),
     }) as ApprovalEffectRow[];
+    const busySessionIds = new Set(
+      (scope?.skipApprovalIds ?? []).map((approvalId) => this.readApprovalLinkage(approvalId).sessionId),
+    );
+    busySessionIds.delete(undefined);
     for (const candidate of candidates) {
+      if (
+        busySessionIds.size > 0 &&
+        candidate.effect_kind === "pending_action_execute" &&
+        busySessionIds.has(this.readApprovalLinkage(candidate.approval_id).sessionId)
+      ) {
+        continue;
+      }
       const update = this.claimEffectStmt.run({
         effectId: candidate.effect_id,
         workerId,
@@ -584,6 +630,11 @@ export class ApprovalEffectRepository {
       }
     }
     return undefined;
+  }
+
+  private readApprovalLinkage(approvalId: string): Record<string, unknown> {
+    const row = this.getApprovalLinkageStmt.get(approvalId) as { linkage_json: string | null } | undefined;
+    return row?.linkage_json ? safeJsonParse<Record<string, unknown>>(row.linkage_json, {}) : {};
   }
 
   public renewEffectLease(
@@ -709,12 +760,7 @@ export class ApprovalEffectRepository {
   }
 
   private recordTerminalJourney(effect: ApprovalEffectRecord, workerId: string): void {
-    const approvalOwner = this.getApprovalJourneyOwnerStmt.get(effect.approvalId) as
-      | { linkage_json: string | null }
-      | undefined;
-    const linkage = approvalOwner?.linkage_json
-      ? safeJsonParse<Record<string, unknown>>(approvalOwner.linkage_json, {})
-      : {};
+    const linkage = this.readApprovalLinkage(effect.approvalId);
     const workspaceId = readJourneyIdentifier(linkage.workspaceId);
     if (!workspaceId) {
       // Some legacy/global approvals have no canonical workspace. Keep their
