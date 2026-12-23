@@ -39,6 +39,7 @@ import { ToolGrantRepository } from "../tool-grant-repo.js";
 import { Storage } from "../index.js";
 import { ChatSessionBranchStateRepository } from "../chat-session-branch-state-repo.js";
 import { ChatSessionLifecycleRepository } from "../chat-session-lifecycle-repo.js";
+import { ChatSessionMetaRepository } from "../chat-session-meta-repo.js";
 import {
   assertSingleObservabilityChain,
   runConcurrentObservabilityWorkers,
@@ -5540,13 +5541,9 @@ test(
         ["mem-canonical-a", "mem-global", "mem-legacy-a"],
       );
       const version = "2026-04-01T08:00:00.000Z";
-      await scopedPool.query(
-        `
-          INSERT INTO chat_session_meta (session_id, workspace_id, include_in_history, created_at, updated_at)
-          VALUES ('sess-pending', 'workspace-a', 1, $1, $1);
-        `,
-        [version],
-      );
+      const sessionMeta = new ChatSessionMetaRepository(syncClient);
+      sessionMeta.ensure("sess-pending", version, "workspace-a");
+      sessionMeta.patch("sess-pending", { origin: "operator", includeInHistory: true }, version);
       await scopedPool.query(
         `
           INSERT INTO chat_session_bindings (session_id, transport, writable, created_at, updated_at)

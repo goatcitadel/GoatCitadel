@@ -348,7 +348,7 @@ export class MemoryMaintenanceService {
     if (!availability.available) {
       const unavailableReason = availability.reason ?? "Memory maintenance model is unavailable.";
       if (policy.unavailableModelPolicy === "error") {
-        await this.finalizeRunFailure(maintenanceRun.runId, unavailableReason);
+        await this.finalizeRunFailure(maintenanceRun, unavailableReason);
         throw new Error(unavailableReason);
       }
       const skipped = await this.finalizeRunStatus(maintenanceRun.runId, workspaceId, {
@@ -508,7 +508,7 @@ export class MemoryMaintenanceService {
 
     if (run.status === "failed" || run.status === "dead_lettered") {
       await this.finalizeRunFailure(
-        maintenanceRun.runId,
+        maintenanceRun,
         run.lastError ?? maintenanceRun.error ?? "Memory maintenance durable run failed.",
       );
     }
@@ -642,10 +642,10 @@ export class MemoryMaintenanceService {
 
   private async listEligibleSessions(
     workspaceId: string,
-    since?: string,
-    limit = MAX_TRANSCRIPT_SOURCES,
+    limit: number,
+    pendingOnly = false,
   ): Promise<EligibleWorkspaceSession[]> {
-    return await this.ctx.storage.memoryMaintenance.listEligibleSessions(workspaceId, since, limit);
+    return await this.ctx.storage.memoryMaintenance.listEligibleSessions(workspaceId, undefined, limit, pendingOnly);
   }
 
   private async getEligibleSession(sessionId: string): Promise<{ sessionId: string; workspaceId: string } | undefined> {
@@ -720,16 +720,20 @@ export class MemoryMaintenanceService {
     deferRealtime = false,
   ): Promise<MemoryMaintenancePostTurnEvaluationResult> {
     const result = await this.withLockedState(workspaceId, () => this.evaluateWorkspaceLocked(workspaceId, source));
-    if (!deferRealtime && result.memoryMaintenanceRunId) {
-      await this.publishRunCreated(await this.ctx.storage.memoryMaintenance.getRun(result.memoryMaintenanceRunId));
-    }
-    return result;
+    if (!("runId" in result)) return result;
+    if (!deferRealtime) await this.publishRunCreated(result);
+    return {
+      status: "enqueued",
+      workspaceId,
+      memoryMaintenanceRunId: result.runId,
+      ...(result.durableRunId ? { durableRunId: result.durableRunId } : {}),
+    };
   }
 
   private async evaluateWorkspaceLocked(
     workspaceId: string,
     source: "scheduler" | "post_turn",
-  ): Promise<MemoryMaintenancePostTurnEvaluationResult> {
+  ): Promise<MemoryMaintenancePostTurnEvaluationResult | MemoryMaintenanceRunRecord> {
     const policy = await this.ensurePolicy(workspaceId);
     const state = await this.refreshState(workspaceId, { touchEligibility: true });
     await this.maybeCreateBacklogRecommendation(workspaceId, policy, state);
@@ -754,13 +758,7 @@ export class MemoryMaintenanceService {
       return { status: "evaluated", workspaceId, reason: "post_turn_not_hybrid" };
     }
     const triggerSource = policy.runMode === "scheduled" ? "scheduled" : "hybrid_due";
-    const run = await this.enqueueRun(state, policy, triggerSource);
-    return {
-      status: "enqueued",
-      workspaceId,
-      memoryMaintenanceRunId: run.runId,
-      ...(run.durableRunId ? { durableRunId: run.durableRunId } : {}),
-    };
+    return await this.enqueueRun(state, policy, triggerSource);
   }
 
   private async enqueueRun(
@@ -900,12 +898,7 @@ export class MemoryMaintenanceService {
     since: string | undefined,
     runId: string,
   ): Promise<MaintenanceSourceBundle> {
-    const transcriptSessions = await this.ctx.storage.memoryMaintenance.listEligibleSessions(
-      workspaceId,
-      undefined,
-      MAX_TRANSCRIPT_SOURCES,
-      true,
-    );
+    const transcriptSessions = await this.listEligibleSessions(workspaceId, MAX_TRANSCRIPT_SOURCES, true);
     const transcriptSources: MemoryMaintenanceRunSourceRecord[] = [];
     const markdownSections: string[] = [];
     let transcriptTokens = 0;
@@ -1281,7 +1274,7 @@ export class MemoryMaintenanceService {
     if (!policy.schedule || policy.runMode === "manual") {
       return;
     }
-    const sessions = await this.listEligibleSessions(workspaceId, undefined, 20);
+    const sessions = await this.listEligibleSessions(workspaceId, 20);
     if (sessions.length < 4) {
       return;
     }
@@ -1376,8 +1369,8 @@ export class MemoryMaintenanceService {
       status: MemoryMaintenanceRunRecord["status"];
       summary?: string;
       error?: string;
-      sourceSessionCount: number;
-      changedArtifactCount: number;
+      sourceSessionCount?: number;
+      changedArtifactCount?: number;
     },
   ): Promise<MemoryMaintenanceRunRecord> {
     return await this.withLockedState(workspaceId, async (state) => {
@@ -1388,8 +1381,8 @@ export class MemoryMaintenanceService {
         status: input.status,
         summary: input.summary ?? current.summary,
         error: input.error ?? current.error,
-        sourceSessionCount: input.sourceSessionCount,
-        changedArtifactCount: input.changedArtifactCount,
+        sourceSessionCount: input.sourceSessionCount ?? current.sourceSessionCount,
+        changedArtifactCount: input.changedArtifactCount ?? current.changedArtifactCount,
         finishedAt: now,
         updatedAt: now,
       });
@@ -1405,14 +1398,14 @@ export class MemoryMaintenanceService {
     });
   }
 
-  private async finalizeRunFailure(runId: string, errorText: string): Promise<MemoryMaintenanceRunRecord> {
-    const current = await this.ctx.storage.memoryMaintenance.getRun(runId);
-    return await this.finalizeRunStatus(runId, current.workspaceId, {
+  private async finalizeRunFailure(
+    current: MemoryMaintenanceRunRecord,
+    errorText: string,
+  ): Promise<MemoryMaintenanceRunRecord> {
+    return await this.finalizeRunStatus(current.runId, current.workspaceId, {
       status: "failed",
       summary: current.summary ?? "Memory maintenance run failed.",
       error: errorText,
-      sourceSessionCount: current.sourceSessionCount,
-      changedArtifactCount: current.changedArtifactCount,
     });
   }
 
@@ -1437,7 +1430,7 @@ export class MemoryMaintenanceService {
     } catch {
       return undefined;
     }
-    return await this.finalizeRunFailure(memoryMaintenanceRunId, errorText);
+    return await this.finalizeRunFailure(current, errorText);
   }
 
   private async readTranscriptOrEmpty(sessionId: string): Promise<TranscriptEvent[]> {
