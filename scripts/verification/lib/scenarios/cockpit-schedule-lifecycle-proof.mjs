@@ -175,20 +175,27 @@ export async function runCockpitScheduleLifecycleProof({
           stage = "retain or discard all unsent schedule fields without a Gateway write";
           await page.getByRole("button", { name: "New schedule", exact: true }).click();
           const draftForm = page.getByRole("form", { name: "New schedule", exact: true });
+          // The expression sits in a closed disclosure under the guided frequency and time.
+          const openExpression = (owner) =>
+            owner.locator("summary", { hasText: /^Advanced schedule expression$/u }).click();
+          await openExpression(draftForm);
           const scheduleDraftProof = await runWorkDraftLeaveProof({
             page,
             form: draftForm,
             label: "New schedule",
             fields: [
               { label: "Name", value: "Unsent schedule " + suffix },
-              { label: "Cron schedule", value: "0 12 * * 1 UTC" },
+              { label: "Schedule expression", value: "0 12 * * 1 UTC" },
               { label: "Action", value: "cost_report", select: true },
             ],
-            clearedFields: { Name: "", "Cron schedule": "0 9 * * *", Action: "task" },
+            clearedFields: { Name: "", "Schedule expression": "0 9 * * *", Action: "task" },
             openDestination: () => chooseWorkView(page, "History"),
             destinationPath: "/work/history?shell=cockpit",
             destinationReady: () => page.getByRole("heading", { name: "History", exact: true }).waitFor(),
-            reopen: () => page.getByRole("button", { name: "New schedule", exact: true }).click(),
+            reopen: async () => {
+              await page.getByRole("button", { name: "New schedule", exact: true }).click();
+              await openExpression(draftForm);
+            },
             selection,
             writes,
             documentCount: () => navigations,
@@ -201,7 +208,8 @@ export async function runCockpitScheduleLifecycleProof({
           const form = page.getByRole("form", { name: "New schedule", exact: true });
           const name = `Created schedule ${suffix}`;
           await form.getByLabel("Name", { exact: true }).fill(name);
-          await form.getByLabel("Cron schedule", { exact: true }).fill(FUTURE_SCHEDULE);
+          await openExpression(form);
+          await form.getByLabel("Schedule expression", { exact: true }).fill(FUTURE_SCHEDULE);
           const created = await responseFor("POST", collection, () =>
             form.getByRole("button", { name: "Create schedule", exact: true }).click(),
           );
@@ -247,7 +255,8 @@ export async function runCockpitScheduleLifecycleProof({
             .waitFor();
           assert.equal(writes.length, beforeStale);
           assert.deepEqual(await read(seed.jobId), current);
-          await page.getByRole("button", { name: "Refresh", exact: true }).click();
+          // Schedules updates itself, so it offers no Refresh here: close the stale review and read the live record.
+          await detail.getByRole("button", { name: "Don't pause", exact: true }).click();
           await detail.getByText(current.description, { exact: true }).waitFor();
           stage = "pause and resume with exact CAS and independent readback";
           await detail.getByRole("button", { name: "Pause", exact: true }).click();
@@ -326,6 +335,10 @@ export async function runCockpitScheduleLifecycleProof({
           });
           await chooseWorkView(page, "History");
           await chooseWorkView(page, "Schedules");
+          // Opening the schedule reads it again, so no Refresh is needed.
+          const refreshed = page.waitForResponse(
+            (reply) => reply.request().method() === "GET" && new URL(reply.url()).pathname === routeFor(seed.jobId),
+          );
           await select(seed.name);
           // The query cache may still show the pre-request record. Both the old and freshly read controls must stay locked.
           for (const name of ["Run now", "Delete schedule…"])
@@ -333,10 +346,6 @@ export async function runCockpitScheduleLifecycleProof({
           const toggle = detail.getByRole("button", { name: /^(Pause|Resume)$/ });
           assert.equal(await toggle.count(), 1);
           assert.equal(await toggle.isDisabled(), true);
-          const refreshed = page.waitForResponse(
-            (reply) => reply.request().method() === "GET" && new URL(reply.url()).pathname === routeFor(seed.jobId),
-          );
-          await page.getByRole("button", { name: "Refresh", exact: true }).click();
           await refreshed;
           await detail.getByRole("button", { name: "Resume", exact: true }).waitFor();
           for (const action of ["Run now", "Resume", "Delete schedule…"])

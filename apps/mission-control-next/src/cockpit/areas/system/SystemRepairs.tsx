@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { CircleAlert, CircleCheck, Hand, RefreshCw, ShieldCheck, Wand2, type LucideIcon } from "lucide-react";
+import { CircleAlert, CircleCheck, Hand, ShieldCheck, Wand2, type LucideIcon } from "lucide-react";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { fetchRuntimeRepairs } from "@goatcitadel/mission-control-shared/api/runtime-repairs";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
@@ -50,11 +51,7 @@ export function SystemRepairs() {
       <AreaHeader
         title="Repairs"
         description="Experimental. Review stuck work and any retries. Automatic repairs are off by default."
-        actions={
-          <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh repairs
-          </Button>
-        }
+        actions={<PageRefresh live busy={query.isFetching} onRefresh={() => void query.refetch()} />}
       >
         {page?.lastTickAt ? (
           <p className="mt-1 text-xs text-fg-muted">

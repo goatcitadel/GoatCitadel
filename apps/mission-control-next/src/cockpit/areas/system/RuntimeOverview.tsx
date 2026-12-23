@@ -1,9 +1,9 @@
 import { useEffect } from "react";
-import { RefreshCw } from "lucide-react";
 import { useOpsRuntimeSnapshot } from "@goatcitadel/mission-control-shared/hooks/useOpsRuntimeSnapshot";
 import { buildSectionDegradedSources } from "../../../features/native-routes/ops/runtime-overview-model";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
@@ -37,9 +37,7 @@ export function RuntimeOverview({ workspaceId, sessionId }: { workspaceId: strin
         actions={
           <>
             {runtime.isStale ? <StatusBadge status={{ label: "Data stale", tone: "waiting" }} /> : null}
-            <Button size="sm" onClick={() => void runtime.reload()} disabled={runtime.loading}>
-              <RefreshCw aria-hidden="true" className="size-4" /> Refresh<span className="sr-only"> runtime</span>
-            </Button>
+            <PageRefresh live={!runtime.isStale} busy={runtime.loading} onRefresh={() => void runtime.reload()} />
           </>
         }
       >

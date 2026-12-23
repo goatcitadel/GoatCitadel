@@ -1,7 +1,6 @@
 import { WindowedRecordList } from "../../ui/WindowedRecordList";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
 import { fetchChatSessions } from "@goatcitadel/mission-control-shared/api/chat";
 import { fetchRealtimeEvents } from "@goatcitadel/mission-control-shared/api/system";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -10,6 +9,7 @@ import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-p
 import { ACTIVITY_FALLBACK_MS } from "../../data/activity-feed";
 import { queryKeys } from "../../data/query-keys";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { Section } from "../../ui/Section";
@@ -53,18 +53,15 @@ export function WorkHistory() {
       title="History"
       description="Saved runs, conversations, and recent activity in this workspace."
       actions={
-        <Button
-          size="sm"
-          disabled={sessions.isFetching || activity.isFetching || (empty && runs.isFetching)}
-          onClick={() => {
+        <PageRefresh
+          live
+          busy={sessions.isFetching || activity.isFetching || (empty && runs.isFetching)}
+          onRefresh={() => {
             if (empty) void runs.refetch();
             void sessions.refetch();
             void activity.refetch();
           }}
-        >
-          <RefreshCw aria-hidden="true" className="size-4" />{" "}
-          {empty ? "Refresh history" : "Refresh conversations and activity"}
-        </Button>
+        />
       }
     />
   );

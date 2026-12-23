@@ -213,7 +213,7 @@ export async function runMemoryEnumerationScenario(context, stack, deps) {
       await page.getByText(insight, { exact: true }).waitFor();
       const [refreshed] = await Promise.all([
         lessonResponse(),
-        page.getByRole("button", { name: "Refresh memory directory", exact: true }).click(),
+        page.getByRole("button", { name: "Refresh", exact: true }).click(),
       ]);
       assert.deepEqual((await refreshed.json()).items.map(item => item.learningId), [lessonId]);
       await page.getByText(insight, { exact: true }).waitFor();

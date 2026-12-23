@@ -13,8 +13,8 @@ import {
   useTaskMutations,
 } from "../../../features/native-routes/ops/task-mutation-state";
 import { useIsMounted } from "../../../hooks/use-is-mounted";
-import { RefreshCw } from "lucide-react";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -88,17 +88,15 @@ function ArchiveWorkspace({ workspaceId }: { workspaceId: string }) {
         title={view === "trash" ? "Archived tasks" : "Active tasks"}
         description="Workspace operator tasks. Archive removes a task from active lists and can be reversed. It does not cancel a run."
         actions={
-          <Button
-            size="sm"
-            disabled={tasks.isFetching || locked}
-            onClick={() => {
+          <PageRefresh
+            live
+            busy={tasks.isFetching || locked}
+            onRefresh={() => {
               generation.current++;
               setReview(null);
               void tasks.refetch();
             }}
-          >
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh tasks
-          </Button>
+          />
         }
       />
       <div className="grid gap-3 sm:grid-cols-2">

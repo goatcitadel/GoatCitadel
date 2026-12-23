@@ -5,6 +5,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RUNTIME_REPAIR_DETECTOR_IDS, type RuntimeRepairSweepSnapshot } from "@goatcitadel/contracts";
 import { fetchRuntimeRepairs } from "@goatcitadel/mission-control-shared/api/runtime-repairs";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { SystemRepairs } from "./SystemRepairs";
 
@@ -95,6 +99,8 @@ const withFindings: RuntimeRepairSweepSnapshot = {
 let root: Root, container: HTMLDivElement, client: QueryClient;
 
 beforeEach(() => {
+  // Live updates are lost, so the page offers its Refresh.
+  publishEventStreamStatus({ state: "error", reconnectAttempts: 1 });
   vi.resetAllMocks();
   settingsApi.fetchSettings.mockResolvedValue({ revision: 2, features: { runtimeRepairSweepV1Enabled: true } });
   preferences.showTechnicalDetails = false;
@@ -104,6 +110,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 afterEach(() => {
+  resetEventStreamStatus();
   act(() => root.unmount());
   client.clear();
   container.remove();
@@ -158,7 +165,7 @@ it("lists open findings in plain words, links each to the thing it names, and of
     ]),
   );
   // Nothing here changes a run or approval: only the refresh and the switch's governed save.
-  expect(buttons()).toEqual(["Refresh repairs", "Save setting"]);
+  expect(buttons()).toEqual(["Refresh", "Save setting"]);
   expect(container.textContent).not.toContain("approval.no-inbox");
   expect(container.textContent).toContain("Only the newest ones were checked");
 });
@@ -398,9 +405,7 @@ it("marks retained findings as stale after a failed refresh and clears the notic
     .mockResolvedValueOnce({ ...withFindings, detectors, open: [] });
   await open();
   await vi.waitFor(() => expect(container.querySelector('[aria-label="Open problems"]')).not.toBeNull());
-  const refresh = [...container.querySelectorAll("button")].find((button) =>
-    button.textContent?.includes("Refresh repairs"),
-  )!;
+  const refresh = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Refresh"))!;
 
   await act(async () => refresh.click());
   await vi.waitFor(() =>

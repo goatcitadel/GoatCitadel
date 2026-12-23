@@ -1,7 +1,7 @@
 import { SystemOwnerLink } from "./SystemOwnerLink";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowLeft, RefreshCw } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { fetchOpsSavedBoard, fetchOpsSavedBoards } from "@goatcitadel/mission-control-shared/api/ops-saved-boards";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
@@ -17,6 +17,7 @@ import { BoardLifecycle } from "./BoardLifecycle";
 import { BoardDetails } from "./BoardDetails";
 import { useBoardMutationState } from "../../../features/native-routes/ops/board-mutation-state";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import "./system-dashboard.css";
 
@@ -84,13 +85,12 @@ function BoardIndex({
             <Button size="sm" variant="primary" disabled={!writable} onClick={() => setCreating(true)}>
               New board
             </Button>
-            <Button
-              size="sm"
-              disabled={boards.isFetching || (boards.isError && access.retryable === false)}
-              onClick={() => void boards.refetch()}
-            >
-              <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-            </Button>
+            <PageRefresh
+              live
+              disabled={boards.isError && access.retryable === false}
+              busy={boards.isFetching}
+              onRefresh={() => void boards.refetch()}
+            />
           </>
         }
       >

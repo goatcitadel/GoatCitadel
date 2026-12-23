@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
 import { fetchOpsQualitySnapshot } from "@goatcitadel/mission-control-shared/api/ops-quality";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { queryKeys } from "../../data/query-keys";
@@ -9,6 +8,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/Tabs";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { QualityGates } from "./quality/QualityGates";
 import { QualityEvaluations } from "./quality/QualityEvaluations";
@@ -35,12 +35,8 @@ export function SystemQuality() {
     <section className={AREA_PAGE}>
       <AreaHeader
         title="Quality"
-        description="Stored quality results for this installation. Refresh and exports do not run evaluations."
-        actions={
-          <Button size="sm" disabled={proof.isFetching} onClick={() => void proof.refetch()}>
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-          </Button>
-        }
+        description="Stored quality results for this installation. Opening or exporting them does not run an evaluation."
+        actions={<PageRefresh live busy={proof.isFetching} onRefresh={() => void proof.refetch()} />}
       />
       {proof.isLoading ? (
         <p role="status" className="text-sm text-fg-muted">

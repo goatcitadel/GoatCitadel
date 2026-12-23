@@ -4,7 +4,6 @@ import { InboxBulkRejectZone } from "./InboxBulkRejectZone";
 import type { WindowedRecordListHandle } from "../../ui/WindowedRecordList";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { OperatorInboxItem } from "@goatcitadel/contracts";
-import { RefreshCw } from "lucide-react";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { getGatewayApiBaseUrl, getGatewayAccessRevision } from "@goatcitadel/mission-control-shared/api/client-core";
 import { describeOperatorInboxError } from "../../data/operator-inbox-error";
@@ -34,6 +33,7 @@ import { useAttemptedApprovals } from "./inbox-approval-attempts";
 import { useExpiredRowFocus } from "./use-expired-row-focus";
 import { useInboxAnnouncer } from "./use-inbox-announcer";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { InboxCoverageSummary, InboxEmptyState } from "./InboxCoverageSummary";
 import { InboxShortcutsPanel, InboxShortcutsToggle } from "./InboxShortcutsControl";
@@ -255,9 +255,7 @@ export function InboxArea() {
         actions={
           <>
             {coarsePointer ? null : <InboxShortcutsToggle open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} />}
-            <Button size="sm" onClick={() => void inbox.refetch()} loading={inbox.isFetching}>
-              <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-            </Button>
+            <PageRefresh live busy={inbox.isFetching} onRefresh={() => void inbox.refetch()} />
           </>
         }
       >

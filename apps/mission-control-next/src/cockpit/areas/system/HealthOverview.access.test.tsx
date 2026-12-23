@@ -3,6 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { onboardingFixture } from "../../../features/native-routes/settings/onboarding.test-support";
 import { HealthOverview } from "./HealthOverview";
@@ -34,6 +38,8 @@ vi.mock("../../data/use-operator-inbox", () => ({
 vi.mock("./HealthLocalRuntimeActions", () => ({ HealthLocalRuntimeActions: () => null }));
 let container: HTMLDivElement, root: Root, client: QueryClient;
 beforeEach(() => {
+  // Live updates are lost, so the page offers its Refresh.
+  publishEventStreamStatus({ state: "error", reconnectAttempts: 1 });
   vi.useFakeTimers();
   Object.values(api).forEach((mock) => mock.mockReset());
   api.fetchHealthSummary.mockResolvedValue({
@@ -52,6 +58,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 afterEach(() => {
+  resetEventStreamStatus();
   act(() => root.unmount());
   container.remove();
   client.clear();
@@ -175,10 +182,8 @@ it("shows stale prior observations after actual API transport rejection and clea
 it("keeps focus on Refresh while the health summary reloads (U-GL-047)", async () => {
   await render();
   await tick(10);
-  const refresh = [...container.querySelectorAll("button")].find((entry) =>
-    entry.textContent?.includes("Refresh system health"),
-  );
-  if (!refresh) throw new Error("Missing Refresh system health button");
+  const refresh = [...container.querySelectorAll("button")].find((entry) => entry.textContent?.includes("Refresh"));
+  if (!refresh) throw new Error("Missing Refresh button");
   api.fetchHealthSummary.mockReturnValue(new Promise(() => undefined));
   refresh.focus();
   await act(async () => refresh.click());

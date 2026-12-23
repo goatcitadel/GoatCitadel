@@ -1,5 +1,4 @@
 import { useEffect } from "react";
-import { RefreshCw } from "lucide-react";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useOpsRuntimeSnapshot } from "@goatcitadel/mission-control-shared/hooks/useOpsRuntimeSnapshot";
 import { useProjectAccess } from "@goatcitadel/mission-control-shared/hooks/use-current-access";
@@ -7,6 +6,7 @@ import { buildSectionDegradedSources } from "../../../features/native-routes/ops
 import { validApprovalRecordId } from "../../app/cockpit-compatibility";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
@@ -91,9 +91,7 @@ function SessionsPage({ workspaceId, location }: { workspaceId: string; location
         actions={
           <>
             {runtime.isStale ? <StatusBadge status={{ label: "Data stale", tone: "waiting" }} /> : null}
-            <Button size="sm" disabled={runtime.loading} onClick={() => void runtime.reload()}>
-              <RefreshCw aria-hidden="true" className="size-4" /> Refresh sessions
-            </Button>
+            <PageRefresh live={!runtime.isStale} busy={runtime.loading} onRefresh={() => void runtime.reload()} />
           </>
         }
       >
