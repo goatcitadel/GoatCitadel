@@ -1,5 +1,5 @@
 import type { VoiceTalkLoopState } from "@goatcitadel/contracts";
-import { isVoice, loudThreshold, trackLevel, trackLoud } from "./voice-talk-noise";
+import { floorInTurn, isVoice, loudThreshold, roomFloor, trackLevel, trackLoud, trackVoice } from "./voice-talk-noise";
 import { spokenWords } from "./voice-talk-transcript";
 
 const SPEECH_RMS = 0.01;
@@ -63,6 +63,10 @@ interface Capture {
   speaking: boolean;
   /** Whether each of the last few frames was loud. */
   recentLoud: readonly boolean[];
+  /** The room's level when the turn began, if enough had been heard to know it. */
+  roomBefore: number | undefined;
+  /** The turn's first levels, which say how loud the talker is. */
+  voice: readonly number[];
 }
 
 const EMPTY_CAPTURE: Capture = {
@@ -72,6 +76,8 @@ const EMPTY_CAPTURE: Capture = {
   turnSeconds: 0,
   speaking: false,
   recentLoud: [],
+  roomBefore: undefined,
+  voice: [],
 };
 const IDLE: VoiceTalkLoopSnapshot = { state: "idle", waitingForApproval: false };
 
@@ -230,7 +236,10 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
     const { rms, peak } = measure(frame);
     // The reply leaking into the microphone is not the room, so only listening teaches the noise floor.
     if (!interrupting) levels = trackLevel(levels, rms, seconds);
-    const threshold = loudThreshold(interrupting ? BARGE_IN_RMS : SPEECH_RMS, levels, seconds, capture.speaking);
+    const floor = capture.speaking
+      ? floorInTurn(capture.roomBefore, capture.voice, levels, seconds)
+      : roomFloor(levels, seconds);
+    const threshold = loudThreshold(interrupting ? BARGE_IN_RMS : SPEECH_RMS, floor, capture.speaking);
     const loud = rms >= threshold && (!interrupting || peak >= BARGE_IN_PEAK);
     const recentLoud = trackLoud(capture.recentLoud, loud);
 
@@ -239,7 +248,16 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
       const kept = Math.ceil((PRE_ROLL_SECONDS + loudSeconds) / seconds);
       const frames = [...capture.frames, frame.slice()].slice(-kept);
       const speaking = loudSeconds >= (interrupting ? MIN_BARGE_IN_SECONDS : MIN_SPEECH_SECONDS);
-      capture = { frames, loudSeconds, quietSeconds: 0, turnSeconds: frames.length * seconds, speaking, recentLoud };
+      capture = {
+        frames,
+        loudSeconds,
+        quietSeconds: 0,
+        turnSeconds: frames.length * seconds,
+        speaking,
+        recentLoud,
+        roomBefore: floor,
+        voice: loud ? trackVoice(capture.voice, rms, seconds) : [],
+      };
       if (speaking && interrupting) {
         playback?.abort();
         playback = undefined;
@@ -254,6 +272,7 @@ export function createVoiceTalkLoop(deps: VoiceTalkLoopDeps): VoiceTalkLoop {
       quietSeconds: loud && isVoice(recentLoud) ? 0 : capture.quietSeconds + seconds,
       turnSeconds: capture.turnSeconds + seconds,
       recentLoud,
+      voice: trackVoice(capture.voice, rms, seconds),
     };
     if (capture.quietSeconds < END_OF_TURN_SILENCE_SECONDS && capture.turnSeconds < MAX_TURN_SECONDS) return;
     const { frames } = capture;

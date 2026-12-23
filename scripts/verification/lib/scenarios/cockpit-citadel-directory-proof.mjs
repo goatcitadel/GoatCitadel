@@ -280,7 +280,7 @@ export async function runCockpitCitadelDirectoryProof({ context, browser, stack,
         const presenceBeforeClassic=await page.evaluate(key=>window[key]?.snapshot(),presenceObserverKey);
         assert.ok(presenceBeforeClassic?.complete,"Presence observer incomplete before actual Classic request");
         const presenceTransition={afterSend:presenceBeforeClassic.sends.length,afterGeneration:presenceBeforeClassic.generations.at(-1)?.sequence};
-        await palette.getByRole("option", { name: "Switch to the classic view", exact: true }).click();
+        await palette.getByRole("option", { name: /^Switch to the classic view/u }).click();
         const classicReviewKept = await retainCitadelGuardedNavigation(page, url =>
           url.origin === new URL(governanceUrl).origin && url.searchParams.get("shell") === "classic");
         await page.waitForFunction(() => document.documentElement.dataset.shell === "classic");

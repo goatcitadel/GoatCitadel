@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 const SAMPLE_RATE = 48_000;
 
-/** Finds an installed whisper.cpp and model: the Gateway's own overrides first, then an install's manifest. */
+/** Finds an installed whisper.cpp and model: each from the Gateway's own override, or else an install's manifest. */
 export async function resolveWhisper(env = process.env, home = os.homedir()) {
   const override = {
     binary: env.GOATCITADEL_WHISPER_CPP_BIN?.trim(),
@@ -23,8 +23,10 @@ export async function resolveWhisper(env = process.env, home = os.homedir()) {
       .readFile(path.join(candidate, "tools", "voice", "manifest.json"), "utf8")
       .then(JSON.parse)
       .catch(() => undefined);
-    const model = manifest?.models?.find((item) => item.modelId === manifest.selectedModelId)?.filePath;
-    if (manifest?.whisper?.binaryPath && model) return { binary: manifest.whisper.binaryPath, model };
+    const selected = manifest?.models?.find((item) => item.modelId === manifest.selectedModelId)?.filePath;
+    const binary = override.binary || manifest?.whisper?.binaryPath;
+    const model = override.model || selected;
+    if (binary && model) return { binary, model };
   }
   throw new Error(
     "This check needs the real speech-to-text runtime. Install it from Settings › Advanced › Voice setup, or set GOATCITADEL_WHISPER_CPP_BIN and GOATCITADEL_WHISPER_CPP_MODEL_PATH.",

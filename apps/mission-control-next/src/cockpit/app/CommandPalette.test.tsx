@@ -12,6 +12,7 @@ const controls = vi.hoisted(() => ({
   setTheme: vi.fn(),
   setDensity: vi.fn(),
   switchShell: vi.fn(),
+  theme: "dark",
   inspect: vi.fn(),
   create: vi.fn(),
   search: {
@@ -53,7 +54,7 @@ vi.mock("../data/use-model-label", () => ({
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({
     theme: "dark",
-    themePreference: "dark",
+    themePreference: controls.theme,
     density: "comfortable",
     activeWorkspaceId: "workspace-a",
     activeCitadelId: "citadel-a",
@@ -69,6 +70,20 @@ async function ready() {
   await vi.waitFor(() => expect(document.querySelector("[cmdk-input]")).not.toBeNull());
 }
 
+const setQuery = (value: string) => {
+  const input = document.querySelector<HTMLInputElement>("[cmdk-input]")!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+};
+/** Each result's name, without the line under it that says where it lives. */
+const names = (selector = "[cmdk-item]") =>
+  [...document.querySelectorAll(selector)].map((item) => item.firstChild?.textContent ?? "");
+const placeOf = (name: string) =>
+  [...document.querySelectorAll("[cmdk-item]")].find((item) => item.firstChild?.textContent === name)?.lastChild
+    ?.textContent;
+
 let root: Root;
 let container: HTMLDivElement;
 
@@ -80,6 +95,7 @@ beforeEach(() => {
   );
   controls.search = { groups: [], loading: false, error: undefined, retry: vi.fn(), retrying: false };
   controls.attempt = undefined;
+  controls.theme = "dark";
   controls.read = { isFetching: false, isError: false, dataUpdatedAt: 0 };
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -318,10 +334,10 @@ describe("CommandPalette", () => {
   });
 
   it.each([
-    ["light", ["Use light theme"]],
+    ["light", ["Use light theme", "Match system theme"]],
     ["Use light theme", ["Use light theme"]],
     ["Match system theme", ["Match system theme"]],
-    ["dark", []],
+    ["dark", ["Match system theme"]],
     ["comfortable", []],
     ["compact density", ["Switch to compact density"]],
     ["Switch to compact density", ["Switch to compact density"]],
@@ -333,10 +349,7 @@ describe("CommandPalette", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, query);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const choices = [
-      ...document.querySelectorAll('[cmdk-item][data-value^="theme-"], [cmdk-item][data-value="density"]'),
-    ];
-    expect(choices.map((choice) => choice.textContent)).toEqual(expected);
+    expect(names('[cmdk-item][data-value^="theme-"], [cmdk-item][data-value="density"]')).toEqual(expected);
   });
 
   it("links both errand controls to their own settings destinations", async () => {
@@ -349,7 +362,7 @@ describe("CommandPalette", () => {
     });
     for (const name of ["Browser", "Desktop"]) {
       const hit = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find((item) =>
-        item.textContent?.startsWith(`Settings · ${name} errands`),
+        item.textContent?.startsWith(`${name} errandsSettings › Safety`),
       );
       act(() => hit!.click());
       expect(controls.navigate).toHaveBeenLastCalledWith(`/settings/safety#${name.toLowerCase()}-errands`);
@@ -372,8 +385,10 @@ describe("CommandPalette", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, query);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    const hits = [...document.querySelectorAll("[cmdk-item]")].map((item) => item.textContent ?? "");
-    for (const label of expected) expect(hits).toContainEqual(expect.stringContaining(`Settings · ${label}`));
+    for (const label of expected) {
+      expect(names()).toContain(label);
+      expect(placeOf(label)).toMatch(/^Settings › (Safety|Advanced)/u);
+    }
   });
 
   it("hides command groups with no match instead of stacking empty headings above a record hit", async () => {
@@ -400,8 +415,7 @@ describe("CommandPalette", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const headings = [...document.querySelectorAll("[cmdk-group-heading]")].map((node) => node.textContent);
-    // "sched" also finds Settings › Advanced, where the Scheduler review switch lives.
-    expect(headings).toEqual(["Go to", "Settings", "Capabilities"]);
+    expect(headings).toEqual(["Best matches", "Capabilities"]);
     expect(document.body.textContent).toContain("Go to Work › Schedules");
     expect(document.body.textContent).not.toContain("Go to Chat");
     expect(document.body.textContent).toContain("Schedules capability");
@@ -409,11 +423,67 @@ describe("CommandPalette", () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "theme");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect([...document.querySelectorAll("[cmdk-group-heading]")].map((node) => node.textContent)).toContain(
-      "Preferences",
+    expect(names()).toContain("Match system theme");
+    expect(names()).not.toContain("New chat");
+  });
+
+  it.each([
+    ["change model", "Choose default model…"],
+    ["telegram", "Add Telegram"],
+    ["backup", "Back up now"],
+    ["back up", "Back up now"],
+    ["allow without asking", "Approval prompts"],
+    ["night mode", "Match system theme"],
+    ["image generation", "Image generation in Chat"],
+    ["code mode", "Code Mode"],
+    ["speech", "Voice"],
+    ["approvals", "Go to Inbox"],
+    ["api key", "Providers & models"],
+    ["lib", "Go to Library"],
+    ["sys", "Go to System"],
+    ["go to", "Go to Chat"],
+    ["notification routing", "Notification routing"],
+  ])("finds %s as %s, first or second", async (query, expected) => {
+    act(() => root.render(<CommandPalette open onOpenChange={() => undefined} />));
+    await ready();
+    setQuery(query);
+    expect(names().slice(0, 2)).toContain(expected);
+  });
+
+  it("changes to the dark theme from the everyday words for it", async () => {
+    controls.theme = "light";
+    act(() => root.render(<CommandPalette open onOpenChange={() => undefined} />));
+    await ready();
+    setQuery("dark mode");
+    expect(names().slice(0, 3)).toEqual(["Use dark theme", "Match system theme", "Appearance"]);
+    act(() => document.querySelector<HTMLElement>("[cmdk-item]")!.click());
+    expect(controls.setTheme).toHaveBeenCalledWith("dark");
+  });
+
+  it("runs the best match with Enter", async () => {
+    act(() => root.render(<CommandPalette open onOpenChange={() => undefined} />));
+    await ready();
+    setQuery("backup");
+    expect(names()).toEqual(["Back up now", "Restore a backup"]);
+    await vi.waitFor(() =>
+      expect(document.querySelector('[cmdk-item][aria-selected="true"]')?.textContent).toMatch(/^Back up now/u),
     );
-    expect([...document.querySelectorAll("[cmdk-group-heading]")].map((node) => node.textContent)).not.toContain(
-      "Commands",
+    act(() => {
+      document
+        .querySelector("[cmdk-input]")!
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    expect(controls.navigate).toHaveBeenCalledExactlyOnceWith("/system");
+    expect(controls.create).not.toHaveBeenCalled();
+  });
+
+  it("finds nothing when one of the words matches nothing, and says so", async () => {
+    act(() => root.render(<CommandPalette open onOpenChange={() => undefined} />));
+    await ready();
+    setQuery("telegram budget");
+    expect(names()).toEqual([]);
+    expect(document.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe(
+      "Nothing matches “telegram budget”. Try fewer words, or a page name such as Settings or Health.",
     );
   });
 

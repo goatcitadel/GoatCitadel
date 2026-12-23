@@ -44,7 +44,7 @@ describe("skill-selection shadow ranking", () => {
 
   it("matches metadata tokens without substring false positives or reading instructions", () => {
     const skills = [skill("coding", ["code"]), skill("research", ["sources"])];
-    expect(resolveSkillActivation({ text: "decode an image" }, skills).selected).toHaveLength(1);
+    expect(resolveSkillActivation({ text: "decode an image" }, skills).selected).toEqual([]);
     expect(rankSkillSelectionCandidates({ text: "decode an image zebras" }, skills).candidates).toEqual([]);
   });
 

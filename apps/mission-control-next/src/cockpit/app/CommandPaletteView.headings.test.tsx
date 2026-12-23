@@ -23,12 +23,6 @@ const props: CommandPaletteViewProps = {
   creationNotice: null,
   newChatBlocked: false,
   modelSummary: "Recorded model",
-  matches: () => true,
-  commandMatches: true,
-  preferenceMatches: true,
-  noMatches: false,
-  destinations: [{ key: "inbox", label: "Inbox", path: "/inbox" }],
-  settingsMatches: [{ section: "models", label: "Models", href: "/settings/models" }],
   themeOptions: [{ value: "light", label: "Light", action: "Use light theme" }],
   densityAction: "Switch to compact density",
   search: {
@@ -50,18 +44,17 @@ const props: CommandPaletteViewProps = {
   onDensity: () => undefined,
   onClassic: () => undefined,
   onDestination: () => undefined,
-  onSetting: () => undefined,
   selectObject: () => undefined,
 };
 
-it("every palette group pads its heading like its items (U-GL-040)", async () => {
+it.each(["", "dark mode"])("every palette group pads its heading like its items (U-GL-040) for %j", async (query) => {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   await act(async () => {
     root.render(
       <UiPreferencesProvider>
-        <CommandPaletteView {...props} />
+        <CommandPaletteView {...props} query={query} />
       </UiPreferencesProvider>,
     );
   });

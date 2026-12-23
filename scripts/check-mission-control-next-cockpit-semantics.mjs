@@ -63,7 +63,10 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 911: the errand page shown from another device announces why a press, move or hand back was refused, since focus stays
 // on the page. The live page's own read error and the held-time readout are not announced.
 // 910: Work only points to the Inbox's decisions, so its separate "Checking for changes" announcement went away.
-export const LIVE_REGION_BUDGET = 910;
+// 913: the "Which saved lesson does this replace?" choice announces why the saved lessons could not be read and that a
+// choice is missing, and a saved lesson's row announces why it was not forgotten (+3). The "Lesson changed" and "Lesson
+// forgotten" notice takes focus instead, and the edit form's refusal uses Field's own alert.
+export const LIVE_REGION_BUDGET = 913;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

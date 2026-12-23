@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   fetchTraceMemoryCandidates: vi.fn(),
   promoteTraceMemoryCandidate: vi.fn(),
   rejectTraceMemoryCandidate: vi.fn(),
+  fetchTrustedMemoryLearnings: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/memory", () => api);
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
@@ -179,6 +180,41 @@ describe("Inbox memory proposal review", () => {
     await render();
     expect(container.textContent).toContain("Replaces the saved lesson: Use the old style guide.");
     await act(async () => button("Promote to memory").click());
+    await settle();
+    expect(api.promoteTraceMemoryCandidate).toHaveBeenCalledWith("candidate-a", {
+      workspaceId: "workspace-a",
+      expectedReviewHash: "a".repeat(64),
+      resolution: { kind: "replace", learningId: "lesson-1", expectedSourceHash: "b".repeat(64) },
+    });
+  });
+
+  it("lets the operator choose which lesson a proposal replaces", async () => {
+    api.fetchTraceMemoryCandidate.mockResolvedValue({
+      ...candidate,
+      promotionEligibility: {
+        allowed: false,
+        needsChoice: true,
+        reason: "Which saved preference should this replace?",
+      },
+    });
+    api.fetchTrustedMemoryLearnings.mockResolvedValue({
+      items: [
+        {
+          learningId: "lesson-1",
+          workspaceId: "workspace-a",
+          status: "trusted",
+          insight: "Use the old style guide.",
+          sourceHash: "b".repeat(64),
+        },
+      ],
+    });
+    await render();
+    await settle();
+    const option = [...container.querySelectorAll("label")].find(
+      (label) => label.textContent === "Use the old style guide.",
+    )!;
+    await act(async () => option.querySelector("input")!.click());
+    await act(async () => button("Replace lesson").click());
     await settle();
     expect(api.promoteTraceMemoryCandidate).toHaveBeenCalledWith("candidate-a", {
       workspaceId: "workspace-a",

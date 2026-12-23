@@ -201,6 +201,14 @@ const learningCreateSchema = z.object({
   authority: structuredAuthoritySchema.optional(),
 });
 
+const learningForgetSchema = z.object({
+  /** The version the operator saw. A lesson that changed since is not forgotten. */
+  expectedSourceHash: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+});
+
 const learningStalenessQuerySchema = z.object({
   workspaceId: z.string().trim().min(1).optional(),
   learningId: z.string().trim().min(1).optional(),
@@ -843,8 +851,14 @@ export const memoryRoutes: FastifyPluginAsync = async (fastify) => {
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
+    const body = learningForgetSchema.safeParse(request.body ?? {});
+    if (!body.success) {
+      return reply.code(400).send({ error: body.error.flatten() });
+    }
     try {
-      return reply.send(await memory.forgetLearning(parsed.data.id, resolveActorId(request)));
+      return reply.send(
+        await memory.forgetLearning(parsed.data.id, resolveActorId(request), body.data.expectedSourceHash),
+      );
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }

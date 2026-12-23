@@ -14,6 +14,7 @@ import { createUtilityModelUsageAttribution } from "./utility-model-usage-attrib
 import { runBoundedUtilityModelCall } from "./utility-model-call.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { resolveModelPricingLineage } from "./llm-pricing.js";
+import { LEFT_OUT_MARKER } from "./learning-turn-text.js";
 import { validateWorkflowSkillDraft } from "./workflow-skill-draft-validation.js";
 
 /**
@@ -372,6 +373,8 @@ export class BackgroundReviewService {
 
 // ── pure helpers ───────────────────────────────────────────────────────
 
+const SHORTENED_ANSWER = `"${LEFT_OUT_MARKER}" marks where an answer was shortened. Never guess what was there. `;
+
 function buildMemorySystemPrompt(): string {
   return (
     "You review a single completed chat transcript and distill DURABLE facts about the operator " +
@@ -387,6 +390,7 @@ function buildMemorySystemPrompt(): string {
     "- One-off task details, the contents of this specific request, or anything you are not confident " +
     "is durable.\n" +
     "- Secrets, credentials, API keys, tokens, or passwords.\n\n" +
+    SHORTENED_ANSWER +
     "If nothing durable emerged, return an empty list. Prefer fewer, higher-confidence facts. " +
     "Return STRICT JSON only."
   );
@@ -413,6 +417,8 @@ function buildSkillSystemPrompt(): string {
     "- It generalizes beyond this exact request.\n" +
     "- It does NOT encode transient failures, environment quirks, or 'tool X is broken' claims.\n" +
     "- It contains NO secrets, credentials, network calls, scripts, or executable commands.\n\n" +
+    SHORTENED_ANSWER +
+    "For a shortened answer, set shouldAuthor=false when the missing part could hold a step, a doubt or the outcome.\n\n" +
     "If no durable procedure emerged, set shouldAuthor=false and omit summary and draftMarkdown. " +
     "Otherwise draftMarkdown is a bounded SKILL.md with YAML name/description and sections: When to use, Inputs, Instructions, Failure handling, Output, Verification, Boundaries. " +
     "Use concrete steps grounded in the demonstrated workflow, named inputs instead of personal or machine-specific values, and explicit verification and stop conditions. " +

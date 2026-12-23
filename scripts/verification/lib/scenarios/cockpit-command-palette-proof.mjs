@@ -237,10 +237,14 @@ export async function runCockpitCommandPaletteProof({ context, browser, stack, c
 
           stage = "density, model and Inbox owner access";
           await openPalette("density");
-          await palette().getByRole("option", { name: "Switch to compact density", exact: true }).click();
+          await palette()
+            .getByRole("option", { name: /^Switch to compact density/u })
+            .click();
           await page.waitForFunction(() => document.documentElement.dataset.density === "compact");
           await openPalette("density");
-          await palette().getByRole("option", { name: "Switch to comfortable density", exact: true }).click();
+          await palette()
+            .getByRole("option", { name: /^Switch to comfortable density/u })
+            .click();
           const config = await api("/api/v1/llm/config");
           // The palette names the Gateway default by catalog labels ("Model · Provider"), falling back to the model id.
           const models = await requestJson(
@@ -280,7 +284,9 @@ export async function runCockpitCommandPaletteProof({ context, browser, stack, c
 
           stage = "leave consent before New chat creation";
           await openPalette("scoped tool grant");
-          await palette().getByRole("option", { name: "Settings · Tool rules", exact: true }).click();
+          await palette()
+            .getByRole("option", { name: /^Tool rules Settings › Safety/u })
+            .click();
           await page.waitForURL((url) => url.pathname === "/settings/safety" && url.hash === "#tool-grants");
           const grantsBefore = await api("/api/v1/tools/grants?limit=400");
           const grantWrites = [];

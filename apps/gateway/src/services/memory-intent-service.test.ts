@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildNaturalMemoryReviewInstruction, classifyMemoryIntent } from "./memory-intent-service.js";
+import {
+  claimForRewordedLesson,
+  buildNaturalMemoryReviewInstruction,
+  classifyMemoryIntent,
+} from "./memory-intent-service.js";
 
 const classify = (content: string) =>
   classifyMemoryIntent({ content, sourceAuthority: "operator", sourceMessageId: "canonical-message" });
@@ -139,4 +143,48 @@ it.each([
   { content: "Remember that I prefer concise replies.", sourceAuthority: "external_channel" as const },
 ])("does not promise natural review for an ineligible input %j", (input) => {
   expect(buildNaturalMemoryReviewInstruction({ ...input, sourceMessageId: "canonical-message" })).toBeUndefined();
+});
+
+it("keeps a reworded lesson on its own question, and refuses words that answer another one", () => {
+  const french = {
+    identity: {
+      subject: "operator",
+      predicate: "reply_language",
+      scope: { kind: "workspace" as const, id: "one" },
+      cardinality: "scalar" as const,
+    },
+    value: "French",
+  };
+  expect(claimForRewordedLesson(french, "I prefer German replies.")).toEqual({ ...french, value: "German" });
+  // It says more now, but still answers the language question.
+  expect(claimForRewordedLesson(french, "I prefer short replies in German.")).toEqual({ ...french, value: "German" });
+  // Words that can't be recognized are the operator's to judge.
+  expect(claimForRewordedLesson(french, "Write to me in Breton.")).toEqual(french);
+  expect(() => claimForRewordedLesson(french, "I prefer concise replies.")).toThrow("about something else");
+  expect(claimForRewordedLesson(undefined, "I prefer concise replies.")).toBeUndefined();
+});
+
+it.each([
+  ["reply_language", "French", "I prefer short replies in Breton."],
+  ["reply_language", "French", "I prefer short Breton replies."],
+  ["reply_language", "French", "Give brief answers in the language I wrote in."],
+  ["reply_length", "concise", "I prefer two-sentence replies in German."],
+  ["reply_format", "bullets", "I prefer short replies in a table."],
+  ["date_format", "YYYY-MM-DD", "Use short dates like 3 May in your replies."],
+  ["weekly_update_bullet_count", "3", "I prefer a brief weekly update with your answers."],
+])("lets a %s lesson keep its question when its new answer isn't recognized: %s to %s", (predicate, value, insight) => {
+  const scope = { kind: "workspace" as const, id: "one" };
+  const claim = { identity: { subject: "operator", predicate, scope, cardinality: "scalar" as const }, value };
+  expect(claimForRewordedLesson(claim, insight)).toEqual(claim);
+});
+
+it.each([
+  ["reply_language", "French", "I prefer concise replies in the morning."],
+  ["reply_length", "concise", "I prefer German replies."],
+  ["reply_format", "bullets", "I prefer short replies."],
+  ["date_format", "YYYY-MM-DD", "I prefer short replies."],
+])("refuses to turn a %s lesson (%s) into another one: %s", (predicate, value, insight) => {
+  const scope = { kind: "workspace" as const, id: "one" };
+  const claim = { identity: { subject: "operator", predicate, scope, cardinality: "scalar" as const }, value };
+  expect(() => claimForRewordedLesson(claim, insight)).toThrow("about something else");
 });

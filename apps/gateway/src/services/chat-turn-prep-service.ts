@@ -1006,8 +1006,16 @@ export async function prepareAgentChatTurn(
     : { ...persistedPrefs, subagentPolicy: "off" };
   // Plan first writes its plan from the model alone. A simple-lookup message must not make it a quick web turn
   // (which keeps web tools under manual autonomy and skips guidance, thread knowledge and history): the saved
-  // mode is only known here, so undo the quick-web choices made above.
-  if (prefs.planningMode === "advisory" && quickWebTurn) {
+  // mode is only known here, so undo the quick-web choices made above. The same goes for a turn that continues a
+  // conversation, such as a retry or a channel message: "What did we decide today?" is not a web lookup.
+  const continuesConversation =
+    quickWebTurn &&
+    Boolean(
+      options && Object.prototype.hasOwnProperty.call(options, "parentTurnId")
+        ? options.parentTurnId
+        : (await sessionStatePromise).activeLeafTurnId,
+    );
+  if (quickWebTurn && (prefs.planningMode === "advisory" || continuesConversation)) {
     quickWebTurn = false;
     normalized = boundCapabilityProfile
       ? { ...normalized, normalizationProfile: "live" }
