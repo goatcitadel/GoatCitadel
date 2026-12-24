@@ -69,11 +69,14 @@ function harness() {
     hydrateChatPrefsWithAutonomy: (_sessionId: string, prefs: unknown) => prefs,
     patchSessionAutonomyPrefs() {},
   });
-  const status = new ChatSessionStatusService({
-    storage: asyncStorage,
-    getModelContextWindow: () => undefined,
-    getRuntimeIdentity: () => ({ identitySource: "unavailable", integrity: "unknown" }) as never,
-  });
+  const status = new ChatSessionStatusService(
+    {
+      storage: asyncStorage,
+      getModelContextWindow: () => undefined,
+      getRuntimeIdentity: () => ({ identitySource: "unavailable", integrity: "unknown" }) as never,
+    },
+    {} as never,
+  );
   const trace = (sessionId: string, turnId: string, startedAt: string, statusValue: string) =>
     storage.chatTurnTraces.create({
       sessionId,

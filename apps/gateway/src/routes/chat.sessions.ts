@@ -606,6 +606,30 @@ export function registerChatSessionRoutes(fastify: FastifyInstance): void {
     }
   });
 
+  fastify.get("/api/v1/chat/sessions/:sessionId/context-usage", async (request, reply) => {
+    const params = sessionParamsSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: params.error.flatten() });
+    try {
+      reply.header("cache-control", "private, no-store");
+      return reply.send(await fastify.services.chatSessions.getChatContextUsage(params.data.sessionId));
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.post("/api/v1/chat/sessions/:sessionId/compact", async (request, reply) => {
+    const params = sessionParamsSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: params.error.flatten() });
+    try {
+      const usage = await fastify.services.chatSessions.compactChatContext(params.data.sessionId);
+      await markMutationCommitted(request);
+      return reply.send(usage);
+    } catch (error) {
+      await markMutationCommittedFromError(request, error);
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
   fastify.get("/api/v1/chat/sessions/:sessionId/timers", async (request, reply) => {
     const params = sessionParamsSchema.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: params.error.flatten() });

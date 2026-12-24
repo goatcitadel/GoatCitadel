@@ -1686,6 +1686,30 @@ export interface ChatCompactionStateRecord {
   updatedAt: string;
 }
 
+/** Whether "Compact now" can do anything for the selected branch. */
+export type ChatContextCompactionAvailability =
+  | "available"
+  /** No older messages can be shortened. */
+  | "nothing_to_compact"
+  /** Asked for, and applied with the next message. */
+  | "requested"
+  /** Shortening is paused until its own recovery action is approved. */
+  | "paused";
+
+/** How much of the model's context window the conversation filled when it was last sent. */
+export interface ChatContextUsageResponse {
+  sessionId: string;
+  /** Null until an answer has recorded its size. */
+  usage: {
+    usedTokens: number;
+    /** Absent when the model's window is unknown. */
+    contextWindowTokens?: number;
+    /** False when the provider reported no count and the size is GoatCitadel's own estimate. */
+    providerReported: boolean;
+  } | null;
+  compaction: ChatContextCompactionAvailability;
+}
+
 export type ChatCompactionBreakerStatus = "closed" | "awaiting_evidence" | "tripped" | "blocked_corrupt";
 
 export type ChatCompactionAttemptDisposition = "structured" | "fallback" | "no_progress";

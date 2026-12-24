@@ -213,6 +213,15 @@ describe("chat session routes", () => {
     expect(status.json()).toMatchObject({ schemaVersion: "chat.session-status.v1", sessionId: "sess-1" });
     expect(chatSessions.getChatSessionStatus).toHaveBeenCalledWith("sess-1");
 
+    const usage = await app.inject({ method: "GET", url: "/api/v1/chat/sessions/sess-1/context-usage" });
+    expect(usage.headers["cache-control"]).toBe("private, no-store");
+    expect(usage.json()).toEqual({ sessionId: "sess-1", usage: null, compaction: "nothing_to_compact" });
+    expect(chatSessions.getChatContextUsage).toHaveBeenCalledWith("sess-1");
+    const compacted = await app.inject({ method: "POST", url: "/api/v1/chat/sessions/sess-1/compact" });
+    expect(compacted.statusCode).toBe(200);
+    expect(compacted.json()).toMatchObject({ compaction: "requested" });
+    expect(chatSessions.compactChatContext).toHaveBeenCalledWith("sess-1");
+
     const timers = await app.inject({ method: "GET", url: "/api/v1/chat/sessions/sess-1/timers" });
     expect(timers.statusCode).toBe(200);
     expect(timers.json()).toEqual({ items: [{ timerId: "timer-1", status: "active" }] });
@@ -807,6 +816,8 @@ function createChatSessionsService(overrides: Record<string, unknown> = {}) {
     assignChatSessionProject: vi.fn(() => ({ sessionId: "sess-1", projectId: "project-1" })),
     setChatSessionBinding: vi.fn(() => ({ sessionId: "sess-1", transport: "integration" })),
     getChatSessionBinding: vi.fn(() => ({ sessionId: "sess-1", transport: "integration" })),
+    getChatContextUsage: vi.fn(() => ({ sessionId: "sess-1", usage: null, compaction: "nothing_to_compact" })),
+    compactChatContext: vi.fn(() => ({ sessionId: "sess-1", usage: null, compaction: "requested" })),
     getChatSessionStatus: vi.fn(() => ({ schemaVersion: "chat.session-status.v1", sessionId: "sess-1" })),
     listChatTimers: vi.fn(() => [{ timerId: "timer-1", status: "active" }]),
     createChatTimer: vi.fn(() => ({ timerId: "timer-created", status: "active" })),

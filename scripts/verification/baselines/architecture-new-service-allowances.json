@@ -719,6 +719,14 @@
   ],
   "entries": [
     {
+      "path": "apps/gateway/src/services/chat-context-usage-service.ts",
+      "planStep": "C0",
+      "reason": "Owns the Chat context meter and Compact now, so gateway-service.ts and the status service do not grow.",
+      "evidence": "apps/gateway/src/services/chat-context-usage-service.test.ts",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 9
+    },
+    {
       "planStep": "C0",
       "path": "apps/gateway/src/services/remote-worker-approved-action-runtime.ts",
       "maxDependencyMemberAccesses": 10,

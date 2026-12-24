@@ -905,6 +905,7 @@ import { resolveProbeCitadelId, withBasePromptPolicyScope } from "./base-prompt-
 import { TaskLifecycleService } from "./task-lifecycle-service.js";
 import type { BrowserSessionRuntimeService } from "./browser-session-runtime-service.js";
 import { ReviewReadinessService } from "./review-readiness-service.js";
+import { ChatContextUsageService } from "./chat-context-usage-service.js";
 import { ChatSessionStatusService } from "./chat-session-status-service.js";
 import { ChatTimerService } from "./chat-timer-service.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
@@ -1838,11 +1839,18 @@ export class GatewayService {
         recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
       }),
     );
-    this.chatSessionStatusService = new ChatSessionStatusService({
+    const modelContext = {
       storage: this.storage,
-      getModelContextWindow: (providerId, model) => this.llmService.getModelContextWindow(providerId, model),
-      getRuntimeIdentity: () => this.reviewReadinessService.getRuntimeIdentity(),
-    });
+      getModelContextWindow: (providerId: string, model: string) =>
+        this.llmService.getModelContextWindow(providerId, model),
+    };
+    this.chatSessionStatusService = new ChatSessionStatusService(
+      { ...modelContext, getRuntimeIdentity: () => this.reviewReadinessService.getRuntimeIdentity() },
+      new ChatContextUsageService({
+        ...modelContext,
+        loadSessionState: async (sessionId) => await this.loadChatTurnSessionState(sessionId),
+      }),
+    );
     this.chatTimerService = new ChatTimerService({
       storage: this.storage,
       ownerId: `gateway:${config.assistant.mesh.nodeId}:chat-timers`,
