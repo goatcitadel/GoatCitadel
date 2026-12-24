@@ -1,3 +1,4 @@
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -226,7 +227,7 @@ export async function runCockpitMcpPolicyRequestsProof({ context, browser, stack
           page = await browserContext.newPage();
           page.on("request", (request) => {
             const route = new URL(request.url()).pathname;
-            if (!["POST", "PATCH", "PUT", "DELETE"].includes(request.method()) || !route.startsWith("/api/v1/")) return;
+            if (classifyCockpitProofWrite(request.method(), route) !== "owner") return;
             if (
               (route === serverRoute && request.method() === "PATCH") ||
               (route === `${serverRoute}/health-check` && request.method() === "POST") ||

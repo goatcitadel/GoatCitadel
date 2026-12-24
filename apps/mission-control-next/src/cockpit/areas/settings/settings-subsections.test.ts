@@ -51,6 +51,7 @@ const TAB_OF_ANCHOR: Record<string, [page: string, tab: string]> = {
   "spoken-reply-voice": ["advanced", "voice"],
   "managed-runtime": ["advanced", "server"],
   "gateway-daemon": ["advanced", "server"],
+  "gateway-auth": ["access", "access"],
 };
 
 describe("the tab each Settings link opens", () => {
