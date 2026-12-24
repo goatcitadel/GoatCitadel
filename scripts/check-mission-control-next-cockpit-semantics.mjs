@@ -67,7 +67,9 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // choice is missing, and a saved lesson's row announces why it was not forgotten (+3). The "Lesson changed" and "Lesson
 // forgotten" notice takes focus instead, and the edit form's refusal uses Field's own alert.
 // 914: Chat announces why the desktop app's Talk shortcut did not start Talk, since the key is pressed in another program.
-export const LIVE_REGION_BUDGET = 914;
+// 916: a chat's goal announces when it starts, pauses or finishes, and why a change to it was refused (+2). Its step and
+// spend counts are read on a timer and stay silent.
+export const LIVE_REGION_BUDGET = 916;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

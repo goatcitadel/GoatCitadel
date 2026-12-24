@@ -19,6 +19,7 @@ import { ChatTranscript } from "./ChatTranscript";
 import { ChatNoticeText } from "./ChatNoticeText";
 import { ChatTextComposer } from "./ChatTextComposer";
 import { NativeTalkShortcutGate, startupDraftFor } from "./NativeStartupDraftGate";
+import { ChatGoalSlot } from "./ChatGoalSlot";
 import { ChatManagedFilesSlot, useChatApprovalModeIntent } from "./chat-managed-files-surface";
 import { artifactInspectorHistoryMatches, buildEditorTurnId, inspectorTabFor } from "./chat-area-inspector-target";
 import { chatSelectionHref } from "./chat-selection-evidence";
@@ -390,6 +391,7 @@ export function ChatAreaView({
             latestTurnId={latestTurnId}
           />
         ) : null}
+        <ChatGoalSlot hidden={buildOpen} {...{ composerProps, session, activeWorkspaceId, latestTurnId }} />
         {composerProps && !buildOpen ? (
           <AreaErrorBoundary label="Message composer" resetKey={inspectorIdentity}>
             <ChatTextComposer

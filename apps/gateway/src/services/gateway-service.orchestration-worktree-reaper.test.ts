@@ -157,6 +157,7 @@ describe("GatewayService orchestration worktree reaper scheduler", () => {
       inboundChannelEventService: { close: () => void };
       discordRuntimeService: { close: () => Promise<void> };
       assemblyService: { close: () => Promise<void> };
+      chatGoalRuns: { stop: () => void };
       npuSidecar: { close: () => Promise<void> };
       llamaCppRuntime: { close: () => Promise<void> };
       memoryEmbeddings: { close: () => Promise<void> };
@@ -167,6 +168,7 @@ describe("GatewayService orchestration worktree reaper scheduler", () => {
     };
     closable.backgroundLearningQueueService = { close: vi.fn() };
     closable.mcpStdioSessions = { close: vi.fn() };
+    closable.chatGoalRuns = { stop: vi.fn() };
     closable.chatProactiveService = { stopScheduler: vi.fn() };
     closable.improvementService = { stopScheduler: vi.fn() };
     closable.durableRunService = { stopWorker: vi.fn() };

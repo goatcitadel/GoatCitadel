@@ -17,6 +17,7 @@ import { registerChatChangePlanRoutes } from "./chat.change-plans.js";
 import { registerWorkflowSkillCaptureRoutes } from "./chat.skill-capture.js";
 import { registerChatAssistantReadinessRoutes } from "./chat.assistant-readiness.js";
 import { registerChatFollowThroughRoutes } from "./chat.follow-through.js";
+import { registerChatGoalRunRoutes } from "./chat.goal-runs.js";
 import { registerChatLearnedSkillRoutes } from "./chat.learned-skills.js";
 import { registerChatLearningReceiptRoutes } from "./chat.learning-receipt.js";
 import { registerChatContinuationRoutes } from "./chat.continuations.js";
@@ -38,6 +39,7 @@ export const chatRoutes: FastifyPluginAsync = async (fastify) => {
   registerChatFollowThroughRoutes(fastify);
   registerChatLearningReceiptRoutes(fastify);
   registerChatLearnedSkillRoutes(fastify);
+  registerChatGoalRunRoutes(fastify);
   registerChatMiscRoutes(fastify);
   await registerChatCompactionBreakerActionRoutes(fastify);
   registerChatToolRoutes(fastify);

@@ -14,7 +14,12 @@ import type {
   ToolPolicyConfig,
 } from "@goatcitadel/contracts";
 import { PolicyViolationError, TOOL_EFFECT_CLASSIFICATION_VERSION } from "@goatcitadel/contracts";
-import { createMcpToolPolicyBinding, createOwnDeliveryMarker, ToolPolicyEngine } from "@goatcitadel/policy-engine";
+import {
+  createMcpToolPolicyBinding,
+  createGoalCheckMarker,
+  createOwnDeliveryMarker,
+  ToolPolicyEngine,
+} from "@goatcitadel/policy-engine";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   ToolInvocationCoordinatorService,
@@ -1035,6 +1040,19 @@ describe("ToolInvocationCoordinatorService", () => {
     const [renamedRequest, renamedOptions] = vi.mocked(renamed.policyEngine.invoke).mock.calls[0] ?? [];
     expect(renamedRequest).toMatchObject({ toolName: "shell.exec" });
     expect(renamedOptions).not.toHaveProperty("ownDelivery");
+  });
+
+  it("forwards a goal's check marker to the policy engine", async () => {
+    const args = { command: "pwd", cwd: VERIFIED_WORKSPACE_CWD };
+    const goalCheck = createGoalCheckMarker({ goalId: "goal-1", sessionId: "session-1", args });
+    const host = createHost();
+    await new ToolInvocationCoordinatorService(host).invokeTool(createToolRequest({ toolName: "shell.exec", args }), {
+      goalCheck,
+    });
+    expect(host.policyEngine.invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ args }),
+      expect.objectContaining({ goalCheck }),
+    );
   });
 
   it("blocks hooks from rewriting protected approval action templates or injecting their bearer", async () => {

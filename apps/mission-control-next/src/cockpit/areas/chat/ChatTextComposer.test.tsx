@@ -10,6 +10,7 @@ import {
   ROUTE_CHECK_HINT_DELAY_MS,
   type ComposerProps,
 } from "./ChatTextComposer";
+import { setRunningChatGoal } from "./chat-goal-ui";
 import { withoutFileInput } from "./channel-file-input";
 type SourcesCode = typeof import("../../../features/threaded-surface/ThreadedExternalSourceStrip");
 const sourcesCode = vi.hoisted(() => ({
@@ -1180,6 +1181,16 @@ describe("composer + panel and mode pills", () => {
   });
 });
 
+it("says a message goes ahead of a goal at work, in that conversation only", async () => {
+  const placeholder = () => container.querySelector("textarea")?.getAttribute("placeholder");
+  await act(async () => setRunningChatGoal("s1"));
+  await act(async () => root.render(<ChatTextComposer props={composerProps({ selectedSessionId: "s1" })} />));
+  expect(placeholder()).toContain("(your message goes first, then the goal carries on)");
+  await act(async () => root.render(<ChatTextComposer props={composerProps({ selectedSessionId: "s2" })} />));
+  expect(placeholder()).not.toContain("goal");
+  await act(async () => setRunningChatGoal(undefined));
+});
+
 describe("touch and phone composer", () => {
   const enter = (init: KeyboardEventInit = {}) =>
     new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init });
@@ -1344,7 +1355,11 @@ describe("channel conversation composer", () => {
   it("keeps the queue, the route notices and the way to a command beside the draft", async () => {
     const props = composerProps({ channelReply: post, routeBoundaryAckRequired: true });
     await act(async () => root.render(<ChatTextComposer props={props} />));
-    expect(buttonNamed("Acknowledge fallback")).toBeDefined();
+    await import("./ChatRouteNotices");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(buttonNamed("Acknowledge fallback")).toBeDefined();
+    });
     // The model tools are hidden, so the notice cannot send the operator to a model picker.
     expect(buttonNamed("Choose another model")).toBeUndefined();
     expect(buttonIn(await openPlusPanel(), "Commands and context")).toBeDefined();

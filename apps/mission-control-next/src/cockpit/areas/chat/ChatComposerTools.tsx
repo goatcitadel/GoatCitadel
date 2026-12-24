@@ -16,6 +16,7 @@ import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { warmControlWave } from "../../ui/use-control-wave";
 import { ChatComposerNotices } from "./ChatComposerNotices";
 import { attachmentUploadErrorText } from "./chat-upload-error-copy";
+import { openChatGoalForm } from "./chat-goal-ui";
 import { loadChatComposerSources } from "./load-chat-composer-sources";
 import type { ComposerProps } from "./ChatTextComposer.types";
 
@@ -231,6 +232,18 @@ export function ChatComposerTools({
           >
             Commands and context
           </Button>
+          {channelConversation || !props.selectedSessionId ? null : (
+            <Button
+              className="h-11"
+              disabled={props.historicalReadOnly}
+              onClick={() => {
+                onOptionsOpenChange(false);
+                if (props.selectedSessionId) openChatGoalForm(props.selectedSessionId);
+              }}
+            >
+              Work until this is done
+            </Button>
+          )}
         </div>
       </Sheet>
     </>

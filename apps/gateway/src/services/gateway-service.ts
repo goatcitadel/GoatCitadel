@@ -908,6 +908,7 @@ import type { BrowserSessionRuntimeService } from "./browser-session-runtime-ser
 import { ReviewReadinessService } from "./review-readiness-service.js";
 import { ChatSessionStatusService } from "./chat-session-status-service.js";
 import { ChatTimerService } from "./chat-timer-service.js";
+import { ChatGoalRunRuntime } from "./chat-goal-run-runtime.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
 import { buildCommunicationsApprovalEffectDeps } from "./communications-approval-effect-service.js";
 import { buildCitadelWardApprovalEffectDeps } from "./citadel-ward-approval-effect-service.js";
@@ -1207,6 +1208,11 @@ export class GatewayService {
   public readonly reviewReadinessService: ReviewReadinessService;
   public readonly chatSessionStatusService: ChatSessionStatusService;
   public readonly chatTimerService: ChatTimerService;
+  private readonly chatGoalRuns = new ChatGoalRunRuntime(
+    () => Object.assign(this.getRouteCompositionPort(), { inspectToolAccess: this.inspectToolAccess.bind(this) }),
+    () => this.closing,
+    (task) => this.registerBackgroundTask(task),
+  );
   private readonly runtimeReleaseTrustService: RuntimeReleaseTrustService;
   public readonly runtimeAuthorityProjectionService: RuntimeAuthorityProjectionService;
   private readonly guidanceService: GuidanceService;
@@ -3610,6 +3616,7 @@ export class GatewayService {
       capabilityScopeResolver: this.capabilityScopeResolver,
       capabilitySystemService: this.capabilitySystemService,
       chatAssistant: {
+        goalRuns: this.chatGoalRuns,
         changePlans: {
           create: (...args) => this.chatChangePlanCompatibilityService.create(...args),
           list: (...args) => this.chatChangePlanCompatibilityService.list(...args),
@@ -4274,9 +4281,7 @@ export class GatewayService {
   }
 
   public async initCritical(): Promise<void> {
-    if (this.criticalInitComplete) {
-      return;
-    }
+    if (this.criticalInitComplete) return;
     await traceInitStep("storage.waitUntilReady", async () => await this.storage.waitUntilReady());
     await traceInitStep("pluginToolGroupHolds", () => this.routeServices.capabilityPlugins?.loadToolGroupHolds());
     if (this.configGenerationBootstrapHydrationPending) {
@@ -4495,6 +4500,7 @@ export class GatewayService {
       this.startMaintenanceScheduler();
       this.startCronScheduler();
       this.startChatTimerScheduler();
+      this.chatGoalRuns.start();
       this.startOrchestrationWorktreeReapScheduler();
       // Production-dark by default: without an operator-provisioned Expo push
       // credential this resolves to no scheduler at all.
@@ -5414,9 +5420,7 @@ export class GatewayService {
   }
 
   private startMaintenanceScheduler(): void {
-    if (this.maintenanceScheduler) {
-      return;
-    }
+    if (this.maintenanceScheduler) return;
     this.maintenanceScheduler = startBackgroundInterval({
       label: "maintenance scheduler",
       intervalMs: IMPROVEMENT_SCHEDULER_INTERVAL_MS,
@@ -5643,9 +5647,7 @@ export class GatewayService {
    * lives in {@link startBackgroundInterval}.
    */
   private startOrchestrationWorktreeReapScheduler(): void {
-    if (this.orchestrationWorktreeReapScheduler) {
-      return;
-    }
+    if (this.orchestrationWorktreeReapScheduler) return;
     this.orchestrationWorktreeReapScheduler = startBackgroundInterval({
       label: "orchestration worktree reaper",
       intervalMs: ORCHESTRATION_WORKTREE_REAP_INTERVAL_MS,
@@ -5692,9 +5694,7 @@ export class GatewayService {
    * OS-keychain provider secret) turns this scheduler on.
    */
   private startMobilePushDeliverySchedulerIfCredentialed(): void {
-    if (this.mobilePushDeliveryScheduler) {
-      return;
-    }
+    if (this.mobilePushDeliveryScheduler) return;
     const provider = createConfiguredMobilePushProvider({ env: process.env, secretStore: this.secretStore });
     const service = new MobilePushService({
       storage: this.storage,
@@ -9775,7 +9775,7 @@ export class GatewayService {
    */
   public async inspectToolAccess(
     input: ToolAccessEvaluateRequest,
-    options: Pick<ToolInvocationRuntimeOptions, "mcpRequesterTurnContext" | "meshTurnContext"> & {
+    options: Pick<ToolInvocationRuntimeOptions, "mcpRequesterTurnContext" | "meshTurnContext" | "goalCheck"> & {
       mcpCatalogPolicyBinding?: McpToolPolicyBinding;
       meshCatalogPolicyBinding?: MeshToolPolicyBinding;
     } = {},
@@ -9789,6 +9789,7 @@ export class GatewayService {
     inspect: ToolPolicyEngine["inspectAccess"],
   ): Promise<ToolAccessEvaluateResponse> {
     const request = await this.prepareToolAccessEvaluation(input);
+    if (options.goalCheck) return inspect(request, { goalCheck: options.goalCheck });
     if (isManagedProjectFileTool(request.toolName)) {
       return this.chatAutoActions.inspectManagedAvailability(request, () =>
         this.policyEngine.inspectManagedProjectFileAccess(request),
@@ -12283,6 +12284,7 @@ export class GatewayService {
     this.maintenanceScheduler = undefined;
     this.cronScheduler?.stop();
     this.cronScheduler = undefined;
+    this.chatGoalRuns.stop();
     this.chatTimerScheduler?.stop();
     this.chatTimerScheduler = undefined;
     this.orchestrationWorktreeReapScheduler?.stop();

@@ -25,7 +25,7 @@ import type { StartupDraftContext } from "./startup-draft-bridge";
 import { NativeChromeShareDraftGate, NativeStartupDraftGate } from "./NativeStartupDraftGate";
 import { useProjectSwitchReview } from "../../../features/threaded-surface/useProjectSwitchReview";
 import { useChatSelectionReview } from "./use-chat-owner-navigation";
-import { DeferredSessionControlBanner } from "./DeferredChatLeaves";
+import { DeferredCapturedWorkflowReview, DeferredSessionControlBanner } from "./DeferredChatLeaves";
 import { useAutoGrowTextarea } from "../../../features/threaded-surface/useAutoGrowTextarea";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
 import { ChatLegacyInputNotice } from "./ChatLegacyInputNotice";
@@ -37,6 +37,7 @@ import { ChatComposerSendReason, COMPOSER_SEND_REASON_ID, useSettledSendReason }
 import { DeferredChatTalkStrip } from "./DeferredChatTalkStrip";
 import { useCoarsePointer } from "../../lib/use-coarse-pointer";
 import { useChatSendWave } from "./use-chat-send-wave";
+import { useChatGoalUi } from "./chat-goal-ui";
 
 /** Short route checks are not worth announcing; only a check that outlasts this delay is shown. */
 export const ROUTE_CHECK_HINT_DELAY_MS = 700;
@@ -87,6 +88,7 @@ export function ChatTextComposer({
     setOptionsOpen(open);
   };
   const controlsProps = composerControlsProps(props);
+  const goalRunning = useChatGoalUi().runningSessionId === (props.selectedSessionId ?? null);
   const [composing, setComposing] = useState(false);
   const projectReview = useProjectSwitchReview(props, composing);
   const reviewTransition = useChatSelectionReview(projectReview.identity);
@@ -296,7 +298,11 @@ export function ChatTextComposer({
             onCompositionEnd={() => setComposing(false)}
             onPaste={props.onComposerPaste}
             placeholder={`${channelReplyPlaceholder(props.channelReply, props.channelCheck)}${
-              coarse || channelConversation ? "" : " Shift+Enter for a new line."
+              goalRunning
+                ? " (your message goes first, then the goal carries on)"
+                : coarse || channelConversation
+                  ? ""
+                  : " Shift+Enter for a new line."
             }`}
             className={`cockpit-chat-draft block min-h-16 resize-none field-sizing-content px-3 py-2 text-md text-fg outline-none placeholder:text-fg-muted disabled:opacity-60 ${phone ? "min-w-0 flex-1 rounded-md border border-line-control bg-canvas focus:border-accent" : "w-full rounded-t-md bg-transparent"}`}
           />
@@ -360,28 +366,11 @@ export function ChatTextComposer({
           )}
         </div>
         {capture ? (
-          <section
-            aria-label="Review captured workflow"
-            className="my-3 space-y-2 rounded-md border border-line p-3 text-sm"
-          >
-            <p>
-              Review the captured task before sending. Sending generates instructions; saving and activation have
-              separate reviews.
-            </p>
-            <details>
-              <summary>Captured task and result</summary>
-              <p className="whitespace-pre-wrap">{capture.request}</p>
-              <p className="whitespace-pre-wrap">{capture.result}</p>
-            </details>
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={props.sending || props.historicalReadOnly || Boolean(props.sessionControlBanner)}
-              onClick={() => props.onDraftChange("")}
-            >
-              Clear captured workflow
-            </Button>
-          </section>
+          <DeferredCapturedWorkflowReview
+            {...capture}
+            disabled={props.sending || props.historicalReadOnly || Boolean(props.sessionControlBanner)}
+            onClear={() => props.onDraftChange("")}
+          />
         ) : null}
         {/* A phone keeps no empty reserved line under the draft; wider layouts keep it so the row never jumps. */}
         <div className={phone ? "mt-1 empty:hidden" : "mt-2 min-h-5"}>

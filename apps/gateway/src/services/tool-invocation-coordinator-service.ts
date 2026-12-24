@@ -40,6 +40,7 @@ import {
   type McpApprovalRelief,
   type McpToolPolicyBinding,
   type MeshToolPolicyBinding,
+  type GoalCheckMarker,
   type OwnDeliveryMarker,
   type ToolProcessSpawnBoundary,
 } from "@goatcitadel/policy-engine";
@@ -569,6 +570,7 @@ export interface ToolInvocationCoordinatorHost {
         mcpApprovalRelief?: McpApprovalRelief;
         mcpReadOnlyHint?: true;
         ownDelivery?: OwnDeliveryMarker;
+        goalCheck?: GoalCheckMarker;
       },
     ): Promise<ToolInvokeResult>;
     evaluateAccess(
@@ -713,6 +715,11 @@ export interface ToolInvocationRuntimeOptions {
    * and nothing else, and is dropped when a tool hook renames the tool.
    */
   ownDelivery?: OwnDeliveryMarker;
+  /**
+   * Gateway-minted marker for the check command the operator typed when starting a goal; never accepted from a tool
+   * request body. It names the exact arguments, so a hook that changes them loses it.
+   */
+  goalCheck?: GoalCheckMarker;
   /**
    * Process-local Chat correlation reserved for a canonical execution owner.
    * The coordinator does not infer receipts from result payloads and currently
@@ -1411,9 +1418,10 @@ export class ToolInvocationCoordinatorService implements ToolInvocationCoordinat
           ...(beforeExecute ? { beforeExecute } : {}),
           ...(options.externalSideEffect ? { externalSideEffect: options.externalSideEffect } : {}),
           ...(ownDelivery ? { ownDelivery } : {}),
+          ...(options.goalCheck ? { goalCheck: options.goalCheck } : {}),
         };
         result =
-          beforeExecute || options.externalSideEffect || ownDelivery || options.chatToolBatchApprovalId
+          Object.keys(policyOptions).length > 0
             ? await this.host.policyEngine.invoke(executionRequest, policyOptions)
             : await this.host.policyEngine.invoke(executionRequest);
       }
