@@ -9,6 +9,7 @@ import {
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { z } from "zod";
 import { logger } from "@goatcitadel/gateway-core";
+import { trackBackgroundTask } from "./background-scheduler.js";
 import { refuseResendInChannelConversation } from "./chat-resend-guard.js";
 
 const log = logger.child("chat-plan-limit-retry");
@@ -60,7 +61,12 @@ export interface ChatPlanLimitRetryServiceDependencies {
     | "systemSettings"
   >;
   /** The operator's own Retry. It keeps every policy, Ward and approval check that a click would meet. */
-  retryTurn(sessionId: string, turnId: string, input: Partial<ChatSendMessageRequest>): Promise<unknown>;
+  retryTurn(
+    sessionId: string,
+    turnId: string,
+    input: Partial<ChatSendMessageRequest>,
+    options: { assertStillWanted: () => Promise<void> },
+  ): Promise<unknown>;
   /** Runs work the host waits for on shutdown, or resolves without running it once shutdown began. */
   runWork(work: () => Promise<void>): Promise<unknown>;
   publishRealtime(
@@ -111,6 +117,7 @@ export class ChatPlanLimitRetryService {
       actorId: actor.actorId,
       ...(authActorSource.success ? { authActorSource: authActorSource.data } : {}),
     };
+    await this.makeRoom(sessionId);
     await this.change((entries) => {
       const others = entries.filter((item) => item.sessionId !== sessionId);
       const stillWaiting = others.filter((item) => item.status === "waiting");
@@ -123,6 +130,17 @@ export class ChatPlanLimitRetryService {
     });
     await this.publish(sessionId);
     return toRecord(entry);
+  }
+
+  /** When every waiting place is taken, gives up the ones whose conversation has moved on since. */
+  private async makeRoom(sessionId: string): Promise<void> {
+    const waiting = (await this.read()).filter((item) => item.status === "waiting" && item.sessionId !== sessionId);
+    if (waiting.length < MAX_ENTRIES) return;
+    const gone: Entry[] = [];
+    for (const entry of waiting) {
+      if (!(await this.findStoppedTurn(entry))) gone.push(entry);
+    }
+    await this.change((entries) => entries.filter((item) => !gone.some((entry) => isSameEntry(item, entry))));
   }
 
   public async cancel(sessionId: string): Promise<void> {
@@ -172,7 +190,13 @@ export class ChatPlanLimitRetryService {
     // Claimed before it starts: a crash can lose this retry, but can never run it twice.
     if (!(await this.replace(entry, undefined))) return;
     try {
-      await this.deps.retryTurn(entry.sessionId, entry.turnId, retryInput(trace, entry));
+      await this.deps.retryTurn(entry.sessionId, entry.turnId, retryInput(trace, entry), {
+        assertStillWanted: async () => {
+          if (!(await this.findStoppedTurn(entry))) {
+            throw new ConflictError({ message: "The conversation moved on before this retry started." });
+          }
+        },
+      });
     } catch (error) {
       await this.recordFailedStart(entry, error);
     }
@@ -261,8 +285,13 @@ export class ChatPlanLimitRetryService {
     });
   }
 
+  /** Tells open pages. The change is already saved, so failing to tell them must not make it look undone. */
   private async publish(sessionId: string): Promise<void> {
-    await this.deps.publishRealtime("chat_plan_limit_retry_changed", "chat", { sessionId }, { links: { sessionId } });
+    try {
+      await this.deps.publishRealtime("chat_plan_limit_retry_changed", "chat", { sessionId }, { links: { sessionId } });
+    } catch (error) {
+      log.warn("plan limit retry change was saved but not announced", { sessionId, error });
+    }
   }
 
   private now(): number {
@@ -309,12 +338,26 @@ function retryInput(trace: ChatTurnTraceRecord, entry: Entry): Partial<ChatSendM
 }
 
 export function createChatPlanLimitRetryService(
-  host: Pick<ChatPlanLimitRetryServiceDependencies, "storage" | "publishRealtime">,
+  host: Pick<ChatPlanLimitRetryServiceDependencies, "storage" | "publishRealtime"> & {
+    /** What the Gateway waits for before it closes its storage. */
+    readonly backgroundTasks: Set<Promise<void>>;
+  },
   work: Pick<ChatPlanLimitRetryServiceDependencies, "retryTurn" | "runWork">,
 ): ChatPlanLimitRetryService {
   return new ChatPlanLimitRetryService({
     storage: host.storage,
     ...work,
+    runWork: (run) => {
+      const task = work.runWork(run);
+      trackBackgroundTask(
+        host.backgroundTasks,
+        task.then(
+          () => undefined,
+          () => undefined,
+        ),
+      );
+      return task;
+    },
     publishRealtime: async (eventType, source, payload, options) =>
       await host.publishRealtime(eventType, source, payload, options),
   });

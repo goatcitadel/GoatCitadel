@@ -43,6 +43,13 @@ it("keeps an error no answer explained, and one the newer answer repeats", async
   expect(setUiError).not.toHaveBeenCalled();
 });
 
+it("keeps the same error when it comes back before the newer answer explains it", async () => {
+  await show(ERROR, thread("t1", "failed", ERROR));
+  await show(null, thread("t1", "failed", ERROR));
+  await show(ERROR, thread("t2", "running", ""));
+  expect(setUiError).not.toHaveBeenCalled();
+});
+
 it("keeps a different error that arrives with the newer answer", async () => {
   await show(ERROR, thread("t1", "failed", ERROR));
   await show("The connection dropped", thread("t2", "completed", "Hello"));

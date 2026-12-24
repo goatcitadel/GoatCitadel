@@ -29,7 +29,11 @@ export function useSupersededTurnError({
     assistantContent: turn?.assistantMessage?.content,
   });
   useEffect(() => {
-    if (!error || !turnId) return;
+    if (!error) {
+      explained.current = null;
+      return;
+    }
+    if (!turnId) return;
     if (shown) {
       explained.current = { error, turnId };
       return;

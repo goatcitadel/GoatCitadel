@@ -3570,9 +3570,9 @@
       "path": "apps/gateway/src/services/chat-plan-limit-retry-service.ts",
       "planStep": "C0",
       "reason": "Plan limit notice (operator approval 2026-12-23): holds at most one waiting retry per conversation until the plan limit that stopped its last answer resets, then runs the operator's own Retry.",
-      "evidence": "chat-plan-limit-retry-service.test.ts covers the reset, restarts, busy and refused starts, cancelling, moved-on conversations and channel conversations.",
+      "evidence": "chat-plan-limit-retry-service.test.ts covers the reset, restarts, busy and refused starts, cancelling, moved-on conversations, shutdown and channel conversations.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 18
+      "maxDependencyMemberAccesses": 20
     },
     {
       "path": "apps/gateway/src/services/chat-resend-guard.ts",

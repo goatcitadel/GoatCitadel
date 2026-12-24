@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { ChatPlanLimitRetryRecord, ChatThreadTurnRecord } from "@goatcitadel/contracts";
+import { formatAbsoluteTime, formatClockTime } from "@goatcitadel/mission-control-shared/content/format";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatPlanLimitCard } from "./ChatPlanLimitCard";
@@ -16,6 +17,8 @@ vi.mock("../../data/use-model-label", () => ({ useProviderLabelLookup: () => () 
 
 const NOW = new Date(2026, 11, 23, 12).getTime();
 const RESET = new Date(2026, 11, 23, 15).toISOString();
+const CLOCK = formatClockTime(RESET);
+const HOUR = 60 * 60_000;
 const waiting: ChatPlanLimitRetryRecord = {
   sessionId: "s1",
   turnId: "t1",
@@ -81,7 +84,7 @@ describe("ChatPlanLimitCard", () => {
     const onChooseModel = vi.fn();
     await render(turn({ resetsAt: RESET }), { onChooseModel });
     expect(container.textContent).toContain("You've reached your plan's limit");
-    expect(container.textContent).toMatch(/ChatGPT plan\. It resets today at .*3/);
+    expect(container.textContent).toContain(`ChatGPT plan. It resets today at ${CLOCK}.`);
     expect(button("Try again at ")).toBeDefined();
     await press("Choose another model");
     expect(onChooseModel).toHaveBeenCalledTimes(1);
@@ -91,7 +94,7 @@ describe("ChatPlanLimitCard", () => {
     await render(turn({ resetsAt: RESET }));
     await press("Try again at ");
     expect(api.schedulePlanLimitRetry).toHaveBeenCalledWith("s1", "t1");
-    expect(container.textContent).toMatch(/Trying again at .*3/);
+    expect(container.textContent).toContain(`Trying again at ${CLOCK}`);
     expect(container.textContent).toContain("You can close this chat. GoatCitadel needs to be running.");
     expect(document.activeElement).toBe(button("Cancel"));
 
@@ -165,6 +168,46 @@ describe("ChatPlanLimitCard", () => {
     expect(container.querySelector('[role="alert"]')?.textContent).toBeTruthy();
     expect(api.fetchPlanLimitRetry).toHaveBeenCalledTimes(2);
     expect(container.textContent).not.toContain("Trying again");
+  });
+
+  it("gives the full date and time behind the short one", async () => {
+    await render(turn({ resetsAt: RESET }));
+    const time = container.querySelector("time");
+    expect(time?.getAttribute("title")).toBe(formatAbsoluteTime(RESET));
+    expect(time?.getAttribute("datetime")).toBe(RESET);
+  });
+
+  it("changes the day at midnight, before and after the reset", async () => {
+    await render(turn({ resetsAt: new Date(2026, 11, 24, 12).toISOString() }));
+    expect(container.textContent).toContain("It resets tomorrow at");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(12 * HOUR + 1_000)));
+    expect(container.textContent).toContain("It resets today at");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(12 * HOUR)));
+    expect(container.textContent).toContain("It was due to reset today at");
+    await act(async () => void (await vi.advanceTimersByTimeAsync(12 * HOUR)));
+    expect(container.textContent).toContain("It was due to reset yesterday at");
+  });
+
+  it("does not take a failed lookup for no retry, and checks again when asked", async () => {
+    api.fetchPlanLimitRetry.mockRejectedValue(new Error("offline"));
+    await render(turn({ resetsAt: RESET }), { onChooseModel: vi.fn() });
+    expect(button("Try again at ")).toBeUndefined();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't check");
+    api.fetchPlanLimitRetry.mockResolvedValue({ item: waiting });
+    await press("Check again");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(container.textContent).toContain("Trying again at");
+    expect(document.activeElement).toBe(button("Cancel"));
+  });
+
+  it("keeps focus in the card when a cancel leaves no retry to offer", async () => {
+    vi.setSystemTime(NOW + 3 * HOUR + 5_000);
+    api.fetchPlanLimitRetry.mockResolvedValue({ item: waiting });
+    await render(turn({ resetsAt: RESET }));
+    await press("Cancel");
+    expect(buttons()).toEqual([]);
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toContain("It was due to reset today at");
   });
 
   it("only explains an older answer", async () => {

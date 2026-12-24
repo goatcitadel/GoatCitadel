@@ -26,6 +26,7 @@ export function extractPlanLimitFailureRecord(
 
 function readPlanLimit(error: Error, now: number): ChatPlanLimitFailureRecord | undefined {
   if ("reasonCode" in error && error.reasonCode === "claude_cli_usage_limited") {
+    if (!("planLimitReached" in error) || error.planLimitReached !== true) return undefined;
     const resetsAt =
       "planLimitResetsAt" in error && typeof error.planLimitResetsAt === "string"
         ? Date.parse(error.planLimitResetsAt)

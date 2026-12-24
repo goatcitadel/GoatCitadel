@@ -128,6 +128,11 @@ export interface AgentChatTurnRequestOptions {
 
 export interface OperatorChatTurnRequestOptions {
   authenticatedOperator?: AuthenticatedOperatorAdmissionContext;
+  /**
+   * For a retry nobody is watching: runs once the retry holds the conversation, so no message can slip in between, and
+   * throws when the operator has moved on since.
+   */
+  assertStillWanted?: () => Promise<void>;
 }
 
 export interface OperatorChatTurnStreamRequestOptions extends OperatorChatTurnRequestOptions {
@@ -1541,6 +1546,7 @@ export async function retryChatTurn(
 ): Promise<ChatSendMessageResponse> {
   await refuseResendInChannelConversation(host.storage, sessionId);
   return host.withChatTurnWriteLease(sessionId, "retry-turn", async () => {
+    await options?.assertStillWanted?.();
     const current = await requireEntryChatTurnContext(host, sessionId, turnId);
     const request: ChatSendMessageRequest = {
       content: current.userMessage.content,

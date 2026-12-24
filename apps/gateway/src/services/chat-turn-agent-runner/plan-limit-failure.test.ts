@@ -33,9 +33,16 @@ describe("extractPlanLimitFailureRecord", () => {
 
   it("reads Claude Code's typed limit", () => {
     const at = "2026-12-23T15:00:00.000Z";
-    const error = new ClaudeCliError("claude_cli_usage_limited", "Limit", { planLimitResetsAt: at });
+    const error = new ClaudeCliError("claude_cli_usage_limited", "Limit", {
+      planLimitReached: true,
+      planLimitResetsAt: at,
+    });
     expect(extractPlanLimitFailureRecord(error, NOW)).toEqual({ resetsAt: at });
-    expect(extractPlanLimitFailureRecord(new ClaudeCliError("claude_cli_usage_limited", "Limit"), NOW)).toEqual({});
+    const noTime = new ClaudeCliError("claude_cli_usage_limited", "Limit", { planLimitReached: true });
+    expect(extractPlanLimitFailureRecord(noTime, NOW)).toEqual({});
+    // Ordinary throttling shares the reason code, but waiting for a plan to reset would not help it.
+    const throttled = new ClaudeCliError("claude_cli_usage_limited", "Limit");
+    expect(extractPlanLimitFailureRecord(throttled, NOW)).toBeUndefined();
   });
 
   it("ignores ordinary rate limits and unpaid API accounts", () => {

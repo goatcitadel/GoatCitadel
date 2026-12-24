@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import {
   cancelPlanLimitRetry,
@@ -10,20 +10,20 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock } from "lucide-react";
 import { useProviderLabelLookup } from "../../data/use-model-label";
 import { Button } from "../../ui/Button";
+import { TimeText } from "../../ui/TimeText";
 import { ChatRetryConfirmDialog, countEffectfulTools } from "./ChatRetryConfirmDialog";
 import { ChatTurnNote } from "./ChatTurnNote";
-import { describeResetTime, describeRetryTime, planName } from "./plan-limit-words";
+import { describeResetTime, describeRetryTime, nextMidnight, planName } from "./plan-limit-words";
 
-/** The longest delay a browser timer keeps; a later reset is checked again when this one ends. */
-const MAX_TIMER_MS = 2_147_000_000;
-
-/** The current time, read again at the moment the limit resets so the card's words change with it. */
-function useNowUntil(resetsAt: string | undefined): number {
+/** The current time, read again when the limit resets and at each midnight, so the card's words stay true. */
+function useCardNow(resetsAt: string | undefined): number {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
-    const left = resetsAt ? Date.parse(resetsAt) - now : 0;
-    if (!(left > 0)) return;
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(left + 50, MAX_TIMER_MS));
+    if (!resetsAt) return;
+    const reset = Date.parse(resetsAt);
+    const midnight = nextMidnight(now);
+    const next = reset > now ? Math.min(reset, midnight) : midnight;
+    const timer = setTimeout(() => setNow(Date.now()), next - now + 50);
     return () => clearTimeout(timer);
   }, [resetsAt, now]);
   return now;
@@ -47,7 +47,7 @@ export function ChatPlanLimitCard({
   const resetsAt = turn.trace.failure?.planLimit?.resetsAt;
   const providerId = turn.trace.routing?.effectiveProviderId;
   const providerLabel = useProviderLabelLookup(Boolean(providerId))(providerId);
-  const now = useNowUntil(resetsAt);
+  const now = useCardNow(resetsAt);
   const ahead = resetsAt !== undefined && Date.parse(resetsAt) > now;
   const noteId = useId();
   const client = useQueryClient();
@@ -59,14 +59,18 @@ export function ChatPlanLimitCard({
   });
   // Once a newer message follows, the Gateway drops the retry, so an older card must not keep promising it.
   const retry = actionable && waiting.data?.item?.turnId === turn.turnId ? waiting.data.item : undefined;
-  // The pressed button is replaced by its opposite, so focus follows to it and its description says what happened.
+  // A failed lookup is not "no retry": one may be waiting, and this card is where it can be cancelled.
+  const lookupFailed = actionable && waiting.data === undefined && waiting.errorUpdateCount > 0;
+  // The pressed button is replaced by the next one, so focus follows to it and its description says what happened.
   const moveFocus = useRef(false);
   const swap = useMutation({
-    mutationFn: (next: "set" | "cancel") =>
-      next === "set" ? schedulePlanLimitRetry(sessionId, turn.turnId) : cancelPlanLimitRetry(sessionId),
+    mutationFn: (next: "set" | "cancel" | "check") => {
+      if (next === "check") return fetchPlanLimitRetry(sessionId);
+      return next === "set" ? schedulePlanLimitRetry(sessionId, turn.turnId) : cancelPlanLimitRetry(sessionId);
+    },
     onSuccess: async (response) => {
-      moveFocus.current = true;
       await client.cancelQueries({ queryKey });
+      moveFocus.current = true;
       client.setQueryData(queryKey, response);
     },
     onError: () => client.invalidateQueries({ queryKey }),
@@ -76,28 +80,49 @@ export function ChatPlanLimitCard({
     moveFocus.current = false;
     element.focus({ preventScroll: true });
   };
+  // With no button left to take it (the limit has reset), the card's own text keeps the reader's place.
+  const note = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    note.current?.focus({ preventScroll: true });
+  });
   const [confirming, setConfirming] = useState(false);
   const effectfulTools = countEffectfulTools(turn);
   const setRetry = () => (effectfulTools ? setConfirming(true) : swap.mutate("set"));
 
   const name = planName(providerId, providerLabel);
   const isWaiting = retry?.status === "waiting";
-  const limitText = !resetsAt
-    ? `${name}. It didn't say when it resets.`
-    : ahead
-      ? `${name}. It resets ${describeResetTime(resetsAt, now)}.`
-      : `${name}. It was due to reset ${describeResetTime(resetsAt, now)}.`;
-  const missed =
-    retry?.status === "failed" && resetsAt
-      ? `The retry set for ${describeResetTime(resetsAt, now)} couldn't start. Use Retry below.`
+  const resetTime = resetsAt ? <TimeText value={resetsAt} text={describeResetTime(resetsAt, now)} /> : null;
+  let explanation: ReactNode = `${name}. It didn't say when it resets.`;
+  if (isWaiting) explanation = "You can close this chat. GoatCitadel needs to be running.";
+  else if (resetTime && retry?.status === "failed") {
+    explanation = <>The retry set for {resetTime} couldn&apos;t start. Use Retry below.</>;
+  } else if (resetTime) {
+    explanation = (
+      <>
+        {name}. It {ahead ? "resets" : "was due to reset"} {resetTime}.
+      </>
+    );
+  }
+  const problem = swap.isError
+    ? describeApiError(swap.error).summary
+    : lookupFailed
+      ? "Couldn't check whether a retry is already waiting."
       : null;
   return (
     <ChatTurnNote label="Plan limit" icon={Clock} tone="waiting">
       <p className="font-medium text-fg">
-        {isWaiting ? `Trying again ${describeRetryTime(retry.retryAt, now)}` : "You've reached your plan's limit"}
+        {isWaiting ? (
+          <>
+            Trying again <TimeText value={retry.retryAt} text={describeRetryTime(retry.retryAt, now)} />
+          </>
+        ) : (
+          "You've reached your plan's limit"
+        )}
       </p>
-      <p id={noteId}>
-        {isWaiting ? "You can close this chat. GoatCitadel needs to be running." : (missed ?? limitText)}
+      <p id={noteId} ref={note} tabIndex={-1}>
+        {explanation}
       </p>
       {actionable ? (
         <div className="flex flex-wrap gap-2">
@@ -115,7 +140,19 @@ export function ChatPlanLimitCard({
             </Button>
           ) : (
             <>
-              {ahead && resetsAt && !waiting.isPending ? (
+              {lookupFailed ? (
+                <Button
+                  key="check"
+                  size="sm"
+                  aria-describedby={noteId}
+                  loading={swap.isPending}
+                  loadingLabel="Checking…"
+                  onClick={() => swap.mutate("check")}
+                >
+                  Check again
+                </Button>
+              ) : null}
+              {ahead && resetsAt && waiting.data ? (
                 <Button
                   key="set"
                   ref={focusNext}
@@ -138,9 +175,9 @@ export function ChatPlanLimitCard({
           )}
         </div>
       ) : null}
-      {swap.isError ? (
+      {problem ? (
         <p role="alert" className="text-status-failed">
-          {describeApiError(swap.error).summary}
+          {problem}
         </p>
       ) : null}
       <ChatRetryConfirmDialog

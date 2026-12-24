@@ -85,6 +85,7 @@ export function createClaudeCliStreamMapper(
   let sawDelta = false;
   let text = "";
   let result: Record<string, unknown> | undefined;
+  let planLimitRefused = false;
   let planLimitResetsAt: string | undefined;
 
   const chunk = (delta: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
@@ -96,6 +97,17 @@ export function createClaudeCliStreamMapper(
     ? createClaudeCliToolStepCollector(options.bridge, identity, { continuation: options.continuation })
     : undefined;
   let emitted: ClaudeCliEmittedAssistant | undefined;
+  const failure = (
+    reasonCode: ClaudeCliReasonCode,
+    detail: string,
+    exit: { exitCode?: number | null; stderrTail: string },
+  ) =>
+    new ClaudeCliError(reasonCode, claudeCliUserMessage(reasonCode), {
+      exitCode: exit.exitCode,
+      stderrTail: exit.stderrTail,
+      planLimitReached: planLimitRefused || /usage limit/i.test(detail),
+      planLimitResetsAt: planLimitResetsAt ?? readPlanLimitResetText(detail),
+    });
 
   return {
     push(line) {
@@ -104,7 +116,10 @@ export function createClaudeCliStreamMapper(
       if (isHookEvent(event)) {
         throw new ClaudeCliError("claude_cli_hook_blocked", claudeCliUserMessage("claude_cli_hook_blocked"));
       }
-      if (event.type === "rate_limit_event") planLimitResetsAt = readPlanLimitReset(event) ?? planLimitResetsAt;
+      if (event.type === "rate_limit_event" && isPlanLimitRefusal(event.rate_limit_info)) {
+        planLimitRefused = true;
+        planLimitResetsAt = readPlanLimitReset(event.rate_limit_info) ?? planLimitResetsAt;
+      }
       if (collector) {
         // Once the step is complete the adapter kills the tree; trailing lines (heartbeats) are ignored.
         if (collector.step() || collector.observe(event)) return [];
@@ -156,11 +171,7 @@ export function createClaudeCliStreamMapper(
     finish(exit) {
       if (!result) {
         const reasonCode = exit.exitCode === 0 ? "claude_cli_failed" : classifyClaudeCliFailure(exit.stderrTail);
-        throw new ClaudeCliError(reasonCode, claudeCliUserMessage(reasonCode), {
-          exitCode: exit.exitCode,
-          stderrTail: exit.stderrTail,
-          planLimitResetsAt,
-        });
+        throw failure(reasonCode, exit.stderrTail, exit);
       }
       if (result.is_error === true || result.subtype !== "success") {
         const detail = [
@@ -170,13 +181,7 @@ export function createClaudeCliStreamMapper(
         ]
           .filter(Boolean)
           .join("\n");
-        const reasonCode = classifyClaudeCliFailure(detail);
-        planLimitResetsAt ??= readPlanLimitResetText(detail);
-        throw new ClaudeCliError(reasonCode, claudeCliUserMessage(reasonCode), {
-          exitCode: exit.exitCode,
-          stderrTail: exit.stderrTail,
-          planLimitResetsAt,
-        });
+        throw failure(classifyClaudeCliFailure(detail), detail, exit);
       }
       // `result.usage` sums every model call the `-p` process made. A cold process's text answer is
       // its only call; a resumed segment is one of several, so it settles from its own message_delta.
@@ -316,10 +321,13 @@ function stringifyErrors(value: unknown): string {
   return Array.isArray(value) ? value.filter((entry) => typeof entry === "string").join("\n") : "";
 }
 
-/** The reset time of a limit that refused the request; notices about a limit still open say nothing about this one. */
-function readPlanLimitReset(event: Record<string, unknown>): string | undefined {
-  const info = event.rate_limit_info;
-  if (!isRecord(info) || info.status !== "rejected" || typeof info.resetsAt !== "number") return undefined;
+/** The limit that refused the request; notices about a limit still open say nothing about this one. */
+function isPlanLimitRefusal(info: unknown): info is Record<string, unknown> {
+  return isRecord(info) && info.status === "rejected";
+}
+
+function readPlanLimitReset(info: Record<string, unknown>): string | undefined {
+  if (typeof info.resetsAt !== "number") return undefined;
   const at = new Date(info.resetsAt * 1_000);
   return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
 }

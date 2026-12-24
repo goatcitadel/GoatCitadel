@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { formatClockTime, formatDayMonth } from "@goatcitadel/mission-control-shared/content/format";
 import { describeResetTime, describeRetryTime, planName } from "./plan-limit-words";
 
 const at = (day: number, hour: number) => new Date(2026, 11, day, hour).toISOString();
@@ -13,10 +14,11 @@ describe("plan limit words", () => {
   });
 
   it("says which day the limit resets, and leaves today off the button", () => {
-    expect(describeResetTime(at(23, 15), NOW)).toMatch(/^today at .*3/);
-    expect(describeRetryTime(at(23, 15), NOW)).toMatch(/^at .*3/);
+    // The clock is written the reader's way (3:00 PM or 15:00), so the expected text is too.
+    expect(describeResetTime(at(23, 15), NOW)).toBe(`today at ${formatClockTime(at(23, 15))}`);
+    expect(describeRetryTime(at(23, 15), NOW)).toBe(`at ${formatClockTime(at(23, 15))}`);
     expect(describeRetryTime(at(24, 0), NOW)).toMatch(/^tomorrow at /);
-    expect(describeResetTime(at(28, 9), NOW)).toMatch(/28.* at .*9/);
+    expect(describeResetTime(at(28, 9), NOW)).toBe(`${formatDayMonth(at(28, 9))} at ${formatClockTime(at(28, 9))}`);
     expect(describeResetTime(at(22, 23), NOW)).toMatch(/^yesterday at /);
   });
 });

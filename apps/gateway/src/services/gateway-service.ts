@@ -1846,7 +1846,7 @@ export class GatewayService {
     });
     const planLimitRetries = createChatPlanLimitRetryService(this, {
       retryTurn: async (...args) => await this.chatTurnRuntime.retryChatTurn(...args),
-      runWork: (work) => this.tryRunWithSharedHostWork("agent", "chat-plan-limit-retry", work),
+      runWork: (run) => this.tryRunWithSharedHostWork<unknown>("agent", "chat-plan-limit", () => this.closing || run()),
     });
     this.chatTimerService = new ChatTimerService(
       {

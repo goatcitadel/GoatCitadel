@@ -30,6 +30,12 @@ function describeDay(at: Date, now: Date): string {
   return formatDayMonth(at);
 }
 
+/** When "today" stops being true for the reader: the next midnight on their own clock. */
+export function nextMidnight(now: number): number {
+  const at = new Date(now);
+  return new Date(at.getFullYear(), at.getMonth(), at.getDate() + 1).getTime();
+}
+
 function startOfDay(value: Date): number {
   return new Date(value.getFullYear(), value.getMonth(), value.getDate()).getTime();
 }
