@@ -1,5 +1,4 @@
 import { useSyncExternalStore } from "react";
-import { RefreshCw } from "lucide-react";
 import {
   getGatewayCallerScopeRevision,
   subscribeGatewayCallerScope,
@@ -10,8 +9,8 @@ import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-p
 import { useCockpitRoute } from "../../../app/use-cockpit-route";
 import { useWorkspaceName } from "../../../data/use-workspace-name";
 import { AreaHeader } from "../../../ui/AreaHeader";
+import { PageRefresh } from "../../../ui/PageRefresh";
 import { AREA_PAGE } from "../../../ui/area-layout";
-import { Button } from "../../../ui/Button";
 import { NativeOwnerLink } from "../../../ui/NativeOwnerLink";
 import { WorkerDetail } from "./WorkerDetail";
 import { WorkerList } from "./WorkerList";
@@ -40,11 +39,7 @@ function WorkersPage({ workspaceId, workspaceName }: { workspaceId: string; work
       <AreaHeader
         title="Workers"
         description="Remote workers, their assignments and spending budgets."
-        actions={
-          <Button size="sm" loading={registry.loading} onClick={() => void registry.reload()}>
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh<span className="sr-only"> workers</span>
-          </Button>
-        }
+        actions={<PageRefresh live={false} busy={registry.loading} onRefresh={() => void registry.reload()} />}
       >
         <p className="mt-1 text-xs text-fg-muted">
           This page shows saved worker records. Live worker status is not part of this release.

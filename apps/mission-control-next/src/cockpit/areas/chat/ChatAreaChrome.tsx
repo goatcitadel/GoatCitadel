@@ -19,7 +19,7 @@ type ActiveSession = MissionThreadedRenderSurfaceInput["activeSessionSurfaceProp
 
 /**
  * Title, conversations and session actions in one row. Below the desktop rail a Conversations button opens the list
- * in a sheet; Projects opens from the list's project filter. On phones an icon opens the sheet, and the actions menu
+ * in a sheet; Projects opens from the list's Filter. On phones an icon opens the sheet, and the actions menu
  * holds Projects and New conversation. An open build editor keeps its visible way back.
  */
 export function ChatSessionHeader(props: Parameters<typeof ChatSessionHeaderRow>[0]) {
@@ -162,7 +162,7 @@ function ChatSessionHeaderRow({
     );
 
   return (
-    <header className="flex min-h-12 items-center justify-between gap-2 border-b border-line-subtle px-3">
+    <header className="flex min-h-14 items-center justify-between gap-2 border-b border-line-subtle px-3 py-2">
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <div className="min-w-0">{title}</div>
@@ -176,7 +176,7 @@ function ChatSessionHeaderRow({
           loading={rail.loading}
         />
       </div>
-      {/* Projects sits with the conversation list's project filter; a phone keeps it in the actions menu. */}
+      {/* Projects sits in the conversation list's Filter; a phone keeps it in the actions menu. */}
       <Button {...conversationsTrigger} size="sm" className={railYields ? "xl:hidden" : "lg:hidden"}>
         Conversations
       </Button>

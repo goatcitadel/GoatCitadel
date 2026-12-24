@@ -6,7 +6,7 @@ import { fillNavigationGrantDraft, reviewNavigationDraft, assertNavigationDraftO
 import { assertProjectReadRequests } from "./cockpit-chat-project-proof.mjs";
 import { recordCockpitObserverRequest, assertCockpitObserverRequests } from "./cockpit-observer-requests.mjs";
 import { assertNativeShellPresence } from "./cockpit-native-presence-proof.mjs";
-import { requestCockpitSettingsPage, selectCockpitSettingsPage } from "./cockpit-settings-page-navigation.mjs";
+import { requestCockpitSettingsPage, selectCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 
 export function projectShellGeometryDiagnostic(input) {
   let gap = Boolean(input?.diagnosticGap);
@@ -141,7 +141,7 @@ export async function runCockpitShellControlsProof({ context, browser, stack, ci
         const settings = async () => {
           if (variant === "mobile") { await page.getByRole("button", { name: "More areas and settings", exact: true }).click(); await page.getByRole("dialog", { name: "More", exact: true }).getByRole("button", { name: "Settings", exact: true }).click(); }
           else { await page.getByRole("button", { name: "Settings and theme", exact: true }).click(); await page.getByRole("menuitem", { name: "Settings", exact: true }).click(); }
-          await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
+          await settingsSection(page, "Appearance").waitFor();
         };
         stage = "rail keyboard and current inspector";
         const history = await read(`/api/v1/durable/runs?${new URLSearchParams({ workspaceId: source.workspaceId, limit: "100" })}`);
@@ -200,7 +200,7 @@ export async function runCockpitShellControlsProof({ context, browser, stack, ci
         await page.waitForFunction(label => (document.activeElement?.getAttribute("aria-label") ?? "").endsWith(label),
           variant === "mobile" ? "More areas and settings" : ", change Citadel and workspace");
         await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-        await page.getByRole("tab", { name: "Tool rules", exact: true }).click();
+        await settingsSection(page, "Tool rules").click();
         const { field, value } = await fillNavigationGrantDraft(page), sourceSettingsUrl = page.url();
         await reviewNavigationDraft(page, () => openScope(target.workspaceId), "Cancel");
         assert.equal(page.url(), sourceSettingsUrl); assert.equal(await field.inputValue(), value);
@@ -212,21 +212,21 @@ export async function runCockpitShellControlsProof({ context, browser, stack, ci
         await page.waitForFunction(id => window.localStorage.getItem("goatcitadel.ui.workspace_id.v1") === id, target.workspaceId);
         await page.waitForURL(url => url.pathname === "/settings" && url.search === "?shell=cockpit" && !url.hash);
         assert.deepEqual(await scope(), { citadelId: source.citadelId, workspaceId: target.workspaceId });
-        await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
+        await settingsSection(page, "Appearance").waitFor();
         await page.keyboard.press("Control+i"); assert.equal(await page.getByRole("region", { name: "Inspector: Conversation", exact: true }).count(), 0);
         await capture("scope-changed");
         await openScope(source.workspaceId);
         await page.waitForFunction(id => window.localStorage.getItem("goatcitadel.ui.workspace_id.v1") === id, source.workspaceId);
         await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-        await page.getByRole("tab", { name: "Tool rules", exact: true }).click(); await field.waitFor();
+        await settingsSection(page, "Tool rules").click(); await field.waitFor();
         assertNavigationDraftOwner({ before, after: await read("/api/v1/tools/grants?limit=400"), writes, origin,
           current: await page.evaluate(() => performance.timeOrigin), retained: await field.inputValue(), expected: value });
         assert.deepEqual(await scope(), { citadelId: source.citadelId, workspaceId: source.workspaceId });
         await capture("origin-restored");
         await reviewNavigationDraft(page, () => requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" }), "Discard changes");
-        await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
+        await settingsSection(page, "Appearance").waitFor();
         await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-        await page.getByRole("tab", { name: "Tool rules", exact: true }).click(); await field.waitFor();
+        await settingsSection(page, "Tool rules").click(); await field.waitFor();
         assert.equal(await field.inputValue(), "", "Discard did not restore the empty tool pattern.");
         assert.equal(await page.getByRole("region", { name: "Tool catalog and grants", exact: true }).getByRole("combobox", { name: "Decision", exact: true }).inputValue(), "allow");
         assert.deepEqual(await read("/api/v1/tools/grants?limit=400"), before); assert.deepEqual(writes, []);

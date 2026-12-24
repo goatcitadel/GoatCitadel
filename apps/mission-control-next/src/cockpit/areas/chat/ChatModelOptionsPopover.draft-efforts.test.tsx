@@ -76,7 +76,7 @@ function props(overrides: Partial<Props> = {}): Props {
 const committedEfforts: ChatCompletionReasoningEffort[] = ["low", "medium", "high"];
 async function openWith(input: Props) {
   await act(async () => root.render(<ChatComposerControls props={input} reasoningEfforts={[...committedEfforts]} />));
-  const trigger = container.querySelector('button[aria-label$="Model and reasoning options"]') as HTMLButtonElement;
+  const trigger = container.querySelector('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
   await act(async () => trigger.click());
   await vi.waitFor(() => expect(document.querySelector('select[aria-label="Provider"]')).not.toBeNull());
 }
@@ -97,7 +97,7 @@ describe("the model popover's effort choices follow the model that is held, not 
     expect(effortValues()).toEqual(["minimal", "standard", "extended"]);
     await pick("Model", "deep-thinker");
     expect(effortValues()).toEqual(["off", "extended", "deep"]);
-    expect(select("Effort").closest("label")?.textContent).not.toContain("support unverified");
+    expect(select("Effort").hasAttribute("aria-describedby")).toBe(false);
   });
 
   it("resets an effort the held model does not offer, and sends a valid pair on Done", async () => {
@@ -135,7 +135,9 @@ describe("the model popover's effort choices follow the model that is held, not 
     await openWith(input);
     await pick("Model", "unlisted");
     expect(effortValues()).toEqual(["off", "minimal", "standard", "extended", "deep", "max", "ultra"]);
-    expect(select("Effort").closest("label")?.textContent).toContain("support unverified");
+    expect(document.getElementById(select("Effort").getAttribute("aria-describedby")!)?.textContent).toContain(
+      "Support unverified",
+    );
     expect(select("Effort").value).toBe("standard");
     await done();
     expect(input.onRequestModelChoice).toHaveBeenCalledExactlyOnceWith({ model: "unlisted" });
@@ -144,7 +146,9 @@ describe("the model popover's effort choices follow the model that is held, not 
   it("treats the effort as unverified when the surface cannot look up another model", async () => {
     await openWith(props({ reasoningEffortsFor: undefined } as Partial<Props>));
     await pick("Model", "deep-thinker");
-    expect(select("Effort").closest("label")?.textContent).toContain("support unverified");
+    expect(document.getElementById(select("Effort").getAttribute("aria-describedby")!)?.textContent).toContain(
+      "Support unverified",
+    );
   });
 
   it("goes back to the model in use's list when the pick is put back", async () => {

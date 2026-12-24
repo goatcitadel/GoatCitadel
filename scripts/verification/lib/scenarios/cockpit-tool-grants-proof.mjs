@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { reviewNavigationDraft } from "./cockpit-navigation-draft-proof.mjs";
-import { requestCockpitSettingsPage, selectCockpitSettingsPage } from "./cockpit-settings-page-navigation.mjs";
+import { requestCockpitSettingsPage, selectCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import { createReviewedMutationRecorder } from "./cockpit-reviewed-mutations.mjs";
 
 // Mirrors apps/mission-control-next/src/cockpit/areas/settings/tool-grant-labels.ts (TS + contracts types,
@@ -270,10 +270,10 @@ export async function runCockpitToolGrantsProof({ context, browser, stack, citad
           await retainedDraft();
           await reviewNavigationDraft(page, openGeneral, "Keep draft and close");
           await page.waitForURL((value) => value.pathname === "/settings/general");
-          await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
+          await settingsSection(page, "Appearance").waitFor();
           assert.equal(writes.length, 3);
           await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-          await page.getByRole("tab", { name: "Tool rules", exact: true }).click();
+          await settingsSection(page, "Tool rules").click();
           await page.waitForURL((value) => value.pathname === "/settings/safety" && value.hash === "#tool-grants");
           await panel.getByRole("button", { name: "Review new grant", exact: true }).waitFor();
           await retainedDraft();

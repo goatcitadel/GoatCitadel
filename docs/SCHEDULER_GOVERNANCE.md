@@ -28,9 +28,11 @@ and `cron-agent-turn-support.ts`; they are not feature-flagged:
   (`MIN_SCHEDULE_INTERVAL_MINUTES`).
 - **Recursion blocked.** A scheduled turn cannot create further schedules
   (`MAX_SCHEDULE_CHAIN_DEPTH = 1`); only interactive turns can create scheduled work.
-- **One catch-up run.** When GoatCitadel was not running at a scheduled time, a recurring
-  `agent_turn`, `task` or `no_agent` job runs once after it starts, for the latest missed
-  occurrence within seven days. The agent is told the run is late. Creating, editing or
+- **One catch-up run.** When a scheduled time passes without a run, a recurring
+  `agent_turn`, `task` or `no_agent` job runs once as soon as it can, for the latest missed
+  occurrence within seven days. Usually GoatCitadel was not running, but the same applies when
+  the computer was asleep or the scheduler was held up while GoatCitadel stayed open, so keeping
+  it open does not prevent a late run. Pause the schedule to prevent one. The agent is told the run is late. Creating, editing or
   switching on a schedule never runs a time that had already passed, and event wakes
   and commitment follow-ups are never caught up. A one-time job that was missed still runs once,
   when GoatCitadel next starts, however late.

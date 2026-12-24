@@ -14,6 +14,8 @@ export type SheetProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  /** One action beside the title, such as New in a list. It shows once the sheet itself has loaded. */
+  headerAction?: ReactNode;
   children: ReactNode;
   sideOnDesktop?: boolean;
   closeLabel?: string;

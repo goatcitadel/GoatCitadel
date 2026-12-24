@@ -1,3 +1,5 @@
+import { MessagesSquare, Plus, RefreshCw } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { ProjectRecents } from "./ProjectRecents";
 import { ProjectImport } from "./ProjectImport";
 import { useEffect, useState } from "react";
@@ -79,13 +81,14 @@ function ProjectsWorkspace({ workspaceId, citadelId }: { workspaceId: string; ci
         description={<span title={workspaceId}>Organize Chat context for {workspaceName ?? "this workspace"}.</span>}
         actions={
           <>
-            <Button variant="primary" onClick={startCreate}>
-              New project
-            </Button>
-            <Button disabled={projects.isFetching} onClick={() => void refresh()}>
-              Refresh projects
-            </Button>
-            <Button onClick={() => route.navigate("/chat")}>Conversations</Button>
+            <HeaderAction icon={Plus} label="New project" variant="primary" onClick={startCreate} />
+            <HeaderAction
+              icon={RefreshCw}
+              label="Refresh projects"
+              disabled={projects.isFetching}
+              onClick={() => void refresh()}
+            />
+            <HeaderAction icon={MessagesSquare} label="Conversations" onClick={() => route.navigate("/chat")} />
           </>
         }
       />

@@ -75,7 +75,8 @@ function chatApprovalScenarioTool(
     riskLevel: "danger" as const,
     args: { command: "pnpm test" },
     payload: { ...scope, command: "pnpm test" },
-    preview: { title: "Verification chat approval", command: "pnpm test" },
+    // As the policy engine records it: a shell request always names the folder it runs in.
+    preview: { title: "Verification chat approval", command: "pnpm test", workingPath: "/workspace/verification" },
     linkage: { ...scope },
     content: "Run the governed verification command.",
   };

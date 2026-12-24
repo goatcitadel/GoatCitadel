@@ -1,3 +1,5 @@
+import { switchToClassicView } from "./classic-owner-navigation.mjs";
+import { requestCockpitSettingsPage } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
@@ -100,11 +102,10 @@ export async function runCockpitGatewayAuthProof({ context, browser, stack, cita
         assert.equal(await editor.getByLabel("Token", { exact: true }).inputValue(), "", "Submitted credential remained in the editor.");
         assert.equal(await editor.getByRole("button", { name: "Save access settings", exact: true }).isDisabled(), true);
         await panel.scrollIntoViewIfNeeded(); await audit("unknown");
-        const pages = page.getByRole("navigation", { name: "Settings pages", exact: true });
         const accessUrl = page.url();
         const navigationLeave = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
         assert.equal(writes.length, 1, "Unknown auth outcome did not retain exactly one intercepted write.");
-        await pages.getByRole("link", { name: "General", exact: true }).click();
+        await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
         await navigationLeave.waitFor();
         assert.equal(await navigationLeave.count(), 1);
         await navigationLeave.getByText("You have unsaved changes in Gateway authentication.", { exact: true }).waitFor();
@@ -116,7 +117,7 @@ export async function runCockpitGatewayAuthProof({ context, browser, stack, cita
         assert.equal(await editor.getByRole("button", { name: "Save access settings", exact: true }).isDisabled(), true);
         assert.equal(await editor.getByLabel("Token", { exact: true }).inputValue(), "");
         assert.equal(writes.length, 1, "Canceled auth navigation dispatched another write.");
-        await pages.getByRole("link", { name: "General", exact: true }).click();
+        await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
         await navigationLeave.waitFor();
         await navigationLeave.getByText("You have unsaved changes in Gateway authentication.", { exact: true }).waitFor();
         assert.equal(page.url(), accessUrl, "Auth leave review committed navigation before Keep.");
@@ -124,13 +125,13 @@ export async function runCockpitGatewayAuthProof({ context, browser, stack, cita
         await navigationLeave.waitFor({ state: "hidden" });
         await page.waitForURL(buildVerificationUiUrl(stack.uiUrl, "/settings/general?shell=cockpit"));
         assert.equal(writes.length, 1, "Keeping the uncertain auth draft dispatched another write.");
-        await pages.getByRole("link", { name: "Access", exact: true }).click();
+        await requestCockpitSettingsPage(page, { label: "Access", href: "/settings/access" });
         await page.waitForURL(buildVerificationUiUrl(stack.uiUrl, "/settings/access?shell=cockpit"));
         await panel.getByRole("button", { name: "Configure access · Unsaved", exact: true }).click();
         assert.equal(await editor.getByRole("button", { name: "Save access settings", exact: true }).isDisabled(), true);
         assert.equal(await editor.getByLabel("Token", { exact: true }).inputValue(), "");
         assert.equal(navigationRequests, navigationBaseline, "Native navigation reloaded the document.");
-        await page.getByRole("link", { name: "Desktop and mobile continuity", exact: true }).click();
+        await switchToClassicView(page, variant);
         const leave = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
         await leave.getByRole("button", { name: "Keep draft and close", exact: true }).click();
         await page.waitForFunction(() => document.documentElement.dataset.shell === "classic");

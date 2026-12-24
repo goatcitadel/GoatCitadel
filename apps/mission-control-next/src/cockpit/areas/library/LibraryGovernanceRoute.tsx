@@ -30,7 +30,7 @@ export function LibraryGovernanceRoute({
         description={
           <>
             Governance for the active Citadel.{" "}
-            <NativeOwnerLink href="/settings/citadel" scope="library-governance-settings-citadel">
+            <NativeOwnerLink href="/settings/citadel" scope="library-governance-settings-citadel" className="underline">
               Settings › Citadel
             </NativeOwnerLink>{" "}
             lists every Citadel page.

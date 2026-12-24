@@ -1,3 +1,4 @@
+import { assertPageDescription } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import { randomUUID } from "node:crypto";
@@ -140,7 +141,7 @@ export async function runCockpitLibraryResourcesProof({ context, browser, stack,
           const inspect = section.getByRole("button", { name: editable?`Open ${entry.title}`:`Inspect ${entry.title.slice(0, 300)}`, exact: true });
           await inspect.waitFor({ timeout: 30_000 });
           assert.equal(await inspect.count(),1,"Library inspection control is ambiguous");
-          if (entry.kind === "files") await section.getByText("Files, artifacts, notes and scripts. Shared files are the same in every workspace.", { exact: true }).waitFor();
+          if (entry.kind === "files") await assertPageDescription(page, "Files, artifacts, notes and scripts. Shared files are the same in every workspace.");
           if (entry.kind === "artifacts") assert.equal(reads.filter((url) => new URL(url).pathname === `/api/v1/chat/generated-artifacts/${encodeURIComponent(entry.id)}`).length, 0);
           if (entry.kind === "files") assert.equal(reads.filter((url) => new URL(url).pathname === "/api/v1/files/download").length, 0);
           const artifactResponse = entry.kind === "artifacts" ? page.waitForResponse((response) =>
