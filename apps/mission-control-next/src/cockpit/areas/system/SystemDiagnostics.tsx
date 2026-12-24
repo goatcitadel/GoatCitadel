@@ -1,4 +1,5 @@
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { Callout } from "../../ui/Callout";
@@ -6,7 +7,6 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { SystemOwnerLink } from "./SystemOwnerLink";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
 import { fetchDevDiagnostics } from "@goatcitadel/mission-control-shared/api/diagnostics";
 import { fetchDaemonLogs } from "@goatcitadel/mission-control-shared/api/platform";
 import { fetchHealthSummary } from "@goatcitadel/mission-control-shared/api/system";
@@ -133,19 +133,18 @@ export function SystemDiagnostics() {
             >
               Export recent diagnostics
             </Button>
-            <Button
-              size="sm"
-              disabled={fetching}
-              onClick={() => {
+            {/* The server section re-reads on its own only every ten minutes while live updates are on. */}
+            <PageRefresh
+              live={false}
+              busy={fetching}
+              onRefresh={() => {
                 void diagnostics.refetch();
                 void logs.refetch();
                 void host.refetch();
                 void inbox.refetch();
                 setRefreshes((value) => value + 1);
               }}
-            >
-              <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-            </Button>
+            />
           </>
         }
       >

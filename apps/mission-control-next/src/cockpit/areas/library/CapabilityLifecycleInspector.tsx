@@ -182,7 +182,7 @@ function CandidateVersions({
       if (operation.current())
         setOutcome({
           error: true,
-          text: `${describeApiError(cause).summary} The request is not confirmed. Refresh and inspect Inbox before retrying.`,
+          text: `${describeApiError(cause).summary} The request is not confirmed. Check Inbox before retrying.`,
         });
     } finally {
       if (operation.current()) setBusy(false);

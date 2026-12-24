@@ -30,7 +30,7 @@ export function AreaTabsProvider({ children, ...value }: AreaTabsValue & { child
 
 /**
  * The one page header (DESIGN.md › Page anatomy): the h1, a short description and the page's actions (primary action,
- * Refresh) on one row, then the area's tab row. No eyebrow, no second navigation row; the page body uses the same
+ * Refresh when the page needs one) on one row, then the area's tab row. No eyebrow, no second navigation row; the page body uses the same
  * column (`AREA_COLUMN`). Inside an area the description has a fixed two-line slot and `children` (status lines) sit
  * under the tab row, so the tab row does not move between the area's pages.
  */

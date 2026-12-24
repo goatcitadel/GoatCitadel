@@ -501,7 +501,10 @@ describe("ChatEmptyState", () => {
     expect(container.textContent).toContain("Start your first conversation");
     expect(container.querySelector("img[alt='']")?.getAttribute("src")).toContain("goatcitadel-mark-tray.svg");
     const buttons = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="Conversation starters"] button')];
-    expect(buttons.map((button) => button.textContent)).toEqual(["Help me plan my week", "Draft a reply to this email"]);
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      "Help me plan my week",
+      "Draft a reply to this email",
+    ]);
     act(() => buttons[0]!.click());
     expect(onStarter).toHaveBeenCalledExactlyOnceWith("Help me plan my week");
     expect(container.textContent).not.toContain("Choose a conversation");
@@ -514,7 +517,9 @@ describe("ChatEmptyState", () => {
       expect(container.textContent).not.toContain("Help me plan my week");
     }
     renderEmpty({ missionSessions: [], creatingSession: true }, { onStarter });
-    expect(container.querySelector<HTMLButtonElement>('[aria-label="Conversation starters"] button')?.disabled).toBe(true);
+    expect(container.querySelector<HTMLButtonElement>('[aria-label="Conversation starters"] button')?.disabled).toBe(
+      true,
+    );
   });
 
   it("waits for workspace identity before showing first-use guidance", () => {

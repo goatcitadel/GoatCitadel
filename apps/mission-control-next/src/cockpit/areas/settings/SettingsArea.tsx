@@ -1,13 +1,13 @@
 import { Suspense } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, RefreshCw, Search } from "lucide-react";
+import { ArrowRight, Search } from "lucide-react";
 import { fetchOnboardingState } from "@goatcitadel/mission-control-shared/api/client";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { queryKeys, SETTINGS_READER_KEYS } from "../../data/query-keys";
 import { AreaHeader, AreaTabsProvider } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
-import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { cockpitInputClass } from "../../ui/input-class";
 import { projectFirstRunState } from "./first-run-state";
@@ -154,16 +154,17 @@ export function SettingsArea() {
                     Get started
                   </a>
                 ) : null}
-                <Button
-                  onClick={() =>
+                <PageRefresh
+                  live={false}
+                  size="md"
+                  busy={false}
+                  onRefresh={() =>
                     void queryClient.invalidateQueries({
                       predicate: ({ queryKey }) =>
                         REFRESH_KEYS.some((prefix) => prefix.every((part, index) => queryKey[index] === part)),
                     })
                   }
-                >
-                  <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-                </Button>
+                />
               </>
             }
           />
