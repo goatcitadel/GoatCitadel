@@ -621,8 +621,8 @@ export class CronAutomationService {
             mergeCronJobRuntimeTelemetry: async (runtimeJobId, patch, updatedAt) =>
               await this.deps.storage.cronJobs.mergeRuntimeTelemetry(runtimeJobId, patch, updatedAt),
             publishRealtime: this.deps.publishRealtime,
-            computeNextRunAfterFinish: (finishedAt) =>
-              computeNextCronJobRunAfterFinish(job, finishedAt, dueSlot(options)),
+            nextRunAfterFinishPatch: async (finishedAt) =>
+              await this.nextRunAfterFinishPatch(job, finishedAt, dueSlot(options)),
           });
           runSummary = { ...runSummary, force, reason: options.reason };
         } else {
@@ -1791,11 +1791,22 @@ export class CronAutomationService {
         lastFailure: null,
         failureCount: 0,
         backoffUntil: null,
-        nextRunAt: computeNextCronJobRunAfterFinish(job, new Date(finishedAt), slot) ?? null,
+        ...(await this.nextRunAfterFinishPatch(job, new Date(finishedAt), slot)),
       },
       finishedAt,
     );
     return saved;
+  }
+
+  /** The next run to save when a run ends. Empty when its times were edited meanwhile: that edit saved its own. */
+  private async nextRunAfterFinishPatch(
+    job: CronJobRecord,
+    finishedAt: Date,
+    slot?: string,
+  ): Promise<{ nextRunAt?: string | null }> {
+    const current = await this.deps.storage.cronJobs.get(job.jobId);
+    if (current && cronTimingKey(current) !== cronTimingKey(job)) return {};
+    return { nextRunAt: computeNextCronJobRunAfterFinish(job, finishedAt, slot) ?? null };
   }
 
   /**
@@ -1894,7 +1905,7 @@ export class CronAutomationService {
         },
         failureCount,
         backoffUntil,
-        nextRunAt: computeNextCronJobRunAfterFinish(job, failedAt, dueSlot(options)) ?? null,
+        ...(await this.nextRunAfterFinishPatch(job, failedAt, dueSlot(options))),
       },
       failedAtIso,
     );
@@ -2421,6 +2432,12 @@ function operatorCatchUpFloorMs(job: CronJobRecord, lastRunMs: number): number {
   return Number.isFinite(lastRunMs) && !endedInItsWindow ? Math.max(nextRunMs - 1, lastRunMs) : nextRunMs - 1;
 }
 
+/** Everything about a job that decides when it runs next. */
+function cronTimingKey(job: CronJobRecord): string {
+  const { oneShot, eventWake } = job.actionConfig?.agentTurn ?? {};
+  return JSON.stringify([job.schedule, job.endAt ?? null, oneShot ?? null, eventWake ?? null]);
+}
+
 /** The slot the due sweep started this run for; a run the operator started has none. */
 function dueSlot(options: CronRunOptions): string | undefined {
   return options.reason === "scheduled_due" ? options.scheduledFor : undefined;
@@ -2528,9 +2545,23 @@ export function computeNextCronRunAt(schedule: string, from: Date, endAt?: strin
   return undefined;
 }
 
+/** The start of the due window open at this instant, by elapsed time, so it is still found past the hour or midnight. */
+function openCronWindowStart(parsed: ReturnType<typeof parseSimpleCronSchedule>, at: Date): string | undefined {
+  if (!parsed || parsed.wildcardMinute || parsed.minute === undefined) return undefined;
+  const atMinuteMs = Math.floor(at.getTime() / 60_000) * 60_000;
+  for (let backMs = 0; backMs < CRON_DUE_WINDOW_MS; backMs += 60_000) {
+    const start = new Date(atMinuteMs - backMs);
+    if (getZonedDateParts(start, parsed.timeZone ?? "UTC").minute !== parsed.minute) continue;
+    return doesCronScheduleMatch(parsed, start) ? start.toISOString() : undefined;
+  }
+  return undefined;
+}
+
 function computeCronOccurrenceScheduledFor(job: CronJobRecord, observedAt: Date): string {
   if (job.actionConfig?.agentTurn?.oneShot) return job.actionConfig.agentTurn.oneShot.at;
   const parsed = parseSimpleCronSchedule(job.schedule);
+  const windowStart = openCronWindowStart(parsed, observedAt);
+  if (windowStart) return windowStart;
   const occurrence = new Date(observedAt);
   occurrence.setUTCSeconds(0, 0);
   if (parsed && !parsed.wildcardMinute && parsed.minute !== undefined) {
@@ -2577,7 +2608,7 @@ export function computeNextCronJobRunAfterFinish(
     slot &&
     CRON_OPERATOR_CATCH_UP_ACTIONS.has(job.action) &&
     parsed?.hour !== undefined &&
-    doesCronScheduleMatch(parsed, finishedAt) &&
+    openCronWindowStart(parsed, finishedAt) &&
     Date.parse(slot) < Date.parse(occurrence) &&
     (!job.endAt || Date.parse(occurrence) <= Date.parse(job.endAt))
   )

@@ -26,7 +26,12 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { ChatApprovalPausedFieldset } from "./ChatApprovalPausedFieldset";
 import { importChatApprovalRendererBody, importChatApprovalSettlement } from "./load-chat-approval-renderer";
-import { fitsShellApprovalCard, ShellApprovalCard, type ShellApprovalChoice } from "./ShellApprovalCard";
+import {
+  fitsShellApprovalCard,
+  ShellApprovalCard,
+  showsShellFolder,
+  type ShellApprovalChoice,
+} from "./ShellApprovalCard";
 
 type DecisionCode = Awaited<ReturnType<typeof importChatApprovalRendererBody>>;
 type SettlementCode = Awaited<ReturnType<typeof importChatApprovalSettlement>>;
@@ -318,7 +323,12 @@ export function ChatApprovalRenderer({
                   decisionProps.withholdApprove ||
                   (record.kind === "video.generate" && !code.approvalTargetLine(record.kind, record.preview))
                 }
-                dangerReviewShown={decisionProps.inlineDangerReview && !decisionProps.reviewAgain && !actionChanged}
+                dangerReviewShown={
+                  decisionProps.inlineDangerReview &&
+                  !decisionProps.reviewAgain &&
+                  !actionChanged &&
+                  showsShellFolder(record)
+                }
                 deferredIntent={matchingIntent}
                 focusAction={
                   decisionProps.focusAction ?? (focusOnLoad?.owner === owner ? focusOnLoad.action : undefined)

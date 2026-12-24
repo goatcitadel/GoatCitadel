@@ -251,7 +251,7 @@ const shellRecord = () => ({
   ...makeRecord(),
   kind: "shell.exec",
   riskLevel: "danger" as const,
-  preview: { command: "pnpm test" },
+  preview: { command: "pnpm test", workingPath: "packages/other" },
 });
 const settleCode = () =>
   act(async () => {
@@ -270,8 +270,18 @@ it("approves a danger action in one click once the exact action is on the card",
   await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
+it("asks for a review first when an older request did not record its folder", async () => {
+  record = { ...shellRecord(), preview: { command: "pnpm test" } };
+  api.fetchApproval.mockResolvedValue(record);
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  expect(button("Approve once")).toBeUndefined();
+  await settleCode();
+  await vi.waitFor(() => expect(button("Review danger approval")).toBeDefined());
+  expect(button("Approve once")).toBeUndefined();
+  expect(button("Deny")).toBeDefined();
+});
 it("shows the exact shell command and folder before any decision code loads", async () => {
-  record = { ...shellRecord(), preview: { command: "pnpm test", workingPath: "packages/other" } };
+  record = shellRecord();
   api.fetchApproval.mockResolvedValue(record);
   await act(async () => renderDirect({ inlineDangerReview: true }));
   const shown = host.querySelector('section[aria-label="Exact approval review"]')?.textContent;
