@@ -112,14 +112,15 @@ export function PermissionProfileSettings({ workspaceId }: { workspaceId: string
       </header>
       <Button
         size="sm"
-        disabled={!workspaceId || snapshot.isFetching || control.pending}
+        disabled={!workspaceId || control.pending}
+        loading={snapshot.isFetching}
         onClick={() => void snapshot.refetch()}
       >
         Refresh permission profiles
       </Button>
       {!workspaceId ? <p role="status">Select a workspace before reviewing permission profiles.</p> : null}
       {snapshot.isFetching ? (
-        // A background refresh is announced without taking space: a line that comes and goes moves the buttons below.
+        // A background refresh spins the button and is announced: a line that comes and goes moves the buttons below.
         <p role="status" className={snapshot.data ? "sr-only" : "text-sm text-fg-muted"}>
           Loading permissions…
         </p>
