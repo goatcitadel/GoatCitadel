@@ -397,6 +397,22 @@ export async function auditPageAccessibility(page) {
     if (!window.axe?.run) {
       throw new Error("axe-core did not initialize in the browser");
     }
+    // Judge the page as it settles: text halfway through a fade has no contrast of its own. Endless animations, such as
+    // a spinner, are not waited for, and a second is the most any transition gets. A scroll or click just before the
+    // audit starts its fade a frame or two later (the phone header slides back in), so let that begin first.
+    for (let frame = 0; frame < 3; frame += 1) {
+      await Promise.race([
+        new Promise((resolve) => window.requestAnimationFrame(resolve)),
+        new Promise((resolve) => setTimeout(resolve, 100)),
+      ]);
+    }
+    const fades = document
+      .getAnimations()
+      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime));
+    await Promise.race([
+      Promise.allSettled(fades.map((animation) => animation.finished)),
+      new Promise((resolve) => setTimeout(resolve, 1_000)),
+    ]);
     const results = await window.axe.run(document, {
       resultTypes: ["violations"],
       runOnly: {

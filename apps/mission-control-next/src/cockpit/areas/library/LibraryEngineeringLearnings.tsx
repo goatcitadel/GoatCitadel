@@ -153,9 +153,10 @@ function EngineeringLearnings({ workspaceId }: { workspaceId: string }) {
     );
   if (!enabled) return <FeatureOffNotice flag="engineeringLearningsV1Enabled" />;
   return (
-    <section className="grid gap-3 border-t border-line-subtle pt-4" aria-label="Engineering learnings">
-      <h2 className="text-base font-semibold">Engineering learnings</h2>
-      <Button onClick={() => setCreateOpen(true)}>Create learning from verified work</Button>
+    <section className="grid gap-3" aria-label="Engineering learnings">
+      <Button className="justify-self-start" onClick={() => setCreateOpen(true)}>
+        Create learning from verified work
+      </Button>
       {createOpen ? (
         <Suspense fallback={<p role="status">Loading proposal editor…</p>}>
           <Proposal
@@ -189,7 +190,9 @@ function EngineeringLearnings({ workspaceId }: { workspaceId: string }) {
       </Field>
       {list.isFetching ? <p role="status">Reading Engineering learnings…</p> : null}
       {list.error ? <Callout tone="error">{describeApiError(list.error).summary}</Callout> : null}
-      <Button onClick={() => void refresh()}>Refresh learnings</Button>
+      <Button className="justify-self-start" onClick={() => void refresh()}>
+        Refresh learnings
+      </Button>
       <ul className="divide-y divide-line-subtle">
         {list.data?.items
           .filter((record) => record.workspaceId === workspaceId)

@@ -1,5 +1,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Suspense, useEffect, useRef, useSyncExternalStore, type ReactNode, type RefObject } from "react";
+import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
+import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { readCockpitLocation } from "../../app/cockpit-back-guard";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "../../ui/Tabs";
 import {
@@ -117,11 +119,14 @@ export function SettingsSectionTabs({
   page,
   value,
   onChange,
+  pickerInHeader = false,
   children,
 }: {
   page: SettingsIndexPage;
   value: string;
   onChange: (entry: SettingsIndexEntry) => void;
+  /** The page header holds a section picker on a phone, so the tab row is not repeated there. */
+  pickerInHeader?: boolean;
   children: (entry: SettingsIndexEntry) => ReactNode;
 }) {
   // Keep visited controls (and unsaved input) without mounting every hidden owner.
@@ -129,7 +134,9 @@ export function SettingsSectionTabs({
   visited.current.add(value);
   // A long section row (Citadel has nine) scrolls sideways; the hidden side fades and the selected tab stays in view.
   const root = useRef<HTMLDivElement>(null);
-  const edges = useOverflowEdges(root, '[role="tablist"]', page.id);
+  const phone = useMediaQuery(RESPONSIVE_QUERIES.phone);
+  const noTabs = phone && pickerInHeader;
+  const edges = useOverflowEdges(root, '[role="tablist"]', `${page.id}:${noTabs}`);
   useEffect(() => {
     root.current
       ?.querySelector('[role="tablist"] [data-state="active"]')
@@ -155,32 +162,34 @@ export function SettingsSectionTabs({
       activationMode="manual"
       className="min-w-0"
     >
-      <div className="relative mt-3 min-w-0">
-        {edges.start ? <SectionScrollButton side="left" label={page.label} host={root} /> : null}
-        {edges.end ? <SectionScrollButton side="right" label={page.label} host={root} /> : null}
-        <TabsList
-          aria-label={`${page.label} sections`}
-          data-overflow-start={edges.start || undefined}
-          data-overflow-end={edges.end || undefined}
-          className="cockpit-area-tabs cockpit-overflow-fade max-w-full overflow-x-auto"
-        >
-          {page.entries
-            .filter((entry) => entry.discoverable)
-            .map((entry) => (
-              <TabsTrigger
-                key={settingsEntryKey(entry)}
-                value={settingsEntryKey(entry)}
-                className="shrink-0 whitespace-nowrap"
-                onPointerEnter={() => preloadSettingsSection(entry.section)}
-                onFocus={() => preloadSettingsSection(entry.section)}
-                onPointerDown={() => preloadSettingsSection(entry.section)}
-              >
-                {entry.tabLabel ?? entry.label}
-                {entry.releaseStatus === "experimental" ? " · Experimental" : ""}
-              </TabsTrigger>
-            ))}
-        </TabsList>
-      </div>
+      {noTabs ? null : (
+        <div className="relative mt-3 min-w-0">
+          {edges.start ? <SectionScrollButton side="left" label={page.label} host={root} /> : null}
+          {edges.end ? <SectionScrollButton side="right" label={page.label} host={root} /> : null}
+          <TabsList
+            aria-label={`${page.label} sections`}
+            data-overflow-start={edges.start || undefined}
+            data-overflow-end={edges.end || undefined}
+            className="cockpit-area-tabs cockpit-overflow-fade max-w-full overflow-x-auto"
+          >
+            {page.entries
+              .filter((entry) => entry.discoverable)
+              .map((entry) => (
+                <TabsTrigger
+                  key={settingsEntryKey(entry)}
+                  value={settingsEntryKey(entry)}
+                  className="shrink-0 whitespace-nowrap"
+                  onPointerEnter={() => preloadSettingsSection(entry.section)}
+                  onFocus={() => preloadSettingsSection(entry.section)}
+                  onPointerDown={() => preloadSettingsSection(entry.section)}
+                >
+                  {entry.tabLabel ?? entry.label}
+                  {entry.releaseStatus === "experimental" ? " · Experimental" : ""}
+                </TabsTrigger>
+              ))}
+          </TabsList>
+        </div>
+      )}
       {page.entries.map((entry) => (
         <TabsContent
           key={settingsEntryKey(entry)}
@@ -189,7 +198,8 @@ export function SettingsSectionTabs({
           // Panels open with a heading or text, not a control, so the tabs pattern keeps them a tab stop.
           tabIndex={0}
           hidden={value !== settingsEntryKey(entry)}
-          aria-label={!entry.discoverable ? entry.label : undefined}
+          {...(noTabs ? { role: "group" } : {})}
+          aria-label={noTabs ? (entry.tabLabel ?? entry.label) : !entry.discoverable ? entry.label : undefined}
           className="min-w-0 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent"
         >
           {visited.current.has(settingsEntryKey(entry)) ? <SectionBody entry={entry}>{children}</SectionBody> : null}

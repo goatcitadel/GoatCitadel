@@ -406,6 +406,33 @@ describe("native Chat permission profile", () => {
     expect(api.fetchPermissionProfiles).not.toHaveBeenCalled();
     expect(text(view.root)).toContain("Select a workspace");
   });
+  it("keeps the choices and the open review in place while the page refreshes in the background", async () => {
+    await mount();
+    await select();
+    await click("Review Chat profile selection");
+    const radios = view.root.findAllByProps({ type: "radio" }).length;
+    let finish!: () => void;
+    api.fetchPermissionProfiles.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ items }))),
+    );
+    await click("Refresh permission profiles");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    const loading = view.root.findAllByProps({ role: "status" }).find((item) => text(item) === "Loading permissions…");
+    // Announced, but out of the layout: a line that comes and goes moves every button below it.
+    expect(loading?.props.className).toContain("sr-only");
+    expect(view.root.findAllByProps({ type: "radio" })).toHaveLength(radios);
+    // A button that switches off for the refresh swallows the press that lands on it.
+    expect(button("Apply reviewed Chat profile").props.disabled).toBe(false);
+    expect(button("New permission profile").props.disabled).toBe(false);
+    await act(async () => {
+      finish();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    expect(button("Apply reviewed Chat profile").props.disabled).toBe(false);
+    expect(api.activatePermissionProfile).not.toHaveBeenCalled();
+  });
   it("clears the review on scope change and locks cached data during failed refresh", async () => {
     await mount();
     await select();
