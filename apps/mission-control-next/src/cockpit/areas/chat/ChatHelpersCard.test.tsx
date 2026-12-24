@@ -56,8 +56,10 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
-async function render(props: Partial<Parameters<typeof DeferredChatHelpers>[0]> = {}) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+async function render(
+  props: Partial<Parameters<typeof DeferredChatHelpers>[0]> = {},
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -115,6 +117,26 @@ describe("helpers card", () => {
     const reads = api.fetchChatHelpers.mock.calls.length;
     await tick(20_000);
     expect(api.fetchChatHelpers).toHaveBeenCalledTimes(reads);
+  });
+
+  it("catches up once when the helpers had already ended before the first read", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    api.fetchChatHelpers.mockResolvedValue({ group: null });
+    await render({}, client);
+    expect(onRefreshThread).toHaveBeenCalledTimes(1);
+    // Scrolling back to the reply mounts the card again, now with the answer already in the cache.
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await render({}, client);
+    expect(onRefreshThread).toHaveBeenCalledTimes(1);
+  });
+
+  it("catches up when the first answer comes from the cache", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["chat", "helpers", "session-1", ID], { group: null });
+    api.fetchChatHelpers.mockResolvedValue({ group: null });
+    await render({}, client);
+    expect(onRefreshThread).toHaveBeenCalledTimes(1);
   });
 
   it("says findings are on their way while the chat is busy", async () => {

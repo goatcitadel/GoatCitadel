@@ -40,7 +40,8 @@ function singleCompletedTrace(): ChatTurnTraceRecord {
     userMessageId: "user-1",
     assistantMessageId: "assistant-1",
     status: "completed",
-  } as ChatTurnTraceRecord;
+    toolRuns: [],
+  } as unknown as ChatTurnTraceRecord;
 }
 
 function createDeps(input: {

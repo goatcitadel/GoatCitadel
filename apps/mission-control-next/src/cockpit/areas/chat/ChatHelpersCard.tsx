@@ -48,14 +48,21 @@ export function ChatHelpersCard({
       : group.helpers.some((helper) => helper.status === "needs_approval")
         ? "needs_approval"
         : "working";
-  const lastPhase = useRef(phase);
+  const lastPhase = useRef<typeof phase>("loading");
   useEffect(() => {
     const before = lastPhase.current;
     lastPhase.current = phase;
-    if (before !== phase && (phase === "needs_approval" || (phase === "posted" && before !== "loading"))) {
+    if (before === phase) return;
+    if (phase === "posted") {
+      // Once per group: a group that ended without a message would otherwise ask again on every mount.
+      const caughtUp = ["chat", "helpers-caught-up", sessionId, invocationId];
+      if (client.getQueryData(caughtUp)) return;
+      client.setQueryData(caughtUp, true);
+      onRefreshThread();
+    } else if (phase === "needs_approval") {
       onRefreshThread();
     }
-  }, [phase, onRefreshThread]);
+  }, [phase, onRefreshThread, client, sessionId, invocationId]);
 
   if (!group) {
     return query.isError ? (
@@ -73,7 +80,7 @@ export function ChatHelpersCard({
   return (
     <section
       aria-label="Helpers"
-      className="mt-3 max-w-3xl min-w-0 rounded-md border border-line bg-raised px-3 py-2 text-sm text-fg-secondary"
+      className="mt-3 max-w-3xl min-w-0 border-y border-line py-2 text-sm text-fg-secondary"
     >
       <div className="flex min-h-8 min-w-0 flex-wrap items-center justify-between gap-2">
         <p ref={title} tabIndex={-1} className="rounded-sm font-medium text-fg focus-visible:outline-2">
