@@ -258,7 +258,7 @@ const shellRecord = () => ({
   ...makeRecord(),
   kind: "shell.exec",
   riskLevel: "danger" as const,
-  preview: { command: "pnpm test" },
+  preview: { command: "pnpm test", workingPath: "packages/other" },
 });
 const settleCode = () =>
   act(async () => {
@@ -277,8 +277,18 @@ it("approves a danger action in one click once the exact action is on the card",
   await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", "approve"));
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
+it("asks for a review first when an older request did not record its folder", async () => {
+  record = { ...shellRecord(), preview: { command: "pnpm test" } };
+  api.fetchApproval.mockResolvedValue(record);
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  expect(button("Approve once")).toBeUndefined();
+  await settleCode();
+  await vi.waitFor(() => expect(button("Review danger approval")).toBeDefined());
+  expect(button("Approve once")).toBeUndefined();
+  expect(button("Deny")).toBeDefined();
+});
 it("shows the exact shell command and folder before any decision code loads", async () => {
-  record = { ...shellRecord(), preview: { command: "pnpm test", workingPath: "packages/other" } };
+  record = shellRecord();
   api.fetchApproval.mockResolvedValue(record);
   await act(async () => renderDirect({ inlineDangerReview: true }));
   const shown = host.querySelector('section[aria-label="Exact approval review"]')?.textContent;
@@ -294,7 +304,12 @@ it("shows the exact shell command and folder before any decision code loads", as
 });
 const rememberableShell = (floors: string[] = []) => ({
   ...shellRecord(),
-  preview: { command: "pnpm test", toolName: "shell.exec", rememberFacts: { floors, argsSha256: "a".repeat(64) } },
+  preview: {
+    command: "pnpm test",
+    workingPath: "packages/other",
+    toolName: "shell.exec",
+    rememberFacts: { floors, argsSha256: "a".repeat(64) },
+  },
   linkage: {
     ...shellRecord().linkage,
     actionType: "tool.invoke",
@@ -371,6 +386,21 @@ it.each(["Approve once", "Deny"])("drops an early %s when the conversation chang
   });
   expect(api.resolveApproval).not.toHaveBeenCalled();
 });
+it.each(["Approve once", "Deny"])("drops an early %s when the connection is lost as its code arrives", async (name) => {
+  record = shellRecord();
+  const delayed = deferCode();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => button(name).click());
+  // Both land in one commit: the decision bar mounts already paused.
+  await act(async () => {
+    delayed.resolve(undefined);
+    await Promise.all([...bodyLoads]);
+    renderDirect({ connectionLost: true, inlineDangerReview: true });
+  });
+  await settleCode();
+  expect(button("Approve once")?.closest("fieldset")?.disabled).toBe(true);
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
 it("drops an early approval when the command changes during the import", async () => {
   record = shellRecord();
   const delayed = deferCode();
@@ -383,6 +413,40 @@ it("drops an early approval when the command changes during the import", async (
     await Promise.all([...bodyLoads]);
   });
   await vi.waitFor(() => expect(button("Review danger approval")).toBeDefined());
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
+it.each([
+  ["Approve once", "approve"],
+  ["Deny", "reject"],
+])("keeps an early %s when only the explanation changes during the import", async (name, decision) => {
+  record = { ...shellRecord(), explanationStatus: "pending" };
+  const delayed = deferCode();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => button(name).click());
+  record = {
+    ...record,
+    explanationStatus: "completed",
+    explanation: { summary: "Runs tests", riskExplanation: "Low", generatedAt: "2026-10-01T00:00:05Z" },
+  };
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => {
+    delayed.resolve(undefined);
+    await Promise.all([...bodyLoads]);
+  });
+  await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", decision));
+});
+it("drops an early approval when only the payload changes during the import", async () => {
+  record = shellRecord();
+  const delayed = deferCode();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => button("Approve once").click());
+  record = { ...record, payload: { ...record.payload, changed: true } };
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => {
+    delayed.resolve(undefined);
+    await Promise.all([...bodyLoads]);
+  });
+  await settleCode();
   expect(api.resolveApproval).not.toHaveBeenCalled();
 });
 it("opens the full details of a shell command without deciding", async () => {

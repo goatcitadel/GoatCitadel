@@ -1,7 +1,11 @@
+import type { ReactNode } from "react";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
+import { Library, Target } from "lucide-react";
 import { ChatComposerControls } from "./ChatComposerControls";
 import type { ComposerSources } from "./ChatComposerTools";
-import { ChatSourcesChip } from "./ChatSourcesChip";
+import { ChatOptionRow } from "./ChatOptionRow";
+import { sourcesChipLabel } from "./ChatSourcesChip";
+import { openChatGoalForm } from "./chat-goal-ui";
 import type { ComposerProps } from "./ChatTextComposer.types";
 
 export { ChatMediaControls } from "./ChatMediaControls";
@@ -10,25 +14,53 @@ export function ChatComposerPhoneOptions({
   props,
   reasoningEfforts,
   sources,
+  sourcesPanel,
+  commands,
+  onClose,
 }: {
   props: ComposerProps;
   reasoningEfforts?: ChatCompletionReasoningEffort[];
   sources: ComposerSources;
+  /** Opens in place under its row. */
+  sourcesPanel: ReactNode;
+  commands: ReactNode;
+  onClose: () => void;
 }) {
+  const sessionId = props.selectedSessionId;
   return (
     <ChatComposerControls
       props={props}
       reasoningEfforts={reasoningEfforts}
       scopeKey={props.selectedSessionId ?? ""}
       notices={false}
-      sourcesChip={
+      commands={
+        <>
+          {commands}
+          {sessionId ? (
+            <ChatOptionRow
+              icon={<Target aria-hidden="true" className="size-4 shrink-0" />}
+              label="Work until this is done"
+              disabled={props.historicalReadOnly}
+              onClick={() => {
+                onClose();
+                openChatGoalForm(sessionId);
+              }}
+            />
+          ) : null}
+        </>
+      }
+      sources={
         props.externalSourceControls ? (
-          <ChatSourcesChip
-            controls={props.externalSourceControls}
-            open={sources.open}
-            panelId={sources.panelId}
-            onToggle={sources.onToggle}
-          />
+          <>
+            <ChatOptionRow
+              icon={<Library aria-hidden="true" className="size-4 shrink-0" />}
+              label={sourcesChipLabel(props.externalSourceControls)}
+              expanded={sources.open}
+              controls={sources.panelId}
+              onClick={sources.onToggle}
+            />
+            {sourcesPanel}
+          </>
         ) : null
       }
     />

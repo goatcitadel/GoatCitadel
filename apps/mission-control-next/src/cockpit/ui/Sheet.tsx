@@ -41,6 +41,7 @@ export function Sheet({
   open,
   onOpenChange,
   title,
+  headerAction,
   children,
   sideOnDesktop = false,
   onCloseAutoFocus,
@@ -308,6 +309,7 @@ export function Sheet({
           sdkClose={sdkClose}
           closeLabel={closeLabel}
           title={title}
+          headerAction={headerAction}
           side={side}
           contentClassName={contentClassName}
         >

@@ -141,7 +141,7 @@ async function render(
     ),
   );
 }
-const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-label$="Model and reasoning options"]')!;
+const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-label*="Model and reasoning options"]')!;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 const provider = () => document.querySelector<HTMLSelectElement>('select[aria-label="Provider"]')!;
 const model = () => document.querySelector<HTMLSelectElement>('select[aria-label="Model"]')!;
@@ -284,7 +284,7 @@ describe("deferred public model options Popover", () => {
     await change(host.querySelector<HTMLSelectElement>('select[aria-label="Web search"]')!, "deep");
     expect(input.onSetWebMode).toHaveBeenCalledExactlyOnceWith("deep");
     const plan = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (node) => node.textContent === "Plan first",
+      (node) => node.getAttribute("aria-label") === "Plan first",
     )!;
     await act(async () => plan.click());
     expect(input.onTogglePlanningMode).toHaveBeenCalledOnce();
@@ -472,7 +472,7 @@ describe("deferred public model options Popover", () => {
     expect(document.activeElement).toBe(native);
     expect(reload).not.toHaveBeenCalled();
     const plan = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (node) => node.textContent === "Plan first",
+      (node) => node.getAttribute("aria-label") === "Plan first",
     )!;
     await act(async () => plan.click());
     expect(input.onTogglePlanningMode).toHaveBeenCalledOnce();

@@ -5,6 +5,7 @@ import { presentRunStatus } from "@goatcitadel/mission-control-shared/content/st
 import { durableRunWorkspaceId } from "../../data/durable-run-scope";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { StatusBadge } from "../../ui/StatusBadge";
 import { workRunTitle } from "./work-board";
 import type { useWorkspaceDurableRuns } from "./useWorkspaceDurableRuns";
@@ -29,9 +30,7 @@ export function WorkRunHistory({
           </h2>
           <p className="text-sm text-fg-secondary">Saved run records for this workspace, newest created first.</p>
         </div>
-        <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-          Refresh runs
-        </Button>
+        <PageRefresh live={!query.isError} busy={query.isFetching} onRefresh={() => void query.refetch()} />
       </header>
       {query.isPending ? (
         <p role="status" className="text-sm text-fg-muted">

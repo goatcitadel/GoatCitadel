@@ -3,7 +3,7 @@ import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { openPermissionProfileChoices } from "./cockpit-permission-context-proof.mjs";
-import { selectCockpitSettingsPage } from "./cockpit-settings-page-navigation.mjs";
+import { selectCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 
 export async function assertRemountedPermissionProfileLocked(panel) {
   await panel.getByText(/Permission selection outcome is uncertain\./).waitFor();
@@ -190,7 +190,7 @@ export async function runCockpitPermissionProfileProof({ context, browser, stack
         // A component remount within the current app session must retain the lock.
         await selectCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
         await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-        await page.getByRole("tab", { name: "Permissions", exact: true }).click();
+        await settingsSection(page, "Permissions").click();
         await assertRemountedPermissionProfileLocked(panel);
         assert.equal(writes.length, 2); assert.deepEqual(unrelatedWrites, []);
         await audit("unknown-locked");

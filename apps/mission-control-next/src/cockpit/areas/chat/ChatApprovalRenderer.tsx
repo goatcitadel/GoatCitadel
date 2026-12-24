@@ -5,6 +5,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -25,7 +26,12 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { ChatApprovalPausedFieldset } from "./ChatApprovalPausedFieldset";
 import { importChatApprovalRendererBody, importChatApprovalSettlement } from "./load-chat-approval-renderer";
-import { fitsShellApprovalCard, ShellApprovalCard, type ShellApprovalChoice } from "./ShellApprovalCard";
+import {
+  fitsShellApprovalCard,
+  ShellApprovalCard,
+  showsShellFolder,
+  type ShellApprovalChoice,
+} from "./ShellApprovalCard";
 
 type DecisionCode = Awaited<ReturnType<typeof importChatApprovalRendererBody>>;
 type SettlementCode = Awaited<ReturnType<typeof importChatApprovalSettlement>>;
@@ -102,6 +108,17 @@ function loadRendererCode(kind: RendererKind) {
   }));
 }
 
+/** Everything on the record except its background explanations, which can arrive without changing what is decided. */
+function approvalDecisionKey(record: ApprovalRequest | undefined): string {
+  return JSON.stringify({
+    ...record,
+    explanationStatus: undefined,
+    explanation: undefined,
+    explanationError: undefined,
+    shellExplanations: undefined,
+  });
+}
+
 type Owner = { scope: string; kind: RendererKind | undefined };
 type LoadState = { owner: Owner; code: RendererCode } | { owner: Owner; failed: true };
 type ReloadReview = { owner: Owner; history: string; url: string; trigger: HTMLButtonElement };
@@ -141,7 +158,8 @@ export function ChatApprovalRenderer({
   const owner = useMemo<Owner>(() => ({ scope, kind }), [scope, kind]);
   const committedOwner = useRef(owner);
   const committedRecord = useRef({ record, connectionLost });
-  useLayoutEffect(() => {
+  // Before any layout effect: a decision bar mounting in this commit reads it from its own, which runs first.
+  useInsertionEffect(() => {
     committedRecord.current = { record, connectionLost };
   }, [record, connectionLost]);
   const [intent, setIntent] = useState<{
@@ -150,7 +168,10 @@ export function ChatApprovalRenderer({
     decision?: DecisionIntent;
     trigger: HTMLButtonElement;
   }>();
-  const matchingIntent = intent?.owner === owner && intent.record === record ? intent.decision : undefined;
+  const matchingIntent =
+    intent?.owner === owner && approvalDecisionKey(intent.record) === approvalDecisionKey(record)
+      ? intent.decision
+      : undefined;
   // What the card showed first. If the action changes after that, one click is no longer offered for it.
   const actionKey = JSON.stringify([record?.kind, record?.riskLevel, record?.preview]);
   const [firstShown, setFirstShown] = useState({ owner, actionKey });
@@ -229,7 +250,7 @@ export function ChatApprovalRenderer({
       if (
         claimed ||
         !current() ||
-        committedRecord.current.record !== record ||
+        approvalDecisionKey(committedRecord.current.record) !== approvalDecisionKey(record) ||
         committedRecord.current.connectionLost ||
         capturedHistory !== readCockpitHistory()
       )
@@ -310,7 +331,12 @@ export function ChatApprovalRenderer({
                   decisionProps.withholdApprove ||
                   (record.kind === "video.generate" && !code.approvalTargetLine(record.kind, record.preview))
                 }
-                dangerReviewShown={decisionProps.inlineDangerReview && !decisionProps.reviewAgain && !actionChanged}
+                dangerReviewShown={
+                  decisionProps.inlineDangerReview &&
+                  !decisionProps.reviewAgain &&
+                  !actionChanged &&
+                  showsShellFolder(record)
+                }
                 deferredIntent={matchingIntent}
                 focusAction={
                   decisionProps.focusAction ?? (focusOnLoad?.owner === owner ? focusOnLoad.action : undefined)

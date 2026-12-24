@@ -1,3 +1,5 @@
+import { ArrowLeft } from "lucide-react";
+import { HeaderActionLabel } from "../../../ui/HeaderAction";
 import { channelAdvancedSetupHref } from "../../../app/routes";
 import { AreaHeader } from "../../../ui/AreaHeader";
 import { AREA_COLUMN } from "../../../ui/area-layout";
@@ -50,7 +52,7 @@ export function ChannelPicker({ workspaceId }: { workspaceId: string }) {
         description="Pick where you want to talk to GoatCitadel."
         actions={
           <NativeOwnerLink href="/chat" scope={workspaceId} className="text-sm">
-            Back to conversations
+            <HeaderActionLabel icon={ArrowLeft} label="Back to conversations" />
           </NativeOwnerLink>
         }
       />

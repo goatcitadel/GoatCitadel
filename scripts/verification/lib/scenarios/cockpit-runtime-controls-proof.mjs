@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
-import { requestCockpitSettingsPage } from "./cockpit-settings-page-navigation.mjs";
+import { requestCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 
 export function assertRuntimeControlsBaseline({ before, after, request, modelId, writes, daemonBefore, daemonAfter }) {
   assert.deepEqual(after, before, "The intercepted fixture changed the actual voice runtime.");
@@ -52,7 +52,7 @@ export async function runCockpitRuntimeControlsProof({ context, browser, stack, 
         await daemon.getByRole("link", { name: "System › Diagnostics", exact: true }).waitFor();
         assert.equal(await daemon.getByRole("button").count(), 1, "Daemon diagnostics exposed unsupported process actions.");
         assert.deepEqual(writes, []);
-        const openVoice = () => page.getByRole("tab", { name: "Voice", exact: true }).click();
+        const openVoice = () => settingsSection(page, "Voice").click();
         await openVoice();
         await voice.getByRole("button", { name: "Install starter model", exact: true }).click();
         const review = page.getByRole("dialog", { name: "Change the local voice runtime?", exact: true });
@@ -91,7 +91,7 @@ export async function runCockpitRuntimeControlsProof({ context, browser, stack, 
         await openVoice();
         await voice.getByRole("alert").filter({ hasText: "outcome is uncertain" }).waitFor();
         assert.equal(await voice.getByRole("button", { name: "Install starter model", exact: true }).isDisabled(), true);
-        await page.getByRole("tab", { name: "Server", exact: true }).click();
+        await settingsSection(page, "Server").click();
         // The Server tab has no link to Classic; switch layouts where the shell offers it.
         if (variant === "mobile") {
           await page.getByRole("button", { name: "More areas and settings", exact: true }).click();

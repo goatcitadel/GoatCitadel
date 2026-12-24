@@ -53,6 +53,7 @@ function ScheduleWording({ expression, detail }: { expression: string; detail?: 
         {cadence}
         <TechnicalDetails label="Schedule expression">
           <p className="break-all font-mono text-xs">{expression}</p>
+          <p className="mt-1 text-xs">{scheduleTimezoneSummary(expression)}</p>
         </TechnicalDetails>
       </>
     ) : (
@@ -61,7 +62,9 @@ function ScheduleWording({ expression, detail }: { expression: string; detail?: 
   }
   return (
     <span title={expression}>
-      {CUSTOM_SCHEDULE}: <span className="break-all font-mono">{expression}</span>
+      {CUSTOM_SCHEDULE}: <span className="break-all font-mono">{expression}</span> ·{" "}
+      {/* Only words name the zone, so an expression shown as written says where it runs. */}
+      {scheduleTimezoneSummary(expression)}
     </span>
   );
 }
@@ -185,7 +188,7 @@ export function WorkScheduleListItem({
         <StatusBadge status={job.enabled ? ENABLED_STATUS : PAUSED_STATUS} />
       </div>
       <p className="mt-2 text-sm text-fg-secondary">
-        <ScheduleWording expression={job.schedule} /> · {scheduleTimezoneSummary(job.schedule)}
+        <ScheduleWording expression={job.schedule} />
         <br />
         Next run: <ScheduleNextRun job={job} />
       </p>
@@ -262,7 +265,7 @@ export function WorkScheduleRecordDetails({ selected }: { selected: CronJobRecor
       <p className="text-sm text-fg-secondary">
         {selected.citadelId ? "" : "Installation-wide · "}Action: {presentScheduleAction(selected.action)}. Destination:{" "}
         {selected.action === "task" ? <TaskDestination job={selected} /> : `${selected.workdir || "Not reported"}.`}{" "}
-        {scheduleTimezoneSummary(selected.schedule)} Displayed dates use your browser timezone.
+        Displayed dates use your browser timezone.
       </p>
       {selected.lastRunOutput || selected.lastRunEvidenceEnvelopeId ? (
         <TechnicalDetails label="Last run technical details">

@@ -267,7 +267,7 @@ async function openPlusPanel(): Promise<HTMLElement> {
 /** Matches a button's text, or a + panel row's label (its first span; the row also shows a shortcut hint). */
 const buttonIn = (scope: ParentNode, label: string) =>
   [...scope.querySelectorAll("button")].find(
-    (button) => button.textContent?.trim() === label || button.querySelector("span")?.textContent === label,
+    (button) => button.textContent?.trim() === label || button.getAttribute("aria-label") === label,
   );
 
 describe("cockpit text composer", () => {
@@ -433,7 +433,7 @@ describe("cockpit text composer", () => {
     const openModelOptions = async () =>
       act(async () => {
         const trigger = container.querySelector<HTMLButtonElement>(
-          'button[aria-label$="Model and reasoning options"]',
+          'button[aria-label*="Model and reasoning options"]',
         )!;
         trigger.focus();
         trigger.click();
@@ -447,7 +447,7 @@ describe("cockpit text composer", () => {
       expect(personalityButton()?.disabled).toBe(false);
     });
     const button = personalityButton()!;
-    expect(button.textContent?.trim()).toBe("Personality");
+    expect(button.textContent?.trim()).toBe("Choose");
     await act(async () => button.click());
     expect(props.onOpenPersonalitiesSettings).toHaveBeenCalledOnce();
     await vi.waitFor(() => expect(personalityButton()).toBeNull());
@@ -501,7 +501,7 @@ describe("cockpit text composer", () => {
     await act(async () => (container.querySelector('button[aria-label="Remove a.txt"]') as HTMLButtonElement).click());
     expect(props.onRemoveAttachment).toHaveBeenCalledWith("a");
     await act(async () =>
-      (container.querySelector('button[aria-label$="Model and reasoning options"]') as HTMLButtonElement).click(),
+      (container.querySelector('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement).click(),
     );
     await vi.waitFor(() => {
       const select = document.body.querySelector<HTMLSelectElement>('select[aria-label="Model"]');
@@ -1140,7 +1140,7 @@ describe("composer + panel and mode pills", () => {
     // Only the +, the model chip and Send sit on the row.
     expect(container.querySelector('button[aria-label="Attach files"]')).toBeNull();
     expect(buttonIn(container, "Plan first")).toBeUndefined();
-    expect(container.querySelector('button[aria-label$="Model and reasoning options"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label*="Model and reasoning options"]')).not.toBeNull();
     let panel = await openPlusPanel();
     await act(async () => buttonIn(panel, "Attach files")!.click());
     expect(props.onAttachFiles).toHaveBeenCalledOnce();
@@ -1251,7 +1251,7 @@ describe("touch and phone composer", () => {
     const options = row.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!;
     expect(options.getAttribute("aria-expanded")).toBe("false");
     // Mode, model, web and voice controls are not stacked above the draft.
-    expect(container.querySelector('button[aria-label$="Model and reasoning options"]')).toBeNull();
+    expect(container.querySelector('button[aria-label*="Model and reasoning options"]')).toBeNull();
     expect(container.querySelector('select[aria-label="Web search"]')).toBeNull();
     expect(container.textContent).not.toContain("Voice and images");
     expect(container.textContent).not.toContain("Commands and context");
@@ -1263,13 +1263,34 @@ describe("touch and phone composer", () => {
     const sheet = container.querySelector<HTMLElement>('[role="dialog"][aria-label="Message options"]')!;
     expect(options.getAttribute("aria-expanded")).toBe("true");
     await vi.waitFor(() =>
-      expect(sheet.querySelector('button[aria-label$="Model and reasoning options"]')).not.toBeNull(),
+      expect(sheet.querySelector('button[aria-label*="Model and reasoning options"]')).not.toBeNull(),
     );
     expect(sheet.querySelector('button[aria-label="Attach files"]')).not.toBeNull();
     expect(sheet.textContent).toContain("Voice and images");
     expect(sheet.querySelectorAll('input[aria-label="Choose files to attach"]')).toHaveLength(0);
     await act(async () => sheet.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.click());
     expect(props.onAttachFiles).toHaveBeenCalledOnce();
+  });
+
+  it("opens the goal form from the phone's Message options, and closes the sheet", async () => {
+    const { closeChatGoalForm, useChatGoalUi } = await import("./chat-goal-ui");
+    const Probe = () => <output>{useChatGoalUi().formSessionId ?? "none"}</output>;
+    media.phone = true;
+    await act(async () =>
+      root.render(
+        <>
+          <ChatTextComposer props={composerProps({ selectedSessionId: "s1" })} />
+          <Probe />
+        </>,
+      ),
+    );
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click());
+    const goal = () => container.querySelector<HTMLButtonElement>('button[aria-label="Work until this is done"]');
+    await vi.waitFor(() => expect(goal()).not.toBeNull());
+    await act(async () => goal()!.click());
+    expect(container.querySelector("output")?.textContent).toBe("s1");
+    expect(goal()).toBeNull();
+    await act(async () => closeChatGoalForm());
   });
 
   it("keeps a running turn stoppable and queueable from the phone row", async () => {
@@ -1334,7 +1355,7 @@ describe("channel conversation composer", () => {
   it("hides model and attachment tools in channel conversations", async () => {
     for (const channelReply of [ask, post]) {
       await act(async () => root.render(<ChatTextComposer props={composerProps({ channelReply })} />));
-      expect(container.querySelector('button[aria-label$="Model and reasoning options"]')).toBeNull();
+      expect(container.querySelector('button[aria-label*="Model and reasoning options"]')).toBeNull();
       const panel = await openPlusPanel();
       expect(buttonIn(panel, "Attach files")).toBeUndefined();
       expect(panel.querySelector('select[aria-label="Web search"]')).toBeNull();
@@ -1344,7 +1365,7 @@ describe("channel conversation composer", () => {
       await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     }
     await act(async () => root.render(<ChatTextComposer props={composerProps()} />));
-    expect(container.querySelector('button[aria-label$="Model and reasoning options"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label*="Model and reasoning options"]')).not.toBeNull();
     const panel = await openPlusPanel();
     expect(buttonIn(panel, "Attach files")).toBeDefined();
     expect(panel.querySelector('select[aria-label="Web search"]')).not.toBeNull();
@@ -1381,7 +1402,7 @@ describe("channel conversation composer", () => {
     );
     const sheet = container.querySelector<HTMLElement>('[role="dialog"][aria-label="Message options"]')!;
     expect(sheet.querySelector('button[aria-label="Attach files"]')).toBeNull();
-    expect(sheet.querySelector('button[aria-label$="Model and reasoning options"]')).toBeNull();
+    expect(sheet.querySelector('button[aria-label*="Model and reasoning options"]')).toBeNull();
     expect(sheet.textContent).not.toContain("Voice and images");
     expect(sheet.textContent).toContain("Commands and context");
   });
@@ -1508,7 +1529,7 @@ describe("channel conversation composer", () => {
     await act(async () => container.querySelector("textarea")!.dispatchEvent(enter));
     expect(props.onSend).not.toHaveBeenCalled();
     expect(container.querySelector('button[aria-label="Attach files"]')).toBeNull();
-    expect(container.querySelector('button[aria-label$="Model and reasoning options"]')).toBeNull();
+    expect(container.querySelector('button[aria-label*="Model and reasoning options"]')).toBeNull();
     expect(buttonNamed("Plan first")).toBeUndefined();
     expect(container.textContent).not.toContain("Voice and images");
   });

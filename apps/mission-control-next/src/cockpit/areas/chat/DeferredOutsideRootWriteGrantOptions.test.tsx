@@ -10,7 +10,9 @@ const identity = vi.hoisted(() => ({ gateway: "http://gateway-a", caller: 1, acc
 const loading = vi.hoisted(() => ({ wait: vi.fn<() => Promise<void>>() }));
 const grantRendered = vi.hoisted(() => vi.fn());
 const decide = vi.hoisted(() => vi.fn());
-vi.mock("@goatcitadel/mission-control-shared/api/client-core", () => ({ getGatewayApiBaseUrl: () => identity.gateway }));
+vi.mock("@goatcitadel/mission-control-shared/api/client-core", () => ({
+  getGatewayApiBaseUrl: () => identity.gateway,
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/access-scope", () => ({
   getGatewayCallerScope: () => `caller-${identity.caller}`,
   getGatewayCallerScopeRevision: () => identity.caller,
@@ -18,9 +20,13 @@ vi.mock("@goatcitadel/mission-control-shared/api/access-scope", () => ({
   subscribeGatewayCallerScope: () => () => {},
   subscribeGatewayAccessChange: () => () => {},
 }));
-vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({ useUiPreferences: () => ({ activeWorkspaceId: identity.workspace }) }));
+vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
+  useUiPreferences: () => ({ activeWorkspaceId: identity.workspace }),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({ approveChatTool: decide }));
-vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({ fetchWorkspaces: vi.fn(async () => ({ items: [] })) }));
+vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({
+  fetchWorkspaces: vi.fn(async () => ({ items: [] })),
+}));
 refuseNetwork();
 let Deferred: typeof import("./DeferredOutsideRootWriteGrantOptions").DeferredOutsideRootWriteGrantOptions;
 let root: Root, host: HTMLDivElement, client: QueryClient;
@@ -28,12 +34,21 @@ let props: ComponentProps<typeof Deferred>;
 function gate() {
   let resolve!: () => void;
   let reject!: (cause: Error) => void;
-  const promise = new Promise<void>((yes, no) => { resolve = yes; reject = no; });
+  const promise = new Promise<void>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
   loading.wait.mockReturnValueOnce(promise);
   return { resolve, reject };
 }
 async function render() {
-  await act(async () => root.render(<QueryClientProvider client={client}><Deferred {...props} /></QueryClientProvider>));
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <Deferred {...props} />
+      </QueryClientProvider>,
+    ),
+  );
 }
 beforeEach(async () => {
   vi.resetModules();
@@ -44,34 +59,52 @@ beforeEach(async () => {
   vi.doMock("./OutsideRootWriteGrantOptions", async (importOriginal) => {
     await loading.wait();
     const actual = await importOriginal<typeof import("./OutsideRootWriteGrantOptions")>();
-    return { ...actual, OutsideRootWriteGrantOptions: (current: ComponentProps<typeof actual.OutsideRootWriteGrantOptions>) => {
-      grantRendered(current);
-      return <actual.OutsideRootWriteGrantOptions {...current} />;
-    } };
+    return {
+      ...actual,
+      OutsideRootWriteGrantOptions: (current: ComponentProps<typeof actual.OutsideRootWriteGrantOptions>) => {
+        grantRendered(current);
+        return <actual.OutsideRootWriteGrantOptions {...current} />;
+      },
+    };
   });
   Deferred = (await import("./DeferredOutsideRootWriteGrantOptions")).DeferredOutsideRootWriteGrantOptions;
   const approval: ApprovalRequest = {
-    approvalId: "approval-a", kind: "tool_invoke", status: "pending", riskLevel: "safe", payload: {},
-    preview: { targets: ["C:/Scratch/report/out.txt"], outsideRootWrite: {
-      kind: "outside_root_write", targets: ["C:/Scratch/report/out.txt"],
-      candidates: [{ rootId: "owr_0123456789abcdef", path: "C:/Scratch/report" }],
-      durations: ["15m", "1h", "8h"], defaultDuration: "1h",
-    } },
+    approvalId: "approval-a",
+    kind: "tool_invoke",
+    status: "pending",
+    riskLevel: "safe",
+    payload: {},
+    preview: {
+      targets: ["C:/Scratch/report/out.txt"],
+      outsideRootWrite: {
+        kind: "outside_root_write",
+        targets: ["C:/Scratch/report/out.txt"],
+        candidates: [{ rootId: "owr_0123456789abcdef", path: "C:/Scratch/report" }],
+        durations: ["15m", "1h", "8h"],
+        defaultDuration: "1h",
+      },
+    },
     linkage: { workspaceId: "workspace-a", sessionId: "session-a" },
-    createdAt: "2026-10-01T00:00:00Z", explanationStatus: "not_requested",
+    createdAt: "2026-10-01T00:00:00Z",
+    explanationStatus: "not_requested",
   };
   props = { approval, workspaceId: "workspace-a", sessionId: "session-a", onResolved: vi.fn() };
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
 });
 afterEach(async () => {
   await act(async () => root.unmount());
   await vi.dynamicImportSettled();
   expect(decide).not.toHaveBeenCalled();
-  client.clear(); host.remove(); vi.doUnmock("./OutsideRootWriteGrantOptions");
+  client.clear();
+  host.remove();
+  vi.doUnmock("./OutsideRootWriteGrantOptions");
 });
 it("keeps a rejected grant load local, sends no decision, and permits retry", async () => {
-  const pending = gate(); await render();
+  const pending = gate();
+  await render();
   expect(host.textContent).toContain("Loading folder options");
   await act(async () => pending.reject(new Error("chunk unavailable")));
   expect(host.textContent).toContain("You can still approve this write once or deny it");
@@ -86,8 +119,10 @@ it("keeps a rejected grant load local, sends no decision, and permits retry", as
   expect(props.onResolved).not.toHaveBeenCalled();
 });
 it.each(["record", "workspace", "session", "caller", "access", "gateway", "active workspace"] as const)(
-  "loads only the current eligible owner after %s replacement", async (change) => {
-    const pending = gate(); await render();
+  "loads only the current eligible owner after %s replacement",
+  async (change) => {
+    const pending = gate();
+    await render();
     if (change === "record") props = { ...props, approval: { ...props.approval, createdAt: "2026-10-02T00:00:00Z" } };
     if (change === "workspace") props = { ...props, workspaceId: "workspace-b" };
     if (change === "session") props = { ...props, sessionId: "session-b" };
@@ -107,9 +142,13 @@ it.each(["record", "workspace", "session", "caller", "access", "gateway", "activ
   },
 );
 it("does not revive an earlier record through A to B to A while loading", async () => {
-  const pending = gate(); const original = props; await render();
-  props = { ...props, approval: { ...props.approval, createdAt: "2026-10-02T00:00:00Z" } }; await render();
-  props = { ...original, onResolved: vi.fn() }; await render();
+  const pending = gate();
+  const original = props;
+  await render();
+  props = { ...props, approval: { ...props.approval, createdAt: "2026-10-02T00:00:00Z" } };
+  await render();
+  props = { ...original, onResolved: vi.fn() };
+  await render();
   await act(async () => pending.resolve());
   await vi.waitFor(() => expect(host.textContent).toContain("Or approve and open a folder"));
   expect(loading.wait).toHaveBeenCalledTimes(1);
@@ -117,31 +156,39 @@ it("does not revive an earlier record through A to B to A while loading", async 
   expect(props.onResolved).not.toHaveBeenCalled();
 });
 it("does not mount late grant code for an ineligible replacement", async () => {
-  const pending = gate(); await render();
+  const pending = gate();
+  await render();
   props = { ...props, approval: { ...props.approval, preview: {} } };
-  await render(); await act(async () => pending.resolve());
+  await render();
+  await act(async () => pending.resolve());
   expect(host.innerHTML).toBe("");
   expect(grantRendered).not.toHaveBeenCalled();
   expect(props.onResolved).not.toHaveBeenCalled();
 });
-it.each(["caller", "access", "gateway"] as const)("ignores delayed failure after %s changes before a render", async (change) => {
-  const pending = gate(); await render();
-  if (change === "caller") identity.caller += 1;
-  if (change === "access") identity.access += 1;
-  if (change === "gateway") identity.gateway = "http://gateway-b";
-  await act(async () => pending.reject(new Error("old scope chunk unavailable")));
-  expect(host.textContent).toContain("Loading folder options");
-  expect(host.textContent).not.toContain("Try folder options again");
-  expect(grantRendered).not.toHaveBeenCalled();
-  expect(props.onResolved).not.toHaveBeenCalled();
-  await render();
-  await vi.waitFor(() => expect(host.textContent).toContain("Or approve and open a folder"));
-  expect(props.onResolved).not.toHaveBeenCalled();
-});
+it.each(["caller", "access", "gateway"] as const)(
+  "ignores delayed failure after %s changes before a render",
+  async (change) => {
+    const pending = gate();
+    await render();
+    if (change === "caller") identity.caller += 1;
+    if (change === "access") identity.access += 1;
+    if (change === "gateway") identity.gateway = "http://gateway-b";
+    await act(async () => pending.reject(new Error("old scope chunk unavailable")));
+    expect(host.textContent).toContain("Loading folder options");
+    expect(host.textContent).not.toContain("Try folder options again");
+    expect(grantRendered).not.toHaveBeenCalled();
+    expect(props.onResolved).not.toHaveBeenCalled();
+    await render();
+    await vi.waitFor(() => expect(host.textContent).toContain("Or approve and open a folder"));
+    expect(props.onResolved).not.toHaveBeenCalled();
+  },
+);
 it("does not publish a delayed grant after unmount", async () => {
-  const pending = gate(); await render();
+  const pending = gate();
+  await render();
   await act(async () => root.render(null));
   await act(async () => pending.resolve());
-  expect(host.innerHTML).toBe(""); expect(props.onResolved).not.toHaveBeenCalled();
+  expect(host.innerHTML).toBe("");
+  expect(props.onResolved).not.toHaveBeenCalled();
   expect(grantRendered).not.toHaveBeenCalled();
 });

@@ -1284,14 +1284,16 @@ test("cockpit Chat persistence journey reloads, exports, archives, and restores 
   );
   // Archive and restore act at once; the conversation stays recoverable in Archived (CH-R08).
   assert.ok(!operations.some((operation) => operation.kind === "confirm"));
-  assert.deepEqual(operations.slice(12, 14), [
+  assert.deepEqual(operations.slice(12, 15), [
+    { kind: "click", name: "Filter", exact: true },
     { kind: "click", name: "Archived", exact: true },
     { kind: "select-action-session" },
   ]);
   // Phones open the conversation list from the header's Conversations sheet first.
   const phone = cockpitChatPersistenceStep({ phone: true }).operations;
-  assert.deepEqual(phone.slice(12, 15), [
+  assert.deepEqual(phone.slice(12, 16), [
     { kind: "click", name: "Conversations", exact: true },
+    { kind: "click", name: "Filter", exact: true },
     { kind: "click", name: "Archived", exact: true },
     { kind: "select-action-session" },
   ]);

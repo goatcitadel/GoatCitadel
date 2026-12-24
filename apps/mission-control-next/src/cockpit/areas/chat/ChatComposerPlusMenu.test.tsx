@@ -89,7 +89,7 @@ function composerProps(overrides: Partial<ComposerProps> = {}): ComposerProps {
 }
 const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    (n) => n.textContent?.trim() === label || n.querySelector("span")?.textContent === label,
+    (n) => n.textContent?.trim() === label || n.getAttribute("aria-label") === label,
   )!;
 function Harness({ props, onToggle }: { props: ComposerProps; onToggle: () => void }) {
   const sources = useSources(
@@ -211,7 +211,8 @@ it("offers Model council and Project summary only when GoatCitadel reports them 
     onToggleWorkspaceSnapshot = vi.fn();
   await render(composerProps({ onToggleModelCouncil, onToggleWorkspaceSnapshot }));
   await open();
-  const modes = () => [...document.querySelectorAll('[aria-label="Modes"] button')].map((n) => n.textContent?.trim());
+  const modes = () =>
+    [...document.querySelectorAll('[aria-label="Modes"] button')].map((n) => n.getAttribute("aria-label"));
   expect(modes()).not.toContain("Model council");
   expect(modes()).not.toContain("Project summary");
   await render(
@@ -223,7 +224,7 @@ it("offers Model council and Project summary only when GoatCitadel reports them 
     }),
   );
   await vi.waitFor(() => expect(modes()).toEqual(expect.arrayContaining(["Model council", "Project summary"])));
-  expect(button("Model council").getAttribute("aria-pressed")).toBe("false");
+  expect(button("Model council").getAttribute("aria-checked")).toBe("false");
   await act(async () => button("Model council").click());
   await act(async () => button("Project summary").click());
   expect(onToggleModelCouncil).toHaveBeenCalledOnce();
