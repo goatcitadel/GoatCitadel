@@ -67,7 +67,11 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // choice is missing, and a saved lesson's row announces why it was not forgotten (+3). The "Lesson changed" and "Lesson
 // forgotten" notice takes focus instead, and the edit form's refusal uses Field's own alert.
 // 914: Chat announces why the desktop app's Talk shortcut did not start Talk, since the key is pressed in another program.
-export const LIVE_REGION_BUDGET = 915;
+// 919: Prompt packs announces what an action did, why it did not, a prompt's result when its run ends, the score your
+// ratings add up to, and that a review was written for an earlier answer (+5). The Classic page it replaces was not
+// counted here. Its loading line, progress count and saved run errors are not announced.
+// 920: Chat announces why a conversation could not be shortened (+1). A success takes focus instead.
+export const LIVE_REGION_BUDGET = 920;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

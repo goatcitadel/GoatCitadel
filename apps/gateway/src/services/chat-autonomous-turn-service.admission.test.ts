@@ -191,6 +191,7 @@ function buildDeps(overrides: Partial<ChatAutonomousTurnDeps> = {}) {
     if (stored) stored.status = "cancelled";
   });
   const baseStorage = {
+    cronRuns: { get: vi.fn(async () => undefined) },
     permissionProfiles: {
       getProfile: async () => ({
         ...SCHEDULED_RESTRICTED_PROFILE,
@@ -868,6 +869,12 @@ describe("deterministic autonomous Chat child admission", () => {
     const stored = newer.createDurableRun.mock.calls[0]?.[0].payload as { request: { content: string } };
     expect(stored.request.content).toContain("This scheduled run is late");
     await expect(launch(newer.deps)).resolves.toMatchObject({ mode: "agent_turn" });
+    // Scheduled chat turned off after the child was stored: a repeated call still finds that child.
+    for (const { deps, createDurableRun } of [newer, older]) {
+      const off = { ...deps, isFeatureEnabled: async (flag: string) => flag === "durableKernelV1Enabled" };
+      await expect(launch(off as ChatAutonomousTurnDeps)).resolves.toMatchObject({ mode: "agent_turn" });
+      expect(createDurableRun).toHaveBeenCalledTimes(1);
+    }
 
     const run = older.durableRecords.get(first.durableRunId!)!;
     const payload = run.payload as { request: Record<string, unknown> };

@@ -1989,10 +1989,16 @@ describe("missed runs catch up once", () => {
     ]);
   });
 
-  it("still catches up today's slot when an earlier catch-up ended just before it and the app was closed over it", async () => {
+  it.each([
+    ["just before it", "2026-12-11T10:26:00.000Z"],
+    ["inside its window", "2026-12-11T10:31:00.000Z"],
+  ])("catches up today's slot once when the app closed after a catch-up that ended %s", async (_label, endedAt) => {
     const cronJobs = new FakeCronJobs();
     const cronRuns = new FakeCronRuns(cronJobs);
-    const task = vi.fn(async () => ({ taskId: "task-1" }));
+    const task = vi.fn(async () => {
+      if (task.mock.calls.length === 1) vi.setSystemTime(new Date(endedAt));
+      return { taskId: "task-1" };
+    });
     cronJobs.upsert(
       buildTaskJob({
         jobId: "daily-task",

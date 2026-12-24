@@ -295,6 +295,8 @@ export async function runCronAgentTurn(
     scheduledEnabled && admissionIdentity
       ? await readCurrentScheduledOccurrence(deps, buildScheduledOccurrenceReference(admissionIdentity))
       : undefined;
+  // With scheduled chat off, only a child that is already stored can be found again. It was built from its cron run.
+  const occurrenceRun = currentOccurrence?.run ?? (cronRun ? await readStoredCronRun(deps, cronRun) : undefined);
   if (currentOccurrence) assertScheduledConfigMatches(input.config, currentOccurrence.config);
   if (
     currentOccurrence &&
@@ -330,8 +332,8 @@ export async function runCronAgentTurn(
     runId: input.runId,
     sessionId,
     systemActorId,
-    occurrenceCreatedAt: currentOccurrence?.run.createdAt,
-    untrustedTrigger: isInboundTriggerEventType(currentOccurrence?.run.actionSnapshot.eventSource?.eventType),
+    occurrenceCreatedAt: occurrenceRun?.createdAt,
+    untrustedTrigger: isInboundTriggerEventType(occurrenceRun?.actionSnapshot.eventSource?.eventType),
   });
   if ("failClosedReason" in scheduledPolicy) {
     const task = await deps.createCronInboxTask(input.job, inboxOptions);
@@ -344,10 +346,10 @@ export async function runCronAgentTurn(
   }
   const run = await enqueueAutonomousChatTurn(deps, {
     sessionId,
-    prompt: renderCronRunPrompt(input.config.prompt, currentOccurrence?.run),
+    prompt: renderCronRunPrompt(input.config.prompt, occurrenceRun),
     // Versions before the late notice stored a late run without it.
-    olderPrompt: currentOccurrence
-      ? renderTriggeredCronPrompt(input.config.prompt, currentOccurrence.run.actionSnapshot.eventSource)
+    olderPrompt: occurrenceRun
+      ? renderTriggeredCronPrompt(input.config.prompt, occurrenceRun.actionSnapshot.eventSource)
       : undefined,
     runId: input.runId,
     systemActorId,
@@ -698,6 +700,16 @@ async function ensureCronAgentSession(
   await deps.ensureChatSessionRuntimeGrants(sessionId);
   await deps.patchSessionAutonomyPrefs(sessionId, { proactiveMode: "off" });
   return sessionId;
+}
+
+/** The stored run behind this token, if it is still the same execution. */
+async function readStoredCronRun(deps: ChatAutonomousTurnDeps, token: CronRunExecutionToken) {
+  const run = await deps.storage.cronRuns.get(token.runId);
+  return run?.action === "agent_turn" &&
+    run.jobId === token.jobId &&
+    run.executionGeneration === token.executionGeneration
+    ? run
+    : undefined;
 }
 
 async function resolveScheduledAgentTurnPolicy(
