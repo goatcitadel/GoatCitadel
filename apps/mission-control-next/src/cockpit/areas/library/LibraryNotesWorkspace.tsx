@@ -1,3 +1,5 @@
+import { RefreshCw, Plus } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { listNotes } from "@goatcitadel/mission-control-shared/api/personal-ops";
@@ -57,7 +59,9 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
   }
   const empty = notes.isSuccess && !scoped.length && !noteId && !creating;
   const newNote = (
-    <Button
+    <HeaderAction
+      icon={Plus}
+      label="New note"
       variant="primary"
       onClick={() =>
         route.requestTransition((review) => {
@@ -69,9 +73,7 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
           review.navigate(`/library/notes?${params}`);
         })
       }
-    >
-      New note
-    </Button>
+    />
   );
   return (
     <section className={AREA_PAGE} aria-label="Library Notes">
@@ -81,9 +83,12 @@ export function LibraryNotesWorkspace({ workspaceId }: { workspaceId: string }) 
         actions={
           <>
             {notes.isSuccess && !creating && !empty ? newNote : null}
-            <Button loading={notes.isFetching} onClick={() => void notes.refetch()}>
-              Refresh notes
-            </Button>
+            <HeaderAction
+              icon={RefreshCw}
+              label="Refresh notes"
+              loading={notes.isFetching}
+              onClick={() => void notes.refetch()}
+            />
           </>
         }
       />

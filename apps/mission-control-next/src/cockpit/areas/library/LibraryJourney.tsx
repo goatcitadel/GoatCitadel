@@ -1,3 +1,5 @@
+import { RefreshCw } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import type { GovernanceJourneyPoisoningStatus, JourneyTimelineItem } from "@goatcitadel/contracts";
@@ -119,9 +121,13 @@ export function LibraryJourney({ workspaceId }: { workspaceId: string }) {
         title={LIBRARY_SECTION_LABELS.journey}
         description="Experimental, read-only governance history for this workspace. Journey explains records from the sources connected so far; it never activates skills or promotes memory. Blocked, quarantined, conflicting, foreign-scope and incomplete records stay visible and marked."
         actions={
-          <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-            Refresh
-          </Button>
+          <HeaderAction
+            icon={RefreshCw}
+            label="Refresh"
+            size="sm"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          />
         }
       >
         <p className="mt-1 max-w-3xl text-sm text-fg-secondary">

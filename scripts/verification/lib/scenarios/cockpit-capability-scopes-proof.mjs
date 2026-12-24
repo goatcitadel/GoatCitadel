@@ -1,3 +1,4 @@
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -126,7 +127,7 @@ export async function runCockpitCapabilityScopesProof({ context, browser, stack,
         await apply("citadel", await prepare("citadel", true), true);
         assert.equal(writes.length, 2);
         stage = "withhold Workspace mutation after exact parent revision changes";
-        await page.getByRole("tab", { name: "Workspace capabilities", exact: true }).click(); await refresh("workspace");
+        await settingsSection(page, "Workspace capabilities").click(); await refresh("workspace");
         const stale = await prepare("workspace");
         await peerSave("citadel", []); // Same-value parent clear advances the durable nonce, exercising empty-set ABA.
         const changed = await read("workspace"); assert.notEqual(changed.selectionReview.revision, stale.before.selectionReview.revision);
@@ -181,7 +182,7 @@ export async function runCockpitCapabilityScopesProof({ context, browser, stack,
         assert.deepEqual(writes, retainedWrites); assert.deepEqual(await read("workspace"), retainedOwner);
         await navigation.getByRole("link", { name: "Citadel", exact: true }).click();
         await page.getByRole("heading", { name: "Citadel", exact: true }).waitFor();
-        await page.getByRole("tab", { name: "Workspace capabilities", exact: true }).click();
+        await settingsSection(page, "Workspace capabilities").click();
         await page.waitForURL(sourceUrl);
         await panel("workspace").getByText(/^Capability selection outcome is unconfirmed\./u).waitFor();
         await refresh("workspace");

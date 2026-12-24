@@ -1,3 +1,5 @@
+import { Plus } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { WorkScheduleInspector } from "./WorkScheduleInspector";
 import { WorkFollowThrough } from "./WorkFollowThrough";
 import { WorkScheduleCreateForm, type CreateScheduleAction } from "./WorkScheduleCreateForm";
@@ -14,8 +16,7 @@ import { describeApiError } from "@goatcitadel/mission-control-shared/api/descri
 
 import { createScheduleJobId } from "../../../features/native-routes/ops/schedule-id";
 import { useScheduleOperations } from "../../../features/native-routes/ops/use-schedule-operations";
-import type { ScheduleAction } from "../../../features/native-routes/ops/schedule-operation";
-import { sameScheduleReview } from "../../../features/native-routes/ops/schedule-operation";
+import { sameScheduleReview, type ScheduleAction } from "../../../features/native-routes/ops/schedule-operation";
 import type { CronJobRecordResponse } from "@goatcitadel/mission-control-shared/api/types";
 
 import { EMPTY_SCHEDULE_SETTINGS, scheduleSettingsInput } from "./ScheduleAdvancedFields";
@@ -262,7 +263,9 @@ export function WorkSchedules() {
         description="Recurring jobs for this installation"
         actions={
           <>
-            <Button
+            <HeaderAction
+              icon={Plus}
+              label="New schedule"
               size="sm"
               variant="primary"
               onClick={() => {
@@ -270,9 +273,7 @@ export function WorkSchedules() {
                 setCreateOpen(true);
                 setNotice(null);
               }}
-            >
-              New schedule
-            </Button>
+            />
             <PageRefresh live={!readFailed} busy={schedules.isFetching || busy} onRefresh={() => void refresh()} />
           </>
         }

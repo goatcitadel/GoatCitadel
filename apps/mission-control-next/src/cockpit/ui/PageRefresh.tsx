@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useEventStreamStatus } from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
-import { Button, type ButtonProps } from "./Button";
+import type { ButtonProps } from "./Button";
+import { HeaderAction } from "./HeaderAction";
 
 /** How long a first connection may take before a page offers Refresh instead. */
 const FIRST_CONNECTION_GRACE_MS = 4_000;
@@ -47,15 +48,16 @@ export function PageRefresh({
   const [focused, setFocused] = useState(false);
   if (!needed && !focused) return null;
   return (
-    <Button
+    <HeaderAction
       size="sm"
       {...button}
+      icon={RefreshCw}
+      label="Refresh"
+      wideIcon
       loading={busy}
       onClick={onRefresh}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-    >
-      <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-    </Button>
+    />
   );
 }

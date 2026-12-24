@@ -32,3 +32,47 @@ export async function requestCockpitSettingsPage(page, { label, href }) {
     await picker.selectOption(href);
   } else { assert.equal(await link.getAttribute("href"), href);await link.click(); }
 }
+
+/**
+ * One section of the open Settings page: a tab on wider screens, an option of the header's section picker on a phone.
+ * The name is the visible one, including " · Experimental".
+ */
+export function settingsSection(page, name) {
+  const tab = page.getByRole("tab", { name, exact: true });
+  const picker = page.locator("[data-header-controls] select").filter({ has: page.getByRole("option", { name, exact: true }) });
+  const waitFor = () => tab.or(picker).first().waitFor();
+  const onPhone = async () => (await tab.count()) === 0;
+  return {
+    waitFor,
+    click: async () => {
+      await waitFor();
+      if (await onPhone()) await picker.selectOption({ label: name });
+      else await tab.click();
+    },
+    isSelected: async () =>
+      (await onPhone())
+        ? (await picker.locator("option:checked").textContent()) === name
+        : (await tab.getAttribute("aria-selected")) === "true",
+  };
+}
+
+/** Settings search: always open on wider screens, behind an icon on a phone. */
+export async function openSettingsSearch(page) {
+  const field = page.getByRole("searchbox", { name: "Search settings", exact: true });
+  const open = page.getByRole("button", { name: "Search settings", exact: true });
+  await field.or(open).first().waitFor();
+  if ((await field.count()) === 0) await open.click();
+  return field;
+}
+
+/** Reads the page's description: on the page on wider screens, behind its "About this page" button on a phone. */
+export async function assertPageDescription(page, text) {
+  const shown = page.getByText(text, { exact: true });
+  const about = page.getByRole("button", { name: "About this page", exact: true });
+  await shown.or(about).first().waitFor();
+  if ((await about.count()) === 0) return;
+  await about.click();
+  await page.getByRole("dialog", { name: "About this page", exact: true }).getByText(text, { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await shown.waitFor({ state: "detached" });
+}

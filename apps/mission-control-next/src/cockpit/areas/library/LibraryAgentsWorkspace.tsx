@@ -1,3 +1,5 @@
+import { Plus, RefreshCw } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -81,7 +83,9 @@ function AgentsWorkspace({ workspaceId, identity }: { workspaceId: string; ident
         description="Installation profiles and workspace imported definitions. Tool access remains governed by GoatCitadel policy and grants."
         actions={
           <>
-            <Button
+            <HeaderAction
+              icon={Plus}
+              label="New agent profile"
               size="sm"
               onClick={() =>
                 route.requestTransition((review) => {
@@ -94,12 +98,14 @@ function AgentsWorkspace({ workspaceId, identity }: { workspaceId: string; ident
                   }
                 })
               }
-            >
-              New agent profile
-            </Button>
-            <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
-              Refresh agent profiles
-            </Button>
+            />
+            <HeaderAction
+              icon={RefreshCw}
+              label="Refresh agent profiles"
+              size="sm"
+              disabled={query.isFetching}
+              onClick={() => void query.refetch()}
+            />
           </>
         }
       />

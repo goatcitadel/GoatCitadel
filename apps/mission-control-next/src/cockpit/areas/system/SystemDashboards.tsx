@@ -1,7 +1,8 @@
+import { HeaderAction, HeaderActionLabel } from "../../ui/HeaderAction";
 import { SystemOwnerLink } from "./SystemOwnerLink";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Pencil, Plus, SlidersHorizontal } from "lucide-react";
 import { fetchOpsSavedBoard, fetchOpsSavedBoards } from "@goatcitadel/mission-control-shared/api/ops-saved-boards";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
@@ -82,9 +83,14 @@ function BoardIndex({
         description="Saved boards for this workspace."
         actions={
           <>
-            <Button size="sm" variant="primary" disabled={!writable} onClick={() => setCreating(true)}>
-              New board
-            </Button>
+            <HeaderAction
+              icon={Plus}
+              label="New board"
+              size="sm"
+              variant="primary"
+              disabled={!writable}
+              onClick={() => setCreating(true)}
+            />
             <PageRefresh
               live={!boards.isError}
               disabled={boards.isError && access.retryable === false}
@@ -219,14 +225,14 @@ function BoardDetail({
             <>
               {/* Opening the editor writes nothing; saving stays gated on a fresh read (accessAvailable). */}
               {record.status === "active" ? (
-                <Button
+                <HeaderAction
+                  icon={Pencil}
+                  label="Edit layout"
                   size="sm"
                   variant="primary"
                   disabled={!board.isSuccess || mutation.phase !== "idle"}
                   onClick={() => setEditing(true)}
-                >
-                  Edit layout
-                </Button>
+                />
               ) : null}
               {editing ? null : (
                 <BoardLifecycle
@@ -252,7 +258,7 @@ function BoardDetail({
                 className="text-sm font-medium text-accent hover:underline"
                 scope={[workspaceId, boardId]}
               >
-                Review current board controls
+                <HeaderActionLabel icon={SlidersHorizontal} label="Review board controls" />
               </SystemOwnerLink>
             </>
           ) : null

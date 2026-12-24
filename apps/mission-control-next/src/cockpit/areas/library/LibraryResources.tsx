@@ -1,3 +1,4 @@
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import { LibraryLinkedArtifact } from "./LibraryLinkedArtifact";
@@ -7,7 +8,7 @@ import type { ChatGeneratedArtifactMediaFilter } from "@goatcitadel/contracts";
 import { LibraryArtifactFilters } from "./LibraryArtifactFilters";
 import { LibraryMediaThumbnail, MEDIA_FILTERS } from "./LibraryArtifactMedia";
 import { useEffect, useRef, useState } from "react";
-import { FilePlus } from "lucide-react";
+import { FilePlus, RefreshCw } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { CHECKING_FOR_CHANGES, keepRecordForSameItem, lastVersionNote, recordView } from "../../data/record-view";
@@ -168,16 +169,16 @@ function LibraryResourceDirectory({
             : `Read-only ${TITLES[kind].toLowerCase()} inspection for the selected workspace.`
         }
         actions={
-          <Button
+          <HeaderAction
+            icon={RefreshCw}
+            label={`Refresh ${TITLES[kind].toLowerCase()}`}
             size="sm"
             disabled={resourceQuery.isFetching || (kind === "artifacts" && !sourceAvailable)}
             onClick={() => {
               reset();
               void resourceQuery.refetch();
             }}
-          >
-            Refresh {TITLES[kind].toLowerCase()}
-          </Button>
+          />
         }
       />
       {artifactId ? (

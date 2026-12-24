@@ -1,3 +1,5 @@
+import { ArrowLeft } from "lucide-react";
+import { HeaderActionLabel } from "../../ui/HeaderAction";
 import type { ReactNode } from "react";
 import { describeRetiredChannel, type ChatMessagingChannelStatus } from "@goatcitadel/contracts";
 import { presentChannelStatus } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
@@ -36,7 +38,7 @@ function PageFrame({
         description={detail}
         actions={
           <NativeOwnerLink href="/chat" scope={workspaceId} className="text-sm">
-            Back to conversations
+            <HeaderActionLabel icon={ArrowLeft} label="Back to conversations" />
           </NativeOwnerLink>
         }
       >

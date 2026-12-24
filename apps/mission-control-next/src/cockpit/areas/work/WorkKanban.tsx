@@ -43,7 +43,10 @@ export function WorkKanban() {
   return (
     <section className="min-w-0">
       {/* The classic owner below keeps its own page header; this one carries the Work tabs. */}
-      <div className={`${AREA_COLUMN} flex flex-col gap-3 px-4 pt-4 sm:px-6 sm:pt-6`}>
+      {/* On a phone the wrapper has no box, so the header stays at the top of the whole page. */}
+      <div
+        className={`${AREA_COLUMN} flex flex-col gap-3 px-4 pt-4 max-sm:contents max-sm:[&>header]:m-0 max-sm:[&>p]:mx-4 max-sm:[&>p]:mt-3 sm:px-6 sm:pt-6`}
+      >
         {/* On a run, the embedded run page drops its own h1; its id stays in the run page technical details (WK-R03). */}
         <AreaHeader
           title={

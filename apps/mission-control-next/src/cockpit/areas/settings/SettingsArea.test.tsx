@@ -155,6 +155,67 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Settings on a phone", () => {
+  const named = (name: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+  const field = () => container.querySelector<HTMLInputElement>('input[type="search"]');
+  const sections = () =>
+    container.querySelector<HTMLSelectElement>('select[aria-label="General sections: choose a section"]');
+  beforeEach(() => {
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) =>
+        ({
+          matches: query.includes("width < 640") || query.includes("width < 1024"),
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }) as unknown as MediaQueryList,
+    );
+  });
+
+  it("opens search from an icon, focuses the field, and gives focus back when it closes", async () => {
+    await render("/settings/general");
+    expect(field()).toBeNull();
+    await act(async () => named("Search settings")!.click());
+    expect(document.activeElement).toBe(field());
+    expect(sections()).toBeNull();
+    await fill(field()!, "budget");
+    expect(container.querySelector("h1")?.textContent).toBe("Settings");
+    await act(async () => named("Close search")!.click());
+    expect(field()).toBeNull();
+    expect(container.querySelector("h1")?.textContent).toBe("General");
+    expect(document.activeElement).toBe(named("Search settings"));
+  });
+
+  it("picks a page's section from the header instead of a second row of tabs, keeping unsaved input", async () => {
+    await render("/settings/general");
+    expect(container.querySelector('[role="tablist"]')).toBeNull();
+    const [first, second] = [...sections()!.options];
+    expect(sections()!.value).toBe(first!.value);
+    const draft = await vi.waitFor(() => {
+      const input = container.querySelector<HTMLInputElement>(
+        '[role="group"][aria-label]:not([hidden]) input[aria-label$="draft"]',
+      );
+      expect(input).not.toBeNull();
+      return input!;
+    });
+    await fill(draft, "kept");
+    await act(async () => {
+      sections()!.value = second!.value;
+      sections()!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.querySelector('[role="group"][aria-label]:not([hidden])')?.getAttribute("aria-label")).toBe(
+      second!.textContent!.replace(" · Experimental", ""),
+    );
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("kept");
+  });
+
+  it("keeps Get started as a named icon link", async () => {
+    await render("/settings/general");
+    const link = container.querySelector<HTMLAnchorElement>('a[href="/settings/first-run"]')!;
+    expect(link.querySelector(".sr-only")?.textContent).toBe("Get started");
+  });
+});
+
 describe("Settings page anatomy (ST-N01, ST-N02, ST-N05, ST-N18)", () => {
   it("refreshes settings readers without invalidating Chat or System Activity", async () => {
     await render();

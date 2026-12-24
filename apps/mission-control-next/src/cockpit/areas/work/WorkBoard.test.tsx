@@ -161,7 +161,9 @@ describe("Work board on narrow widths", () => {
     expect(container.querySelector('section[aria-label="Needs attention"]')).toBeNull();
     expect(container.textContent).toContain("Outline release");
 
-    const select = [...container.querySelectorAll("button")].find((button) => button.textContent === "Select tasks")!;
+    const select = [...container.querySelectorAll("button")].find(
+      (button) => button.getAttribute("aria-label") === "Select tasks",
+    )!;
     await act(async () => select.click());
     await check("Outline release");
     expect(targets()).toBe("a");
