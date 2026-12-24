@@ -112,6 +112,23 @@ it.each([null, goal({ status: "ended" })])("shows nothing without a goal in prog
   expect(host.querySelector("section")).toBeNull();
 });
 
+it("offers another try when the first read fails, and says it is loading meanwhile", async () => {
+  fetchRun.mockRejectedValueOnce(new Error("offline"));
+  await render();
+  await act(async () => openChatGoalForm("s1"));
+  expect(host.textContent).toContain("Goals could not be loaded.");
+  let answer!: (value: Awaited<ReturnType<typeof fetchChatGoalRun>>) => void;
+  fetchRun.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  await click("Try again");
+  expect(host.querySelector('[aria-busy="true"]')?.textContent).toBe("Loading goal…");
+  expect(button("Try again")).toBeUndefined();
+  await act(async () => {
+    answer({ checksAvailable: true, goalRun: null });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  });
+  expect(button("Start")).toBeDefined();
+});
+
 it("starts a goal with exactly what the form says", async () => {
   startRun.mockResolvedValue({ checksAvailable: true, goalRun: goal({ stepsUsed: 0, costUsd: 0 }) });
   await render();

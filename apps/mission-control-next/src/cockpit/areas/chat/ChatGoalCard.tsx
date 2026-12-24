@@ -103,6 +103,8 @@ export function ChatGoalCard({
     else title.current?.focus({ preventScroll: true });
   };
   const error = save.isError ? goalErrorText(save.error) : undefined;
+  // Only said while nothing was read yet: once there is an answer, the form and the goal stay through every re-read.
+  const firstRead = query.data ? undefined : query.isFetching ? ("loading" as const) : ("failed" as const);
   // A finished goal stays until the chat moves on.
   const shown = run && (active || (run.status === "done" && run.lastTurnId === latestTurnId)) ? run : null;
 
@@ -130,14 +132,14 @@ export function ChatGoalCard({
             />
           ) : (
             <div className="flex flex-wrap items-center gap-2 text-sm text-fg-secondary">
-              <p aria-busy={query.isFetching || undefined}>
-                {query.isFetching ? "Loading goal…" : "Goals could not be loaded."}
+              <p aria-busy={firstRead === "loading" || undefined}>
+                {firstRead === "loading" ? "Loading goal…" : "Goals could not be loaded."}
               </p>
-              {query.isFetching ? null : (
+              {firstRead === "failed" ? (
                 <Button size="sm" onClick={() => void query.refetch()}>
                   Try again
                 </Button>
-              )}
+              ) : null}
             </div>
           )
         ) : null}
