@@ -159,13 +159,13 @@ export function LibraryKnowledgeEvidence({ workspaceId }: { workspaceId: string 
       <ul className="divide-y divide-line-subtle">
         {recovered.data?.items.map((event) => (
           <li key={event.eventId} className="py-3">
-            <h3>
+            <h4>
               {event.action === "snapshot_created"
                 ? "Copy created"
                 : event.action === "approval_requested"
                   ? "Approval requested"
                   : freeformLabel(event.action, "Recovery event")}
-            </h3>
+            </h4>
             <p>
               <TimeText value={event.occurredAt} absolute />
             </p>

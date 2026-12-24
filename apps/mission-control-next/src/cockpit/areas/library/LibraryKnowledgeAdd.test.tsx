@@ -226,6 +226,26 @@ it("clears the finished draft once the saved document is confirmed and the revie
   expect(field("Web address")).toBeUndefined();
 });
 
+it("keeps text typed for another kind after a document is saved", async () => {
+  vi.mocked(knowledgeDocsIngest).mockResolvedValue({
+    outcome: "executed",
+    result: { document: { docId: "d2" } },
+  } as unknown as Awaited<ReturnType<typeof knowledgeDocsIngest>>);
+  await render();
+  await click("Add knowledge");
+  await choose("Text");
+  await type("Text", "Not sent yet");
+  await choose("Web page");
+  await type("Web address", "https://example.test/page");
+  await pickConversation();
+  await click("Review and add");
+  await click("Confirm knowledge request");
+  await click("Close dialog");
+  expect(field("Text")!.value).toBe("Not sent yet");
+  await choose("Web page");
+  expect(field("Web address")!.value).toBe("");
+});
+
 it("keeps the draft when the save was not confirmed", async () => {
   vi.mocked(knowledgeDocsIngest).mockResolvedValue({ outcome: "blocked", policyReason: "Not allowed" } as never);
   await render();

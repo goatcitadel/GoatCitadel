@@ -26,7 +26,7 @@ import { LibraryKnowledgeSources, useKnowledgeDocuments } from "./LibraryKnowled
 import { LibraryResourceDetail } from "./LibraryResourceDetail";
 import { LIBRARY_SECTION_LABELS } from "./library-sections";
 import { resourceTitle } from "./resource-title";
-import { useKnowledgeRequest } from "./use-knowledge-request";
+import { useKnowledgeRequest, type KnowledgeInput } from "./use-knowledge-request";
 import { useLibraryOperation } from "./use-library-operation";
 
 export function LibraryKnowledgeWorkspace({ workspaceId }: { workspaceId: string }) {
@@ -65,6 +65,16 @@ function KnowledgeWorkspace({ workspaceId }: { workspaceId: string }) {
     addDraft.discard();
     setToggled(true);
     setAdding(false);
+  }
+  /** A saved document takes its own text out of the form; text typed for another kind is still unfinished work. */
+  function finishAdd(saved: KnowledgeInput) {
+    const typed = addDraft.value.sources;
+    const rest = (kind: keyof typeof typed) =>
+      kind === saved.sourceType && typed[kind] === saved.source ? "" : typed[kind];
+    const sources = { file: rest("file"), url: rest("url"), text: rest("text") };
+    const left = (["file", "url", "text"] as const).find((kind) => sources[kind].trim());
+    if (!left) discardForm();
+    else addDraft.setValue((current) => ({ ...current, kind: left, sources, title: "" }));
   }
   return (
     <section className={AREA_PAGE} aria-label="Library Knowledge">
@@ -148,8 +158,8 @@ function KnowledgeWorkspace({ workspaceId }: { workspaceId: string }) {
         request={request}
         workspaceId={workspaceId}
         onClose={() => {
-          // A confirmed document finishes the form it came from; anything else keeps the text.
-          if (review?.action === "ingest" && outcome?.documentId) discardForm();
+          // Only a confirmed document finishes its form; anything else keeps the text.
+          if (review?.action === "ingest" && outcome?.documentId) finishAdd(review.draft);
           request.close();
         }}
       />
