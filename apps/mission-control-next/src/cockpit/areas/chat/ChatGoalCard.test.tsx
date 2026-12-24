@@ -55,6 +55,11 @@ function RunningProbe() {
   return <output data-running>{useChatGoalUi().runningSessionId ?? "none"}</output>;
 }
 
+/** Lets queued work and what it queues in turn finish. Counts rounds, not time, so a slow machine changes nothing. */
+async function settle() {
+  for (let round = 0; round < 10; round += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 async function render(props: Partial<Parameters<typeof ChatGoal>[0]> = {}) {
   await act(async () =>
     root.render(
@@ -69,7 +74,7 @@ async function render(props: Partial<Parameters<typeof ChatGoal>[0]> = {}) {
   );
   await act(async () => {
     await import("./ChatGoalCard");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await settle();
   });
 }
 const button = (label: string) =>
@@ -77,7 +82,7 @@ const button = (label: string) =>
 const click = (label: string) =>
   act(async () => {
     button(label).click();
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await settle();
   });
 async function type(label: string, value: string) {
   const id = [...host.querySelectorAll("label")].find((item) => item.textContent === label)?.htmlFor ?? "";
@@ -124,7 +129,7 @@ it("offers another try when the first read fails, and says it is loading meanwhi
   expect(button("Try again")).toBeUndefined();
   await act(async () => {
     answer({ checksAvailable: true, goalRun: null });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await settle();
   });
   expect(button("Start")).toBeDefined();
 });
@@ -265,7 +270,7 @@ it("shows a finished goal only until the chat moves on, and never calls an unche
   });
   await act(async () => {
     emitRefresh("chat", { reason: "turn", sessionId: "s1" });
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await settle();
   });
   expect(host.querySelector("section")?.textContent).toContain("Goal finished, not checked");
   expect(host.querySelector("section")?.textContent).toContain("There was no command to confirm it.");
@@ -306,7 +311,7 @@ it("reads no goal for an empty chat until its form is asked for, and none for a 
           </CockpitNavigationProvider>
         </QueryClientProvider>,
       );
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await settle();
     });
   await draw({ sessionId: "s1", scope: "external" }, "t1");
   await draw({ sessionId: "s1", scope: "mission" });
