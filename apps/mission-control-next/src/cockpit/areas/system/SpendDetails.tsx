@@ -67,7 +67,7 @@ export function SpendDetails() {
       <AreaHeader
         title="Spend details"
         description="Cost and token records by day and provider."
-        actions={<PageRefresh live busy={costs.isFetching} onRefresh={() => void costs.refetch()} />}
+        actions={<PageRefresh live={!costs.isError} busy={costs.isFetching} onRefresh={() => void costs.refetch()} />}
       />
       {costs.isLoading ? <p className="text-sm text-fg-muted">Loading usage and cost…</p> : null}
       {costs.isError && summary ? (

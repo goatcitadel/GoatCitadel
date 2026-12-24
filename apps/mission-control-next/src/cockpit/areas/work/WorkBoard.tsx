@@ -150,8 +150,9 @@ export function WorkBoard() {
     setSelectedIds(new Set());
     setBulkNotice(undefined);
   };
-  // Events refresh the board, so its Refresh shows only while live updates are lost.
-  const refreshNeeded = usePageRefreshNeeded(true);
+  // Events refresh the board, so its Refresh shows only while live updates are lost or a read failed.
+  const live = !runs.isError && !tasks.isError;
+  const refreshNeeded = usePageRefreshNeeded(live);
   const refreshingBoard = runs.isFetching || tasks.isFetching;
   const refreshBoard = () => {
     void runs.refetch();
@@ -198,7 +199,7 @@ export function WorkBoard() {
               </Button>
             )}
             {unavailable ? null : (
-              <PageRefresh live className="max-sm:hidden" busy={refreshingBoard} onRefresh={refreshBoard} />
+              <PageRefresh live={live} className="max-sm:hidden" busy={refreshingBoard} onRefresh={refreshBoard} />
             )}
             <WorkMoreViews phoneActions={phoneActions} />
           </>

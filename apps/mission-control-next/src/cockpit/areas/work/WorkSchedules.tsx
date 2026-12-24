@@ -106,7 +106,8 @@ export function WorkSchedules() {
     active: createOpen,
   });
   const { name, schedule, action: createAction } = editor.value;
-  const selected = !schedules.isError && !detail.isError && detail.data?.jobId === selectedId ? detail.data : undefined;
+  const readFailed = schedules.isError || detail.isError;
+  const selected = !readFailed && detail.data?.jobId === selectedId ? detail.data : undefined;
   const reveal = useRevealScheduleDetail(selected?.jobId);
   const selectedRecoveryParams = new URLSearchParams(recoveryParams);
   if (selected) selectedRecoveryParams.set("jobId", selected.jobId);
@@ -272,7 +273,7 @@ export function WorkSchedules() {
             >
               New schedule
             </Button>
-            <PageRefresh live busy={schedules.isFetching || busy} onRefresh={() => void refresh()} />
+            <PageRefresh live={!readFailed} busy={schedules.isFetching || busy} onRefresh={() => void refresh()} />
           </>
         }
       />

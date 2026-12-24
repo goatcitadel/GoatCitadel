@@ -149,7 +149,7 @@ export function SystemActivity() {
         description="Recent signals across this installation."
         actions={
           <PageRefresh
-            live
+            live={!events.isError}
             busy={events.isFetching}
             onRefresh={() => {
               older.reset();

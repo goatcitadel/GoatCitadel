@@ -53,7 +53,7 @@ export function SpendOverview() {
       <AreaHeader
         title="Spend"
         description="Usage and known cost for the latest seven days."
-        actions={<PageRefresh live busy={costs.isFetching} onRefresh={() => void costs.refetch()} />}
+        actions={<PageRefresh live={!costs.isError} busy={costs.isFetching} onRefresh={() => void costs.refetch()} />}
       >
         {summary ? <p className="mt-1 text-xs text-fg-muted">Grouped by day (UTC) · {period} · currency USD</p> : null}
       </AreaHeader>

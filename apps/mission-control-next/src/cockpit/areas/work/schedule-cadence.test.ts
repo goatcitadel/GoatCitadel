@@ -48,4 +48,6 @@ it("names a place the way people say it, and leaves zones without a place as the
   );
   expect(scheduleCadence("0 9 * * * Etc/GMT+5")).toBe("Every day at 09:00, Etc/GMT+5");
   expect(scheduleCadence("0 9 * * * Etc/UTC")).toBe("Every day at 09:00, UTC");
+  expect(scheduleCadence("0 9 * * * etc/gmt+5")).toBe("Every day at 09:00, etc/gmt+5");
+  expect(scheduleCadence("* * * * * America/New_York")).toBe("Every minute, New York time");
 });

@@ -51,7 +51,7 @@ export function SystemRepairs() {
       <AreaHeader
         title="Repairs"
         description="Experimental. Review stuck work and any retries. Automatic repairs are off by default."
-        actions={<PageRefresh live busy={query.isFetching} onRefresh={() => void query.refetch()} />}
+        actions={<PageRefresh live={!query.isError} busy={query.isFetching} onRefresh={() => void query.refetch()} />}
       >
         {page?.lastTickAt ? (
           <p className="mt-1 text-xs text-fg-muted">

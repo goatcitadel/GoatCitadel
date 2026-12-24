@@ -87,7 +87,9 @@ export async function runCockpitScheduleLifecycleProof({
         const screenshotDir = path.join(context.artifactRoot, "screenshots"),
           collection = "/api/v1/cron/jobs";
         const routeFor = (id) => `${collection}/${encodeURIComponent(id)}`;
-        const read = (id) => api(routeFor(id));
+        // Reads add where a task schedule files its tasks; write receipts are the saved record without it.
+        const saved = ({ taskDestinationWorkspaceId: _destination, ...record }) => record;
+        const read = async (id) => saved(await api(routeFor(id)));
         try {
           const suffix = `${variant}-${randomUUID().slice(0, 8)}`;
           const prior = (await api(collection)).items;
@@ -154,6 +156,8 @@ export async function runCockpitScheduleLifecycleProof({
             }));
           const initialSelection = await selection();
           const detail = page.locator('[aria-label="Schedule detail"]');
+          // The review is a dialog, rendered outside the detail pane.
+          const review = page.getByRole("dialog");
           const select = async (name) => {
             await page.getByRole("button", { name: `Review schedule: ${name}`, exact: true }).click();
             await detail.getByRole("heading", { name, exact: true }).waitFor();
@@ -226,7 +230,7 @@ export async function runCockpitScheduleLifecycleProof({
           stage = "confirm exact schedule deletion";
           await detail.getByRole("button", { name: "Delete schedule…", exact: true }).click();
           const removed = await responseFor("DELETE", routeFor(created.receipt.jobId), () =>
-            detail.getByRole("button", { name: "Delete schedule", exact: true }).click(),
+            review.getByRole("button", { name: "Delete schedule", exact: true }).click(),
           );
           assert.deepEqual(removed.receipt, { deleted: true, jobId: created.receipt.jobId });
           assert.equal(removed.query.get("expectedRevision"), String(created.receipt.revision));
@@ -238,7 +242,7 @@ export async function runCockpitScheduleLifecycleProof({
           stage = "cancel review without a write";
           await detail.getByRole("button", { name: "Pause", exact: true }).click();
           const cancelledWrites = writes.length;
-          await detail.getByRole("button", { name: "Don't pause", exact: true }).click();
+          await review.getByRole("button", { name: "Don't pause", exact: true }).click();
           assert.equal(writes.length, cancelledWrites);
           assert.deepEqual(await read(seed.jobId), seed);
           stage = "reject a stale actual owner revision before dispatch";
@@ -248,7 +252,7 @@ export async function runCockpitScheduleLifecycleProof({
             body: { expectedRevision: seed.revision, description: "Concurrent fixture metadata edit" },
           });
           const beforeStale = writes.length;
-          await detail.getByRole("button", { name: "Pause schedule", exact: true }).click();
+          await review.getByRole("button", { name: "Pause schedule", exact: true }).click();
           await page
             .getByText(/This schedule changed during review/)
             .first()
@@ -256,12 +260,12 @@ export async function runCockpitScheduleLifecycleProof({
           assert.equal(writes.length, beforeStale);
           assert.deepEqual(await read(seed.jobId), current);
           // Schedules updates itself, so it offers no Refresh here: close the stale review and read the live record.
-          await detail.getByRole("button", { name: "Don't pause", exact: true }).click();
+          await review.getByRole("button", { name: "Don't pause", exact: true }).click();
           await detail.getByText(current.description, { exact: true }).waitFor();
           stage = "pause and resume with exact CAS and independent readback";
           await detail.getByRole("button", { name: "Pause", exact: true }).click();
           let changed = await responseFor("POST", `${routeFor(seed.jobId)}/pause`, () =>
-            detail.getByRole("button", { name: "Pause schedule", exact: true }).click(),
+            review.getByRole("button", { name: "Pause schedule", exact: true }).click(),
           );
           let owner = await read(seed.jobId);
           assertScheduleToggle({ before: current, enabled: false, ...changed, owner });
@@ -270,7 +274,7 @@ export async function runCockpitScheduleLifecycleProof({
           await capture("paused", detail);
           await detail.getByRole("button", { name: "Resume", exact: true }).click();
           changed = await responseFor("POST", `${routeFor(seed.jobId)}/start`, () =>
-            detail.getByRole("button", { name: "Resume schedule", exact: true }).click(),
+            review.getByRole("button", { name: "Resume schedule", exact: true }).click(),
           );
           owner = await read(seed.jobId);
           assertScheduleToggle({ before: current, enabled: true, ...changed, owner });
@@ -292,7 +296,7 @@ export async function runCockpitScheduleLifecycleProof({
           };
           await page.route(`**${routeFor(seed.jobId)}`, holdGet, { times: 1 });
           await detail.getByRole("button", { name: "Run now", exact: true }).click();
-          await detail.getByRole("button", { name: "Run schedule now", exact: true }).click();
+          await review.getByRole("button", { name: "Run schedule now", exact: true }).click();
           await observed;
           await chooseWorkView(page, "History");
           const settledRead = page.waitForResponse(
@@ -321,7 +325,7 @@ export async function runCockpitScheduleLifecycleProof({
             { times: 1 },
           );
           await detail.getByRole("button", { name: "Pause", exact: true }).click();
-          await detail.getByRole("button", { name: "Pause schedule", exact: true }).click();
+          await review.getByRole("button", { name: "Pause schedule", exact: true }).click();
           await page
             .getByText(/action outcome is unconfirmed/)
             .first()
@@ -454,7 +458,11 @@ export async function runCockpitScheduleLifecycleProof({
           }
         }
         async function capture(name, target) {
-          await target.scrollIntoViewIfNeeded();
+          // Going Back can replace the form once while the page settles; look it up again rather than hold the old node.
+          await target.scrollIntoViewIfNeeded().catch(async (error) => {
+            if (!/not attached/u.test(String(error))) throw error;
+            await target.scrollIntoViewIfNeeded();
+          });
           await page.addScriptTag({ path: axeSourcePath });
           const audit = await auditPageAccessibility(page);
           assert.deepEqual(

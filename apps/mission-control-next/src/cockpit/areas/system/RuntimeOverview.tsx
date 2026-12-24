@@ -37,7 +37,11 @@ export function RuntimeOverview({ workspaceId, sessionId }: { workspaceId: strin
         actions={
           <>
             {runtime.isStale ? <StatusBadge status={{ label: "Data stale", tone: "waiting" }} /> : null}
-            <PageRefresh live={!runtime.isStale} busy={runtime.loading} onRefresh={() => void runtime.reload()} />
+            <PageRefresh
+              live={!runtime.isStale && !runtime.error && degraded.length === 0}
+              busy={runtime.loading}
+              onRefresh={() => void runtime.reload()}
+            />
           </>
         }
       >

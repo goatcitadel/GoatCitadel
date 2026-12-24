@@ -141,7 +141,7 @@ async function render(
     ),
   );
 }
-const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-label$="Model and reasoning options"]')!;
+const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-label*="Model and reasoning options"]')!;
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
 const provider = () => document.querySelector<HTMLSelectElement>('select[aria-label="Provider"]')!;
 const model = () => document.querySelector<HTMLSelectElement>('select[aria-label="Model"]')!;

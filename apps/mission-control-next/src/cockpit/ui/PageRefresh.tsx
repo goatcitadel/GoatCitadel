@@ -28,7 +28,8 @@ export function usePageRefreshNeeded(live: boolean): boolean {
 
 /**
  * A page's Refresh. `live` means every record the page shows is refreshed by an event (`data/event-map.ts`) or read again
- * within a minute; such a page shows the button only while live updates are lost. Recovery buttons inside a record
+ * within a minute; such a page passes `live` as "no read has failed" and shows the button only after a failed read or while live updates
+ * are lost. Recovery buttons inside a record
  * ("Refresh change status") are not page refreshes and do not use this.
  */
 export function PageRefresh({

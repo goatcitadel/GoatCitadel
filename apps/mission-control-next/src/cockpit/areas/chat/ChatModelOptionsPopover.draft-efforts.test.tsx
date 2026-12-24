@@ -76,7 +76,7 @@ function props(overrides: Partial<Props> = {}): Props {
 const committedEfforts: ChatCompletionReasoningEffort[] = ["low", "medium", "high"];
 async function openWith(input: Props) {
   await act(async () => root.render(<ChatComposerControls props={input} reasoningEfforts={[...committedEfforts]} />));
-  const trigger = container.querySelector('button[aria-label$="Model and reasoning options"]') as HTMLButtonElement;
+  const trigger = container.querySelector('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
   await act(async () => trigger.click());
   await vi.waitFor(() => expect(document.querySelector('select[aria-label="Provider"]')).not.toBeNull());
 }

@@ -154,7 +154,7 @@ export function HealthOverview() {
         description="Service status as each part of the system reports it, and what each check can confirm."
         actions={
           <PageRefresh
-            live
+            live={!health.isError}
             disabled={health.isError && error.retryable === false}
             busy={health.isFetching}
             onRefresh={() => void health.refetch()}

@@ -36,7 +36,7 @@ export function SystemQuality() {
       <AreaHeader
         title="Quality"
         description="Stored quality results for this installation. Opening or exporting them does not run an evaluation."
-        actions={<PageRefresh live busy={proof.isFetching} onRefresh={() => void proof.refetch()} />}
+        actions={<PageRefresh live={!proof.isError} busy={proof.isFetching} onRefresh={() => void proof.refetch()} />}
       />
       {proof.isLoading ? (
         <p role="status" className="text-sm text-fg-muted">

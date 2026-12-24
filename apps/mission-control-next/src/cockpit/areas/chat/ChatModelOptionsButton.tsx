@@ -84,7 +84,9 @@ export function ChatModelOptionsButton({
         }}
         type="button"
         title={routeTitle}
-        aria-label={`${optionsSummary} · Model and reasoning options`}
+        aria-label={
+          row ? `Model and reasoning options · ${optionsSummary}` : `${optionsSummary} · Model and reasoning options`
+        }
         aria-haspopup="dialog"
         aria-expanded={options.open}
         aria-controls={options.open ? contentId : undefined}

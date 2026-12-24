@@ -86,7 +86,7 @@ function BoardIndex({
               New board
             </Button>
             <PageRefresh
-              live
+              live={!boards.isError}
               disabled={boards.isError && access.retryable === false}
               busy={boards.isFetching}
               onRefresh={() => void boards.refetch()}

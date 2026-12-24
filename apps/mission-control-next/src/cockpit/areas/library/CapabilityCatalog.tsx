@@ -229,7 +229,11 @@ export function CapabilityCatalog({ footer }: { footer?: ReactNode | ((search: s
         description="Review proposed capabilities and publications from mesh nodes."
         actions={
           <PageRefresh
-            live={!view || (callableKnown && view.issues.length === 0)}
+            live={
+              !catalog.isError &&
+              !workspacePolicyQuery.isError &&
+              (!view || (callableKnown && view.issues.length === 0))
+            }
             busy={catalog.isFetching || workspacePolicyQuery.isFetching}
             onRefresh={() => {
               void catalog.refetch();

@@ -255,7 +255,7 @@ export function InboxArea() {
         actions={
           <>
             {coarsePointer ? null : <InboxShortcutsToggle open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} />}
-            <PageRefresh live busy={inbox.isFetching} onRefresh={() => void inbox.refetch()} />
+            <PageRefresh live={!inbox.isError} busy={inbox.isFetching} onRefresh={() => void inbox.refetch()} />
           </>
         }
       >

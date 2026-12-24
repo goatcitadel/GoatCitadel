@@ -30,7 +30,7 @@ export function WorkRunHistory({
           </h2>
           <p className="text-sm text-fg-secondary">Saved run records for this workspace, newest created first.</p>
         </div>
-        <PageRefresh live busy={query.isFetching} onRefresh={() => void query.refetch()} />
+        <PageRefresh live={!query.isError} busy={query.isFetching} onRefresh={() => void query.refetch()} />
       </header>
       {query.isPending ? (
         <p role="status" className="text-sm text-fg-muted">

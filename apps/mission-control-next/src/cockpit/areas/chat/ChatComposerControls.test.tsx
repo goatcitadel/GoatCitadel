@@ -63,7 +63,7 @@ function props(overrides: Partial<Props> = {}): Props {
 const control = (selector: string) => container.querySelector(selector);
 /** Model and effort controls live in the options popover, which renders in a portal. */
 async function openOptions() {
-  const trigger = control('button[aria-label$="Model and reasoning options"]') as HTMLButtonElement;
+  const trigger = control('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
   await act(async () => trigger.click());
   await vi.waitFor(() => expect(document.querySelector('select[aria-label="Provider"]')).not.toBeNull());
 }
@@ -76,7 +76,7 @@ describe("Chat composer controls", () => {
     await act(async () => root.render(<ChatComposerControls props={input} />));
     expect(control('select[aria-label="Provider"]')).toBeNull();
     expect(control('select[aria-label="Web search"]')).not.toBeNull();
-    const trigger = control('button[aria-label$="Model and reasoning options"]') as HTMLButtonElement;
+    const trigger = control('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
     expect(trigger).not.toBeNull();
     await openOptions();
     expect(document.querySelector('select[aria-label="Provider"]')).not.toBeNull();
@@ -150,9 +150,9 @@ describe("Chat composer controls", () => {
     await act(async () =>
       root.render(<ChatComposerControls props={props({ activePersonality: { name: "Concise" } } as Partial<Props>)} />),
     );
-    const trigger = control('button[aria-label$="Model and reasoning options"]') as HTMLButtonElement;
+    const trigger = control('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
     expect(trigger.textContent).toMatch(/^Model and reasoning/);
-    expect(trigger.getAttribute("aria-label")).toMatch(/^stub-chat/);
+    expect(trigger.getAttribute("aria-label")).toMatch(/^Model and reasoning options · stub-chat/);
     expect(control('[role="group"][aria-label="Composer controls"]')).not.toBeNull();
     await openOptions();
     expect(effortSelect().closest("label")?.firstChild?.textContent?.trim()).toBe("Effort");
@@ -323,7 +323,7 @@ describe("Why this model hint", () => {
     });
     await act(async () => root.render(<ChatComposerControls props={input} />));
     expect(container.textContent).not.toContain("Will use");
-    expect(control('button[aria-label$="Model and reasoning options"]')?.getAttribute("title")).toBe(
+    expect(control('button[aria-label*="Model and reasoning options"]')?.getAttribute("title")).toBe(
       "Set for this conversation",
     );
     // A fallback or adjustment is never folded away.

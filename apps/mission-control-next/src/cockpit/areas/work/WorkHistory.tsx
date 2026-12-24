@@ -54,7 +54,7 @@ export function WorkHistory() {
       description="Saved runs, conversations, and recent activity in this workspace."
       actions={
         <PageRefresh
-          live
+          live={!sessions.isError && !activity.isError && !(empty && runs.isError)}
           busy={sessions.isFetching || activity.isFetching || (empty && runs.isFetching)}
           onRefresh={() => {
             if (empty) void runs.refetch();

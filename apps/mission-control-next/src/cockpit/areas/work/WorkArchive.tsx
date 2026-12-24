@@ -89,7 +89,7 @@ function ArchiveWorkspace({ workspaceId }: { workspaceId: string }) {
         description="Workspace operator tasks. Archive removes a task from active lists and can be reversed. It does not cancel a run."
         actions={
           <PageRefresh
-            live
+            live={!tasks.isError}
             busy={tasks.isFetching || locked}
             onRefresh={() => {
               generation.current++;
