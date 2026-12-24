@@ -135,14 +135,29 @@ describe("subscription calls in the automatic allowance", () => {
   });
 
   it.each([
-    ["failed_before_usage", 0],
-    ["cancelled", 1],
-  ] as const)("after a %s call, still holds %i reservation(s)", async (terminalOutcome, pendingCount) => {
-    const f = fixture();
-    await run(f, subscriptionDispatch("ended"));
-    f.record({ eventId: "ended", transportStatus: "accepted", terminalOutcome, usagePool: "subscription" });
-    expect(await f.budget.snapshot()).toMatchObject({ pendingCount, spentUsd: 0 });
-  });
+    ["failed_before_usage", "claude_cli_usage_limited", 0],
+    ["failed_before_usage", "claude_cli_logged_out", 0],
+    ["failed_before_usage", "provider_http_429", 0],
+    ["failed_before_usage", "provider_http_500", 1],
+    ["failed_before_usage", "claude_cli_timeout", 1],
+    ["failed_before_usage", "claude_cli_failed", 1],
+    ["failed_before_usage", undefined, 1],
+    ["cancelled", "cancelled", 1],
+  ] as const)(
+    "after a %s call (%s), still holds %i reservation(s)",
+    async (terminalOutcome, errorCode, pendingCount) => {
+      const f = fixture();
+      await run(f, subscriptionDispatch("ended"));
+      f.record({
+        eventId: "ended",
+        transportStatus: "accepted",
+        terminalOutcome,
+        errorCode,
+        usagePool: "subscription",
+      });
+      expect(await f.budget.snapshot()).toMatchObject({ pendingCount, spentUsd: 0 });
+    },
+  );
 
   it("stops at the daily allowance", async () => {
     const f = fixture();
