@@ -21,6 +21,10 @@ export function assertMcpOAuthStartAgreement({ before, request, receipt, owner }
   expected.searchParams.set("response_type", "code"); expected.searchParams.set("state", receipt.state);
   expected.searchParams.set("redirect_uri", before.oauth.redirectUri);
   expected.searchParams.set("scope", before.oauth.scopes.join(" "));
+  const challenge = actual.searchParams.get("code_challenge");
+  assert.match(challenge ?? "", /^[A-Za-z0-9_-]{43}$/u);
+  expected.searchParams.set("code_challenge", challenge);
+  expected.searchParams.set("code_challenge_method", "S256");
   expected.searchParams.sort(); actual.searchParams.sort(); assert.equal(actual.toString(), expected.toString());
 }
 
