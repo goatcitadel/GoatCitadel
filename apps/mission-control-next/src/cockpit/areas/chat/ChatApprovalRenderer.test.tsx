@@ -337,6 +337,40 @@ it("drops an early approval when the command changes during the import", async (
   await vi.waitFor(() => expect(button("Review danger approval")).toBeDefined());
   expect(api.resolveApproval).not.toHaveBeenCalled();
 });
+it.each([
+  ["Approve once", "approve"],
+  ["Deny", "reject"],
+])("keeps an early %s when only the explanation changes during the import", async (name, decision) => {
+  record = { ...shellRecord(), explanationStatus: "pending" };
+  const delayed = deferCode();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => button(name).click());
+  record = {
+    ...record,
+    explanationStatus: "completed",
+    explanation: { summary: "Runs tests", riskExplanation: "Low", generatedAt: "2026-10-01T00:00:05Z" },
+  };
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => {
+    delayed.resolve(undefined);
+    await Promise.all([...bodyLoads]);
+  });
+  await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("approval-a", decision));
+});
+it("drops an early approval when only the payload changes during the import", async () => {
+  record = shellRecord();
+  const delayed = deferCode();
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => button("Approve once").click());
+  record = { ...record, payload: { ...record.payload, changed: true } };
+  await act(async () => renderDirect({ inlineDangerReview: true }));
+  await act(async () => {
+    delayed.resolve(undefined);
+    await Promise.all([...bodyLoads]);
+  });
+  await settleCode();
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
 it("opens the full details of a shell command without deciding", async () => {
   record = shellRecord();
   await act(async () => renderDirect({ inlineDangerReview: true }));

@@ -103,6 +103,17 @@ function loadRendererCode(kind: RendererKind) {
   }));
 }
 
+/** Everything on the record except its background explanations, which can arrive without changing what is decided. */
+function approvalDecisionKey(record: ApprovalRequest | undefined): string {
+  return JSON.stringify({
+    ...record,
+    explanationStatus: undefined,
+    explanation: undefined,
+    explanationError: undefined,
+    shellExplanations: undefined,
+  });
+}
+
 type Owner = { scope: string; kind: RendererKind | undefined };
 type LoadState = { owner: Owner; code: RendererCode } | { owner: Owner; failed: true };
 type ReloadReview = { owner: Owner; history: string; url: string; trigger: HTMLButtonElement };
@@ -152,7 +163,10 @@ export function ChatApprovalRenderer({
     decision?: DecisionIntent;
     trigger: HTMLButtonElement;
   }>();
-  const matchingIntent = intent?.owner === owner && intent.record === record ? intent.decision : undefined;
+  const matchingIntent =
+    intent?.owner === owner && approvalDecisionKey(intent.record) === approvalDecisionKey(record)
+      ? intent.decision
+      : undefined;
   // What the card showed first. If the action changes after that, one click is no longer offered for it.
   const actionKey = JSON.stringify([record?.kind, record?.riskLevel, record?.preview]);
   const [firstShown, setFirstShown] = useState({ owner, actionKey });
@@ -231,7 +245,7 @@ export function ChatApprovalRenderer({
       if (
         claimed ||
         !current() ||
-        committedRecord.current.record !== record ||
+        approvalDecisionKey(committedRecord.current.record) !== approvalDecisionKey(record) ||
         committedRecord.current.connectionLost ||
         capturedHistory !== readCockpitHistory()
       )

@@ -533,7 +533,7 @@ export class CronAutomationService {
             workspaceId: cronTaskDestinationWorkspaceId(citadelScope),
           });
           const finishedAt = new Date().toISOString();
-          const saved = await this.recordCronRunSuccess(job, runId, finishedAt);
+          const saved = await this.recordCronRunSuccess(job, runId, finishedAt, { slot: dueSlot(options) });
           runSummary = {
             ...runSummary,
             action: job.action,
@@ -607,13 +607,10 @@ export class CronAutomationService {
           const finishedAt = new Date().toISOString();
           const outputSummary = summarizeSystemHandlerOutcome(outcome, job.action, force, options.reason);
           // Written on every path so a later run never inherits a stale skip or partial output.
-          const saved = await this.recordCronRunSuccess(
-            job,
-            runId,
-            finishedAt,
-            JSON.stringify(outputSummary),
-            outcome?.status === "skipped" ? "skipped" : "ok",
-          );
+          const saved = await this.recordCronRunSuccess(job, runId, finishedAt, {
+            lastRunOutput: JSON.stringify(outputSummary),
+            lastRunStatus: outcome?.status === "skipped" ? "skipped" : "ok",
+          });
           runSummary = { ...outputSummary, nextRunAt: saved.nextRunAt };
         } else if (job.action === "no_agent") {
           runSummary = await runNoAgentCronJob({
@@ -624,7 +621,8 @@ export class CronAutomationService {
             mergeCronJobRuntimeTelemetry: async (runtimeJobId, patch, updatedAt) =>
               await this.deps.storage.cronJobs.mergeRuntimeTelemetry(runtimeJobId, patch, updatedAt),
             publishRealtime: this.deps.publishRealtime,
-            computeNextRunAfterFinish: (finishedAt) => computeNextCronJobRunAfterFinish(job, finishedAt),
+            computeNextRunAfterFinish: (finishedAt) =>
+              computeNextCronJobRunAfterFinish(job, finishedAt, dueSlot(options)),
           });
           runSummary = { ...runSummary, force, reason: options.reason };
         } else {
@@ -1778,9 +1776,9 @@ export class CronAutomationService {
     job: CronJobRecord,
     runId: string,
     finishedAt: string,
-    lastRunOutput?: string,
-    lastRunStatus: "ok" | "skipped" = "ok",
+    result: { lastRunOutput?: string; lastRunStatus?: "ok" | "skipped"; slot?: string } = {},
   ): Promise<CronJobRecord> {
+    const { lastRunOutput, lastRunStatus = "ok", slot } = result;
     const saved = await this.deps.storage.cronJobs.mergeRuntimeTelemetry(
       job.jobId,
       {
@@ -1793,7 +1791,7 @@ export class CronAutomationService {
         lastFailure: null,
         failureCount: 0,
         backoffUntil: null,
-        nextRunAt: computeNextCronJobRunAfterFinish(job, new Date(finishedAt)) ?? null,
+        nextRunAt: computeNextCronJobRunAfterFinish(job, new Date(finishedAt), slot) ?? null,
       },
       finishedAt,
     );
@@ -1896,7 +1894,7 @@ export class CronAutomationService {
         },
         failureCount,
         backoffUntil,
-        nextRunAt: computeNextCronJobRunAfterFinish(job, failedAt) ?? null,
+        nextRunAt: computeNextCronJobRunAfterFinish(job, failedAt, dueSlot(options)) ?? null,
       },
       failedAtIso,
     );
@@ -2417,8 +2415,15 @@ const CRON_CATCH_UP_LOOKBACK_MS = 7 * 24 * 60 * 60 * 1000;
 function operatorCatchUpFloorMs(job: CronJobRecord, lastRunMs: number): number {
   if (!CRON_OPERATOR_CATCH_UP_ACTIONS.has(job.action) || !job.nextRunAt) return Number.NaN;
   // The recorded next run is itself the first slot that can have been missed.
-  const beforeNextRunMs = Date.parse(job.nextRunAt) - 1;
-  return Number.isFinite(lastRunMs) ? Math.max(beforeNextRunMs, lastRunMs) : beforeNextRunMs;
+  const nextRunMs = Date.parse(job.nextRunAt);
+  // A run that ended inside that slot's window did not have to be for it: the covered slot decides.
+  const endedInItsWindow = lastRunMs >= nextRunMs && lastRunMs < nextRunMs + CRON_DUE_WINDOW_MS;
+  return Number.isFinite(lastRunMs) && !endedInItsWindow ? Math.max(nextRunMs - 1, lastRunMs) : nextRunMs - 1;
+}
+
+/** The slot the due sweep started this run for; a run the operator started has none. */
+function dueSlot(options: CronRunOptions): string | undefined {
+  return options.reason === "scheduled_due" ? options.scheduledFor : undefined;
 }
 
 /**
@@ -2555,13 +2560,28 @@ function computeNextCronRunAfterOccurrence(job: CronJobRecord, scheduledFor: str
 
 /**
  * The next run after a run finished at finishedAt. A recurring job never points back into the due window it just used,
- * even when the run finished a few minutes into that window; one-shot and event jobs keep their own rule.
+ * even when the run finished a few minutes into that window; one-shot and event jobs keep their own rule. An operator
+ * schedule with a set hour that ran for an earlier slot has not used that window, so its slot is still the next run.
  */
-export function computeNextCronJobRunAfterFinish(job: CronJobRecord, finishedAt: Date): string | undefined {
+export function computeNextCronJobRunAfterFinish(
+  job: CronJobRecord,
+  finishedAt: Date,
+  slot?: string,
+): string | undefined {
   if (job.actionConfig?.agentTurn?.oneShot || job.actionConfig?.agentTurn?.eventWake) {
     return computeNextCronJobRunAt(job, finishedAt, true);
   }
   const occurrence = computeCronOccurrenceScheduledFor(job, finishedAt);
+  const parsed = parseSimpleCronSchedule(job.schedule);
+  if (
+    slot &&
+    CRON_OPERATOR_CATCH_UP_ACTIONS.has(job.action) &&
+    parsed?.hour !== undefined &&
+    doesCronScheduleMatch(parsed, finishedAt) &&
+    Date.parse(slot) < Date.parse(occurrence) &&
+    (!job.endAt || Date.parse(occurrence) <= Date.parse(job.endAt))
+  )
+    return occurrence;
   return computeNextCronRunAfterOccurrence(job, occurrence) ?? computeNextCronJobRunAt(job, finishedAt, true);
 }
 
