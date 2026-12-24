@@ -53,7 +53,7 @@ export function summarizeResults(summary: PromptPackTestOutcomeSummary, total: n
     [summary.needsScoreCount, "needs a score", "need a score"],
     [summary.scoreFailureCount, "did not pass", "did not pass"],
     [summary.runFailureCount, "did not finish", "did not finish"],
-    [summary.approvalPausedCount, "is waiting for approval", "are waiting for approval"],
+    [summary.approvalPausedCount, "is waiting for you", "are waiting for you"],
     [summary.notRunCount, "is not run yet", "are not run yet"],
   ] as const;
   return {
@@ -100,6 +100,14 @@ const PLAIN: readonly (readonly [RegExp, (...parts: string[]) => string])[] = [
   [
     /^Reset complete: removed (\d+) run\(s\) and (\d+) score\(s\)\.$/u,
     (runs, scores) => `Cleared ${plural(runs, "run")} and ${plural(scores, "score")}.`,
+  ],
+  [/^Retune campaign \S+ created .*$/u, () => "Tuning test set up. Its prompts and models are now fixed."],
+  [/^A\/A measurement started .*$/u, () => "Measuring normal variation."],
+  [/^Candidate measurement started\. .*$/u, () => "Testing the change. Whether to use it stays your decision."],
+  [/^Retune campaign cancelled\.$/u, () => "Tuning test cancelled."],
+  [
+    /^Candidate marked (\w+)\. .*$/u,
+    (decision) => `Marked as ${decision === "inconclusive" ? "can't tell" : decision}. The prompt was not changed.`,
   ],
   [/^Imported (\d+) tests\.$/u, (count) => `Imported ${plural(count, "prompt")}.`],
   [/^Saved prompt-pack log to (.*)$/u, (path) => `Report saved to ${path}`],

@@ -302,6 +302,8 @@ describe("a pack", () => {
     await openPack();
     await press("Start a tuning test");
     expect(api.createPromptRetuneCampaign).toHaveBeenCalledWith("pack-1", expect.objectContaining({ repeatCount: 3 }));
+    expect(text()).toContain("Tuning test set up.");
+    expect(text()).not.toContain("Retune campaign");
   });
 
   it("says when live updates are off", async () => {
@@ -353,6 +355,52 @@ describe("a pack", () => {
       act(() => root.unmount());
       root = createRoot(container);
     }
+  });
+
+  it("keeps a late stop to the pack that was running", async () => {
+    api.fetchPromptPacks.mockResolvedValue({ items: [PACK, OTHER_PACK] });
+    const stopped = await api.cancelPromptPackBenchmark();
+    for (const fails of [false, true]) {
+      let settle!: () => void;
+      api.cancelPromptPackBenchmark.mockReturnValue(
+        new Promise((resolve, reject) => {
+          settle = () => (fails ? reject(new Error("Disk full")) : resolve(stopped));
+        }),
+      );
+      await openPack();
+      await press("Run all");
+      await sees("2 of 7 done");
+      await press("Stop");
+      await openOther();
+      await act(async () => settle());
+      expect(text()).not.toContain("Finished answers are kept");
+      if (fails) expect(text()).toMatch(new RegExp(`${PACK.name}: .+`, "u"));
+      act(() => root.unmount());
+      root = createRoot(container);
+    }
+  });
+
+  it("keeps what is typed for one tuning test when another pack's finishes starting", async () => {
+    api.fetchPromptPacks.mockResolvedValue({ items: [PACK, OTHER_PACK] });
+    api.fetchSettings.mockResolvedValue({ features: { promptRetuneCampaignV1Enabled: true } });
+    const ready = { ...(await api.createPromptRetuneCampaign()), status: "ready" };
+    api.createPromptRetuneCampaign.mockImplementation(async (packId: string) => ({ ...ready, packId }));
+    let finish!: (campaign: unknown) => void;
+    api.startPromptRetuneCandidate.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const typed = () =>
+      [...container.querySelectorAll("input")].map((field) => field.value).filter((value) => /^For /u.test(value));
+    await openPack();
+    await press("Start a tuning test");
+    await type("What changed", "For the first");
+    await press("Test the change");
+    expect(button("Test the change").disabled).toBe(true);
+    await openOther();
+    await press("Start a tuning test");
+    expect(typed()).toEqual([]);
+    await type("What changed", "For the other");
+    expect(button("Test the change").disabled).toBe(false);
+    await act(async () => finish(ready));
+    expect(typed()).toEqual(["For the other"]);
   });
 
   it("says how many answers could not be scored", async () => {

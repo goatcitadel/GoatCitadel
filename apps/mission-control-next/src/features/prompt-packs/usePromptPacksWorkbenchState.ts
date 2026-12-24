@@ -170,8 +170,20 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
   );
   const [retuneEnabled, setRetuneEnabled] = useState(false);
   const [retuneRepeatCount, setRetuneRepeatCount] = useState(3);
-  const [retuneHypothesis, setRetuneHypothesis] = useState("");
-  const [retunePending, setRetunePending] = useState(false);
+  const [retuneHypotheses, setRetuneHypotheses] = useState<Readonly<Record<string, string>>>({});
+  const retuneHypothesis = (selectedPackId && retuneHypotheses[selectedPackId]) || "";
+  const setRetuneHypothesis = useCallback(
+    (value: string) => {
+      if (selectedPackId) setRetuneHypotheses((current) => ({ ...current, [selectedPackId]: value }));
+    },
+    [selectedPackId],
+  );
+  const [retunePendingPacks, setRetunePendingPacks] = useState<Readonly<Record<string, boolean>>>({});
+  const retunePending = Boolean(selectedPackId && retunePendingPacks[selectedPackId]);
+  const setRetunePending = useCallback(
+    (packId: string, pending: boolean) => setRetunePendingPacks((current) => ({ ...current, [packId]: pending })),
+    [],
+  );
   const [trends, setTrends] = useState<{
     packId: string;
     items: Awaited<ReturnType<typeof fetchPromptPackTrends>>["items"];
@@ -1045,15 +1057,23 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     }
   }, [benchmarkRunId, benchmarkTestCodes, loadRegressionStatus, selectedPackId, sayFor]);
 
+  // A run may still be going for a pack the operator has left, so ask the run itself which pack it is for.
+  const benchmarkPackId =
+    benchmarkStatus?.run.benchmarkRunId === benchmarkRunId ? benchmarkStatus?.run.packId : selectedPackId;
+  const regressionPackId =
+    regressionStatus?.run.regressionRunId === regressionRunId ? regressionStatus?.run.packId : selectedPackId;
+
   const refreshBenchmark = useCallback(() => {
-    if (!benchmarkRunId) {
+    if (!benchmarkRunId || !benchmarkPackId) {
       return;
     }
-    void loadBenchmarkStatus(benchmarkRunId).catch((err: unknown) => setError(describeApiError(err).summary));
-  }, [benchmarkRunId, loadBenchmarkStatus]);
+    void loadBenchmarkStatus(benchmarkRunId).catch((err: unknown) =>
+      sayFor(benchmarkPackId, { error: describeApiError(err).summary }),
+    );
+  }, [benchmarkPackId, benchmarkRunId, loadBenchmarkStatus, sayFor]);
 
   const stopBenchmark = useCallback(async () => {
-    if (!benchmarkRunId) {
+    if (!benchmarkRunId || !benchmarkPackId) {
       return;
     }
     setBenchmarkStopping(true);
@@ -1063,20 +1083,22 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
       setBenchmarkStatus(status);
       setBenchmarkPending(false);
       await loadPack(status.run.packId);
-      setSuccess(`Benchmark stopped: ${status.run.benchmarkRunId}`);
+      sayFor(benchmarkPackId, { success: `Benchmark stopped: ${status.run.benchmarkRunId}` });
     } catch (err) {
-      setError(describeApiError(err).summary);
+      sayFor(benchmarkPackId, { error: describeApiError(err).summary });
     } finally {
       setBenchmarkStopping(false);
     }
-  }, [benchmarkRunId, loadPack]);
+  }, [benchmarkPackId, benchmarkRunId, loadPack, sayFor]);
 
   const refreshRegression = useCallback(() => {
-    if (!regressionRunId) {
+    if (!regressionRunId || !regressionPackId) {
       return;
     }
-    void loadRegressionStatus(regressionRunId).catch((err: unknown) => setError(describeApiError(err).summary));
-  }, [loadRegressionStatus, regressionRunId]);
+    void loadRegressionStatus(regressionRunId).catch((err: unknown) =>
+      sayFor(regressionPackId, { error: describeApiError(err).summary }),
+    );
+  }, [loadRegressionStatus, regressionPackId, regressionRunId, sayFor]);
 
   const createRetuneCampaign = useCallback(async () => {
     if (!retuneEnabled || !selectedPackId) return;
@@ -1086,7 +1108,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
       setError("Retuning needs at least one test code and one provider/model entry.");
       return;
     }
-    setRetunePending(true);
+    setRetunePending(selectedPackId, true);
     setError(null);
     try {
       const campaign = await createPromptRetuneCampaign(selectedPackId, {
@@ -1101,7 +1123,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     } catch (err) {
       sayFor(selectedPackId, { error: describeApiError(err).summary });
     } finally {
-      setRetunePending(false);
+      setRetunePending(selectedPackId, false);
     }
   }, [
     benchmarkProvidersInput,
@@ -1112,24 +1134,25 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     selectedPackId,
     sayFor,
     setRetuneCampaign,
+    setRetunePending,
   ]);
 
   const refreshRetuneCampaign = useCallback(async () => {
     if (!retuneCampaign) return;
-    setRetunePending(true);
+    setRetunePending(retuneCampaign.packId, true);
     setError(null);
     try {
       setRetuneCampaign(await fetchPromptRetuneCampaign(retuneCampaign.campaignId));
     } catch (err) {
       sayFor(retuneCampaign.packId, { error: describeApiError(err).summary });
     } finally {
-      setRetunePending(false);
+      setRetunePending(retuneCampaign.packId, false);
     }
-  }, [retuneCampaign, sayFor, setRetuneCampaign]);
+  }, [retuneCampaign, sayFor, setRetuneCampaign, setRetunePending]);
 
   const measureRetuneNoise = useCallback(async () => {
     if (!retuneCampaign) return;
-    setRetunePending(true);
+    setRetunePending(retuneCampaign.packId, true);
     setError(null);
     try {
       setRetuneCampaign(await startPromptRetuneNoise(retuneCampaign.campaignId));
@@ -1137,32 +1160,32 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     } catch (err) {
       sayFor(retuneCampaign.packId, { error: describeApiError(err).summary });
     } finally {
-      setRetunePending(false);
+      setRetunePending(retuneCampaign.packId, false);
     }
-  }, [retuneCampaign, sayFor, setRetuneCampaign]);
+  }, [retuneCampaign, sayFor, setRetuneCampaign, setRetunePending]);
 
   const runRetuneCandidate = useCallback(async () => {
     if (!retuneCampaign || !retuneHypothesis.trim()) return;
-    setRetunePending(true);
+    setRetunePending(retuneCampaign.packId, true);
     setError(null);
     try {
       setRetuneCampaign(
         await startPromptRetuneCandidate(retuneCampaign.campaignId, { hypothesis: retuneHypothesis.trim() }),
       );
-      setRetuneHypothesis("");
+      setRetuneHypotheses((current) => ({ ...current, [retuneCampaign.packId]: "" }));
       sayFor(retuneCampaign.packId, {
         success: "Candidate measurement started. Prompt promotion remains a manual decision.",
       });
     } catch (err) {
       sayFor(retuneCampaign.packId, { error: describeApiError(err).summary });
     } finally {
-      setRetunePending(false);
+      setRetunePending(retuneCampaign.packId, false);
     }
-  }, [retuneCampaign, retuneHypothesis, sayFor, setRetuneCampaign]);
+  }, [retuneCampaign, retuneHypothesis, sayFor, setRetuneCampaign, setRetunePending]);
 
   const cancelRetune = useCallback(async () => {
     if (!retuneCampaign) return;
-    setRetunePending(true);
+    setRetunePending(retuneCampaign.packId, true);
     setError(null);
     try {
       setRetuneCampaign(await cancelPromptRetuneCampaign(retuneCampaign.campaignId));
@@ -1170,14 +1193,14 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     } catch (err) {
       sayFor(retuneCampaign.packId, { error: describeApiError(err).summary });
     } finally {
-      setRetunePending(false);
+      setRetunePending(retuneCampaign.packId, false);
     }
-  }, [retuneCampaign, sayFor, setRetuneCampaign]);
+  }, [retuneCampaign, sayFor, setRetuneCampaign, setRetunePending]);
 
   const dispositionRetunePass = useCallback(
     async (passId: string, disposition: "kept" | "rejected" | "inconclusive") => {
       if (!retuneCampaign) return;
-      setRetunePending(true);
+      setRetunePending(retuneCampaign.packId, true);
       setError(null);
       try {
         setRetuneCampaign(await dispositionPromptRetunePass(retuneCampaign.campaignId, passId, { disposition }));
@@ -1185,10 +1208,10 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
       } catch (err) {
         sayFor(retuneCampaign.packId, { error: describeApiError(err).summary });
       } finally {
-        setRetunePending(false);
+        setRetunePending(retuneCampaign.packId, false);
       }
     },
-    [retuneCampaign, sayFor, setRetuneCampaign],
+    [retuneCampaign, sayFor, setRetuneCampaign, setRetunePending],
   );
 
   useEffect(() => {
