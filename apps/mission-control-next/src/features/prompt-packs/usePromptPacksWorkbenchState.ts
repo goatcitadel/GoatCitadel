@@ -103,6 +103,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
   const v2UiEnabled = isPromptPackV2UiEnabled();
   const hasLoadedOnceRef = useRef(false);
   const selectedPackIdRef = useRef<string | null>(null);
+  const selectedTestIdRef = useRef<string | null>(null);
   const loadPackEpochRef = useRef(0);
   const focusedRunIdRef = useRef(initialRunId || null);
   const [focusedRunId, setFocusedRunId] = useState(initialRunId || null);
@@ -137,6 +138,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
   const [selectedTestId, setSelectedTestId] = useState<string | null>(null);
   const [testResultFilter, setTestResultFilter] = useState<TestResultFilter>("all");
   const [report, setReport] = useState<{
+    packId: string;
     runs: PromptPackRunRecord[];
     latestAssessments: PromptPackLatestAssessmentRecordV2[];
     summary: PromptPackReportRecord["summary"];
@@ -198,9 +200,14 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
   useEffect(() => {
     selectedPackIdRef.current = selectedPackId;
   }, [selectedPackId]);
+  useEffect(() => {
+    selectedTestIdRef.current = selectedTestId;
+  }, [selectedTestId]);
 
   const loadPack = useCallback(
     async (packId: string) => {
+      // Work that finishes for a pack the operator has left must not put its prompts under the pack now open.
+      if (selectedPackIdRef.current && selectedPackIdRef.current !== packId) return;
       const epoch = ++loadPackEpochRef.current;
       const requestedRunId = focusedRunIdRef.current;
       const responses = await Promise.all([
@@ -244,6 +251,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
       }
       setTests(testsResponse.items);
       setReport({
+        packId,
         runs: reportResponse.runs,
         latestAssessments: reportResponse.latestAssessments,
         summary: reportResponse.summary,
@@ -266,6 +274,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     (packId: string) => {
       focusedRunIdRef.current = null;
       setFocusedRunId(null);
+      selectedPackIdRef.current = packId;
       setSelectedPackId(packId);
       void loadPack(packId).catch((err: unknown) => setError(describeApiError(err).summary));
     },
@@ -321,6 +330,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
             : requestedPackId && response.items.some((item) => item.packId === requestedPackId)
               ? requestedPackId
               : (response.items[0]?.packId ?? null);
+        selectedPackIdRef.current = resolvedPackId;
         setSelectedPackId(resolvedPackId);
         if (resolvedPackId) {
           await loadPack(resolvedPackId);
@@ -644,6 +654,8 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
         setError(`Missing placeholder values for ${test.code}: ${missingPlaceholders.join(", ")}.`);
         return;
       }
+      // The operator may open another prompt while this runs. Only an unmoved selection follows the run.
+      const selectedAtStart = selectedTestIdRef.current;
       setActiveRun({ mode, testId: test.testId, testCode: test.code });
       setError(null);
       setSuccess(null);
@@ -668,7 +680,8 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
           exportError = describeApiError(err).summary;
         }
         await loadPack(selectedPackId);
-        setSelectedTestId(test.testId);
+        if (selectedPackIdRef.current === selectedPackId && selectedTestIdRef.current === selectedAtStart)
+          setSelectedTestId(test.testId);
         if (run.status === "failed") {
           setError(`Ran ${test.code}, but it failed: ${run.error ?? "Unknown error"}`);
         } else if (autoScoreError) {
@@ -760,8 +773,10 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     if (!next) {
       return;
     }
+    const selectedAtStart = selectedTestIdRef.current;
     await runOne(next, "next");
-    setSelectedTestId(next.testId);
+    if (selectedPackIdRef.current === selectedPackId && selectedTestIdRef.current === selectedAtStart)
+      setSelectedTestId(next.testId);
   }, [latestAssessmentByTest, latestRunByTest, runOne, selectedPackId, tests]);
 
   const exportReport = useCallback(async () => {
@@ -1140,11 +1155,17 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     });
   }, [loadTrends, selectedPackId]);
 
-  const handleImport = useCallback(async () => {
+  const clearMessages = useCallback(() => {
+    setError(null);
+    setSuccess(null);
+  }, []);
+
+  /** Resolves to the new pack's ID, or undefined when nothing was imported. */
+  const handleImport = useCallback(async (): Promise<string | undefined> => {
     const content = importText.trim();
     if (!content) {
       setError("Paste prompt-pack markdown first.");
-      return;
+      return undefined;
     }
     setImporting(true);
     setError(null);
@@ -1157,8 +1178,10 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
       await load();
       selectPack(imported.pack.packId);
       setSuccess(`Imported ${imported.tests.length} tests.`);
+      return imported.pack.packId;
     } catch (err) {
       setError(describeApiError(err).summary);
+      return undefined;
     } finally {
       setImporting(false);
     }
@@ -1342,6 +1365,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     reviewRevisionConflict,
     confirmReviewRevision: () => setReviewedRunId(selectedRun?.runId ?? null),
     importDirty: importDraft.isDirty,
+    clearMessages,
     load,
     runNext,
     runAll,

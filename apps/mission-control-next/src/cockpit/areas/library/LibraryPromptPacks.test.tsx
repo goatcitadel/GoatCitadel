@@ -2,27 +2,15 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppRoute } from "../../../app/route-model";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { LibraryPromptPacks } from "./LibraryPromptPacks";
+import type { PromptPacksWorkspaceProps } from "./prompt-packs/PromptPacksWorkspace";
 
-const workbench = vi.hoisted(() => ({
-  props: undefined as
-    | {
-        workspaceId?: string;
-        variant?: string;
-        initialPackId?: string;
-        initialRunId?: string;
-        initialSessionId?: string;
-        initialDetailTab?: string;
-        navigate?: (route: AppRoute) => void;
-      }
-    | undefined,
-}));
-vi.mock("../../../features/prompt-packs/PromptPacksWorkbenchPage", () => ({
-  PromptPacksWorkbenchPage: (props: NonNullable<typeof workbench.props>) => {
-    workbench.props = props;
-    return <p>Prompt-pack workbench for {props.workspaceId}</p>;
+const workspace = vi.hoisted(() => ({ props: undefined as PromptPacksWorkspaceProps | undefined }));
+vi.mock("./prompt-packs/PromptPacksWorkspace", () => ({
+  PromptPacksWorkspace: (props: PromptPacksWorkspaceProps) => {
+    workspace.props = props;
+    return <p>Prompt packs for {props.workspaceId}</p>;
   },
 }));
 
@@ -37,11 +25,11 @@ async function open(path: string) {
       </CockpitNavigationProvider>,
     );
   });
-  await vi.waitFor(() => expect(container.textContent).toContain("Prompt-pack workbench"));
+  await vi.waitFor(() => expect(container.textContent).toContain("Prompt packs for workspace-a"));
 }
 
 beforeEach(() => {
-  workbench.props = undefined;
+  workspace.props = undefined;
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -51,52 +39,57 @@ afterEach(() => {
   container.remove();
 });
 
-describe("cockpit prompt-pack workbench", () => {
-  it("lazily mounts the shared workbench for the active workspace in its Library variant", async () => {
+describe("cockpit prompt packs", () => {
+  it("lazily opens the pack list for the active workspace", async () => {
     await open("/library/prompt-packs?shell=cockpit");
-    expect(workbench.props).toMatchObject({ workspaceId: "workspace-a", variant: "library" });
-    expect(workbench.props?.initialPackId).toBeUndefined();
+    expect(workspace.props).toMatchObject({ workspaceId: "workspace-a", scoring: false });
+    expect(workspace.props?.packId).toBeUndefined();
   });
 
   it("focuses the pack named by the view parameter", async () => {
     await open("/library/prompt-packs?shell=cockpit&view=pack%3Apack-1");
-    expect(workbench.props?.initialPackId).toBe("pack-1");
+    expect(workspace.props?.packId).toBe("pack-1");
+  });
+
+  it("opens the prompt named beside its pack", async () => {
+    await open("/library/prompt-packs?shell=cockpit&view=pack%3Apack-1&testId=test-2");
+    expect(workspace.props).toMatchObject({ packId: "pack-1", testId: "test-2" });
   });
 
   it("ignores a blank pack focus, as the Classic parser does", async () => {
     await open("/library/prompt-packs?shell=cockpit&view=pack%3A%20");
-    expect(workbench.props?.initialPackId).toBeUndefined();
+    expect(workspace.props?.packId).toBeUndefined();
   });
 
   it("opens a pack run's conversation natively in Chat", async () => {
     await open("/library/prompt-packs?shell=cockpit");
-    await act(async () => workbench.props!.navigate!({ area: "chat", sessionId: "session-1" } as AppRoute));
+    await act(async () => workspace.props!.navigate({ area: "chat", sessionId: "session-1" }));
     expect(window.location.pathname).toBe("/chat");
     expect(new URLSearchParams(window.location.search).get("sessionId")).toBe("session-1");
   });
 });
 
-it.each([
-  ["human", "review"],
-  ["auto", "assessment"],
-])("passes exact native run/session and %s scoring focus without changing URL/state", async (scoring, tab) => {
-  const href =
-    "/library/prompt-packs?view=pack%3Apack-1&runId=run%2Fone&sessionId=session%3Atwo&scoring=" +
-    scoring +
-    "&workspaceId=workspace-a&keep=yes&shell=cockpit#scores";
-  await open(href);
-  expect(workbench.props).toMatchObject({
-    initialPackId: "pack-1",
-    initialRunId: "run/one",
-    initialSessionId: "session:two",
-    initialDetailTab: tab,
-    workspaceId: "workspace-a",
-  });
-  expect(window.location.pathname + window.location.search + window.location.hash).toBe(href);
-});
+it.each(["human", "auto"])(
+  "passes exact native run/session and %s scoring focus without changing URL/state",
+  async (scoring) => {
+    const href =
+      "/library/prompt-packs?view=pack%3Apack-1&runId=run%2Fone&sessionId=session%3Atwo&scoring=" +
+      scoring +
+      "&workspaceId=workspace-a&keep=yes&shell=cockpit#scores";
+    await open(href);
+    expect(workspace.props).toMatchObject({
+      packId: "pack-1",
+      runId: "run/one",
+      sessionId: "session:two",
+      scoring: true,
+      workspaceId: "workspace-a",
+    });
+    expect(window.location.pathname + window.location.search + window.location.hash).toBe(href);
+  },
+);
 it("retains raw canonical run/session selector bytes for the Gateway owner", async () => {
   await open("/library/prompt-packs?view=pack%3Apack-1&runId=%20run%20&sessionId=%20session%20");
-  expect(workbench.props).toMatchObject({ initialRunId: " run ", initialSessionId: " session " });
+  expect(workspace.props).toMatchObject({ runId: " run ", sessionId: " session " });
 });
 it.each([
   "?runId=r",
@@ -107,6 +100,7 @@ it.each([
   "?view=pack%3Apack-1&runId=r&runId=other",
   "?view=pack%3Apack-1&runId=r&sessionId=",
   "?view=pack%3Apack-1&view=pack%3Aother",
+  "?view=pack%3Apack-1&testId=a&testId=b",
   "?view=pack%3Apack-1&runId=" + "x".repeat(257),
   "?view=pack%3Apack-1&runId=r&sessionId=" + "x".repeat(257),
 ])("shows an explicit native outcome for incomplete/conflicting focus %s", async (query) => {
@@ -119,7 +113,7 @@ it.each([
     );
   });
   expect(container.querySelector('[aria-label="Prompt-pack record outcome"]')).not.toBeNull();
-  expect(workbench.props).toBeUndefined();
+  expect(workspace.props).toBeUndefined();
   const link = container.querySelector("a")!;
   expect(link).not.toBeNull();
   const target = new URL(link.href);

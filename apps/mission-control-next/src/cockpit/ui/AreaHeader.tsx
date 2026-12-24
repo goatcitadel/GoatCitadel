@@ -48,6 +48,22 @@ export function AreaTabsProvider({ children, ...value }: AreaTabsValue & { child
   return <AreaTabsContext.Provider value={value}>{children}</AreaTabsContext.Provider>;
 }
 
+/** A page inside an area page: its header leads back to `parent`, through the page's own `navigate`. */
+export function AreaParentProvider({
+  parent,
+  navigate,
+  children,
+}: {
+  parent?: AreaTab;
+  navigate: (href: string) => void;
+  children: ReactNode;
+}) {
+  const area = useContext(AreaTabsContext);
+  if (!area || !parent) return <>{children}</>;
+  const go = (href: string) => (href === parent.href ? navigate : area.navigate)(href);
+  return <AreaTabsContext.Provider value={{ ...area, parent, navigate: go }}>{children}</AreaTabsContext.Provider>;
+}
+
 /**
  * The one page header (DESIGN.md › Page anatomy): the h1, a short description and the page's actions (primary action,
  * Refresh when the page needs one) on one row, then the area's tab row. No eyebrow, no second navigation row; the page body uses the same

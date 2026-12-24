@@ -1,36 +1,34 @@
-import { lazy, Suspense, useCallback } from "react";
+import { lazy, Suspense, useCallback, useState } from "react";
 import { buildAppHref, type AppRoute } from "../../../app/route-model";
 import { resolveCockpitCompatibility } from "../../app/cockpit-compatibility";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { AreaHeader } from "../../ui/AreaHeader";
-import { AREA_COLUMN } from "../../ui/area-layout";
-import { EmbeddedClassicPage } from "../../ui/EmbeddedClassicPage";
+import { AREA_PAGE } from "../../ui/area-layout";
 import { LIBRARY_SECTION_LABELS } from "./library-sections";
 
-// The heavy workbench stays lazy (Task16); it is the same shared owner Classic mounts, not a copy.
-const PromptPacksWorkbenchPage = lazy(async () => ({
-  default: (await import("../../../features/prompt-packs/PromptPacksWorkbenchPage")).PromptPacksWorkbenchPage,
+const PromptPacksWorkspace = lazy(async () => ({
+  default: (await import("./prompt-packs/PromptPacksWorkspace")).PromptPacksWorkspace,
 }));
 
 const PACK_VIEW = "pack:";
 
 /**
- * Native Library prompt packs: the shared prompt-pack workbench (authoring, runs, scoring, review, comparison, export)
- * in the cockpit, scoped to the active workspace. `view=pack:<id>` focuses one pack. The workbench only navigates to
- * a pack run's conversation, which opens natively in Chat.
+ * Library › Prompt packs, scoped to the active workspace: the pack list, one pack (`view=pack:<id>`), one of its
+ * prompts (`testId`), or one exact saved run (`runId`, with `sessionId` and `scoring`).
  */
 export function LibraryPromptPacks({ workspaceId }: { workspaceId: string }) {
   const route = useCockpitRoute();
   const query = new URLSearchParams(route.search);
   const view = query.get("view") ?? "";
   const initialPackId = view.startsWith(PACK_VIEW) ? view.slice(PACK_VIEW.length).trim() || undefined : undefined;
+  const testId = query.get("testId") || undefined;
   const requestedRun = query.get("runId"),
     requestedSession = query.get("sessionId"),
     requestedScoring = query.get("scoring");
   const initialRunId = requestedRun && requestedRun.trim() ? requestedRun : undefined,
     initialSessionId = requestedSession && requestedSession.trim() ? requestedSession : undefined;
-  const focusError = ["view", "runId", "sessionId", "scoring"].some((key) => query.getAll(key).length > 1)
+  const focusError = ["view", "testId", "runId", "sessionId", "scoring"].some((key) => query.getAll(key).length > 1)
     ? "The prompt-pack record link contains conflicting selection values."
     : (requestedRun !== null && requestedRun.length > 256) ||
         (requestedSession !== null && requestedSession.length > 256)
@@ -52,23 +50,19 @@ export function LibraryPromptPacks({ workspaceId }: { workspaceId: string }) {
     },
     [route],
   );
-  // The area's title row and tabs stay in every state; the shared workbench below keeps its own layout.
-  // On a phone the wrapper has no box, so the header stays at the top of the whole page.
-  const header = (
-    <div className={`${AREA_COLUMN} px-4 pt-4 max-sm:contents max-sm:[&>header]:m-0 sm:px-6 sm:pt-6`}>
-      <AreaHeader title={LIBRARY_SECTION_LABELS["prompt-packs"]} />
-    </div>
-  );
+  const record = JSON.stringify([initialRunId, initialSessionId, requestedScoring]);
+  const [firstRecord] = useState(record);
+  const [moved, setMoved] = useState(false);
+  if (!moved && record !== firstRecord) setMoved(true);
+  const header = <AreaHeader title={LIBRARY_SECTION_LABELS["prompt-packs"]} />;
   if (focusError) {
     const inspect = new URLSearchParams(route.search);
-    inspect.delete("runId");
-    inspect.delete("sessionId");
-    inspect.delete("scoring");
+    for (const key of ["testId", "runId", "sessionId", "scoring"]) inspect.delete(key);
     if (query.getAll("view").length !== 1) inspect.delete("view");
     return (
-      <>
+      <div className={AREA_PAGE}>
         {header}
-        <section aria-label="Prompt-pack record outcome" className={`${AREA_COLUMN} space-y-3 p-4 sm:px-6`}>
+        <section aria-label="Prompt-pack record outcome" className="space-y-3">
           <p role="status">{focusError}</p>
           <NativeOwnerLink
             href={`/library/prompt-packs?${inspect}${route.hash}`}
@@ -77,34 +71,31 @@ export function LibraryPromptPacks({ workspaceId }: { workspaceId: string }) {
             {initialPackId && query.getAll("view").length === 1 ? "Inspect this pack" : "Browse prompt packs"}
           </NativeOwnerLink>
         </section>
-      </>
+      </div>
     );
   }
   return (
-    <>
-      {header}
-      <EmbeddedClassicPage>
-        <Suspense
-          fallback={
-            <p role="status" className="p-4 text-sm text-fg-muted">
-              Loading prompt packs…
-            </p>
-          }
-        >
-          <PromptPacksWorkbenchPage
-            key={JSON.stringify([workspaceId, initialPackId, initialRunId, initialSessionId, requestedScoring])}
-            workspaceId={workspaceId}
-            variant="library"
-            navigate={navigate}
-            initialPackId={initialPackId}
-            initialRunId={initialRunId}
-            initialSessionId={initialSessionId}
-            initialDetailTab={
-              requestedScoring === "human" ? "review" : requestedScoring === "auto" ? "assessment" : undefined
-            }
-          />
-        </Suspense>
-      </EmbeddedClassicPage>
-    </>
+    <Suspense
+      fallback={
+        <div className={AREA_PAGE}>
+          {header}
+          <p role="status" className="text-sm text-fg-muted">
+            Loading prompt packs…
+          </p>
+        </div>
+      }
+    >
+      <PromptPacksWorkspace
+        key={`${workspaceId}:${record}`}
+        workspaceId={workspaceId}
+        navigate={navigate}
+        packId={initialPackId}
+        testId={testId}
+        runId={initialRunId}
+        sessionId={initialSessionId}
+        scoring={requestedScoring !== null}
+        moved={moved}
+      />
+    </Suspense>
   );
 }
