@@ -1,3 +1,4 @@
+import { createHelperResultPlacer } from "./chat-background-helper-message.js";
 import { resolveExactFirstProviderUsage, buildLegacyCompactionDimension } from "./chat-compaction-provider-evidence.js";
 import { createHash } from "node:crypto";
 import {
@@ -200,6 +201,8 @@ export async function buildLlmMessagesFromBranchPath(
     records.push(message);
     steers.set(owner, records);
   }
+  const helperResults = createHelperResultPlacer(sessionState.messagesById.values(), sessionId, pathTurnIds);
+  let previousRecords: ChatMessageRecord[] | undefined;
   for (const turnId of pathTurnIds) {
     const trace = sessionState.tracesById.get(turnId);
     if (!trace) {
@@ -207,6 +210,7 @@ export async function buildLlmMessagesFromBranchPath(
     }
     const userMessage = sessionState.messagesById.get(trace.userMessageId);
     const turnRecords: ChatMessageRecord[] = [];
+    helperResults.place(orderedMessages, previousRecords, userMessage?.timestamp ?? trace.startedAt);
     if (userMessage) {
       orderedMessages.push(userMessage);
       turnRecords.push(userMessage);
@@ -223,7 +227,9 @@ export async function buildLlmMessagesFromBranchPath(
       }
     }
     turnRecordsById.set(turnId, turnRecords);
+    previousRecords = turnRecords;
   }
+  helperResults.place(orderedMessages, previousRecords);
   if (currentUserMessage) {
     orderedMessages.push(currentUserMessage);
   }

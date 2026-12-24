@@ -1,4 +1,5 @@
 import path from "node:path";
+import { readHelperResultTurnId } from "./chat-background-helper-message.js";
 import type {
   ChatMessageRecord,
   ChatThreadSystemNoticeRecord,
@@ -715,7 +716,7 @@ async function buildChatThreadFromState(
       ),
     )
   ).filter((notice): notice is ChatThreadSystemNoticeRecord => Boolean(notice));
-  const systemNotices = [...heartbeatNotices, ...timerNotices];
+  const systemNotices = [...heartbeatNotices, ...timerNotices, ...projectHelperNotices(sessionId, state)];
   const generatedArtifactsByTurnId = await runtime.storage.chatGeneratedArtifacts.listByTurnIds(
     renderableTraces.map((trace) => trace.turnId),
   );
@@ -761,6 +762,19 @@ async function buildChatThreadFromState(
     activeLeafTurnId: liveTurnId ?? state.activeLeafTurnId,
     systemNotices,
     turns,
+  });
+}
+
+function projectHelperNotices(
+  sessionId: string,
+  state: { messagesById: Map<string, ChatMessageRecord> },
+): ChatThreadSystemNoticeRecord[] {
+  return [...state.messagesById.values()].flatMap((record) => {
+    const turnId = record.sessionId === sessionId ? readHelperResultTurnId(record) : undefined;
+    const message = turnId ? projectChatMessageForPublic(record) : undefined;
+    return turnId && message
+      ? [{ kind: "helpers_finished" as const, noticeId: record.messageId, turnId, message }]
+      : [];
   });
 }
 

@@ -66,8 +66,14 @@ describe("chat turn undo service", () => {
 
   it.each(["other-leaf", "retained-parent"])("preserves a concurrent branch selection of %s", async (selected) => {
     const traces = [
-      { turnId: "retained-parent", userMessageId: "parent-user", status: "completed" },
-      { turnId: "old-leaf", parentTurnId: "retained-parent", userMessageId: "leaf-user", status: "completed" },
+      { turnId: "retained-parent", userMessageId: "parent-user", status: "completed", toolRuns: [] },
+      {
+        turnId: "old-leaf",
+        parentTurnId: "retained-parent",
+        userMessageId: "leaf-user",
+        status: "completed",
+        toolRuns: [],
+      },
     ] as ChatTurnTraceRecord[];
     const deleteMessages = vi.fn();
     const deleteTraces = vi.fn();
@@ -121,6 +127,7 @@ describe("chat turn undo service", () => {
         userMessageId: "user-1",
         assistantMessageId: "assistant-1",
         status: "completed",
+        toolRuns: [],
       },
       {
         turnId: "turn-2",
@@ -129,6 +136,7 @@ describe("chat turn undo service", () => {
         assistantMessageId: "assistant-2",
         parentTurnId: "turn-1",
         status: "completed",
+        toolRuns: [],
       },
       {
         turnId: "turn-3",
@@ -137,6 +145,7 @@ describe("chat turn undo service", () => {
         assistantMessageId: "assistant-3",
         parentTurnId: "turn-2",
         status: "completed",
+        toolRuns: [],
       },
     ] as ChatTurnTraceRecord[];
     const deps = createDeps({
@@ -181,6 +190,7 @@ describe("chat turn undo service", () => {
         sessionId: "session-1",
         userMessageId: "user-1",
         status: "completed",
+        toolRuns: [],
       },
     ] as ChatTurnTraceRecord[];
     const deps = createDeps({
@@ -206,6 +216,7 @@ describe("chat turn undo service", () => {
         sessionId: "session-1",
         userMessageId: "user-1",
         status: "completed",
+        toolRuns: [],
       },
       {
         turnId: "turn-2",
@@ -213,6 +224,7 @@ describe("chat turn undo service", () => {
         userMessageId: "user-2",
         parentTurnId: "turn-1",
         status: "completed",
+        toolRuns: [],
       },
     ] as ChatTurnTraceRecord[];
     const deps = createDeps({
@@ -237,6 +249,7 @@ describe("chat turn undo service", () => {
         sessionId: "session-1",
         userMessageId: "user-1",
         status: "completed",
+        toolRuns: [],
       },
       {
         turnId: "turn-2",
@@ -244,6 +257,7 @@ describe("chat turn undo service", () => {
         userMessageId: "user-2",
         parentTurnId: "turn-1",
         status: "completed",
+        toolRuns: [],
       },
       {
         turnId: "turn-3",
@@ -251,6 +265,7 @@ describe("chat turn undo service", () => {
         userMessageId: "user-3",
         parentTurnId: "turn-2",
         status: "completed",
+        toolRuns: [],
       },
     ] as ChatTurnTraceRecord[];
     const deps = createDeps({

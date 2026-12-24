@@ -52,6 +52,29 @@ describe("chat fan-out routes", () => {
     expect(response.body).not.toContain("fanout-other-session");
   });
 
+  it("lists this chat's helpers and stops one of them", async () => {
+    const listChatHelpers = vi.fn(async () => ({ group: null }));
+    const stopChatHelper = vi.fn(async () => ({ group: null }));
+    app = buildApp({ listChatHelpers, stopChatHelper });
+    const list = await app.inject({ method: "GET", url: "/api/v1/chat/sessions/session-1/helpers" });
+    expect(list.json()).toEqual({ group: null });
+    expect(listChatHelpers).toHaveBeenCalledWith("session-1");
+    const stop = (index: string) =>
+      app!.inject({
+        method: "POST",
+        url: `/api/v1/chat/sessions/session-1/fanouts/f-1/helpers/${index}/stop`,
+        payload: {},
+      });
+    expect((await stop("1")).statusCode).toBe(200);
+    expect(stopChatHelper).toHaveBeenCalledWith("session-1", "f-1", 1);
+    for (const index of ["3", "-1", "1.5", "x"]) expect((await stop(index)).statusCode).toBe(400);
+    expect(stopChatHelper).toHaveBeenCalledOnce();
+    stopChatHelper.mockRejectedValueOnce(new NotFoundError({ entity: "Background helper", id: "f-1/1" }));
+    const missing = await stop("1");
+    expect(missing.statusCode).toBe(404);
+    expect(missing.body).not.toContain("f-1");
+  });
+
   it("rejects malformed aggregate identifiers before calling the service", async () => {
     const stopChatFanout = vi.fn();
     app = buildApp({ stopChatFanout });

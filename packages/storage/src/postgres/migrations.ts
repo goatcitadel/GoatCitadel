@@ -5,6 +5,7 @@ import {
 } from "../chat-stream-sequence-schema.js";
 import { POSTGRES_SCHEMA_CONVERGENCE_V229_SQL } from "./schema-convergence-v229.js";
 import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "../chat-approval-mode-schema.js";
+import { CHAT_BACKGROUND_HELPER_POSTGRES_SQL } from "../chat-background-helper-schema.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
 import { MEMORY_CLAIMS_POSTGRES_SQL } from "../memory-claims-schema.js";
 import { MEMORY_RECALL_POSTGRES_SQL } from "../memory-recall-schema.js";
@@ -15576,6 +15577,12 @@ ALTER TABLE governed_lifecycle_events
     name: "commitment_settled_delete",
     sql: COMMITMENT_SETTLED_DELETE_POSTGRES_SQL,
     integritySha256: "2939edb8636d3187a085683eee2a21ed50883c710fb01fd8d19f89a3dd9a3788",
+  },
+  {
+    version: 250,
+    name: "chat_background_helpers",
+    sql: CHAT_BACKGROUND_HELPER_POSTGRES_SQL,
+    integritySha256: "035b4643b46cf09ecb04787ca31049b5c87d25c8e21791b9c122c1c877923287",
   },
 ];
 

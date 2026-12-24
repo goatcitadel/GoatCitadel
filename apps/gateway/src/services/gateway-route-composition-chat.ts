@@ -525,7 +525,10 @@ export function composeChatRouteDependencies(
     runChatDelegation: (sessionId, input) => gateway.runChatDelegation(sessionId, input),
     runChatDelegationStream: (sessionId, input, options) => gateway.runChatDelegationStream(sessionId, input, options),
     suggestChatDelegation: (sessionId, input) => gateway.suggestChatDelegation(sessionId, input),
-    stopChatFanout: (sessionId, invocationId) => gateway.stopChatFanout(sessionId, invocationId),
+    stopChatFanout: (sessionId, invocationId) => gateway.chatBackgroundHelpers.stopGroup(sessionId, invocationId),
+    listChatHelpers: (sessionId) => gateway.chatBackgroundHelpers.list(sessionId),
+    stopChatHelper: (sessionId, invocationId, index) =>
+      gateway.chatBackgroundHelpers.stop(sessionId, invocationId, index),
   };
   const chatTools: GatewayRouteServiceDependencies["chatTools"] = {
     getChatToolArtifactContent: (artifactId, options) =>

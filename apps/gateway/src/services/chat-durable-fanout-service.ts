@@ -1,4 +1,17 @@
-import { assertFanoutInvocationAuthority, assertFanoutFeatureDispatchCurrent, assertFanoutLiveAuthority, assertFanoutParentAdmissionCurrent, resolveFanoutActiveProject, findFanoutGrant, FanoutAuthorityError, buildGrantEvaluationInput, freezeGrantBinding, hash, assertFanoutRuntimeEnabled } from "./chat-fanout-admission-authority.js";
+import { logger } from "@goatcitadel/gateway-core";
+import {
+  assertFanoutInvocationAuthority,
+  assertFanoutFeatureDispatchCurrent,
+  assertFanoutLiveAuthority,
+  assertFanoutParentAdmissionCurrent,
+  resolveFanoutActiveProject,
+  findFanoutGrant,
+  FanoutAuthorityError,
+  buildGrantEvaluationInput,
+  freezeGrantBinding,
+  hash,
+  assertFanoutRuntimeEnabled,
+} from "./chat-fanout-admission-authority.js";
 import {
   canonicalJsonString,
   isDurableRunTerminal,
@@ -24,7 +37,11 @@ import { ChatTurnToolUseClosedError } from "./chat-turn-control.js";
 import { CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE } from "./chat-fanout-admission-reference.js";
 import { assertFanoutInitialSelection } from "./chat-fanout-admission-authority.js";
 import { readFanoutCompletionTrace, hasDurableFanoutWaitingEvidence } from "./chat-fanout-wait-evidence.js";
-import { mapDelegationStatus, projectDelegationResult, projectCanonicalResult } from "./chat-fanout-result-projection.js";
+import {
+  mapDelegationStatus,
+  projectDelegationResult,
+  projectCanonicalResult,
+} from "./chat-fanout-result-projection.js";
 
 /** Immutable workflow discriminator for the Chat-native durable fan-out bridge. */
 export { CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE };
@@ -32,6 +49,8 @@ export { CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE };
 export const CHAT_DURABLE_FANOUT_RESOLVED_WAKE_EVENT = "chat.fanout.resolved";
 /** Conservative admission ceiling, reserved before any of the at-most-three children start. */
 export const CHAT_DURABLE_FANOUT_CHILD_COST_CEILING_USD = 0.25;
+
+const log = logger.child("chat-durable-fanout");
 
 export interface ChatDurableFanoutSubtask {
   objective: string;
@@ -43,6 +62,8 @@ export interface ChatDurableFanoutSubtask {
 export interface ChatDurableFanoutExecutionInput {
   prepared: PreparedAgentChatTurn;
   subtasks: ChatDurableFanoutSubtask[];
+  /** The turn ends without waiting; one later message posts the results. */
+  background?: boolean;
   /** Server-authored tool-run identity. Client payloads never provide it. */
   toolRunId?: string;
   /** The policy engine's server-authored durable parent run binding. */
@@ -58,8 +79,22 @@ export interface ChatDurableFanoutExecutionInput {
 }
 
 export interface ChatDurableFanoutServiceHost {
-  storage: Pick<Storage, "chatFanoutInvocations" | "chatSessionProjects" | "chatProjects" | "chatDelegationSteps" | "chatDelegationRuns" |
-    "chatTurnTraces" | "chatToolRuns" | "chatMessages" | "durableChildWatchers" | "durableRuns" | "sessionMutationAdmissions" | "sessionControls" | "chatSessionPrefs">;
+  storage: Pick<
+    Storage,
+    | "chatFanoutInvocations"
+    | "chatSessionProjects"
+    | "chatProjects"
+    | "chatDelegationSteps"
+    | "chatDelegationRuns"
+    | "chatTurnTraces"
+    | "chatToolRuns"
+    | "chatMessages"
+    | "durableChildWatchers"
+    | "durableRuns"
+    | "sessionMutationAdmissions"
+    | "sessionControls"
+    | "chatSessionPrefs"
+  >;
   capabilitySystem: Pick<
     CapabilitySystemService,
     | "listAutonomousActivationGrants"
@@ -74,22 +109,36 @@ export interface ChatDurableFanoutServiceHost {
     runId: string,
     event: { eventKey: string; correlationId?: string; payload?: Record<string, unknown> },
   ): Promise<unknown>;
+  /** Told about a group of background helpers that has ended, so its results are posted without waiting for the sweep. */
+  onBackgroundEnded?(invocationId: string): Promise<void>;
   isEnabled(): Promise<boolean>;
   isLiveAdmissionEnabled?(): Promise<boolean>;
   assertParentToolUseOpen(parentRunId: string, sessionId: string): Promise<void>;
 }
 
-
-
 /** Canonical fanout ledger operations shared by admission, recovery and Stop.
  * This owner never dispatches children or manufactures cancellation authority.
  */
 export class ChatFanoutLedger {
-  public constructor(private readonly storage: Pick<Storage, "chatFanoutInvocations" | "chatDelegationRuns" | "chatDelegationSteps" |
-    "durableChildWatchers" | "durableRuns" | "chatTurnTraces" | "chatToolRuns">) {}
+  public constructor(
+    private readonly storage: Pick<
+      Storage,
+      | "chatFanoutInvocations"
+      | "chatDelegationRuns"
+      | "chatDelegationSteps"
+      | "durableChildWatchers"
+      | "durableRuns"
+      | "chatTurnTraces"
+      | "chatToolRuns"
+    >,
+  ) {}
 
-  public isAvailable(): boolean { return typeof this.storage.chatFanoutInvocations?.listWaitingParentCandidateIds === "function"; }
-  public async readInvocation(id: string) { return await this.storage.chatFanoutInvocations.get(id); }
+  public isAvailable(): boolean {
+    return typeof this.storage.chatFanoutInvocations?.listWaitingParentCandidateIds === "function";
+  }
+  public async readInvocation(id: string) {
+    return await this.storage.chatFanoutInvocations.get(id);
+  }
   public async findInvocation(parentRunId: string, toolRunId: string) {
     return await this.storage.chatFanoutInvocations.findByParentAndTool(parentRunId, toolRunId);
   }
@@ -99,10 +148,18 @@ export class ChatFanoutLedger {
   public async createInvocation(input: Parameters<Storage["chatFanoutInvocations"]["createOrGetWithOutcome"]>[0]) {
     return await this.storage.chatFanoutInvocations.createOrGetWithOutcome(input);
   }
-  public async listActiveInvocations() { return await this.storage.chatFanoutInvocations.listActive(); }
-  public async readSteps(delegationRunId: string) { return await this.storage.chatDelegationSteps.listByRun(delegationRunId); }
-  public async readRun(runId: string) { return await this.storage.durableRuns.getRun(runId); }
-  public async readTrace(turnId: string) { return await this.storage.chatTurnTraces.get(turnId); }
+  public async listActiveInvocations() {
+    return await this.storage.chatFanoutInvocations.listActive();
+  }
+  public async readSteps(delegationRunId: string) {
+    return await this.storage.chatDelegationSteps.listByRun(delegationRunId);
+  }
+  public async readRun(runId: string) {
+    return await this.storage.durableRuns.getRun(runId);
+  }
+  public async readTrace(turnId: string) {
+    return await this.storage.chatTurnTraces.get(turnId);
+  }
 
   public async cancelParentPage(
     afterInvocationId: string | undefined,
@@ -121,7 +178,9 @@ export class ChatFanoutLedger {
           if (shouldStop()) throw new Error("Durable worker stopped before child cancellation.");
           return await cancelChild(childRunId);
         });
-      } catch (error) { onError(error, invocationId); }
+      } catch (error) {
+        onError(error, invocationId);
+      }
     }
     return candidates.length === 100 ? candidates.at(-1) : undefined;
   }
@@ -132,20 +191,32 @@ export class ChatFanoutLedger {
   public async cancelParent(parent: DurableRunRecord, cancelChild: (runId: string) => Promise<unknown>): Promise<void> {
     if (parent.status !== "cancelled") return;
     const authority = readDurableChatTurnExecutionPayloadAuthority({
-      workflowKey: parent.workflowKey, durableRunId: parent.runId, payload: parent.payload,
+      workflowKey: parent.workflowKey,
+      durableRunId: parent.runId,
+      payload: parent.payload,
     });
     if (!authority || (!authority.featureReferenceSha256 && !authority.capabilityProfileId)) return;
     const trace = await readFanoutCompletionTrace({ storage: this.storage }, authority.turnId);
     const tools = trace.toolRuns;
     const failures: unknown[] = [];
     for (const tool of tools) {
-      if (tool.toolName !== "agent.fanout" || tool.status !== "executed" || tool.result?.status !== "waiting") continue;
+      if (
+        tool.toolName !== "agent.fanout" ||
+        tool.status !== "executed" ||
+        !["waiting", "started"].includes(String(tool.result?.status))
+      )
+        continue;
       try {
         const invocation = await this.findInvocation(parent.runId, tool.toolRunId);
-        if (!invocation || ["completed", "partial", "failed", "cancelled", "blocked"].includes(invocation.status)) continue;
-        if (!await hasDurableFanoutWaitingEvidence(this.storage, parent, trace, [tool], {
-          cancelledParent: true, invocationId: invocation.invocationId,
-        })) throw new Error("Cancelled fanout has mismatched canonical parent/child evidence.");
+        if (!invocation || ["completed", "partial", "failed", "cancelled", "blocked"].includes(invocation.status))
+          continue;
+        if (
+          !(await hasDurableFanoutWaitingEvidence(this.storage, parent, trace, [tool], {
+            cancelledParent: true,
+            invocationId: invocation.invocationId,
+          }))
+        )
+          throw new Error("Cancelled fanout has mismatched canonical parent/child evidence.");
         const steps = await this.readSteps(invocation.delegationRunId!);
         // Validate every child before requesting any cancellation. Watchers alone
         // cannot authorize cancellation of a different run or turn.
@@ -155,33 +226,52 @@ export class ChatFanoutLedger {
           const child = await this.readRun(step.durableRunId);
           const childTrace = await this.readTrace(step.childTurnId!);
           const request = child.payload.request as Record<string, unknown> | undefined;
-          if (child.runId !== step.durableRunId || child.workflowKey !== "chat.turn.execute" ||
-              child.payload.workspaceId !== invocation.workspaceId || child.payload.sessionId !== step.childSessionId ||
-              child.payload.turnId !== step.childTurnId || childTrace.sessionId !== step.childSessionId ||
-              childTrace.turnId !== step.childTurnId || childTrace.durable?.runId !== child.runId ||
-              request?.parentDelegationStepId !== step.stepId || request.policyRunId !== invocation.delegationRunId) {
+          if (
+            child.runId !== step.durableRunId ||
+            child.workflowKey !== "chat.turn.execute" ||
+            child.payload.workspaceId !== invocation.workspaceId ||
+            child.payload.sessionId !== step.childSessionId ||
+            child.payload.turnId !== step.childTurnId ||
+            childTrace.sessionId !== step.childSessionId ||
+            childTrace.turnId !== step.childTurnId ||
+            childTrace.durable?.runId !== child.runId ||
+            request?.parentDelegationStepId !== step.stepId ||
+            request.policyRunId !== invocation.delegationRunId
+          ) {
             throw new Error("Cancelled fanout child has mismatched canonical execution linkage.");
           }
           children.push(child);
         }
-        const requests = await Promise.allSettled(children.map(async (child) => {
-          if (isDurableRunTerminal(child.status)) return;
-          try { await cancelChild(child.runId); }
-          catch (error) {
-            // A concurrent terminal transition is authoritative, including a
-            // completed child whose effect must not be reclassified as undone.
-            if (!isDurableRunTerminal((await this.readRun(child.runId)).status)) throw error;
-          }
-          if (!isDurableRunTerminal((await this.readRun(child.runId)).status)) {
-            throw new Error("Fanout child cancellation has not committed.");
-          }
-        }));
+        const requests = await Promise.allSettled(
+          children.map(async (child) => {
+            if (isDurableRunTerminal(child.status)) return;
+            try {
+              await cancelChild(child.runId);
+            } catch (error) {
+              // A concurrent terminal transition is authoritative, including a
+              // completed child whose effect must not be reclassified as undone.
+              if (!isDurableRunTerminal((await this.readRun(child.runId)).status)) throw error;
+            }
+            if (!isDurableRunTerminal((await this.readRun(child.runId)).status)) {
+              throw new Error("Fanout child cancellation has not committed.");
+            }
+          }),
+        );
         const unresolved = requests.filter((request) => request.status === "rejected");
-        if (unresolved.length) throw new AggregateError(unresolved.map((request) => request.reason), "Fanout child cancellation deferred.");
+        if (unresolved.length)
+          throw new AggregateError(
+            unresolved.map((request) => request.reason),
+            "Fanout child cancellation deferred.",
+          );
         // Only bounded terminal child truth/cancellation commits settle the
         // aggregate. Failed attempts leave it discoverable for restart recovery.
-        await this.transitionInvocation(invocation.invocationId, { status: "cancelled", terminalReason: "parent_cancelled" });
-      } catch (error) { failures.push(error); }
+        await this.transitionInvocation(invocation.invocationId, {
+          status: "cancelled",
+          terminalReason: "parent_cancelled",
+        });
+      } catch (error) {
+        failures.push(error);
+      }
     }
     if (failures.length) throw new AggregateError(failures, "Fanout cancellation could not reach every exact child.");
   }
@@ -211,48 +301,93 @@ export class ChatDurableFanoutService {
         const candidate = await storage.chatFanoutInvocations.get(candidateId);
         const parent = await storage.durableRuns.getRun(candidate.parentRunId);
         if (parent.status === "cancelled") {
-          await this.ledger.cancelParent(parent, async (childRunId) =>
-            await this.cancelChild(childRunId, "parent_cancelled"));
+          await this.ledger.cancelParent(
+            parent,
+            async (childRunId) => await this.cancelChild(childRunId, "parent_cancelled"),
+          );
           continue;
         }
         const wait = parent.metadata?.waitForEvent as { eventKey?: string; correlationId?: string } | undefined;
-        if (parent.status !== "waiting" || wait?.eventKey !== CHAT_DURABLE_FANOUT_RESOLVED_WAKE_EVENT ||
-            wait.correlationId !== candidate.invocationId || typeof parent.payload.turnId !== "string") continue;
+        if (
+          parent.status !== "waiting" ||
+          wait?.eventKey !== CHAT_DURABLE_FANOUT_RESOLVED_WAKE_EVENT ||
+          wait.correlationId !== candidate.invocationId ||
+          typeof parent.payload.turnId !== "string"
+        )
+          continue;
         await this.host.assertParentToolUseOpen(parent.runId, candidate.sessionId);
-        if (candidate.parentAdmission) await this.assertParentAdmissionCurrent(candidate,
-          await this.resolveActiveProject(candidate.sessionId, candidate.workspaceId));
+        if (candidate.parentAdmission)
+          await this.assertParentAdmissionCurrent(
+            candidate,
+            await this.resolveActiveProject(candidate.sessionId, candidate.workspaceId),
+          );
         const trace = await readFanoutCompletionTrace(this.host, parent.payload.turnId);
         const tools = trace.toolRuns;
-        if (!await hasDurableFanoutWaitingEvidence(storage, parent, trace, tools)) {
+        if (!(await hasDurableFanoutWaitingEvidence(storage, parent, trace, tools))) {
           throw new Error("Waiting fanout has mismatched canonical parent/child evidence.");
         }
-        for (const step of await storage.chatDelegationSteps.listByRun(candidate.delegationRunId!)) {
-          if (step.status !== "running" || !step.durableRunId || !step.childTurnId || !step.childSessionId) continue;
-          const child = await storage.durableRuns.getRun(step.durableRunId);
-          if (!isDurableRunTerminal(child.status)) continue;
-          const childTrace = await storage.chatTurnTraces.get(step.childTurnId);
-          if (!isTerminalChildTrace(childTrace.status)) continue;
-          const message = childTrace.assistantMessageId ? await storage.chatMessages.get(childTrace.assistantMessageId) : undefined;
-          await this.host.materializeTerminalDelegatedChild({ delegationRunId: candidate.delegationRunId!, stepId: step.stepId,
-            durableRunId: step.durableRunId, childSessionId: step.childSessionId, childTurnId: step.childTurnId,
-            trace: childTrace, ...(message?.content ? { output: message.content } : {}) });
-        }
+        await this.materializeEndedChildren(candidate.delegationRunId!);
         const steps = await storage.chatDelegationSteps.listByRun(candidate.delegationRunId!);
         const status = terminalFanoutStatus(steps.map((step) => step.status));
         if (!status) continue;
         const current = await storage.chatFanoutInvocations.get(candidate.invocationId);
         if (!isTerminal(current.status)) await storage.chatFanoutInvocations.patch(current.invocationId, { status });
-        if (!await hasDurableFanoutWaitingEvidence(storage, parent, trace, tools, { requireSettled: true })) continue;
+        if (!(await hasDurableFanoutWaitingEvidence(storage, parent, trace, tools, { requireSettled: true }))) continue;
         await this.host.assertParentToolUseOpen(parent.runId, candidate.sessionId);
-        if (current.parentAdmission) await this.assertParentAdmissionCurrent(current,
-          await this.resolveActiveProject(current.sessionId, current.workspaceId));
+        if (current.parentAdmission)
+          await this.assertParentAdmissionCurrent(
+            current,
+            await this.resolveActiveProject(current.sessionId, current.workspaceId),
+          );
         // The canonical wake owner rereads and CAS-fences the current waiting
         // run/checkpoint. Cancellation or another wake cannot be overwritten.
-        await this.host.wakeDurableChatRun?.(parent.runId, { eventKey: CHAT_DURABLE_FANOUT_RESOLVED_WAKE_EVENT,
-          correlationId: candidate.invocationId, payload: { fanoutInvocationId: candidate.invocationId, recovered: true } });
-      } catch (error) { failures.push(error); }
+        await this.host.wakeDurableChatRun?.(parent.runId, {
+          eventKey: CHAT_DURABLE_FANOUT_RESOLVED_WAKE_EVENT,
+          correlationId: candidate.invocationId,
+          payload: { fanoutInvocationId: candidate.invocationId, recovered: true },
+        });
+      } catch (error) {
+        failures.push(error);
+      }
     }
-    if (failures.length) throw new AggregateError(failures, "Fanout recovery could not reconcile every waiting parent.");
+    if (failures.length)
+      throw new AggregateError(failures, "Fanout recovery could not reconcile every waiting parent.");
+  }
+
+  private async materializeEndedChildren(delegationRunId: string): Promise<void> {
+    const storage = this.host.storage;
+    for (const step of await storage.chatDelegationSteps.listByRun(delegationRunId)) {
+      if (step.status !== "running" || !step.durableRunId || !step.childTurnId || !step.childSessionId) continue;
+      const child = await storage.durableRuns.getRun(step.durableRunId);
+      if (!isDurableRunTerminal(child.status)) continue;
+      const childTrace = await storage.chatTurnTraces.get(step.childTurnId);
+      if (!isTerminalChildTrace(childTrace.status)) continue;
+      const message = childTrace.assistantMessageId
+        ? await storage.chatMessages.get(childTrace.assistantMessageId)
+        : undefined;
+      await this.host.materializeTerminalDelegatedChild({
+        delegationRunId,
+        stepId: step.stepId,
+        durableRunId: step.durableRunId,
+        childSessionId: step.childSessionId,
+        childTurnId: step.childTurnId,
+        trace: childTrace,
+        ...(message?.content ? { output: message.content } : {}),
+      });
+    }
+  }
+
+  /** Brings a background group up to date from its children's own records; the turn that started it takes no part. */
+  public async settleBackground(invocationId: string): Promise<ChatFanoutInvocationRecord> {
+    const invocation = await this.ledger.readInvocation(invocationId);
+    if (!invocation.delegationRunId) return invocation;
+    await this.materializeEndedChildren(invocation.delegationRunId);
+    const current = await this.ledger.readInvocation(invocationId);
+    // A group still being handed out can have fewer rows than helpers.
+    if (isTerminal(current.status) || current.status === "dispatching") return current;
+    const steps = await this.ledger.readSteps(invocation.delegationRunId);
+    const status = terminalFanoutStatus(steps.map((step) => step.status));
+    return status ? await this.ledger.transitionInvocation(invocationId, { status }) : current;
   }
 
   /** Read committed aggregate/child evidence for a resumed parent's existing tool run. */
@@ -261,13 +396,22 @@ export class ChatDurableFanoutService {
     return invocation ? await this.projectResult(invocation) : undefined;
   }
 
-  public async assertInvocationAuthority(invocationId: string): Promise<void> { return await assertFanoutInvocationAuthority(this.host, invocationId); }
+  public async assertInvocationAuthority(invocationId: string): Promise<void> {
+    return await assertFanoutInvocationAuthority(this.host, invocationId);
+  }
 
   public async assertFeatureDispatchCurrent(input: {
     featureAdmission?: { references: ChatTurnFeatureReferences; referenceSha256: string };
-    policyRunId?: string; canonicalDurableRunId?: string; parentDelegationStepId?: string; sessionId: string; turnId: string; workspaceId?: string;
+    policyRunId?: string;
+    canonicalDurableRunId?: string;
+    parentDelegationStepId?: string;
+    sessionId: string;
+    turnId: string;
+    workspaceId?: string;
     canonicalWriteFence?: <T>(work: () => T | Promise<T>) => Promise<Awaited<T>>;
-  }): Promise<void> { return await assertFanoutFeatureDispatchCurrent(this.host, input); }
+  }): Promise<void> {
+    return await assertFanoutFeatureDispatchCurrent(this.host, input);
+  }
 
   public async execute(input: ChatDurableFanoutExecutionInput): Promise<Record<string, unknown>> {
     await assertFanoutRuntimeEnabled(this.host);
@@ -284,6 +428,11 @@ export class ChatDurableFanoutService {
     const existing = await this.ledger.findInvocation(parentRunId, toolRunId);
     const invocation = existing ?? (await this.createInvocation(input, parentRunId, toolRunId));
     this.assertInvocationMatchesPrepared(invocation, input.prepared, input.subtasks);
+    if (Boolean(invocation.background) !== Boolean(input.background)) {
+      throw new FanoutAuthorityError(
+        "The server-authored tool run is already bound to a different way of returning results.",
+      );
+    }
 
     if (isTerminal(invocation.status)) {
       return await this.projectResult(invocation);
@@ -375,6 +524,18 @@ export class ChatDurableFanoutService {
     const invocation = await this.ledger.readInvocation(invocationId);
     if (isTerminal(invocation.status)) return invocation;
     const cancellation = await this.requestChildCancellation(invocation, reason);
+    if (invocation.background) {
+      // The last stopped helper, or the sweep, can settle the group first; it has ended either way.
+      const current = await this.ledger.readInvocation(invocationId);
+      const ended = isTerminal(current.status)
+        ? current
+        : await this.ledger.transitionInvocation(invocationId, {
+            status: "cancelled",
+            terminalReason: appendCancellationTruth(`Fan-out stop requested: ${reason}.`, cancellation),
+          });
+      await this.reportBackgroundEnded(invocationId);
+      return ended;
+    }
     const terminal = await this.ledger.transitionInvocation(invocationId, {
       status: "cancelled",
       terminalReason: appendCancellationTruth(`Fan-out stop requested: ${reason}.`, cancellation),
@@ -391,11 +552,21 @@ export class ChatDurableFanoutService {
     return terminal;
   }
 
+  /** Posting is separate work: its failure must not undo a stop or a helper's own ending. The sweep tries again. */
+  private async reportBackgroundEnded(invocationId: string): Promise<void> {
+    try {
+      await this.host.onBackgroundEnded?.(invocationId);
+    } catch (error) {
+      log.warn("background helper results were not posted yet", {
+        invocationId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
   /** Revocation is an authority loss, so every nonterminal aggregate using it is stopped durably. */
   public async cancelForGrant(grantId: string, reason = "grant_revoked"): Promise<ChatFanoutInvocationRecord[]> {
-    const active = (await this.ledger.listActiveInvocations()).filter(
-      (invocation) => invocation.grantId === grantId,
-    );
+    const active = (await this.ledger.listActiveInvocations()).filter((invocation) => invocation.grantId === grantId);
     return await Promise.all(active.map(async (invocation) => await this.cancel(invocation.invocationId, reason)));
   }
 
@@ -457,6 +628,10 @@ export class ChatDurableFanoutService {
     const terminal = await this.ledger.transitionInvocation(invocation.invocationId, {
       status: invocationStatus,
     });
+    if (terminal.background) {
+      await this.reportBackgroundEnded(terminal.invocationId);
+      return { reconciled: true, parentWoken: false };
+    }
     if (!this.host.wakeDurableChatRun) {
       return { reconciled: true, parentWoken: false };
     }
@@ -477,14 +652,25 @@ export class ChatDurableFanoutService {
     toolRunId: string,
   ): Promise<ChatFanoutInvocationRecord> {
     const project = await this.resolveActiveProject(input.prepared.session.sessionId, input.prepared.workspaceId);
-    const parentAdmission = input.prepared.featureAdmission?.references.childWork && input.prepared.turnAdmission ? {
-      admissionId: input.prepared.turnAdmission.identity.admissionId,
-      sessionIncarnationId: input.prepared.turnAdmission.identity.sessionIncarnationId,
-      materialSha256: input.prepared.turnAdmission.identity.materialSha256,
-      featureReferenceSha256: input.prepared.featureAdmission.referenceSha256,
-    } : undefined;
-    if (parentAdmission) await this.assertParentAdmissionCurrent({ parentRunId, parentAdmission,
-      sessionId: input.prepared.session.sessionId, workspaceId: input.prepared.workspaceId }, project);
+    const parentAdmission =
+      input.prepared.featureAdmission?.references.childWork && input.prepared.turnAdmission
+        ? {
+            admissionId: input.prepared.turnAdmission.identity.admissionId,
+            sessionIncarnationId: input.prepared.turnAdmission.identity.sessionIncarnationId,
+            materialSha256: input.prepared.turnAdmission.identity.materialSha256,
+            featureReferenceSha256: input.prepared.featureAdmission.referenceSha256,
+          }
+        : undefined;
+    if (parentAdmission)
+      await this.assertParentAdmissionCurrent(
+        {
+          parentRunId,
+          parentAdmission,
+          sessionId: input.prepared.session.sessionId,
+          workspaceId: input.prepared.workspaceId,
+        },
+        project,
+      );
     const evaluationInput = buildGrantEvaluationInput({
       workspaceId: input.prepared.workspaceId,
       projectId: project.projectId,
@@ -511,14 +697,17 @@ export class ChatDurableFanoutService {
       status: "reserving",
       childCount: input.subtasks.length,
       subtasks: input.subtasks.map((subtask) => ({ ...subtask })),
+      ...(input.background ? { background: {} } : {}),
       grantId: grant.grantId,
       reservedActivations: input.subtasks.length,
       reservedBudgetUsd: reserveBudget(input.subtasks.length),
       objective: truncate(input.prepared.content, 2_000),
-      ...(parentAdmission ? { parentAdmission } : {
-        capabilityProfileHash: capabilityProfileHash(input.prepared),
-        policyProfileHash: policyProfileHash(input.prepared),
-      }),
+      ...(parentAdmission
+        ? { parentAdmission }
+        : {
+            capabilityProfileHash: capabilityProfileHash(input.prepared),
+            policyProfileHash: policyProfileHash(input.prepared),
+          }),
       projectBindingHash: hash({
         projectId: project.projectId,
         workspaceId: project.workspaceId ?? "default",
@@ -558,13 +747,27 @@ export class ChatDurableFanoutService {
     }
   }
 
-  private async assertLiveAuthority(invocation: ChatFanoutInvocationRecord): Promise<void> { return await assertFanoutLiveAuthority(this.host, invocation); }
+  private async assertLiveAuthority(invocation: ChatFanoutInvocationRecord): Promise<void> {
+    return await assertFanoutLiveAuthority(this.host, invocation);
+  }
 
-  private async assertParentAdmissionCurrent(invocation: Pick<ChatFanoutInvocationRecord, "parentRunId" | "parentAdmission" | "sessionId" | "workspaceId">, project: ChatProjectRecord): Promise<void> { return await assertFanoutParentAdmissionCurrent(this.host, invocation, project); }
+  private async assertParentAdmissionCurrent(
+    invocation: Pick<
+      ChatFanoutInvocationRecord,
+      "parentRunId" | "parentAdmission" | "sessionId" | "workspaceId" | "background"
+    >,
+    project: ChatProjectRecord,
+  ): Promise<void> {
+    return await assertFanoutParentAdmissionCurrent(this.host, invocation, project);
+  }
 
-  private async resolveActiveProject(sessionId: string, workspaceId: string): Promise<ChatProjectRecord> { return await resolveFanoutActiveProject(this.host, sessionId, workspaceId); }
+  private async resolveActiveProject(sessionId: string, workspaceId: string): Promise<ChatProjectRecord> {
+    return await resolveFanoutActiveProject(this.host, sessionId, workspaceId);
+  }
 
-  private async findGrant(grantId: string): Promise<AutonomousActivationGrantRecord | undefined> { return await findFanoutGrant(this.host, grantId); }
+  private async findGrant(grantId: string): Promise<AutonomousActivationGrantRecord | undefined> {
+    return await findFanoutGrant(this.host, grantId);
+  }
 
   private assertInvocationMatchesPrepared(
     invocation: ChatFanoutInvocationRecord,
@@ -585,15 +788,19 @@ export class ChatDurableFanoutService {
       );
     }
     if (
-      !invocation.parentAdmission && (invocation.capabilityProfileHash !== capabilityProfileHash(prepared) ||
-      invocation.policyProfileHash !== policyProfileHash(prepared))
+      !invocation.parentAdmission &&
+      (invocation.capabilityProfileHash !== capabilityProfileHash(prepared) ||
+        invocation.policyProfileHash !== policyProfileHash(prepared))
     ) {
       throw new FanoutAuthorityError("The frozen capability or policy profile changed before fan-out recovery.");
     }
-    if (invocation.parentAdmission && (invocation.parentAdmission.admissionId !== prepared.turnAdmission?.identity.admissionId ||
-      invocation.parentAdmission.sessionIncarnationId !== prepared.turnAdmission?.identity.sessionIncarnationId ||
-      invocation.parentAdmission.materialSha256 !== prepared.turnAdmission?.identity.materialSha256 ||
-      invocation.parentAdmission.featureReferenceSha256 !== prepared.featureAdmission?.referenceSha256)) {
+    if (
+      invocation.parentAdmission &&
+      (invocation.parentAdmission.admissionId !== prepared.turnAdmission?.identity.admissionId ||
+        invocation.parentAdmission.sessionIncarnationId !== prepared.turnAdmission?.identity.sessionIncarnationId ||
+        invocation.parentAdmission.materialSha256 !== prepared.turnAdmission?.identity.materialSha256 ||
+        invocation.parentAdmission.featureReferenceSha256 !== prepared.featureAdmission?.referenceSha256)
+    ) {
       throw new FanoutAuthorityError("Fanout replay differs from its admitted parent feature references.");
     }
   }
@@ -622,9 +829,7 @@ export class ChatDurableFanoutService {
   }
 
   private async projectResult(invocation: ChatFanoutInvocationRecord): Promise<Record<string, unknown>> {
-    const steps = invocation.delegationRunId
-      ? await this.ledger.readSteps(invocation.delegationRunId)
-      : [];
+    const steps = invocation.delegationRunId ? await this.ledger.readSteps(invocation.delegationRunId) : [];
     return projectCanonicalResult(invocation, steps);
   }
 }
@@ -641,8 +846,6 @@ function requireDurableParentRunId(input: ChatDurableFanoutExecutionInput): stri
   return supplied;
 }
 
-
-
 function reserveBudget(childCount: number): number {
   return Math.round(childCount * CHAT_DURABLE_FANOUT_CHILD_COST_CEILING_USD * 1_000_000) / 1_000_000;
 }
@@ -658,10 +861,6 @@ function capabilityProfileHash(prepared: PreparedAgentChatTurn): string {
 function policyProfileHash(prepared: PreparedAgentChatTurn): string {
   return hash(prepared.capabilityProfile?.governance?.permission ?? { legacy: "no-capability-profile" });
 }
-
-
-
-
 
 function appendCancellationTruth(message: string, cancellation: { requested: number; unresolved: number }): string {
   if (cancellation.requested === 0) return message;

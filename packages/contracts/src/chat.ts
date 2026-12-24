@@ -2482,7 +2482,7 @@ export interface ChatThreadTurnRecord {
  * persisted or synthetic user message and never participates in branch state.
  */
 export interface ChatThreadSystemNoticeRecord {
-  kind: "system_heartbeat" | "timer_due";
+  kind: "system_heartbeat" | "timer_due" | "helpers_finished";
   noticeId: string;
   turnId: string;
   message: ChatMessageRecord;

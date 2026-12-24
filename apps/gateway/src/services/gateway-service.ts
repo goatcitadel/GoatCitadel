@@ -751,6 +751,10 @@ import { ChatSteerService } from "./chat-steer-service.js";
 import * as chatTurnStreamService from "./chat-turn-stream-service.js";
 import { SubagentFanoutRuntime } from "./chat-subagent-fanout-service.js";
 import { ChatDurableFanoutService } from "./chat-durable-fanout-service.js";
+import {
+  createChatBackgroundHelpersForGateway,
+  type ChatBackgroundHelpersService,
+} from "./chat-background-helpers-service.js";
 import { ChatFanoutApprovalResumeRequiredError, resumeChatFanoutApprovals } from "./chat-fanout-approval-service.js";
 import * as chatTurnDispatchService from "./chat-turn-dispatch-service.js";
 import { createChatTurnRuntimeHost, type ChatTurnRuntimeHost } from "./chat-turn-runtime-host-composition.js";
@@ -1148,6 +1152,7 @@ export class GatewayService {
   private readonly chatDelegationService: ChatDelegationService;
   /** Chat-native durable aggregate behind the default-disabled fan-out rollout. */
   public readonly durableFanout: ChatDurableFanoutService;
+  public readonly chatBackgroundHelpers: ChatBackgroundHelpersService;
   public readonly steerService: ChatSteerService;
   /**
    * HX-415 composed requester-scoped MCP runtime (one per process). Public and
@@ -2221,7 +2226,8 @@ export class GatewayService {
     this.durableRunService = new DurableRunService(serviceCtx, {
       backgroundTasks: this.backgroundTasks,
       reconcileWaitingChatDelegations: () => this.chatTurnControl.reconcileWaitingDelegations(),
-      reconcileWaitingChatFanouts: () => this.durableFanout.reconcileWaitingParents(),
+      reconcileWaitingChatFanouts: () =>
+        this.durableFanout.reconcileWaitingParents().finally(() => this.chatBackgroundHelpers.sweep()),
       reconcileWaitingOrchestrationPhases: () =>
         orchestrationLifecycleService.reconcileWaitingOrchestrationPhases(this),
       reconcileTerminalOrchestrationRuns: () =>
@@ -2776,7 +2782,9 @@ export class GatewayService {
       wakeDurableChatRun: async (runId, event) => await this.wakeDurableRun(runId, event),
       isEnabled: async () => await this.isFeatureEnabled("durableChatFanoutV1Enabled"),
       isLiveAdmissionEnabled: async () => await this.isFeatureEnabled("chatAutomaticFanoutV1Enabled"),
+      onBackgroundEnded: (invocationId) => this.chatBackgroundHelpers.settle(invocationId),
     });
+    this.chatBackgroundHelpers = createChatBackgroundHelpersForGateway(this);
     // HX-415 slice 7d composition root: build the requester-scoped MCP runtime
     // exactly once, from server-owned ports only. Resolvers come exclusively
     // from the Gateway-owned constructor option (default EMPTY = fail closed).
@@ -7392,15 +7400,6 @@ export class GatewayService {
 
   public async cancelDurableRun(runId: string, actorId = "operator"): Promise<DurableRunRecord> {
     return await this.durableOperatorService.cancelRun(runId, actorId);
-  }
-
-  /** Chat's narrow aggregate-stop control; it never retries or rewires child work. */
-  public async stopChatFanout(sessionId: string, invocationId: string) {
-    const invocation = await this.storage.chatFanoutInvocations.get(invocationId);
-    if (invocation.sessionId !== sessionId) {
-      throw new NotFoundError({ entity: "Chat fan-out invocation", id: invocationId });
-    }
-    return await this.durableFanout.cancel(invocationId, "operator_stop");
   }
 
   public async retryDurableRun(

@@ -1185,7 +1185,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description:
-      "Spawn up to 3 delegated subagents that each work one independent subtask concurrently and return their buffered results as one aggregated payload.",
+      "Spawn up to 3 delegated subagents that each work one independent subtask concurrently and return their buffered results as one aggregated payload. With background true, your turn ends without waiting and their findings are posted in the chat when they finish.",
     argSchema: {
       type: "object",
       properties: {
@@ -1210,6 +1210,11 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
             },
             required: ["objective"],
           },
+        },
+        background: {
+          type: "boolean",
+          description:
+            "True lets the person keep chatting while the subagents work. Use it for longer work whose results you do not need in this answer. One background group at a time per chat.",
         },
       },
       required: ["subtasks"],

@@ -3,6 +3,8 @@ import { createRouteService, type RoutePort, type RouteService } from "./route-s
 export const chatDelegateRouteMethods = [
   "acceptChatDelegation",
   "getChatDelegationRun",
+  "listChatHelpers",
+  "stopChatHelper",
   "getLatestChatWorkspaceExplorer",
   "listChatDelegatedScopeCandidates",
   "requestChatDelegatedScopeExpansion",

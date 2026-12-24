@@ -3565,6 +3565,22 @@
       "evidence": "recommended-skill-catalog.test.ts covers the shipped inventory and invalid manifest boundaries.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-background-helpers-service.ts",
+      "planStep": "C0",
+      "reason": "Posts what background helpers found once, after the turn that started them.",
+      "evidence": "chat-background-helpers-service.test.ts and chat-background-helpers.integration.test.ts cover delivery, busy, archived and deleted chats, stops and the card.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 40
+    },
+    {
+      "path": "apps/gateway/src/services/chat-background-helper-message.ts",
+      "planStep": "C0",
+      "reason": "Writes the helpers' message and recognises it again for the thread and the model's history.",
+      "evidence": "chat-background-helpers-service.test.ts and chat-message-history-service.test.ts cover its text, trust framing and branch placement.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
     }
   ]
 }

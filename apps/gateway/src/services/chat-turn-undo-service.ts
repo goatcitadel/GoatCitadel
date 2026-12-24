@@ -1,3 +1,4 @@
+import { listHelperResultMessageIds } from "./chat-background-helper-message.js";
 import { ConflictError, isChatTurnActiveStatus } from "@goatcitadel/contracts";
 import type {
   ChatTurnTraceRecord,
@@ -100,6 +101,7 @@ export async function undoChatTurns(
     const removedMessageIds = removedTraces.flatMap((trace) => [
       trace.userMessageId,
       ...(trace.assistantMessageId ? [trace.assistantMessageId] : []),
+      ...listHelperResultMessageIds(trace),
     ]);
     const now = new Date().toISOString();
     const mutation = await deps.storage.runImmediateTransaction(async () => {

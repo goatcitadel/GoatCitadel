@@ -27,8 +27,12 @@ export interface ChatFanoutInvocationRecord {
   status: ChatFanoutInvocationStatus;
   childCount: number;
   /** Immutable, bounded child plan used only to reconstruct a crashed aggregate. */
-  subtasks: Array<{ objective: string; label?: string; expectedOutput?: string;
-    resultSchema?: import("./chat-delegation-result.js").ChatDelegationResultSchema }>;
+  subtasks: Array<{
+    objective: string;
+    label?: string;
+    expectedOutput?: string;
+    resultSchema?: import("./chat-delegation-result.js").ChatDelegationResultSchema;
+  }>;
   grantId: string;
   reservedActivations: number;
   reservedBudgetUsd: number;
@@ -44,6 +48,14 @@ export interface ChatFanoutInvocationRecord {
     sessionIncarnationId: string;
     materialSha256: string;
     featureReferenceSha256: string;
+  };
+  /**
+   * Set when the starting turn does not wait: the helpers work on while the operator keeps chatting, and one
+   * "Helpers finished" message posts what they found. Fixed at admission.
+   */
+  background?: {
+    /** When that message was posted, or when it was settled that none is due. */
+    deliveredAt?: string;
   };
   /** Frozen binding of the active project identity/revision. */
   projectBindingHash: string;
@@ -74,4 +86,21 @@ export interface ChatFanoutInvocationDetail {
     childSessionId?: string;
     childTurnId?: string;
   }>;
+}
+
+/** One background helper as the chat shows it while it works. */
+export interface ChatHelper {
+  index: number;
+  label: string;
+  status: "working" | "needs_approval" | "done" | "failed" | "stopped";
+  startedAt: string;
+  /** Finished page reads of a working helper. */
+  pagesRead?: number;
+  /** The helper's own run, once it has one. */
+  runId?: string;
+}
+
+/** The group of background helpers whose results are not in the chat yet. */
+export interface ChatHelpersResponse {
+  group: { invocationId: string; helpers: ChatHelper[] } | null;
 }

@@ -5,9 +5,9 @@
     "sqlite": {
       "path": "packages/storage/src/sqlite.ts",
       "registryName": "SCHEMA_MIGRATION_GROUPS",
-      "expectedCount": 295,
+      "expectedCount": 296,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 295,
+      "expectedLastVersion": 296,
       "migrations": [
         {
           "version": 1,
@@ -2073,15 +2073,22 @@
           "groupName": "canonical",
           "definitionSha256": "71bfb135a3ee9efe1c6ae53e6a51c3e1a3f25a8541ba8d21334f957fba2d6f73",
           "implementationSha256": "7cb61f94e866d0857def2e082d333cc8965b340a6f92159a00f9cff5a5748dc5"
+        },
+        {
+          "version": 296,
+          "name": "chat_background_helpers",
+          "groupName": "canonical",
+          "definitionSha256": "98ebe7896d1b0d708c90e727dbf706e7e90694c9cecdcd4f690e937b5536404e",
+          "implementationSha256": "4f6e8b0e754a62cef9a62f30bb4bcc714d9d6684d72abe10bdee8b6077fdaf88"
         }
       ]
     },
     "postgres": {
       "path": "packages/storage/src/postgres/migrations.ts",
       "registryName": "POSTGRES_MIGRATIONS",
-      "expectedCount": 249,
+      "expectedCount": 250,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 249,
+      "expectedLastVersion": 250,
       "migrations": [
         {
           "version": 1,
@@ -3590,6 +3597,12 @@
           "name": "commitment_settled_delete",
           "definitionSha256": "931a7933dbf9017ec402b76ef95f39bcd36b3edfdb8ba29fc60f5a1d1e61049b",
           "runtimeIntegritySha256": "2939edb8636d3187a085683eee2a21ed50883c710fb01fd8d19f89a3dd9a3788"
+        },
+        {
+          "version": 250,
+          "name": "chat_background_helpers",
+          "definitionSha256": "30613c43c8323c5ca627cfa7f9845c6c2ed9b64266270afb876d8510de05de96",
+          "runtimeIntegritySha256": "035b4643b46cf09ecb04787ca31049b5c87d25c8e21791b9c122c1c877923287"
         }
       ]
     }

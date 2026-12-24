@@ -203,7 +203,10 @@ export async function assertFanoutLiveAuthority(
 
 export async function assertFanoutParentAdmissionCurrent(
   host: FanoutAdmissionAuthorityHost,
-  invocation: Pick<ChatFanoutInvocationRecord, "parentRunId" | "parentAdmission" | "sessionId" | "workspaceId">,
+  invocation: Pick<
+    ChatFanoutInvocationRecord,
+    "parentRunId" | "parentAdmission" | "sessionId" | "workspaceId" | "background"
+  >,
   project: ChatProjectRecord,
 ): Promise<void> {
   if (!(await host.isEnabled()) || !(await host.isLiveAdmissionEnabled?.())) {
@@ -216,9 +219,11 @@ export async function assertFanoutParentAdmissionCurrent(
     payload: run.payload,
   });
   const expected = invocation.parentAdmission!;
+  // Background helpers go on after the turn that started them completes. A failed or stopped turn still ends them.
+  const mayBeSettled = Boolean(invocation.background);
   if (
     !authority ||
-    isDurableRunTerminal(run.status) ||
+    (isDurableRunTerminal(run.status) && !(mayBeSettled && run.status === "completed")) ||
     authority.capabilityProfileId ||
     authority.admissionId !== expected.admissionId ||
     authority.sessionIncarnationId !== expected.sessionIncarnationId ||
@@ -261,7 +266,7 @@ export async function assertFanoutParentAdmissionCurrent(
     features.referenceSha256 !== expected.featureReferenceSha256 ||
     canonicalJsonString(features.references.childWork) !== canonicalJsonString(currentReference) ||
     !admission ||
-    admission.status !== "active" ||
+    !(admission.status === "active" || (mayBeSettled && admission.status === "completed")) ||
     admission.admissionKind !== "turn_write" ||
     admission.admissionId !== identity.admissionId ||
     admission.sessionIncarnationId !== identity.sessionIncarnationId ||
