@@ -81,7 +81,7 @@ export function DesktopUpdatesPanel() {
                 <p>
                   <strong>{wait.title}</strong>
                 </p>
-                <p>{wait.detail}</p>
+                <p role="status">{wait.detail}</p>
                 <SettingsButtonRow>
                   <NativeButton type="button" disabled={actionBusy} onClick={() => void act("install")}>
                     Update now

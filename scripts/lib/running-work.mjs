@@ -1,18 +1,30 @@
 const KINDS = new Set(["chat", "schedule", "background"]);
+const STOPPED_PROCESS_STATES = new Set(["missing", "stale", "reused"]);
 const MAX_ITEMS = 20;
 const MAX_TITLE_LENGTH = 200;
 
 /**
  * Asks the installed Gateway which work a stop would interrupt, for the desktop update dialog.
- * A runtime that is not running has nothing to interrupt. Any other failure throws, so the
- * desktop app says it could not check instead of showing that nothing is running.
+ * A Gateway that is known to have stopped has nothing to interrupt. Anything less certain throws, so
+ * the desktop app says it could not check instead of showing that nothing is running.
  */
 export async function readRunningWork({ runtime, request }) {
-  if (runtime.status === "stopped" || runtime.status === "stale") return { state: "stopped", items: [], total: 0 };
+  if (gatewayHasStopped(runtime)) return { state: "stopped", items: [], total: 0 };
   if (runtime.readiness?.gateway !== true) throw new Error("The Gateway is not answering.");
   const response = await request(`${runtime.gatewayUrl}/api/v1/daemon/running-work`);
   if (!response.ok) throw new Error(`The Gateway could not list running work (HTTP ${response.status}).`);
   return parseRunningWork(await response.json());
+}
+
+// "Stopped" alone only says no Gateway was recognised: one with damaged process metadata can still be answering.
+function gatewayHasStopped({ status, endpointOwnership }) {
+  const gateway = endpointOwnership?.gateway;
+  return (
+    (status === "stopped" || status === "stale") &&
+    gateway?.attachmentMode === "managed" &&
+    gateway.endpointResponded === false &&
+    STOPPED_PROCESS_STATES.has(gateway.pidState)
+  );
 }
 
 function parseRunningWork(payload) {

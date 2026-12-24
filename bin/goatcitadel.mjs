@@ -223,8 +223,10 @@ async function main() {
     const options = parseRuntimeOutputOptions(rest);
     const work = await withJsonCleanStdout(options.json, async () => readRunningWork({
       runtime: await readRuntimeStatus(),
-      request: (url) => fetchWithTimeout(url, LAUNCHER_GATEWAY_REQUEST_TIMEOUT_MS, {
+      // Unlike fetchWithTimeout, this deadline also covers reading the answer.
+      request: (url) => fetch(url, {
         headers: readLauncherOperatorAuthHeaders(),
+        signal: AbortSignal.timeout(LAUNCHER_GATEWAY_REQUEST_TIMEOUT_MS),
       }),
     }));
     if (options.json) writeJsonResult(work);

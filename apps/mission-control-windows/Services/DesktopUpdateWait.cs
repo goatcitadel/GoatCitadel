@@ -12,17 +12,21 @@ public sealed class DesktopUpdateWait
 {
     public static readonly TimeSpan CheckInterval = TimeSpan.FromSeconds(15);
 
+    /// <summary>Changes whenever a wait starts or ends, so a late check of an earlier wait can be dropped.</summary>
+    public int Generation { get; private set; }
     public string? ReleaseTag { get; private set; }
     public DesktopUpdateWaitStatus? Status { get; private set; }
 
     public void Start(DesktopUpdateRelease release, RunningWork? work)
     {
+        Generation++;
         ReleaseTag = release.Tag;
         Status = new(release.Version, work is null ? "unknown" : "running", work ?? RunningWork.None);
     }
 
     public void Cancel()
     {
+        Generation++;
         ReleaseTag = null;
         Status = null;
     }

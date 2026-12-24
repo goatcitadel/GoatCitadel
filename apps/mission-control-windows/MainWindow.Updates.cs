@@ -21,6 +21,7 @@ public sealed partial class MainWindow
     private bool _rollbackRefreshPending;
     private IReadOnlyList<DesktopRollbackOption>? _rollbackOptions;
     private bool _rollbackCanResume;
+    private bool _rollbackResumeOpen;
 
     private void InitializeUpdates()
     {
@@ -247,15 +248,17 @@ public sealed partial class MainWindow
                 Content = "Restore the backup already selected for this rollback. GoatCitadel stays offline until it finishes.",
                 PrimaryButtonText = "Resume restore", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close,
             };
-            if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
-            EndUpdateWait();
+            _rollbackResumeOpen = true;
             try
             {
+                if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+                EndUpdateWait();
                 await _launcherService.RunAsync(new[] { "desktop-rollback", "restore" }, token);
                 await LaunchRuntimeAsync();
             }
             catch (Exception error) when (error is IOException or InvalidOperationException or OperationCanceledException)
             { ShowToast("Rollback restore stopped: " + error.Message); }
+            finally { _rollbackResumeOpen = false; }
         }
     }
 

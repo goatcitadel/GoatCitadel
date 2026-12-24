@@ -164,7 +164,8 @@ describe.each([
     await act(async () => {
       renderer = create(<Panel />);
     });
-    expect(JSON.stringify(renderer.toJSON())).toContain("could not check what is running");
+    const announced = renderer.root.findAllByProps({ role: "status" }).flatMap((entry) => entry.children);
+    expect(announced.join(" ")).toContain("could not check what is running");
     await act(async () => {
       renderer.unmount();
     });

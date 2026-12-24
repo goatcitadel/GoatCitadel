@@ -48,6 +48,11 @@ function service(input: {
 }
 
 describe("RunningWorkService", () => {
+  it("fails instead of guessing when there are more unsettled schedule runs than it reads", async () => {
+    const cronRuns = Array.from({ length: 500 }, (_, index) => ({ runId: `run-${index}`, status: "waiting" }));
+    await expect(service({ cronRuns: cronRuns as never }).read()).rejects.toThrow(/schedule runs/);
+  });
+
   it("is empty when nothing runs", async () => {
     expect(await service({}).read()).toEqual({ items: [], total: 0 });
   });

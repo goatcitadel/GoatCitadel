@@ -55,6 +55,20 @@ public class DesktopUpdateWaitTests
     }
 
     [TestMethod]
+    public void AnotherWaitForTheSameReleaseIsADifferentWait()
+    {
+        var wait = new DesktopUpdateWait();
+        wait.Start(Release, Work("Heat pumps"));
+        var first = wait.Generation;
+        Assert.AreEqual(first, wait.Generation);
+        wait.Cancel();
+        Assert.AreNotEqual(first, wait.Generation);
+        wait.Start(Release, Work("Heat pumps"));
+        Assert.AreNotEqual(first, wait.Generation);
+        Assert.AreEqual("v1.0.1", wait.ReleaseTag);
+    }
+
+    [TestMethod]
     public void ARoutineUpdateCheckDoesNotEndTheWaitButANewDownloadDoes()
     {
         var wait = new DesktopUpdateWait();

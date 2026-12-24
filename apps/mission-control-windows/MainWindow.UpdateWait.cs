@@ -129,13 +129,14 @@ public sealed partial class MainWindow
         {
             var token = _updateCts?.Token ?? CancellationToken.None;
             var waitingFor = _updateWait.ReleaseTag;
+            var generation = _updateWait.Generation;
             var readiness = _updateWait.Readiness(_updates.Status);
             if (readiness == "gone")
                 EndUpdateWait("The downloaded update changed, so GoatCitadel is no longer waiting to install it.");
             if (readiness != "go") return;
             var work = await ReadRunningWorkAsync(token);
             // The operator may have cancelled, updated or opened a recovery dialog during the check.
-            if (_updateWait.ReleaseTag != waitingFor || UpdateWaitIsHeld
+            if (_updateWait.Generation != generation || UpdateWaitIsHeld
                 || _updateWait.Readiness(_updates.Status) != "go") return;
             var install = _updateWait.Observe(work);
             ShowUpdateWait();
@@ -150,8 +151,8 @@ public sealed partial class MainWindow
         finally { _updateWaitChecking = false; }
     }
 
-    // Another update, a recovery, or the Previous versions list (a dialog without update text) is open.
-    private bool UpdateWaitIsHeld => _installUpdatePending || _profileRecoveryOpen
+    // Another update, a recovery, the restore question or the Previous versions list (a dialog without update text) is open.
+    private bool UpdateWaitIsHeld => _installUpdatePending || _profileRecoveryOpen || _rollbackResumeOpen
         || (_updateDialog is not null && _updateDialogText is null);
 
     private void ShowUpdateWait()

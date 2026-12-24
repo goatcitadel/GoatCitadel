@@ -18,7 +18,9 @@ export function DesktopUpdateWaitCard({ waiting, disabled, onUpdateNow, onCancel
         <Clock aria-hidden className="mt-0.5 size-4 shrink-0 text-fg-secondary" />
         <div className="min-w-0">
           <p className="text-sm font-semibold text-fg">{title}</p>
-          <p className="mt-1 break-words text-sm text-fg-secondary">{detail}</p>
+          <p role="status" className="mt-1 break-words text-sm text-fg-secondary">
+            {detail}
+          </p>
         </div>
       </div>
       <div className="flex flex-wrap gap-2">

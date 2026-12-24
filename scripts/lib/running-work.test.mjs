@@ -9,14 +9,34 @@ const answer =
   async () =>
     new Response(JSON.stringify(body), { status });
 
+const gone = { attachmentMode: "managed", pidState: "missing", endpointResponded: false };
+const notRunning = (status, gateway) => ({ status, readiness: { gateway: false }, endpointOwnership: { gateway } });
+
 test("a stopped runtime has nothing to interrupt and is not asked", async () => {
-  for (const status of ["stopped", "stale"]) {
-    const request = () => assert.fail("asked a stopped runtime");
-    assert.deepEqual(await readRunningWork({ runtime: { status, readiness: { gateway: false } }, request }), {
+  const request = () => assert.fail("asked a stopped runtime");
+  for (const [status, pidState] of [
+    ["stopped", "missing"],
+    ["stale", "stale"],
+    ["stopped", "reused"],
+  ]) {
+    assert.deepEqual(await readRunningWork({ runtime: notRunning(status, { ...gone, pidState }), request }), {
       state: "stopped",
       items: [],
       total: 0,
     });
+  }
+});
+
+test("a runtime that only looks stopped is not reported as having no work", async () => {
+  const request = () => assert.fail("asked a Gateway this launcher does not own");
+  for (const gateway of [
+    { ...gone, endpointResponded: true },
+    { ...gone, pidState: "invalid" },
+    { ...gone, pidState: "unverified" },
+    { ...gone, attachmentMode: "external_override" },
+    undefined,
+  ]) {
+    await assert.rejects(readRunningWork({ runtime: notRunning("stopped", gateway), request }), /not answering/);
   }
 });
 

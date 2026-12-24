@@ -33,7 +33,8 @@ const BACKGROUND_TITLES: Record<string, string> = {
  * Reads what stopping the runtime would interrupt, from saved state rather than from
  * in-memory counters, so an update can wait for it. A chat whose saved run is waiting or
  * paused (for an approval, an answer or a delegated helper) is left out, because it
- * continues after a restart; startup marks any other unfinished turn as interrupted. A failed read throws; the caller must not treat it as "nothing runs".
+ * continues after a restart; startup marks any other unfinished turn as interrupted. A failed
+ * or incomplete read throws; the caller must not treat it as "nothing runs".
  */
 export class RunningWorkService {
   public constructor(private readonly storage: RunningWorkStorage) {}
@@ -44,6 +45,8 @@ export class RunningWorkService {
       this.listRunningRuns(),
       this.storage.cronRuns.listPendingSettlement(PAGE_SIZE),
     ]);
+    // Waiting runs could fill the page and hide a running one, so a full page is not a complete answer.
+    if (cronRuns.length >= PAGE_SIZE) throw new Error("There are too many unsettled schedule runs to check.");
     const turns = await this.dropParked(traces);
     const items = [
       ...(await this.describeTurns(turns, cronRuns)),
