@@ -31,6 +31,7 @@ let view: ReactTestRenderer | undefined;
 let profiles: PermissionProfileSnapshotRecord[];
 let client: QueryClient;
 let surface: "profiles" | "overrides";
+let available: boolean;
 const text = (node: ReactTestInstance | string): string =>
   typeof node === "string" ? node : node.children.map(text).join("");
 const button = (label: string) => view!.root.findAllByType("button").find((node) => text(node) === label)!;
@@ -57,7 +58,7 @@ function element() {
         <PermissionProfileEditor
           workspaceId="work-a"
           profiles={profiles}
-          available
+          available={available}
           deploymentProfile="local_dev"
           reload={async () => {
             view?.update(element());
@@ -86,6 +87,7 @@ beforeEach(() => {
   __resetFormDirtyRegistryForTests();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   surface = "profiles";
+  available = true;
   profiles = [];
   api.getGatewayApiBaseUrl.mockReturnValue("http://gateway-a");
   api.fetchSettings.mockResolvedValue(gatewayAuthSettingsFixture());
@@ -158,6 +160,20 @@ it("input edits synchronously invalidate the native reviewed profile", async () 
   await act(async () => confirm());
   expect(api.updatePermissionProfile).not.toHaveBeenCalled();
   expect(field("Profile name").props.value).toBe("Newer draft");
+});
+
+it("keeps the open review while the page refreshes in the background", async () => {
+  profiles = [profile];
+  await render();
+  await click(`Edit ${profile.label}`);
+  await change("Profile name", "Reviewed name");
+  await click("Review profile change");
+  for (const settled of [false, true]) {
+    available = settled;
+    await render();
+    expect(text(view!.root)).toContain("Update Reviewed name");
+  }
+  expect(api.updatePermissionProfile).not.toHaveBeenCalled();
 });
 
 it("retains a native unknown write and its dirty draft after remount", async () => {

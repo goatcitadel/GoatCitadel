@@ -1,10 +1,10 @@
-import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
+import { requestCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
 import { observeMountedPresence } from "./mounted-presence.mjs";
-import { clickClassicOwnerNavigation } from "./classic-owner-navigation.mjs";
+import { clickClassicOwnerNavigation, switchToClassicView } from "./classic-owner-navigation.mjs";
 
 export function assertWardMutationOwner({ before, request, receipt, owner, added, removedId }) {
   assert.equal(request.expectedRevision, before.revision);
@@ -166,7 +166,7 @@ export async function runCockpitCitadelWardsProof({ context, browser, stack, vie
           await editor.getByRole("button", { name: /^Allow Permit/ }).click();
           await editor.getByRole("button", { name: "Review Ward", exact: true }).click();
           await capture("add-review", review, ["Confirm add Ward", "Cancel"]);
-          assert.match(await review.innerText(), /Deny-wins policy remains authoritative/);
+          assert.match(await review.innerText(), /A deny rule always wins/);
           await review.getByRole("button", { name: "Cancel", exact: true }).click();
           assert.deepEqual(await read(), initial);
           assert.equal(writes.length, 0);
@@ -263,12 +263,11 @@ export async function runCockpitCitadelWardsProof({ context, browser, stack, vie
           assert.equal(await editor.getByRole("textbox", { name: "Name", exact: true }).inputValue(), unknown.name);
           await editor.getByRole("button", { name: "Close dialog", exact: true }).click();
           await page
-            .getByRole("dialog", { name: "Unsaved Ward draft", exact: true })
+            .getByRole("dialog", { name: "Unsaved changes", exact: true })
             .getByRole("button", { name: "Keep draft and close", exact: true })
             .click();
-          const nav = page.getByRole("navigation", { name: "Settings pages", exact: true });
-          await nav.getByRole("link", { name: "General", exact: true }).click();
-          await nav.getByRole("link", { name: "Citadel", exact: true }).click();
+          await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
+          await requestCockpitSettingsPage(page, { label: "Citadel", href: "/settings/citadel" });
           await settingsSection(page, "Rules · Wards").click();
           await panel.getByText(/^Citadel access outcome is unconfirmed/).waitFor();
           await panel.getByRole("button", { name: "Add Ward · Unsaved", exact: true }).click();
@@ -277,7 +276,7 @@ export async function runCockpitCitadelWardsProof({ context, browser, stack, vie
           await capture("native-locked", editor);
           await editor.getByRole("button", { name: "Close dialog", exact: true }).click();
           await page
-            .getByRole("dialog", { name: "Unsaved Ward draft", exact: true })
+            .getByRole("dialog", { name: "Unsaved changes", exact: true })
             .getByRole("button", { name: "Keep draft and close", exact: true })
             .click();
 
@@ -289,7 +288,7 @@ export async function runCockpitCitadelWardsProof({ context, browser, stack, vie
             window.__wardsDocument = {};
             window.__wardsRoot = document.getElementById("root");
           });
-          await page.getByRole("link", { name: "Open Citadel governance", exact: true }).click();
+          await switchToClassicView(page, variant);
           const leave = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
           if (await leave.isVisible())
             await leave.getByRole("button", { name: "Keep draft and close", exact: true }).click();
@@ -303,7 +302,7 @@ export async function runCockpitCitadelWardsProof({ context, browser, stack, vie
           await openNavFor(page.getByRole("button", { name: /^Citadel: / }));
           await page
             .getByRole("navigation", { name: "Citadel sections", exact: true })
-            .getByRole("button", { name: "Wards", exact: true })
+            .getByRole("button", { name: "Rules · Wards", exact: true })
             .click();
           await page.getByRole("button", { name: "Add Ward · Unsaved", exact: true }).click();
           const classic = page

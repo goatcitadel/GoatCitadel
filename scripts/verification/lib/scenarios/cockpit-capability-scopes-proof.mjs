@@ -1,4 +1,5 @@
-import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
+import { requestCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -72,13 +73,44 @@ export async function runCockpitCapabilityScopesProof({ context, browser, stack,
         page = await browserContext.newPage();
         page.on("request", request => {
           const pathname = new URL(request.url()).pathname;
-          if (!["POST", "PATCH", "PUT", "DELETE"].includes(request.method()) || !pathname.startsWith("/api/v1/")) return;
+          if (classifyCockpitProofWrite(request.method(), pathname) !== "owner") return;
           if (["PATCH", "DELETE"].includes(request.method()) && Object.entries(ids).some(([kind, id]) => pathname === `${pathFor(kind, id)}/reviewed`))
             writes.push({ method: request.method(), pathname, body: request.postDataJSON() });
           else unexpected.push(`${request.method()} ${pathname}`);
         });
         await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/citadel?shell=cockpit#citadel-capabilities"), { waitUntil: "domcontentloaded" });
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
+        const withheld = kind => page.getByText(`${kind === "citadel" ? "Citadel" : "Workspace"} capabilities is not part of this release, so it can't be opened here.`, { exact: true });
+        const citadelRegion = page.getByRole("region", { name: "Citadel capability selections", exact: true });
+        await withheld("citadel").or(citadelRegion).first().waitFor();
+        if (await citadelRegion.count() === 0) {
+          stage = "withhold both selection editors that this release does not include";
+          await capture("citadel-withheld", null);
+          await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/citadel?shell=cockpit#workspace-capabilities"), { waitUntil: "domcontentloaded" });
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await withheld("workspace").waitFor();
+          assert.equal(await page.getByRole("region", { name: /capability selections$/u }).count(), 0);
+          for (const name of ["Citadel capabilities", "Workspace capabilities"]) {
+            assert.equal(await page.getByRole("tab", { name, exact: true }).count(), 0, `${name} is withheld but still offered as a tab.`);
+            assert.equal(await page.getByRole("option", { name, exact: true }).count(), 0, `${name} is withheld but still offered in the section picker.`);
+          }
+          await capture("workspace-withheld", null);
+          stage = "apply, reject a stale change and restore inheritance through the owner API";
+          const stale = await read("workspace");
+          await peerSave("citadel", []); // The parent change makes the saved Workspace review out of date.
+          const rejected = await requestJson(stack.gatewayUrl, `${pathFor("workspace", ids.workspace)}/reviewed`, { method: "PATCH", body: { resourceType: "mcp_server",
+            expectedRevision: stale.selectionReview.revision, assignments: [{ resourceRef: server.serverId, enabled: false }] } });
+          assert.equal(rejected.status, 409); assert.deepEqual((await read("workspace")).selectionReview.assignments, stale.selectionReview.assignments);
+          await peerSave("workspace", [{ resourceRef: server.serverId, enabled: false }]);
+          const curated = await read("workspace"), resetRequest = { resourceType: "mcp_server", expectedRevision: curated.selectionReview.revision };
+          const resetReceipt = await api(`${pathFor("workspace", ids.workspace)}/reviewed`, { method: "DELETE", body: resetRequest });
+          assertCapabilityScopeAgreement({ before: curated, request: resetRequest, receipt: resetReceipt, owner: await read("workspace"), method: "DELETE", expectedAssignments: [] });
+          for (const entry of unchanged) assert.deepEqual(await read(entry.kind, entry.type), entry.view);
+          assert.deepEqual(writes, []); assert.deepEqual(unexpected, []);
+          return { status: "passed", metrics: { withheldByReleaseScope: true, browserSelectionWrites: 0, ownerApiAgreement: true, staleParentWriteRejected: true,
+            unrelatedSelectionTypesUnchanged: true, blockingAxe: 0,
+            limitation: "This release withholds both selection editors, so their browser controls were not exercised. Only the withheld boundary and the owner API are proven." }, artifacts: emptyArtifacts({ screenshots }) };
+        }
         const section = kind => page.getByRole("region", { name: `${kind === "citadel" ? "Citadel" : "Workspace"} capability selections`, exact: true });
         const panel = kind => section(kind).getByRole("region", { name: "MCP servers selection", exact: true });
         const dialog = reset => page.getByRole("dialog", { name: reset ? "Review inherited selection" : "Review capability selection", exact: true });
@@ -158,10 +190,9 @@ export async function runCockpitCapabilityScopesProof({ context, browser, stack,
         await dialog(false).getByRole("button", { name: "Cancel scope review", exact: true }).click();
         const sourceUrl = page.url(), documentOrigin = await page.evaluate(() => performance.timeOrigin);
         const retainedOwner = await read("workspace"), retainedWrites = structuredClone(writes);
-        const navigation = page.getByRole("navigation", { name: "Settings pages", exact: true });
         const leave = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
         const leaveDescription = "You have unsaved changes in workspace mcp_server selection.";
-        await navigation.getByRole("link", { name: "General", exact: true }).click();
+        await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
         await leave.waitFor(); await leave.getByText(leaveDescription, { exact: true }).waitFor();
         assert.equal(await leave.count(), 1); assert.equal(page.url(), sourceUrl);
         assert.deepEqual(writes, retainedWrites); assert.deepEqual(await read("workspace"), retainedOwner);
@@ -172,16 +203,16 @@ export async function runCockpitCapabilityScopesProof({ context, browser, stack,
         await panel("workspace").getByText(/^Capability selection outcome is unconfirmed\./u).waitFor();
         assert.equal(await panel("workspace").getByRole("button", { name: "Review selection", exact: true }).isDisabled(), true);
         assert.deepEqual(writes, retainedWrites); assert.deepEqual(unexpected, []);
-        await navigation.getByRole("link", { name: "General", exact: true }).click();
+        await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
         await leave.waitFor(); await leave.getByText(leaveDescription, { exact: true }).waitFor();
         assert.equal(page.url(), sourceUrl);
         await leave.getByRole("button", { name: "Keep draft and close", exact: true }).click();
         await leave.waitFor({ state: "hidden" });
         await page.waitForURL(url => url.pathname === "/settings/general" && url.search === "?shell=cockpit" && !url.hash);
-        await page.getByRole("heading", { name: "General", exact: true }).waitFor();
+        await page.getByRole("heading", { name: "General", exact: true, level: 1 }).waitFor();
         assert.deepEqual(writes, retainedWrites); assert.deepEqual(await read("workspace"), retainedOwner);
-        await navigation.getByRole("link", { name: "Citadel", exact: true }).click();
-        await page.getByRole("heading", { name: "Citadel", exact: true }).waitFor();
+        await requestCockpitSettingsPage(page, { label: "Citadel", href: "/settings/citadel" });
+        await page.getByRole("heading", { name: "Citadel", exact: true, level: 1 }).waitFor();
         await settingsSection(page, "Workspace capabilities").click();
         await page.waitForURL(sourceUrl);
         await panel("workspace").getByText(/^Capability selection outcome is unconfirmed\./u).waitFor();

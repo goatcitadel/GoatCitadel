@@ -118,7 +118,8 @@ export function PermissionProfileSettings({ workspaceId }: { workspaceId: string
       </Button>
       {!workspaceId ? <p role="status">Select a workspace before reviewing permission profiles.</p> : null}
       {snapshot.isFetching ? (
-        <p role="status" className="text-sm text-fg-muted">
+        // A background refresh is announced without taking space: a line that comes and goes moves the buttons below.
+        <p role="status" className={snapshot.data ? "sr-only" : "text-sm text-fg-muted"}>
           Loading permissions…
         </p>
       ) : null}
@@ -146,7 +147,7 @@ export function PermissionProfileSettings({ workspaceId }: { workspaceId: string
           </Button>
         </div>
       ) : null}
-      {available && changing ? (
+      {snapshot.data && !snapshot.isError && changing ? (
         <>
           <Field label="Selection policy context" help={PERMISSION_CONTEXT_PRESENTATION[surface].description}>
             {(fieldProps) => (

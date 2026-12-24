@@ -1,3 +1,5 @@
+import { chooseAreaSection } from "./cockpit-settings-page-navigation.mjs";
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -166,7 +168,7 @@ export async function runCockpitCitadelOverviewProof({ context, browser, stack, 
           page = await browserContext.newPage();
           page.on("request", (request) => {
             const pathname = new URL(request.url()).pathname;
-            if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()) && pathname.startsWith("/api/v1/"))
+            if (classifyCockpitProofWrite(request.method(), pathname) === "owner")
               writes.push({ method: request.method(), pathname, body: request.postDataJSON() });
           });
           await page.goto(buildVerificationUiUrl(stack.uiUrl, "/library/citadel-overview?shell=cockpit"), {
@@ -186,7 +188,7 @@ export async function runCockpitCitadelOverviewProof({ context, browser, stack, 
           const cancelled = await reviewTemplate();
           await cancelled.waitFor();
           for (const value of [template.purpose, template.revision, original.revision, id])
-            assert.ok((await cancelled.innerText()).includes(value));
+            await cancelled.getByText(String(value)).first().waitFor();
           await capture("template-review", cancelled, ["Apply template", "Cancel"]);
           await cancelled.getByRole("button", { name: "Cancel", exact: true }).click();
           assert.equal(writes.length, 0);
@@ -235,7 +237,7 @@ export async function runCockpitCitadelOverviewProof({ context, browser, stack, 
           await editor.getByRole("button", { name: "Apply draft to current Charter", exact: true }).click();
           await editor.getByRole("button", { name: "Close Charter", exact: true }).click();
           await page
-            .getByRole("dialog", { name: "Unsaved Charter draft", exact: true })
+            .getByRole("dialog", { name: "Unsaved changes", exact: true })
             .getByRole("button", { name: "Keep draft and close", exact: true })
             .click();
           await panel.getByRole("button", { name: "Edit Charter · Unsaved", exact: true }).click();
@@ -311,13 +313,10 @@ export async function runCockpitCitadelOverviewProof({ context, browser, stack, 
           });
           await editor.getByRole("button", { name: "Close Charter", exact: true }).click();
           await page
-            .getByRole("dialog", { name: "Unsaved Charter draft", exact: true })
+            .getByRole("dialog", { name: "Unsaved changes", exact: true })
             .getByRole("button", { name: "Keep draft and close", exact: true })
             .click();
-          await page
-            .getByRole("navigation", { name: "Library sections", exact: true })
-            .getByRole("link", { name: "Memory", exact: true })
-            .click();
+          await chooseAreaSection(page, "Library sections", "Memory");
           await page.evaluate(() => {
             window.history.pushState(null, "", "/library/citadel-overview?shell=cockpit");
             window.dispatchEvent(new window.PopStateEvent("popstate"));
@@ -329,7 +328,7 @@ export async function runCockpitCitadelOverviewProof({ context, browser, stack, 
           const finalCount = writes.length;
           await editor.getByRole("button", { name: "Close Charter", exact: true }).click();
           await page
-            .getByRole("dialog", { name: "Unsaved Charter draft", exact: true })
+            .getByRole("dialog", { name: "Unsaved changes", exact: true })
             .getByRole("button", { name: "Keep draft and close", exact: true })
             .click();
           await page.evaluate(() => {
