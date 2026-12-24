@@ -3,6 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { SystemSessions } from "./SystemSessions";
 const fixture = vi.hoisted(() => ({
   search: "",
@@ -109,6 +113,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  resetEventStreamStatus();
 });
 it("renders a native page with no Classic chrome or copy", () => {
   render();
@@ -175,6 +180,16 @@ it("keeps a failed session source visible instead of a clean empty list", () => 
   expect(host.textContent).toContain("1 session source is unavailable");
   expect(host.textContent).not.toContain("No sessions have recent activity");
   expect(sectionTitled("Across all workspaces")?.textContent).toContain("3");
+});
+it("offers Refresh at once when the session source failed, though live updates are on", () => {
+  const refresh = () => [...host.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Refresh");
+  publishEventStreamStatus({ state: "open", reconnectAttempts: 0 });
+  render();
+  expect(refresh()).toBeUndefined();
+  const data = fixture.value.data as { sourceStatus: Record<string, unknown> };
+  data.sourceStatus.sessions = { status: "error", message: "Sessions unavailable upstream" };
+  render();
+  expect(refresh()).toBeDefined();
 });
 it("labels the installation-wide approval count", () => {
   render();

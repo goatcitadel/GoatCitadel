@@ -16,7 +16,6 @@ import {
   Download,
   FolderX,
   Plug,
-  RefreshCw,
   Server,
   Sparkles,
   Waypoints,
@@ -41,6 +40,7 @@ import { loadSystemHealthSources, type SystemHealthSources } from "./system-heal
 import { HealthLocalRuntimeActions } from "./HealthLocalRuntimeActions";
 import { healthQueryScope } from "../../data/health-query-scope";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Section } from "../../ui/Section";
 
@@ -153,14 +153,12 @@ export function HealthOverview() {
         title="Health"
         description="Service status as each part of the system reports it, and what each check can confirm."
         actions={
-          <Button
-            size="sm"
-            onClick={() => void health.refetch()}
-            loading={health.isFetching}
+          <PageRefresh
+            live={!health.isError}
             disabled={health.isError && error.retryable === false}
-          >
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh<span className="sr-only"> system health</span>
-          </Button>
+            busy={health.isFetching}
+            onRefresh={() => void health.refetch()}
+          />
         }
       >
         {Number.isFinite(generatedAt) ? (

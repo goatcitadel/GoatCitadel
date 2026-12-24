@@ -13,6 +13,10 @@ import {
 } from "@goatcitadel/contracts";
 import { UiPreferencesProvider, useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { InspectorPanel, InspectorProvider } from "../../app/inspector";
 import { prepareReadyDialogFixture } from "../../../test/ready-dialog-fixture";
 import { setSectionDirty } from "../../../features/native-routes/library/use-form-dirty";
@@ -123,6 +127,8 @@ let container: HTMLDivElement;
 let coarsePointer: boolean;
 
 beforeEach(() => {
+  // Live updates are lost, so the page offers its Refresh.
+  publishEventStreamStatus({ state: "error", reconnectAttempts: 1 });
   // These existing list/keyboard tests exercise the docked desktop layout.
   coarsePointer = false;
   vi.stubGlobal("matchMedia", (media: string) => ({
@@ -267,6 +273,15 @@ describe("viewed Updates presentation", () => {
     expect(document.activeElement).toBe(refresh);
   });
 
+  it("offers no Refresh while live updates keep the Inbox current", async () => {
+    publishEventStreamStatus({ state: "open", reconnectAttempts: 0 });
+    inboxMock.result = { data: updateProjection(), isLoading: false, isError: false, refetch: vi.fn() };
+    await renderUpdates(new QueryClient());
+    const labels = [...container.querySelectorAll("button")].map((entry) => entry.textContent?.trim());
+    expect(labels.length).toBeGreaterThan(0);
+    expect(labels).not.toContain("Refresh");
+  });
+
   it("keeps Mark all shown notices read available during a background refetch", async () => {
     const data = updateProjection();
     inboxMock.result = { data, isLoading: false, isError: false, isFetching: true, refetch: vi.fn() };
@@ -351,6 +366,7 @@ describe("viewed Updates presentation", () => {
 });
 
 afterEach(() => {
+  resetEventStreamStatus();
   act(() => root.unmount());
   container.remove();
 });

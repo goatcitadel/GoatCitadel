@@ -117,6 +117,8 @@ export const ROOT_BUDGETS = {
 // TimeText and schedule-cadence own display formatting. Follow-through timing uses date parts to resolve DST folds
 // and gaps for schedule input.
 const EXEMPT = {
+  // The typed presenter for IANA zone names ("Los Angeles time"); a zone name is not a record token.
+  "manual-humanize": new Set(["areas/work/schedule-cadence.ts"]),
   "local-date-format": new Set([
     "ui/TimeText.tsx",
     "areas/work/schedule-cadence.ts",

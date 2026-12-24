@@ -12,6 +12,13 @@ export function scheduleTimezone(value: string): string | null {
 }
 /** The Gateway evaluates an expression that names no timezone in UTC (cron-automation-service: `timeZone ?? "UTC"`). */
 export const GATEWAY_DEFAULT_SCHEDULE_ZONE = "UTC";
+const UTC_NAMES = new Set(["UTC", "ETC/UTC", "ETC/GMT", "GMT"]);
+/** "Los Angeles time" for America/Los_Angeles; a zone that names no place stays as written. */
+function zoneWording(zone: string): string {
+  if (UTC_NAMES.has(zone.toUpperCase())) return GATEWAY_DEFAULT_SCHEDULE_ZONE;
+  if (!zone.includes("/") || /^etc\//i.test(zone)) return zone;
+  return `${zone.split("/").at(-1)!.replaceAll("_", " ")} time`;
+}
 const hasZoneSuffix = (value: string) => value.trim().split(/\s+/).length > 5;
 /** The zone a schedule actually runs in: its valid suffix, UTC when it names none, or null for an unrecognized suffix. */
 function effectiveScheduleZone(value: string): string | null {
@@ -43,7 +50,7 @@ function timedCadence(expression: string): { day: string; time: string } | null 
 export const CUSTOM_SCHEDULE = "Custom schedule";
 export function scheduleCadence(value: string): string {
   const zone = effectiveScheduleZone(value);
-  const suffix = zone ? ` ${zone}` : "";
+  const suffix = zone ? `, ${zoneWording(zone)}` : "";
   // Strip only a recognized zone; an unrecognized suffix stays a custom expression rather than an unlabelled time.
   const expression = cronFields(value);
   const timed = timedCadence(expression);
@@ -63,7 +70,7 @@ export function scheduleCadence(value: string): string {
  * as "*\/15 * * * *" stays a custom expression. Callers keep the raw expression in the advanced field or a title.
  */
 function intervalCadence(expression: string, suffix: string): string | null {
-  if (expression === "* * * * *") return "Every minute";
+  if (expression === "* * * * *") return `Every minute${suffix}`;
   const hourStep = /^(\d{1,2}) \*\/(\d{1,2}) \* \* \*$/.exec(expression);
   if (hourStep && Number(hourStep[1]) < 60 && Number(hourStep[2]) >= 1 && Number(hourStep[2]) < 24) {
     const every = Number(hourStep[2]) === 1 ? "Every hour" : `Every ${Number(hourStep[2])} hours`;
@@ -101,8 +108,6 @@ export function buildScheduleExpression(
   return `${minute} ${hour} * * ${cadence === "weekdays" ? "1-5" : "*"}${suffix}`;
 }
 
-const UTC_NAMES = new Set(["UTC", "Etc/UTC", "Etc/GMT", "GMT"]);
-
 /** The browser's IANA timezone, or the Gateway default when the browser does not report one. */
 export function browserTimeZone(): string {
   try {
@@ -117,7 +122,7 @@ export function browserTimeZone(): string {
  * timezone suffix, which the Gateway cron parser already accepts ("M H * * * [Timezone]"). UTC needs no suffix.
  */
 export function defaultScheduleExpression(zone = browserTimeZone()): string {
-  return buildScheduleExpression("daily", "09:00", UTC_NAMES.has(zone) ? null : zone);
+  return buildScheduleExpression("daily", "09:00", UTC_NAMES.has(zone.toUpperCase()) ? null : zone);
 }
 
 /** The zones offered by the guided Timezone select: the chosen one, the browser's, UTC, then every zone the runtime knows. */

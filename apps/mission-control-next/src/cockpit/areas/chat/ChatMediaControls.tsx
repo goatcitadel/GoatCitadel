@@ -1,4 +1,5 @@
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
+import { Mic } from "lucide-react";
 import { Button } from "../../ui/Button";
 export type ChatMediaProps = Pick<
   MissionThreadedActiveSessionSurfaceProps,
@@ -36,9 +37,12 @@ export function ChatMediaControls({ props }: { props: ChatMediaProps }) {
   return (
     <details
       onToggle={(event) => props.onMediaControlsOpenChange?.(event.currentTarget.open)}
-      className="mt-1 text-xs text-fg-secondary"
+      className="text-xs text-fg-secondary"
     >
-      <summary className="cursor-pointer text-accent">Voice and images</summary>
+      <summary className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 text-sm text-fg hover:bg-sunken max-sm:min-h-11">
+        <Mic aria-hidden="true" className="size-4 shrink-0" />
+        <span>Voice and images</span>
+      </summary>
       <div className="mt-2 flex flex-wrap gap-2">
         <Button
           size="sm"
