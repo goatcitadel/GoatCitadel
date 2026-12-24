@@ -73,12 +73,12 @@ export function LibraryKnowledgeEvidence({ workspaceId }: { workspaceId: string 
   });
   return (
     <section className="grid gap-3" aria-label="Knowledge retrieval history">
-      <h2 className="text-base font-semibold">Context use and retrieval history</h2>
       <p>
         Retained installation retrieval records explain context selection. Recovered external copies are governed
         Knowledge documents, separate from lifecycle memory items.
       </p>
       <Button
+        className="justify-self-start"
         onClick={() => {
           void retrieval.refetch();
           void recovered.refetch();
@@ -88,7 +88,7 @@ export function LibraryKnowledgeEvidence({ workspaceId }: { workspaceId: string 
       </Button>
       {retrieval.error ? <Callout tone="error">{describeApiError(retrieval.error).summary}</Callout> : null}
       {retrieval.isPending ? <p role="status">Reading retrieval history…</p> : null}
-      <Button onClick={() => setShowContext((value) => !value)}>
+      <Button className="justify-self-start" onClick={() => setShowContext((value) => !value)}>
         {showContext ? "Hide context packs" : "Show context packs"}
       </Button>
       <ul className="divide-y divide-line-subtle">
@@ -153,19 +153,19 @@ export function LibraryKnowledgeEvidence({ workspaceId }: { workspaceId: string 
           </li>
         ))}
       </ul>
-      <h2 className="text-base font-semibold">Recovered external copies</h2>
+      <h3 className="text-base font-semibold">Recovered external copies</h3>
       {recovered.error ? <Callout tone="error">{describeApiError(recovered.error).summary}</Callout> : null}
       {recovered.isPending ? <p role="status">Reading recovered copies…</p> : null}
       <ul className="divide-y divide-line-subtle">
         {recovered.data?.items.map((event) => (
           <li key={event.eventId} className="py-3">
-            <h3>
+            <h4>
               {event.action === "snapshot_created"
                 ? "Copy created"
                 : event.action === "approval_requested"
                   ? "Approval requested"
                   : freeformLabel(event.action, "Recovery event")}
-            </h3>
+            </h4>
             <p>
               <TimeText value={event.occurredAt} absolute />
             </p>

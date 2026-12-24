@@ -3,6 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { SpendDetails } from "./SpendDetails";
 
 const route = vi.hoisted(() => ({ search: "", hash: "#coverage", navigate: vi.fn() }));
@@ -71,6 +75,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   client.clear();
+  resetEventStreamStatus();
 });
 const render = async () => {
   await act(async () =>
@@ -140,6 +145,17 @@ it("keeps the last spend figures and marks them stale when a refresh fails", asy
   expect(host.textContent).toContain("Providers");
   await vi.waitFor(() => expect(host.textContent).toContain("Spend could not be refreshed"));
   expect(host.textContent).not.toContain("Spend unavailable");
+});
+
+it("brings Refresh back after a failed read while live updates are on, and hides it once a read succeeds", async () => {
+  publishEventStreamStatus({ state: "open", reconnectAttempts: 0 });
+  await render();
+  expect(button(" Refresh")).toBeUndefined();
+  api.fetchCostSummary.mockRejectedValueOnce(new Error("offline"));
+  await act(async () => void (await client.refetchQueries()));
+  await vi.waitFor(() => expect(button(" Refresh")).toBeDefined());
+  await act(async () => button(" Refresh").click());
+  await vi.waitFor(() => expect(button(" Refresh")).toBeUndefined());
 });
 
 it("says a narrower view needs daily records when the summary has none", async () => {

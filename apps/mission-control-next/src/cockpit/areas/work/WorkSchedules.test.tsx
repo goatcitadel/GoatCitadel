@@ -17,6 +17,10 @@ import {
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/settings";
 import { fetchFollowThrough, requestFollowThroughAction } from "@goatcitadel/mission-control-shared/api/follow-through";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { WorkSchedules } from "./WorkSchedules";
 import { WorkArea } from "./WorkArea";
 import { fetchObserveRunTrace } from "@goatcitadel/mission-control-shared/api/durable";
@@ -89,6 +93,8 @@ let root: Root;
 let client: QueryClient;
 
 beforeEach(() => {
+  // Live updates are lost, so the page offers its Refresh.
+  publishEventStreamStatus({ state: "error", reconnectAttempts: 1 });
   window.history.replaceState(null, "", "/work/schedules");
   resetScheduleOperationsForTests();
   __resetSessionDraftsForTests();
@@ -103,6 +109,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetEventStreamStatus();
   act(() => root.unmount());
   client.clear();
   container.remove();
@@ -192,11 +199,11 @@ describe("Work schedules", () => {
     vi.mocked(fetchCronJobs).mockResolvedValue({ items: [job({ schedule: "0 0 * * * America/New_York" })] });
     vi.mocked(fetchCronJob).mockResolvedValue(job({ schedule: "0 0 * * * America/New_York" }));
     await render();
-    expect(container.textContent).toContain("Every day at 00:00 America/New_York");
+    expect(container.textContent).toContain("Every day at 00:00, New York time");
     await click("Review schedule");
     await vi.waitFor(() =>
       expect(container.querySelector('[aria-label="Schedule detail"]')?.textContent).toContain(
-        "Runs in America/New_York",
+        "Every day at 00:00, New York time",
       ),
     );
     await click("Pause");
@@ -206,11 +213,11 @@ describe("Work schedules", () => {
     vi.mocked(fetchCronJobs).mockResolvedValue({ items: [job({ schedule: "0 9 * * *" })] });
     vi.mocked(fetchCronJob).mockResolvedValue(job({ schedule: "0 9 * * *" }));
     await render();
-    expect(container.textContent).toContain("Every day at 09:00 UTC");
+    expect(container.textContent).toContain("Every day at 09:00, UTC");
     await click("Review schedule");
     await vi.waitFor(() =>
       expect(container.querySelector('[aria-label="Schedule detail"]')?.textContent).toContain(
-        "Runs in UTC (the GoatCitadel default",
+        "Every day at 09:00, UTC",
       ),
     );
   });

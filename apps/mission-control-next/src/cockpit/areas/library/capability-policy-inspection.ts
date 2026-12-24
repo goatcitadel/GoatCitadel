@@ -39,7 +39,7 @@ export interface PolicyInspectionResult {
 function exactTool(items: ToolCatalogEntry[], toolName: string) {
   const matches = items.filter((tool) => tool.toolName === toolName);
   if (matches.length !== 1)
-    throw new Error("This tool has no unique current tool-catalog record. Refresh the Library.");
+    throw new Error("This tool has no unique current tool-catalog record. Reload the page to check again.");
   return matches[0]!;
 }
 

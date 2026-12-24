@@ -5,6 +5,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchDurableRunHistory } from "@goatcitadel/mission-control-shared/api/durable";
 import { fetchTasks } from "@goatcitadel/mission-control-shared/api/tasks";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { WorkBoard } from "./WorkBoard";
 
 vi.mock("./WorkWaitingDecisions", () => ({ WorkWaitingDecisions: () => null }));
@@ -69,6 +73,7 @@ afterEach(() => {
   container.remove();
   vi.clearAllMocks();
   vi.unstubAllGlobals();
+  resetEventStreamStatus();
 });
 
 const targets = () => container.querySelector('[data-testid="bulk-targets"]')?.textContent;
@@ -156,7 +161,9 @@ describe("Work board on narrow widths", () => {
     expect(container.querySelector('section[aria-label="Needs attention"]')).toBeNull();
     expect(container.textContent).toContain("Outline release");
 
-    const select = [...container.querySelectorAll("button")].find((button) => button.textContent === "Select tasks")!;
+    const select = [...container.querySelectorAll("button")].find(
+      (button) => button.getAttribute("aria-label") === "Select tasks",
+    )!;
     await act(async () => select.click());
     await check("Outline release");
     expect(targets()).toBe("a");
@@ -389,6 +396,24 @@ describe("WK-N05 empty board", () => {
     const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
     await act(async () => retry.click());
     await vi.waitFor(() => expect(container.textContent).toContain("Outline release"));
+  });
+
+  it("offers Refresh when only one of the two reads failed, though live updates are on", async () => {
+    const refresh = () =>
+      [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Refresh");
+    publishEventStreamStatus({ state: "open", reconnectAttempts: 0 });
+    vi.mocked(fetchDurableRunHistory).mockRejectedValueOnce(new Error("Runs offline"));
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <WorkBoard />
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(() => expect(container.textContent).toContain("Outline release"));
+    await vi.waitFor(() => expect(refresh()).toBeDefined());
+    await act(async () => refresh()!.click());
+    await vi.waitFor(() => expect(refresh()).toBeUndefined());
   });
 
   it("clears a search across all columns and returns focus to the search field", async () => {

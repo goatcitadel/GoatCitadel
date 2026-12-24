@@ -194,20 +194,19 @@ export async function runCockpitChatProjectProof({ context, browser, stack, cita
           stage = "select exact project";
           let filters = await openFilters();
           await filters
-            .getByRole("combobox", { name: "Project", exact: true })
-            .selectOption(projects[0].projectId);
+            .getByRole("group", { name: "Project", exact: true })
+            .getByRole("button", { name: projects[0].name, exact: true })
+            .click();
           await closeFilters();
           await assertVisible(baseline.items, projects[0].projectId);
 
           stage = "folder selection and clearing";
           filters = await openFilters();
-          await openFolders(filters);
           await filters.getByRole("button", { name: new RegExp(`^Folder 1 ${token}`) }).click();
           await closeFilters();
           await assertVisible(baseline.items, projects[0].projectId, sessions[1].folderId);
           filters = await openFilters();
-          await openFolders(filters);
-          await filters.getByRole("button", { name: "All conversations", exact: true }).click();
+          await filters.getByRole("button", { name: "All folders", exact: true }).click();
           await closeFilters();
           await assertVisible(baseline.items, projects[0].projectId);
 
@@ -221,9 +220,9 @@ export async function runCockpitChatProjectProof({ context, browser, stack, cita
             "Search fixture lacks same-query foreign-project evidence",
           );
           assert.ok(!searchItems.some((item) => item.sessionId === foreign.sessionId));
-          filters = await openFilters();
-          await filters.getByRole("textbox", { name: "Search conversations", exact: true }).fill(common);
-          await closeFilters();
+          const list = await openConversationList(page);
+          await list.getByRole("textbox", { name: "Search conversations", exact: true }).fill(common);
+          await closeConversationList(page);
           await assertVisible(searchItems, projects[0].projectId);
           assert.ok(
             searches.some(
@@ -324,15 +323,19 @@ export async function runCockpitChatProjectProof({ context, browser, stack, cita
         }
 
         // Filters live in the conversation list: the desktop rail, or the phone Conversations sheet.
+        // Recent/Archived, project and folder sit behind the list's Filter button, which names what is on.
         async function openFilters() {
-          return openConversationList(page);
+          const list = await openConversationList(page);
+          await list.getByRole("button", { name: /^Filter/u }).click();
+          const panel = page.getByRole("dialog", { name: "Filter conversations", exact: true });
+          await panel.waitFor();
+          return panel;
         }
         async function closeFilters() {
+          const list = await openConversationList(page);
+          await list.getByRole("button", { name: /^Filter/u }).click();
+          await page.getByRole("dialog", { name: "Filter conversations", exact: true }).waitFor({ state: "hidden" });
           await closeConversationList(page);
-        }
-        async function openFolders(filters) {
-          const folders = filters.locator("details").filter({ has: page.getByText("Folders", { exact: true }) });
-          if (!(await folders.evaluate((element) => element.open))) await folders.locator("summary").click();
         }
         async function assertVisible(ownerItems, projectId, folderId = "all") {
           let lastError;

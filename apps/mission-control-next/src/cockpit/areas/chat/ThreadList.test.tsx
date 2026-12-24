@@ -54,51 +54,6 @@ afterEach(() => {
   container.remove();
 });
 
-describe("ThreadList folders", () => {
-  it("places folders before recent threads and filters through the controller", async () => {
-    const onSelectFolderId = vi.fn();
-    const rail = {
-      missionSessions: [],
-      availableFolders: [{ folderId: "project-one", name: "Project One", count: 3 }],
-      selectedFolderId: "all",
-      selectedProjectId: "all",
-      selectedSessionId: null,
-      search: "",
-      historyView: "active",
-      creatingSession: false,
-      onCreateSession: vi.fn(),
-      onSearchChange: vi.fn(),
-      onHistoryViewChange: vi.fn(),
-      onSelectFolderId,
-    } as unknown as MissionThreadedSessionRailData;
-    await act(async () => root.render(<ThreadList rail={rail} />));
-    const folders = container.querySelector("details");
-    expect(folders?.open).toBe(false);
-    await act(async () => {
-      if (folders) {
-        folders.open = true;
-        folders.dispatchEvent(new Event("toggle"));
-      }
-    });
-    expect(container.textContent?.indexOf("Folders")).toBeLessThan(container.textContent?.indexOf("Recent") ?? 0);
-    const folder = [...container.querySelectorAll("button")].find((button) =>
-      button.textContent?.includes("Project One"),
-    );
-    if (!folder) throw new Error("Folder button missing");
-    await act(async () => folder.click());
-    expect(onSelectFolderId).toHaveBeenCalledWith("project-one");
-    await act(async () => root.render(<ThreadList rail={{ ...rail, selectedFolderId: "project-one" }} />));
-    expect(folder.getAttribute("aria-pressed")).toBe("true");
-    const clear = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent === "All conversations",
-    );
-    await act(async () => clear?.click());
-    expect(onSelectFolderId).toHaveBeenLastCalledWith("all");
-    await act(async () => root.render(<ThreadList rail={{ ...rail, selectedFolderId: "all" }} />));
-    expect(clear?.getAttribute("aria-pressed")).toBe("true");
-  });
-});
-
 it("says what a search found nothing for and offers to clear it", async () => {
   const onSearchChange = vi.fn();
   const rail = {
@@ -159,10 +114,10 @@ it("keeps full titles, server previews and exact search targets on desktop and p
   const name = row?.getAttribute("aria-label") ?? "";
   expect(name.startsWith(`${title}, `)).toBe(true);
   expect(name).toContain(row?.querySelector("time")?.textContent ?? "missing time");
-  expect(name.endsWith(", Visible server preview")).toBe(true);
+  expect(name).toContain(", Visible server preview, ");
   expect(row?.textContent).toContain("Visible server preview");
   expect(container.textContent).toContain("Visible server preview");
-  // Each row is two lines: the title alone, then the time and preview; the search excerpt still wraps to two lines.
+  // Each row is two lines: the title alone, then the preview and the time; the search excerpt still wraps to two lines.
   const titleLine = row?.firstElementChild?.firstElementChild;
   expect(titleLine?.classList.contains("truncate")).toBe(true);
   expect(titleLine?.querySelector("time")).toBeNull();

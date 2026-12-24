@@ -234,6 +234,33 @@ public sealed class ActivationServiceTests
     }
 
     [TestMethod]
+    public void AWithdrawnRouteNeverOpens()
+    {
+        var queue = new DeferredRouteDeliveryQueue();
+        Assert.IsFalse(queue.Submit("/chat", _ => false, withdrawable: true));
+
+        queue.Withdraw();
+
+        queue.MarkReady();
+        Assert.IsFalse(queue.Flush(_ => true));
+        Assert.IsNull(queue.PendingRoute);
+    }
+
+    [TestMethod]
+    public void WithdrawingKeepsALinkThatArrivedLaterEvenToTheSamePage()
+    {
+        var queue = new DeferredRouteDeliveryQueue();
+        Assert.IsFalse(queue.Submit("/chat", _ => false, withdrawable: true));
+        Assert.IsFalse(queue.Submit("/chat", _ => false));
+
+        queue.Withdraw();
+
+        Assert.AreEqual("/chat", queue.PendingRoute);
+        queue.MarkReady();
+        Assert.IsTrue(queue.Flush(_ => true));
+    }
+
+    [TestMethod]
     public void RestartTransitionDoesNotDeliverAgainstStaleReadyRuntime()
     {
         var queue = new DeferredRouteDeliveryQueue();

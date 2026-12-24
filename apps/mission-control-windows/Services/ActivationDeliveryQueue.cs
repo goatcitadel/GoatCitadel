@@ -155,6 +155,7 @@ internal sealed class ActivationDeliveryQueue
 internal sealed class DeferredRouteDeliveryQueue
 {
     private string? pendingRoute;
+    private bool pendingWithdrawable;
     private bool deliveryReady;
 
     internal string? PendingRoute => pendingRoute;
@@ -163,9 +164,11 @@ internal sealed class DeferredRouteDeliveryQueue
 
     internal void MarkReady() => deliveryReady = true;
 
-    internal bool Submit(string route, Func<string, bool> tryDeliver)
+    /// <param name="withdrawable">True for a route that <see cref="Withdraw"/> may take back while it waits.</param>
+    internal bool Submit(string route, Func<string, bool> tryDeliver, bool withdrawable = false)
     {
         pendingRoute = route;
+        pendingWithdrawable = withdrawable;
         if (!deliveryReady || !tryDeliver(route))
         {
             return false;
@@ -173,6 +176,12 @@ internal sealed class DeferredRouteDeliveryQueue
 
         pendingRoute = null;
         return true;
+    }
+
+    /// <summary>Forgets a waiting withdrawable route. A link that arrived after it stays.</summary>
+    internal void Withdraw()
+    {
+        if (pendingWithdrawable) pendingRoute = null;
     }
 
     internal bool Flush(Func<string, bool> tryDeliver)

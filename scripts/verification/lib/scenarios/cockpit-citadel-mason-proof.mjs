@@ -1,3 +1,5 @@
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
+import { requestCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -106,7 +108,7 @@ export async function runCockpitCitadelMasonProof({ context, browser, stack, vie
           page = await browserContext.newPage();
           page.on("request", (request) => {
             const pathname = new URL(request.url()).pathname;
-            if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()) && pathname.startsWith("/api/v1/"))
+            if (classifyCockpitProofWrite(request.method(), pathname) === "owner")
               writes.push({ pathname, body: request.postDataJSON() });
           });
           await page.route("**/api/v1/mason/sessions/*/message", (route) => route.abort("failed"));
@@ -219,10 +221,10 @@ export async function runCockpitCitadelMasonProof({ context, browser, stack, vie
           await panel.getByRole("button", { name: "Review staging", exact: true }).click();
           await dialog.getByRole("button", { name: "Stage reviewed Blueprint", exact: true }).click();
           await panel.getByText(/^Citadel staging outcome is unconfirmed/).waitFor();
-          const navigation = page.getByRole("navigation", { name: "Settings pages", exact: true });
-          await navigation.getByRole("link", { name: "General", exact: true }).click();
-          await navigation.getByRole("link", { name: "Citadel", exact: true }).click();
-          await page.getByRole("tab", { name: "Guided setup · Mason", exact: true }).click();
+          await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
+          await page.getByRole("heading", { name: "General", exact: true, level: 1 }).waitFor();
+          await requestCockpitSettingsPage(page, { label: "Citadel", href: "/settings/citadel" });
+          await settingsSection(page, "Guided setup · Mason").click();
           await panel.getByText(/^Citadel staging outcome is unconfirmed/).waitFor();
           assert.equal(intercepted, 1);
           assert.deepEqual(await api(`${ownerPath}/structure`), after);

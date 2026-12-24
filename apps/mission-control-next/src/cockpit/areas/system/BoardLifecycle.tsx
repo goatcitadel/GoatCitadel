@@ -1,3 +1,4 @@
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useEffect, useRef, useState } from "react";
 import { Archive, RotateCcw } from "lucide-react";
 import type { OpsSavedBoardRecord } from "@goatcitadel/contracts";
@@ -76,7 +77,10 @@ export function BoardLifecycle({
   };
   return (
     <>
-      <Button
+      <HeaderAction
+        icon={kind === "archive" ? Archive : RotateCcw}
+        label={kind === "archive" ? "Archive board…" : "Restore board…"}
+        wideIcon
         size="sm"
         variant={kind === "archive" ? "ghost" : "secondary"}
         disabled={busy || locked}
@@ -84,14 +88,7 @@ export function BoardLifecycle({
           setError(undefined);
           setReview({ kind, before: structuredClone(board) });
         }}
-      >
-        {kind === "archive" ? (
-          <Archive aria-hidden="true" className="size-4" />
-        ) : (
-          <RotateCcw aria-hidden="true" className="size-4" />
-        )}
-        {kind === "archive" ? "Archive board…" : "Restore board…"}
-      </Button>
+      />
       {uncertain ? <Callout tone="warning">{mutation.message}</Callout> : null}
       <Dialog
         open={Boolean(review)}

@@ -63,6 +63,8 @@ export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
   const waitMs = pressedIn?.waitMs;
   const wantedRef = useRef(wanted);
   wantedRef.current = wanted;
+  /** What became of a press that asked Talk to start, until Talk is on or the attempt has ended. */
+  const startRef = useRef<"connecting" | "dropped" | null>(null);
   const [notice, setNotice] = useState<ReactNode>(null);
   const latest = useRef(props);
   latest.current = props;
@@ -75,7 +77,7 @@ export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
         setPressedIn(null);
       } else if (now.liveVoiceActive) {
         setNotice(LIVE_VOICE_NOTICE);
-      } else if (now.voiceTalkActive || now.voiceBusy) {
+      } else if (now.voiceTalkActive || (now.voiceBusy && startRef.current !== "dropped")) {
         now.onStopVoiceTalk?.();
       } else {
         now.onMediaControlsOpenChange?.(true);
@@ -86,10 +88,16 @@ export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
       setPressedIn(null);
       latest.current.onStopVoiceTalk?.();
     };
-    // The operator moved to another program. That drops a waiting press, but Talk that is on keeps going.
+    // The operator moved to another program. That drops a press that is waiting or still connecting, because the
+    // microphone would open behind their back, but Talk that is on keeps going.
     const onCancel = () => {
-      if (!wantedRef.current) return;
+      const connecting = startRef.current === "connecting";
+      if (!wantedRef.current && !connecting) return;
       setPressedIn(null);
+      if (connecting) {
+        startRef.current = "dropped";
+        latest.current.onStopVoiceTalk?.();
+      }
       host.postMessage({ type: MESSAGE_TYPE, version: 1, action: "dropped" });
     };
     const listener = (event: MessageEvent) => {
@@ -110,6 +118,11 @@ export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
 
   useEffect(() => () => setPressedIn(null), [sessionId]);
 
+  const { voiceBusy, voiceTalkActive } = props;
+  useEffect(() => {
+    if (voiceTalkActive || !voiceBusy) startRef.current = null;
+  }, [voiceBusy, voiceTalkActive]);
+
   const startable = Boolean(
     props.allowed && props.voiceTalkLoopEnabled && props.voiceInputAvailable && !props.voiceBusy,
   );
@@ -123,7 +136,9 @@ export function ChatTalkShortcut(props: ChatTalkShortcutProps) {
     }
     if (!startable) return;
     setPressedIn(null);
-    if (!latest.current.voiceTalkActive) latest.current.onToggleVoiceTalk?.();
+    if (latest.current.voiceTalkActive) return;
+    startRef.current = "connecting";
+    latest.current.onToggleVoiceTalk?.();
   }, [wanted, startable, liveVoiceActive]);
 
   useEffect(() => {
