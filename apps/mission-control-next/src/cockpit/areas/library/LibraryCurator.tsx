@@ -1,3 +1,5 @@
+import { FileText, RefreshCw } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { CuratorSkillStatusItem } from "@goatcitadel/contracts";
@@ -164,12 +166,20 @@ export function LibraryCurator({ workspaceId }: { workspaceId: string }) {
         description="Grades installed skills by usage and proposes archives. Reports never change a skill; archiving is a separate, reviewed action that disables a skill installation-wide."
         actions={
           <>
-            <Button size="sm" disabled={busy || status.isError} onClick={() => void generate()}>
-              Generate report
-            </Button>
-            <Button size="sm" disabled={busy || status.isFetching} onClick={() => void refresh()}>
-              Refresh
-            </Button>
+            <HeaderAction
+              icon={FileText}
+              label="Generate report"
+              size="sm"
+              disabled={busy || status.isError}
+              onClick={() => void generate()}
+            />
+            <HeaderAction
+              icon={RefreshCw}
+              label="Refresh"
+              size="sm"
+              disabled={busy || status.isFetching}
+              onClick={() => void refresh()}
+            />
           </>
         }
       />

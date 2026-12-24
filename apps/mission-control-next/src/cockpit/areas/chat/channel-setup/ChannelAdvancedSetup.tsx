@@ -1,3 +1,5 @@
+import { ArrowLeft } from "lucide-react";
+import { HeaderActionLabel } from "../../../ui/HeaderAction";
 import { Suspense } from "react";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { channelPickerHref } from "../../../app/routes";
@@ -23,7 +25,7 @@ export function ChannelAdvancedSetup() {
         description="Every channel's full settings, and the address the internet reaches GoatCitadel at."
         actions={
           <NativeOwnerLink href={channelPickerHref()} scope={workspaceId} className="text-sm">
-            Back to channels
+            <HeaderActionLabel icon={ArrowLeft} label="Back to channels" />
           </NativeOwnerLink>
         }
       />

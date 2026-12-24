@@ -159,11 +159,12 @@ async function navigate(path: string) {
   });
 }
 describe("native Library prompt packs", () => {
-  it("opens the prompt-pack workbench by its address, without a tab", async () => {
+  it("opens prompt packs by their address, under the Agents tab", async () => {
     await navigate("/library/prompt-packs?shell=cockpit");
     expect(container.textContent).toContain("prompt packs in scoped-workspace");
     expect(container.textContent).not.toContain("Capability directory");
-    expect(container.querySelector('[aria-current="page"]')).toBeNull();
+    expect(container.querySelector('[aria-current="page"]')?.textContent).toBe("Agents");
+    expect(container.textContent).toContain("Back to Agents");
   });
 });
 
@@ -203,7 +204,7 @@ it("leads back to Agents from the suggested items, and nowhere from the other pa
   const back = [...container.querySelectorAll("a")].find((link) => link.textContent === "Back to Agents")!;
   await act(async () => back.click());
   expect(window.location.pathname).toBe("/library/agents");
-  for (const path of ["/library/agents", "/library/notes", "/library/prompt-packs"]) {
+  for (const path of ["/library/agents", "/library/notes"]) {
     await navigate(path);
     expect(container.textContent, path).not.toContain("Back to");
   }

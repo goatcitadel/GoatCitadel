@@ -24,6 +24,7 @@ import {
 import { Sheet } from "../../ui/Sheet";
 import { LIBRARY_SEARCH_DEBOUNCE_MS, LIBRARY_SECTION_LABELS } from "./library-sections";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { EmptyState } from "../../ui/EmptyState";
 import { Section } from "../../ui/Section";
@@ -151,9 +152,7 @@ function MemoryWorkspace({ workspaceId, citadelId }: { workspaceId: string; cita
         title={LIBRARY_SECTION_LABELS.memory}
         description="Workspace and global memory. Editing or forgetting a memory item asks for approval first; the change is confirmed separately after approval."
         actions={
-          <Button size="sm" disabled={list.isFetching || learnings.isFetching} onClick={reloadDirectory}>
-            {stalePage ? "Reload memory directory" : "Refresh memory directory"}
-          </Button>
+          <PageRefresh live={false} busy={list.isFetching || learnings.isFetching} onRefresh={reloadDirectory} />
         }
       />
       <LibrarySavedLessons
@@ -259,7 +258,7 @@ function MemoryWorkspace({ workspaceId, citadelId }: { workspaceId: string; cita
       {list.error && !listFeatureOff ? (
         <Callout tone="error">
           {stalePage
-            ? "Memory changed while paging. Reload the directory to read the current records."
+            ? "Memory changed while paging. Refresh to read the current records."
             : describeApiError(list.error).summary}
         </Callout>
       ) : null}

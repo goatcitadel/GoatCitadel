@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { fetchCostSummary } from "@goatcitadel/mission-control-shared/api/system";
 import {
@@ -11,6 +10,7 @@ import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-p
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { queryKeys } from "../../data/query-keys";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
@@ -67,11 +67,7 @@ export function SpendDetails() {
       <AreaHeader
         title="Spend details"
         description="Cost and token records by day and provider."
-        actions={
-          <Button size="sm" onClick={() => void costs.refetch()} disabled={costs.isFetching}>
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh<span className="sr-only"> spend details</span>
-          </Button>
-        }
+        actions={<PageRefresh live={!costs.isError} busy={costs.isFetching} onRefresh={() => void costs.refetch()} />}
       />
       {costs.isLoading ? <p className="text-sm text-fg-muted">Loading usage and cost…</p> : null}
       {costs.isError && summary ? (

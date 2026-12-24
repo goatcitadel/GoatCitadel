@@ -61,17 +61,19 @@ export function LibraryArea({ accessRevision }: { accessRevision?: number }) {
     (readCatalogLocation(route.rest, "").invalidSelection ||
       (route.rest.length > 1 && RESOURCE_KINDS.includes(route.rest[0] as ResourceKind)));
   const catalog = !governance && !nativeSection && !kind && !scripts && !invalid;
-  const current = catalog
-    ? "agents"
-    : scripts || kind === "artifacts" || kind === "notes"
-      ? "files"
-      : (nativeSection ?? kind ?? "");
+  const promptPacks = nativeSection === "prompt-packs";
+  const current =
+    catalog || promptPacks
+      ? "agents"
+      : scripts || kind === "artifacts" || kind === "notes"
+        ? "files"
+        : (nativeSection ?? kind ?? "");
   return (
     <AreaTabsProvider
       label="Library sections"
       tabs={TABS}
       current={current}
-      parent={catalog ? AGENTS_TAB : undefined}
+      parent={catalog || promptPacks ? AGENTS_TAB : undefined}
       navigate={(href) => route.navigate(href)}
     >
       <div className="flex h-full min-h-0 flex-col">

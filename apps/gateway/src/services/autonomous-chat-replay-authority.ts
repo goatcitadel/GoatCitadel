@@ -119,6 +119,8 @@ export async function assertOwnedAutonomousDurableReplay(
     kind: AutonomousTurnKind;
     sourceRunId: string;
     prompt: string;
+    /** The form older versions stored for the same run. Accepted only when the stored child has exactly this. */
+    olderPrompt?: string;
     reason: string;
     deliverMode: NonNullable<CronAgentTurnConfig["deliverMode"]>;
     deliveryChannel?: CronAgentTurnConfig["deliveryChannel"];
@@ -139,7 +141,12 @@ export async function assertOwnedAutonomousDurableReplay(
     );
   }
   const payload = run.payload as Record<string, unknown>;
-  const frozenRequest = freezeChatTurnExecutionRequest(input.request);
+  const storedContent = (payload.request as { content?: unknown } | undefined)?.content;
+  const frozenRequest = freezeChatTurnExecutionRequest(
+    input.olderPrompt !== undefined && storedContent === input.olderPrompt
+      ? { ...input.request, content: input.olderPrompt }
+      : input.request,
+  );
   const expectedAdmissionMaterialSha256 = computeFrozenChatTurnAdmissionMaterialSha256(frozenRequest);
   const expectedEffectiveMaterialSha256 = computeEffectiveChatTurnRequestMaterialSha256(
     expectedAdmissionMaterialSha256,

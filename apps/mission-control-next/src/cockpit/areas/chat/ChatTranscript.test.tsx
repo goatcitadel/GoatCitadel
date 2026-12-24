@@ -867,17 +867,10 @@ describe("ChatTranscript", () => {
       );
     await render(props);
     await vi.waitFor(() => {
-      const review = [...container.querySelectorAll("button")].find(
-        (button) => button.textContent === "Review danger approval",
-      );
-      expect(review).toBeDefined();
-      expect(review!.disabled).toBe(false);
+      const approve = [...container.querySelectorAll("button")].find((button) => button.textContent === "Approve once");
+      expect(approve).toBeDefined();
+      expect(approve!.disabled).toBe(false);
     });
-    await act(async () =>
-      [...container.querySelectorAll("button")]
-        .find((button) => button.textContent === "Review danger approval")!
-        .click(),
-    );
     const openInlineReview = () => container.querySelector('[aria-label="Exact approval review"]:not([hidden])');
     expect(openInlineReview()).not.toBeNull();
     expect(document.querySelector('[role="dialog"]')).toBeNull();

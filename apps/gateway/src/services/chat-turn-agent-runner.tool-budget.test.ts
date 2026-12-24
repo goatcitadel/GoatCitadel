@@ -235,6 +235,13 @@ describe("ordinary Chat bounded tool exposure", () => {
     const currentWork = await runner.resolveCapabilityToolSchema(input("Help me decide how to roll out Aurora."));
     expect(currentWork.canonicalToModel.has("session.search")).toBe(false);
 
+    // A passing mention is enough to offer the search, even beside other work.
+    const mention = await runner.resolveCapabilityToolSchema(
+      input("Use the format we agreed on and look up today's Aurora news."),
+    );
+    expect(mention.canonicalToModel.has("session.search")).toBe(true);
+    expect(mention.canonicalToModel.has("session.history")).toBe(true);
+
     denied.add("session.search");
     const restricted = await runner.resolveCapabilityToolSchema(recall);
     expect(restricted.canonicalToModel.has("session.search")).toBe(false);

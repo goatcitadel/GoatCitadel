@@ -92,7 +92,12 @@ export function EffectivePermissionContexts({
         Workspace context from GoatCitadel. Session, task or run overrides may produce a different decision; this view
         grants no execution authority.
       </p>
-      {refreshing ? <p role="status">Refreshing effective permissions…</p> : null}
+      {/* Announced without taking space, so a background refresh does not move the page. */}
+      {refreshing ? (
+        <p role="status" className="sr-only">
+          Refreshing effective permissions…
+        </p>
+      ) : null}
       {rows(false)}
       <details>
         <summary className="cursor-pointer">Legacy compatibility policy contexts</summary>

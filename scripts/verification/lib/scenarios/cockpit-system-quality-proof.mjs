@@ -1,3 +1,4 @@
+import { assertPageDescription } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import { randomUUID } from "node:crypto";
@@ -89,7 +90,7 @@ export async function runCockpitSystemQualityProof({ context, browser, stack, ci
         const snapshot = await response.json();
         await page.getByRole("heading", { name: "Quality", exact: true }).waitFor();
         assert.equal(snapshot.metricScope.scope, "bounded_read");
-        await page.getByText("Stored quality results for this installation. Refresh and exports do not run evaluations.", { exact: true }).waitFor();
+        await assertPageDescription(page, "Stored quality results for this installation. Opening or exporting them does not run an evaluation.");
         stage = "exact prompt and security gate evidence";
         const packLink = page.getByRole("region", { name: "Prompt packs", exact: true }).getByRole("link", { name: `Review ${imported.pack.name}`, exact: true });
         const link = new URL(await packLink.getAttribute("href"), stack.uiUrl);
