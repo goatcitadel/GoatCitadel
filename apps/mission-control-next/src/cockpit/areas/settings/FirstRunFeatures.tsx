@@ -12,6 +12,7 @@ import {
   GovernedSettingDraftState,
   GovernedSettingLoadState,
 } from "./GovernedSettingParts";
+import { FirstRunMemorySearchRow } from "./FirstRunMemorySearchRow";
 import {
   changedFeatureChoices,
   decodeFeatureChoices,
@@ -21,6 +22,10 @@ import {
 } from "./use-first-run-features";
 
 export type FirstRunFeaturesChoice = "applied" | "kept" | "skipped";
+/** What an applied step leaves to do: the model behind finding memories by meaning, once it is switched on. */
+export interface FirstRunFeaturesFollowUp {
+  downloadMemoryModel: true;
+}
 
 interface FeatureRow {
   group: FirstRunGroup;
@@ -74,8 +79,7 @@ export const FIRST_RUN_FEATURE_ROWS: readonly FeatureRow[] = [
     group: "memory",
     flags: ["memoryCorpusRecallV1Enabled"],
     label: "Memory library search",
-    detail: "Works better with a search model.",
-    setup: { href: "/settings/memory", where: "Settings › Memory" },
+    detail: "Lets Chat search your memory library.",
   },
   {
     group: "learning",
@@ -126,7 +130,7 @@ export function FirstRunFeatures({
   onDone,
   onOpen,
 }: {
-  onDone: (choice: FirstRunFeaturesChoice) => void;
+  onDone: (choice: FirstRunFeaturesChoice, followUp?: FirstRunFeaturesFollowUp) => void;
   onOpen: (href: string) => void;
 }) {
   // A save can finish after the operator moved to another step; it must not pull them back to Safety then.
@@ -137,8 +141,10 @@ export function FirstRunFeatures({
       mounted.current = false;
     };
   }, []);
-  const governed = useFirstRunFeatures(() => {
-    if (mounted.current) onDone("applied");
+  const governed = useFirstRunFeatures(({ memorySearchSwitchedOn }) => {
+    if (!mounted.current) return;
+    if (memorySearchSwitchedOn) onDone("applied", { downloadMemoryModel: true });
+    else onDone("applied");
   });
   const [customize, setCustomize] = useState(false);
   const { ready, current, draft } = governed;
@@ -150,6 +156,7 @@ export function FirstRunFeatures({
     for (const flag of row.flags) if (typeof next[flag] === "boolean") next[flag] = enabled;
     draft.setValue(encodeFeatureChoices(next));
   };
+  const memoryReported = Boolean(governed.settings.data?.memory?.embeddings);
   const rows = visibleRows(customize).filter((row) => row.flags.some((flag) => typeof values[flag] === "boolean"));
   // Locked while a change is being applied, waits for approval (its own or an earlier one) or is unconfirmed: skipping
   // or keeping then would misreport it.
@@ -183,13 +190,27 @@ export function FirstRunFeatures({
         <>
           {FIRST_RUN_FEATURE_GROUPS.map((group) => {
             const groupRows = rows.filter((row) => row.group === group.id);
-            if (!groupRows.length) return null;
+            const memorySearch = group.id === "memory" && memoryReported;
+            if (!groupRows.length && !memorySearch) return null;
             return (
               <div key={group.id} role="group" aria-labelledby={`first-run-group-${group.id}`}>
                 <h3 id={`first-run-group-${group.id}`} className="mt-3 text-sm font-semibold text-fg-secondary">
                   {group.label}
                 </h3>
                 <ul className="divide-y divide-line-subtle">
+                  {memorySearch ? (
+                    <FirstRunMemorySearchRow
+                      saved={decodeFeatureChoices(current).memorySearch === true}
+                      checked={values.memorySearch}
+                      disabled={governed.locked && !governed.busy}
+                      pending={governed.busy}
+                      onCheckedChange={(enabled) => {
+                        governed.clearNotice();
+                        draft.setValue(encodeFeatureChoices({ ...values, memorySearch: enabled }));
+                      }}
+                      onOpen={onOpen}
+                    />
+                  ) : null}
                   {groupRows.map((row) => {
                     const known = row.flags.filter((flag) => typeof values[flag] === "boolean");
                     const checked = known.every((flag) => values[flag]);

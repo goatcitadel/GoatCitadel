@@ -44,6 +44,35 @@ export function memoryRecallQueryTokens(query: string): string[] {
     .slice(0, 32);
 }
 
+/** `simple` matches the exact words, in any language; `english` also matches other forms of an English word. */
+type PostgresTextSearch = "simple" | "english";
+const postgresMatch = (config: PostgresTextSearch): string =>
+  `to_tsvector('${config}', d.search_text) @@ to_tsquery('${config}', @query)`;
+const postgresRank = (config: PostgresTextSearch): string =>
+  `ts_rank_cd(to_tsvector('${config}', d.search_text), to_tsquery('${config}', @query))`;
+
+/**
+ * Where the snippet should centre: the first place the longest matching query word appears, as itself or in another
+ * form. Whole words only, because a short word such as "in" is part of almost any text.
+ */
+function firstMatchPosition(content: string, tokens: string[]): number {
+  let best = { length: 0, position: 0 };
+  for (const word of content.toLowerCase().matchAll(/[\p{L}\p{N}_]+/gu)) {
+    for (const token of tokens) {
+      if (token.length > best.length && (word[0] === token || looksLikeSameWord(word[0], token)))
+        best = { length: token.length, position: word.index };
+    }
+  }
+  return best.position;
+}
+
+function looksLikeSameWord(left: string, right: string): boolean {
+  const shorter = Math.min(left.length, right.length);
+  let shared = 0;
+  while (shared < shorter && left[shared] === right[shared]) shared += 1;
+  return shared >= 3 && shared >= shorter - 1;
+}
+
 export class MemoryRecallRepository {
   public constructor(private readonly db: DatabaseClient) {}
 
@@ -102,11 +131,11 @@ export class MemoryRecallRepository {
       const match =
         this.db.dialect === "sqlite"
           ? "memory_recall_fts MATCH @query"
-          : "to_tsvector('simple', d.search_text) @@ to_tsquery('simple', @query)";
+          : `(${postgresMatch("simple")} OR ${postgresMatch("english")})`;
       const score =
         this.db.dialect === "sqlite"
           ? "-bm25(memory_recall_fts)"
-          : "ts_rank_cd(to_tsvector('simple', d.search_text), to_tsquery('simple', @query))";
+          : `GREATEST(${postgresRank("simple")}, ${postgresRank("english")})`;
       const searchSql = `SELECT s.*, ${this.documentColumns(kind)} ${score} AS recall_score
         FROM memory_recall_documents d ${ftsJoin}
         JOIN ${definition.table} s ON s.${definition.id} = d.source_ref ${canonicalJoin}
@@ -542,9 +571,7 @@ export class MemoryRecallRepository {
                 ]),
               )
               .digest("hex");
-    const lower = content.toLowerCase();
-    const positions = tokens.map((token) => lower.indexOf(token)).filter((position) => position >= 0);
-    const offset = Math.max(0, (positions.length ? Math.min(...positions) : 0) - 160);
+    const offset = Math.max(0, firstMatchPosition(content, tokens) - 160);
     return {
       sourceType: kind,
       sourceRef: String(row[definition.id]),

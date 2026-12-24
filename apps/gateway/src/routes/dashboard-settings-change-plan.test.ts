@@ -6,9 +6,10 @@ import {
   PUBLIC_WEB_ADDRESS_NOT_URL,
   PUBLIC_WEB_ADDRESS_TOO_LONG,
   CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
+  DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   ValidationError,
 } from "@goatcitadel/contracts";
-import { settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
+import { assertGovernedOnlySettingsReachPlan, settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
 
 describe("settingsChangePlanRequest public web address", () => {
   it("maps a save to its own governed operation with the address tidied", () => {
@@ -131,6 +132,41 @@ describe("settingsChangePlanRequest feature switches", () => {
         flags: { voiceTalkLoopV1Enabled: false, desktopErrandsV1Enabled: true },
       },
     });
+  });
+
+  it.each([
+    [{ provider: "local", model: DEFAULT_MEMORY_EMBEDDING_MODEL_ID }, "local"],
+    [{ provider: "off" }, "off"],
+  ] as const)("features plus first run's memory search choice %j make one plan", (embeddings, memorySearch) => {
+    expect(
+      settingsChangePlanRequest({
+        expectedRevision: 3,
+        features: { voiceTalkLoopV1Enabled: false },
+        memory: { embeddings },
+      }),
+    ).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "feature_flags", flags: { voiceTalkLoopV1Enabled: false }, memorySearch },
+    });
+  });
+
+  it.each([
+    [
+      "a remote service",
+      { embeddings: { provider: "remote", url: "https://e.example/v1/embeddings", remoteOptIn: true } },
+    ],
+    ["another local model", { embeddings: { provider: "local", model: "bge-small-en-v1.5-q8_0" } }],
+    [
+      "an address",
+      { embeddings: { provider: "local", model: DEFAULT_MEMORY_EMBEDDING_MODEL_ID, url: "http://127.0.0.1:1" } },
+    ],
+    ["another memory setting", { enabled: true, embeddings: { provider: "off" } }],
+    ["no embeddings", { enabled: true }],
+  ] as const)("features plus %s make no plan, so the save is refused", (_name, memory) => {
+    const input = { expectedRevision: 3, features: { voiceTalkLoopV1Enabled: false }, memory };
+    expect(settingsChangePlanRequest(input)).toBeNull();
+    if ("embeddings" in memory)
+      expect(() => assertGovernedOnlySettingsReachPlan(input, null, true)).toThrow(/Change Plan/);
   });
 
   it("features patch with one flag still makes feature_flag", () => {

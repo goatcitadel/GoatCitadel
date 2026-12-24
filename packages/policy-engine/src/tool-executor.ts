@@ -788,7 +788,8 @@ function readChangePlanIntent(args: Record<string, unknown>): ChangePlanRequest 
   // Memory search embeddings can send memory text off the machine, so only the operator's Settings save may change them.
   if (
     args.intent.kind === "runtime_configuration" &&
-    args.intent.change.operation === "memory_embeddings_configuration"
+    (args.intent.change.operation === "memory_embeddings_configuration" ||
+      (args.intent.change.operation === "feature_flags" && args.intent.change.memorySearch !== undefined))
   ) {
     throw new Error("change.request cannot change memory search embeddings; the operator chooses them in Settings.");
   }
@@ -1660,17 +1661,18 @@ function windowsPackageManagerCli(manager: "npm" | "pnpm"): string {
   const systemModules = "C:\\Program Files\\nodejs\\node_modules";
   const globalCli = path.join(home, "AppData", "Roaming", "npm", "node_modules", entry);
   const machineCli = path.join(systemModules, entry);
-  const candidates = manager === "npm"
-    ? [bundled, machineCli, globalCli]
-    : [
-        globalCli,
-        bundled,
-        machineCli,
-        path.join(home, "AppData", "Local", "pnpm", "node_modules", entry),
-        path.join(home, "setup-pnpm", "node_modules", entry),
-        path.join(nodeDir, "node_modules", "corepack", "dist", "pnpm.js"),
-        path.join(systemModules, "corepack", "dist", "pnpm.js"),
-      ];
+  const candidates =
+    manager === "npm"
+      ? [bundled, machineCli, globalCli]
+      : [
+          globalCli,
+          bundled,
+          machineCli,
+          path.join(home, "AppData", "Local", "pnpm", "node_modules", entry),
+          path.join(home, "setup-pnpm", "node_modules", entry),
+          path.join(nodeDir, "node_modules", "corepack", "dist", "pnpm.js"),
+          path.join(systemModules, "corepack", "dist", "pnpm.js"),
+        ];
   // An absent CLI fails as a missing module, never as a shell fallback.
   return candidates.find((candidate) => existsSync(candidate)) ?? bundled;
 }

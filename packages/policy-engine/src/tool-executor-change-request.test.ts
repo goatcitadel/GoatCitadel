@@ -49,6 +49,15 @@ describe("tool executor - Change Plan request", () => {
       },
       /operator chooses them in Settings/i,
     ],
+    [
+      {
+        intent: {
+          kind: "runtime_configuration",
+          change: { operation: "feature_flags", flags: { voiceTalkLoopV1Enabled: true }, memorySearch: "local" },
+        },
+      },
+      /operator chooses them in Settings/i,
+    ],
   ] as const)("rejects unbounded or effect-bearing model arguments", async (args, message) => {
     const requestChangePlan: NonNullable<ToolExecutorRuntimeHooks["requestChangePlan"]> = vi.fn();
     await expect(

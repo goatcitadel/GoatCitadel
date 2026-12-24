@@ -75,6 +75,30 @@ export function memoryEmbeddingsConfigForSetupChoice(choice: MemoryEmbeddingsSet
   }
 }
 
+/**
+ * First run's memory search choice, the only one a `feature_flags` plan can carry: the default model on this computer,
+ * or word match. A service, address, key or other model needs its own plan from Settings › Memory.
+ */
+export const FIRST_RUN_MEMORY_SEARCH_CHOICES = ["local", "off"] as const;
+export type FirstRunMemorySearchChoice = (typeof FIRST_RUN_MEMORY_SEARCH_CHOICES)[number];
+
+export function isFirstRunMemorySearchChoice(value: unknown): value is FirstRunMemorySearchChoice {
+  return (FIRST_RUN_MEMORY_SEARCH_CHOICES as readonly unknown[]).includes(value);
+}
+
+export function firstRunMemorySearchConfig(choice: FirstRunMemorySearchChoice): MemoryEmbeddingsConfig {
+  return memoryEmbeddingsConfigForSetupChoice(choice === "local" ? "local_now" : "off");
+}
+
+/** The choice this exact configuration came from, or nothing when it says more than first run can. */
+export function firstRunMemorySearchChoice(config: MemoryEmbeddingsConfig): FirstRunMemorySearchChoice | undefined {
+  return FIRST_RUN_MEMORY_SEARCH_CHOICES.find((choice) => {
+    const expected = firstRunMemorySearchConfig(choice);
+    const keys = new Set([...Object.keys(config), ...Object.keys(expected)]) as Set<keyof MemoryEmbeddingsConfig>;
+    return [...keys].every((key) => config[key] === expected[key]);
+  });
+}
+
 export type MemoryMatchMode = "meaning" | "word_match_only";
 
 export type MemoryEmbeddingsFallbackReason =
@@ -139,6 +163,8 @@ export interface MemoryEmbeddingsStatus {
   dimensions?: number;
   reason?: MemoryEmbeddingsFallbackReason;
   server?: MemoryEmbeddingsServerStatus;
+  /** Whether llama.cpp is on this computer, so the local model could run. Reported whatever the provider is. */
+  localServerInstalled?: boolean;
   reindex: MemoryEmbeddingsReindexProgress;
 }
 

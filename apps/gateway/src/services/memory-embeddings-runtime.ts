@@ -1,12 +1,15 @@
 import {
+  DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   IDLE_MEMORY_EMBEDDINGS_REINDEX,
   MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY,
   MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED,
+  MEMORY_EMBEDDING_MODEL_DOWNLOADS,
   SemanticValidationError,
   ValidationError,
   isLoopbackEmbeddingsUrl,
   isMemoryEmbeddingsConfig,
   memoryEmbeddingsAllowlistRequired,
+  type FirstRunMemorySearchChoice,
   type LlamaCppEmbeddingConfig,
   type MemoryEmbeddingsConfig,
   type MemoryEmbeddingsFallbackReason,
@@ -535,6 +538,25 @@ export function matchesMemoryEmbeddingsChange(
   const keys = new Set([...Object.keys(left), ...Object.keys(right)]) as Set<keyof MemoryEmbeddingsConfig>;
   return [...keys].every((key) => left[key] === right[key]);
 }
+
+/** What first run's memory search choice adds to its features plan; nothing when the plan has no such choice. */
+export function describeFirstRunMemorySearch(
+  choice: FirstRunMemorySearchChoice | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly names: readonly string[]; readonly impact: string } {
+  if (!choice) return { names: [], impact: "" };
+  const overridden = hasEmbeddingEnvironment(env) ? ENVIRONMENT_OVERRIDE_NOTE : "";
+  const impact =
+    choice === "local"
+      ? ` Finding memories by meaning downloads a ${FIRST_RUN_MODEL_MEGABYTES} MB model that runs here; memory text stays on this computer.`
+      : " Memory search matches words.";
+  return { names: [`Find memories by meaning: ${choice === "local" ? "on" : "off"}`], impact: impact + overridden };
+}
+
+const FIRST_RUN_MODEL_MEGABYTES = Math.round(
+  (MEMORY_EMBEDDING_MODEL_DOWNLOADS.find((model) => model.id === DEFAULT_MEMORY_EMBEDDING_MODEL_ID)?.sizeBytes ?? 0) /
+    1_000_000,
+);
 
 const ENVIRONMENT_OVERRIDE_NOTE =
   " GOATCITADEL_EMBEDDINGS_* environment variables override this setting while they are set.";

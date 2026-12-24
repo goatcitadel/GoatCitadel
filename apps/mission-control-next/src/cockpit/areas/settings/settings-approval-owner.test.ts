@@ -193,6 +193,29 @@ describe("native Settings exact approval owner binding", () => {
     expect(settingsApprovalOwnerBinding(foreign, "first-run-features", "workspace-a")).toBeNull();
   });
 
+  it("binds first run's memory search choice, with features or alone, but never another memory search setting", () => {
+    const plan = fixture("first-run-features");
+    const bound = (change: Record<string, unknown>, resourceId: string) =>
+      settingsApprovalOwnerBinding(
+        {
+          ...plan,
+          request: { kind: "runtime_configuration", change },
+          target: { ...plan.target, resourceId },
+        } as ChangePlanRecord,
+        "first-run-features",
+        "workspace-a",
+      );
+    const alone = "memory_embeddings_configuration";
+    const features = { operation: "feature_flags", flags: { voiceTalkLoopV1Enabled: false }, memorySearch: "local" };
+    expect(bound(features, "feature_flags")).not.toBeNull();
+    expect(bound({ operation: alone, config: { provider: "off" } }, alone)).not.toBeNull();
+    const local = { provider: "local", model: "nomic-embed-text-v1.5-q8_0" };
+    expect(bound({ operation: alone, config: local }, alone)).not.toBeNull();
+    expect(bound({ operation: alone, config: { ...local, url: "http://127.0.0.1:1/embedding" } }, alone)).toBeNull();
+    const remote = { provider: "remote", url: "https://e.example/v1/embeddings", dimensions: 8, remoteOptIn: true };
+    expect(bound({ operation: alone, config: remote }, alone)).toBeNull();
+  });
+
   it.each(owners)("accepts %s's actual owner namespace and exact Inbox query selection", (owner) => {
     const plan = fixture(owner);
     const id = "approval /?# exact";

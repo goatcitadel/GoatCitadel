@@ -15,7 +15,9 @@ import { FirstRunAdvanced } from "./FirstRunAdvanced";
 import { FirstRunChecks } from "./FirstRunChecks";
 import { FirstRunFeatures, type FirstRunFeaturesChoice } from "./FirstRunFeatures";
 import { dismissFirstRunFeaturesCard } from "./FirstRunFeaturesCard";
+import { FirstRunModelDownload } from "./FirstRunModelDownload";
 import { FirstRunWebSearch } from "./FirstRunWebSearch";
+import { savedMemorySearchChoice } from "./use-first-run-features";
 import { McpDraftLeave } from "./McpDraftLeave";
 import { SetupStepBadge } from "./GuidedModelSteps";
 import { firstRunModelSummary, firstRunModelSummaryParts, firstRunSafetySummary } from "./first-run-summaries";
@@ -48,6 +50,7 @@ export function FirstRunArea() {
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
   const [tutorial, setTutorial] = useState<boolean>();
   const [retryTour, setRetryTour] = useState(false);
+  const [downloadMemoryModel, setDownloadMemoryModel] = useState(false);
   const startTutorial = () => {
     if (!openTutorial({ citadelId: activeCitadelId ?? "personal", workspaceId: activeWorkspaceId ?? "default" }))
       setRetryTour(true);
@@ -243,8 +246,9 @@ export function FirstRunArea() {
             ) : null}
             {step === "features" ? (
               <FirstRunFeatures
-                onDone={(choice) => {
+                onDone={(choice, followUp) => {
                   dismissFirstRunFeaturesCard();
+                  if (followUp?.downloadMemoryModel) setDownloadMemoryModel(true);
                   setup.reviewFeatures(choice);
                 }}
                 onOpen={go}
@@ -272,6 +276,11 @@ export function FirstRunArea() {
               </div>
             ) : null}
           </div>
+          <FirstRunModelDownload
+            active={savedMemorySearchChoice(approval.settings.data) === "local"}
+            start={downloadMemoryModel}
+            onOpen={go}
+          />
           <FirstRunChecks
             state={state}
             settings={approval.settings.isError ? undefined : approval.settings.data}

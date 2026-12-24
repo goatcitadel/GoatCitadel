@@ -56,7 +56,7 @@ vi.mock("./FirstRunDemo", () => ({
   FirstRunDemo: ({ workspaceId }: { workspaceId: string }) => <p>Local demo for {workspaceId}</p>,
 }));
 vi.mock("./FirstRunFeatures", () => ({
-  FirstRunFeatures: (props: { onDone: (choice: string) => void }) => (
+  FirstRunFeatures: (props: { onDone: (choice: string, followUp?: { downloadMemoryModel: true }) => void }) => (
     <section>
       <h2>Choose what's on</h2>
       <button type="button" onClick={() => props.onDone("skipped")}>
@@ -65,7 +65,17 @@ vi.mock("./FirstRunFeatures", () => ({
       <button type="button" onClick={() => props.onDone("applied")}>
         Apply choices
       </button>
+      <button type="button" onClick={() => props.onDone("applied", { downloadMemoryModel: true })}>
+        Apply with memory search
+      </button>
     </section>
+  ),
+}));
+vi.mock("./FirstRunModelDownload", () => ({
+  FirstRunModelDownload: (props: { active: boolean; start: boolean }) => (
+    <p>
+      Model download {props.active ? "active" : "idle"} {props.start ? "start" : "wait"}
+    </p>
   ),
 }));
 const { openTutorial } = vi.hoisted(() => ({ openTutorial: vi.fn(() => true) }));
@@ -300,6 +310,15 @@ describe("native first-run setup", () => {
     expect(button("Skip for now")).toBeUndefined();
     expect(button("Finish setup and open Chat").disabled).toBe(false);
     expect(stepButton("Choose what's on").textContent).toContain("Your choices are applied.");
+  });
+  it("keeps the memory search model download on screen after the features step", async () => {
+    await render();
+    expect(container.textContent).toContain("Model download idle wait");
+    await safety();
+    await click("Keep current rule");
+    await click("Apply with memory search");
+    expect(container.querySelector('[aria-current="step"]')?.textContent).toContain("Choose your safety settings");
+    expect(container.textContent).toContain("Model download idle start");
   });
   it("explains pending completion and prevents a duplicate Finish", async () => {
     await render();

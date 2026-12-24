@@ -213,6 +213,19 @@ export function formatMegabytes(bytes: number): string {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
+/** How often an open page reads the status again while a download, start or re-index is under way. */
+export const MEMORY_SEARCH_ACTIVE_POLL_MS = 2_000;
+
+export function memorySearchIsMoving(status: MemoryEmbeddingsStatus | undefined): boolean {
+  const download = status?.server?.download?.status;
+  return (
+    download === "queued" ||
+    download === "running" ||
+    status?.server?.state === "starting" ||
+    status?.reindex.state === "running"
+  );
+}
+
 export type MemorySearchPhase =
   | { kind: "downloading"; bytes: number; total: number; percent: number; jobId: string }
   | { kind: "checksum_failed" }
