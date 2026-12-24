@@ -168,3 +168,36 @@ it("shows it is reading again after Try again, not the old failure", async () =>
   await vi.waitFor(() => expect(sources().textContent).toContain("Reading sources…"));
   expect(sources().textContent).not.toContain("Could not load sources.");
 });
+it("says a later read failed instead of calling an empty library empty", async () => {
+  vi.mocked(fetchMemoryFiles).mockResolvedValue({ items: [] } as unknown as Awaited<
+    ReturnType<typeof fetchMemoryFiles>
+  >);
+  await render();
+  await vi.waitFor(() => expect(container.textContent).toContain("No knowledge yet"));
+  vi.mocked(fetchKnowledgeDocuments).mockRejectedValue(new Error("Gateway down"));
+  await act(async () => client.refetchQueries());
+  await vi.waitFor(() => expect(container.textContent).toContain("Could not load sources."));
+  expect(container.textContent).not.toContain("No knowledge yet");
+});
+it("opens External sources again when the address moves to another source", async () => {
+  vi.mocked(fetchMemoryFiles).mockResolvedValue({ items: [] } as unknown as Awaited<
+    ReturnType<typeof fetchMemoryFiles>
+  >);
+  const go = (sourceId: string) =>
+    act(async () => {
+      window.history.replaceState(null, "", `/library/knowledge?sourceId=${sourceId}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+  const fold = () => container.querySelector<HTMLDetailsElement>("#external-sources")!;
+  await go("b");
+  await render();
+  expect(fold().open).toBe(true);
+  await act(async () => {
+    fold().open = false;
+    fold().dispatchEvent(new Event("toggle"));
+  });
+  expect(fold().open).toBe(false);
+  await go("a");
+  expect(fold().open).toBe(true);
+  window.history.replaceState(null, "", "/");
+});

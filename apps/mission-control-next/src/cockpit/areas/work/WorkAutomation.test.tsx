@@ -2,7 +2,7 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { WorkAutomation } from "./WorkAutomation";
-import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
+import { __resetSessionDraftsForTests, useSessionDraft } from "../../../features/native-routes/library/session-drafts";
 import { __resetSessionViewStateForTests } from "../../../hooks/use-session-view-state";
 import {
   draftAutomationRecipe,
@@ -284,4 +284,42 @@ it("says once that a recipe creates no schedule, beside the button", async () =>
   await choose("Start blank");
   const text = JSON.stringify(renderer.toJSON());
   expect(text.split("It creates no schedule and runs nothing.")).toHaveLength(2);
+});
+
+it("opens a draft kept from Classic, which names no starting point, with its text", async () => {
+  await act(async () => renderer.unmount());
+  let keep!: (value: Record<string, string>) => void;
+  const kept = { trigger: "", frequency: "", successCriteria: "", constraints: "" };
+  function Classic() {
+    keep = useSessionDraft("ops:default:automation:designer", { taskDescription: "", ...kept }, undefined, {
+      label: "Automation Designer",
+    }).setValue as never;
+    return null;
+  }
+  await act(async () => {
+    renderer = create(<Classic />);
+  });
+  await act(async () => keep({ taskDescription: "Written in Classic", ...kept }));
+  await act(async () => renderer.unmount());
+  await act(async () => {
+    renderer = create(<WorkAutomation />);
+  });
+  expect(values()[0]).toBe("Written in Classic");
+  expect(choice("Start blank").props["aria-pressed"]).toBe(true);
+  // Emptying the text must not take the form away while the operator is still in it.
+  await act(async () => renderer.root.findAllByType("textarea")[0]!.props.onChange({ target: { value: "" } }));
+  expect(values()).toHaveLength(5);
+});
+
+it("drops an unanswered question once another starting point is taken", async () => {
+  await choose("Morning summary");
+  const original = values()[0]!;
+  const type = (value: string) =>
+    act(async () => renderer.root.findAllByType("textarea")[0]!.props.onChange({ target: { value } }));
+  await type("My own words");
+  await choose("Weekly review");
+  await type(original);
+  await choose("Watch a folder");
+  expect(values()[0]).toContain("Invoices folder");
+  expect(JSON.stringify(renderer.toJSON())).not.toContain("Replace your text with the example?");
 });

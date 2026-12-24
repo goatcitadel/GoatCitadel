@@ -29,6 +29,7 @@ export function WorkAutomationStart({
     if (asked) keep.current?.focus();
   }, [asked]);
   function take(next: AutomationStart) {
+    setAsked(undefined);
     onStart(next, automationStartText(next));
   }
   function answer(replace: boolean) {
@@ -36,7 +37,7 @@ export function WorkAutomationStart({
     const chosen = AUTOMATION_STARTS.findIndex((item) => item.id === (replace ? asked : start));
     region.current?.querySelectorAll<HTMLElement>("[aria-pressed]")[chosen]?.focus();
     if (replace && asked) take(asked);
-    setAsked(undefined);
+    else setAsked(undefined);
   }
   const question = asked === "blank" ? "Clear your text and start blank?" : "Replace your text with the example?";
   return (

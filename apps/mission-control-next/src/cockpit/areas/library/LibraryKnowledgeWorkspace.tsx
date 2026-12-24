@@ -52,7 +52,8 @@ function KnowledgeWorkspace({ workspaceId }: { workspaceId: string }) {
     staleTime: 0,
   });
   const documents = useKnowledgeDocuments(workspaceId);
-  const empty = documents.data?.items.length === 0 && files.data?.items.length === 0;
+  // A failed read keeps its last list, so only two successful reads can say there is nothing here.
+  const empty = documents.isSuccess && files.isSuccess && !documents.data.items.length && !files.data.items.length;
   useEffect(() => {
     if (toggled && !adding) addButton.current?.focus();
   }, [adding, toggled]);
@@ -131,14 +132,14 @@ function KnowledgeWorkspace({ workspaceId }: { workspaceId: string }) {
           id="external-sources"
           title="External sources"
           description="Bring in work from Codex or Claude."
-          linked={params.has("sourceId") || route.hash === "#external-sources"}
+          linked={params.get("sourceId") || route.hash === "#external-sources"}
         >
           <LibraryExternalSources workspaceId={workspaceId} />
         </LibraryKnowledgeFold>
         <LibraryKnowledgeFold
           title="Engineering learnings"
           description="Lessons saved from past work."
-          linked={params.has("learningId")}
+          linked={params.get("learningId")}
         >
           <LibraryEngineeringLearnings workspaceId={workspaceId} />
         </LibraryKnowledgeFold>

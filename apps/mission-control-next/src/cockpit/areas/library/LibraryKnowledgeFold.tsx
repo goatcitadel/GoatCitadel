@@ -4,7 +4,8 @@ import { DisclosureSummary } from "../../ui/DisclosureSummary";
 
 /**
  * A part of the Knowledge page that stays folded until it is asked for. Its content keeps its own life while folded,
- * so a review it holds can still open. `linked` opens it: an address or unfinished work that belongs to it.
+ * so a review it holds can still open. `linked` opens it: what an address leads to in it, or unfinished work. A new
+ * target opens it again, even after the operator closed it.
  */
 export function LibraryKnowledgeFold({
   id,
@@ -17,10 +18,10 @@ export function LibraryKnowledgeFold({
   id?: string;
   title: string;
   description: string;
-  linked?: boolean;
+  linked?: string | boolean | null;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(linked);
+  const [open, setOpen] = useState(Boolean(linked));
   useEffect(() => {
     if (linked) setOpen(true);
   }, [linked]);

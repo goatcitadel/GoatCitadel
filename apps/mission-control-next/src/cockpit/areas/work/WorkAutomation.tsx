@@ -31,7 +31,12 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { readCockpitLocation } from "../../app/cockpit-back-guard";
 import { presentExportValidation, presentImportCompatibility } from "./work-vocabulary";
-import { automationStartText, type AutomationStart, type AutomationText } from "./automation-examples";
+import {
+  automationStartText,
+  hasOwnAutomationText,
+  type AutomationStart,
+  type AutomationText,
+} from "./automation-examples";
 import { WorkAutomationStart } from "./WorkAutomationStart";
 import { WorkTriggers } from "./WorkTriggers";
 
@@ -68,7 +73,9 @@ function AutomationWorkspace({ workspaceId }: { workspaceId: string }) {
     undefined,
     { label: "Automation designer" },
   );
-  const draft = editor.value;
+  // Classic keeps the same draft without a starting point; text without one opens as a blank recipe.
+  const start: AutomationStart | "" = editor.value.start || (hasOwnAutomationText("", editor.value) ? "blank" : "");
+  const draft = { ...editor.value, start };
   const identity = JSON.stringify([base, workspaceId, draft]);
   const live = useRef(identity);
   live.current = identity;
@@ -183,7 +190,7 @@ function AutomationWorkspace({ workspaceId }: { workspaceId: string }) {
                       className={cockpitInputClass}
                       onChange={(event) => {
                         const value = event.target.value;
-                        editor.setValue((current) => ({ ...current, [id]: value }));
+                        editor.setValue((current) => ({ ...current, start, [id]: value }));
                         setMessage("");
                         setTaskMissing(false);
                       }}

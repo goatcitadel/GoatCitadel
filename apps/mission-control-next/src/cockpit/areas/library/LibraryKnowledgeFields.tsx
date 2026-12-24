@@ -24,7 +24,7 @@ export function KnowledgeConversationField({
       label="Conversation"
       help={
         none
-          ? "This workspace has no conversations yet. Start one in Chat first."
+          ? "This workspace has no active conversations. Start or restore one in Chat first."
           : "Its permissions decide what may be read."
       }
       error={error}
