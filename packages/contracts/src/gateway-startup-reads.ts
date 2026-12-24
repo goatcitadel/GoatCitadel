@@ -20,7 +20,7 @@ export interface StartupReadBatchResponse {
 const STATIC_READ_PATH =
   /^\/api\/v1\/(?:workspaces|settings|agents|llm\/(?:config|models)|onboarding\/state|observe\/health|chat\/(?:projects|sessions|messaging|tools\/approvals)|inbox|durable\/runs|agentic\/runs|change-plans|capabilities\/autonomy-grants)$/u;
 const RECORD_READ_PATH =
-  /^\/api\/v1\/(?:citadels\/[^/]+\/structure|approvals\/[^/]+|agentic\/runs\/[^/]+\/tree|chat\/sessions\/[^/]+\/(?:core-state|control|goal|external-source-attachments|delegations\/latest-explorer))$/u;
+  /^\/api\/v1\/(?:citadels\/[^/]+\/structure|approvals\/[^/]+|agentic\/runs\/[^/]+\/tree|chat\/sessions\/[^/]+\/(?:core-state|context-usage|control|goal|external-source-attachments|delegations\/latest-explorer))$/u;
 const READ_QUERY_KEYS = new Set([
   "surface",
   "boardId",

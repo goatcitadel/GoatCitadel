@@ -16,7 +16,7 @@ const serialized = (value) => JSON.stringify(value);
 // Intended API is an observer only: no transport, scheduler, response body or auth is supplied.
 test("records actual ordered packets and normalized direct fallback without merging dependency waves", () => {
   const c = collector();
-  const first = start(c, packet([workspacePath, "/api/v1/chat/sessions/synthetic-session-private/core-state"]), 10);
+  const first = start(c, packet([workspacePath, "/api/v1/chat/sessions/synthetic-session-private/core-state", "/api/v1/chat/sessions/synthetic-session-private/context-usage"]), 10);
   c.finish(first, { at: 40, status: 200 });
   const second = start(c, packet([workspacePath]), 45);
   const direct = start(c, "http://127.0.0.1:8787" + workspacePath, 46);
@@ -29,15 +29,16 @@ test("records actual ordered packets and normalized direct fallback without merg
     { ordinal: 2, kind: "batch", at: 45, completedAt: 70, status: 405 },
     { ordinal: 3, kind: "direct", at: 46, completedAt: 75, status: 200 },
   ]);
-  assert.equal(report.events[0].descriptors.length, 2);
+  assert.equal(report.events[0].descriptors.length, 3);
   assert.deepEqual(report.events[0].descriptors[0], report.events[1].descriptors[0]);
   assert.deepEqual(report.events[1].descriptors[0], report.events[2].descriptors[0]);
   assert.equal(report.events[0].descriptors[1].route, "/api/v1/chat/sessions/:session/core-state");
   assert.equal(report.events[0].descriptors[1].scope.sessionId, "session:fixture");
   assert.equal(report.events[0].descriptors[0].scope.workspaceId, "workspace:fixture");
   assert.deepEqual(report.events[0].descriptors[0].settings, { includeActivity: true, limit: 200, mode: "chat", scope: "all" });
-  assert.equal(report.counts.observedDescriptors, 4);
-  assert.equal(report.counts.retainedDescriptors, 4);
+  assert.equal(report.events[0].descriptors[2].route, "/api/v1/chat/sessions/:session/context-usage");
+  assert.equal(report.counts.observedDescriptors, 5);
+  assert.equal(report.counts.retainedDescriptors, 5);
 });
 
 test("distinguishes overlapping repeated descriptors from repetition after completion", () => {
