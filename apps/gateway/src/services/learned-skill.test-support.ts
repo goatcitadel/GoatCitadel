@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import type { LearningReviewSource } from "@goatcitadel/contracts";
+import type { CandidateSkillVersionRecord, LearningReviewSource } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, type Storage } from "@goatcitadel/storage";
 import { vi } from "vitest";
 import { BackgroundSkillDraftService } from "./background-skill-draft-service.js";
@@ -55,18 +55,24 @@ export function draftMarkdown(input: { frontmatter?: string[]; name?: string } =
   ].join("\n");
 }
 
-/** Two turns, the second following the first, or replacing it when the first was retried or edited. */
-export async function backgroundDraft(markdown = draftMarkdown(), options: { firstTurnReplaced?: boolean } = {}) {
-  const f = await open();
+/** Two finished turns, frozen for review. */
+function reviewedTurns(
+  f: Pick<Awaited<ReturnType<typeof open>>, "storage">,
+  {
+    sessionId,
+    idPrefix = "",
+    firstTurnReplaced,
+  }: { sessionId: string; idPrefix?: string; firstTurnReplaced?: boolean },
+) {
   const source = (index: number): LearningReviewSource => ({
     workspaceId: "default",
-    sessionId: "chat",
+    sessionId,
     sessionIncarnationId: "incarnation",
     controllerGeneration: 1,
-    parentRunId: `parent-${index}`,
-    postCommitGenerationId: `generation-${index}`,
-    sourceTurnId: `turn-${index}`,
-    effectExecutionId: `effect-${index}`,
+    parentRunId: `${idPrefix}parent-${index}`,
+    postCommitGenerationId: `${idPrefix}generation-${index}`,
+    sourceTurnId: `${idPrefix}turn-${index}`,
+    effectExecutionId: `${idPrefix}effect-${index}`,
     sourceHash: "a".repeat(64),
   });
   const sources = [source(1), source(2)];
@@ -87,8 +93,10 @@ export async function backgroundDraft(markdown = draftMarkdown(), options: { fir
   for (const { sourceTurnId } of sources)
     f.storage.chatTurnTraces.create({
       turnId: sourceTurnId,
-      sessionId: "chat",
-      ...(sourceTurnId === "turn-2" && !options.firstTurnReplaced ? { parentTurnId: "turn-1" } : {}),
+      sessionId,
+      ...(sourceTurnId === sources[1]!.sourceTurnId && !firstTurnReplaced
+        ? { parentTurnId: sources[0]!.sourceTurnId }
+        : {}),
       userMessageId: `user-${sourceTurnId}`,
       assistantMessageId: `assistant-${sourceTurnId}`,
       status: "completed",
@@ -105,8 +113,15 @@ export async function backgroundDraft(markdown = draftMarkdown(), options: { fir
     userText: "Review this document",
     assistantText: "Compared the requirements.",
   }));
+  return { jobId: queued!.jobId, sources, eligible };
+}
+
+/** Two turns, the second following the first, or replacing it when the first was retried or edited. */
+export async function backgroundDraft(markdown = draftMarkdown(), options: { firstTurnReplaced?: boolean } = {}) {
+  const f = await open();
+  const { jobId, sources, eligible } = reviewedTurns(f, { sessionId: "chat", ...options });
   const draft = await new BackgroundSkillDraftService(f.deps).proposeBackgroundSkillDraft({
-    jobId: queued!.jobId,
+    jobId,
     workspaceId: "default",
     sessionId: "chat",
     sources,
@@ -118,6 +133,36 @@ export async function backgroundDraft(markdown = draftMarkdown(), options: { fir
     proposalId: draft.proposalId,
     eligible,
   };
+}
+
+export const IMPROVEMENT_REASON = "You asked for totals first, so it now starts with them.";
+
+/** Stages an improvement to the version in use, from two later turns in another chat. */
+export async function stageImprovement(
+  f: Pick<Awaited<ReturnType<typeof open>>, "storage" | "deps" | "root"> & { version: CandidateSkillVersionRecord },
+  options: { sessionId?: string; change?: (markdown: string) => string; baseVersionId?: string } = {},
+) {
+  const { sessionId = "chat-2" } = options;
+  const change =
+    options.change ??
+    ((markdown: string) => markdown.replace("## Instructions\n\n", "## Instructions\n\nStart with the totals.\n\n"));
+  const versions = f.storage.candidateSkillVersions.listByCandidateId(f.version.candidateId, 50);
+  const base = versions.find((item) => ["approved", "trusted"].includes(item.lifecycleState)) ?? f.version;
+  const markdown = await fs.readFile(path.join(f.root, base.instructionArtifact.relPath), "utf8");
+  const { jobId, sources } = reviewedTurns(f, { sessionId, idPrefix: `${sessionId}-` });
+  const draft = await new BackgroundSkillDraftService(f.deps).proposeSkillImprovement({
+    jobId,
+    workspaceId: "default",
+    sessionId,
+    sources,
+    markdown: change(markdown),
+    improves: {
+      candidateId: f.version.candidateId,
+      versionId: options.baseVersionId ?? base.versionId,
+      reason: IMPROVEMENT_REASON,
+    },
+  });
+  return draft && { ...draft, version: f.storage.candidateSkillVersions.get(draft.versionId) };
 }
 
 const CORRECTION = "Release review: Always run the focused test suite before publishing changes.";

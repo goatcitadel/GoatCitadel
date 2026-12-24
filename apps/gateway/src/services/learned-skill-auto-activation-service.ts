@@ -5,7 +5,11 @@ import {
 } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { CapabilitySystemService } from "./capability-system-service.js";
-import type { LearnedSkillActivation, LearnedSkillAskReason } from "./learned-skill-copy.js";
+import type {
+  LearnedSkillActivation,
+  LearnedSkillAskReason,
+  LearnedSkillImprovementAskReason,
+} from "./learned-skill-copy.js";
 import { candidateRuntimeSkillId } from "./candidate-runtime-skills.js";
 import {
   findSwitchOn,
@@ -13,6 +17,8 @@ import {
   isRepeatedRequest,
   isSwitchedOn,
   LEARNED_SKILL_ACTOR_ID,
+  listCandidateSwitches,
+  wasSwitchedOnAutomatically,
 } from "./learned-skill-lifecycle.js";
 import { assessLearnedSkill, type LearnedSkillAssessmentDeps } from "./learned-skill-assessment.js";
 
@@ -27,6 +33,15 @@ const MAX_REMEMBERED_REFUSALS = 500;
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const UNUSED_ARCHIVE_MS = 30 * DAY_MS;
 const ARCHIVE_SCAN_LIMIT = 500;
+const SWITCH_SCAN_LIMIT = 500;
+/** What a chat contained can't change back. Settings and the version in use can, so those are read each time. */
+const CHANGEABLE_REASONS: ReadonlySet<LearnedSkillAskReason> = new Set([
+  "setting_off",
+  "remote_hardened",
+  "yours_in_use",
+  "undone_before",
+  "not_in_use",
+]);
 
 export interface LearnedSkillAutoActivationDeps extends LearnedSkillAssessmentDeps {
   storage: LearnedSkillAssessmentDeps["storage"] &
@@ -77,8 +92,8 @@ export class LearnedSkillAutoActivationService {
       const known = this.refusals.get(version.versionId);
       if (known) return known;
       const reason = await this.refusal(version);
-      // Settings can change back. What a chat contained can't, so Chat need not read it all again on every refresh.
-      if (reason && reason !== "setting_off" && reason !== "remote_hardened") {
+      // Chat need not read it all again on every refresh.
+      if (reason && !CHANGEABLE_REASONS.has(reason)) {
         if (this.refusals.size >= MAX_REMEMBERED_REFUSALS) this.refusals.clear();
         this.refusals.set(version.versionId, reason);
       }
@@ -169,7 +184,7 @@ export class LearnedSkillAutoActivationService {
           continue;
         try {
           const switchedOn = await findSwitchOn(storage, version);
-          if (switchedOn?.actorId !== LEARNED_SKILL_ACTOR_ID) continue;
+          if (!switchedOn || !(await wasSwitchedOnAutomatically(storage, version))) continue;
           const seen = [switchedOn.occurredAt, lastUsedAt, turnUses.get(skillId)].flatMap((time) => time ?? []);
           const idleSince = Math.max(...seen.map((time) => Date.parse(time)));
           if (now.getTime() - idleSince < UNUSED_ARCHIVE_MS) continue;
@@ -247,7 +262,26 @@ export class LearnedSkillAutoActivationService {
     const { assessment, envelope, origin } = await assessLearnedSkill(this.deps, version);
     const floor = canAutoActivateLearnedSkill(version, assessment, envelope, origin);
     // Reading the chats takes a while; the operator may have switched this off meanwhile.
-    return floor.ok ? await this.closedGate() : floor.reason;
+    if (!floor.ok) return floor.reason;
+    return (await this.improvementRefusal(version)) ?? (await this.closedGate());
+  }
+
+  /** An improvement replaces only a version GoatCitadel switched on itself, and only while the operator never objected. */
+  private async improvementRefusal(
+    version: CandidateSkillVersionRecord,
+  ): Promise<LearnedSkillImprovementAskReason | undefined> {
+    if (!version.supersedesVersionId) return undefined;
+    const { storage } = this.deps;
+    const base = await storage.candidateSkillVersions.find(version.supersedesVersionId);
+    if (!base || !isSwitchedOn(base)) return "not_in_use";
+    if (!(await wasSwitchedOnAutomatically(storage, base))) return "yours_in_use";
+    const switches = await listCandidateSwitches(storage, version.candidateId, SWITCH_SCAN_LIMIT);
+    const undone = switches.some(
+      ({ operation, actorId }) =>
+        (operation === "candidate_revoked" || operation === "candidate_rolled_back") &&
+        actorId !== LEARNED_SKILL_ACTOR_ID,
+    );
+    return undone ? "undone_before" : undefined;
   }
 
   private async closedGate(): Promise<"setting_off" | "remote_hardened" | undefined> {

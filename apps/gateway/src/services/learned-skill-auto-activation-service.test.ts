@@ -4,7 +4,12 @@ import { findSwitchOn, LEARNED_SKILL_ACTOR_ID } from "./learned-skill-lifecycle.
 import { readLearnedSkillChatProvenance } from "./learned-skill-chat-provenance.js";
 import { candidateRuntimeSkillId } from "./candidate-runtime-skills.js";
 import { activationFor, type LearnedSkillFixture as Fixture } from "./learned-skill-activation.test-support.js";
-import { backgroundDraft, cleanupLearnedSkillFixtures, learnedCorrection } from "./learned-skill.test-support.js";
+import {
+  backgroundDraft,
+  cleanupLearnedSkillFixtures,
+  learnedCorrection,
+  stageImprovement,
+} from "./learned-skill.test-support.js";
 import { MIGRATED_STORAGE_WARMUP_TIMEOUT_MS, warmMigratedStorage } from "./migrated-storage.test-support.js";
 
 vi.mock("./learned-skill-chat-provenance.js", async (importOriginal) => ({
@@ -172,6 +177,84 @@ describe("switching on a learned skill", () => {
     expect(a.revision()).toBeGreaterThan(before);
     expect(await a.create().activate(f.version.candidateId)).toEqual({ status: "asks", reason: "decided" });
     expect(a.state()).toBe("candidate");
+  });
+});
+
+describe("switching on an improvement", () => {
+  async function improved(start: "automatic" | "operator" = "automatic") {
+    const f = await backgroundDraft();
+    const a = activationFor(f);
+    const { candidateId, versionId } = f.version;
+    const approve = async (
+      ask: Promise<{ pendingApproval: { approvalId: string } | null }>,
+      resolvedBy = "operator-1",
+    ) => {
+      const { pendingApproval } = await ask;
+      await a.resolveApproval(pendingApproval!.approvalId, { decision: "approve", resolvedBy });
+    };
+    if (start === "automatic") await a.service.activate(candidateId);
+    else await approve(a.capabilities.promoteCandidate(candidateId, a.revision(), versionId, "operator-1"));
+    const improvement = (await stageImprovement(f))!.version;
+    const stateOf = (id: string) => f.storage.candidateSkillVersions.get(id).lifecycleState;
+    return { ...f, ...a, a, approve, improvement, stateOf };
+  }
+
+  it("replaces a version that switched on by itself, and keeps that version", async () => {
+    const f = await improved();
+    expect(await f.service.activate(f.version.candidateId)).toEqual({ status: "switched_on" });
+    expect(f.stateOf(f.improvement.versionId)).toBe("approved");
+    expect(f.stateOf(f.version.versionId)).toBe("deprecated");
+  });
+
+  it("asks when the operator switched on the version in use", async () => {
+    const f = await improved("operator");
+    expect(await f.service.activate(f.version.candidateId)).toEqual({ status: "asks", reason: "yours_in_use" });
+    expect(await f.service.whyOff(f.improvement)).toBe("yours_in_use");
+    expect(f.stateOf(f.version.versionId)).toBe("approved");
+  });
+
+  it("asks after an earlier improvement was undone", async () => {
+    const f = await improved();
+    await f.service.activate(f.version.candidateId);
+    await f.approve(
+      f.capabilities.rollbackCandidate(f.version.candidateId, f.version.versionId, f.revision(), "operator-1"),
+    );
+    expect(f.state()).toBe("approved");
+    const next = (await stageImprovement(f, {
+      sessionId: "chat-3",
+      change: (markdown) => markdown.replace("Record discrepancies", "Record discrepancies by section"),
+    }))!.version;
+    expect(await f.service.activate(f.version.candidateId)).toEqual({ status: "asks", reason: "undone_before" });
+    expect(f.stateOf(next.versionId)).toBe("candidate");
+  });
+
+  it("switches nothing on once the operator has switched the skill off", async () => {
+    const f = await improved();
+    await f.approve(
+      f.capabilities.revokeCandidate(f.version.candidateId, f.revision(), f.version.versionId, "operator-1"),
+    );
+    expect(await f.service.activate(f.version.candidateId)).toEqual({ status: "asks", reason: "not_in_use" });
+    expect(f.stateOf(f.improvement.versionId)).toBe("candidate");
+  });
+
+  it("asks when the setting is off or the chat had outside content", async () => {
+    const f = await improved();
+    f.settings.enabled = false;
+    expect(await f.service.activate(f.version.candidateId)).toEqual({ status: "asks", reason: "setting_off" });
+    f.settings.enabled = true;
+    readChat.mockResolvedValue({ ...SAFE_CHAT, outsideContent: true });
+    expect(await f.service.activate(f.version.candidateId)).toEqual({ status: "asks", reason: "outside_content" });
+  });
+
+  it("still archives an unused skill after Undo, 30 days from the Undo", async () => {
+    const f = await improved();
+    await f.service.activate(f.version.candidateId);
+    await f.approve(
+      f.capabilities.rollbackCandidate(f.version.candidateId, f.version.versionId, f.revision(), "operator-1"),
+    );
+    const later = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1_000);
+    expect(await f.service.archiveUnused(later(29))).toEqual([]);
+    expect(await f.service.archiveUnused(later(31))).toEqual([f.version.candidateId]);
   });
 });
 

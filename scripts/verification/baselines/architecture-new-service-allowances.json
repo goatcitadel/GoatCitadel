@@ -2945,10 +2945,10 @@
     {
       "path": "apps/gateway/src/services/background-learning-queue-service.ts",
       "planStep": "C0",
-      "reason": "Fences learning jobs, verifies source and attempt ownership, accounts for budgets, and publishes committed outcomes.",
+      "reason": "Fences learning jobs, verifies source and attempt ownership, accounts for budgets, and publishes committed outcomes. Improving a learned skill (operator-approved adoption list, item 15) adds one read of the learned skills the reviewed turns used.",
       "evidence": "Operator-approved November 20 parity scope and verify:architecture:metrics measurement.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 53
+      "maxDependencyMemberAccesses": 54
     },
     {
       "path": "apps/gateway/src/services/background-learning-readiness.ts",
@@ -3025,10 +3025,10 @@
     {
       "path": "apps/gateway/src/services/chat-learning-skill-manifest.ts",
       "planStep": "C0",
-      "reason": "Keeps exact admitted skill content and source hashes with the model request.",
+      "reason": "Keeps exact admitted skill content and source hashes with the model request. Improving a learned skill (item 15) shares its read of the skills an accepted message loads.",
       "evidence": "Operator-approved November 20 parity scope and verify:architecture:metrics measurement.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 6
+      "maxDependencyMemberAccesses": 8
     },
     {
       "path": "apps/gateway/src/services/durable-learning-review-workflow.ts",
@@ -3089,10 +3089,10 @@
     {
       "path": "apps/gateway/src/services/gateway/background-learning-queue-runtime.ts",
       "planStep": "C0",
-      "reason": "Wires provider and budget checks, canonical proposal writers and post-commit notifications. F5 adds one call that checks committed skill drafts for activation.",
+      "reason": "Wires provider and budget checks, canonical proposal writers and post-commit notifications. F5 adds one call that checks committed skill drafts for activation. Improving a learned skill (operator-approved adoption list, item 15) wires that read and the writer of an improvement.",
       "evidence": "Operator-approved November 20 parity scope and verify:architecture:metrics measurement.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 18
+      "maxDependencyMemberAccesses": 20
     },
     {
       "path": "apps/gateway/src/services/gateway/cron-agent-workspace-scope.ts",
@@ -3529,26 +3529,26 @@
     {
       "path": "apps/gateway/src/services/learned-skill-auto-activation-service.ts",
       "planStep": "C0",
-      "reason": "F5 switches checked learned skills on through the existing candidate approval, recovers after a restart and archives unused ones.",
+      "reason": "F5 switches checked learned skills on through the existing candidate approval, recovers after a restart and archives unused ones. Improving a learned skill (operator-approved adoption list, item 15) adds one lookup of the version an improvement replaces.",
       "evidence": "learned-skill-auto-activation-service.test.ts and learned-skills.integration.test.ts cover the floor, races, declined skills, recovery and archiving.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 17
+      "maxDependencyMemberAccesses": 18
     },
     {
       "path": "apps/gateway/src/services/learned-skill-chat-service.ts",
       "planStep": "C0",
-      "reason": "F5 lists a chat's learned skills and applies Undo and Switch on through the existing candidate approval.",
+      "reason": "F5 lists a chat's learned skills and applies Undo and Switch on through the existing candidate approval. Improving a learned skill (operator-approved adoption list, item 15) adds the lookups Undo needs to put the version before back.",
       "evidence": "learned-skill-chat-service.test.ts, chat.learned-skills.test.ts and learned-skills.integration.test.ts cover scope, repeats and conflicts.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 16
+      "maxDependencyMemberAccesses": 19
     },
     {
       "path": "apps/gateway/src/services/learned-skill-lifecycle.ts",
       "planStep": "C0",
-      "reason": "F5 keeps learned-skill provenance in one owner. The repository provides bounded candidate history and an exact latest switch-on lookup for one version.",
+      "reason": "F5 keeps learned-skill provenance in one owner. The repository provides bounded candidate history and an exact latest switch-on lookup for one version. Improving a learned skill (item 15) adds the approval of the version Undo puts back, and how far an improvement reaches.",
       "evidence": "learned-skill-auto-activation-service.test.ts covers long histories on SQLite. journey-producer-schema-parity.test.ts covers the version lookup on live PostgreSQL. candidate-skill-catalog-service.test.ts covers missing provenance.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 2
+      "maxDependencyMemberAccesses": 3
     },
     {
       "path": "apps/gateway/src/services/workspace-turn-skills.ts",
@@ -3587,6 +3587,30 @@
       "planStep": "C0",
       "reason": "Pure lookup of what a subscription's model costs on the matching public API, used to size automatic learning calls that send no bill.",
       "evidence": "automatic-background-budget.test.ts and background-learning-readiness.test.ts cover ChatGPT, Claude and Claude Code CLI sign-ins, unlisted models and settlement.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/improvable-learned-skills.ts",
+      "planStep": "C0",
+      "reason": "Finds the learned skills that reviewed turns used and that a review may improve.",
+      "evidence": "improvable-learned-skills.test.ts and learned-skills.integration.test.ts cover how a skill was used, scope, edited files and waiting improvements.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 12
+    },
+    {
+      "path": "apps/gateway/src/services/learned-skill-improvement.ts",
+      "planStep": "C0",
+      "reason": "Pure text edits, limits and change list for an improved learned skill.",
+      "evidence": "learned-skill-improvement.test.ts covers exact edits, refused changes and the change list.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/skill-improvement-review.ts",
+      "planStep": "C0",
+      "reason": "Pure prompt and reply parsing for improving a learned skill in the background review.",
+      "evidence": "background-review-service.test.ts covers the prompt and unusable replies.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
     }

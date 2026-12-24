@@ -15,6 +15,7 @@ import {
   type BackgroundReviewSkillSuggestion,
 } from "./background-review-service.js";
 import { isDurableWorkflowTimeout } from "./durable-control-error.js";
+import type { ImprovableSkill } from "./learned-skill-improvement.js";
 import { fitLearningTurn } from "./learning-turn-text.js";
 
 /** The most source text one review sends, labels included. */
@@ -42,7 +43,10 @@ export interface BackgroundLearningQueueDeps {
     stage: "memory" | "skill";
     userText: string;
     assistantText: string;
+    improvable?: readonly ImprovableSkill[];
   }): Promise<LearningDispatchBudget | undefined>;
+  /** Learned skills these turns used, which the skill review may improve. Never throws. */
+  readImprovableSkills?(input: { workspaceId: string; sources: LearningReviewSource[] }): Promise<ImprovableSkill[]>;
   /** Storage/config-only fence used inside the parent's enqueue transaction. */
   admitQueueWrite?(input: {
     workspaceId: string;
@@ -284,7 +288,14 @@ export class BackgroundLearningQueueService {
           return outcome(job, "deferred", "learning_not_ready");
         const operationRoot = `learning:${job.jobId}:batch:${from}:${through}:dispatch:${job.dispatchGeneration + 1}`;
         const operationId = buildBackgroundReviewOperationId(utilityKind, "", { operationId: operationRoot });
-        const budget = await this.deps.estimateBudget({ stage, userText, assistantText });
+        const improvable =
+          stage === "skill"
+            ? await this.deps.readImprovableSkills?.({
+                workspaceId: job.workspaceId,
+                sources: packets.map((packet) => packet.source),
+              })
+            : undefined;
+        const budget = await this.deps.estimateBudget({ stage, userText, assistantText, improvable });
         if (!budget) return outcome(job, "deferred", "pricing_unavailable");
         const admitted = await this.deps.storage.backgroundLearningJobs.beginDispatch(
           job.jobId,
@@ -333,6 +344,7 @@ export class BackgroundLearningQueueService {
                     assistantText,
                     combined,
                     lineage,
+                    improvable,
                   ),
                 };
         } catch (error) {

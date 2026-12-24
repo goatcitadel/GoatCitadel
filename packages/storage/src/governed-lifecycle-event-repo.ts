@@ -52,6 +52,7 @@ export class GovernedLifecycleEventRepository {
   private readonly getByIdempotencyKeyStmt;
   private readonly listByTargetStmt;
   private readonly latestCandidateSwitchOnStmt;
+  private readonly latestCandidatePromotionStmt;
   private readonly journeyEvents: GovernanceJourneyEventRepository;
 
   public constructor(private readonly db: DatabaseClient) {
@@ -77,6 +78,14 @@ export class GovernedLifecycleEventRepository {
       WHERE domain = @domain AND target_kind = @targetKind AND target_id = @targetId
       ORDER BY recorded_at DESC, event_id DESC
       LIMIT @limit
+    `);
+    this.latestCandidatePromotionStmt = db.prepare(`
+      SELECT * FROM governed_lifecycle_events
+      WHERE domain = 'capability_state' AND target_kind = 'capability_candidate'
+        AND target_id = @candidateId AND source_id = @versionId
+        AND operation = 'candidate_promoted'
+      ORDER BY recorded_at DESC, event_id DESC
+      LIMIT 1
     `);
     this.latestCandidateSwitchOnStmt = db.prepare(`
       SELECT * FROM governed_lifecycle_events
@@ -178,6 +187,19 @@ export class GovernedLifecycleEventRepository {
     assertCanonicalIdentity(candidateId, "candidate ID", 256);
     assertCanonicalIdentity(versionId, "version ID", 256);
     const row = this.latestCandidateSwitchOnStmt.get({ candidateId, versionId }) as
+      | GovernedLifecycleEventRow
+      | undefined;
+    return row ? mapRow(row) : undefined;
+  }
+
+  /** The latest approval of this exact version. Going back to it from a later version is not one. */
+  public findLatestCandidatePromotion(
+    candidateId: string,
+    versionId: string,
+  ): GovernedLifecycleEventRecord | undefined {
+    assertCanonicalIdentity(candidateId, "candidate ID", 256);
+    assertCanonicalIdentity(versionId, "version ID", 256);
+    const row = this.latestCandidatePromotionStmt.get({ candidateId, versionId }) as
       | GovernedLifecycleEventRow
       | undefined;
     return row ? mapRow(row) : undefined;

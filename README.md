@@ -170,7 +170,7 @@ These screenshots use the same October 2026 demo as the Chat example. Some label
 
 - **Connectors** link services to the Gateway. Open **Capabilities › Connectors › Advanced setup** for web search, integrations, and Model Context Protocol (MCP) servers. Local `stdio` and supported remote connections go through the Gateway's policy and approval checks. Remote calls also require an allowed destination and supported authentication.
 - **Tools** are actions the model can request. Switching a group off applies across the installation. Turning it back on leaves other restrictions in place.
-- **Skills** are instructions stored in `SKILL.md` files. Review installed skills or browse **Discover**. Eligible skills learned from private chats can switch on automatically after safety checks. Chat offers **Undo**, and you can disable automatic activation.
+- **Skills** are instructions stored in `SKILL.md` files. Review installed skills or browse **Discover**. Eligible skills learned from private chats can switch on automatically after safety checks. Chat offers **Undo**, and you can disable automatic activation. Later chats that use a learned skill can improve it; **Undo** brings the version before back.
 - **Plugins** bundle skills, connectors, tool restrictions, observe-only hooks, and prompt packs. Plugins run no code themselves. Review the proposed changes and the **Built in** or **Unverified** label before installing. Experimental Claude Code import accepts only skills and remote connectors that match shipped templates. See the [plugin and SDK contract](./docs/PLUGIN_SDK_CONTRACT.md).
 
 ## What is a Citadel?
