@@ -297,8 +297,8 @@ export async function runCockpitInboxViewedProof({ context, browser, stack, cita
           assert.notEqual(changedItem.version, item.version);
           assert.notEqual(changedItem.summary, item.summary);
           assert.deepEqual(changed.counts, before.counts);
-          await page.getByRole("button", { name: "Refresh", exact: true }).click();
-          await row.waitFor();
+          // The Inbox updates itself, so it offers no Refresh here: the new version arrives with its 30-second read.
+          await row.waitFor({ timeout: 45_000 });
           await row.getByText(changedItem.summary, { exact: true }).waitFor();
           assert.ok((await updates.innerText()).includes("0 read from shown notices"));
           assert.equal(await nav.getByRole("link", { name: /^Inbox/u }).innerText(), navCount);

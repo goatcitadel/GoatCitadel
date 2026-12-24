@@ -128,6 +128,24 @@ describe("Capabilities › Connectors › Advanced setup", () => {
     expect(active()).toBe("MCP servers");
   });
 
+  it("keeps its section tabs on a phone, where its header has no picker for them", async () => {
+    const media = vi.spyOn(window, "matchMedia").mockImplementation(
+      (query) =>
+        ({
+          matches: query.includes("width < 640"),
+          addEventListener: () => undefined,
+          removeEventListener: () => undefined,
+        }) as unknown as MediaQueryList,
+    );
+    try {
+      await render("/capabilities/connectors/advanced?shell=cockpit");
+      expect(tab("Web & Search")).toBeDefined();
+      expect(active()).toBe("MCP servers");
+    } finally {
+      media.mockRestore();
+    }
+  });
+
   it.each([
     ["#web-search", "Web & Search", "Web & Search owner"],
     ["#integration-connections", "Integrations", "Integration owner workspace-a"],

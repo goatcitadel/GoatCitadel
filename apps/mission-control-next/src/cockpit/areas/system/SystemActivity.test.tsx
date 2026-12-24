@@ -3,6 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider, type Query } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { ACTIVITY_FALLBACK_MS } from "../../data/activity-feed";
 import { queryKeys } from "../../data/query-keys";
 import { appendRetainedActivity } from "../../data/activity-feed";
@@ -41,6 +45,8 @@ const signal = (id: string, kind: string, at: string, extra: Record<string, unkn
 });
 
 beforeEach(() => {
+  // Live updates are lost, so the page offers its Refresh.
+  publishEventStreamStatus({ state: "error", reconnectAttempts: 1 });
   prefs.workspace = "workspace-a";
   window.sessionStorage.clear();
   api.fetchRealtimeEvents.mockReset().mockResolvedValue({ items: [] });
@@ -50,6 +56,7 @@ beforeEach(() => {
   root = createRoot(container);
 });
 afterEach(() => {
+  resetEventStreamStatus();
   act(() => root.unmount());
   container.remove();
   client.clear();

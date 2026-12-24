@@ -1,3 +1,5 @@
+import { ArrowLeft } from "lucide-react";
+import { HeaderActionLabel } from "../../../ui/HeaderAction";
 import type { ReactNode } from "react";
 import { AreaHeader } from "../../../ui/AreaHeader";
 import { AREA_COLUMN } from "../../../ui/area-layout";
@@ -24,7 +26,7 @@ export function SetupFrame({
         description={description}
         actions={
           <NativeOwnerLink href={back.href} scope={workspaceId} className="text-sm">
-            {back.label}
+            <HeaderActionLabel icon={ArrowLeft} label={back.label} />
           </NativeOwnerLink>
         }
       />

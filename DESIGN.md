@@ -38,7 +38,7 @@ Both themes are first-class. Contrast: body and placeholder text at least 4.5:1,
 ## Type
 
 - Geist Variable for interface text; Hanken Grotesk Variable (`font-display`) for page titles and the section headings that settings pages already use it for, never for body copy; the system monospace for code, IDs, hashes, and receipts, never as a costume for "technical".
-- Seven sizes: `xs` 12/16 metadata, `sm` 13/18 dense UI, `base` 14/20 default UI, `md` 16/24 chat prose, `lg` 20/28 section titles, `xl` 24/32 page titles, `2xl` 32/40 empty-state heroes. Use the `--text-*` tokens; no hard-coded sizes.
+- Seven sizes: `xs` 12/16 metadata, `sm` 13/18 dense UI, `base` 14/20 default UI, `md` 16/24 chat prose, `lg` 20/28 section titles, `xl` 24/32 page titles (Chat's one-row header uses `lg`), `2xl` 32/40 empty-state heroes. Use the `--text-*` tokens; no hard-coded sizes.
 - Sentence case everywhere. No all-caps labels. Headings carry their own weight: no kicker or eyebrow label above a heading, anywhere in the cockpit.
 
 ## Space, shape, depth, motion
@@ -99,7 +99,7 @@ Start from the cockpit primitives in `apps/mission-control-next/src/cockpit/ui` 
 
 Every page in Inbox, Work, Capabilities, Library, System and Settings has the same shape, in one centred column (`AREA_COLUMN`, `max-w-5xl`):
 
-1. `AreaHeader`: the h1 (the view's name), a short description (two lines at most), and the page's actions on the right (the primary action, then Refresh). The area's tabs follow in one row directly under it, supplied by the area through `AreaTabsProvider`. Inside an area the description has a fixed two-line slot and a page's status lines ("Updated …") sit under the tab row, so the tab row stays put when you switch tabs. There is no eyebrow above the title, no second navigation row and no full-bleed panel.
+1. `AreaHeader`: the h1 (the view's name), a short description (two lines at most), and the page's actions on the right (the primary action, then Refresh). Refresh (`PageRefresh`) shows only when the page does not update itself, a read failed or live updates are lost. The area's tabs follow in one row directly under it, supplied by the area through `AreaTabsProvider`. Inside an area the description has a fixed two-line slot and a page's status lines ("Updated …") sit under the tab row, so the tab row stays put when you switch tabs. On a phone (`PhoneAreaHeader`) the title and its actions share one row, actions are icons that keep their names (`HeaderAction`, `HeaderActionLabel`), the description sits behind an "About this page" button, and the section picker shares a row with the workspace line; content starts within 160px. That header stays at the top, and scrolling down leaves only its title row until the page scrolls up again. There is no eyebrow above the title, no second navigation row and no full-bleed panel.
 2. The body: flat `Section` regions separated by hairlines. The page is the only card; a section never sits in a bordered box inside another bordered box. Rows inside a section are hairline-separated, not cards in a list.
 3. Numbers lead with a sentence that says what they mean, then a `MetricList` (an inline definition list), never a row of hero tiles or an invented metric.
 4. Empty is one state: a page with nothing to show renders one `EmptyState` that says what will appear and how, and hides empty groups, filters, bulk actions and paging until there are rows.

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
-import { selectCockpitSettingsPage } from "./cockpit-settings-page-navigation.mjs";
+import { selectCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import { retainOwnerReadDiagnostic } from "./cockpit-approval-mode-proof.mjs";
 
 export function projectLocalAiAuditDiagnostic(input) {
@@ -235,7 +235,7 @@ export async function runCockpitLocalAiProof({ context, browser, stack, citadelI
         await page.unroute("**/api/v1/local-ai/serve", loseResponse);
         await selectCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
         await selectCockpitSettingsPage(page, { label: "Models", href: "/settings/models" });
-        await page.getByRole("tab", { name: "Local AI", exact: true }).click();
+        await settingsSection(page, "Local AI").click();
         await uncertain.first().waitFor();
         await panel.getByText("Advisory approval requests (no execution)", { exact: true }).click();
         assert.equal(await panel.getByRole("button", { name: "Request serve approval", exact: true }).isDisabled(), true);
@@ -243,7 +243,7 @@ export async function runCockpitLocalAiProof({ context, browser, stack, citadelI
         await capture("unknown-locked");
         stage = "memory search shows the match mode with no write";
         const embeddings = await api("/api/v1/memory/embeddings/status");
-        await page.getByRole("tab", { name: "Memory", exact: true }).click();
+        await settingsSection(page, "Memory").click();
         const memory = page.getByRole("region", { name: "Memory search", exact: true });
         await memory.getByText(embeddings.matchMode === "meaning" ? "Finds memories by meaning" : "Word match only", { exact: true }).waitFor();
         assertMemorySearchStatusLine({ status: embeddings, text: await memory.innerText() });

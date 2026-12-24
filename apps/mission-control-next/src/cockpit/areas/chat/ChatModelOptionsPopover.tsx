@@ -3,7 +3,6 @@ import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
 import type { ChatModelOptionsControls as Controls } from "./ChatComposerControls";
 import { useProviderLabelLookup } from "../../data/use-model-label";
-import { PLAN_HELP, REVIEW_HELP } from "./chat-optional-vocabulary";
 import { presentThinkingLevel } from "./chat-vocabulary";
 import { useChatModelLabels } from "./use-chat-model-labels";
 import {
@@ -45,6 +44,11 @@ function startingModel(provider: Controls["providerOptions"][number] | undefined
     ? provider.defaultModel
     : (provider.models[0] ?? "");
 }
+
+/** One label and field per row, so the four choices line up. */
+const FIELD = "flex items-center gap-2 text-sm text-fg-secondary";
+const FIELD_NAME = "w-18 shrink-0";
+const SELECT = "h-8 min-w-0 flex-1 rounded-md border border-line-control bg-canvas px-2 text-fg max-sm:h-11";
 
 export function ChatModelOptionsPopover({
   open,
@@ -135,8 +139,8 @@ export function ChatModelOptionsPopover({
   const modelLabel = useChatModelLabels(shownProviderId ?? undefined, open);
   const modelOptions = (
     <>
-      <label className="flex items-center gap-1">
-        Provider
+      <label className={FIELD}>
+        <span className={FIELD_NAME}>Provider</span>
         <select
           aria-label="Provider"
           value={shownProviderId ?? ""}
@@ -147,7 +151,7 @@ export function ChatModelOptionsPopover({
             const next = props.providerOptions.find((provider) => provider.providerId === providerId);
             setDraft((current) => ({ ...current, providerId, model: startingModel(next) }));
           }}
-          className="max-w-32 rounded-md border border-line-control bg-canvas px-1 py-1 text-fg max-sm:min-h-11 max-sm:max-w-full"
+          className={SELECT}
         >
           <option value="">Choose</option>
           {shownProviderId && !selectedProvider ? (
@@ -163,8 +167,8 @@ export function ChatModelOptionsPopover({
           ))}
         </select>
       </label>
-      <label className="flex items-center gap-1">
-        Model
+      <label className={FIELD}>
+        <span className={FIELD_NAME}>Model</span>
         <select
           aria-label="Model"
           value={shownModel ?? ""}
@@ -173,7 +177,7 @@ export function ChatModelOptionsPopover({
             const model = event.target.value;
             if (model) setDraft((current) => ({ ...current, model }));
           }}
-          className="max-w-36 rounded-md border border-line-control bg-canvas px-1 py-1 text-fg max-sm:min-h-11 max-sm:max-w-full"
+          className={SELECT}
         >
           <option value="">Choose</option>
           {shownModel && !selectedProvider?.models.includes(shownModel) ? (
@@ -186,17 +190,18 @@ export function ChatModelOptionsPopover({
           ))}
         </select>
       </label>
-      <label className="flex items-center gap-1">
-        Effort
+      <label className={FIELD}>
+        <span className={FIELD_NAME}>Effort</span>
         <select
           aria-label="Effort"
+          aria-describedby={supported ? undefined : `${contentId}-effort-support`}
           value={shownThinkingLevel}
           disabled={disabled}
           onChange={(event) => {
             const level = event.target.value as Controls["currentThinkingLevel"];
             if (thinkingLevels.includes(level)) setDraft((current) => ({ ...current, thinkingLevel: level }));
           }}
-          className="rounded-md border border-line-control bg-canvas px-1 py-1 text-fg max-sm:min-h-11"
+          className={SELECT}
         >
           {supported && !supported.includes(shownThinkingLevel) ? (
             <option value={shownThinkingLevel} disabled>
@@ -209,31 +214,40 @@ export function ChatModelOptionsPopover({
             </option>
           ))}
         </select>
-        {!supported ? (
-          <span className="text-fg-muted" title="The model catalog lists no reasoning efforts for this model.">
-            · support unverified
-          </span>
-        ) : null}
       </label>
-      <button
-        type="button"
-        aria-label={`${props.activePersonality?.name ?? "Personality"} · Open personality settings`}
-        onClick={() => {
-          cancelled.current = true;
-          setDismissedForNavigation(true);
-          skipReturnFocus();
-          onOpenChange(false);
-          props.onOpenPersonalitiesSettings?.();
-        }}
-        disabled={!props.onOpenPersonalitiesSettings}
-        className="rounded-md border border-line-control px-2 py-1 text-fg-secondary hover:border-line-strong max-sm:min-h-11"
-      >
-        {props.activePersonality?.name ?? "Personality"}
-      </button>
-      {selectedProvider?.contextWindowTokens ? (
-        <span className="ml-auto">
-          {new Intl.NumberFormat().format(selectedProvider.contextWindowTokens)} token context limit
+      {!supported ? (
+        <p
+          id={`${contentId}-effort-support`}
+          className="pl-20 text-fg-muted"
+          title="The model catalog lists no reasoning efforts for this model."
+        >
+          Support unverified
+        </p>
+      ) : null}
+      <div className={FIELD}>
+        <span aria-hidden="true" className={FIELD_NAME}>
+          Personality
         </span>
+        <button
+          type="button"
+          aria-label={`${props.activePersonality?.name ?? "Choose"} · Open personality settings`}
+          onClick={() => {
+            cancelled.current = true;
+            setDismissedForNavigation(true);
+            skipReturnFocus();
+            onOpenChange(false);
+            props.onOpenPersonalitiesSettings?.();
+          }}
+          disabled={!props.onOpenPersonalitiesSettings}
+          className="min-h-8 rounded-md border border-line-control px-2 py-1 text-fg-secondary hover:border-line-strong max-sm:min-h-11"
+        >
+          {props.activePersonality?.name ?? "Choose"}
+        </button>
+      </div>
+      {selectedProvider?.contextWindowTokens ? (
+        <p className="text-fg-muted">
+          {new Intl.NumberFormat().format(selectedProvider.contextWindowTokens)} token context limit
+        </p>
       ) : null}
     </>
   );
@@ -308,20 +322,11 @@ export function ChatModelOptionsPopover({
           }}
         >
           <h3 className="text-sm font-semibold">Model and reasoning</h3>
-          <div className="flex flex-wrap items-center gap-3">{modelOptions}</div>
-          <p className="text-fg-muted">Effort support depends on the selected model.</p>
-          <p className="text-fg-muted">Your choice applies when you press Done or click outside. Escape cancels it.</p>
-          {/* The composer's mode toggles explain themselves here in visible text, not only in a tooltip (CH-R07). */}
-          <dl className="space-y-1 border-t border-line-subtle pt-2 text-fg-secondary">
-            <div>
-              <dt className="inline font-medium text-fg">Plan first: </dt>
-              <dd className="inline">{PLAN_HELP}</dd>
-            </div>
-            <div>
-              <dt className="inline font-medium text-fg">Review answer: </dt>
-              <dd className="inline">{REVIEW_HELP}</dd>
-            </div>
-          </dl>
+          <div className="space-y-2">{modelOptions}</div>
+          <p className="text-fg-muted">
+            Effort support depends on the selected model. Your choice applies when you press Done or click outside.
+            Escape cancels it.
+          </p>
           <Close className="min-h-9 rounded-md border border-line px-3" type="button">
             Done
           </Close>

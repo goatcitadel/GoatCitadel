@@ -25,8 +25,8 @@ export async function runCockpitIntegrationManagementProof({ context, browser, s
   const api = async (route, init) => { const response = await requestJson(stack.gatewayUrl, route, init);
     assert.ok(response.ok, `Integration owner request failed (${response.status}).`); return response.body; };
   const catalog = await api("/api/v1/integrations/catalog");
-  const fixture = catalog.items.find(item => item.key === "github" && item.kind === "productivity");
-  assert.ok(fixture && !fixture.operatorActions?.length, "Requires the advertised metadata-only GitHub catalog fixture.");
+  const fixture = catalog.items.find(item => item.catalogId === "automation.webhooks");
+  assert.ok(fixture && !fixture.operatorActions?.length, "Requires the advertised metadata-only Webhook catalog fixture.");
   for (const { variant, viewport } of viewports) {
     await runScenario(context, { id: `ux-budgets.cockpit-integration-management.${variant}`, lane: "ux-budgets",
       title: `Native integration reviewed create/edit/delete ${variant}`, subsystem: "mission-control-ux" }, async () => {

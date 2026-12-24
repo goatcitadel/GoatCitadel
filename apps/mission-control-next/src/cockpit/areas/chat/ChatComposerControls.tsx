@@ -3,6 +3,7 @@ import { Paperclip } from "lucide-react";
 import type { ChatCompletionReasoningEffort, ChatWebMode } from "@goatcitadel/contracts";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { COUNCIL_HELP, PLAN_HELP, REVIEW_HELP, SNAPSHOT_HELP, WEB_HELP } from "./chat-optional-vocabulary";
+import { ChatModeSwitch, ChatOptionRow } from "./ChatOptionRow";
 import { ChatModelOptionsButton, type ModelOptionsRequest } from "./ChatModelOptionsButton";
 import { ChatComposerNotices } from "./ChatComposerNotices";
 import { WEB_MODES } from "./chat-composer-web-modes";
@@ -66,31 +67,61 @@ export type ChatModelOptionsControls = Pick<
   | "sending"
 >;
 
-/** Plan first, Web search and Review answer. The desktop + panel and the phone options sheet both show these. */
+/**
+ * How the next messages run: Plan first, Review answer, Model council, Project summary and Web search, each with what it
+ * does and costs. The desktop + panel and the phone's Message options both show these.
+ */
 export function ChatComposerModeOptions({ props, disabled }: { props: Controls; disabled: boolean }) {
-  const modeHelpId = useId();
+  const webHelpId = useId();
   return (
     <>
-      <button
-        type="button"
-        title={PLAN_HELP}
-        aria-pressed={props.planningMode === "advisory"}
-        aria-describedby={`${modeHelpId}-plan`}
+      <ChatModeSwitch
+        label="Plan first"
+        help={PLAN_HELP}
+        checked={props.planningMode === "advisory"}
         disabled={disabled}
-        onClick={props.onTogglePlanningMode}
-        className="inline-flex min-h-8 items-center rounded-md border border-line-control px-2 py-1 text-fg-secondary hover:border-accent aria-[pressed=true]:border-accent max-sm:min-h-11"
-      >
-        Plan first
-      </button>
-      <label className="flex items-center gap-1">
-        Web
+        onToggle={props.onTogglePlanningMode}
+      />
+      <ChatModeSwitch
+        label="Review answer"
+        help={REVIEW_HELP}
+        checked={props.currentReviewDepth !== "off"}
+        disabled={disabled}
+        onToggle={props.onToggleReviewMode}
+      />
+      {/* Shown only while GoatCitadel reports each available, or while a stale arming still needs turning off. */}
+      {props.modelCouncilAvailable || props.modelCouncilEnabled ? (
+        <ChatModeSwitch
+          label="Model council"
+          help={COUNCIL_HELP}
+          checked={Boolean(props.modelCouncilEnabled)}
+          disabled={disabled || !props.onToggleModelCouncil}
+          onToggle={props.onToggleModelCouncil}
+        />
+      ) : null}
+      {props.workspaceSnapshotAvailable || props.workspaceSnapshotRequest ? (
+        <ChatModeSwitch
+          label="Project summary"
+          help={SNAPSHOT_HELP}
+          checked={Boolean(props.workspaceSnapshotRequest)}
+          disabled={disabled}
+          onToggle={props.onToggleWorkspaceSnapshot}
+        />
+      ) : null}
+      <label className="flex min-h-11 items-center gap-3 px-2 py-1 text-sm text-fg">
+        <span className="min-w-0 flex-1">
+          <span className="block font-medium">Web search</span>
+          <span id={webHelpId} className="mt-0.5 block text-xs text-fg-secondary">
+            {WEB_HELP[props.currentWebMode]}
+          </span>
+        </span>
         <select
           aria-label="Web search"
-          title={WEB_HELP}
+          aria-describedby={webHelpId}
           value={props.currentWebMode}
           disabled={disabled || !props.onSetWebMode}
           onChange={(event) => props.onSetWebMode?.(event.target.value as ChatWebMode)}
-          className="rounded-md border border-line-control bg-canvas px-1 py-1 text-fg max-sm:min-h-11"
+          className="h-8 shrink-0 rounded-md border border-line-control bg-canvas px-2 text-fg max-sm:h-11"
         >
           {/* A conversation saved with Quick still runs it until another mode is chosen, so it says so. */}
           {props.currentWebMode === "quick" ? (
@@ -105,77 +136,28 @@ export function ChatComposerModeOptions({ props, disabled }: { props: Controls; 
           ))}
         </select>
       </label>
-      <button
-        type="button"
-        title={REVIEW_HELP}
-        aria-pressed={props.currentReviewDepth !== "off"}
-        aria-describedby={`${modeHelpId}-review`}
-        disabled={disabled}
-        onClick={props.onToggleReviewMode}
-        className="inline-flex min-h-8 items-center rounded-md border border-line-control px-2 py-1 text-fg-secondary hover:border-accent aria-[pressed=true]:border-accent max-sm:min-h-11"
-      >
-        Review answer
-      </button>
-      {/* Shown only while GoatCitadel reports each available, or while a stale arming still needs turning off. */}
-      {props.modelCouncilAvailable || props.modelCouncilEnabled ? (
-        <button
-          type="button"
-          title={COUNCIL_HELP}
-          aria-pressed={Boolean(props.modelCouncilEnabled)}
-          aria-describedby={`${modeHelpId}-council`}
-          disabled={disabled || !props.onToggleModelCouncil}
-          onClick={props.onToggleModelCouncil}
-          className="inline-flex min-h-8 items-center rounded-md border border-line-control px-2 py-1 text-fg-secondary hover:border-accent aria-[pressed=true]:border-accent max-sm:min-h-11"
-        >
-          Model council
-        </button>
-      ) : null}
-      {props.workspaceSnapshotAvailable || props.workspaceSnapshotRequest ? (
-        <button
-          type="button"
-          title={SNAPSHOT_HELP}
-          aria-pressed={Boolean(props.workspaceSnapshotRequest)}
-          aria-describedby={`${modeHelpId}-summary`}
-          disabled={disabled}
-          onClick={props.onToggleWorkspaceSnapshot}
-          className="inline-flex min-h-8 items-center rounded-md border border-line-control px-2 py-1 text-fg-secondary hover:border-accent aria-[pressed=true]:border-accent max-sm:min-h-11"
-        >
-          Project summary
-        </button>
-      ) : null}
-      {/* Hover keeps the tooltip, the options popover shows the same help as text, and screen readers get it here. */}
-      <span id={`${modeHelpId}-plan`} className="sr-only">
-        {PLAN_HELP}
-      </span>
-      <span id={`${modeHelpId}-review`} className="sr-only">
-        {REVIEW_HELP}
-      </span>
-      <span id={`${modeHelpId}-council`} className="sr-only">
-        {COUNCIL_HELP}
-      </span>
-      <span id={`${modeHelpId}-summary`} className="sr-only">
-        {SNAPSHOT_HELP}
-      </span>
     </>
   );
 }
 
 /**
- * Every control in one wrapping row: attach, sources, model and modes. The phone options sheet uses it; wider layouts
- * put attach, sources and modes behind the composer's + panel and keep only the model chip beside Send.
+ * The phone's Message options as one list: model, what to add, then how messages run. Wider layouts put all but the model
+ * chip behind the composer's + panel.
  */
 export function ChatComposerControls({
   props,
   reasoningEfforts,
   scopeKey = "",
-  sourcesChip,
+  sources,
+  commands,
   notices = true,
 }: {
   props: Controls;
   reasoningEfforts?: ChatCompletionReasoningEffort[];
   scopeKey?: string;
-  /** The read-only sources chip; it sits beside Attach because both add material to the next message. */
-  sourcesChip?: ReactNode;
+  /** The read-only sources row and its panel; it follows Attach because both add material to the next message. */
+  sources?: ReactNode;
+  commands?: ReactNode;
   /** False inside the phone options sheet, where the composer itself keeps the notices and the file input. */
   notices?: boolean;
 }) {
@@ -184,28 +166,24 @@ export function ChatComposerControls({
   return (
     <>
       {notices ? <ChatComposerNotices props={props} onChooseModel={() => requestModelOptions.current?.()} /> : null}
-      <div
-        role="group"
-        aria-label="Composer controls"
-        className="cockpit-chat-controls flex min-w-0 flex-wrap items-center gap-2 pb-1 text-xs text-fg-muted"
-      >
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={props.onAttachFiles}
-          className="inline-flex min-h-8 items-center gap-1.5 rounded-md border border-line-control px-2 text-fg-secondary hover:border-fg max-sm:min-h-11 max-sm:px-3"
-          aria-label="Attach files"
-        >
-          <Paperclip aria-hidden="true" className="size-4 shrink-0" />
-          Attach
-        </button>
-        {sourcesChip}
+      <div role="group" aria-label="Composer controls" className="space-y-0.5 text-xs text-fg-muted">
         <ChatModelOptionsButton
           props={props}
           reasoningEfforts={reasoningEfforts}
           scopeKey={scopeKey}
           requestRef={requestModelOptions}
-        />{" "}
+          row
+        />
+        <ChatOptionRow
+          icon={<Paperclip aria-hidden="true" className="size-4 shrink-0" />}
+          label="Attach files"
+          disabled={disabled}
+          onClick={props.onAttachFiles}
+        />
+        {sources}
+        {commands}
+      </div>
+      <div role="group" aria-label="Modes" className="mt-2 border-t border-line-subtle pt-2">
         <ChatComposerModeOptions props={props} disabled={disabled} />
       </div>
     </>
