@@ -184,6 +184,36 @@ describe("chat branch compaction hysteresis", () => {
     expect(repo.states.map((entry) => entry.armed)).toEqual([false, false]);
   });
 
+  it.each([
+    ["the first part", 0],
+    ["a further part", 8],
+  ])("keeps a compact request waiting when %s could not be summarized", async (_part, shortenedBefore) => {
+    const repo = createInMemorySummaryRepo();
+    const state = (turns: number) =>
+      createBranchState(turns, {
+        usageByTurn: new Map([[`turn-${turns}`, 1000]]),
+        dimensionHash: DIMENSION_A.dimensionHash,
+      });
+    if (shortenedBefore) {
+      requestCompaction(repo, state(14), 14);
+      await build(repo, state(14), pathIds(14), DIMENSION_A);
+    }
+    const turns = 14 + shortenedBefore;
+    requestCompaction(repo, state(turns), turns);
+    const request = () =>
+      repo.states.find(
+        (entry) =>
+          entry.dimensionHash !== DIMENSION_A.dimensionHash && entry.boundaryTurnIds.length === shortenedBefore + 8,
+      );
+    repo.upsert.mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    await build(repo, state(turns), pathIds(turns), DIMENSION_A);
+    expect(request()?.armed).toBe(true);
+    await build(repo, state(turns), pathIds(turns), DIMENSION_A);
+    expect(request()?.armed).toBe(false);
+  });
+
   it("ignores a compact request whose messages have changed", async () => {
     const repo = createInMemorySummaryRepo();
     const state = createBranchState(14, {

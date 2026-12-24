@@ -740,7 +740,11 @@ async function compactBranchMappedMessages(
   }
 
   const renderedBoundaryCount = activeState?.boundaryTurnIds.length ?? completedBoundaryCount;
-  if (compactionRequest?.armed && (operatorAttempt || renderedBoundaryCount >= requestedTurnCount)) {
+  // A request that shortened nothing new stays armed, so the operator is offered it again. One that shortened only as
+  // much as fits is done.
+  const requestApplied =
+    renderedBoundaryCount >= requestedTurnCount || (operatorAttempt && renderedBoundaryCount > existingBoundaryCount);
+  if (compactionRequest?.armed && requestApplied) {
     try {
       await summaryRepo.upsertCompactionState({ ...compactionRequest, armed: false });
     } catch {

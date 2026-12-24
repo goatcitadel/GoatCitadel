@@ -19,7 +19,7 @@ import { ChatTranscript } from "./ChatTranscript";
 import { ChatNoticeText } from "./ChatNoticeText";
 import { ChatTextComposer } from "./ChatTextComposer";
 import { NativeTalkShortcutGate, startupDraftFor } from "./NativeStartupDraftGate";
-import { ChatContextFullNotice } from "./ChatContextUsage";
+import { ChatContextFullNotice } from "./ChatContextFullNotice";
 import { ChatManagedFilesSlot, useChatApprovalModeIntent } from "./chat-managed-files-surface";
 import { artifactInspectorHistoryMatches, buildEditorTurnId, inspectorTabFor } from "./chat-area-inspector-target";
 import { chatSelectionHref } from "./chat-selection-evidence";

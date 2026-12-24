@@ -5,7 +5,9 @@ import type { ChatContextUsageResponse } from "@goatcitadel/contracts";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatContextFullNotice, ChatContextUsagePanel } from "./ChatContextUsage";
+import { COCKPIT_STALE_TIME_MS } from "../../data/query-client";
+import { ChatContextFullNotice } from "./ChatContextFullNotice";
+import { ChatContextUsagePanel } from "./ChatContextUsage";
 
 const api = vi.hoisted(() => ({ fetchChatContextUsage: vi.fn(), compactChatContext: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/chat", () => api);
@@ -44,7 +46,7 @@ beforeEach(() => {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: COCKPIT_STALE_TIME_MS } } });
 });
 afterEach(() => {
   act(() => root.unmount());
@@ -171,6 +173,8 @@ describe("ChatContextFullNotice", () => {
     expect(container.textContent).toBe("");
     api.fetchChatContextUsage.mockResolvedValue(usage(156_000));
     await render(ChatContextFullNotice, active({ turnId: "t2" }));
+    // The size check and the notice it brings in share one read.
+    expect(api.fetchChatContextUsage).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain("This conversation is about 78% full.");
     api.compactChatContext.mockResolvedValue(usage(156_000, "requested"));
     await press();

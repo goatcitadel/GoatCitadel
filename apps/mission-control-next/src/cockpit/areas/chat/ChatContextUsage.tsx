@@ -1,11 +1,11 @@
 import { useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ChatContextCompactionAvailability, ChatContextUsageResponse } from "@goatcitadel/contracts";
-import { compactChatContext, fetchChatContextUsage } from "@goatcitadel/mission-control-shared/api/chat";
-import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { ChatContextCompactionAvailability } from "@goatcitadel/contracts";
+import { compactChatContext } from "@goatcitadel/mission-control-shared/api/chat";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { Button } from "../../ui/Button";
-import { CONTEXT_NOTICE_PERCENT, contextPercent, describeContextUsage } from "./context-usage-words";
+import { useChatContextUsageQuery, type ChatContextUsageProps } from "./chat-context-usage-query";
+import { contextPercent, describeContextUsage } from "./context-usage-words";
 
 const REQUESTED_TEXT = "Older messages will be shortened from the next message on.";
 const UNAVAILABLE_TEXT: Partial<Record<ChatContextCompactionAvailability, string>> = {
@@ -17,24 +17,9 @@ const UNAVAILABLE_TEXT: Partial<Record<ChatContextCompactionAvailability, string
 const BAR_CLASS =
   "block h-1.5 w-full appearance-none overflow-hidden rounded-full border-0 bg-line [&::-moz-progress-bar]:bg-accent [&::-webkit-progress-bar]:bg-line [&::-webkit-progress-value]:bg-accent";
 
-interface Props {
-  active: MissionThreadedActiveSessionSurfaceProps | null;
-  sessionId: string | undefined;
-}
-
-/** The size changes when an answer finishes or another version of it is chosen, so the last turn is part of the key. */
-function useContextUsage({ active, sessionId }: Props) {
+function useContextUsage(props: ChatContextUsageProps) {
   const client = useQueryClient();
-  const known = active?.selectedSessionId === sessionId ? sessionId : undefined;
-  const lastTurn = active?.thread?.turns.filter((turn) => turn.branch.isSelectedPath).at(-1);
-  const queryKey = ["chat", "context-usage", known, lastTurn?.turnId, lastTurn?.trace.status] as const;
-  const usage = useQuery({
-    queryKey,
-    queryFn: () => fetchChatContextUsage(known!),
-    enabled: Boolean(known && lastTurn),
-    placeholderData: (previous: ChatContextUsageResponse | undefined) =>
-      previous?.sessionId === known ? previous : undefined,
-  });
+  const { usage, queryKey } = useChatContextUsageQuery(props);
   const compact = useMutation({
     // The answer belongs to the conversation and turn it was asked for, which may no longer be the ones on screen.
     mutationFn: (asked: typeof queryKey) => compactChatContext(asked[2]!),
@@ -45,8 +30,8 @@ function useContextUsage({ active, sessionId }: Props) {
     usage,
     compact: () => compact.mutate(queryKey),
     compacting: compact.isPending,
-    compactError: compact.isError && compact.variables?.[3] === lastTurn?.turnId ? compact.error : undefined,
-    canCompact: active?.historicalReadOnly !== true,
+    compactError: compact.isError && compact.variables?.[3] === queryKey[3] ? compact.error : undefined,
+    canCompact: props.active?.historicalReadOnly !== true,
   };
 }
 
@@ -96,11 +81,11 @@ function CompactControl({ context }: { context: ReturnType<typeof useContextUsag
 }
 
 /** Chat details › Context: always says how full the conversation is. */
-export function ChatContextUsagePanel(props: Props) {
+export function ChatContextUsagePanel(props: ChatContextUsageProps) {
   return <UsagePanel key={props.sessionId} {...props} />;
 }
 
-function UsagePanel(props: Props) {
+function UsagePanel(props: ChatContextUsageProps) {
   const context = useContextUsage(props);
   const { usage } = context;
   if (!usage.data && !usage.isError) return null;
@@ -127,15 +112,9 @@ function UsagePanel(props: Props) {
   );
 }
 
-/** Above the message box, only once the conversation is getting full. */
-export function ChatContextFullNotice(props: Props) {
-  return <FullNotice key={props.sessionId} {...props} />;
-}
-
-function FullNotice(props: Props) {
+/** Above the message box. ChatContextFullNotice loads it once the conversation is getting full. */
+export function ChatContextNotice({ percent, ...props }: ChatContextUsageProps & { percent: number }) {
   const context = useContextUsage(props);
-  const percent = contextPercent(context.usage.data?.usage);
-  if (percent === undefined || percent < CONTEXT_NOTICE_PERCENT) return null;
   const unavailable = context.usage.data ? UNAVAILABLE_TEXT[context.usage.data.compaction] : undefined;
   return (
     <div className="border-t border-line-subtle bg-raised px-3 py-2 max-sm:px-2">
