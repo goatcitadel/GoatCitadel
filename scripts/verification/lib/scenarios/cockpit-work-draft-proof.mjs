@@ -1,16 +1,10 @@
+import { chooseAreaSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 
 /** Exercise the same guarded navigation through the control shown at this width. */
 export async function chooseWorkView(page, name) {
-  const navigation = page.getByRole("navigation", { name: "Work views", exact: true });
-  await navigation.waitFor({ state: "visible" });
-  const picker = navigation.getByRole("combobox", { name: "Work views: choose a section", exact: true });
-  if (await picker.isVisible()) {
-    await picker.selectOption({ label: name });
-  } else {
-    await navigation.getByRole("link", { name, exact: true }).click();
-  }
+  await chooseAreaSection(page, "Work views", name);
 }
 
 export function assertWorkDraftFields(actual, expected) {
@@ -44,7 +38,8 @@ async function readFields(form, fields) {
 
 async function leaveDialog(page, label) {
   const dialog = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
-  await dialog.waitFor();
+  // The first dialog of a session shows a loading shell that is replaced; wait for its real controls.
+  await dialog.getByRole("button", { name: "Keep draft and close", exact: true }).waitFor();
   assert.equal(await dialog.count(), 1, "A leave decision must bind one visible draft dialog.");
   assert.ok((await dialog.innerText()).includes(label), "The leave dialog omitted its actual dirty form owner.");
   return dialog;

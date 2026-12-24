@@ -60,7 +60,8 @@ export function LocalOperatorOverrides({ workspaceId }: { workspaceId: string })
     },
   };
   const attempt = control.attemptFor(operation);
-  const available = Boolean(workspaceId && snapshot.data && !snapshot.isError && !snapshot.isFetching);
+  // Stays true during a refresh, so a press is never lost; a review and its confirmation each read the saved state again.
+  const available = Boolean(workspaceId && snapshot.data && !snapshot.isError);
   const restricted =
     !snapshot.data?.settings.deploymentProfile || snapshot.data.settings.deploymentProfile === "remote_hardened";
   function change(value: SetStateAction<typeof editor.value>) {
@@ -183,8 +184,13 @@ export function LocalOperatorOverrides({ workspaceId }: { workspaceId: string })
       {control.checking ? <p role="status">Checking saved overrides…</p> : null}
       <PermissionManagementReview
         control={control}
+        // A failed read leaves the review open to read or cancel, but not to apply.
         renderButton={({ label, secondary, ...props }) => (
-          <Button variant={secondary ? "secondary" : "primary"} {...props}>
+          <Button
+            variant={secondary ? "secondary" : "primary"}
+            {...props}
+            disabled={props.disabled || (!secondary && !available)}
+          >
             {label}
           </Button>
         )}

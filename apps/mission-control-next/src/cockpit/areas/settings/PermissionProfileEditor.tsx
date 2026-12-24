@@ -46,7 +46,8 @@ export function PermissionProfileEditor({
   );
   const control = usePermissionManagement({
     workspaceId,
-    identity: JSON.stringify([open, selectedId, editor.value, editor.baseRevision, available]),
+    // Not `available`: a background refresh must not close an open review. Applying re-reads the saved profile anyway.
+    identity: JSON.stringify([open, selectedId, editor.value, editor.baseRevision]),
     reload,
   });
   const operation: PermissionManagementOperation = selected
@@ -151,7 +152,7 @@ export function PermissionProfileEditor({
               </p>
               {selected ? (
                 <details>
-                  <summary>Saved profile</summary>
+                  <summary className="min-h-6 cursor-pointer">Saved profile</summary>
                   <dl className="space-y-2 text-sm">
                     {[
                       ["Name", selected.label],
@@ -227,8 +228,13 @@ export function PermissionProfileEditor({
           {control.checking ? <p role="status">Checking saved permissions…</p> : null}
           <PermissionManagementReview
             control={control}
+            // A failed read leaves the review open to read or cancel, but not to apply.
             renderButton={({ label, secondary, ...props }) => (
-              <Button variant={secondary ? "secondary" : "primary"} {...props}>
+              <Button
+                variant={secondary ? "secondary" : "primary"}
+                {...props}
+                disabled={props.disabled || (!secondary && !available)}
+              >
                 {label}
               </Button>
             )}
