@@ -113,7 +113,7 @@ public static class DesktopUpdatePolicy
             if (root.GetProperty("type").GetString() != "goatcitadel.updates.request"
                 || !Guid.TryParse(root.GetProperty("requestId").GetString(), out var id)) return null;
             var action = root.GetProperty("action").GetString();
-            if (action is not ("status" or "check" or "download" or "install" or "reveal" or "notes" or "snooze" or "channel" or "rollback")) return null;
+            if (action is not ("status" or "check" or "download" or "install" or "cancel-wait" or "reveal" or "notes" or "snooze" or "channel" or "rollback")) return null;
             var channel = root.TryGetProperty("channel", out var c) ? c.GetString() : null;
             var tag = root.TryGetProperty("releaseTag", out var t) ? t.GetString() : null;
             if (action == "channel" && channel is not ("stable" or "preview")) return null;

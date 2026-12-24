@@ -32,6 +32,7 @@ import {
   gatewayStartupFailurePath,
   readGatewayStartupFailure,
 } from "../scripts/lib/gateway-startup-failure.mjs";
+import { readRunningWork } from "../scripts/lib/running-work.mjs";
 import { resolveUiTarget } from "../scripts/lib/ui-target.mjs";
 import {
   initializeFreshDatabasePort,
@@ -215,6 +216,19 @@ async function main() {
 
   if (command === "status") {
     await printRuntimeCommandResult(() => readRuntimeStatus(), rest);
+    return;
+  }
+
+  if (command === "running-work") {
+    const options = parseRuntimeOutputOptions(rest);
+    const work = await withJsonCleanStdout(options.json, async () => readRunningWork({
+      runtime: await readRuntimeStatus(),
+      request: (url) => fetchWithTimeout(url, LAUNCHER_GATEWAY_REQUEST_TIMEOUT_MS, {
+        headers: readLauncherOperatorAuthHeaders(),
+      }),
+    }));
+    if (options.json) writeJsonResult(work);
+    else console.log(work.total === 0 ? "Nothing is running." : work.items.map((item) => item.title).join("\n"));
     return;
   }
 
@@ -3137,6 +3151,7 @@ Commands:
   uninstall  Remove a local GoatCitadel install [--install-dir <path>] [--force]
   launch     Start the local stack if needed, wait for health, and open Mission Control [--no-open] [--json] [--wait]
   status     Report local runtime status [--json]
+  running-work  List work that stopping GoatCitadel would interrupt [--json]
   stop       Stop GoatCitadel-managed local runtime processes [--json]
   up         Start gateway + mission control [--verbose]
   gateway    Start gateway only [--verbose]

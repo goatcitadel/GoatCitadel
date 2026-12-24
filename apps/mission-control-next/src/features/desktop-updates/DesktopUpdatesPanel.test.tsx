@@ -120,6 +120,55 @@ describe.each([
       renderer.unmount();
     });
   });
+  it("shows what an update waits for, and lets the operator update now or stop waiting", async () => {
+    bridge.status = {
+      ...available,
+      phase: "downloaded",
+      downloadedPath: "setup.exe",
+      waiting: {
+        version: "0.1.0-preview.2.0",
+        state: "running",
+        work: { items: [{ kind: "chat", title: "Compare heat pump prices" }], total: 3 },
+      },
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Panel />);
+    });
+    const button = (label: string) =>
+      renderer.root.findAllByType("button").find((entry) => entry.children.join("") === label);
+    const text = JSON.stringify(renderer.toJSON());
+    expect(text).toContain("Updating when running work finishes");
+    expect(text).toContain("Still running: Compare heat pump prices, and 2 more");
+    expect(button("Update and restart")).toBeUndefined();
+
+    await act(async () => button("Don’t update yet")!.props.onClick());
+    expect(bridge.requestDesktopUpdate).toHaveBeenLastCalledWith("cancel-wait", expect.anything());
+    await act(async () => button("Update now")!.props.onClick());
+    expect(bridge.requestDesktopUpdate).toHaveBeenLastCalledWith("install", {
+      channel: undefined,
+      releaseTag: "preview-2-1",
+    });
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
+  it("says so when the app cannot check what is running", async () => {
+    bridge.status = {
+      ...available,
+      phase: "downloaded",
+      downloadedPath: "setup.exe",
+      waiting: { version: "0.1.0-preview.2.0", state: "unknown", work: { items: [], total: 0 } },
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Panel />);
+    });
+    expect(JSON.stringify(renderer.toJSON())).toContain("could not check what is running");
+    await act(async () => {
+      renderer.unmount();
+    });
+  });
   it("names the card App updates in both shells", async () => {
     let renderer!: ReactTestRenderer;
     await act(async () => {

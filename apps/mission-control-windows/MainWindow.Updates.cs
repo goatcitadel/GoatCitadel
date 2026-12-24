@@ -14,6 +14,7 @@ public sealed partial class MainWindow
     private DispatcherQueueTimer? _updateTimer;
     private CancellationTokenSource? _updateCts;
     private TextBlock? _updateDialogText;
+    private TaskCompletionSource? _updateDialogClosed;
     private ContentDialog? _updateDialog;
     private DesktopUpdateStatus? _renderedUpdateStatus;
     private bool _installUpdatePending;
@@ -68,7 +69,7 @@ public sealed partial class MainWindow
         return true;
     }
 
-    private async Task HandleUpdateActionAsync(string action, string? channel = null, string? tag = null, string? requestId = null, DesktopRollbackRequest? rollback = null)
+    private async Task HandleUpdateActionAsync(string action, string? channel = null, string? tag = null, string? requestId = null, DesktopRollbackRequest? rollback = null, bool installNow = false)
     {
         if (_updates is null) return;
         string? actionError = null;
@@ -82,7 +83,8 @@ public sealed partial class MainWindow
                 case "channel": await _updates.SetChannelAsync(channel ?? "", token); break;
                 case "snooze": await _updates.SnoozeAsync(token); break;
                 case "download": await _updates.DownloadAsync(tag ?? "", token); break;
-                case "install": await UpdateAndRestartAsync(tag, requestId is not null, token); break;
+                case "install": await UpdateAndRestartAsync(tag, requestId is not null, token, installNow); break;
+                case "cancel-wait": EndUpdateWait(); break;
                 case "rollback" when rollback is not null: await RollbackAndRestartAsync(rollback, token); break;
                 case "reveal":
                     var file = await _updates.GetVerifiedDownloadAsync(token);
@@ -110,7 +112,7 @@ public sealed partial class MainWindow
         finally { PublishUpdateStatus(requestId, actionError); }
     }
 
-    private async Task UpdateAndRestartAsync(string? tag, bool confirmInNativeHost, CancellationToken token)
+    private async Task UpdateAndRestartAsync(string? tag, bool confirmInNativeHost, CancellationToken token, bool installNow = false)
     {
         if (_installUpdatePending || _profileRecoveryOpen || (confirmInNativeHost && _updateDialog is not null))
             throw new InvalidOperationException("Close the other desktop dialog and try again.");
@@ -122,7 +124,14 @@ public sealed partial class MainWindow
         RenderUpdateDialog(_updates.Status);
         try
         {
-            if (confirmInNativeHost)
+            var work = installNow ? RunningWork.None : await ReadRunningWorkAsync(token);
+            if (work is null || work.Total > 0)
+            {
+                var choice = await AskAboutRunningWorkAsync(release, work);
+                if (choice == ContentDialogResult.Primary) StartUpdateWait(release, work);
+                if (choice != ContentDialogResult.Secondary) return;
+            }
+            else if (confirmInNativeHost)
             {
                 var confirmation = new ContentDialog
                 {
@@ -136,6 +145,7 @@ public sealed partial class MainWindow
                 };
                 if (await confirmation.ShowAsync() != ContentDialogResult.Primary) return;
             }
+            EndUpdateWait();
 
             var root = DesktopUpdateHandoff.ValidateInstalledHost(
                 _launcherService.ResolveLauncher().InstallRoot, Environment.ProcessPath);
@@ -169,7 +179,8 @@ public sealed partial class MainWindow
             || !DesktopUpdatePolicy.IsExpectedOrigin(MissionWebView.Source?.ToString(), _lastRuntime?.UiUrl)) return;
         MissionWebView.CoreWebView2.PostWebMessageAsJson(JsonSerializer.Serialize(new
         {
-            type = "goatcitadel.updates.status", requestId, error, status = _updates.Status with { RollbackOptions = _rollbackOptions },
+            type = "goatcitadel.updates.status", requestId, error,
+            status = _updates.Status with { RollbackOptions = _rollbackOptions, Waiting = _updateWait.Status },
         }, DesktopUpdatePolicy.Json));
     }
 
@@ -237,6 +248,7 @@ public sealed partial class MainWindow
                 PrimaryButtonText = "Resume restore", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close,
             };
             if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            EndUpdateWait();
             try
             {
                 await _launcherService.RunAsync(new[] { "desktop-rollback", "restore" }, token);
@@ -270,6 +282,7 @@ public sealed partial class MainWindow
                 DefaultButton = ContentDialogButton.Close,
             };
             if (await confirm.ShowAsync() != ContentDialogResult.Primary) return;
+            EndUpdateWait();
             var root = DesktopUpdateHandoff.ValidateInstalledHost(_launcherService.ResolveLauncher().InstallRoot, Environment.ProcessPath);
             var result = await _launcherService.RunAsync(new[]
                 { "desktop-rollback", "prepare", request.TargetBuild, request.InstallerSha256, request.BackupName }, token);
@@ -341,14 +354,26 @@ public sealed partial class MainWindow
             args.Cancel = true;
             var status = _renderedUpdateStatus;
             if (status is null) return;
+            if (_updateWait.ReleaseTag is { } waitingFor)
+            {
+                _ = HandleUpdateActionAsync("install", tag: waitingFor, installNow: true);
+                return;
+            }
             _ = HandleUpdateActionAsync(status.Phase == "downloaded" ? "install" : "download",
                 tag: status.AvailableRelease?.Tag);
         };
-        _updateDialog.SecondaryButtonClick += (sender, args) => { args.Cancel = true; _ = HandleUpdateActionAsync("reveal"); };
+        _updateDialog.SecondaryButtonClick += (sender, args) => { args.Cancel = true; _ = HandleUpdateActionAsync(_updateWait.Status is null ? "reveal" : "cancel-wait"); };
         RenderUpdateDialog(_updates.Status);
         _ = HandleUpdateActionAsync("check");
+        _updateDialogClosed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         try { await _updateDialog.ShowAsync(); }
-        finally { _updateDialog = null; _updateDialogText = null; _renderedUpdateStatus = null; }
+        finally
+        {
+            _updateDialog = null;
+            _updateDialogText = null;
+            _renderedUpdateStatus = null;
+            _updateDialogClosed.TrySetResult();
+        }
         if (openRollback) await ShowRollbackAsync();
     }
 
@@ -366,11 +391,18 @@ public sealed partial class MainWindow
         _updateDialog.IsPrimaryButtonEnabled = !_installUpdatePending && offered is not null
             && status.Phase is not ("checking" or "downloading");
         _updateDialog.IsSecondaryButtonEnabled = status.DownloadedPath is not null && status.Phase != "downloading";
+        _updateDialog.SecondaryButtonText = "Show installer";
+        if (_updateWait.Status is not { } wait) return;
+        _updateDialogText.Text += "\n\n" + DesktopUpdateWaitCopy.Waiting(wait);
+        _updateDialog.PrimaryButtonText = "Update now";
+        _updateDialog.SecondaryButtonText = "Don't update yet";
+        _updateDialog.IsSecondaryButtonEnabled = true;
     }
 
     private void StopUpdates()
     {
         _updateTimer?.Stop();
+        _updateWaitTimer?.Stop();
         _updateCts?.Cancel();
         _updates?.Dispose();
     }
