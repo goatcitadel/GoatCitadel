@@ -3,6 +3,10 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { SystemDiagnostics } from "./SystemDiagnostics";
 
 const preferences = vi.hoisted(() => ({ activeWorkspaceId: "ws-1", showTechnicalDetails: false }));
@@ -61,6 +65,7 @@ describe("cockpit Diagnostics", () => {
     const container = document.createElement("div");
     document.body.appendChild(container);
     const root = createRoot(container);
+    publishEventStreamStatus({ state: "open", reconnectAttempts: 0 });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     try {
       await act(async () =>
@@ -73,6 +78,10 @@ describe("cockpit Diagnostics", () => {
       await vi.waitFor(() => expect(container.textContent).toContain("Logs unavailable"));
       expect(api.fetchOperatorInbox).toHaveBeenCalledWith("ws-1");
       expect(container.textContent).toContain("1 known unresolved dead letter");
+      // The server section barely re-reads while the stream is open, so Refresh stays.
+      expect([...container.querySelectorAll("button")].some((node) => node.textContent?.trim() === "Refresh")).toBe(
+        true,
+      );
       expect(container.textContent).toContain("Only the first page was read");
       expect(container.querySelector<HTMLAnchorElement>('a[href="/work/runs/run-1?shell=cockpit"]')).not.toBeNull();
       expect(container.textContent).toContain("Request timed out");
@@ -103,6 +112,7 @@ describe("cockpit Diagnostics", () => {
       expect(new URL(backups!.href).hash).toBe("#ops-runtime-backups");
     } finally {
       act(() => root.unmount());
+      resetEventStreamStatus();
       client.clear();
       container.remove();
     }

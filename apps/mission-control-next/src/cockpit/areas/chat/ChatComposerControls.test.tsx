@@ -63,7 +63,7 @@ function props(overrides: Partial<Props> = {}): Props {
 const control = (selector: string) => container.querySelector(selector);
 /** Model and effort controls live in the options popover, which renders in a portal. */
 async function openOptions() {
-  const trigger = control('button[aria-label$="Model and reasoning options"]') as HTMLButtonElement;
+  const trigger = control('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
   await act(async () => trigger.click());
   await vi.waitFor(() => expect(document.querySelector('select[aria-label="Provider"]')).not.toBeNull());
 }
@@ -76,12 +76,14 @@ describe("Chat composer controls", () => {
     await act(async () => root.render(<ChatComposerControls props={input} />));
     expect(control('select[aria-label="Provider"]')).toBeNull();
     expect(control('select[aria-label="Web search"]')).not.toBeNull();
-    const trigger = control('button[aria-label$="Model and reasoning options"]') as HTMLButtonElement;
+    const trigger = control('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
     expect(trigger).not.toBeNull();
     await openOptions();
     expect(document.querySelector('select[aria-label="Provider"]')).not.toBeNull();
     expect(document.querySelector('select[aria-label="Effort"]')).not.toBeNull();
-    const plan = [...container.querySelectorAll("button")].find((button) => button.textContent === "Plan first")!;
+    const plan = [...container.querySelectorAll("button")].find(
+      (button) => button.getAttribute("aria-label") === "Plan first",
+    )!;
     await act(async () => plan.click());
     expect(input.onTogglePlanningMode).toHaveBeenCalledOnce();
   });
@@ -90,28 +92,37 @@ describe("Chat composer controls", () => {
     ["off", "off", "false"],
     ["advisory", "standard", "true"],
   ] as const)(
-    "keeps static mode labels and reports state through aria-pressed (%s)",
-    async (planningMode, review, pressed) => {
+    "writes what each mode does under its switch and reports its state (%s)",
+    async (planning, review, on) => {
       await act(async () =>
         root.render(
-          <ChatComposerControls props={props({ planningMode, currentReviewDepth: review } as Partial<Props>)} />,
+          <ChatComposerControls
+            props={props({ planningMode: planning, currentReviewDepth: review } as Partial<Props>)}
+          />,
         ),
       );
-      const buttons = [...container.querySelectorAll("button")];
       for (const [label, help] of [
-        ["Plan first", "Plan before acting."],
-        ["Review answer", "Check each answer with one extra model call"],
+        ["Plan first", "Plans before acting."],
+        ["Review answer", "Checks each answer with one extra model call."],
       ] as const) {
-        const toggle = buttons.find((button) => button.textContent === label)!;
-        expect(toggle.getAttribute("aria-pressed")).toBe(pressed);
-        // Hover keeps the tooltip; assistive tech gets the same explanation through aria-describedby.
-        const helper = document.getElementById(toggle.getAttribute("aria-describedby")!);
-        expect(helper?.textContent).toContain(help);
-        expect(toggle.getAttribute("title")).toBe(helper?.textContent);
-        expect(helper?.className).toContain("sr-only");
+        const toggle = control(`button[role="switch"][aria-label="${label}"]`)!;
+        expect(toggle.getAttribute("aria-checked")).toBe(on);
+        const helper = document.getElementById(toggle.getAttribute("aria-describedby")!)!;
+        expect(helper.textContent).toContain(help);
+        expect(helper.closest(".sr-only")).toBeNull();
+        // The whole row is the switch, so it is a phone-sized target at every width.
+        expect(toggle.className).toContain("min-h-11");
       }
     },
   );
+
+  it("explains the web search mode that is chosen", async () => {
+    await act(async () => root.render(<ChatComposerControls props={props({ currentWebMode: "deep" })} />));
+    const select = control('select[aria-label="Web search"]')!;
+    expect(document.getElementById(select.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Deep searches on every message, with a larger budget.",
+    );
+  });
 
   it("sets web search to any mode, including off", async () => {
     const input = props({ currentWebMode: "auto" });
@@ -139,9 +150,11 @@ describe("Chat composer controls", () => {
     await act(async () =>
       root.render(<ChatComposerControls props={props({ activePersonality: { name: "Concise" } } as Partial<Props>)} />),
     );
-    const trigger = control('button[aria-label$="Model and reasoning options"]') as HTMLButtonElement;
-    expect(trigger.getAttribute("aria-label")).toMatch(new RegExp(`^${trigger.textContent!.trim()} · `));
-    expect(trigger.getAttribute("aria-label")).toMatch(/^stub-chat/);
+    const trigger = control('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
+    const label = trigger.querySelector("span")!.textContent!;
+    expect(label).toBe("Model and reasoning");
+    expect(trigger.getAttribute("aria-label")!.startsWith(label)).toBe(true);
+    expect(trigger.getAttribute("aria-label")).toMatch(/^Model and reasoning options · stub-chat/);
     expect(control('[role="group"][aria-label="Composer controls"]')).not.toBeNull();
     await openOptions();
     expect(effortSelect().closest("label")?.firstChild?.textContent?.trim()).toBe("Effort");
@@ -151,17 +164,12 @@ describe("Chat composer controls", () => {
     expect(personality.getAttribute("aria-label")).toMatch(/^Concise/);
   });
 
-  it("explains Plan first and Review answer in visible text in the options popover (CH-R07)", async () => {
+  it("keeps the model popover to the model: the modes explain themselves where they are switched", async () => {
     await act(async () => root.render(<ChatComposerControls props={props()} />));
-    for (const label of ["Plan first", "Review answer"]) {
-      const toggle = [...container.querySelectorAll("button")].find((button) => button.textContent === label)!;
-      expect(toggle.className).toContain("min-h-8");
-    }
     await openOptions();
-    const help = document.querySelector('[role="dialog"] dl, [data-radix-popper-content-wrapper] dl')!;
-    expect(help.textContent).toContain("Plan first: Plan before acting.");
-    expect(help.textContent).toContain("Review answer: Check each answer with one extra model call");
-    expect(help.closest(".sr-only")).toBeNull();
+    const popover = document.querySelector('select[aria-label="Provider"]')!.closest('[role="dialog"]')!;
+    expect(popover.textContent).not.toContain("Plan first");
+    expect(popover.textContent).not.toContain("Review answer");
   });
 });
 
@@ -208,7 +216,9 @@ it("offers every thinking level with a support note when the catalog lists no ef
     "ultra",
   ]);
   expect([...select.options].some((option) => option.disabled)).toBe(false);
-  expect(select.closest("label")?.textContent).toContain("support unverified");
+  expect(document.getElementById(select.getAttribute("aria-describedby")!)?.textContent).toContain(
+    "Support unverified",
+  );
   await act(async () => {
     select.value = "deep";
     select.dispatchEvent(new Event("change", { bubbles: true }));
@@ -315,7 +325,7 @@ describe("Why this model hint", () => {
     });
     await act(async () => root.render(<ChatComposerControls props={input} />));
     expect(container.textContent).not.toContain("Will use");
-    expect(control('button[aria-label$="Model and reasoning options"]')?.getAttribute("title")).toBe(
+    expect(control('button[aria-label*="Model and reasoning options"]')?.getAttribute("title")).toBe(
       "Set for this conversation",
     );
     // A fallback or adjustment is never folded away.

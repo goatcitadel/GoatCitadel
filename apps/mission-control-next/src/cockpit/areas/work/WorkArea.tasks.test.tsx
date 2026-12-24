@@ -5,6 +5,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { fetchDurableRunHistory } from "@goatcitadel/mission-control-shared/api/durable";
 import { fetchTasks } from "@goatcitadel/mission-control-shared/api/tasks";
 import { WorkArea } from "./WorkArea";
@@ -23,6 +27,8 @@ let root: Root;
 let client: QueryClient;
 
 beforeEach(() => {
+  // Live updates are lost, so the page offers its Refresh.
+  publishEventStreamStatus({ state: "error", reconnectAttempts: 1 });
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -31,6 +37,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetEventStreamStatus();
   act(() => root.unmount());
   client.clear();
   container.remove();

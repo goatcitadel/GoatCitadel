@@ -8,7 +8,6 @@ import {
   FlaskConical,
   Network,
   Puzzle,
-  RefreshCw,
   Server,
   Share2,
   Wrench,
@@ -56,6 +55,7 @@ import { catalogHref, readCatalogLocation } from "./capability-catalog-route";
 import { AREA_COLUMN } from "../../ui/area-layout";
 import { WindowedRecordList } from "../../ui/WindowedRecordList";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { LIBRARY_SECTION_LABELS } from "./library-sections";
 
 /** The row icon says what kind of capability it is (LB-07); the kind's words stay in the detail. */
@@ -228,16 +228,18 @@ export function CapabilityCatalog({ footer }: { footer?: ReactNode | ((search: s
         title={LIBRARY_SECTION_LABELS.capabilities}
         description="Review proposed capabilities and publications from mesh nodes."
         actions={
-          <Button
-            size="sm"
-            onClick={() => {
+          <PageRefresh
+            live={
+              !catalog.isError &&
+              !workspacePolicyQuery.isError &&
+              (!view || (callableKnown && view.issues.length === 0))
+            }
+            busy={catalog.isFetching || workspacePolicyQuery.isFetching}
+            onRefresh={() => {
               void catalog.refetch();
               void workspacePolicyQuery.refetch();
             }}
-            disabled={catalog.isFetching || workspacePolicyQuery.isFetching}
-          >
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-          </Button>
+          />
         }
       />
       {view?.issues.map((issue) => (
@@ -284,7 +286,7 @@ export function CapabilityCatalog({ footer }: { footer?: ReactNode | ((search: s
           {missingSelection ? (
             <EmptyState
               title="Capability unavailable"
-              description="The linked capability is not in this catalog view. Refresh, or return to the catalog."
+              description="The linked capability is not in this catalog view. Return to the catalog to choose another."
               action={
                 <Button size="sm" onClick={() => route.navigate(catalogHref(location.filters), { replace: true })}>
                   Return to catalog

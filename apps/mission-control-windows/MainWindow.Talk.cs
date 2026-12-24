@@ -86,7 +86,7 @@ public sealed partial class MainWindow
                 break;
             case TalkShortcutStep.Wait:
                 if (!IsChatVisible || !TalkShortcutRequest.IsChatPage(MissionWebView.CoreWebView2?.Source, _lastRuntime?.UiUrl))
-                    OpenRoutePath("/chat");
+                    OpenRoutePath("/chat", withdrawable: true);
                 StartTalkWait(wait);
                 ShowToast("Talk will start when Chat is ready. Do the same again to cancel.");
                 break;
@@ -106,10 +106,14 @@ public sealed partial class MainWindow
         _talkWaitTimer.Start();
     }
 
-    /// <summary>Drops a press that is waiting here or in Chat. Talk that is already on keeps going.</summary>
+    /// <summary>
+    /// Drops a press that is waiting here, or waiting or still connecting in Chat, and the page it asked for: opening
+    /// that later would bring the window forward over whatever the operator moved to. Talk that is on keeps going.
+    /// </summary>
     private void CancelWaitingTalk()
     {
         _talkWaitTimer?.Stop();
+        _deferredRoutes.Withdraw();
         _talkRequest.Drop(DateTimeOffset.UtcNow);
         if (_cleanedUp) return;
         try

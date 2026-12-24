@@ -203,7 +203,8 @@ describe("visible Chat session", () => {
     expect(container.querySelector('select[aria-label="Choose conversation"]')).toBeNull();
     await act(async () => conversationsButton().click());
     expect(conversationsButton().getAttribute("aria-expanded")).toBe("true");
-    await act(async () => sheetButton("Archived").click());
+    await openFilter();
+    await act(async () => filterChoice("Archived").click());
     expect(onHistoryViewChange).toHaveBeenCalledWith("archived");
 
     Object.assign(surface.sessionRail, {
@@ -212,9 +213,10 @@ describe("visible Chat session", () => {
       renderSessionLabel: () => "Archived conversation",
     });
     await act(async () => root.render(view({ ...surface, sessionRail: { ...surface.sessionRail } })));
-    expect(sheetButton("Archived").getAttribute("aria-pressed")).toBe("true");
-    await act(async () => sheetButton("Recent").click());
+    expect(filterChoice("Archived").getAttribute("aria-pressed")).toBe("true");
+    await act(async () => filterChoice("Recent").click());
     expect(onHistoryViewChange).toHaveBeenCalledWith("active");
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Filter"]')!.click());
     // Choosing a conversation selects it and closes the sheet.
     await act(async () => sheetButton("Archived conversation").click());
     expect(onSelectSession).toHaveBeenCalledWith("session-2");
@@ -247,11 +249,8 @@ describe("visible Chat session", () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await act(async () => conversationsButton().click());
     const sheet = document.querySelector('[role="dialog"][aria-label="Conversations"]')!;
-    const projects = sheet.querySelector<HTMLSelectElement>('select[aria-label="Project"]')!;
-    await act(async () => {
-      projects.value = "project-a";
-      projects.dispatchEvent(new Event("change", { bubbles: true }));
-    });
+    await openFilter();
+    await act(async () => filterChoice("Project A").click());
     expect(onSelectProjectId).toHaveBeenCalledWith("project-a");
     expect(sheet.querySelector<HTMLInputElement>("input")?.value).toBe("retained");
     expect(onSelectSession).not.toHaveBeenCalled();
@@ -451,6 +450,17 @@ function conversationsButton(): HTMLButtonElement {
   return button;
 }
 
+async function openFilter() {
+  await import("../../ui/PopoverRuntime");
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Filter"]')!.click());
+  await vi.waitFor(() =>
+    expect(document.querySelector('[role="dialog"][aria-label="Filter conversations"]')).not.toBeNull(),
+  );
+}
+const filterChoice = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-label="Filter conversations"] button')].find(
+    (button) => button.querySelector("span")?.textContent === label,
+  )!;
 function sheetButton(text: string): HTMLButtonElement {
   const sheet = document.querySelector('[role="dialog"][aria-label="Conversations"]');
   const button = [...(sheet?.querySelectorAll("button") ?? [])].find((b) => b.textContent?.startsWith(text));

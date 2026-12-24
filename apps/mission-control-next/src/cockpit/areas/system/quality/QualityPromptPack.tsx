@@ -15,7 +15,9 @@ export function QualityPromptPack({ pack, observedAt }: { pack: PromptPackRecord
       const response = await fetchPromptPackReport(pack.packId);
       if (response.pack.packId !== pack.packId) throw new Error("The report belongs to a different prompt pack.");
       if (response.pack.updatedAt !== pack.updatedAt || response.pack.contentSha256 !== pack.contentSha256) {
-        throw new Error("The prompt pack changed. Refresh Quality before inspecting its report.");
+        throw new Error(
+          "The prompt pack changed. Its report opens once this page has the new version, within a minute.",
+        );
       }
       return response;
     },
