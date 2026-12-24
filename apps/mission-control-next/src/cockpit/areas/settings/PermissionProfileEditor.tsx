@@ -228,8 +228,13 @@ export function PermissionProfileEditor({
           {control.checking ? <p role="status">Checking saved permissions…</p> : null}
           <PermissionManagementReview
             control={control}
+            // A failed read leaves the review open to read or cancel, but not to apply.
             renderButton={({ label, secondary, ...props }) => (
-              <Button variant={secondary ? "secondary" : "primary"} {...props}>
+              <Button
+                variant={secondary ? "secondary" : "primary"}
+                {...props}
+                disabled={props.disabled || (!secondary && !available)}
+              >
                 {label}
               </Button>
             )}

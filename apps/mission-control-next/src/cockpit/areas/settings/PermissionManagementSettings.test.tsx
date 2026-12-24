@@ -176,6 +176,33 @@ it("keeps the open review while the page refreshes in the background", async () 
   expect(api.updatePermissionProfile).not.toHaveBeenCalled();
 });
 
+it("holds Apply, but not Cancel, while the saved permissions cannot be read", async () => {
+  profiles = [profile];
+  await render();
+  await click(`Edit ${profile.label}`);
+  await change("Profile name", "Reviewed name");
+  await click("Review profile change");
+  expect(button("Apply reviewed permission change").props.disabled).toBe(false);
+  available = false;
+  await render();
+  expect(button("Apply reviewed permission change").props.disabled).toBe(true);
+  expect(button("Cancel permission change").props.disabled).toBe(false);
+});
+
+it("holds Apply on a temporary override after a refresh fails", async () => {
+  surface = "overrides";
+  await render();
+  await change("Override reason", override.reason, "textarea");
+  await act(async () => view!.root.findByProps({ type: "checkbox" }).props.onChange({ target: { checked: true } }));
+  await click("Review temporary override");
+  expect(button("Apply reviewed permission change").props.disabled).toBe(false);
+  api.fetchActiveLocalOperatorOverrides.mockRejectedValue(new Error("Gateway down"));
+  await click("Refresh temporary overrides");
+  await render();
+  expect(button("Apply reviewed permission change").props.disabled).toBe(true);
+  expect(button("Cancel permission change").props.disabled).toBe(false);
+});
+
 it("retains a native unknown write and its dirty draft after remount", async () => {
   profiles = [profile];
   api.updatePermissionProfile.mockRejectedValue(new Error("response lost"));
