@@ -246,11 +246,11 @@ export function FirstRunArea() {
             ) : null}
             {step === "features" ? (
               <FirstRunFeatures
-                onDone={(choice, followUp) => {
+                onDone={(choice) => {
                   dismissFirstRunFeaturesCard();
-                  if (followUp?.downloadMemoryModel) setDownloadMemoryModel(true);
                   setup.reviewFeatures(choice);
                 }}
+                onMemorySearchSwitchedOn={() => setDownloadMemoryModel(true)}
                 onOpen={go}
               />
             ) : null}

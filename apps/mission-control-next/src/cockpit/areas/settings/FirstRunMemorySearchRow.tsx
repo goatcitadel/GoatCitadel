@@ -34,16 +34,27 @@ export function FirstRunMemorySearchRow({
   const ownSetup = checked === undefined;
   const environment = status.data?.source === "environment";
   const missingServer = status.data?.localServerInstalled === false;
+  // The error count stays while a retry runs, so the row doesn't offer the choice for a moment in between.
+  const unread = !status.data && status.errorUpdateCount > 0;
   const openMemory = (text: string) => (
     <button type="button" className={LINK} onClick={() => onOpen("/settings/memory")}>
       {text}
     </button>
   );
-  // A choice already on stays switchable without llama.cpp, so it can be switched off.
-  const switchable = !ownSetup && !environment && (!missingServer || saved);
+  // A choice already on, saved or drafted, stays switchable so it can be switched off.
+  const switchable = !ownSetup && !environment && ((!missingServer && !unread) || saved || checked);
   const detail = () => {
     if (environment) return "Set by GoatCitadel's environment variables, so it can't be changed here.";
     if (ownSetup) return <>Uses the setup you chose in Settings › Memory. {openMemory("Review it")}</>;
+    if (unread)
+      return (
+        <>
+          GoatCitadel couldn&apos;t check whether this computer can run it.{" "}
+          <button type="button" className={LINK} onClick={() => void status.refetch({ cancelRefetch: false })}>
+            Check again
+          </button>
+        </>
+      );
     if (missingServer)
       return (
         <>

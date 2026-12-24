@@ -42,17 +42,15 @@ export function decodeFeatureChoices(value: string): FeatureChoices {
 
 /**
  * The saved memory search setting as this step's choice. A remote service, a local server of the operator's own or
- * another model gives nothing: the step can't describe it, so it must not offer to replace it.
+ * another model gives nothing: the step can't describe it, so it must not offer to replace it. Neither does a local
+ * setting that names no model, because llama.cpp's own setting may then choose another one.
  */
 export function savedMemorySearchChoice(
   settings: RuntimeSettingsResponse | undefined,
 ): FirstRunMemorySearchChoice | undefined {
   const config = settings?.memory?.embeddings;
   if (config?.provider === "off") return "off";
-  const managed =
-    config?.provider === "local" &&
-    !config.url &&
-    (config.model ?? DEFAULT_MEMORY_EMBEDDING_MODEL_ID) === DEFAULT_MEMORY_EMBEDDING_MODEL_ID;
+  const managed = config?.provider === "local" && !config.url && config.model === DEFAULT_MEMORY_EMBEDDING_MODEL_ID;
   return managed ? "local" : undefined;
 }
 

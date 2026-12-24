@@ -72,6 +72,33 @@ it("searches old facts among 10,000 entries before applying candidate limits and
   assert.equal(repo.listEligibleMemoryItemSources({ workspaceId: "default", sessionId: "dm", limit: 1.5 }).length, 1);
 });
 
+it("centres the snippet on the exact word before another word that only looks like a form of it", () => {
+  const db = files.open({ dbPath: files.path("recall-snippet") });
+  new SessionRepository(db).upsert({
+    sessionId: "dm",
+    sessionKey: "dm",
+    kind: "dm",
+    channel: "web",
+    account: "operator",
+    timestamp: now,
+  });
+  const meta = new ChatSessionMetaRepository(db);
+  meta.ensure("dm", now, "default");
+  meta.patch("dm", { origin: "operator" });
+  const insert = db.prepare(`INSERT INTO memory_items
+    (item_id, namespace, title, content, metadata_json, pinned, status, created_at, updated_at, workspace_id)
+    VALUES (?, 'notes', 'Note', ?, '{}', 0, 'active', ?, ?, 'default')`);
+  insert.run("ports", `${"Porter carried luggage. ".repeat(200)}Open ports 45433.`, now, now);
+  insert.run("run", `${"Nothing of note here. ".repeat(200)}A long run by the river.`, now, now);
+  const repo = new MemoryRecallRepository(db);
+  const snippet = (query: string, ref: string) =>
+    repo
+      .searchEligibleCorpus({ workspaceId: "default", sessionId: "dm", query, limit: 5 })
+      .hits.find((hit) => hit.sourceRef === ref)?.snippet;
+  assert.match(snippet("ports", "ports") ?? "", /45433/u);
+  assert.match(snippet("running", "run") ?? "", /long run by the river/u);
+});
+
 it("backfills a bounded page without changing canonical data, and does not infer ownership of legacy knowledge", () => {
   const db = files.open({ dbPath: files.path("recall-backfill") });
   new SessionRepository(db).upsert({

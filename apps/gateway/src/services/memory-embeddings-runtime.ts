@@ -7,6 +7,7 @@ import {
   SemanticValidationError,
   ValidationError,
   isLoopbackEmbeddingsUrl,
+  firstRunMemorySearchChoice,
   isMemoryEmbeddingsConfig,
   memoryEmbeddingsAllowlistRequired,
   type FirstRunMemorySearchChoice,
@@ -584,7 +585,7 @@ export function describeMemoryEmbeddingsChange(config: MemoryEmbeddingsConfig, e
         title: "Use local memory embeddings",
         summary: `Search memory by meaning with ${config.model ?? "a local embedding model"} on this computer.`,
         completedSummary: `Saved local memory embeddings.${effective("Memory search uses word match until the local model runs, then meaning.")}`,
-        impact: "Memory text stays on this computer. Until the local model runs, memory search uses word match only.",
+        impact: `Memory text stays on this computer.${firstRunMemorySearchChoice(config) === "local" ? ` The model is a ${FIRST_RUN_MODEL_MEGABYTES} MB download if it isn't here yet.` : ""} Until the local model runs, memory search uses word match only.`,
         risk: "caution" as const,
       };
     case "off":

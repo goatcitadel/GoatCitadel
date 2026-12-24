@@ -22,10 +22,6 @@ import {
 } from "./use-first-run-features";
 
 export type FirstRunFeaturesChoice = "applied" | "kept" | "skipped";
-/** What an applied step leaves to do: the model behind finding memories by meaning, once it is switched on. */
-export interface FirstRunFeaturesFollowUp {
-  downloadMemoryModel: true;
-}
 
 interface FeatureRow {
   group: FirstRunGroup;
@@ -128,9 +124,12 @@ function visibleRows(customize: boolean): FeatureRow[] {
 /** First run's "Choose what's on": the new features with their recommended choices, applied in one approval. */
 export function FirstRunFeatures({
   onDone,
+  onMemorySearchSwitchedOn,
   onOpen,
 }: {
-  onDone: (choice: FirstRunFeaturesChoice, followUp?: FirstRunFeaturesFollowUp) => void;
+  onDone: (choice: FirstRunFeaturesChoice) => void;
+  /** A save switched finding memories by meaning on, so its model needs downloading. Also called after the step closed. */
+  onMemorySearchSwitchedOn: () => void;
   onOpen: (href: string) => void;
 }) {
   // A save can finish after the operator moved to another step; it must not pull them back to Safety then.
@@ -142,9 +141,8 @@ export function FirstRunFeatures({
     };
   }, []);
   const governed = useFirstRunFeatures(({ memorySearchSwitchedOn }) => {
-    if (!mounted.current) return;
-    if (memorySearchSwitchedOn) onDone("applied", { downloadMemoryModel: true });
-    else onDone("applied");
+    if (memorySearchSwitchedOn) onMemorySearchSwitchedOn();
+    if (mounted.current) onDone("applied");
   });
   const [customize, setCustomize] = useState(false);
   const { ready, current, draft } = governed;

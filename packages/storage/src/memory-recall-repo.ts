@@ -52,15 +52,17 @@ const postgresRank = (config: PostgresTextSearch): string =>
   `ts_rank_cd(to_tsvector('${config}', d.search_text), to_tsquery('${config}', @query))`;
 
 /**
- * Where the snippet should centre: the first place the longest matching query word appears, as itself or in another
- * form. Whole words only, because a short word such as "in" is part of almost any text.
+ * Where the snippet should centre: the first place the longest matching query word appears as itself, or failing that
+ * in another form. Whole words only, because a short word such as "in" is part of almost any text.
  */
 function firstMatchPosition(content: string, tokens: string[]): number {
-  let best = { length: 0, position: 0 };
+  let best = { length: 0, exact: false, position: 0 };
   for (const word of content.toLowerCase().matchAll(/[\p{L}\p{N}_]+/gu)) {
     for (const token of tokens) {
-      if (token.length > best.length && (word[0] === token || looksLikeSameWord(word[0], token)))
-        best = { length: token.length, position: word.index };
+      const exact = word[0] === token;
+      const better = token.length > best.length || (token.length === best.length && exact && !best.exact);
+      if (better && (exact || looksLikeSameWord(word[0], token)))
+        best = { length: token.length, exact, position: word.index };
     }
   }
   return best.position;

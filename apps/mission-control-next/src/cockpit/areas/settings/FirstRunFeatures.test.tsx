@@ -42,6 +42,7 @@ async function withStep(
     done: ReturnType<typeof vi.fn>,
     open: ReturnType<typeof vi.fn>,
     unmount: () => Promise<void>,
+    switchedOn: ReturnType<typeof vi.fn>,
   ) => Promise<void>,
 ) {
   const container = document.createElement("div");
@@ -50,6 +51,7 @@ async function withStep(
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const done = vi.fn();
   const open = vi.fn();
+  const switchedOn = vi.fn();
   let mounted = true;
   const unmount = async () => {
     if (!mounted) return;
@@ -61,12 +63,12 @@ async function withStep(
       root.render(
         <QueryClientProvider client={query}>
           <CockpitNavigationProvider>
-            <FirstRunFeatures onDone={done} onOpen={open} />
+            <FirstRunFeatures onDone={done} onOpen={open} onMemorySearchSwitchedOn={switchedOn} />
           </CockpitNavigationProvider>
         </QueryClientProvider>,
       ),
     );
-    await verify(container, done, open, unmount);
+    await verify(container, done, open, unmount, switchedOn);
   } finally {
     await unmount();
     query.clear();
@@ -144,17 +146,69 @@ describe("Find memories by meaning", () => {
     api.fetchSettings.mockResolvedValue(withMemory(4, { provider: "off" }));
     reportStatus();
     savesAnswer(5);
-    await withStep(async (container, done) => {
+    await withStep(async (container, done, _open, _unmount, switchedOn) => {
       await vi.waitFor(() => expect(switchFor(container, LABEL)?.disabled).toBe(false));
       await act(async () => switchFor(container, "Hands-free talk")!.click());
       await act(async () => switchFor(container, LABEL)!.click());
       await act(async () => button(container, "Apply 2 changes")!.click());
-      await vi.waitFor(() => expect(done).toHaveBeenCalledWith("applied", { downloadMemoryModel: true }));
+      await vi.waitFor(() => expect(done).toHaveBeenCalledWith("applied"));
+      expect(switchedOn).toHaveBeenCalledOnce();
       expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({
         expectedRevision: 4,
         features: { voiceTalkLoopV1Enabled: false },
         memory: { embeddings: localModel },
       });
+    });
+  });
+
+  it("still asks for the download when the save finishes after the step closed", async () => {
+    api.fetchSettings.mockResolvedValue(withMemory(4, { provider: "off" }));
+    reportStatus();
+    let answer: () => void = () => undefined;
+    api.patchSettings.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answer = () => {
+            const saved = withMemory(5, localModel);
+            api.fetchSettings.mockResolvedValue(saved);
+            resolve(saved);
+          };
+        }),
+    );
+    await withStep(async (container, done, _open, unmount, switchedOn) => {
+      await vi.waitFor(() => expect(switchFor(container, LABEL)?.disabled).toBe(false));
+      await act(async () => switchFor(container, LABEL)!.click());
+      await act(async () => button(container, "Apply 1 change")!.click());
+      await vi.waitFor(() => expect(api.patchSettings).toHaveBeenCalledTimes(1));
+      await unmount();
+      await act(async () => answer());
+      await vi.waitFor(() => expect(switchedOn).toHaveBeenCalledOnce());
+      expect(done).not.toHaveBeenCalled();
+    });
+  });
+
+  it("offers no new choice until the status can be read, and reads it again on request", async () => {
+    api.fetchSettings.mockResolvedValue(withMemory(4, { provider: "off" }));
+    memoryApi.fetchMemoryEmbeddingsStatus.mockRejectedValue(new Error("offline"));
+    await withStep(async (container) => {
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("couldn't check whether this computer can run it"),
+      );
+      expect(switchFor(container, LABEL)).toBeNull();
+      expect(container.textContent).not.toContain("Downloads a 146 MB model");
+      reportStatus();
+      await act(async () => button(container, "Check again")!.click());
+      await vi.waitFor(() => expect(switchFor(container, LABEL)?.disabled).toBe(false));
+      expect(container.textContent).toContain("Downloads a 146 MB model");
+    });
+  });
+
+  it("can still be switched off while the status can't be read", async () => {
+    api.fetchSettings.mockResolvedValue(withMemory(4, localModel));
+    memoryApi.fetchMemoryEmbeddingsStatus.mockRejectedValue(new Error("offline"));
+    await withStep(async (container) => {
+      await vi.waitFor(() => expect(button(container, "Check again")).toBeDefined());
+      expect(switchFor(container, LABEL)?.disabled).toBe(false);
     });
   });
 
@@ -190,7 +244,7 @@ describe("Find memories by meaning", () => {
       api.fetchSettings.mockResolvedValue(withMemory(5, localModel));
       api.fetchChangePlan.mockResolvedValue({ ...plan, status: "applied", summary: "Saved" });
       await act(async () => button(container, "Refresh change status")!.click());
-      await vi.waitFor(() => expect(done).toHaveBeenCalledWith("applied", { downloadMemoryModel: true }));
+      await vi.waitFor(() => expect(done).toHaveBeenCalledWith("applied"));
     });
   });
 
@@ -247,6 +301,12 @@ describe("Find memories by meaning", () => {
     [
       "another local model",
       { provider: "local", model: "bge-small-en-v1.5-q8_0" },
+      { configuredProvider: "local" },
+      "Uses the setup you chose",
+    ],
+    [
+      "a local setup that names no model, because another setting may choose it",
+      { provider: "local" },
       { configuredProvider: "local" },
       "Uses the setup you chose",
     ],

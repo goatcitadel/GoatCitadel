@@ -101,6 +101,62 @@ describe("FirstRunModelDownload", () => {
     });
   });
 
+  it("reports why a download failed even when the answer to starting it was lost", async () => {
+    api.fetchMemoryEmbeddingsStatus.mockResolvedValueOnce(status({ state: "model_missing" }));
+    api.startMemoryEmbeddingModelDownload.mockRejectedValue(new Error("lost"));
+    api.fetchMemoryEmbeddingsStatus.mockResolvedValue(downloading(20_000_000));
+    await render({ active: true, start: true }, async (container) => {
+      await vi.waitFor(() => expect(container.querySelector("progress")).not.toBeNull());
+      api.fetchMemoryEmbeddingsStatus.mockResolvedValue(status({ state: "failed", failure: "sha_mismatch" }));
+      await act(async () => vi.advanceTimersByTimeAsync(2_100));
+      await vi.waitFor(() => expect(container.textContent).toContain("didn't match its expected checksum"));
+      expect(container.textContent).not.toContain("did not start");
+    });
+  });
+
+  it("says a retry did not start when the failure on record is the earlier download's", async () => {
+    const failed = status({
+      state: "failed",
+      failure: "sha_mismatch",
+      download: { jobId: "job", bytesDownloaded: 1, totalBytes: 146_146_432, status: "failed" },
+    });
+    api.fetchMemoryEmbeddingsStatus.mockResolvedValue(failed);
+    api.startMemoryEmbeddingModelDownload.mockRejectedValue(new Error("offline"));
+    await render({ active: true, start: false }, async (container) => {
+      await vi.waitFor(() => expect(button(container, "Try again")).toBeDefined());
+      await act(async () => button(container, "Try again")!.click());
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("The memory search model download did not start."),
+      );
+    });
+  });
+
+  it("says when the status can't be read, and reads it again on request", async () => {
+    api.fetchMemoryEmbeddingsStatus.mockRejectedValue(new Error("offline"));
+    await render({ active: true, start: false }, async (container) => {
+      await vi.waitFor(() => expect(container.textContent).toContain("couldn't check the memory search model"));
+      api.fetchMemoryEmbeddingsStatus.mockResolvedValue(status({ state: "model_missing" }));
+      await act(async () => button(container, "Check again")!.click());
+      await vi.waitFor(() => expect(button(container, "Download model (146 MB)")).toBeDefined());
+      expect(container.textContent).not.toContain("couldn't check");
+    });
+  });
+
+  it("marks what it shows as the last reading when a later check fails", async () => {
+    api.startMemoryEmbeddingModelDownload.mockResolvedValue(downloading(0));
+    api.fetchMemoryEmbeddingsStatus.mockResolvedValue(downloading(58_000_000));
+    await render({ active: true, start: true }, async (container) => {
+      await vi.waitFor(() => expect(container.querySelector("progress")).not.toBeNull());
+      api.fetchMemoryEmbeddingsStatus.mockRejectedValue(new Error("offline"));
+      await act(async () => vi.advanceTimersByTimeAsync(2_100));
+      await vi.waitFor(() => expect(container.textContent).toContain("This is the last reading"));
+      api.fetchMemoryEmbeddingsStatus.mockResolvedValue(ready);
+      await act(async () => vi.advanceTimersByTimeAsync(2_100));
+      await vi.waitFor(() => expect(container.textContent).toContain("now finds memories by meaning"));
+      expect(container.textContent).not.toContain("last reading");
+    });
+  });
+
   it("offers a retry when the downloaded file failed its check", async () => {
     api.fetchMemoryEmbeddingsStatus.mockResolvedValue(status({ state: "failed", failure: "sha_mismatch" }));
     await render({ active: true, start: false }, async (container) => {
