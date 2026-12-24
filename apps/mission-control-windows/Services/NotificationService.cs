@@ -81,6 +81,10 @@ public sealed class NotificationService : IDisposable
     /// <summary>The watchdog gave up restarting the runtime; opening it shows System once the operator starts it.</summary>
     public void ShowRuntimeStopped(string body) => Show("GoatCitadel stopped", body, "/system");
 
+    /// <summary>Windows started the app in the tray and its runtime didn't come up.</summary>
+    public void ShowStartFailed() =>
+        Show("GoatCitadel couldn't start", "Schedules and channels aren't running. Open GoatCitadel to see why.", "/system");
+
     public void Dispose()
     {
         if (!_registered)

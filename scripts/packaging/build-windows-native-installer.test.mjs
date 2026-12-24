@@ -68,6 +68,23 @@ test("Start-menu shortcut carries the unpackaged notification sender and activat
   );
 });
 
+test("uninstaller removes this copy's start with Windows entry, as the app writes it", () => {
+  const host = fs.readFileSync(
+    new URL("../../apps/mission-control-windows/Services/StartWithWindows.cs", import.meta.url),
+    "utf8",
+  );
+  const constant = (name) => host.match(new RegExp(`const string ${name} = @?"([^"]+)"`, "u"))?.[1];
+  const iss = renderSample();
+  const remove = iss.match(/procedure RemoveStartWithWindows\(\);[\s\S]*?\nend;/u)?.[0] ?? "";
+  const value = constant("ValueName");
+  assert.ok(remove.includes(`'"' + ExpandConstant('{app}\\{#MyDesktopExe}') + '" ${constant("TrayArgument")}'`));
+  assert.ok(remove.includes(`RegDeleteValue(HKCU, '${constant("RunKey")}', '${value}');`));
+  assert.ok(remove.includes(`RegDeleteValue(HKCU, '${constant("ApprovedKey")}', '${value}');`));
+  assert.ok(remove.indexOf("Exit;") < remove.indexOf("RegDeleteValue"));
+  const uninstallStep = iss.match(/procedure CurUninstallStepChanged\([\s\S]*?\nend;/u)?.[0] ?? "";
+  assert.ok(uninstallStep.includes("RemoveStartWithWindows();"));
+});
+
 test("uninstaller tells an interactive operator which of their data it kept", () => {
   const iss = renderSample();
   const uninstallStep = iss.match(/procedure CurUninstallStepChanged\([\s\S]*?\nend;/u)?.[0] ?? "";
@@ -362,7 +379,9 @@ test("uninstall stops the packaged runtime before removing its payload", () => {
 
 test("native uninstall checks the launcher result before deleting any payload", () => {
   const iss = renderSample();
-  const strictStop = iss.match(/if DuringUninstall and \(ProfileEnvironment <> ''\) then\n  begin\n([\s\S]*?)\n  end;/u)?.[1];
+  const strictStop = iss.match(
+    /if DuringUninstall and \(ProfileEnvironment <> ''\) then\n  begin\n([\s\S]*?)\n  end;/u,
+  )?.[1];
   assert.ok(strictStop, "the bundled launcher must confirm shutdown before uninstall");
   assert.match(strictStop, /ProfileEnvironment \+ '\$raw = & ' \+ StopCommand \+ ' stop --json; /u);
   assert.match(strictStop, /RunUninstallOrFail\([\s\S]*?\);\s*Exit;/u);
@@ -393,7 +412,9 @@ test("native uninstall checks the launcher result before deleting any payload", 
       ["-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")],
       {
         input: JSON.stringify({ action: "stop", notStopped: reason ? [{ attachmentMode, reason }] : [] }),
-        encoding: "utf8", windowsHide: true, timeout: 10_000,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: 10_000,
       },
     );
     assert.ifError(result.error);

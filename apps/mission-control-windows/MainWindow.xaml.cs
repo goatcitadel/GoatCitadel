@@ -78,6 +78,7 @@ public sealed partial class MainWindow : Window
 
     public void ShowAndFocus()
     {
+        _startedUnseen = false;
         _appWindow?.Show();
         PublishHostVisibility(hidden: false);
         if (_appWindow?.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
@@ -327,6 +328,7 @@ public sealed partial class MainWindow : Window
             if (TryHandleStartupDraft(sender, args.Source, root)) return;
             if (TryHandleChromeShare(sender, args.Source, root)) return;
             if (TryHandleTalk(sender, args.Source, root)) return;
+            if (TryHandleStartup(sender, args.Source, root)) return;
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("type", out var type)
                 || type.GetString() != "goatcitadel.evolution.pick_source"
@@ -461,6 +463,7 @@ public sealed partial class MainWindow : Window
 
         StartupPanel.Visibility = Visibility.Collapsed;
         MissionWebView.Visibility = Visibility.Visible;
+        _startedUnseen = false;
         StartRuntimeStatusPolling();
         EnsureEventStream(result);
     }
@@ -743,6 +746,7 @@ public sealed partial class MainWindow : Window
         RuntimeMeta.Text = _lastRuntime is not null
             ? $"Logs: {_lastRuntime.LogFiles.GatewayStderr}"
             : "Runtime did not return a status payload. Open logs for captured launcher output.";
+        NotifyUnseenStartFailure();
     }
 
     private void RenderStopped()

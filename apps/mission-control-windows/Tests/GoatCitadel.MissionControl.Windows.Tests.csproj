@@ -37,6 +37,7 @@
     <Compile Include="..\Services\DesktopStableReleaseVerifier.cs" Link="Services\DesktopStableReleaseVerifier.cs" />
     <Compile Include="..\Services\DesktopStartupCopy.cs" Link="Services\DesktopStartupCopy.cs" />
     <Compile Include="..\Services\DesktopStartupDiagnostics.cs" Link="Services\DesktopStartupDiagnostics.cs" />
+    <Compile Include="..\Services\StartWithWindows.cs" Link="Services\StartWithWindows.cs" />
     <Compile Include="..\Services\StartupDraftHandoff.cs" Link="Services\StartupDraftHandoff.cs" />
     <Compile Include="..\Services\TalkShortcut*.cs" Exclude="..\Services\TalkShortcutKey.cs" Link="Services\%(Filename)%(Extension)" />
     <Compile Include="..\Services\ChromeShareHost.cs" Link="Services\ChromeShareHost.cs" />
