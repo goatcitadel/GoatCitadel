@@ -369,6 +369,36 @@ describe("ChatGoalRunService", () => {
     await expect(s.start()).rejects.toThrow(/switched off/u);
   });
 
+  it("pauses instead of sending when saved chat turns are switched off", async () => {
+    const ready = { savedTurns: true, checks: true, paused: false };
+    const s = setup({ readiness: async () => ({ ...ready }) });
+    await s.start();
+    ready.savedTurns = false;
+    await s.tick();
+    expect(s.sent).toHaveLength(0);
+    expect(s.current()).toMatchObject({ status: "paused", reason: "step_failed", stepsUsed: 0 });
+    expect(s.current().detail).toMatch(/saved chat turns/u);
+  });
+
+  it("keeps a step that was already sent when saved chat turns are switched off", async () => {
+    const ready = { savedTurns: true, checks: true, paused: false };
+    const s = setup({ readiness: async () => ({ ...ready }) });
+    const { goalRun } = await s.start();
+    await s.tick();
+    ready.savedTurns = false;
+    await s.tick();
+    expect(s.current()).toMatchObject({ status: "paused", stepsUsed: 1, stepTurnId: s.sent[0]!.turnId });
+    const goOn = () => s.service.act({ sessionId: CHAT, action: "continue", goalId: goalRun!.goalId });
+    await expect(goOn()).rejects.toThrow(/saved chat turns/u);
+    ready.savedTurns = true;
+    await goOn();
+    s.answer();
+    s.checks.push(passed);
+    await s.tick();
+    expect(s.sent).toHaveLength(1);
+    expect(s.current()).toMatchObject({ status: "done", reason: "check_passed" });
+  });
+
   it("never tells callers who started it or how failures are matched", async () => {
     const { goalRun } = await t.start();
     expect(goalRun).not.toHaveProperty("actorId");

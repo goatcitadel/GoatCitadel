@@ -223,6 +223,15 @@ describe("chat turn dispatch durable ownership", () => {
     await expect(shouldUseDurableExecution(host, createPrepared("code"), { content: "hello" })).resolves.toBe(true);
   });
 
+  it("refuses a goal's step while saved turns are off, but not the operator's own retry of it", async () => {
+    const host = createHost();
+    host.config.assistant.durable.enabled = false;
+    const input = { content: "hello" };
+    const step = { ...createPrepared("chat"), userEventId: "goal-step-turn-1" };
+    await expect(shouldUseDurableExecution(host, step, input)).rejects.toThrow(/saved chat turns/u);
+    await expect(shouldUseDurableExecution(host, { ...step, turnId: "turn-2" }, input)).resolves.toBe(false);
+  });
+
   it("keeps quick-web turns on the inline fast path instead of durable execution", async () => {
     const host = createHost();
     await expect(

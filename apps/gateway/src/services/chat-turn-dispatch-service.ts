@@ -23,6 +23,7 @@ import type {
   ChatTurnTraceRecord,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import { GOAL_NEEDS_SAVED_TURNS, isGoalStepTurn } from "./chat-goal-run-messages.js";
 import { traceSelectionSource } from "./chat-route-resolution.js";
 import {
   CHAT_TERMINAL_ADMISSION_RECOVERY_MESSAGE,
@@ -123,6 +124,9 @@ export async function shouldUseDurableExecution(
     if (requiresAutoDurability) throw new ConflictError({ message: CHAT_AUTO_DURABLE_REQUIRED });
     if (carriesRoutedContext) {
       throw new Error("Routed Chat context requires durable execution to be enabled.");
+    }
+    if (isGoalStepTurn(prepared.turnId, prepared.userEventId)) {
+      throw new ConflictError({ message: GOAL_NEEDS_SAVED_TURNS });
     }
     if (requireDurableExecution) {
       throw new Error("Deterministic delegated Chat execution requires durable execution to be enabled.");

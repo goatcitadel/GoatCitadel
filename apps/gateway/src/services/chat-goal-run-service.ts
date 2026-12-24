@@ -15,6 +15,7 @@ import type { AsyncStorage, ChatGoalRunPatch, StoredChatGoalRun } from "@goatcit
 import { logger } from "@goatcitadel/gateway-core";
 import {
   buildGoalStepMessage,
+  GOAL_NEEDS_SAVED_TURNS,
   normalizeFailure,
   readGoalAnswer,
   shortenCheckOutput,
@@ -137,9 +138,17 @@ export class ChatGoalRunService {
 
   /** Moves every running goal on by one decision. It never waits for a turn or a check command. */
   public async sweep(): Promise<void> {
-    if ((await this.deps.readiness()).paused) return;
+    const ready = await this.deps.readiness();
+    if (ready.paused) return;
     for (const run of await this.deps.repo.listRunning(MAX_RUNNING_GOALS)) {
       if (this.advancing.has(run.sessionId)) continue;
+      if (!ready.savedTurns) {
+        // A step already sent stays in hand and is settled when the goal carries on.
+        await this.pause(run, "step_failed", GOAL_NEEDS_SAVED_TURNS).catch((error: unknown) =>
+          this.reportAdvanceError(run, error),
+        );
+        continue;
+      }
       const controller = new AbortController();
       this.advancing.set(run.sessionId, controller);
       this.track(
@@ -318,8 +327,7 @@ export class ChatGoalRunService {
   private async requireReady(checkCommand: string | undefined): Promise<void> {
     const ready = await this.deps.readiness();
     if (ready.paused) throw new ConflictError({ message: "Work without you is switched off, so a goal can't run." });
-    if (!ready.savedTurns)
-      throw new ConflictError({ message: "A goal needs saved chat turns, which are switched off on this Gateway." });
+    if (!ready.savedTurns) throw new ConflictError({ message: GOAL_NEEDS_SAVED_TURNS });
     if (checkCommand && !ready.checks) throw new ConflictError({ message: SHELL_SETTING_OFF });
   }
 

@@ -5,6 +5,7 @@ import {
   buildGoalStepMessage,
   goalStepMessageId,
   isGoalStepMessageId,
+  isGoalStepRun,
   normalizeFailure,
   readGoalAnswer,
   shortenCheckOutput,
@@ -18,6 +19,20 @@ const run = (overrides: Partial<StoredChatGoalRun> = {}): StoredChatGoalRun =>
     stepLimit: 20,
     ...overrides,
   }) as StoredChatGoalRun;
+
+describe("isGoalStepRun", () => {
+  const saved = (payload: unknown, workflowKey = "chat.turn.execute") => ({ workflowKey, payload }) as never;
+
+  it("matches only the turn GoatCitadel sent for a goal", () => {
+    expect(isGoalStepRun(saved({ turnId: "turn-1", userMessageId: "goal-step-turn-1" }))).toBe(true);
+    // The operator retried the step: the same message, but a turn of their own.
+    expect(isGoalStepRun(saved({ turnId: "turn-2", userMessageId: "goal-step-turn-1" }))).toBe(false);
+    expect(isGoalStepRun(saved({ turnId: "turn-1", userMessageId: "user-1" }))).toBe(false);
+    expect(isGoalStepRun(saved({ turnId: "turn-1", userMessageId: "goal-step-turn-1" }, "other"))).toBe(false);
+    expect(isGoalStepRun(saved(undefined))).toBe(false);
+    expect(isGoalStepRun(saved({}))).toBe(false);
+  });
+});
 
 describe("goal step messages", () => {
   it("names the goal, the step and the command on the first step", () => {

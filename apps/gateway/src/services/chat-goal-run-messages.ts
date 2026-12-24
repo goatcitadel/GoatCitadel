@@ -1,5 +1,7 @@
-import type { ChatGoalCheckResult } from "@goatcitadel/contracts";
+import type { ChatGoalCheckResult, DurableRunRecord } from "@goatcitadel/contracts";
 import type { AsyncStorage, StoredChatGoalRun } from "@goatcitadel/storage";
+
+export const GOAL_NEEDS_SAVED_TURNS = "A goal needs saved chat turns, which are switched off on this Gateway.";
 
 const STEP_MESSAGE_ID_PREFIX = "goal-step-";
 /** Enough to show why a check failed; a longer log is cut from the front because the reason is usually at the end. */
@@ -12,6 +14,18 @@ export function goalStepMessageId(turnId: string): string {
 
 export function isGoalStepMessageId(messageId: string | undefined): boolean {
   return messageId?.startsWith(STEP_MESSAGE_ID_PREFIX) === true;
+}
+
+/** True for the turn GoatCitadel sent itself, not for the operator's own retry of it, which is a turn with its own id. */
+export function isGoalStepTurn(turnId: unknown, messageId: unknown): boolean {
+  return typeof turnId === "string" && turnId !== "" && messageId === goalStepMessageId(turnId);
+}
+
+/** Goal steps are work without the operator, so the autonomy kill switch holds their saved runs too. */
+export function isGoalStepRun(run: Pick<DurableRunRecord, "workflowKey" | "payload">): boolean {
+  if (run.workflowKey !== "chat.turn.execute") return false;
+  const payload = run.payload as { turnId?: unknown; userMessageId?: unknown } | undefined;
+  return isGoalStepTurn(payload?.turnId, payload?.userMessageId);
 }
 
 /** The same goal state always gives the same text, so a step can be sent again after a restart. */
