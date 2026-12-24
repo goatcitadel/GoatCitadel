@@ -4,6 +4,7 @@ import { Button } from "../../ui/Button";
 import { useProviderLabelLookup } from "../../data/use-model-label";
 import { SAFETY_RULES_HREF } from "../capabilities/tools/tool-links";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
+import { ChatTurnNote } from "./ChatTurnNote";
 import { presentFailureClass } from "./chat-optional-vocabulary";
 
 const MODEL_SETTINGS_HREF = "/settings/models#providers";
@@ -83,37 +84,30 @@ export function ChatTurnFailureCard({
   // A partial answer's heading does not name the cause, so the cause goes in the sentence instead.
   const cause = !failed && known ? `Cause: ${presentFailureClass(known)}. ` : "";
   const body = reach && failed ? reachWords.body : `${cause}${hint}`;
-  const Icon = failed ? CircleAlert : TriangleAlert;
   return (
-    <div
-      role="note"
-      aria-label="Response recovery"
-      data-failure-class={known}
-      className={`flex gap-2 rounded-md border p-3 text-sm text-fg-secondary ${failed ? "border-status-failed" : "border-status-waiting"}`}
+    <ChatTurnNote
+      label="Response recovery"
+      icon={failed ? CircleAlert : TriangleAlert}
+      tone={failed ? "failed" : "waiting"}
+      failureClass={known}
     >
-      <Icon
-        aria-hidden="true"
-        className={`mt-0.5 size-4 shrink-0 ${failed ? "text-status-failed" : "text-status-waiting"}`}
-      />
-      <div className="min-w-0 space-y-2">
-        {title ? <p className="font-medium text-fg">{title}</p> : null}
-        <p>{body}</p>
-        {known && (PROVIDER_ACCOUNT_FAILURES.has(known) || (reach && failed)) ? (
-          <NativeOwnerLink href={MODEL_SETTINGS_HREF} scope="chat-turn-failure" className="text-sm">
-            Open model providers
-          </NativeOwnerLink>
-        ) : null}
-        {known === "tool_blocked" ? (
-          <NativeOwnerLink href={SAFETY_RULES_HREF} scope="chat-turn-failure" className="text-sm">
-            Open tool rules
-          </NativeOwnerLink>
-        ) : null}
-        {known === "context_too_long" && onNewConversation ? (
-          <Button size="sm" onClick={onNewConversation}>
-            Start a new conversation
-          </Button>
-        ) : null}
-      </div>
-    </div>
+      {title ? <p className="font-medium text-fg">{title}</p> : null}
+      <p>{body}</p>
+      {known && (PROVIDER_ACCOUNT_FAILURES.has(known) || (reach && failed)) ? (
+        <NativeOwnerLink href={MODEL_SETTINGS_HREF} scope="chat-turn-failure" className="text-sm">
+          Open model providers
+        </NativeOwnerLink>
+      ) : null}
+      {known === "tool_blocked" ? (
+        <NativeOwnerLink href={SAFETY_RULES_HREF} scope="chat-turn-failure" className="text-sm">
+          Open tool rules
+        </NativeOwnerLink>
+      ) : null}
+      {known === "context_too_long" && onNewConversation ? (
+        <Button size="sm" onClick={onNewConversation}>
+          Start a new conversation
+        </Button>
+      ) : null}
+    </ChatTurnNote>
   );
 }

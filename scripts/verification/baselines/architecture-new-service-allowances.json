@@ -3565,6 +3565,22 @@
       "evidence": "recommended-skill-catalog.test.ts covers the shipped inventory and invalid manifest boundaries.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-plan-limit-retry-service.ts",
+      "planStep": "C0",
+      "reason": "Plan limit notice (operator approval 2026-12-23): holds at most one waiting retry per conversation until the plan limit that stopped its last answer resets, then runs the operator's own Retry.",
+      "evidence": "chat-plan-limit-retry-service.test.ts covers the reset, restarts, busy and refused starts, cancelling, moved-on conversations and channel conversations.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 18
+    },
+    {
+      "path": "apps/gateway/src/services/chat-resend-guard.ts",
+      "planStep": "C0",
+      "reason": "Moved out of chat-turn-entry-service.ts so a waiting retry refuses channel conversations by the same rule as Retry and Edit.",
+      "evidence": "chat-turn-entry-service.test.ts and chat-plan-limit-retry-service.test.ts cover the refusal.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 2
     }
   ]
 }

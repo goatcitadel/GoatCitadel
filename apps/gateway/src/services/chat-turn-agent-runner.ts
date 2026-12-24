@@ -299,6 +299,7 @@ import {
   extractProviderFailureRecord,
   extractSkillSecurityFailureRecord,
 } from "./chat-turn-agent-runner/failure-records.js";
+import { extractPlanLimitFailureRecord } from "./chat-turn-agent-runner/plan-limit-failure.js";
 import { buildToolResultDesignAdvisories, hasDesignSkillReceipt } from "./chat-turn-agent-runner/design-advisories.js";
 import { hasSubstantiveSeedQuery, resolveTurnWebLookupIntent } from "./chat-turn-agent-runner/web-research-mode.js";
 import { attachResearchPassages, selectAnswerCitations } from "./chat-turn-agent-runner/answer-citations.js";
@@ -6601,6 +6602,7 @@ export class ChatTurnAgentRunner {
               getChatTurnRecoveryAction(failureClass),
               extractProviderFailureRecord(error),
               extractSkillSecurityFailureRecord(error),
+              extractPlanLimitFailureRecord(error),
             );
             completionState = {
               ...completionState,

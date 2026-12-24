@@ -1,6 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Storage } from "@goatcitadel/storage";
 import { HEARTBEAT_PERMISSION_PROFILE_ID, type NotificationDispatchResult } from "@goatcitadel/contracts";
+import type { ChatPlanLimitRetryService } from "./chat-plan-limit-retry-service.js";
 import { ChatTimerService } from "./chat-timer-service.js";
 import {
   MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
@@ -18,19 +19,25 @@ afterEach(() => {
   for (const storage of openStorage.splice(0)) storage.close();
 });
 
+/** Timers never touch the plan limit retries that share their tick. */
+const NO_PLAN_LIMIT_RETRIES = {} as ChatPlanLimitRetryService;
+
 function harness(ownerId = "worker-a", dispatch = vi.fn(async () => dispatchResult())) {
   const storage = storages.open({ transcriptsDir: "data/transcripts", auditDir: "data/audit" });
   openStorage.push(storage);
   storage.chatSessionMeta.ensure("session-1", undefined, "workspace-1");
   storage.chatSessionMeta.ensure("session-2", undefined, "workspace-2");
   const publishRealtime = vi.fn(async () => undefined);
-  const service = new ChatTimerService({
-    storage,
-    ownerId,
-    normalizeWorkspaceId: (workspaceId) => workspaceId?.trim() || "default",
-    dispatchNotificationEvent: dispatch,
-    publishRealtime,
-  });
+  const service = new ChatTimerService(
+    {
+      storage,
+      ownerId,
+      normalizeWorkspaceId: (workspaceId) => workspaceId?.trim() || "default",
+      dispatchNotificationEvent: dispatch,
+      publishRealtime,
+    },
+    NO_PLAN_LIMIT_RETRIES,
+  );
   return { storage, service, dispatch, publishRealtime };
 }
 
@@ -224,13 +231,16 @@ describe("ChatTimerService", () => {
 
   it("fires provider-free once across workers and retains notice plus canonical notification evidence", async () => {
     const { storage, service, dispatch } = harness();
-    const other = new ChatTimerService({
-      storage,
-      ownerId: "worker-b",
-      normalizeWorkspaceId: (workspaceId) => workspaceId?.trim() || "default",
-      dispatchNotificationEvent: dispatch,
-      publishRealtime: vi.fn(async () => undefined),
-    });
+    const other = new ChatTimerService(
+      {
+        storage,
+        ownerId: "worker-b",
+        normalizeWorkspaceId: (workspaceId) => workspaceId?.trim() || "default",
+        dispatchNotificationEvent: dispatch,
+        publishRealtime: vi.fn(async () => undefined),
+      },
+      NO_PLAN_LIMIT_RETRIES,
+    );
     storage.chatTimers.create({
       timerId: "timer-due",
       workspaceId: "workspace-1",

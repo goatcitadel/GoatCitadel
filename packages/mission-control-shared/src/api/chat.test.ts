@@ -246,6 +246,21 @@ describe("chat API origin surface headers", () => {
     expect(calls.slice(8, 11).every(({ init }) => init?.cache === "no-store")).toBe(true);
   });
 
+  it("reads, sets and cancels the retry that waits for a plan limit", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ item: null }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { cancelPlanLimitRetry, fetchPlanLimitRetry, schedulePlanLimitRetry } = await import("./chat");
+    await fetchPlanLimitRetry("session/1");
+    await schedulePlanLimitRetry("session/1", "turn 1");
+    await cancelPlanLimitRetry("session/1");
+    const calls = fetchMock.mock.calls as unknown as Array<[string, RequestInit | undefined]>;
+    expect(calls.map(([url, init]) => [init?.method ?? "GET", String(url)])).toEqual([
+      ["GET", expect.stringContaining("/api/v1/chat/sessions/session%2F1/plan-limit-retry")],
+      ["POST", expect.stringContaining("/api/v1/chat/sessions/session%2F1/turns/turn%201/plan-limit-retry")],
+      ["DELETE", expect.stringContaining("/api/v1/chat/sessions/session%2F1/plan-limit-retry")],
+    ]);
+  });
+
   it("uses focused session timer endpoints without sending a chat turn", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ item: { timerId: "timer-1" }, items: [] }));
     vi.stubGlobal("fetch", fetchMock);

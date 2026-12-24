@@ -1,4 +1,5 @@
 import type {
+  ChatPlanLimitFailureRecord,
   ChatProviderFailureRecord,
   ChatSkillSecurityFailureRecord,
   ChatToolRunRecord,
@@ -37,6 +38,7 @@ export function buildChatTurnFailureRecord(
   recommendedAction: ChatTurnRecoveryAction = getChatTurnRecoveryAction(failureClass),
   provider?: ChatProviderFailureRecord,
   security?: ChatSkillSecurityFailureRecord,
+  planLimit?: ChatPlanLimitFailureRecord,
 ): ChatTurnFailureRecord {
   return {
     failureClass,
@@ -49,6 +51,7 @@ export function buildChatTurnFailureRecord(
     recommendedAction,
     ...(provider ? { provider } : {}),
     ...(security ? { security } : {}),
+    ...(planLimit ? { planLimit } : {}),
   };
 }
 

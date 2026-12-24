@@ -42,6 +42,7 @@ import { turnReadsDraft, type TurnActions } from "./use-turn-actions";
 import { useTurnSkillCapture } from "./use-turn-skill-capture";
 
 const ChatContinueAction = lazy(async () => ({ default: (await import("./ChatContinueAction")).ChatContinueAction }));
+const PlanLimitCard = lazy(async () => ({ default: (await import("./ChatPlanLimitCard")).ChatPlanLimitCard }));
 const FailureCard = lazy(async () => ({ default: (await import("./ChatTurnFailureCard")).ChatTurnFailureCard }));
 const ChatTurnThinking = lazy(async () => ({ default: (await import("./ChatTurnAnnotations")).ChatTurnThinking }));
 const TurnReceipt = lazy(async () => ({ default: (await import("./ChatTurnAnnotations")).TurnReceipt }));
@@ -66,6 +67,7 @@ export const Turn = memo(function Turn({
   onInspectTurn,
   onOpenArtifact,
   onNewConversation,
+  onChooseModel,
 }: {
   turn: ChatThreadTurnRecord;
   /** One-based position in the conversation, when known. */
@@ -94,6 +96,8 @@ export const Turn = memo(function Turn({
   onOpenArtifact?: (turnId: string, artifactId?: string) => void;
   /** Opens a fresh conversation, offered when this one has grown too long for the model. Callers keep it stable. */
   onNewConversation?: () => void;
+  /** Opens the composer's model choice, offered when a plan's limit stopped the answer. Callers keep it stable. */
+  onChooseModel?: () => void;
 }) {
   const assistantText = previewText ?? turn.assistantMessage?.content ?? "";
   const generatedMedia = getGeneratedMedia(turn.generatedArtifacts);
@@ -234,14 +238,22 @@ export const Turn = memo(function Turn({
             </p>
           }
         >
-          <FailureCard
-            failed={failed}
-            answered={Boolean(assistantText)}
-            failureClass={turn.trace.failure?.failureClass}
-            hint={recoveryHint(turn, resendable)}
-            providerId={turn.trace.routing?.effectiveProviderId}
-            onNewConversation={actions.historicalReadOnly ? undefined : onNewConversation}
-          />
+          {turn.trace.failure?.planLimit ? (
+            <PlanLimitCard
+              turn={turn}
+              actionable={isLatest && resendable && !actions.historicalReadOnly}
+              onChooseModel={onChooseModel}
+            />
+          ) : (
+            <FailureCard
+              failed={failed}
+              answered={Boolean(assistantText)}
+              failureClass={turn.trace.failure?.failureClass}
+              hint={recoveryHint(turn, resendable)}
+              providerId={turn.trace.routing?.effectiveProviderId}
+              onNewConversation={actions.historicalReadOnly ? undefined : onNewConversation}
+            />
+          )}
         </DeferredChatLeaf>
       ) : null}
       {/* Its own row, not inside the reply: the request waits for the operator before any reply text exists. */}

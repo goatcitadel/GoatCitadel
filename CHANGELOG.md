@@ -16,6 +16,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Added
 
+- When a plan's usage limit stops an answer, Chat names the plan and says when it resets. **Try again at** that time hands the retry to the Gateway, so the chat can be closed, and **Choose another model** opens the model choice. It works for ChatGPT and Claude subscriptions; when the provider gives no reset time, there is no timed retry.
 - The Windows app starts or stops hands-free Talk from any program with **Ctrl+Alt+T**, or from its tray menu. It brings the window forward, presses Chat's own Talk button, and says why when Talk can't start. The keys can be changed or turned off (see [Packaging](./docs/PACKAGING.md#talk-shortcut)).
 - A skill a plugin left behind can be removed from Capabilities › Skills (**Remove skill**, `POST /api/v1/capabilities/skills/removals`). It is a Skill Hub `remove` step that always waits for your approval, with the two-step review, even when "Apply my Settings and Capabilities changes without asking first" is on, and it deletes only the skill's runtime folder (when it still matches its check), its runtime record and its saved state (on or off, pinned, its saved note and stored idle snapshot), so installing it again doesn't bring those back. Its past use in Chat is still counted in Capabilities › Skills. The check and every approval, settlement and evidence record stay, and the same source can be checked and installed again afterwards.
 - Channel setup warns when a channel's provider hosts aren't allowed on the network.

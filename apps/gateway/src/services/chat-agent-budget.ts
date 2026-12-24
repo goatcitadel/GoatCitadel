@@ -584,6 +584,9 @@ export function buildTurnBudgetExceededReason(webMode: ChatWebMode, turnBudgetMs
 }
 
 export function buildUserSafeFailureMessage(failure: ChatTurnFailureRecord): string {
+  if (failure.planLimit) {
+    return "This answer stopped at your plan's usage limit. Retry once the limit resets, or pick another model.";
+  }
   switch (failure.failureClass) {
     case "provider_timeout":
       return "The model request timed out before completion. Retry once, or switch to a lighter mode for faster results.";

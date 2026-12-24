@@ -367,6 +367,11 @@ function createGateway() {
       updateChatSessionProactivePolicy: fn((sessionId: string, input: unknown) => ({ sessionId, input })),
     },
     chatTimerService: {
+      planLimitRetries: {
+        get: fn((sessionId: string) => ({ sessionId, turnId: "turn-1" })),
+        schedule: fn((sessionId: string, turnId: string, actor: unknown) => ({ sessionId, turnId, actor })),
+        cancel: fn(() => undefined),
+      },
       create: fn((sessionId: string, input: unknown, actorId: string) => ({ sessionId, input, actorId })),
       list: fn((sessionId: string) => [{ sessionId, timerId: "timer-1" }]),
       cancel: fn((sessionId: string, timerId: string, expectedRevision: number) => ({
@@ -666,6 +671,15 @@ describe("composeChatRouteDependencies", () => {
       items: [{ sessionId: "session-1" }],
     });
     expect(await deps.chatSessions.listChatSessions({ limit: 1 })).toMatchObject({ items: [{ limit: 1 }] });
+    const retryActor = { actorId: "operator-1", authActorSource: "token" };
+    expect(await deps.chatSessions.getPlanLimitRetry("session-1")).toMatchObject({ turnId: "turn-1" });
+    expect(await deps.chatSessions.schedulePlanLimitRetry("session-1", "turn-1", retryActor)).toEqual({
+      sessionId: "session-1",
+      turnId: "turn-1",
+      actor: retryActor,
+    });
+    await deps.chatSessions.cancelPlanLimitRetry("session-1");
+    expect(gateway.chatTimerService.planLimitRetries.cancel).toHaveBeenCalledWith("session-1");
     expect(await deps.chatSessions.listChatTimers("session-1")).toEqual([
       { sessionId: "session-1", timerId: "timer-1" },
     ]);

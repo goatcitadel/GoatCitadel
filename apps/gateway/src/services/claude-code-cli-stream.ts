@@ -85,6 +85,7 @@ export function createClaudeCliStreamMapper(
   let sawDelta = false;
   let text = "";
   let result: Record<string, unknown> | undefined;
+  let planLimitResetsAt: string | undefined;
 
   const chunk = (delta: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
     buildClaudeCliChunk(identity, delta, extra);
@@ -103,6 +104,7 @@ export function createClaudeCliStreamMapper(
       if (isHookEvent(event)) {
         throw new ClaudeCliError("claude_cli_hook_blocked", claudeCliUserMessage("claude_cli_hook_blocked"));
       }
+      if (event.type === "rate_limit_event") planLimitResetsAt = readPlanLimitReset(event) ?? planLimitResetsAt;
       if (collector) {
         // Once the step is complete the adapter kills the tree; trailing lines (heartbeats) are ignored.
         if (collector.step() || collector.observe(event)) return [];
@@ -157,6 +159,7 @@ export function createClaudeCliStreamMapper(
         throw new ClaudeCliError(reasonCode, claudeCliUserMessage(reasonCode), {
           exitCode: exit.exitCode,
           stderrTail: exit.stderrTail,
+          planLimitResetsAt,
         });
       }
       if (result.is_error === true || result.subtype !== "success") {
@@ -168,9 +171,11 @@ export function createClaudeCliStreamMapper(
           .filter(Boolean)
           .join("\n");
         const reasonCode = classifyClaudeCliFailure(detail);
+        planLimitResetsAt ??= readPlanLimitResetText(detail);
         throw new ClaudeCliError(reasonCode, claudeCliUserMessage(reasonCode), {
           exitCode: exit.exitCode,
           stderrTail: exit.stderrTail,
+          planLimitResetsAt,
         });
       }
       // `result.usage` sums every model call the `-p` process made. A cold process's text answer is
@@ -309,6 +314,20 @@ export function renderContent(content: ChatCompletionMessage["content"] | null |
 
 function stringifyErrors(value: unknown): string {
   return Array.isArray(value) ? value.filter((entry) => typeof entry === "string").join("\n") : "";
+}
+
+/** The reset time of a limit that refused the request; notices about a limit still open say nothing about this one. */
+function readPlanLimitReset(event: Record<string, unknown>): string | undefined {
+  const info = event.rate_limit_info;
+  if (!isRecord(info) || info.status !== "rejected" || typeof info.resetsAt !== "number") return undefined;
+  const at = new Date(info.resetsAt * 1_000);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
+}
+
+/** Older CLIs end the limit message with the reset time in seconds: "Claude AI usage limit reached|1760000000". */
+function readPlanLimitResetText(detail: string): string | undefined {
+  const seconds = /usage limit reached\|(\d{10})\b/i.exec(detail)?.[1];
+  return seconds ? new Date(Number(seconds) * 1_000).toISOString() : undefined;
 }
 
 /** Hook lifecycle lines from `--include-hook-events` (e.g. system/hook_started, hook_response). */

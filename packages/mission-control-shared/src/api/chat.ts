@@ -1110,6 +1110,11 @@ export async function fetchCrossProjectRecentSessions(
 }
 
 export { fetchChatTimers, createChatTimer, cancelChatTimer } from "./chat-timer-transport.js";
+export {
+  fetchPlanLimitRetry,
+  schedulePlanLimitRetry,
+  cancelPlanLimitRetry,
+} from "./chat-plan-limit-retry-transport.js";
 
 export {
   type CreateChangePlanClientInput,
