@@ -46,7 +46,9 @@ export function PromptPackOutput({ state, running }: { state: PromptPacksState; 
       ) : null}
       {run.status === "approval_paused" ? (
         <Callout announce={false}>
-          This run is waiting for your approval. Choose More, then Open conversation, to decide.
+          {/user input/iu.test(run.error ?? "")
+            ? "This run is waiting for your answer to a question. Choose More, then Open conversation, to answer."
+            : "This run is waiting for your approval. Choose More, then Open conversation, to decide."}
         </Callout>
       ) : null}
       {SHORT[run.integrity?.completionStatus ?? ""] ? (

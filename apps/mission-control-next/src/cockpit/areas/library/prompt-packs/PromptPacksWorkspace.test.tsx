@@ -56,6 +56,13 @@ const button = (name: string) => {
 async function press(name: string) {
   await act(async () => button(name).click());
 }
+async function openOther() {
+  await act(async () => {
+    window.history.pushState(null, "", `${LIST}&view=pack%3A${OTHER_PACK.packId}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await sees("Say it plainly");
+}
 async function follow(words: string) {
   const link = [...container.querySelectorAll("a")].find((item) => item.textContent?.includes(words));
   if (!link) throw new Error(`No link "${words}"`);
@@ -143,6 +150,23 @@ describe("the pack list", () => {
     expect(text()).toMatch(/Imported \d+ prompt/u);
   });
 
+  it("opens the imported pack even when the list cannot be read again", async () => {
+    await open(LIST);
+    await sees(PACK.name);
+    api.fetchPromptPacks.mockRejectedValue(new Error("Gateway is busy"));
+    await press("Import a pack");
+    await type("Paste the pack", "# Other");
+    await press("Import pack");
+    await vi.waitFor(() => expect(heading()).toBe(OTHER_PACK.name));
+    await sees("Say it plainly");
+  });
+
+  it("marks the page busy until the packs are read", async () => {
+    api.fetchPromptPacks.mockReturnValue(new Promise(() => undefined));
+    await open(LIST);
+    expect(container.querySelector('[aria-busy="true"]')?.textContent).toContain("Loading prompt packs");
+  });
+
   it("explains a link to a pack that is gone when no packs are left", async () => {
     api.fetchPromptPacks.mockResolvedValue({ items: [] });
     await open(ONE);
@@ -175,7 +199,7 @@ describe("a pack", () => {
     expect(text()).toContain("1 needs your review, 1 needs a score");
     for (const words of ["Passed · 92 out of 100", "Did not pass · 41 out of 100", "Needs your review · 68 out of 100"])
       expect(text()).toContain(words);
-    for (const words of ["Needs a score", "Did not finish", "Waiting for approval", "Not run yet"])
+    for (const words of ["Needs a score", "Did not finish", "Waiting for you", "Not run yet"])
       expect(text()).toContain(words);
   });
 
@@ -294,6 +318,52 @@ describe("a pack", () => {
     await sees("Operator trust pack");
   });
 
+  it("keeps each pack's tuning test and trends to itself", async () => {
+    api.fetchPromptPacks.mockResolvedValue({ items: [PACK, OTHER_PACK] });
+    api.fetchSettings.mockResolvedValue({ features: { promptRetuneCampaignV1Enabled: true } });
+    let late!: (trends: unknown) => void;
+    api.fetchPromptPackTrends.mockImplementation((packId: string) =>
+      packId === "pack-1" ? new Promise((resolve) => (late = resolve)) : Promise.resolve({ items: [] }),
+    );
+    await openPack();
+    await press("Start a tuning test");
+    expect(named("button", "Start a tuning test")).toBeUndefined();
+    await openOther();
+    expect(button("Start a tuning test")).toBeTruthy();
+    await act(async () => late({ items: [{ capability: "Honesty", points: [{ value: 1 }] }] }));
+    expect(text()).not.toContain("Honesty:");
+  });
+
+  it("never says another pack's result here, but names the pack when its work failed", async () => {
+    api.fetchPromptPacks.mockResolvedValue({ items: [PACK, OTHER_PACK] });
+    for (const fails of [false, true]) {
+      let settle!: () => void;
+      api.resetPromptPack.mockReturnValue(
+        new Promise((resolve, reject) => {
+          settle = () => (fails ? reject(new Error("Disk full")) : resolve({ deletedRuns: 6, deletedScores: 3 }));
+        }),
+      );
+      await openPack();
+      await press("Clear results");
+      await press("Yes, clear them");
+      await openOther();
+      await act(async () => settle());
+      expect(text()).not.toContain("Cleared 6 runs");
+      if (fails) expect(text()).toMatch(new RegExp(`${PACK.name}: .+`, "u"));
+      act(() => root.unmount());
+      root = createRoot(container);
+    }
+  });
+
+  it("says how many answers could not be scored", async () => {
+    api.autoScorePromptPackBatch.mockResolvedValue({ items: [{}], skipped: 3, errors: [{}, {}] });
+    await openPack();
+    await more("Score unscored answers");
+    expect(text()).toContain(
+      "Scored 1 answer. 2 answers could not be scored. 1 prompt left out: already scored, or no answer to score.",
+    );
+  });
+
   it("keeps showing this pack when a run in another pack finishes", async () => {
     api.fetchPromptPacks.mockResolvedValue({ items: [PACK, OTHER_PACK] });
     let finish!: (run: unknown) => void;
@@ -381,6 +451,24 @@ describe("a prompt", () => {
     expect(opened?.getAttribute("aria-selected")).toBe("true");
   });
 
+  it("asks for an answer, not an approval, when the run waits for one", async () => {
+    const paused = (error: string) => ({
+      ...report,
+      runs: report.runs.map((run) => ({ ...run, status: "approval_paused", error })),
+    });
+    for (const [error, words] of [
+      ["Turn paused for user input.", "This run is waiting for your answer to a question."],
+      ["Turn paused for approval.", "This run is waiting for your approval."],
+    ] as const) {
+      api.fetchPromptPackReport.mockResolvedValue(paused(error));
+      await openPack();
+      await follow(tests[0]!.title);
+      await sees(words);
+      act(() => root.unmount());
+      root = createRoot(container);
+    }
+  });
+
   it("says when an answer was cut short", async () => {
     const integrity = {
       validationStatus: "invalid",
@@ -449,6 +537,23 @@ describe("a link to one run", () => {
     root = createRoot(container);
     await open(`${ONE}&runId=old&scoring=human`);
     await sees("Your review");
+  });
+
+  it("checks the run again when only the pack in the link changes", async () => {
+    api.fetchPromptPacks.mockResolvedValue({ items: [PACK, OTHER_PACK] });
+    api.fetchPromptPackReport.mockResolvedValue({ ...report, focusedRun: focused });
+    await open(`${ONE}&runId=old`);
+    await sees("An older answer.");
+    await act(async () => {
+      window.history.pushState(null, "", `${LIST}&view=pack%3A${OTHER_PACK.packId}&runId=old`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await vi.waitFor(() =>
+      expect(api.fetchPromptPackReport).toHaveBeenLastCalledWith(OTHER_PACK.packId, { runId: "old" }),
+    );
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull());
+    expect(text()).not.toContain("An older answer.");
+    expect(text()).not.toContain("The config file was missing.");
   });
 
   it("says the run is unavailable, never showing another one", async () => {

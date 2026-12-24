@@ -12,7 +12,7 @@ export const RESULT_WORDS: Readonly<Record<Result, { label: string; dot: string 
   review: { label: "Needs your review", dot: "bg-status-waiting" },
   needs_score: { label: "Needs a score", dot: "bg-status-waiting" },
   run_failed: { label: "Did not finish", dot: "bg-status-failed" },
-  approval_paused: { label: "Waiting for approval", dot: "bg-status-waiting" },
+  approval_paused: { label: "Waiting for you", dot: "bg-status-waiting" },
   not_run: { label: "Not run yet", dot: "bg-line-control" },
 };
 export const RESULT_ORDER = [
@@ -82,7 +82,19 @@ const PLAIN: readonly (readonly [RegExp, (...parts: string[]) => string])[] = [
   [/^Benchmark stopped: .*$/u, () => "Stopped. Finished answers are kept."],
   [/^Benchmark (completed|failed|cancelled): .*$/u, (end) => `The run ${ENDED[end] ?? "did not finish"}.`],
   [/^Replay regression (\w+): .*$/u, (end) => `The repeat ${ENDED[end] ?? "did not finish"}.`],
-  [/^Auto-scored (\d+) run\(s\); skipped \d+\.$/u, (count) => `Scored ${plural(count, "answer")}.`],
+  [
+    /^Auto-scored (\d+) run\(s\); skipped (\d+)\.(?: (\d+) failed\.)?$/u,
+    (count, skipped, failed) => {
+      const left = Number(skipped) - Number(failed ?? 0);
+      return [
+        `Scored ${plural(count, "answer")}.`,
+        failed ? `${plural(failed, "answer")} could not be scored.` : "",
+        left > 0 ? `${plural(String(left), "prompt")} left out: already scored, or no answer to score.` : "",
+      ]
+        .filter(Boolean)
+        .join(" ");
+    },
+  ],
   [/^Auto-scored (\S+): (\S+)\/100 \((\w+)\)\.$/u, (code, score) => `Scored ${code}: ${outOf100(Number(score))}.`],
   [/^(Ran \S+\.) Auto-scored (\S+)\/100 \(\w+\)\.$/u, (ran, score) => `${ran} It scored ${outOf100(Number(score))}.`],
   [

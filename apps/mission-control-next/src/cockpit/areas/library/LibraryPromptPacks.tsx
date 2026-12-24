@@ -50,7 +50,8 @@ export function LibraryPromptPacks({ workspaceId }: { workspaceId: string }) {
     },
     [route],
   );
-  const record = JSON.stringify([initialRunId, initialSessionId, requestedScoring]);
+  // A saved run belongs to its pack, so another pack in the link reads and checks that run anew.
+  const record = JSON.stringify([initialRunId && initialPackId, initialRunId, initialSessionId, requestedScoring]);
   const [firstRecord] = useState(record);
   const [moved, setMoved] = useState(false);
   if (!moved && record !== firstRecord) setMoved(true);

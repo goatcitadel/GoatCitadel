@@ -219,7 +219,11 @@ function OpenPrompt({
 }
 
 function Loading() {
-  return <p className="text-sm text-fg-muted">Loading prompt packs…</p>;
+  return (
+    <p aria-busy="true" className="text-sm text-fg-muted">
+      Loading prompt packs…
+    </p>
+  );
 }
 
 function Messages({ state }: { state: PromptPacksState }) {
