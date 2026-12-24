@@ -1,3 +1,4 @@
+import { resolveCompactionThresholds } from "./chat-compaction-thresholds.js";
 import { resolveExactFirstProviderUsage, buildLegacyCompactionDimension } from "./chat-compaction-provider-evidence.js";
 import { createHash } from "node:crypto";
 import {
@@ -29,8 +30,6 @@ type ChatSystemInstructionContent = ChatCompletionRequest["messages"][number]["c
 
 const CHAT_COMPACTION_RECENT_TURN_LIMIT = 6;
 const CHAT_COMPACTION_WINDOW_SIZE = 8;
-const CHAT_COMPACTION_TRIGGER_TOKENS = 2200;
-const CHAT_COMPACTION_REARM_TOKENS = 1600;
 const CHAT_COMPACTION_MIN_GROWTH_TOKENS = 600;
 // Keep the durable boundary within the storage contract. Once a session grows
 // beyond this prefix, the remaining turns stay verbatim instead of risking an
@@ -470,6 +469,11 @@ async function compactBranchMappedMessages(
     ...((dimension.model ?? input.model) ? { model: dimension.model ?? input.model } : {}),
     ...(dimension.profileFingerprint ? { profileFingerprint: dimension.profileFingerprint } : {}),
   };
+  const readContextWindow = (providerId?: string, model?: string) =>
+    providerId && model ? deps.llmService.getModelContextWindow?.(providerId, model) : undefined;
+  const { triggerTokens, rearmTokens } = resolveCompactionThresholds(
+    readContextWindow(breakerIdentity.providerId, breakerIdentity.model),
+  );
   const supportsState =
     typeof summaryRepo.listCompactionStates === "function" && typeof summaryRepo.upsertCompactionState === "function";
   const supportsBreaker =
@@ -519,8 +523,8 @@ async function compactBranchMappedMessages(
         evidenceTurnId: pendingEvidence.turnId,
         evidenceObservedTurnCount: pendingEvidence.observedTurnCount,
         reportedInputTokens: pendingEvidence.inputTokens,
-        rearmTokens: CHAT_COMPACTION_REARM_TOKENS,
-        triggerTokens: CHAT_COMPACTION_TRIGGER_TOKENS,
+        rearmTokens,
+        triggerTokens,
       });
     } catch {
       return input.mapped;
@@ -557,7 +561,7 @@ async function compactBranchMappedMessages(
     !activeState.armed &&
     input.branchTurnIds.length > activeState.observedTurnCount &&
     observedInputTokens !== undefined &&
-    observedInputTokens <= CHAT_COMPACTION_REARM_TOKENS
+    observedInputTokens <= rearmTokens
   ) {
     activeState = await summaryRepo.upsertCompactionState({
       ...activeState,
@@ -582,7 +586,7 @@ async function compactBranchMappedMessages(
     !activeState &&
     (validatedForceAction
       ? safeCompleteOlderTurnIds.length >= CHAT_COMPACTION_WINDOW_SIZE
-      : initialTriggerTokens >= CHAT_COMPACTION_TRIGGER_TOKENS);
+      : initialTriggerTokens >= triggerTokens);
   const canExtendBoundary = Boolean(
     breakerAllowsAttempt &&
     activeState &&
@@ -590,7 +594,7 @@ async function compactBranchMappedMessages(
     (validatedForceAction ||
       (activeState?.armed &&
         observedInputTokens !== undefined &&
-        observedInputTokens >= CHAT_COMPACTION_TRIGGER_TOKENS &&
+        observedInputTokens >= triggerTokens &&
         observedInputTokens - activeState.baselineInputTokens >= CHAT_COMPACTION_MIN_GROWTH_TOKENS)),
   );
   const targetBoundaryTurnIds =
@@ -627,10 +631,17 @@ async function compactBranchMappedMessages(
     // prompt is safer than silently rolling a durable boundary backward.
     return input.mapped;
   }
-  const completedBoundaryTurnIds = targetBoundaryTurnIds.slice(0, completedBoundaryCount);
   // Validate the *combined* continuity context before committing a durable
   // boundary. A per-window budget would grow without bound over long chats.
-  if (completedBoundaryCount > 0 && !renderBoundaryContinuity(completedBoundaryCount)) return input.mapped;
+  // When it is too large, summarize the largest older part that still fits and keep the rest word for word.
+  while (completedBoundaryCount > 0 && !renderBoundaryContinuity(completedBoundaryCount)) {
+    completedBoundaryCount -= CHAT_COMPACTION_WINDOW_SIZE;
+    // No new part fits. Keep what was already summarized; this is a size limit, not a failed attempt.
+    if (completedBoundaryCount <= existingBoundaryCount) {
+      return renderBoundaryContinuity(existingBoundaryCount) ?? input.mapped;
+    }
+  }
+  const completedBoundaryTurnIds = targetBoundaryTurnIds.slice(0, completedBoundaryCount);
   const attemptedNewBoundary = canCreateInitialBoundary || canExtendBoundary;
   if (supportsBreaker && attemptedNewBoundary && completedBoundaryCount === existingBoundaryCount) {
     const attemptedSourceHash = hashBranchTurnSource(targetBoundaryTurnIds, grouped);
@@ -672,8 +683,11 @@ async function compactBranchMappedMessages(
       observedTurnCount: input.branchTurnIds.length,
       armed: false,
     };
-    const existingWindowCount = existingBoundaryCount / CHAT_COMPACTION_WINDOW_SIZE;
-    const disposition = summaryDispositions.slice(existingWindowCount).includes("fallback") ? "fallback" : "structured";
+    const newDispositions = summaryDispositions.slice(
+      existingBoundaryCount / CHAT_COMPACTION_WINDOW_SIZE,
+      completedBoundaryCount / CHAT_COMPACTION_WINDOW_SIZE,
+    );
+    const disposition = newDispositions.includes("fallback") ? "fallback" : "structured";
     const attemptId = buildChatCompactionAttemptId({
       ...breakerIdentity,
       branchHeadTurnId: input.branchHeadTurnId,
@@ -763,10 +777,7 @@ async function compactBranchMappedMessages(
     const tail = input.records.flatMap((message, index) =>
       summarizedMessageIds.has(message.messageId) ? [] : [input.mapped[index]!],
     );
-    const contextWindow =
-      input.providerId && input.model
-        ? deps.llmService.getModelContextWindow?.(input.providerId, input.model)
-        : undefined;
+    const contextWindow = readContextWindow(input.providerId, input.model);
     const outputCeiling =
       input.providerId && input.model
         ? deps.llmService.getModelOutputTokenLimit?.(input.providerId, input.model)
