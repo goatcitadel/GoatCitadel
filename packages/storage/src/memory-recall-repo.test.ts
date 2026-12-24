@@ -90,6 +90,9 @@ it("centres the snippet on the exact word before another word that only looks li
     VALUES (?, 'notes', 'Note', ?, '{}', 0, 'active', ?, ?, 'default')`);
   insert.run("ports", `${"Porter carried luggage. ".repeat(200)}Open ports 45433.`, now, now);
   insert.run("run", `${"Nothing of note here. ".repeat(200)}A long run by the river.`, now, now);
+  insert.run("joined", `${"Nothing of note here. ".repeat(200)}open_gates 7001.`, now, now);
+  insert.run("connected", `${"Nothing of note here. ".repeat(200)}We connected to host 9.`, now, now);
+  insert.run("accent", `${"Nothing of note here. ".repeat(200)}Met at the café downtown.`, now, now);
   const repo = new MemoryRecallRepository(db);
   const snippet = (query: string, ref: string) =>
     repo
@@ -97,6 +100,10 @@ it("centres the snippet on the exact word before another word that only looks li
       .hits.find((hit) => hit.sourceRef === ref)?.snippet;
   assert.match(snippet("ports", "ports") ?? "", /45433/u);
   assert.match(snippet("running", "run") ?? "", /long run by the river/u);
+  assert.match(snippet("gates", "joined") ?? "", /7001/u);
+  assert.match(snippet("open_gates", "joined") ?? "", /7001/u);
+  assert.match(snippet("connection", "connected") ?? "", /connected to host/u);
+  assert.match(snippet("cafe", "accent") ?? "", /downtown/u);
 });
 
 it("backfills a bounded page without changing canonical data, and does not infer ownership of legacy knowledge", () => {

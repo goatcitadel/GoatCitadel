@@ -19,6 +19,7 @@ import {
 import { safeJsonParse } from "./safe-json.js";
 import type { MemoryVectorEntry } from "./memory-recall-vector-index.js";
 import { MEMORY_ITEM_ORIGIN_COLUMNS, memoryItemSourceHash } from "./memory-item-source.js";
+import { porterStem } from "./porter-stem.js";
 
 const definitions = {
   memory_item: { table: "memory_items", id: "item_id", text: "COALESCE(s.title, '') || ' ' || s.content" },
@@ -51,28 +52,35 @@ const postgresMatch = (config: PostgresTextSearch): string =>
 const postgresRank = (config: PostgresTextSearch): string =>
   `ts_rank_cd(to_tsvector('${config}', d.search_text), to_tsquery('${config}', @query))`;
 
+/** Words as the search index splits them: letters and digits only, so `open_ports` is two words. */
+const INDEXED_WORD = /[\p{L}\p{N}\p{M}]+/gu;
+/** The index ignores case and accents. */
+const foldWord = (word: string): string =>
+  word
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .toLowerCase();
+
 /**
  * Where the snippet should centre: the first place the longest matching query word appears as itself, or failing that
- * in another form. Whole words only, because a short word such as "in" is part of almost any text.
+ * in another form with the same stem. Whole words only, because a short word such as "in" is part of almost any text.
  */
 function firstMatchPosition(content: string, tokens: string[]): number {
+  const wanted = tokens
+    .flatMap((token) => token.match(INDEXED_WORD) ?? [])
+    .map(foldWord)
+    .map((word) => ({ word, stem: porterStem(word) }));
   let best = { length: 0, exact: false, position: 0 };
-  for (const word of content.toLowerCase().matchAll(/[\p{L}\p{N}_]+/gu)) {
-    for (const token of tokens) {
-      const exact = word[0] === token;
-      const better = token.length > best.length || (token.length === best.length && exact && !best.exact);
-      if (better && (exact || looksLikeSameWord(word[0], token)))
-        best = { length: token.length, exact, position: word.index };
+  for (const match of content.matchAll(INDEXED_WORD)) {
+    const found = foldWord(match[0]);
+    for (const { word, stem } of wanted) {
+      const exact = found === word;
+      const better = word.length > best.length || (word.length === best.length && exact && !best.exact);
+      if (better && (exact || (found[0] === word[0] && porterStem(found) === stem)))
+        best = { length: word.length, exact, position: match.index };
     }
   }
   return best.position;
-}
-
-function looksLikeSameWord(left: string, right: string): boolean {
-  const shorter = Math.min(left.length, right.length);
-  let shared = 0;
-  while (shared < shorter && left[shared] === right[shared]) shared += 1;
-  return shared >= 3 && shared >= shorter - 1;
 }
 
 export class MemoryRecallRepository {

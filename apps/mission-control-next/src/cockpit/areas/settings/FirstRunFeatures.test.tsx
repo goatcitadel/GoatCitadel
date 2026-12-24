@@ -42,7 +42,7 @@ async function withStep(
     done: ReturnType<typeof vi.fn>,
     open: ReturnType<typeof vi.fn>,
     unmount: () => Promise<void>,
-    switchedOn: ReturnType<typeof vi.fn>,
+    requested: ReturnType<typeof vi.fn>,
   ) => Promise<void>,
 ) {
   const container = document.createElement("div");
@@ -51,7 +51,7 @@ async function withStep(
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const done = vi.fn();
   const open = vi.fn();
-  const switchedOn = vi.fn();
+  const requested = vi.fn();
   let mounted = true;
   const unmount = async () => {
     if (!mounted) return;
@@ -63,12 +63,12 @@ async function withStep(
       root.render(
         <QueryClientProvider client={query}>
           <CockpitNavigationProvider>
-            <FirstRunFeatures onDone={done} onOpen={open} onMemorySearchSwitchedOn={switchedOn} />
+            <FirstRunFeatures onDone={done} onOpen={open} onMemorySearchRequested={requested} />
           </CockpitNavigationProvider>
         </QueryClientProvider>,
       ),
     );
-    await verify(container, done, open, unmount, switchedOn);
+    await verify(container, done, open, unmount, requested);
   } finally {
     await unmount();
     query.clear();
@@ -146,13 +146,13 @@ describe("Find memories by meaning", () => {
     api.fetchSettings.mockResolvedValue(withMemory(4, { provider: "off" }));
     reportStatus();
     savesAnswer(5);
-    await withStep(async (container, done, _open, _unmount, switchedOn) => {
+    await withStep(async (container, done, _open, _unmount, requested) => {
       await vi.waitFor(() => expect(switchFor(container, LABEL)?.disabled).toBe(false));
       await act(async () => switchFor(container, "Hands-free talk")!.click());
       await act(async () => switchFor(container, LABEL)!.click());
       await act(async () => button(container, "Apply 2 changes")!.click());
       await vi.waitFor(() => expect(done).toHaveBeenCalledWith("applied"));
-      expect(switchedOn).toHaveBeenCalledOnce();
+      expect(requested).toHaveBeenCalled();
       expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({
         expectedRevision: 4,
         features: { voiceTalkLoopV1Enabled: false },
@@ -161,28 +161,17 @@ describe("Find memories by meaning", () => {
     });
   });
 
-  it("still asks for the download when the save finishes after the step closed", async () => {
+  it("asks for the download on submitting, so an approval given after the step closed still leads to it", async () => {
     api.fetchSettings.mockResolvedValue(withMemory(4, { provider: "off" }));
     reportStatus();
-    let answer: () => void = () => undefined;
-    api.patchSettings.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          answer = () => {
-            const saved = withMemory(5, localModel);
-            api.fetchSettings.mockResolvedValue(saved);
-            resolve(saved);
-          };
-        }),
-    );
-    await withStep(async (container, done, _open, unmount, switchedOn) => {
+    api.patchSettings.mockImplementation(() => new Promise(() => undefined));
+    await withStep(async (container, done, _open, unmount, requested) => {
       await vi.waitFor(() => expect(switchFor(container, LABEL)?.disabled).toBe(false));
       await act(async () => switchFor(container, LABEL)!.click());
       await act(async () => button(container, "Apply 1 change")!.click());
       await vi.waitFor(() => expect(api.patchSettings).toHaveBeenCalledTimes(1));
       await unmount();
-      await act(async () => answer());
-      await vi.waitFor(() => expect(switchedOn).toHaveBeenCalledOnce());
+      expect(requested).toHaveBeenCalledOnce();
       expect(done).not.toHaveBeenCalled();
     });
   });
@@ -245,6 +234,23 @@ describe("Find memories by meaning", () => {
       api.fetchChangePlan.mockResolvedValue({ ...plan, status: "applied", summary: "Saved" });
       await act(async () => button(container, "Refresh change status")!.click());
       await vi.waitFor(() => expect(done).toHaveBeenCalledWith("applied"));
+    });
+  });
+
+  it("a change to other features asks for no download", async () => {
+    api.fetchSettings.mockResolvedValue(withMemory(4, localModel));
+    reportStatus({ configuredProvider: "local" });
+    api.patchSettings.mockImplementation(async (body: { features: Record<string, boolean> }) => {
+      const saved = withMemory(5, localModel, { ...defaults, ...body.features });
+      api.fetchSettings.mockResolvedValue(saved);
+      return saved;
+    });
+    await withStep(async (container, done, _open, _unmount, requested) => {
+      await vi.waitFor(() => expect(switchFor(container, "Hands-free talk")).not.toBeNull());
+      await act(async () => switchFor(container, "Hands-free talk")!.click());
+      await act(async () => button(container, "Apply 1 change")!.click());
+      await vi.waitFor(() => expect(done).toHaveBeenCalledWith("applied"));
+      expect(requested).not.toHaveBeenCalled();
     });
   });
 

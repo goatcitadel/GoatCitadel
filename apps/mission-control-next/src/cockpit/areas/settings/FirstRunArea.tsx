@@ -250,7 +250,7 @@ export function FirstRunArea() {
                   dismissFirstRunFeaturesCard();
                   setup.reviewFeatures(choice);
                 }}
-                onMemorySearchSwitchedOn={() => setDownloadMemoryModel(true)}
+                onMemorySearchRequested={() => setDownloadMemoryModel(true)}
                 onOpen={go}
               />
             ) : null}

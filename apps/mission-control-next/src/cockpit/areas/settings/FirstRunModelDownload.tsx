@@ -32,7 +32,7 @@ export function FirstRunModelDownload({
 }: {
   /** The saved choice is the local model. */
   active: boolean;
-  /** The choice was switched on in this visit. */
+  /** The choice was asked for in this visit; it counts once `active` says it is saved. */
   start: boolean;
   onOpen: (href: string) => void;
 }) {
@@ -161,11 +161,13 @@ export function FirstRunModelDownload({
         </div>
       );
     default:
-      return start && status.data?.matchMode === "meaning" ? (
-        <div className="space-y-2">
-          <p className="text-sm text-fg-secondary">Model downloaded. GoatCitadel now finds memories by meaning.</p>
+      return (
+        <>
+          {start && status.data?.matchMode === "meaning" ? (
+            <p className="text-sm text-fg-secondary">Model downloaded. GoatCitadel now finds memories by meaning.</p>
+          ) : null}
           {stale}
-        </div>
-      ) : null;
+        </>
+      );
   }
 }

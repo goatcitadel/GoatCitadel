@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FirstRunModelDownload } from "./FirstRunModelDownload";
+import { MEMORY_EMBEDDINGS_STATUS_KEY } from "./memory-search-state";
 
 const api = vi.hoisted(() => ({
   fetchMemoryEmbeddingsStatus: vi.fn(),
@@ -29,21 +30,29 @@ const downloading = (bytesDownloaded: number) =>
   });
 const ready = status({ state: "stopped" }, { matchMode: "meaning", effectiveProvider: "llamacpp" });
 
-async function render(props: { active: boolean; start: boolean }, verify: (container: HTMLElement) => Promise<void>) {
+type Props = { active: boolean; start: boolean };
+async function render(
+  props: Props,
+  verify: (container: HTMLElement, update: (next: Props) => Promise<void>) => Promise<void>,
+  cached?: Record<string, unknown>,
+) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } });
+  if (cached) client.setQueryData(MEMORY_EMBEDDINGS_STATUS_KEY, cached);
   const onOpen = vi.fn();
-  try {
-    await act(async () =>
+  const update = (next: Props) =>
+    act(async () =>
       root.render(
         <QueryClientProvider client={client}>
-          <FirstRunModelDownload {...props} onOpen={onOpen} />
+          <FirstRunModelDownload {...next} onOpen={onOpen} />
         </QueryClientProvider>,
       ),
     );
-    await verify(container);
+  try {
+    await update(props);
+    await verify(container, update);
   } finally {
     await act(async () => root.unmount());
     client.clear();
@@ -155,6 +164,30 @@ describe("FirstRunModelDownload", () => {
       await vi.waitFor(() => expect(container.textContent).toContain("now finds memories by meaning"));
       expect(container.textContent).not.toContain("last reading");
     });
+  });
+
+  it("waits for the choice to be saved, then starts the requested download once", async () => {
+    api.startMemoryEmbeddingModelDownload.mockResolvedValue(downloading(0));
+    api.fetchMemoryEmbeddingsStatus.mockResolvedValue(downloading(1_000_000));
+    await render({ active: false, start: true }, async (container, update) => {
+      expect(api.startMemoryEmbeddingModelDownload).not.toHaveBeenCalled();
+      await update({ active: true, start: true });
+      await vi.waitFor(() => expect(container.querySelector("progress")).not.toBeNull());
+      expect(api.startMemoryEmbeddingModelDownload).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("says when a model already in use can't be checked again, without announcing a download", async () => {
+    api.fetchMemoryEmbeddingsStatus.mockRejectedValue(new Error("offline"));
+    await render(
+      { active: true, start: false },
+      async (container) => {
+        await vi.waitFor(() => expect(container.textContent).toContain("This is the last reading"));
+        expect(button(container, "Check again")).toBeDefined();
+        expect(container.textContent).not.toContain("Model downloaded");
+      },
+      ready,
+    );
   });
 
   it("offers a retry when the downloaded file failed its check", async () => {

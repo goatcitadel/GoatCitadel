@@ -17,6 +17,7 @@ import {
   changedFeatureChoices,
   decodeFeatureChoices,
   encodeFeatureChoices,
+  MEMORY_SEARCH_CHOICE,
   useFirstRunFeatures,
   type FeatureChoices,
 } from "./use-first-run-features";
@@ -124,12 +125,15 @@ function visibleRows(customize: boolean): FeatureRow[] {
 /** First run's "Choose what's on": the new features with their recommended choices, applied in one approval. */
 export function FirstRunFeatures({
   onDone,
-  onMemorySearchSwitchedOn,
+  onMemorySearchRequested,
   onOpen,
 }: {
   onDone: (choice: FirstRunFeaturesChoice) => void;
-  /** A save switched finding memories by meaning on, so its model needs downloading. Also called after the step closed. */
-  onMemorySearchSwitchedOn: () => void;
+  /**
+   * The operator asked for finding memories by meaning, so its model needs downloading once that is saved. Told on
+   * asking, because an approval can be given after this step has closed, when nothing here is left to notice it.
+   */
+  onMemorySearchRequested: () => void;
   onOpen: (href: string) => void;
 }) {
   // A save can finish after the operator moved to another step; it must not pull them back to Safety then.
@@ -140,14 +144,18 @@ export function FirstRunFeatures({
       mounted.current = false;
     };
   }, []);
-  const governed = useFirstRunFeatures(({ memorySearchSwitchedOn }) => {
-    if (memorySearchSwitchedOn) onMemorySearchSwitchedOn();
+  const governed = useFirstRunFeatures(() => {
     if (mounted.current) onDone("applied");
   });
   const [customize, setCustomize] = useState(false);
   const { ready, current, draft } = governed;
   const values = decodeFeatureChoices(draft.value);
-  const changed = Object.keys(changedFeatureChoices(draft.value, current)).length;
+  const changes = changedFeatureChoices(draft.value, current);
+  const changed = Object.keys(changes).length;
+  const apply = () => {
+    if (changes[MEMORY_SEARCH_CHOICE]) onMemorySearchRequested();
+    void governed.save();
+  };
   const setRow = (row: FeatureRow, enabled: boolean) => {
     governed.clearNotice();
     const next: FeatureChoices = { ...values };
@@ -261,7 +269,7 @@ export function FirstRunFeatures({
           />
           <div className="flex flex-wrap items-center gap-2">
             {changed ? (
-              <Button variant="primary" disabled={!governed.canSave} onClick={() => void governed.save()}>
+              <Button variant="primary" disabled={!governed.canSave} onClick={apply}>
                 {governed.busy ? "Applying…" : `Apply ${changed} ${changed === 1 ? "change" : "changes"}`}
               </Button>
             ) : (

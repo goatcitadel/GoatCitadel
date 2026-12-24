@@ -56,7 +56,7 @@ vi.mock("./FirstRunDemo", () => ({
   FirstRunDemo: ({ workspaceId }: { workspaceId: string }) => <p>Local demo for {workspaceId}</p>,
 }));
 vi.mock("./FirstRunFeatures", () => ({
-  FirstRunFeatures: (props: { onDone: (choice: string) => void; onMemorySearchSwitchedOn: () => void }) => (
+  FirstRunFeatures: (props: { onDone: (choice: string) => void; onMemorySearchRequested: () => void }) => (
     <section>
       <h2>Choose what's on</h2>
       <button type="button" onClick={() => props.onDone("skipped")}>
@@ -68,7 +68,7 @@ vi.mock("./FirstRunFeatures", () => ({
       <button
         type="button"
         onClick={() => {
-          props.onMemorySearchSwitchedOn();
+          props.onMemorySearchRequested();
           props.onDone("applied");
         }}
       >

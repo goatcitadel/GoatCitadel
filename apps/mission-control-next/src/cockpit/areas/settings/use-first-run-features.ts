@@ -91,8 +91,6 @@ export function featureChoicesPatch({ memorySearch, ...features }: FeatureChoice
 // The switches each submitted draft changed, so a save is confirmed by those switches alone: another switch may have
 // changed elsewhere (Settings › Advanced) while this change waited for approval. Session memory, like the change records.
 const submittedChanges = new Map<string, FeatureChoices>();
-// What the latest save changed. The step saves one change at a time, so a confirmed save is this one.
-let latestChanges: FeatureChoices = {};
 
 /** A save is confirmed when every switch it changed holds the submitted value; other switches are read as saved. */
 function confirmsSubmittedChanges(saved: string, submitted: string): boolean {
@@ -129,11 +127,8 @@ export function firstRunPlanMatches(plan: ChangePlanRecord, submitted: string): 
   );
 }
 
-/**
- * The draft and one-approval save behind first run's "Choose what's on" step. `onApplied` hears whether the save
- * switched finding memories by meaning on, which is when its model needs downloading.
- */
-export function useFirstRunFeatures(onApplied: (applied: { memorySearchSwitchedOn: boolean }) => void) {
+/** The draft and one-approval save behind first run's "Choose what's on" step. */
+export function useFirstRunFeatures(onApplied: () => void) {
   const query = useGovernedSettingsQuery();
   return useGovernedRuntimeSetting<string>({
     settings: query,
@@ -145,12 +140,11 @@ export function useFirstRunFeatures(onApplied: (applied: { memorySearchSwitchedO
     patch: (value) => {
       const changes = changedFeatureChoices(value, query.data ? (readFeatureChoices(query.data) ?? "") : "");
       submittedChanges.set(value, changes);
-      latestChanges = changes;
       return featureChoicesPatch(changes);
     },
     confirms: confirmsSubmittedChanges,
     rebase: rebaseFeatureChoices,
-    onSaved: () => onApplied({ memorySearchSwitchedOn: latestChanges.memorySearch === true }),
+    onSaved: onApplied,
     operation: "feature_flags",
     matchesPlan: firstRunPlanMatches,
     copy: {
