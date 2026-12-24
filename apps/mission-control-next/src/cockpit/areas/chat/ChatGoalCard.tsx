@@ -174,10 +174,7 @@ function GoalStatus({
   );
   const Icon = done ? CircleCheck : CirclePause;
   return (
-    <section
-      aria-label="Goal"
-      className="min-w-0 space-y-1 rounded-md border border-line bg-raised px-3 py-2 text-sm text-fg-secondary"
-    >
+    <section aria-label="Goal" className="min-w-0 space-y-1 border-y border-line py-2 text-sm text-fg-secondary">
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-2">
         <p
           ref={title}
