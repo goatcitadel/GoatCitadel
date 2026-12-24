@@ -99,6 +99,27 @@ afterEach(() => {
 });
 
 describe("cockpit saved board detail", () => {
+  it("leaves modified Back to dashboards clicks to the browser", async () => {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <SystemDashboards />
+        </QueryClientProvider>,
+      ),
+    );
+    const back = container.querySelector<HTMLAnchorElement>('a[href="/system/dashboards"]')!;
+    for (const modifiers of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...modifiers });
+      await act(async () => {
+        back.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(api.navigate).not.toHaveBeenCalled();
+    await act(async () => back.click());
+    expect(api.navigate).toHaveBeenCalledExactlyOnceWith("/system/dashboards");
+  });
+
   it("describes loaded widget values accurately during a refresh", async () => {
     await act(async () =>
       root.render(

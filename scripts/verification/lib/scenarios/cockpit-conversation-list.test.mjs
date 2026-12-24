@@ -3,6 +3,7 @@ import { test } from "node:test";
 import {
   closeConversationList,
   conversationRowName,
+  conversationRows,
   openConversationList,
   readCurrentConversation,
   selectConversation,
@@ -23,6 +24,8 @@ function fakeConversationPage(layout, { currentLabel = "Alpha 2m ago" } = {}) {
     const key = path[0];
     const self = {
       or: () => locator([...path, "or"]),
+      and: (other) => locator([...path, other.description.split(" > ").at(-1)]),
+      description: path.join(" > "),
       filter: () => self,
       first: () => self,
       waitFor: async (options) => calls.push(["waitFor", path.join(" > "), options?.state ?? "visible"]),
@@ -51,9 +54,12 @@ function fakeConversationPage(layout, { currentLabel = "Alpha 2m ago" } = {}) {
   };
 }
 
-test("row names match the conversation label as a literal prefix", () => {
+test("row names match the literal label before the metadata separator", () => {
   const name = conversationRowName("Composer [literal].title");
-  assert.ok(name.test("Composer [literal].title2m agoActive"));
+  assert.ok(name.test("Composer [literal].title, 2m ago"));
+  assert.ok(name.test("Composer [literal].title"));
+  assert.ok(!conversationRowName("Plan").test("Planning, 2m ago"));
+  assert.ok(!conversationRowName("Plan").test("Plan review, 2m ago"));
   assert.ok(!name.test("Composer ltitle"));
   assert.ok(!name.test("Other Composer [literal].title"));
 });
@@ -62,7 +68,9 @@ test("desktop chooses a conversation from the rail without opening a sheet", asy
   const { page, calls } = fakeConversationPage("desktop");
   await selectConversation(page, "Alpha");
   const clicks = calls.filter(([kind]) => kind === "click").map(([, target]) => target);
-  assert.deepEqual(clicks, ["complementary:Conversations > navigation:Conversations > button:/^Alpha/u"]);
+  assert.deepEqual(clicks, [
+    "complementary:Conversations > navigation:Conversations > button[data-current-row] > button:/^Alpha(?:, |$)/u",
+  ]);
 });
 
 test("a phone opens the Conversations sheet and chooses the row inside it", async () => {
@@ -71,8 +79,24 @@ test("a phone opens the Conversations sheet and chooses the row inside it", asyn
   const clicks = calls.filter(([kind]) => kind === "click").map(([, target]) => target);
   assert.deepEqual(clicks, [
     "button:Conversations",
-    "dialog:Conversations > navigation:Conversations > button:/^Alpha/u",
+    "dialog:Conversations > navigation:Conversations > button[data-current-row] > button:/^Alpha(?:, |$)/u",
   ]);
+});
+
+test("counts only visible marked conversation rows", () => {
+  const rows = { filter: (options) => {
+    assert.deepEqual(options, { visible: true });
+    return rows;
+  } };
+  const list = { getByRole: (role, options) => {
+    assert.equal(role, "navigation");
+    assert.deepEqual(options, { name: "Conversations", exact: true });
+    return { locator: (selector) => {
+      assert.equal(selector, "button[data-current-row]");
+      return rows;
+    } };
+  } };
+  assert.equal(conversationRows(list), rows);
 });
 
 test("reading the current row opens and then closes the phone sheet", async () => {

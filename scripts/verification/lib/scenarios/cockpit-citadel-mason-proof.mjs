@@ -1,4 +1,4 @@
-import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
+import { selectCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -220,9 +220,8 @@ export async function runCockpitCitadelMasonProof({ context, browser, stack, vie
           await panel.getByRole("button", { name: "Review staging", exact: true }).click();
           await dialog.getByRole("button", { name: "Stage reviewed Blueprint", exact: true }).click();
           await panel.getByText(/^Citadel staging outcome is unconfirmed/).waitFor();
-          const navigation = page.getByRole("navigation", { name: "Settings pages", exact: true });
-          await navigation.getByRole("link", { name: "General", exact: true }).click();
-          await navigation.getByRole("link", { name: "Citadel", exact: true }).click();
+          await selectCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
+          await selectCockpitSettingsPage(page, { label: "Citadel", href: "/settings/citadel" });
           await settingsSection(page, "Guided setup · Mason").click();
           await panel.getByText(/^Citadel staging outcome is unconfirmed/).waitFor();
           assert.equal(intercepted, 1);

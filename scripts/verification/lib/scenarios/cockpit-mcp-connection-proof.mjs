@@ -1,4 +1,5 @@
 import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { assertMcpHttpDiscoveryEvents, createMcpHttpFixture } from "./cockpit-mcp-http-fixture.mjs";
@@ -44,7 +45,7 @@ export async function runCockpitMcpConnectionProof({ context, browser, stack, ci
         page = await browserContext.newPage();
         page.on("request", (request) => {
           const route = new URL(request.url()).pathname;
-          if (!["POST", "PATCH", "PUT", "DELETE"].includes(request.method()) || !route.startsWith("/api/v1/")) return;
+          if (classifyCockpitProofWrite(request.method(), route) !== "owner") return;
           if (request.method() === "POST" && [serverRoute + "/connect-reviewed", serverRoute + "/disconnect-reviewed"].includes(route)) writes.push({ route, body: request.postDataJSON() });
           else unexpected.push(`${request.method()} ${route}`);
         });

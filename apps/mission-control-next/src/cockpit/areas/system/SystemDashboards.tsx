@@ -20,6 +20,7 @@ import { useBoardMutationState } from "../../../features/native-routes/ops/board
 import { AreaHeader } from "../../ui/AreaHeader";
 import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
+import { isModifiedClick } from "../../lib/modified-click";
 import "./system-dashboard.css";
 
 export function SystemDashboards() {
@@ -166,6 +167,7 @@ function BoardIndex({
                 <a
                   href={`/system/dashboards/${encodeURIComponent(board.boardId)}`}
                   onClick={(event) => {
+                    if (isModifiedClick(event)) return;
                     event.preventDefault();
                     navigate(`/system/dashboards/${encodeURIComponent(board.boardId)}`);
                   }}
@@ -274,6 +276,7 @@ function BoardDetail({
       <a
         href="/system/dashboards"
         onClick={(event) => {
+          if (isModifiedClick(event)) return;
           event.preventDefault();
           navigate("/system/dashboards");
         }}
@@ -341,6 +344,7 @@ function BoardReadRecovery({
         href="/settings/access#device-access"
         className="text-sm text-accent hover:underline"
         onClick={(event) => {
+          if (isModifiedClick(event)) return;
           event.preventDefault();
           navigate("/settings/access#device-access");
         }}

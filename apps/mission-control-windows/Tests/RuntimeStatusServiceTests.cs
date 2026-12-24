@@ -64,8 +64,11 @@ public sealed class RuntimeStatusServiceTests
         finally
         {
             await cancel.CancelAsync();
-            try { await pending; }
-            catch (OperationCanceledException) { }
+            try
+            {
+                await Task.WhenAny(pending);
+                if (!pending.IsCanceled) await pending;
+            }
             finally { Directory.Delete(root, recursive: true); }
         }
     }

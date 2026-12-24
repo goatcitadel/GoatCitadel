@@ -1,4 +1,5 @@
 import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 
@@ -51,7 +52,7 @@ export async function runCockpitMcpOAuthProof({ context, browser, stack, citadel
         page = await browserContext.newPage();
         page.on("request", request => {
           const pathname = new URL(request.url()).pathname;
-          if (!["POST", "PATCH", "PUT", "DELETE"].includes(request.method()) || !pathname.startsWith("/api/v1/")) return;
+          if (classifyCockpitProofWrite(request.method(), pathname) !== "owner") return;
           if (pathname === startRoute && request.method() === "POST") writes.push(request.postDataJSON());
           else unexpected.push(`${request.method()} ${pathname}`);
         });
