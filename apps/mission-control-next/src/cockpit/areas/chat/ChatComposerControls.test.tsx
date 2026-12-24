@@ -151,7 +151,9 @@ describe("Chat composer controls", () => {
       root.render(<ChatComposerControls props={props({ activePersonality: { name: "Concise" } } as Partial<Props>)} />),
     );
     const trigger = control('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
-    expect(trigger.textContent).toMatch(/^Model and reasoning/);
+    const label = trigger.querySelector("span")!.textContent!;
+    expect(label).toBe("Model and reasoning");
+    expect(trigger.getAttribute("aria-label")!.startsWith(label)).toBe(true);
     expect(trigger.getAttribute("aria-label")).toMatch(/^Model and reasoning options · stub-chat/);
     expect(control('[role="group"][aria-label="Composer controls"]')).not.toBeNull();
     await openOptions();

@@ -38,7 +38,7 @@ Both themes are first-class. Contrast: body and placeholder text at least 4.5:1,
 ## Type
 
 - Geist Variable for interface text; Hanken Grotesk Variable (`font-display`) for page titles and the section headings that settings pages already use it for, never for body copy; the system monospace for code, IDs, hashes, and receipts, never as a costume for "technical".
-- Seven sizes: `xs` 12/16 metadata, `sm` 13/18 dense UI, `base` 14/20 default UI, `md` 16/24 chat prose, `lg` 20/28 section titles, `xl` 24/32 page titles, `2xl` 32/40 empty-state heroes. Use the `--text-*` tokens; no hard-coded sizes.
+- Seven sizes: `xs` 12/16 metadata, `sm` 13/18 dense UI, `base` 14/20 default UI, `md` 16/24 chat prose, `lg` 20/28 section titles, `xl` 24/32 page titles (Chat's one-row header uses `lg`), `2xl` 32/40 empty-state heroes. Use the `--text-*` tokens; no hard-coded sizes.
 - Sentence case everywhere. No all-caps labels. Headings carry their own weight: no kicker or eyebrow label above a heading, anywhere in the cockpit.
 
 ## Space, shape, depth, motion

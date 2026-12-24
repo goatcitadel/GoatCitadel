@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useOpsRuntimeSnapshot } from "@goatcitadel/mission-control-shared/hooks/useOpsRuntimeSnapshot";
-import { buildSectionDegradedSources } from "../../../features/native-routes/ops/runtime-overview-model";
+import { buildSectionDegradedSources, sourceFailed } from "../../../features/native-routes/ops/runtime-overview-model";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { PageRefresh } from "../../ui/PageRefresh";
@@ -29,6 +29,11 @@ export function RuntimeOverview({ workspaceId, sessionId }: { workspaceId: strin
     if (target) document.getElementById(target)?.scrollIntoView?.({ block: "start" });
   }, [hash, loaded]);
   const degraded = data ? buildSectionDegradedSources(data, "runtime") : [];
+  // The model-performance sources are not in the shared list above; each says it is unavailable in its own section.
+  const readFailed =
+    Boolean(runtime.error) ||
+    degraded.length > 0 ||
+    (data ? REQUESTED_SOURCES.some((source) => sourceFailed(data, source)) : false);
   return (
     <section className={AREA_PAGE}>
       <AreaHeader
@@ -38,7 +43,7 @@ export function RuntimeOverview({ workspaceId, sessionId }: { workspaceId: strin
           <>
             {runtime.isStale ? <StatusBadge status={{ label: "Data stale", tone: "waiting" }} /> : null}
             <PageRefresh
-              live={!runtime.isStale && !runtime.error && degraded.length === 0}
+              live={!runtime.isStale && !readFailed}
               busy={runtime.loading}
               onRefresh={() => void runtime.reload()}
             />

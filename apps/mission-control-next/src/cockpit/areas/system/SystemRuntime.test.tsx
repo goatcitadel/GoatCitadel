@@ -121,6 +121,20 @@ describe("native Runtime page", () => {
     expect(host.querySelector("summary")?.textContent).toBe("2 runtime sources are unavailable");
   });
 
+  it.each(["llamaCpp", "mcpServers", "runtimeMeasurements", "localEngines", "evalProofRuns"] as const)(
+    "offers Refresh while live updates are on when %s failed, and hides it after recovery",
+    (source) => {
+      const refresh = () => [...host.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Refresh");
+      act(() => publishEventStreamStatus({ state: "open", reconnectAttempts: 0 }));
+      ready([source]);
+      act(() => render("runtime"));
+      expect(refresh()).toBeDefined();
+      ready();
+      act(() => render("runtime"));
+      expect(refresh()).toBeUndefined();
+    },
+  );
+
   it("gives Refresh an accessible name that starts with its visible text", () => {
     act(() => render("runtime"));
     const refresh = [...host.querySelectorAll("button")].find((node) =>

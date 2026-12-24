@@ -398,6 +398,28 @@ it("shows a failed load as an error with a way to try again", async () => {
   expect(buttons()).toContain("Try again");
 });
 
+it("brings Refresh back after a failed refetch while live updates are on, and hides it once a retry works", async () => {
+  const refresh = () =>
+    [...container.querySelectorAll("button")].find((button) => button.textContent?.trim() === "Refresh");
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    publishEventStreamStatus({ state: "open", reconnectAttempts: 0 });
+    vi.mocked(fetchRuntimeRepairs)
+      .mockResolvedValueOnce(withFindings)
+      .mockRejectedValueOnce(new Error("Gateway unreachable"))
+      .mockResolvedValue(withFindings);
+    await open();
+    await vi.waitFor(() => expect(container.querySelector('[aria-label="Open problems"]')).not.toBeNull());
+    expect(refresh()).toBeUndefined();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(61_000)));
+    await vi.waitFor(() => expect(refresh()).toBeDefined());
+    await act(async () => refresh()!.click());
+    await vi.waitFor(() => expect(refresh()).toBeUndefined());
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("marks retained findings as stale after a failed refresh and clears the notice after a successful refresh", async () => {
   vi.mocked(fetchRuntimeRepairs)
     .mockResolvedValueOnce(withFindings)
