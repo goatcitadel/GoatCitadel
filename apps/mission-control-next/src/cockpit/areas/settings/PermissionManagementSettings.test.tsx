@@ -241,3 +241,22 @@ it("uses the exact current override record when reviewing an end request", async
   await click("Cancel permission change");
   expect(api.revokeLocalOperatorOverride).not.toHaveBeenCalled();
 });
+
+it("keeps the override form and end buttons usable while the page refreshes in the background", async () => {
+  surface = "overrides";
+  api.fetchActiveLocalOperatorOverrides.mockResolvedValue({ items: [override] });
+  await render();
+  await change("Override reason", override.reason, "textarea");
+  let finish: (value: unknown) => void = () => undefined;
+  api.fetchActiveLocalOperatorOverrides.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  await click("Refresh temporary overrides");
+  expect(button("Refresh temporary overrides").props.disabled).toBe(true);
+  // A locked fieldset swallows the press that lands during the refresh, so the tick would be lost.
+  expect(view!.root.findByType("fieldset").props.disabled).toBe(false);
+  expect(button("Review ending override").props.disabled).toBe(false);
+  await act(async () => {
+    finish({ items: [override] });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  expect(field("Override reason", "textarea").props.value).toBe(override.reason);
+});

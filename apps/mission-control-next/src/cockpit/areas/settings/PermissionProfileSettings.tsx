@@ -48,7 +48,8 @@ export function PermissionProfileSettings({ workspaceId }: { workspaceId: string
       return { profiles: profiles.items, effective, settings };
     },
   });
-  const available = Boolean(workspaceId && snapshot.data && !snapshot.isError && !snapshot.isFetching);
+  // Stays true during a refresh, so a press is never lost; every review and apply reads the saved state again.
+  const available = Boolean(workspaceId && snapshot.data && !snapshot.isError);
   const profiles = snapshot.isError
     ? []
     : (snapshot.data?.profiles ?? []).filter((item) => profileCanBeSelected(item, workspaceId));

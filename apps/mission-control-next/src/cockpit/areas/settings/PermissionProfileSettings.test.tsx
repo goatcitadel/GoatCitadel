@@ -423,7 +423,9 @@ describe("native Chat permission profile", () => {
     // Announced, but out of the layout: a line that comes and goes moves every button below it.
     expect(loading?.props.className).toContain("sr-only");
     expect(view.root.findAllByProps({ type: "radio" })).toHaveLength(radios);
-    expect(button("Apply reviewed Chat profile").props.disabled).toBe(true);
+    // A button that switches off for the refresh swallows the press that lands on it.
+    expect(button("Apply reviewed Chat profile").props.disabled).toBe(false);
+    expect(button("New permission profile").props.disabled).toBe(false);
     await act(async () => {
       finish();
       await new Promise((resolve) => setTimeout(resolve, 10));
