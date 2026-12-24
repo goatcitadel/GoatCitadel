@@ -152,6 +152,9 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
   const [benchmarkTestCodes, setBenchmarkTestCodes] = useState(DEFAULT_BENCHMARK_TEST_CODES);
   const [benchmarkProvidersInput, setBenchmarkProvidersInput] = useState("");
   const [benchmarkRunId, setBenchmarkRunId] = useState<string | null>(null);
+  // The pack a run was started for, which may not be the pack now open. Known before its status is first read.
+  const [benchmarkPackId, setBenchmarkPackId] = useState<string | null>(null);
+  const [regressionPackId, setRegressionPackId] = useState<string | null>(null);
   const [benchmarkStatus, setBenchmarkStatus] = useState<PromptPackBenchmarkStatusRecord | null>(null);
   const [benchmarkPending, setBenchmarkPending] = useState(false);
   const [benchmarkStopping, setBenchmarkStopping] = useState(false);
@@ -792,6 +795,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
       };
       const started = await runPromptPackBenchmark(selectedPackId, benchmarkInput);
       setBenchmarkRunId(started.benchmarkRunId);
+      setBenchmarkPackId(selectedPackId);
       await loadBenchmarkStatus(started.benchmarkRunId);
       sayFor(selectedPackId, {
         success: `Run all started in background: ${started.benchmarkRunId}.${skipped > 0 ? ` Skipped ${skipped} placeholder-bound test(s).` : ""}`,
@@ -1000,6 +1004,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     try {
       const started = await runPromptPackBenchmark(selectedPackId, { testCodes, providers, executionStyle });
       setBenchmarkRunId(started.benchmarkRunId);
+      setBenchmarkPackId(selectedPackId);
       await loadBenchmarkStatus(started.benchmarkRunId);
       sayFor(selectedPackId, { success: `Benchmark started: ${started.benchmarkRunId}` });
     } catch (err) {
@@ -1049,6 +1054,7 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
         baselineBenchmarkRunId: benchmarkRunId ?? undefined,
       });
       setRegressionRunId(started.regressionRunId);
+      setRegressionPackId(selectedPackId);
       await loadRegressionStatus(started.regressionRunId);
       sayFor(selectedPackId, { success: `Replay regression started: ${started.regressionRunId}` });
     } catch (err) {
@@ -1056,12 +1062,6 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
       sayFor(selectedPackId, { error: describeApiError(err).summary });
     }
   }, [benchmarkRunId, benchmarkTestCodes, loadRegressionStatus, selectedPackId, sayFor]);
-
-  // A run may still be going for a pack the operator has left, so ask the run itself which pack it is for.
-  const benchmarkPackId =
-    benchmarkStatus?.run.benchmarkRunId === benchmarkRunId ? benchmarkStatus?.run.packId : selectedPackId;
-  const regressionPackId =
-    regressionStatus?.run.regressionRunId === regressionRunId ? regressionStatus?.run.packId : selectedPackId;
 
   const refreshBenchmark = useCallback(() => {
     if (!benchmarkRunId || !benchmarkPackId) {

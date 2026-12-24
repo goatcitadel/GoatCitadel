@@ -380,6 +380,24 @@ describe("a pack", () => {
     }
   });
 
+  it.each([
+    ["Compare models", "fetchPromptPackBenchmark"],
+    ["Repeat old runs", "fetchPromptPackReplayRegressionStatus"],
+  ] as const)("knows which pack %s was for, even when its status was never read", async (action, status) => {
+    api.fetchPromptPacks.mockResolvedValue({ items: [PACK, OTHER_PACK] });
+    api[status].mockRejectedValue(new Error("Gateway is busy"));
+    await openPack();
+    await type("Models", "openai/gpt-5");
+    await press(action);
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')).not.toBeNull());
+    await openOther();
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    await press("Check progress");
+    await vi.waitFor(() =>
+      expect(container.querySelector('[role="alert"]')?.textContent).toMatch(new RegExp(`${PACK.name}: .+`, "u")),
+    );
+  });
+
   it("keeps what is typed for one tuning test when another pack's finishes starting", async () => {
     api.fetchPromptPacks.mockResolvedValue({ items: [PACK, OTHER_PACK] });
     api.fetchSettings.mockResolvedValue({ features: { promptRetuneCampaignV1Enabled: true } });
