@@ -37,14 +37,14 @@ import {
   notifyGatewayAccessChanged,
 } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { LibraryEngineeringLearnings } from "./LibraryEngineeringLearnings";
-import { LibraryKnowledgeActions } from "./LibraryKnowledgeActions";
+import { LibraryKnowledgeWorkspace } from "./LibraryKnowledgeWorkspace";
 import { LibraryExternalSources } from "./LibraryExternalSources";
 import { UiPreferencesProvider } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { prepareReadyDialogFixture } from "../../../test/ready-dialog-fixture";
 
 prepareReadyDialogFixture();
 vi.mock("../../app/use-cockpit-route", () => ({
-  useCockpitRoute: () => ({ search: window.location.search, navigate: vi.fn() }),
+  useCockpitRoute: () => ({ search: window.location.search, hash: window.location.hash, navigate: vi.fn() }),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/settings", () => ({ fetchSettings: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/engineering-learnings", () => ({
@@ -58,7 +58,11 @@ vi.mock("@goatcitadel/mission-control-shared/api/memory", () => ({
   knowledgeEmbeddingsIndex: vi.fn(),
   knowledgeEmbeddingsQuery: vi.fn(),
   fetchKnowledgeApprovalResult: vi.fn(),
+  fetchKnowledgeDocuments: vi.fn(async () => ({ items: [], truncated: false })),
+  fetchMemoryFiles: vi.fn(async () => ({ items: [] })),
 }));
+// The Knowledge page's retrieval history has its own tests.
+vi.mock("./LibraryKnowledgeEvidence", () => ({ LibraryKnowledgeEvidence: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({ fetchApproval: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/external-sources", async (original) => ({
   ...(await original<typeof import("@goatcitadel/mission-control-shared/api/external-sources")>()),
@@ -96,10 +100,27 @@ async function render(child: ReactNode) {
 }
 async function click(name: string) {
   const button = [...document.querySelectorAll<HTMLButtonElement>("button")].find(
-    (item) => !item.closest('[aria-hidden="true"]') && (item.getAttribute("aria-label") ?? item.textContent) === name,
+    (item) =>
+      !item.closest('[aria-hidden="true"]') && (item.getAttribute("aria-label") ?? item.textContent!.trim()) === name,
   )!;
   expect(button).toBeTruthy();
   await act(async () => button.click());
+}
+/** Opens the add form on pasted text, with this conversation chosen. */
+async function openTextForm(source: string) {
+  await vi.waitFor(() => expect(container.querySelector('option[value="conversation-a"]')).toBeTruthy());
+  await click("Add knowledge");
+  const form = container.querySelector<HTMLElement>('section[aria-label="Add knowledge"]')!;
+  const text = [...form.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].at(-1)!;
+  await act(async () => text.click());
+  await act(async () => {
+    const select = form.querySelector("select")!;
+    select.value = "conversation-a";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    const input = form.querySelector("textarea")!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, source);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 }
 it("does not promote a disabled Engineering deep link into reads or actions", async () => {
   vi.mocked(fetchSettings).mockResolvedValue({ features: { engineeringLearningsV1Enabled: false } } as Awaited<
@@ -185,19 +206,9 @@ it("ingests only with fresh workspace conversation evidence and treats approval-
     policyReason: "Review",
     auditEventId: "event-a",
   });
-  await render(<LibraryKnowledgeActions workspaceId="one" />);
-  await vi.waitFor(() => expect(container.querySelector('option[value="conversation-a"]')).toBeTruthy());
-  const select = container.querySelector("select")!;
-  await act(async () => {
-    select.value = "conversation-a";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-  const input = container.querySelector("textarea")!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Knowledge text");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await click("Review knowledge ingest");
+  await render(<LibraryKnowledgeWorkspace workspaceId="one" />);
+  await openTextForm("Knowledge text");
+  await click("Review and add");
   await click("Confirm knowledge request");
   expect(knowledgeDocsIngest).toHaveBeenCalledExactlyOnceWith({
     namespace: "workspace/one/knowledge",
@@ -301,7 +312,7 @@ it("renders canonical nested retrieval attribution and unavailable sources witho
       { chunkId: "fourth", snippet: "Must not render", redacted: true },
     ],
   });
-  await render(<LibraryKnowledgeActions workspaceId="one" />);
+  await render(<LibraryKnowledgeWorkspace workspaceId="one" />);
   await vi.waitFor(() => expect(container.querySelector('option[value="conversation-a"]')).toBeTruthy());
   const select = container.querySelector("select")!;
   await act(async () => {
@@ -309,14 +320,14 @@ it("renders canonical nested retrieval attribution and unavailable sources witho
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   const id = [...container.querySelectorAll("label")].find((item) =>
-    item.textContent?.startsWith("Knowledge query"),
+    item.textContent?.startsWith("Search for"),
   )!.htmlFor;
   const input = document.getElementById(id)!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Evidence");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click("Review knowledge retrieval");
+  await click("Review search");
   await click("Confirm knowledge request");
   const dialog = document.querySelector('[role="dialog"]')!.textContent!;
   expect(dialog).toContain("Source One");
@@ -357,7 +368,7 @@ it("refreshes a governed original query result without a second dispatch and cle
       ],
     },
   });
-  await render(<LibraryKnowledgeActions workspaceId="one" />);
+  await render(<LibraryKnowledgeWorkspace workspaceId="one" />);
   await vi.waitFor(() => expect(container.querySelector('option[value="conversation-a"]')).toBeTruthy());
   const select = container.querySelector("select")!;
   await act(async () => {
@@ -365,14 +376,14 @@ it("refreshes a governed original query result without a second dispatch and cle
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   const id = [...container.querySelectorAll("label")].find((item) =>
-    item.textContent?.startsWith("Knowledge query"),
+    item.textContent?.startsWith("Search for"),
   )!.htmlFor;
   await act(async () => {
     const input = document.getElementById(id)!;
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Evidence");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click("Review knowledge retrieval");
+  await click("Review search");
   await click("Confirm knowledge request");
   await vi.waitFor(() =>
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Refresh approval and record"),
@@ -414,17 +425,9 @@ async function prepareIngest() {
   vi.mocked(fetchChatSessions).mockResolvedValue({
     items: [{ sessionId: "conversation-a", workspaceId: "one", title: "Source" }],
   } as Awaited<ReturnType<typeof fetchChatSessions>>);
-  await render(<LibraryKnowledgeActions workspaceId="one" />);
-  await vi.waitFor(() => expect(container.querySelector('option[value="conversation-a"]')).toBeTruthy());
-  await act(async () => {
-    const select = container.querySelector("select")!;
-    select.value = "conversation-a";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    const input = container.querySelector("textarea")!;
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Private operator draft");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  await click("Review knowledge ingest");
+  await render(<LibraryKnowledgeWorkspace workspaceId="one" />);
+  await openTextForm("Private operator draft");
+  await click("Review and add");
 }
 it.each(["caller", "access", "workspace"])(
   "withholds Knowledge dispatch when %s changes during awaited conversation preflight",
@@ -437,7 +440,7 @@ it.each(["caller", "access", "workspace"])(
       }),
     );
     await click("Confirm knowledge request");
-    if (change === "workspace") await render(<LibraryKnowledgeActions workspaceId="two" />);
+    if (change === "workspace") await render(<LibraryKnowledgeWorkspace workspaceId="two" />);
     else
       await act(async () => {
         if (change === "caller") setGatewayCallerScope("operator-b");
@@ -449,7 +452,7 @@ it.each(["caller", "access", "workspace"])(
       >),
     );
     expect(knowledgeDocsIngest).not.toHaveBeenCalled();
-    if (change === "caller") expect(container.querySelector("textarea")?.value).toBe("");
+    if (change === "caller") expect(container.querySelector("textarea")).toBeNull();
   },
 );
 it("keeps an interrupted Knowledge write locked after presentation remount and a plain refetch", async () => {
@@ -457,7 +460,7 @@ it("keeps an interrupted Knowledge write locked after presentation remount and a
   vi.mocked(knowledgeDocsIngest).mockRejectedValue(new Error("Connection lost after sending"));
   await click("Confirm knowledge request");
   await render(<div />);
-  await render(<LibraryKnowledgeActions workspaceId="one" />);
+  await render(<LibraryKnowledgeWorkspace workspaceId="one" />);
   await act(async () => {
     await client.invalidateQueries();
   });
@@ -952,18 +955,17 @@ it("keeps a long source conversation title selectable without widening the Knowl
   vi.mocked(fetchChatSessions).mockResolvedValue({
     items: [{ sessionId: "conversation-a", workspaceId: "one", title }],
   } as Awaited<ReturnType<typeof fetchChatSessions>>);
-  await render(<LibraryKnowledgeActions workspaceId="one" />);
-  await vi.waitFor(() => expect(container.querySelector('option[value="conversation-a"]')?.textContent).toBe(title));
-  const region = container.querySelector('[aria-label="Knowledge ingest and retrieval"]')!;
+  await render(<LibraryKnowledgeWorkspace workspaceId="one" />);
+  await openTextForm("Source text");
+  const region = container.querySelector('section[aria-label="Add knowledge"]')!;
+  expect(region.querySelector('option[value="conversation-a"]')?.textContent).toBe(title);
   for (const token of ["grid-cols-1", "min-w-0", "max-w-full", "wrap-anywhere"])
     expect(region.classList.contains(token)).toBe(true);
   const fields = region.querySelectorAll("input, select, textarea");
-  expect(fields.length).toBeGreaterThanOrEqual(6);
+  expect(fields.length).toBeGreaterThanOrEqual(3);
   for (const field of fields)
     for (const token of ["min-w-0", "w-full", "max-w-full"]) expect(field.classList.contains(token)).toBe(true);
-  const ingest = [...region.querySelectorAll("button")].find(
-    (button) => button.textContent === "Review knowledge ingest",
-  )!;
+  const ingest = [...region.querySelectorAll("button")].find((button) => button.textContent === "Review and add")!;
   expect(ingest.parentElement!.classList.contains("flex-wrap")).toBe(true);
   expect(region.querySelector('[class*="overflow-hidden"], [class*="truncate"], [class*="line-clamp"]')).toBeNull();
   expect(knowledgeDocsIngest).not.toHaveBeenCalled();
@@ -992,7 +994,7 @@ it("keeps long unbroken retrieval records complete inside bounded review dialog 
       },
     ],
   });
-  await render(<LibraryKnowledgeActions workspaceId="one" />);
+  await render(<LibraryKnowledgeWorkspace workspaceId="one" />);
   await vi.waitFor(() => expect(container.querySelector('option[value="conversation-a"]')).toBeTruthy());
   const select = container.querySelector("select")!;
   await act(async () => {
@@ -1000,14 +1002,14 @@ it("keeps long unbroken retrieval records complete inside bounded review dialog 
     select.dispatchEvent(new Event("change", { bubbles: true }));
   });
   const id = [...container.querySelectorAll("label")].find((item) =>
-    item.textContent?.startsWith("Knowledge query"),
+    item.textContent?.startsWith("Search for"),
   )!.htmlFor;
   const input = document.getElementById(id)!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Synthetic");
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await click("Review knowledge retrieval");
+  await click("Review search");
   await click("Confirm knowledge request");
   const dialog = document.querySelector('[role="dialog"]')!;
   expect(dialog.textContent).toContain(snippet);

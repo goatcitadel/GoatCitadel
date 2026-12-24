@@ -84,7 +84,7 @@ export async function runCockpitHooksProof({ context, browser, stack, citadelId,
           await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
           const panel = page.getByRole("region", { name: "Governed hooks", exact: true });
           await panel.getByText("No matching hooks returned.", { exact: true }).waitFor();
-          assert.ok((await panel.innerText()).includes(workspace.workspaceId));
+          assert.ok((await panel.innerText()).includes(`Workspace: ${workspace.name}.`));
           await panel.getByRole("button", { name: "Delivery history", exact: true }).click();
           await panel.getByText("No retained deliveries returned.", { exact: true }).waitFor();
           await capture("owner-evidence");
@@ -114,13 +114,10 @@ export async function runCockpitHooksProof({ context, browser, stack, citadelId,
           assertHookReviewHasNoEffects({ before, after: await read(), writes, persistedValues, secret });
           stage = "discard ephemeral endpoint and signing input";
           await panel.getByRole("button", { name: "Close hook editor", exact: true }).click();
-          const leave = page.getByRole("dialog", { name: "Unsaved hook inputs", exact: true });
+          const leave = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
           await leave.waitFor();
-          assert.equal(
-            await leave.getByRole("button", { name: "Keep public draft and close", exact: true }).count(),
-            0,
-          );
-          await leave.getByRole("button", { name: "Discard hook inputs", exact: true }).click();
+          assert.equal(await leave.getByRole("button", { name: "Keep draft and close", exact: true }).count(), 0);
+          await leave.getByRole("button", { name: "Discard changes", exact: true }).click();
           await leave.waitFor({ state: "hidden" });
           await panel.getByRole("button", { name: "Register hook", exact: true }).click();
           assert.equal(await panel.getByLabel("Signing secret", { exact: true }).inputValue(), "");

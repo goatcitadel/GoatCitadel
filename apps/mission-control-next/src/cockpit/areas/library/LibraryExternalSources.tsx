@@ -41,11 +41,7 @@ function ExternalSources({ workspaceId }: { workspaceId: string }) {
       </Callout>
     );
   return (
-    <section
-      className="grid min-w-0 max-w-full grid-cols-1 gap-3 wrap-anywhere border-t border-line-subtle pt-4"
-      aria-label="External sources"
-    >
-      <h2 className="text-base font-semibold">External sources</h2>
+    <section className="grid min-w-0 max-w-full grid-cols-1 gap-3 wrap-anywhere" aria-label="External sources">
       <p className="text-sm text-fg-secondary">
         Governed source registration, sealed scans and content-free import provenance. Imports do not grant unrestricted
         source read access.
@@ -65,7 +61,7 @@ function ExternalSources({ workspaceId }: { workspaceId: string }) {
           }}
         />
       ) : null}
-      <Button disabled={query.isFetching} onClick={() => void query.refetch()}>
+      <Button className="justify-self-start" disabled={query.isFetching} onClick={() => void query.refetch()}>
         Refresh external sources
       </Button>
       <ul className="grid min-w-0 grid-cols-1 divide-y divide-line-subtle">

@@ -196,7 +196,51 @@ describe("ChatTalkShortcut", () => {
     expect(props.onToggleVoiceTalk).not.toHaveBeenCalled();
   });
 
+  it("stops a start that is still connecting when the operator moves to another program", () => {
+    render();
+    press();
+    render({ voiceBusy: true });
+    send({ type: TALK, version: 1, action: "cancel" });
+    expect(props.onStopVoiceTalk).toHaveBeenCalledTimes(1);
+    expect(props.host.postMessage).toHaveBeenLastCalledWith({ type: TALK, version: 1, action: "dropped" });
+    send({ type: TALK, version: 1, action: "cancel" });
+    expect(props.onStopVoiceTalk).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts again on a new press once a dropped start has wound down", () => {
+    render();
+    press();
+    render({ voiceBusy: true });
+    send({ type: TALK, version: 1, action: "cancel" });
+    press();
+    expect(props.onStopVoiceTalk).toHaveBeenCalledTimes(1);
+    render({ voiceBusy: false });
+    expect(props.onToggleVoiceTalk).toHaveBeenCalledTimes(2);
+  });
+
+  it.each<Partial<ChatTalkShortcutProps>>([{ voiceTalkActive: true }, { voiceBusy: false }])(
+    "leaves voice alone when the operator moves away after the start has settled (%o)",
+    (settled) => {
+      render();
+      press();
+      render({ voiceBusy: true });
+      render(settled);
+      render({ voiceBusy: true, voiceTalkActive: false });
+      send({ type: TALK, version: 1, action: "cancel" });
+      expect(props.onStopVoiceTalk).not.toHaveBeenCalled();
+    },
+  );
+
+  it("leaves other voice work alone when the operator moves to another program", () => {
+    render({ voiceBusy: true });
+    send({ type: TALK, version: 1, action: "cancel" });
+    expect(props.onStopVoiceTalk).not.toHaveBeenCalled();
+  });
+
   it("keeps Talk running when the operator moves to another program", () => {
+    render();
+    press();
+    render({ voiceBusy: true });
     render({ voiceTalkActive: true });
     send({ type: TALK, version: 1, action: "cancel" });
     expect(props.onStopVoiceTalk).not.toHaveBeenCalled();

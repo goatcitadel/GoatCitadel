@@ -3567,6 +3567,22 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/chat-past-conversation-cue.ts",
+      "planStep": "C0",
+      "reason": "Pure text check that decides whether a Chat turn is offered past-chat search.",
+      "evidence": "chat-past-conversation-cue.test.ts covers matches and near misses. chat-turn-agent-runner.tool-budget.test.ts covers the offered tools.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-compaction-thresholds.ts",
+      "planStep": "C0",
+      "reason": "Pure arithmetic that scales the Chat summary thresholds to the model's context window.",
+      "evidence": "chat-message-history-service.hysteresis.test.ts covers unknown, small and large windows.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
       "path": "apps/gateway/src/services/chat-turn-progress-clock.ts",
       "planStep": "C0",
       "reason": "Pure rules for how long a working Chat turn may continue: the turn budget counts from the last new tool result, within a total time, a total number of tool calls and the model's context window. No I/O and no host access.",

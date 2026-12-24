@@ -89,7 +89,7 @@ The watchdog never undoes a deliberate stop. Stopping from the desktop app or th
 
 ### Talk shortcut
 
-While the desktop app is running, including hidden in the tray, **Ctrl+Alt+T** starts hands-free Talk from any program, and pressing it again stops it. The tray menu's **Start or Stop Talk** does the same. The window comes forward before Talk starts, which also takes you out of a full-screen game. Once Talk is on, switching to another program does not stop it; hiding the app to the tray does.
+While the desktop app is running, including hidden in the tray, **Ctrl+Alt+T** starts hands-free Talk from any program, and pressing it again stops it. The tray menu's **Start or Stop Talk** does the same. The window comes forward before Talk starts, which also takes you out of a full-screen game. Switching to another program before Talk is on cancels it. Once Talk is on, switching does not stop it; hiding the app to the tray does.
 
 - The shortcut presses Chat's own Talk button, so Talk starts only where that button would work. If it can't start, Chat says why.
 - Pressed while the app is starting, it waits up to a minute for Chat, then starts in the conversation on screen. Pressing again, or moving to another window, cancels it.

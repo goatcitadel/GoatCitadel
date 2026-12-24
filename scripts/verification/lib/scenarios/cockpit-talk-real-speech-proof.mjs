@@ -187,14 +187,19 @@ function installDesktopHost() {
   const host = { ready: false, waiting: window.sessionStorage.getItem("talk-press") === "waiting" };
   window.sessionStorage.removeItem("talk-press");
   const toggle = () => post({ type: TALK, version: 1, action: "toggle" });
-  window.__desktopHost = { host, toggle, hide: () => post({ type: "goatcitadel.host.visibility", hidden: true }) };
+  window.__desktopHost = {
+    host,
+    toggle,
+    leave: () => post({ type: TALK, version: 1, action: "cancel" }),
+    hide: () => post({ type: "goatcitadel.host.visibility", hidden: true }),
+  };
   window.chrome = {
     ...window.chrome,
     webview: {
       addEventListener: (_type, listener) => listeners.add(listener),
       removeEventListener: (_type, listener) => listeners.delete(listener),
       postMessage: (message) => {
-        if (message?.type !== TALK) return;
+        if (message?.type !== TALK || message.action === "dropped") return;
         host.ready = message.action === "ready";
         if (!host.ready || !host.waiting) return;
         host.waiting = false;
@@ -220,6 +225,8 @@ async function expectShortcutToggles({ page }) {
   await listening.waitFor({ state: "hidden", timeout: 10_000 });
   assert.equal(await openMicrophones(), 0, "A second press closes the microphone");
 
+  await expectLeavingWhileConnectingCancels(page, openMicrophones);
+
   // The keys were pressed before Chat was open: the app opens /chat and the press waits for it.
   await page.evaluate(() => window.sessionStorage.setItem("talk-press", "waiting"));
   await page.goto(new URL("/chat", page.url()).href);
@@ -236,6 +243,44 @@ async function expectShortcutToggles({ page }) {
   await pressShortcut(page);
   await page.getByRole("status").filter({ hasText: "Talk didn't start.", visible: true }).waitFor({ timeout: 20_000 });
   assert.equal(await openMicrophones(), 0, "A press that can't start Talk opens no microphone");
+}
+
+/** The operator switches programs while Talk is still connecting: the microphone must not open behind their back. */
+async function expectLeavingWhileConnectingCancels(page, openMicrophones) {
+  const start = "**/api/v1/voice/talk/sessions";
+  const openedBefore = await page.evaluate(() => window.__talkMicrophones.length);
+  let connect;
+  const held = new Promise((resolve) => (connect = resolve));
+  await page.route(start, async (route) => {
+    if (route.request().method() === "POST") await held;
+    await route.continue();
+  });
+  const connecting = page.waitForRequest(
+    (request) => request.method() === "POST" && /talk\/sessions$/u.test(request.url()),
+  );
+  await pressShortcut(page);
+  await connecting;
+  await page.evaluate(() => window.__desktopHost.leave());
+  const ended = page.waitForResponse((response) => /talk\/sessions\/[^/]+\/stop$/u.test(response.url()));
+  connect();
+  await ended;
+  await page.waitForTimeout(1_000);
+  assert.equal(
+    await page.evaluate(() => window.__talkMicrophones.length),
+    openedBefore,
+    "Leaving while Talk connects never opens the microphone",
+  );
+  await page.unroute(start);
+
+  // Coming back and pressing again works, and leaving Talk that is on keeps it on.
+  const listening = page.getByText(LISTENING_DETAIL, { exact: true });
+  await pressShortcut(page);
+  await listening.waitFor({ timeout: 15_000 });
+  await page.evaluate(() => window.__desktopHost.leave());
+  await page.waitForTimeout(1_000);
+  assert.equal(await openMicrophones(), 1, "Talk that is on keeps going");
+  await pressShortcut(page);
+  await listening.waitFor({ state: "hidden", timeout: 10_000 });
 }
 
 function recordMicrophone() {

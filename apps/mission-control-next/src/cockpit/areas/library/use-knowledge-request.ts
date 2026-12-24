@@ -10,49 +10,41 @@ import {
 import { fetchChatSessions } from "@goatcitadel/mission-control-shared/api/chat";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
-import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
-import { Button } from "../../ui/Button";
-import { Callout } from "../../ui/Callout";
-import { Dialog } from "../../ui/Dialog";
-import { Field } from "../../ui/Field";
 import { useLibraryOperation } from "./use-library-operation";
 import { useSessionViewState } from "../../../hooks/use-session-view-state";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
-import { KnowledgeResults, record, type KnowledgeOutcome } from "./LibraryKnowledgeResults";
-import { KnowledgeSourceFields } from "./LibraryKnowledgeSourceFields";
+import { record, type KnowledgeOutcome } from "./LibraryKnowledgeResults";
 
-const KNOWLEDGE_ACTION = {
-  ingest: "Add to knowledge",
-  index: "Index knowledge",
-  retrieve: "Search knowledge",
-} as const;
-export function LibraryKnowledgeActions({ workspaceId }: { workspaceId: string }) {
+/** Everything one reviewed Knowledge request sends. */
+export type KnowledgeInput = {
+  title: string;
+  source: string;
+  sourceType: DocsIngestInput["sourceType"];
+  sessionId: string;
+  namespace: string;
+  query: string;
+};
+export type KnowledgeAction = "ingest" | "index" | "retrieve";
+export type KnowledgeRequest = ReturnType<typeof useKnowledgeRequest>;
+
+/** Where a workspace's knowledge is stored unless the operator names another path. */
+export const defaultKnowledgeNamespace = (workspaceId: string) => `workspace/${workspaceId}/knowledge`;
+
+/**
+ * The page's one Knowledge request: its conversations, review, submission and result. Adding, indexing and searching
+ * share it, so an unsettled request holds back all three.
+ */
+export function useKnowledgeRequest(workspaceId: string) {
   const operation = useLibraryOperation(JSON.stringify(["knowledge", workspaceId]));
-  return <KnowledgeActions key={operation.identity} workspaceId={workspaceId} />;
-}
-function KnowledgeActions({ workspaceId }: { workspaceId: string }) {
-  const operation = useLibraryOperation(JSON.stringify(["knowledge", workspaceId]));
-  const draft = useSessionDraft(
-    JSON.stringify(["cockpit-knowledge", operation.presentationScope]),
-    {
-      title: "",
-      source: "",
-      sourceType: "text" as DocsIngestInput["sourceType"],
-      sessionId: "",
-      namespace: `workspace/${workspaceId}/knowledge`,
-      query: "",
-    },
-    undefined,
-    { label: "Knowledge source" },
-  );
   const sessions = useQuery({
     queryKey: ["library", "knowledge-conversations", workspaceId, operation.identity],
     queryFn: () => fetchChatSessions({ workspaceId, limit: 100, view: "active" }),
     staleTime: 0,
   });
-  const [review, setReview] = useSessionViewState<
-      { action: "ingest" | "index" | "retrieve"; draft: typeof draft.value } | undefined
-    >(operation.key + ":review", undefined),
+  const [review, setReview] = useSessionViewState<{ action: KnowledgeAction; draft: KnowledgeInput } | undefined>(
+      operation.key + ":review",
+      undefined,
+    ),
     [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useSessionViewState<KnowledgeOutcome | undefined>(
     operation.key + ":outcome",
@@ -217,119 +209,26 @@ function KnowledgeActions({ workspaceId }: { workspaceId: string }) {
       if (operation.current()) setBusy(false);
     }
   }
-  function start(action: "ingest" | "index" | "retrieve") {
+  function start(action: KnowledgeAction, input: KnowledgeInput) {
     if (operation.locked) return;
     setOutcome(undefined);
-    setReview({ action, draft: { ...draft.value } });
+    setReview({ action, draft: input });
   }
-  return (
-    <section
-      className="grid min-w-0 max-w-full grid-cols-1 gap-3 wrap-anywhere border-t border-line-subtle pt-4"
-      aria-label="Knowledge ingest and retrieval"
-    >
-      <h2 className="text-base font-semibold">Knowledge ingest and retrieval</h2>
-      <p className="text-sm text-fg-secondary">
-        Choose the source conversation. Tool policy and read access still decide what this conversation can use.
-      </p>
-      {sessions.error ? <Callout tone="error">{describeApiError(sessions.error).summary}</Callout> : null}
-      {operation.locked && operation.attempt?.message ? (
-        <Callout tone="warning">{operation.attempt.message}</Callout>
-      ) : null}
-      <Field label="Source conversation">
-        {(props) => (
-          <select
-            {...props}
-            className="min-w-0 w-full max-w-full rounded-md border border-line-control bg-raised p-2"
-            value={draft.value.sessionId}
-            onChange={(event) => draft.setValue({ ...draft.value, sessionId: event.target.value })}
-          >
-            <option value="">Choose a conversation</option>
-            {sessions.data?.items
-              .filter((item) => item.workspaceId === workspaceId)
-              .map((item) => (
-                <option key={item.sessionId} value={item.sessionId}>
-                  {item.title || "Untitled conversation"}
-                </option>
-              ))}
-          </select>
-        )}
-      </Field>
-      <KnowledgeSourceFields value={draft.value} onChange={(next) => draft.setValue(next)} />
-      <div className="flex flex-wrap gap-2">
-        <Button
-          disabled={
-            busy ||
-            !draft.value.sessionId ||
-            !draft.value.namespace.trim() ||
-            !draft.value.source.trim() ||
-            sessions.isError
-          }
-          onClick={() => start("ingest")}
-        >
-          Review knowledge ingest
-        </Button>
-        <Button
-          disabled={busy || !draft.value.sessionId || !draft.value.namespace.trim() || sessions.isError}
-          onClick={() => start("index")}
-        >
-          Review knowledge indexing
-        </Button>
-      </div>
-      <Field label="Knowledge query">
-        {(props) => (
-          <input
-            {...props}
-            className="min-w-0 w-full max-w-full rounded-md border border-line-control bg-raised p-2"
-            value={draft.value.query}
-            onChange={(event) => draft.setValue({ ...draft.value, query: event.target.value })}
-          />
-        )}
-      </Field>
-      <Button
-        disabled={busy || !draft.value.sessionId || !draft.value.query.trim() || sessions.isError}
-        onClick={() => start("retrieve")}
-      >
-        Review knowledge retrieval
-      </Button>
-      <Button variant="ghost" disabled={busy} onClick={draft.discard}>
-        Discard knowledge draft
-      </Button>
-      <Dialog
-        open={Boolean(review)}
-        onOpenChange={(open) => {
-          if (!open && !busy) setReview(undefined);
-        }}
-        title="Review knowledge request"
-        description="Tool execution may require approval; source access is evaluated by GoatCitadel."
-      >
-        <div className="grid min-w-0 grid-cols-1 gap-3 wrap-anywhere">
-          <p>{review ? KNOWLEDGE_ACTION[review.action] : ""} · This workspace</p>
-          <p className="break-words">Namespace: {review?.draft.namespace}</p>
-          <p className="break-words">
-            Conversation:{" "}
-            {sessions.data?.items.find((item) => item.sessionId === review?.draft.sessionId)?.title ||
-              "Untitled conversation"}
-          </p>
-          <p className="whitespace-pre-wrap break-words">
-            {review?.action === "ingest"
-              ? `Source (${review.draft.sourceType}): ${review.draft.source}`
-              : review?.draft.query}
-          </p>
-          <Callout announce={false} tone="warning">
-            Ingest persists source material. Indexing can invoke an embedding provider. Retrieval returns only content
-            allowed for this conversation.
-          </Callout>
-          <KnowledgeResults
-            outcome={outcome}
-            workspaceId={workspaceId}
-            resultAuthorized={resultAuthorized}
-            onRefresh={refreshResult}
-          />
-          <Button disabled={busy || Boolean(outcome)} onClick={() => void submit()}>
-            Confirm knowledge request
-          </Button>
-        </div>
-      </Dialog>
-    </section>
-  );
+  function close() {
+    if (!busy) setReview(undefined);
+  }
+  return {
+    operation,
+    sessions,
+    /** The active conversations of this workspace a request can act for. */
+    conversations: sessions.data?.items.filter((item) => item.workspaceId === workspaceId) ?? [],
+    review,
+    outcome,
+    resultAuthorized,
+    busy,
+    start,
+    submit,
+    close,
+    refreshResult,
+  };
 }

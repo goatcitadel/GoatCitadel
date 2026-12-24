@@ -13,6 +13,7 @@ export function SheetDrawerRuntime({
   sdkClose,
   closeLabel,
   title,
+  headerAction,
   side,
   contentClassName,
   children,
@@ -24,6 +25,7 @@ export function SheetDrawerRuntime({
   sdkClose: RefObject<HTMLButtonElement | null>;
   closeLabel: string;
   title: string;
+  headerAction?: ReactNode;
   side: boolean;
   contentClassName?: string;
   children: ReactNode;
@@ -50,8 +52,9 @@ export function SheetDrawerRuntime({
           <NoFocusTooltips>
             {side ? null : <Drawer.Handle className="mx-auto mt-2 shrink-0" />}
             {/* The title and close button sit outside the scroller so a long sheet never scrolls them away. */}
-            <div data-sheet-header="" className="flex shrink-0 items-center justify-between gap-4 px-4 pb-3 pt-4">
-              <Drawer.Title className="font-display text-md font-semibold text-fg">{title}</Drawer.Title>
+            <div data-sheet-header="" className="flex shrink-0 items-center gap-2 px-4 pb-3 pt-4">
+              <Drawer.Title className="min-w-0 flex-1 font-display text-md font-semibold text-fg">{title}</Drawer.Title>
+              {headerAction}
               <Drawer.Close asChild>
                 <IconButton ref={sdkClose} label={closeLabel} icon={<X aria-hidden="true" className="size-4" />} />
               </Drawer.Close>
