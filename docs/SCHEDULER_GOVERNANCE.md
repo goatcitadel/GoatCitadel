@@ -32,7 +32,9 @@ and `cron-agent-turn-support.ts`; they are not feature-flagged:
   `agent_turn`, `task` or `no_agent` job runs once as soon as it can, for the latest missed
   occurrence within seven days. Usually GoatCitadel was not running, but the same applies when
   the computer was asleep or the scheduler was held up while GoatCitadel stayed open, so keeping
-  it open does not prevent a late run. Pause the schedule to prevent one. The agent is told the run is late. Creating, editing or
+  it open does not prevent a late run. Pause the schedule to prevent one.
+  A schedule that runs every minute, all day or within one hour, is not caught up: it continues
+  at its next matching minute. The agent is told the run is late. Creating, editing or
   switching on a schedule never runs a time that had already passed, and event wakes
   and commitment follow-ups are never caught up. A one-time job that was missed still runs once,
   when GoatCitadel next starts, however late.

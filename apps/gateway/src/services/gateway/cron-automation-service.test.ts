@@ -2067,7 +2067,11 @@ describe("missed runs catch up once", () => {
       }) as never);
     }
     const run = vi.fn(async () => {
-      if (when === "during its run") await editSchedule();
+      if (when === "during its run") {
+        await editSchedule();
+        // Ends after the edited slot, so working the next run out again would give tomorrow's.
+        vi.setSystemTime(new Date("2026-12-11T11:36:00.000Z"));
+      }
       if (fails) throw new Error("no luck");
       return action === "task" ? { taskId: "task-1" } : { stdout: "done", stderr: "", exitCode: 0 };
     });

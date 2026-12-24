@@ -687,7 +687,7 @@ export class CronAutomationService {
         };
       } catch (error) {
         const latest = (await this.deps.storage.cronJobs.get(normalizedJobId)) ?? job;
-        const failed = await this.recordCronRunFailure(latest, runId, error, new Date(), options);
+        const failed = await this.recordCronRunFailure(latest, job, runId, error, new Date(), options);
         const evidenceEnvelopeId =
           typeof failed.lastRunEvidenceEnvelopeId === "string" ? failed.lastRunEvidenceEnvelopeId : undefined;
         const settled = await this.deps.storage.cronRuns.terminalize(token, {
@@ -1881,8 +1881,10 @@ export class CronAutomationService {
     return envelopeId;
   }
 
+  /** `job` is the current record, for its failure count; `started` is the one this run started from, for its times. */
   private async recordCronRunFailure(
     job: CronJobRecord,
+    started: CronJobRecord,
     runId: string,
     error: unknown,
     failedAt: Date,
@@ -1909,7 +1911,7 @@ export class CronAutomationService {
         },
         failureCount,
         backoffUntil,
-        ...(await this.nextRunAfterFinishPatch(job, failedAt, dueSlot(options))),
+        ...(await this.nextRunAfterFinishPatch(started, failedAt, dueSlot(options))),
       },
       failedAtIso,
     );
