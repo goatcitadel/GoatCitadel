@@ -70,7 +70,12 @@ test(
         lastRunAt: "2026-07-12T00:00:00.000Z",
         lastRunId: "pg-stale-run",
         lastRunStatus: "ok",
+        nextRunAt: "2026-07-13T08:00:00.000Z",
+        nextRunAtRevision: staleScheduler.revision,
       });
+      assert.equal(completed.nextRunAt, undefined, "a run must not replace the next run of an edited schedule");
+      const guarded = { nextRunAt: "2026-07-13T09:30:00.000Z", nextRunAtRevision: completed.revision };
+      assert.equal(cronB.mergeRuntimeTelemetry(jobId, guarded).nextRunAt, guarded.nextRunAt);
       assert.equal(completed.revision, 2);
       assert.equal(completed.name, "Operator");
       assert.equal(completed.schedule, "30 9 * * * UTC");

@@ -26,7 +26,7 @@ import {
 } from "@goatcitadel/contracts";
 import type { EvidenceEnvelopeCreateRequest } from "../evidence-envelope-service.js";
 import type { CronSpecMutationOwner } from "../cron-config-generation-owner.js";
-import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import type { AsyncStorage as Storage, CronJobRuntimeTelemetryPatch } from "@goatcitadel/storage";
 import {
   SharedHostAdmissionClosedError,
   type SharedHostLifecycleAdmissionPort,
@@ -1803,10 +1803,14 @@ export class CronAutomationService {
     job: CronJobRecord,
     finishedAt: Date,
     slot?: string,
-  ): Promise<{ nextRunAt?: string | null }> {
-    const current = await this.deps.storage.cronJobs.get(job.jobId);
-    if (current && cronTimingKey(current) !== cronTimingKey(job)) return {};
-    return { nextRunAt: computeNextCronJobRunAfterFinish(job, finishedAt, slot) ?? null };
+  ): Promise<Pick<CronJobRuntimeTelemetryPatch, "nextRunAt" | "nextRunAtRevision">> {
+    const current = (await this.deps.storage.cronJobs.get(job.jobId)) ?? job;
+    if (cronTimingKey(current) !== cronTimingKey(job)) return {};
+    return {
+      nextRunAt: computeNextCronJobRunAfterFinish(job, finishedAt, slot) ?? null,
+      // An edit saved after that read still wins: the write skips the next run when the revision has moved on.
+      nextRunAtRevision: current.revision,
+    };
   }
 
   /**
