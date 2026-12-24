@@ -1,3 +1,4 @@
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -337,7 +338,7 @@ export async function runCockpitPermissionManagementProof({ context, browser, st
           const keep = page.getByRole("button", { name: "Keep draft and close", exact: true });
           if (await keep.isVisible()) await keep.click();
           await nav.getByRole("link", { name: "Safety", exact: true }).click();
-          await page.getByRole("tab", { name: "Permissions", exact: true }).click();
+          await settingsSection(page, "Permissions").click();
           // Refresh may reveal the committed rename, but must not release uncertainty.
           const refreshWrites = writes.length;
           const profilesRefreshed = page.waitForResponse(

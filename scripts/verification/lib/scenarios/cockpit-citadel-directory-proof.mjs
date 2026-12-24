@@ -1,3 +1,4 @@
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -249,7 +250,7 @@ export async function runCockpitCitadelDirectoryProof({ context, browser, stack,
         await editor.getByRole("button", { name: "Close Citadel editor and keep draft", exact: true }).click();
         await navigateCitadelProofSettingsPage(page, variant, "general");
         await navigateCitadelProofSettingsPage(page, variant, "citadel");
-        await page.getByRole("tab", { name: "Workspaces", exact: true }).click();
+        await settingsSection(page, "Workspaces").click();
         // The unknown outcome deliberately keeps its lock; remount can reuse a fresh query-cache snapshot.
         // Follow the operator's explicit inspection action instead of assuming an automatic owner refresh.
         await panel.getByRole("button", { name: "Refresh Citadels", exact: true }).click();

@@ -1,3 +1,4 @@
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { startDeterministicLlmStub } from "./deterministic-llm-stub.mjs";
@@ -224,12 +225,11 @@ export async function runCockpitLlamaSetupProof({ context, browser, stack, citad
         assert.equal(await returnToCockpit.count(), 1, "Return requires the exact visible interface-switch control.");
         await returnToCockpit.click();
         await page.waitForFunction(() => document.documentElement.dataset.shell === "cockpit");
-        await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
+        await settingsSection(page, "Appearance").waitFor();
         // llama.cpp setup has one owner: Models › Local AI (the Models page opens on Providers by default).
         await page.getByRole("navigation", { name: "Settings pages", exact: true })
           .getByRole("link", { name: "Models", exact: true }).click();
-        await page.getByRole("tablist", { name: "Models sections", exact: true })
-          .getByRole("tab", { name: "Local AI", exact: true }).click();
+        await settingsSection(page, "Local AI").click();
         await page.waitForURL(sourceUrl);
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
         assert.equal(await page.evaluate(() => window.__llamaApprovalDocument), documentMarker, "Return from approval owner reloaded the document.");
@@ -280,10 +280,9 @@ export async function runCockpitLlamaSetupProof({ context, browser, stack, citad
         assert.equal(await panel.getByRole("combobox", { name: "Model for Chat", exact: true }).inputValue(), model);
         await reviewSetupNavigation(openGeneral, "Keep draft and close");
         await page.waitForURL(value => value.pathname === "/settings/general");
-        await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
+        await settingsSection(page, "Appearance").waitFor();
         await pages.getByRole("link", { name: "Models", exact: true }).click();
-        await page.getByRole("tablist", { name: "Models sections", exact: true })
-          .getByRole("tab", { name: "Local AI", exact: true }).click();
+        await settingsSection(page, "Local AI").click();
         await page.waitForURL(value => value.pathname === "/settings/models" && value.hash === "#local-ai");
         await panel.getByRole("alert").filter({ hasText: "outcome is uncertain" }).waitFor();
         assert.equal(await url.inputValue(), stub.baseUrl);

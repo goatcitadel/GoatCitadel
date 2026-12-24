@@ -1,3 +1,4 @@
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -295,9 +296,9 @@ export async function runCockpitCitadelBlueprintProof({ context, browser, stack,
           await page.waitForURL(
             (url) => url.pathname === "/settings/general" && url.search === "?shell=cockpit" && !url.hash,
           );
-          await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
+          await settingsSection(page, "Appearance").waitFor();
           await nav.getByRole("link", { name: "Citadel", exact: true }).click();
-          await page.getByRole("tab", { name: "Export/import · Blueprint", exact: true }).click();
+          await settingsSection(page, "Export/import · Blueprint").click();
           await page.waitForURL(sourceUrl);
           await panel.getByText(`Citadel: ${id}`, { exact: true }).waitFor();
           // Remount reads the current export. Inspect its exact artifact before reopening the retained input.

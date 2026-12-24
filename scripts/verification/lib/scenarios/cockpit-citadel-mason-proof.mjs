@@ -1,3 +1,4 @@
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -222,7 +223,7 @@ export async function runCockpitCitadelMasonProof({ context, browser, stack, vie
           const navigation = page.getByRole("navigation", { name: "Settings pages", exact: true });
           await navigation.getByRole("link", { name: "General", exact: true }).click();
           await navigation.getByRole("link", { name: "Citadel", exact: true }).click();
-          await page.getByRole("tab", { name: "Guided setup · Mason", exact: true }).click();
+          await settingsSection(page, "Guided setup · Mason").click();
           await panel.getByText(/^Citadel staging outcome is unconfirmed/).waitFor();
           assert.equal(intercepted, 1);
           assert.deepEqual(await api(`${ownerPath}/structure`), after);

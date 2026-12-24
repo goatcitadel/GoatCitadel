@@ -1,3 +1,4 @@
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 
@@ -395,7 +396,7 @@ export async function runCockpitMcpPolicyRequestsProof({ context, browser, stack
           // Leave Advanced setup for the Connectors list and come back, so the MCP section mounts again.
           await page.getByRole("link", { name: "Back to Connectors", exact: true }).click();
           await page.getByRole("link", { name: "Advanced setup", exact: true }).click();
-          await page.getByRole("tab", { name: "MCP servers", exact: true }).click();
+          await settingsSection(page, "MCP servers").click();
           await requests.getByRole("button", { name: "Inspect MCP requests", exact: true }).click();
           await requests.getByRole("button", { name: inspectRequestName(unknown), exact: true }).click();
           await form.getByText(/^MCP response outcome is unconfirmed/).waitFor();

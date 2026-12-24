@@ -53,8 +53,9 @@ export function LibraryPromptPacks({ workspaceId }: { workspaceId: string }) {
     [route],
   );
   // The area's title row and tabs stay in every state; the shared workbench below keeps its own layout.
+  // On a phone the wrapper has no box, so the header stays at the top of the whole page.
   const header = (
-    <div className={`${AREA_COLUMN} px-4 pt-4 sm:px-6 sm:pt-6`}>
+    <div className={`${AREA_COLUMN} px-4 pt-4 max-sm:contents max-sm:[&>header]:m-0 sm:px-6 sm:pt-6`}>
       <AreaHeader title={LIBRARY_SECTION_LABELS["prompt-packs"]} />
     </div>
   );

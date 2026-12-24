@@ -397,6 +397,15 @@ export async function auditPageAccessibility(page) {
     if (!window.axe?.run) {
       throw new Error("axe-core did not initialize in the browser");
     }
+    // Judge the page as it settles: text halfway through a fade has no contrast of its own. Endless animations, such as
+    // a spinner, are not waited for, and a second is the most any transition gets.
+    const fades = document
+      .getAnimations()
+      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime));
+    await Promise.race([
+      Promise.allSettled(fades.map((animation) => animation.finished)),
+      new Promise((resolve) => setTimeout(resolve, 1_000)),
+    ]);
     const results = await window.axe.run(document, {
       resultTypes: ["violations"],
       runOnly: {

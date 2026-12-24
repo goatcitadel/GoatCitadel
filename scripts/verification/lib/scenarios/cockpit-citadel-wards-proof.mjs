@@ -1,3 +1,4 @@
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -268,7 +269,7 @@ export async function runCockpitCitadelWardsProof({ context, browser, stack, vie
           const nav = page.getByRole("navigation", { name: "Settings pages", exact: true });
           await nav.getByRole("link", { name: "General", exact: true }).click();
           await nav.getByRole("link", { name: "Citadel", exact: true }).click();
-          await page.getByRole("tab", { name: "Rules · Wards", exact: true }).click();
+          await settingsSection(page, "Rules · Wards").click();
           await panel.getByText(/^Citadel access outcome is unconfirmed/).waitFor();
           await panel.getByRole("button", { name: "Add Ward · Unsaved", exact: true }).click();
           assert.equal(await editor.getByRole("textbox", { name: "Name", exact: true }).inputValue(), unknown.name);
@@ -281,7 +282,7 @@ export async function runCockpitCitadelWardsProof({ context, browser, stack, vie
             .click();
 
           stage = "retain shared lock through actual same-document classic handoff";
-          await page.getByRole("tab", { name: "Workspaces", exact: true }).click();
+          await settingsSection(page, "Workspaces").click();
           const documentCount = navigations,
             writeCount = writes.length;
           await page.evaluate(() => {

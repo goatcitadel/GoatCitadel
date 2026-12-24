@@ -229,6 +229,15 @@ html[data-shell="cockpit"] .mc-dialog-content {
 }
 
 @layer components {
+  /*
+   * The phone header stays at the top, so links and keyboard focus stop below it instead of behind it. The margin goes
+   * on the content rather than as padding on the scroller: the header's own controls sit inside that padding, and
+   * focusing one would scroll the page to the top.
+   */
+  #main-content:has([data-header-title-row])
+    :is([id], a, button, input, select, textarea, summary, [tabindex]):not([data-area-header], [data-area-header] *) {
+    scroll-margin-top: 7rem;
+  }
   /* Section tab strips (Work views, and the Library/System strips once they carry this class): one row that
      scrolls sideways at phone width instead of wrapping labels or clipping the last tab. */
   .cockpit-area-tabs {
