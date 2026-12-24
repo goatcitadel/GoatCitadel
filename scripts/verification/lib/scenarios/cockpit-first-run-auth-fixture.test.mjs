@@ -179,6 +179,22 @@ describe("advanced first-run real auth fixture", () => {
     );
     assert.equal(foreignWrites, 0, "Foreign approval reached resolution or continuation.");
   });
+  it("lets the first save end only the derived mode-override warning", () => {
+    const override = "GOATCITADEL_AUTH_MODE overrides assistant.config.json auth.mode.";
+    const withWarnings = (before, after) => {
+      const value = fixture();
+      value.before.auth.plan.warnings = before;
+      value.after.auth.plan = { ...value.before.auth.plan, warnings: after };
+      value.receipt.plan = value.after.auth.plan;
+      value.authReceipt.plan = value.after.auth.plan;
+      return value;
+    };
+    assertFirstRunAuthFixture(withWarnings([override], []));
+    assertFirstRunAuthFixture(withWarnings([override, "kept"], ["kept"]));
+    assert.throws(() => assertFirstRunAuthFixture(withWarnings([override, "kept"], [])));
+    assert.throws(() => assertFirstRunAuthFixture(withWarnings([], ["added"])));
+    assert.throws(() => assertFirstRunAuthFixture(withWarnings([], [override])));
+  });
   it("ignores only the retired NPU observation timestamp and retains every config/status field", () => {
     const value = fixture();
     value.before.npu = { enabled: false, status: { healthy: false, updatedAt: "2026-09-30T00:00:00Z" } };

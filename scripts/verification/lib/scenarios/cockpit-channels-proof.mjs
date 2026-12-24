@@ -1,3 +1,4 @@
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
@@ -17,7 +18,7 @@ export function assertChannelDraftSaved({ before, request, receipt, owner, label
   assert.equal(owner.draft.topic, topic);
   assert.deepEqual(receipt, owner);
 }
-export function assertChannelFinalizationPlan({ plan, draft, definition, connections }) {
+export function assertChannelFinalizationPlan({ plan, draft, connections }) {
   assert.equal(plan.kind, "channel_connection");
   assert.equal(plan.origin.workspaceId, "default");
   assert.equal(plan.origin.surface, "settings");
@@ -25,34 +26,12 @@ export function assertChannelFinalizationPlan({ plan, draft, definition, connect
   assert.deepEqual(plan.request, { kind: "channel_connection", channelKind: draft.catalogId, draftId: draft.draftId });
   assert.equal(plan.target.ownerId, "channel_setup_draft");
   assert.equal(plan.target.resourceId, draft.draftId);
-  // The registered channel adapter first reviews public fields, including saved values.
-  assert.equal(plan.status, "awaiting_input");
-  assert.equal(plan.requiredAction.kind, "public_form");
-  const registered = new Map();
-  for (const field of definition.wizard.steps.flatMap((step) => step.fields ?? [])) {
-    if (
-      !registered.has(field.key) &&
-      !definition.adapter.secretFieldKeys.includes(field.key) &&
-      field.type !== "secret" &&
-      !field.sensitive
-    )
-      registered.set(field.key, field);
-  }
-  assert.deepEqual(
-    plan.requiredAction.fields.map((field) => field.fieldId),
-    [...registered.keys()],
-  );
-  for (const field of plan.requiredAction.fields) {
-    const schema = registered.get(field.fieldId),
-      initial = draft.draft[field.fieldId] ?? schema.defaultValue;
-    assert.equal(field.type, ["boolean", "select", "url"].includes(schema.type) ? schema.type : "text");
-    assert.equal(field.required, schema.required);
-    assert.equal(field.label, schema.label);
-    assert.deepEqual(
-      field.initialValue,
-      ["string", "boolean", "number"].includes(typeof initial) ? initial : undefined,
-    );
-  }
+  // Settings already reviewed every field and ran the live check, so only the final confirmation is left.
+  assert.ok(draft.lastValidatedAt && draft.lastTestedAt, "The plan was offered without this draft's own checks.");
+  assert.equal(plan.status, "awaiting_confirmation");
+  assert.equal(plan.requiredAction.kind, "confirmation");
+  assert.notEqual(plan.requiredAction.purpose, "rollback");
+  assert.match(plan.requiredAction.confirmationText, /Confirm this exact draft/u);
   assert.equal(
     connections.some((item) => item.label === draft.label),
     false,
@@ -146,7 +125,7 @@ export async function runCockpitChannelsProof({ context, browser, stack, citadel
           page = await browserContext.newPage();
           page.on("request", (request) => {
             const route = new URL(request.url()).pathname;
-            if (["POST", "PATCH", "PUT", "DELETE"].includes(request.method()) && route.startsWith("/api/v1/"))
+            if (classifyCockpitProofWrite(request.method(), route) === "owner")
               writes.push({ method: request.method(), route }); // Never collect submitted credentials.
           });
           const settingsUrl = buildVerificationUiUrl(stack.uiUrl, "/chat/messaging/advanced?shell=cockpit");
@@ -168,8 +147,9 @@ export async function runCockpitChannelsProof({ context, browser, stack, citadel
           await panel
             .getByRole("checkbox", { name: "Enable this connection after governed finalization", exact: true })
             .uncheck();
-          await panel.getByRole("button", { name: /Configure outbound delivery/u }).click();
+          await panel.getByRole("button", { name: /Connect the account/u }).click();
           await panel.getByLabel("Base URL (required)", { exact: true }).fill(baseUrl);
+          await panel.getByRole("button", { name: /Choose destinations and access/u }).click();
           await panel.getByLabel("Topic (required)", { exact: true }).fill(topic);
           stage = "save exact reviewed public draft";
           const save = responseFor("PATCH", route);
@@ -188,6 +168,8 @@ export async function runCockpitChannelsProof({ context, browser, stack, citadel
           });
           await panel.getByText("Channel draft saved.", { exact: true }).waitFor();
           stage = "review and cancel an external-effect test";
+          // The live test and the finalization plan each live on their own step.
+          await panel.getByRole("button", { name: /Validate the draft/u }).click();
           const countBeforeReview = writes.length;
           await panel.getByRole("button", { name: "Review live test", exact: true }).click();
           const review = page.getByRole("dialog", { name: "Run a live channel test?", exact: true });
@@ -213,10 +195,11 @@ export async function runCockpitChannelsProof({ context, browser, stack, citadel
           assert.equal(owner.revision, testReceipt.draftRevision);
           await panel
             .getByRole("region", { name: "Channel check result", exact: true })
-            .getByText("Live test: ok", { exact: true })
+            .getByRole("heading", { name: "Connection test · Passed", exact: true })
             .waitFor();
           await capture("live-test-result");
           stage = "prepare a bound plan without finalizing the connection";
+          await panel.getByRole("button", { name: /Finish setup/u }).click();
           const preparation = responseFor("POST", "/api/v1/change-plans");
           await panel.getByRole("button", { name: "Prepare finalization plan", exact: true }).click();
           const prepared = await preparation;
@@ -225,7 +208,6 @@ export async function runCockpitChannelsProof({ context, browser, stack, citadel
           assertChannelFinalizationPlan({
             plan,
             draft: owner,
-            definition,
             connections: (await api("/api/v1/integrations/connections?kind=channel&limit=300")).items,
           });
           await page.waitForURL((url) => url.pathname === "/chat");
@@ -377,6 +359,7 @@ export async function runCockpitChannelsProof({ context, browser, stack, citadel
           assert.deepEqual(await readFields(), retainedFields);
           await assertPublicReview();
           assert.equal(await panel.getByRole("button", { name: "Save draft", exact: true }).isDisabled(), true);
+          await panel.getByRole("button", { name: /Finish setup/u }).click();
           assert.equal(
             await panel.getByRole("button", { name: "Prepare finalization plan", exact: true }).isDisabled(),
             true,

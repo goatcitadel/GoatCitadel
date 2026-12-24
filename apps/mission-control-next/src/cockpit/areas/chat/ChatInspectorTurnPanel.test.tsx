@@ -90,7 +90,10 @@ describe("ChatInspectorTurnPanel cost (#499)", () => {
 
   it.each([
     { state: "a queued turn", trace: { status: "running", durable: { runId: "run-1", status: "queued" } } },
-    { state: "a cancelled turn", trace: { status: "cancelled", completion: { status: "interrupted", repaired: false } } },
+    {
+      state: "a cancelled turn",
+      trace: { status: "cancelled", completion: { status: "interrupted", repaired: false } },
+    },
     {
       state: "a completed turn with an empty usage record",
       trace: { status: "completed", completion: { status: "complete", repaired: false, usage: {} } },

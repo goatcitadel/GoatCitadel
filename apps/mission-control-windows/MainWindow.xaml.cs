@@ -96,7 +96,9 @@ public sealed partial class MainWindow : Window
 
     internal void ShowActivationDiagnostic(string diagnostic) => ShowToast(diagnostic);
 
-    public void OpenRoutePath(string routePath)
+    public void OpenRoutePath(string routePath) => OpenRoutePath(routePath, withdrawable: false);
+
+    private void OpenRoutePath(string routePath, bool withdrawable)
     {
         if (!NavigationPolicy.IsAllowedLocalRoute(routePath))
         {
@@ -105,7 +107,7 @@ public sealed partial class MainWindow : Window
         }
 
         ShowAndFocus();
-        if (!_deferredRoutes.Submit(routePath, TryDeliverLocalRoute))
+        if (!_deferredRoutes.Submit(routePath, TryDeliverLocalRoute, withdrawable))
         {
             ShowToast("Mission Control is starting. This link will open when ready.");
         }

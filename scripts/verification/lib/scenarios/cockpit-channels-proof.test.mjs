@@ -10,14 +10,14 @@ describe("native Channels proof owner assertions", () => {
       assert.throws(() => assertChannelDraftSaved({ ...input, owner: change }));
   });
   it("requires the exact plan scope and proves preparation did not finalize", () => {
-    const draft = { draftId: "d", catalogId: "channel.ntfy", revision: 4, label: "Fixture", draft:{topic:"reviewed"} };
-    const definition = {adapter:{secretFieldKeys:["token"]},wizard:{steps:[{fields:[{key:"topic",label:"Topic",type:"text",required:true},{key:"token",label:"Token",type:"secret"}]}]}};
-    const plan = { kind: "channel_connection", origin: { workspaceId: "default", surface: "settings" }, target: { ownerId:"channel_setup_draft", resourceId:"d", expectedRevision: 4 }, request: { kind: "channel_connection", channelKind: "channel.ntfy", draftId: "d" }, status: "awaiting_input", requiredAction: { kind: "public_form", fields:[{fieldId:"topic",label:"Topic",type:"text",required:true,initialValue:"reviewed"}] } };
-    const input = {plan,draft,definition,connections:[]};
+    const draft = { draftId: "d", catalogId: "channel.ntfy", revision: 4, label: "Fixture", draft: { topic: "reviewed" }, lastValidatedAt: "2026-01-01T00:00:00.000Z", lastTestedAt: "2026-01-01T00:00:01.000Z" };
+    const plan = { kind: "channel_connection", origin: { workspaceId: "default", surface: "settings" }, target: { ownerId:"channel_setup_draft", resourceId:"d", expectedRevision: 4 }, request: { kind: "channel_connection", channelKind: "channel.ntfy", draftId: "d" }, status: "awaiting_confirmation", requiredAction: { kind: "confirmation", confirmationText: "Confirm this exact draft for governed validation." } };
+    const input = { plan, draft, connections: [] };
     assert.doesNotThrow(() => assertChannelFinalizationPlan(input));
     assert.throws(() => assertChannelFinalizationPlan({ ...input, connections: [{ label: "Fixture" }] }));
     assert.throws(() => assertChannelFinalizationPlan({ ...input, plan: { ...plan, target: {...plan.target, expectedRevision: 5 } } }));
     assert.throws(() => assertChannelFinalizationPlan({ ...input, plan: { ...plan, status: "completed" } }));
-    assert.throws(() => assertChannelFinalizationPlan({ ...input, plan: {...plan, requiredAction:{...plan.requiredAction,fields:[{...plan.requiredAction.fields[0],initialValue:"foreign"}]}} }));
+    assert.throws(() => assertChannelFinalizationPlan({ ...input, plan: { ...plan, requiredAction: { ...plan.requiredAction, purpose: "rollback" } } }));
+    assert.throws(() => assertChannelFinalizationPlan({ ...input, draft: { ...draft, lastTestedAt: undefined } }));
   });
 });

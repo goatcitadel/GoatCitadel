@@ -84,7 +84,8 @@ async function render() {
     ),
   );
 }
-const button = (label: string) => [...container.querySelectorAll("button")].find((item) => item.textContent === label);
+const button = (label: string) =>
+  [...container.querySelectorAll("button")].find((item) => item.textContent?.trim() === label);
 
 it("leads an empty memory directory with one empty state and no filters, bulk actions or paging (VR-02)", async () => {
   api.load.mockResolvedValue({ items: [], coverage: "0 matching records" });
@@ -97,7 +98,7 @@ it("leads an empty memory directory with one empty state and no filters, bulk ac
   expect(button("Previous memory page")).toBeUndefined();
   expect(container.querySelector("form")).toBeNull();
   expect(container.textContent).not.toContain("0 matching records");
-  expect(button("Refresh memory directory")).toBeDefined();
+  expect(button("Refresh")).toBeDefined();
   expect(container.textContent).toContain("proposals");
   await act(async () => button("Show all statuses")!.click());
   await vi.waitFor(() => expect(api.load).toHaveBeenLastCalledWith(expect.objectContaining({ status: "all" })));
@@ -209,7 +210,7 @@ it("filters status and namespace on the server and opens an item in a closable s
   expect(container.textContent).not.toContain("on this page");
   const labelled = (label: string) =>
     document.getElementById(
-      [...container.querySelectorAll("label")].find((item) => item.textContent === label)!.htmlFor,
+      [...container.querySelectorAll("label")].find((item) => item.textContent?.trim() === label)!.htmlFor,
     ) as HTMLSelectElement;
   const namespace = labelled("Memory namespace");
   expect([...namespace.options].map((option) => option.value)).toEqual(
@@ -323,7 +324,7 @@ it("refreshes lessons and proposals with the memory directory, including when th
   await vi.waitFor(() => expect(container.textContent).toContain("No active memory items"));
   const lessonReads = api.fetchTrustedMemoryLearnings.mock.calls.length;
   const invalidate = vi.spyOn(client, "invalidateQueries");
-  await act(async () => button("Refresh memory directory")!.click());
+  await act(async () => button("Refresh")!.click());
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ["library", "memory-proposals", "one"] });
   expect(api.fetchTrustedMemoryLearnings).toHaveBeenCalledTimes(lessonReads + 1);
 });

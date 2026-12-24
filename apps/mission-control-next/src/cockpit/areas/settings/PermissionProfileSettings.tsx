@@ -48,7 +48,8 @@ export function PermissionProfileSettings({ workspaceId }: { workspaceId: string
       return { profiles: profiles.items, effective, settings };
     },
   });
-  const available = Boolean(workspaceId && snapshot.data && !snapshot.isError && !snapshot.isFetching);
+  // Stays true during a refresh, so a press is never lost; every review and apply reads the saved state again.
+  const available = Boolean(workspaceId && snapshot.data && !snapshot.isError);
   const profiles = snapshot.isError
     ? []
     : (snapshot.data?.profiles ?? []).filter((item) => profileCanBeSelected(item, workspaceId));
@@ -111,14 +112,16 @@ export function PermissionProfileSettings({ workspaceId }: { workspaceId: string
       </header>
       <Button
         size="sm"
-        disabled={!workspaceId || snapshot.isFetching || control.pending}
+        disabled={!workspaceId || control.pending}
+        loading={snapshot.isFetching}
         onClick={() => void snapshot.refetch()}
       >
         Refresh permission profiles
       </Button>
       {!workspaceId ? <p role="status">Select a workspace before reviewing permission profiles.</p> : null}
       {snapshot.isFetching ? (
-        <p role="status" className="text-sm text-fg-muted">
+        // A background refresh spins the button and is announced: a line that comes and goes moves the buttons below.
+        <p role="status" className={snapshot.data ? "sr-only" : "text-sm text-fg-muted"}>
           Loading permissions…
         </p>
       ) : null}
@@ -146,7 +149,7 @@ export function PermissionProfileSettings({ workspaceId }: { workspaceId: string
           </Button>
         </div>
       ) : null}
-      {available && changing ? (
+      {snapshot.data && !snapshot.isError && changing ? (
         <>
           <Field label="Selection policy context" help={PERMISSION_CONTEXT_PRESENTATION[surface].description}>
             {(fieldProps) => (

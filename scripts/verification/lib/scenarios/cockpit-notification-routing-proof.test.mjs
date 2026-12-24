@@ -20,7 +20,7 @@ it("admits only one explicit fixture-workspace send to loopback", () => {
 });
 it("requires the exact saved loopback channel while keeping unprobed runtime readiness truthful", () => {
   const created = { connectionId: "connection", catalogId: "channel.ntfy", kind: "channel", key: "ntfy", enabled: true,
-    status: "connected", workspaceId: "fixture", config: { baseUrl: "http://127.0.0.1:1234", topic: "opaque-topic" } };
+    status: "connected", workspaceId: "fixture", config: { baseUrl: "http://127.0.0.1:1234", topic: "opaque-topic", inboundAccessMode: "allowlist" } };
   const data = { created, canonical: structuredClone(created), workspaceId: "fixture", ...created.config,
     runtime: { connectionId: "connection", channelKey: "ntfy", enabled: true, ready: false,
       metadata: { setupReady: true, connectionStatus: "connected" } } };
