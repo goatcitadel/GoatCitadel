@@ -14,7 +14,7 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { requestCockpitToast } from "../../ui/toast-runtime";
 import { useIsMounted } from "../../../hooks/use-is-mounted";
-import { featureSwitchHref, useFeatureSwitchOn } from "../settings/feature-switches";
+import { useFeatureSwitchOn } from "../settings/feature-switches";
 import { CreateTriggerForm, RebindGmailDialog } from "./WorkTriggerBindingDialogs";
 import { ConfirmTriggerChange, Footer, WebhookInstructions } from "./WorkTriggerDialogs";
 import {
@@ -27,6 +27,7 @@ import {
   WorkTriggerDeliveryHistory,
 } from "./WorkTriggerDeliveryHistory";
 import { WorkTriggerSearch } from "./WorkTriggerSearch";
+import { TriggersOff } from "./WorkTriggersOff";
 import { runTriggerTest, useTriggerTestAttempts, useTriggerTestScope } from "./trigger-test-attempts";
 import "./work-triggers.css";
 
@@ -38,21 +39,7 @@ type Overlay =
 
 export function WorkTriggers({ workspaceId }: { workspaceId: string }) {
   const enabled = useFeatureSwitchOn("inboundTriggersV1Enabled");
-  if (enabled === false) {
-    return (
-      <section aria-labelledby="work-triggers-off" className="grid gap-3 border-b border-line-subtle pb-5">
-        <h2 className="font-display text-lg font-semibold" id="work-triggers-off">
-          Triggers
-        </h2>
-        <p className="text-sm text-fg-secondary">
-          Inbound triggers are turned off.{" "}
-          <a className="text-accent underline" href={featureSwitchHref("inboundTriggersV1Enabled")}>
-            Open the inbound triggers switch
-          </a>
-        </p>
-      </section>
-    );
-  }
+  if (enabled === false) return <TriggersOff />;
   return <ActiveTriggers key={workspaceId} workspaceId={workspaceId} />;
 }
 
@@ -168,24 +155,30 @@ function ActiveTriggers({ workspaceId }: { workspaceId: string }) {
   }
 
   return (
-    <section aria-labelledby="work-triggers" className="grid gap-3 border-b border-line-subtle pb-5">
+    <section aria-labelledby="work-triggers" className="grid gap-3 border-t border-line-subtle pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-lg font-semibold" id="work-triggers">
-          Triggers
-        </h2>
-        <Button variant="primary" disabled={!query.data} onClick={() => show({ type: "create" })}>
+        <div className="min-w-0">
+          <h2 className="font-display text-lg font-semibold" id="work-triggers">
+            Triggers
+          </h2>
+          <p className="text-sm text-fg-secondary">Start work when something happens outside GoatCitadel.</p>
+        </div>
+        <Button disabled={!query.data} onClick={() => show({ type: "create" })}>
           Create trigger
         </Button>
       </div>
-      <WorkTriggerSearch
-        target="triggers"
-        applied={triggerSearch}
-        busy={query.isPlaceholderData}
-        search={(value) => {
-          if (value === triggerSearch) void query.refetch();
-          else setTriggerSearch(value);
-        }}
-      />
+      {/* The search box appears once there is something to search, and stays while a search is applied. */}
+      {items.length > 0 || triggerSearch ? (
+        <WorkTriggerSearch
+          target="triggers"
+          applied={triggerSearch}
+          busy={query.isPlaceholderData}
+          search={(value) => {
+            if (value === triggerSearch) void query.refetch();
+            else setTriggerSearch(value);
+          }}
+        />
+      ) : null}
       {query.isPending ? <p aria-busy="true">Loading triggers…</p> : null}
       {query.isError ? (
         <div className="flex flex-wrap items-center gap-2">

@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { CalendarClock } from "lucide-react";
 import type {
   AutomationRecipeDraftResponse,
   WorkflowRecipeActivepiecesTemplateExportResponse,
@@ -12,7 +13,6 @@ import {
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { useWorkspaceName } from "../../data/use-workspace-name";
 import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
 import {
   optionalDraftText,
@@ -25,13 +25,29 @@ import { AreaHeader } from "../../ui/AreaHeader";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
+import { HeaderActionLabel } from "../../ui/HeaderAction";
+import { cockpitInputClass } from "../../ui/input-class";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { readCockpitLocation } from "../../app/cockpit-back-guard";
 import { presentExportValidation, presentImportCompatibility } from "./work-vocabulary";
+import {
+  automationStartText,
+  hasOwnAutomationText,
+  type AutomationStart,
+  type AutomationText,
+} from "./automation-examples";
+import { WorkAutomationStart } from "./WorkAutomationStart";
 import { WorkTriggers } from "./WorkTriggers";
 
 type ExportPlatform = "Activepieces" | "n8n";
+const FIELDS: readonly { id: keyof AutomationText; label: string; rows: number }[] = [
+  { id: "taskDescription", label: "What should it do?", rows: 3 },
+  { id: "trigger", label: "What starts it?", rows: 2 },
+  { id: "frequency", label: "How often, and in which time zone?", rows: 2 },
+  { id: "successCriteria", label: "Done when (one per line)", rows: 3 },
+  { id: "constraints", label: "Limits (one per line)", rows: 3 },
+];
 const EXPORT_PLATFORMS: readonly ExportPlatform[] = ["Activepieces", "n8n"];
 type ExportResult = {
   identity: string;
@@ -44,22 +60,22 @@ export function WorkAutomation() {
   return <AutomationWorkspace key={activeWorkspaceId ?? "default"} workspaceId={activeWorkspaceId ?? "default"} />;
 }
 function AutomationWorkspace({ workspaceId }: { workspaceId: string }) {
-  const { activeCitadelId } = useUiPreferences();
   const location = typeof window === "undefined" ? { search: "", hash: "" } : readCockpitLocation();
   const scheduleParams = new URLSearchParams(location.search);
   scheduleParams.set("workspaceId", workspaceId);
   scheduleParams.delete("shell");
   scheduleParams.delete("shellScope");
   const scheduleHref = "/work/schedules?" + scheduleParams + location.hash;
-  const workspaceName = useWorkspaceName(activeCitadelId, workspaceId);
   const base = getGatewayApiBaseUrl();
   const editor = useSessionDraft(
     `ops:${workspaceId}:automation:designer`,
-    { taskDescription: "", trigger: "", frequency: "", successCriteria: "", constraints: "" },
+    { start: "" as AutomationStart | "", ...automationStartText("") },
     undefined,
     { label: "Automation designer" },
   );
-  const draft = editor.value;
+  // Classic keeps the same draft without a starting point; text without one opens as a blank recipe.
+  const start: AutomationStart | "" = editor.value.start || (hasOwnAutomationText("", editor.value) ? "blank" : "");
+  const draft = { ...editor.value, start };
   const identity = JSON.stringify([base, workspaceId, draft]);
   const live = useRef(identity);
   live.current = identity;
@@ -67,6 +83,8 @@ function AutomationWorkspace({ workspaceId }: { workspaceId: string }) {
   const busyLock = useRef(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [taskMissing, setTaskMissing] = useState(false);
+  const taskControl = useRef<HTMLTextAreaElement>(null);
   // The advisory preview and export results survive navigation for this app session, keyed by Gateway and
   // workspace; they are shown only while the draft still matches the request that produced them.
   const viewKey = `work:automation:${base}:${workspaceId}`;
@@ -81,7 +99,8 @@ function AutomationWorkspace({ workspaceId }: { workspaceId: string }) {
   async function perform(platform?: "Activepieces" | "n8n") {
     if (busyLock.current) return;
     if (!draft.taskDescription.trim()) {
-      setMessage("Task description is required.");
+      setTaskMissing(true);
+      taskControl.current?.focus();
       return;
     }
     const current = () => mounted() && live.current === identity && getGatewayApiBaseUrl() === base;
@@ -101,7 +120,7 @@ function AutomationWorkspace({ workspaceId }: { workspaceId: string }) {
         if (!current()) return;
         setResult({ identity, preview: value });
         setExports({});
-        setMessage("Automation recipe drafted. No schedule was created and no job ran.");
+        setMessage("Recipe drafted. No schedule was created and nothing ran.");
       } else if (preview) {
         const value =
           platform === "Activepieces"
@@ -130,45 +149,67 @@ function AutomationWorkspace({ workspaceId }: { workspaceId: string }) {
       if (mounted()) setBusy(false);
     }
   }
-  const labels = {
-    taskDescription: "Task description",
-    trigger: "Trigger",
-    frequency: "Frequency and timezone intent",
-    successCriteria: "Success criteria (one per line)",
-    constraints: "Constraints (one per line)",
-  };
   return (
     <section className={AREA_PAGE}>
       <AreaHeader
         title="Automation designer"
-        description={<>Set up triggers and draft recipes for {workspaceName ?? "this workspace"}.</>}
+        description="Draft a repeating job, then schedule it or use it in another tool."
+        actions={
+          <NativeOwnerLink href={scheduleHref} scope={workspaceId}>
+            <HeaderActionLabel icon={CalendarClock} label="Browse schedules" />
+          </NativeOwnerLink>
+        }
       />
-      <WorkTriggers workspaceId={workspaceId} />
-      <h2 className="font-display text-lg font-semibold">Automation recipes</h2>
-      <p className="text-xs text-fg-muted">
-        Preview and template export do not create a schedule, activate capabilities, import into an external service, or
-        prove execution. GoatCitadel policy and approvals still apply.
-      </p>
-      {(Object.keys(labels) as (keyof typeof labels)[]).map((key) => (
-        <Field key={key} label={labels[key]}>
-          {(props) => (
-            <textarea
-              {...props}
-              rows={key === "taskDescription" ? 3 : 2}
-              value={draft[key]}
-              disabled={busy}
-              className="w-full rounded-md border border-line bg-sunken p-2 text-fg"
-              onChange={(event) => {
-                editor.setValue((current) => ({ ...current, [key]: event.target.value }));
-                setMessage("");
-              }}
-            />
-          )}
-        </Field>
-      ))}
-      <Button className="self-start" disabled={busy} variant="primary" onClick={() => void perform()}>
-        {busy ? "Waiting for GoatCitadel…" : "Preview automation recipe"}
-      </Button>
+      <h2 className="font-display text-lg font-semibold">Start a recipe</h2>
+      <WorkAutomationStart
+        start={draft.start}
+        text={draft}
+        disabled={busy}
+        onStart={(start, text) => {
+          editor.setValue({ start, ...text });
+          setMessage("");
+          setTaskMissing(false);
+        }}
+      />
+      {draft.start ? (
+        <>
+          <div className="grid gap-4 sm:grid-cols-2">
+            {FIELDS.map(({ id, label, rows }) => (
+              <div key={id} className="min-w-0 first:sm:col-span-2">
+                <Field
+                  label={label}
+                  error={id === "taskDescription" && taskMissing ? "Say what it should do first." : undefined}
+                >
+                  {(props) => (
+                    <textarea
+                      {...props}
+                      ref={id === "taskDescription" ? taskControl : undefined}
+                      rows={rows}
+                      value={draft[id]}
+                      disabled={busy}
+                      className={cockpitInputClass}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        editor.setValue((current) => ({ ...current, start, [id]: value }));
+                        setMessage("");
+                        setTaskMissing(false);
+                      }}
+                    />
+                  )}
+                </Field>
+              </div>
+            ))}
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button disabled={busy} variant="primary" onClick={() => void perform()}>
+              {busy ? "Waiting for GoatCitadel…" : "Preview recipe"}
+            </Button>
+            <p className="min-w-0 flex-1 basis-64 text-sm text-fg-secondary">
+              This drafts a recipe. It creates no schedule and runs nothing.
+            </p>
+          </div>
+        </>
+      ) : null}
       {message ? (
         <p role="status" className="text-sm text-fg-secondary">
           {message}
@@ -244,9 +285,7 @@ function AutomationWorkspace({ workspaceId }: { workspaceId: string }) {
           </section>
         ) : null,
       )}
-      <NativeOwnerLink href={scheduleHref} scope={workspaceId}>
-        Browse schedules
-      </NativeOwnerLink>
+      <WorkTriggers workspaceId={workspaceId} />
     </section>
   );
 }
