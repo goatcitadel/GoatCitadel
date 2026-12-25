@@ -5,6 +5,7 @@ import {
   createLoopGuardTrace,
   detectToolLoopRisk,
   initializeToolLoopGuardState,
+  listNewToolResults,
   normalizeFailureSignature,
   rememberToolLoopHistory,
 } from "./chat-tool-loop.js";
@@ -326,5 +327,82 @@ describe("chat-tool-loop", () => {
   it("normalizes failure signatures for retry and circuit-breaker grouping", () => {
     expect(normalizeFailureSignature("  Network   TIMEOUT  ")).toBe("network timeout");
     expect(normalizeFailureSignature(undefined)).toBe("unknown");
+  });
+});
+
+describe("listNewToolResults", () => {
+  const readOnly = new Set(["memory.read"]);
+  const count = (...runs: Parameters<typeof toolRun>[0][]): number =>
+    listNewToolResults(
+      runs.map((run) => toolRun({ ...run, status: "executed" })),
+      readOnly,
+    ).length;
+
+  it("does not count the same finding again from another lookup", () => {
+    expect(
+      count(
+        { toolName: "memory.search", args: { query: "coast" }, result: { results: ["a"] } },
+        { toolName: "memory.search", args: { query: "sea" }, result: { results: ["a"] } },
+        { toolName: "memory.read", args: { id: "1" }, result: { text: "b" } },
+        { toolName: "memory.read", args: { id: "2" }, result: { text: "b" } },
+      ),
+    ).toBe(2);
+  });
+
+  it("ignores the request a search repeats back in its result", () => {
+    const empty = (toolName: string, query: string, namespace: string) => ({
+      toolName,
+      args: { query, namespace },
+      result: { query, namespace, results: [] },
+    });
+    expect(count(empty("memory.search", "coast", "a"), empty("memory.search", "sea", "b"))).toBe(1);
+    expect(count(empty("custom.action", "coast", "a"), empty("custom.action", "sea", "b"))).toBe(2);
+  });
+
+  it("keeps lookups of different files apart", () => {
+    expect(
+      count(
+        { toolName: "fs.stat", args: { path: "a" }, result: { path: "a", size: 1 } },
+        { toolName: "fs.stat", args: { path: "b" }, result: { path: "b", size: 1 } },
+      ),
+    ).toBe(2);
+  });
+
+  it("does not count a stored lookup again just because it got a new storage id", () => {
+    const stored = (artifactId: string, artifactPath: string) => ({
+      toolName: "fs.read",
+      args: { path: "notes.md" },
+      result: {
+        path: "notes.md",
+        snippet: "Same start",
+        storedAsArtifact: true,
+        artifactId,
+        artifactPath,
+        artifactRead: { toolName: "tool_artifact.read", args: { artifactId } },
+      },
+    });
+    expect(count(stored("first", "aa/one.txt"), stored("second", "aa/one.txt"))).toBe(1);
+    // The path is named after the content, so a change past the snippet still counts.
+    expect(count(stored("first", "aa/one.txt"), stored("second", "bb/two.txt"))).toBe(2);
+  });
+
+  it("counts a repeated lookup whose result changed", () => {
+    const args = { query: "coast" };
+    expect(
+      count(
+        { toolName: "memory.search", args, result: { results: ["a"] } },
+        { toolName: "memory.search", args, result: { results: ["a", "b"] } },
+      ),
+    ).toBe(2);
+  });
+
+  it("counts different actions that answer alike, and leaves out empty results", () => {
+    expect(
+      count(
+        { toolName: "shell.exec", args: { command: "one" }, result: { exitCode: 0 } },
+        { toolName: "shell.exec", args: { command: "two" }, result: { exitCode: 0 } },
+        { toolName: "shell.exec", args: { command: "three" }, result: {} },
+      ),
+    ).toBe(2);
   });
 });
