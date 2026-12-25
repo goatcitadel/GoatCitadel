@@ -223,6 +223,21 @@ describe("FirstRunModelDownload", () => {
     });
   });
 
+  it("announces the end of a download started from its button", async () => {
+    api.fetchMemoryEmbeddingsStatus.mockResolvedValue(status({ state: "model_missing" }));
+    api.startMemoryEmbeddingModelDownload.mockResolvedValue(downloading(1_000_000));
+    await render({ active: true, start: false }, async (container) => {
+      await vi.waitFor(() => expect(button(container, "Download model (146 MB)")).toBeDefined());
+      const announced = container.querySelector('[role="status"]')!;
+      await act(async () => button(container, "Download model (146 MB)")!.click());
+      await vi.waitFor(() => expect(container.querySelector("progress")).not.toBeNull());
+      api.fetchMemoryEmbeddingsStatus.mockResolvedValue(ready);
+      await act(async () => vi.advanceTimersByTimeAsync(2_100));
+      await vi.waitFor(() => expect(announced.textContent).toContain("Model downloaded."));
+      expect(announced.isConnected).toBe(true);
+    });
+  });
+
   it("shows nothing and asks nothing while memory search matches words", async () => {
     await render({ active: false, start: false }, async (container) => {
       expect(container.textContent).toBe("");

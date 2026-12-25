@@ -204,6 +204,16 @@ describe("ChatBackgroundHelpersService delivery", () => {
     expect(deliver).not.toHaveBeenCalled();
   });
 
+  it.each(["completed", "running"])("finishes a stop that missed a helper while the turn is %s", async (parent) => {
+    const stopping = setup({ parent, invocation: { status: "waiting", terminalReason: "operator_stop" } });
+    await stopping.service.sweep();
+    expect(stopping.fanout.cancel).toHaveBeenCalledExactlyOnceWith(ID, "operator_stop");
+    expect(stopping.fanout.settleBackground).not.toHaveBeenCalled();
+    const working = setup({ parent, invocation: { status: "waiting" } });
+    await working.service.sweep();
+    expect(working.fanout.cancel).not.toHaveBeenCalled();
+  });
+
   it("never writes into a chat that was deleted, and stops its helpers", async () => {
     const running = setup({ session: null, invocation: { status: "waiting" } });
     await running.service.settle(ID);

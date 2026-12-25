@@ -83,9 +83,12 @@ export class ChatBackgroundHelpersService {
     // Undo removes the turn, and with it the place its results would go.
     const removed = !session || (parentEnded && !(await storage.chatTurnTraces.getByTurnIds([turnId])).has(turnId));
     const orphaned = parentEnded && (parent.status !== "completed" || STARTING.has(invocation.status));
-    if ((removed || archived || orphaned) && !ENDED.has(invocation.status)) {
+    // A group still at work that carries a reason was asked to stop, and a helper was missed.
+    const stopping = invocation.terminalReason;
+    if ((removed || archived || orphaned || stopping) && !ENDED.has(invocation.status)) {
       // Stopping reports back through this method, which then finishes the job below.
-      const reason = removed ? "chat_or_turn_removed" : archived ? "chat_archived" : `parent_${parent.status}`;
+      const reason =
+        stopping || (removed ? "chat_or_turn_removed" : archived ? "chat_archived" : `parent_${parent.status}`);
       await fanout.cancel(invocationId, reason);
       return;
     }

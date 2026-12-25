@@ -536,7 +536,8 @@ export class ChatDurableFanoutService {
       // The last stopped helper, or the sweep, can settle the group first; it has ended either way.
       const current = await this.ledger.readInvocation(invocationId);
       if (cancellation.unresolved && !isTerminal(current.status)) {
-        // A group that has ended can't be stopped again, so it stays active while a helper still works.
+        // A group that has ended can't be stopped again, so it stays active, with its reason, for the sweep to finish.
+        await this.ledger.transitionInvocation(invocationId, { terminalReason: reason });
         throw new BackgroundHelpersStillRunningError(cancellation.unresolved);
       }
       const ended = isTerminal(current.status)
@@ -884,8 +885,8 @@ class BackgroundHelpersStillRunningError extends ConflictError {
     super({
       message:
         count === 1
-          ? "One helper could not be stopped yet. Try again."
-          : `${count} helpers could not be stopped yet. Try again.`,
+          ? "One helper could not be stopped yet. GoatCitadel keeps trying."
+          : `${count} helpers could not be stopped yet. GoatCitadel keeps trying.`,
     });
   }
 }

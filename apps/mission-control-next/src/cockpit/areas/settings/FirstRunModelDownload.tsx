@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { MemoryEmbeddingsStatus } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -37,6 +37,7 @@ export function FirstRunModelDownload({
   onOpen: (href: string) => void;
 }) {
   const client = useQueryClient();
+  const [asked, setAsked] = useState(false);
   const status = useQuery({
     queryKey: MEMORY_EMBEDDINGS_STATUS_KEY,
     queryFn: fetchMemoryEmbeddingsStatus,
@@ -48,9 +49,10 @@ export function FirstRunModelDownload({
   const download = useMutation({
     mutationFn: () => startMemoryEmbeddingModelDownload(DEFAULT_DOWNLOAD.id),
     // The job on record before this request, so a later one can be told apart from it.
-    onMutate: () => ({
-      before: client.getQueryData<MemoryEmbeddingsStatus>(MEMORY_EMBEDDINGS_STATUS_KEY),
-    }),
+    onMutate: () => {
+      setAsked(true);
+      return { before: client.getQueryData<MemoryEmbeddingsStatus>(MEMORY_EMBEDDINGS_STATUS_KEY) };
+    },
     onSuccess: async (next) => {
       // A read that began before the download would answer with the state before it.
       await client.cancelQueries({ queryKey: MEMORY_EMBEDDINGS_STATUS_KEY });
@@ -81,7 +83,7 @@ export function FirstRunModelDownload({
   // Setup may have moved on, so the start and the end are announced; the polled progress in between is not.
   const outcome = download.isPending
     ? "Starting the memory search model download…"
-    : start && status.data?.matchMode === "meaning"
+    : asked && status.data?.matchMode === "meaning"
       ? "Model downloaded. GoatCitadel now finds memories by meaning."
       : null;
 

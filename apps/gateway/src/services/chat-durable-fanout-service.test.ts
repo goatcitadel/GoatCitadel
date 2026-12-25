@@ -709,7 +709,8 @@ describe("background helpers", () => {
     const stopChild = vi.fn().mockRejectedValueOnce(new Error("storage busy"));
     f.host.cancelDurableChatRun = stopChild;
     await expect(f.service.cancel(id)).rejects.toThrow("One helper could not be stopped yet");
-    expect(f.invocations.get(id)!.status).toBe(f.invocation.status);
+    // The unfinished stop is saved with the group, so the sweep finishes it, also after a restart.
+    expect(f.invocations.get(id)).toMatchObject({ status: f.invocation.status, terminalReason: "operator_stop" });
     expect(f.onBackgroundEnded).not.toHaveBeenCalled();
     await expect(f.service.cancel(id)).resolves.toMatchObject({ status: "cancelled" });
     expect(f.onBackgroundEnded).toHaveBeenCalledOnce();
@@ -719,7 +720,7 @@ describe("background helpers", () => {
     const f = await started();
     f.host.cancelDurableChatRun = vi.fn().mockRejectedValueOnce(new Error("storage busy"));
     await expect(f.service.cancelForGrant(f.invocation.grantId!)).resolves.toMatchObject([
-      { status: f.invocation.status },
+      { status: f.invocation.status, terminalReason: "grant_revoked" },
     ]);
   });
 
