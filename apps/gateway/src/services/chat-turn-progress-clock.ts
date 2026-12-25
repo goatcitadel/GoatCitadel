@@ -18,7 +18,8 @@ export interface TurnProgressClock {
   readonly productiveToolRuns: number;
 }
 
-export type TurnCeiling = "time" | "tool_runs" | "context";
+/** `spend` is a goal's own limit, which also holds for a turn without totals. */
+export type TurnCeiling = "time" | "tool_runs" | "context" | "spend";
 
 /** Kept free at the end of the total time for the answer written from the work so far. */
 export const TURN_FINAL_ANSWER_RESERVE_MS = 60_000;
@@ -95,7 +96,10 @@ export function isTurnContextNearlyFull(input: {
   return estimated + input.maxOutputTokens >= windowTokens * MAX_CONTEXT_FILL;
 }
 
-export function describeTurnCeiling(ceiling: TurnCeiling, extension: ChatTurnExtension): string {
+export function describeTurnCeiling(ceiling: TurnCeiling, extension?: ChatTurnExtension): string {
+  if (ceiling === "spend" || !extension) {
+    return "This goal used up the limit you set before the work was finished.";
+  }
   if (ceiling === "context") {
     return "This turn gathered nearly as much as the model can read at once before the work was finished.";
   }

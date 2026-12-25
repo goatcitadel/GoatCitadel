@@ -19,7 +19,7 @@ const app = () => {
 };
 const headers = { authorization: "Bearer fixture" };
 const url = "/api/v1/chat/sessions/chat-1/goal-runs";
-const body = { goal: "Make the tests pass", checkCommand: "pnpm test", maxSteps: 20, budgetUsd: 3 };
+const body = { goal: "Make the tests pass", checkCommand: "pnpm test", budgetUsd: 3 };
 
 describe("chat goal routes", () => {
   let t: ReturnType<typeof app>;
@@ -48,13 +48,22 @@ describe("chat goal routes", () => {
 
   it.each([
     ["a blank goal", { ...body, goal: "  " }],
-    ["a step count that isn't offered", { ...body, maxSteps: 5000 }],
-    ["a spend that isn't offered", { ...body, budgetUsd: 999 }],
+    ["a step count", { ...body, maxSteps: 20 }],
+    ["a limit of nothing", { ...body, budgetUsd: 0 }],
+    ["a limit below nothing", { ...body, budgetUsd: -1 }],
+    ["a limit under a cent", { ...body, budgetUsd: 0.001 }],
+    ["a limit too fine to keep exactly", { ...body, budgetUsd: 1.0000001 }],
     ["a command with a line break", { ...body, checkCommand: "pnpm test\nrm x" }],
     ["fields it doesn't know", { ...body, goalCheck: { kind: "goal_check" } }],
   ])("refuses %s", async (_name, payload) => {
     expect((await t.instance.inject({ method: "POST", headers, url, payload })).statusCode).toBe(400);
     expect(t.services.startGoalRun).not.toHaveBeenCalled();
+  });
+
+  it.each([0.01, 0.07, 2.5, 250, undefined])("passes on a limit of %s unchanged", async (budgetUsd) => {
+    const input = { goal: "Tidy the notes", ...(budgetUsd === undefined ? {} : { budgetUsd }) };
+    expect((await t.instance.inject({ method: "POST", headers, url, payload: input })).statusCode).toBe(200);
+    expect(t.services.startGoalRun).toHaveBeenCalledWith(expect.objectContaining({ input }));
   });
 
   it("treats an empty command as no command", async () => {

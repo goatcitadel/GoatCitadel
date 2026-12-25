@@ -1,9 +1,13 @@
-import { CHAT_GOAL_SAME_FAILURE_LIMIT, type ChatGoalRunRecord } from "@goatcitadel/contracts";
+import {
+  CHAT_GOAL_NO_PROGRESS_LIMIT,
+  CHAT_GOAL_SAME_FAILURE_LIMIT,
+  isChatGoalBudgetUsd,
+  type ChatGoalRunRecord,
+} from "@goatcitadel/contracts";
 import { formatCostUsd } from "@goatcitadel/mission-control-shared/content/cost-summary";
-import { plural } from "@goatcitadel/mission-control-shared/content/format";
 
-/** Limits are whole dollars unless "Keep going" added one to an uneven spend. */
-export const goalMoney = (value: number) => (Number.isInteger(value) ? `$${value}` : formatCostUsd(value));
+/** Whole dollars stay whole; any other amount shows its cents. */
+const goalMoney = (value: number) => (Number.isInteger(value) ? `$${value}` : formatCostUsd(value));
 
 export function goalTitle(run: ChatGoalRunRecord): string {
   if (run.status === "done")
@@ -11,16 +15,16 @@ export function goalTitle(run: ChatGoalRunRecord): string {
   switch (run.reason) {
     case "same_failure":
       return `Goal paused: the check failed the same way ${CHAT_GOAL_SAME_FAILURE_LIMIT} times`;
-    case "steps_used":
-      return `Goal paused: ${run.stepsUsed} of ${run.stepLimit} steps used`;
+    case "no_progress":
+      return `Goal paused: its last ${CHAT_GOAL_NO_PROGRESS_LIMIT} replies brought nothing new`;
     case "budget_used":
-      return `Goal paused: ${formatCostUsd(run.costUsd)} of ${goalMoney(run.costLimitUsd)} spent`;
+      return `Goal paused: ${goalUse(run)}`;
     case "needs_you":
       return "Goal paused: it needs something from you";
     case "step_stopped":
       return "Goal paused: you stopped the reply";
     case "step_failed":
-      return "Goal paused: a step did not finish";
+      return "Goal paused: a reply did not finish";
     case "check_blocked":
       return "Goal paused: the check could not run";
     default:
@@ -29,22 +33,38 @@ export function goalTitle(run: ChatGoalRunRecord): string {
 }
 
 export function goalProgress(run: ChatGoalRunRecord): string {
-  const parts = [
-    run.stepsUsed > 0 ? `Step ${run.stepsUsed} of ${run.stepLimit}` : `Up to ${plural(run.stepLimit, "step")}`,
-    `${formatCostUsd(run.costUsd)} of ${goalMoney(run.costLimitUsd)}`,
-  ];
+  const parts = ["Working", goalUse(run)];
   return run.lastCheck && !run.lastCheck.passed ? [...parts, "Last check failed"].join(" · ") : parts.join(" · ");
 }
 
-export const goalTotals = (run: ChatGoalRunRecord) =>
-  `${plural(run.stepsUsed, "step")} · ${formatCostUsd(run.costUsd)}`;
+/** "Used", never "spent": a subscription sends no bill for a reply. */
+export function goalUse({ costUsd, costLimitUsd }: ChatGoalRunRecord): string {
+  const used = formatCostUsd(costUsd);
+  return costLimitUsd === undefined ? `${used} used` : `${used} of ${goalMoney(costLimitUsd)} used`;
+}
+
+export const goalTotal = (run: ChatGoalRunRecord) => `${formatCostUsd(run.costUsd)} used`;
 
 /** What a paused goal says under its title. */
 export function goalPausedDetail(run: ChatGoalRunRecord): string | undefined {
-  if (run.reason === "same_failure") return run.lastCheck?.output.trim().split(/\r?\n/u).at(-1)?.trim() || undefined;
-  if (run.stepsUsed >= run.stepLimit || run.costUsd >= run.costLimitUsd) {
-    const more = `Keep going allows another ${plural(run.stepsPerRun, "step")} and ${goalMoney(run.budgetPerRunUsd)}.`;
-    return run.detail ? `${run.detail} ${more}` : more;
-  }
-  return run.detail;
+  const why = run.reason === "same_failure" ? run.lastCheck?.output.trim().split(/\r?\n/u).at(-1)?.trim() : run.detail;
+  return [why, moreAllowed(run)].filter(Boolean).join(" ") || undefined;
+}
+
+/** "Keep going" allows more only once the limit is reached and no reply is still waiting to be checked. */
+function moreAllowed(run: ChatGoalRunRecord): string | undefined {
+  const { budgetPerRunUsd, costLimitUsd, costUsd, reason } = run;
+  if (budgetPerRunUsd === undefined || costLimitUsd === undefined || costUsd < costLimitUsd) return undefined;
+  const replyInHand =
+    reason === "check_blocked" || reason === "paused_by_you" || (reason === "step_failed" && run.detail);
+  return replyInHand ? undefined : `Keep going allows another ${goalMoney(budgetPerRunUsd)}.`;
+}
+
+/** Reads what the operator typed as a limit: nothing means no limit, and anything unclear is refused. */
+export function parseGoalLimit(text: string): { ok: true; budgetUsd?: number } | { ok: false } {
+  const typed = text.trim();
+  if (!typed) return { ok: true };
+  const amount = /^\$?\s*(\d+(?:\.\d+)?|\.\d+)$/u.exec(typed)?.[1];
+  const budgetUsd = Number(amount);
+  return amount && isChatGoalBudgetUsd(budgetUsd) ? { ok: true, budgetUsd } : { ok: false };
 }

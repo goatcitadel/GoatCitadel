@@ -1,4 +1,4 @@
-import type { ChatTurnFailureClass } from "@goatcitadel/contracts";
+import type { ChatThreadTurnRecord, ChatTurnFailureClass } from "@goatcitadel/contracts";
 import { CircleAlert, TriangleAlert } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { useProviderLabelLookup } from "../../data/use-model-label";
@@ -6,6 +6,7 @@ import { SAFETY_RULES_HREF } from "../capabilities/tools/tool-links";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { ChatTurnNote } from "./ChatTurnNote";
 import { presentFailureClass } from "./chat-optional-vocabulary";
+import { recoveryHint, shownFailureClass } from "./chat-turn-recovery-hint";
 
 const MODEL_SETTINGS_HREF = "/settings/models#providers";
 const DAILY_SPENDING_LIMIT_HREF = "/settings/safety#daily-spending-limit";
@@ -115,5 +116,24 @@ export function ChatTurnFailureCard({
         </Button>
       ) : null}
     </ChatTurnNote>
+  );
+}
+
+/** The card for one turn. The hint's words load with the card, not with the Chat page. */
+export function ChatTurnFailure({
+  turn,
+  resendable,
+  ...card
+}: Pick<Parameters<typeof ChatTurnFailureCard>[0], "failed" | "answered" | "onNewConversation"> & {
+  turn: ChatThreadTurnRecord;
+  resendable: boolean;
+}) {
+  return (
+    <ChatTurnFailureCard
+      {...card}
+      failureClass={shownFailureClass(turn)}
+      hint={recoveryHint(turn, resendable)}
+      providerId={turn.trace.routing?.effectiveProviderId}
+    />
   );
 }

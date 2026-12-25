@@ -21,13 +21,12 @@ function memoryRepo() {
       const run = {
         ...input,
         status: "running",
-        stepsPerRun: input.maxSteps,
         budgetPerRunUsd: input.budgetUsd,
         stepsUsed: 0,
-        stepLimit: input.maxSteps,
         costUsd: 0,
         costLimitUsd: input.budgetUsd,
         sameFailureCount: 0,
+        noProgressCount: 0,
         revision: 1,
         createdAt: input.at,
         updatedAt: input.at,
@@ -52,6 +51,7 @@ function setup(overrides: Partial<ChatGoalRunDeps> = {}) {
   const sent: { turnId: string; content: string }[] = [];
   const state = { now: Date.parse("2026-12-24T10:00:00.000Z"), busy: false, eligible: true, shell: true };
   const costs = new Map<string, number>();
+  const progress: boolean[] = [];
   const checks: GoalCheckOutcome[] = [];
   const runCheck = vi.fn(async (): Promise<GoalCheckOutcome> => checks.shift() ?? failed("1 failed"));
   const service = new ChatGoalRunService({
@@ -63,7 +63,8 @@ function setup(overrides: Partial<ChatGoalRunDeps> = {}) {
     inspectCheck: async () => undefined,
     runCheck,
     isChatBusy: async () => state.busy,
-    readStepCostUsd: async (_session, turnId) => costs.get(turnId) ?? 0,
+    readReplyUseUsd: async (_session, turnId) => costs.get(turnId) ?? 0,
+    broughtSomethingNew: async () => progress.shift() ?? true,
     readStep: async (_session, turnId) => steps.get(turnId),
     sendStep: async (_run, turnId, content) => {
       sent.push({ turnId, content });
@@ -86,10 +87,10 @@ function setup(overrides: Partial<ChatGoalRunDeps> = {}) {
     service.start({
       sessionId: CHAT,
       actorId: "operator",
-      input: { goal: "Make the tests pass", checkCommand: "pnpm test", maxSteps: 20, budgetUsd: 3, ...input },
+      input: { goal: "Make the tests pass", checkCommand: "pnpm test", ...input },
     });
   const current = () => repo.rows.get(CHAT)!;
-  return { service, repo, steps, sent, state, checks, runCheck, tick, answer, start, current };
+  return { service, repo, steps, costs, progress, sent, state, checks, runCheck, tick, answer, start, current };
 }
 
 const failed = (output: string): GoalCheckOutcome => ({ kind: "ran", exitCode: 1, output });
@@ -160,7 +161,7 @@ describe("ChatGoalRunService", () => {
     }
     expect(t.current()).toMatchObject({ status: "paused", reason: "same_failure", stepsUsed: 3 });
     const resumed = await t.service.act({ sessionId: CHAT, action: "keep_going", goalId: t.current().goalId });
-    expect(resumed.goalRun).toMatchObject({ status: "running", sameFailureCount: 0, stepLimit: 20 });
+    expect(resumed.goalRun).toMatchObject({ status: "running", sameFailureCount: 0 });
     expect(resumed.goalRun?.reason).toBeUndefined();
   });
 
@@ -175,22 +176,123 @@ describe("ChatGoalRunService", () => {
     expect(t.current()).toMatchObject({ status: "running", sameFailureCount: 2 });
   });
 
-  it("pauses at the step limit and keeps going for as many again", async () => {
-    await t.start({ maxSteps: 1 });
-    await t.tick();
-    t.answer({}, 0.5);
-    await t.tick();
-    expect(t.current()).toMatchObject({ status: "paused", reason: "steps_used" });
-    await t.service.act({ sessionId: CHAT, action: "keep_going", goalId: t.current().goalId });
-    expect(t.current()).toMatchObject({ status: "running", stepLimit: 2, costLimitUsd: 3.5 });
+  it("has no limit unless the operator sets one", async () => {
+    await t.start({ checkCommand: undefined });
+    for (let reply = 0; reply < 60; reply += 1) {
+      await t.tick();
+      t.answer({}, 5);
+      await t.tick();
+    }
+    expect(t.sent).toHaveLength(60);
+    expect(t.current()).toMatchObject({ status: "running" });
+    expect(t.current().costUsd).toBeCloseTo(300);
   });
 
-  it("pauses when the money is used", async () => {
-    await t.start({ budgetUsd: 1 });
+  it("pauses at the operator's limit and allows the same amount again after it", async () => {
+    await t.start({ checkCommand: undefined, budgetUsd: 3 });
     await t.tick();
-    t.answer({}, 1.2);
+    t.answer({}, 3.1);
     await t.tick();
     expect(t.current()).toMatchObject({ status: "paused", reason: "budget_used" });
+    await t.service.act({ sessionId: CHAT, action: "keep_going", goalId: t.current().goalId });
+    expect(t.current()).toMatchObject({ status: "running" });
+    expect(t.current().costLimitUsd).toBeCloseTo(6.1);
+  });
+
+  it("leaves the limit alone when a goal that is under it keeps going", async () => {
+    await t.start({ checkCommand: undefined, budgetUsd: 3 });
+    await t.tick();
+    t.answer({ answer: "Goal blocked: which database?" }, 1);
+    await t.tick();
+    await t.service.act({ sessionId: CHAT, action: "keep_going", goalId: t.current().goalId });
+    expect(t.current()).toMatchObject({ status: "running", costLimitUsd: 3 });
+  });
+
+  it("shows what a running reply has used so far, and counts it once, also after a restart", async () => {
+    await t.start({ checkCommand: undefined });
+    await t.tick();
+    t.costs.set(t.sent[0]!.turnId, 0.7);
+    const stored = t.current();
+    expect((await t.service.status(CHAT)).goalRun?.costUsd).toBeCloseTo(0.7);
+    expect(t.current()).toEqual(stored);
+    const steps: Partial<ChatGoalRunDeps> = {
+      repo: t.repo as unknown as ChatGoalRunDeps["repo"],
+      readReplyUseUsd: async () => 0.7,
+      readStep: async () => ({ status: "completed", answer: "Worked on it." }),
+    };
+    const restarted = setup(steps);
+    await restarted.tick();
+    expect(t.current().costUsd).toBeCloseTo(0.7);
+    expect((await restarted.service.status(CHAT)).goalRun?.costUsd).toBeCloseTo(0.7);
+  });
+
+  /** Sends as many replies as there are entries, each bringing something new or not. */
+  async function replies(progress: boolean[], outputs: string[] = []) {
+    for (const [index, isNew] of progress.entries()) {
+      await t.tick();
+      t.answer({}, 0);
+      t.progress.push(isNew);
+      if (outputs[index]) t.checks.push(failed(outputs[index]));
+      await t.tick();
+    }
+  }
+
+  it("pauses after three replies in a row that brought nothing new, whatever they cost", async () => {
+    await t.start({ checkCommand: undefined });
+    await replies([false, false, false]);
+    expect(t.current()).toMatchObject({ status: "paused", reason: "no_progress", noProgressCount: 3 });
+    expect(t.sent).toHaveLength(3);
+    await t.service.act({ sessionId: CHAT, action: "keep_going", goalId: t.current().goalId });
+    expect(t.current()).toMatchObject({ status: "running", noProgressCount: 0 });
+    await replies([false, false]);
+    expect(t.current().status).toBe("running");
+    await replies([false]);
+    expect(t.current()).toMatchObject({ status: "paused", reason: "no_progress" });
+    expect(t.sent).toHaveLength(6);
+  });
+
+  it("starts the stuck count again after a reply that brought something", async () => {
+    await t.start({ checkCommand: undefined });
+    await replies([false, false, true, false, false]);
+    expect(t.current()).toMatchObject({ status: "running", noProgressCount: 2 });
+  });
+
+  it("is stuck too when the check fails in a new way each time, and says so when it fails the same way", async () => {
+    await t.start();
+    await replies([false, false, false], ["1 failed", "2 failed", "3 failed"]);
+    expect(t.current()).toMatchObject({ status: "paused", reason: "no_progress" });
+    t = setup();
+    await t.start();
+    await replies([false, false, false], ["1 failed", "1 failed", "1 failed"]);
+    expect(t.current()).toMatchObject({ status: "paused", reason: "same_failure" });
+  });
+
+  it.each([
+    ["it is done", undefined, "Goal met.", { status: "done", reason: "not_checked" }],
+    ["its check passed", "pnpm test", "Done.", { status: "done", reason: "check_passed" }],
+    ["it needs the operator", undefined, "Goal blocked: a password", { status: "paused", reason: "needs_you" }],
+  ])("does not call a goal stuck when %s", async (_name, checkCommand, words, expected) => {
+    await t.start({ checkCommand });
+    await replies([false, false], ["1 failed", "2 failed"]);
+    await t.tick();
+    t.answer({ answer: words });
+    t.progress.push(false);
+    t.checks.push(passed);
+    await t.tick();
+    expect(t.current()).toMatchObject(expected);
+  });
+
+  it("counts a reply once when its check could not run at first", async () => {
+    await t.start();
+    await replies([false], ["1 failed"]);
+    await t.tick();
+    t.answer({}, 0);
+    t.progress.push(false, false);
+    t.checks.push({ kind: "later" }, failed("2 failed"));
+    await t.tick();
+    expect(t.current().noProgressCount).toBe(1);
+    await t.tick();
+    expect(t.current().noProgressCount).toBe(2);
   });
 
   it("without a command, finishes on the model's word and says it was not checked", async () => {
@@ -248,16 +350,16 @@ describe("ChatGoalRunService", () => {
     expect(t.sent).toHaveLength(1);
   });
 
-  it("gives no further steps while the last one is still to be checked", async () => {
-    await t.start({ maxSteps: 1 });
+  it("allows no more use while the last reply is still to be checked", async () => {
+    await t.start({ budgetUsd: 1 });
     await t.tick();
-    t.answer();
+    t.answer({}, 1.2);
     t.checks.push({ kind: "blocked", detail: "off" }, failed("1 failed"));
     await t.tick();
     await t.service.act({ sessionId: CHAT, action: "keep_going", goalId: t.current().goalId });
-    expect(t.current()).toMatchObject({ status: "running", stepLimit: 1 });
+    expect(t.current()).toMatchObject({ status: "running", costLimitUsd: 1 });
     await t.tick();
-    expect(t.current()).toMatchObject({ status: "paused", reason: "steps_used" });
+    expect(t.current()).toMatchObject({ status: "paused", reason: "budget_used" });
   });
 
   it("does not send a step again in a chat that no longer qualifies", async () => {
@@ -399,10 +501,11 @@ describe("ChatGoalRunService", () => {
     expect(s.current()).toMatchObject({ status: "done", reason: "check_passed" });
   });
 
-  it("never tells callers who started it or how failures are matched", async () => {
+  it("never tells callers who started it, how failures are matched or how many replies there were", async () => {
     const { goalRun } = await t.start();
     expect(goalRun).not.toHaveProperty("actorId");
     expect(goalRun).not.toHaveProperty("failureKey");
-    expect(goalRun).not.toHaveProperty("stepTurnId");
+    for (const internal of ["stepTurnId", "stepsUsed", "stepsPerRun", "stepLimit"])
+      expect(goalRun).not.toHaveProperty(internal);
   });
 });

@@ -1,29 +1,17 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import {
-  CHAT_GOAL_BUDGET_CHOICES,
-  CHAT_GOAL_COMMAND_MAX,
-  CHAT_GOAL_STEP_CHOICES,
-  CHAT_GOAL_TEXT_MAX,
-  DEFAULT_CHAT_GOAL_BUDGET_USD,
-  DEFAULT_CHAT_GOAL_STEPS,
-  type ChatGoalRunStartInput,
-} from "@goatcitadel/contracts";
-import { plural } from "@goatcitadel/mission-control-shared/content/format";
+import { CHAT_GOAL_COMMAND_MAX, CHAT_GOAL_TEXT_MAX, type ChatGoalRunStartInput } from "@goatcitadel/contracts";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { cockpitInputClass } from "../../ui/input-class";
-import { goalMoney } from "./chat-goal-text";
+import { parseGoalLimit } from "./chat-goal-text";
 
-/** The default comes first, as the choice most goals keep. */
-const defaultFirst = (choices: readonly number[], first: number) => [
-  first,
-  ...choices.filter((choice) => choice !== first),
-];
-const STEPS = defaultFirst(CHAT_GOAL_STEP_CHOICES, DEFAULT_CHAT_GOAL_STEPS);
-const BUDGETS = defaultFirst(CHAT_GOAL_BUDGET_CHOICES, DEFAULT_CHAT_GOAL_BUDGET_USD);
 const COMMAND_HELP =
-  "GoatCitadel runs exactly this command after each step. Starting the goal allows it for this goal only.";
+  "GoatCitadel runs exactly this command after each reply. Starting the goal allows it for this goal only.";
+
+const LIMIT_HELP =
+  "Leave empty for no limit. Subscription use counts at API prices. Models with no known price don’t count.";
+const LIMIT_ERROR = "Enter an amount such as 5 or 2.50, or leave it empty for no limit.";
 
 export function ChatGoalForm({
   checksAvailable,
@@ -40,16 +28,28 @@ export function ChatGoalForm({
 }) {
   const [goal, setGoal] = useState("");
   const [command, setCommand] = useState("");
-  const [maxSteps, setMaxSteps] = useState<number>(DEFAULT_CHAT_GOAL_STEPS);
-  const [budgetUsd, setBudgetUsd] = useState<number>(DEFAULT_CHAT_GOAL_BUDGET_USD);
+  const [limit, setLimit] = useState("");
+  const [limitError, setLimitError] = useState<string>();
   const goalInput = useRef<HTMLTextAreaElement>(null);
+  const limitInput = useRef<HTMLInputElement>(null);
   useEffect(() => goalInput.current?.focus(), []);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (pending || !goal.trim()) return;
+    const parsed = parseGoalLimit(limit);
+    if (!parsed.ok) {
+      setLimitError(LIMIT_ERROR);
+      limitInput.current?.focus();
+      return;
+    }
+    const { budgetUsd } = parsed;
     const checkCommand = checksAvailable ? command.trim() : "";
-    onStart({ goal: goal.trim(), ...(checkCommand ? { checkCommand } : {}), maxSteps, budgetUsd });
+    onStart({
+      goal: goal.trim(),
+      ...(checkCommand ? { checkCommand } : {}),
+      ...(budgetUsd === undefined ? {} : { budgetUsd }),
+    });
   };
 
   return (
@@ -101,40 +101,24 @@ export function ChatGoalForm({
           Open Shell commands in Chat
         </NativeOwnerLink>
       )}
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Stop after">
-          {(field) => (
-            <select
-              {...field}
-              value={maxSteps}
-              onChange={(event) => setMaxSteps(Number(event.target.value))}
-              className={cockpitInputClass}
-            >
-              {STEPS.map((steps) => (
-                <option key={steps} value={steps}>
-                  {plural(steps, "step")}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
-        <Field label="Spend at most">
-          {(field) => (
-            <select
-              {...field}
-              value={budgetUsd}
-              onChange={(event) => setBudgetUsd(Number(event.target.value))}
-              className={cockpitInputClass}
-            >
-              {BUDGETS.map((budget) => (
-                <option key={budget} value={budget}>
-                  {goalMoney(budget)}
-                </option>
-              ))}
-            </select>
-          )}
-        </Field>
-      </div>
+      <Field label="Use at most, in dollars (optional)" help={LIMIT_HELP} error={limitError}>
+        {(field) => (
+          <input
+            {...field}
+            ref={limitInput}
+            type="text"
+            inputMode="decimal"
+            autoComplete="off"
+            maxLength={20}
+            value={limit}
+            onChange={(event) => {
+              setLimit(event.target.value);
+              setLimitError(undefined);
+            }}
+            className={cockpitInputClass}
+          />
+        )}
+      </Field>
       <div className="flex justify-end gap-2">
         <Button size="sm" disabled={pending} onClick={onCancel}>
           Cancel

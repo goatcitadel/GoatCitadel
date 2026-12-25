@@ -914,6 +914,7 @@ import { ChatSessionStatusService } from "./chat-session-status-service.js";
 import { loadCanonicalInboundChatResponse } from "./canonical-inbound-chat-response.js";
 import { ChatTimerService } from "./chat-timer-service.js";
 import { ChatGoalRunRuntime } from "./chat-goal-run-runtime.js";
+import { readGoalUseLeftUsd } from "./chat-goal-run-use.js";
 import { createChatPlanLimitRetryService } from "./chat-plan-limit-retry-service.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
 import { buildCommunicationsApprovalEffectDeps } from "./communications-approval-effect-service.js";
@@ -2123,6 +2124,7 @@ export class GatewayService {
       registerOptionalUserInput: (input, prompt) => registerChatOptionalInput(this.storage, input, prompt),
       readOptionalUserInput: (input) => readChatOptionalInput(this.storage, input),
       getModelContextWindow: (providerId, model) => this.llmService.getModelContextWindow(providerId, model),
+      readGoalUseLeftUsd: async (reply) => await readGoalUseLeftUsd(this.storage, reply),
       subagentFanoutV1Disabled: async () => await this.isFeatureEnabled("subagentFanoutV1Disabled"),
       durableChatFanoutV1Enabled: async () => await this.isFeatureEnabled("durableChatFanoutV1Enabled"),
       isDurableFanoutAvailable: async (input) => await this.isDurableFanoutAvailable(input),

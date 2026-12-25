@@ -45,12 +45,18 @@ function setup() {
         get: async () => ({ workspaceId: "default", origin: chat.origin, lifecycleStatus: "active" }),
       },
       sessions: {
-        listBySessionIds: async (ids: string[]) =>
-          new Map(ids.map((id) => [id, { kind: chat.kind, costUsdTotal: id === "chat-1" ? 9 : 0.25 }])),
+        listBySessionIds: async (ids: string[]) => new Map(ids.map((id) => [id, { kind: chat.kind }])),
       },
       modelUsageEvents: {
-        list: async (query: { sessionId: string; turnId: string }) => ({
-          summary: query.sessionId === "chat-1" && query.turnId === "turn-1" ? { costUsd: 1.5 } : {},
+        list: async (query: { sessionId: string; turnId?: string }) => ({
+          items:
+            query.sessionId !== "chat-1"
+              ? [{ costUsd: 0.25 }]
+              : query.turnId === "turn-1"
+                ? [{ costUsd: 1 }, { costUsd: 0.5 }]
+                : query.turnId
+                  ? []
+                  : [{ costUsd: 9 }],
         }),
       },
       chatDelegationRuns: {
@@ -63,7 +69,14 @@ function setup() {
         listByRun: async () => [{ childSessionId: "helper-1" }, { childSessionId: "helper-2" }, {}],
       },
       sessionMutationAdmissions: { listActive: async () => [] },
+      chatToolRuns: {
+        listByTurnIds: async (ids: string[]) =>
+          new Map(
+            ids.map((id) => [id, id === "turn-1" ? [{ toolName: "x", status: "executed", result: { a: 1 } }] : []]),
+          ),
+      },
       chatTurnTraces: {
+        listLineageFrom: async (_session: string, turnId: string) => [{ turnId }],
         getByTurnIds: async () =>
           new Map([
             [
@@ -192,8 +205,14 @@ describe("chat goal run runtime", () => {
 
   it("prices a step from its own turn and the helpers it started, not from the rest of the chat", async () => {
     const t = setup();
-    expect(await t.deps.readStepCostUsd("chat-1", "turn-1")).toBeCloseTo(2);
-    expect(await t.deps.readStepCostUsd("chat-1", "other-turn")).toBe(0);
+    expect(await t.deps.readReplyUseUsd("chat-1", "turn-1")).toBeCloseTo(2);
+    expect(await t.deps.readReplyUseUsd("chat-1", "other-turn")).toBe(0);
+  });
+
+  it("compares a reply with the goal's earlier ones", async () => {
+    const t = setup();
+    expect(await t.deps.broughtSomethingNew({ ...run, createdAt: "2026-12-24T10:00:00.000Z" }, "turn-1")).toBe(true);
+    expect(await t.deps.broughtSomethingNew({ ...run, createdAt: "2026-12-24T10:00:00.000Z" }, "turn-0")).toBe(false);
   });
 
   it("reports what is switched on", async () => {

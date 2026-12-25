@@ -2093,7 +2093,7 @@
           "name": "chat_goal_runs",
           "groupName": "canonical",
           "definitionSha256": "dee7157a46a54c880be6dfb9c2d5c350065558266a12d4c09925cf2df39e9fde",
-          "implementationSha256": "ee91334d2ed80e39ffebf08811aab1e57fc952a74bf54c4fb62c302d7eee0be6"
+          "implementationSha256": "655e1f89a61e8d4cd9af6a10aadf652eb0cca3779c09e1739696d84ee1a4444c"
         }
       ]
     },
@@ -3627,8 +3627,8 @@
         {
           "version": 252,
           "name": "chat_goal_runs",
-          "definitionSha256": "3a3bce5071ad9259508a6e875e960eb5b329fc3d34abd3d6e180553bd5ee8637",
-          "runtimeIntegritySha256": "f5d1d68a335a216abffb06008aede1152b8e8cccc93231d56f7b1ba660219f65"
+          "definitionSha256": "86fca1f301e821c50bb8746b0888779103470a3b1aeedc49db63486215f42bca",
+          "runtimeIntegritySha256": "be8b1ccbf1f82d116ca4b7ca28f9c7c22a43819278dc6cb5b28f47753fc96f2f"
         }
       ]
     }

@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  CHAT_GOAL_NO_PROGRESS_LIMIT,
   CHAT_GOAL_SAME_FAILURE_LIMIT,
   ConflictError,
   NotFoundError,
@@ -53,8 +54,10 @@ export interface ChatGoalRunDeps {
   inspectCheck(run: GoalCheckTarget): Promise<string | undefined>;
   runCheck(run: StoredChatGoalRun, signal: AbortSignal): Promise<GoalCheckOutcome>;
   isChatBusy(workspaceId: string, sessionId: string): Promise<boolean>;
-  /** What one step cost, with the helpers it started. The operator's own messages are never counted. */
-  readStepCostUsd(sessionId: string, turnId: string): Promise<number>;
+  /** What one reply used at API prices, with the helpers it started. The operator's own messages are never counted. */
+  readReplyUseUsd(sessionId: string, turnId: string): Promise<number>;
+  /** False when a finished reply got no tool result that the goal did not have yet. */
+  broughtSomethingNew(run: StoredChatGoalRun, turnId: string): Promise<boolean>;
   readStep(sessionId: string, turnId: string): Promise<GoalStep | undefined>;
   /** Settles when the turn does. Sending the same turn id again never starts a second turn. */
   sendStep(run: StoredChatGoalRun, turnId: string, content: string): Promise<void>;
@@ -110,7 +113,6 @@ export class ChatGoalRunService {
         goal: input.goal,
         checkCommand: input.checkCommand,
         checkFolder,
-        maxSteps: input.maxSteps,
         budgetUsd: input.budgetUsd,
         actorId: request.actorId,
         actorSource: request.actorSource,
@@ -235,7 +237,7 @@ export class ChatGoalRunService {
   }
 
   private async settleStep(run: StoredChatGoalRun, step: GoalStep, signal: AbortSignal): Promise<void> {
-    const spent = run.stepTurnId ? await this.deps.readStepCostUsd(run.sessionId, run.stepTurnId) : 0;
+    const spent = await this.readReplyInHandUsd(run);
     const costUsd = run.costUsd + spent;
     const settled = { ...CLEAR_STEP, costUsd };
     if (step.status === "cancelled") return this.pause(run, "step_stopped", undefined, settled);
@@ -244,7 +246,7 @@ export class ChatGoalRunService {
     if (!run.checkCommand) {
       if (answer.kind === "met") return this.save(run, { ...settled, status: "done", reason: "not_checked" });
       if (answer.kind === "blocked") return this.pause(run, "needs_you", answer.need, settled);
-      return this.save(run, { ...settled, ...limitReached({ ...run, costUsd }) });
+      return this.save(run, { ...settled, ...(await this.nextFrom({ ...run, costUsd })) });
     }
     const outcome = (await this.deps.readiness()).checks
       ? await this.deps.runCheck(run, signal)
@@ -274,7 +276,19 @@ export class ChatGoalRunService {
     const failure = { ...settled, lastCheck, failureKey, sameFailureCount };
     if (answer.kind === "blocked") return this.pause(run, "needs_you", answer.need, failure);
     if (sameFailureCount >= CHAT_GOAL_SAME_FAILURE_LIMIT) return this.pause(run, "same_failure", undefined, failure);
-    return this.save(run, { ...failure, ...limitReached({ ...run, costUsd }) });
+    return this.save(run, { ...failure, ...(await this.nextFrom({ ...run, costUsd })) });
+  }
+
+  private async readReplyInHandUsd({ sessionId, stepTurnId }: StoredChatGoalRun): Promise<number> {
+    return stepTurnId ? await this.deps.readReplyUseUsd(sessionId, stepTurnId) : 0;
+  }
+
+  /** An unfinished goal goes on unless its replies stopped bringing anything new or the operator's limit is used. */
+  private async nextFrom(run: StoredChatGoalRun): Promise<ChatGoalRunPatch> {
+    const isNew = !run.stepTurnId || (await this.deps.broughtSomethingNew(run, run.stepTurnId));
+    const noProgressCount = isNew ? 0 : run.noProgressCount + 1;
+    const stuck = noProgressCount >= CHAT_GOAL_NO_PROGRESS_LIMIT;
+    return { noProgressCount, ...(stuck ? ({ status: "paused", reason: "no_progress" } as const) : limitReached(run)) };
   }
 
   private async patchFor(run: StoredChatGoalRun, action: ChatGoalRunAction): Promise<ChatGoalRunPatch | undefined> {
@@ -284,10 +298,10 @@ export class ChatGoalRunService {
     if (run.status === "running") return undefined;
     await this.requireOwnChat(run.sessionId);
     await this.requireReady(run.checkCommand);
-    // A step that is still to be checked comes first; its result decides whether more steps are needed.
+    // A step that is still to be checked comes first; its result decides whether more use is needed.
     const another =
-      !run.stepTurnId && limitReached(run).status
-        ? { stepLimit: run.stepsUsed + run.stepsPerRun, costLimitUsd: run.costUsd + run.budgetPerRunUsd }
+      !run.stepTurnId && run.budgetPerRunUsd !== undefined && limitReached(run).status
+        ? { costLimitUsd: run.costUsd + run.budgetPerRunUsd }
         : {};
     return {
       ...another,
@@ -296,6 +310,7 @@ export class ChatGoalRunService {
       detail: undefined,
       sameFailureCount: 0,
       failureKey: undefined,
+      noProgressCount: 0,
     };
   }
 
@@ -332,7 +347,11 @@ export class ChatGoalRunService {
   }
 
   private async respond(run: StoredChatGoalRun | undefined): Promise<ChatGoalRunResponse> {
-    return { checksAvailable: (await this.deps.readiness()).checks, goalRun: run ? toPublic(run) : null };
+    const { checks } = await this.deps.readiness();
+    if (!run) return { checksAvailable: checks, goalRun: null };
+    // A reply still in hand is added to what is shown only: it is saved once, when it is settled.
+    const inHand = await this.readReplyInHandUsd(run);
+    return { checksAvailable: checks, goalRun: toPublic({ ...run, costUsd: run.costUsd + inHand }) };
   }
 
   /** Another change won, for example Pause: the next sweep starts from the saved goal. */
@@ -361,11 +380,12 @@ export class ChatGoalRunService {
 const CLEAR_STEP = { stepTurnId: undefined } satisfies ChatGoalRunPatch;
 const CHAT_LOST = "This chat can't work on a goal any more.";
 
-function limitReached(
-  run: Pick<StoredChatGoalRun, "stepsUsed" | "stepLimit" | "costUsd" | "costLimitUsd">,
-): ChatGoalRunPatch {
-  if (run.stepsUsed >= run.stepLimit) return { status: "paused", reason: "steps_used" };
-  return run.costUsd >= run.costLimitUsd ? { status: "paused", reason: "budget_used" } : {};
+/** Only a limit the operator set can stop a goal. */
+function limitReached({
+  costUsd,
+  costLimitUsd,
+}: Pick<StoredChatGoalRun, "costUsd" | "costLimitUsd">): ChatGoalRunPatch {
+  return costLimitUsd !== undefined && costUsd >= costLimitUsd ? { status: "paused", reason: "budget_used" } : {};
 }
 
 function isUnfinished(status: ChatTurnLifecycleStatus): boolean {
@@ -373,7 +393,14 @@ function isUnfinished(status: ChatTurnLifecycleStatus): boolean {
 }
 
 function toPublic(run: StoredChatGoalRun): ChatGoalRunRecord {
-  const { actorId: _actor, actorSource: _source, stepTurnId: _turn, failureKey: _key, ...rest } = run;
+  const {
+    actorId: _actor,
+    actorSource: _source,
+    stepTurnId: _turn,
+    failureKey: _key,
+    stepsUsed: _replies,
+    ...rest
+  } = run;
   return rest;
 }
 

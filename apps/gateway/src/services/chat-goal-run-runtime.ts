@@ -9,6 +9,8 @@ import {
   type GoalCheckOutcome,
   type GoalCheckTarget,
 } from "./chat-goal-run-service.js";
+import { readReplyProgress } from "./chat-goal-run-progress.js";
+import { readGoalReplyUseUsd } from "./chat-goal-run-use.js";
 import type { GatewayRouteCompositionPort } from "./gateway-route-composition-port.js";
 import { resolveToolRequestPathsForSessionScope } from "./tool-path-session-scope.js";
 
@@ -116,7 +118,8 @@ export function createChatGoalRunDeps(gateway: ChatGoalRunGateway): ChatGoalRunD
     },
     isChatBusy: async (workspaceId, sessionId) =>
       (await storage.sessionMutationAdmissions.listActive(workspaceId, sessionId)).length > 0,
-    readStepCostUsd: (sessionId, turnId) => readStepCostUsd(gateway, sessionId, turnId),
+    broughtSomethingNew: (run, turnId) => readReplyProgress(storage, run, turnId),
+    readReplyUseUsd: (sessionId, turnId) => readGoalReplyUseUsd(storage, sessionId, turnId),
     readStep: async (sessionId, turnId) => {
       const trace = (await storage.chatTurnTraces.getByTurnIds([turnId])).get(turnId);
       if (!trace || trace.sessionId !== sessionId) return undefined;
@@ -161,20 +164,6 @@ async function readGoalChat(gateway: ChatGoalRunGateway, sessionId: string) {
       binding?.transport !== "integration" &&
       !parents.has(sessionId),
   };
-}
-
-/** Helpers work in chats of their own, so what they cost is added to what the step's own turn cost. */
-async function readStepCostUsd({ storage }: ChatGoalRunGateway, sessionId: string, turnId: string): Promise<number> {
-  const { summary } = await storage.modelUsageEvents.list({ sessionId, turnId, limit: 1 });
-  const parentRunId = (await storage.chatTurnTraces.getByTurnIds([turnId])).get(turnId)?.durable?.runId;
-  const own = summary.costUsd ?? 0;
-  if (!parentRunId) return own;
-  const runs = await storage.chatDelegationRuns.listRecent({ sessionId, parentRunId });
-  const steps = await Promise.all(runs.map(({ runId }) => storage.chatDelegationSteps.listByRun(runId)));
-  const helpers = [...new Set(steps.flat().flatMap(({ childSessionId }) => (childSessionId ? [childSessionId] : [])))];
-  if (helpers.length === 0) return own;
-  const sessions = await storage.sessions.listBySessionIds(helpers);
-  return [...sessions.values()].reduce((sum, session) => sum + session.costUsdTotal, own);
 }
 
 function buildCheckCall(target: GoalCheckTarget & { actorId?: string; actorSource?: string }): {

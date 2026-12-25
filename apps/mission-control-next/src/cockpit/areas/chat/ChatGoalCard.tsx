@@ -14,7 +14,7 @@ import { emitRefresh } from "@goatcitadel/mission-control-shared/state/refresh-b
 import type { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import { Button } from "../../ui/Button";
 import { ChatGoalForm } from "./ChatGoalForm";
-import { goalPausedDetail, goalProgress, goalTitle, goalTotals } from "./chat-goal-text";
+import { goalPausedDetail, goalProgress, goalTitle, goalTotal } from "./chat-goal-text";
 import { CHAT_GOAL_SIGNAL, closeChatGoalForm, setRunningChatGoal } from "./chat-goal-ui";
 
 /** A step is named just before it is sent, so the first reload can be too early. */
@@ -216,7 +216,7 @@ function GoalStatus({
         <p className="wrap-anywhere">
           {run.checkCommand ? <code className="font-mono">{run.checkCommand}</code> : null}
           {run.checkCommand ? " · " : null}
-          {goalTotals(run)}
+          {goalTotal(run)}
         </p>
       ) : null}
       {run.lastCheck && !run.lastCheck.passed ? (

@@ -11,6 +11,8 @@ const MICROS = 1_000_000;
 
 /** The public goal plus what only the Gateway's goal driver needs. */
 export interface StoredChatGoalRun extends ChatGoalRunRecord {
+  /** Replies sent so far, for the first-reply check only. It is never shown and never a limit. */
+  stepsUsed: number;
   /** The step turn the driver is waiting for. */
   stepTurnId?: string;
   /** Identifies the last failure, so the same one can be counted. */
@@ -26,8 +28,7 @@ export interface StartChatGoalRunInput {
   goal: string;
   checkCommand?: string;
   checkFolder?: string;
-  maxSteps: number;
-  budgetUsd: number;
+  budgetUsd?: number;
   actorId: string;
   actorSource?: string;
   at: string;
@@ -40,11 +41,11 @@ export type ChatGoalRunPatch = Partial<
     | "reason"
     | "detail"
     | "stepsUsed"
-    | "stepLimit"
     | "costUsd"
     | "costLimitUsd"
     | "lastCheck"
     | "sameFailureCount"
+    | "noProgressCount"
     | "failureKey"
     | "stepTurnId"
     | "lastTurnId"
@@ -63,15 +64,14 @@ interface ChatGoalRunRow {
   status: ChatGoalRunStatus;
   reason: ChatGoalRunReason | null;
   detail: string | null;
-  steps_per_run: Count;
-  budget_per_run_micros: Count;
+  budget_per_run_micros: Count | null;
   steps_used: Count;
-  step_limit: Count;
   cost_micros: Count;
-  cost_limit_micros: Count;
+  cost_limit_micros: Count | null;
   last_check_json: string | null;
   failure_key: string | null;
   same_failure_count: Count;
+  no_progress_count: Count;
   step_turn_id: string | null;
   last_turn_id: string | null;
   actor_id: string;
@@ -91,17 +91,17 @@ export class ChatGoalRunRepository {
       .prepare(
         `
       INSERT INTO chat_goal_runs (
-        session_id, goal_id, workspace_id, goal, check_command, check_folder, status, steps_per_run,
-        budget_per_run_micros, steps_used, step_limit, cost_micros, cost_limit_micros, same_failure_count,
+        session_id, goal_id, workspace_id, goal, check_command, check_folder, status,
+        budget_per_run_micros, steps_used, cost_micros, cost_limit_micros, same_failure_count, no_progress_count,
         actor_id, actor_source, revision, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?, 0, ?, 0, ?, 0, ?, ?, 1, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, 0, 0, ?, 0, 0, ?, ?, 1, ?, ?)
       ON CONFLICT(session_id) DO UPDATE SET
         goal_id = excluded.goal_id, workspace_id = excluded.workspace_id, goal = excluded.goal,
         check_command = excluded.check_command, check_folder = excluded.check_folder, status = excluded.status,
-        reason = NULL, detail = NULL, steps_per_run = excluded.steps_per_run,
-        budget_per_run_micros = excluded.budget_per_run_micros, steps_used = 0, step_limit = excluded.step_limit,
+        reason = NULL, detail = NULL,
+        budget_per_run_micros = excluded.budget_per_run_micros, steps_used = 0,
         cost_micros = 0, cost_limit_micros = excluded.cost_limit_micros, last_check_json = NULL, failure_key = NULL,
-        same_failure_count = 0, step_turn_id = NULL, last_turn_id = NULL,
+        same_failure_count = 0, no_progress_count = 0, step_turn_id = NULL, last_turn_id = NULL,
         actor_id = excluded.actor_id, actor_source = excluded.actor_source, revision = 1,
         created_at = excluded.created_at, updated_at = excluded.updated_at
       WHERE chat_goal_runs.status IN ('done', 'ended')
@@ -115,10 +115,8 @@ export class ChatGoalRunRepository {
         input.goal,
         input.checkCommand ?? null,
         input.checkFolder ?? null,
-        input.maxSteps,
-        toMicros(input.budgetUsd),
-        input.maxSteps,
-        toMicros(input.budgetUsd),
+        toMicrosOrNull(input.budgetUsd),
+        toMicrosOrNull(input.budgetUsd),
         input.actorId,
         input.actorSource ?? null,
         input.at,
@@ -147,8 +145,8 @@ export class ChatGoalRunRepository {
       .prepare(
         `
       UPDATE chat_goal_runs SET
-        status = ?, reason = ?, detail = ?, steps_used = ?, step_limit = ?, cost_micros = ?, cost_limit_micros = ?,
-        last_check_json = ?, failure_key = ?, same_failure_count = ?, step_turn_id = ?,
+        status = ?, reason = ?, detail = ?, steps_used = ?, cost_micros = ?, cost_limit_micros = ?,
+        last_check_json = ?, failure_key = ?, same_failure_count = ?, no_progress_count = ?, step_turn_id = ?,
         last_turn_id = ?, revision = revision + 1, updated_at = ?
       WHERE session_id = ? AND goal_id = ? AND revision = ?
       RETURNING *
@@ -159,12 +157,12 @@ export class ChatGoalRunRepository {
         next.reason ?? null,
         next.detail ?? null,
         next.stepsUsed,
-        next.stepLimit,
         toMicros(next.costUsd),
-        toMicros(next.costLimitUsd),
+        toMicrosOrNull(next.costLimitUsd),
         next.lastCheck ? JSON.stringify(next.lastCheck) : null,
         next.failureKey ?? null,
         next.sameFailureCount,
+        next.noProgressCount,
         next.stepTurnId ?? null,
         next.lastTurnId ?? null,
         at,
@@ -181,6 +179,14 @@ function toMicros(usd: number): number {
   return Math.round(usd * MICROS);
 }
 
+function toMicrosOrNull(usd: number | undefined): number | null {
+  return usd === undefined ? null : toMicros(usd);
+}
+
+function toUsdOrNull(micros: Count | null): number | null {
+  return micros === null ? null : Number(micros) / MICROS;
+}
+
 function toRun(row: ChatGoalRunRow): StoredChatGoalRun {
   return {
     goalId: row.goal_id,
@@ -192,15 +198,14 @@ function toRun(row: ChatGoalRunRow): StoredChatGoalRun {
     status: row.status,
     ...optional("reason", row.reason),
     ...optional("detail", row.detail),
-    stepsPerRun: Number(row.steps_per_run),
-    budgetPerRunUsd: Number(row.budget_per_run_micros) / MICROS,
+    ...optional("budgetPerRunUsd", toUsdOrNull(row.budget_per_run_micros)),
     stepsUsed: Number(row.steps_used),
-    stepLimit: Number(row.step_limit),
     costUsd: Number(row.cost_micros) / MICROS,
-    costLimitUsd: Number(row.cost_limit_micros) / MICROS,
+    ...optional("costLimitUsd", toUsdOrNull(row.cost_limit_micros)),
     ...(row.last_check_json ? { lastCheck: JSON.parse(row.last_check_json) as ChatGoalCheckResult } : {}),
     ...optional("failureKey", row.failure_key),
     sameFailureCount: Number(row.same_failure_count),
+    noProgressCount: Number(row.no_progress_count),
     ...optional("stepTurnId", row.step_turn_id),
     ...optional("lastTurnId", row.last_turn_id),
     actorId: row.actor_id,

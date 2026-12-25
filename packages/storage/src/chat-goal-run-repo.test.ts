@@ -20,7 +20,6 @@ const start = (overrides: Partial<Parameters<ChatGoalRunRepository["start"]>[0]>
     goal: "Make the tests pass",
     checkCommand: "pnpm test",
     checkFolder: "/work/project",
-    maxSteps: 20,
     budgetUsd: 3,
     actorId: "operator",
     actorSource: "none",
@@ -49,7 +48,7 @@ describe("chat goal runs", () => {
   it("starts running with nothing used", () => {
     const run = start();
     assert.equal(run.status, "running");
-    assert.deepEqual([run.stepsUsed, run.stepLimit, run.costUsd, run.costLimitUsd], [0, 20, 0, 3]);
+    assert.deepEqual([run.stepsUsed, run.costUsd, run.costLimitUsd, run.noProgressCount], [0, 0, 3, 0]);
     assert.equal(run.revision, 1);
     assert.equal(run.checkCommand, "pnpm test");
     assert.deepEqual(repo.get("chat-1"), run);
@@ -66,6 +65,22 @@ describe("chat goal runs", () => {
     assert.equal(second.goalId, "goal-2");
     assert.equal(second.reason, undefined);
     assert.equal(second.checkCommand, undefined);
+  });
+
+  it("keeps no limit as no limit", () => {
+    const run = start({ budgetUsd: undefined });
+    assert.equal(run.budgetPerRunUsd, undefined);
+    assert.equal(run.costLimitUsd, undefined);
+    assert.deepEqual(repo.get("chat-1"), run);
+    assert.equal(repo.update(run, { costUsd: 40 }, LATER).costLimitUsd, undefined);
+  });
+
+  it("keeps an amount the operator typed, and clears the stuck count for a new goal", () => {
+    const first = start({ budgetUsd: 2.5 });
+    assert.equal(first.costLimitUsd, 2.5);
+    const stuck = repo.update(first, { status: "ended", noProgressCount: 3 }, LATER);
+    assert.equal(stuck.noProgressCount, 3);
+    assert.equal(start({ goalId: "goal-2" }).noProgressCount, 0);
   });
 
   it("keeps a check result, costs in dollars and the step in hand", () => {

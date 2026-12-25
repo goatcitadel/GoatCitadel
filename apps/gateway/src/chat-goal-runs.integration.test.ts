@@ -112,9 +112,19 @@ describe("chat goals over the real Gateway", { timeout: 300_000 }, () => {
     });
     return `/api/v1/chat/sessions/${sessionId}`;
   };
-  const start = { goal: "Make the check pass", maxSteps: 10, budgetUsd: 1 };
+  const start = { goal: "Make the check pass" };
 
-  it("works until the check really passes, and shows each step as an ordinary message", async () => {
+  const waitUntilStopped = (url: string) =>
+    vi.waitFor(
+      async () => {
+        const { goalRun } = await call<ChatGoalRunResponse>("GET", `${url}/goal-runs`);
+        expect(goalRun?.status, JSON.stringify(goalRun)).not.toBe("running");
+        return goalRun!;
+      },
+      { timeout: 120_000, interval: 500 },
+    );
+
+  it("works until the check really passes, and shows each reply as an ordinary message", async () => {
     // Fails the first time it runs and passes the second.
     fs.writeFileSync(
       path.join(root, "workspace", "check.mjs"),
@@ -127,27 +137,20 @@ fs.writeFileSync("ran-once", ""); console.log("1 failed"); process.exit(1);`,
       ...start,
       checkCommand: "node check.mjs",
     });
-    expect(started).toMatchObject({ checksAvailable: true, goalRun: { status: "running", stepsUsed: 0 } });
+    expect(started).toMatchObject({ checksAvailable: true, goalRun: { status: "running" } });
+    expect(started.goalRun).not.toHaveProperty("costLimitUsd");
 
-    const finished = await vi.waitFor(
-      async () => {
-        const { goalRun } = await call<ChatGoalRunResponse>("GET", `${url}/goal-runs`);
-        expect(goalRun?.status, JSON.stringify(goalRun)).not.toBe("running");
-        return goalRun!;
-      },
-      { timeout: 120_000, interval: 500 },
-    );
+    const finished = await waitUntilStopped(url);
     expect(finished, JSON.stringify(finished)).toMatchObject({
       status: "done",
       reason: "check_passed",
-      stepsUsed: 2,
       lastCheck: { passed: true, exitCode: 0, output: "all good" },
     });
 
     const { turns } = await call<ChatThreadResponse>("GET", `${url}/thread`);
     expect(turns.map((turn) => turn.trace.status)).toEqual(["completed", "completed"]);
     expect(turns.at(-1)?.turnId).toBe(finished.lastTurnId);
-    const second = prompts.find((prompt) => prompt.at(-1)?.text.includes("Step 2 of 10")) ?? [];
+    const second = prompts.find((prompt) => prompt.at(-1)?.text.includes("failed with exit code 1")) ?? [];
     expect(second.filter(({ text }) => text.includes("1 failed")).map(({ role }) => role)).toEqual(["system"]);
     // The output reaches the model, but is never saved as something the operator wrote.
     const written = turns.map((turn) => turn.userMessage.content);
@@ -155,6 +158,15 @@ fs.writeFileSync("ran-once", ""); console.log("1 failed"); process.exit(1);`,
     expect(written.join("\n")).not.toContain("1 failed");
     // Starting the goal was the approval for this command.
     expect((await call<{ items: ApprovalRequest[] }>("GET", "/api/v1/approvals?status=pending")).items).toEqual([]);
+  });
+
+  it("pauses a goal whose replies only talk, without any limit set", async () => {
+    const url = await newChat("Only talk");
+    await call("POST", `${url}/goal-runs`, start);
+    const paused = await waitUntilStopped(url);
+    expect(paused, JSON.stringify(paused)).toMatchObject({ status: "paused", reason: "no_progress" });
+    const { turns } = await call<ChatThreadResponse>("GET", `${url}/thread`);
+    expect(turns).toHaveLength(3);
   });
 
   it("refuses a command that always asks, and a chat that isn't the operator's own", async () => {

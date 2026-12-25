@@ -14,6 +14,7 @@ import { emitRefresh, subscribeRefresh } from "@goatcitadel/mission-control-shar
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { ChatGoal } from "./ChatGoal";
 import { ChatGoalSlot } from "./ChatGoalSlot";
+import { parseGoalLimit } from "./chat-goal-text";
 import { closeChatGoalForm, openChatGoalForm, useChatGoalUi } from "./chat-goal-ui";
 
 vi.mock("@goatcitadel/mission-control-shared/api/chat-goal-runs", () => ({
@@ -36,13 +37,9 @@ const goal = (overrides: Partial<ChatGoalRunRecord> = {}): ChatGoalRunRecord => 
   goal: "Make the tests pass",
   checkCommand: "pnpm test",
   status: "running",
-  stepsPerRun: 20,
-  budgetPerRunUsd: 3,
-  stepsUsed: 4,
-  stepLimit: 20,
   costUsd: 0.42,
-  costLimitUsd: 3,
   sameFailureCount: 1,
+  noProgressCount: 0,
   lastTurnId: "t4",
   revision: 5,
   createdAt: "2026-12-24T10:00:00.000Z",
@@ -50,6 +47,9 @@ const goal = (overrides: Partial<ChatGoalRunRecord> = {}): ChatGoalRunRecord => 
   ...overrides,
 });
 const failed = { passed: false, exitCode: 1, output: "1 test failed", checkedAt: "2026-12-24T10:05:00.000Z" };
+
+const LIMIT = "Use at most, in dollars (optional)";
+const LIMITED = { budgetPerRunUsd: 3, costLimitUsd: 3 };
 
 function RunningProbe() {
   return <output data-running>{useChatGoalUi().runningSessionId ?? "none"}</output>;
@@ -135,7 +135,7 @@ it("offers another try when the first read fails, and says it is loading meanwhi
 });
 
 it("starts a goal with exactly what the form says", async () => {
-  startRun.mockResolvedValue({ checksAvailable: true, goalRun: goal({ stepsUsed: 0, costUsd: 0 }) });
+  startRun.mockResolvedValue({ checksAvailable: true, goalRun: goal({ costUsd: 0 }) });
   await render();
   await act(async () => openChatGoalForm("s1"));
   expect(document.activeElement?.tagName).toBe("TEXTAREA");
@@ -143,13 +143,14 @@ it("starts a goal with exactly what the form says", async () => {
   expect(host.textContent).toContain("Starting the goal allows it for this goal only.");
   await type("Goal", " Make the tests pass ");
   await type("Command that must pass (optional)", " pnpm test ");
-  await type("Stop after", "50");
+  await type(LIMIT, "250");
+  expect(host.textContent).toContain("runs exactly this command after each reply");
+  expect(host.textContent).not.toContain("Stop after");
   await click("Start");
   expect(startRun).toHaveBeenCalledWith("s1", {
     goal: "Make the tests pass",
     checkCommand: "pnpm test",
-    maxSteps: 50,
-    budgetUsd: 3,
+    budgetUsd: 250,
   });
   expect(host.querySelector("form")).toBeNull();
   expect(host.querySelector("section")?.textContent).toContain("Goal: Make the tests pass");
@@ -166,7 +167,37 @@ it("does not offer a command while the shell setting is off, and still starts wi
   expect(host.querySelector("a")?.getAttribute("href")).toContain("/settings/safety");
   await type("Goal", "Tidy the notes");
   await click("Start");
-  expect(startRun).toHaveBeenCalledWith("s1", { goal: "Tidy the notes", maxSteps: 20, budgetUsd: 3 });
+  expect(startRun).toHaveBeenCalledWith("s1", { goal: "Tidy the notes" });
+});
+
+it.each([
+  ["", { ok: true }],
+  [" 5 ", { ok: true, budgetUsd: 5 }],
+  ["$2.50", { ok: true, budgetUsd: 2.5 }],
+  ["0", { ok: false }],
+  ["0.001", { ok: false }],
+  ["-3", { ok: false }],
+  ["2,50", { ok: false }],
+  ["1e3", { ok: false }],
+  ["ten", { ok: false }],
+])("reads the limit %j", (text, expected) => expect(parseGoalLimit(text)).toEqual(expected));
+
+it("does not start a goal when the limit is not an amount", async () => {
+  startRun.mockResolvedValue({ checksAvailable: true, goalRun: goal() });
+  await render();
+  await act(async () => openChatGoalForm("s1"));
+  await type("Goal", "Tidy the notes");
+  await type(LIMIT, "ten");
+  await click("Start");
+  expect(startRun).not.toHaveBeenCalled();
+  expect(host.querySelector("[role=alert]")?.textContent).toBe(
+    "Enter an amount such as 5 or 2.50, or leave it empty for no limit.",
+  );
+  expect((document.activeElement as HTMLInputElement).value).toBe("ten");
+  await type(LIMIT, "");
+  expect(host.querySelector("[role=alert]")).toBeNull();
+  await click("Start");
+  expect(startRun).toHaveBeenCalledWith("s1", { goal: "Tidy the notes" });
 });
 
 it("keeps the form and says why when the Gateway refuses the goal", async () => {
@@ -207,7 +238,7 @@ it("shows progress and the last failed check, and pauses", async () => {
   fetchRun.mockResolvedValue({ checksAvailable: true, goalRun: goal({ lastCheck: failed }) });
   change.mockResolvedValue({ checksAvailable: true, goalRun: goal({ status: "paused", reason: "paused_by_you" }) });
   await render();
-  expect(host.textContent).toContain("Step 4 of 20 · $0.42 of $3 · Last check failed");
+  expect(host.textContent).toContain("Working · $0.42 used · Last check failed");
   expect(host.querySelector("pre")?.textContent).toBe("pnpm test\n1 test failed");
   await click("Pause");
   expect(change).toHaveBeenCalledWith("s1", "g1", "pause");
@@ -216,21 +247,47 @@ it("shows progress and the last failed check, and pauses", async () => {
   expect(host.querySelector("[data-running]")?.textContent).toBe("none");
 });
 
+it("shows how much of a limit is used", async () => {
+  fetchRun.mockResolvedValue({ checksAvailable: true, goalRun: goal({ ...LIMITED, lastCheck: failed }) });
+  await render();
+  expect(host.textContent).toContain("Working · $0.42 of $3 used · Last check failed");
+  expect(host.querySelector("section")?.textContent).not.toMatch(/\bsteps?\b/iu);
+});
+
+it("only offers more money when that is what Keep going gives", async () => {
+  for (const state of [
+    { reason: "needs_you", detail: "Which database?" },
+    // A reply that is still to be checked comes first, so its limit stays as it is.
+    { reason: "check_blocked", detail: "Policy denies it.", costUsd: 3.1 },
+  ] as const) {
+    fetchRun.mockResolvedValue({ checksAvailable: true, goalRun: goal({ status: "paused", ...LIMITED, ...state }) });
+    client.clear();
+    await render({ sessionId: state.reason });
+    expect(host.querySelector("section")?.textContent).toContain(state.detail);
+    expect(host.querySelector("section")?.textContent).not.toContain("Keep going allows");
+  }
+});
+
 it.each([
   [
     { reason: "same_failure", lastCheck: { ...failed, output: "FAIL add\nexpected 2 to be 3\n" } },
     "Goal paused: the check failed the same way 3 times",
     "expected 2 to be 3",
   ],
+  [{ reason: "no_progress" }, "Goal paused: its last 3 replies brought nothing new", ""],
   [
-    { reason: "steps_used", stepsUsed: 20 },
-    "Goal paused: 20 of 20 steps used",
-    "Keep going allows another 20 steps and $3.",
+    { reason: "budget_used", costUsd: 3.1, ...LIMITED },
+    "Goal paused: $3.10 of $3 used",
+    "Keep going allows another $3.",
   ],
-  [{ reason: "budget_used", costUsd: 3.1 }, "Goal paused: $3.10 of $3 spent", "Keep going allows another 20 steps"],
+  [
+    { reason: "needs_you", detail: "Which database?", costUsd: 3.1, ...LIMITED },
+    "Goal paused: it needs something from you",
+    "Which database? Keep going allows another $3.",
+  ],
   [{ reason: "needs_you", detail: "Which database?" }, "Goal paused: it needs something from you", "Which database?"],
   [{ reason: "step_stopped" }, "Goal paused: you stopped the reply", ""],
-  [{ reason: "step_failed" }, "Goal paused: a step did not finish", ""],
+  [{ reason: "step_failed" }, "Goal paused: a reply did not finish", ""],
   [
     { reason: "check_blocked", detail: "Policy denies it." },
     "Goal paused: the check could not run",
@@ -242,6 +299,7 @@ it.each([
   await render();
   expect(host.querySelector("section")?.textContent).toContain(title);
   expect(host.querySelector("section")?.textContent).toContain(detail);
+  expect(host.querySelector("section")?.textContent).not.toMatch(/\bsteps?\b/iu);
   await click("Keep going");
   expect(change).toHaveBeenCalledWith("s1", "g1", "keep_going");
 });
@@ -256,11 +314,11 @@ it("ends a goal and returns to the message box", async () => {
 });
 
 it("shows a finished goal only until the chat moves on, and never calls an unchecked goal checked", async () => {
-  const done = goal({ status: "done", reason: "check_passed", stepsUsed: 7, costUsd: 0.81 });
+  const done = goal({ status: "done", reason: "check_passed", costUsd: 0.81 });
   fetchRun.mockResolvedValue({ checksAvailable: true, goalRun: done });
   await render();
   expect(host.querySelector("section")?.textContent).toContain("Goal done: the check passed");
-  expect(host.querySelector("section")?.textContent).toContain("pnpm test · 7 steps · $0.81");
+  expect(host.querySelector("section")?.textContent).toContain("pnpm test · $0.81 used");
   expect(button("End goal")).toBeUndefined();
   await render({ latestTurnId: "t5" });
   expect(host.querySelector("section")).toBeNull();

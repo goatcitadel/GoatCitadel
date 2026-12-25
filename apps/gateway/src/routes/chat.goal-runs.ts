@@ -1,17 +1,11 @@
 import type { FastifyInstance } from "fastify";
-import {
-  CHAT_GOAL_BUDGET_CHOICES,
-  CHAT_GOAL_COMMAND_MAX,
-  CHAT_GOAL_STEP_CHOICES,
-  CHAT_GOAL_TEXT_MAX,
-} from "@goatcitadel/contracts";
+import { CHAT_GOAL_COMMAND_MAX, CHAT_GOAL_TEXT_MAX, isChatGoalBudgetUsd } from "@goatcitadel/contracts";
 import { z } from "zod";
 import { markMutationCommitted } from "../plugins/idempotency.js";
 import { sendRouteError } from "./_error-handler.js";
 import { sessionParamsSchema } from "./chat.shared.js";
 import { withRouteAccess } from "./route-access.js";
 
-const oneOf = (choices: readonly number[]) => z.number().refine((value) => choices.includes(value));
 const startBody = z
   .object({
     goal: z.string().trim().min(1).max(CHAT_GOAL_TEXT_MAX),
@@ -21,8 +15,7 @@ const startBody = z
       .max(CHAT_GOAL_COMMAND_MAX)
       .regex(/^[^\r\n]*$/u)
       .optional(),
-    maxSteps: oneOf(CHAT_GOAL_STEP_CHOICES),
-    budgetUsd: oneOf(CHAT_GOAL_BUDGET_CHOICES),
+    budgetUsd: z.number().refine(isChatGoalBudgetUsd).optional(),
   })
   .strict();
 const goalParams = z

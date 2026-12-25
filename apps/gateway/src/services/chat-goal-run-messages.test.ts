@@ -16,7 +16,6 @@ const run = (overrides: Partial<StoredChatGoalRun> = {}): StoredChatGoalRun =>
     goal: "Make the tests pass",
     checkCommand: "pnpm test",
     stepsUsed: 1,
-    stepLimit: 20,
     ...overrides,
   }) as StoredChatGoalRun;
 
@@ -35,10 +34,10 @@ describe("isGoalStepRun", () => {
 });
 
 describe("goal step messages", () => {
-  it("names the goal, the step and the command on the first step", () => {
-    const text = buildGoalStepMessage(run());
-    expect(text).toContain("Step 1 of 20");
-    expect(text).toContain("Make the tests pass");
+  it("names the goal and the command, and no step count or money", () => {
+    const text = buildGoalStepMessage(run({ costUsd: 1, costLimitUsd: 3 }));
+    expect(text.startsWith("Keep working on this goal:\n\nMake the tests pass")).toBe(true);
+    expect(text).not.toMatch(/step \d|\$/iu);
     expect(text).toContain("```text\npnpm test\n```");
     expect(text).not.toContain("exit code");
   });
@@ -46,6 +45,9 @@ describe("goal step messages", () => {
   it("asks for a closing line when there is no command", () => {
     const text = buildGoalStepMessage(run({ checkCommand: undefined }));
     expect(text).toContain('"Goal met."');
+    // What a reply only says can't be compared with earlier replies, so written work has to be saved.
+    expect(text).toContain("Save longer written work as files instead of only writing it in your reply.");
+    expect(buildGoalStepMessage(run())).not.toContain("Save longer written work");
     expect(text).not.toContain("command");
   });
 

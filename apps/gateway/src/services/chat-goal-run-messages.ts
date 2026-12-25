@@ -31,7 +31,7 @@ export function isGoalStepRun(run: Pick<DurableRunRecord, "workflowKey" | "paylo
 /** The same goal state always gives the same text, so a step can be sent again after a restart. */
 export function buildGoalStepMessage(run: StoredChatGoalRun): string {
   const parts = [
-    `Step ${run.stepsUsed} of ${run.stepLimit} for this goal:`,
+    "Keep working on this goal:",
     run.goal,
     ...(run.lastCheck && run.checkCommand ? [describeFailedCheck(run.lastCheck, run.checkCommand)] : []),
     ...(run.checkCommand
@@ -41,6 +41,7 @@ export function buildGoalStepMessage(run: StoredChatGoalRun): string {
         ]
       : [
           'Do the next useful piece of work now, without asking whether to go on. When the whole goal is done, end your reply with the line "Goal met."',
+          "Save longer written work as files instead of only writing it in your reply.",
         ]),
     'If you can\'t go on without me, end your reply with the line "Goal blocked: " and what you need.',
   ];
@@ -103,12 +104,16 @@ export function shortenCheckOutput(output: string): string {
 
 /** Two failures count as the same when only times and durations differ. Counts such as "3 failed" still matter. */
 export function normalizeFailure(check: Pick<ChatGoalCheckResult, "exitCode" | "output">): string {
-  const text = check.output
+  return `${check.exitCode ?? "none"}:${evenOutTimes(check.output)}`;
+}
+
+/** The same text for two runs of a program that differ only in when they ran and how long they took. */
+export function evenOutTimes(text: string): string {
+  return text
     .replaceAll(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?Z?/gu, "<time>")
     .replaceAll(/\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\b/gu, "<time>")
     .replaceAll(/\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds?|m|min|minutes?)\b/giu, "<duration>")
     .replaceAll(/duration_ms\s+[\d.]+/gu, "<duration>")
     .replaceAll(/\s+/gu, " ")
     .trim();
-  return `${check.exitCode ?? "none"}:${text}`;
 }

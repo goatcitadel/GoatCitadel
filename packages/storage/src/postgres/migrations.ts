@@ -15595,7 +15595,7 @@ ALTER TABLE governed_lifecycle_events
     version: 252,
     name: "chat_goal_runs",
     sql: CHAT_GOAL_RUN_POSTGRES_SQL,
-    integritySha256: "f5d1d68a335a216abffb06008aede1152b8e8cccc93231d56f7b1ba660219f65",
+    integritySha256: "be8b1ccbf1f82d116ca4b7ca28f9c7c22a43819278dc6cb5b28f47753fc96f2f",
   },
 ];
 

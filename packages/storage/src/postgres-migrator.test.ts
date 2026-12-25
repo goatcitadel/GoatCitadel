@@ -939,12 +939,12 @@ describe("Postgres migration ledger compatibility", () => {
     // v245 and v246 add two trigger tables, 19 columns, and three indexes.
     // v247 adds four remembered-approval columns to tool_grants.
     // v250 adds the memory word form index. v251 adds the background helper table (four columns, two indexes).
-    // v252 adds the chat goal table (25 columns, one index).
+    // v252 adds the chat goal table (24 columns, one index).
     // Keep independent drift tripwires for the complete current shape.
     assert.equal(manifest.tables.length, 387);
     assert.equal(
       manifest.tables.reduce((count, table) => count + table.columns.length, 0),
-      5_276,
+      5_275,
     );
     assert.equal(manifest.indexes.length, 794);
     assert.deepEqual(
