@@ -36,12 +36,13 @@ export function isSwitchedOn(version: Pick<CandidateSkillVersionRecord, "lifecyc
 export async function listCandidateSwitches(
   storage: Pick<AsyncStorage, "governedLifecycleEvents">,
   candidateId: string,
+  limit = 50,
 ): Promise<GovernedLifecycleEventRecord[]> {
   const events = await storage.governedLifecycleEvents.listByTarget(
     "capability_state",
     "capability_candidate",
     candidateId,
-    50,
+    limit,
   );
   return events.filter((event) =>
     ["candidate_promoted", "candidate_revoked", "candidate_rolled_back", "system_revoked"].includes(event.operation),
@@ -56,6 +57,40 @@ export async function findSwitchOn(
   return storage.governedLifecycleEvents.findLatestCandidateSwitchOn(candidateId, versionId);
 }
 
+/**
+ * Who approved the version in use. Undoing an improvement goes back to the version before it, which doesn't mean the
+ * operator approved that one: a skill that switched on by itself stays out of group chats.
+ */
+export async function findSwitchOnAuthority(
+  ...[storage, version]: Parameters<typeof findSwitchOn>
+): Promise<GovernedLifecycleEventRecord | undefined> {
+  const switchedOn = await findSwitchOn(storage, version);
+  if (switchedOn?.operation !== "candidate_rolled_back") return switchedOn;
+  const { candidateId, versionId } = version;
+  return (await storage.governedLifecycleEvents.findLatestCandidatePromotion(candidateId, versionId)) ?? switchedOn;
+}
+
+/**
+ * Who opened this skill to chats beyond the operator's private ones. Choosing an improvement is a yes to that change,
+ * not to the wider reach of a skill GoatCitadel switched on, so an improvement reaches only as far as its first version.
+ */
+export async function findReachAuthority(
+  storage: Pick<AsyncStorage, "candidateSkillVersions" | "governedLifecycleEvents">,
+  version: CandidateSkillVersionRecord,
+): Promise<GovernedLifecycleEventRecord | undefined> {
+  const seen = new Set<string>();
+  let current = version;
+  for (;;) {
+    const authority = await findSwitchOnAuthority(storage, current);
+    seen.add(current.versionId);
+    if (authority?.actorType !== "operator" || !current.supersedesVersionId) return authority;
+    const base = await storage.candidateSkillVersions.find(current.supersedesVersionId);
+    // Without the version it came from, its reach can't be verified.
+    if (!base || seen.has(base.versionId)) return undefined;
+    current = base;
+  }
+}
+
 export async function wasSwitchedOnAutomatically(...args: Parameters<typeof findSwitchOn>): Promise<boolean> {
-  return (await findSwitchOn(...args))?.actorId === LEARNED_SKILL_ACTOR_ID;
+  return (await findSwitchOnAuthority(...args))?.actorId === LEARNED_SKILL_ACTOR_ID;
 }

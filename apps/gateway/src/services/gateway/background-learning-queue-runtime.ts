@@ -22,7 +22,10 @@ interface BackgroundLearningQueueRuntimeDeps {
   llm: Pick<LlmService, "getRuntimeConfig">;
   hasForegroundExecution(): boolean;
   memory: Pick<MemoryLifecycleService, "prepareMemoryMaintenancePlan" | "proposeTraceMemoryCandidate">;
-  skillDrafts: Pick<BackgroundSkillDraftService, "proposeBackgroundSkillDraft">;
+  skillDrafts: Pick<
+    BackgroundSkillDraftService,
+    "proposeBackgroundSkillDraft" | "proposeSkillImprovement" | "readImprovableSkills"
+  >;
   learnedSkills: Pick<LearnedSkillAutoActivationService, "activateProposals">;
   learnedFacts: Pick<LearnedFactService, "saveCandidates">;
   publishRealtime(eventType: "system", source: "memory" | "skills", payload: Record<string, unknown>): Promise<unknown>;
@@ -36,6 +39,7 @@ export function createBackgroundLearningQueueRuntime(
     backgroundReview: deps.review,
     readiness: (input) => deps.readiness.resolve(input),
     readDestinations: (input) => deps.readiness.readDestinations(input),
+    readImprovableSkills: (input) => deps.skillDrafts.readImprovableSkills(input),
     estimateBudget: async (input) => {
       const defaults = await deps.resolveBackgroundModel();
       const reservation = defaults
@@ -122,14 +126,18 @@ export function createBackgroundLearningQueueRuntime(
     },
     proposeSkill: async (job, sources, suggestion) => {
       if (!suggestion.shouldAuthor || !suggestion.draftMarkdown) return [];
-      const draft = await deps.skillDrafts.proposeBackgroundSkillDraft({
+      const input = {
         jobId: job.jobId,
         workspaceId: job.workspaceId,
         sessionId: job.sessionId,
         sources,
         markdown: suggestion.draftMarkdown,
-      });
-      return [draft.proposalId];
+      };
+      const { improves } = suggestion;
+      const draft = improves
+        ? await deps.skillDrafts.proposeSkillImprovement({ ...input, improves })
+        : await deps.skillDrafts.proposeBackgroundSkillDraft(input);
+      return draft ? [draft.proposalId] : [];
     },
     publishCommittedProposals: async (input) => {
       // Before the refresh below, so Chat reads each fact's and skill's final state.

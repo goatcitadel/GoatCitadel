@@ -159,3 +159,57 @@ it("reads once when skills change, however many turns are on screen", async () =
   await vi.waitFor(() => expect(text()).toContain("switched on"));
   expect(api.fetchChatLearnedSkills).toHaveBeenCalledTimes(2);
 });
+
+const improvement = {
+  changes: [{ section: "Steps", removed: ["Start with the numbers."], added: ["Start with the totals."] }],
+};
+const summaries = () => [...container.querySelectorAll("summary")].map((item) => item.textContent);
+
+it("says what an improvement changed and why, and Undo puts the version before it back", async () => {
+  items = [{ ...learned, reason: "You asked for totals first, so it now starts with them.", improvement }];
+  api.changeChatLearnedSkill.mockImplementationOnce(async () => {
+    items = [{ ...learned, revision: 3, state: "restored", reason: undefined, improvement }];
+    return { status: "done" };
+  });
+  await show();
+  expect(container.querySelector('p[tabindex="-1"]')!.textContent).toBe("Improved: weekly-report");
+  expect(text()).toContain("You asked for totals first, so it now starts with them.");
+  expect(summaries()).toEqual(["What changed", "Full instructions"]);
+  const changed = container.querySelector("details")!;
+  expect(changed.textContent).toContain("Steps");
+  expect(changed.querySelector("del")!.textContent).toBe("Removed: Start with the numbers.");
+  expect(changed.querySelector("ins")!.textContent).toBe("Added: Start with the totals.");
+  expect(button()!.getAttribute("aria-label")).toBe("Undo: weekly-report");
+  await act(async () => button()!.click());
+  await vi.waitFor(() => expect(text()).toContain("Undone. weekly-report is back to the version before."));
+  expect(text()).toContain("Later improvements to this skill will wait for you.");
+  expect(button()).toBeNull();
+  expect(summaries()).toEqual([]);
+  expect(document.activeElement).toBe(container.querySelector('p[tabindex="-1"]'));
+});
+
+it("offers a waiting improvement with one click, and says when a safety check held it back", async () => {
+  items = [{ ...learned, state: "off", reason: "A chat it came from used a web page.", improvement }];
+  await show();
+  expect(text()).toContain("Improvement ready: weekly-report");
+  expect(text()).toContain("A chat it came from used a web page.");
+  expect(text()).toContain("Chat keeps using the current version until you choose this one.");
+  expect(summaries()).toEqual(["What changed", "Full instructions"]);
+  expect(button()!.textContent).toBe("Use it");
+  expect(button()!.getAttribute("aria-label")).toBe("Use it: weekly-report");
+  await act(async () => button()!.click());
+  expect(api.changeChatLearnedSkill).toHaveBeenCalledExactlyOnceWith(
+    scope,
+    expect.objectContaining({ versionId: "v1" }),
+    "switch-on",
+  );
+});
+
+it("doesn't call an improvement ready when it can't be used any more", async () => {
+  items = [{ ...learned, state: "off", canSwitchOn: false, reason: "The work it came from has changed.", improvement }];
+  await show();
+  expect(text()).toContain("Improvement to weekly-report, off");
+  expect(text()).toContain("The work it came from has changed.");
+  expect(text()).not.toContain("until you choose this one");
+  expect(button()).toBeNull();
+});

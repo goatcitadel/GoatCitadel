@@ -24,11 +24,23 @@ const TITLES: Record<ChatLearnedSkill["state"], (name: string) => string> = {
   off: (name) => `Learned: ${name}, off`,
   archived: (name) => `Learned: ${name}, archived`,
   undone: (name) => `Undone. ${name} is off.`,
+  restored: (name) => `Undone. ${name} is back to the version before.`,
 };
-const LABELS = {
-  undo: { label: "Undo", busyLabel: "Undoing…" },
-  "switch-on": { label: "Switch on", busyLabel: "Switching on…" },
-} as const;
+
+function titleOf({ name, state, improvement, canSwitchOn }: ChatLearnedSkill): string {
+  if (improvement && ACTIONS[state] === "undo") return `Improved: ${name}`;
+  if (improvement && state === "off")
+    return canSwitchOn === false ? `Improvement to ${name}, off` : `Improvement ready: ${name}`;
+  return TITLES[state](name);
+}
+
+function detailOf({ state, reason, improvement, canSwitchOn }: ChatLearnedSkill): string | undefined {
+  if (state === "undone") return "Chat won’t use it.";
+  if (state === "restored") return "Later improvements to this skill will wait for you.";
+  if (!improvement || state !== "off" || canSwitchOn === false) return reason;
+  const waits = "Chat keeps using the current version until you choose this one.";
+  return reason ? `${reason} ${waits}` : waits;
+}
 const ACTIONS: Partial<Record<ChatLearnedSkill["state"], "undo" | "switch-on">> = {
   switched_on_automatically: "undo",
   switched_on: "undo",
@@ -96,6 +108,7 @@ function LearnedSkillNotice({
     // The button stays busy until the new state is on screen.
     onSettled: onChanged,
   });
+  const isReady = skill.improvement !== undefined && skill.state === "off";
   const action = readOnly || skill.canSwitchOn === false ? undefined : ACTIONS[skill.state];
   // Once the state has moved on, the approval has been given.
   const waiting =
@@ -105,13 +118,15 @@ function LearnedSkillNotice({
     <LearnedNotice
       label={`Learned skill: ${skill.name}`}
       name={skill.name}
-      title={TITLES[skill.state](skill.name)}
-      reason={skill.state === "undone" ? "Chat won’t use it." : skill.reason}
+      title={titleOf(skill)}
+      reason={detailOf(skill)}
       actions={
         action
           ? [
               {
-                ...LABELS[action],
+                ...(action === "undo"
+                  ? { label: "Undo", busyLabel: "Undoing…" }
+                  : { label: isReady ? "Use it" : "Switch on", busyLabel: "Switching on…" }),
                 active: true,
                 run: () => change.mutateAsync({ action, from: skill.state }),
               },
@@ -133,16 +148,45 @@ function LearnedSkillNotice({
           </a>
         </p>
       ) : null}
-      <details className="mt-2" onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary className="cursor-pointer text-fg-secondary">What it learned</summary>
-        {open ? (
-          <div className="mt-2 min-w-0 [&_:is(h1,h2,h3)]:mt-3! [&_:is(h1,h2,h3)]:mb-1! [&_:is(h1,h2,h3)]:text-sm! [&_h1]:hidden!">
-            <Suspense fallback={<p aria-busy="true">Loading…</p>}>
-              <Instructions role="assistant" content={skill.instructions} />
-            </Suspense>
-          </div>
-        ) : null}
-      </details>
+      {skill.improvement && skill.state !== "restored" ? <WhatChanged changes={skill.improvement.changes} /> : null}
+      {skill.state === "restored" ? null : (
+        <details className="mt-2" onToggle={(event) => setOpen(event.currentTarget.open)}>
+          <summary className="cursor-pointer text-fg-secondary">
+            {skill.improvement ? "Full instructions" : "What it learned"}
+          </summary>
+          {open ? (
+            <div className="mt-2 min-w-0 [&_:is(h1,h2,h3)]:mt-3! [&_:is(h1,h2,h3)]:mb-1! [&_:is(h1,h2,h3)]:text-sm! [&_h1]:hidden!">
+              <Suspense fallback={<p aria-busy="true">Loading…</p>}>
+                <Instructions role="assistant" content={skill.instructions} />
+              </Suspense>
+            </div>
+          ) : null}
+        </details>
+      )}
     </LearnedNotice>
+  );
+}
+
+function WhatChanged({ changes }: NonNullable<ChatLearnedSkill["improvement"]>) {
+  const line = "block rounded-sm px-2 py-1 text-fg no-underline wrap-anywhere";
+  return (
+    <details className="mt-2">
+      <summary className="cursor-pointer text-fg-secondary">What changed</summary>
+      {changes.map(({ section, removed, added }) => (
+        <div key={section} className="mt-2 grid min-w-0 gap-1">
+          <p className="font-medium text-fg">{section}</p>
+          {removed.map((text, index) => (
+            <del key={`removed-${index}`} className={`${line} bg-status-failed/10`}>
+              <span className="font-medium">Removed:</span> {text}
+            </del>
+          ))}
+          {added.map((text, index) => (
+            <ins key={`added-${index}`} className={`${line} bg-status-done/10`}>
+              <span className="font-medium">Added:</span> {text}
+            </ins>
+          ))}
+        </div>
+      ))}
+    </details>
   );
 }

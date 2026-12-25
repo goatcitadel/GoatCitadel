@@ -5,6 +5,7 @@ import {
   type CandidateSkillVersionRecord,
   type ChatLearnedSkill,
   type ChatLearnedSkillChange,
+  type ChatLearnedSkillSectionChange,
   type ChatLearnedSkillsResponse,
 } from "@goatcitadel/contracts";
 import { parseSkillMarkdown } from "@goatcitadel/skills";
@@ -20,8 +21,11 @@ import {
   LEARNED_CORRECTION_SWITCHED_ON_COPY,
   LEARNED_SKILL_SWITCHED_ON_COPY,
   LEARNED_SKILL_SYSTEM_OFF_COPY,
+  type LearnedSkillAskReason,
 } from "./learned-skill-copy.js";
+import { describeSkillChanges } from "./learned-skill-improvement.js";
 import {
+  findSwitchOn,
   isRepeatedRequest,
   isSwitchedOn,
   LEARNED_SKILL_ACTOR_ID,
@@ -50,7 +54,7 @@ export interface LearnedSkillChatDeps {
   >;
   rootDir: string;
   candidateRoot: string;
-  capabilities: Pick<CapabilitySystemService, "promoteCandidate" | "revokeCandidate">;
+  capabilities: Pick<CapabilitySystemService, "promoteCandidate" | "revokeCandidate" | "rollbackCandidate">;
   activation: Pick<LearnedSkillAutoActivationService, "whyOff">;
   resolveApproval(approvalId: string, input: ApprovalResolveInput): Promise<unknown>;
   deploymentProfile(): string | undefined;
@@ -70,7 +74,11 @@ interface LearnedSkillSource {
   sessionId: string;
   turnId: string;
   instructions: string;
+  improvement?: { reason: string; changes: ChatLearnedSkillSectionChange[] };
 }
+
+/** The checks passed; the panel itself says that Chat waits for the operator. */
+const WAITS_FOR_OPERATOR: ReadonlySet<LearnedSkillAskReason> = new Set(["yours_in_use", "undone_before", "not_in_use"]);
 
 /** The skills a chat taught, and the operator's Undo and Switch on for them. */
 export class LearnedSkillChatService {
@@ -85,8 +93,17 @@ export class LearnedSkillChatService {
       if (items.length >= MAX_SHOWN) break;
       const { candidateId, versionId, title: name } = version;
       const { revision } = await this.deps.storage.skillAggregateRevisions.ensure("candidate_skill", candidateId);
-      const { turnId, instructions } = source;
-      items.push({ candidateId, versionId, revision, turnId, name, instructions, ...(await this.describe(version)) });
+      const { turnId, instructions, improvement } = source;
+      items.push({
+        candidateId,
+        versionId,
+        revision,
+        turnId,
+        name,
+        instructions,
+        ...(improvement ? { improvement: { changes: improvement.changes } } : {}),
+        ...(await this.describe(version, improvement?.reason)),
+      });
     }
     return { items };
   }
@@ -98,7 +115,7 @@ export class LearnedSkillChatService {
     if (!learned.some(({ version }) => version.versionId === versionId && version.candidateId === candidateId))
       throw new NotFoundError({ entity: "Learned skill", id: candidateId });
     if (await this.isAlready(versionId, on)) return { status: "done" };
-    const approval = await this.request(input, on);
+    const approval = await this.request(input, on, on ? undefined : await this.versionToRestore(versionId));
     if (!approval) return { status: "done" };
     if (this.deps.deploymentProfile() === "remote_hardened")
       return { status: "waiting", approvalId: approval.approvalId };
@@ -117,13 +134,23 @@ export class LearnedSkillChatService {
     throw new Error(`Learned skill ${candidateId} was approved but did not change.`);
   }
 
-  private async request(input: LearnedSkillChangeInput, on: boolean) {
+  /** Undoing an improvement puts the version it replaced back, instead of leaving the skill off. */
+  private async versionToRestore(versionId: string): Promise<string | undefined> {
+    const { candidateSkillVersions } = this.deps.storage;
+    const { supersedesVersionId } = await candidateSkillVersions.get(versionId);
+    const base = supersedesVersionId ? await candidateSkillVersions.find(supersedesVersionId) : undefined;
+    return base?.lifecycleState === "deprecated" ? base.versionId : undefined;
+  }
+
+  private async request(input: LearnedSkillChangeInput, on: boolean, restore?: string) {
     const { candidateId, versionId, expectedRevision, actorId } = input;
     const { capabilities, storage } = this.deps;
     const ask = async (revision: number) =>
       (on
         ? await capabilities.promoteCandidate(candidateId, revision, versionId, actorId)
-        : await capabilities.revokeCandidate(candidateId, revision, versionId, actorId)
+        : restore
+          ? await capabilities.rollbackCandidate(candidateId, restore, revision, actorId)
+          : await capabilities.revokeCandidate(candidateId, revision, versionId, actorId)
       ).pendingApproval;
     const approval = await ask(expectedRevision).catch((error: unknown) => {
       // Someone else already asked for this exact change, for example an automatic switch-on that was cut short.
@@ -143,22 +170,43 @@ export class LearnedSkillChatService {
 
   private async isAlready(versionId: string, on: boolean): Promise<boolean> {
     const version = await this.deps.storage.candidateSkillVersions.get(versionId);
-    return on ? isSwitchedOn(version) : version.lifecycleState === "revoked";
+    return on ? isSwitchedOn(version) : version.lifecycleState === "revoked" || (await this.wasRestored(version));
+  }
+
+  /** This improvement was in use, and the version before it is back. */
+  private async wasRestored(version: CandidateSkillVersionRecord): Promise<boolean> {
+    const { storage } = this.deps;
+    if (version.lifecycleState !== "deprecated" || !(await this.baseInUse(version))) return false;
+    const { candidateId, supersedesVersionId } = version;
+    const back = await findSwitchOn(storage, { candidateId, versionId: supersedesVersionId! });
+    return back?.operation === "candidate_rolled_back" && (await findSwitchOn(storage, version)) !== undefined;
+  }
+
+  private async baseInUse({ supersedesVersionId }: CandidateSkillVersionRecord): Promise<boolean> {
+    if (!supersedesVersionId) return false;
+    const base = await this.deps.storage.candidateSkillVersions.find(supersedesVersionId);
+    return base !== undefined && isSwitchedOn(base);
+  }
+
+  /** A replaced version has nothing to offer, and neither does an improvement to a version no longer in use. */
+  private async hasNotice(version: CandidateSkillVersionRecord): Promise<boolean> {
+    if (version.lifecycleState === "deprecated") return this.wasRestored(version);
+    return version.lifecycleState !== "candidate" || !version.supersedesVersionId || this.baseInUse(version);
   }
 
   private async describe(
     version: CandidateSkillVersionRecord,
+    improvementReason?: string,
   ): Promise<Pick<ChatLearnedSkill, "state" | "reason" | "canSwitchOn">> {
-    if (isSwitchedOn(version))
-      return (await wasSwitchedOnAutomatically(this.deps.storage, version))
-        ? {
-            state: "switched_on_automatically",
-            reason:
-              version.sourceKind === "background_workflow"
-                ? LEARNED_SKILL_SWITCHED_ON_COPY
-                : LEARNED_CORRECTION_SWITCHED_ON_COPY,
-          }
-        : { state: "switched_on" };
+    if (version.lifecycleState === "deprecated") return { state: "restored" };
+    if (isSwitchedOn(version)) {
+      const automatic = await wasSwitchedOnAutomatically(this.deps.storage, version);
+      const state = automatic ? "switched_on_automatically" : "switched_on";
+      if (improvementReason) return { state, reason: improvementReason };
+      if (!automatic) return { state };
+      const fromDraft = version.sourceKind === "background_workflow";
+      return { state, reason: fromDraft ? LEARNED_SKILL_SWITCHED_ON_COPY : LEARNED_CORRECTION_SWITCHED_ON_COPY };
+    }
     if (version.lifecycleState === "revoked") {
       const switches = await listCandidateSwitches(this.deps.storage, version.candidateId);
       const off = switches.find((event) => event.operation !== "candidate_promoted");
@@ -170,7 +218,10 @@ export class LearnedSkillChatService {
     if (!(await draftSourcesAreCurrent(this.deps, version)))
       return { state: "off", reason: LEARNED_SKILL_CANNOT_SWITCH_ON_COPY, canSwitchOn: false };
     const reason = await this.deps.activation.whyOff(version);
-    return { state: "off", ...(reason ? { reason: LEARNED_SKILL_ASK_COPY[reason] } : {}) };
+    return {
+      state: "off",
+      ...(reason && !WAITS_FOR_OPERATOR.has(reason) ? { reason: LEARNED_SKILL_ASK_COPY[reason] } : {}),
+    };
   }
 
   private async learnedIn(sessionId: string, workspaceId?: string) {
@@ -185,9 +236,9 @@ export class LearnedSkillChatService {
     const versions = await this.deps.storage.candidateSkillVersions.listLearned(meta.workspaceId, WORKSPACE_SCAN_LIMIT);
     const learned: Array<{ version: CandidateSkillVersionRecord; source: LearnedSkillSource }> = [];
     for (const version of versions) {
-      if (version.lifecycleState === "deprecated") continue;
+      if (version.lifecycleState === "deprecated" && !version.supersedesVersionId) continue;
       const source = await this.readSource(version);
-      if (source?.sessionId === sessionId) learned.push({ version, source });
+      if (source?.sessionId === sessionId && (await this.hasNotice(version))) learned.push({ version, source });
     }
     return learned;
   }
@@ -210,8 +261,11 @@ export class LearnedSkillChatService {
 
   private async loadSource(version: CandidateSkillVersionRecord): Promise<LearnedSkillSource | null> {
     const { rootDir, candidateRoot, storage } = this.deps;
-    const files = await readCandidateSkillArtifacts(rootDir, path.resolve(rootDir, candidateRoot), version, 0);
-    const text = (label: string) => files.artifacts.find((item) => item.label === label)?.content ?? "";
+    const readFiles = async (of: CandidateSkillVersionRecord) => {
+      const files = await readCandidateSkillArtifacts(rootDir, path.resolve(rootDir, candidateRoot), of, 0);
+      return (label: string) => files.artifacts.find((item) => item.label === label)?.content ?? "";
+    };
+    const text = await readFiles(version);
     const markdown = text("Instructions");
     // Text staged before learned skills could be switched on never loads, so there is nothing to offer.
     if (isLegacyLearnedSkillMarkdown(markdown)) return null;
@@ -220,9 +274,15 @@ export class LearnedSkillChatService {
       const manifest = JSON.parse(text("Provenance")) as {
         sourceSessionId?: string;
         learningReviewSources?: Array<{ sourceTurnId?: string }>;
+        improvementReason?: string;
       };
       const turnId = manifest.learningReviewSources?.at(-1)?.sourceTurnId;
-      return manifest.sourceSessionId && turnId ? { sessionId: manifest.sourceSessionId, turnId, instructions } : null;
+      if (!manifest.sourceSessionId || !turnId) return null;
+      const source = { sessionId: manifest.sourceSessionId, turnId, instructions };
+      if (!version.supersedesVersionId || !manifest.improvementReason) return source;
+      const base = await readFiles(await storage.candidateSkillVersions.get(version.supersedesVersionId));
+      const changes = describeSkillChanges(base("Instructions"), markdown);
+      return { ...source, improvement: { reason: manifest.improvementReason, changes } };
     }
     const { evidenceId } = JSON.parse(text("Validation evidence")) as { evidenceId?: string };
     const evidence = evidenceId ? await storage.skillLearningEvidence.find(evidenceId) : undefined;

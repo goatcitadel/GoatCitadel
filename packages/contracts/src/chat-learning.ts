@@ -37,19 +37,29 @@ export interface TurnLearningReceipt {
   truncated: boolean;
 }
 
-/** A skill learned in a chat, shown under the turn it came from. */
+/** What an improvement changed in one section of a skill. */
+export interface ChatLearnedSkillSectionChange {
+  section: string;
+  removed: string[];
+  added: string[];
+}
+
+/** A skill learned in a chat, or improved in it, shown under the turn it came from. */
 export interface ChatLearnedSkill {
   candidateId: string;
   versionId: string;
   revision: number;
   turnId: string;
   name: string;
-  state: "switched_on_automatically" | "switched_on" | "off" | "undone" | "archived";
+  /** `restored`: an improvement was undone, and the version before it is in use again. */
+  state: "switched_on_automatically" | "switched_on" | "off" | "undone" | "archived" | "restored";
   /** Why it is in this state, in words for the operator. */
   reason?: string;
   /** False when it is off and no longer can be switched on. */
   canSwitchOn?: false;
   instructions: string;
+  /** Set when this is a new version of a skill that was already in use. */
+  improvement?: { changes: ChatLearnedSkillSectionChange[] };
 }
 export interface ChatLearnedSkillsResponse {
   items: ChatLearnedSkill[];

@@ -10,9 +10,11 @@ import type {
   ChatLearnedSkill,
   ChatLearnedSkillsResponse,
   ChatThreadResponse,
+  LearningReviewSource,
   RoutingPreflightResult,
 } from "@goatcitadel/contracts";
 import { buildApp } from "./app.js";
+import { BackgroundSkillDraftService } from "./services/background-skill-draft-service.js";
 import { GatewayService } from "./services/gateway-service.js";
 import { startFakeOpenAiCompatibleServer, type FakeOpenAiServer } from "./test/fake-openai-server.js";
 
@@ -174,7 +176,23 @@ describe("learned skills over the real Gateway", { timeout: 300_000 }, () => {
 
     // Naming it loads its instructions. A session that isn't the operator's own, such as another agent's, gets neither.
     const named = "Please do the Release review for this release.";
-    expect((await chat(named)).sent).toContain("focused test suite");
+    const used = await chat(named);
+    expect(used.sent).toContain("focused test suite");
+    // A review of that turn may improve the skill; a turn that didn't use it offers nothing.
+    const drafts = new BackgroundSkillDraftService({
+      storage: gateway!.storage,
+      rootDir: root,
+      candidateRoot: gateway!.config.assistant.capabilities.candidateRoot,
+    });
+    const improvable = (sourceTurnId: string) =>
+      drafts.readImprovableSkills({
+        workspaceId: "default",
+        sources: [{ sourceTurnId } as LearningReviewSource],
+      });
+    expect(await improvable(used.turnId)).toMatchObject([
+      { candidateId: learned.candidateId, versionId: learned.versionId },
+    ]);
+    expect(await improvable(third.turnId)).toEqual([]);
     const elsewhere = (await chat(named, "system")).sent;
     expect(elsewhere).not.toContain(listed);
     expect(elsewhere).not.toContain("focused test suite");
