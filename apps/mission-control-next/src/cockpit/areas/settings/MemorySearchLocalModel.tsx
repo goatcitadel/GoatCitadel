@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { Download, RotateCw } from "lucide-react";
 import type { MemoryEmbeddingModelDownloadSummary, MemoryEmbeddingsServerFailure } from "@goatcitadel/contracts";
 import { Button } from "../../ui/Button";
@@ -30,9 +31,15 @@ export function MemorySearchLocalModel({
   awaitsApproval?: boolean;
   onDownload: (modelId: string) => void;
 }) {
+  const area = useRef<HTMLDivElement>(null);
+  // The pressed button is disabled and then replaced, so keyboard focus moves to the area that shows the progress.
+  const download = (modelId: string) => {
+    area.current?.focus();
+    onDownload(modelId);
+  };
   if (phase.kind === "downloading") {
     return (
-      <div className="mt-2 space-y-2 pl-6">
+      <div ref={area} tabIndex={-1} className="mt-2 space-y-2 pl-6">
         <label className="block space-y-1 text-sm text-fg-secondary">
           <span>
             Downloading the model: {formatMegabytes(phase.bytes)} of {formatMegabytes(phase.total)} ({phase.percent}%)
@@ -58,14 +65,14 @@ export function MemorySearchLocalModel({
   if (phase.kind !== "model_missing") return null;
   const showSmaller = model.id !== SMALLER_DOWNLOAD.id;
   return (
-    <div className="mt-2 space-y-2 pl-6">
+    <div ref={area} tabIndex={-1} className="mt-2 space-y-2 pl-6">
       <div className="flex flex-wrap gap-2">
-        <Button variant="primary" disabled={disabled || busy} onClick={() => onDownload(model.id)}>
+        <Button variant="primary" disabled={disabled || busy} onClick={() => download(model.id)}>
           <Download aria-hidden="true" className="size-4" />
           {busy ? "Starting the download…" : `Download model (${formatMegabytes(model.sizeBytes)})`}
         </Button>
         {showSmaller ? (
-          <Button disabled={disabled || busy} onClick={() => onDownload(SMALLER_DOWNLOAD.id)}>
+          <Button disabled={disabled || busy} onClick={() => download(SMALLER_DOWNLOAD.id)}>
             Smaller download ({formatMegabytes(SMALLER_DOWNLOAD.sizeBytes)})
           </Button>
         ) : null}

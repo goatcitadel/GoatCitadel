@@ -156,6 +156,8 @@ export interface ApprovalLifecycleHost {
 
   // ── config ─────────────────────────────────────────────────────────
   readonly shellExplainerPolicy: ShellExplainerPolicyConfig;
+  /** The setting as it is now; it can change while an approval waits. */
+  readonly shellCommandsInChatOn: () => Promise<boolean>;
 
   // ── realtime ───────────────────────────────────────────────────────
   publishRealtime(
@@ -1567,6 +1569,7 @@ export async function resolveChatToolApproval(
   let grant: ToolGrantRecord | undefined;
   let grantError: string | undefined;
   const policyEngine = host.policyEngine;
+  const publishGrantEvent = (event: Record<string, unknown>) => host.publishRealtime("system", "tools", event);
   // Outside-root writes open at most one server-offered folder (or run once);
   // they never get the unconstrained session or workspace grant below.
   const outsideRootWrite = await resolveOutsideRootWriteApprovalChoice(policyEngine, {
@@ -1608,24 +1611,20 @@ export async function resolveChatToolApproval(
     ({ grant, grantError } = await allowance.finish());
   } else if (remembered) {
     // Only the canonical winning decision reaches this point, so only it can be remembered.
-    ({ grant, grantError } = await mintRememberedApproval(host, remembered));
+    ({ grant, grantError } = await mintRememberedApproval(host, remembered, publishGrantEvent));
   }
   if (outsideRootWrite && options?.writeGrant && decision === "approve" && allowScope !== "once") {
     try {
-      const folderGrant = await mintChatApprovalFolderGrant(
-        policyEngine,
-        (event) => host.publishRealtime("system", "tools", event),
-        {
-          approvalId,
-          choice: options.writeGrant,
-          scope: allowScope === "workspace" ? "workspace" : "session",
-          scopeRef:
-            allowScope === "workspace"
-              ? await resolveChatApprovalWorkspaceScopeRef(host, resolution.approval, sessionId)
-              : sessionId,
-          createdBy: resolvedBy,
-        },
-      );
+      const folderGrant = await mintChatApprovalFolderGrant(policyEngine, publishGrantEvent, {
+        approvalId,
+        choice: options.writeGrant,
+        scope: allowScope === "workspace" ? "workspace" : "session",
+        scopeRef:
+          allowScope === "workspace"
+            ? await resolveChatApprovalWorkspaceScopeRef(host, resolution.approval, sessionId)
+            : sessionId,
+        createdBy: resolvedBy,
+      });
       grant = folderGrant.grant;
       grantError = folderGrant.grantError;
     } catch (error) {

@@ -1229,7 +1229,7 @@ async function shellExecBackground(
     });
     child.once("error", reject);
     const pid = child.pid;
-    captureBackgroundOutput(child, { command, sessionId: request.sessionId });
+    const outputId = captureBackgroundOutput(child, { command, sessionId: request.sessionId });
     // Reading its output must not keep the Gateway running, as the child itself does not.
     for (const stream of [child.stdout, child.stderr]) (stream as Socket).unref?.();
     registerBackgroundProcess(child, command, cwd, { sessionId: request.sessionId, turnId: request.turnId });
@@ -1260,6 +1260,7 @@ async function shellExecBackground(
           executable: parsed.file,
           argv: parsed.args,
           pid: child.pid,
+          ...(outputId ? { outputId } : {}),
           detached: true,
           started: true,
           envScrubbed: true,
@@ -1272,14 +1273,25 @@ async function shellExecBackground(
 }
 
 function shellBackgroundOutput(request: ToolInvokeRequest) {
-  const pid = request.args.pid;
-  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1) {
-    throw new Error("shell.background_output requires the pid shell.exec_background returned.");
+  const { outputId, pid } = request.args;
+  const byId = typeof outputId === "string" && outputId.trim() ? outputId.trim() : undefined;
+  const byPid = typeof pid === "number" && Number.isSafeInteger(pid) && pid > 0 ? pid : undefined;
+  const wanted = byId ?? byPid;
+  if (wanted === undefined) {
+    throw new Error("shell.background_output requires the outputId shell.exec_background returned.");
   }
-  const snapshot = readBackgroundOutput(request.sessionId, pid);
+  const snapshot = readBackgroundOutput(request.sessionId, wanted);
+  if (snapshot && "sharedPid" in snapshot) {
+    const choices = snapshot.sharedPid.map(
+      (entry) => `${entry.outputId} (${scrubSensitiveOutput(entry.command)}, started ${entry.startedAt})`,
+    );
+    throw new Error(
+      `More than one background command of this chat had pid ${wanted}. Pass the outputId instead: ${choices.join("; ")}.`,
+    );
+  }
   if (!snapshot) {
     throw new Error(
-      `No background command with pid ${pid} is recorded for this chat. Output is kept until GoatCitadel restarts, and only for the ${BACKGROUND_OUTPUT_FINISHED_LIMIT} commands that finished last.`,
+      `No background command with ${byId ? "outputId" : "pid"} ${wanted} is recorded for this chat. Output is kept until GoatCitadel restarts, and only for the ${BACKGROUND_OUTPUT_FINISHED_LIMIT} commands that finished last.`,
     );
   }
   const redactedStdout = scrubCapturedShellOutput(snapshot.stdout);

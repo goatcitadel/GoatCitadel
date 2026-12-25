@@ -63,6 +63,12 @@ export function FirstRunModelDownload({
   });
   const { mutate, reset } = download;
   const started = useRef(false);
+  const area = useRef<HTMLDivElement>(null);
+  // The pressed button goes away, so keyboard focus moves to the area that says what happens next.
+  const startFromButton = () => {
+    area.current?.focus();
+    mutate();
+  };
   useEffect(() => {
     if (!active || !start || started.current) return;
     started.current = true;
@@ -128,7 +134,7 @@ export function FirstRunModelDownload({
             <Button
               size="sm"
               disabled={checksAgain && status.isFetching}
-              onClick={() => (checksAgain ? void status.refetch() : mutate())}
+              onClick={() => (checksAgain ? void status.refetch() : startFromButton())}
             >
               Try again
             </Button>
@@ -162,7 +168,7 @@ export function FirstRunModelDownload({
         return (
           <div className="flex flex-wrap items-center gap-2 text-sm text-fg-secondary">
             <span>Finding memories by meaning needs its model. {WORDS_UNTIL_THEN}</span>
-            <Button size="sm" onClick={() => mutate()}>
+            <Button size="sm" onClick={startFromButton}>
               Download model ({formatMegabytes(DEFAULT_DOWNLOAD.sizeBytes)})
             </Button>
             {stale}
@@ -174,7 +180,7 @@ export function FirstRunModelDownload({
   };
   const state = download.isPending ? null : renderState();
   return (
-    <div className={outcome || state ? undefined : "sr-only"}>
+    <div ref={area} tabIndex={-1} className={outcome || state ? undefined : "sr-only"}>
       <div role="status" className="text-sm text-fg-secondary">
         {outcome}
       </div>
