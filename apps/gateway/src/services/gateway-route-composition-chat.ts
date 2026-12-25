@@ -1,3 +1,4 @@
+import { composeBackgroundHelperRoutes } from "./chat-background-helpers-service.js";
 import { composePlanLimitRetryRoutes } from "./chat-plan-limit-retry-service.js";
 import { composeChatArtifactRenderDependencies } from "./gateway-route-composition-artifact-renders.js";
 import { composeContextUsageRoutes } from "./chat-context-usage-service.js";
@@ -531,7 +532,7 @@ export function composeChatRouteDependencies(
     runChatDelegation: (sessionId, input) => gateway.runChatDelegation(sessionId, input),
     runChatDelegationStream: (sessionId, input, options) => gateway.runChatDelegationStream(sessionId, input, options),
     suggestChatDelegation: (sessionId, input) => gateway.suggestChatDelegation(sessionId, input),
-    stopChatFanout: (sessionId, invocationId) => gateway.stopChatFanout(sessionId, invocationId),
+    ...composeBackgroundHelperRoutes(gateway.chatBackgroundHelpers),
   };
   const chatTools: GatewayRouteServiceDependencies["chatTools"] = {
     getChatToolArtifactContent: (artifactId, options) =>

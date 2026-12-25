@@ -461,6 +461,7 @@ it("lists a remembered command with its folder and ends it after a review", asyn
   await vi.waitFor(() => expect(rememberedRows()).toHaveLength(0));
   expect(api.revokeToolGrant.mock.calls[0]?.[0]).toBe("grant-command");
   expect(view!.root.findAllByProps({ role: "alert" })).toHaveLength(0);
+  expect(JSON.stringify(view!.toJSON())).toContain("Tool grant revoked.");
 });
 it("says beside the command when ending it could not be confirmed", async () => {
   const other = {

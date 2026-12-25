@@ -27,11 +27,14 @@ export interface SubagentFanoutSubtask {
   resultSchema?: ChatDelegationResultSchema;
 }
 
-export type SubagentFanoutParseResult = { ok: true; subtasks: SubagentFanoutSubtask[] } | { ok: false; error: string };
+export type SubagentFanoutParseResult =
+  | { ok: true; subtasks: SubagentFanoutSubtask[]; background?: true }
+  | { ok: false; error: string };
 
 /** The runtime injects server-owned parent/tool identities from ToolInvokeRequest. */
 export type SubagentFanoutExecutor = (input: {
   subtasks: SubagentFanoutSubtask[];
+  background?: boolean;
   toolRunId?: string;
   parentRunId?: string;
 }) => Promise<Record<string, unknown>>;
@@ -60,6 +63,9 @@ function truncateWithLimit(value: string, limit: number): string {
 
 export function parseSubagentFanoutSubtasks(args: Record<string, unknown>): SubagentFanoutParseResult {
   const raw = args.subtasks;
+  if (args.background !== undefined && typeof args.background !== "boolean") {
+    return { ok: false, error: `${SUBAGENT_FANOUT_TOOL_NAME} background must be true or false.` };
+  }
   if (!Array.isArray(raw) || raw.length === 0) {
     return {
       ok: false,
@@ -99,7 +105,7 @@ export function parseSubagentFanoutSubtasks(args: Record<string, unknown>): Suba
       ...(resultSchema ? { resultSchema } : {}),
     });
   }
-  return { ok: true, subtasks };
+  return { ok: true, subtasks, ...(args.background === true ? { background: true as const } : {}) };
 }
 
 /**
@@ -157,6 +163,7 @@ export class SubagentFanoutRuntime {
     }
     return await entry.executor({
       subtasks: parsed.subtasks,
+      ...(parsed.background ? { background: true } : {}),
       toolRunId: request.toolRunId,
       parentRunId: request.runId,
     });
@@ -173,13 +180,14 @@ export function createSubagentFanoutExecutor(
   prepared: PreparedAgentChatTurn,
   options: SubagentFanoutExecutorOptions,
 ): SubagentFanoutExecutor {
-  return async ({ subtasks, toolRunId, parentRunId }) => {
+  return async ({ subtasks, background, toolRunId, parentRunId }) => {
     if (!options.durableFanout) {
       throw new Error("Durable Chat fan-out is not configured; automatic fan-out fails closed.");
     }
     return await options.durableFanout.execute({
       prepared,
       subtasks,
+      ...(background ? { background } : {}),
       toolRunId,
       parentRunId,
       signal: options.signal,

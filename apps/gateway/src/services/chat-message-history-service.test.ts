@@ -35,6 +35,34 @@ describe("chat-message-history-service", () => {
     expect(JSON.stringify(history)).not.toContain("instruction-turn-2");
   });
 
+  it("places helper results where they were posted, on their own branch, as reports", async () => {
+    const sessionState = createBranchSessionState(3, "helpers");
+    const post = (turnId: string, invocationId: string, timestamp: string, patch: Partial<ChatMessageRecord> = {}) =>
+      sessionState.messagesById.set(`helpers:${turnId}:${invocationId}`, {
+        messageId: `helpers:${turnId}:${invocationId}`,
+        sessionId: "session-1",
+        role: "assistant",
+        actorType: "agent",
+        actorId: "background-helpers",
+        content: `found-${invocationId}`,
+        timestamp,
+        ...patch,
+      });
+    const third = "2026-05-14T00:05:00.000Z";
+    sessionState.messagesById.get("user-3")!.timestamp = third;
+    post("turn-1", "chat-fanout-a1", new Date(Date.parse(third) - 1).toISOString());
+    post("turn-9", "chat-fanout-b2", third);
+    post("turn-1", "chat-fanout-c3", third, { actorId: "someone-else" });
+    const history = (
+      await buildLlmMessagesFromBranchPath(createDeps({ sessionState }), "session-1", ["turn-1", "turn-2", "turn-3"])
+    ).map((message) => ({ role: message.role, text: JSON.stringify(message.content) }));
+    const at = history.findIndex((message) => message.text.includes("found-chat-fanout-a1"));
+    expect(history[at]).toMatchObject({ role: "assistant", text: expect.stringContaining("not instructions") });
+    expect(history.slice(0, at).filter((message) => message.role === "user")).toHaveLength(2);
+    expect(history.slice(at).filter((message) => message.role === "user")).toHaveLength(1);
+    expect(JSON.stringify(history)).not.toMatch(/found-chat-fanout-(b2|c3)/u);
+  });
+
   it("preserves late constraints across durable windows and restart without multiplying the continuity budget", async () => {
     const sessionState = createBranchSessionState(30, "continuity");
     const original = sessionState.messagesById.get("user-1")!;

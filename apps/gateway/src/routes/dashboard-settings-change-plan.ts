@@ -5,6 +5,7 @@ import {
   SemanticValidationError,
   ValidationError,
   checkPublicWebAddress,
+  firstRunMemorySearchChoice,
   readErrandApprovalSessionId,
   type ChangePlanRequest,
 } from "@goatcitadel/contracts";
@@ -117,6 +118,9 @@ export function assertGovernedOnlySettingsReachPlan(
 
 export function settingsChangePlanRequest(input: SettingsChangePlanInput): ChangePlanRequest | null {
   const mutationKeys = Object.keys(input).filter((key) => key !== "expectedRevision");
+  if (mutationKeys.length === 2 && input.features && input.memory) {
+    return firstRunFeaturesRequest(input.features, input.memory);
+  }
   if (mutationKeys.length !== 1) return null;
   switch (mutationKeys[0]) {
     case "toolApprovalMode":
@@ -309,20 +313,15 @@ export function settingsChangePlanRequest(input: SettingsChangePlanInput): Chang
         ? { kind: "runtime_configuration", change: { operation: "feature_preference_review", ...input.featureReview } }
         : null;
     case "features": {
-      const entries = Object.entries(input.features ?? {}).filter(
-        (entry): entry is [string, boolean] => typeof entry[1] === "boolean",
-      );
-      if (entries.length === 0 || entries.length > FEATURE_FLAGS_PLAN_MAX) return null;
-      if (entries.some(([flag]) => !(CHANGE_PLAN_RUNTIME_FEATURE_FLAGS as readonly string[]).includes(flag))) {
-        return null;
-      }
+      const entries = plannedFeatureEntries(input.features ?? {});
+      if (!entries) return null;
       // Several switches saved together, as first run does, become one plan and one approval.
       if (entries.length > 1) {
         return {
           kind: "runtime_configuration",
           change: {
             operation: "feature_flags",
-            flags: Object.fromEntries(entries) as Partial<Record<RuntimeFeatureFlag, boolean>>,
+            flags: Object.fromEntries(entries),
           },
         };
       }
@@ -331,7 +330,7 @@ export function settingsChangePlanRequest(input: SettingsChangePlanInput): Chang
         kind: "runtime_configuration",
         change: {
           operation: "feature_flag",
-          flag: flag as RuntimeFeatureFlag,
+          flag,
           enabled,
         },
       };
@@ -339,4 +338,32 @@ export function settingsChangePlanRequest(input: SettingsChangePlanInput): Chang
     default:
       return null;
   }
+}
+
+/** The switches one plan may carry, or null when there are none, too many, or one is not switchable here. */
+function plannedFeatureEntries(
+  features: Readonly<Record<string, boolean | undefined>>,
+): [RuntimeFeatureFlag, boolean][] | null {
+  const entries = Object.entries(features).filter(
+    (entry): entry is [RuntimeFeatureFlag, boolean] => typeof entry[1] === "boolean",
+  );
+  if (entries.length === 0 || entries.length > FEATURE_FLAGS_PLAN_MAX) return null;
+  return entries.every(([flag]) => (CHANGE_PLAN_RUNTIME_FEATURE_FLAGS as readonly string[]).includes(flag))
+    ? entries
+    : null;
+}
+
+/** First run saves its features and its memory search choice under one approval. Any other mix makes no plan. */
+function firstRunFeaturesRequest(
+  features: NonNullable<SettingsChangePlanInput["features"]>,
+  memory: NonNullable<SettingsChangePlanInput["memory"]>,
+): ChangePlanRequest | null {
+  const { embeddings, ...otherMemory } = memory;
+  const entries = plannedFeatureEntries(features);
+  const memorySearch = embeddings ? firstRunMemorySearchChoice(embeddings) : undefined;
+  if (!entries || !memorySearch || Object.keys(otherMemory).length > 0) return null;
+  return {
+    kind: "runtime_configuration",
+    change: { operation: "feature_flags", flags: Object.fromEntries(entries), memorySearch },
+  };
 }

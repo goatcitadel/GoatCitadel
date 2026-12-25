@@ -1,3 +1,4 @@
+import type { ChatBackgroundHelpersService } from "./chat-background-helpers-service.js";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { ToolPolicyEngine } from "@goatcitadel/policy-engine";
 import type { MeshService } from "@goatcitadel/mesh-core";
@@ -278,7 +279,7 @@ export interface GatewayRouteCompositionPort {
   respondToExistingChatMessage: RouteDependencyMethod<"integrationWebhooks", "respondToExistingChatMessage">;
   runChatDelegation: RouteDependencyMethod<"chatDelegate", "runChatDelegation">;
   runChatDelegationStream: RouteDependencyMethod<"chatDelegate", "runChatDelegationStream">;
-  stopChatFanout: RouteDependencyMethod<"chatDelegate", "stopChatFanout">;
+  chatBackgroundHelpers: Pick<ChatBackgroundHelpersService, "list" | "stop" | "stopGroup">;
   runChatResearch: RouteDependencyMethod<"chatSupport", "research">["runChatResearch"];
   runDatabaseCutover: RouteDependencyMethod<"authAdmin", "runDatabaseCutover">;
   runOrchestrationPlan: RouteDependencyMethod<"orchestration", "runOrchestrationPlan">;
@@ -521,7 +522,7 @@ export function createGatewayRouteCompositionPort(
     respondToExistingChatMessage: gateway.respondToExistingChatMessage.bind(gateway),
     runChatDelegation: gateway.runChatDelegation.bind(gateway),
     runChatDelegationStream: gateway.runChatDelegationStream.bind(gateway),
-    stopChatFanout: gateway.stopChatFanout.bind(gateway),
+    chatBackgroundHelpers: gateway.chatBackgroundHelpers,
     runChatResearch: gateway.runChatResearch.bind(gateway),
     runDatabaseCutover: gateway.runDatabaseCutover.bind(gateway),
     runOrchestrationPlan: gateway.runOrchestrationPlan.bind(gateway),

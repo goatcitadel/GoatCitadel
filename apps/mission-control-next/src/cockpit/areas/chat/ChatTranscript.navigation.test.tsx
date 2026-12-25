@@ -11,6 +11,13 @@ import { ChatTranscript } from "./ChatTranscript";
 import { ChatTurnRail, TURN_RAIL_WINDOW } from "./ChatTurnRail";
 
 vi.mock("./ChatLearnedFactNotice", () => ({ ChatLearnedFactNotices: () => null }));
+vi.mock("./ChatHelpersCard", () => ({
+  ChatHelpersCard: (props: { sessionId: string; invocationId: string }) => (
+    <p>
+      helpers of {props.sessionId} {props.invocationId}
+    </p>
+  ),
+}));
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/approvals")>()),
@@ -95,6 +102,37 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   client.clear();
+});
+
+describe("background helpers", () => {
+  const starter = (turnId: string, isSelectedPath: boolean) =>
+    ({
+      ...turn(turnId),
+      toolRuns: [
+        { toolName: "agent.fanout", sessionId: "session-1", result: { status: "started", fanoutInvocationId: "f-1" } },
+      ],
+      branch: { isSelectedPath },
+    }) as unknown as ChatThreadTurnRecord;
+
+  it("keeps helpers of a reply on another branch in reach", async () => {
+    await render(<ChatTranscript props={props([starter("old", false), turn("new")])} />);
+    await vi.waitFor(() => expect(container.textContent).toContain("helpers of session-1 f-1"));
+  });
+
+  it("shows findings only on the branch that asked for them", async () => {
+    const view = props([starter("old", false), turn("new")]);
+    view.thread!.systemNotices = [
+      {
+        kind: "helpers_finished",
+        noticeId: "helpers:old:f-1",
+        turnId: "old",
+        message: { content: "**Helpers finished · 1 of 1**\n\nFound it", timestamp: "2026-12-24T10:00:00.000Z" },
+      } as never,
+    ];
+    await render(<ChatTranscript props={view} />);
+    expect(container.textContent).not.toContain("Found it");
+    expect(container.textContent).not.toContain("helpers of");
+  });
 });
 
 describe("failure cards", () => {

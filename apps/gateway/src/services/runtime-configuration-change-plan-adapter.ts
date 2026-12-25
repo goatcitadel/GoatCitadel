@@ -3,6 +3,7 @@ import {
   SHIPPED_FEATURE_CONTROLS,
   checkPublicWebAddress,
   ConflictError,
+  firstRunMemorySearchConfig,
   SemanticValidationError,
   ValidationError,
   type ChangePlanRecord,
@@ -48,6 +49,7 @@ import {
 import type { LlamaCppRuntimeStatus } from "@goatcitadel/contracts";
 import {
   assertMemoryEmbeddingsPlanOrigin,
+  describeFirstRunMemorySearch,
   describeMemoryEmbeddingsChange,
   matchesMemoryEmbeddingsChange,
 } from "./memory-embeddings-runtime.js";
@@ -391,6 +393,14 @@ export class RuntimeConfigurationChangePlanAdapter implements EvolutionControlPl
       assertMemoryEmbeddingsPlanOrigin(context, request.change.config, settings.networkAllowlist);
       return;
     }
+    if (request.change.operation === "feature_flags" && request.change.memorySearch) {
+      assertMemoryEmbeddingsPlanOrigin(
+        context,
+        firstRunMemorySearchConfig(request.change.memorySearch),
+        settings.networkAllowlist,
+      );
+      return;
+    }
     if (request.change.operation === "llama_cpp_setup") {
       await validateLlamaSetup(this.deps, request.change, workspaceId);
       return;
@@ -516,7 +526,12 @@ function settingsPatch(request: ChangePlanRuntimeConfigurationRequest): Omit<Upd
         },
       };
     case "feature_flags":
-      return { features: { ...request.change.flags } };
+      return {
+        features: { ...request.change.flags },
+        ...(request.change.memorySearch
+          ? { memory: { embeddings: firstRunMemorySearchConfig(request.change.memorySearch) } }
+          : {}),
+      };
   }
 }
 
@@ -591,8 +606,15 @@ function matches(request: ChangePlanRuntimeConfigurationRequest, settings: Runti
       });
     }
     case "feature_flags":
-      return Object.entries(request.change.flags).every(
-        ([flag, enabled]) => settings.features[flag as keyof RuntimeSettings["features"]] === enabled,
+      return (
+        Object.entries(request.change.flags).every(
+          ([flag, enabled]) => settings.features[flag as keyof RuntimeSettings["features"]] === enabled,
+        ) &&
+        (!request.change.memorySearch ||
+          matchesMemoryEmbeddingsChange(
+            settings.memory.embeddings,
+            firstRunMemorySearchConfig(request.change.memorySearch),
+          ))
       );
   }
 }
@@ -810,16 +832,21 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
       };
     }
     case "feature_flags": {
-      const description = Object.entries(request.change.flags)
-        .map(([flag, enabled]) => `${featureFlagName(flag)}: ${enabled ? "on" : "off"}`)
-        .join("; ");
       const { flags } = request.change;
-      const count = Object.keys(flags).length;
+      const memorySearch = describeFirstRunMemorySearch(request.change.memorySearch);
+      const names = [
+        ...Object.entries(flags).map(([flag, enabled]) => `${featureFlagName(flag)}: ${enabled ? "on" : "off"}`),
+        ...memorySearch.names,
+      ];
+      const description = names.join("; ");
+      const count = names.length;
       return {
         title: `Change ${count} ${count === 1 ? "feature" : "features"}`,
         summary: description,
         completedSummary: `Features saved: ${description}`,
-        impact: "These features change together. Your approval rule, tool permissions and memory settings still apply.",
+        impact: request.change.memorySearch
+          ? `These features change together. Your approval rule and tool permissions still apply.${memorySearch.impact}`
+          : "These features change together. Your approval rule, tool permissions and memory settings still apply.",
         risk: DANGER_FEATURE_FLAGS.some((flag) => flags[flag]) ? ("danger" as const) : ("caution" as const),
       };
     }

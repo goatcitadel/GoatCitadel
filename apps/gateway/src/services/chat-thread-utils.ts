@@ -29,15 +29,6 @@ export function buildChatThreadResponse(input: {
   systemNotices?: ChatThreadSystemNoticeRecord[];
   systemNoticeHiddenCount?: number;
 }): ChatThreadResponse {
-  const orderedSystemNotices = [...(input.systemNotices ?? [])].sort((left, right) => {
-    const timestampOrder = toTimestampMs(left.message.timestamp) - toTimestampMs(right.message.timestamp);
-    return timestampOrder || left.noticeId.localeCompare(right.noticeId);
-  });
-  const locallyHiddenSystemNoticeCount = Math.max(0, orderedSystemNotices.length - CHAT_THREAD_SYSTEM_NOTICE_LIMIT);
-  const systemNotices = locallyHiddenSystemNoticeCount
-    ? orderedSystemNotices.slice(locallyHiddenSystemNoticeCount)
-    : orderedSystemNotices;
-  const systemNoticeHiddenCount = Math.max(0, input.systemNoticeHiddenCount ?? 0) + locallyHiddenSystemNoticeCount;
   const nodes = input.turns
     .filter((item): item is ThreadNode => Boolean(item.userMessage))
     .map((item) => ({
@@ -58,8 +49,7 @@ export function buildChatThreadResponse(input: {
       activeLeafTurnId: undefined,
       selectedTurnId: undefined,
       turns: [],
-      systemNotices,
-      systemNoticeHiddenCount,
+      ...boundSystemNotices(input, []),
     };
   }
 
@@ -75,8 +65,7 @@ export function buildChatThreadResponse(input: {
       activeLeafTurnId: undefined,
       selectedTurnId: undefined,
       turns: [],
-      systemNotices,
-      systemNoticeHiddenCount,
+      ...boundSystemNotices(input, []),
     };
   }
 
@@ -146,8 +135,31 @@ export function buildChatThreadResponse(input: {
     selectedTurnId: validActiveLeafTurnId,
     turns,
     ...(hasCanvasWidgets ? { hasCanvasWidgets: true } : {}),
-    systemNotices,
-    systemNoticeHiddenCount,
+    ...boundSystemNotices(input, selectedPathTurnIds),
+  };
+}
+
+/**
+ * What helpers found is shown nowhere else, so the limit leaves it alone. Chat shows it only on the branch of the turn
+ * that started them, so other branches' findings are left out.
+ */
+function boundSystemNotices(
+  input: { systemNotices?: ChatThreadSystemNoticeRecord[]; systemNoticeHiddenCount?: number },
+  branchTurnIds: string[],
+): Pick<ChatThreadResponse, "systemNotices" | "systemNoticeHiddenCount"> {
+  const branch = new Set(branchTurnIds);
+  const ordered = (input.systemNotices ?? [])
+    .filter((notice) => notice.kind !== "helpers_finished" || branch.has(notice.turnId))
+    .sort((left, right) => {
+      const timestampOrder = toTimestampMs(left.message.timestamp) - toTimestampMs(right.message.timestamp);
+      return timestampOrder || left.noticeId.localeCompare(right.noticeId);
+    });
+  const limited = ordered.filter((notice) => notice.kind !== "helpers_finished");
+  const hiddenCount = Math.max(0, limited.length - CHAT_THREAD_SYSTEM_NOTICE_LIMIT);
+  const hidden = new Set(limited.slice(0, hiddenCount));
+  return {
+    systemNotices: ordered.filter((notice) => !hidden.has(notice)),
+    systemNoticeHiddenCount: Math.max(0, input.systemNoticeHiddenCount ?? 0) + hiddenCount,
   };
 }
 

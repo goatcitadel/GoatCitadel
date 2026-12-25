@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- Chat API helpers intentionally centralize chat surface transport contracts and request wiring. */
 import type {
+  ChatHelpersResponse,
   ChatAttachmentPreviewResponse,
   ChatArtifactCritiqueResponse,
   ChatArtifactRenderResponse,
@@ -484,6 +485,23 @@ export interface ChatFanoutStopResponse {
 export async function stopChatFanout(sessionId: string, invocationId: string): Promise<ChatFanoutStopResponse> {
   return request<ChatFanoutStopResponse>(
     `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/fanouts/${encodeURIComponent(invocationId)}/stop`,
+    { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+/** The background helpers of this chat whose findings are not posted yet. */
+export async function fetchChatHelpers(sessionId: string): Promise<ChatHelpersResponse> {
+  return request<ChatHelpersResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/helpers`);
+}
+
+/** Stops one background helper; the others in its group go on. */
+export async function stopChatHelper(
+  sessionId: string,
+  invocationId: string,
+  index: number,
+): Promise<ChatHelpersResponse> {
+  return request<ChatHelpersResponse>(
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/fanouts/${encodeURIComponent(invocationId)}/helpers/${index}/stop`,
     { method: "POST", body: JSON.stringify({}) },
   );
 }

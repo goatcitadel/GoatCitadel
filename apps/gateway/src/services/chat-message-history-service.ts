@@ -10,6 +10,7 @@ import {
 } from "./chat-compaction-branch.js";
 import { COMPACTION_REQUEST_DIMENSION_HASH } from "./chat-compaction-request.js";
 import { resolveCompactionThresholds } from "./chat-compaction-thresholds.js";
+import { normalizeMessagePart } from "./chat-message-part.js";
 import { resolveExactFirstProviderUsage, buildLegacyCompactionDimension } from "./chat-compaction-provider-evidence.js";
 import { createHash } from "node:crypto";
 import {
@@ -916,45 +917,6 @@ function isStructuredConversationSummary(summary: string): boolean {
 
 function arraysEqual(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
-}
-
-function normalizeMessagePart(input: unknown): ChatInputPart | undefined {
-  if (!input || typeof input !== "object") {
-    return undefined;
-  }
-  const value = input as Record<string, unknown>;
-  const type = typeof value.type === "string" ? value.type : undefined;
-  if (!type) {
-    return undefined;
-  }
-  if (type === "text") {
-    const text = typeof value.text === "string" ? value.text : undefined;
-    return text !== undefined ? { type: "text", text } : undefined;
-  }
-  if (type === "image_ref") {
-    const attachmentId = typeof value.attachmentId === "string" ? value.attachmentId : undefined;
-    if (!attachmentId) {
-      return undefined;
-    }
-    return {
-      type,
-      attachmentId,
-      mimeType: typeof value.mimeType === "string" ? value.mimeType : undefined,
-      detail: value.detail === "low" || value.detail === "high" || value.detail === "auto" ? value.detail : undefined,
-    };
-  }
-  if (type === "audio_ref" || type === "video_ref" || type === "file_ref") {
-    const attachmentId = typeof value.attachmentId === "string" ? value.attachmentId : undefined;
-    if (!attachmentId) {
-      return undefined;
-    }
-    return {
-      type,
-      attachmentId,
-      mimeType: typeof value.mimeType === "string" ? value.mimeType : undefined,
-    };
-  }
-  return undefined;
 }
 
 function inferModelVisionSupport(model: string): boolean {

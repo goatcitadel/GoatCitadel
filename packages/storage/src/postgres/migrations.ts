@@ -5,9 +5,10 @@ import {
 } from "../chat-stream-sequence-schema.js";
 import { POSTGRES_SCHEMA_CONVERGENCE_V229_SQL } from "./schema-convergence-v229.js";
 import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "../chat-approval-mode-schema.js";
+import { CHAT_BACKGROUND_HELPER_POSTGRES_SQL } from "../chat-background-helper-schema.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
 import { MEMORY_CLAIMS_POSTGRES_SQL } from "../memory-claims-schema.js";
-import { MEMORY_RECALL_POSTGRES_SQL } from "../memory-recall-schema.js";
+import { MEMORY_RECALL_POSTGRES_SQL, MEMORY_RECALL_WORD_FORMS_POSTGRES_SQL } from "../memory-recall-schema.js";
 import { BACKGROUND_LEARNING_QUEUE_INDEXES_SQL } from "../background-learning-schema.js";
 import { IMPROVEMENT_WATCH_EVIDENCE_POSTGRES_SQL } from "../improvement-watch-schema.js";
 import { PROMPT_PACK_WATCH_BINDINGS_POSTGRES_SQL } from "../prompt-pack-watch-schema.js";
@@ -15576,6 +15577,18 @@ ALTER TABLE governed_lifecycle_events
     name: "commitment_settled_delete",
     sql: COMMITMENT_SETTLED_DELETE_POSTGRES_SQL,
     integritySha256: "2939edb8636d3187a085683eee2a21ed50883c710fb01fd8d19f89a3dd9a3788",
+  },
+  {
+    version: 250,
+    name: "memory_recall_word_forms",
+    sql: MEMORY_RECALL_WORD_FORMS_POSTGRES_SQL,
+    integritySha256: "6cd490efa42002bcd5885e26a8ea2d1580ed7572c2ecb29afccf67ca4b8011da",
+  },
+  {
+    version: 251,
+    name: "chat_background_helpers",
+    sql: CHAT_BACKGROUND_HELPER_POSTGRES_SQL,
+    integritySha256: "035b4643b46cf09ecb04787ca31049b5c87d25c8e21791b9c122c1c877923287",
   },
 ];
 

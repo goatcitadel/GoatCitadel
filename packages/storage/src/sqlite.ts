@@ -2,7 +2,7 @@ import { CHAT_ARTIFACT_RENDER_RECEIPTS_SQLITE_SQL } from "./chat-artifact-render
 import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "./chat-approval-mode-schema.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "./managed-project-file-schema.js";
 import { upgradeMemoryClaimsSchema } from "./memory-claims-schema.js";
-import { upgradeMemoryRecallSchema } from "./memory-recall-schema.js";
+import { upgradeMemoryRecallSchema, upgradeMemoryRecallWordForms } from "./memory-recall-schema.js";
 import { upgradeBackgroundLearningQueueIndexes } from "./background-learning-schema.js";
 import { upgradeImprovementWatchEvidence } from "./improvement-watch-schema.js";
 import { upgradePromptPackWatchBindings } from "./prompt-pack-watch-schema.js";
@@ -52,6 +52,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { backup, DatabaseSync } from "node:sqlite";
+import { createChatBackgroundHelperSchema } from "./chat-background-helper-schema.js";
 import { canonicalJsonString, clampInt } from "@goatcitadel/contracts";
 import {
   assertSynchronousTransactionResult,
@@ -7638,6 +7639,8 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
         },
       },
       { version: 295, name: "commitment_settled_delete", up: allowSettledCommitmentDeleteSqlite },
+      { version: 296, name: "memory_recall_word_forms", up: upgradeMemoryRecallWordForms },
+      { version: 297, name: "chat_background_helpers", up: createChatBackgroundHelperSchema },
     ],
   },
 ];

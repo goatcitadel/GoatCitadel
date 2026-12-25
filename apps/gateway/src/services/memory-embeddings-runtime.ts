@@ -1,12 +1,16 @@
 import {
+  DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   IDLE_MEMORY_EMBEDDINGS_REINDEX,
   MEMORY_EMBEDDINGS_LOCAL_URL_LOOPBACK_ONLY,
   MEMORY_EMBEDDINGS_REMOTE_OPT_IN_REQUIRED,
+  MEMORY_EMBEDDING_MODEL_DOWNLOADS,
   SemanticValidationError,
   ValidationError,
   isLoopbackEmbeddingsUrl,
+  firstRunMemorySearchChoice,
   isMemoryEmbeddingsConfig,
   memoryEmbeddingsAllowlistRequired,
+  type FirstRunMemorySearchChoice,
   type LlamaCppEmbeddingConfig,
   type MemoryEmbeddingsConfig,
   type MemoryEmbeddingsFallbackReason,
@@ -536,6 +540,25 @@ export function matchesMemoryEmbeddingsChange(
   return [...keys].every((key) => left[key] === right[key]);
 }
 
+/** What first run's memory search choice adds to its features plan; nothing when the plan has no such choice. */
+export function describeFirstRunMemorySearch(
+  choice: FirstRunMemorySearchChoice | undefined,
+  env: NodeJS.ProcessEnv = process.env,
+): { readonly names: readonly string[]; readonly impact: string } {
+  if (!choice) return { names: [], impact: "" };
+  const overridden = hasEmbeddingEnvironment(env) ? ENVIRONMENT_OVERRIDE_NOTE : "";
+  const impact =
+    choice === "local"
+      ? ` Finding memories by meaning downloads a ${FIRST_RUN_MODEL_MEGABYTES} MB model that runs here; memory text stays on this computer.`
+      : " Memory search matches words.";
+  return { names: [`Find memories by meaning: ${choice === "local" ? "on" : "off"}`], impact: impact + overridden };
+}
+
+const FIRST_RUN_MODEL_MEGABYTES = Math.round(
+  (MEMORY_EMBEDDING_MODEL_DOWNLOADS.find((model) => model.id === DEFAULT_MEMORY_EMBEDDING_MODEL_ID)?.sizeBytes ?? 0) /
+    1_000_000,
+);
+
 const ENVIRONMENT_OVERRIDE_NOTE =
   " GOATCITADEL_EMBEDDINGS_* environment variables override this setting while they are set.";
 
@@ -562,7 +585,7 @@ export function describeMemoryEmbeddingsChange(config: MemoryEmbeddingsConfig, e
         title: "Use local memory embeddings",
         summary: `Search memory by meaning with ${config.model ?? "a local embedding model"} on this computer.`,
         completedSummary: `Saved local memory embeddings.${effective("Memory search uses word match until the local model runs, then meaning.")}`,
-        impact: "Memory text stays on this computer. Until the local model runs, memory search uses word match only.",
+        impact: `Memory text stays on this computer.${firstRunMemorySearchChoice(config) === "local" ? ` The model is a ${FIRST_RUN_MODEL_MEGABYTES} MB download if it isn't here yet.` : ""} Until the local model runs, memory search uses word match only.`,
         risk: "caution" as const,
       };
     case "off":

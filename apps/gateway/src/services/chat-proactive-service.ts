@@ -1,4 +1,5 @@
 /* eslint-disable max-lines */
+import { BACKGROUND_HELPERS_ACTOR_ID } from "./chat-background-helper-message.js";
 import { randomUUID } from "node:crypto";
 import { logger } from "@goatcitadel/gateway-core";
 import { SCHEDULED_TURN_PERMISSION_PROFILE_ID } from "@goatcitadel/contracts";
@@ -155,7 +156,10 @@ export interface ChatProactiveServiceCallbacks {
 
   getSessionIdleSeconds(sessionId: string): Promise<number>;
 
-  listChatMessages(sessionId: string, limit: number): Promise<Array<{ role: string; content: string }>>;
+  listChatMessages(
+    sessionId: string,
+    limit: number,
+  ): Promise<Array<{ role: string; content: string; actorId?: string }>>;
 
   invokeTool(request: ToolInvokeRequest, options?: ToolInvocationRuntimeOptions): Promise<ToolInvokeResult>;
 
@@ -693,7 +697,10 @@ export class ChatProactiveService {
     reasoningSummary: string;
     actions: ProactivePlannedAction[];
   }> {
-    const messages = await this.callbacks.listChatMessages(sessionId, 60);
+    // What background helpers reported is outside content, not something GoatCitadel said it would do.
+    const messages = (await this.callbacks.listChatMessages(sessionId, 60)).filter(
+      (message) => message.actorId !== BACKGROUND_HELPERS_ACTOR_ID,
+    );
     const latestUser = [...messages].reverse().find((message) => message.role === "user");
     if (!latestUser) {
       // Reactive mode requires a human seed (exact legacy behavior). De-novo mode
