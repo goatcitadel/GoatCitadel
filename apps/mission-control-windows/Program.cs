@@ -17,6 +17,8 @@ public static class Program
         var mainInstance = AppInstance.FindOrRegisterForKey("main");
         if (!mainInstance.IsCurrent)
         {
+            // Windows started this copy at sign-in and the app is already open: leave its window where it is.
+            if (StartWithWindows.IsTrayStart(Environment.GetCommandLineArgs())) return;
             var activationArgs = currentInstance.GetActivatedEventArgs();
             mainInstance.RedirectActivationToAsync(activationArgs).AsTask().GetAwaiter().GetResult();
             return;

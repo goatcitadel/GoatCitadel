@@ -8,6 +8,7 @@ import {
 } from "../../../features/native-routes/settings/use-desktop-notifications";
 import { Button } from "../../ui/Button";
 import { DesktopUpdateSettings } from "./DesktopUpdateSettings";
+import { StartWithWindowsSetting } from "./StartWithWindowsSetting";
 import { AttentionNotificationRouting } from "./AttentionNotificationRouting";
 import { THEME_OPTIONS } from "../../app/theme-options";
 
@@ -226,6 +227,7 @@ export function AppearanceSettings() {
       <div className="mt-6 border-t border-line-subtle pt-4">
         <AttentionNotificationRouting workspaceId={prefs.activeWorkspaceId} />
       </div>
+      <StartWithWindowsSetting />
       <div className="mt-6 border-t border-line-subtle pt-4">
         <DesktopUpdateSettings />
       </div>
