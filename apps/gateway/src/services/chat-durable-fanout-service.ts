@@ -442,7 +442,7 @@ export class ChatDurableFanoutService {
       );
     }
 
-    if (isTerminal(invocation.status)) {
+    if (isTerminal(invocation.status) || isStopping(invocation)) {
       return await this.projectResult(invocation);
     }
     let activeInvocation = invocation;
@@ -519,9 +519,17 @@ export class ChatDurableFanoutService {
         cancelled ? "parent_cancelled" : "authority_lost",
       );
       const status = cancelled ? "cancelled" : authorityLost ? "blocked" : "failed";
+      const terminalReason = appendCancellationTruth(message, cancellation);
+      if (activeInvocation.background && cancellation.unresolved) {
+        // As in cancel(): the group stays active, with its reason, until the sweep has stopped every helper.
+        const stopping = await this.ledger.transitionInvocation(activeInvocation.invocationId, {
+          terminalReason: cancelled ? "parent_cancelled" : authorityLost ? "authority_lost" : "start_failed",
+        });
+        return await this.projectResult({ ...stopping, status, terminalReason });
+      }
       activeInvocation = await this.ledger.transitionInvocation(activeInvocation.invocationId, {
         status,
-        terminalReason: appendCancellationTruth(message, cancellation),
+        terminalReason,
       });
       return await this.projectResult(activeInvocation);
     }
@@ -876,8 +884,13 @@ export class ChatDurableFanoutService {
 
   private async projectResult(invocation: ChatFanoutInvocationRecord): Promise<Record<string, unknown>> {
     const steps = invocation.delegationRunId ? await this.ledger.readSteps(invocation.delegationRunId) : [];
-    return projectCanonicalResult(invocation, steps);
+    return projectCanonicalResult(isStopping(invocation) ? { ...invocation, status: "cancelled" } : invocation, steps);
   }
+}
+
+/** A background group still at work that carries a reason was asked to stop, and a helper was missed. */
+function isStopping(invocation: ChatFanoutInvocationRecord): boolean {
+  return Boolean(invocation.background && invocation.terminalReason) && !isTerminal(invocation.status);
 }
 
 class BackgroundHelpersStillRunningError extends ConflictError {

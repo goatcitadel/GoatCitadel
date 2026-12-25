@@ -716,6 +716,33 @@ describe("background helpers", () => {
     expect(f.onBackgroundEnded).toHaveBeenCalledOnce();
   });
 
+  it("keeps a group that failed to start active while a started helper can't be stopped", async () => {
+    const f = liveFixture();
+    const onBackgroundEnded = vi.fn(async () => undefined);
+    Object.assign(f.host, { onBackgroundEnded });
+    const start = f.host.runChatDelegation;
+    const dispatch = vi.fn(async (...args: Parameters<typeof start>) => {
+      await start(...args);
+      throw new Error("lost the connection");
+    });
+    f.host.runChatDelegation = dispatch as never;
+    f.host.cancelDurableChatRun = vi.fn().mockRejectedValueOnce(new Error("storage busy")).mockResolvedValue({});
+    const service = new ChatDurableFanoutService(f.host);
+    const input = { ...f.input, background: true };
+    // The turn hears that it failed, so it doesn't promise findings.
+    await expect(service.execute(input)).resolves.toMatchObject({
+      status: "failed",
+      terminalReason: expect.stringContaining("lost the connection"),
+    });
+    const [id, saved] = [...f.invocations.entries()][0]!;
+    expect(saved).toMatchObject({ status: "dispatching", terminalReason: "start_failed" });
+    // Asked again, it neither starts the helpers a second time nor says they are at work.
+    await expect(service.execute(input)).resolves.toMatchObject({ status: "cancelled" });
+    expect(dispatch).toHaveBeenCalledOnce();
+    await expect(service.cancel(id, saved.terminalReason)).resolves.toMatchObject({ status: "cancelled" });
+    expect(onBackgroundEnded).toHaveBeenCalledOnce();
+  });
+
   it("lets a grant be revoked although a helper could not be stopped yet", async () => {
     const f = await started();
     f.host.cancelDurableChatRun = vi.fn().mockRejectedValueOnce(new Error("storage busy"));
