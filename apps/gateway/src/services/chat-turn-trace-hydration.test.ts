@@ -58,6 +58,9 @@ describe("chat turn trace hydration", () => {
     });
     expect(state.historyPending).toBeUndefined();
     expect(state.activeLeafTurnId).toBe("t42");
+    expect(state.traces).toEqual(expect.arrayContaining([expect.objectContaining({ turnId: "alternate" })]));
+    expect(state.tracesById.get("alternate")).toMatchObject({ userMessageId: "other", toolRuns: expect.any(Array) });
+    expect(state.childrenByTurnId.get("t2")).toEqual(expect.arrayContaining(["t3", "alternate"]));
     expect(storage.chatMessages.listByMessageIds).toHaveBeenCalledWith(expect.arrayContaining(["u0", "other"]));
   });
 

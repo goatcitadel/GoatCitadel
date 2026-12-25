@@ -922,7 +922,7 @@ function setupMocks() {
     approvalPending: false,
     userInputPending: false,
     handleApprovePending: vi.fn(async () => undefined),
-    refreshThreadAndApprovals: vi.fn(async () => undefined),
+    refreshThreadAndApprovals: vi.fn(async () => true),
     handleDenyPending: vi.fn(async () => undefined),
     handleSubmitUserInput: vi.fn(async () => undefined),
     handleSelectBranchTurn: vi.fn(async () => thread),

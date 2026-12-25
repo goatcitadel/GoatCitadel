@@ -381,6 +381,6 @@ export function createChatTranscriptProps({
     onSubmitUserInput: (response) => {
       if (!blockHistoricalMutation()) void handleSubmitUserInput(response);
     },
-    onRefreshThread: () => void outbound.refreshThreadAndApprovals(),
+    onRefreshThread: outbound.refreshThreadAndApprovals,
   };
 }

@@ -284,6 +284,11 @@ now checks the canceled task and verifies that the launcher recorded no cleanup 
 
 On `c044bfacd`, #4622–#4627 identify `SetForegroundWindow` in `MainWindow.xaml.cs` and the `RegisterHotKey` / `UnregisterHotKey` pair in `TalkShortcutKey.cs`. WinUI needs the foreground call after activation, and the Talk shortcut needs the Windows-wide registration and matching cleanup. These notices report the interop sites themselves.
 
+On `5d0162356`, #4695 and #4696 report the existing `SetForegroundWindow` boundary after reindexing.
+#4674 and #4676 report the `SetCurrentProcessExplicitAppUserModelID` call and declaration in
+`NotificationService.cs`, which assigns the Windows notification identity for an unpackaged install.
+Retain both bindings. The findings identify the native calls and declarations.
+
 ## 8. Code Quality — AI findings
 
 On `705b170d7`, the AI queue suggested wiring Approve and Deny events into the Browser Errands overlay. The overlay displays the target and directs the operator to Chat. Its event parser deliberately accepts only Stop, Take over, and Hand back, and the overlay tests reject approval events. Browser page input must never resolve an operator approval.

@@ -1,7 +1,7 @@
 /**
  * Porter's English stemmer (M. F. Porter, "An algorithm for suffix stripping", 1980), so memory search finds "run"
- * when asked about "running". SQLite's `porter` tokenizer and PostgreSQL's `english` configuration do the same for the
- * memory library index.
+ * when asked about "running". SQLite's `porter` tokenizer and PostgreSQL's `english` configuration also support
+ * word-form matching in the memory library index. Their stemmers can produce different tokens.
  */
 const CONSONANT = "[^aeiou]";
 const VOWEL = "[aeiouy]";
