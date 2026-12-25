@@ -37,6 +37,29 @@ export type DesktopRollbackOption = {
   | { state: "blocked"; reason: string }
 );
 
+/** One piece of work that stopping the runtime would interrupt. */
+export interface RunningWorkItem {
+  kind: "chat" | "schedule" | "background";
+  title: string;
+  startedAt?: string;
+  /** The work waits for the operator, and a restart would lose it. */
+  waitingOnYou?: boolean;
+}
+
+export interface RunningWorkSnapshot {
+  /** Oldest first. `total` counts entries left out of this bounded list. */
+  items: RunningWorkItem[];
+  total: number;
+}
+
+/** An update the operator asked the desktop host to run once running work finishes. */
+export interface DesktopUpdateWait {
+  version: string;
+  /** `unknown`: the host could not read what is running, so it keeps waiting. */
+  state: "running" | "unknown" | "finishing";
+  work: RunningWorkSnapshot;
+}
+
 export interface DesktopUpdateStatus {
   channel: DesktopUpdateChannel;
   phase: "idle" | "checking" | "available" | "downloading" | "downloaded" | "error";
@@ -53,12 +76,14 @@ export interface DesktopUpdateStatus {
   downloadedBytes: number;
   downloadedPath: string | null;
   message: string;
+  waiting?: DesktopUpdateWait | null;
 }
 export type DesktopUpdateAction =
   | "status"
   | "check"
   | "download"
   | "install"
+  | "cancel-wait"
   | "reveal"
   | "notes"
   | "snooze"

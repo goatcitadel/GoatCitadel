@@ -81,6 +81,7 @@ public sealed partial class MainWindow : Window
 
     public void ShowAndFocus()
     {
+        _trayStart.MarkSeen();
         _appWindow?.Show();
         PublishHostVisibility(hidden: false);
         if (_appWindow?.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter)
@@ -336,6 +337,7 @@ public sealed partial class MainWindow : Window
             if (TryHandleStartupDraft(sender, args.Source, root)) return;
             if (TryHandleChromeShare(sender, args.Source, root)) return;
             if (TryHandleTalk(sender, args.Source, root)) return;
+            if (TryHandleStartup(sender, args.Source, root)) return;
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("type", out var type)
                 || type.GetString() != "goatcitadel.evolution.pick_source"
@@ -457,7 +459,7 @@ public sealed partial class MainWindow : Window
         if (!_webViewReady)
         {
             _deferredRoutes.MarkUnavailable();
-            RenderRecovery("WebView2 is not ready yet. Use Retry after the desktop webview finishes initializing.");
+            RenderRecovery("WebView2 is not ready yet. Use Retry after the desktop webview finishes initializing.", windowOnly: true);
             return;
         }
 
@@ -470,6 +472,7 @@ public sealed partial class MainWindow : Window
 
         StartupPanel.Visibility = Visibility.Collapsed;
         MissionWebView.Visibility = Visibility.Visible;
+        _trayStart.MarkSeen();
         StartRuntimeStatusPolling();
         EnsureEventStream(result);
     }
@@ -568,7 +571,12 @@ public sealed partial class MainWindow : Window
     {
         if (_cleanedUp || _profileRecoveryChanging) return false;
         // An operator stop (or an update handoff) must not be undone by the watchdog.
-        if (!byWatchdog) Watchdog.Pause();
+        if (!byWatchdog)
+        {
+            Watchdog.Pause();
+            // A stopped runtime has no running work, which must not start the update the operator is waiting for.
+            EndUpdateWait("You stopped the local runtime, so GoatCitadel is no longer waiting to update.");
+        }
         CancelWaitingTalk();
         var observation = _runtimeLifecycle.BeginStop();
         _deferredRoutes.MarkUnavailable();
@@ -635,7 +643,7 @@ public sealed partial class MainWindow : Window
     {
         if (!NavigationPolicy.TryValidateBrowserTarget(result.TargetUrl, out var uri, out var error))
         {
-            RenderRecovery(error);
+            RenderRecovery(error, windowOnly: true);
             return false;
         }
 
@@ -741,7 +749,7 @@ public sealed partial class MainWindow : Window
             result.Packaged ? "packaged install" : "source checkout");
     }
 
-    private void RenderRecovery(string message)
+    private void RenderRecovery(string message, bool windowOnly = false)
     {
         StartupPanel.Visibility = Visibility.Visible;
         MissionWebView.Visibility = Visibility.Collapsed;
@@ -752,6 +760,7 @@ public sealed partial class MainWindow : Window
         RuntimeMeta.Text = _lastRuntime is not null
             ? $"Logs: {_lastRuntime.LogFiles.GatewayStderr}"
             : "Runtime did not return a status payload. Open logs for captured launcher output.";
+        NotifyUnseenStartFailure(windowOnly);
     }
 
     private void RenderStopped()
@@ -876,7 +885,7 @@ public sealed partial class MainWindow : Window
         // before the outer ShowReady continuation has a chance to recheck.
         if (!_runtimeLifecycle.IsCurrent(observation)) return;
         _deferredRoutes.MarkUnavailable();
-        RenderRecovery($"WebView2 initialization failed: {error.Message}");
+        RenderRecovery($"WebView2 initialization failed: {error.Message}", windowOnly: true);
     }
 
     private async Task RenderRuntimeRecoveryAsync(Exception error, DesktopRuntimeObservation observation)

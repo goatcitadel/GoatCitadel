@@ -5,6 +5,7 @@ import type {
   ChatMessageRecord,
   ChatTurnTraceRecord,
 } from "@goatcitadel/contracts";
+import { buildCompactionRequest } from "./chat-compaction-request.js";
 import {
   buildLlmMessagesFromBranchPath,
   type ChatCompactionDimension,
@@ -132,6 +133,97 @@ describe("chat branch compaction hysteresis", () => {
     await build(repo, state22, pathIds(22), DIMENSION_A);
     expect(repo.summaries).toHaveLength(2);
     expect(repo.states).toHaveLength(2);
+  });
+
+  it("applies an operator's compact request to whatever dimension answers next, below the trigger and unarmed", async () => {
+    const repo = createInMemorySummaryRepo();
+    const at = (turns: number, tokens: number) =>
+      createBranchState(turns, {
+        usageByTurn: new Map([[`turn-${turns}`, tokens]]),
+        dimensionHash: DIMENSION_A.dimensionHash,
+      });
+    const ownStates = (dimension: ChatCompactionDimension) =>
+      repo.states.filter((state) => state.dimensionHash === dimension.dimensionHash);
+
+    // Small enough that nothing happens on its own.
+    await build(repo, at(14, 1000), pathIds(14), DIMENSION_A);
+    expect(repo.states).toHaveLength(0);
+    requestCompaction(repo, at(14, 1000), 14);
+    const compacted = await build(repo, at(14, 1000), pathIds(14), DIMENSION_A);
+    expect(compacted[0]).toMatchObject({ role: "system", content: expect.stringContaining("Compacted") });
+    expect(ownStates(DIMENSION_A).map((state) => state.boundaryTurnIds.length)).toEqual([8]);
+
+    // Another model or skill set has its own state, and still honors the request.
+    const other = { ...DIMENSION_A, dimensionHash: "dimension-b" };
+    expect((await build(repo, at(14, 1000), pathIds(14), other))[0]).toMatchObject({ role: "system" });
+    expect(ownStates(other)).toHaveLength(1);
+
+    // A conversation that never drops back below the re-arm size stays put on its own, but not when asked.
+    await build(repo, at(22, 90_000), pathIds(22), DIMENSION_A);
+    expect(ownStates(DIMENSION_A)).toHaveLength(1);
+    requestCompaction(repo, at(22, 90_000), 22);
+    await build(repo, at(22, 90_000), pathIds(22), DIMENSION_A);
+    expect(ownStates(DIMENSION_A).map((state) => state.boundaryTurnIds.length)).toEqual([8, 16]);
+    await build(repo, at(22, 90_000), pathIds(22), DIMENSION_A);
+    expect(ownStates(DIMENSION_A)).toHaveLength(2);
+  });
+
+  it("keeps a compact request waiting when no summary could be saved", async () => {
+    const repo = createInMemorySummaryRepo();
+    const state = createBranchState(14, {
+      usageByTurn: new Map([["turn-14", 1000]]),
+      dimensionHash: DIMENSION_A.dimensionHash,
+    });
+    requestCompaction(repo, state, 14);
+    repo.upsertCompactionState.mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    expect(await build(repo, state, pathIds(14), DIMENSION_A)).toHaveLength(28);
+    expect(repo.states.map((entry) => entry.armed)).toEqual([true]);
+    await build(repo, state, pathIds(14), DIMENSION_A);
+    expect(repo.states.map((entry) => entry.armed)).toEqual([false, false]);
+  });
+
+  it.each([
+    ["the first part", 0],
+    ["a further part", 8],
+  ])("keeps a compact request waiting when %s could not be summarized", async (_part, shortenedBefore) => {
+    const repo = createInMemorySummaryRepo();
+    const state = (turns: number) =>
+      createBranchState(turns, {
+        usageByTurn: new Map([[`turn-${turns}`, 1000]]),
+        dimensionHash: DIMENSION_A.dimensionHash,
+      });
+    if (shortenedBefore) {
+      requestCompaction(repo, state(14), 14);
+      await build(repo, state(14), pathIds(14), DIMENSION_A);
+    }
+    const turns = 14 + shortenedBefore;
+    requestCompaction(repo, state(turns), turns);
+    const request = () =>
+      repo.states.find(
+        (entry) =>
+          entry.dimensionHash !== DIMENSION_A.dimensionHash && entry.boundaryTurnIds.length === shortenedBefore + 8,
+      );
+    repo.upsert.mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    await build(repo, state(turns), pathIds(turns), DIMENSION_A);
+    expect(request()?.armed).toBe(true);
+    await build(repo, state(turns), pathIds(turns), DIMENSION_A);
+    expect(request()?.armed).toBe(false);
+  });
+
+  it("ignores a compact request whose messages have changed", async () => {
+    const repo = createInMemorySummaryRepo();
+    const state = createBranchState(14, {
+      usageByTurn: new Map([["turn-14", 1000]]),
+      dimensionHash: DIMENSION_A.dimensionHash,
+    });
+    requestCompaction(repo, state, 14);
+    repo.states[0] = { ...repo.states[0]!, boundarySourceHash: "0".repeat(64) };
+    expect(await build(repo, state, pathIds(14), DIMENSION_A)).toHaveLength(28);
+    expect(repo.states).toHaveLength(1);
   });
 
   it("keeps provisional capability-selection history read-only before the sealed dimension persists once", async () => {
@@ -343,6 +435,16 @@ function createInMemorySummaryRepo() {
       return next;
     }),
   };
+}
+
+function requestCompaction(
+  repo: ReturnType<typeof createInMemorySummaryRepo>,
+  state: ReturnType<typeof createBranchState>,
+  turns: number,
+) {
+  const request = buildCompactionRequest(state, "session-1", pathIds(turns), []);
+  if (!request) throw new Error("Expected something to compact");
+  repo.upsertCompactionState(request);
 }
 
 async function build(

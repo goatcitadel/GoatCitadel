@@ -8,6 +8,7 @@ import type {
   MissionThreadedRenderSurfaceInput,
 } from "../../MissionThreadedControllerHost.types";
 import { isChatErrorAlreadyShownByTurn } from "../chat-error-copy";
+import { latestSelectedTurn } from "./useSupersededTurnError";
 import { ThreadedLoadingState } from "../ThreadedLoadingState";
 import type { useChatChangePlanState } from "../useChatChangePlanState";
 import type { useChatComposerInteractions } from "../useChatComposerInteractions";
@@ -124,12 +125,11 @@ export function renderChatControllerFrame({
   sessionControls,
 }: Input) {
   const rootClassName = `chat-v11 mode-${surfaceState.messageMode}${lockSurface ? " shell-owned-surface" : ""}`;
-  const latestSelectedTurn =
-    sessionData.thread?.turns.filter((turn) => turn.branch?.isSelectedPath).at(-1) ?? sessionData.thread?.turns.at(-1);
+  const latestTurn = latestSelectedTurn(sessionData.thread);
   const hostErrorAlreadyInThread = isChatErrorAlreadyShownByTurn({
     error,
-    turnStatus: latestSelectedTurn?.trace?.status,
-    assistantContent: latestSelectedTurn?.assistantMessage?.content,
+    turnStatus: latestTurn?.trace?.status,
+    assistantContent: latestTurn?.assistantMessage?.content,
   });
   // The same plain sentence the frame prints itself, handed over so a shell can draw it with its own parts.
   const hostStatus = {

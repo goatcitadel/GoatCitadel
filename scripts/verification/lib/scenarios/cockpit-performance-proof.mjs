@@ -210,7 +210,7 @@ export function createStartupReadDiagnostics({ fixture = {}, maxQueryBytes = 700
   const tail = url.pathname.slice(8), scope = {}, settings = {}; let route;
   if (STARTUP_DIAGNOSTIC_TARGETS.has(tail)) route = "/api/v1/" + tail;
   else {
-   const session = /^chat\/sessions\/([^/]+)\/(core-state|control|goal|external-source-attachments|delegations\/latest-explorer)$/u.exec(tail);
+   const session = /^chat\/sessions\/([^/]+)\/(core-state|context-usage|control|goal|external-source-attachments|delegations\/latest-explorer)$/u.exec(tail);
    const citadel = /^citadels\/([^/]+)\/structure$/u.exec(tail);
    const approval = /^approvals\/([^/]+)$/u.exec(tail);
    const run = /^agentic\/runs\/([^/]+)\/tree$/u.exec(tail);
@@ -242,7 +242,7 @@ export function createStartupReadDiagnostics({ fixture = {}, maxQueryBytes = 700
    let url; try { url = new URL(raw); } catch { gap("invalid_url"); return null; }
    const batch = url.pathname === "/api/v1/startup-reads";
    if (!batch && (!url.pathname.startsWith("/api/v1/") || url.pathname === "/api/v1/events/stream")) return null;
-   if (!batch && !STARTUP_DIAGNOSTIC_TARGETS.has(url.pathname.slice(8)) && !/^\/api\/v1\/(?:chat\/sessions\/[^/]+\/(?:core-state|control|goal|external-source-attachments|delegations\/latest-explorer)|citadels\/[^/]+\/structure|approvals\/[^/]+|agentic\/runs\/[^/]+\/tree)$/u.test(url.pathname)) return null;
+   if (!batch && !STARTUP_DIAGNOSTIC_TARGETS.has(url.pathname.slice(8)) && !/^\/api\/v1\/(?:chat\/sessions\/[^/]+\/(?:core-state|context-usage|control|goal|external-source-attachments|delegations\/latest-explorer)|citadels\/[^/]+\/structure|approvals\/[^/]+|agentic\/runs\/[^/]+\/tree)$/u.test(url.pathname)) return null;
    counts.observedEvents++;
    const event = { ordinal:counts.observedEvents,kind:batch?"batch":"direct",at:Number.isFinite(at)&&at>=0?at:null,completedAt:null,status:null,descriptors:[] };
    if (event.at === null) gap("invalid_timing");

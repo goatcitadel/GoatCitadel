@@ -6,6 +6,7 @@ export const chatSessionsRouteMethods = [
   "applyChatSessionWorkbenchPatch",
   "assignChatSessionProject",
   "attachChatThreadKnowledgeAttachment",
+  "compactChatContext",
   "createChatGeneratedArtifactFromTurn",
   "createChatGeneratedArtifactVersion",
   "createDocumentPatchProposal",
@@ -20,6 +21,7 @@ export const chatSessionsRouteMethods = [
   "forkChatSessionFromTurn",
   "getChatGeneratedArtifact",
   "getChatApprovalMode",
+  "getChatContextUsage",
   "listManagedProjectFiles",
   "downloadManagedProjectFile",
   "restoreManagedProjectFile",
@@ -58,6 +60,9 @@ export const chatSessionsRouteMethods = [
   "updateChatSession",
   "updateChatApprovalMode",
   "cancelChatTimer",
+  "getPlanLimitRetry",
+  "schedulePlanLimitRetry",
+  "cancelPlanLimitRetry",
 ] as const;
 
 export type ChatSessionsRouteMethod = (typeof chatSessionsRouteMethods)[number];

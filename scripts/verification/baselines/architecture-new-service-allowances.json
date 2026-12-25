@@ -719,6 +719,14 @@
   ],
   "entries": [
     {
+      "path": "apps/gateway/src/services/chat-context-usage-service.ts",
+      "planStep": "C0",
+      "reason": "Owns the Chat context meter and Compact now, so gateway-service.ts and the status service do not grow.",
+      "evidence": "apps/gateway/src/services/chat-context-usage-service.test.ts",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 9
+    },
+    {
       "planStep": "C0",
       "path": "apps/gateway/src/services/remote-worker-approved-action-runtime.ts",
       "maxDependencyMemberAccesses": 10,
@@ -3559,6 +3567,14 @@
       "maxDependencyMemberAccesses": 2
     },
     {
+      "path": "apps/gateway/src/services/running-work-service.ts",
+      "planStep": "C0",
+      "reason": "Desktop updates wait for running work. One owner reads the stored turns, schedules and runs a stop would interrupt.",
+      "evidence": "running-work-service.test.ts covers chats, schedules, background runs, operator waits, paging and bounds.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
       "path": "apps/gateway/src/services/recommended-skill-catalog.ts",
       "planStep": "C0",
       "reason": "F13 Task 13.2 reads and validates the bounded shipped Recommended skills manifest.",
@@ -3607,6 +3623,30 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/canonical-inbound-chat-response.ts",
+      "planStep": "C0",
+      "reason": "Moved out of gateway-service.ts: finds the answer a channel message already received, so a redelivered message never starts a second turn.",
+      "evidence": "canonical-inbound-chat-response.test.ts covers the match, a missing turn, waiting approvals, conflicts and turns that ended without an answer.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 3
+    },
+    {
+      "path": "apps/gateway/src/services/chat-plan-limit-retry-service.ts",
+      "planStep": "C0",
+      "reason": "Plan limit notice (operator approval 2026-12-23): holds at most one waiting retry per conversation until the plan limit that stopped its last answer resets, then runs the operator's own Retry.",
+      "evidence": "chat-plan-limit-retry-service.test.ts covers the reset, restarts, busy and refused starts, cancelling, moved-on conversations, shutdown and channel conversations.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 20
+    },
+    {
+      "path": "apps/gateway/src/services/chat-resend-guard.ts",
+      "planStep": "C0",
+      "reason": "Moved out of chat-turn-entry-service.ts so a waiting retry refuses channel conversations by the same rule as Retry and Edit.",
+      "evidence": "chat-turn-entry-service.test.ts and chat-plan-limit-retry-service.test.ts cover the refusal.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 2
+    },
+    {
       "path": "apps/gateway/src/services/improvable-learned-skills.ts",
       "planStep": "C0",
       "reason": "Finds the learned skills that reviewed turns used and that a review may improve.",
@@ -3643,14 +3683,6 @@
       "planStep": "C0",
       "reason": "Receives a channel message's photos and files: reads the recorded message, downloads the bytes and saves them as Chat attachments.",
       "evidence": "channel-inbound-media.test.ts and inbound-channel-event-service.test.ts cover saving, limits, failure notes, safe types and retries.",
-      "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 3
-    },
-    {
-      "path": "apps/gateway/src/services/canonical-inbound-chat-response.ts",
-      "planStep": "C0",
-      "reason": "Moved out of gateway-service.ts: finds the answer a channel message already received, so a redelivered message never starts a second turn.",
-      "evidence": "canonical-inbound-chat-response.test.ts covers the match, a missing turn, waiting approvals, conflicts and turns that ended without an answer.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 3
     },

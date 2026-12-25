@@ -1248,6 +1248,20 @@ begin
   end;
 end;
 
+// The app writes this entry when the operator turns on starting with Windows (Services/StartWithWindows.cs).
+// Another copy's entry stays.
+procedure RemoveStartWithWindows();
+var
+  Command: String;
+begin
+  if not RegQueryStringValue(HKCU, 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'GoatCitadel', Command) then
+    Exit;
+  if CompareText(Command, '"' + ExpandConstant('{app}\\{#MyDesktopExe}') + '" --start-in-tray') <> 0 then
+    Exit;
+  RegDeleteValue(HKCU, 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'GoatCitadel');
+  RegDeleteValue(HKCU, 'Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run', 'GoatCitadel');
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
@@ -1259,6 +1273,7 @@ begin
     Log('GoatCitadel uninstall: removing payload');
     RemoveGoatCitadelPayload();
     Log('GoatCitadel uninstall: payload removed');
+    RemoveStartWithWindows();
   end;
   if CurUninstallStep = usPostUninstall then
   begin

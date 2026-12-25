@@ -656,6 +656,14 @@ describe("chat-agent-budget", () => {
       expect(buildUserSafeFailureMessage({ failureClass, message: "raw", retryable: true })).not.toBe("raw");
     }
     expect(
+      buildUserSafeFailureMessage({
+        failureClass: "provider_rate_limited",
+        message: "raw",
+        retryable: true,
+        planLimit: {},
+      }),
+    ).toContain("plan's usage limit");
+    expect(
       buildUserSafeFailureMessage({ failureClass: "interrupted_by_restart", message: "raw", retryable: true }),
     ).toContain("gateway restarted");
     expect(

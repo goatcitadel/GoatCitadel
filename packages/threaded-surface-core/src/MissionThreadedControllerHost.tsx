@@ -15,6 +15,7 @@ import { useChatOneShotContext } from "./chat/controller/useChatOneShotContext";
 import { useChatOutboundComposition } from "./chat/controller/useChatOutboundComposition";
 import { useChatPresetCatalogState } from "./chat/controller/useChatPresetCatalogState";
 import { useChatScopedErrors } from "./chat/controller/useChatScopedErrors";
+import { useSupersededTurnError } from "./chat/controller/useSupersededTurnError";
 import { useChatSessionComposition } from "./chat/controller/useChatSessionComposition";
 import { useChatSessionRailPresentation } from "./chat/controller/useChatSessionRailPresentation";
 import { useChatSessionRestoration } from "./chat/controller/useChatSessionRestoration";
@@ -308,6 +309,7 @@ export function MissionThreadedControllerHost({
     scopedErrors,
     changePlanState,
   });
+  useSupersededTurnError({ error: errorState.error, thread: session.sessionData.thread, setUiError });
   const execution = useChatOutboundComposition({
     retainUnconfirmed,
     selectedTurnRevisionRef,

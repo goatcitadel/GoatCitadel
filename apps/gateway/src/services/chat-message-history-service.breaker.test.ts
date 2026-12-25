@@ -5,6 +5,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { ChatMessageRecord, ChatTurnTraceRecord } from "@goatcitadel/contracts";
 import { buildChatCompactionAttemptId, ChatConversationSummaryRepository, createDatabase } from "@goatcitadel/storage";
+import { COMPACTION_REQUEST_DIMENSION_HASH, buildCompactionRequest } from "./chat-compaction-request.js";
 import {
   buildLlmMessagesFromBranchPath,
   type ChatCompactionDimension,
@@ -99,6 +100,29 @@ describe("chat branch persistent compaction breaker", () => {
         ineffectiveStreak: 2,
         lastOutcome: "ineffective",
       });
+    } finally {
+      fixture.db.close();
+    }
+  });
+
+  it("honors an operator's compact request while waiting for usage the provider may never report", async () => {
+    const fixture = createFixture();
+    try {
+      await build(fixture.repo, createState(turnIds(14), usage("turn-14", 2_400)), turnIds(14));
+      const pending = fixture.repo.getCompactionBreaker("session-1", DIMENSION_A.dimensionHash);
+      expect(pending?.status).toBe("awaiting_evidence");
+
+      const state = createState(turnIds(22));
+      fixture.repo.upsertCompactionState(buildCompactionRequest(state, "session-1", turnIds(22), [])!);
+      await build(fixture.repo, state, turnIds(22));
+      expect(
+        fixture.repo
+          .listCompactionStates("session-1", DIMENSION_A.dimensionHash)
+          .map((entry) => entry.boundaryTurnIds.length),
+      ).toContain(16);
+      expect(fixture.repo.getCompactionBreaker("session-1", DIMENSION_A.dimensionHash)).toEqual(pending);
+      const [request] = fixture.repo.listCompactionStates("session-1", COMPACTION_REQUEST_DIMENSION_HASH);
+      expect(request?.armed).toBe(false);
     } finally {
       fixture.db.close();
     }

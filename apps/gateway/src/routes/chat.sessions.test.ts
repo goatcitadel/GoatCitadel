@@ -213,6 +213,15 @@ describe("chat session routes", () => {
     expect(status.json()).toMatchObject({ schemaVersion: "chat.session-status.v1", sessionId: "sess-1" });
     expect(chatSessions.getChatSessionStatus).toHaveBeenCalledWith("sess-1");
 
+    const usage = await app.inject({ method: "GET", url: "/api/v1/chat/sessions/sess-1/context-usage" });
+    expect(usage.headers["cache-control"]).toBe("private, no-store");
+    expect(usage.json()).toEqual({ sessionId: "sess-1", usage: null, compaction: "nothing_to_compact" });
+    expect(chatSessions.getChatContextUsage).toHaveBeenCalledWith("sess-1");
+    const compacted = await app.inject({ method: "POST", url: "/api/v1/chat/sessions/sess-1/compact" });
+    expect(compacted.statusCode).toBe(200);
+    expect(compacted.json()).toMatchObject({ compaction: "requested" });
+    expect(chatSessions.compactChatContext).toHaveBeenCalledWith("sess-1");
+
     const timers = await app.inject({ method: "GET", url: "/api/v1/chat/sessions/sess-1/timers" });
     expect(timers.statusCode).toBe(200);
     expect(timers.json()).toEqual({ items: [{ timerId: "timer-1", status: "active" }] });
@@ -248,6 +257,25 @@ describe("chat session routes", () => {
     });
     expect(cancelledTimer.statusCode).toBe(200);
     expect(chatSessions.cancelChatTimer).toHaveBeenCalledWith("sess-1", "timer-1", 3);
+
+    const retryUrl = "/api/v1/chat/sessions/sess-1/plan-limit-retry";
+    const scheduled = await app.inject({
+      method: "POST",
+      url: "/api/v1/chat/sessions/sess-1/turns/turn-2/plan-limit-retry",
+    });
+    expect(scheduled.statusCode).toBe(201);
+    expect(scheduled.json()).toEqual({ item: { turnId: "turn-2", status: "waiting" } });
+    expect(chatSessions.schedulePlanLimitRetry).toHaveBeenCalledWith(
+      "sess-1",
+      "turn-2",
+      expect.objectContaining({ actorId: "operator" }),
+    );
+    const waiting = await app.inject({ method: "GET", url: retryUrl });
+    expect(waiting.headers["cache-control"]).toBe("private, no-store");
+    expect(waiting.json()).toEqual({ item: { turnId: "turn-2", status: "waiting" } });
+    const cancelledRetry = await app.inject({ method: "DELETE", url: retryUrl });
+    expect(cancelledRetry.json()).toEqual({ item: null });
+    expect(chatSessions.cancelPlanLimitRetry).toHaveBeenCalledWith("sess-1");
 
     const forked = await app.inject({
       method: "POST",
@@ -807,10 +835,15 @@ function createChatSessionsService(overrides: Record<string, unknown> = {}) {
     assignChatSessionProject: vi.fn(() => ({ sessionId: "sess-1", projectId: "project-1" })),
     setChatSessionBinding: vi.fn(() => ({ sessionId: "sess-1", transport: "integration" })),
     getChatSessionBinding: vi.fn(() => ({ sessionId: "sess-1", transport: "integration" })),
+    getChatContextUsage: vi.fn(() => ({ sessionId: "sess-1", usage: null, compaction: "nothing_to_compact" })),
+    compactChatContext: vi.fn(() => ({ sessionId: "sess-1", usage: null, compaction: "requested" })),
     getChatSessionStatus: vi.fn(() => ({ schemaVersion: "chat.session-status.v1", sessionId: "sess-1" })),
     listChatTimers: vi.fn(() => [{ timerId: "timer-1", status: "active" }]),
     createChatTimer: vi.fn(() => ({ timerId: "timer-created", status: "active" })),
     cancelChatTimer: vi.fn(() => ({ timerId: "timer-1", status: "cancelled" })),
+    getPlanLimitRetry: vi.fn(() => ({ turnId: "turn-2", status: "waiting" })),
+    schedulePlanLimitRetry: vi.fn(() => ({ turnId: "turn-2", status: "waiting" })),
+    cancelPlanLimitRetry: vi.fn(async () => undefined),
     forkChatSessionFromTurn: vi.fn(async () => ({
       session: { sessionId: "sess-fork", revision: 1, updatedAt: "2026-05-14T00:00:00.000Z" },
       manifest: { forkId: "fork-1" },
