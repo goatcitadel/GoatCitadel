@@ -14,6 +14,8 @@ const missing: VoiceTtsStatus = {
   source: "managed",
   readiness: "missing",
   starterVoice: { id: "lj", label: "LJ Speech, English (US)", approxSizeLabel: "60 MB", license: "Public domain" },
+  // Where Kokoro isn't offered, only the basic voice is.
+  kokoro: { supported: false, state: "not_installed", inUse: false, downloadBytes: 0, voices: [] },
 };
 const ready: VoiceTtsStatus = { ...missing, readiness: "ready", selectedVoiceId: "lj" };
 
@@ -105,7 +107,10 @@ it("plays a sample, then frees it", async () => {
   await vi.waitFor(() => expect(button()?.textContent).toBe("Play a sample"));
   await click();
   await vi.waitFor(() => expect(button()!.textContent).toBe("Playing…"));
-  expect(api.synthesizeVoice).toHaveBeenCalledExactlyOnceWith({ text: "Hi, this is how spoken replies will sound." });
+  expect(api.synthesizeVoice).toHaveBeenCalledExactlyOnceWith(
+    { text: "Hi, this is how spoken replies will sound." },
+    expect.any(AbortSignal),
+  );
   await act(async () => FakeAudio.last.onended?.());
   expect(button()!.textContent).toBe("Play a sample");
   expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:sample");
@@ -181,6 +186,7 @@ it("does not let a status read that started before the install finished undo it"
   let staleRead!: (status: VoiceTtsStatus) => void;
   api.fetchVoiceTtsStatus.mockReturnValueOnce(new Promise((resolve) => (staleRead = resolve)));
   await act(async () => void client.refetchQueries({ queryKey: ["settings", "voice-tts"], exact: true }));
+  api.fetchVoiceTtsStatus.mockResolvedValue(ready);
   await act(async () => finish(ready));
   await act(async () => staleRead(missing));
   await vi.waitFor(() => expect(text()).toContain("Ready. LJ Speech, English (US)."));

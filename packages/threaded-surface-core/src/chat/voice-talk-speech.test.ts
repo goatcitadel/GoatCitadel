@@ -1,10 +1,9 @@
-import { VOICE_SYNTHESIZE_MAX_CHARS } from "@goatcitadel/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   createReplySpeaker,
   speakableText,
   speakWithBrowserVoice,
-  splitForSynthesis,
+  splitForSpeech,
   VOICE_TALK_MAX_SPOKEN_CHARS,
 } from "./voice-talk-speech";
 
@@ -30,20 +29,62 @@ describe("speakableText", () => {
   });
 });
 
-describe("splitForSynthesis", () => {
-  it("keeps every piece within the synthesis limit and splits between sentences", () => {
-    const sentence = "This sentence is about sixty characters long, give or take. ";
-    const pieces = splitForSynthesis(sentence.repeat(80).trim());
-    expect(pieces.length).toBeGreaterThan(1);
-    for (const piece of pieces) {
-      expect(piece.length).toBeLessThanOrEqual(VOICE_SYNTHESIZE_MAX_CHARS);
-      expect(piece.endsWith(".")).toBe(true);
-    }
+describe("splitForSpeech", () => {
+  const sentence = "This sentence is about sixty characters long, give or take a few.";
+
+  it("starts with one short piece, then uses longer ones", () => {
+    const pieces = splitForSpeech(Array(12).fill(sentence).join(" "));
+    expect(pieces[0]).toBe(sentence);
+    expect(pieces[1]).toBe([sentence, sentence, sentence].join(" "));
+    expect(pieces.join(" ")).toBe(Array(12).fill(sentence).join(" "));
+    expect(Math.max(...pieces.map((piece) => piece.length))).toBeLessThanOrEqual(250);
   });
 
-  it("splits a sentence with no breaks at the limit", () => {
-    const pieces = splitForSynthesis("x".repeat(VOICE_SYNTHESIZE_MAX_CHARS + 10));
-    expect(pieces.map((piece) => piece.length)).toEqual([VOICE_SYNTHESIZE_MAX_CHARS, 10]);
+  it("joins tiny opening sentences, so the next piece has time to be made", () => {
+    expect(splitForSpeech(`Done. All good. ${sentence} ${sentence}`)).toEqual([
+      `Done. All good. ${sentence}`,
+      sentence,
+    ]);
+  });
+
+  it("keeps a short reply whole", () => {
+    expect(splitForSpeech(" Hello there. All done! ")).toEqual(["Hello there. All done!"]);
+    expect(splitForSpeech("  ")).toEqual([]);
+  });
+
+  it("does not take a title, an abbreviation or an initial for the end of a sentence", () => {
+    const start = "The appointment for the whole family is on Thursday with";
+    expect(splitForSpeech(`${start} Dr. Nguyen at noon. Bring a card.`)).toEqual([
+      `${start} Dr. Nguyen at noon.`,
+      "Bring a card.",
+    ]);
+    expect(splitForSpeech(`${start} J. R. Smith, e.g. at noon. Bye.`)[0]).toBe(`${start} J. R. Smith, e.g. at noon.`);
+  });
+
+  it("keeps a closing quote with its sentence", () => {
+    const quoted = "The message that arrived last night only said “everything is ready.”";
+    expect(splitForSpeech(`${quoted} Then it stopped.`)).toEqual([quoted, "Then it stopped."]);
+  });
+
+  it("cuts an overlong sentence at a comma, then between words, and never inside a number", () => {
+    const clause = "a fairly long clause with 1,000 things in it";
+    const byComma = splitForSpeech(`${Array(9).fill(clause).join(", ")}.`);
+    expect(byComma.slice(0, -1).every((piece) => piece.endsWith("in it,"))).toBe(true);
+    const words = "word ".repeat(120).trim();
+    expect(splitForSpeech(words).join(" ")).toBe(words);
+    expect(splitForSpeech("x".repeat(260)).map((piece) => piece.length)).toEqual([250, 10]);
+  });
+
+  it.each(["$10 million more.", "100 - 25 more."])("does not cut inside %s", (amount) => {
+    const start = `${"word ".repeat(47)}about`;
+    expect(splitForSpeech(`${start} ${amount}`)).toEqual([start, amount]);
+  });
+
+  it("cuts a long run of numbers between two of them", () => {
+    const numbers = "1234 ".repeat(60).trim();
+    const pieces = splitForSpeech(numbers);
+    expect(pieces.length).toBe(2);
+    expect(pieces.join(" ")).toBe(numbers);
   });
 });
 
@@ -56,7 +97,7 @@ describe("createReplySpeaker", () => {
       "Hello there.",
       new AbortController().signal,
     );
-    expect(synthesize).toHaveBeenCalledWith("Hello there.");
+    expect(synthesize).toHaveBeenCalledWith("Hello there.", expect.any(AbortSignal));
     expect(play).toHaveBeenCalledOnce();
     expect(speakWithBrowser).not.toHaveBeenCalled();
   });
@@ -83,6 +124,33 @@ describe("createReplySpeaker", () => {
 });
 
 describe("reply speech failures", () => {
+  it("stops a piece still being made, without another voice taking over", async () => {
+    const stop = new AbortController();
+    const synthesize = vi.fn(
+      (_text: string, signal: AbortSignal) =>
+        new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason))),
+    );
+    const speakWithBrowser = vi.fn(async () => undefined);
+    const done = createReplySpeaker({ synthesize, play: vi.fn(), speakWithBrowser }).speak("Hello.", stop.signal);
+    stop.abort();
+    await done;
+    expect(speakWithBrowser).not.toHaveBeenCalled();
+  });
+
+  it("reads only the unread rest with the browser's voice", async () => {
+    const first = "The first sentence is long enough to be played all on its own.";
+    const synthesize = vi
+      .fn(async () => ({ bytesBase64: "AA==", mimeType: "audio/wav" }))
+      .mockResolvedValueOnce({ bytesBase64: "AA==", mimeType: "audio/wav" })
+      .mockRejectedValueOnce(new Error("crashed"));
+    const speakWithBrowser = vi.fn(async () => undefined);
+    const play = vi.fn(async () => undefined);
+    const speaker = createReplySpeaker({ synthesize, play, speakWithBrowser });
+    await speaker.speak(`${first} And the rest.`, new AbortController().signal);
+    expect(play).toHaveBeenCalledOnce();
+    expect(speakWithBrowser).toHaveBeenCalledWith("And the rest.", expect.any(AbortSignal));
+  });
+
   it("falls back to the browser's voice when the computer's audio can't be played", async () => {
     const synthesize = vi.fn(async () => ({ bytesBase64: "AA==", mimeType: "audio/wav" }));
     const play = vi.fn(async () => {
@@ -91,6 +159,25 @@ describe("reply speech failures", () => {
     const speakWithBrowser = vi.fn(async () => undefined);
     await createReplySpeaker({ synthesize, play, speakWithBrowser }).speak("Hello.", new AbortController().signal);
     expect(speakWithBrowser).toHaveBeenCalledWith("Hello.", expect.any(AbortSignal));
+  });
+
+  it("stops making the next piece when the one before it can't be played", async () => {
+    const first = "The first sentence is long enough to be played all on its own.";
+    const made: AbortSignal[] = [];
+    const synthesize = vi.fn((_text: string, signal: AbortSignal) => {
+      made.push(signal);
+      return made.length === 1
+        ? Promise.resolve({ bytesBase64: "AA==", mimeType: "audio/wav" })
+        : new Promise<never>(() => undefined);
+    });
+    const play = vi.fn(async () => Promise.reject(new Error("The reply couldn't be played.")));
+    const speakWithBrowser = vi.fn(async (_text: string, _signal: AbortSignal) => undefined);
+    const reply = new AbortController().signal;
+    await createReplySpeaker({ synthesize, play, speakWithBrowser }).speak(`${first} And the rest.`, reply);
+    expect(made[1]!.aborted).toBe(true);
+    expect(speakWithBrowser.mock.calls[0]![0]).toBe(`${first} And the rest.`);
+    expect(speakWithBrowser.mock.calls[0]![1]).toBe(reply);
+    expect(reply.aborted).toBe(false);
   });
 
   it("does not fall back once interrupted", async () => {

@@ -1635,6 +1635,7 @@ describe("GatewayService Loop 13 channel, lifecycle, and runtime facade behavior
       // close() reaps parked warm Claude Code CLI processes through LlmService.close().
       llmService: { close: vi.fn(async () => undefined) },
       mcpStdioSessions: { close: vi.fn() },
+      mediaVoiceService: { close: vi.fn(async () => undefined) },
       memoryCorpusSemanticService: { close: vi.fn(async () => undefined) },
       loadOnboardingMarker: vi.fn(async () => undefined),
       npuSidecar: { close: vi.fn(async () => undefined) },
@@ -1697,6 +1698,7 @@ describe("GatewayService Loop 13 channel, lifecycle, and runtime facade behavior
     await GatewayService.prototype.close.call(gateway);
     expect(gateway.backgroundLearningQueueService.close).toHaveBeenCalledOnce();
     expect(gateway.mcpStdioSessions.close).toHaveBeenCalledTimes(1);
+    expect(gateway.mediaVoiceService.close).toHaveBeenCalledOnce();
     expect(gateway.chatProactiveService.stopScheduler).toHaveBeenCalled();
     expect(gateway.approvalEffectsService.stopWorker).toHaveBeenCalled();
     expect(gateway.llmService.close).toHaveBeenCalled();

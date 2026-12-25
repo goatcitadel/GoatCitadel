@@ -165,6 +165,14 @@ GoatCitadel distributes adapted Markdown instructions from the sources below. Ea
 | `skills/import-packs/maps` | [Hermes Agent skills/productivity/maps/SKILL.md](https://github.com/NousResearch/hermes-agent/blob/11e2cf1c76efc93d561b15a2df2e781ecc4e85a8/skills/productivity/maps/SKILL.md) | MIT |
 | `skills/import-packs/weather` | [OpenClaw skills/weather/SKILL.md](https://github.com/openclaw/openclaw/blob/0b53e1442b4b2c15f3bcf63ff840f12605432356/skills/weather/SKILL.md) | MIT |
 
+## Kokoro voices (downloaded on request)
+
+- Not part of this repository or the installers. On Windows x64, GoatCitadel downloads them only when an operator chooses a Kokoro voice, checks each file's SHA-256, and runs them in a separate process.
+- Speech engine: sherpa-onnx `1.13.8` (https://github.com/k2-fsa/sherpa-onnx, Apache-2.0), from the npm packages `sherpa-onnx-node` and `sherpa-onnx-win-x64`. Its Windows library includes ONNX Runtime (https://github.com/microsoft/onnxruntime, MIT) and eSpeak NG (https://github.com/espeak-ng/espeak-ng, GPL-3.0). GoatCitadel does not redistribute it, but, unlike with Piper, a small GoatCitadel program loads that library into its own process. Whether the GPL-3.0 part allows offering this download in a public release still needs a licence review.
+- Voices: Kokoro-82M v1.0 (https://huggingface.co/hexgrad/Kokoro-82M, Apache-2.0), in the converted form at https://huggingface.co/csukuangfj/kokoro-multi-lang-v1_0, with eSpeak NG's English pronunciation data.
+- The samples in `apps/mission-control-next/src/cockpit/areas/settings/voice-samples` are part of this repository. They are speech made with these voices, not recordings of people.
+- Pins: `apps/gateway/src/voice-runtime/kokoro-catalog.ts`.
+
 ## Piper and the LJ Speech voice (downloaded on request)
 
 - Not part of this repository or the installers. GoatCitadel downloads them only when an operator installs the voice for spoken replies, checks each file's SHA-256, and runs Piper as a separate program.

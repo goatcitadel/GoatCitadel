@@ -970,6 +970,8 @@ async function exerciseGatewayServiceMethods(app: FastifyInstance, seed: Exercis
     "startProactiveScheduler",
     "installVoiceRuntime",
     "installVoiceTts",
+    "installKokoroVoice",
+    "chooseSpokenReplyVoice",
     "deleteProviderSecret",
     "saveProviderSecret",
     "startLlamaCppHuggingFaceDownload",

@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { DEFAULT_MANAGED_TTS_VOICE_ID, getManagedTtsVoice } from "./tts-catalog.js";
 import { resolveVoiceRuntimePaths } from "./paths.js";
+import { renameWithRetry } from "./rename-with-retry.js";
 
 /**
  * Managed Piper TTS status (Competitive-gap program phase B2b). Mirrors the
@@ -31,6 +33,14 @@ export interface ManagedTtsManifest {
     sha256: string;
     installedAt: string;
   }>;
+  /** The realistic voices. An older GoatCitadel ignores this and reads the Piper fields above. */
+  kokoro?: {
+    bundle: string;
+    installedAt: string;
+    voiceId: string;
+    /** False once the operator goes back to the basic voice. */
+    inUse: boolean;
+  };
 }
 
 export interface TtsRuntimeStatus {
@@ -47,20 +57,58 @@ export interface TtsRuntimeStatus {
   lastError?: string;
 }
 
+/** An operator who sets either path keeps that voice, even when the path is wrong. */
+export function isPiperSetByEnvironment(): boolean {
+  return Boolean(process.env.GOATCITADEL_PIPER_BIN?.trim() || process.env.GOATCITADEL_PIPER_VOICE_PATH?.trim());
+}
+
 export async function readManagedTtsManifest(): Promise<ManagedTtsManifest | null> {
+  return await loadManagedTtsManifest().catch(() => null);
+}
+
+/** Null when there is no usable file. Rejects when there may be one that can't be read now, such as a locked file. */
+export async function loadManagedTtsManifest(): Promise<ManagedTtsManifest | null> {
   const { ttsManifestPath } = resolveVoiceRuntimePaths();
   try {
-    const raw = await fs.readFile(ttsManifestPath, "utf8");
-    return JSON.parse(raw) as ManagedTtsManifest;
-  } catch {
-    return null;
+    return JSON.parse(await fs.readFile(ttsManifestPath, "utf8")) as ManagedTtsManifest;
+  } catch (error) {
+    if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    // The file's own error names its folder, and some answers pass a message on to the browser.
+    throw new Error("The voice settings can't be read right now. Try again.", { cause: error });
   }
 }
 
 export async function writeManagedTtsManifest(manifest: ManagedTtsManifest): Promise<void> {
   const { ttsManifestPath, voiceDir } = resolveVoiceRuntimePaths();
   await fs.mkdir(voiceDir, { recursive: true });
-  await fs.writeFile(ttsManifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+  // Replaced in one step, so a reader or a sudden stop never sees half a file.
+  const incoming = `${ttsManifestPath}.${randomUUID()}.tmp`;
+  try {
+    await fs.writeFile(incoming, `${JSON.stringify(manifest, null, 2)}\n`, "utf8");
+    await renameWithRetry(incoming, ttsManifestPath);
+  } finally {
+    await fs.rm(incoming, { force: true });
+  }
+}
+
+let manifestWrites: Promise<unknown> = Promise.resolve();
+
+/**
+ * Changes the saved voices one change at a time, each starting from what is on disk now. A download that took minutes
+ * therefore can't write back an old copy over a choice made meanwhile.
+ */
+export function updateManagedTtsManifest(
+  change: (current: ManagedTtsManifest) => ManagedTtsManifest,
+): Promise<ManagedTtsManifest> {
+  const write = async () => {
+    const saved = await loadManagedTtsManifest();
+    const next = change({ ...saved, schemaVersion: 1, voices: saved?.voices ?? [] });
+    await writeManagedTtsManifest(next);
+    return next;
+  };
+  const result = manifestWrites.then(write, write);
+  manifestWrites = result.catch(() => undefined);
+  return result;
 }
 
 export async function getManagedTtsRuntimeStatus(): Promise<TtsRuntimeStatus> {
@@ -77,7 +125,7 @@ export async function getManagedTtsRuntimeStatus(): Promise<TtsRuntimeStatus> {
   const binaryPath = envBinaryPath || manifest?.piper?.binaryPath;
   const voiceModelPath = envVoicePath || selectedVoice?.modelPath;
   const voiceConfigPath = envVoicePath ? `${envVoicePath}.json` : selectedVoice?.configPath;
-  const isEnvOverride = Boolean(envBinaryPath || envVoicePath);
+  const isEnvOverride = isPiperSetByEnvironment();
   const binaryReady = await pathExists(binaryPath);
   const voiceReady = (await pathExists(voiceModelPath)) && (await pathExists(voiceConfigPath));
   const source = isEnvOverride

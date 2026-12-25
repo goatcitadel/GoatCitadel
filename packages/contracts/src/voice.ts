@@ -145,6 +145,44 @@ export interface VoiceTtsStatus {
   /** The voice Install downloads. */
   starterVoice: { id: string; label: string; approxSizeLabel: string; license: string };
   lastError?: string;
+  /** The realistic voices. The fields above always describe the basic Piper voice. */
+  kokoro: VoiceKokoroStatus;
+}
+
+export interface VoiceKokoroVoice {
+  id: string;
+  name: string;
+  accent: "American" | "British";
+  group: "women" | "men";
+  /** Shown before "Show more". */
+  featured?: true;
+  /** One of the two voices Kokoro's own maker grades highest. */
+  topRated?: true;
+}
+
+export interface VoiceKokoroStatus {
+  /** False where this computer can't run it; the basic voice is then the only one offered. */
+  supported: boolean;
+  state: "not_installed" | "downloading" | "installed" | "broken";
+  /** Whether replies are spoken with it. False while the basic voice, or one set by the environment, is in use. */
+  inUse: boolean;
+  /** The chosen voice. While downloading, the one used when it finishes; absent if the basic voice is to stay. */
+  voiceId?: string;
+  downloadBytes: number;
+  progress?: { doneBytes: number; totalBytes: number };
+  installFailed?: true;
+  /** Its last attempt to speak failed, so another voice was used. */
+  couldNotSpeak?: true;
+  voices: VoiceKokoroVoice[];
+}
+
+export interface VoiceKokoroInstallRequest {
+  voiceId: string;
+}
+
+/** Chooses a Kokoro voice, or null for the basic one. */
+export interface VoiceSpokenReplyChoiceRequest {
+  voiceId: string | null;
 }
 
 /** The most text one request speaks. */

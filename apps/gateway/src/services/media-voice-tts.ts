@@ -6,10 +6,12 @@ import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { VOICE_SYNTHESIZE_MAX_CHARS } from "@goatcitadel/contracts";
 import { getManagedVoiceRuntimeStatus } from "../voice-runtime/status.js";
+import type { KokoroRuntime } from "../voice-runtime/kokoro-runtime.js";
 import { getManagedTtsRuntimeStatus, type TtsRuntimeStatus } from "../voice-runtime/tts-status.js";
 
 /**
- * Local Piper TTS synthesis (Competitive-gap program phase B2b).
+ * Local speech for replies (Competitive-gap program phase B2b). Kokoro speaks when the operator chose it; Piper, the
+ * basic voice, speaks otherwise and whenever Kokoro can't.
  *
  * Subprocess discipline mirrors the whisper/ffmpeg path in
  * `media-voice-service.ts`: bounded timeouts, no shell interpolation
@@ -43,6 +45,8 @@ export interface SynthesizeSpeechInput {
   voice?: string;
   /** Defaults to "ogg". "wav" needs no ffmpeg. */
   format?: "ogg" | "wav";
+  /** Aborts when nobody is waiting for the audio any more. */
+  signal?: AbortSignal;
 }
 
 export class VoiceTtsNotReadyError extends Error {
@@ -60,7 +64,7 @@ export interface SynthesizeSpeechResult {
 export type TtsProcessRunner = (
   file: string,
   args: string[],
-  options: { timeoutMs: number; stdinText?: string },
+  options: { timeoutMs: number; stdinText?: string; signal?: AbortSignal },
 ) => Promise<void>;
 
 export interface SynthesizeSpeechDeps {
@@ -69,13 +73,17 @@ export interface SynthesizeSpeechDeps {
   runProcess?: TtsProcessRunner;
 }
 
-async function defaultRunProcess(
+/** Speaks with Kokoro, or answers undefined when it isn't the chosen voice. */
+export type SpeakWithKokoro = KokoroRuntime["speak"];
+
+export async function runTtsProcess(
   file: string,
   args: string[],
-  options: { timeoutMs: number; stdinText?: string },
+  options: { timeoutMs: number; stdinText?: string; signal?: AbortSignal },
 ): Promise<void> {
   const pending = execFileAsync(file, args, {
     timeout: options.timeoutMs,
+    signal: options.signal,
     windowsHide: true,
     maxBuffer: TTS_PROCESS_MAX_BUFFER_BYTES,
   });
@@ -83,7 +91,15 @@ async function defaultRunProcess(
     pending.child.stdin?.write(options.stdinText);
     pending.child.stdin?.end();
   }
-  await pending;
+  const { child } = pending;
+  const closed = new Promise((resolve) => child.once("close", resolve));
+  try {
+    await pending;
+  } catch (error) {
+    // An abort is reported before the process has ended, while it still holds the audio file that is about to be removed.
+    if (child.pid !== undefined) await closed;
+    throw error;
+  }
 }
 
 async function defaultGetFfmpegPath(): Promise<string | undefined> {
@@ -117,12 +133,13 @@ async function convertToOgg(
   ffmpegPath: string,
   wavPath: string,
   oggPath: string,
+  signal: AbortSignal | undefined,
 ): Promise<void> {
   try {
     await runProcess(
       ffmpegPath,
       ["-y", "-i", wavPath, "-c:a", "libopus", "-b:a", "32k", "-application", "voip", oggPath],
-      { timeoutMs: TTS_FFMPEG_CONVERT_TIMEOUT_MS },
+      { timeoutMs: TTS_FFMPEG_CONVERT_TIMEOUT_MS, signal },
     );
   } catch (error) {
     if (isProcessTimeoutError(error)) {
@@ -134,14 +151,84 @@ async function convertToOgg(
   }
 }
 
+interface KokoroAttempt {
+  wav?: Buffer;
+  failure?: unknown;
+}
+
+const NOT_KOKORO: KokoroAttempt = {};
+
+/** Kokoro's audio, or why it couldn't speak. Neither, when it isn't the chosen voice. */
+async function tryKokoro(
+  text: string,
+  signal: AbortSignal | undefined,
+  speak: SpeakWithKokoro | undefined,
+): Promise<KokoroAttempt> {
+  try {
+    const wav = await speak?.(text, signal);
+    return wav ? { wav } : NOT_KOKORO;
+  } catch (failure) {
+    // Nobody is waiting for it any more, so the basic voice must not start either.
+    if (signal?.aborted) throw failure;
+    return { failure };
+  }
+}
+
+interface ReadyPiper {
+  binaryPath: string;
+  modelPath: string;
+  configPath?: string;
+}
+
+async function requirePiper(
+  input: SynthesizeSpeechInput,
+  getTtsStatus: () => Promise<TtsRuntimeStatus>,
+  kokoroFailure: unknown,
+): Promise<ReadyPiper> {
+  const status = await getTtsStatus();
+  if (status.readiness !== "ready" || !status.binaryPath || !status.selectedVoiceModelPath) {
+    throw kokoroFailure ?? new VoiceTtsNotReadyError();
+  }
+  const requested = input.voice?.trim();
+  if (requested && status.selectedVoiceId && requested !== status.selectedVoiceId) {
+    throw new Error(`Requested TTS voice ${requested} is not the installed voice (${status.selectedVoiceId}).`);
+  }
+  return {
+    binaryPath: status.binaryPath,
+    modelPath: status.selectedVoiceModelPath,
+    configPath: status.selectedVoiceConfigPath,
+  };
+}
+
+async function speakWithPiper(
+  runProcess: TtsProcessRunner,
+  piper: ReadyPiper,
+  request: { text: string; wavPath: string; timeoutMs: number; signal?: AbortSignal },
+): Promise<void> {
+  const { text, wavPath, timeoutMs, signal } = request;
+  const config = piper.configPath ? ["--config", piper.configPath] : [];
+  try {
+    await runProcess(piper.binaryPath, ["--model", piper.modelPath, ...config, "--output_file", wavPath], {
+      timeoutMs,
+      stdinText: text,
+      signal,
+    });
+  } catch (error) {
+    if (isProcessTimeoutError(error)) {
+      throw new Error(`TTS synthesis timed out after ${timeoutMs}ms and was terminated.`, { cause: error });
+    }
+    throw error;
+  }
+}
+
 /**
- * Synthesize speech for the given text with the managed Piper runtime and
- * convert it to ogg/opus unless WAV is asked for. Throws when the runtime is not ready, a subprocess
- * fails or times out, or the synthesized output exceeds the inline size cap.
+ * Speaks the given text with Kokoro or Piper and converts it to ogg/opus unless WAV is asked for. Throws when neither
+ * voice is ready, a subprocess fails or times out, the audio is no longer wanted, or it exceeds the inline size cap.
  */
 export async function synthesizeSpeech(
   input: SynthesizeSpeechInput,
   deps: SynthesizeSpeechDeps = {},
+  speak?: SpeakWithKokoro,
 ): Promise<SynthesizeSpeechResult> {
   if (typeof input.text !== "string") {
     throw new Error("TTS synthesis requires text to be provided as a string.");
@@ -152,51 +239,34 @@ export async function synthesizeSpeech(
   }
 
   const getTtsStatus = deps.getTtsStatus ?? getManagedTtsRuntimeStatus;
-  const runProcess = deps.runProcess ?? defaultRunProcess;
+  const runProcess = deps.runProcess ?? runTtsProcess;
   const getFfmpegPath = deps.getFfmpegPath ?? defaultGetFfmpegPath;
 
-  const status = await getTtsStatus();
-  if (status.readiness !== "ready" || !status.binaryPath || !status.selectedVoiceModelPath) {
-    throw new VoiceTtsNotReadyError();
-  }
-  if (input.voice?.trim() && status.selectedVoiceId && input.voice.trim() !== status.selectedVoiceId) {
-    throw new Error(
-      `Requested TTS voice ${input.voice.trim()} is not the installed voice (${status.selectedVoiceId}).`,
-    );
-  }
+  const { signal } = input;
   const wantsWav = input.format === "wav";
+  // Checked first, so no voice speaks a whole reply that then can't be converted.
   const ffmpegPath = wantsWav ? undefined : await getFfmpegPath();
   if (!wantsWav && !ffmpegPath) {
     throw new Error("TTS conversion requires ffmpeg. Install the managed voice runtime or set GOATCITADEL_FFMPEG_BIN.");
   }
+  // Asking for a Piper voice by name rules Kokoro out.
+  const kokoro = input.voice?.trim() ? NOT_KOKORO : await tryKokoro(text, signal, speak);
+  const piper = kokoro.wav ? undefined : await requirePiper(input, getTtsStatus, kokoro.failure);
 
   const tempBase = path.join(os.tmpdir(), `goatcitadel-tts-${randomUUID()}`);
   const wavPath = `${tempBase}.wav`;
   const oggPath = `${tempBase}.ogg`;
 
   try {
-    const piperArgs = ["--model", status.selectedVoiceModelPath, "--output_file", wavPath];
-    if (status.selectedVoiceConfigPath) {
-      piperArgs.splice(2, 0, "--config", status.selectedVoiceConfigPath);
+    if (piper) {
+      const timeoutMs = wantsWav ? PIPER_SYNTHESIZE_TIMEOUT_MS : PIPER_CHANNEL_SYNTHESIZE_TIMEOUT_MS;
+      await speakWithPiper(runProcess, piper, { text, wavPath, timeoutMs, signal });
+    } else if (ffmpegPath && kokoro.wav) {
+      await fs.writeFile(wavPath, kokoro.wav);
     }
-    const piperTimeoutMs = wantsWav ? PIPER_SYNTHESIZE_TIMEOUT_MS : PIPER_CHANNEL_SYNTHESIZE_TIMEOUT_MS;
-    try {
-      await runProcess(status.binaryPath, piperArgs, {
-        timeoutMs: piperTimeoutMs,
-        stdinText: text,
-      });
-    } catch (error) {
-      if (isProcessTimeoutError(error)) {
-        throw new Error(`TTS synthesis timed out after ${piperTimeoutMs}ms and was terminated.`, {
-          cause: error,
-        });
-      }
-      throw error;
-    }
+    if (ffmpegPath) await convertToOgg(runProcess, ffmpegPath, wavPath, oggPath, signal);
 
-    if (ffmpegPath) await convertToOgg(runProcess, ffmpegPath, wavPath, oggPath);
-
-    const bytes = await fs.readFile(ffmpegPath ? oggPath : wavPath);
+    const bytes = !ffmpegPath && kokoro.wav ? kokoro.wav : await fs.readFile(ffmpegPath ? oggPath : wavPath);
     if (bytes.length === 0) {
       throw new Error("TTS synthesis produced no audio output.");
     }

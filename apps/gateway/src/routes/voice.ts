@@ -1,9 +1,10 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { VOICE_SYNTHESIZE_MAX_CHARS } from "@goatcitadel/contracts";
 import { z } from "zod";
 import { VoiceTalkStopRefusedError } from "../services/media-voice-talk-errors.js";
 import { VoiceTtsNotReadyError } from "../services/media-voice-tts.js";
 import { OpenAIRealtimeVoiceError } from "../services/openai-realtime-voice-service.js";
+import { KokoroVoiceError } from "../voice-runtime/kokoro-runtime.js";
 
 const transcribeSchema = z.object({
   bytesBase64: z.string().min(1),
@@ -14,6 +15,10 @@ const transcribeSchema = z.object({
 const synthesizeSchema = z.object({
   text: z.string().trim().min(1).max(VOICE_SYNTHESIZE_MAX_CHARS),
 });
+
+const kokoroVoiceId = z.string().min(1).max(64);
+const kokoroInstallSchema = z.object({ voiceId: kokoroVoiceId });
+const spokenReplyChoiceSchema = z.object({ voiceId: kokoroVoiceId.nullable() });
 
 const runtimeInstallSchema = z.object({
   modelId: z.string().min(1).optional(),
@@ -107,6 +112,29 @@ const modelParamsSchema = z.object({
 /** A spoken turn lasts up to a minute, which is about 2.6 MB as base64 WAV. The server default is 1 MB. */
 const TRANSCRIBE_BODY_LIMIT = 8 * 1_024 * 1_024;
 
+/** Aborts when the browser goes away before its answer, for example because Talk was interrupted. */
+function requestAbandoned(reply: FastifyReply): AbortSignal {
+  const abandoned = new AbortController();
+  const closed = () => {
+    if (!reply.raw.writableEnded) abandoned.abort();
+  };
+  // It can already have gone while the request waited its turn, and "close" doesn't come again.
+  if (reply.raw.destroyed) closed();
+  else reply.raw.once("close", closed);
+  return abandoned.signal;
+}
+
+/** Answers with a voice change's outcome; a failure the operator can't act on is logged, as it may name files. */
+async function sendVoiceChange(request: FastifyRequest, reply: FastifyReply, change: () => Promise<unknown>) {
+  try {
+    return await reply.send(await change());
+  } catch (error) {
+    if (error instanceof KokoroVoiceError) return reply.code(error.statusCode).send({ error: error.message });
+    request.log.warn({ err: error }, "changing the spoken-reply voice failed");
+    return reply.code(500).send({ error: "The voice couldn't be changed. Try again." });
+  }
+}
+
 export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.post("/api/v1/voice/transcribe", { bodyLimit: TRANSCRIBE_BODY_LIMIT }, async (request, reply) => {
     const parsed = transcribeSchema.safeParse(request.body);
@@ -125,9 +153,12 @@ export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
+    const abandoned = requestAbandoned(reply);
     try {
-      return reply.send(await fastify.services.voice.synthesizeVoice(parsed.data));
+      abandoned.throwIfAborted();
+      return reply.send(await fastify.services.voice.synthesizeVoice(parsed.data, abandoned));
     } catch (error) {
+      if (abandoned.aborted) return reply.code(499).send();
       if (error instanceof VoiceTtsNotReadyError) return reply.code(409).send({ error: error.message });
       // A subprocess error names the Gateway's own files.
       request.log.warn({ err: error }, "voice synthesis failed");
@@ -135,8 +166,13 @@ export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.get("/api/v1/voice/tts", async (_request, reply) => {
-    return reply.send(await fastify.services.voice.getVoiceTtsStatus());
+  fastify.get("/api/v1/voice/tts", async (request, reply) => {
+    try {
+      return reply.send(await fastify.services.voice.getVoiceTtsStatus());
+    } catch (error) {
+      request.log.warn({ err: error }, "reading the spoken-reply voice failed");
+      return reply.code(503).send({ error: "The voice's status couldn't be read. Try again." });
+    }
   });
 
   fastify.post("/api/v1/voice/tts/install", async (_request, reply) => {
@@ -145,6 +181,26 @@ export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
     } catch (error) {
       return reply.code(502).send({ error: (error as Error).message });
     }
+  });
+
+  fastify.post("/api/v1/voice/tts/kokoro/install", async (request, reply) => {
+    const parsed = kokoroInstallSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    return await sendVoiceChange(request, reply, () => fastify.services.voice.installKokoroVoice(parsed.data));
+  });
+
+  fastify.post("/api/v1/voice/tts/kokoro/cancel", async (request, reply) => {
+    return await sendVoiceChange(request, reply, () => fastify.services.voice.cancelKokoroInstall());
+  });
+
+  fastify.post("/api/v1/voice/tts/kokoro/voice", async (request, reply) => {
+    const parsed = spokenReplyChoiceSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    return await sendVoiceChange(request, reply, () => fastify.services.voice.chooseSpokenReplyVoice(parsed.data));
   });
 
   fastify.post("/api/v1/voice/talk/sessions", async (request, reply) => {

@@ -220,7 +220,7 @@ When the OpenClaw and Hermes parity program finished on 2026-12-10, these gates 
 
 - **Windows distribution.** The [Windows 1.0 stable plan](windows-stable-release.md) allows the exact accepted unsigned x64 and ARM64 installers with manual verification and manual updates. The owner must separately authorize the protected tag and publication after acceptance. In-app Stable downloads still require signed installers, signed desktop and identity components and authenticated release evidence. Both release paths remain locked during preparation.
 - **Native install and first launch.** The unsigned Windows 1.0.0 candidate at `cdddebcf0` has a retained [acceptance record](https://github.com/goatcitadel/GoatCitadel/actions/runs/50725359827) and a [complete upgrade matrix](https://github.com/goatcitadel/GoatCitadel/actions/runs/50724636586). Those results apply only to the recorded installers. A new commit or version needs [fresh acceptance](./windows-1.0-candidate.md#local-and-hosted-proof).
-- **Installed-app manual passes.** The [voice validation checklist](./testing/VOICE_VALIDATION_CHECKLIST.md) pass on an installed app (real speech-to-text, Piper and the Windows desktop app) is not recorded. Hosted-installer proof for the recommended skill packs and a live Trello link are not recorded either.
+- **Installed-app manual passes.** The [voice validation checklist](./testing/VOICE_VALIDATION_CHECKLIST.md) pass on an installed app (real speech-to-text, the Kokoro and Piper voices and the Windows desktop app) is not recorded. Hosted-installer proof for the recommended skill packs and a live Trello link are not recorded either.
 
 ## Source of Truth Order
 

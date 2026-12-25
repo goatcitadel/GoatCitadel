@@ -2,7 +2,7 @@ import { synthesizeVoice } from "@goatcitadel/mission-control-shared/api/voice";
 import { createReplySpeaker, playSynthesizedAudio, speakableText, speakWithBrowserVoice } from "./voice-talk-speech";
 
 const speaker = createReplySpeaker({
-  synthesize: (text) => synthesizeVoice({ text }),
+  synthesize: (text, signal) => synthesizeVoice({ text }, signal),
   play: playSynthesizedAudio,
   speakWithBrowser: speakWithBrowserVoice,
 });
