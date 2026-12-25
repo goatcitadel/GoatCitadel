@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocked = vi.hoisted(() => ({ launch: vi.fn(), importFails: false }));
 
@@ -11,13 +11,38 @@ import {
   BROWSER_CHROMIUM_MANUAL_REQUIRED_DIAGNOSTIC_CODE,
   BROWSER_CHROMIUM_MANUAL_REQUIRED_DIAGNOSTIC_MESSAGE,
   BROWSER_CHROMIUM_SECURITY_ARGS,
+  chromiumLaunchEnvironment,
   isMissingPlaywrightBrowserError,
   launchPlaywrightChromium,
   loadPlaywright,
 } from "./playwright-runtime.js";
 
 describe("playwright runtime", () => {
+  const realPlatform = process.platform;
+  const pretendPlatform = (platform: NodeJS.Platform) =>
+    Object.defineProperty(process, "platform", { value: platform });
+  afterEach(() => pretendPlatform(realPlatform));
+
+  it("sets the variable Chromium would add while it starts, on Linux only", () => {
+    const source = { PATH: "/usr/bin", UNSET: undefined };
+    expect(chromiumLaunchEnvironment("linux", source)).toEqual({ env: { PATH: "/usr/bin", FC_FONTATIONS: "1" } });
+    expect(source).toEqual({ PATH: "/usr/bin", UNSET: undefined });
+    expect(chromiumLaunchEnvironment("linux", { FC_FONTATIONS: "0" })).toEqual({ env: { FC_FONTATIONS: "0" } });
+    expect(chromiumLaunchEnvironment("win32", source)).toEqual({});
+    expect(chromiumLaunchEnvironment("darwin", source)).toEqual({});
+  });
+
+  it("starts Chromium on Linux with that variable already set", async () => {
+    pretendPlatform("linux");
+    mocked.launch.mockResolvedValueOnce({ close: vi.fn() });
+    await launchPlaywrightChromium(await loadPlaywright(), true);
+    expect(mocked.launch).toHaveBeenLastCalledWith(
+      expect.objectContaining({ env: expect.objectContaining({ FC_FONTATIONS: expect.any(String) }) }),
+    );
+  });
+
   it("launches headless Chromium with the WebRTC security argument", async () => {
+    pretendPlatform("win32");
     const browser = { close: vi.fn() };
     mocked.launch.mockResolvedValueOnce(browser);
 

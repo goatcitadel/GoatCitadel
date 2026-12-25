@@ -63,6 +63,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Fixed
 
+- On Linux, the browser that GoatCitadel starts for browser errands and web pages no longer sometimes crashes while it is starting.
 - Talk ends your turn about 3 seconds after you stop, even with most fans running or a stray click. A turn that holds only sounds the speech model labels as noise, such as typing or a beep, is no longer sent as a message. Talk stops and says so when the microphone disconnects, and says what went wrong instead of "The request failed". A TV or other people talking nearby can still hold a turn open.
 - Git tools act in the folder they are asked to use (`cwd`), or the project folder when none is given, instead of the folder the Gateway runs in. A folder is refused when it, or the repository around it, is outside the allowed folders. Every git approval names the folder that will be used. Checking status, reading a diff and creating a branch no longer run commands the repository defines, such as hooks or filters; changes inside a submodule are not listed.
 - Editing a channel keeps its saved key. Google Chat and the webhook channels asked for it again.
