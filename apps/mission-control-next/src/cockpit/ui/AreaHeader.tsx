@@ -9,6 +9,7 @@ import { HeaderCompactContext } from "./HeaderAction";
 import { PhoneControls, PhoneTitle } from "./PhoneAreaHeader";
 import { useHeaderCollapse } from "./use-header-collapse";
 import { ScopeLine } from "../app/scope-line";
+import { cockpitHref } from "../app/cockpit-history";
 
 export interface AreaTab {
   id: string;
@@ -180,7 +181,7 @@ function WideTitle({
 function BackToParent({ parent, navigate }: { parent: AreaTab; navigate: (href: string) => void }) {
   return (
     <a
-      href={parent.href}
+      href={cockpitHref(parent.href) ?? parent.href}
       onClick={(event) => {
         if (isModifiedClick(event)) return;
         event.preventDefault();

@@ -631,7 +631,7 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
         completedSummary: `Automatic background budget is ${formatBudget(request.change.limitUsd)} per UTC day.`,
         impact:
           request.change.limitUsd === 0
-            ? "Paid automatic background calls stop. Eligible local models remain available."
+            ? "Paid and subscription background calls stop. Eligible local models remain available."
             : "The Gateway applies this limit alongside installation-wide spending limits.",
         risk: "caution" as const,
       };

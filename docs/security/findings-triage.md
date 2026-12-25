@@ -275,6 +275,15 @@ Also retain #3661 and #3662 in `DesktopErrandWindowCapture.cs`. The frame callba
 
 On `474aaa371`, the open Standard queue had 71 Win32 calls, 41 unmanaged declarations, the two capture catches above, and two empty catches (#3923 and #3924). The native findings remain intentional, including process and window identity checks, input hooks and dispatch, and the named pipe peer boundary. The two empty catches were actionable. The consent bridge now handles cancellation and peer loss explicitly, and the local hand-back path records a bounded diagnostic when it cannot restore control.
 
+On `a7a6818e0`, findings #4539–#4554 flagged nine Win32 calls and seven unmanaged declarations in
+[`LauncherProbeJob.cs`](../../apps/mission-control-windows/Services/LauncherProbeJob.cs). Keep these bindings.
+They attach status probes to a kill-on-close job and restrict inherited pipes at process creation, before
+the child resumes. The implementation checks Win32 results and owns cleanup through safe handles and
+`finally` blocks. Finding #4538 identified an empty cancellation catch in the test fixture. The fixture
+now checks the canceled task and verifies that the launcher recorded no cleanup error.
+
+On `c044bfacd`, #4622–#4627 identify `SetForegroundWindow` in `MainWindow.xaml.cs` and the `RegisterHotKey` / `UnregisterHotKey` pair in `TalkShortcutKey.cs`. WinUI needs the foreground call after activation, and the Talk shortcut needs the Windows-wide registration and matching cleanup. These notices report the interop sites themselves.
+
 ## 8. Code Quality — AI findings
 
 On `705b170d7`, the AI queue suggested wiring Approve and Deny events into the Browser Errands overlay. The overlay displays the target and directs the operator to Chat. Its event parser deliberately accepts only Stop, Take over, and Hand back, and the overlay tests reject approval events. Browser page input must never resolve an operator approval.

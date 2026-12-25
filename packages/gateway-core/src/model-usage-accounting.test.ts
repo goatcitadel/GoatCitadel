@@ -245,6 +245,20 @@ describe("ModelUsageAccountingService", { timeout: 20_000 }, () => {
     assert.equal(accepted?.terminalOutcome, "in_flight");
   });
 
+  it("records the exact code an error names, and only a well-formed one", async () => {
+    const { accounting } = harness;
+    for (const [transportAttemptIndex, [usageErrorCode, expected]] of [
+      ["provider_http_429", "provider_http_429"],
+      ["Not a code: secret", "error"],
+    ].entries()) {
+      const reservation = await accounting.prepareDispatch({ ...dispatchInput(), transportAttemptIndex });
+      const failure = Object.assign(new Error("Rejected"), { usageErrorCode });
+      const { pending, handle } = await invokeFetch(reservation, () => Promise.reject(failure));
+      await assert.rejects(pending, /Rejected/u);
+      assert.equal((await handle.fail(failure)).errorCode, expected);
+    }
+  });
+
   it("records promise rejection as failed_before_usage", async () => {
     const { storage, accounting } = harness;
     const reservation = await accounting.prepareDispatch(dispatchInput());

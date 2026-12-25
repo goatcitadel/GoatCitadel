@@ -39,6 +39,8 @@ export function isClaudeCliReasonCode(value: string): value is ClaudeCliReasonCo
 
 export class ClaudeCliError extends Error {
   public readonly reasonCode: ClaudeCliReasonCode;
+  /** Kept on the call's usage record, so a plan limit can be told from a call that may have used tokens. */
+  public readonly usageErrorCode: ClaudeCliReasonCode;
   public readonly exitCode?: number | null;
   public readonly stderrTail?: string;
 
@@ -50,6 +52,7 @@ export class ClaudeCliError extends Error {
     super(`${message} (${reasonCode})`, details.cause === undefined ? undefined : { cause: details.cause });
     this.name = "ClaudeCliError";
     this.reasonCode = reasonCode;
+    this.usageErrorCode = reasonCode;
     this.exitCode = details.exitCode;
     // Errors are logged with their own properties; never carry raw CLI stderr (it can echo secrets).
     this.stderrTail = details.stderrTail === undefined ? undefined : redactSecretText(details.stderrTail).value;

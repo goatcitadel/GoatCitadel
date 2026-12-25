@@ -27,13 +27,15 @@ export function useInboxAcknowledge({
 }) {
   const [readNotice, setReadNotice] = useState("");
   const [reading, setReading] = useState(false);
+  const readingRef = useRef(false);
   const latestWorkspace = useRef(workspaceId);
   latestWorkspace.current = workspaceId;
 
   async function acknowledge(items: OperatorInboxItem[]) {
-    if (reading) return;
+    if (readingRef.current) return;
     const updates = items.filter((item) => inboxUpdateVersion(item, workspaceId) && !isViewed(item));
     if (!updates.length) return;
+    readingRef.current = true;
     setReading(true);
     setReadNotice("");
     try {
@@ -77,6 +79,7 @@ export function useInboxAcknowledge({
     } catch {
       setReadNotice("Read status could not be saved. The Inbox checks what was saved within 30 seconds.");
     } finally {
+      readingRef.current = false;
       setReading(false);
     }
   }
