@@ -5,9 +5,9 @@
     "sqlite": {
       "path": "packages/storage/src/sqlite.ts",
       "registryName": "SCHEMA_MIGRATION_GROUPS",
-      "expectedCount": 296,
+      "expectedCount": 297,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 296,
+      "expectedLastVersion": 297,
       "migrations": [
         {
           "version": 1,
@@ -2080,15 +2080,22 @@
           "groupName": "canonical",
           "definitionSha256": "a8f44d2e69def0154030829e6d4042b74fd68736c37e3836426c8f8bf94e4359",
           "implementationSha256": "461a7a8f814510380a6844f3f952c48078069e9cdc86a1c2638cf42c6329f358"
+        },
+        {
+          "version": 297,
+          "name": "chat_background_helpers",
+          "groupName": "canonical",
+          "definitionSha256": "787a802ecdc8baeaade37d12a48c3e52e5782a8b6cf216277ce645f0bc41f292",
+          "implementationSha256": "4f6e8b0e754a62cef9a62f30bb4bcc714d9d6684d72abe10bdee8b6077fdaf88"
         }
       ]
     },
     "postgres": {
       "path": "packages/storage/src/postgres/migrations.ts",
       "registryName": "POSTGRES_MIGRATIONS",
-      "expectedCount": 250,
+      "expectedCount": 251,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 250,
+      "expectedLastVersion": 251,
       "migrations": [
         {
           "version": 1,
@@ -3603,6 +3610,12 @@
           "name": "memory_recall_word_forms",
           "definitionSha256": "eef2af140b2d6cc14b55f10baed03d587f18719e7552bac0eacba08e6abf3de1",
           "runtimeIntegritySha256": "6cd490efa42002bcd5885e26a8ea2d1580ed7572c2ecb29afccf67ca4b8011da"
+        },
+        {
+          "version": 251,
+          "name": "chat_background_helpers",
+          "definitionSha256": "bb5175537f644f5f795a76319dcd7ddf0b028a71322c246b21963ac31ccf4196",
+          "runtimeIntegritySha256": "035b4643b46cf09ecb04787ca31049b5c87d25c8e21791b9c122c1c877923287"
         }
       ]
     }
