@@ -20,9 +20,11 @@ import { Button } from "../../ui/Button";
 import { isBackgroundChatUserInputPrompt, type ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import { useChatStreamingPreviewSnapshot } from "@goatcitadel/mission-control-shared/state/chat-streaming-preview-store";
 import { HistoricalConversationView } from "../../../features/threaded-surface/ThreadHistoricalConversation";
+import { useOptionalStableHandler } from "../../../features/threaded-surface/useStableHandler";
 import { useScrollToBottom } from "@goatcitadel/mission-control-shared/components/chat/useScrollToBottom";
 import { ChatTranscriptNavigation } from "./ChatTranscriptNavigation";
 import { DeferredChatHelpers } from "./DeferredChatLeaves";
+import { useTranscriptCanvas } from "./canvas/DeferredCanvas";
 import "../../../features/threaded-surface/styles/code-highlight.css";
 import "../../styles/chat-display.css";
 
@@ -251,13 +253,9 @@ export function ChatTranscript({
     readingGesture.current = true;
     gestureUntil.current = performance.now() + READING_GESTURE_TAIL_MS;
   }, []);
-  const newConversation = useRef(onNewConversation);
-  useEffect(() => {
-    newConversation.current = onNewConversation;
-  }, [onNewConversation]);
-  const startNewConversation = useCallback(() => newConversation.current?.(), []);
-  const offerNewConversation = onNewConversation ? startNewConversation : undefined;
+  const offerNewConversation = useOptionalStableHandler(onNewConversation);
   const turnActions = useTurnActions(props, onReviewPlan);
+  const { pinnedWidgets, turnWidgets } = useTranscriptCanvas(props);
 
   if (props.historicalWindow || props.historicalWindowLoading || props.historicalWindowError)
     return (
@@ -324,6 +322,7 @@ export function ChatTranscript({
         onNewConversation={offerNewConversation}
         onChooseModel={onChooseModel}
       />
+      {turnWidgets(turn.turnId)}
       {renderHelpers(turn)}
     </>
   );
@@ -349,72 +348,75 @@ export function ChatTranscript({
         <span role="status" className="sr-only">
           {announcement}
         </span>
-        <ChatTranscriptNavigation
-          scroller={scrollElement}
-          turns={visibleTurns}
-          turnKeys={turnKeys}
-          virtuoso={virtuoso}
-          onReaderJump={markReaderJump}
-        />
-        <div
-          key={scopeKey}
-          ref={bindScroller}
-          data-transcript-scroller
-          data-follow-output="false"
-          tabIndex={0}
-          onKeyDown={onTranscriptBoundaryKey}
-          // #497: `relative` makes the scroller the containing block of the turns' absolute sr-only headings, so their
-          // overflow stays inside it instead of escaping to <main> and shifting the header and composer.
-          className="relative min-h-0 w-full flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
-        >
-          <SkillDraftEmpty.Provider value={!props.draft.trim()}>
-            <div className="w-full">
-              {virtualized && Virtuoso && scrollElement ? (
-                <Virtuoso<ChatThreadTurnRecord, TranscriptFooterContext>
-                  key={props.selectedSessionId}
-                  ref={virtuoso}
-                  customScrollParent={scrollElement}
-                  data={visibleTurns}
-                  initialTopMostItemIndex={props.followOutput ? visibleTurns.length - 1 : (initialIndex ?? 0)}
-                  rangeChanged={rangeChanged}
-                  // Render the first row immediately, then measure actual long and enlarged-text row heights.
-                  initialItemCount={Math.min(visibleTurns.length, 1)}
-                  className="w-full"
-                  followOutput={false}
-                  computeItemKey={(_index, turn) => turn.turnId}
-                  components={TRANSCRIPT_COMPONENTS}
-                  // Virtualized, the footer context carries no rendered-turn subset, so it is exactly Virtuoso's context.
-                  context={footerContext}
-                  itemContent={(index, turn) => renderTurn(turn, index + 1)}
-                />
-              ) : (
-                <>
-                  {fallbackTurns.map((turn, index) => (
-                    <div key={turn.turnId}>{renderTurn(turn, fallbackOffset + index + 1)}</div>
-                  ))}
-                  {!visibleTurns.length && !trailingNotices.length ? (
-                    <ChatTranscriptEmpty context={footerContext} />
-                  ) : null}
-                </>
-              )}
-            </div>
-          </SkillDraftEmpty.Provider>
-          {trailingNotices.map((notice) => (
-            <ChatSystemNotice key={notice.noticeId} notice={notice} />
-          ))}
-          {/* Trying again or editing leaves the first reply's helpers at work on the other branch. */}
-          {turns?.map((turn) => (turn.branch.isSelectedPath ? null : renderHelpers(turn)))}
-          {!virtualized && visibleTurns.length > 100 ? (
-            <ChatTranscriptRest
-              failed={Boolean(virtualizationFailure)}
-              turnCount={visibleTurns.length}
-              onRetry={retryVirtualization}
-              isCurrent={() => mounted.current}
-            />
-          ) : null}
-          <ChatTranscriptFooter context={footerContext} />
+        {pinnedWidgets}
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <ChatTranscriptNavigation
+            scroller={scrollElement}
+            turns={visibleTurns}
+            turnKeys={turnKeys}
+            virtuoso={virtuoso}
+            onReaderJump={markReaderJump}
+          />
+          <div
+            key={scopeKey}
+            ref={bindScroller}
+            data-transcript-scroller
+            data-follow-output="false"
+            tabIndex={0}
+            onKeyDown={onTranscriptBoundaryKey}
+            // #497: `relative` makes the scroller the containing block of the turns' absolute sr-only headings, so their
+            // overflow stays inside it instead of escaping to <main> and shifting the header and composer.
+            className="relative min-h-0 w-full flex-1 overflow-y-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <SkillDraftEmpty.Provider value={!props.draft.trim()}>
+              <div className="w-full">
+                {virtualized && Virtuoso && scrollElement ? (
+                  <Virtuoso<ChatThreadTurnRecord, TranscriptFooterContext>
+                    key={props.selectedSessionId}
+                    ref={virtuoso}
+                    customScrollParent={scrollElement}
+                    data={visibleTurns}
+                    initialTopMostItemIndex={props.followOutput ? visibleTurns.length - 1 : (initialIndex ?? 0)}
+                    rangeChanged={rangeChanged}
+                    // Render the first row immediately, then measure actual long and enlarged-text row heights.
+                    initialItemCount={Math.min(visibleTurns.length, 1)}
+                    className="w-full"
+                    followOutput={false}
+                    computeItemKey={(_index, turn) => turn.turnId}
+                    components={TRANSCRIPT_COMPONENTS}
+                    // Virtualized, the footer context carries no rendered-turn subset, so it is exactly Virtuoso's context.
+                    context={footerContext}
+                    itemContent={(index, turn) => renderTurn(turn, index + 1)}
+                  />
+                ) : (
+                  <>
+                    {fallbackTurns.map((turn, index) => (
+                      <div key={turn.turnId}>{renderTurn(turn, fallbackOffset + index + 1)}</div>
+                    ))}
+                    {!visibleTurns.length && !trailingNotices.length ? (
+                      <ChatTranscriptEmpty context={footerContext} />
+                    ) : null}
+                  </>
+                )}
+              </div>
+            </SkillDraftEmpty.Provider>
+            {trailingNotices.map((notice) => (
+              <ChatSystemNotice key={notice.noticeId} notice={notice} />
+            ))}
+            {/* Trying again or editing leaves the first reply's helpers at work on the other branch. */}
+            {turns?.map((turn) => (turn.branch.isSelectedPath ? null : renderHelpers(turn)))}
+            {!virtualized && visibleTurns.length > 100 ? (
+              <ChatTranscriptRest
+                failed={Boolean(virtualizationFailure)}
+                turnCount={visibleTurns.length}
+                onRetry={retryVirtualization}
+                isCurrent={() => mounted.current}
+              />
+            ) : null}
+            <ChatTranscriptFooter context={footerContext} />
+          </div>
+          {!props.followOutput && <JumpToLatestButton waiting={waiting} unread={unread} onJump={jumpAndFocus} />}
         </div>
-        {!props.followOutput && <JumpToLatestButton waiting={waiting} unread={unread} onJump={jumpAndFocus} />}
       </div>
     </WaitingDecisionContext.Provider>
   );

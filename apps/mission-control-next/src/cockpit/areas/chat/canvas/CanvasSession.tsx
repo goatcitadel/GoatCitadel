@@ -1,53 +1,11 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import type { CanvasReport, CanvasWidgetRecord } from "@goatcitadel/contracts";
-import { buildGatewayUrl, readGatewayAuthHeaders, request } from "@goatcitadel/mission-control-shared/api/client-core";
+import { buildGatewayUrl, readGatewayAuthHeaders } from "@goatcitadel/mission-control-shared/api/client-core";
 import { CanvasReportRenderer } from "./CanvasReportRenderer";
 import { CanvasWidgetFrame } from "./CanvasWidgetFrame";
+import { useStableHandler } from "../../../../features/threaded-surface/useStableHandler";
 import { Button } from "../../../ui/Button";
-
-type Widget = CanvasWidgetRecord & { report?: CanvasReport };
-type SessionWidgets = { widgets: Widget[]; htmlEnabled: boolean };
-const route = "/api/v1/canvas/widgets";
-
-export function useSessionCanvas(
-  sessionId: string | null,
-  workspaceId: string | undefined,
-  hasSessionWidgets: boolean,
-) {
-  const scope = new URLSearchParams({ sessionId: sessionId ?? "", workspaceId: workspaceId ?? "default" }).toString();
-  const [state, setState] = useState<{ scope: string; data: SessionWidgets }>();
-  const [revision, refresh] = useState(0);
-  useEffect(() => {
-    if (!sessionId || !hasSessionWidgets) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
-      const data = await request<SessionWidgets>(`${route}?${scope}`).catch(() => undefined);
-      if (stopped) return;
-      setState(data ? { scope, data } : undefined);
-      timer = setTimeout(() => void read(), 4000);
-    }
-    void read();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [sessionId, hasSessionWidgets, scope, revision]);
-  const data = sessionId && hasSessionWidgets && state?.scope === scope ? state.data : undefined;
-  return {
-    widgets: data?.widgets ?? [],
-    htmlEnabled: data?.htmlEnabled === true,
-    scope,
-    pin: async (widget: Widget) => {
-      await request(`${route}/${encodeURIComponent(widget.widgetId)}/pin?${scope}`, {
-        method: "PUT",
-        body: JSON.stringify({ pinned: !widget.pinned }),
-      });
-      refresh((current) => current + 1);
-    },
-  };
-}
+import { CANVAS_WIDGETS_ROUTE, type CanvasWidget, type SessionCanvas } from "./use-session-canvas";
 
 export function CanvasTurnWidgets({
   turnId,
@@ -55,7 +13,7 @@ export function CanvasTurnWidgets({
   onDraft,
 }: {
   turnId: string;
-  canvas: ReturnType<typeof useSessionCanvas>;
+  canvas: SessionCanvas;
   onDraft: (text: string) => boolean | void;
 }) {
   return canvas.widgets
@@ -63,21 +21,57 @@ export function CanvasTurnWidgets({
     .map((widget) => <CanvasCard key={widget.widgetId} widget={widget} canvas={canvas} onDraft={onDraft} />);
 }
 
+/** Calls back when the element leaves the page while focus is on or inside it. */
+function useRemovedWithFocus<Element extends HTMLElement>(onRemoved: (() => void) | undefined) {
+  const ref = useRef<Element>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    return () => {
+      if (element?.contains(globalThis.document.activeElement)) onRemoved?.();
+    };
+  }, [onRemoved]);
+  return ref;
+}
+
+function PinnedSummary({ onRemovedWithFocus }: { onRemovedWithFocus: () => void }) {
+  return <summary ref={useRemovedWithFocus<HTMLElement>(onRemovedWithFocus)}>Pinned widgets</summary>;
+}
+
 export function CanvasPinnedPanel({
   canvas,
   onDraft,
+  onFocusLost,
 }: {
-  canvas: ReturnType<typeof useSessionCanvas>;
+  canvas: SessionCanvas;
   onDraft: (text: string) => boolean | void;
+  /** The panel went away while it held focus. */
+  onFocusLost?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDetailsElement>(null);
+  // Runs once the card is gone: focus stays in the panel while it has other widgets.
+  const returnFocus = useStableHandler(() =>
+    queueMicrotask(() => {
+      const summary = panel.current?.querySelector("summary");
+      if (summary) summary.focus();
+      else onFocusLost?.();
+    }),
+  );
   const pinned = canvas.widgets.filter((widget) => widget.pinned);
   if (!pinned.length) return null;
   return (
-    <details className="canvas-pins" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>Pinned widgets</summary>
+    <details ref={panel} className="canvas-pins" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <PinnedSummary onRemovedWithFocus={returnFocus} />
       {open &&
-        pinned.map((widget) => <CanvasCard key={widget.widgetId} widget={widget} canvas={canvas} onDraft={onDraft} />)}
+        pinned.map((widget) => (
+          <CanvasCard
+            key={widget.widgetId}
+            widget={widget}
+            canvas={canvas}
+            onDraft={onDraft}
+            onRemovedWithFocus={returnFocus}
+          />
+        ))}
     </details>
   );
 }
@@ -86,12 +80,15 @@ function CanvasCard({
   widget,
   canvas,
   onDraft,
+  onRemovedWithFocus,
 }: {
-  widget: Widget;
-  canvas: ReturnType<typeof useSessionCanvas>;
+  widget: CanvasWidget;
+  canvas: SessionCanvas;
   onDraft: (text: string) => boolean | void;
+  onRemovedWithFocus?: () => void;
 }) {
-  const path = `${route}/${encodeURIComponent(widget.widgetId)}/document?${canvas.scope}`;
+  const card = useRemovedWithFocus<HTMLElement>(onRemovedWithFocus);
+  const path = `${CANVAS_WIDGETS_ROUTE}/${encodeURIComponent(widget.widgetId)}/document?${canvas.scope}`;
   const document = useQuery({
     queryKey: ["canvas-document", path, widget.contentHash],
     enabled: widget.kind === "html_sandboxed" && canvas.htmlEnabled,
@@ -104,10 +101,10 @@ function CanvasCard({
   });
   const pin = useMutation({ mutationFn: () => canvas.pin(widget) });
   return (
-    <section className="canvas-card" aria-label={widget.title}>
+    <section ref={card} className="canvas-card" aria-label={widget.title}>
       <header>
         <strong>{widget.title}</strong>
-        <Button size="sm" variant="secondary" onClick={() => pin.mutate()} disabled={pin.isPending}>
+        <Button size="sm" variant="secondary" onClick={() => pin.mutate()} loading={pin.isPending}>
           {widget.pinned ? "Unpin" : "Pin"}
         </Button>
       </header>
