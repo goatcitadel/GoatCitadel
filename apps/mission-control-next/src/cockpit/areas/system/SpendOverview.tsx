@@ -1,7 +1,6 @@
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
 import { fetchCostSummary } from "@goatcitadel/mission-control-shared/api/system";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import {
@@ -18,6 +17,7 @@ import { SpendAttempts } from "./SpendAttempts";
 import { BUDGET_MODE } from "./system-vocabulary";
 import { SpendDailyChart } from "./SpendDailyChart";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { MetricList } from "../../ui/MetricList";
 import { Section } from "../../ui/Section";
@@ -53,11 +53,7 @@ export function SpendOverview() {
       <AreaHeader
         title="Spend"
         description="Usage and known cost for the latest seven days."
-        actions={
-          <Button size="sm" onClick={() => void costs.refetch()} disabled={costs.isFetching}>
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-          </Button>
-        }
+        actions={<PageRefresh live={!costs.isError} busy={costs.isFetching} onRefresh={() => void costs.refetch()} />}
       >
         {summary ? <p className="mt-1 text-xs text-fg-muted">Grouped by day (UTC) · {period} · currency USD</p> : null}
       </AreaHeader>

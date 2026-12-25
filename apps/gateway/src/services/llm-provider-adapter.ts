@@ -82,6 +82,8 @@ export interface LlmTrackedProcessDispatchInput {
   transportAttemptIndex: number;
   /** Where the process egresses; the ward and allowlist judge locality by it. */
   targetUrl: string;
+  /** Size of the prompt handed to the process, so an automatic budget can bound it. */
+  requestInputBytes?: number;
 }
 
 export interface LlmTrackedProcessDispatch {

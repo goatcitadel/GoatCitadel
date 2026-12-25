@@ -6,6 +6,7 @@ Voice in 1.0 is speech to text with the managed whisper.cpp runtime, spoken repl
 
 - Run `pnpm verify:cockpit:chat-voice-talk` (about 8 minutes; it builds the Gateway and a preview UI). Chromium reads a generated tone file as its microphone. Talk captures it, ends the turn after the silence, sends the transcript as an ordinary Chat turn, and hands the deterministic model's reply to the speaker. It also checks the microphone-denied message ("Microphone blocked") and captures the talk strip while listening, after the reply and when denied, on desktop and phone in light and dark.
 - The proof needs no model download. The Gateway's whisper paths point at empty placeholder files, so its voice runtime reads ready, and the browser answers `/api/v1/voice/transcribe` itself after checking that the request carried the captured audio (16-bit mono WAV with speech-level frames). Transcription by the real runtime is covered by the Gateway voice tests and by the manual pass below. Piper is not installed in the proof, so the reply goes to the browser voice.
+- Run `pnpm verify:cockpit:talk-real-speech` on Windows with the speech-to-text runtime installed. It uses the real whisper model: a spoken question (Windows' built-in voice, in a quiet room and over a steady fan) must become a Chat turn and be answered; typing and a beep must send nothing; a disconnected microphone must stop Talk and say so. The model's reply is a stub, playback is recorded rather than voiced, and the microphone is Chromium's fake device, so real microphones, speakers and echo still need the manual pass.
 - The talk strip's "Microphone on" line is the only microphone indicator in Chat.
 - Run the package tests: `packages/threaded-surface-core` (talk loop, live voice consult, pause while hidden) and the Gateway voice route and service tests.
 - Run the Windows host tests: `WebPermissionPolicyTests` covers the microphone rule.
@@ -14,6 +15,7 @@ Voice in 1.0 is speech to text with the managed whisper.cpp runtime, spoken repl
 
 1. Settings › Advanced: install the speech-to-text runtime from Voice setup, and the Piper voice from Voice for spoken replies. Both show ready.
 2. Chat › Talk: say a short question, stop speaking, and wait. The question appears as your message, the reply is read aloud, and Talk listens again. Speaking over the reply stops it.
+   Try it once with a headset and once with speakers: on speakers, the reply must not interrupt itself or come back as your message. Unplug the microphone while Talk listens: Talk stops and says the microphone disconnected.
 3. Ask Talk for something that needs an approval. Talk says the request needs your approval in Chat and pauses until you decide.
 4. Switch conversations while Talk is on. Talk stops.
 5. Chat › Speak replies: a typed message's reply is read aloud. Turn it off and confirm the next reply is silent.
@@ -25,6 +27,7 @@ Voice in 1.0 is speech to text with the managed whisper.cpp runtime, spoken repl
 
 - On first use of Talk or Live voice the microphone is granted without a browser prompt, because the page is Mission Control's own. No other page or frame gets the microphone, and no other browser permission is granted. System notifications keep WebView2's own prompt.
 - Start Talk, then close the window to the tray. Voice stops. Open the window from the tray: Chat shows "Voice paused while GoatCitadel is hidden. Start it again when you're back." Do the same with live voice.
+- With another program in front, press Ctrl+Alt+T: GoatCitadel comes forward and Talk listens. Press it again: Talk stops. Repeat with the window hidden in the tray, from the tray menu's **Start or Stop Talk**, on a page other than Chat, and just after starting the app.
 - Minimizing to the taskbar does not pause voice. Windows' own microphone indicator shows while it listens.
 - Deny the microphone in Windows privacy settings and start Talk. Chat shows the microphone message and Talk does not start.
 

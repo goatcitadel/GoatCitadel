@@ -209,7 +209,7 @@ describe("Chat blockers", () => {
     expect(container.textContent).toContain("Follow-up authorization could not be saved.");
   });
 
-  it("requires a second confirmation for danger risk and keeps canonical links", async () => {
+  it("shows the exact danger action beside Approve once and keeps canonical links", async () => {
     const onApprovePending = vi.fn();
     await act(async () =>
       root.render(
@@ -271,23 +271,12 @@ describe("Chat blockers", () => {
       expect(target.searchParams.has("shellScope")).toBe(false);
       expect(target.hash).toBe("#receipt");
     }
-    await vi.waitFor(() => expect(findButton("Review danger approval")).toBeDefined(), { timeout: 5_000 });
-    const review = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Review danger approval",
-    );
-    await act(async () => review?.click());
-    expect(onApprovePending).not.toHaveBeenCalled();
-    expect(review?.getAttribute("aria-expanded")).toBe("true");
+    await vi.waitFor(() => expect(findButton("Approve once")).toBeDefined(), { timeout: 5_000 });
+    expect(findButton("Review danger approval")).toBeUndefined();
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     const inline = container.querySelector<HTMLElement>('[aria-label="Exact approval review"]');
     expect(inline?.hidden).toBe(false);
     expect(inline?.textContent).toContain("pnpm test");
-    expect([...inline!.querySelectorAll("button")].some((button) => button.textContent === "Approve once")).toBe(true);
-    await act(async () =>
-      [...inline!.querySelectorAll("button")].find((button) => button.textContent === "Cancel")!.click(),
-    );
-    expect(inline?.hidden).toBe(true);
-    expect(document.activeElement).toBe(review);
     expect(onApprovePending).not.toHaveBeenCalled();
   });
 
@@ -948,8 +937,7 @@ it("keeps a changed MCP warning visible and opens the refreshed exact action wit
       </QueryClientProvider>,
     ),
   );
-  await vi.waitFor(() => expect(findButton("Review danger approval")).toBeDefined());
-  await act(async () => findButton("Review danger approval")!.click());
+  await vi.waitFor(() => expect(findButton("Approve once")).toBeDefined());
   expect(container.querySelector('[aria-label="Exact approval review"]')?.textContent).toContain("No arguments");
   await act(async () => findButton("Approve once")!.click());
   const warning = "This MCP action changed. Review the updated action before deciding.";
@@ -1045,8 +1033,7 @@ it.each([
         </QueryClientProvider>,
       );
     await act(async () => render("waiting_for_approval"));
-    await vi.waitFor(() => expect(findButton("Review danger approval")).toBeDefined());
-    await act(async () => findButton("Review danger approval")!.click());
+    await vi.waitFor(() => expect(findButton("Approve once")).toBeDefined());
     await act(async () => findButton(decision === "approve" ? "Approve once" : "Deny")!.click());
     await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith(record.approvalId, decision));
     api.fetchApproval.mockResolvedValue(settled);

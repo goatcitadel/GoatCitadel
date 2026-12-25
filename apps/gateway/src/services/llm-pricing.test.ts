@@ -4,6 +4,7 @@ import {
   applyEstimatedCostToChatResponseWithSource,
   estimateUsageCostUsd,
   observeProviderUsageWithTrustedEstimate,
+  resolveModelPricingLineage,
 } from "./llm-pricing.js";
 
 describe("llm-pricing", () => {
@@ -194,6 +195,72 @@ describe("llm-pricing", () => {
     observeProviderUsageWithTrustedEstimate(observer, raw, priced.usage);
     expect(priced.usage?.cost_source).toBe("provider_reported");
     expect(normalized).toEqual([]);
+  });
+});
+
+describe("current Claude and OpenAI prices", () => {
+  it.each([
+    ["anthropic", "claude-sonnet-5-5", 2, 10, 0.1],
+    ["anthropic", "claude-opus-5-5", 4, 20, 0.2],
+    ["anthropic", "claude-opus-4-8", 5, 25, 0.5],
+    ["anthropic", "claude-fable-5-1", 10, 50, 0.25],
+    ["anthropic", "claude-haiku-5-5", 0.1, 0.5, 0.01],
+    ["anthropic", "claude-haiku-4-5-20251001", 1, 5, 0.1],
+    ["openai", "gpt-6-sol", 2, 10, 0.2],
+    ["openai", "gpt-6-luna", 0.1, 0.5, 0.01],
+    ["openai", "gpt-5.6-terra", 2, 12, 0.2],
+  ])("prices %s %s", (providerId, model, input, output, cached) => {
+    expect(resolveModelPricingLineage(providerId, model)).toMatchObject({
+      inputRateUsdPerMillion: input,
+      outputRateUsdPerMillion: output,
+      cachedInputRateUsdPerMillion: cached,
+    });
+  });
+
+  it("charges Claude cache writes above the ordinary input price", () => {
+    expect(
+      estimateUsageCostUsd({
+        providerId: "anthropic",
+        model: "claude-sonnet-5-5",
+        // 10,000 ordinary, 20,000 read from cache and 40,000 written to it.
+        usage: {
+          prompt_tokens: 70_000,
+          completion_tokens: 1_000,
+          cache_read_input_tokens: 20_000,
+          cache_creation_input_tokens: 40_000,
+        },
+      }),
+    ).toBeCloseTo(0.02 + 0.002 + 0.1 + 0.01, 8);
+  });
+
+  it("does not price usage whose cached parts exceed the whole prompt", () => {
+    expect(
+      estimateUsageCostUsd({
+        providerId: "anthropic",
+        model: "claude-sonnet-5-5",
+        usage: {
+          prompt_tokens: 100,
+          completion_tokens: 1,
+          cache_read_input_tokens: 60,
+          cache_creation_input_tokens: 60,
+        },
+      }),
+    ).toBeUndefined();
+  });
+
+  it.each([
+    ["anthropic", "claude-haiku-5-5", 100_000, 0.01],
+    ["anthropic", "claude-haiku-5-5", 100_001, 0.0500005],
+    ["openai", "gpt-5.4", 272_000, 0.68],
+    ["openai", "gpt-5.4", 272_001, 1.360005],
+  ])("uses the long-prompt price only past the limit: %s %s at %i tokens", (providerId, model, tokens, expected) => {
+    expect(
+      estimateUsageCostUsd({
+        providerId,
+        model,
+        usage: { prompt_tokens: tokens, completion_tokens: 0, cache_read_input_tokens: 0 },
+      }),
+    ).toBeCloseTo(expected, 8);
   });
 });
 

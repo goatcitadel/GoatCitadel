@@ -120,8 +120,13 @@ describe("ThreadList status for searched conversations", () => {
     const names = [...container.querySelectorAll('nav[aria-label="Conversations"] li > div > button')].map((row) =>
       row.getAttribute("aria-label"),
     );
-    expect(names[0]).toMatch(/^Chat \S+, .+, Working\b/);
-    expect(names[0]).toContain(rows[0]?.slice(rows[0].indexOf("Working")) ?? "missing status");
+    expect(names[0]).toMatch(/^Chat \S+, Working\b/);
+    // Both show the same dated status, and both end with the time (this sample has none).
+    const status = rows[0]!.slice(rows[0]!.indexOf("Working"), -"Time unavailable".length);
+    expect(status).toMatch(/^Working · as of \S/);
+    expect(names[0]).toContain(`, ${status}, `);
+    expect(rows[0]).toMatch(/Time unavailable$/);
+    expect(names[0]).toMatch(/, Time unavailable$/);
     expect(names[2]).toContain("Last response failed");
     expect(names[3]).not.toContain("Last response completed");
     const text = container.textContent ?? "";

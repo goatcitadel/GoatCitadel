@@ -681,8 +681,9 @@ export function cockpitChatPersistenceStep({ phone = false } = {}) {
       { kind: "click", name: "Conversation actions", exact: true },
       { kind: "click", name: "Archive conversation", exact: true },
       { kind: "api", probe: "chat-persistence-archived" },
-      // Phones open the conversation list (filters, Recent/Archived, rows) from the header's Conversations sheet.
+      // Phones open the conversation list (search, Filter, rows) from the header's Conversations sheet.
       ...(phone ? [{ kind: "click", name: "Conversations", exact: true }] : []),
+      { kind: "click", name: "Filter", exact: true },
       { kind: "click", name: "Archived", exact: true },
       { kind: "select-action-session" },
       { kind: "assert-text", value: "Persist this deterministic cockpit conversation." },
@@ -709,8 +710,6 @@ export function adaptInlineDecisionsStepForCockpit(sourceStep) {
     operations: [
       { kind: "fixture-session", sessionKey: "approval" },
       { kind: "assert-text", value: "Approval needed" },
-      { kind: "click", name: "Review danger approval", exact: true },
-      { kind: "assert-control", name: "Hide review", exact: true },
       { kind: "click", name: "Approve once", exact: true },
       { kind: "api", probe: "cockpit-inline-approval-settled" },
       { kind: "fixture-session", sessionKey: "userInput" },
@@ -1933,6 +1932,11 @@ async function executeOperation(page, operation, state) {
     case "select-action-session": {
       // The desktop rail or the phone Conversations sheet: choose the action session's row by its label,
       // then require the exact session identity in the URL the shared controller writes.
+      // Archived opens the first archived conversation, and that address change closes the filter panel and the phone
+      // sheet. Wait for it, so the list is not read while it is closing.
+      await page
+        .getByRole("dialog", { name: "Filter conversations", exact: true })
+        .waitFor({ state: "hidden", timeout: ACTION_TIMEOUT_MS });
       const list = await openConversationList(page, { timeout: ACTION_TIMEOUT_MS });
       const row = conversationNavigation(list)
         .getByRole("button", { name: conversationRowName(ACTION_SESSION_TITLE) })

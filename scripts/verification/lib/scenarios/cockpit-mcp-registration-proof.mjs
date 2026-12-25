@@ -1,3 +1,4 @@
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import { mkdir } from "node:fs/promises";
@@ -111,7 +112,7 @@ export async function runCockpitMcpRegistrationProof({ context, browser, stack, 
         // Leave Advanced setup for the Connectors list and come back, so the MCP section mounts again.
         await page.getByRole("link", { name: "Back to Connectors", exact: true }).click();
         await page.getByRole("link", { name: "Advanced setup", exact: true }).click();
-        await page.getByRole("tab", { name: "MCP servers", exact: true }).click();
+        await settingsSection(page, "MCP servers").click();
         await panel.getByRole("button", { name: "Register MCP server", exact: true }).click();
         await registration.getByText(/^MCP registration outcome is unconfirmed/).first().waitFor();
         assert.equal(await registration.getByRole("button", { name: "Review MCP registration", exact: true }).isDisabled(), true);

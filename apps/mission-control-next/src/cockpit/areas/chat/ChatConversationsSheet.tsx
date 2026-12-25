@@ -1,6 +1,7 @@
 import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-surface-core";
 import { Sheet } from "../../ui/Sheet";
 import type { ChatProjectFilterOption } from "./ChatConversationFilters";
+import { NewConversationButton } from "./NewConversationButton";
 import { ConversationListPanel, type ConversationListMessaging } from "./ConversationListPanel";
 
 /**
@@ -25,7 +26,14 @@ export function ChatConversationsSheet({
   unsentSessionId?: string | null;
 }) {
   return (
-    <Sheet open={open} onOpenChange={onOpenChange} title="Conversations">
+    <Sheet
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Conversations"
+      headerAction={
+        <NewConversationButton rail={rail} unsentSessionId={unsentSessionId} onDone={() => onOpenChange(false)} touch />
+      }
+    >
       <ConversationListPanel
         rail={rail}
         projectOptions={projectOptions}

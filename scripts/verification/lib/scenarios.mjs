@@ -87,6 +87,7 @@ import {
   runReasoningProfilesLane as runReasoningProfilesLaneImpl,
   runVertexFireworksProvidersLane as runVertexFireworksProvidersLaneImpl,
 } from "./scenarios/provider-reasoning-lanes.mjs";
+import { measureCockpitPhoneHeaders } from "./scenarios/cockpit-phone-header-check.mjs";
 import { runSurfaceRegressionLane as runSurfaceRegressionLaneImpl } from "./scenarios/surface-regression-lane.mjs";
 import { classicUiParityProbe } from "./scenarios/ui-parity-owner-contract.mjs";
 import { runChatAsyncClarificationProof as runChatAsyncClarificationProofImpl } from "./scenarios/chat-async-clarification-proof.mjs";
@@ -2448,6 +2449,11 @@ export async function runChatStreamingDisplayProof(context) {
 // Loaded on demand: the proof reaches built contracts through the composer proof, which some lanes never build.
 export async function runCockpitChatVoiceTalkProof(context) {
   const { runCockpitChatVoiceTalkProof: run } = await import("./scenarios/cockpit-chat-voice-talk-proof.mjs");
+  return await run(context, verificationLaneDeps());
+}
+
+export async function runCockpitTalkRealSpeechProof(context) {
+  const { runCockpitTalkRealSpeechProof: run } = await import("./scenarios/cockpit-talk-real-speech-proof.mjs");
   return await run(context, verificationLaneDeps());
 }
 
@@ -6097,6 +6103,32 @@ async function runMissionControlNextMobileShellProof(context, input) {
         } finally {
           await trace.discard().catch(() => undefined);
         }
+      },
+    );
+
+    await runScenario(
+      context,
+      {
+        id: "surface-regression.mobile.cockpit-header",
+        lane: "surface-regression",
+        title: "Cockpit pages start their content within 160 px on a phone",
+        subsystem: "mission-control",
+      },
+      async ({ correlationId }) => {
+        const browserLogCursor = browserLog.mark();
+        const routeMetrics = await measureCockpitPhoneHeaders(page, {
+          open: async (route) => {
+            await page.goto(buildVerificationUiUrl(input.uiUrl, route), { waitUntil: "domcontentloaded" });
+            await setBrowserCorrelation(page, correlationId, input.sessionId);
+          },
+        });
+        return {
+          status: "passed",
+          metrics: {
+            routes: routeMetrics,
+            ...assertBrowserConsoleHealthy(browserLog, browserLogCursor, input.packageName),
+          },
+        };
       },
     );
 

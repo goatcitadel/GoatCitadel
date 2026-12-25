@@ -1,3 +1,5 @@
+import { RefreshCw } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useQuery } from "@tanstack/react-query";
 import type { CalendarAccountRecord, CommunicationsDashboardResponse, MailAccountRecord } from "@goatcitadel/contracts";
 import { fetchCommunicationsDashboard } from "@goatcitadel/mission-control-shared/api/personal-ops";
@@ -6,7 +8,6 @@ import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import type { StatusPresentation } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useWorkspaceName } from "../../data/use-workspace-name";
-import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { StatusBadge } from "../../ui/StatusBadge";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
@@ -71,9 +72,13 @@ export function LibraryCommunications({ workspaceId }: { workspaceId: string }) 
           </>
         }
         actions={
-          <Button size="sm" disabled={query.isFetching} onClick={() => void refresh()}>
-            Refresh communications
-          </Button>
+          <HeaderAction
+            icon={RefreshCw}
+            label="Refresh communications"
+            size="sm"
+            disabled={query.isFetching}
+            onClick={() => void refresh()}
+          />
         }
       />
       {query.isPending ? <p role="status">Reading communications…</p> : null}

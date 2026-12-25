@@ -418,7 +418,7 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
     selectedSessionId,
     latestTurn: input.latestTurn,
     sendVoiceText: input.sendVoiceText,
-    setError: (value) => setError(value),
+    setError: (value) => setError(value, "talk"),
     refreshVoiceState,
   });
   const talkLoopEnabled = input.voiceTalkLoopEnabled === true && Boolean(input.sendVoiceText);
@@ -516,147 +516,152 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
   );
 
   const { toggleTalk, stopTalk } = talkLoop;
-  const handleToggleVoiceTalk = useCallback(async (intent?: "stop") => {
-    if (talkLoopEnabled) {
-      if (isMediaScopeCurrent()) await (intent === "stop" ? stopTalk() : toggleTalk());
-      return;
-    }
-    if (intent === "stop" && !voiceStatus?.talk?.activeSessionId) return;
-    if (!isMediaScopeCurrent() || talkAttemptRef.current) return;
-    const attempt = {};
-    talkAttemptRef.current = attempt;
-    const current = () => talkAttemptRef.current === attempt && isMediaScopeCurrent();
-    setTalkBusy(true);
-    setError(null);
-    try {
-      const { startVoiceTalkSession, stopVoiceTalkSession } = await loadVoiceApi();
-      if (!current()) return;
-      if (voiceStatus?.talk?.activeSessionId) {
-        await stopVoiceTalkSession(voiceStatus.talk.activeSessionId);
-        if (current()) pushLocalNotice("Push-to-talk session stopped.", "neutral");
-      } else {
-        await startVoiceTalkSession({
-          mode: "push_to_talk",
-          sessionId: selectedSessionId ?? undefined,
-        });
-        if (current()) pushLocalNotice("Push-to-talk session started.", "success");
-      }
-      if (current()) await refreshVoiceState();
-    } catch (error) {
-      if (!current()) return;
-      setError((error as Error).message);
-      await refreshVoiceState();
-    } finally {
-      if (talkAttemptRef.current === attempt) {
-        talkAttemptRef.current = null;
-        setTalkBusy(false);
-      }
-    }
-  }, [
-    isMediaScopeCurrent,
-    pushLocalNotice,
-    refreshVoiceState,
-    selectedSessionId,
-    setError,
-    talkLoopEnabled,
-    stopTalk,
-    toggleTalk,
-    voiceStatus?.talk?.activeSessionId,
-  ]);
-
-  const handleToggleLiveVoice = useCallback(async (intent?: "stop") => {
-    if (!mountedRef.current) return;
-    const previous = liveVoiceAttemptRef.current;
-    if (previous) {
-      liveVoiceAttemptRef.current = null;
-      setRealtimeBusy(false);
-      setLiveVoiceMuted(false);
-      setLiveVoiceState("idle");
-      try {
-        await previous.operation?.stop();
-      } catch (error) {
-        if (!liveVoiceAttemptRef.current && isMediaScopeCurrent()) setError((error as Error).message);
+  const handleToggleVoiceTalk = useCallback(
+    async (intent?: "stop") => {
+      if (talkLoopEnabled) {
+        if (isMediaScopeCurrent()) await (intent === "stop" ? stopTalk() : toggleTalk());
         return;
       }
-      if (!liveVoiceAttemptRef.current && isMediaScopeCurrent()) {
-        pushLocalNotice("OpenAI Realtime voice stopped.", "neutral");
-        await refreshVoiceState();
-      }
-      return;
-    }
-    // A second Stop can arrive after a hidden window or an earlier click ended the session.
-    if (intent === "stop" || !isMediaScopeCurrent()) return;
-    if (!supportsBrowserRealtimeVoice()) {
-      setError("OpenAI Realtime voice needs browser microphone and WebRTC support.");
-      setLiveVoiceState("error");
-      return;
-    }
-
-    const attempt: LiveVoiceAttempt = {};
-    liveVoiceAttemptRef.current = attempt;
-    const isStartCurrent = () => liveVoiceAttemptRef.current === attempt && isMediaScopeCurrent();
-    setRealtimeBusy(true);
-    setError(null);
-    setLiveVoiceState("connecting");
-    try {
-      const [{ createRealtimeVoiceOperation }, { bindLiveVoiceConversation, consultSendRefusal }] = await Promise.all([
-        loadRealtimeCode(),
-        import("./live-voice-consult.js"),
-      ]);
-      const conversation = bindLiveVoiceConversation(selectedSessionId);
-      const selectedNow = () => currentInputRef.current.selectedSessionId ?? null;
-      if (!isStartCurrent()) return;
-      attempt.operation = createRealtimeVoiceOperation({
-        sessionId: selectedSessionId,
-        isStartCurrent,
-        isAuthorityCurrent: () => getTranscriptAuthority() === transcriptAuthority,
-        setState: (state) => {
-          if (mountedRef.current && liveVoiceAttemptRef.current === attempt) setLiveVoiceState(state);
-        },
-        runConsultTurn: (request, signal) => {
-          const send = currentInputRef.current.sendVoiceText;
-          const watcher = consultWatcherRef.current;
-          if (!send || !watcher) return Promise.reject(new Error("Chat can't take spoken requests here."));
-          const refusal =
-            conversation.refusal(selectedNow()) ??
-            consultSendRefusal(request, currentInputRef.current.latestTurn?.status);
-          if (refusal) return Promise.reject(new Error(refusal));
-          // The spoken turn shows only in the conversation it was created in, so that is the one adopted.
-          return watcher.sendTurn(send, request, signal, () => conversation.adopt(selectedNow()));
-        },
-      });
-      await attempt.operation.start();
-      if (!isStartCurrent()) return;
-      pushLocalNotice("OpenAI Realtime voice is live.", "success");
-      await refreshVoiceState();
-    } catch (error) {
-      if (!isStartCurrent()) return;
-      liveVoiceAttemptRef.current = null;
-      setLiveVoiceState("error");
-      setError((error as Error).message);
-      await refreshVoiceState();
-    } finally {
-      if (mountedRef.current && liveVoiceAttemptRef.current === attempt) {
-        if (!isStartCurrent()) {
-          liveVoiceAttemptRef.current = null;
-          void attempt.operation?.stop().catch(() => undefined);
-          setLiveVoiceMuted(false);
-          setLiveVoiceState("idle");
+      if (intent === "stop" && !voiceStatus?.talk?.activeSessionId) return;
+      if (!isMediaScopeCurrent() || talkAttemptRef.current) return;
+      const attempt = {};
+      talkAttemptRef.current = attempt;
+      const current = () => talkAttemptRef.current === attempt && isMediaScopeCurrent();
+      setTalkBusy(true);
+      setError(null);
+      try {
+        const { startVoiceTalkSession, stopVoiceTalkSession } = await loadVoiceApi();
+        if (!current()) return;
+        if (voiceStatus?.talk?.activeSessionId) {
+          await stopVoiceTalkSession(voiceStatus.talk.activeSessionId);
+          if (current()) pushLocalNotice("Push-to-talk session stopped.", "neutral");
+        } else {
+          await startVoiceTalkSession({
+            mode: "push_to_talk",
+            sessionId: selectedSessionId ?? undefined,
+          });
+          if (current()) pushLocalNotice("Push-to-talk session started.", "success");
         }
-        setRealtimeBusy(false);
-      } else if (mountedRef.current && !liveVoiceAttemptRef.current) {
-        setRealtimeBusy(false);
+        if (current()) await refreshVoiceState();
+      } catch (error) {
+        if (!current()) return;
+        setError((error as Error).message);
+        await refreshVoiceState();
+      } finally {
+        if (talkAttemptRef.current === attempt) {
+          talkAttemptRef.current = null;
+          setTalkBusy(false);
+        }
       }
-    }
-  }, [
-    getTranscriptAuthority,
-    isMediaScopeCurrent,
-    pushLocalNotice,
-    refreshVoiceState,
-    selectedSessionId,
-    setError,
-    transcriptAuthority,
-  ]);
+    },
+    [
+      isMediaScopeCurrent,
+      pushLocalNotice,
+      refreshVoiceState,
+      selectedSessionId,
+      setError,
+      talkLoopEnabled,
+      stopTalk,
+      toggleTalk,
+      voiceStatus?.talk?.activeSessionId,
+    ],
+  );
+
+  const handleToggleLiveVoice = useCallback(
+    async (intent?: "stop") => {
+      if (!mountedRef.current) return;
+      const previous = liveVoiceAttemptRef.current;
+      if (previous) {
+        liveVoiceAttemptRef.current = null;
+        setRealtimeBusy(false);
+        setLiveVoiceMuted(false);
+        setLiveVoiceState("idle");
+        try {
+          await previous.operation?.stop();
+        } catch (error) {
+          if (!liveVoiceAttemptRef.current && isMediaScopeCurrent()) setError((error as Error).message);
+          return;
+        }
+        if (!liveVoiceAttemptRef.current && isMediaScopeCurrent()) {
+          pushLocalNotice("OpenAI Realtime voice stopped.", "neutral");
+          await refreshVoiceState();
+        }
+        return;
+      }
+      // A second Stop can arrive after a hidden window or an earlier click ended the session.
+      if (intent === "stop" || !isMediaScopeCurrent()) return;
+      if (!supportsBrowserRealtimeVoice()) {
+        setError("OpenAI Realtime voice needs browser microphone and WebRTC support.");
+        setLiveVoiceState("error");
+        return;
+      }
+
+      const attempt: LiveVoiceAttempt = {};
+      liveVoiceAttemptRef.current = attempt;
+      const isStartCurrent = () => liveVoiceAttemptRef.current === attempt && isMediaScopeCurrent();
+      setRealtimeBusy(true);
+      setError(null);
+      setLiveVoiceState("connecting");
+      try {
+        const [{ createRealtimeVoiceOperation }, { bindLiveVoiceConversation, consultSendRefusal }] = await Promise.all(
+          [loadRealtimeCode(), import("./live-voice-consult.js")],
+        );
+        const conversation = bindLiveVoiceConversation(selectedSessionId);
+        const selectedNow = () => currentInputRef.current.selectedSessionId ?? null;
+        if (!isStartCurrent()) return;
+        attempt.operation = createRealtimeVoiceOperation({
+          sessionId: selectedSessionId,
+          isStartCurrent,
+          isAuthorityCurrent: () => getTranscriptAuthority() === transcriptAuthority,
+          setState: (state) => {
+            if (mountedRef.current && liveVoiceAttemptRef.current === attempt) setLiveVoiceState(state);
+          },
+          runConsultTurn: (request, signal) => {
+            const send = currentInputRef.current.sendVoiceText;
+            const watcher = consultWatcherRef.current;
+            if (!send || !watcher) return Promise.reject(new Error("Chat can't take spoken requests here."));
+            const refusal =
+              conversation.refusal(selectedNow()) ??
+              consultSendRefusal(request, currentInputRef.current.latestTurn?.status);
+            if (refusal) return Promise.reject(new Error(refusal));
+            // The spoken turn shows only in the conversation it was created in, so that is the one adopted.
+            return watcher.sendTurn(send, request, signal, () => conversation.adopt(selectedNow()));
+          },
+        });
+        await attempt.operation.start();
+        if (!isStartCurrent()) return;
+        pushLocalNotice("OpenAI Realtime voice is live.", "success");
+        await refreshVoiceState();
+      } catch (error) {
+        if (!isStartCurrent()) return;
+        liveVoiceAttemptRef.current = null;
+        setLiveVoiceState("error");
+        setError((error as Error).message);
+        await refreshVoiceState();
+      } finally {
+        if (mountedRef.current && liveVoiceAttemptRef.current === attempt) {
+          if (!isStartCurrent()) {
+            liveVoiceAttemptRef.current = null;
+            void attempt.operation?.stop().catch(() => undefined);
+            setLiveVoiceMuted(false);
+            setLiveVoiceState("idle");
+          }
+          setRealtimeBusy(false);
+        } else if (mountedRef.current && !liveVoiceAttemptRef.current) {
+          setRealtimeBusy(false);
+        }
+      }
+    },
+    [
+      getTranscriptAuthority,
+      isMediaScopeCurrent,
+      pushLocalNotice,
+      refreshVoiceState,
+      selectedSessionId,
+      setError,
+      transcriptAuthority,
+    ],
+  );
 
   // A Talk still starting counts: it would otherwise open the microphone after the window hid.
   useVoicePauseWhileHidden(talkLoop.talkActive || talkLoop.talkBusy || liveVoiceActive, () => {

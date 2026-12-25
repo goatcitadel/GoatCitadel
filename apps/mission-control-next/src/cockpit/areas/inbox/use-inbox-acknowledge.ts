@@ -75,7 +75,7 @@ export function useInboxAcknowledge({
         await refetch();
       } else setReadNotice("Read storage unavailable. Unacknowledged notices remain unread.");
     } catch {
-      setReadNotice("Read status could not be saved. Refresh to check current receipts.");
+      setReadNotice("Read status could not be saved. The Inbox checks what was saved within 30 seconds.");
     } finally {
       setReading(false);
     }

@@ -3,6 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import type { OpsQualitySnapshotResponse, PromptPackRecord, PromptPackReportRecord } from "@goatcitadel/contracts";
 import { createUnavailableQualitySnapshot } from "../../../features/native-routes/ops/QualityDashboardRoutePage.helpers";
 import { SystemQuality } from "./SystemQuality";
@@ -163,6 +167,8 @@ let root: Root, container: HTMLDivElement, client: QueryClient;
 const clipboard = vi.fn();
 const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
 beforeEach(() => {
+  // Live updates are lost, so the page offers its Refresh.
+  publishEventStreamStatus({ state: "error", reconnectAttempts: 1 });
   vi.resetAllMocks();
   window.history.replaceState(
     { retained: true },
@@ -191,6 +197,7 @@ beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
 });
 afterEach(() => {
+  resetEventStreamStatus();
   preferences.showTechnicalDetails = false;
   act(() => root.unmount());
   client.clear();

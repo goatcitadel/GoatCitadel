@@ -49,12 +49,15 @@ export function citadelPresenceInit({clientId,observerKey,limit=256,gatewayOrigi
 /** Existing exact presence request/owner receipt contract, retained for the directory proof. */
 export function assertCitadelPresenceHeartbeat({ method, pathname, body, status, receipt }, expected) {
  assert.equal(method,"PUT");assert.equal(pathname,"/api/v1/notifications/presence");
- assert.deepEqual(Object.keys(body).sort(),["clientId","focused","leaseId","ttlMs","visible","workspaceId"]);
+ // An open conversation adds its own id; without one the lease is workspace-wide.
+ const session=Object.hasOwn(body,"sessionId")?["sessionId"]:[];
+ if(session.length)assert.ok(typeof body.sessionId==="string"&&body.sessionId.length>0);
+ assert.deepEqual(Object.keys(body).sort(),["clientId","focused","leaseId",...session,"ttlMs","visible","workspaceId"]);
  assert.equal(body.workspaceId,expected.workspaceId);
  for(const field of ["clientId","leaseId"]){assert.ok(typeof expected[field]==="string"&&expected[field].length>0);assert.equal(body[field],expected[field]);}
  assert.equal(typeof body.focused,"boolean");assert.equal(typeof body.visible,"boolean");assert.equal(body.ttlMs,90000);assert.equal(status,200);
- assert.deepEqual(Object.keys(receipt).sort(),["clientId","expiresAt","focused","leaseId","updatedAt","visible","workspaceId"]);
- for(const field of ["workspaceId","clientId","leaseId","focused","visible"])assert.equal(receipt[field],body[field]);
+ assert.deepEqual(Object.keys(receipt).sort(),["clientId","expiresAt","focused","leaseId",...session,"updatedAt","visible","workspaceId"]);
+ for(const field of ["workspaceId","clientId","leaseId",...session,"focused","visible"])assert.equal(receipt[field],body[field]);
  assert.ok(Number.isFinite(Date.parse(receipt.updatedAt)));assert.equal(Date.parse(receipt.expiresAt)-Date.parse(receipt.updatedAt),body.ttlMs);
 }
 

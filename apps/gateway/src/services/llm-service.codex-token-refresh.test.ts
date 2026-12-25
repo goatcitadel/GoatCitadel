@@ -94,7 +94,9 @@ describe("LlmService OpenAI Codex token_expired recovery", () => {
     expect(oauthFetch).toHaveBeenCalledTimes(1);
     expect(providerFetch).toHaveBeenCalledTimes(1);
     expect(service.getOpenAICodexOAuthStatus()).toMatchObject({ connected: false, requiresReauth: true });
-    expect(usageRecords(storage).map((record) => record.terminalOutcome)).toEqual(["failed_before_usage"]);
+    expect(usageRecords(storage)).toEqual([
+      expect.objectContaining({ terminalOutcome: "failed_before_usage", errorCode: "provider_http_401" }),
+    ]);
   });
 
   it("refreshes only once when the refreshed token is also rejected", async () => {

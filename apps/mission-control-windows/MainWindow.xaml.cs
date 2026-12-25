@@ -66,6 +66,7 @@ public sealed partial class MainWindow : Window
 
         ConfigureWindow();
         ConfigureEvents();
+        InitializeTalkShortcut();
         ConfigureTrayFallbackSafe();
         _notificationService.Initialize();
         Closed += (_, _) => CleanupForExit();
@@ -94,7 +95,9 @@ public sealed partial class MainWindow : Window
 
     internal void ShowActivationDiagnostic(string diagnostic) => ShowToast(diagnostic);
 
-    public void OpenRoutePath(string routePath)
+    public void OpenRoutePath(string routePath) => OpenRoutePath(routePath, withdrawable: false);
+
+    private void OpenRoutePath(string routePath, bool withdrawable)
     {
         if (!NavigationPolicy.IsAllowedLocalRoute(routePath))
         {
@@ -103,7 +106,7 @@ public sealed partial class MainWindow : Window
         }
 
         ShowAndFocus();
-        if (!_deferredRoutes.Submit(routePath, TryDeliverLocalRoute))
+        if (!_deferredRoutes.Submit(routePath, TryDeliverLocalRoute, withdrawable))
         {
             ShowToast("Mission Control is starting. This link will open when ready.");
         }
@@ -145,6 +148,7 @@ public sealed partial class MainWindow : Window
             }
 
             args.Cancel = true;
+            CancelWaitingTalk();
             _appWindow.Hide();
             PublishHostVisibility(hidden: true);
         };
@@ -178,6 +182,8 @@ public sealed partial class MainWindow : Window
         _trayService.Initialize(new TrayActions
         {
             OpenMissionControl = () => DispatcherQueue.TryEnqueue(ShowAndFocus),
+            ToggleTalk = () => DispatcherQueue.TryEnqueue(ToggleTalkFromTray),
+            TalkShortcutKeys = _talkShortcutKeys,
             OpenInBrowser = () => DispatcherQueue.TryEnqueue(OpenBrowserFallback),
             RuntimeStatus = () => DispatcherQueue.TryEnqueue(() => _ = RefreshRuntimeStatusAsync(notify: true, syncShell: true)),
             CheckForUpdates = () => DispatcherQueue.TryEnqueue(() => _ = ShowUpdatesAsync()),
@@ -258,7 +264,9 @@ public sealed partial class MainWindow : Window
             };
             view.CoreWebView2.ContentLoading += (_, _) =>
             {
-                if (ReferenceEquals(view, MissionWebView)) InvalidateChromeShareDocument();
+                if (!ReferenceEquals(view, MissionWebView)) return;
+                InvalidateChromeShareDocument();
+                _talkRequest.ChatGone();
             };
             view.CoreWebView2.NavigationCompleted += (_, args) =>
             {
@@ -320,6 +328,7 @@ public sealed partial class MainWindow : Window
             var root = document.RootElement;
             if (TryHandleStartupDraft(sender, args.Source, root)) return;
             if (TryHandleChromeShare(sender, args.Source, root)) return;
+            if (TryHandleTalk(sender, args.Source, root)) return;
             if (root.ValueKind != JsonValueKind.Object
                 || !root.TryGetProperty("type", out var type)
                 || type.GetString() != "goatcitadel.evolution.pick_source"
@@ -553,6 +562,7 @@ public sealed partial class MainWindow : Window
         if (_cleanedUp || _profileRecoveryChanging) return false;
         // An operator stop (or an update handoff) must not be undone by the watchdog.
         if (!byWatchdog) Watchdog.Pause();
+        CancelWaitingTalk();
         var observation = _runtimeLifecycle.BeginStop();
         _deferredRoutes.MarkUnavailable();
         StopRuntimeStatusPolling();
@@ -814,6 +824,8 @@ public sealed partial class MainWindow : Window
         StopStartingTimer();
         _notificationService.Dispose();
         StopUpdates();
+        CancelWaitingTalk();
+        _talkShortcutKey?.Dispose();
         _trayService.Dispose();
     }
 

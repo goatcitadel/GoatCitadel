@@ -31,21 +31,25 @@ function render(sessionId?: string, overrides = {}, error: string | null = null)
   const input = {
     sessionRail: {
       selectedSessionId: sessionId,
-      onCreateSession: () => { beginChatSessionCreation(key, attempt); },
+      onCreateSession: () => {
+        beginChatSessionCreation(key, attempt);
+      },
     },
     hostStatus: { error },
-    activeSessionSurfaceProps: sessionId ? {
-      workspaceId: "workspace",
-      selectedSessionId: sessionId,
-      thread: { sessionId, turns: [] },
-      draftHydrated: true,
-      draft: "",
-      pendingAttachments: [],
-      composerRef: { current: composer },
-      onDraftChange,
-      onSend,
-      ...overrides,
-    } : null,
+    activeSessionSurfaceProps: sessionId
+      ? {
+          workspaceId: "workspace",
+          selectedSessionId: sessionId,
+          thread: { sessionId, turns: [] },
+          draftHydrated: true,
+          draft: "",
+          pendingAttachments: [],
+          composerRef: { current: composer },
+          onDraftChange,
+          onSend,
+          ...overrides,
+        }
+      : null,
   } as unknown as MissionThreadedRenderSurfaceInput;
   act(() => root.render(<Harness input={input} />));
 }

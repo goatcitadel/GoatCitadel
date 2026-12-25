@@ -26,7 +26,7 @@ export function RiskApprovalAction({
   specialistReview,
   reviewedInPlace = false,
   inlineDangerReview = false,
-  initiallyOpen = false,
+  reviewShown = false,
   approveLabel,
   reviewLabel,
   confirmLabel,
@@ -49,7 +49,8 @@ export function RiskApprovalAction({
    */
   reviewedInPlace?: boolean;
   inlineDangerReview?: boolean;
-  initiallyOpen?: boolean;
+  /** Shows the inline danger review from the start, with its approve button under it: one click, nothing hidden. */
+  reviewShown?: boolean;
   /** Names the one-click approve button for an action with its own wording, such as "Run it". */
   approveLabel?: string;
   /** Names the button that opens a danger-level review; nuclear keeps "Review nuclear approval" so its tier shows. */
@@ -66,7 +67,7 @@ export function RiskApprovalAction({
   loading?: boolean;
   loadingLabel?: string;
 }) {
-  const [confirmOpen, setConfirmOpen] = useState(inlineDangerReview && initiallyOpen);
+  const [confirmOpen, setConfirmOpen] = useState(false);
   // GoatCitadel is unreachable: approving waits, including inside the confirmation dialog, which stays open.
   const connectionLost = useApprovalConnectionLost();
   const reviewId = useId();
@@ -115,7 +116,43 @@ export function RiskApprovalAction({
         This runtime request can be approved only after its runtime review loads. Use Deny to refuse it now.
       </p>
     );
-  if (inlineDangerReview && approval.riskLevel === "danger" && !specialistReview && reviewed)
+  if (inlineDangerReview && approval.riskLevel === "danger" && !specialistReview && reviewed) {
+    const reviewDetails = (
+      <>
+        <ApprovalReviewSummaryContent
+          approval={reviewed}
+          evidence={inlineEvidence}
+          workspaceId={workspaceId ?? reviewed.linkage?.workspaceId ?? "Scope unavailable"}
+          showChanges={reviewShown}
+        />
+        {mcpArguments !== undefined ? (
+          <div className="space-y-1 text-sm text-fg-secondary">
+            <p className="font-semibold">Request arguments</p>
+            <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-sunken p-2">
+              {mcpArguments}
+            </pre>
+          </div>
+        ) : null}
+        {consequence}
+        <TechnicalDetails label="Full persisted action preview">
+          <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-sunken p-2 font-mono text-xs">
+            {JSON.stringify(reviewed.preview, null, 2)}
+          </pre>
+        </TechnicalDetails>
+      </>
+    );
+    if (reviewShown && hasActionPreview && reviewed.preview?.contentOmitted !== true)
+      return (
+        <>
+          <section aria-label="Exact approval review" className="min-w-0 basis-full space-y-3">
+            {reviewDetails}
+          </section>
+          <Button type="button" variant="danger" size="sm" disabled={disabled} onClick={onApprove}>
+            <ShieldAlert aria-hidden="true" className="size-4 shrink-0" />
+            {confirmAction}
+          </Button>
+        </>
+      );
     return (
       <>
         <Button
@@ -139,25 +176,7 @@ export function RiskApprovalAction({
         >
           {confirmOpen ? (
             <>
-              <ApprovalReviewSummaryContent
-                approval={reviewed}
-                evidence={inlineEvidence}
-                workspaceId={workspaceId ?? reviewed.linkage?.workspaceId ?? "Scope unavailable"}
-              />
-              {mcpArguments !== undefined ? (
-                <div className="space-y-1 text-sm text-fg-secondary">
-                  <p className="font-semibold">Request arguments</p>
-                  <pre className="max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-sunken p-2">
-                    {mcpArguments}
-                  </pre>
-                </div>
-              ) : null}
-              {consequence}
-              <TechnicalDetails label="Full persisted action preview">
-                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-sunken p-2 font-mono text-xs">
-                  {JSON.stringify(reviewed.preview, null, 2)}
-                </pre>
-              </TechnicalDetails>
+              {reviewDetails}
               {!hasActionPreview ? <p>The exact action preview is unavailable. You can still deny it.</p> : null}
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -185,6 +204,7 @@ export function RiskApprovalAction({
         </section>
       </>
     );
+  }
   // Only the two lowest tiers approve in one click. Danger opens the evidence review, and nuclear
   // or any risk level this build doesn't know also needs the typed confirmation.
   if (specialistReview || (approval.riskLevel !== "safe" && approval.riskLevel !== "caution")) {

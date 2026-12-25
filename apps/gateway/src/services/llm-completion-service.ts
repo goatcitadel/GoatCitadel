@@ -177,7 +177,9 @@ export async function createChatCompletion(
   const useMemoryContext = shouldUseChatCompletionMemoryContext(host, memoryInput);
   let response: ChatCompletionResponse | undefined;
   const memoryContext = await composeChatCompletionMemoryContext(host, request, memoryInput, attributionInput);
-  const memoryContextInsertion = memoryContext ? insertMemoryContextMessage(request, memoryContext) : undefined;
+  const memoryContextInsertion = memoryContext?.contextText.trim()
+    ? insertMemoryContextMessage(request, memoryContext)
+    : undefined;
   const withContext = memoryContextInsertion?.request ?? request;
   const memoryContextPlacement = memoryContextInsertion?.placement;
 
@@ -811,7 +813,9 @@ export async function* createChatCompletionStream(
     taskId: memoryInput?.taskId,
   });
   const memoryContext = await composeChatCompletionMemoryContext(host, request, memoryInput, attributionInput);
-  const memoryContextInsertion = memoryContext ? insertMemoryContextMessage(request, memoryContext) : undefined;
+  const memoryContextInsertion = memoryContext?.contextText.trim()
+    ? insertMemoryContextMessage(request, memoryContext)
+    : undefined;
   const withContext = memoryContextInsertion?.request ?? request;
   const memoryContextPlacement = memoryContextInsertion?.placement;
   await runtimeLifecycleHookDispatcher.runObserveHook(host.hooksService, {
