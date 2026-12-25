@@ -11,11 +11,16 @@ vi.mock("@goatcitadel/mission-control-shared/api/memory", () => ({
   fetchKnowledgeDocuments: vi.fn(),
 }));
 // The sibling Knowledge sections have their own tests; this file covers the memory-file list (LB-N04).
-vi.mock("./LibraryKnowledgeActions", () => ({ LibraryKnowledgeActions: () => null }));
+vi.mock("@goatcitadel/mission-control-shared/api/chat", () => ({
+  fetchChatSessions: vi.fn(async () => ({ items: [] })),
+}));
+vi.mock("./LibraryKnowledgeSearch", async (original) => ({
+  ...(await original<typeof import("./LibraryKnowledgeSearch")>()),
+  LibraryKnowledgeSearch: () => null,
+}));
 vi.mock("./LibraryKnowledgeEvidence", () => ({ LibraryKnowledgeEvidence: () => null }));
 vi.mock("./LibraryExternalSources", () => ({ LibraryExternalSources: () => null }));
 vi.mock("./LibraryEngineeringLearnings", () => ({ LibraryEngineeringLearnings: () => null }));
-vi.mock("./LibraryFileDownload", () => ({ LibraryFileDownload: () => null }));
 vi.mock("./LibraryResourceDetail", () => ({
   LibraryResourceDetail: ({ resource }: { resource: { item: { relativePath: string } } }) => (
     <p>Previewing {resource.item.relativePath}</p>
@@ -91,18 +96,22 @@ it("keeps the file filter inside the section it filters", async () => {
 });
 
 it("hides the filter until there are memory files", async () => {
+  vi.mocked(fetchKnowledgeDocuments).mockResolvedValue({
+    items: [
+      { docId: "d1", namespace: "general", sourceType: "text", title: "Notes", createdAt: "2026-10-01T00:00:00Z" },
+    ],
+    truncated: false,
+  });
   vi.mocked(fetchMemoryFiles).mockResolvedValue({ items: [] } as unknown as Awaited<
     ReturnType<typeof fetchMemoryFiles>
   >);
   await render();
-  await vi.waitFor(() => expect(container.textContent).not.toContain("Reading memory files"));
+  await vi.waitFor(() => expect(section().textContent).toContain("No memory files yet."));
   expect(container.querySelector("input")).toBeNull();
 });
 
 const sources = () =>
-  [...container.querySelectorAll("section")].find(
-    (region) => region.querySelector("h2")?.textContent === "Knowledge sources",
-  )!;
+  [...container.querySelectorAll("section")].find((region) => region.querySelector("h2")?.textContent === "Sources")!;
 it("lists the stored sources with their kind and when they were added", async () => {
   vi.mocked(fetchMemoryFiles).mockResolvedValue({ items: [] } as Awaited<ReturnType<typeof fetchMemoryFiles>>);
   vi.mocked(fetchKnowledgeDocuments).mockResolvedValue({
@@ -124,32 +133,71 @@ it("lists the stored sources with their kind and when they were added", async ()
   expect(row.textContent).toContain("Pasted text · Added");
   expect(row.textContent).not.toContain("d1");
   expect(sources().textContent).toContain("Showing the newest 1 source.");
-  expect(sources().textContent).toContain("Sources are shared by every workspace on this installation.");
+  expect(sources().textContent).toContain("Every workspace here shares them.");
 });
 it("says there are no sources yet, apart from a failed read", async () => {
-  vi.mocked(fetchMemoryFiles).mockResolvedValue({ items: [] } as Awaited<ReturnType<typeof fetchMemoryFiles>>);
+  vi.mocked(fetchMemoryFiles).mockResolvedValue({
+    items: [file("readme.md")],
+  } as Awaited<ReturnType<typeof fetchMemoryFiles>>);
   await render();
-  await vi.waitFor(() => expect(sources().textContent).toContain("No knowledge sources yet"));
-  expect(sources().textContent).not.toContain("Could not load knowledge sources.");
+  await vi.waitFor(() => expect(sources().textContent).toContain("No sources yet"));
+  expect(sources().textContent).not.toContain("Could not load sources.");
 });
 it("says the read failed instead of showing an empty list, and tries again", async () => {
-  vi.mocked(fetchMemoryFiles).mockResolvedValue({ items: [] } as Awaited<ReturnType<typeof fetchMemoryFiles>>);
+  vi.mocked(fetchMemoryFiles).mockResolvedValue({
+    items: [file("readme.md")],
+  } as Awaited<ReturnType<typeof fetchMemoryFiles>>);
   vi.mocked(fetchKnowledgeDocuments).mockRejectedValueOnce(new Error("Gateway down"));
   await render();
-  await vi.waitFor(() => expect(sources().textContent).toContain("Could not load knowledge sources."));
-  expect(sources().textContent).not.toContain("No knowledge sources yet");
+  await vi.waitFor(() => expect(sources().textContent).toContain("Could not load sources."));
+  expect(sources().textContent).not.toContain("No sources yet");
   const retry = [...sources().querySelectorAll("button")].find((node) => node.textContent === "Try again")!;
   await act(async () => retry.click());
-  await vi.waitFor(() => expect(sources().textContent).toContain("No knowledge sources yet"));
+  await vi.waitFor(() => expect(sources().textContent).toContain("No sources yet"));
 });
 it("shows it is reading again after Try again, not the old failure", async () => {
-  vi.mocked(fetchMemoryFiles).mockResolvedValue({ items: [] } as Awaited<ReturnType<typeof fetchMemoryFiles>>);
+  vi.mocked(fetchMemoryFiles).mockResolvedValue({
+    items: [file("readme.md")],
+  } as Awaited<ReturnType<typeof fetchMemoryFiles>>);
   vi.mocked(fetchKnowledgeDocuments).mockRejectedValueOnce(new Error("Gateway down"));
   await render();
-  await vi.waitFor(() => expect(sources().textContent).toContain("Could not load knowledge sources."));
+  await vi.waitFor(() => expect(sources().textContent).toContain("Could not load sources."));
   vi.mocked(fetchKnowledgeDocuments).mockReturnValue(new Promise(() => undefined));
   const retry = [...sources().querySelectorAll("button")].find((node) => node.textContent === "Try again")!;
   await act(async () => retry.click());
-  await vi.waitFor(() => expect(sources().textContent).toContain("Reading knowledge sources…"));
-  expect(sources().textContent).not.toContain("Could not load knowledge sources.");
+  await vi.waitFor(() => expect(sources().textContent).toContain("Reading sources…"));
+  expect(sources().textContent).not.toContain("Could not load sources.");
+});
+it("says a later read failed instead of calling an empty library empty", async () => {
+  vi.mocked(fetchMemoryFiles).mockResolvedValue({ items: [] } as unknown as Awaited<
+    ReturnType<typeof fetchMemoryFiles>
+  >);
+  await render();
+  await vi.waitFor(() => expect(container.textContent).toContain("No knowledge yet"));
+  vi.mocked(fetchKnowledgeDocuments).mockRejectedValue(new Error("Gateway down"));
+  await act(async () => client.refetchQueries());
+  await vi.waitFor(() => expect(container.textContent).toContain("Could not load sources."));
+  expect(container.textContent).not.toContain("No knowledge yet");
+});
+it("opens External sources again when the address moves to another source", async () => {
+  vi.mocked(fetchMemoryFiles).mockResolvedValue({ items: [] } as unknown as Awaited<
+    ReturnType<typeof fetchMemoryFiles>
+  >);
+  const go = (sourceId: string) =>
+    act(async () => {
+      window.history.replaceState(null, "", `/library/knowledge?sourceId=${sourceId}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+  const fold = () => container.querySelector<HTMLDetailsElement>("#external-sources")!;
+  await go("b");
+  await render();
+  expect(fold().open).toBe(true);
+  await act(async () => {
+    fold().open = false;
+    fold().dispatchEvent(new Event("toggle"));
+  });
+  expect(fold().open).toBe(false);
+  await go("a");
+  expect(fold().open).toBe(true);
+  window.history.replaceState(null, "", "/");
 });

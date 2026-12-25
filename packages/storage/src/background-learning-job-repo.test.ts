@@ -255,6 +255,7 @@ type UsageRow = {
   inputTokens?: number;
   outputTokens?: number;
   costUsd?: number;
+  usagePool?: "standard" | "subscription";
 };
 let usageSequence = 0;
 /** One canonical attempt row, shaped as the accounting service records it. */
@@ -262,7 +263,7 @@ function recordUsage(f: ReturnType<typeof fixture>, operationId: string, row: Us
   usageSequence += 1;
   f.db
     .prepare(
-      `INSERT INTO model_usage_events (event_id,idempotency_key,source,call_kind,operation_id,dispatch_generation,dispatch_owner_id,dispatch_lease_expires_at,started_at,transport_status,terminal_outcome,input_tokens,output_tokens,cost_usd) VALUES (?,?,'manual_test','utility',?,'generation','owner',?,?,?,?,?,?,?)`,
+      `INSERT INTO model_usage_events (event_id,idempotency_key,source,call_kind,operation_id,dispatch_generation,dispatch_owner_id,dispatch_lease_expires_at,started_at,transport_status,terminal_outcome,input_tokens,output_tokens,cost_usd,usage_pool) VALUES (?,?,'manual_test','utility',?,'generation','owner',?,?,?,?,?,?,?,?)`,
     )
     .run(
       `usage-${usageSequence}`,
@@ -275,6 +276,7 @@ function recordUsage(f: ReturnType<typeof fixture>, operationId: string, row: Us
       row.inputTokens ?? null,
       row.outputTokens ?? null,
       row.costUsd ?? null,
+      row.usagePool ?? "standard",
     );
 }
 function claimFrozenJob(f: ReturnType<typeof fixture>, sources = 1) {
@@ -303,6 +305,30 @@ it("classifies dispatched usage as complete, provably unused or unknown", () => 
     ["interrupted after dispatch", [{ outcome: "interrupted_after_dispatch", costUsd: 0 }], "unknown"],
     ["still in flight", [{ outcome: "in_flight" }], "unknown"],
     ["local dispatch unknown", [{ transport: "dispatch_unknown", outcome: "in_flight", costUsd: 0 }], "unknown"],
+    [
+      "subscription call with known tokens and no bill",
+      [{ outcome: "succeeded", inputTokens: 40, outputTokens: 5, usagePool: "subscription" }],
+      "settled",
+    ],
+    // No bill is pending on a subscription, so an ended call never waits for one.
+    ["subscription answer without tokens", [{ outcome: "succeeded", usagePool: "subscription" }], "settled"],
+    ["subscription call timed out", [{ outcome: "cancelled", usagePool: "subscription" }], "failed"],
+    ["subscription limit reached", [{ outcome: "failed_before_usage", usagePool: "subscription" }], "failed"],
+    [
+      "subscription call lost in a restart",
+      [{ outcome: "interrupted_after_dispatch", usagePool: "subscription" }],
+      "failed",
+    ],
+    [
+      "subscription dispatch still unknown",
+      [{ transport: "dispatch_unknown", outcome: "in_flight", usagePool: "subscription" }],
+      "unknown",
+    ],
+    [
+      "paid call with known tokens and no cost",
+      [{ outcome: "succeeded", inputTokens: 40, outputTokens: 5 }],
+      "unknown",
+    ],
     [
       "transport retry succeeded",
       [{ outcome: "failed_before_usage" }, { outcome: "succeeded", inputTokens: 10, outputTokens: 5, costUsd: 0.01 }],
@@ -370,6 +396,31 @@ it("settles a transport retry that succeeded after a failed attempt at the succe
   assert.equal(job.operation?.status, "settled");
   assert.deepEqual(f.repo.readBudgetSnapshot(f.runs.readDatabaseNow()), {
     spentCostUsd: 0.05,
+    reservedCostUsd: 0,
+    unsettledOperations: 0,
+  });
+});
+it("settles a finished subscription review that has no bill", () => {
+  const f = fixture();
+  const { claim, job: frozen } = claimFrozenJob(f);
+  const budget = { ...paidBudget, providerId: "openai-codex", reservedCostUsd: 0 };
+  const job = f.repo.beginDispatch(
+    frozen.jobId,
+    claim,
+    { operationId: "subscription-call", stage: "memory", from: 0, through: 1, budget },
+    frozen.revision,
+  )!;
+  recordUsage(f, "subscription-call", {
+    outcome: "succeeded",
+    inputTokens: 900,
+    outputTokens: 80,
+    usagePool: "subscription",
+  });
+  const settlement = f.repo.readOperationSettlement("subscription-call");
+  const settled = f.repo.settleDispatch(job.jobId, claim, job.revision, settlement, { facts: [] });
+  assert.equal(settled.operation?.status, "settled");
+  assert.deepEqual(f.repo.readBudgetSnapshot(f.runs.readDatabaseNow()), {
+    spentCostUsd: 0,
     reservedCostUsd: 0,
     unsettledOperations: 0,
   });

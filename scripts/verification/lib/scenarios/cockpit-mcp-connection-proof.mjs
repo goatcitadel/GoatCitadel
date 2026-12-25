@@ -1,5 +1,5 @@
-import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
+import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { assertMcpHttpDiscoveryEvents, createMcpHttpFixture } from "./cockpit-mcp-http-fixture.mjs";

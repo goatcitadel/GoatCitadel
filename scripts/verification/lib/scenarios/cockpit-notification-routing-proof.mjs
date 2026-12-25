@@ -26,7 +26,8 @@ export function assertNotificationFixtureChannel({ created, canonical, runtime, 
   assert.equal(canonical.catalogId, "channel.ntfy"); assert.equal(canonical.kind, "channel");
   assert.equal(canonical.key, "ntfy"); assert.equal(canonical.enabled, true);
   assert.equal(canonical.status, "connected"); assert.equal(canonical.workspaceId, workspaceId);
-  assert.deepEqual(canonical.config, { baseUrl, topic });
+  // A channel created now admits only allowlisted senders until its owner says otherwise.
+  assert.deepEqual(canonical.config, { baseUrl, topic, inboundAccessMode: "allowlist" });
   assert.equal(new URL(baseUrl).hostname, "127.0.0.1");
   assert.equal(runtime.connectionId, canonical.connectionId); assert.equal(runtime.channelKey, "ntfy");
   assert.equal(runtime.enabled, true); assert.equal(runtime.metadata.setupReady, true);
@@ -132,10 +133,9 @@ export async function runCockpitNotificationRoutingProof({ context, browser, sta
         page.on("request", request => { const route = new URL(request.url()).pathname;
           if (["POST", "PATCH", "DELETE"].includes(request.method()) && route.startsWith("/api/v1/notifications/")) writes.push({ method: request.method(), route }); });
         // Notification routing sits beside General › Attention (AttentionNotificationRouting, id="notification-routing").
-        // `#appearance` is the General page's registered section anchor; SettingsArea rejects unregistered hashes.
-        await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/general?shell=cockpit#appearance"), { waitUntil: "domcontentloaded" });
+        await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/general?shell=cockpit#notification-routing"), { waitUntil: "domcontentloaded" });
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
-        const panel = page.getByRole("region", { name: "Appearance and attention", exact: true }).getByRole("region", { name: "Notification routing", exact: true });
+        const panel = page.getByRole("region", { name: "Notification routing", exact: true });
         await panel.scrollIntoViewIfNeeded();
         stage = "create reviewed destination without premature mutation";
         await panel.getByRole("button", { name: "New destination", exact: true }).click();
@@ -148,7 +148,7 @@ export async function runCockpitNotificationRoutingProof({ context, browser, sta
         assert.equal(writes.length, 0); assert.equal((await readTargets()).items.some(item => item.label === label), false);
         await panel.getByRole("button", { name: "Review notification destination", exact: true }).click();
         const createdResponse = responseFor("POST", "/api/v1/notifications/targets");
-        await dialog.getByRole("button", { name: "Apply reviewed notification action", exact: true }).click();
+        await dialog.getByRole("button", { name: "Create destination", exact: true }).click();
         const createdHttp = await createdResponse; assert.equal(createdHttp.status(), 201); const target = await createdHttp.json();
         assertNotificationRoutingSaved({ kind: "target", receipt: target, canonical: (await readTargets()).items.find(item => item.targetId === target.targetId), submitted: createdHttp.request().postDataJSON() });
         await panel.getByText(`Destination ${label}: active, revision 1, confirmed by the Gateway.`, { exact: true }).waitFor();
@@ -157,17 +157,17 @@ export async function runCockpitNotificationRoutingProof({ context, browser, sta
         await panel.getByLabel("Rule label", { exact: true }).fill(ruleLabel);
         const events = panel.getByRole("group", { name: "Events", exact: true });
         for (const box of await events.getByRole("checkbox").all()) await box.uncheck();
-        await events.getByRole("checkbox", { name: "turn.failed", exact: true }).check();
+        await events.getByRole("checkbox", { name: "A Chat answer failed", exact: true }).check();
         await panel.getByRole("group", { name: "Active destinations", exact: true }).getByRole("checkbox", { name: label, exact: true }).check();
         await panel.getByRole("button", { name: "Review notification rule", exact: true }).click();
         dialog = page.getByRole("dialog", { name: "Create notification rule?", exact: true });
         const ruleResponse = responseFor("POST", "/api/v1/notifications/rules");
-        await dialog.getByRole("button", { name: "Apply reviewed notification action", exact: true }).click();
+        await dialog.getByRole("button", { name: "Create rule", exact: true }).click();
         const ruleHttp = await ruleResponse; assert.equal(ruleHttp.status(), 201); const rule = await ruleHttp.json();
         assertNotificationRoutingSaved({ kind: "rule", receipt: rule, canonical: (await readRules()).items.find(item => item.ruleId === rule.ruleId), submitted: ruleHttp.request().postDataJSON() });
         await panel.getByText(`Rule ${ruleLabel}: active, revision 1, confirmed by the Gateway.`, { exact: true }).waitFor();
         stage = "cancel a real delivery review then send once to loopback";
-        await panel.getByText(`${label} · active`, { exact: true }).click();
+        await panel.getByText(`${label} · Active`, { exact: true }).click();
         await panel.getByRole("button", { name: `Review test for ${label}`, exact: true }).click();
         dialog = page.getByRole("dialog", { name: "Send test notification?", exact: true });
         await dialog.waitFor(); assert.ok((await dialog.innerText()).includes("real notification"));
@@ -175,7 +175,7 @@ export async function runCockpitNotificationRoutingProof({ context, browser, sta
         assert.equal(writes.length, prior); assert.equal(deliveries.length, 0); assertNotificationFixtureGrant(await readGrant(), workspaceId);
         await panel.getByRole("button", { name: `Review test for ${label}`, exact: true }).click(); await capture("test-review");
         const testResponse = responseFor("POST", `/api/v1/notifications/targets/${target.targetId}/test`);
-        await dialog.getByRole("button", { name: "Apply reviewed notification action", exact: true }).click();
+        await dialog.getByRole("button", { name: "Send test notification", exact: true }).click();
         const testHttp = await testResponse; assert.equal(testHttp.status(), 200); tested = await testHttp.json();
         assert.deepEqual(testHttp.request().postDataJSON(), { workspaceId });
         const deliveryId = tested.deliveries?.[0]?.deliveryId;
@@ -206,7 +206,7 @@ export async function runCockpitNotificationRoutingProof({ context, browser, sta
         stage = "read-only native refresh settles the retained test evidence";
         const writesBeforeRefresh = writes.length;
         await panel.getByRole("button", { name: "Refresh notification routing", exact: true }).click();
-        await panel.getByText(`Latest test for ${label}: delivered. Confirmed by GoatCitadel.`, { exact: true }).waitFor();
+        await panel.getByText(`Latest test for ${label}: Delivered. Confirmed by GoatCitadel.`, { exact: true }).waitFor();
         assert.equal(writes.length, writesBeforeRefresh); assert.equal(deliveries.length, 1);
         assert.equal(writes.filter(item => item.method === "POST" && item.route.endsWith("/test")).length, 1);
         stage = "withhold stale archive and then apply the current exact revision";
@@ -217,24 +217,26 @@ export async function runCockpitNotificationRoutingProof({ context, browser, sta
         const peer = await api(targetRoute, { method: "PATCH", body: { workspaceId, expectedRevision: target.revision,
           target: { label, kind: target.kind, channelConnectionId: target.channelConnectionId, lifecycleState: "disabled" } } });
         const beforeStale = writes.length;
-        await dialog.getByRole("button", { name: "Apply reviewed notification action", exact: true }).click();
+        await dialog.getByRole("button", { name: "Archive destination", exact: true }).click();
         await panel.getByText("The reviewed notification configuration changed. Refresh and review it again.", { exact: true }).waitFor();
         assert.equal(writes.length, beforeStale);
         await panel.getByRole("button", { name: "Refresh notification routing", exact: true }).click();
-        await panel.getByText(`${label} · disabled`, { exact: true }).waitFor();
+        await panel.getByText(`${label} · Disabled`, { exact: true }).waitFor();
         await panel.getByRole("button", { name: `Archive destination ${label}`, exact: true }).click();
-        const archive = responseFor("PATCH", targetRoute); await dialog.getByRole("button", { name: "Apply reviewed notification action", exact: true }).click();
+        const archive = responseFor("PATCH", targetRoute); await dialog.getByRole("button", { name: "Archive destination", exact: true }).click();
         const archivedHttp = await archive; assert.equal(archivedHttp.status(), 200); const archived = await archivedHttp.json();
         assertNotificationRoutingSaved({ kind: "target", previous: peer, receipt: archived, canonical: (await readTargets()).items.find(item => item.targetId === target.targetId), submitted: archivedHttp.request().postDataJSON() });
         await panel.getByText(`Destination ${label}: archived, revision ${archived.revision}, confirmed by the Gateway.`, { exact: true }).waitFor();
-        await panel.getByText(`${ruleLabel} · active`, { exact: true }).click();
+        await panel.getByText(`${ruleLabel} · Active`, { exact: true }).click();
         await panel.getByRole("button", { name: `Archive rule ${ruleLabel}`, exact: true }).click();
         dialog = page.getByRole("dialog", { name: "Archive notification rule?", exact: true });
         const ruleArchive = responseFor("PATCH", `/api/v1/notifications/rules/${rule.ruleId}`);
-        await dialog.getByRole("button", { name: "Apply reviewed notification action", exact: true }).click();
+        await dialog.getByRole("button", { name: "Archive rule", exact: true }).click();
         const archivedRuleHttp = await ruleArchive; assert.equal(archivedRuleHttp.status(), 200); const archivedRule = await archivedRuleHttp.json();
         assertNotificationRoutingSaved({ kind: "rule", previous: rule, receipt: archivedRule, canonical: (await readRules()).items.find(item => item.ruleId === rule.ruleId), submitted: archivedRuleHttp.request().postDataJSON() });
         await panel.getByText(`Rule ${ruleLabel}: archived, revision ${archivedRule.revision}, confirmed by the Gateway.`, { exact: true }).waitFor();
+        // Audit the page itself, not the page behind a closing dialog.
+        await dialog.waitFor({ state: "hidden" });
         await panel.scrollIntoViewIfNeeded(); await capture("saved");
         assert.equal(deliveries.length, 1); assert.equal((await readGrant()).usesRemaining, 0);
         return { status: "passed", metrics: { targetId: target.targetId, ruleId: rule.ruleId, workspaceId, oneTimeGrantId: grantId,

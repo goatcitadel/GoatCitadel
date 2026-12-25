@@ -36,13 +36,16 @@ export function createBackgroundLearningQueueRuntime(
     readDestinations: (input) => deps.readiness.readDestinations(input),
     estimateBudget: async (input) => {
       const defaults = await deps.resolveBackgroundModel();
-      return defaults
+      const reservation = defaults
         ? estimateBackgroundReviewReservation({
             ...input,
             ...defaults,
             dailyCostCeilingUsd: deps.readDailyUsdHardCap(),
           })
         : undefined;
+      if (!reservation) return undefined;
+      const { allowanceUsd: _allowance, ...budget } = reservation;
+      return budget;
     },
     admitQueueWrite: async (input) => {
       const destination = await deps.readiness.readDestinations(input);

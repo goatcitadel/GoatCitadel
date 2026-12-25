@@ -1,3 +1,4 @@
+import { readsOwner, rewriteOwnerRead } from "./startup-read-rewrite.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
@@ -9,6 +10,8 @@ import {
   assertAdvancedDemoRecords,
   assertAdvancedFirstRunWrites,
 } from "./cockpit-first-run-advanced-assertions.mjs";
+
+const ONBOARDING_STATE = "/api/v1/onboarding/state";
 
 const OPERATOR_TOKEN = "verification-ux-budgets-operator-token";
 
@@ -38,7 +41,7 @@ export async function runCockpitFirstRunAdvancedProof({ context, browser, stack,
     return result.body;
   };
   const readSettings = () => api("/api/v1/settings");
-  const readOnboarding = () => api("/api/v1/onboarding/state");
+  const readOnboarding = () => api(ONBOARDING_STATE);
   for (const { variant, viewport } of viewports)
     await runScenario(
       context,
@@ -177,27 +180,36 @@ export async function runCockpitFirstRunAdvancedProof({ context, browser, stack,
           stage = "review and cancel defaults";
           await defaults.getByRole("button", { name: "Review defaults", exact: true }).click();
           await defaultsReview.waitFor();
+          await defaultsReview.getByText(`Version: ${before.settings.revision}`).waitFor();
           const reviewText = await defaultsReview.innerText();
-          assert.ok(reviewText.includes(`Version: ${before.settings.revision}`));
           assert.ok(reviewText.includes("Loopback auth bypass: off"));
           await capture("defaults-review", defaultsReview, ["Confirm defaults", "Cancel"]);
           await defaultsReview.getByRole("button", { name: "Cancel", exact: true }).click();
           assert.deepEqual(writes, []);
           stage = "contradictory defaults preflight";
           await defaults.getByRole("button", { name: "Review defaults", exact: true }).click();
+          const readsOnboarding = (url) => readsOwner(url, ONBOARDING_STATE);
           const stale = async (route) => {
             const response = await route.fetch(),
               body = await response.json();
             staleReads++;
             await route.fulfill({
               response,
-              json: { ...body, settings: { ...body.settings, revision: body.settings.revision + 1 } },
+              json: rewriteOwnerRead({
+                url: new URL(route.request().url()),
+                body,
+                ownerPath: ONBOARDING_STATE,
+                change: (state) => ({
+                  ...state,
+                  settings: { ...state.settings, revision: state.settings.revision + 1 },
+                }),
+              }),
             });
           };
-          await page.route("**/api/v1/onboarding/state", stale);
+          await page.route(readsOnboarding, stale);
           await defaultsReview.getByRole("button", { name: "Confirm defaults", exact: true }).click();
           await defaults.getByText(/Settings reads disagree|Defaults changed during review/u).waitFor();
-          await page.unroute("**/api/v1/onboarding/state", stale);
+          await page.unroute(readsOnboarding, stale);
           assert.ok(staleReads > 0);
           assert.deepEqual(writes, []);
           stage = "confirm unchanged defaults with real numeric CAS";
