@@ -405,6 +405,29 @@ describe("MemoryMaintenanceRepository", () => {
       },
     ];
     assert.deepEqual(repo.replaceRunSources("run-durable", sources), sources);
+    repo.replaceRunSources("run-durable", [
+      {
+        ...sources[0]!,
+        sourceRef: "sess-old",
+        modifiedAt: "2026-03-19T10:30:00.000Z",
+      },
+    ]);
+    assert.equal(repo.countChangedSessions("workspace-1", undefined, true), 1);
+    assert.deepEqual(repo.listEligibleSessions("workspace-1", undefined, 24, true), [
+      {
+        sessionId: "sess-new",
+        modifiedAt: "2026-03-20T10:30:00.000Z",
+      },
+    ]);
+    db.prepare("UPDATE chat_turn_traces SET finished_at = ? WHERE session_id = ?").run(
+      "2026-03-20T10:29:00.000Z",
+      "sess-old",
+    );
+    assert.equal(repo.countChangedSessions("workspace-1", undefined, true), 2);
+    assert.deepEqual(
+      repo.listEligibleSessions("workspace-1", undefined, 24, true).map((session) => session.sessionId),
+      ["sess-old", "sess-new"],
+    );
     assert.deepEqual(repo.replaceRunSources("run-durable", []), []);
 
     const changes: MemoryMaintenanceChangeRecord[] = [

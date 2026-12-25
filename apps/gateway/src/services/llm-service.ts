@@ -1475,18 +1475,21 @@ export class LlmService {
     this.assertProviderHostAllowed(input.targetUrl);
     await this.authorizeDispatchWard(input.attribution, resolved.provider.providerId, input.targetUrl);
     // Shared owner: usage intent, then the dispatch guard; abandons the intent if the guard refuses.
-    const reservation = await this.prepareScopedModelUsageDispatch({
-      source: "llm_service",
-      attribution: input.attribution,
-      requestedProviderId: input.requestedProviderId,
-      requestedModelId: input.requestedModelId,
-      effectiveProviderId: resolved.provider.providerId,
-      effectiveModelId: input.model,
-      effectiveApiStyle: resolveProviderExecutionApiStyle(resolved.provider, input.model),
-      transportAttemptIndex: input.transportAttemptIndex,
-      credential: this.resolveModelUsageCredentialLineage(resolved),
-      pricing: resolveModelPricingLineage(resolved.provider.providerId, input.model),
-    });
+    const reservation = await this.prepareScopedModelUsageDispatch(
+      {
+        source: "llm_service",
+        attribution: input.attribution,
+        requestedProviderId: input.requestedProviderId,
+        requestedModelId: input.requestedModelId,
+        effectiveProviderId: resolved.provider.providerId,
+        effectiveModelId: input.model,
+        effectiveApiStyle: resolveProviderExecutionApiStyle(resolved.provider, input.model),
+        transportAttemptIndex: input.transportAttemptIndex,
+        credential: this.resolveModelUsageCredentialLineage(resolved),
+        pricing: resolveModelPricingLineage(resolved.provider.providerId, input.model),
+      },
+      { requestInputBytes: input.requestInputBytes },
+    );
     try {
       const usage = await reservation?.accept();
       return usage ? { usage } : {};
@@ -2171,7 +2174,10 @@ export class LlmService {
   /** Embedding owners share canonical accounting and the current workflow
    * authority. Missing model bounds fail in the guard before any HTTP request;
    * they must never become an unmetered escape from a governed completion. */
-  public async prepareScopedModelUsageDispatch(input: BeginModelUsageDispatchInput) {
+  public async prepareScopedModelUsageDispatch(
+    input: BeginModelUsageDispatchInput,
+    transport: Pick<LlmDispatchGuardInput, "requestInputBytes"> = {},
+  ) {
     input = { ...input, attribution: this.dispatchGuardScope.applyLineage(input.attribution) };
     const reservation = await this.modelUsageAccounting?.prepareDispatch(input);
     try {
@@ -2188,6 +2194,7 @@ export class LlmService {
         },
         input.transportAttemptIndex,
         input.outputCap?.effectiveOutputTokenCap,
+        transport,
       );
       return reservation;
     } catch (error) {

@@ -65,7 +65,10 @@ public sealed class RuntimeStatusServiceTests
         {
             await cancel.CancelAsync();
             try { await pending; }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException cancelled) when (pending.IsCanceled)
+            {
+                Assert.IsFalse(cancelled.Data.Contains("LauncherCleanup"), "Cancelled launcher did not finish cleanup.");
+            }
             finally { Directory.Delete(root, recursive: true); }
         }
     }

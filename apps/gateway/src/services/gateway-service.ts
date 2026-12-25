@@ -906,6 +906,7 @@ import { TaskLifecycleService } from "./task-lifecycle-service.js";
 import type { BrowserSessionRuntimeService } from "./browser-session-runtime-service.js";
 import { ReviewReadinessService } from "./review-readiness-service.js";
 import { ChatSessionStatusService } from "./chat-session-status-service.js";
+import { loadCanonicalInboundChatResponse } from "./canonical-inbound-chat-response.js";
 import { ChatTimerService } from "./chat-timer-service.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
 import { buildCommunicationsApprovalEffectDeps } from "./communications-approval-effect-service.js";
@@ -3145,11 +3146,12 @@ export class GatewayService {
       recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
     });
     this.memoryMaintenanceService = new MemoryMaintenanceService(serviceCtx, {
-      createDurableRun: (input, options) =>
-        options?.deferRealtime
-          ? this.durableRunService.createDurableRun(input, { publishRealtime: false })
-          : this.createDurableRun(input),
+      createDurableRun: (input) => this.durableRunService.createDurableRun(input, { publishRealtime: false }),
       getDurableRun: (runId) => this.getDurableRun(runId),
+      publishDurableRunCreated: async (run, workspaceId) => {
+        await this.durableRunService.publishCreatedRun(run, workspaceId);
+        this.durableRunService.requestRunProcessing(run.runId);
+      },
     });
     const chatPostCommitEffectAuthority: ChatPostCommitEffectAuthorityPort = {
       predispatch: async ({ authority, parentRunId, postCommitGenerationId, effect }) => {
@@ -4979,7 +4981,7 @@ export class GatewayService {
       let deliveryFallbackMessageId = userMessage.messageId;
       const voiceConnection = await this.voiceReplyConnection(binding.connectionId);
       let response = inboundDurableIdentity
-        ? await this.loadCanonicalInboundChatResponse(sessionId, request, inboundDurableIdentity)
+        ? await loadCanonicalInboundChatResponse(this.storage, sessionId, request, inboundDurableIdentity)
         : undefined;
       if (response) {
         await inboundDurableIdentity?.onDurableRunLaunched?.(inboundDurableIdentity.durableRunId);
@@ -5155,72 +5157,6 @@ export class GatewayService {
         transport: "integration",
       };
     });
-  }
-
-  private async loadCanonicalInboundChatResponse(
-    sessionId: string,
-    request: ChatSendMessageRequest,
-    identity: InboundChannelDeterministicIdentity,
-  ): Promise<ChatSendMessageResponse | undefined> {
-    let trace: ChatTurnTraceRecord;
-    try {
-      trace = await this.storage.chatTurnTraces.get(identity.turnId);
-    } catch (error) {
-      if (error instanceof NotFoundError) {
-        return undefined;
-      }
-      throw error;
-    }
-    const userMessage = await this.storage.chatMessages.get(identity.userMessageId);
-    const assistantMessage = trace.assistantMessageId
-      ? await this.storage.chatMessages.get(trace.assistantMessageId)
-      : undefined;
-    if (
-      trace.sessionId !== sessionId ||
-      trace.userMessageId !== identity.userMessageId ||
-      trace.durable?.runId !== identity.durableRunId ||
-      (trace.assistantMessageId !== undefined && trace.assistantMessageId !== identity.assistantMessageId) ||
-      !userMessage ||
-      userMessage.sessionId !== sessionId ||
-      userMessage.role !== "user" ||
-      userMessage.content.trim() !== request.content.trim() ||
-      (assistantMessage !== undefined &&
-        (assistantMessage.messageId !== identity.assistantMessageId ||
-          assistantMessage.sessionId !== sessionId ||
-          assistantMessage.role !== "assistant"))
-    ) {
-      throw new ConflictError({
-        message: `Canonical inbound Chat turn ${identity.turnId} conflicts with its deterministic identity.`,
-      });
-    }
-    const waitingForApproval = trace.status === "waiting_for_approval";
-    if (!waitingForApproval && isChatTurnActiveStatus(trace.status)) {
-      throw new ConflictError({ message: `Canonical inbound Chat turn ${identity.turnId} is still active.` });
-    }
-    if (trace.status === "failed" || trace.status === "cancelled") {
-      throw new InboundChannelTurnTerminalError(
-        `Canonical inbound Chat turn ${identity.turnId} settled as ${trace.status}.`,
-      );
-    }
-    if (
-      !waitingForApproval &&
-      ((trace.status !== "completed" && trace.status !== "partial") || !assistantMessage?.content.trim())
-    ) {
-      throw new InboundChannelTurnTerminalError(
-        `Canonical inbound Chat turn ${identity.turnId} has no deliverable terminal response.`,
-      );
-    }
-    return {
-      sessionId,
-      userMessage,
-      assistantMessage,
-      transport: "integration",
-      model: trace.model,
-      turnId: trace.turnId,
-      trace,
-      citations: trace.citations,
-      routing: trace.routing,
-    };
   }
 
   /** The connection whose replies may be spoken, or undefined (flag off or unreadable): text is never held up. */
@@ -11644,7 +11580,7 @@ export class GatewayService {
       attribution.utilityKind === "background_skill_suggestion" ||
       attribution.utilityKind === "memory_candidate_consolidation"
     ) {
-      return await this.automaticBackgroundBudget.run(complete, async () => {
+      const assertDestination = async () => {
         const flags = await this.readFeatureFlags();
         let allowed = !flags.autonomyV1Disabled;
         if (attribution.utilityKind === "memory_candidate_consolidation") {
@@ -11667,6 +11603,9 @@ export class GatewayService {
         }
         if (!allowed)
           throw new ConflictError({ message: "The automatic learning destination changed before model dispatch." });
+      };
+      return await this.automaticBackgroundBudget.run(complete, assertDestination, undefined, {
+        meterSubscriptions: true,
       });
     }
     return await complete();
