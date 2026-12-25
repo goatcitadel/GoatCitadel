@@ -1,7 +1,9 @@
-import { Suspense } from "react";
+import { Suspense, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Search } from "lucide-react";
 import { fetchOnboardingState } from "@goatcitadel/mission-control-shared/api/client";
+import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
+import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { queryKeys, SETTINGS_READER_KEYS } from "../../data/query-keys";
@@ -9,9 +11,14 @@ import { AreaHeader, AreaTabsProvider } from "../../ui/AreaHeader";
 import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { EmptyState } from "../../ui/EmptyState";
-import { cockpitInputClass } from "../../ui/input-class";
+import { HeaderAction } from "../../ui/HeaderAction";
+import {
+  GetStartedLink,
+  SettingsPhoneSearch,
+  SettingsSearchField,
+  SettingsSectionPicker,
+} from "./SettingsHeaderControls";
 import { projectFirstRunState } from "./first-run-state";
-import { isModifiedClick } from "../../lib/modified-click";
 import {
   buildSettingsIndex,
   hasSettingsDestination,
@@ -79,7 +86,17 @@ export function SettingsArea() {
   const onboarding = useQuery({ queryKey: ["system", "onboarding"], queryFn: fetchOnboardingState });
   const setupUnfinished = !onboarding.data || !projectFirstRunState(onboarding.data).firstResponseVerified;
 
+  const phone = useMediaQuery(RESPONSIVE_QUERIES.phone);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const searchShown = searchOpen || searching;
+  const closeSearch = () => {
+    setQuery("");
+    setSearchOpen(false);
+    searchButton.current?.focus({ preventScroll: true });
+  };
   const goTo = (href: string) => {
+    setSearchOpen(false);
     setQuery("");
     navigate(href);
   };
@@ -120,7 +137,9 @@ export function SettingsArea() {
   return (
     <AreaTabsProvider label="Settings pages" tabs={PAGE_TABS} current={searching ? "" : selectedId} navigate={goTo}>
       <section className={`${AREA_PAGE} min-w-0`}>
+        {/* No box of its own on a phone, so the header can stay at the top of the whole page. */}
         <div
+          className="max-sm:contents"
           onPointerOver={(event) => preloadPageTab(event.target)}
           onPointerDown={(event) => preloadPageTab(event.target)}
           onFocus={(event) => preloadPageTab(event.target)}
@@ -128,32 +147,26 @@ export function SettingsArea() {
           <AreaHeader
             title={searching ? "Settings" : page.label}
             description={searching ? "Choose a result to open it." : page.description}
+            phonePicker={
+              unavailable ? null : <SettingsSectionPicker page={page} value={selectedSection} onChange={openSection} />
+            }
+            phoneRow={
+              searchShown ? <SettingsPhoneSearch query={query} onChange={setQuery} onClose={closeSearch} /> : undefined
+            }
             actions={
               <>
-                <label className="relative flex w-full min-w-0 items-center sm:w-64">
-                  <Search aria-hidden="true" className="pointer-events-none absolute left-3 size-4 text-fg-muted" />
-                  <span className="sr-only">Search settings</span>
-                  <input
-                    type="search"
-                    value={query}
-                    onChange={(event) => setQuery(event.target.value)}
-                    placeholder="Search settings"
-                    className={`${cockpitInputClass} w-full pl-9`}
+                {phone ? (
+                  <HeaderAction
+                    ref={searchButton}
+                    icon={Search}
+                    label="Search settings"
+                    aria-expanded={searchShown}
+                    onClick={() => (searchShown ? closeSearch() : setSearchOpen(true))}
                   />
-                </label>
-                {setupUnfinished ? (
-                  <a
-                    href="/settings/first-run"
-                    onClick={(event) => {
-                      if (isModifiedClick(event)) return;
-                      event.preventDefault();
-                      navigate("/settings/first-run");
-                    }}
-                    className="inline-flex min-h-9 items-center rounded-md bg-accent px-3.5 text-base font-medium text-accent-ink hover:bg-accent-hover"
-                  >
-                    Get started
-                  </a>
-                ) : null}
+                ) : (
+                  <SettingsSearchField query={query} onChange={setQuery} className="w-full sm:w-64" />
+                )}
+                {setupUnfinished ? <GetStartedLink phone={phone} navigate={navigate} /> : null}
                 <PageRefresh
                   live={false}
                   size="md"
@@ -186,7 +199,7 @@ export function SettingsArea() {
             >
               {/* The selected tab names this page; the heading keeps the outline (h1 › h2 › section h3) for assistive tech. */}
               <h2 className="sr-only">{page.label}</h2>
-              <SettingsSectionTabs page={page} value={selectedSection} onChange={openSection}>
+              <SettingsSectionTabs page={page} value={selectedSection} onChange={openSection} pickerInHeader>
                 {(entry) => (
                   <>
                     <SettingsSectionControls

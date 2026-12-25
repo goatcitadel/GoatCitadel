@@ -1,3 +1,5 @@
+import { Download } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
@@ -126,13 +128,13 @@ export function SystemDiagnostics() {
         description="The GoatCitadel server, recent events, its logs, and unresolved recovery records."
         actions={
           <>
-            <Button
+            <HeaderAction
+              icon={Download}
+              label="Export recent diagnostics"
               size="sm"
               disabled={diagnostics.isFetching || logs.isFetching || (!diagnostics.data && !logs.data && !host.data)}
               onClick={exportRecent}
-            >
-              Export recent diagnostics
-            </Button>
+            />
             {/* The server section re-reads on its own only every ten minutes while live updates are on. */}
             <PageRefresh
               live={false}

@@ -1,3 +1,5 @@
+import type { CronRunRecord } from "./cron-runs.js";
+
 export type InboundTriggerEventType = "trigger.webhook" | "trigger.mail";
 
 export function isInboundTriggerEventType(value: unknown): value is InboundTriggerEventType {
@@ -29,6 +31,28 @@ export function renderTriggeredCronPrompt(prompt: string, source?: import("./cro
     "<untrusted_trigger_data>",
     escaped,
     "</untrusted_trigger_data>",
+  ].join("\n");
+}
+
+/** How long after its time a scheduled run is still on time. The scheduler catches up a slot once this has passed. */
+export const CRON_DUE_WINDOW_MS = 5 * 60 * 1000;
+
+/**
+ * The exact text a scheduled run sends to Chat. The sender and the admission check both call this, and it reads only
+ * the stored run, so a retry or a recovery always produces the same text.
+ */
+export function renderCronRunPrompt(
+  prompt: string,
+  run?: Pick<CronRunRecord, "trigger" | "admissionKey" | "scheduledFor" | "createdAt" | "actionSnapshot">,
+): string {
+  if (!run) return prompt;
+  const rendered = renderTriggeredCronPrompt(prompt, run.actionSnapshot.eventSource);
+  if (run.trigger !== "scheduled_due" || !run.admissionKey.startsWith("scheduled:")) return rendered;
+  if (!(Date.parse(run.createdAt) - Date.parse(run.scheduledFor) >= CRON_DUE_WINDOW_MS)) return rendered;
+  return [
+    rendered,
+    "",
+    `This scheduled run is late: it was due at ${run.scheduledFor} and started at ${run.createdAt}. If more than one run was missed, only this one runs.`,
   ].join("\n");
 }
 

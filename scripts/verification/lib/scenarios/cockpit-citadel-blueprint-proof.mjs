@@ -1,3 +1,5 @@
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
+import { requestCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -109,7 +111,7 @@ export async function runCockpitCitadelBlueprintProof({ context, browser, stack,
           page = await browserContext.newPage();
           page.on("request", (request) => {
             const pathname = new URL(request.url()).pathname;
-            if (["POST", "PUT", "PATCH", "DELETE"].includes(request.method()) && pathname.startsWith("/api/v1/"))
+            if (classifyCockpitProofWrite(request.method(), pathname) === "owner")
               writes.push({ method: request.method(), pathname, body: request.postDataJSON() });
           });
           await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/citadel?shell=cockpit#citadel-blueprint"), {
@@ -136,7 +138,7 @@ export async function runCockpitCitadelBlueprintProof({ context, browser, stack,
           stage = "retain a draft through native close";
           await panel.getByRole("button", { name: "Close import", exact: true }).click();
           await page
-            .getByRole("dialog", { name: "Unsaved Blueprint draft", exact: true })
+            .getByRole("dialog", { name: "Unsaved changes", exact: true })
             .getByRole("button", { name: "Keep draft and close", exact: true })
             .click();
           await panel.getByRole("button", { name: "Import · Unsaved", exact: true }).click();
@@ -270,10 +272,9 @@ export async function runCockpitCitadelBlueprintProof({ context, browser, stack,
           assert.equal(await input.inputValue(), retainedText);
           assert.equal(committed.citadelId, id);
           assert.deepEqual(committed, lostReceipt);
-          const nav = page.getByRole("navigation", { name: "Settings pages", exact: true });
           const leave = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
           const reviewLeave = async (decision) => {
-            await nav.getByRole("link", { name: "General", exact: true }).click();
+            await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
             await leave.waitFor();
             await leave.getByText("You have unsaved changes in Blueprint import.", { exact: true }).waitFor();
             assert.equal(await leave.count(), 1);
@@ -295,9 +296,9 @@ export async function runCockpitCitadelBlueprintProof({ context, browser, stack,
           await page.waitForURL(
             (url) => url.pathname === "/settings/general" && url.search === "?shell=cockpit" && !url.hash,
           );
-          await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
-          await nav.getByRole("link", { name: "Citadel", exact: true }).click();
-          await page.getByRole("tab", { name: "Export/import · Blueprint", exact: true }).click();
+          await settingsSection(page, "Appearance").waitFor();
+          await requestCockpitSettingsPage(page, { label: "Citadel", href: "/settings/citadel" });
+          await settingsSection(page, "Export/import · Blueprint").click();
           await page.waitForURL(sourceUrl);
           await panel.getByText(`Citadel: ${id}`, { exact: true }).waitFor();
           // Remount reads the current export. Inspect its exact artifact before reopening the retained input.
