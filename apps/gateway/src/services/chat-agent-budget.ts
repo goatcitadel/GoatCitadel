@@ -14,6 +14,7 @@ import {
   SUBAGENT_FANOUT_MAX_SUBTASKS,
   SUBAGENT_FANOUT_TOOL_NAME,
 } from "@goatcitadel/policy-engine";
+import type { ChatTurnExtension } from "./chat-turn-progress-clock.js";
 
 const MAX_TOOL_LOOPS = 6;
 const MAX_TOOL_RUNS_PER_TURN = 12;
@@ -89,6 +90,11 @@ export type ChatLoopLimitBehavior = "terminal" | "checkpoint_continue";
 export const SUSTAINED_LOCAL_CODING_ACTIVE_BUDGET_MS = 90 * 60_000;
 export const SUSTAINED_LOCAL_CODING_TOOL_RUN_LIMIT = 120;
 
+/** Total a working Chat turn may use while its tool calls keep returning new results. */
+export const ORDINARY_TURN_EXTENSION: ChatTurnExtension = { totalBudgetMs: 30 * 60_000, totalToolRuns: 80 };
+/** Room for a full answer, or for a file written through a tool call, whose arguments count as output. */
+const WORKING_TURN_MIN_MAX_TOKENS = 4096;
+
 export interface ChatExecutionBudget {
   readonly profile?:
     | "quick_web"
@@ -108,6 +114,8 @@ export interface ChatExecutionBudget {
   readonly completionTimeoutMs: number;
   readonly maxToolLoops: number;
   readonly loopLimitBehavior: ChatLoopLimitBehavior;
+  /** Set when the turn may go past one window, and past turnBudgetMs, while it makes progress. */
+  readonly extension?: ChatTurnExtension;
   readonly maxToolRunsPerTurn: number;
   readonly searchMaxResults: number;
   readonly maxTokens?: number;
@@ -129,6 +137,10 @@ export interface ResolveChatExecutionBudgetInput {
   readonly model?: string;
   readonly executionProfile?: ChatTurnExecutionProfile;
   readonly modelOutputTokenLimit?: number;
+  /** Known context window of the routed model. Read only for local models. */
+  readonly readContextWindowTokens?: () => number | undefined;
+  /** Heartbeats, scheduled jobs and delegated helpers stay within one window. */
+  readonly singleWindow?: boolean;
 }
 
 export class ChatTurnBudgetExceededError extends BudgetExceededError {
@@ -140,7 +152,7 @@ export class ChatTurnBudgetExceededError extends BudgetExceededError {
   }
 }
 
-export function defaultThinkingTokens(level: ChatThinkingLevel): number | undefined {
+export function defaultThinkingTokens(level: ChatThinkingLevel): number {
   if (level === "off") {
     return 300;
   }
@@ -336,6 +348,7 @@ export function resolveChatExecutionBudget(input: ResolveChatExecutionBudgetInpu
     promptLabExplicitTools: input.promptLabExplicitTools,
   });
   budget = applyResearchListExtendedBudget(budget, input);
+  budget = applyWorkingTurnExtension(budget, input);
   if (input.executionProfile === "quick_web" || input.executionProfile === "sustained_local_coding") {
     return budget;
   }
@@ -376,6 +389,47 @@ function applyResearchListExtendedBudget(
   return {
     ...budget,
     maxToolRunsPerTurn: Math.max(budget.maxToolRunsPerTurn, COWORK_RESEARCH_LIST_EXTENDED_MAX_TOOL_RUNS_PER_TURN),
+  };
+}
+
+function isLocalModelRoute(providerId?: string, model?: string): boolean {
+  return (
+    ["llamacpp", "lmstudio", "localai", "ollama"].includes((providerId ?? "").trim().toLowerCase()) ||
+    shouldUseConstrainedLocalAgentProfile(providerId, model)
+  );
+}
+
+function applyWorkingTurnExtension(
+  budget: ChatExecutionBudget,
+  input: ResolveChatExecutionBudgetInput,
+): ChatExecutionBudget {
+  if (
+    input.singleWindow ||
+    input.webMode === "quick" ||
+    // Without a known window there is no telling when a small local model runs out of room.
+    (isLocalModelRoute(input.providerId, input.model) && !input.readContextWindowTokens?.()) ||
+    input.promptLabHarness ||
+    input.promptLabExplicitTools ||
+    budget.profile === "quick_web" ||
+    budget.profile === "sustained_local_coding"
+  ) {
+    return budget;
+  }
+  return {
+    ...budget,
+    loopLimitBehavior: "checkpoint_continue",
+    extension: ORDINARY_TURN_EXTENSION,
+    // A constrained local model keeps its small output limit; its context window is small too.
+    ...(shouldUseConstrainedLocalAgentProfile(input.providerId, input.model)
+      ? {}
+      : {
+          maxTokens: Math.min(
+            Math.max(budget.maxTokens ?? 0, defaultThinkingTokens(input.thinkingLevel), WORKING_TURN_MIN_MAX_TOKENS),
+            input.modelOutputTokenLimit && input.modelOutputTokenLimit > 0
+              ? Math.floor(input.modelOutputTokenLimit)
+              : Number.POSITIVE_INFINITY,
+          ),
+        }),
   };
 }
 
