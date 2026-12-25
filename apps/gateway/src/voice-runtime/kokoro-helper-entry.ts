@@ -59,7 +59,7 @@ function start(installDir: string): void {
     // Windows otherwise runs this hidden process on the slow cores of some processors, at about half the speed.
     os.setPriority(os.constants.priority.PRIORITY_ABOVE_NORMAL);
   } catch {
-    // Not allowed here. It still works, only slower.
+    // Optional: where this is not allowed, speech still works, only slower.
   }
   process.once("disconnect", () => process.exit(0));
 
