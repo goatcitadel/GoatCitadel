@@ -306,6 +306,43 @@ describe("telegram update processor", () => {
     expect(acceptInboundChannelEvent).not.toHaveBeenCalled();
   });
 
+  it("runTelegramUpdate accepts a photo as a reference with no key in it, and never as a command", async () => {
+    const acceptInboundChannelEvent = vi.fn(async (input: never) => acceptedEvent(input));
+    const webhooks = createFakeWebhooks({
+      getIntegrationConnection: vi.fn(async () => ({
+        connectionId: CONNECTION_ID,
+        revision: "rev-1",
+        key: "telegram",
+        enabled: true,
+        status: "connected",
+        config: APPROVED_CONFIG,
+      })) as never,
+      acceptInboundChannelEvent: acceptInboundChannelEvent as never,
+    });
+    const update = privateTextUpdate({ updateId: 9008, actorId: 777 });
+    const { text: _text, ...message } = update.message;
+    await runTelegramUpdate(
+      createDeps(webhooks),
+      CONNECTION_ID,
+      { ...update, message: { ...message, photo: [{ file_id: "photo-1" }] } },
+      "rev-1",
+    );
+    expect(acceptInboundChannelEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        dispatchKind: "agent_turn",
+        mediaRequests: [
+          {
+            channel: "telegram",
+            connectionConfig: {},
+            fileId: "photo-1",
+            fileName: "photo-456.jpg",
+            mimeType: "image/jpeg",
+          },
+        ],
+      }),
+    );
+  });
+
   it("runTelegramUpdate dispatches a voice note when the voice flag is on", async () => {
     const acceptInboundChannelEvent = vi.fn(async (input: { eventType: string; message: { eventId: string } }) =>
       acceptedEvent(input),

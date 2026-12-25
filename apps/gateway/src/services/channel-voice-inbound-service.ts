@@ -4,6 +4,7 @@ import {
   readBoundedResponseJson,
 } from "./bounded-response-reader.js";
 import type { ChannelSecretOwner } from "./channel-secret-resolution.js";
+import { MAX_CHAT_ATTACHMENT_BYTES } from "./chat-attachment-service.js";
 import { detectAttachmentMediaType, sniffAttachmentBytes } from "./media-voice-service.js";
 
 /**
@@ -89,6 +90,7 @@ export type ChannelVoiceInboundRequest =
 
 export type ChannelVoiceTranscriptionFailureReason =
   | "missing_credentials"
+  | "missing_permission"
   | "invalid_media_reference"
   | "url_not_allowlisted"
   | "download_failed"
@@ -100,6 +102,11 @@ export type ChannelVoiceTranscriptionFailureReason =
 export type ChannelVoiceTranscriptionResult =
   | { ok: true; transcript: string }
   | { ok: false; reason: ChannelVoiceTranscriptionFailureReason; detail?: string };
+
+/** A photo or file as it was downloaded; `mimeType` is what the provider said it is. */
+export type ChannelMediaDownloadResult =
+  | { ok: true; bytes: Buffer; mimeType: string }
+  | Extract<ChannelVoiceTranscriptionResult, { ok: false }>;
 
 export interface ChannelVoiceInboundDeps {
   /** Outbound fetch with the gateway's diagnostics timeout wrapper. */
@@ -127,7 +134,7 @@ export class ChannelVoiceInboundService {
     owner: ChannelSecretOwner,
   ): Promise<ChannelVoiceTranscriptionResult> {
     try {
-      const media = await this.downloadVoiceMedia(request, owner);
+      const media = await this.downloadMediaBytes(request, owner, MAX_CHANNEL_VOICE_MEDIA_BYTES);
       if (!media.ok) {
         return media;
       }
@@ -137,16 +144,30 @@ export class ChannelVoiceInboundService {
     }
   }
 
-  private async downloadVoiceMedia(request: ChannelVoiceInboundRequest, owner: ChannelSecretOwner) {
+  /** Downloads a photo or file under the same host, redirect and time limits as a voice message, without transcribing. */
+  public async downloadFile(
+    request: ChannelVoiceInboundRequest,
+    owner: ChannelSecretOwner,
+  ): Promise<ChannelMediaDownloadResult> {
+    try {
+      // The voice defaults must never label a file whose provider gave no type.
+      const mimeType = request.mimeType ?? "application/octet-stream";
+      return await this.downloadMediaBytes({ ...request, mimeType }, owner, MAX_CHAT_ATTACHMENT_BYTES);
+    } catch (error) {
+      return failure("download_failed", error);
+    }
+  }
+
+  private async downloadMediaBytes(request: ChannelVoiceInboundRequest, owner: ChannelSecretOwner, maxBytes: number) {
     switch (request.channel) {
       case "telegram":
-        return await this.downloadTelegramVoiceMedia(request, owner);
+        return await this.downloadTelegramVoiceMedia(request, owner, maxBytes);
       case "whatsapp":
-        return await this.downloadWhatsAppVoiceMedia(request, owner);
+        return await this.downloadWhatsAppVoiceMedia(request, owner, maxBytes);
       case "slack":
-        return await this.downloadSlackVoiceMedia(request, owner);
+        return await this.downloadSlackVoiceMedia(request, owner, maxBytes);
       case "discord":
-        return await this.downloadDiscordVoiceMedia(request);
+        return await this.downloadDiscordVoiceMedia(request, maxBytes);
     }
   }
 
@@ -171,14 +192,15 @@ export class ChannelVoiceInboundService {
   private async downloadSlackVoiceMedia(
     request: Extract<ChannelVoiceInboundRequest, { channel: "slack" }>,
     owner: ChannelSecretOwner,
+    maxBytes: number,
   ) {
     if (!SLACK_FILE_ID_PATTERN.test(request.fileId)) {
-      return failure("invalid_media_reference", "Slack voice file id has an unexpected shape.");
+      return failure("invalid_media_reference", "Slack file id has an unexpected shape.");
     }
     // Host gate before credentials are even resolved: the bot token is only
     // ever attached to an https request for files.slack.com.
     if (!isHttpsUrlOnHosts(request.downloadUrl, SLACK_FILE_HOSTS)) {
-      return failure("url_not_allowlisted", "Slack voice download URL is not an https://files.slack.com URL.");
+      return failure("url_not_allowlisted", "Slack download URL is not an https://files.slack.com URL.");
     }
     const botToken = this.resolveTokenSecret(request.connectionConfig, "botToken", "channel.slack", owner);
     if (!botToken) {
@@ -187,25 +209,32 @@ export class ChannelVoiceInboundService {
     if (!this.isUrlAllowlisted(request.downloadUrl)) {
       return failure("url_not_allowlisted", "Slack file host is not in the current outbound allowlist.");
     }
-    const bytes = await this.downloadBoundedBytes(request.downloadUrl, botToken, "Slack voice media");
+    const bytes = await this.downloadBoundedBytes(request.downloadUrl, botToken, "Slack media", maxBytes);
     if (!bytes.ok) {
       return bytes;
+    }
+    // An app without files:read gets Slack's sign-in page with a 200; it must never be kept as the file.
+    if (/^text\/html\b/i.test(bytes.contentType ?? "") && !/^text\/html\b/i.test(request.mimeType ?? "")) {
+      return failure("missing_permission", "Slack answered with a web page; the app needs the files:read scope.");
     }
     return { ok: true as const, bytes: bytes.bytes, mimeType: request.mimeType ?? "audio/webm" };
   }
 
-  private async downloadDiscordVoiceMedia(request: Extract<ChannelVoiceInboundRequest, { channel: "discord" }>) {
+  private async downloadDiscordVoiceMedia(
+    request: Extract<ChannelVoiceInboundRequest, { channel: "discord" }>,
+    maxBytes: number,
+  ) {
     if (!DISCORD_ATTACHMENT_ID_PATTERN.test(request.attachmentId)) {
-      return failure("invalid_media_reference", "Discord voice attachment id has an unexpected shape.");
+      return failure("invalid_media_reference", "Discord attachment id has an unexpected shape.");
     }
     if (!isHttpsUrlOnHosts(request.url, DISCORD_ATTACHMENT_HOSTS)) {
-      return failure("url_not_allowlisted", "Discord voice attachment URL is not on a Discord CDN host.");
+      return failure("url_not_allowlisted", "Discord attachment URL is not on a Discord CDN host.");
     }
     if (!this.isUrlAllowlisted(request.url)) {
       return failure("url_not_allowlisted", "Discord CDN host is not in the current outbound allowlist.");
     }
     // Discord attachment URLs are pre-signed; no credential is attached.
-    const bytes = await this.downloadBoundedBytes(request.url, undefined, "Discord voice media");
+    const bytes = await this.downloadBoundedBytes(request.url, undefined, "Discord media", maxBytes);
     if (!bytes.ok) {
       return bytes;
     }
@@ -215,13 +244,14 @@ export class ChannelVoiceInboundService {
   private async downloadTelegramVoiceMedia(
     request: Extract<ChannelVoiceInboundRequest, { channel: "telegram" }>,
     owner: ChannelSecretOwner,
+    maxBytes: number,
   ) {
     const botToken = this.resolveTokenSecret(request.connectionConfig, "botToken", "channel.telegram", owner);
     if (!botToken) {
       return failure("missing_credentials", "Telegram connection is missing a bot token.");
     }
     if (!TELEGRAM_FILE_ID_PATTERN.test(request.fileId)) {
-      return failure("invalid_media_reference", "Telegram voice file id has an unexpected shape.");
+      return failure("invalid_media_reference", "Telegram file id has an unexpected shape.");
     }
 
     const getFileUrl = `${TELEGRAM_API_HOST}/bot${botToken}/getFile?file_id=${encodeURIComponent(request.fileId)}`;
@@ -229,6 +259,16 @@ export class ChannelVoiceInboundService {
       return failure("url_not_allowlisted", "Telegram API host is not in the current outbound allowlist.");
     }
     const metadataResponse = await this.deps.fetchWithTimeout(getFileUrl, { redirect: "error" });
+    if (metadataResponse.status === 400) {
+      // The Bot API refuses a file over 20 MB here, before it says how large the file is.
+      const refusal = await readBoundedResponseJson<{ description?: unknown }>(metadataResponse, {
+        maxBytes: MEDIA_METADATA_MAX_BYTES,
+        timeoutMs: MEDIA_METADATA_TIMEOUT_MS,
+        label: "Telegram getFile",
+      });
+      const tooBig = /file is too big/i.test(String(refusal.description ?? ""));
+      return failure(tooBig ? "media_too_large" : "download_failed", "Telegram getFile refused the file (400).");
+    }
     if (!metadataResponse.ok) {
       return failure("download_failed", `Telegram getFile failed (${metadataResponse.status}).`);
     }
@@ -248,15 +288,15 @@ export class ChannelVoiceInboundService {
       return failure("invalid_media_reference", "Telegram getFile returned an unsafe file path.");
     }
     const fileSize = metadata.result?.file_size;
-    if (typeof fileSize === "number" && fileSize > MAX_CHANNEL_VOICE_MEDIA_BYTES) {
-      return failure("media_too_large", `Telegram voice media is ${fileSize} bytes.`);
+    if (typeof fileSize === "number" && fileSize > maxBytes) {
+      return failure("media_too_large", `Telegram media is ${fileSize} bytes.`);
     }
 
     const downloadUrl = `${TELEGRAM_API_HOST}/file/bot${botToken}/${filePath}`;
     if (!this.isUrlAllowlisted(downloadUrl)) {
       return failure("url_not_allowlisted", "Telegram file host is not in the current outbound allowlist.");
     }
-    const bytes = await this.downloadBoundedBytes(downloadUrl, undefined, "Telegram voice media");
+    const bytes = await this.downloadBoundedBytes(downloadUrl, undefined, "Telegram media", maxBytes);
     if (!bytes.ok) {
       return bytes;
     }
@@ -266,6 +306,7 @@ export class ChannelVoiceInboundService {
   private async downloadWhatsAppVoiceMedia(
     request: Extract<ChannelVoiceInboundRequest, { channel: "whatsapp" }>,
     owner: ChannelSecretOwner,
+    maxBytes: number,
   ) {
     const accessToken = this.resolveTokenSecret(request.connectionConfig, "accessToken", "channel.whatsapp", owner);
     if (!accessToken) {
@@ -310,11 +351,11 @@ export class ChannelVoiceInboundService {
       return failure("url_not_allowlisted", "WhatsApp media URL does not resolve to an allowed Meta media host.");
     }
     const fileSize = metadata.file_size;
-    if (typeof fileSize === "number" && fileSize > MAX_CHANNEL_VOICE_MEDIA_BYTES) {
-      return failure("media_too_large", `WhatsApp voice media is ${fileSize} bytes.`);
+    if (typeof fileSize === "number" && fileSize > maxBytes) {
+      return failure("media_too_large", `WhatsApp media is ${fileSize} bytes.`);
     }
 
-    const bytes = await this.downloadBoundedBytes(mediaUrl, accessToken, "WhatsApp voice media");
+    const bytes = await this.downloadBoundedBytes(mediaUrl, accessToken, "WhatsApp media", maxBytes);
     if (!bytes.ok) {
       return bytes;
     }
@@ -326,7 +367,10 @@ export class ChannelVoiceInboundService {
     url: string,
     bearerToken: string | undefined,
     label: string,
-  ): Promise<{ ok: true; bytes: Buffer } | Extract<ChannelVoiceTranscriptionResult, { ok: false }>> {
+    maxBytes: number,
+  ): Promise<
+    { ok: true; bytes: Buffer; contentType?: string } | Extract<ChannelVoiceTranscriptionResult, { ok: false }>
+  > {
     const response = await this.deps.fetchWithTimeout(url, {
       redirect: "error",
       ...(bearerToken ? { headers: { Authorization: `Bearer ${bearerToken}` } } : {}),
@@ -336,14 +380,14 @@ export class ChannelVoiceInboundService {
     }
     try {
       const bytes = await readBoundedResponseBytes(response, {
-        maxBytes: MAX_CHANNEL_VOICE_MEDIA_BYTES,
+        maxBytes,
         timeoutMs: MEDIA_DOWNLOAD_TIMEOUT_MS,
         label,
       });
       if (bytes.byteLength === 0) {
         return failure("download_failed", `${label} download was empty.`);
       }
-      return { ok: true, bytes: Buffer.from(bytes) };
+      return { ok: true, bytes: Buffer.from(bytes), contentType: response.headers.get("content-type") ?? undefined };
     } catch (error) {
       if (error instanceof BoundedResponseReadError && error.code === "body_limit") {
         return failure("media_too_large", error.message);

@@ -207,6 +207,9 @@ export function registerWhatsAppWebhookRoutes(fastify: FastifyInstance): void {
               content: event.content,
               metadata: event.metadata,
             },
+            ...(event.fileMedia
+              ? { mediaRequests: [{ channel: "whatsapp" as const, connectionConfig: {}, ...event.fileMedia }] }
+              : {}),
             responseOptions: {
               deliveryReplyToMessageId: event.deliveryReplyToMessageId,
             },

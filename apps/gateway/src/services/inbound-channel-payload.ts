@@ -12,9 +12,12 @@ import {
 } from "@goatcitadel/contracts";
 import type { ChannelVoiceInboundRequest } from "./channel-voice-inbound-service.js";
 import type { DurableInboundChannelAcceptInput, IngestChannelMessageInput } from "./channel-inbound-dispatch.js";
+import { MAX_INBOUND_MEDIA_REFERENCES } from "./channel-inbound-media.js";
 import { readChannelConversation } from "./channel-conversation.js";
 import { isOperatorDeskEvent } from "./channel-desk-turn.js";
 import { sanitizeMetadata } from "./inbound-channel-metadata.js";
+
+const MAX_STORED_FILE_NAME = 255;
 
 export interface StoredInboundPayload {
   eventType: string;
@@ -31,6 +34,7 @@ export interface StoredInboundPayload {
   voiceRequest?: PersistedVoiceRequest;
   voiceFallbackContent?: string;
   voiceCaption?: string;
+  mediaRequests?: PersistedMediaRequest[];
 }
 
 /** Secret-free voice media reference: every variant minus connectionConfig. */
@@ -39,6 +43,9 @@ type PersistedVoiceRequest =
   | { channel: "whatsapp"; mediaId: string; mimeType?: string }
   | { channel: "slack"; fileId: string; downloadUrl: string; mimeType?: string }
   | { channel: "discord"; attachmentId: string; url: string; mimeType?: string };
+
+/** Secret-free photo or file reference, under the same field rules as voice. */
+type PersistedMediaRequest = PersistedVoiceRequest & { fileName?: string };
 
 export function buildStoredPayload(input: DurableInboundChannelAcceptInput): Record<string, unknown> {
   assertNoApprovalBearerInDurablePayload(input);
@@ -81,6 +88,13 @@ export function buildStoredPayload(input: DurableInboundChannelAcceptInput): Rec
   assignDefined(payload, "voiceFallbackContent", normalizeOptionalString(input.voiceFallbackContent));
   if (input.voiceRequest) {
     assignDefined(payload, "voiceCaption", normalizeOptionalString(input.voiceCaption));
+  }
+  if (input.mediaRequests?.length) {
+    payload.mediaRequests = input.mediaRequests.slice(0, MAX_INBOUND_MEDIA_REFERENCES).map((request) => {
+      const persisted: PersistedMediaRequest = persistVoiceRequest(request);
+      assignDefined(persisted, "fileName", normalizeOptionalString(request.fileName)?.slice(0, MAX_STORED_FILE_NAME));
+      return persisted;
+    });
   }
   if (input.acceptedConnectionRevision && /^[a-f0-9]{64}$/.test(input.acceptedConnectionRevision)) {
     (payload as unknown as Record<string, unknown>)[CHANNEL_INGRESS_ACCEPTED_REVISION_KEY] =
@@ -132,6 +146,7 @@ export function parseStoredPayload(event: InboundChannelEventRecord): StoredInbo
     voiceRequest: parsePersistedVoiceRequest(value.voiceRequest),
     voiceFallbackContent: readOptionalString(value.voiceFallbackContent),
     voiceCaption: readOptionalString(value.voiceCaption),
+    mediaRequests: parsePersistedMediaRequests(value.mediaRequests),
   };
   if (payload.responseOptions && isRecord(value.responseOptions) && isOperatorDeskEvent(event)) {
     assignDefined(payload.responseOptions, "providerId", readOptionalString(value.responseOptions.providerId));
@@ -180,6 +195,19 @@ function parsePersistedVoiceRequest(value: unknown): PersistedVoiceRequest | und
   }
   parsed.mimeType = readOptionalString(value.mimeType);
   return parsed as PersistedVoiceRequest;
+}
+
+function parsePersistedMediaRequests(value: unknown): PersistedMediaRequest[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  return value.slice(0, MAX_INBOUND_MEDIA_REFERENCES).map((item: unknown) => {
+    const request = parsePersistedVoiceRequest(item);
+    if (!request) {
+      throw new Error("Inbound media payload is invalid.");
+    }
+    return { ...request, fileName: isRecord(item) ? readOptionalString(item.fileName) : undefined };
+  });
 }
 
 export function normalizeRequiredString(value: string, field: string): string {

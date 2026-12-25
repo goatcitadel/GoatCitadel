@@ -1406,6 +1406,12 @@ export class GatewayService {
       respondToExistingChatMessage: async (sessionId, eventId, options) =>
         await this.respondToExistingChatMessage(sessionId, eventId, options),
       transcribeChannelVoice: (input, owner) => this.channelVoiceInboundService.transcribe(input, owner),
+      inboundMedia: {
+        readRecordedMessage: async (messageId) => await this.storage.chatMessages.get(messageId),
+        downloadChannelMedia: (input, owner) => this.channelVoiceInboundService.downloadFile(input, owner),
+        uploadChatAttachment: (input) =>
+          chatAttachmentService.uploadChatAttachment(this.buildChatAttachmentHost(), input),
+      },
       executeInboundCommand: (input) =>
         input.channel === "telegram"
           ? executeTelegramInboundCommand(this, input)
@@ -4973,6 +4979,7 @@ export class GatewayService {
       } = input;
       const request: ChatSendMessageRequest = {
         content: userMessage.content,
+        attachments: userMessage.attachments?.map((attachment) => attachment.attachmentId),
         ...chatInput,
       };
       const turnId = inboundDurableIdentity?.turnId ?? randomUUID();
@@ -11484,6 +11491,7 @@ export class GatewayService {
       message: {
         role: input.role ?? "user",
         content: input.content,
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       },
       usage: input.usage,
     };

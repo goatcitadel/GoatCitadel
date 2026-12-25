@@ -3567,6 +3567,14 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/channel-inbound-media.ts",
+      "planStep": "C0",
+      "reason": "Receives a channel message's photos and files: reads the recorded message, downloads the bytes and saves them as Chat attachments.",
+      "evidence": "channel-inbound-media.test.ts and inbound-channel-event-service.test.ts cover saving, limits, failure notes, safe types and retries.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 3
+    },
+    {
       "path": "apps/gateway/src/services/chat-past-conversation-cue.ts",
       "planStep": "C0",
       "reason": "Pure text check that decides whether a Chat turn is offered past-chat search.",
@@ -3607,6 +3615,14 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/canonical-inbound-chat-response.ts",
+      "planStep": "C0",
+      "reason": "Moved out of gateway-service.ts: finds the answer a channel message already received, so a redelivered message never starts a second turn.",
+      "evidence": "canonical-inbound-chat-response.test.ts covers the match, a missing turn, waiting approvals, conflicts and turns that ended without an answer.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 3
+    },
+    {
       "path": "apps/gateway/src/services/owner-chat-shell-eligibility.ts",
       "planStep": "C0",
       "reason": "Decides whether a request comes from the owner's own live Chat turn while shell commands in Chat are on.",
@@ -3621,14 +3637,6 @@
       "evidence": "remembered-command-projection.test.ts covers shell grants, other grants and missing approvals.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
-    },
-    {
-      "path": "apps/gateway/src/services/canonical-inbound-chat-response.ts",
-      "planStep": "C0",
-      "reason": "Moved out of gateway-service.ts: finds the answer a channel message already received, so a redelivered message never starts a second turn.",
-      "evidence": "canonical-inbound-chat-response.test.ts covers the match, a missing turn, waiting approvals, conflicts and turns that ended without an answer.",
-      "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 3
     }
   ]
 }
