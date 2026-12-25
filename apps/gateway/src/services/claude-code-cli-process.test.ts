@@ -546,3 +546,7 @@ describe("ClaudeCliError", () => {
     expect(JSON.stringify({ ...error })).not.toContain(secret);
   });
 });
+
+it("names its reason on the call's usage record", () => {
+  expect(new ClaudeCliError("claude_cli_timeout", "Stopped")).toMatchObject({ usageErrorCode: "claude_cli_timeout" });
+});

@@ -20,6 +20,7 @@ import { createNoopSecretStore } from "../test/llm-fixtures.js";
 import { buildClaudeCliArgs } from "./claude-code-cli-process.js";
 import { CLAUDE_CLI_WARM_ECHO_DEADLINE_MS } from "./claude-code-cli-warm-registry.js";
 import { CLAUDE_CLI_OWNER_FILE, sweepStaleClaudeCliRunDirs } from "./claude-code-cli-run-dir-sweep.js";
+import type { LlmDispatchGuardInput } from "./llm-dispatch-guard.js";
 import { LlmService } from "./llm-service.js";
 
 /**
@@ -194,9 +195,14 @@ describe("claude-code-cli warm continuation through LlmService", () => {
     expect(chunks.at(-1)).toMatchObject({ choices: [{ finish_reason: "tool_calls" }] });
     expect(harness.killTree).not.toHaveBeenCalled();
     expect(readdirSync(scratchRoot)).toEqual([path.basename(runDirOf(harness, 0))]);
-    expect(JSON.parse(readFileSync(path.join(runDirOf(harness, 0), CLAUDE_CLI_OWNER_FILE), "utf8"))).toEqual({ version: 1, pid: process.pid });
+    expect(JSON.parse(readFileSync(path.join(runDirOf(harness, 0), CLAUDE_CLI_OWNER_FILE), "utf8"))).toEqual({
+      version: 1,
+      pid: process.pid,
+    });
     const removeDir = vi.fn(async () => undefined);
-    expect(await sweepStaleClaudeCliRunDirs({ scratchRoot, removeDir, now: () => Date.now() + 3 * 60 * 60 * 1000 })).toEqual({ removed: 0, kept: 1 });
+    expect(
+      await sweepStaleClaudeCliRunDirs({ scratchRoot, removeDir, now: () => Date.now() + 3 * 60 * 60 * 1000 }),
+    ).toEqual({ removed: 0, kept: 1 });
     expect(removeDir).not.toHaveBeenCalled();
     expect(accounting.handle.succeed).toHaveBeenCalledTimes(1);
 
@@ -290,6 +296,21 @@ describe("claude-code-cli warm continuation through LlmService", () => {
     release();
     expect(textOf(await pending)).toBe("done");
     expect(staging.read).toEqual(["toolu_read.json"]);
+  });
+
+  it("tells an automatic budget how large the prompt is, so it can bound the call", async () => {
+    const { service } = createService(createHarness([]));
+    const refused = new Error("stop before the process starts");
+    const guard = vi.fn(async (_input: LlmDispatchGuardInput) => {
+      throw refused;
+    });
+    const content = "remember this ".repeat(100);
+    await expect(
+      service.runWithDispatchGuard(guard, () => collect(service, { messages: [{ role: "user", content }] })),
+    ).rejects.toThrow(refused.message);
+    expect(guard.mock.calls[0]?.[0].route.credential.usagePool).toBe("subscription");
+    expect(guard.mock.calls[0]?.[0].requestInputBytes).toBeGreaterThanOrEqual(content.length);
+    expect(guard.mock.calls[0]?.[0].requestInputBytes).toBeLessThan(content.length + 200);
   });
 
   it("a failed dispatch reaps the parked step and writes no file", async () => {
