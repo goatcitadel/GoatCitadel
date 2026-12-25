@@ -1,5 +1,4 @@
 import {
-  BudgetExceededError,
   type ImageAssetInput,
   type ImageGenerationPersistedArtifact,
   type ImageGenerationRequest,
@@ -9,6 +8,7 @@ import {
   type ToolInvokeRequest,
 } from "@goatcitadel/contracts";
 import { z } from "zod";
+import { readDailySpendingRefusal } from "../daily-spending-limit.js";
 import { LlmDispatchGuardRejectedError } from "../llm-dispatch-guard.js";
 import { MAX_CHAT_ATTACHMENT_BYTES, type ChatAttachmentUploadInput } from "../chat-attachment-service.js";
 import { decodeStrictBase64, parseImageDataUrl, sniffRasterImageMime } from "./image-provider-results.js";
@@ -68,26 +68,10 @@ export function selectChatImageProvider(
   return (available.find((provider) => provider.providerId === activeProviderId) ?? available[0])?.providerId;
 }
 
-export async function assertChatImageBudget(
-  costLedger: { summary(scope: "day", fromIso: string, toIso: string): Promise<{ costUsd: number }[]> },
-  dailyUsdHardCap: number,
-  now = new Date(),
-): Promise<void> {
-  const to = now.toISOString();
-  const rows = await costLedger.summary("day", `${to.slice(0, 10)}T00:00:00.000Z`, to);
-  const spent = rows.reduce((sum, row) => sum + row.costUsd, 0);
-  if (!Number.isFinite(dailyUsdHardCap) || !Number.isFinite(spent) || spent >= dailyUsdHardCap) {
-    throw new BudgetExceededError("The daily installation model budget does not allow image generation.");
-  }
-}
+const pendingImageGenerations = new WeakMap<object, Promise<void>>();
 
-const pendingImageGenerations = new WeakMap<Parameters<typeof assertChatImageBudget>[0], Promise<void>>();
-
-/** Serialize image dispatch through provider accounting for this Gateway ledger. */
-async function withChatImageBudgetSlot<T>(
-  costLedger: Parameters<typeof assertChatImageBudget>[0],
-  generate: () => Promise<T>,
-): Promise<T> {
+/** One image at a time, so each one is checked against the daily spending limit after the last one's cost is recorded. */
+async function withChatImageSlot<T>(costLedger: object, generate: () => Promise<T>): Promise<T> {
   const pending = pendingImageGenerations.get(costLedger) ?? Promise.resolve();
   const result = pending.then(generate);
   // Keep the queue moving after failed generation while returning the original error to its caller.
@@ -108,52 +92,34 @@ type GenerateImage = (
   attribution?: ModelUsageAttributionContext,
 ) => Promise<ImageGenerationResponse>;
 
-/** Holds image generation that no Chat tool call governs (the composer's direct
- * route) to the same daily installation budget as the `image.generate` tool. */
-export function createBudgetedImageGenerator(deps: {
-  costLedger: Parameters<typeof assertChatImageBudget>[0];
-  readDailyUsdHardCap(): number;
-  runWithDispatchGuard<T>(guard: () => Promise<void>, operation: () => Promise<T>): Promise<T>;
-  generate: GenerateImage;
-}): GenerateImage {
-  const { costLedger } = deps;
-  const checkBudget = () => assertChatImageBudget(costLedger, deps.readDailyUsdHardCap());
+/** Image generation that no Chat tool call governs (the composer's direct route). It takes turns with the
+ * `image.generate` tool and reports the operator's daily spending limit as a 429. */
+export function createSerializedImageGenerator(deps: { costLedger: object; generate: GenerateImage }): GenerateImage {
   return (input, attribution) =>
-    withChatImageBudgetSlot(costLedger, async () => {
-      // Refuse a spent day before any usage intent exists, so a retry with the same
-      // Idempotency-Key is not held by an earlier refusal; the guard re-checks at dispatch.
-      await checkBudget();
-      return await deps
-        .runWithDispatchGuard(checkBudget, () => deps.generate(input, attribution))
-        .catch((error: unknown) => {
-          // The dispatch guard wraps refusals; surface only the budget refusal as its typed 429.
-          if (error instanceof LlmDispatchGuardRejectedError && error.cause instanceof BudgetExceededError) {
-            throw error.cause;
-          }
-          throw error;
-        });
+    withChatImageSlot(deps.costLedger, async () => {
+      try {
+        return await deps.generate(input, attribution);
+      } catch (error) {
+        throw readDailySpendingRefusal(error) ?? error;
+      }
     });
 }
 
-export async function runBudgetedChatToolImage<T>(
-  costLedger: Parameters<typeof assertChatImageBudget>[0],
+export async function runSerializedChatToolImage<T>(
+  costLedger: object,
   {
-    readDailyUsdHardCap,
     signal,
     beforeExternalSideEffect,
     generate,
   }: {
-    readDailyUsdHardCap(): number;
     signal?: AbortSignal;
     beforeExternalSideEffect?: () => void | Promise<void>;
     generate(guard: () => Promise<void>): Promise<T>;
   },
 ): Promise<T> {
-  return await withChatImageBudgetSlot(costLedger, async () => {
+  return await withChatImageSlot(costLedger, async () => {
     signal?.throwIfAborted();
     return await generate(async () => {
-      signal?.throwIfAborted();
-      await assertChatImageBudget(costLedger, readDailyUsdHardCap());
       signal?.throwIfAborted();
       await beforeExternalSideEffect?.();
     });

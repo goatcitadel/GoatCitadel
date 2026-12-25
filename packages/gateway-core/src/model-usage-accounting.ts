@@ -305,6 +305,8 @@ export class ModelUsageDispatchReservation {
 }
 
 export class ModelUsageAccountingService {
+  private dispatchAuthorizer?: (input: BeginModelUsageDispatchInput) => Promise<void>;
+
   public constructor(
     private readonly repository: AsyncModelUsageEventRepository,
     private readonly dispatchOwnerId: string = randomUUID(),
@@ -312,12 +314,18 @@ export class ModelUsageAccountingService {
     private readonly acceptedLeaseMs = 30 * 60_000,
   ) {}
 
+  /** Installs a check that runs before any call is recorded or sent. It refuses a call by throwing. */
+  public setDispatchAuthorizer(authorize: ((input: BeginModelUsageDispatchInput) => Promise<void>) | undefined): void {
+    this.dispatchAuthorizer = authorize;
+  }
+
   /**
    * Reserve an identity before fetch without counting a network attempt. The
    * transport wrapper accepts it only after fetch synchronously returns a
    * promise; synchronous fetch throws abandon the intent and leave no attempt.
    */
   public async prepareDispatch(input: BeginModelUsageDispatchInput): Promise<ModelUsageDispatchReservation> {
+    await this.dispatchAuthorizer?.(input);
     const startedAt = input.startedAt ?? new Date().toISOString();
     const startedAtMs = Date.parse(startedAt);
     const attribution = normalizeAttribution(input.attribution);

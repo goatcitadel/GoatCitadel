@@ -11,6 +11,7 @@ export type SettingsApprovalOwner =
   | "provider-management"
   | "guided-model"
   | "tool-approval"
+  | "daily-spending-limit"
   | "automatic-background-budget"
   | "budget-mode"
   | "filesystem-write-access"
@@ -97,6 +98,7 @@ export function settingsApprovalOwnerBinding(
       "managed-runtime",
       "llama-setup",
       "tool-approval",
+      "daily-spending-limit",
       "automatic-background-budget",
       "budget-mode",
       "firecrawl",
@@ -113,21 +115,23 @@ export function settingsApprovalOwnerBinding(
           ? "llama_cpp_configuration"
           : owner === "tool-approval"
             ? "tool_approval_mode"
-            : owner === "automatic-background-budget"
-              ? "automatic_background_budget"
-              : owner === "budget-mode"
-                ? "budget_mode"
-                : owner === "firecrawl"
-                  ? "web_firecrawl_configuration"
-                  : owner === "search-engine-order"
-                    ? "web_search_configuration"
-                    : owner === "memory-search"
-                      ? "memory_embeddings_configuration"
-                      : owner === "public-web-address"
-                        ? "public_web_address_configuration"
-                        : owner === "browser-errand-approvals"
-                          ? "browser_errand_approval_conversation"
-                          : "llama_cpp_setup";
+            : owner === "daily-spending-limit"
+              ? "daily_spending_limit"
+              : owner === "automatic-background-budget"
+                ? "automatic_background_budget"
+                : owner === "budget-mode"
+                  ? "budget_mode"
+                  : owner === "firecrawl"
+                    ? "web_firecrawl_configuration"
+                    : owner === "search-engine-order"
+                      ? "web_search_configuration"
+                      : owner === "memory-search"
+                        ? "memory_embeddings_configuration"
+                        : owner === "public-web-address"
+                          ? "public_web_address_configuration"
+                          : owner === "browser-errand-approvals"
+                            ? "browser_errand_approval_conversation"
+                            : "llama_cpp_setup";
     expectedWorkspace = owner === "llama-setup" ? workspaceId : "default";
     matches =
       plan.kind === "runtime_configuration" &&

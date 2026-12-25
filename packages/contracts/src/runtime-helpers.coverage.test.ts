@@ -116,7 +116,7 @@ describe("chat contract helpers", () => {
       global_circuit_breaker: "retry_narrower",
       tool_run_budget_exceeded: "retry_narrower",
       turn_budget_exceeded: "switch_to_deep_mode",
-      budget_exceeded: "switch_to_deep_mode",
+      budget_exceeded: "change_spending_limit",
       approval_required: "approve_pending_step",
       interrupted_by_restart: "retry",
       skill_security_blocked: "review_skill_security",
@@ -144,6 +144,7 @@ describe("chat contract helpers", () => {
       "review_skill_security",
       "review_workspace_guidance",
       "wait_and_retry",
+      "change_spending_limit",
       "shorten_conversation",
       "check_provider_plan",
     ];

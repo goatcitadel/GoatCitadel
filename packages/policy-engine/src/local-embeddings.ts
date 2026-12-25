@@ -1,5 +1,7 @@
 import {
+  BudgetExceededError,
   ConflictError,
+  isLoopbackEmbeddingsUrl,
   MEMORY_EMBEDDING_PROFILE_VERSION,
   type MemoryEmbeddingProfile,
   type MemoryEmbeddingProfileRequest,
@@ -610,6 +612,8 @@ async function fetchEmbeddingJson(
       buildEmbeddingUsageDispatchInput(providerId, config, runtimeOptions),
     );
   } catch (error) {
+    // Nothing was recorded or sent, so this degrades like an unavailable provider.
+    if (error instanceof Error && error.cause instanceof BudgetExceededError) throw error;
     throw asEmbeddingUsageSettlementError(error);
   }
   const dispatchController = new AbortController();
@@ -737,7 +741,7 @@ function buildEmbeddingUsageDispatchInput(
         ? { credentialType: "unknown", usagePool: "local", credentialSource: "none" }
         : {
             credentialType: config.apiKey ? "api_key" : "unknown",
-            usagePool: "standard",
+            usagePool: isLoopbackEmbeddingsUrl(config.url) ? "local" : "standard",
             credentialSource: config.apiKey ? "env" : "none",
           },
     ...(providerId === "llamacpp" ? { pricing: LOCAL_EMBEDDING_ZERO_PRICING } : {}),

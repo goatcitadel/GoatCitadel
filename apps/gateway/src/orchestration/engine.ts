@@ -14,6 +14,7 @@ import type {
   OrchestrationStepExecutionResult,
   OrchestrationTaskInput,
 } from "./types.js";
+import { readDailySpendingRefusal } from "../services/daily-spending-limit.js";
 import { renderVersionedChatMessagesPrompt } from "./prompt-registry.js";
 
 const DEFAULT_ORCHESTRATION_CONCURRENCY = 4;
@@ -54,7 +55,7 @@ export async function executeOrchestrationPlan(input: {
       completedSteps.push(execution);
       await input.callbacks.onStepResult?.(execution, [...completedSteps]);
     }
-    if (executions.some((execution) => isWaitingOrRunningStep(execution))) {
+    if (executions.some((execution) => isWaitingOrRunningStep(execution) || execution.spendingRefusal)) {
       break;
     }
     // A failed step that still produced usable output (e.g. a researcher whose
@@ -76,7 +77,10 @@ export async function executeOrchestrationPlan(input: {
     finalStep: selectedFinalStep,
     initialOutput: buildFinalOutput(input.task.mode, completedSteps, selectedFinalStep),
   });
-  const finalOutput = repairedFinal.output;
+  const spendingRefusal =
+    completedSteps.find((step) => step.spendingRefusal)?.spendingRefusal ?? repairedFinal.spendingRefusal;
+  const nothingToKeep = !completedSteps.some((step) => isUsableHandoffStep(step) || isWaitingOrRunningStep(step));
+  const finalOutput = spendingRefusal && nothingToKeep ? spendingRefusal : repairedFinal.output;
   const finalSummary = summarizeOutput(finalOutput);
   const citations = dedupeCitations([
     ...completedSteps.flatMap((step) => step.citations),
@@ -93,6 +97,7 @@ export async function executeOrchestrationPlan(input: {
     finalOutput,
     finalSummary,
     finalStep: repairedFinal.finalStep,
+    ...(spendingRefusal ? { spendingRefusal } : {}),
     integritySignals,
     citations,
     routeDecision: input.plan.routeDecision,
@@ -380,6 +385,7 @@ async function executeStep(input: {
     if (isAuthoritativeModelUsageAccountingError(error)) {
       throw error;
     }
+    const spendingRefusal = readDailySpendingRefusal(error)?.message;
     const finishedAt = new Date().toISOString();
     return {
       stepId: input.step.stepId,
@@ -397,6 +403,7 @@ async function executeStep(input: {
       status: "failed",
       summary: `${toTitleCase(input.step.role)} failed`,
       error: (error as Error).message,
+      ...(spendingRefusal ? { spendingRefusal } : {}),
       degradedHandoffStepIds: degradedHandoffStepIds.length > 0 ? degradedHandoffStepIds : undefined,
       prompt: prompt.reference,
       citations: [],
@@ -682,6 +689,7 @@ async function repairFinalOutputIfNeeded(input: {
   output: string;
   finalStep?: OrchestrationStepExecutionResult;
   integritySignals?: string[];
+  spendingRefusal?: string;
 }> {
   const childFailureSignals = collectChildFailureIntegritySignals(input.steps);
   if (input.steps.some((step) => isWaitingOrRunningStep(step))) {
@@ -756,6 +764,7 @@ async function repairFinalOutputIfNeeded(input: {
           }),
     finalStep: input.finalStep,
     integritySignals: [...integritySignals, ...repairSignals, "orchestration_final_synthesis_fallback"],
+    ...(repairAttempt && !repairAttempt.repaired ? { spendingRefusal: repairAttempt.spendingRefusal } : {}),
   };
 }
 
@@ -768,9 +777,12 @@ async function tryRepairFinalSynthesis(input: {
   initialOutput: string;
 }): Promise<
   | { repaired: true; output: string; finalStep: OrchestrationStepExecutionResult }
-  | { repaired: false; repairFailed: true }
+  | { repaired: false; repairFailed: true; spendingRefusal?: string }
   | undefined
 > {
+  if (input.steps.some((step) => step.spendingRefusal)) {
+    return undefined;
+  }
   const failedSynthesisStep = [...input.steps]
     .reverse()
     .find((step) => step.role === "synthesizer" && step.status === "failed");
@@ -869,7 +881,7 @@ async function tryRepairFinalSynthesis(input: {
     if (isAuthoritativeModelUsageAccountingError(error)) {
       throw error;
     }
-    return { repaired: false, repairFailed: true };
+    return { repaired: false, repairFailed: true, spendingRefusal: readDailySpendingRefusal(error)?.message };
   }
 }
 

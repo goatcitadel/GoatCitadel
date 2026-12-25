@@ -5,6 +5,8 @@ import type {
   ChatCompletionResponse,
   ChatSessionPrefsRecord,
 } from "@goatcitadel/contracts";
+import { DailySpendingLimitError } from "../services/daily-spending-limit.js";
+import { LlmDispatchGuardRejectedError } from "../services/llm-dispatch-guard.js";
 import { executeOrchestrationPlan, mapWithConcurrency } from "./engine.js";
 import type { OrchestrationPlan, OrchestrationTaskInput } from "./types.js";
 
@@ -289,6 +291,56 @@ describe("orchestration engine", () => {
       expect(onStepResult).not.toHaveBeenCalled();
     },
   );
+
+  describe("at the daily spending limit", () => {
+    const REASON = "Today's spending limit is reached: $5.10 of $5.00 used.";
+    const refuse = () => new LlmDispatchGuardRejectedError(new DailySpendingLimitError(REASON));
+
+    it("shows only the reason when nothing was finished", async () => {
+      const createChatCompletion = vi.fn().mockRejectedValue(refuse());
+      const result = await executeOrchestrationPlan({
+        task: createTask(),
+        plan: createPlan(),
+        callbacks: { createChatCompletion },
+      });
+      expect(createChatCompletion).toHaveBeenCalledTimes(2);
+      expect(result.finalOutput).toBe(REASON);
+      expect(result.spendingRefusal).toBe(REASON);
+    });
+
+    it("keeps finished handoffs and starts no later step or repair", async () => {
+      const createChatCompletion = vi
+        .fn()
+        .mockResolvedValueOnce(createCompletion("Research angle one"))
+        .mockRejectedValue(refuse());
+      const result = await executeOrchestrationPlan({
+        task: createTask(),
+        plan: createPlan(),
+        callbacks: { createChatCompletion },
+      });
+      expect(createChatCompletion).toHaveBeenCalledTimes(2);
+      expect(result.finalOutput).toContain("Research angle one");
+      expect(result.spendingRefusal).toBe(REASON);
+    });
+
+    it("reports a refused synthesis repair", async () => {
+      const createChatCompletion = vi
+        .fn()
+        .mockResolvedValueOnce(createCompletion("Research angle one"))
+        .mockResolvedValueOnce(createCompletion("Research angle two"))
+        .mockResolvedValueOnce(createCompletion("Critical caveats"))
+        .mockRejectedValueOnce(new Error("bad gateway"))
+        .mockRejectedValue(refuse());
+      const result = await executeOrchestrationPlan({
+        task: createTask(),
+        plan: createPlan(),
+        callbacks: { createChatCompletion },
+      });
+      expect(createChatCompletion).toHaveBeenCalledTimes(5);
+      expect(result.finalOutput).toContain("Critical caveats");
+      expect(result.spendingRefusal).toBe(REASON);
+    });
+  });
 
   it("skips downstream stages when no upstream handoff completed", async () => {
     const createChatCompletion = vi.fn().mockRejectedValue(new Error("provider unavailable"));

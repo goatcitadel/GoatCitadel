@@ -64,6 +64,8 @@ export async function patchSettings(input: {
   expectedRevision: number;
   deploymentProfile?: "local_dev" | "trusted_local" | "remote_hardened";
   toolApprovalMode?: "approve_all" | "approve_risky" | "bypass";
+  /** `null` removes the limit. */
+  dailyUsdLimit?: number | null;
   automaticBackgroundUsdCap?: number;
   budgetMode?: "saver" | "balanced" | "power";
   readAccessMode?: "roots_only" | "approval_required" | "full_disk";

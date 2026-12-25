@@ -1,5 +1,5 @@
-import { BudgetExceededError } from "@goatcitadel/contracts";
 import { describe, expect, it, vi } from "vitest";
+import { DailySpendingLimit, DailySpendingLimitError } from "./daily-spending-limit.js";
 import type { RuntimeSettings } from "./gateway/runtime-settings.js";
 
 const mocks = vi.hoisted(() => ({
@@ -153,7 +153,10 @@ function createGateway(imageSpendUsd = 0) {
     storage: {
       approvalInbox: { list: fn(() => []) },
       audit: { append: fn(async () => undefined) },
-      costLedger: { summary: fn(async () => [{ costUsd: imageSpendUsd }]) },
+      costLedger: {
+        summary: fn(async () => [{ costUsd: imageSpendUsd }]),
+        countUnpricedMeteredCalls: fn(async () => 0),
+      },
       chatSessionMeta: {
         get: fn((sessionId: string) =>
           sessionId === "missing" ? undefined : { sessionId, workspaceId: "workspace-a" },
@@ -195,10 +198,6 @@ function createGateway(imageSpendUsd = 0) {
       deleteOpenAICodexOAuthCredential: fn(() => ({ deleted: true })),
       exportConfigFile: fn(() => ({ providers: [{ providerId: "openai" }] })),
       generateImage: fn(async (input: unknown, _attribution?: unknown) => ({ input, imageId: "image-1" })),
-      runWithDispatchGuard: fn(async (guard: () => Promise<void>, operation: () => Promise<unknown>) => {
-        await guard();
-        return await operation();
-      }),
       getOpenAICodexOAuthStatus: fn(() => ({ connected: true })),
       getProviderSecretStatus: fn((providerId: string) => ({
         providerId,
@@ -450,7 +449,7 @@ describe("route composition loop 15 delegates", () => {
       input: { prompt: "ship" },
       imageId: "image-1",
     });
-    expect(gateway.llmService.runWithDispatchGuard).toHaveBeenCalledTimes(1);
+    expect(gateway.llmService.generateImage).toHaveBeenCalledTimes(1);
     expect(gateway.llmService.generateImage).toHaveBeenCalledWith({ prompt: "ship" }, attribution);
     expect(deps.llm.getOpenAICodexOAuthStatus()).toEqual({ connected: true });
     expect(await deps.llm.getLlmConfigWithDetails()).toMatchObject({
@@ -585,13 +584,26 @@ describe("route composition loop 15 delegates", () => {
     expect(deps.toolsInvoke.isFeatureEnabled("computerUseGuardrailsV1Enabled")).toBe(true);
   });
 
-  it("refuses direct image generation once the day's spend reaches the installation cap", async () => {
+  it("surfaces the daily spending refusal from image dispatch without calling the provider", async () => {
     const gateway = createGateway(5);
+    const paid = { credential: { usagePool: "standard" } } as const;
+    const limit = new DailySpendingLimit(
+      gateway.storage,
+      { describeCallBilling: () => paid },
+      () => gateway.config.assistant.budgets,
+    );
+    const send = vi.fn(async (input: unknown) => ({ input, imageId: "image-1" }));
+    gateway.llmService.generateImage.mockImplementationOnce(async (input) => {
+      await limit.authorize(paid);
+      return send(input);
+    });
     const deps = composeToolsMcpRouteDependencies({ ...gateway, mcpAdministration: gateway } as never) as any;
 
     await expect(deps.llm.generateImage({ prompt: "ship" }, { operationId: "route-operation-2" })).rejects.toThrow(
-      BudgetExceededError,
+      DailySpendingLimitError,
     );
-    expect(gateway.llmService.generateImage).not.toHaveBeenCalled();
+    expect(gateway.llmService.generateImage).toHaveBeenCalledTimes(1);
+    expect(gateway.storage.costLedger.summary).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
   });
 });

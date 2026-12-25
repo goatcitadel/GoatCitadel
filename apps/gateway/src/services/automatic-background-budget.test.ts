@@ -269,10 +269,22 @@ describe("automatic background dispatch budget", () => {
         route: {
           ...local.route,
           credential: { ...local.route.credential, usagePool: "local" },
-          pricing: undefined,
+          pricing: { ...local.route.pricing!, inputRateUsdPerMillion: 0, outputRateUsdPerMillion: 0 },
         },
       }),
     ).toBe(0);
+    // A server on this computer with no known price may forward to a paid model.
+    expect(() =>
+      estimateAutomaticDispatchUsd({
+        ...local,
+        localTransport: true,
+        route: {
+          ...local.route,
+          credential: { ...local.route.credential, usagePool: "local" },
+          pricing: undefined,
+        },
+      }),
+    ).toThrow("verified pricing");
     expect(() =>
       estimateAutomaticDispatchUsd({
         ...local,

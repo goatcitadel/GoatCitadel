@@ -53,7 +53,7 @@ const failureClasses: Record<ChatTurnFailureClass, string> = {
   global_circuit_breaker: "the safety circuit breaker stopped the run",
   tool_run_budget_exceeded: "the tool call limit was reached",
   turn_budget_exceeded: "the time limit for this message was reached",
-  budget_exceeded: "the budget was reached",
+  budget_exceeded: "your daily spending limit",
   approval_required: "an approval is required",
   interrupted_by_restart: "GoatCitadel restarted",
   skill_security_blocked: "a skill was blocked by security checks",
