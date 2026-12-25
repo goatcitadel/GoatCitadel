@@ -169,7 +169,7 @@ function createDeferredInitHarness(overrides: Record<string, unknown> = {}) {
     // close() reaps parked warm Claude Code CLI processes through LlmService.close().
     llmService: { close: vi.fn(async () => undefined) },
     isFeatureEnabled: vi.fn((flag: string) => flag === "chatTurnInterruptionRecoveryV1Disabled"),
-    mediaVoiceService: { resumeInterruptedMediaJobs: vi.fn() },
+    mediaVoiceService: { close: vi.fn(async () => undefined), resumeInterruptedMediaJobs: vi.fn() },
     meshService: { init: vi.fn() },
     npuSidecar: { close: vi.fn(async () => undefined), init: vi.fn(async () => undefined) },
     promptPackService: { resumeInterruptedBenchmarkRuns: vi.fn() },
@@ -478,6 +478,7 @@ describe("GatewayService loop 22 deferred lifecycle", () => {
       memoryEmbeddings: { close: vi.fn(async () => undefined) },
       llmService: { close: vi.fn(async () => undefined) },
       maintenanceScheduler: { stop: maintenanceStop },
+      mediaVoiceService: { close: vi.fn(async () => undefined) },
       npuSidecar: { close: vi.fn(async () => undefined) },
       orchestrationWorktreeService: { close: vi.fn() },
       storage: { close: vi.fn() },
@@ -496,6 +497,7 @@ describe("GatewayService loop 22 deferred lifecycle", () => {
     expect(maintenanceStop).toHaveBeenCalledTimes(1);
     expect(gateway.maintenanceScheduler).toBeUndefined();
     expect(gateway.backgroundTasks.size).toBe(0);
+    expect(gateway.mediaVoiceService.close).toHaveBeenCalledOnce();
     expect(gateway.discordRuntimeService.close).toHaveBeenCalled();
     expect(gateway.assemblyService.close).toHaveBeenCalled();
     expect(gateway.npuSidecar.close).toHaveBeenCalled();

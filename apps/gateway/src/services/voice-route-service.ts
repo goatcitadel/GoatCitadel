@@ -1,9 +1,12 @@
 import { createRouteService, type RoutePort, type RouteService } from "./route-service-factory.js";
 
 export const voiceRouteMethods = [
+  "cancelKokoroInstall",
+  "chooseSpokenReplyVoice",
   "getVoiceRuntimeStatus",
   "getVoiceStatus",
   "getVoiceTtsStatus",
+  "installKokoroVoice",
   "installVoiceRuntime",
   "installVoiceTts",
   "appendGoogleMeetTranscriptChunk",

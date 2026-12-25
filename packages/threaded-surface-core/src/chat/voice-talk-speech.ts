@@ -1,4 +1,4 @@
-import { VOICE_SYNTHESIZE_MAX_CHARS, type VoiceSynthesizeResponse } from "@goatcitadel/contracts";
+import type { VoiceSynthesizeResponse } from "@goatcitadel/contracts";
 
 /** About three minutes of speech; anything longer is better read in Chat. */
 export const VOICE_TALK_MAX_SPOKEN_CHARS = 3_000;
@@ -29,25 +29,52 @@ export function speakableText(markdown: string): string {
   return `${kept} ${REST_IN_CHAT}`;
 }
 
-/** Splits text into pieces the synthesize route accepts, preferring sentence boundaries. */
-export function splitForSynthesis(text: string, limit = VOICE_SYNTHESIZE_MAX_CHARS): string[] {
+/** A piece this short plays for about four seconds: long enough to prepare the next one. */
+const MIN_PIECE_CHARS = 60;
+/** About 15 seconds of speech, so an interrupted reply has little left to make. */
+const MAX_PIECE_CHARS = 250;
+/** Full stops that don't end a sentence: titles, common abbreviations and initials. */
+const NOT_A_SENTENCE_END = /(?:^|[\s(])(?:Dr|Mr|Mrs|Ms|Prof|St|Sr|Jr|vs|e\.g|i\.e|\p{Lu})\.$/u;
+
+/** Where the matches end, leaving out those that would make too short a piece. */
+function endsOf(pattern: RegExp, text: string): number[] {
+  return [...text.matchAll(pattern)]
+    .map((match) => match.index + match[0].length)
+    .filter((end) => end >= MIN_PIECE_CHARS);
+}
+
+/**
+ * Splits a reply into pieces to speak one after another. The first is the shortest run of whole sentences worth
+ * playing, so speech starts soon. The others are longer, and a sentence is only cut when it is too long for one piece.
+ */
+export function splitForSpeech(text: string): string[] {
   const pieces: string[] = [];
   let rest = text.trim();
-  while (rest.length > limit) {
-    const window = rest.slice(0, limit);
-    const boundary = Math.max(window.lastIndexOf(". "), window.lastIndexOf("? "), window.lastIndexOf("! "));
-    const space = window.lastIndexOf(" ");
-    const end = boundary > 0 ? boundary + 1 : space > 0 ? space : limit;
-    pieces.push(rest.slice(0, end).trim());
+  while (rest) {
+    const window = rest.slice(0, MAX_PIECE_CHARS + 1);
+    const sentences = endsOf(/[.!?…]["'”’)\]]*(?=\s)/g, window).filter(
+      (end) => !NOT_A_SENTENCE_END.test(window.slice(0, end)),
+    );
+    const whole = pieces.length === 0 ? sentences[0] : undefined;
+    const end =
+      whole ??
+      (rest.length <= MAX_PIECE_CHARS
+        ? rest.length
+        : (sentences.at(-1) ??
+          endsOf(/[,;:](?=\s)/g, window).at(-1) ??
+          // Not beside a number if possible: "$10 million" and "100 - 25" are each read as a whole.
+          endsOf(/\p{L}(?=\s)/gu, window).at(-1) ??
+          endsOf(/\S(?=\s)/g, window).at(-1) ??
+          MAX_PIECE_CHARS));
+    pieces.push(rest.slice(0, end));
     rest = rest.slice(end).trim();
   }
-  if (rest) pieces.push(rest);
   return pieces;
 }
 
 export interface ReplySpeakerDeps {
-  /** The computer's voice (Piper through the Gateway). */
-  synthesize: (text: string) => Promise<VoiceSynthesizeResponse>;
+  /** The computer's voice, through the Gateway. Aborting the signal stops it there too. */
+  synthesize: (text: string, signal: AbortSignal) => Promise<VoiceSynthesizeResponse>;
   /** Settles when playback ends; aborting the signal must stop it. */
   play: (audio: VoiceSynthesizeResponse, signal: AbortSignal) => Promise<void>;
   /** The browser's own voice, used when the computer's voice is unavailable. */
@@ -55,33 +82,36 @@ export interface ReplySpeakerDeps {
 }
 
 export function createReplySpeaker(deps: ReplySpeakerDeps) {
+  const prepare = (piece: string | undefined, signal: AbortSignal) => {
+    const audio = piece ? deps.synthesize(piece, signal) : undefined;
+    // A prepared piece that is never played must not surface as an unhandled rejection.
+    audio?.catch(() => undefined);
+    return audio;
+  };
   return {
     speak: async (text: string, signal: AbortSignal): Promise<void> => {
-      const pieces = splitForSynthesis(text);
-      // The next piece is prepared while the current one plays.
-      let next: Promise<VoiceSynthesizeResponse> | undefined = pieces[0] ? deps.synthesize(pieces[0]) : undefined;
-      for (let index = 0; index < pieces.length && next; index += 1) {
-        if (signal.aborted) return;
-        let audio: VoiceSynthesizeResponse;
-        try {
-          audio = await next;
-        } catch {
-          await deps.speakWithBrowser(pieces.slice(index).join(" "), signal);
-          return;
-        }
-        if (signal.aborted) return;
-        const following = pieces[index + 1];
-        next = following ? deps.synthesize(following) : undefined;
-        // An unused prepared piece must not surface as an unhandled rejection.
-        next?.catch(() => undefined);
-        try {
-          await deps.play(audio, signal);
-        } catch {
+      if (signal.aborted) return;
+      const pieces = splitForSpeech(text);
+      const making = new AbortController();
+      const stopMaking = () => making.abort();
+      signal.addEventListener("abort", stopMaking, { once: true });
+      let index = 0;
+      try {
+        // The next piece is prepared while the current one plays.
+        for (let next = prepare(pieces[0], making.signal); next; index += 1) {
+          const audio = await next;
           if (signal.aborted) return;
-          // Audio the computer made but the browser can't play: read the rest with the browser's voice instead.
-          await deps.speakWithBrowser(pieces.slice(index).join(" "), signal);
-          return;
+          next = prepare(pieces[index + 1], making.signal);
+          await deps.play(audio, signal);
+          if (signal.aborted) return;
         }
+      } catch {
+        if (signal.aborted) return;
+        // Not made, or not playable here: the browser's voice reads the rest, so the next piece isn't needed either.
+        stopMaking();
+        await deps.speakWithBrowser(pieces.slice(index).join(" "), signal);
+      } finally {
+        signal.removeEventListener("abort", stopMaking);
       }
     },
   };

@@ -63,7 +63,7 @@ describe("channel replies with spoken-reply tags", () => {
       expect.anything(),
       expect.objectContaining({ extraSystemInstruction: VOICE_REPLY_TAGGED_HINT }),
     );
-    expect(synthesizeSpeech).toHaveBeenCalledWith({ text: "We're having pasta." });
+    expect(synthesizeSpeech).toHaveBeenCalledWith({ text: "We're having pasta.", signal: expect.any(AbortSignal) });
     // The text goes out on its own first; the voice note follows as its own delivery.
     expect(gateway.commsSend).toHaveBeenCalledTimes(2);
     expect(gateway.commsSend.mock.calls[0][0]).toMatchObject({ message: "Pasta tonight.", attachments: undefined });

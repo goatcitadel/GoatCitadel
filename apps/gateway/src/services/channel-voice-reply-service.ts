@@ -62,7 +62,11 @@ interface VoiceReplyDiagnosticInput {
 
 export interface ChannelVoiceReplyDeps {
   isChannelVoiceReplyEnabled: () => boolean;
-  synthesizeSpeech: (input: { text: string }) => Promise<{ bytesBase64: string; mimeType: string }>;
+  /** The signal aborts when the time for a voice note has run out. */
+  synthesizeSpeech: (input: {
+    text: string;
+    signal?: AbortSignal;
+  }) => Promise<{ bytesBase64: string; mimeType: string }>;
   recordDevDiagnostic?: (input: VoiceReplyDiagnosticInput) => void;
 }
 
@@ -139,12 +143,15 @@ async function synthesizeWithHardTimeout(
   text: string,
 ): Promise<{ bytesBase64: string; mimeType: string }> {
   let timer: NodeJS.Timeout | undefined;
+  const outOfTime = new AbortController();
   try {
     return await Promise.race([
-      deps.synthesizeSpeech({ text }),
+      deps.synthesizeSpeech({ text, signal: outOfTime.signal }),
       new Promise<never>((_resolve, reject) => {
         timer = setTimeout(() => {
           reject(new Error(`Voice reply synthesis exceeded the ${VOICE_REPLY_SYNTH_TIMEOUT_MS}ms reply-path budget.`));
+          // Speech nobody will send would only hold up the next reply.
+          outOfTime.abort();
         }, VOICE_REPLY_SYNTH_TIMEOUT_MS);
       }),
     ]);

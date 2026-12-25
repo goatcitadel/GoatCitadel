@@ -490,6 +490,15 @@ describe("shared API wrapper tail coverage", () => {
     await expectCall(voice.installVoiceRuntime(), "/api/v1/voice/runtime/install", { method: "POST" });
     await expectCall(voice.fetchVoiceTtsStatus(), "/api/v1/voice/tts");
     await expectCall(voice.installVoiceTts(), "/api/v1/voice/tts/install", { method: "POST" });
+    await expectCall(voice.installKokoroVoice("bf_emma"), "/api/v1/voice/tts/kokoro/install", {
+      method: "POST",
+      body: JSON.stringify({ voiceId: "bf_emma" }),
+    });
+    await expectCall(voice.cancelKokoroInstall(), "/api/v1/voice/tts/kokoro/cancel", { method: "POST" });
+    await expectCall(voice.chooseSpokenReplyVoice(null), "/api/v1/voice/tts/kokoro/voice", {
+      method: "POST",
+      body: JSON.stringify({ voiceId: null }),
+    });
     await expectCall(voice.synthesizeVoice({ text: "Hi" }), "/api/v1/voice/synthesize", { method: "POST" });
     await expectCall(voice.selectVoiceRuntimeModel("model/1"), "/api/v1/voice/runtime/models/model%2F1/select", {
       method: "POST",
