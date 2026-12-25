@@ -5,6 +5,7 @@
  * storage deps.
  */
 
+import { listHelperResultMessageIds } from "./chat-background-helper-message.js";
 import type { ChatMessageRecord, ChatTurnTraceRecord } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { buildSelectedPathTurnIds, resolveNewestLeafTurnId } from "./chat-thread-utils.js";
@@ -348,6 +349,7 @@ export async function loadChatTurnSessionState(
   const messageIds = visibleRawTraces.flatMap((trace) => [
     trace.userMessageId,
     ...(trace.assistantMessageId ? [trace.assistantMessageId] : []),
+    ...listHelperResultMessageIds(hydratedVisibleTracesById.get(trace.turnId) ?? trace),
   ]);
   const messagesById = await deps.storage.chatMessages.listByMessageIds(messageIds);
   const messages = [...messagesById.values()].sort((left, right) => {

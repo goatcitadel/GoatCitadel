@@ -52,6 +52,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { backup, DatabaseSync } from "node:sqlite";
+import { createChatBackgroundHelperSchema } from "./chat-background-helper-schema.js";
 import { canonicalJsonString, clampInt } from "@goatcitadel/contracts";
 import {
   assertSynchronousTransactionResult,
@@ -7639,6 +7640,7 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
       },
       { version: 295, name: "commitment_settled_delete", up: allowSettledCommitmentDeleteSqlite },
       { version: 296, name: "memory_recall_word_forms", up: upgradeMemoryRecallWordForms },
+      { version: 297, name: "chat_background_helpers", up: createChatBackgroundHelperSchema },
     ],
   },
 ];

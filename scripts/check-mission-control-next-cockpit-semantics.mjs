@@ -75,7 +75,8 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 922: Chat announces why a conversation could not be shortened (+1). A success takes focus instead.
 // 923: a waiting update says when its running work changes, when it could not check, and when it is about to install.
 // 924: first run says when the memory search model could not be downloaded or used, since setup has moved on by then.
-export const LIVE_REGION_BUDGET = 924;
+// 926: Chat announces that it could not check on its background helpers, and why stopping one failed (+2).
+export const LIVE_REGION_BUDGET = 926;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

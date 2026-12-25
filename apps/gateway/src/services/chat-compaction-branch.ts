@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { ChatCompactionStateRecord, ChatMessageRecord } from "@goatcitadel/contracts";
+import { createHelperResultPlacer } from "./chat-background-helper-message.js";
 import type { ChatTurnSessionState } from "./chat-turn-prep-service.js";
 
 export const CHAT_COMPACTION_RECENT_TURN_LIMIT = 6;
@@ -28,6 +29,8 @@ export function buildBranchTurnRecords(
     records.push(message);
     steers.set(owner, records);
   }
+  const helperResults = createHelperResultPlacer(sessionState.messagesById.values(), sessionId, pathTurnIds);
+  let previousRecords: ChatMessageRecord[] | undefined;
   for (const turnId of pathTurnIds) {
     const trace = sessionState.tracesById.get(turnId);
     if (!trace) {
@@ -35,6 +38,7 @@ export function buildBranchTurnRecords(
     }
     const userMessage = sessionState.messagesById.get(trace.userMessageId);
     const turnRecords: ChatMessageRecord[] = [];
+    helperResults.place(orderedMessages, previousRecords, userMessage?.timestamp ?? trace.startedAt);
     if (userMessage) {
       orderedMessages.push(userMessage);
       turnRecords.push(userMessage);
@@ -51,7 +55,9 @@ export function buildBranchTurnRecords(
       }
     }
     turnRecordsById.set(turnId, turnRecords);
+    previousRecords = turnRecords;
   }
+  helperResults.place(orderedMessages, previousRecords);
   return { orderedMessages, turnRecordsById };
 }
 

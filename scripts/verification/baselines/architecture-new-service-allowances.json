@@ -719,14 +719,6 @@
   ],
   "entries": [
     {
-      "path": "apps/gateway/src/services/chat-context-usage-service.ts",
-      "planStep": "C0",
-      "reason": "Owns the Chat context meter and Compact now, so gateway-service.ts and the status service do not grow.",
-      "evidence": "apps/gateway/src/services/chat-context-usage-service.test.ts",
-      "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 9
-    },
-    {
       "planStep": "C0",
       "path": "apps/gateway/src/services/remote-worker-approved-action-runtime.ts",
       "maxDependencyMemberAccesses": 10,
@@ -3567,14 +3559,6 @@
       "maxDependencyMemberAccesses": 2
     },
     {
-      "path": "apps/gateway/src/services/running-work-service.ts",
-      "planStep": "C0",
-      "reason": "Desktop updates wait for running work. One owner reads the stored turns, schedules and runs a stop would interrupt.",
-      "evidence": "running-work-service.test.ts covers chats, schedules, background runs, operator waits, paging and bounds.",
-      "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 0
-    },
-    {
       "path": "apps/gateway/src/services/recommended-skill-catalog.ts",
       "planStep": "C0",
       "reason": "F13 Task 13.2 reads and validates the bounded shipped Recommended skills manifest.",
@@ -3603,6 +3587,46 @@
       "planStep": "C0",
       "reason": "Pure lookup of what a subscription's model costs on the matching public API, used to size automatic learning calls that send no bill.",
       "evidence": "automatic-background-budget.test.ts and background-learning-readiness.test.ts cover ChatGPT, Claude and Claude Code CLI sign-ins, unlisted models and settlement.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-background-helpers-service.ts",
+      "planStep": "C0",
+      "reason": "Posts what background helpers found once, after the turn that started them.",
+      "evidence": "chat-background-helpers-service.test.ts and chat-background-helpers.integration.test.ts cover delivery, busy, archived and deleted chats, stops and the card.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 40
+    },
+    {
+      "path": "apps/gateway/src/services/chat-background-helper-message.ts",
+      "planStep": "C0",
+      "reason": "Writes the helpers' message and recognises it again for the thread and the model's history.",
+      "evidence": "chat-background-helpers-service.test.ts and chat-message-history-service.test.ts cover its text, trust framing and branch placement.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-message-part.ts",
+      "planStep": "C0",
+      "reason": "Moved out of chat-message-history-service.ts: pure reader for one stored Chat message part.",
+      "evidence": "chat-message-part.test.ts covers each kind of part and malformed ones.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-context-usage-service.ts",
+      "planStep": "C0",
+      "reason": "Owns the Chat context meter and Compact now, so gateway-service.ts and the status service do not grow.",
+      "evidence": "apps/gateway/src/services/chat-context-usage-service.test.ts",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 9
+    },
+    {
+      "path": "apps/gateway/src/services/running-work-service.ts",
+      "planStep": "C0",
+      "reason": "Desktop updates wait for running work. One owner reads the stored turns, schedules and runs a stop would interrupt.",
+      "evidence": "running-work-service.test.ts covers chats, schedules, background runs, operator waits, paging and bounds.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
     },
