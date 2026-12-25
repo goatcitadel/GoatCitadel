@@ -16,7 +16,13 @@ import type {
   MemoryMaintenanceRunSourceRecord,
   MemoryMaintenanceStateRecord,
 } from "@goatcitadel/contracts";
-import { ConflictError, NotFoundError, ValidationError, canonicalJsonString, deriveMemoryItemLifecycleState } from "@goatcitadel/contracts";
+import {
+  ConflictError,
+  NotFoundError,
+  ValidationError,
+  canonicalJsonString,
+  deriveMemoryItemLifecycleState,
+} from "@goatcitadel/contracts";
 import { safeJsonParse } from "./safe-json.js";
 
 interface MemoryMaintenancePolicyRow {
@@ -261,9 +267,10 @@ export class MemoryMaintenanceRepository {
         @updatedAt
       )`;
     this.insertPolicyIfAbsentStmt = db.prepare(`${policyInsertSql} ON CONFLICT(workspace_id) DO NOTHING`);
-    const nextPolicyTimestampSql = db.dialect === "postgres"
-      ? `to_char((workspace_memory_maintenance_policies.updated_at::timestamptz AT TIME ZONE 'UTC') + INTERVAL '1 millisecond', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
-      : "strftime('%Y-%m-%dT%H:%M:%fZ', workspace_memory_maintenance_policies.updated_at, '+0.001 seconds')";
+    const nextPolicyTimestampSql =
+      db.dialect === "postgres"
+        ? `to_char((workspace_memory_maintenance_policies.updated_at::timestamptz AT TIME ZONE 'UTC') + INTERVAL '1 millisecond', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`
+        : "strftime('%Y-%m-%dT%H:%M:%fZ', workspace_memory_maintenance_policies.updated_at, '+0.001 seconds')";
     this.upsertPolicyStmt = db.prepare(`${policyInsertSql}
       ON CONFLICT(workspace_id) DO UPDATE SET
         enabled = excluded.enabled,
@@ -520,6 +527,18 @@ export class MemoryMaintenanceRepository {
       WHERE enabled = 1
       ORDER BY workspace_id ASC
     `);
+    const pendingTranscriptFilter = `
+      AND (@pendingOnly = 0 OR NOT EXISTS (
+        SELECT 1
+        FROM memory_maintenance_run_sources AS source
+        INNER JOIN memory_maintenance_runs AS run ON run.run_id = source.run_id
+        WHERE run.workspace_id = meta.workspace_id
+          AND run.status = 'completed'
+          AND source.source_kind = 'transcript'
+          AND source.source_ref = meta.session_id
+          AND source.modified_at >= trace.finished_at
+      ))
+    `;
     this.countChangedSessionsStmt = db.prepare(`
       SELECT COUNT(*) AS count
       FROM (
@@ -539,6 +558,7 @@ export class MemoryMaintenanceRepository {
           AND subagent.agent_session_id IS NULL
           AND trace.status = 'completed'
           AND trace.assistant_message_id IS NOT NULL
+          ${pendingTranscriptFilter}
         GROUP BY meta.session_id
       ) AS changed_sessions
     `);
@@ -582,8 +602,9 @@ export class MemoryMaintenanceRepository {
         AND subagent.agent_session_id IS NULL
         AND trace.status = 'completed'
         AND trace.assistant_message_id IS NOT NULL
+        ${pendingTranscriptFilter}
       GROUP BY meta.session_id
-      ORDER BY modified_at DESC, meta.session_id DESC
+      ORDER BY CASE WHEN @pendingOnly = 1 THEN MAX(trace.finished_at) END ASC, modified_at DESC, meta.session_id DESC
       LIMIT @limit
     `);
     this.listEligibleSessionsSinceStmt = db.prepare(`
@@ -665,24 +686,33 @@ export class MemoryMaintenanceRepository {
     return rows.map((row) => row.workspace_id);
   }
 
-  public countChangedSessions(workspaceId: string, since?: string): number {
+  public countChangedSessions(workspaceId: string, since?: string, pendingOnly = false): number {
     const stmt = since ? this.countChangedSessionsSinceStmt : this.countChangedSessionsStmt;
-    const params: { workspaceId: string; since?: string } = { workspaceId };
+    const params: { workspaceId: string; since?: string; pendingOnly?: number } = { workspaceId };
     if (since) {
       params.since = since;
+    } else {
+      params.pendingOnly = Number(pendingOnly);
     }
     const row = stmt.get(params) as { count: number | null } | undefined;
     return Number(row?.count ?? 0);
   }
 
-  public listEligibleSessions(workspaceId: string, since?: string, limit = 100): EligibleWorkspaceSessionRecord[] {
+  public listEligibleSessions(
+    workspaceId: string,
+    since?: string,
+    limit = 100,
+    pendingOnly = false,
+  ): EligibleWorkspaceSessionRecord[] {
     const stmt = since ? this.listEligibleSessionsSinceStmt : this.listEligibleSessionsStmt;
-    const params: { workspaceId: string; limit: number; since?: string } = {
+    const params: { workspaceId: string; limit: number; since?: string; pendingOnly?: number } = {
       workspaceId,
       limit: clampLimit(limit, 200),
     };
     if (since) {
       params.since = since;
+    } else {
+      params.pendingOnly = Number(pendingOnly);
     }
     const rows = stmt.all(params) as EligibleWorkspaceSessionRow[];
     return rows.map((row) => ({
@@ -783,10 +813,11 @@ export class MemoryMaintenanceRepository {
       const row = toMemoryMaintenancePolicyRow(this.getPolicyForUpdateStmt.get(workspaceId));
       if (!row) throw new NotFoundError({ entity: "Memory maintenance policy", id: workspaceId });
       const current = mapPolicyRow(row);
-      if (current.revision !== expectedRevision) throw new ConflictError({
-        message: "The memory maintenance policy changed. Reload and review the current policy before saving.",
-        details: { reason: "MEMORY_POLICY_REVISION_CONFLICT" },
-      });
+      if (current.revision !== expectedRevision)
+        throw new ConflictError({
+          message: "The memory maintenance policy changed. Reload and review the current policy before saving.",
+          details: { reason: "MEMORY_POLICY_REVISION_CONFLICT" },
+        });
       return this.upsertPolicy({
         ...current,
         enabled: patch.enabled ?? current.enabled,
@@ -997,7 +1028,9 @@ export class MemoryMaintenanceRepository {
   }
 
   public createRecommendation(
-    record: Omit<MemoryMaintenanceRecommendationRecord, "recommendationId" | "revision"> & { recommendationId?: string },
+    record: Omit<MemoryMaintenanceRecommendationRecord, "recommendationId" | "revision"> & {
+      recommendationId?: string;
+    },
   ): MemoryMaintenanceRecommendationRecord {
     const recommendationId = record.recommendationId ?? `mmrec_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
     this.insertRecommendationStmt.run({
@@ -1055,7 +1088,12 @@ export class MemoryMaintenanceRepository {
       );
       return {
         policy,
-        recommendation: this.updateRecommendation({ ...recommendation, status: "applied", updatedAt: now, appliedAt: now }),
+        recommendation: this.updateRecommendation({
+          ...recommendation,
+          status: "applied",
+          updatedAt: now,
+          appliedAt: now,
+        }),
       };
     });
   }
@@ -1071,15 +1109,20 @@ export class MemoryMaintenanceRepository {
     });
   }
 
-  private lockRecommendationForDecision(recommendationId: string, expectedRevision: string): MemoryMaintenanceRecommendationRecord {
+  private lockRecommendationForDecision(
+    recommendationId: string,
+    expectedRevision: string,
+  ): MemoryMaintenanceRecommendationRecord {
     if (!/^[a-f0-9]{64}$/.test(expectedRevision)) throw new ValidationError({ field: "expectedRevision" });
     const row = toMemoryMaintenanceRecommendationRow(this.getRecommendationForUpdateStmt.get(recommendationId));
     if (!row) throw new NotFoundError({ entity: "Memory maintenance recommendation", id: recommendationId });
     const current = mapRecommendationRow(row);
-    if (current.revision !== expectedRevision || current.status !== "queued") throw new ConflictError({
-      message: "The memory maintenance recommendation changed or was already resolved. Reload and review it before deciding.",
-      details: { reason: "MEMORY_RECOMMENDATION_REVISION_CONFLICT" },
-    });
+    if (current.revision !== expectedRevision || current.status !== "queued")
+      throw new ConflictError({
+        message:
+          "The memory maintenance recommendation changed or was already resolved. Reload and review it before deciding.",
+        details: { reason: "MEMORY_RECOMMENDATION_REVISION_CONFLICT" },
+      });
     return current;
   }
 

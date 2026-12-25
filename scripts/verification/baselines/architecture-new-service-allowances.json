@@ -3621,6 +3621,14 @@
       "evidence": "remembered-command-projection.test.ts covers shell grants, other grants and missing approvals.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/canonical-inbound-chat-response.ts",
+      "planStep": "C0",
+      "reason": "Moved out of gateway-service.ts: finds the answer a channel message already received, so a redelivered message never starts a second turn.",
+      "evidence": "canonical-inbound-chat-response.test.ts covers the match, a missing turn, waiting approvals, conflicts and turns that ended without an answer.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 3
     }
   ]
 }

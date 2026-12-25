@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs/promises";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
@@ -255,8 +256,29 @@ class FakeMemoryMaintenanceRepo {
     return this.changedSessionCounts.get(workspaceId) ?? 0;
   }
 
-  public listEligibleSessions(workspaceId: string, _since?: string, limit = 100): EligibleSession[] {
-    return (this.eligibleSessions.get(workspaceId) ?? []).slice(0, limit);
+  public listEligibleSessions(
+    workspaceId: string,
+    _since?: string,
+    limit = 100,
+    pendingOnly = false,
+  ): EligibleSession[] {
+    const sessions = this.eligibleSessions.get(workspaceId) ?? [];
+    if (!pendingOnly) return sessions.slice(0, limit);
+    const completed = this.listRuns(workspaceId, Number.MAX_SAFE_INTEGER)
+      .filter((run) => run.status === "completed")
+      .flatMap((run) => this.listRunSources(run.runId));
+    return sessions
+      .filter(
+        (session) =>
+          !completed.some(
+            (source) =>
+              source.sourceKind === "transcript" &&
+              source.sourceRef === session.sessionId &&
+              (source.modifiedAt ?? "") >= session.modifiedAt,
+          ),
+      )
+      .sort((left, right) => left.modifiedAt.localeCompare(right.modifiedAt))
+      .slice(0, limit);
   }
 
   public listActiveMemoryItems(limit = 200, workspaceId?: string): MemoryItemRecord[] {
@@ -293,7 +315,7 @@ afterEach(async () => {
   tempDirs.clear();
 });
 
-function createHarness() {
+function createHarness(baseUrl = "http://127.0.0.1:11434/v1") {
   const changedSessionCounts = new Map<string, number>();
   const eligibleSessions = new Map<string, EligibleSession[]>();
   const memoryMaintenance = new FakeMemoryMaintenanceRepo(changedSessionCounts, eligibleSessions);
@@ -351,6 +373,7 @@ function createHarness() {
   };
 
   const callbacks = {
+    publishDurableRunCreated: vi.fn(),
     createDurableRun(input: DurableRunCreateRequest, _options?: { deferRealtime?: boolean }): DurableRunRecord {
       durableRunCounter += 1;
       const now = new Date().toISOString();
@@ -377,8 +400,16 @@ function createHarness() {
     },
   };
 
+  const inTransaction = new AsyncLocalStorage<boolean>();
+  let transactionTail: Promise<unknown> = Promise.resolve();
   const ctx = {
     storage: {
+      runImmediateTransaction<T>(work: () => Promise<T>): Promise<T> {
+        if (inTransaction.getStore()) return work();
+        const transaction = transactionTail.then(() => inTransaction.run(true, work));
+        transactionTail = transaction.catch(() => undefined);
+        return transaction;
+      },
       memoryMaintenance,
       chatSessionMeta: {
         get: (sessionId: string) => sessionMeta.get(sessionId),
@@ -426,7 +457,7 @@ function createHarness() {
           {
             providerId: "ollama",
             label: "Ollama",
-            baseUrl: "http://127.0.0.1:11434/v1",
+            baseUrl,
             apiStyle: "openai-chat-completions",
             defaultModel: "qwen3",
             hasApiKey: false,
@@ -520,9 +551,9 @@ describe("MemoryMaintenanceService due evaluation", () => {
     vi.useRealTimers();
   });
 
-  it("queues a scheduled Dream run when the schedule is due and thresholds are met", async () => {
+  it("queues a due scheduled Dream run and retains the backlog recommendation timestamp", async () => {
     const harness = createHarness();
-    harness.changedSessionCounts.set("default", 3);
+    harness.changedSessionCounts.set("default", 6);
 
     await harness.service.patchPolicy("default", {
       expectedRevision: (await harness.service.getPolicy("default")).revision,
@@ -557,7 +588,12 @@ describe("MemoryMaintenanceService due evaluation", () => {
       providerId: "ollama",
       model: "qwen3",
     });
-    expect(harness.memoryMaintenance.requireState("default").activeRunId).toBe(runs[0]?.runId);
+    const [recommendation] = harness.memoryMaintenance.recommendations.values();
+    expect(recommendation?.kind).toBe("threshold_adjustment");
+    expect(harness.memoryMaintenance.requireState("default")).toMatchObject({
+      activeRunId: runs[0]?.runId,
+      lastRecommendationAt: recommendation?.createdAt,
+    });
     expect(harness.publishRealtime).toHaveBeenCalledWith(
       "system",
       "memory",
@@ -740,6 +776,55 @@ describe("MemoryMaintenanceService due evaluation", () => {
 });
 
 describe("MemoryMaintenanceService durable execution", () => {
+  it("actively owns only one run across concurrent manual requests and late cancellation", async () => {
+    const harness = createHarness();
+    const firstRequest = harness.service.runNow({ workspaceId: "default" });
+    const secondRequest = harness.service.runNow({ workspaceId: "default" });
+    const [first, second] = await Promise.allSettled([firstRequest, secondRequest]);
+    expect(first.status).toBe("fulfilled");
+    expect(second).toMatchObject({ status: "rejected", reason: expect.any(Error) });
+    expect(harness.durableRuns.size).toBe(1);
+    if (first.status !== "fulfilled") throw first.reason;
+    const completed = harness.callbacks.getDurableRun(first.value.durableRunId!);
+    await harness.service.executeDurableRun(completed);
+    const next = await harness.service.runNow({ workspaceId: "default" });
+    await harness.service.syncFromDurableRun({ ...completed, status: "cancelled" });
+    expect((await harness.service.getStatus("default")).state.activeRunId).toBe(next.runId);
+    await expect(harness.service.runNow({ workspaceId: "default" })).rejects.toThrow("already has an active");
+  });
+
+  it("processes sessions beyond the collection cap and a revision written during generation", async () => {
+    const harness = createHarness("http://[::1]:11434/v1");
+    const sessions = Array.from({ length: 25 }, (_, index) => ({
+      sessionId: `session-${index}`,
+      modifiedAt: new Date(Date.UTC(2026, 3, 2, 0, index)).toISOString(),
+    }));
+    harness.eligibleSessions.set("default", sessions);
+    const generate = harness.chatCompletions.getMockImplementation()!;
+    const later = "2026-04-02T01:00:00.000Z";
+    harness.chatCompletions.mockImplementationOnce(async () => {
+      sessions[0] = { ...sessions[0]!, modifiedAt: later };
+      return await generate();
+    });
+    const run = async () => {
+      const queued = await harness.service.runNow({ workspaceId: "default" });
+      const result = await harness.service.executeDurableRun(harness.callbacks.getDurableRun(queued.durableRunId!));
+      expect(result.status).toBe("completed");
+      return (await harness.service.getRunProvenance(queued.runId)).sources.filter(
+        (source) => source.sourceKind === "transcript",
+      );
+    };
+    expect(await run()).toHaveLength(24);
+    expect(await run()).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sourceRef: "session-24" }),
+        expect.objectContaining({ sourceRef: "session-0", modifiedAt: later }),
+      ]),
+    );
+    expect(harness.listModels).toHaveBeenCalledWith("ollama");
+    expect(await run()).toEqual([]);
+  });
+
   it("collects source evidence, renders the prompt, normalizes markdown, and records snapshot provenance", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-04-02T10:20:00.000Z"));
@@ -754,12 +839,15 @@ describe("MemoryMaintenanceService durable execution", () => {
         "Repo path is F:/code/personal-ai. Keep operator-visible runtime truth in memory.",
         "utf8",
       );
-      const previousSnapshotName = "20260401-010000-previous.md";
+      const previousSnapshotName = "20260401-010000-abcdef01.md";
       const previousSnapshotAbs = path.join(maintenanceDir, previousSnapshotName);
       const latestAbs = path.join(maintenanceDir, "latest.md");
       await fs.writeFile(previousSnapshotAbs, "# Workspace Memory\n\nprevious snapshot", "utf8");
       await fs.writeFile(latestAbs, "# Workspace Memory\n\nprior latest", "utf8");
       await fs.utimes(previousSnapshotAbs, new Date("2026-04-01T01:00:00.000Z"), new Date("2026-04-01T01:00:00.000Z"));
+      const operatorNote = path.join(maintenanceDir, "operator-note.md");
+      await fs.writeFile(operatorNote, "# Operator note", "utf8");
+      await fs.utimes(operatorNote, new Date("2026-04-01T02:00:00.000Z"), new Date("2026-04-01T02:00:00.000Z"));
       await fs.utimes(latestAbs, new Date("2026-04-01T02:00:00.000Z"), new Date("2026-04-01T02:00:00.000Z"));
 
       harness.eligibleSessions.set("default", [

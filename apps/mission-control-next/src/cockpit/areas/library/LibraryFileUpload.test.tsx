@@ -114,6 +114,36 @@ it("fills the path and the text from a chosen file", async () => {
   expect(pathInput().value).toBe("note.txt");
   expect(container.textContent).toContain("Or type the path and paste the text below.");
 });
+
+it.each(["select another file", "edit the draft", "discard the draft"])(
+  "ignores a slow read after you %s",
+  async (action) => {
+    await renderForm();
+    const file = new File(["stale"], "stale.txt");
+    let finishRead!: (value: string) => void;
+    const read = new Promise<string>((resolve) => {
+      finishRead = resolve;
+    });
+    vi.spyOn(file, "text").mockReturnValue(read);
+    await choose(file);
+    if (action === "select another file") {
+      await choose(new File(["fresh"], "fresh.txt"));
+    } else if (action === "edit the draft") {
+      const textarea = container.querySelector("textarea")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(textarea, "manual");
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    } else {
+      await click("Discard upload draft");
+    }
+    await act(async () => finishRead("stale"));
+    expect(pathInput().value).toBe(action === "select another file" ? "fresh.txt" : "");
+    expect(container.querySelector("textarea")?.value).toBe(
+      action === "select another file" ? "fresh" : action === "edit the draft" ? "manual" : "",
+    );
+  },
+);
 it("keeps a path that was already typed when a file is chosen", async () => {
   await renderForm();
   await act(async () => {

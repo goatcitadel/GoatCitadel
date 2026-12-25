@@ -40,7 +40,7 @@ async function createHarness() {
       isFeatureEnabled: async () => true,
       normalizeWorkspaceId: (workspaceId) => workspaceId?.trim() || "default",
     },
-    { createDurableRun: vi.fn(), getDurableRun: vi.fn() },
+    { createDurableRun: vi.fn(), getDurableRun: vi.fn(), publishDurableRunCreated: vi.fn() },
   );
   const owner = new MemoryLifecycleService({
     maintenance,

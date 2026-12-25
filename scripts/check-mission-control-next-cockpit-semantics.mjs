@@ -100,7 +100,6 @@ export const MODIFIED_CLICK_BASELINE = new Set([
   "areas/settings/SettingsArea.tsx",
   "areas/settings/TrustPolicySettings.tsx",
   "areas/system/HealthLocalRuntimeActions.tsx",
-  "areas/system/SystemDashboards.tsx",
   "areas/work/WorkRunDetail.tsx",
   "areas/work/WorkTaskDetail.tsx",
   "ui/ClassicOwnerLink.tsx",
