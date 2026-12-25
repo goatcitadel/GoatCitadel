@@ -3139,11 +3139,12 @@ export class GatewayService {
       recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
     });
     this.memoryMaintenanceService = new MemoryMaintenanceService(serviceCtx, {
-      createDurableRun: (input, options) =>
-        options?.deferRealtime
-          ? this.durableRunService.createDurableRun(input, { publishRealtime: false })
-          : this.createDurableRun(input),
+      createDurableRun: (input) => this.durableRunService.createDurableRun(input, { publishRealtime: false }),
       getDurableRun: (runId) => this.getDurableRun(runId),
+      publishDurableRunCreated: async (run, workspaceId) => {
+        await this.durableRunService.publishCreatedRun(run, workspaceId);
+        this.durableRunService.requestRunProcessing(run.runId);
+      },
     });
     const chatPostCommitEffectAuthority: ChatPostCommitEffectAuthorityPort = {
       predispatch: async ({ authority, parentRunId, postCommitGenerationId, effect }) => {
@@ -11636,7 +11637,7 @@ export class GatewayService {
       attribution.utilityKind === "background_skill_suggestion" ||
       attribution.utilityKind === "memory_candidate_consolidation"
     ) {
-      return await this.automaticBackgroundBudget.run(complete, async () => {
+      const assertDestination = async () => {
         const flags = await this.readFeatureFlags();
         let allowed = !flags.autonomyV1Disabled;
         if (attribution.utilityKind === "memory_candidate_consolidation") {
@@ -11659,6 +11660,9 @@ export class GatewayService {
         }
         if (!allowed)
           throw new ConflictError({ message: "The automatic learning destination changed before model dispatch." });
+      };
+      return await this.automaticBackgroundBudget.run(complete, assertDestination, undefined, {
+        meterSubscriptions: true,
       });
     }
     return await complete();

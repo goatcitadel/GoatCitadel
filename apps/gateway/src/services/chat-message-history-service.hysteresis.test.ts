@@ -43,6 +43,24 @@ describe("chat branch compaction hysteresis", () => {
     expect(repo.states[0]).toMatchObject({ baselineInputTokens: 2200, armed: false });
   });
 
+  it.each([
+    ["a small local model", 16_000, 6_399, 6_400],
+    ["a 32K model", 32_000, 12_799, 12_800],
+    ["a 1M model", 1_000_000, 63_999, 64_000],
+  ])("waits until the chat fills a fair share of %s", async (_label, contextWindow, below, at) => {
+    const run = async (inputTokens: number) => {
+      const repo = createInMemorySummaryRepo();
+      const state = createBranchState(14, {
+        usageByTurn: new Map([["turn-14", inputTokens]]),
+        dimensionHash: DIMENSION_A.dimensionHash,
+      });
+      await build(repo, state, pathIds(14), DIMENSION_A, undefined, contextWindow);
+      return repo.states.length;
+    };
+    expect(await run(below)).toBe(0);
+    expect(await run(at)).toBe(1);
+  });
+
   it("uses local sizing only for initial eligibility when exact provider usage is unavailable", async () => {
     for (const unavailableReason of ["provider_usage_missing", "request_failed_before_usage"] as const) {
       const repo = createInMemorySummaryRepo();
@@ -247,15 +265,19 @@ describe("chat branch compaction hysteresis", () => {
     expect(messages.find((entry) => Array.isArray(entry.content))).toBeTruthy();
   });
 
-  it("retains every original turn when the combined substantive continuity cannot fit the global budget", async () => {
+  it("summarizes the largest older part that fits, and keeps every later turn", async () => {
     const repo = createInMemorySummaryRepo();
     const turnCount = 526;
 
     const messages = await build(repo, createBranchState(turnCount), pathIds(turnCount), DIMENSION_A);
 
-    expect(repo.states).toHaveLength(0);
-    expect(messages).toHaveLength(turnCount * 2);
-    for (let turn = 1; turn <= turnCount; turn += 1) {
+    expect(repo.states).toHaveLength(1);
+    const summarized = repo.states[0]!.boundaryTurnIds.length;
+    expect(summarized).toBeGreaterThan(0);
+    expect(summarized % 8).toBe(0);
+    expect(summarized).toBeLessThan(turnCount - 6);
+    expect(messages.length).toBeGreaterThan((turnCount - summarized) * 2);
+    for (let turn = summarized + 1; turn <= turnCount; turn += 1) {
       expect(messages.filter((entry) => String(entry.content).includes(`user ${turn} `))).toHaveLength(1);
       expect(messages.filter((entry) => String(entry.content).includes(`assistant ${turn} `))).toHaveLength(1);
     }
@@ -329,10 +351,12 @@ async function build(
   pathTurnIds: string[],
   dimension: ChatCompactionDimension,
   currentUserMessage?: ChatMessageRecord,
+  contextWindow?: number,
 ) {
   const deps = {
     storage: { chatConversationSummaries: repo },
     llmService: {
+      getModelContextWindow: () => contextWindow,
       getRuntimeConfig: () => ({
         activeProviderId: dimension.providerId,
         activeModel: dimension.model,

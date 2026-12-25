@@ -37,7 +37,7 @@ import {
   MEMORY_RECOMMENDATION_DEDUP_WINDOW_MS,
   shouldSuppressMaintenanceRecommendation,
 } from "./memory-lifecycle-policy.js";
-import { buildMaintenanceSnapshotFileName } from "./memory-maintenance-snapshot.js";
+import { buildMaintenanceSnapshotFileName, isMaintenanceSnapshotFile } from "./memory-maintenance-snapshot.js";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
 
 const MEMORY_MAINTENANCE_WORKFLOW_KEY = "memory.maintenance";
@@ -61,8 +61,12 @@ interface MemoryMaintenanceWorkflowPayload {
 }
 
 interface MemoryMaintenanceServiceCallbacks {
-  createDurableRun(input: DurableRunCreateRequest, options?: { deferRealtime?: boolean }): Promise<DurableRunRecord>;
+  createDurableRun(input: DurableRunCreateRequest, options: { deferRealtime: true }): Promise<DurableRunRecord>;
   getDurableRun(runId: string): Promise<DurableRunRecord>;
+  publishDurableRunCreated(
+    run: Pick<DurableRunRecord, "runId" | "workflowKey" | "status">,
+    workspaceId: string,
+  ): Promise<void>;
 }
 
 interface EligibleWorkspaceSession {
@@ -221,8 +225,12 @@ export class MemoryMaintenanceService {
   public async runNow(input: MemoryMaintenanceRunNowInput): Promise<MemoryMaintenanceRunRecord> {
     await this.requireReady();
     const workspaceId = this.normalizeWorkspaceId(input.workspaceId);
-    const policy = await this.ensurePolicy(workspaceId);
-    return await this.enqueueRun(workspaceId, policy, input.triggerSource ?? "manual");
+    const run = await this.withLockedState(workspaceId, async () => {
+      const state = await this.refreshState(workspaceId, { touchEligibility: false });
+      return this.enqueueRun(state, await this.ensurePolicy(workspaceId), input.triggerSource ?? "manual");
+    });
+    await this.publishRunCreated(run);
+    return run;
   }
 
   public async runDueEvaluation(): Promise<void> {
@@ -314,18 +322,24 @@ export class MemoryMaintenanceService {
     const workspaceId = this.normalizeWorkspaceId(payload.workspaceId);
     const policy = await this.ensurePolicy(workspaceId);
     const now = new Date().toISOString();
-    let maintenanceRun = await this.ctx.storage.memoryMaintenance.getRun(payload.memoryMaintenanceRunId);
-    maintenanceRun = await this.ctx.storage.memoryMaintenance.updateRun({
-      ...maintenanceRun,
-      durableRunId: run.runId,
-      status: "running",
-      startedAt: maintenanceRun.startedAt ?? now,
-      updatedAt: now,
-    });
-    await this.ctx.storage.memoryMaintenance.upsertState({
-      ...(await this.ensureState(workspaceId)),
-      activeRunId: maintenanceRun.runId,
-      updatedAt: now,
+    const maintenanceRun = await this.withLockedState(workspaceId, async (state) => {
+      const current = await this.ctx.storage.memoryMaintenance.getRun(payload.memoryMaintenanceRunId);
+      if (state.activeRunId && state.activeRunId !== current.runId) {
+        throw new Error(`Workspace ${workspaceId} already has an active memory maintenance run.`);
+      }
+      const updated = await this.ctx.storage.memoryMaintenance.updateRun({
+        ...current,
+        durableRunId: run.runId,
+        status: "running",
+        startedAt: current.startedAt ?? now,
+        updatedAt: now,
+      });
+      await this.ctx.storage.memoryMaintenance.upsertState({
+        ...state,
+        activeRunId: current.runId,
+        updatedAt: now,
+      });
+      return updated;
     });
 
     const resolvedModel = this.resolveProviderAndModel(policy);
@@ -334,7 +348,7 @@ export class MemoryMaintenanceService {
     if (!availability.available) {
       const unavailableReason = availability.reason ?? "Memory maintenance model is unavailable.";
       if (policy.unavailableModelPolicy === "error") {
-        await this.finalizeRunFailure(maintenanceRun.runId, unavailableReason);
+        await this.finalizeRunFailure(maintenanceRun, unavailableReason);
         throw new Error(unavailableReason);
       }
       const skipped = await this.finalizeRunStatus(maintenanceRun.runId, workspaceId, {
@@ -396,10 +410,7 @@ export class MemoryMaintenanceService {
         changedArtifactCount: output.changes.length,
       });
 
-      const refreshedState = await this.refreshState(workspaceId, {
-        touchEligibility: false,
-        overrideLastSuccessfulRunAt: completed.finishedAt ?? new Date().toISOString(),
-      });
+      const refreshedState = await this.refreshState(workspaceId, { touchEligibility: false });
       await this.maybeCreateBacklogRecommendation(workspaceId, policy, refreshedState);
       await this.maybeCreateActivityWindowRecommendation(workspaceId, policy);
 
@@ -432,6 +443,15 @@ export class MemoryMaintenanceService {
       return;
     }
     const workspaceId = this.normalizeWorkspaceId(payload.workspaceId);
+    await this.withLockedState(workspaceId, (state) => this.syncDurableRunLocked(run, payload, state));
+  }
+
+  private async syncDurableRunLocked(
+    run: DurableRunRecord,
+    payload: MemoryMaintenanceWorkflowPayload,
+    state: MemoryMaintenanceStateRecord,
+  ): Promise<void> {
+    const { workspaceId } = state;
     let maintenanceRun: MemoryMaintenanceRunRecord;
     try {
       maintenanceRun = await this.ctx.storage.memoryMaintenance.getRun(payload.memoryMaintenanceRunId);
@@ -443,6 +463,7 @@ export class MemoryMaintenanceService {
     }
 
     if (run.status === "queued" || run.status === "running") {
+      if (state.activeRunId && state.activeRunId !== maintenanceRun.runId) return;
       const nextStatus = run.status === "running" ? "running" : "queued";
       await this.ctx.storage.memoryMaintenance.updateRun({
         ...maintenanceRun,
@@ -452,7 +473,7 @@ export class MemoryMaintenanceService {
         updatedAt: new Date().toISOString(),
       });
       await this.ctx.storage.memoryMaintenance.upsertState({
-        ...(await this.ensureState(workspaceId)),
+        ...state,
         activeRunId: maintenanceRun.runId,
         updatedAt: new Date().toISOString(),
       });
@@ -464,9 +485,9 @@ export class MemoryMaintenanceService {
       maintenanceRun.status === "skipped" ||
       maintenanceRun.status === "cancelled"
     ) {
-      if (run.status === "cancelled") {
+      if (run.status === "cancelled" && state.activeRunId === maintenanceRun.runId) {
         await this.ctx.storage.memoryMaintenance.upsertState({
-          ...(await this.ensureState(workspaceId)),
+          ...state,
           activeRunId: undefined,
           updatedAt: new Date().toISOString(),
         });
@@ -487,7 +508,7 @@ export class MemoryMaintenanceService {
 
     if (run.status === "failed" || run.status === "dead_lettered") {
       await this.finalizeRunFailure(
-        maintenanceRun.runId,
+        maintenanceRun,
         run.lastError ?? maintenanceRun.error ?? "Memory maintenance durable run failed.",
       );
     }
@@ -548,24 +569,33 @@ export class MemoryMaintenanceService {
     };
   }
 
+  private async withLockedState<T>(
+    workspaceId: string,
+    work: (state: MemoryMaintenanceStateRecord) => Promise<T>,
+  ): Promise<T> {
+    return await this.ctx.storage.runImmediateTransaction(async () =>
+      work(await this.ctx.storage.memoryMaintenance.lockStateForUpdate(this.defaultState(workspaceId))),
+    );
+  }
+
   private async refreshState(
     workspaceId: string,
-    options: {
-      touchEligibility: boolean;
-      overrideLastSuccessfulRunAt?: string;
-    },
+    options: { touchEligibility: boolean },
   ): Promise<MemoryMaintenanceStateRecord> {
-    let state = await this.ensureState(workspaceId);
-    state = await this.syncWorkspaceActiveRun(state);
-    const now = new Date().toISOString();
-    const lastSuccessfulRunAt = options.overrideLastSuccessfulRunAt ?? state.lastSuccessfulRunAt;
-    const changedSessionCount = await this.countChangedSessions(workspaceId, lastSuccessfulRunAt);
-    return await this.ctx.storage.memoryMaintenance.upsertState({
-      ...state,
-      lastSuccessfulRunAt,
-      changedSessionCount,
-      lastEligibilityAt: options.touchEligibility ? now : state.lastEligibilityAt,
-      updatedAt: now,
+    return await this.withLockedState(workspaceId, async (locked) => {
+      const state = await this.syncWorkspaceActiveRun(locked);
+      const now = new Date().toISOString();
+      const changedSessionCount = await this.ctx.storage.memoryMaintenance.countChangedSessions(
+        workspaceId,
+        undefined,
+        true,
+      );
+      return await this.ctx.storage.memoryMaintenance.upsertState({
+        ...state,
+        changedSessionCount,
+        lastEligibilityAt: options.touchEligibility ? now : state.lastEligibilityAt,
+        updatedAt: now,
+      });
     });
   }
 
@@ -592,7 +622,7 @@ export class MemoryMaintenanceService {
       return state;
     }
     return await this.ctx.storage.memoryMaintenance.upsertState({
-      ...state,
+      ...(await this.ensureState(state.workspaceId)),
       activeRunId: undefined,
       updatedAt: new Date().toISOString(),
     });
@@ -610,16 +640,12 @@ export class MemoryMaintenanceService {
     }
   }
 
-  private async countChangedSessions(workspaceId: string, since?: string): Promise<number> {
-    return await this.ctx.storage.memoryMaintenance.countChangedSessions(workspaceId, since);
-  }
-
   private async listEligibleSessions(
     workspaceId: string,
-    since?: string,
-    limit = MAX_TRANSCRIPT_SOURCES,
+    limit: number,
+    pendingOnly = false,
   ): Promise<EligibleWorkspaceSession[]> {
-    return await this.ctx.storage.memoryMaintenance.listEligibleSessions(workspaceId, since, limit);
+    return await this.ctx.storage.memoryMaintenance.listEligibleSessions(workspaceId, undefined, limit, pendingOnly);
   }
 
   private async getEligibleSession(sessionId: string): Promise<{ sessionId: string; workspaceId: string } | undefined> {
@@ -693,9 +719,21 @@ export class MemoryMaintenanceService {
     source: "scheduler" | "post_turn",
     deferRealtime = false,
   ): Promise<MemoryMaintenancePostTurnEvaluationResult> {
-    if (deferRealtime) {
-      await this.ctx.storage.memoryMaintenance.lockStateForUpdate(this.defaultState(workspaceId));
-    }
+    const result = await this.withLockedState(workspaceId, () => this.evaluateWorkspaceLocked(workspaceId, source));
+    if (!("runId" in result)) return result;
+    if (!deferRealtime) await this.publishRunCreated(result);
+    return {
+      status: "enqueued",
+      workspaceId,
+      memoryMaintenanceRunId: result.runId,
+      ...(result.durableRunId ? { durableRunId: result.durableRunId } : {}),
+    };
+  }
+
+  private async evaluateWorkspaceLocked(
+    workspaceId: string,
+    source: "scheduler" | "post_turn",
+  ): Promise<MemoryMaintenancePostTurnEvaluationResult | MemoryMaintenanceRunRecord> {
     const policy = await this.ensurePolicy(workspaceId);
     const state = await this.refreshState(workspaceId, { touchEligibility: true });
     await this.maybeCreateBacklogRecommendation(workspaceId, policy, state);
@@ -704,8 +742,7 @@ export class MemoryMaintenanceService {
     if (!policy.enabled) {
       return { status: "evaluated", workspaceId, reason: "policy_disabled" };
     }
-    const normalizedState = await this.syncWorkspaceActiveRun(state);
-    if (normalizedState.activeRunId) {
+    if (state.activeRunId) {
       return { status: "evaluated", workspaceId, reason: "active_run" };
     }
     if (policy.runMode === "manual") {
@@ -713,7 +750,7 @@ export class MemoryMaintenanceService {
     }
 
     const lastRun = await this.readLatestRun(workspaceId);
-    const due = this.evaluateDue(policy, normalizedState, lastRun, new Date());
+    const due = this.evaluateDue(policy, state, lastRun, new Date());
     if (!due.dueBySchedule || !due.thresholdsMet) {
       return { status: "evaluated", workspaceId, reason: "not_due" };
     }
@@ -721,22 +758,16 @@ export class MemoryMaintenanceService {
       return { status: "evaluated", workspaceId, reason: "post_turn_not_hybrid" };
     }
     const triggerSource = policy.runMode === "scheduled" ? "scheduled" : "hybrid_due";
-    const run = await this.enqueueRun(workspaceId, policy, triggerSource, deferRealtime);
-    return {
-      status: "enqueued",
-      workspaceId,
-      memoryMaintenanceRunId: run.runId,
-      ...(run.durableRunId ? { durableRunId: run.durableRunId } : {}),
-    };
+    // Recommendation creation can update the locked state after the eligibility check.
+    return await this.enqueueRun(await this.ensureState(workspaceId), policy, triggerSource);
   }
 
   private async enqueueRun(
-    workspaceId: string,
+    state: MemoryMaintenanceStateRecord,
     policy: MemoryMaintenancePolicyRecord,
     triggerSource: MemoryMaintenanceRunRecord["triggerSource"],
-    deferRealtime = false,
   ): Promise<MemoryMaintenanceRunRecord> {
-    const state = await this.refreshState(workspaceId, { touchEligibility: false });
+    const { workspaceId } = state;
     if (state.activeRunId) {
       throw new Error(`Workspace ${workspaceId} already has an active memory maintenance run.`);
     }
@@ -759,7 +790,7 @@ export class MemoryMaintenanceService {
           triggerSource,
         },
       },
-      deferRealtime ? { deferRealtime: true } : undefined,
+      { deferRealtime: true },
     );
     const record = await this.ctx.storage.memoryMaintenance.createRun({
       runId,
@@ -780,16 +811,23 @@ export class MemoryMaintenanceService {
       activeRunId: record.runId,
       updatedAt: now,
     });
-    if (!deferRealtime) {
-      await this.ctx.publishRealtime("system", "memory", {
-        type: "memory_maintenance_run_created",
-        workspaceId,
-        runId: record.runId,
-        durableRunId: durableRun.runId,
-        triggerSource,
-      });
-    }
     return record;
+  }
+
+  private async publishRunCreated(run: MemoryMaintenanceRunRecord): Promise<void> {
+    if (run.durableRunId) {
+      await this.callbacks.publishDurableRunCreated(
+        { runId: run.durableRunId, workflowKey: MEMORY_MAINTENANCE_WORKFLOW_KEY, status: "queued" },
+        run.workspaceId,
+      );
+    }
+    await this.ctx.publishRealtime("system", "memory", {
+      type: "memory_maintenance_run_created",
+      workspaceId: run.workspaceId,
+      runId: run.runId,
+      durableRunId: run.durableRunId,
+      triggerSource: run.triggerSource,
+    });
   }
 
   private resolveProviderAndModel(policy: MemoryMaintenancePolicyRecord): {
@@ -861,13 +899,18 @@ export class MemoryMaintenanceService {
     since: string | undefined,
     runId: string,
   ): Promise<MaintenanceSourceBundle> {
-    const transcriptSessions = await this.listEligibleSessions(workspaceId, since, MAX_TRANSCRIPT_SOURCES);
+    const transcriptSessions = await this.listEligibleSessions(workspaceId, MAX_TRANSCRIPT_SOURCES, true);
     const transcriptSources: MemoryMaintenanceRunSourceRecord[] = [];
     const markdownSections: string[] = [];
+    let transcriptTokens = 0;
 
     for (const session of transcriptSessions) {
       const transcript = await this.readTranscriptOrEmpty(session.sessionId);
       const excerpt = buildTranscriptExcerpt(transcript);
+      const section = renderTranscriptSection(session.sessionId, session.modifiedAt, excerpt);
+      const sectionTokens = estimateTokens(section);
+      if (markdownSections.length > 0 && transcriptTokens + sectionTokens > MAX_MODEL_EVIDENCE_TOKENS) break;
+      transcriptTokens += sectionTokens;
       transcriptSources.push({
         sourceId: randomUUID(),
         runId,
@@ -878,7 +921,7 @@ export class MemoryMaintenanceService {
         tokenEstimate: estimateTokens(excerpt),
         createdAt: new Date().toISOString(),
       });
-      markdownSections.push(renderTranscriptSection(session.sessionId, session.modifiedAt, excerpt));
+      markdownSections.push(section);
     }
 
     const memoryFileSources = await this.readWorkspaceMemoryFiles(workspaceId, runId);
@@ -1232,7 +1275,7 @@ export class MemoryMaintenanceService {
     if (!policy.schedule || policy.runMode === "manual") {
       return;
     }
-    const sessions = await this.listEligibleSessions(workspaceId, undefined, 20);
+    const sessions = await this.listEligibleSessions(workspaceId, 20);
     if (sessions.length < 4) {
       return;
     }
@@ -1310,10 +1353,12 @@ export class MemoryMaintenanceService {
       createdAt: now,
       updatedAt: now,
     });
-    await this.ctx.storage.memoryMaintenance.upsertState({
-      ...(await this.ensureState(workspaceId)),
-      lastRecommendationAt: now,
-      updatedAt: now,
+    await this.withLockedState(workspaceId, async (state) => {
+      await this.ctx.storage.memoryMaintenance.upsertState({
+        ...state,
+        lastRecommendationAt: now,
+        updatedAt: now,
+      });
     });
     return created;
   }
@@ -1325,38 +1370,43 @@ export class MemoryMaintenanceService {
       status: MemoryMaintenanceRunRecord["status"];
       summary?: string;
       error?: string;
-      sourceSessionCount: number;
-      changedArtifactCount: number;
+      sourceSessionCount?: number;
+      changedArtifactCount?: number;
     },
   ): Promise<MemoryMaintenanceRunRecord> {
-    const current = await this.ctx.storage.memoryMaintenance.getRun(runId);
-    const now = new Date().toISOString();
-    const updated = await this.ctx.storage.memoryMaintenance.updateRun({
-      ...current,
-      status: input.status,
-      summary: input.summary ?? current.summary,
-      error: input.error ?? current.error,
-      sourceSessionCount: input.sourceSessionCount,
-      changedArtifactCount: input.changedArtifactCount,
-      finishedAt: input.status === "running" || input.status === "queued" ? current.finishedAt : now,
-      updatedAt: now,
+    return await this.withLockedState(workspaceId, async (state) => {
+      const current = await this.ctx.storage.memoryMaintenance.getRun(runId);
+      const now = new Date().toISOString();
+      const updated = await this.ctx.storage.memoryMaintenance.updateRun({
+        ...current,
+        status: input.status,
+        summary: input.summary ?? current.summary,
+        error: input.error ?? current.error,
+        sourceSessionCount: input.sourceSessionCount ?? current.sourceSessionCount,
+        changedArtifactCount: input.changedArtifactCount ?? current.changedArtifactCount,
+        finishedAt: now,
+        updatedAt: now,
+      });
+      if (state.activeRunId === runId) {
+        await this.ctx.storage.memoryMaintenance.upsertState({
+          ...state,
+          activeRunId: undefined,
+          lastSuccessfulRunAt: input.status === "completed" ? now : state.lastSuccessfulRunAt,
+          updatedAt: now,
+        });
+      }
+      return updated;
     });
-    await this.ctx.storage.memoryMaintenance.upsertState({
-      ...(await this.ensureState(workspaceId)),
-      activeRunId: input.status === "running" || input.status === "queued" ? runId : undefined,
-      updatedAt: now,
-    });
-    return updated;
   }
 
-  private async finalizeRunFailure(runId: string, errorText: string): Promise<MemoryMaintenanceRunRecord> {
-    const current = await this.ctx.storage.memoryMaintenance.getRun(runId);
-    return await this.finalizeRunStatus(runId, current.workspaceId, {
+  private async finalizeRunFailure(
+    current: MemoryMaintenanceRunRecord,
+    errorText: string,
+  ): Promise<MemoryMaintenanceRunRecord> {
+    return await this.finalizeRunStatus(current.runId, current.workspaceId, {
       status: "failed",
       summary: current.summary ?? "Memory maintenance run failed.",
       error: errorText,
-      sourceSessionCount: current.sourceSessionCount,
-      changedArtifactCount: current.changedArtifactCount,
     });
   }
 
@@ -1381,7 +1431,7 @@ export class MemoryMaintenanceService {
     } catch {
       return undefined;
     }
-    return await this.finalizeRunFailure(memoryMaintenanceRunId, errorText);
+    return await this.finalizeRunFailure(current, errorText);
   }
 
   private async readTranscriptOrEmpty(sessionId: string): Promise<TranscriptEvent[]> {
@@ -1437,7 +1487,7 @@ function isProviderLikelyLocal(baseUrl: string): boolean {
   try {
     const parsed = new URL(baseUrl);
     const host = parsed.hostname.toLowerCase();
-    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
   } catch {
     return false;
   }
@@ -1783,10 +1833,10 @@ async function findPreviousSnapshotPath(
   }
   const candidates: Array<{ name: string; modifiedAt: number }> = [];
   for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".md") || entry.name === "latest.md") {
+    const absolutePath = path.join(maintenanceDir, entry.name);
+    if (!entry.isFile() || !isMaintenanceSnapshotFile(absolutePath)) {
       continue;
     }
-    const absolutePath = path.join(maintenanceDir, entry.name);
     try {
       const stat = await fs.stat(absolutePath);
       candidates.push({

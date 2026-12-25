@@ -125,10 +125,21 @@ test("the fixed image-size dependency preserves ordinary image detection", () =>
 });
 
 test("the resolved dependency is fixed without a Trivy exception or local patch", () => {
-  const imageSizeManifest = JSON.parse(
-    readFileSync(path.join(path.dirname(imageSizePath), "..", "..", "package.json"), "utf8"),
-  );
-  assert.equal(imageSizeManifest.name, "image-size");
+  let directory = path.dirname(imageSizePath);
+  let imageSizeManifest;
+  for (;;) {
+    const manifestPath = path.join(directory, "package.json");
+    if (existsSync(manifestPath)) {
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+      if (manifest.name === "image-size") {
+        imageSizeManifest = manifest;
+        break;
+      }
+    }
+    const parent = path.dirname(directory);
+    assert.notEqual(parent, directory, `No image-size manifest found for ${imageSizePath}`);
+    directory = parent;
+  }
   assert.equal(imageSizeManifest.version, "2.0.3");
 
   const packageManifest = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));

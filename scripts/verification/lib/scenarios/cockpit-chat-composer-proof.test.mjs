@@ -370,6 +370,8 @@ it("switches the real conversation list without replacing the browser document",
     let sheetOpen = false;
     const locator = (path) => {
       const self = {
+        path,
+        and: (other) => locator([...path, other.path.at(-1)]),
         or: () => locator([...path, "or"]),
         filter: () => self,
         first: () => self,
@@ -381,6 +383,7 @@ it("switches the real conversation list without replacing the browser document",
               ? layout === "phone" && sheetOpen
               : layout === "phone" && !sheetOpen,
         getByRole: (role, options) => locator([...path, [role, options]]),
+        locator: (selector) => locator([...path, selector]),
         click: async () => {
           clicks.push(path);
           if (path[0] === "button:Conversations") sheetOpen = true;
@@ -401,11 +404,13 @@ it("switches the real conversation list without replacing the browser document",
     await selectComposerConversation(page, session);
     if (layout === "phone") assert.deepEqual(clicks.shift(), ["button:Conversations"]);
     assert.equal(clicks.length, 1);
-    const [root, [navRole, navOptions], [rowRole, rowOptions]] = clicks[0];
+    const [root, [navRole, navOptions], rowSelector, [rowRole, rowOptions]] = clicks[0];
     assert.equal(root, layout === "desktop" ? "complementary:Conversations" : "dialog:Conversations");
     assert.deepEqual([navRole, navOptions], ["navigation", { name: "Conversations", exact: true }]);
+    assert.equal(rowSelector, "button[data-current-row]");
     assert.equal(rowRole, "button");
-    assert.ok(rowOptions.name.test(`${session.title}2m agoactive`));
+    assert.ok(rowOptions.name.test(`${session.title}, 2m ago`));
+    assert.ok(!rowOptions.name.test(`${session.title} review, 2m ago`));
     assert.ok(!rowOptions.name.test("Composer ltitle"));
   }
 });
