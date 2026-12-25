@@ -2,7 +2,7 @@ import { proveRetainedSettingsTabDraft } from "./cockpit-navigation-draft-proof.
 import assert from "node:assert/strict";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import { mkdir } from "node:fs/promises";
-import { selectCockpitSettingsPage } from "./cockpit-settings-page-navigation.mjs";
+import { selectCockpitSettingsPage, settingsSection, openSettingsSearch } from "./cockpit-settings-page-navigation.mjs";
 
 export async function assertCitadelLastTabIdentity(tab) {
   assert.equal((await tab.innerText()).trim(), "Export/import · Blueprint");
@@ -107,14 +107,17 @@ export async function runCockpitSettingsTabsProof({ context, browser, stack, cit
         await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/general?shell=cockpit"), { waitUntil: "domcontentloaded" });
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
         const timeOrigin = await page.evaluate(() => performance.timeOrigin);
-        const appearance = page.getByRole("tab", { name: "Appearance", exact: true });
-        const personality = page.getByRole("tablist", { name: "General sections", exact: true }).getByRole("tab", { name: "Personalities · Experimental", exact: true });
+        const appearance = settingsSection(page, "Appearance");
+        const personality = settingsSection(page, "Personalities · Experimental");
         await appearance.waitFor();
-        assert.equal(await appearance.getAttribute("aria-selected"), "true");
-        await appearance.focus(); await page.keyboard.press("ArrowRight");
-        await waitForSettingsTabFocus(page, personality);
-        assert.equal(await appearance.getAttribute("aria-selected"), "true", "Focus movement implicitly activated a section.");
-        await page.keyboard.press("Enter");
+        assert.equal(await appearance.isSelected(), true);
+        if (variant === "mobile") await personality.click();
+        else {
+          await page.getByRole("tab", { name: "Appearance", exact: true }).focus(); await page.keyboard.press("ArrowRight");
+          await waitForSettingsTabFocus(page, page.getByRole("tab", { name: "Personalities · Experimental", exact: true }));
+          assert.equal(await appearance.isSelected(), true, "Focus movement implicitly activated a section.");
+          await page.keyboard.press("Enter");
+        }
         await page.waitForURL(/#work-personality$/u);
         const panel = page.getByRole("region", { name: "Work personality", exact: true });
         const select = panel.getByRole("combobox", { name: "Saved personality", exact: true });
@@ -124,13 +127,14 @@ export async function runCockpitSettingsTabsProof({ context, browser, stack, cit
         await personality.click(); await page.waitForURL(/#work-personality$/u);
         assert.equal(await select.inputValue(), choice.id, "Switching tabs reset the owner controller selection.");
         await page.goBack(); await page.waitForURL(/#appearance$/u);
-        assert.equal(await appearance.getAttribute("aria-selected"), "true");
+        assert.equal(await appearance.isSelected(), true);
         await page.goForward(); await page.waitForURL(/#work-personality$/u);
         assert.equal(await select.inputValue(), choice.id);
-        const search = page.getByRole("searchbox", { name: "Search settings", exact: true });
+        const search = await openSettingsSearch(page);
         await search.fill("notifications");
         await page.getByLabel("In Settings search results", { exact: true }).getByRole("link", { name: /^Appearance/u }).first().waitFor();
         await search.fill("");
+        if (variant === "mobile") await page.getByRole("button", { name: "Close search", exact: true }).click();
         assert.equal(await select.inputValue(), choice.id, "Settings search remounted the selected controller.");
         assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin, "Section changes replaced the browser document.");
         await page.addScriptTag({ path: axeSourcePath });
@@ -147,8 +151,10 @@ export async function runCockpitSettingsTabsProof({ context, browser, stack, cit
         await audit("retained");
         await selectCockpitSettingsPage(page, { label: "Citadel", href: "/settings/citadel" });
         const tabs = page.getByRole("tablist", { name: "Citadel sections", exact: true });
-        await tabs.waitFor();
-        assert.deepEqual(await tabs.getByRole("tab").allTextContents(), [
+        const phone = variant === "mobile";
+        const picker = page.getByRole("combobox", { name: "Citadel sections: choose a section", exact: true });
+        await (phone ? picker : tabs).waitFor();
+        assert.deepEqual(await (phone ? picker.getByRole("option") : tabs.getByRole("tab")).allTextContents(), [
           "Citadel overview",
           "Workspaces",
           "Guided setup · Mason",
@@ -157,19 +163,22 @@ export async function runCockpitSettingsTabsProof({ context, browser, stack, cit
           "Secrets · Vault · Experimental",
           "Export/import · Blueprint",
         ]);
-        await tabs.getByRole("tab", { name: "Secrets · Vault · Experimental", exact: true }).click();
+        await settingsSection(page, "Secrets · Vault · Experimental").click();
         await page.waitForURL(url => url.pathname === "/settings/citadel" && url.hash === "#citadel-vault");
         await page.getByRole("region", { name: "Citadel Vault", exact: true }).waitFor();
-        const last = tabs.getByRole("tab", { name: "Export/import · Blueprint", exact: true });
-        await assertCitadelLastTabIdentity(last);
-        const first = tabs.getByRole("tab", { name: "Citadel overview", exact: true });
-        const selectedBeforeEnd = await tabs.getByRole("tab", { selected: true }).getAttribute("id");
-        await first.focus(); await page.keyboard.press("End");
-        await waitForSettingsTabFocus(page, last);
-        assert.equal(await tabs.getByRole("tab", { selected: true }).getAttribute("id"), selectedBeforeEnd, "End focus movement activated a Settings section");
-        await page.keyboard.press("Enter");
+        if (phone) await settingsSection(page, "Export/import · Blueprint").click();
+        else {
+          const last = tabs.getByRole("tab", { name: "Export/import · Blueprint", exact: true });
+          await assertCitadelLastTabIdentity(last);
+          const first = tabs.getByRole("tab", { name: "Citadel overview", exact: true });
+          const selectedBeforeEnd = await tabs.getByRole("tab", { selected: true }).getAttribute("id");
+          await first.focus(); await page.keyboard.press("End");
+          await waitForSettingsTabFocus(page, last);
+          assert.equal(await tabs.getByRole("tab", { selected: true }).getAttribute("id"), selectedBeforeEnd, "End focus movement activated a Settings section");
+          await page.keyboard.press("Enter");
+        }
         await page.waitForURL(url => url.pathname === "/settings/citadel" && url.hash === "#citadel-blueprint");
-        assert.equal(await last.getAttribute("aria-selected"), "true");
+        assert.equal(await settingsSection(page, "Export/import · Blueprint").isSelected(), true);
         await page.getByRole("region", { name: "Citadel Blueprint", exact: true }).waitFor();
         const hiddenBoundary = await assertCitadelCapabilityBoundary(page);
         assert.equal(await page.evaluate(() => performance.timeOrigin), timeOrigin, "Citadel tabs replaced the browser document.");
@@ -179,7 +188,7 @@ export async function runCockpitSettingsTabsProof({ context, browser, stack, cit
         } });
         assertSettingsTabsOwnerUnchanged(before, await read(), writes);
         await finishSettingsCapabilityBoundary({ citadelId, before: capabilitiesBefore, readCapabilities, writes, boundary: hiddenBoundary });
-        return { status: "passed", metrics: { keyboardManualActivation: true, historyRestored: true, selectionRetained: true,
+        return { status: "passed", metrics: { keyboardManualActivation: !phone, historyRestored: true, selectionRetained: true,
           documentRetained: true, draftNavigation, ...hiddenBoundary, browserMutations: 0, notificationPresenceWrites: presenceWrites.length, blockingAxe: 0, overflow: 0 }, artifacts: emptyArtifacts({ screenshots }) };
       } catch (error) {
         if (page && !page.isClosed()) {

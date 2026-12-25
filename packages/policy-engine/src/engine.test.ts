@@ -1968,7 +1968,7 @@ describe("ToolPolicyEngine invocation coverage", () => {
     });
     await engine.invoke({
       toolName: "shell.exec",
-      args: { command: "echo hello" },
+      args: { command: "echo hello", cwd: "packages/other" },
       agentId: "agent",
       sessionId: "session",
       taskId: "task-shell",
@@ -1986,6 +1986,7 @@ describe("ToolPolicyEngine invocation coverage", () => {
       expect.objectContaining({
         preview: expect.objectContaining({
           command: "echo hello",
+          workingPath: "packages/other",
         }),
       }),
       24 * 60 * 60_000,

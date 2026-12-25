@@ -461,6 +461,8 @@ export interface PromptPackAutoScoreResult {
 export interface PromptPackAutoScoreBatchResult {
   items: PromptPackAutoScoreResult[];
   skipped: number;
+  /** Answers the scorer could not score. They count as skipped too. */
+  errors?: { testId: string; runId?: string; error: string }[];
 }
 
 export interface PromptPackReportRecord {

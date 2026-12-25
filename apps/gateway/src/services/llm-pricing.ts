@@ -7,12 +7,19 @@ const log = logger.child("llm-pricing");
 /** A single provider-reported call cost above this is treated as bogus rather than recorded. */
 export const MAX_PROVIDER_REPORTED_COST_USD = 10_000;
 
-interface TextModelPricing {
-  modelId: string;
+interface TokenRates {
   inputUsdPerMillion: number;
   outputUsdPerMillion: number;
   cachedInputUsdPerMillion?: number;
+  /** Price of prompt tokens written to a cache. Omitted when they cost the ordinary input price or aren't reported. */
+  cacheWriteUsdPerMillion?: number;
+}
+
+interface TextModelPricing extends TokenRates {
+  modelId: string;
   aliases?: string[];
+  /** Rates for a whole request whose prompt is longer than this, cached tokens included. */
+  longPrompt?: TokenRates & { aboveInputTokens: number };
 }
 
 interface EstimateUsageCostInput {
@@ -31,11 +38,15 @@ interface CanonicalUsageObserver {
 }
 
 const ZERO_COST_PROVIDER_IDS = new Set(["llamacpp", "lmstudio", "localai", "ollama"]);
-export const MODEL_PRICING_CATALOG_VERSION = "2026-07-13";
+export const MODEL_PRICING_CATALOG_VERSION = "2026-12-22";
+const OPENAI_LONG_PROMPT_TOKENS = 272_000;
 
-// Pricing snapshot as of 2026-07-13.
+// Anthropic and OpenAI prices as of 2026-12-22; the other providers as of 2026-07-13.
 // Sources:
-// - OpenAI model pages for GPT-5.4, GPT-5.4 mini, and GPT-4.1 mini.
+// - Anthropic pricing page (platform.claude.com/docs/en/about-claude/pricing), first-party API. Cache writes use the
+//   five-minute price because that is the only cache lifetime GoatCitadel asks for.
+// - OpenAI pricing page (developers.openai.com/api/docs/pricing), Standard tier. Its cache-write charge is not included:
+//   the usage GoatCitadel reads does not say how many tokens were written.
 // - Z.AI pricing page for GLM-5.
 // - OpenRouter model pages for routed OpenRouter model ids.
 // - Moonshot native Kimi K2.6 is inferred from OpenRouter's no-markup policy plus
@@ -45,6 +56,121 @@ export const MODEL_PRICING_CATALOG_VERSION = "2026-07-13";
 //   the regular input rate here because this catalog has no verified cache-rate row.
 // - Fireworks model documentation for Kimi K2.6 (kimi-k2p6).
 const PRICING_BY_PROVIDER: Record<string, TextModelPricing[]> = {
+  anthropic: [
+    {
+      modelId: "claude-fable-5-2",
+      inputUsdPerMillion: 8,
+      cachedInputUsdPerMillion: 0.2,
+      cacheWriteUsdPerMillion: 10,
+      outputUsdPerMillion: 40,
+    },
+    {
+      modelId: "claude-fable-5-1",
+      inputUsdPerMillion: 10,
+      cachedInputUsdPerMillion: 0.25,
+      cacheWriteUsdPerMillion: 12.5,
+      outputUsdPerMillion: 50,
+    },
+    {
+      modelId: "claude-fable-5",
+      inputUsdPerMillion: 10,
+      cachedInputUsdPerMillion: 1,
+      cacheWriteUsdPerMillion: 12.5,
+      outputUsdPerMillion: 50,
+    },
+    {
+      modelId: "claude-opus-5-6",
+      inputUsdPerMillion: 4,
+      cachedInputUsdPerMillion: 0.2,
+      cacheWriteUsdPerMillion: 5,
+      outputUsdPerMillion: 20,
+    },
+    {
+      modelId: "claude-opus-5-5",
+      inputUsdPerMillion: 4,
+      cachedInputUsdPerMillion: 0.2,
+      cacheWriteUsdPerMillion: 5,
+      outputUsdPerMillion: 20,
+    },
+    {
+      modelId: "claude-opus-5",
+      inputUsdPerMillion: 5,
+      cachedInputUsdPerMillion: 0.5,
+      cacheWriteUsdPerMillion: 6.25,
+      outputUsdPerMillion: 25,
+    },
+    {
+      modelId: "claude-opus-4-8",
+      inputUsdPerMillion: 5,
+      cachedInputUsdPerMillion: 0.5,
+      cacheWriteUsdPerMillion: 6.25,
+      outputUsdPerMillion: 25,
+    },
+    {
+      modelId: "claude-opus-4-7",
+      inputUsdPerMillion: 5,
+      cachedInputUsdPerMillion: 0.5,
+      cacheWriteUsdPerMillion: 6.25,
+      outputUsdPerMillion: 25,
+    },
+    {
+      modelId: "claude-opus-4-6",
+      inputUsdPerMillion: 5,
+      cachedInputUsdPerMillion: 0.5,
+      cacheWriteUsdPerMillion: 6.25,
+      outputUsdPerMillion: 25,
+    },
+    {
+      modelId: "claude-sonnet-5-6",
+      inputUsdPerMillion: 2,
+      cachedInputUsdPerMillion: 0.1,
+      cacheWriteUsdPerMillion: 2.5,
+      outputUsdPerMillion: 10,
+    },
+    {
+      modelId: "claude-sonnet-5-5",
+      inputUsdPerMillion: 2,
+      cachedInputUsdPerMillion: 0.1,
+      cacheWriteUsdPerMillion: 2.5,
+      outputUsdPerMillion: 10,
+    },
+    {
+      modelId: "claude-sonnet-5",
+      inputUsdPerMillion: 2,
+      cachedInputUsdPerMillion: 0.2,
+      cacheWriteUsdPerMillion: 2.5,
+      outputUsdPerMillion: 10,
+    },
+    {
+      modelId: "claude-sonnet-4-6",
+      inputUsdPerMillion: 3,
+      cachedInputUsdPerMillion: 0.3,
+      cacheWriteUsdPerMillion: 3.75,
+      outputUsdPerMillion: 15,
+    },
+    {
+      modelId: "claude-haiku-5-5",
+      inputUsdPerMillion: 0.1,
+      cachedInputUsdPerMillion: 0.01,
+      cacheWriteUsdPerMillion: 0.125,
+      longPrompt: {
+        aboveInputTokens: 100_000,
+        inputUsdPerMillion: 0.5,
+        cachedInputUsdPerMillion: 0.05,
+        cacheWriteUsdPerMillion: 0.625,
+        outputUsdPerMillion: 2.5,
+      },
+      outputUsdPerMillion: 0.5,
+    },
+    {
+      modelId: "claude-haiku-4-5",
+      aliases: ["claude-haiku-4-5-20251001"],
+      inputUsdPerMillion: 1,
+      cachedInputUsdPerMillion: 0.1,
+      cacheWriteUsdPerMillion: 1.25,
+      outputUsdPerMillion: 5,
+    },
+  ],
   fireworks: [
     {
       modelId: "accounts/fireworks/models/kimi-k2p6",
@@ -71,10 +197,160 @@ const PRICING_BY_PROVIDER: Record<string, TextModelPricing[]> = {
   ],
   openai: [
     {
+      modelId: "gpt-6.3-astra",
+      inputUsdPerMillion: 8,
+      cachedInputUsdPerMillion: 0.4,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 16,
+        cachedInputUsdPerMillion: 0.8,
+        outputUsdPerMillion: 60,
+      },
+      outputUsdPerMillion: 40,
+    },
+    {
+      modelId: "gpt-6.2-astra",
+      inputUsdPerMillion: 8,
+      cachedInputUsdPerMillion: 0.4,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 16,
+        cachedInputUsdPerMillion: 0.8,
+        outputUsdPerMillion: 60,
+      },
+      outputUsdPerMillion: 40,
+    },
+    {
+      modelId: "gpt-6-astra",
+      inputUsdPerMillion: 10,
+      cachedInputUsdPerMillion: 1,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 20,
+        cachedInputUsdPerMillion: 2,
+        outputUsdPerMillion: 75,
+      },
+      outputUsdPerMillion: 50,
+    },
+    {
+      modelId: "gpt-6.2-sol",
+      inputUsdPerMillion: 2,
+      cachedInputUsdPerMillion: 0.1,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 4,
+        cachedInputUsdPerMillion: 0.2,
+        outputUsdPerMillion: 15,
+      },
+      outputUsdPerMillion: 10,
+    },
+    {
+      modelId: "gpt-6.1-sol",
+      inputUsdPerMillion: 2,
+      cachedInputUsdPerMillion: 0.1,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 4,
+        cachedInputUsdPerMillion: 0.2,
+        outputUsdPerMillion: 15,
+      },
+      outputUsdPerMillion: 10,
+    },
+    {
+      modelId: "gpt-6-sol",
+      inputUsdPerMillion: 2,
+      cachedInputUsdPerMillion: 0.2,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 4,
+        cachedInputUsdPerMillion: 0.4,
+        outputUsdPerMillion: 15,
+      },
+      outputUsdPerMillion: 10,
+    },
+    {
+      modelId: "gpt-6.1-terra",
+      inputUsdPerMillion: 1,
+      cachedInputUsdPerMillion: 0.05,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 2,
+        cachedInputUsdPerMillion: 0.1,
+        outputUsdPerMillion: 7.5,
+      },
+      outputUsdPerMillion: 5,
+    },
+    {
+      modelId: "gpt-6-luna",
+      inputUsdPerMillion: 0.1,
+      cachedInputUsdPerMillion: 0.01,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 0.2,
+        cachedInputUsdPerMillion: 0.02,
+        outputUsdPerMillion: 0.75,
+      },
+      outputUsdPerMillion: 0.5,
+    },
+    {
+      modelId: "gpt-5.6-sol",
+      inputUsdPerMillion: 5,
+      cachedInputUsdPerMillion: 0.5,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 10,
+        cachedInputUsdPerMillion: 1,
+        outputUsdPerMillion: 45,
+      },
+      outputUsdPerMillion: 30,
+    },
+    {
+      modelId: "gpt-5.6-terra",
+      inputUsdPerMillion: 2,
+      cachedInputUsdPerMillion: 0.2,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 4,
+        cachedInputUsdPerMillion: 0.4,
+        outputUsdPerMillion: 18,
+      },
+      outputUsdPerMillion: 12,
+    },
+    {
+      modelId: "gpt-5.6-luna",
+      inputUsdPerMillion: 0.2,
+      cachedInputUsdPerMillion: 0.02,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 0.4,
+        cachedInputUsdPerMillion: 0.04,
+        outputUsdPerMillion: 1.8,
+      },
+      outputUsdPerMillion: 1.2,
+    },
+    {
+      modelId: "gpt-5.5",
+      inputUsdPerMillion: 5,
+      cachedInputUsdPerMillion: 0.5,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 10,
+        cachedInputUsdPerMillion: 1,
+        outputUsdPerMillion: 45,
+      },
+      outputUsdPerMillion: 30,
+    },
+    {
       modelId: "gpt-5.4",
       aliases: ["gpt-5.4-2026-03-05"],
       inputUsdPerMillion: 2.5,
       cachedInputUsdPerMillion: 0.25,
+      longPrompt: {
+        aboveInputTokens: OPENAI_LONG_PROMPT_TOKENS,
+        inputUsdPerMillion: 5,
+        cachedInputUsdPerMillion: 0.5,
+        outputUsdPerMillion: 22.5,
+      },
       outputUsdPerMillion: 15,
     },
     {
@@ -157,6 +433,35 @@ export interface ModelPricingLineage {
   cachedInputRateUsdPerMillion: number;
 }
 
+/**
+ * Input and output rates that cover a request with up to this many prompt tokens. A budget reserving money before a call
+ * uses this, so a model that charges more for long prompts is never reserved at its short-prompt price.
+ */
+export function resolveLongPromptRates(
+  providerId: string | undefined,
+  model: string | undefined,
+  maxInputTokens: number,
+): { inputUsdPerMillion: number; outputUsdPerMillion: number } | undefined {
+  const normalizedProviderId = normalizeId(providerId);
+  const longPrompt = normalizedProviderId ? findPricing(normalizedProviderId, model)?.longPrompt : undefined;
+  return longPrompt && maxInputTokens > longPrompt.aboveInputTokens ? longPrompt : undefined;
+}
+
+/** The most one prompt token of this request can cost, counting the premium for writing it to a cache. */
+export function resolveHighestInputRate(
+  providerId: string | undefined,
+  model: string | undefined,
+  maxInputTokens: number,
+): number | undefined {
+  const normalizedProviderId = normalizeId(providerId);
+  const pricing = normalizedProviderId ? findPricing(normalizedProviderId, model) : undefined;
+  if (!pricing) return undefined;
+  const { longPrompt } = pricing;
+  const applicable: TokenRates[] =
+    longPrompt && maxInputTokens > longPrompt.aboveInputTokens ? [pricing, longPrompt] : [pricing];
+  return Math.max(...applicable.flatMap((rates) => [rates.inputUsdPerMillion, rates.cacheWriteUsdPerMillion ?? 0]));
+}
+
 /** Frozen, secret-free pricing evidence captured before provider dispatch. */
 export function resolveModelPricingLineage(
   providerId: string | undefined,
@@ -222,19 +527,24 @@ export function estimateUsageCostUsd(input: EstimateUsageCostInput): number | un
     (promptDetails ? readUsageNumber(promptDetails.cached_tokens) : undefined) ??
     (inputDetails ? readUsageNumber(inputDetails.cached_tokens) : undefined) ??
     readUsageNumber(usage.cache_read_input_tokens);
-  const cachedRate = pricing.cachedInputUsdPerMillion ?? pricing.inputUsdPerMillion;
-  if (observedCachedInputTokens === undefined && totalInputTokens > 0 && cachedRate !== pricing.inputUsdPerMillion) {
+  const rates: TokenRates =
+    pricing.longPrompt && totalInputTokens > pricing.longPrompt.aboveInputTokens ? pricing.longPrompt : pricing;
+  const cachedRate = rates.cachedInputUsdPerMillion ?? rates.inputUsdPerMillion;
+  if (observedCachedInputTokens === undefined && totalInputTokens > 0 && cachedRate !== rates.inputUsdPerMillion) {
     return undefined;
   }
   const cachedInputTokens = observedCachedInputTokens ?? 0;
-  if (cachedInputTokens > totalInputTokens) {
+  const cacheWriteTokens =
+    rates.cacheWriteUsdPerMillion === undefined ? 0 : (readUsageNumber(usage.cache_creation_input_tokens) ?? 0);
+  if (cachedInputTokens + cacheWriteTokens > totalInputTokens) {
     return undefined;
   }
-  const billableInputTokens = Math.max(0, totalInputTokens - cachedInputTokens);
+  const billableInputTokens = totalInputTokens - cachedInputTokens - cacheWriteTokens;
   const totalCostUsd =
-    (billableInputTokens * pricing.inputUsdPerMillion +
+    (billableInputTokens * rates.inputUsdPerMillion +
       cachedInputTokens * cachedRate +
-      totalOutputTokens * pricing.outputUsdPerMillion) /
+      cacheWriteTokens * (rates.cacheWriteUsdPerMillion ?? rates.inputUsdPerMillion) +
+      totalOutputTokens * rates.outputUsdPerMillion) /
     1_000_000;
 
   return Number(totalCostUsd.toFixed(8));

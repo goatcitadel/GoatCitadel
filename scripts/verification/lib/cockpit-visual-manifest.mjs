@@ -50,6 +50,7 @@ export const COCKPIT_VISUAL_MANIFEST = [
     ["notes", "/library/notes", "Notes", "/library/files"],
     ["files", "/library/files", "Files"],
     ["artifacts", "/library/artifacts", "Artifacts", "/library/files"],
+    ["prompt-packs", "/library/prompt-packs", "Prompt packs", "/library/agents"],
   ].map(([slug, href, readyText, tabHref = href]) => ({
     slug: `cockpit-library-${slug}`,
     href,

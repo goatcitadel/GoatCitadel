@@ -1,3 +1,5 @@
+import { X } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useEffect, useState } from "react";
 import { openTutorial } from "../../../features/tutorial/handoff";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -78,7 +80,7 @@ export function FirstRunArea() {
       <AreaHeader
         title={TITLE}
         description={DESCRIPTION}
-        actions={<Button onClick={() => go("/settings/models#onboarding")}>Exit setup</Button>}
+        actions={<HeaderAction icon={X} label="Exit setup" onClick={() => go("/settings/models#onboarding")} />}
       />
       {query.isLoading ? <p className="text-sm text-fg-muted">Checking setup state…</p> : null}
       {query.isError ? (

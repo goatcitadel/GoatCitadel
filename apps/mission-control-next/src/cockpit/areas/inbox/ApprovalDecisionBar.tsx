@@ -1,3 +1,5 @@
+import { useDeferredApprovalDecision, type DeferredApprovalDecision } from "./use-deferred-approval-decision";
+import { useActionUnchanged } from "./use-action-unchanged";
 import { useApprovalDecisionFocus } from "./use-approval-decision-focus";
 import { useChatAllowanceControls, type ChatAllowanceChoice } from "./use-chat-allowance-controls";
 import { isPracticeGateway } from "@goatcitadel/mission-control-shared/api/gateway-transport";
@@ -6,7 +8,7 @@ import type { SpecialistEvidence } from "./specialist-approval-evidence";
 import { specialistEvidenceKey } from "./specialist-approval-key";
 import { specialistApprovalCode } from "./load-specialist-approval-code";
 import { useDeferredApprovalCode } from "./use-deferred-approval-code";
-import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { scopeDiffers } from "./installation-settings-approval";
 import {
@@ -97,8 +99,10 @@ interface ApprovalDecisionBarProps {
   keepAttemptPastExpiry?: boolean;
   /** Lets the conversation card open its ordinary danger review without an overlay. */
   inlineDangerReview?: boolean;
-  /** A matching Chat control requested the details or denial before the decision code was loaded. */
-  deferredIntent?: { action: "review" | "deny"; claim: () => boolean };
+  /** Shows that danger review from the start, so approving is one click. A request that changes meanwhile is closed. */
+  dangerReviewShown?: boolean;
+  /** A decision clicked on Chat's light card before this code was loaded. */
+  deferredIntent?: DeferredApprovalDecision;
   /** The conversation refreshed an MCP action after a stale decision. */
   reviewAgain?: boolean;
   /** Wording for the one-click approve button, when the action has its own ("Run it"). */
@@ -132,7 +136,6 @@ export function ApprovalDecisionBar(props: ApprovalDecisionBarProps) {
   const { activeWorkspaceId } = useUiPreferences();
   const scope = activeWorkspaceId ?? "default";
   const access = useProjectAccess(scope);
-  const detached = props.workspaceId === null;
   return (
     <ApprovalDecisionReview
       key={canonicalJsonString([
@@ -145,10 +148,11 @@ export function ApprovalDecisionBar(props: ApprovalDecisionBarProps) {
         props.specialistEvidence ? specialistEvidenceKey(props.specialistEvidence) : undefined,
       ])}
       {...props}
+      dangerReviewShown={useActionUnchanged(props.approval) && props.dangerReviewShown}
       // A detached approval is shown in the active workspace: the scope check below then follows only the session,
       // and the review remounts (by its key) when the active workspace changes.
       workspaceId={props.workspaceId ?? scope}
-      detached={detached}
+      detached={props.workspaceId === null}
       activeWorkspaceId={scope}
     />
   );
@@ -178,6 +182,7 @@ function ApprovalDecisionReview({
   labelledBy,
   keepAttemptPastExpiry = false,
   inlineDangerReview = false,
+  dangerReviewShown = false,
   deferredIntent,
   reviewAgain = false,
   approveLabel,
@@ -353,10 +358,7 @@ function ApprovalDecisionReview({
     }
   }
 
-  const deliverDeferredDecision = useEffectEvent((intent: typeof deferredIntent) => {
-    if (intent?.action === "deny" && intent.claim()) void decide("reject");
-  });
-  useLayoutEffect(() => deliverDeferredDecision(deferredIntent), [deferredIntent]);
+  useDeferredApprovalDecision(deferredIntent, hasPreview, (decision) => void decide(decision));
   const allowance = useChatAllowanceControls(
     offerTemporaryGrant,
     offerRepeatGrant,
@@ -456,7 +458,7 @@ function ApprovalDecisionReview({
             pending={Boolean(attempt) || (specializedReview && !specialistReady)}
             reviewedInPlace={reviewedInPlace}
             inlineDangerReview={reviewInCard}
-            initiallyOpen={deferredIntent?.action === "review"}
+            reviewShown={dangerReviewShown}
             reviewLabel={reviewAgain ? "Review again" : undefined}
             approveLabel={approveLabel}
             approveDanger={approveDanger}

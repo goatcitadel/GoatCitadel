@@ -97,6 +97,7 @@ test("native manifest covers cockpit destinations and binds fixture, theme and e
       "cockpit-library-notes",
       "cockpit-library-files",
       "cockpit-library-artifacts",
+      "cockpit-library-prompt-packs",
       "cockpit-system-health",
       "cockpit-system-spend",
       "cockpit-system-quality",
@@ -141,8 +142,8 @@ test("native manifest covers cockpit destinations and binds fixture, theme and e
   assert.equal(gallery.href, "/__gallery");
   assert.equal(gallery.readySelector, '[data-cockpit-gallery="true"]');
   assert.equal(gallery.readyText, "Cockpit components");
-  assert.equal(COCKPIT_VISUAL_MANIFEST.length * RELEASE_SURFACE_VARIANTS.length, 232);
-  assert.equal(NEXT_VISUAL_REGRESSION_MANIFEST.length * RELEASE_SURFACE_VARIANTS.length, 656);
+  assert.equal(COCKPIT_VISUAL_MANIFEST.length * RELEASE_SURFACE_VARIANTS.length, 240);
+  assert.equal(NEXT_VISUAL_REGRESSION_MANIFEST.length * RELEASE_SURFACE_VARIANTS.length, 664);
 });
 
 test("the Code Mode card captures bind each state to its seeded session and pinned readiness", () => {

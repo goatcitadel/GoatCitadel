@@ -21,12 +21,15 @@ export function ApprovalReviewSummaryContent({
   workspaceId,
   offersAllowance = false,
   showExpiry = true,
+  showChanges = false,
 }: {
   approval: ApprovalRequest;
   evidence: ApprovalEvidenceModel | null;
   workspaceId: string;
   offersAllowance?: boolean;
   showExpiry?: boolean;
+  /** Unfolds every recorded change, where approving is one click below this summary. */
+  showChanges?: boolean;
 }) {
   const { activeCitadelId } = useUiPreferences();
   const workspaceName = useWorkspaceNameLookup(activeCitadelId);
@@ -149,10 +152,12 @@ export function ApprovalReviewSummaryContent({
         .map((change) => (
           <details
             key={change.label + change.content}
-            open={/^(Memory content|Requested memory|Knowledge |Message: |Code to run$)/.test(change.label)}
+            open={
+              showChanges || /^(Memory content|Requested memory|Knowledge |Message: |Code to run$)/.test(change.label)
+            }
           >
             <summary>{change.label}</summary>
-            <pre className="min-w-0 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-sunken p-2">
+            <pre className="max-h-72 min-w-0 max-w-full overflow-auto whitespace-pre-wrap break-words rounded-md bg-sunken p-2">
               {change.content}
             </pre>
           </details>

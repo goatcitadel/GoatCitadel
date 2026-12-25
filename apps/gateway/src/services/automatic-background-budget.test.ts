@@ -3,6 +3,7 @@ import type { ModelUsageEventRecord } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { AutomaticBackgroundBudget, estimateAutomaticDispatchUsd } from "./automatic-background-budget.js";
 import type { LlmDispatchGuard, LlmDispatchGuardInput } from "./llm-dispatch-guard.js";
+import { resolveModelPricingLineage } from "./llm-pricing.js";
 
 function dispatch(usageEventId: string): LlmDispatchGuardInput {
   return {
@@ -73,6 +74,8 @@ function fixture() {
       };
       await budget.run(operation, authorize);
     },
+    record: (record: Partial<ModelUsageEventRecord> & { eventId: string }) =>
+      records.set(record.eventId, record as ModelUsageEventRecord),
     settle: (eventId: string, costUsd: number) =>
       records.set(eventId, {
         eventId,
@@ -82,6 +85,110 @@ function fixture() {
       } as ModelUsageEventRecord),
   };
 }
+
+function subscriptionDispatch(usageEventId: string, route: Partial<LlmDispatchGuardInput["route"]> = {}) {
+  const base = dispatch(usageEventId);
+  return {
+    ...base,
+    // ChatGPT sign-in rejects an output limit, so none is ever sent.
+    effectiveOutputTokenCap: undefined,
+    route: {
+      ...base.route,
+      providerId: "openai-codex",
+      modelId: "gpt-6-sol",
+      credential: { credentialType: "oauth", credentialSource: "oauth", usagePool: "subscription" },
+      pricing: undefined,
+      ...route,
+    },
+  } satisfies LlmDispatchGuardInput;
+}
+const apiPrice = resolveModelPricingLineage("openai", "gpt-6-sol")!;
+const atApiPrice = (inputTokens: number, outputTokens: number) =>
+  (inputTokens * apiPrice.inputRateUsdPerMillion + outputTokens * apiPrice.outputRateUsdPerMillion) / 1_000_000;
+
+describe("subscription calls in the automatic allowance", () => {
+  const run = async (f: ReturnType<typeof fixture>, input: LlmDispatchGuardInput, after?: () => void) => {
+    const operation = async () => {
+      await f.guardFor(operation)(input);
+      after?.();
+    };
+    await f.budget.run(operation, undefined, undefined, { meterSubscriptions: true });
+  };
+
+  it("reserves at the matching API price, then keeps only what the tokens used are worth", async () => {
+    const f = fixture();
+    await run(f, subscriptionDispatch("held"));
+    expect((await f.budget.snapshot()).reservedUsd).toBeCloseTo(atApiPrice(12_000, 3_000), 10);
+    f.record({
+      eventId: "held",
+      transportStatus: "accepted",
+      terminalOutcome: "succeeded",
+      usagePool: "subscription",
+      effectiveProviderId: "openai-codex",
+      dispatchedModelId: "gpt-6-sol",
+      inputTokens: 2_000,
+      outputTokens: 300,
+    });
+    const settled = await f.budget.snapshot();
+    expect(settled).toMatchObject({ reservedUsd: 0, pendingCount: 0 });
+    expect(settled.spentUsd).toBeCloseTo(atApiPrice(2_000, 300), 10);
+  });
+
+  it.each([
+    ["failed_before_usage", "claude_cli_usage_limited", 0],
+    ["failed_before_usage", "claude_cli_logged_out", 0],
+    ["failed_before_usage", "provider_http_429", 0],
+    ["failed_before_usage", "provider_http_500", 1],
+    ["failed_before_usage", "claude_cli_timeout", 1],
+    ["failed_before_usage", "claude_cli_failed", 1],
+    ["failed_before_usage", undefined, 1],
+    ["cancelled", "cancelled", 1],
+  ] as const)(
+    "after a %s call (%s), still holds %i reservation(s)",
+    async (terminalOutcome, errorCode, pendingCount) => {
+      const f = fixture();
+      await run(f, subscriptionDispatch("ended"));
+      f.record({
+        eventId: "ended",
+        transportStatus: "accepted",
+        terminalOutcome,
+        errorCode,
+        usagePool: "subscription",
+      });
+      expect(await f.budget.snapshot()).toMatchObject({ pendingCount, spentUsd: 0 });
+    },
+  );
+
+  it("stops at the daily allowance", async () => {
+    const f = fixture();
+    const calls = Array.from({ length: 40 }, (_, index) => run(f, subscriptionDispatch(`call-${index}`)));
+    const results = await Promise.allSettled(calls);
+    expect(results).toContainEqual({
+      status: "rejected",
+      reason: expect.objectContaining({ reason: "background_budget_exhausted" }),
+    });
+    expect((await f.budget.snapshot()).reservedUsd).toBeLessThanOrEqual(0.25);
+  });
+
+  it("keeps refusing subscriptions for work that did not ask to meter them", async () => {
+    const f = fixture();
+    const operation = async () => {
+      await f.guardFor(operation)(subscriptionDispatch("heartbeat"));
+    };
+    await expect(f.budget.run(operation)).rejects.toMatchObject({ reason: "pricing_unavailable" });
+  });
+
+  it("refuses a subscription model with no listed API price, and an API key borrowing the price", async () => {
+    const f = fixture();
+    await expect(run(f, subscriptionDispatch("unlisted", { modelId: "unlisted" }))).rejects.toMatchObject({
+      reason: "pricing_unavailable",
+    });
+    const apiKey = { credentialType: "api_key", credentialSource: "env", usagePool: "standard" } as const;
+    await expect(run(f, subscriptionDispatch("api-key", { credential: apiKey }))).rejects.toMatchObject({
+      reason: "pricing_unavailable",
+    });
+  });
+});
 
 describe("automatic background dispatch budget", () => {
   it("reserves only automatic spend against its cap even after foreground usage", async () => {
@@ -191,6 +298,41 @@ describe("automatic background dispatch budget", () => {
     ).rejects.toThrow("priced model");
     expect(refusals).toEqual(["pricing_unavailable"]);
     expect(work).not.toHaveBeenCalled();
+  });
+
+  it("reserves at the long-prompt price when the prompt may pass the model's limit", () => {
+    const base = dispatch("long-prompt");
+    const estimate = (requestInputBytes: number) =>
+      estimateAutomaticDispatchUsd({
+        ...base,
+        requestInputBytes,
+        route: {
+          ...base.route,
+          providerId: "anthropic",
+          modelId: "claude-haiku-5-5",
+          configuredContextWindowTokens: 1_000_000,
+          pricing: { inputRateUsdPerMillion: 0.1, outputRateUsdPerMillion: 0.5 },
+        },
+      });
+    // Every prompt token may be written to the cache, which costs more than reading it in.
+    expect(estimate(98_976)).toBeCloseTo((100_000 * 0.125 + 1000 * 0.5) / 1_000_000, 10);
+    expect(estimate(198_976)).toBeCloseTo((200_000 * 0.625 + 1000 * 2.5) / 1_000_000, 10);
+  });
+
+  it("reserves enough for a prompt written entirely to Claude's cache", () => {
+    const base = dispatch("cache-write");
+    const reserved = estimateAutomaticDispatchUsd({
+      ...base,
+      requestInputBytes: 98_976,
+      route: {
+        ...base.route,
+        providerId: "anthropic",
+        modelId: "claude-sonnet-5-5",
+        configuredContextWindowTokens: 1_000_000,
+        pricing: { inputRateUsdPerMillion: 2, outputRateUsdPerMillion: 10 },
+      },
+    });
+    expect(reserved).toBeCloseTo((100_000 * 2.5 + 1000 * 10) / 1_000_000, 10);
   });
 
   it("keeps the refusal as the reported error and reports a failed record as a diagnostic", async () => {

@@ -1,3 +1,5 @@
+import { switchToClassicView } from "./classic-owner-navigation.mjs";
+import { requestCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -84,7 +86,9 @@ export async function runCockpitPermissionManagementProof({ context, browser, st
             window.localStorage.setItem("goatcitadel.ui.shell.v1", "cockpit");
             window.localStorage.setItem("goatcitadel.ui.theme.v1", value);
           }, theme);
-          await installMissionControlNextBrowserState(browserContext, workspaceId, citadelId);
+          await installMissionControlNextBrowserState(browserContext, workspaceId, citadelId, {
+            showTechnicalDetails: true,
+          });
           page = await browserContext.newPage();
           page.on("request", (request) => {
             if (request.isNavigationRequest() && request.frame() === page.mainFrame()) navigations++;
@@ -262,7 +266,7 @@ export async function runCockpitPermissionManagementProof({ context, browser, st
           const reason = `Disposable verification override ${suffix}`;
           // Duration is a whole-minute select (1, 5, 10, 15, 30, 60); the default stays 600 s = 10 minutes.
           assert.equal(await overrides.getByLabel("Override duration", { exact: true }).inputValue(), "600");
-          await overrides.getByLabel("Override reason", { exact: true }).fill(reason);
+          await overrides.getByRole("textbox", { name: "Override reason", exact: true }).fill(reason);
           await overrides.getByRole("checkbox", { name: /I understand this grants broad local tool access/ }).check();
           await overrides.getByRole("button", { name: "Review temporary override", exact: true }).click();
           await review(overrides).waitFor();
@@ -332,12 +336,11 @@ export async function runCockpitPermissionManagementProof({ context, browser, st
             workspaceId,
           });
           await page.unroute(`**${profilePath}/${current.profileId}`, loseReply);
-          const nav = page.getByRole("navigation", { name: "Settings pages", exact: true });
-          await nav.getByRole("link", { name: "General", exact: true }).click();
+          await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
           const keep = page.getByRole("button", { name: "Keep draft and close", exact: true });
           if (await keep.isVisible()) await keep.click();
-          await nav.getByRole("link", { name: "Safety", exact: true }).click();
-          await page.getByRole("tab", { name: "Permissions", exact: true }).click();
+          await requestCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
+          await settingsSection(page, "Permissions").click();
           // Refresh may reveal the committed rename, but must not release uncertainty.
           const refreshWrites = writes.length;
           const profilesRefreshed = page.waitForResponse(
@@ -349,6 +352,7 @@ export async function runCockpitPermissionManagementProof({ context, browser, st
           await fullPanel.getByRole("button", { name: "Refresh permission profiles", exact: true }).click();
           assert.ok((await profilesRefreshed).ok());
           assert.equal(writes.length, refreshWrites, "Refreshing an uncertain profile retried its mutation.");
+          await openPermissionAdvanced(fullPanel);
           await panel.getByRole("button", { name: `Edit ${unknownLabel}`, exact: true }).click();
           assert.equal(await panel.getByLabel("Profile name", { exact: true }).inputValue(), unknownLabel);
           assert.equal(
@@ -366,7 +370,7 @@ export async function runCockpitPermissionManagementProof({ context, browser, st
             window.__permissionProofRealm = {};
             window.__permissionProofRoot = document.getElementById("root");
           });
-          await page.getByRole("link", { name: "Open classic permission settings", exact: true }).click();
+          await switchToClassicView(page, variant);
           if (await keep.isVisible()) await keep.click();
           await page.waitForSelector('html[data-shell="classic"] .mc-next-shell .mc-next-topbar', { timeout: 30_000 });
           await page
