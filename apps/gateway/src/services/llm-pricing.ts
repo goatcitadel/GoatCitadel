@@ -491,7 +491,8 @@ export function resolveModelPricingLineage(
 
 /**
  * What a finished call costs at the provider's list price, for a call with no recorded cost. Without a known cached
- * share the whole prompt counts at the full input price, so this can be more than the real bill, never less.
+ * share the whole prompt counts at the full input price, so this can be more than the real bill. Tokens written to a cache count at the input
+ * price, because a saved call does not say how many there were; where writing costs more, this can be a little less.
  */
 export function estimateListPriceUsd(input: {
   providerId: string | undefined;

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { ChatCompletionRequest, ChatCompletionResponse, ToolInvokeResult } from "@goatcitadel/contracts";
+import { goalStepMessageId } from "./chat-goal-run-messages.js";
 import { ChatTurnAgentRunner, type ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { createMockStorage, createToolCatalog } from "./chat-turn-agent-runner-test-fixtures.js";
 
@@ -31,7 +32,7 @@ const reply = (message: object): ChatCompletionResponse =>
   }) as ChatCompletionResponse;
 
 /** `searches` new results, then the answer. A request without tools is the closing answer. */
-function harness(searches: number, readGoalUseLeftUsd?: () => Promise<number | undefined>) {
+function harness(searches: number, readGoalUseLeftUsd?: () => Promise<number | undefined>, extra = "") {
   let calls = 0;
   const createChatCompletion = vi.fn(async (request: ChatCompletionRequest) => {
     if ((request.tools?.length ?? 0) === 0) return reply({ content: "Here is what the notes I reached say." });
@@ -43,7 +44,7 @@ function harness(searches: number, readGoalUseLeftUsd?: () => Promise<number | u
   let invoked = 0;
   const invokeTool = vi.fn(async (): Promise<ToolInvokeResult> => {
     invoked += 1;
-    const results = [{ title: `Note ${invoked}`, snippet: `Finding number ${invoked}.` }];
+    const results = [{ title: `Note ${invoked}`, snippet: `Finding number ${invoked}.${extra}` }];
     return { outcome: "executed", policyReason: "allowed", auditEventId: `audit-${invoked}`, result: { results } };
   });
   const storage = createMockStorage();
@@ -62,6 +63,11 @@ function harness(searches: number, readGoalUseLeftUsd?: () => Promise<number | u
     createChatCompletion: createChatCompletion as never,
     invokeTool,
     inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
+    persistToolArtifact: async ({ content }) => ({
+      artifactId: randomUUID(),
+      storageRelPath: "tool-artifacts/x.json",
+      byteLength: content.length,
+    }),
     ...(readGoalUseLeftUsd ? { readGoalUseLeftUsd } : {}),
   });
   const withTools = () => createChatCompletion.mock.calls.filter(([request]) => (request.tools?.length ?? 0) > 0);
@@ -138,6 +144,18 @@ describe("a goal's own limit inside a reply", () => {
     );
     expect(result).toContain("failed");
     expect(invokeTool).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a comparable key for long results in a goal's reply only", async () => {
+    const run = async (goal: boolean) => {
+      const { runner, storage } = harness(1, undefined, "x".repeat(20_000));
+      const input = turnInput();
+      await runner.run(goal ? { ...input, userMessageId: goalStepMessageId(input.turnId) } : input);
+      return storage.chatToolRuns.listByTurn(input.turnId)[0]?.result;
+    };
+    expect(await run(true)).toMatchObject({ storedAsArtifact: true, goalComparisonKey: expect.any(String) });
+    expect(await run(false)).toMatchObject({ storedAsArtifact: true });
+    expect(await run(false)).not.toHaveProperty("goalComparisonKey");
   });
 
   it("leaves local coding replies alone", async () => {

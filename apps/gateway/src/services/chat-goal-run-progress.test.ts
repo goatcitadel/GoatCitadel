@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
+import { SUBAGENT_FANOUT_TOOL_NAME } from "@goatcitadel/policy-engine";
 import type { StoredChatGoalRun } from "@goatcitadel/storage";
 import { goalStepMessageId } from "./chat-goal-run-messages.js";
-import { broughtSomethingNew, readReplyProgress, type GoalProgressStorage } from "./chat-goal-run-progress.js";
+import {
+  broughtSomethingNew,
+  readReplyProgress,
+  withGoalComparisonKey,
+  type GoalProgressStorage,
+} from "./chat-goal-run-progress.js";
 
 const toolRun = (overrides: Partial<ChatToolRunRecord>) =>
   ({ toolName: "shell.exec", status: "executed", args: {}, result: { ok: true }, ...overrides }) as ChatToolRunRecord;
@@ -23,6 +29,54 @@ describe("whether a reply brought something new", () => {
     expect(broughtSomethingNew([], [])).toBe(false);
     expect(broughtSomethingNew([shell(11, "x")], [])).toBe(false);
     expect(broughtSomethingNew([], [{ ...shell(11, "x"), status: "failed" }])).toBe(false);
+  });
+
+  /** A long result is kept as a file: what is left in the record names that file and differs on every run. */
+  const stored = (pid: number, stdout: string) =>
+    toolRun({
+      args: { command: "pnpm test" },
+      result: withGoalComparisonKey(
+        { pid, exitCode: 1, stdout },
+        {
+          storedAsArtifact: true,
+          artifactId: `a-${pid}`,
+          artifactPath: `${pid}.json`,
+          snippet: `{"pid":${pid}`,
+          exitCode: 1,
+        },
+      ),
+    });
+
+  it("recognises the same long output again, and a long output that differs only at its end", () => {
+    const long = "ok\n".repeat(20_000);
+    expect(broughtSomethingNew([stored(11, `${long}3 failed in 4.2s`)], [stored(12, `${long}3 failed in 5.0s`)])).toBe(
+      false,
+    );
+    expect(broughtSomethingNew([stored(11, `${long}3 failed`)], [stored(12, `${long}2 failed`)])).toBe(true);
+  });
+
+  it("does not count reading the same stored output back as new", () => {
+    const read = (id: string, pid: number) =>
+      toolRun({
+        toolName: "tool_artifact.read",
+        args: { artifactId: id },
+        result: { artifactId: id, content: `{ "pid": ${pid}, "stdout": "3 failed" }` },
+      });
+    expect(broughtSomethingNew([read("a-1", 11)], [read("a-2", 12)])).toBe(false);
+  });
+
+  it("counts what helpers found, not that they were started again or failed", () => {
+    const helpers = (id: string, status: string, output?: string) =>
+      toolRun({
+        toolName: SUBAGENT_FANOUT_TOOL_NAME,
+        args: { subtasks: [{ objective: "Look" }] },
+        result: { fanoutInvocationId: id, results: [{ index: 0, status, output, childSessionId: `chat-${id}` }] },
+      });
+    expect(broughtSomethingNew([], [helpers("1", "failed")])).toBe(false);
+    expect(broughtSomethingNew([], [helpers("1", "completed", "Found A")])).toBe(true);
+    expect(broughtSomethingNew([helpers("1", "completed", "Found A")], [helpers("2", "completed", "Found A")])).toBe(
+      false,
+    );
   });
 
   it("evens out times deep inside a result, and leaves the records as they were", () => {

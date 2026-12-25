@@ -52,7 +52,7 @@ export async function readGoalUseLeftUsd(
   if (!isGoalStepTurn(turnId, userMessageId)) return undefined;
   const run = await storage.chatGoalRuns.get(sessionId);
   if (run?.costLimitUsd === undefined || run.stepTurnId !== turnId) return undefined;
-  return run.costLimitUsd - run.costUsd - (await readTurnUseUsd(storage, sessionId, turnId));
+  return run.costLimitUsd - run.costUsd - (await readGoalReplyUseUsd(storage, sessionId, turnId));
 }
 
 async function sumModelCalls(storage: GoalUseStorage, query: { sessionId: string; turnId?: string }): Promise<number> {

@@ -430,6 +430,8 @@ import {
   TURN_FINAL_ANSWER_RESERVE_MS,
   type TurnCeiling,
 } from "./chat-turn-progress-clock.js";
+import { isGoalStepTurn } from "./chat-goal-run-messages.js";
+import { withGoalComparisonKey } from "./chat-goal-run-progress.js";
 import { buildTurnWorkDigest } from "./chat-turn-work-digest.js";
 import {
   buildPromptContextBudgetReceipt,
@@ -9739,7 +9741,7 @@ export class ChatTurnAgentRunner {
       ...(input.turnInput.canonicalWriteFence ? { canonicalWriteFence: input.turnInput.canonicalWriteFence } : {}),
     });
     await this.runCanonicalWrite(input.turnInput, () => undefined);
-    return compactToolResultForTurn(input.result, {
+    const shortened = compactToolResultForTurn(input.result, {
       artifactId: persisted.artifactId,
       storageRelPath: persisted.storageRelPath,
       byteLength: persisted.byteLength,
@@ -9749,6 +9751,9 @@ export class ChatTurnAgentRunner {
       virtualized: content.virtualized,
       compactMode: content.compactMode,
     });
+    return isGoalStepTurn(input.turnId, input.turnInput.userMessageId)
+      ? withGoalComparisonKey(input.result, shortened)
+      : shortened;
   }
 
   private async finalizeBrowserToolCall(input: {

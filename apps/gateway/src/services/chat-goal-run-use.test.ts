@@ -121,6 +121,18 @@ describe("what is left of a goal's limit", () => {
     expect(await readGoalUseLeftUsd(t.storage, reply)).toBeCloseTo(1.5);
   });
 
+  it("takes off what the helpers of this reply used", async () => {
+    const { storage } = storageWith({
+      "chat-1/turn-1": [[event({ costUsd: 0.5 })]],
+      "helper-1": [[event({ costUsd: 3.5 })]],
+    });
+    const goal = { costLimitUsd: 3, costUsd: 0, stepTurnId: "turn-1" };
+    const withGoal = { ...storage, chatGoalRuns: { get: async () => goal } };
+    expect(
+      await readGoalUseLeftUsd(withGoal as unknown as Parameters<typeof readGoalUseLeftUsd>[0], reply),
+    ).toBeCloseTo(-1);
+  });
+
   it.each([
     ["the goal has no limit", { costUsd: 1, stepTurnId: "turn-1" }],
     ["the goal moved on to another reply", { costLimitUsd: 3, costUsd: 1, stepTurnId: "turn-2" }],

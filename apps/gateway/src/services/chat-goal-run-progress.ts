@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
-import { listReadOnlyBuiltinToolNames } from "@goatcitadel/policy-engine";
+import { listReadOnlyBuiltinToolNames, SUBAGENT_FANOUT_TOOL_NAME } from "@goatcitadel/policy-engine";
 import type { AsyncStorage, StoredChatGoalRun } from "@goatcitadel/storage";
 import { evenOutTimes, isGoalStepTurn } from "./chat-goal-run-messages.js";
 import { listNewToolResults } from "./chat-tool-loop.js";
@@ -42,11 +43,46 @@ export async function readReplyProgress(
   );
 }
 
+/**
+ * A long result is kept as a file, and what is left of it in the record names that file. This adds one key for the
+ * whole result, so the same output can be recognised in a later reply.
+ */
+export function withGoalComparisonKey(
+  full: Record<string, unknown>,
+  shortened: Record<string, unknown>,
+): Record<string, unknown> {
+  const { pid: _pid, query: _query, namespace: _namespace, ...content } = full;
+  const goalComparisonKey = createHash("sha256")
+    .update(JSON.stringify(evenOutStrings(content)))
+    .digest("hex");
+  return { ...shortened, goalComparisonKey };
+}
+
 function withoutPerRunDetails(run: ChatToolRunRecord): ChatToolRunRecord {
   if (!run.result) return run;
-  const { pid: _pid, ...result } = run.result;
-  return { ...run, result: evenOutStrings(result) as ChatToolRunRecord["result"] };
+  if (run.toolName === "tool_artifact.read") return readBack(run, run.result);
+  if (run.toolName === SUBAGENT_FANOUT_TOOL_NAME) return helperFindings(run, run.result);
+  const { pid: _pid, goalComparisonKey, ...result } = run.result;
+  return { ...run, result: goalComparisonKey ? { goalComparisonKey } : asResult(evenOutStrings(result)) };
 }
+
+/** Every stored copy of the same output has its own ID, and names the process that printed it. */
+function readBack(run: ChatToolRunRecord, result: Record<string, unknown>): ChatToolRunRecord {
+  const { artifactId: _artifactId, ...args } = run.args ?? {};
+  const content = typeof result.content === "string" ? result.content.replace(/"pid":\s*\d+/gu, "") : result.content;
+  return { ...run, args, result: asResult(evenOutStrings({ sourceToolName: result.sourceToolName, content })) };
+}
+
+/** What finished helpers reported. Their IDs are new every time, and helpers that did not finish found nothing. */
+function helperFindings(run: ChatToolRunRecord, result: Record<string, unknown>): ChatToolRunRecord {
+  const helpers = Array.isArray(result.results) ? (result.results as Record<string, unknown>[]) : [];
+  const findings = helpers
+    .filter(({ status }) => status === "completed")
+    .map(({ output, summary }) => evenOutStrings({ output, summary }));
+  return { ...run, args: {}, result: findings.length > 0 ? { findings } : {} };
+}
+
+const asResult = (value: unknown) => value as ChatToolRunRecord["result"];
 
 function evenOutStrings(value: unknown): unknown {
   if (typeof value === "string") return evenOutTimes(value);
