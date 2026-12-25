@@ -27,6 +27,10 @@ on:
 permissions:
   contents: read
 
+# Chromium adds this while it starts, which can crash it (signal 11) on Ubuntu 24.04. Already set, nothing changes.
+env:
+  FC_FONTATIONS: "1"
+
 jobs:
   required-lanes:
     if: >-
