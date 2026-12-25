@@ -11,6 +11,7 @@ let ready: boolean;
 let release: (() => void) | undefined;
 const helper = { speak: vi.fn(async () => WAV), warm: vi.fn(), stop: vi.fn(async () => undefined) };
 const installFiles = vi.fn();
+const filesReady = vi.fn();
 const report = vi.fn();
 let clock: number;
 let runtime: KokoroRuntime;
@@ -41,6 +42,7 @@ beforeEach(async () => {
   vi.clearAllMocks();
   helper.speak.mockImplementation(async () => WAV);
   installFiles.mockImplementation(heldInstall);
+  filesReady.mockImplementation(async () => ready);
   ready = false;
   release = undefined;
   clock = 0;
@@ -48,7 +50,7 @@ beforeEach(async () => {
     report,
     helper,
     installFiles,
-    filesReady: async () => ready,
+    filesReady,
     supported: () => true,
     now: () => clock,
   });
@@ -135,11 +137,52 @@ describe("installing and choosing", () => {
     const locked = () =>
       vi.spyOn(fs, "readFile").mockRejectedValueOnce(Object.assign(new Error("locked"), { code: "EBUSY" }));
     locked();
-    await expect(runtime.status()).rejects.toThrow("locked");
+    // The reason is for the log: a file's own error names its folder.
+    await expect(runtime.status()).rejects.toMatchObject({
+      message: "The voice settings can't be read right now. Try again.",
+      cause: { code: "EBUSY" },
+    });
     locked();
-    await expect(runtime.install("bf_emma")).rejects.toThrow("locked");
+    await expect(runtime.install("bf_emma")).rejects.toThrow("can't be read");
     expect(installFiles).toHaveBeenCalledOnce();
     expect(await runtime.status()).toMatchObject({ state: "installed", inUse: true, voiceId: "af_heart" });
+    await runtime.chooseVoice("bf_emma");
+    expect((await runtime.status()).voiceId).toBe("bf_emma");
+  });
+
+  it("goes by the last choice when two come at once", async () => {
+    await installed();
+    await Promise.all([runtime.chooseVoice("bf_emma"), runtime.chooseVoice(null)]);
+    expect((await runtime.status()).inUse).toBe(false);
+    await Promise.all([runtime.chooseVoice(null), runtime.chooseVoice("bf_emma")]);
+    expect(await runtime.status()).toMatchObject({ inUse: true, voiceId: "bf_emma" });
+  });
+
+  it("downloads after all when asked to while Cancel is clearing up", async () => {
+    await runtime.install("af_heart");
+    const cancelled = runtime.cancelInstall();
+    await runtime.install("bf_emma");
+    await cancelled;
+    expect(installFiles).toHaveBeenCalledTimes(2);
+    release?.();
+    await finished();
+    expect(await runtime.status()).toMatchObject({ state: "installed", inUse: true, voiceId: "bf_emma" });
+  });
+
+  it("doesn't call files damaged when their download ends while they are looked at", async () => {
+    await installed("bf_emma");
+    ready = false;
+    await runtime.install("bf_emma");
+    let answer!: (whole: boolean) => void;
+    filesReady.mockClear();
+    filesReady.mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)));
+    const looking = runtime.status();
+    await vi.waitFor(() => expect(filesReady).toHaveBeenCalled());
+    release?.();
+    await finished();
+    answer(false);
+    expect((await looking).state).toBe("downloading");
+    expect((await runtime.status()).state).toBe("installed");
   });
 
   it("stops the download on Cancel without calling it a failure", async () => {

@@ -170,7 +170,6 @@ export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       return reply.send(await fastify.services.voice.getVoiceTtsStatus());
     } catch (error) {
-      // The error names the settings file.
       request.log.warn({ err: error }, "reading the spoken-reply voice failed");
       return reply.code(503).send({ error: "The voice's status couldn't be read. Try again." });
     }

@@ -274,6 +274,16 @@ it("saves every voice picked while the download is still starting", async () => 
   expect(checked()).toBe("am_michael");
 });
 
+it("shows what the Gateway did when only its answer got lost", async () => {
+  await show(status());
+  const started = hold(api.installKokoroVoice);
+  await press("Download and use Heart");
+  api.fetchVoiceTtsStatus.mockResolvedValue(downloading("af_heart"));
+  await started(new Error("connection lost"));
+  await vi.waitFor(() => expect(text()).toContain("Heart is used once it is ready."));
+  expect(button("Cancel download")).toBeDefined();
+});
+
 it("keeps the last voice picked when the download then can't start", async () => {
   await show(status());
   const started = hold(api.installKokoroVoice);

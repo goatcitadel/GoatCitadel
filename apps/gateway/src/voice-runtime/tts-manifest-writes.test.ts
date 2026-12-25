@@ -54,7 +54,7 @@ it("changes nothing when the saved voices can't be read", async () => {
   await updateManagedTtsManifest((current) => ({ ...current, selectedVoiceId: "lj" }));
   const locked = Object.assign(new Error("locked"), { code: "EBUSY" });
   vi.spyOn(fs, "readFile").mockRejectedValueOnce(locked);
-  await expect(updateManagedTtsManifest((current) => ({ ...current, kokoro }))).rejects.toThrow("locked");
+  await expect(updateManagedTtsManifest((current) => ({ ...current, kokoro }))).rejects.toThrow("can't be read");
   expect((await readManagedTtsManifest())?.selectedVoiceId).toBe("lj");
 });
 

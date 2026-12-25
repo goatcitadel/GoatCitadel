@@ -26,8 +26,9 @@ export function useSpokenVoiceStatus() {
 }
 
 /**
- * Reads the status again once a change is made, and only then calls the change done. The change's own answer, or a read
- * already under way, could be older than what another change has saved since.
+ * Reads the status again after a change, and only then calls the change done or failed. The change's own answer, or a
+ * read already under way, could be older than what another change has saved since. And a change whose answer got lost
+ * may have been made all the same.
  */
 function useReadAgain() {
   const client = useQueryClient();
@@ -36,7 +37,7 @@ function useReadAgain() {
 
 /** Installs the basic voice. An install keeps running when the operator leaves this page, and still shows on return. */
 export function useBasicVoiceInstall() {
-  const install = useMutation({ mutationKey: INSTALL_KEY, mutationFn: installVoiceTts, onSuccess: useReadAgain() });
+  const install = useMutation({ mutationKey: INSTALL_KEY, mutationFn: installVoiceTts, onSettled: useReadAgain() });
   const installing = useIsMutating({ mutationKey: INSTALL_KEY }) > 0;
   const last = useMutationState({ filters: { mutationKey: INSTALL_KEY }, select: (m) => m.state.status }).at(-1);
   return {
@@ -67,7 +68,7 @@ export function useKokoroChoice(kokoro: VoiceKokoroStatus | undefined) {
       if (next.kind === "cancel") return cancelKokoroInstall();
       return chooseSpokenReplyVoice(next.voiceId);
     },
-    onSuccess: useReadAgain(),
+    onSettled: useReadAgain(),
   });
   const pending = useMutationState({
     filters: { mutationKey: CHANGE_KEY, status: "pending" },

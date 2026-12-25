@@ -61,6 +61,8 @@ export class KokoroRuntime {
   private readonly supported: () => boolean;
   private readonly now: () => number;
   private running: RunningInstall | undefined;
+  /** The change asked for last, done or not. */
+  private lastChange: Promise<unknown> = Promise.resolve();
   /** The voice whose download failed, until the next try. */
   private failedVoiceId: string | undefined;
   private couldNotSpeak = false;
@@ -78,10 +80,11 @@ export class KokoroRuntime {
 
   /** Rejects when the saved choice can't be read, because that doesn't mean there is none. */
   public async status(): Promise<VoiceKokoroStatus> {
+    // Looked at first: a download that ends meanwhile still counts as running, instead of its files as missing.
+    const running = this.running;
     const supported = this.supported();
     const saved = await this.readSaved();
     const ready = saved !== undefined && (await this.filesReady());
-    const running = this.running;
     const wanted = running?.choice.inUse ? running.choice.voiceId : undefined;
     const voiceId = running ? wanted : (this.failedVoiceId ?? saved?.voiceId);
     return {
@@ -102,20 +105,22 @@ export class KokoroRuntime {
     this.requireKnownVoice(voiceId);
     if (!this.supported()) throw new KokoroVoiceError("Kokoro isn't available on this computer.", 409);
     const choice: VoiceChoice = { voiceId, inUse: true };
-    if (!this.running && (await this.status()).state === "installed") return await this.save(choice);
-    if (this.running) {
-      this.running.choice = choice;
-      return;
-    }
-    const running: RunningInstall = {
-      cancel: new AbortController(),
-      choice,
-      doneBytes: 0,
-      finished: Promise.resolve(),
-    };
-    this.running = running;
-    this.failedVoiceId = undefined;
-    running.finished = this.runInstall(running);
+    await this.inTurn(async () => {
+      if (!this.running && (await this.status()).state === "installed") return await this.save(choice);
+      if (this.running) {
+        this.running.choice = choice;
+        return;
+      }
+      const running: RunningInstall = {
+        cancel: new AbortController(),
+        choice,
+        doneBytes: 0,
+        finished: Promise.resolve(),
+      };
+      this.running = running;
+      this.failedVoiceId = undefined;
+      running.finished = this.runInstall(running);
+    });
   }
 
   /**
@@ -123,30 +128,27 @@ export class KokoroRuntime {
    * stays installed but isn't switched on.
    */
   public async cancelInstall(): Promise<void> {
-    if (this.running) this.running.choice = { ...this.running.choice, inUse: false };
-    await this.stopInstall();
+    await this.inTurn(async () => {
+      if (this.running) this.running.choice = { ...this.running.choice, inUse: false };
+      await this.stopInstall();
+    });
   }
 
   /** Uses a Kokoro voice from the next reply on, or the basic voice when given null. */
   public async chooseVoice(voiceId: string | null): Promise<void> {
-    if (voiceId === null) {
-      if (this.running) this.running.choice = { ...this.running.choice, inUse: false };
-      await updateManagedTtsManifest((current) =>
-        current.kokoro ? { ...current, kokoro: { ...current.kokoro, inUse: false } } : current,
-      );
-      this.couldNotSpeak = false;
-      return;
-    }
+    if (voiceId === null) return await this.inTurn(() => this.useBasicVoice());
     this.requireKnownVoice(voiceId);
     const choice: VoiceChoice = { voiceId, inUse: true };
-    if (this.running) {
-      this.running.choice = choice;
-      return;
-    }
-    if ((await this.status()).state !== "installed") {
-      throw new KokoroVoiceError("Download Kokoro before choosing one of its voices.", 409);
-    }
-    await this.save(choice);
+    await this.inTurn(async () => {
+      if (this.running) {
+        this.running.choice = choice;
+        return;
+      }
+      if ((await this.status()).state !== "installed") {
+        throw new KokoroVoiceError("Download Kokoro before choosing one of its voices.", 409);
+      }
+      await this.save(choice);
+    });
   }
 
   /** WAV, or undefined when Kokoro isn't the chosen voice. Rejects when it is, but couldn't speak. */
@@ -178,6 +180,22 @@ export class KokoroRuntime {
     this.closed = true;
     await this.stopInstall();
     await this.helper.stop();
+  }
+
+  /** Makes changes one after another, in the order asked. Two devices can ask at once, and the last one counts. */
+  private async inTurn(change: () => Promise<void>): Promise<void> {
+    const turn = this.lastChange.then(change);
+    // Whoever asked hears about a failure. The next change only waits.
+    this.lastChange = turn.catch(() => undefined);
+    await turn;
+  }
+
+  private async useBasicVoice(): Promise<void> {
+    if (this.running) this.running.choice = { ...this.running.choice, inUse: false };
+    await updateManagedTtsManifest((current) =>
+      current.kokoro ? { ...current, kokoro: { ...current.kokoro, inUse: false } } : current,
+    );
+    this.couldNotSpeak = false;
   }
 
   private async stopInstall(): Promise<void> {

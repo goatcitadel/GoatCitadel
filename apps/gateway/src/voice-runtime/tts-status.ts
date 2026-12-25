@@ -73,7 +73,8 @@ export async function loadManagedTtsManifest(): Promise<ManagedTtsManifest | nul
     return JSON.parse(await fs.readFile(ttsManifestPath, "utf8")) as ManagedTtsManifest;
   } catch (error) {
     if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
+    // The file's own error names its folder, and some answers pass a message on to the browser.
+    throw new Error("The voice settings can't be read right now. Try again.", { cause: error });
   }
 }
 
