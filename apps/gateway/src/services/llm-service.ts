@@ -41,6 +41,7 @@ import {
   type LlmDispatchLineage,
   type LlmDispatchRoute,
 } from "./llm-dispatch-guard.js";
+import type { DispatchBilling } from "./daily-spending-limit.js";
 import { isRouteLocalProvider } from "./chat-route-local-ward.js";
 import { extractProviderOwnedOutputCapErrorText, resolveOutputCapRecovery } from "./llm-output-cap-recovery.js";
 import { Agent, ProxyAgent } from "undici";
@@ -358,6 +359,15 @@ export type ProviderDnsLookupFn = (
   options: LookupOptions,
   callback: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
 ) => void;
+
+/** A server on this computer sends no bill, unless its model has a known price (a proxy in front of a paid one). */
+function resolveUsagePool(provider: LlmProviderConfig, model: string): "standard" | "subscription" | "local" {
+  if (isSubscriptionAuthMode(resolveProviderAuthMode(provider))) return "subscription";
+  const { providerId } = provider;
+  if (isLocalBillingProvider(providerId)) return "local";
+  const priced = resolveModelPricingLineage(providerId, model) !== undefined;
+  return isRouteLocalProvider(provider) && !priced ? "local" : "standard";
+}
 
 export class LlmService {
   private static readonly MODEL_DISCOVERY_TTL_MS = 60_000;
@@ -1485,7 +1495,7 @@ export class LlmService {
         effectiveModelId: input.model,
         effectiveApiStyle: resolveProviderExecutionApiStyle(resolved.provider, input.model),
         transportAttemptIndex: input.transportAttemptIndex,
-        credential: this.resolveModelUsageCredentialLineage(resolved),
+        credential: this.resolveModelUsageCredentialLineage(resolved, input.model),
         pricing: resolveModelPricingLineage(resolved.provider.providerId, input.model),
       },
       { requestInputBytes: input.requestInputBytes },
@@ -1569,7 +1579,7 @@ export class LlmService {
           }
         : {}),
       transportRetry: input.transportRetry,
-      credential: this.resolveModelUsageCredentialLineage(input.resolved as ResolvedProvider),
+      credential: this.resolveModelUsageCredentialLineage(input.resolved as ResolvedProvider, input.model),
       pricing: resolveModelPricingLineage(input.resolved.provider.providerId, input.model),
     });
 
@@ -1808,6 +1818,7 @@ export class LlmService {
     timeoutMs: number;
     signal?: AbortSignal;
   }): Promise<{ response: Response; usage?: ModelUsageAttemptHandle }> {
+    const { model } = input;
     return await dispatchTrackedMultipartRequest(input, {
       prepare: async () =>
         await this.modelUsageAccounting?.prepareDispatch({
@@ -1816,17 +1827,17 @@ export class LlmService {
           requestedProviderId: input.requestedProviderId,
           requestedModelId: input.requestedModelId,
           effectiveProviderId: input.resolved.provider.providerId,
-          effectiveModelId: input.model,
-          effectiveApiStyle: resolveProviderExecutionApiStyle(input.resolved.provider, input.model),
+          effectiveModelId: model,
+          effectiveApiStyle: resolveProviderExecutionApiStyle(input.resolved.provider, model),
           transportAttemptIndex: input.transportAttemptIndex,
-          credential: this.resolveModelUsageCredentialLineage(input.resolved),
-          pricing: resolveModelPricingLineage(input.resolved.provider.providerId, input.model),
+          credential: this.resolveModelUsageCredentialLineage(input.resolved, model),
+          pricing: resolveModelPricingLineage(input.resolved.provider.providerId, model),
         }),
       authorize: async (reservation) => {
         await this.authorizeModelUsageIntent(
           reservation?.eventId,
           input.attribution,
-          this.dispatchRoute(input.resolved, input.model),
+          this.dispatchRoute(input.resolved, model),
           input.transportAttemptIndex,
         );
       },
@@ -1835,7 +1846,20 @@ export class LlmService {
     });
   }
 
-  private resolveModelUsageCredentialLineage(resolved: ResolvedProvider): {
+  /** How a call to this provider and model is billed, read without resolving its credentials. */
+  public describeCallBilling(providerId: string | undefined, model: string | undefined): DispatchBilling {
+    const provider = this.selectConfiguredProvider(providerId);
+    const requestModel = this.resolveRequestModel(provider, model);
+    return {
+      credential: { usagePool: resolveUsagePool(provider, requestModel) },
+      pricing: resolveModelPricingLineage(provider.providerId, requestModel),
+    };
+  }
+
+  private resolveModelUsageCredentialLineage(
+    resolved: ResolvedProvider,
+    model: string,
+  ): {
     credentialType: "api_key" | "oauth" | "service_account" | "adc" | "unknown";
     usagePool: "standard" | "subscription" | "local" | "unknown";
     credentialSource: "inline" | "env" | "keychain" | "oauth" | "adc" | "none" | "unknown";
@@ -1863,7 +1887,7 @@ export class LlmService {
       credentialType:
         resolved.credentialType ??
         (subscriptionAuth ? "oauth" : resolved.apiKey || requestAuth ? "api_key" : "unknown"),
-      usagePool: subscriptionAuth ? "subscription" : local ? "local" : "standard",
+      usagePool: resolveUsagePool(provider, model),
       credentialSource: local && source === "none" ? "none" : source,
       credentialConfigFingerprint: fingerprintProviderCredentialConfig(provider),
     };
@@ -2290,7 +2314,7 @@ export class LlmService {
       modelId: model,
       apiStyle: resolveProviderExecutionApiStyle(resolved.provider, model),
       configuredContextWindowTokens: this.getModelContextWindow(resolved.provider.providerId, model),
-      credential: this.resolveModelUsageCredentialLineage(resolved),
+      credential: this.resolveModelUsageCredentialLineage(resolved, model),
       pricing: resolveModelPricingLineage(resolved.provider.providerId, model),
     };
   }

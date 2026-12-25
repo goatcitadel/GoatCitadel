@@ -127,6 +127,7 @@ const CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "capabilities.describe",
   "skills.read",
 ]);
+import { DailySpendingLimitError, readDailySpendingRefusal, type DailySpendingLimit } from "./daily-spending-limit.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
 import {
   claimDelegatedResultCorrection,
@@ -156,6 +157,7 @@ import type {
   ChatTurnBranchKind,
   ChatTurnExecutionProfile,
   ChatTurnFailureClass,
+  ChatTurnRecoveryAction,
   ChatTurnFailureRecord,
   ChatTurnFirstProviderRequestUsageRecord,
   ChatTurnRepairKind,
@@ -1094,6 +1096,8 @@ export interface ChatTurnAgentRunnerDeps {
   listCapabilityCatalog?: (scope: "callable", workspaceId?: string) => Promise<CapabilityCatalogEntry[]>;
   revalidateRequesterTool?: (profile: ChatTurnCapabilityProfileRecord, canonicalName: string) => Promise<void>;
   revalidateMeshTool?: (profile: ChatTurnCapabilityProfileRecord, canonicalName: string) => Promise<void>;
+  /** The operator's daily spending limit. Absent means no limit. */
+  dailySpending?: Pick<DailySpendingLimit, "readStopFor" | "runClosingAnswer">;
   createChatCompletion: (
     request: ChatCompletionRequest,
     attribution?: ModelUsageAttributionContext,
@@ -1692,12 +1696,11 @@ export class ChatTurnAgentRunner {
       await effectOptions.onExecutorDispatch();
     }
     if (!turnInput.canonicalWriteFence) {
-      return mcpRequesterTurnContext || meshTurnContext
-        ? this.deps.invokeTool(request, {
-            ...(mcpRequesterTurnContext ? { mcpRequesterTurnContext } : {}),
-            ...(meshTurnContext ? { meshTurnContext } : {}),
-          })
-        : this.deps.invokeTool(request);
+      const contexts = {
+        ...(mcpRequesterTurnContext ? { mcpRequesterTurnContext } : {}),
+        ...(meshTurnContext ? { meshTurnContext } : {}),
+      };
+      return this.deps.invokeTool(request, ...(Object.keys(contexts).length > 0 ? [contexts] : []));
     }
     const executionFence = async (): Promise<void> => {
       await this.runCanonicalWrite(turnInput, () => undefined);
@@ -3211,7 +3214,7 @@ export class ChatTurnAgentRunner {
     const turnExtension = executionBudget.extension;
     let progressClock = turnExtension ? createTurnProgressClock(turnExtension, Date.now()) : undefined;
     let earlierWindowToolRuns = 0;
-    let stoppedAtTurnCeiling = false;
+    let stoppedWithWorkKept = false;
     const renewTurnBudgetOnProgress = (): void => {
       if (!progressClock) return;
       ({ clock: progressClock, deadline: turnBudgetDeadline } = renewTurnDeadline({
@@ -3248,21 +3251,48 @@ export class ChatTurnAgentRunner {
         ? "context"
         : undefined;
     // The work so far is kept: the answer pass after the loop writes from it, with its own reserved time.
-    const stopAtTurnCeiling = (ceiling: TurnCeiling): void => {
-      if (!turnExtension) return;
-      stoppedAtTurnCeiling = true;
+    const stopWithWorkKept = (
+      failureClass: ChatTurnFailureClass,
+      reason: string,
+      recommendedAction: ChatTurnRecoveryAction = "continue_from_partial",
+    ): void => {
+      stoppedWithWorkKept = true;
       turnBudgetDeadline = Math.max(turnBudgetDeadline, Date.now() + TURN_FINAL_ANSWER_RESERVE_MS);
-      const failureClass = ceiling === "tool_runs" ? "tool_run_budget_exceeded" : "turn_budget_exceeded";
-      const reason = describeTurnCeiling(ceiling, turnExtension);
       assistantContent = buildDeterministicToolSynthesisFallback(
         input.content,
         projectToolRunsForModel(toolRuns),
         reason,
       );
       finalStatus = "partial";
-      finalFailure = buildChatTurnFailureRecord(failureClass, reason, "continue_from_partial");
+      finalFailure = buildChatTurnFailureRecord(failureClass, reason, recommendedAction);
       noteDegradedOutcome(failureClass);
     };
+    const stopAtTurnCeiling = (ceiling: TurnCeiling): void => {
+      if (!turnExtension) return;
+      stopWithWorkKept(
+        ceiling === "tool_runs" ? "tool_run_budget_exceeded" : "turn_budget_exceeded",
+        describeTurnCeiling(ceiling, turnExtension),
+      );
+    };
+    // Ends the reply before more work starts, so a tool never runs when the model could not read its result.
+    const readSpendingStop = async (): Promise<string | undefined> =>
+      await this.deps.dailySpending?.readStopFor(input.providerId, input.model);
+    const assertWithinDailySpending = async (): Promise<void> => {
+      const reason = await readSpendingStop();
+      if (reason) throw new DailySpendingLimitError(reason);
+    };
+    const failAtDailySpending = (reason: string): ChatStreamChunkDraft => {
+      suppressIncompleteCompletionRepair = true;
+      terminalExecutionFailure = true;
+      finalStatus = "failed";
+      completionState = { ...completionState, status: "interrupted" };
+      finalFailure = buildChatTurnFailureRecord("budget_exceeded", reason, "change_spending_limit");
+      assistantContent = reason;
+      return { type: "error", sessionId: input.sessionId, turnId: input.turnId, error: reason };
+    };
+    // Only a reply that began under the limit has work worth one closing call past it.
+    const spendingStopAtStart = toolRuns.length === 0 ? await readSpendingStop() : undefined;
+    const mayCloseOverLimit = spendingStopAtStart === undefined;
     let continuationWindowIndex = codingState?.windowIndex ?? 0;
     let noProgressWindowCount = codingState?.noProgressWindows ?? 0;
     let continuationProgressSnapshot = captureCoworkContinuationProgress({
@@ -3431,6 +3461,11 @@ export class ChatTurnAgentRunner {
       if (settingsConflict) {
         assistantContent = settingsConflict;
       }
+    }
+
+    // The answers above need no model. The lookups below only feed one, so they don't start at the limit.
+    if (spendingStopAtStart && !assistantContent && !approvalPayload) {
+      yield failAtDailySpending(spendingStopAtStart);
     }
 
     if (
@@ -4843,6 +4878,7 @@ export class ChatTurnAgentRunner {
             stopAtTurnCeiling(turnCeiling);
             break;
           }
+          if (toolRuns.length > 0) await assertWithinDailySpending();
           await this.patchTurnTrace(input, input.turnId, {
             status: "running",
           });
@@ -5726,6 +5762,7 @@ export class ChatTurnAgentRunner {
             }
           };
 
+          if (toolCalls.length > 0) await assertWithinDailySpending();
           if (
             toolCalls.length > 1 &&
             !promptLabHarnessTurn &&
@@ -6094,6 +6131,7 @@ export class ChatTurnAgentRunner {
               shortCircuitedOnBudget = true;
               break;
             }
+            if (!preExecutedToolCalls.has(toolCall.id)) await assertWithinDailySpending();
             if (toolRunCount + toolRunBudgetCost > executionBudget.maxToolRunsPerTurn) {
               if (checkpointContinuation) {
                 coworkToolRunBudgetCheckpoint = true;
@@ -6632,6 +6670,7 @@ export class ChatTurnAgentRunner {
         if (error instanceof Error && error.name === "SystemHeartbeatToolInvocationBlockedError") {
           throw error;
         }
+        const spendingRefusal = readDailySpendingRefusal(error);
         if (error instanceof ChatTurnToolUseClosedError) {
           toolUseClosed = true;
           finalStatus = "completed";
@@ -6642,6 +6681,14 @@ export class ChatTurnAgentRunner {
           finalStatus = "cancelled";
           assistantContent = "";
           finalFailure = undefined;
+        } else if (spendingRefusal) {
+          const reason = spendingRefusal.message;
+          if (toolRuns.length > 0) {
+            suppressIncompleteCompletionRepair = true;
+            stopWithWorkKept("budget_exceeded", reason, "change_spending_limit");
+          } else {
+            yield failAtDailySpending(reason);
+          }
         } else if (error instanceof ChatTurnBudgetExceededError) {
           terminalExecutionFailure = true;
           finalStatus = "failed";
@@ -6765,7 +6812,7 @@ export class ChatTurnAgentRunner {
       !toolUseClosed &&
       !durableFanoutWaiting &&
       toolRuns.length > 0 &&
-      (stoppedAtTurnCeiling ||
+      (stoppedWithWorkKept ||
         (!sustainedCoding && finalFailure?.failureClass === "tool_run_budget_exceeded") ||
         looksLikeDegradedAssistantFallbackContent(assistantContent) ||
         looksLikeSerializedToolCallMarkupContent(assistantContent))
@@ -6776,7 +6823,8 @@ export class ChatTurnAgentRunner {
         circuitBreakerReason: finalFailure?.message ?? circuitBreakerReason,
         turnBudgetDeadline,
         steerMessages: deliveredSteerMessages,
-        ...(stoppedAtTurnCeiling
+        mayCloseOverLimit,
+        ...(stoppedWithWorkKept
           ? {
               maxTokens: executionBudget.maxTokens,
               workSoFar: buildTurnWorkDigest(
@@ -6812,7 +6860,7 @@ export class ChatTurnAgentRunner {
         suppressIncompleteCompletionRepair = true;
         // A turn that stopped at its total already has a partial result to continue from. Losing only the closing
         // wording does not make it a failure.
-        if (!stoppedAtTurnCeiling) {
+        if (!stoppedWithWorkKept) {
           terminalExecutionFailure = true;
           finalStatus = "failed";
           completionState = { ...completionState, status: "interrupted", repaired: false, repair: undefined };
@@ -6909,6 +6957,7 @@ export class ChatTurnAgentRunner {
         circuitBreakerReason,
         turnBudgetDeadline,
         steerMessages: deliveredSteerMessages,
+        mayCloseOverLimit,
       });
       providerCallCount += synthesizedFallback.providerCalls;
       collectCanonicalUsageEventIds(canonicalUsageEventIds, synthesizedFallback.modelUsageEventIds);
@@ -6997,7 +7046,7 @@ export class ChatTurnAgentRunner {
           : "The requested PowerPoint presentation did not produce a verified file artifact.");
       assistantContent = [
         // A turn that ran out of total time or tool calls keeps the answer written from its work.
-        ...(stoppedAtTurnCeiling ? [assistantContent] : []),
+        ...(stoppedWithWorkKept ? [assistantContent] : []),
         lastAttempt
           ? mergePresentationArtifactDeliveryContent("", lastAttempt)
           : intents.presentationPdf
@@ -7007,7 +7056,7 @@ export class ChatTurnAgentRunner {
           ? "No downloadable PDF slide deck was produced."
           : "No downloadable PowerPoint was produced.",
       ].join("\n\n");
-      if (!stoppedAtTurnCeiling) {
+      if (!stoppedWithWorkKept) {
         finalStatus = "failed";
         finalFailure = buildChatTurnFailureRecord(failureClass, failureMessage);
         completionState = {
@@ -8572,8 +8621,9 @@ export class ChatTurnAgentRunner {
     };
     try {
       await this.runCanonicalWrite(input, () => {
-        if (this.deps.enqueueRuntimeDecision) {
-          this.deps.enqueueRuntimeDecision(decision);
+        const enqueue = this.deps.enqueueRuntimeDecision;
+        if (enqueue) {
+          enqueue(decision);
           return;
         }
         return this.deps.recordRuntimeDecision?.(decision);
@@ -10444,6 +10494,7 @@ export class ChatTurnAgentRunner {
     workSoFar?: string;
     /** Room for the visible answer. Without it, some providers use a much smaller default. */
     maxTokens?: number;
+    mayCloseOverLimit: boolean;
   }): Promise<{
     content: string;
     deterministic: boolean;
@@ -10556,7 +10607,9 @@ export class ChatTurnAgentRunner {
       if (request.timeoutMs <= 0) return { content: "", deterministic: true, usage: null, providerCalls: 0 };
       preparedForDispatch = true;
       providerCalls += 1;
-      const completion = await this.deps.createChatCompletion(request, synthesisUsageAttribution);
+      const writeAnswer = () => this.deps.createChatCompletion(request, synthesisUsageAttribution);
+      const closing = input.mayCloseOverLimit && input.toolRuns.length > 0 ? this.deps.dailySpending : undefined;
+      const completion = await (closing ? closing.runClosingAnswer(writeAnswer) : writeAnswer());
       usage = parseUsageFromCompletion(completion);
       if (remainingFinalPassTimeoutMs(input.turnBudgetDeadline) <= 0) {
         return {
@@ -10580,7 +10633,7 @@ export class ChatTurnAgentRunner {
       }
     } catch (error) {
       if (isAuthoritativeModelUsageAccountingError(error)) throw error;
-      if (!preparedForDispatch || error instanceof LlmDispatchGuardRejectedError) {
+      if (!preparedForDispatch || isChatAuthorityRejection(error)) {
         return { content: "", deterministic: true, usage, providerCalls, authorityRejected: true };
       }
       // Deterministic fallback below.
@@ -10710,7 +10763,7 @@ export class ChatTurnAgentRunner {
         content: "",
         usage,
         providerCalls,
-        ...(!preparedForDispatch || error instanceof LlmDispatchGuardRejectedError ? { authorityRejected: true } : {}),
+        ...(!preparedForDispatch || isChatAuthorityRejection(error) ? { authorityRejected: true } : {}),
       };
     }
   }
@@ -10740,6 +10793,11 @@ export class ChatTurnAgentRunner {
       ...(input.routeWardActions?.length ? { wardActions: [...input.routeWardActions] } : {}),
     };
   }
+}
+
+/** A spending refusal is not a permission change: what the reply already has can still be shown. */
+function isChatAuthorityRejection(error: unknown): boolean {
+  return error instanceof LlmDispatchGuardRejectedError && !readDailySpendingRefusal(error);
 }
 
 function isDurableFanoutWaitingToolRun(run: ChatToolRunRecord): boolean {

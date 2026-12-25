@@ -21,6 +21,8 @@ type ProviderProfile = NonNullable<Extract<ChangePlanRequest, { kind: "provider_
 export interface SettingsChangePlanInput {
   readonly expectedRevision: number;
   readonly toolApprovalMode?: RuntimeChangeFor<"tool_approval_mode">["mode"];
+  /** `null` removes the limit. */
+  readonly dailyUsdLimit?: number | null;
   readonly automaticBackgroundUsdCap?: number;
   readonly budgetMode?: RuntimeChangeFor<"budget_mode">["mode"];
   readonly deploymentProfile?: RuntimeChangeFor<"deployment_profile">["profile"];
@@ -97,6 +99,9 @@ export function assertGovernedOnlySettingsReachPlan(
   evolutionEnabled: boolean,
 ): void {
   if (governedRequest && evolutionEnabled) return;
+  if (input.dailyUsdLimit !== undefined) {
+    throw new SemanticValidationError("Change the daily spending limit through an enabled Settings Change Plan.");
+  }
   if (input.automaticBackgroundUsdCap !== undefined) {
     throw new SemanticValidationError(
       "Change the automatic background budget through an enabled Settings Change Plan.",
@@ -117,6 +122,13 @@ export function settingsChangePlanRequest(input: SettingsChangePlanInput): Chang
     case "toolApprovalMode":
       return input.toolApprovalMode
         ? { kind: "runtime_configuration", change: { operation: "tool_approval_mode", mode: input.toolApprovalMode } }
+        : null;
+    case "dailyUsdLimit":
+      return input.dailyUsdLimit !== undefined
+        ? {
+            kind: "runtime_configuration",
+            change: { operation: "daily_spending_limit", limitUsd: input.dailyUsdLimit },
+          }
         : null;
     case "automaticBackgroundUsdCap":
       return input.automaticBackgroundUsdCap !== undefined

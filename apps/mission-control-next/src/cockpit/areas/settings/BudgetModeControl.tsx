@@ -5,6 +5,7 @@ import { cockpitInputClass } from "../../ui/input-class";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { AutomaticBackgroundBudgetControl } from "./AutomaticBackgroundBudgetControl";
+import { DailySpendingLimitControl } from "./DailySpendingLimitControl";
 import { useGovernedSettingsQuery } from "./governed-settings-query";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 import {
@@ -37,6 +38,7 @@ export function BudgetModeControl() {
   return (
     <>
       <BudgetPreference query={query} />
+      <DailySpendingLimitControl settings={query} />
       <AutomaticBackgroundBudgetControl settings={query} />
     </>
   );

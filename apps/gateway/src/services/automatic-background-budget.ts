@@ -314,7 +314,8 @@ export function estimateAutomaticDispatchUsd({
   localTransport,
 }: LlmDispatchGuardInput): number {
   if (route.credential.usagePool === "local") {
-    if (localTransport) return 0;
+    // A self-hosted server without a zero-cost price entry stays refused here: it could forward to a paid model.
+    if (localTransport && route.pricing) return 0;
     throw new AutomaticBackgroundBudgetError(
       "pricing_unavailable",
       "Automatic work needs verified pricing for a hosted model.",

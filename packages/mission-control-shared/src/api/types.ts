@@ -443,6 +443,9 @@ export interface RuntimeSettingsResponse {
   environment: string;
   deploymentProfile: "local_dev" | "trusted_local" | "remote_hardened";
   toolApprovalMode: "approve_all" | "approve_risky" | "bypass";
+  /** The operator's daily spending limit; `null` means there is none. */
+  dailyUsdLimit?: number | null;
+  dailySpending?: import("@goatcitadel/contracts").DailySpendingStatus;
   automaticBackgroundUsdCap?: number;
   automaticBackground?: import("@goatcitadel/contracts").AutomaticBackgroundSettings;
   budgetMode: "saver" | "balanced" | "power";

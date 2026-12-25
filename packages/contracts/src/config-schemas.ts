@@ -931,6 +931,8 @@ export const AssistantConfigInputSchema = z
       .object({
         dailyUsdWarning: z.number().optional(),
         dailyUsdHardCap: z.number().optional(),
+        /** The operator's daily spending limit. `null` is a saved "no limit". */
+        dailyUsdLimit: z.number().nonnegative().nullable().optional(),
         automaticBackgroundUsdCap: z.number().nonnegative().optional(),
         sessionTokenHardCap: z.number().optional(),
       })

@@ -142,10 +142,14 @@ describe("cockpit settings index", () => {
         .filter((entry) => entry.section === "budget")
         .map((entry) => entry.href);
     const preference = "/settings/safety#budget-mode";
+    const daily = "/settings/safety#daily-spending-limit";
     const limit = "/settings/safety#automatic-background-budget";
-    expect(budgetLinks("budget")).toEqual([preference, limit]);
+    expect(budgetLinks("budget")).toEqual([preference, limit, daily]);
     expect(budgetLinks("budget preference")).toEqual([preference]);
-    for (const query of ["daily cap", "background budget", "spending limit"]) {
+    for (const query of ["daily limit", "spending limit"]) {
+      expect(budgetLinks(query), query).toEqual([daily]);
+    }
+    for (const query of ["daily cap", "background budget"]) {
       expect(budgetLinks(query), query).toEqual([limit]);
     }
   });
