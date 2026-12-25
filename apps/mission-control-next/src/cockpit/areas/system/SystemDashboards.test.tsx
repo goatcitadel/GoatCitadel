@@ -99,6 +99,28 @@ afterEach(() => {
 });
 
 describe("cockpit saved board detail", () => {
+  it("leaves modified Back to dashboards clicks to the browser", async () => {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <SystemDashboards />
+        </QueryClientProvider>,
+      ),
+    );
+    const back = container.querySelector<HTMLAnchorElement>('a[href="/system/dashboards?shell=cockpit"]')!;
+    expect(back).not.toBeNull();
+    for (const modifiers of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) {
+      const event = new MouseEvent("click", { bubbles: true, cancelable: true, ...modifiers });
+      await act(async () => {
+        back.dispatchEvent(event);
+      });
+      expect(event.defaultPrevented).toBe(false);
+    }
+    expect(api.navigate).not.toHaveBeenCalled();
+    await act(async () => back.click());
+    expect(api.navigate).toHaveBeenCalledExactlyOnceWith("/system/dashboards");
+  });
+
   it("describes loaded widget values accurately during a refresh", async () => {
     await act(async () =>
       root.render(
@@ -251,7 +273,7 @@ describe("saved board access", () => {
     });
     await vi.waitFor(() => expect(newBoard().disabled).toBe(true));
     expect(container.textContent).toContain("auth-none");
-    expect(container.querySelector('a[href="/settings/access#device-access"]')).not.toBeNull();
+    expect(container.querySelector('a[href="/settings/access?shell=cockpit#device-access"]')).not.toBeNull();
     expect(container.textContent).not.toContain("Try again");
   });
   it("does not enable create for a skipped read", async () => {
@@ -494,6 +516,9 @@ describe("saved board lifecycle", () => {
     api.fetchOpsSavedBoards.mockResolvedValue({ workspaceId: "default", items: [valid] });
     await render();
     await vi.waitFor(() => expect(container.textContent).toContain("Operator board"));
+    expect(container.querySelector('a[href="/system/dashboards/board-1?shell=cockpit"]')?.textContent).toBe(
+      "Open board",
+    );
     expect(api.fetchOpsSavedBoards).toHaveBeenLastCalledWith({ workspaceId: "default" });
     const toggle = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].find((input) =>
       input.closest("label")?.textContent?.includes("Show archived boards"),

@@ -108,6 +108,7 @@ it("keeps a busy icon action named, focusable and inert to clicks", () => {
 it("leads back to the owning tab from an arrow before the title", () => {
   const navigate = show(<AreaHeader title="Repairs" />, tabs[0]);
   const back = main.querySelector<HTMLAnchorElement>('a[aria-label="Back to Health"]')!;
+  expect(new URL(back.href).searchParams.get("shell")).toBe("cockpit");
   expect(back.compareDocumentPosition(main.querySelector("h1")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   act(() => back.click());
   expect(navigate).toHaveBeenCalledWith("/system/health");
