@@ -14,6 +14,7 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 import type { ChatLearnedMemoryService } from "./chat-learned-memory-service.js";
 import type { EvidenceEnvelopeService } from "./evidence-envelope-service.js";
 import { extractLearnedMemoryCandidates, shouldExtractLearnedMemoryContent } from "./learned-memory-utils.js";
+import { isGoalStepMessageId } from "./chat-goal-run-messages.js";
 import { classifyMemoryIntent, type MemoryIntentResult } from "./memory-intent-service.js";
 import type { MemoryWriteGateService } from "./memory-write-gate-service.js";
 
@@ -63,6 +64,7 @@ export class ChatMemoryCaptureService {
     messageId: string;
     content: string;
   }): Promise<void> {
+    if (isGoalStepMessageId(input.messageId)) return;
     const storage = this.deps.recallStorage;
     if (!storage?.chatTurnTraces || !this.deps.learnings || !(await this.deps.isLearningRecallEnabled?.())) return;
     if (!(await this.deps.resolveLearnedMemoryPolicy(input.sessionId)).allowWrite) return;
@@ -126,6 +128,7 @@ export class ChatMemoryCaptureService {
       trace?: Pick<ChatTurnTraceRecord, "status" | "toolRuns">;
     },
   ): Promise<void> {
+    if (source.role === "user" && isGoalStepMessageId(source.sourceRef)) return;
     const policy = await this.deps.resolveLearnedMemoryPolicy(sessionId);
     if (!policy.allowWrite) {
       return;

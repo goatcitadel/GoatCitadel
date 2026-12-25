@@ -60,6 +60,7 @@ import { runWorkspaceId } from "./inbox-projection-model.js";
 import { projectDurableBackgroundTaskRail } from "./durable-background-task-projection.js";
 import { verifySettledChatWaitingAuthority } from "./chat-durable-waiting-authority.js";
 import { commitDurableWakeTransition } from "./durable-wake-transition-service.js";
+import { isGoalStepRun } from "./chat-goal-run-messages.js";
 import { ChatFanoutLedger } from "./chat-durable-fanout-service.js";
 import { WorkerLanes } from "./worker-lanes.js";
 import {
@@ -6568,7 +6569,7 @@ function isCoworkDurableChatTurnRun(run: DurableRunRecord): boolean {
 }
 
 function isAutonomousDurableRunForKillSwitch(run: DurableRunRecord): boolean {
-  if (run.workflowKey === "proactive.tick") {
+  if (run.workflowKey === "proactive.tick" || isGoalStepRun(run)) {
     return true;
   }
   const metadata = run.metadata as Record<string, unknown> | undefined;

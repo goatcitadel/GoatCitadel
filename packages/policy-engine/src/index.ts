@@ -21,6 +21,8 @@ export {
   type OwnDeliveryMarker,
   type OwnDeliveryReason,
 } from "./own-delivery.js";
+export { createGoalCheckMarker, type GoalCheckMarker } from "./goal-check.js";
+export { shellCommandAlwaysAsks } from "./sandbox/shell-always-ask.js";
 export {
   createMeshToolPolicyBinding,
   MESH_TOOL_POLICY_DEFINITION,

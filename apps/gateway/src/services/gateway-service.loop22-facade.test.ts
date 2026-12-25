@@ -129,6 +129,7 @@ function createDeferredInitHarness(overrides: Record<string, unknown> = {}) {
       })),
     },
     approvalEffectsService: { startWorker: vi.fn(), stopWorker: vi.fn() },
+    chatGoalRuns: { start: vi.fn(), stop: vi.fn() },
     capabilitySystemService: {
       reconcileCodeModeFinalTranscriptDeliveries: vi.fn(() => ({
         checked: 0,
@@ -426,6 +427,7 @@ describe("GatewayService loop 22 deferred lifecycle", () => {
       maintenanceScheduler: gateway.startMaintenanceScheduler,
       cronScheduler: gateway.startCronScheduler,
       chatTimerScheduler: gateway.startChatTimerScheduler,
+      chatGoalRuns: gateway.chatGoalRuns.start,
       orchestrationWorktreeReapScheduler: gateway.startOrchestrationWorktreeReapScheduler,
       mobilePushDeliveryScheduler: gateway.startMobilePushDeliverySchedulerIfCredentialed,
       durableWorker: gateway.durableRunService.startWorker,
@@ -466,6 +468,7 @@ describe("GatewayService loop 22 deferred lifecycle", () => {
       approvalEffectsService: { stopWorker: vi.fn() },
       assemblyService: { close: vi.fn(async () => undefined) },
       backgroundTasks: new Set<Promise<unknown>>([backgroundTask]),
+      chatGoalRuns: { stop: vi.fn() },
       chatProactiveService: { stopScheduler: vi.fn() },
       discordRuntimeService: { close: vi.fn(async () => undefined) },
       durableRunService: { stopWorker: vi.fn() },

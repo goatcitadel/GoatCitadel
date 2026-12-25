@@ -240,6 +240,7 @@ describe("gateway service host guard", () => {
           | "chatSessionProjects"
           | "chatFanoutInvocations"
           | "chatDelegationSteps"
+          | "chatGoalRuns"
           | "chatTurnTraces"
           | "chatSideChats"
           | "chatSpecialistCandidates"

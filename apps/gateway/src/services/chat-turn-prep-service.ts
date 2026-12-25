@@ -18,6 +18,7 @@ import {
   assertLocalDelegationTurnAuthority,
   type LocalDelegationAuthorityStorage,
 } from "./chat-local-delegation-authority.js";
+import { isGoalStepMessageId, readGoalCheckContext } from "./chat-goal-run-messages.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   chatModeAllowsDynamicTeamGrowth,
@@ -180,6 +181,7 @@ type ChatTurnPrepStorage = LocalDelegationAuthorityStorage &
     | "chatSessionProjects"
     | "chatFanoutInvocations"
     | "chatDelegationSteps"
+    | "chatGoalRuns"
     | "chatTurnTraces"
     | "chatSideChats"
     | "chatSpecialistCandidates"
@@ -1176,6 +1178,7 @@ export async function prepareAgentChatTurn(
     sessionMeta.origin === "operator" &&
     !userMessage.parentDelegationStepId &&
     !input.parentDelegationStepId &&
+    !isGoalStepMessageId(userMessage.messageId) &&
     (normalized.memoryMode ?? prefs.memoryMode) !== "off" &&
     options?.naturalMemoryReviewConfigured === true &&
     (await isFeatureEnabled("memoryLifecycleAdminV1Enabled"));
@@ -1279,6 +1282,7 @@ export async function prepareAgentChatTurn(
     sessionStatePromise,
   ]);
   const resolvedGuidance = normalizeResolvedRuntimeGuidance(rawResolvedGuidance, workspaceId);
+  const goalCheckContext = await readGoalCheckContext(host, sessionId, userMessage.messageId);
   const guidanceSystemInstruction = mergeChatSystemInstructionContent(
     baseAgentInstruction,
     buildPinnedGoalSystemInstruction(sessionMeta.pinnedGoal ?? null),
@@ -1297,6 +1301,7 @@ export async function prepareAgentChatTurn(
       ? "Code mode requires a bound project before execution-heavy work. Until a project is attached, stay in planning and review posture, and do not imply that repository-bound edits or filesystem inspection were executed."
       : undefined,
     options?.extraSystemInstruction,
+    goalCheckContext,
     naturalMemoryReviewInstruction,
   );
 

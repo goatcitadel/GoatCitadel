@@ -3725,6 +3725,46 @@
       "evidence": "remembered-command-projection.test.ts covers shell grants, other grants and missing approvals.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-goal-run-service.ts",
+      "planStep": "C0",
+      "reason": "Works on a chat's goal one saved turn at a time and stops it at its limits.",
+      "evidence": "chat-goal-run-service.test.ts and chat-goal-runs.integration.test.ts cover steps, checks, limits, restarts and races.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 26
+    },
+    {
+      "path": "apps/gateway/src/services/chat-goal-run-runtime.ts",
+      "planStep": "C0",
+      "reason": "Connects goals to policy, the shell tool, chat turns and the timer that moves them on.",
+      "evidence": "chat-goal-run-runtime.test.ts and chat-goal-runs.integration.test.ts cover the check command, eligibility, what replies used and turn identity.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 15
+    },
+    {
+      "path": "apps/gateway/src/services/chat-goal-run-messages.ts",
+      "planStep": "C0",
+      "reason": "Writes a goal's step messages and reads the goal once for the last check's output, kept apart from the operator's words.",
+      "evidence": "chat-goal-run-messages.test.ts and chat-goal-runs.integration.test.ts cover where the output goes.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/chat-goal-run-use.ts",
+      "planStep": "C0",
+      "reason": "Prices a goal's saved model calls and reads how much of its limit is left.",
+      "evidence": "chat-goal-run-use.test.ts covers prices, pages, helpers and other turns.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-goal-run-progress.ts",
+      "planStep": "C0",
+      "reason": "Decides whether a goal's reply brought something new.",
+      "evidence": "chat-goal-run-progress.test.ts covers repeated commands, times, the operator's own turns and other branches.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
     }
   ]
 }

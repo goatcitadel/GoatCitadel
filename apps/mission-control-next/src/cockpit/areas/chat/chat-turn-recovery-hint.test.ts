@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DAILY_SPENDING_RESET_NOTE, type ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import { formatClockTime } from "@goatcitadel/mission-control-shared/content/format";
-import { recoveryHint, spendingLimitHint } from "./chat-turn-presentation";
+import { recoveryHint, shownFailureClass, spendingLimitHint } from "./chat-turn-recovery-hint";
 
 const REASON = `Today's spending limit is reached. ${DAILY_SPENDING_RESET_NOTE}`;
 
@@ -25,6 +25,23 @@ describe("spendingLimitHint", () => {
   it("stops asking to wait once that day is over", () => {
     expect(spendingLimitHint(REASON, stoppedAt, true, Date.parse("2026-12-25T00:00:00.000Z"))).toBe(
       "A new day has started, so you can continue now.",
+    );
+  });
+});
+
+describe("a goal's own limit", () => {
+  const stopped = (recommendedAction: string) =>
+    ({
+      trace: {
+        startedAt: "2020-01-01T10:00:00.000Z",
+        failure: { failureClass: "budget_exceeded", message: "x", recommendedAction },
+      },
+    }) as unknown as ChatThreadTurnRecord;
+  it("is not mistaken for the daily spending limit", () => {
+    expect(shownFailureClass(stopped("continue_from_partial"))).toBeUndefined();
+    expect(shownFailureClass(stopped("change_spending_limit"))).toBe("budget_exceeded");
+    expect(recoveryHint(stopped("continue_from_partial"), true)).toBe(
+      "This goal used up the limit you set. Keep going on the goal allows more.",
     );
   });
 });

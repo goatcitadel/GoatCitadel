@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
-import { Library } from "lucide-react";
+import { Library, Target } from "lucide-react";
 import { ChatComposerControls } from "./ChatComposerControls";
 import type { ComposerSources } from "./ChatComposerTools";
 import { ChatOptionRow } from "./ChatOptionRow";
 import { sourcesChipLabel } from "./ChatSourcesChip";
+import { openChatGoalForm } from "./chat-goal-ui";
 import type { ComposerProps } from "./ChatTextComposer.types";
 
 export { ChatMediaControls } from "./ChatMediaControls";
@@ -15,6 +16,7 @@ export function ChatComposerPhoneOptions({
   sources,
   sourcesPanel,
   commands,
+  onClose,
 }: {
   props: ComposerProps;
   reasoningEfforts?: ChatCompletionReasoningEffort[];
@@ -22,14 +24,31 @@ export function ChatComposerPhoneOptions({
   /** Opens in place under its row. */
   sourcesPanel: ReactNode;
   commands: ReactNode;
+  onClose: () => void;
 }) {
+  const sessionId = props.selectedSessionId;
   return (
     <ChatComposerControls
       props={props}
       reasoningEfforts={reasoningEfforts}
       scopeKey={props.selectedSessionId ?? ""}
       notices={false}
-      commands={commands}
+      commands={
+        <>
+          {commands}
+          {sessionId ? (
+            <ChatOptionRow
+              icon={<Target aria-hidden="true" className="size-4 shrink-0" />}
+              label="Work until this is done"
+              disabled={props.historicalReadOnly}
+              onClick={() => {
+                onClose();
+                openChatGoalForm(sessionId);
+              }}
+            />
+          ) : null}
+        </>
+      }
       sources={
         props.externalSourceControls ? (
           <>

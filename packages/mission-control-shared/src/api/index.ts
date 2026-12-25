@@ -30,4 +30,5 @@ export * from "./hooks.js";
 export * from "./assistant-readiness.js";
 export * from "./follow-through.js";
 export * from "./chat-learning.js";
+export * from "./chat-goal-runs.js";
 export * from "./chat-continuation.js";

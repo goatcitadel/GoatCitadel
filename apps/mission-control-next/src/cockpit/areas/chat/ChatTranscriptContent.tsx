@@ -1,6 +1,6 @@
 import { ChatConversationStarters } from "./ChatConversationStarters";
 import { lazy, memo, type RefObject } from "react";
-import { recoveryHint, turnProgress, runRecordedInReceipt } from "./chat-turn-presentation";
+import { turnProgress, runRecordedInReceipt } from "./chat-turn-presentation";
 import {
   CHAT_ATTACHMENT_PROMPT_PREVIEW_CHARS,
   chatAttachmentPromptIsPartial,
@@ -43,7 +43,7 @@ import { useTurnSkillCapture } from "./use-turn-skill-capture";
 
 const ChatContinueAction = lazy(async () => ({ default: (await import("./ChatContinueAction")).ChatContinueAction }));
 const PlanLimitCard = lazy(async () => ({ default: (await import("./ChatPlanLimitCard")).ChatPlanLimitCard }));
-const FailureCard = lazy(async () => ({ default: (await import("./ChatTurnFailureCard")).ChatTurnFailureCard }));
+const FailureCard = lazy(async () => ({ default: (await import("./ChatTurnFailureCard")).ChatTurnFailure }));
 const ChatTurnThinking = lazy(async () => ({ default: (await import("./ChatTurnAnnotations")).ChatTurnThinking }));
 const TurnReceipt = lazy(async () => ({ default: (await import("./ChatTurnAnnotations")).TurnReceipt }));
 const ChatReminderReview = lazy(async () => ({ default: (await import("./ChatReminderReview")).ChatReminderReview }));
@@ -246,11 +246,10 @@ export const Turn = memo(function Turn({
             />
           ) : (
             <FailureCard
+              turn={turn}
               failed={failed}
               answered={Boolean(assistantText)}
-              failureClass={turn.trace.failure?.failureClass}
-              hint={recoveryHint(turn, resendable)}
-              providerId={turn.trace.routing?.effectiveProviderId}
+              resendable={resendable}
               onNewConversation={actions.historicalReadOnly ? undefined : onNewConversation}
             />
           )}

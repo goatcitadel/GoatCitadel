@@ -4456,6 +4456,28 @@ describe("durable-execution-service orchestration workflow", () => {
     });
   });
 
+  it("blocks a goal's queued or resumed step while the autonomy kill switch is engaged", async () => {
+    const run = buildRunWithPayload("chat.turn.execute", {
+      version: "chat.turn.execute.v1",
+      sessionId: "session-1",
+      turnId: "turn-1",
+      userMessageId: "goal-step-turn-1",
+      assistantMessageId: "assistant-goal-step-turn-1",
+      branchKind: "new",
+      threadEventType: "chat_thread_turn_appended",
+      request: { content: "Step 1 of 20 for this goal:" },
+    });
+    const host = {
+      isFeatureEnabled: vi.fn((feature: string) => feature === "autonomyV1Disabled"),
+      prepareAgentChatTurn: vi.fn(),
+    };
+
+    await expect(executeDurableChatTurnRun(withTestDurableAdmissionOwner(host) as never, run)).rejects.toMatchObject({
+      name: "AutonomousDurableRunDisabledError",
+    });
+    expect(executePreparedAgentChatTurnBackground).not.toHaveBeenCalled();
+  });
+
   it("blocks queued autonomous chat turns while the autonomy kill switch is engaged", async () => {
     const run = {
       ...buildRunWithPayload("chat.turn.execute", {

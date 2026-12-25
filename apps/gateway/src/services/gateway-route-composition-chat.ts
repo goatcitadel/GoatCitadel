@@ -58,12 +58,13 @@ import type { GatewayRouteCompositionPort, RouteDependencyDomain } from "./gatew
 import { createChatThreadKnowledgeDependenciesForGateway } from "./gateway-route-composition-shared.js";
 
 export function composeChatAssistantSupport(gateway: GatewayRouteCompositionPort): ChatAssistantSupportRouteService {
-  const { learnedFacts, setupPlans } = gateway.chatAssistant;
+  const { goalRuns, learnedFacts, setupPlans } = gateway.chatAssistant;
   return new ChatAssistantSupportRouteService({
     assistantReadiness: createAssistantReadinessForGateway(gateway),
     followThrough: createFollowThroughForGateway(gateway),
     learningReceipt: createChatLearningReceiptForGateway(gateway),
     learnedSkills: createLearnedSkillChatForGateway(gateway),
+    goalRuns: goalRuns.service,
     learnedFacts,
     continuations: createChatContinuationForGateway(gateway, setupPlans),
     followThroughSetup: createFollowThroughSetupForGateway(gateway),

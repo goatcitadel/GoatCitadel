@@ -6,6 +6,7 @@ import {
   type ToolPolicyActorContext,
 } from "@goatcitadel/contracts";
 import { SUBAGENT_FANOUT_MAX_SUBTASKS, SUBAGENT_FANOUT_TOOL_NAME } from "@goatcitadel/policy-engine";
+import { isGoalStepTurn } from "./chat-goal-run-messages.js";
 import { resolvePreparedTurnMode, type PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
 import type { ChatDurableFanoutService } from "./chat-durable-fanout-service.js";
 import type { ChatTurnStreamHost } from "./chat-turn-stream-service.js";
@@ -170,6 +171,11 @@ export class SubagentFanoutRuntime {
   }
 }
 
+/** A goal's reply waits for its helpers: what they use counts towards the goal, and only a finished reply is counted. */
+function isGoalReply({ turnId, userMessage }: PreparedAgentChatTurn): boolean {
+  return isGoalStepTurn(turnId, userMessage.messageId);
+}
+
 /**
  * Binds a turn to the durable aggregate. `host` remains part of the signature
  * for composition symmetry with the stream service, but execution intentionally
@@ -187,7 +193,7 @@ export function createSubagentFanoutExecutor(
     return await options.durableFanout.execute({
       prepared,
       subtasks,
-      ...(background ? { background } : {}),
+      ...(background && !isGoalReply(prepared) ? { background } : {}),
       toolRunId,
       parentRunId,
       signal: options.signal,
