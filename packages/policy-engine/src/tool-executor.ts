@@ -811,7 +811,8 @@ function readChangePlanIntent(args: Record<string, unknown>): ChangePlanRequest 
   // Memory search embeddings can send memory text off the machine, so only the operator's Settings save may change them.
   if (
     args.intent.kind === "runtime_configuration" &&
-    args.intent.change.operation === "memory_embeddings_configuration"
+    (args.intent.change.operation === "memory_embeddings_configuration" ||
+      (args.intent.change.operation === "feature_flags" && args.intent.change.memorySearch !== undefined))
   ) {
     throw new Error("change.request cannot change memory search embeddings; the operator chooses them in Settings.");
   }

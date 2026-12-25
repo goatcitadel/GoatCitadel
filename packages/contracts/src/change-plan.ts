@@ -14,7 +14,12 @@ import {
   type BrowserErrandApprovalConversationRuntimeOperation,
 } from "./browser-errand-approval-conversation.js";
 import { isWebSearchRuntimeOperation, type WebSearchRuntimeOperation } from "./web-search.js";
-import { isMemoryEmbeddingsRuntimeOperation, type MemoryEmbeddingsRuntimeOperation } from "./memory-embeddings.js";
+import {
+  isFirstRunMemorySearchChoice,
+  isMemoryEmbeddingsRuntimeOperation,
+  type FirstRunMemorySearchChoice,
+  type MemoryEmbeddingsRuntimeOperation,
+} from "./memory-embeddings.js";
 
 /**
  * Public Change Plan contract for the Gateway-owned Evolution Control Plane.
@@ -323,6 +328,8 @@ export type ChangePlanRuntimeConfigurationOperation =
   | {
       readonly operation: "feature_flags";
       readonly flags: Readonly<Partial<Record<ChangePlanRuntimeFeatureFlag, boolean>>>;
+      /** First run's memory search choice, approved together with its features. Accepted from Settings only. */
+      readonly memorySearch?: FirstRunMemorySearchChoice;
     }
   | {
       readonly operation: "feature_flag";
@@ -952,7 +959,8 @@ function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRun
       );
     case "feature_flags":
       return (
-        hasOnlyKeys(value, ["operation", "flags"]) &&
+        hasOnlyKeys(value, ["operation", "flags", "memorySearch"]) &&
+        (!Object.hasOwn(value, "memorySearch") || isFirstRunMemorySearchChoice(value.memorySearch)) &&
         isPlainObject(value.flags) &&
         Object.keys(value.flags).length > 0 &&
         Object.keys(value.flags).length <= FEATURE_FLAGS_PLAN_MAX &&

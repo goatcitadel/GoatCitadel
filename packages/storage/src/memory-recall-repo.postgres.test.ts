@@ -335,6 +335,9 @@ test(
       assert.equal(result.hits[0]?.sourceRef, "pg-old");
       assert.equal(result.hits[0]?.sourceHash, old.sourceHash);
       assert.equal(result.coverage.lexicalStatus, "ready");
+      // "Kestrel deploys on port 45433" is found by another form of the word.
+      const wordForm = await worker.memoryRecall.searchEligibleCorpus({ ...request, query: "deployed" });
+      assert.equal(wordForm.hits[0]?.sourceRef, "pg-old");
       assert.deepEqual(
         (await worker.memoryRecall.searchEligibleCorpus({ ...request, workspaceId: "foreign" })).hits,
         [],

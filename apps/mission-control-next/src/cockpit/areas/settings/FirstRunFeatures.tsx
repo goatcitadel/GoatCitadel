@@ -12,10 +12,12 @@ import {
   GovernedSettingDraftState,
   GovernedSettingLoadState,
 } from "./GovernedSettingParts";
+import { FirstRunMemorySearchRow } from "./FirstRunMemorySearchRow";
 import {
   changedFeatureChoices,
   decodeFeatureChoices,
   encodeFeatureChoices,
+  MEMORY_SEARCH_CHOICE,
   useFirstRunFeatures,
   type FeatureChoices,
 } from "./use-first-run-features";
@@ -74,8 +76,7 @@ export const FIRST_RUN_FEATURE_ROWS: readonly FeatureRow[] = [
     group: "memory",
     flags: ["memoryCorpusRecallV1Enabled"],
     label: "Memory library search",
-    detail: "Works better with a search model.",
-    setup: { href: "/settings/memory", where: "Settings › Memory" },
+    detail: "Lets Chat search your memory library.",
   },
   {
     group: "learning",
@@ -130,9 +131,15 @@ function visibleRows(customize: boolean): FeatureRow[] {
 /** First run's "Choose what's on": the new features with their recommended choices, applied in one approval. */
 export function FirstRunFeatures({
   onDone,
+  onMemorySearchRequested,
   onOpen,
 }: {
   onDone: (choice: FirstRunFeaturesChoice) => void;
+  /**
+   * The operator asked for finding memories by meaning, so its model needs downloading once that is saved. Told on
+   * asking, because an approval can be given after this step has closed, when nothing here is left to notice it.
+   */
+  onMemorySearchRequested: () => void;
   onOpen: (href: string) => void;
 }) {
   // A save can finish after the operator moved to another step; it must not pull them back to Safety then.
@@ -149,13 +156,19 @@ export function FirstRunFeatures({
   const [customize, setCustomize] = useState(false);
   const { ready, current, draft } = governed;
   const values = decodeFeatureChoices(draft.value);
-  const changed = Object.keys(changedFeatureChoices(draft.value, current)).length;
+  const changes = changedFeatureChoices(draft.value, current);
+  const changed = Object.keys(changes).length;
+  const apply = () => {
+    if (changes[MEMORY_SEARCH_CHOICE]) onMemorySearchRequested();
+    void governed.save();
+  };
   const setRow = (row: FeatureRow, enabled: boolean) => {
     governed.clearNotice();
     const next: FeatureChoices = { ...values };
     for (const flag of row.flags) if (typeof next[flag] === "boolean") next[flag] = enabled;
     draft.setValue(encodeFeatureChoices(next));
   };
+  const memoryReported = Boolean(governed.settings.data?.memory?.embeddings);
   const rows = visibleRows(customize).filter((row) => row.flags.some((flag) => typeof values[flag] === "boolean"));
   // Locked while a change is being applied, waits for approval (its own or an earlier one) or is unconfirmed: skipping
   // or keeping then would misreport it.
@@ -189,13 +202,27 @@ export function FirstRunFeatures({
         <>
           {FIRST_RUN_FEATURE_GROUPS.map((group) => {
             const groupRows = rows.filter((row) => row.group === group.id);
-            if (!groupRows.length) return null;
+            const memorySearch = group.id === "memory" && memoryReported;
+            if (!groupRows.length && !memorySearch) return null;
             return (
               <div key={group.id} role="group" aria-labelledby={`first-run-group-${group.id}`}>
                 <h3 id={`first-run-group-${group.id}`} className="mt-3 text-sm font-semibold text-fg-secondary">
                   {group.label}
                 </h3>
                 <ul className="divide-y divide-line-subtle">
+                  {memorySearch ? (
+                    <FirstRunMemorySearchRow
+                      saved={decodeFeatureChoices(current).memorySearch === true}
+                      checked={values.memorySearch}
+                      disabled={governed.locked && !governed.busy}
+                      pending={governed.busy}
+                      onCheckedChange={(enabled) => {
+                        governed.clearNotice();
+                        draft.setValue(encodeFeatureChoices({ ...values, memorySearch: enabled }));
+                      }}
+                      onOpen={onOpen}
+                    />
+                  ) : null}
                   {groupRows.map((row) => {
                     const known = row.flags.filter((flag) => typeof values[flag] === "boolean");
                     const checked = known.every((flag) => values[flag]);
@@ -248,7 +275,7 @@ export function FirstRunFeatures({
           />
           <div className="flex flex-wrap items-center gap-2">
             {changed ? (
-              <Button variant="primary" disabled={!governed.canSave} onClick={() => void governed.save()}>
+              <Button variant="primary" disabled={!governed.canSave} onClick={apply}>
                 {governed.busy ? "Applying…" : `Apply ${changed} ${changed === 1 ? "change" : "changes"}`}
               </Button>
             ) : (

@@ -9,6 +9,7 @@ import type { LlamaCppConfig } from "../config.js";
 import {
   buildLlamaCppLaunchArgs,
   LLAMA_CPP_SHA256_MISMATCH_PREFIX,
+  LlamaCppRuntimeService,
   type LlamaCppHuggingFaceDownloadJobStatus,
   type LlamaCppRuntimeServiceOptions,
 } from "./llama-cpp-runtime-service.js";
@@ -285,6 +286,29 @@ describe("LlamaCppEmbeddingRuntime", () => {
     expect((await runtime.refresh()).state).toBe("not_installed");
     await expect(runtime.acquireLease({ purpose: "embedding_query" })).rejects.toThrow(/llama-server/);
     expect(port.acquireLease).not.toHaveBeenCalled();
+  });
+
+  it("a missing llama-server noticed while embeddings are off does not block it once installed and chosen", async () => {
+    const rootDir = await makeTempDir();
+    await writeModel(rootDir, "pinned bytes");
+    const { port } = fakeInnerRuntime();
+    let installed = false;
+    let memoryEmbeddings: MemoryEmbeddingsConfig = { provider: "off" };
+    const runtime = new LlamaCppEmbeddingRuntime({
+      rootDir,
+      readConfig: () => ({
+        llamaCpp: { ...baseLlama, launch: { ...baseLlama.launch, modelsRootPath: path.join(rootDir, "models") } },
+        memoryEmbeddings,
+      }),
+      createRuntime: () => port,
+      detectInstall: async () => installed,
+      verifyModelFile: async () => ({ ok: true }),
+    });
+    expect(await runtime.refreshInstalled()).toBe(false);
+    installed = true;
+    memoryEmbeddings = { provider: "local", model: nomic.id };
+    await runtime.acquireLease({ purpose: "embedding_query" });
+    expect(port.acquireLease).toHaveBeenCalledTimes(1);
   });
 
   it("reports model_missing until the model file exists", async () => {
@@ -701,6 +725,34 @@ describe("LlamaCppEmbeddingRuntime failure causes", () => {
 });
 
 describe("installManagedEmbeddingRuntime", () => {
+  it.each([true, false])(
+    "says whether llama.cpp is on this computer (%s) while memory embeddings are off",
+    async (found) => {
+      const rootDir = await makeTempDir();
+      const detectLocalInstall = vi.spyOn(LlamaCppRuntimeService.prototype, "detectLocalInstall");
+      detectLocalInstall.mockResolvedValue({ found } as never);
+      const runtime = installManagedEmbeddingRuntime({
+        config: {
+          rootDir,
+          assistant: { llamaCpp: baseLlama, memory: { embeddings: { provider: "off" as const } } },
+        },
+        llamaCppRuntime: { acquireLease: vi.fn() } as never,
+        publishRealtime: vi.fn(async () => undefined),
+      });
+      try {
+        const status = await getManagedEmbeddingsRoutePort()!.getEmbeddingsStatus();
+        expect(status).toMatchObject({ configuredProvider: "off", localServerInstalled: found });
+        expect(status.server).toBeUndefined();
+        await getManagedEmbeddingsRoutePort()!.getEmbeddingsStatus();
+        // A found llama.cpp stays found; a missing one is looked for again, so installing it is picked up.
+        expect(detectLocalInstall).toHaveBeenCalledTimes(found ? 1 : 2);
+      } finally {
+        detectLocalInstall.mockRestore();
+        await runtime.close();
+      }
+    },
+  );
+
   it("registers one process-wide runtime, binds leases by exact origin, and unregisters on close", async () => {
     const rootDir = await makeTempDir();
     const chatAcquire = vi.fn(async () => ({ release: vi.fn(async () => undefined) }));

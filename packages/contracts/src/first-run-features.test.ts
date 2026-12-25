@@ -17,6 +17,20 @@ describe("first-run feature choices", () => {
     expect(isChangePlanRequest(plan(17))).toBe(false);
   });
 
+  it("one plan can also carry the memory search choice, but never a service, address or key", () => {
+    const withMemory = (memorySearch: unknown, count = 1) => {
+      const base = plan(count);
+      return { ...base, change: { ...base.change, memorySearch } };
+    };
+    expect(isChangePlanRequest(withMemory("local"))).toBe(true);
+    expect(isChangePlanRequest(withMemory("off"))).toBe(true);
+    expect(isChangePlanRequest(withMemory("remote"))).toBe(false);
+    expect(isChangePlanRequest(withMemory({ provider: "remote", url: "https://e.example" }))).toBe(false);
+    expect(isChangePlanRequest(withMemory(undefined))).toBe(false);
+    // On its own the choice is the memory search setting, not a feature change.
+    expect(isChangePlanRequest(withMemory("local", 0))).toBe(false);
+  });
+
   it("every first-run group has at least one feature", () => {
     const choices = firstRunFeatureChoices();
     for (const group of FIRST_RUN_FEATURE_GROUPS) {

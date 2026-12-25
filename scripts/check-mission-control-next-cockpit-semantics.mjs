@@ -74,7 +74,8 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 921: Chat's plan limit notice announces why its later retry was not set or cancelled (+1).
 // 922: Chat announces why a conversation could not be shortened (+1). A success takes focus instead.
 // 923: a waiting update says when its running work changes, when it could not check, and when it is about to install.
-export const LIVE_REGION_BUDGET = 923;
+// 924: first run says when the memory search model could not be downloaded or used, since setup has moved on by then.
+export const LIVE_REGION_BUDGET = 924;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

@@ -1,16 +1,25 @@
 import {
+  DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   firstRunFeatureChoices,
+  firstRunMemorySearchChoice,
+  firstRunMemorySearchConfig,
   type ChangePlanRecord,
   type ChangePlanRuntimeFeatureFlag,
+  type FirstRunMemorySearchChoice,
 } from "@goatcitadel/contracts";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 import { useGovernedSettingsQuery } from "./governed-settings-query";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 
-export type FeatureChoices = Partial<Record<ChangePlanRuntimeFeatureFlag, boolean>>;
+/** The step's one choice that is not a feature flag: whether memory search compares meaning on this computer. */
+export const MEMORY_SEARCH_CHOICE = "memorySearch";
+type FirstRunChoice = ChangePlanRuntimeFeatureFlag | typeof MEMORY_SEARCH_CHOICE;
+export type FeatureChoices = Partial<Record<FirstRunChoice, boolean>>;
 
-const CHOICES = firstRunFeatureChoices();
-const FLAGS = CHOICES.map((choice) => choice.flag);
+const FLAGS: readonly FirstRunChoice[] = [
+  ...firstRunFeatureChoices().map((choice) => choice.flag),
+  MEMORY_SEARCH_CHOICE,
+];
 
 /**
  * The governed setting hook drafts one string or boolean, so the step's switches travel as one string: each flag the
@@ -26,9 +35,23 @@ export function decodeFeatureChoices(value: string): FeatureChoices {
   const result: FeatureChoices = {};
   for (const part of value ? value.split(",") : []) {
     const [flag, bit] = part.split(":");
-    if ((FLAGS as string[]).includes(flag ?? "")) result[flag as ChangePlanRuntimeFeatureFlag] = bit === "1";
+    if ((FLAGS as readonly string[]).includes(flag ?? "")) result[flag as FirstRunChoice] = bit === "1";
   }
   return result;
+}
+
+/**
+ * The saved memory search setting as this step's choice. A remote service, a local server of the operator's own or
+ * another model gives nothing: the step can't describe it, so it must not offer to replace it. Neither does a local
+ * setting that names no model, because llama.cpp's own setting may then choose another one.
+ */
+export function savedMemorySearchChoice(
+  settings: RuntimeSettingsResponse | undefined,
+): FirstRunMemorySearchChoice | undefined {
+  const config = settings?.memory?.embeddings;
+  if (config?.provider === "off") return "off";
+  const managed = config?.provider === "local" && !config.url && config.model === DEFAULT_MEMORY_EMBEDDING_MODEL_ID;
+  return managed ? "local" : undefined;
 }
 
 /** Reads the reported first-run switches; `undefined` when the Gateway reported none of them. */
@@ -36,6 +59,8 @@ export function readFeatureChoices(settings: RuntimeSettingsResponse): string | 
   const features = (settings.features ?? {}) as Record<string, unknown>;
   const reported: FeatureChoices = {};
   for (const flag of FLAGS) if (typeof features[flag] === "boolean") reported[flag] = features[flag] as boolean;
+  const memorySearch = savedMemorySearchChoice(settings);
+  if (memorySearch) reported.memorySearch = memorySearch === "local";
   const encoded = encodeFeatureChoices(reported);
   return encoded ? encoded : undefined;
 }
@@ -53,6 +78,16 @@ export function changedFeatureChoices(draft: string, saved: string): FeatureChoi
   return changed;
 }
 
+/** The Settings save for these changes: features, the memory search choice, or both under one approval. */
+export function featureChoicesPatch({ memorySearch, ...features }: FeatureChoices) {
+  return {
+    ...(Object.keys(features).length ? { features } : {}),
+    ...(memorySearch === undefined
+      ? {}
+      : { memory: { embeddings: firstRunMemorySearchConfig(memorySearch ? "local" : "off") } }),
+  };
+}
+
 // The switches each submitted draft changed, so a save is confirmed by those switches alone: another switch may have
 // changed elsewhere (Settings › Advanced) while this change waited for approval. Session memory, like the change records.
 const submittedChanges = new Map<string, FeatureChoices>();
@@ -62,27 +97,33 @@ function confirmsSubmittedChanges(saved: string, submitted: string): boolean {
   const changes = submittedChanges.get(submitted);
   if (!changes) return saved === submitted;
   const now = decodeFeatureChoices(saved);
-  return Object.entries(changes).every(([flag, enabled]) => now[flag as ChangePlanRuntimeFeatureFlag] === enabled);
+  return Object.entries(changes).every(([flag, enabled]) => now[flag as FirstRunChoice] === enabled);
 }
 
 /** Moves a stale draft onto the latest saved switches, keeping only the switches this draft changed. */
 export function rebaseFeatureChoices(draft: string, baseline: string, latest: string): string {
   const saved = decodeFeatureChoices(latest);
   const edits = Object.entries(changedFeatureChoices(draft, baseline)).filter(
-    ([flag]) => typeof saved[flag as ChangePlanRuntimeFeatureFlag] === "boolean",
+    ([flag]) => typeof saved[flag as FirstRunChoice] === "boolean",
   );
   return encodeFeatureChoices({ ...saved, ...Object.fromEntries(edits) });
 }
 
-function planMatches(plan: ChangePlanRecord, submitted: string): boolean {
+/** Whether a plan is the one a submitted draft asked for. Only what the draft changed counts, once that is known. */
+export function firstRunPlanMatches(plan: ChangePlanRecord, submitted: string): boolean {
   if (plan.kind !== "runtime_configuration" || plan.request.kind !== "runtime_configuration") return false;
   if (plan.target.ownerId !== "runtime_settings") return false;
-  const wanted = decodeFeatureChoices(submitted);
+  const wanted = submittedChanges.get(submitted) ?? decodeFeatureChoices(submitted);
   const change = plan.request.change;
   if (change.operation === "feature_flag") return wanted[change.flag] === change.enabled;
+  const wantsMemorySearch = (choice: string | undefined) =>
+    choice !== undefined && wanted.memorySearch === (choice === "local");
+  if (change.operation === "memory_embeddings_configuration")
+    return wantsMemorySearch(firstRunMemorySearchChoice(change.config));
   if (change.operation !== "feature_flags") return false;
-  return Object.entries(change.flags).every(
-    ([flag, enabled]) => wanted[flag as ChangePlanRuntimeFeatureFlag] === enabled,
+  return (
+    Object.entries(change.flags).every(([flag, enabled]) => wanted[flag as FirstRunChoice] === enabled) &&
+    (change.memorySearch === undefined || wantsMemorySearch(change.memorySearch))
   );
 }
 
@@ -97,15 +138,15 @@ export function useFirstRunFeatures(onApplied: () => void) {
     read: readFeatureChoices,
     fallback: "",
     patch: (value) => {
-      const features = changedFeatureChoices(value, query.data ? (readFeatureChoices(query.data) ?? "") : "");
-      submittedChanges.set(value, features);
-      return { features };
+      const changes = changedFeatureChoices(value, query.data ? (readFeatureChoices(query.data) ?? "") : "");
+      submittedChanges.set(value, changes);
+      return featureChoicesPatch(changes);
     },
     confirms: confirmsSubmittedChanges,
     rebase: rebaseFeatureChoices,
     onSaved: onApplied,
     operation: "feature_flags",
-    matchesPlan: planMatches,
+    matchesPlan: firstRunPlanMatches,
     copy: {
       staleDraft: "Settings changed. Apply your choices to the latest version before trying again.",
       changedElsewhere: "Settings changed elsewhere. Your choices are kept for review.",

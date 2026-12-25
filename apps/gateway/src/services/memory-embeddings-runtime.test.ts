@@ -538,6 +538,19 @@ describe("memory embeddings plan copy", () => {
     );
   });
 
+  it("names the download size for the default local model only", () => {
+    const impact = (config: Parameters<typeof describeMemoryEmbeddingsChange>[0]) =>
+      describeMemoryEmbeddingsChange(config, {}).impact;
+    expect(impact({ provider: "local", model: "nomic-embed-text-v1.5-q8_0" })).toMatch(/146 MB/u);
+    for (const other of [
+      { provider: "local", model: "bge-small-en-v1.5-q8_0" },
+      { provider: "local", url: "http://127.0.0.1:9000/embedding" },
+      { provider: "off" },
+      REMOTE,
+    ] as const)
+      expect(impact(other)).not.toMatch(/\d MB/u);
+  });
+
   it("names an environment override instead of claiming the saved setting took effect", () => {
     const off = describeMemoryEmbeddingsChange({ provider: "off" }, ENV_REMOTE);
     expect(off.completedSummary).toMatch(/^Saved memory embeddings off\./u);

@@ -944,7 +944,7 @@ describe("Postgres migration ledger compatibility", () => {
       manifest.tables.reduce((count, table) => count + table.columns.length, 0),
       5_247,
     );
-    assert.equal(manifest.indexes.length, 790);
+    assert.equal(manifest.indexes.length, 791);
     assert.deepEqual(
       manifest.tables
         .find((table) => table.name === "model_comparison_execution_claims")
@@ -1177,7 +1177,7 @@ describe("Postgres migration ledger compatibility", () => {
   it("covers every canonical IF NOT EXISTS table and index and fails closed on catalog issues", () => {
     const manifest = buildPostgresSchemaShapeManifest(POSTGRES_MIGRATIONS);
     assert.equal(manifest.tables.length, 385);
-    assert.equal(manifest.indexes.length, 807);
+    assert.equal(manifest.indexes.length, 808);
     assert.equal(
       manifest.tables.every((table) => table.columns.length > 0),
       true,

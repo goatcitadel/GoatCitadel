@@ -65,6 +65,23 @@ export function upgradeMemoryRecallSchema(db: DatabaseSync): void {
     AFTER ${event} ON knowledge_documents BEGIN UPDATE memory_recall_state SET generation = generation + 1 WHERE singleton = 1; END;`);
 }
 
+/**
+ * Lets recall match other forms of a word ("running" finds "run"). The full-text table is external-content, so it is
+ * dropped and rebuilt from `memory_recall_documents`, whose triggers keep feeding it by name.
+ */
+export function upgradeMemoryRecallWordForms(db: DatabaseSync): void {
+  db.exec(`
+    DROP TABLE IF EXISTS memory_recall_fts;
+    CREATE VIRTUAL TABLE memory_recall_fts USING fts5(search_text, content='memory_recall_documents', content_rowid='rowid', tokenize='porter unicode61');
+    INSERT INTO memory_recall_fts(memory_recall_fts) VALUES ('rebuild');
+  `);
+}
+
+/** PostgreSQL keeps the exact-word index and gains one for English word forms; recall matches either. */
+export const MEMORY_RECALL_WORD_FORMS_POSTGRES_SQL = `
+CREATE INDEX IF NOT EXISTS idx_memory_recall_word_forms ON memory_recall_documents USING GIN(to_tsvector('english'::regconfig, search_text));
+`;
+
 export const MEMORY_RECALL_POSTGRES_SQL =
   BASE +
   `
