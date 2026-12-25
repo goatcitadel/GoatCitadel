@@ -96,7 +96,7 @@ function ActiveFrame({
         onLoad={() => frame.current?.contentWindow?.postMessage("canvas:hello", "*")}
       />
       {allowPrompt && pending && !failed && (
-        <div>
+        <div className="canvas-prompt">
           <p>{pending}</p>
           <Button
             size="sm"

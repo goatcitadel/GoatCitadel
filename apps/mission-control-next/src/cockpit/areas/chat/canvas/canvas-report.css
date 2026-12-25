@@ -91,3 +91,19 @@
 .canvas-report-chart meter::-webkit-meter-optimum-value {
   background: var(--accent);
 }
+
+.canvas-report-links a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.canvas-prompt {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2, 8px);
+  margin-block-start: var(--space-3, 12px);
+}
+
+.canvas-prompt p {
+  margin: 0;
+}

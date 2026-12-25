@@ -1,53 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import type { CanvasReport, CanvasWidgetRecord } from "@goatcitadel/contracts";
-import { buildGatewayUrl, readGatewayAuthHeaders, request } from "@goatcitadel/mission-control-shared/api/client-core";
+import { buildGatewayUrl, readGatewayAuthHeaders } from "@goatcitadel/mission-control-shared/api/client-core";
 import { CanvasReportRenderer } from "./CanvasReportRenderer";
 import { CanvasWidgetFrame } from "./CanvasWidgetFrame";
 import { Button } from "../../../ui/Button";
-
-type Widget = CanvasWidgetRecord & { report?: CanvasReport };
-type SessionWidgets = { widgets: Widget[]; htmlEnabled: boolean };
-const route = "/api/v1/canvas/widgets";
-
-export function useSessionCanvas(
-  sessionId: string | null,
-  workspaceId: string | undefined,
-  hasSessionWidgets: boolean,
-) {
-  const scope = new URLSearchParams({ sessionId: sessionId ?? "", workspaceId: workspaceId ?? "default" }).toString();
-  const [state, setState] = useState<{ scope: string; data: SessionWidgets }>();
-  const [revision, refresh] = useState(0);
-  useEffect(() => {
-    if (!sessionId || !hasSessionWidgets) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
-      const data = await request<SessionWidgets>(`${route}?${scope}`).catch(() => undefined);
-      if (stopped) return;
-      setState(data ? { scope, data } : undefined);
-      timer = setTimeout(() => void read(), 4000);
-    }
-    void read();
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-    };
-  }, [sessionId, hasSessionWidgets, scope, revision]);
-  const data = sessionId && hasSessionWidgets && state?.scope === scope ? state.data : undefined;
-  return {
-    widgets: data?.widgets ?? [],
-    htmlEnabled: data?.htmlEnabled === true,
-    scope,
-    pin: async (widget: Widget) => {
-      await request(`${route}/${encodeURIComponent(widget.widgetId)}/pin?${scope}`, {
-        method: "PUT",
-        body: JSON.stringify({ pinned: !widget.pinned }),
-      });
-      refresh((current) => current + 1);
-    },
-  };
-}
+import { CANVAS_WIDGETS_ROUTE, type CanvasWidget, type SessionCanvas } from "./use-session-canvas";
 
 export function CanvasTurnWidgets({
   turnId,
@@ -55,7 +12,7 @@ export function CanvasTurnWidgets({
   onDraft,
 }: {
   turnId: string;
-  canvas: ReturnType<typeof useSessionCanvas>;
+  canvas: SessionCanvas;
   onDraft: (text: string) => boolean | void;
 }) {
   return canvas.widgets
@@ -67,7 +24,7 @@ export function CanvasPinnedPanel({
   canvas,
   onDraft,
 }: {
-  canvas: ReturnType<typeof useSessionCanvas>;
+  canvas: SessionCanvas;
   onDraft: (text: string) => boolean | void;
 }) {
   const [open, setOpen] = useState(false);
@@ -87,11 +44,11 @@ function CanvasCard({
   canvas,
   onDraft,
 }: {
-  widget: Widget;
-  canvas: ReturnType<typeof useSessionCanvas>;
+  widget: CanvasWidget;
+  canvas: SessionCanvas;
   onDraft: (text: string) => boolean | void;
 }) {
-  const path = `${route}/${encodeURIComponent(widget.widgetId)}/document?${canvas.scope}`;
+  const path = `${CANVAS_WIDGETS_ROUTE}/${encodeURIComponent(widget.widgetId)}/document?${canvas.scope}`;
   const document = useQuery({
     queryKey: ["canvas-document", path, widget.contentHash],
     enabled: widget.kind === "html_sandboxed" && canvas.htmlEnabled,
