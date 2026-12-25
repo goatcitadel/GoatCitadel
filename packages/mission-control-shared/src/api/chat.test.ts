@@ -471,6 +471,8 @@ describe("chat API origin surface headers", () => {
       });
       await chat.fetchChatSessionBinding(sessionId);
       await chat.fetchChatSessionStatus(sessionId);
+      await chat.fetchChatContextUsage(sessionId);
+      await chat.compactChatContext(sessionId);
       await chat.fetchChatSessionWorkbench(sessionId);
       await chat.createChatSessionWorkbenchWorktree(sessionId, { baseRef: "main" });
       await chat.fetchChatSessionWorkbenchTree(sessionId);

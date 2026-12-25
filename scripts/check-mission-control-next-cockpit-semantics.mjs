@@ -72,7 +72,8 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // counted here. Its loading line, progress count and saved run errors are not announced.
 // 920: Start with Windows announces its one outcome, a change Windows didn't allow or the app didn't answer (+1).
 // 921: Chat's plan limit notice announces why its later retry was not set or cancelled (+1).
-export const LIVE_REGION_BUDGET = 921;
+// 922: Chat announces why a conversation could not be shortened (+1). A success takes focus instead.
+export const LIVE_REGION_BUDGET = 922;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

@@ -21,6 +21,7 @@ import {
 import { useChannelComposerProps } from "./use-channel-composer";
 
 const api = vi.hoisted(() => ({ fetchChatMessaging: vi.fn() }));
+vi.mock("./ChatContextFullNotice", () => ({ ChatContextFullNotice: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/api/chat", () => ({ fetchChatMessaging: api.fetchChatMessaging }));
 
 function channelContext(overrides: Partial<ChannelConversationContext> = {}): ChannelConversationContext {
