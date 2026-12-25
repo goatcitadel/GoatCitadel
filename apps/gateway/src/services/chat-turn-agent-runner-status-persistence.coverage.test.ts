@@ -56,9 +56,13 @@ describe("ChatTurnAgentRunner status and approval persistence coverage", () => {
       invokeTool,
     });
     const result = await runner.run(
-      turnInput({ content: "Inspect these directories using fs.list.", thinkingLevel: "standard" }),
+      turnInput({
+        content: "Inspect these directories using fs.list.",
+        thinkingLevel: "standard",
+        webMode: "quick",
+      }),
     );
-    expect(invokeTool).toHaveBeenCalledTimes(4);
+    expect(invokeTool).toHaveBeenCalledTimes(3);
     expect(createChatCompletion).toHaveBeenCalledTimes(2);
     expect(createChatCompletion.mock.calls[1]?.[0]).toMatchObject({ stream: false });
     expect(createChatCompletion.mock.calls[1]?.[0]).not.toHaveProperty("tools");

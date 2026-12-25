@@ -1654,7 +1654,7 @@ describe("ChatTurnAgentRunner stream and tool-loop behavior", () => {
       mode: "chat",
       providerId: "glm",
       model: "glm-5",
-      webMode: "auto",
+      webMode: "quick",
       memoryMode: "off",
       thinkingLevel: "standard",
       toolAutonomy: "safe_auto",
