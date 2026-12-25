@@ -320,6 +320,16 @@ describe("automatic background budget in Safety", () => {
     });
   }
 
+  it("says subscription learning counts here, and that zero turns it off", async () => {
+    const panel = await renderBudget({
+      ...baseline,
+      automaticBackground: { utcDay: "2026-12-21", limitUsd: 0, spentUsd: 0, reservedUsd: 0, pendingCount: 0 },
+    });
+    expect(panel.textContent).toContain("Learning on a ChatGPT or Claude subscription counts here at API prices");
+    expect(panel.textContent).toContain("Paid and subscription background calls are off.");
+    expect(panel.textContent).toContain("Set zero to stop paid and subscription background calls.");
+  });
+
   it("shares the settings read and distinguishes the effective limit from the configured cap", async () => {
     const panel = await renderBudget({
       ...baseline,
@@ -333,7 +343,7 @@ describe("automatic background budget in Safety", () => {
     });
     expect(api.fetchSettings).toHaveBeenCalledTimes(1);
     expect(panel.textContent).toContain("Effective daily limit <$0.01");
-    expect(panel.textContent).toContain("$0.30 spent · <$0.01 reserved for 1 pending call");
+    expect(panel.textContent).toContain("$0.30 used · <$0.01 reserved for 1 pending call");
     expect(input().value).toBe("0.25");
     expect(button().disabled).toBe(true);
   });

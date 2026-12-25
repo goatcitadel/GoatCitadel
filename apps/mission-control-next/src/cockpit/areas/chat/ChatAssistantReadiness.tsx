@@ -11,7 +11,7 @@ const reasons: Record<string, string> = {
   drafts_require_review: "Drafts stay off until you switch them on.",
   provider_unavailable: "Set up a ready background model to suggest lessons.",
   background_budget_exhausted: "Learning is waiting for background allowance, which resets each day.",
-  budget_exhausted: "The background learning budget is used up.",
+  budget_exhausted: "The background learning budget is used up, or too small for this model.",
   budget_reserved: "Budget is held by unsettled background work.",
   usage_unknown: "Usage needs reconciliation before more background inference.",
   autonomy_disabled: "Background work is paused for this installation.",
