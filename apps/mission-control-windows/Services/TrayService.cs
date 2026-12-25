@@ -24,6 +24,8 @@ public sealed class TrayService : IDisposable
 {
     private const string TrayIconResourceName = "GoatCitadel.MissionControl.Windows.Assets.tray.ico";
 
+    private const int BalloonMilliseconds = 10_000;
+
     private readonly Dictionary<int, Action> _menuActions = new();
     private NotifyIcon? _notifyIcon;
     private Icon? _ownedTrayIcon;
@@ -55,13 +57,19 @@ public sealed class TrayService : IDisposable
             Visible = true,
         };
         _notifyIcon.MouseClick += OnNotifyIconMouseClick;
+        _notifyIcon.BalloonTipClicked += OnBalloonTipClicked;
     }
+
+    /// <summary>A balloon from the tray icon. Choosing it opens Mission Control.</summary>
+    public void ShowWarning(string title, string body) =>
+        _notifyIcon?.ShowBalloonTip(BalloonMilliseconds, title, body, ToolTipIcon.Warning);
 
     public void Dispose()
     {
         if (_notifyIcon is not null)
         {
             _notifyIcon.MouseClick -= OnNotifyIconMouseClick;
+            _notifyIcon.BalloonTipClicked -= OnBalloonTipClicked;
             _notifyIcon.Visible = false;
             _notifyIcon.Dispose();
             _notifyIcon = null;
@@ -153,6 +161,8 @@ public sealed class TrayService : IDisposable
             InvokeMenuAction(1001);
         }
     }
+
+    private void OnBalloonTipClicked(object? sender, EventArgs args) => InvokeMenuAction(1001);
 
     private void InvokeMenuAction(int id)
     {

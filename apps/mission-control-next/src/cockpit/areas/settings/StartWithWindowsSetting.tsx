@@ -11,16 +11,18 @@ export function StartWithWindowsSetting() {
   const row = useRef<HTMLElement>(null);
   const used = useRef(false);
   const blocked = state === "blocked";
-  // The switch and the button replace each other, so focus moves to the one that took over from the one just used.
+  // The app answered, but Windows didn't let it read the setting.
+  const unread = !state && Boolean(error);
+  // The switch and the buttons replace each other, so focus moves to the one that took over from the one just used.
   useEffect(() => {
     if (used.current && document.activeElement === document.body) row.current?.querySelector("button")?.focus();
     used.current = false;
-  }, [blocked]);
+  }, [blocked, unread]);
   const request = (action: Parameters<typeof send>[0]) => {
     used.current = true;
     send(action);
   };
-  if (!state) return null;
+  if (!state && !unread) return null;
   return (
     <section
       ref={row}
@@ -34,12 +36,18 @@ export function StartWithWindowsSetting() {
             {LABEL}
           </h3>
           <p id="start-with-windows-description" className="mt-1 text-sm text-fg-secondary">
-            {blocked
-              ? "Turned off in Windows. Turn it on under Startup apps in Windows Settings."
-              : "It starts in the tray, without opening a window, so schedules and channels keep working."}
+            {unread
+              ? "Unavailable until this setting can be read."
+              : blocked
+                ? "Turned off in Windows. Turn it on under Startup apps in Windows Settings."
+                : "It starts in the tray, without opening a window, so schedules and channels keep working."}
           </p>
         </div>
-        {blocked ? (
+        {unread ? (
+          <Button size="sm" aria-describedby="start-with-windows-description" onClick={() => request("status")}>
+            Try again
+          </Button>
+        ) : blocked ? (
           <Button
             size="sm"
             aria-describedby="start-with-windows-description"

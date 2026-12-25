@@ -56,6 +56,13 @@ public sealed class StartWithWindows(RegistryKey registry, string executable)
             ? new Request(id, Text(message, "action")!)
             : null;
 
+    public static string FailureMessage(string action, string reason) => action switch
+    {
+        "open-windows-settings" => "Windows Settings didn't open. Open it from the Start menu, then go to Apps › Startup.",
+        "status" => "Windows didn't let GoatCitadel read this setting. " + reason,
+        _ => "Windows didn't allow this change. " + reason,
+    };
+
     private static string? Text(JsonElement message, string name) =>
         message.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 }

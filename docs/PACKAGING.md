@@ -89,11 +89,11 @@ The watchdog never undoes a deliberate stop. Stopping from the desktop app or th
 
 ### Start with Windows
 
-**Settings › General › Start GoatCitadel when I sign in to Windows** is off by default and shows only in the installed Windows app. When it is on, Windows starts the app in the tray at sign-in, without opening a window, and the app starts its local runtime as usual.
+**Settings › General › Start GoatCitadel when I sign in to Windows** is off by default and shows only in the installed Windows app. When it is on, Windows starts the app in the tray at sign-in, without opening a window, and the app starts its local runtime as usual. If the tray icon isn't available, the window opens instead.
 
 - It is a `GoatCitadel` entry under this account's `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. It needs no administrator and does not start before you sign in.
 - If you turn GoatCitadel off under **Startup apps** in Windows Settings, GoatCitadel says so and leaves that choice to you.
-- If the runtime doesn't start, a Windows notification says so, because no window is open to show it.
+- If the runtime doesn't start, or the window can't load, a Windows notification says so, because no window is open to show it. Without Windows notifications, the tray icon shows it.
 - Uninstalling removes the entry.
 
 ### Talk shortcut

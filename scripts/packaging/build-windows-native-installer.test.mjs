@@ -80,7 +80,11 @@ test("uninstaller removes this copy's start with Windows entry, as the app write
   assert.ok(remove.includes(`'"' + ExpandConstant('{app}\\{#MyDesktopExe}') + '" ${constant("TrayArgument")}'`));
   assert.ok(remove.includes(`RegDeleteValue(HKCU, '${constant("RunKey")}', '${value}');`));
   assert.ok(remove.includes(`RegDeleteValue(HKCU, '${constant("ApprovedKey")}', '${value}');`));
-  assert.ok(remove.indexOf("Exit;") < remove.indexOf("RegDeleteValue"));
+  // A failed read and another copy's command must each leave before anything is deleted.
+  assert.match(
+    remove.slice(0, remove.indexOf("RegDeleteValue")),
+    /if not RegQueryStringValue\([^\n]*\) then\n\s*Exit;\n\s*if CompareText\(Command, [^\n]*\) <> 0 then\n\s*Exit;\n\s*$/u,
+  );
   const uninstallStep = iss.match(/procedure CurUninstallStepChanged\([\s\S]*?\nend;/u)?.[0] ?? "";
   assert.ok(uninstallStep.includes("RemoveStartWithWindows();"));
 });

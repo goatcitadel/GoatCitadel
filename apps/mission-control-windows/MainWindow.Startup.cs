@@ -11,18 +11,17 @@ namespace GoatCitadel.MissionControl.Windows;
 /// <summary>Starting with Windows: the switch in Settings, and a start that stays in the tray.</summary>
 public sealed partial class MainWindow
 {
-    /// <summary>Windows started the app, and nobody has opened its window yet.</summary>
-    private bool _startedUnseen = StartWithWindows.IsTrayStart(Environment.GetCommandLineArgs());
+    private readonly TrayStart _trayStart = new(StartWithWindows.IsTrayStart(Environment.GetCommandLineArgs()));
 
-    /// <summary>A start by Windows opens no window, unless there is no tray icon to open it from.</summary>
-    internal bool StaysInTray => _startedUnseen && _trayAvailable;
+    internal bool StaysInTray => _trayStart.StaysInTray(_trayAvailable);
 
     /// <summary>The recovery screen is in a window nobody has open, so a failed start by Windows says so once.</summary>
-    private void NotifyUnseenStartFailure()
+    private void NotifyUnseenStartFailure(bool windowOnly)
     {
-        if (!StaysInTray) return;
-        _startedUnseen = false;
-        _notificationService.ShowStartFailed();
+        if (!_trayStart.TakeFailureNotice(_trayAvailable)) return;
+        var (title, body) = TrayStart.FailureNotice(windowOnly);
+        // Without Windows notifications the usual fallback is inside the closed window, so the tray icon says it.
+        _notificationService.ShowStartFailed(title, body, () => _trayService.ShowWarning(title, body));
     }
 
     private bool TryHandleStartup(CoreWebView2 sender, string source, JsonElement message)
@@ -43,9 +42,7 @@ public sealed partial class MainWindow
         }
         catch (Exception failure) when (failure is UnauthorizedAccessException or SecurityException or IOException or Win32Exception)
         {
-            error = request.Action == "open-windows-settings"
-                ? "Windows Settings didn't open. Open it from the Start menu, then go to Apps › Startup."
-                : "Windows didn't allow this change. " + failure.Message;
+            error = StartWithWindows.FailureMessage(request.Action, failure.Message);
         }
         sender.PostWebMessageAsJson(JsonSerializer.Serialize(new
         {

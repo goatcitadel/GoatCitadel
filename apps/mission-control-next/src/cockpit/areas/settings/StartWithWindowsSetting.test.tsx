@@ -71,6 +71,25 @@ describe("StartWithWindowsSetting", () => {
     expect(view!.toJSON()).toBeNull();
   });
 
+  it("says so when the setting can't be read, and offers no switch until it can", async () => {
+    const page = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(page);
+    await act(async () => root.render(<StartWithWindowsSetting />));
+    await act(async () => answer({ state: null, error: "Windows didn't let GoatCitadel read this setting." }));
+    expect(page.querySelector("[role=alert]")?.textContent).toContain("read this setting");
+    expect(page.querySelector("[role=switch]")).toBeNull();
+    const again = page.querySelector("button")!;
+    expect(again.textContent).toBe("Try again");
+    again.focus();
+    await act(async () => again.click());
+    expect(last().action).toBe("status");
+    await act(async () => answer({ state: "off" }));
+    expect(page.querySelector("[role=alert]")).toBeNull();
+    expect(document.activeElement?.getAttribute("role")).toBe("switch");
+    await act(async () => root.unmount());
+    page.remove();
+  });
+
   it("turns on once Windows has it", () => {
     mount();
     answer({ state: "off" });
