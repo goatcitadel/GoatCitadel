@@ -62,7 +62,8 @@ public sealed partial class MainWindow : Window
         _eventStreamService = new EventStreamService(_runtimeStatusService);
         _notificationService = new NotificationService(
             route => DispatcherQueue.TryEnqueue(() => OpenRoutePath(route)),
-            message => DispatcherQueue.TryEnqueue(() => ShowToast(message)));
+            message => DispatcherQueue.TryEnqueue(() => ShowToast(message)),
+            () => GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(this));
 
         ConfigureWindow();
         ConfigureEvents();
@@ -92,6 +93,9 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(nint window);
+
+    [DllImport("user32.dll")]
+    private static extern nint GetForegroundWindow();
 
     internal void ShowActivationDiagnostic(string diagnostic) => ShowToast(diagnostic);
 
@@ -259,6 +263,7 @@ public sealed partial class MainWindow : Window
                 }
 
                 _webViewNavigationSucceeded = false;
+                _notificationService.ResetAudio();
                 _startupDiagnostics?.RecordPhase("navigating");
                 ResetStartupDraftDestination();
             };
@@ -326,6 +331,9 @@ public sealed partial class MainWindow : Window
             }
             using var document = JsonDocument.Parse(args.WebMessageAsJson);
             var root = document.RootElement;
+            if (StartupDraftHandoff.IsExpectedOrigin(args.Source, sender.Source, _lastRuntime?.UiUrl) &&
+                _notificationService.HandleAudioMessage(root, () =>
+                    sender.PostWebMessageAsJson("""{"type":"goatcitadel.audio.ready"}"""))) return;
             if (TryHandleStartupDraft(sender, args.Source, root)) return;
             if (TryHandleChromeShare(sender, args.Source, root)) return;
             if (TryHandleTalk(sender, args.Source, root)) return;

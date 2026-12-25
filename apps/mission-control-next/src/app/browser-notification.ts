@@ -9,7 +9,12 @@ export function showBrowserNotification(
   if (NotificationCtor.permission !== "granted") return;
   const title = tone === "error" ? "GoatCitadel needs attention" : "GoatCitadel";
   try {
-    const notification = new NotificationCtor(title, { body: message, ...(options ? { tag: options.tag } : {}) });
+    // Mission Control plays the chosen cue separately. Avoid a second, system-volume chime.
+    const notification = new NotificationCtor(title, {
+      body: message,
+      silent: true,
+      ...(options ? { tag: options.tag } : {}),
+    });
     if (options)
       notification.onclick = () => {
         options.onClick();

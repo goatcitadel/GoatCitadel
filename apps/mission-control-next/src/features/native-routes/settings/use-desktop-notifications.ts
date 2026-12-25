@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { playOperatorAttentionSound } from "@goatcitadel/mission-control-shared/state/operator-attention";
+import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 
 type DesktopPermission = "unsupported" | NotificationPermission;
 
@@ -9,15 +11,20 @@ function readDesktopPermission(): DesktopPermission {
 
 export function describeDesktopPermission(permission: DesktopPermission): string {
   switch (permission) {
-    case "granted": return "Allowed by your browser or host.";
-    case "denied": return "Blocked by your browser or host. Change this site's notification permission in host settings.";
-    case "default": return "Not decided yet. Check permission to allow system notifications.";
-    case "unsupported": return "This browser or host does not support system notifications.";
+    case "granted":
+      return "Allowed by your browser or host.";
+    case "denied":
+      return "Blocked by your browser or host. Change this site's notification permission in host settings.";
+    case "default":
+      return "Not decided yet. Check permission to allow system notifications.";
+    case "unsupported":
+      return "This browser or host does not support system notifications.";
   }
 }
 
 /** Host permission is independent of the saved preference in both settings shells. */
 export function useDesktopNotifications() {
+  const { notifications } = useUiPreferences();
   const [desktopPermission, setDesktopPermission] = useState(readDesktopPermission);
   const [notificationFeedback, setNotificationFeedback] = useState<string | null>(null);
   const [checkingPermission, setCheckingPermission] = useState(false);
@@ -54,8 +61,13 @@ export function useDesktopNotifications() {
       const next = permission === "default" ? await window.Notification.requestPermission() : permission;
       if (!current()) return;
       setDesktopPermission(next);
-      setNotificationFeedback(next === "granted" ? "System notifications are allowed."
-        : next === "denied" ? "System notifications are blocked by the browser or host." : "Permission was not changed.");
+      setNotificationFeedback(
+        next === "granted"
+          ? "System notifications are allowed."
+          : next === "denied"
+            ? "System notifications are blocked by the browser or host."
+            : "Permission was not changed.",
+      );
     } catch {
       if (current()) {
         setDesktopPermission(readDesktopPermission());
@@ -78,7 +90,9 @@ export function useDesktopNotifications() {
     try {
       new window.Notification("GoatCitadel test notification", {
         body: "System notifications are working in this host.",
+        silent: true,
       });
+      void playOperatorAttentionSound("waiting", notifications.soundMode);
       setNotificationFeedback("Test notification requested. Check your host's notification area.");
     } catch {
       setNotificationFeedback("The host could not display a test notification.");
