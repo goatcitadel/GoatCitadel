@@ -39,6 +39,7 @@ function harness(options: {
   callsPerStep?: number;
   closing?: () => ChatCompletionResponse;
   readStop?: boolean;
+  tools?: string[];
 }) {
   const counts = { modelCalls: 0, toolCalls: 0 };
   let closingAnswer = false;
@@ -73,7 +74,7 @@ function harness(options: {
   });
   const runner = new ChatTurnAgentRunner({
     storage: createMockStorage() as never,
-    listToolCatalog: () => createToolCatalog(["memory.search"]),
+    listToolCatalog: () => createToolCatalog(options.tools ?? ["memory.search"]),
     createChatCompletion: createChatCompletion as never,
     invokeTool,
     inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
@@ -96,7 +97,7 @@ const KEPT = { failureClass: "budget_exceeded", message: REASON, recommendedActi
 
 describe("a Chat reply at the daily spending limit", () => {
   it("shows only the limit when the first model call is refused, and tries nothing else", async () => {
-    const { runner, createChatCompletion, invokeTool } = harness({ reached: () => true });
+    const { runner, createChatCompletion, invokeTool } = harness({ reached: () => true, readStop: false });
     const result = await runner.run(turnInput());
     expect(createChatCompletion).toHaveBeenCalledTimes(1);
     expect(invokeTool).not.toHaveBeenCalled();
@@ -108,6 +109,32 @@ describe("a Chat reply at the daily spending limit", () => {
       recommendedAction: "change_spending_limit",
     });
   });
+
+  it.each([
+    ["web search", { content: "Search the web for the latest ferry timetable changes in Norway." }],
+    ["quick web search", { content: "Search the web for the latest ferry news in Norway.", webMode: "quick" }],
+    ["current time", { content: "What time is it right now?" }],
+  ] as [string, Partial<ChatTurnAgentRunnerInput>][])(
+    "looks nothing up for a new message at the limit: %s",
+    async (_name, overrides) => {
+      const message = turnInput({
+        ...overrides,
+        historyMessages: [{ role: "user", content: overrides.content ?? CONTENT }],
+      });
+      const tools = ["browser.search", "browser.navigate", "time.now"];
+      const allowed = harness({ reached: () => false, tools });
+      await allowed.runner.run({ ...message, turnId: randomUUID() });
+      expect(allowed.invokeTool).toHaveBeenCalled();
+
+      const { runner, createChatCompletion, invokeTool } = harness({ reached: () => true, tools });
+      const result = await runner.run(message);
+      expect(invokeTool).not.toHaveBeenCalled();
+      expect(createChatCompletion).not.toHaveBeenCalled();
+      expect(result.assistantContent).toBe(REASON);
+      expect(result.turnTrace.status).toBe("failed");
+      expect(result.turnTrace.failure).toMatchObject(KEPT);
+    },
+  );
 
   it("starts no tool when the first model call used up the day", async () => {
     const { runner, createChatCompletion, invokeTool } = harness({ reached: ({ modelCalls }) => modelCalls >= 1 });

@@ -3275,10 +3275,24 @@ export class ChatTurnAgentRunner {
       );
     };
     // Ends the reply before more work starts, so a tool never runs when the model could not read its result.
+    const readSpendingStop = async (): Promise<string | undefined> =>
+      await this.deps.dailySpending?.readStopFor(input.providerId, input.model);
     const assertWithinDailySpending = async (): Promise<void> => {
-      const reason = await this.deps.dailySpending?.readStopFor(input.providerId, input.model);
+      const reason = await readSpendingStop();
       if (reason) throw new DailySpendingLimitError(reason);
     };
+    const failAtDailySpending = (reason: string): ChatStreamChunkDraft => {
+      suppressIncompleteCompletionRepair = true;
+      terminalExecutionFailure = true;
+      finalStatus = "failed";
+      completionState = { ...completionState, status: "interrupted" };
+      finalFailure = buildChatTurnFailureRecord("budget_exceeded", reason, "change_spending_limit");
+      assistantContent = reason;
+      return { type: "error", sessionId: input.sessionId, turnId: input.turnId, error: reason };
+    };
+    // Only a reply that began under the limit has work worth one closing call past it.
+    const spendingStopAtStart = toolRuns.length === 0 ? await readSpendingStop() : undefined;
+    const mayCloseOverLimit = spendingStopAtStart === undefined;
     let continuationWindowIndex = codingState?.windowIndex ?? 0;
     let noProgressWindowCount = codingState?.noProgressWindows ?? 0;
     let continuationProgressSnapshot = captureCoworkContinuationProgress({
@@ -3447,6 +3461,11 @@ export class ChatTurnAgentRunner {
       if (settingsConflict) {
         assistantContent = settingsConflict;
       }
+    }
+
+    // The answers above need no model. The lookups below only feed one, so they don't start at the limit.
+    if (spendingStopAtStart && !assistantContent && !approvalPayload) {
+      yield failAtDailySpending(spendingStopAtStart);
     }
 
     if (
@@ -6664,16 +6683,11 @@ export class ChatTurnAgentRunner {
           finalFailure = undefined;
         } else if (spendingRefusal) {
           const reason = spendingRefusal.message;
-          suppressIncompleteCompletionRepair = true;
           if (toolRuns.length > 0) {
+            suppressIncompleteCompletionRepair = true;
             stopWithWorkKept("budget_exceeded", reason, "change_spending_limit");
           } else {
-            terminalExecutionFailure = true;
-            finalStatus = "failed";
-            completionState = { ...completionState, status: "interrupted" };
-            finalFailure = buildChatTurnFailureRecord("budget_exceeded", reason, "change_spending_limit");
-            assistantContent = reason;
-            yield { type: "error", sessionId: input.sessionId, turnId: input.turnId, error: reason };
+            yield failAtDailySpending(reason);
           }
         } else if (error instanceof ChatTurnBudgetExceededError) {
           terminalExecutionFailure = true;
@@ -6809,6 +6823,7 @@ export class ChatTurnAgentRunner {
         circuitBreakerReason: finalFailure?.message ?? circuitBreakerReason,
         turnBudgetDeadline,
         steerMessages: deliveredSteerMessages,
+        mayCloseOverLimit,
         ...(stoppedWithWorkKept
           ? {
               maxTokens: executionBudget.maxTokens,
@@ -6942,6 +6957,7 @@ export class ChatTurnAgentRunner {
         circuitBreakerReason,
         turnBudgetDeadline,
         steerMessages: deliveredSteerMessages,
+        mayCloseOverLimit,
       });
       providerCallCount += synthesizedFallback.providerCalls;
       collectCanonicalUsageEventIds(canonicalUsageEventIds, synthesizedFallback.modelUsageEventIds);
@@ -10478,6 +10494,7 @@ export class ChatTurnAgentRunner {
     workSoFar?: string;
     /** Room for the visible answer. Without it, some providers use a much smaller default. */
     maxTokens?: number;
+    mayCloseOverLimit: boolean;
   }): Promise<{
     content: string;
     deterministic: boolean;
@@ -10591,7 +10608,7 @@ export class ChatTurnAgentRunner {
       preparedForDispatch = true;
       providerCalls += 1;
       const writeAnswer = () => this.deps.createChatCompletion(request, synthesisUsageAttribution);
-      const closing = input.toolRuns.length > 0 ? this.deps.dailySpending : undefined;
+      const closing = input.mayCloseOverLimit && input.toolRuns.length > 0 ? this.deps.dailySpending : undefined;
       const completion = await (closing ? closing.runClosingAnswer(writeAnswer) : writeAnswer());
       usage = parseUsageFromCompletion(completion);
       if (remainingFinalPassTimeoutMs(input.turnBudgetDeadline) <= 0) {
