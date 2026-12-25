@@ -462,7 +462,7 @@ import { collectChatContinuityLinks } from "./chat-continuity-links.js";
 import { BackgroundLearningReadinessRuntime } from "./background-learning-readiness.js";
 import type { BackgroundLearningQueueService } from "./background-learning-queue-service.js";
 import { AutomaticBackgroundBudget, DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD } from "./automatic-background-budget.js";
-import { DailySpendingLimit, readSpendingSettings } from "./daily-spending-limit.js";
+import { DailySpendingLimit, addSpendingSettings } from "./daily-spending-limit.js";
 import { StarterHeartbeat } from "./starter-heartbeat.js";
 import { createBackgroundLearningQueueRuntime } from "./gateway/background-learning-queue-runtime.js";
 import { buildSelectedPathTurnIds } from "./chat-thread-utils.js";
@@ -10864,12 +10864,8 @@ export class GatewayService {
     const settings = await settingsAuthService.getSettings(
       createSettingsRuntimeDependenciesForGateway(this.getRouteCompositionPort()),
     );
-    const spending = await readSpendingSettings(this.backgroundLearningReadiness, this.dailySpending);
-    // A concurrent settings change can replace the live limits while usage is loading.
     const generation = this.configGenerationService;
-    return spending && generation.runtimeReadsReady() && generation.getRevision() === settings.revision
-      ? { ...settings, ...spending }
-      : settings;
+    return await addSpendingSettings(settings, generation, this.backgroundLearningReadiness, this.dailySpending);
   }
 
   public readSettingsRevision(): number {

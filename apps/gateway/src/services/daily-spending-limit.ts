@@ -131,15 +131,23 @@ export class DailySpendingLimit {
   }
 }
 
-/** Today's spending for the Settings response, or `undefined` when none can be read. */
-export async function readSpendingSettings<T>(
+/** Adds today's spending to the Settings response. A part that can't be read is left out. */
+export async function addSpendingSettings<S extends { revision: number }, T>(
+  settings: S,
+  generation: { runtimeReadsReady(): boolean; getRevision(): number },
   background: { readSettings(): Promise<T> } | undefined,
   limit: DailySpendingLimit | undefined,
-): Promise<{ automaticBackground?: T; dailySpending?: DailySpendingStatus } | undefined> {
+): Promise<S & { automaticBackground?: T; dailySpending?: DailySpendingStatus }> {
   const [automaticBackground, dailySpending] = await Promise.all([
     background?.readSettings().catch(() => undefined),
     limit?.readStatus().catch(() => undefined),
   ]);
-  if (!automaticBackground && !dailySpending) return undefined;
-  return { ...(automaticBackground ? { automaticBackground } : {}), ...(dailySpending ? { dailySpending } : {}) };
+  if (!automaticBackground && !dailySpending) return settings;
+  // A concurrent settings change can replace the live limits while usage is loading.
+  if (!generation.runtimeReadsReady() || generation.getRevision() !== settings.revision) return settings;
+  return {
+    ...settings,
+    ...(automaticBackground ? { automaticBackground } : {}),
+    ...(dailySpending ? { dailySpending } : {}),
+  };
 }
