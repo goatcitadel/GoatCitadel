@@ -48,6 +48,7 @@ import {
   stopVerificationStack,
   waitForHttp,
 } from "./runtime.mjs";
+import { requestSseProbe } from "./sse-probe.mjs";
 import { DEFAULT_UI_PACKAGE, resolveUiTarget } from "../../lib/ui-target.mjs";
 import {
   appendTraceArtifact,
@@ -5481,74 +5482,6 @@ async function startVerificationUiProcess(context, gatewayUrl, packageName, name
     uiUrl,
     packageName,
   };
-}
-
-async function requestSseProbe(url, options = {}) {
-  const timeoutMs = options.timeoutMs ?? 8000;
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, {
-      method: "GET",
-      headers: options.headers ?? {},
-      signal: controller.signal,
-    });
-
-    if (!response.body) {
-      return {
-        ok: response.ok,
-        status: response.status,
-        preview: await response.text(),
-      };
-    }
-
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let preview = "";
-    const deadline = Date.now() + timeoutMs;
-
-    try {
-      while (Date.now() < deadline && preview.length < 4096) {
-        const remaining = Math.max(50, deadline - Date.now());
-        const next = await Promise.race([
-          reader.read(),
-          delay(Math.min(remaining, 250)).then(() => ({ timeout: true })),
-        ]);
-        if (next?.timeout) {
-          continue;
-        }
-        if (next.done) {
-          break;
-        }
-        preview += decoder.decode(next.value, { stream: true });
-        if (preview.includes("event:") || preview.includes("data:") || preview.includes(": connected")) {
-          if (preview.includes("event: replay-gap") || preview.includes("stream-ready") || response.status >= 400) {
-            break;
-          }
-        }
-      }
-    } finally {
-      await reader.cancel().catch(() => undefined);
-    }
-
-    return {
-      ok: response.ok,
-      status: response.status,
-      preview,
-    };
-  } catch (error) {
-    if (error instanceof Error && error.name === "AbortError") {
-      return {
-        ok: false,
-        status: 0,
-        preview: "aborted",
-      };
-    }
-    throw error;
-  } finally {
-    clearTimeout(timeout);
-    controller.abort();
-  }
 }
 
 async function createAuthMatrixCredentials(gatewayUrl, operatorHeaders) {
