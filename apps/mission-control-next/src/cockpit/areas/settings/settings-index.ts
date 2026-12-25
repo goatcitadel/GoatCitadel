@@ -76,7 +76,7 @@ const CONTROL_TERMS: Record<string, string> = {
   features:
     "features feature switch memory administration maintenance skills in chat connectors in chat connector diagnostics scheduler review engineering learnings provider fallback subagents utility model background jobs",
   voice:
-    "voice transcription spoken replies speech speak aloud piper text to speech text-to-speech tts install local voice runtime",
+    "voice transcription spoken replies speech speak aloud kokoro piper text to speech text-to-speech tts install local voice runtime",
   server:
     // copy-guard: not copy (search keywords; the words the docs and older versions use)
     "managed command path alias enabled auto start daemon install runtime configuration managed local runtime gateway process",

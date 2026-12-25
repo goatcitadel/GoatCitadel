@@ -62,7 +62,7 @@ function isSuperseded(latestGeneration: { current: number }, running: Running): 
 }
 
 const speaker = createReplySpeaker({
-  synthesize: (text) => synthesizeVoice({ text }),
+  synthesize: (text, signal) => synthesizeVoice({ text }, signal),
   play: playSynthesizedAudio,
   speakWithBrowser: speakWithBrowserVoice,
 });

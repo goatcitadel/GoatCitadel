@@ -4,6 +4,7 @@ import type { ChatContextCompactionAvailability } from "@goatcitadel/contracts";
 import { compactChatContext } from "@goatcitadel/mission-control-shared/api/chat";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { Button } from "../../ui/Button";
+import { PROGRESS_BAR_CLASS } from "../../ui/progress-bar";
 import { useChatContextUsageQuery, type ChatContextUsageProps } from "./chat-context-usage-query";
 import { contextPercent, describeContextUsage } from "./context-usage-words";
 
@@ -12,10 +13,6 @@ const UNAVAILABLE_TEXT: Partial<Record<ChatContextCompactionAvailability, string
   nothing_to_compact: "There is nothing more to shorten right now.",
   paused: "Shortening is paused here because earlier attempts didn't help.",
 };
-
-/** The browser's own bar ignores the theme. */
-const BAR_CLASS =
-  "block h-1.5 w-full appearance-none overflow-hidden rounded-full border-0 bg-line [&::-moz-progress-bar]:bg-accent [&::-webkit-progress-bar]:bg-line [&::-webkit-progress-value]:bg-accent";
 
 function useContextUsage(props: ChatContextUsageProps) {
   const client = useQueryClient();
@@ -98,7 +95,7 @@ function UsagePanel(props: ChatContextUsageProps) {
         <>
           <p className="text-fg-secondary">{describeContextUsage(usage.data.usage)}</p>
           {percent === undefined ? null : (
-            <progress aria-label="Conversation size" className={BAR_CLASS} value={percent} max={100} />
+            <progress aria-label="Conversation size" className={PROGRESS_BAR_CLASS} value={percent} max={100} />
           )}
           <CompactControl context={context} />
           <p className="text-fg-muted">

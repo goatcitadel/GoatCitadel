@@ -21,8 +21,10 @@ import type {
   OpenAIRealtimeClientSecretRequest,
   OpenAIRealtimeClientSecretResponse,
   OpenAIRealtimeVoiceStatus,
+  VoiceKokoroInstallRequest,
   VoiceRuntimeInstallRequest,
   VoiceRuntimeStatus,
+  VoiceSpokenReplyChoiceRequest,
   VoiceStatus,
   VoiceTalkLoopState,
   VoiceTalkSessionRecord,
@@ -37,6 +39,7 @@ import {
   removeManagedVoiceModel,
   selectManagedVoiceModel,
 } from "../voice-runtime/installer.js";
+import { KokoroRuntime } from "../voice-runtime/kokoro-runtime.js";
 import { getManagedVoiceRuntimeStatus } from "../voice-runtime/status.js";
 import { synthesizeSpeech as synthesizeSpeechImpl, type SynthesizeSpeechInput } from "./media-voice-tts.js";
 import { installVoiceTtsRuntime, readVoiceTtsStatus } from "./voice-tts-runtime.js";
@@ -539,7 +542,19 @@ async function normalizeAudioForWhisper(input: {
 export class MediaVoiceService {
   private readonly realtimeVoice = new OpenAIRealtimeVoiceService();
 
-  public constructor(private readonly deps: MediaVoiceDeps) {}
+  private readonly kokoro: KokoroRuntime;
+
+  public constructor(private readonly deps: MediaVoiceDeps) {
+    this.kokoro = new KokoroRuntime({
+      report: (event, message, error) =>
+        void this.recordVoiceProblem(event, message, error instanceof Error ? error.message : String(error)),
+    });
+  }
+
+  /** Ends the speech helper and any voice download. */
+  public async close(): Promise<void> {
+    await this.kokoro.close();
+  }
 
   // ── Media jobs ──────────────────────────────────────────────────────────
 
@@ -669,16 +684,10 @@ export class MediaVoiceService {
       throw new Error("Audio payload is empty.");
     }
     validateVoiceTranscriptionPayload(bytes, input.mimeType);
-    await this.deps.recordDevDiagnostic({
-      level: "info",
-      category: "voice",
-      event: "voice.transcribe.start",
-      message: "Starting voice transcription",
-      context: {
-        bytes: bytes.length,
-        mimeType: input.mimeType,
-        language: input.language,
-      },
+    await this.recordVoiceInfo("voice.transcribe.start", "Starting voice transcription", {
+      bytes: bytes.length,
+      mimeType: input.mimeType,
+      language: input.language,
     });
     return this.transcribeAudioBytes(bytes, input.mimeType, input.language);
   }
@@ -686,9 +695,9 @@ export class MediaVoiceService {
   // ── Voice synthesis (Competitive-gap program phase B2b) ─────────────────
 
   /**
-   * Synthesize speech from already-policy-gated assistant reply text via the
-   * managed Piper runtime (ogg/opus output). See `media-voice-tts.ts` for the
-   * subprocess discipline and the governance posture note.
+   * Synthesize speech from already-policy-gated assistant reply text with the
+   * chosen voice (ogg/opus output unless WAV is asked for). See
+   * `media-voice-tts.ts` for the voices' order and the governance posture note.
    */
   public async synthesizeSpeech(input: SynthesizeSpeechInput): Promise<{
     bytesBase64: string;
@@ -698,21 +707,49 @@ export class MediaVoiceService {
       chars: input.text?.length ?? 0,
       voice: input.voice,
     });
-    return synthesizeSpeechImpl(input);
+    return synthesizeSpeechImpl(input, {}, (text, signal) => this.kokoro.speak(text, signal));
   }
 
   /** Speaks text for the operator's browser, which plays WAV without ffmpeg. */
-  public async synthesizeVoice(input: VoiceSynthesizeRequest): Promise<VoiceSynthesizeResponse> {
-    return await this.synthesizeSpeech({ text: input.text, format: "wav" });
+  public async synthesizeVoice(input: VoiceSynthesizeRequest, signal?: AbortSignal): Promise<VoiceSynthesizeResponse> {
+    return await this.synthesizeSpeech({ text: input.text, format: "wav", signal });
   }
 
   public async getVoiceTtsStatus(): Promise<VoiceTtsStatus> {
-    return await readVoiceTtsStatus();
+    return await readVoiceTtsStatus(await this.kokoro.status());
   }
 
   public async installVoiceTts(): Promise<VoiceTtsStatus> {
     await this.recordVoiceInfo("voice.tts.install.start", "Installing the voice for spoken replies");
-    return await installVoiceTtsRuntime();
+    await installVoiceTtsRuntime();
+    return await this.getVoiceTtsStatus();
+  }
+
+  /** Starts Kokoro's download, which carries on by itself; the status reports its progress. */
+  public async installKokoroVoice(input: VoiceKokoroInstallRequest): Promise<VoiceTtsStatus> {
+    await this.recordVoiceInfo("voice.kokoro.install.start", "Downloading Kokoro for spoken replies");
+    await this.kokoro.install(input.voiceId);
+    return await this.getVoiceTtsStatus();
+  }
+
+  public async cancelKokoroInstall(): Promise<VoiceTtsStatus> {
+    await this.kokoro.cancelInstall();
+    return await this.getVoiceTtsStatus();
+  }
+
+  /** Changes who speaks replies: a Kokoro voice, or null for the basic one. */
+  public async chooseSpokenReplyVoice(input: VoiceSpokenReplyChoiceRequest): Promise<VoiceTtsStatus> {
+    await this.kokoro.chooseVoice(input.voiceId);
+    return await this.getVoiceTtsStatus();
+  }
+
+  private async recordVoiceProblem(event: string, message: string, error: string): Promise<void> {
+    // A diagnostic that can't be saved must not stop the reply or the download.
+    await Promise.resolve()
+      .then(() =>
+        this.deps.recordDevDiagnostic({ level: "warn", category: "voice", event, message, context: { error } }),
+      )
+      .catch(() => undefined);
   }
 
   private async recordVoiceInfo(
@@ -772,16 +809,10 @@ export class MediaVoiceService {
   }
 
   public async installVoiceRuntime(input: VoiceRuntimeInstallRequest = {}): Promise<VoiceRuntimeStatus> {
-    await this.deps.recordDevDiagnostic({
-      level: "info",
-      category: "voice",
-      event: "voice.runtime.install.start",
-      message: "Installing managed voice runtime",
-      context: {
-        modelId: input.modelId,
-        activate: input.activate,
-        repair: input.repair,
-      },
+    await this.recordVoiceInfo("voice.runtime.install.start", "Installing managed voice runtime", {
+      modelId: input.modelId,
+      activate: input.activate,
+      repair: input.repair,
     });
     const status = await installManagedVoiceRuntime(this.deps.storage.systemSettings, input);
     await this.deps.recordDevDiagnostic({
@@ -795,43 +826,24 @@ export class MediaVoiceService {
         lastError: status.lastError,
       },
     });
-    await this.deps.storage.systemSettings.set(VOICE_STATUS_SETTING_KEY, {
-      ...((await this.deps.storage.systemSettings.get<VoiceStatus["stt"]>(VOICE_STATUS_SETTING_KEY))?.value ?? {
-        state: "stopped" as const,
-        provider: DEFAULT_VOICE_PROVIDER,
-        updatedAt: new Date().toISOString(),
-      }),
-      provider: DEFAULT_VOICE_PROVIDER,
-      runtimeReady: status.readiness === "ready",
-      modelId: status.selectedModelId,
-      lastError: status.lastError,
-      updatedAt: new Date().toISOString(),
-    });
-    return status;
+    return await this.saveManagedModelStatus(status);
   }
 
   public async selectVoiceRuntimeModel(modelId: string): Promise<VoiceRuntimeStatus> {
-    const { systemSettings } = this.deps.storage;
-    const status = await selectManagedVoiceModel(systemSettings, modelId);
-    await systemSettings.set(VOICE_STATUS_SETTING_KEY, {
-      ...((await systemSettings.get<VoiceStatus["stt"]>(VOICE_STATUS_SETTING_KEY))?.value ?? {
-        state: "stopped" as const,
-        provider: DEFAULT_VOICE_PROVIDER,
-        updatedAt: new Date().toISOString(),
-      }),
-      provider: DEFAULT_VOICE_PROVIDER,
-      runtimeReady: status.readiness === "ready",
-      modelId: status.selectedModelId,
-      lastError: status.lastError,
-      updatedAt: new Date().toISOString(),
-    });
-    return status;
+    const status = await selectManagedVoiceModel(this.deps.storage.systemSettings, modelId);
+    return await this.saveManagedModelStatus(status);
   }
 
   public async removeVoiceRuntimeModel(modelId: string): Promise<VoiceRuntimeStatus> {
     const status = await removeManagedVoiceModel(this.deps.storage.systemSettings, modelId);
-    await this.deps.storage.systemSettings.set(VOICE_STATUS_SETTING_KEY, {
-      ...((await this.deps.storage.systemSettings.get<VoiceStatus["stt"]>(VOICE_STATUS_SETTING_KEY))?.value ?? {
+    return await this.saveManagedModelStatus(status);
+  }
+
+  /** Shows a change of speech-recognition model in the voice status. */
+  private async saveManagedModelStatus(status: VoiceRuntimeStatus): Promise<VoiceRuntimeStatus> {
+    const { systemSettings } = this.deps.storage;
+    await systemSettings.set(VOICE_STATUS_SETTING_KEY, {
+      ...((await systemSettings.get<VoiceStatus["stt"]>(VOICE_STATUS_SETTING_KEY))?.value ?? {
         state: "stopped" as const,
         provider: DEFAULT_VOICE_PROVIDER,
         updatedAt: new Date().toISOString(),
@@ -888,6 +900,8 @@ export class MediaVoiceService {
       }
       throw new Error(failure.message);
     }
+    // Loading takes a few seconds, so it starts now rather than at the first reply. Talk works without it.
+    this.kokoro.warm().catch(() => undefined);
     const record: VoiceTalkSessionRecord = {
       talkSessionId: randomUUID(),
       mode: input?.mode ?? "push_to_talk",
@@ -1164,12 +1178,10 @@ export class MediaVoiceService {
         voice: token.voice,
         expiresAt: token.expiresAt,
       });
-      await this.deps.recordDevDiagnostic({
-        level: "info",
-        category: "voice",
-        event: "voice.realtime.client_secret.created",
-        message: "Created OpenAI Realtime ephemeral client secret",
-        context: {
+      await this.recordVoiceInfo(
+        "voice.realtime.client_secret.created",
+        "Created OpenAI Realtime ephemeral client secret",
+        {
           surface: input.surface,
           sessionId: input.sessionId,
           meetingSessionId: input.meetingSessionId,
@@ -1177,7 +1189,7 @@ export class MediaVoiceService {
           voice: token.voice,
           expiresAt: token.expiresAt,
         },
-      });
+      );
       return {
         provider: "openai-realtime",
         surface: input.surface,
@@ -1238,14 +1250,8 @@ export class MediaVoiceService {
       type: "openai_realtime_voice_stopped",
       voiceSessionId: trimmedVoiceSessionId,
     });
-    await this.deps.recordDevDiagnostic({
-      level: "info",
-      category: "voice",
-      event: "voice.realtime.stopped",
-      message: "Stopped OpenAI Realtime voice session",
-      context: {
-        voiceSessionId: trimmedVoiceSessionId,
-      },
+    await this.recordVoiceInfo("voice.realtime.stopped", "Stopped OpenAI Realtime voice session", {
+      voiceSessionId: trimmedVoiceSessionId,
     });
     return status;
   }

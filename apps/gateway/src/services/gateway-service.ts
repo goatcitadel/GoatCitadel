@@ -12237,6 +12237,7 @@ export class GatewayService {
     this.orchestrationWorktreeService.close();
     await this.browserErrandService?.dispose();
     this.desktopErrandService?.dispose();
+    await this.mediaVoiceService.close();
     if (this.backgroundTasks.size > 0) {
       const tasks = [...this.backgroundTasks];
       this.backgroundTasks.clear();

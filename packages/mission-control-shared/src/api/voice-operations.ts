@@ -5,8 +5,10 @@ import type {
   GoogleMeetSessionRecord,
   GoogleMeetSessionStartRequest,
   GoogleMeetTranscriptChunk,
+  VoiceKokoroInstallRequest,
   VoiceRuntimeInstallRequest,
   VoiceRuntimeStatus,
+  VoiceSpokenReplyChoiceRequest,
   VoiceStatus,
   VoiceSynthesizeRequest,
   VoiceSynthesizeResponse,
@@ -98,6 +100,22 @@ export async function installVoiceTts(): Promise<VoiceTtsStatus> {
   return request<VoiceTtsStatus>("/api/v1/voice/tts/install", { method: "POST", body: JSON.stringify({}) });
 }
 
+/** Starts Kokoro's download; the status reports its progress. */
+export async function installKokoroVoice(voiceId: string): Promise<VoiceTtsStatus> {
+  const input: VoiceKokoroInstallRequest = { voiceId };
+  return request<VoiceTtsStatus>("/api/v1/voice/tts/kokoro/install", { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function cancelKokoroInstall(): Promise<VoiceTtsStatus> {
+  return request<VoiceTtsStatus>("/api/v1/voice/tts/kokoro/cancel", { method: "POST", body: JSON.stringify({}) });
+}
+
+/** Changes who speaks replies: a Kokoro voice, or null for the basic one. */
+export async function chooseSpokenReplyVoice(voiceId: string | null): Promise<VoiceTtsStatus> {
+  const input: VoiceSpokenReplyChoiceRequest = { voiceId };
+  return request<VoiceTtsStatus>("/api/v1/voice/tts/kokoro/voice", { method: "POST", body: JSON.stringify(input) });
+}
+
 export async function selectVoiceRuntimeModel(modelId: string): Promise<VoiceRuntimeStatus> {
   return request<VoiceRuntimeStatus>(`/api/v1/voice/runtime/models/${encodeURIComponent(modelId)}/select`, {
     method: "POST",
@@ -127,10 +145,14 @@ export async function stopVoiceWake(): Promise<VoiceStatus["wake"]> {
 }
 
 // Talk-loop calls load with the voice code, not at Cockpit start.
-export async function synthesizeVoice(input: VoiceSynthesizeRequest): Promise<VoiceSynthesizeResponse> {
+export async function synthesizeVoice(
+  input: VoiceSynthesizeRequest,
+  signal?: AbortSignal,
+): Promise<VoiceSynthesizeResponse> {
   return request<VoiceSynthesizeResponse>("/api/v1/voice/synthesize", {
     method: "POST",
     body: JSON.stringify(input),
+    signal,
   });
 }
 

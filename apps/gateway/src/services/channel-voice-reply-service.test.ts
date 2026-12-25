@@ -84,7 +84,7 @@ describe("buildChannelVoiceReplyAttachment", () => {
       { text: "hello", channelKey: "telegram", connectionConfig: { voiceReplyMode: "always" } },
       deps,
     );
-    expect(synthesizeSpeech).toHaveBeenCalledWith({ text: "hello" });
+    expect(synthesizeSpeech).toHaveBeenCalledWith({ text: "hello", signal: expect.any(AbortSignal) });
     expect(attachment).toEqual({
       title: VOICE_REPLY_ATTACHMENT_TITLE,
       mimeType: "audio/ogg",
@@ -117,7 +117,7 @@ describe("buildChannelVoiceReplyAttachment", () => {
       },
       voiceInbound.deps,
     );
-    expect(voiceInbound.synthesizeSpeech).toHaveBeenCalledWith({ text: "hello" });
+    expect(voiceInbound.synthesizeSpeech).toHaveBeenCalledWith({ text: "hello", signal: expect.any(AbortSignal) });
     expect(attachment).toMatchObject({ mimeType: "audio/ogg" });
   });
 
@@ -179,17 +179,24 @@ describe("buildChannelVoiceReplyAttachment", () => {
 
   it("degrades to text-only when synthesis exceeds the reply-path budget", async () => {
     vi.useFakeTimers();
+    let abandoned: AbortSignal | undefined;
     try {
       const { deps, recordDevDiagnostic } = createDeps({
-        synthesizeSpeech: vi.fn(() => new Promise(() => {})),
+        synthesizeSpeech: vi.fn(({ signal }: { signal?: AbortSignal }) => {
+          abandoned = signal;
+          return new Promise<never>(() => {});
+        }),
       });
       const pending = buildChannelVoiceReplyAttachment(
         { text: "hello", channelKey: "telegram", connectionConfig: { voiceReplyMode: "always" } },
         deps,
       );
-      await vi.advanceTimersByTimeAsync(15_001);
+      await vi.advanceTimersByTimeAsync(14_000);
+      expect(abandoned?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1_001);
       const attachment = await pending;
       expect(attachment).toBeUndefined();
+      expect(abandoned?.aborted).toBe(true);
       expect(recordDevDiagnostic).toHaveBeenCalledWith(
         expect.objectContaining({
           event: "voice.reply.synthesis_failed",
@@ -237,7 +244,7 @@ describe("buildChannelVoiceReplyAttachment", () => {
       },
       deps,
     );
-    expect(synthesizeSpeech).toHaveBeenCalledWith({ text: "hello" });
+    expect(synthesizeSpeech).toHaveBeenCalledWith({ text: "hello", signal: expect.any(AbortSignal) });
     expect(attachment).toEqual({
       title: VOICE_REPLY_ATTACHMENT_TITLE,
       mimeType: "audio/ogg",
@@ -278,7 +285,7 @@ describe("tagged mode", () => {
         tagged.deps,
       ),
     ).resolves.toMatchObject({ mimeType: "audio/ogg" });
-    expect(tagged.synthesizeSpeech).toHaveBeenCalledWith({ text: "hello" });
+    expect(tagged.synthesizeSpeech).toHaveBeenCalledWith({ text: "hello", signal: expect.any(AbortSignal) });
   });
 });
 

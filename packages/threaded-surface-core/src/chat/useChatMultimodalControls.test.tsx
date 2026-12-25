@@ -410,7 +410,7 @@ describe("useChatMultimodalControls", () => {
       );
       await flushAsyncEffects();
     });
-    expect(apiMocks.synthesizeVoice).toHaveBeenCalledWith({ text: "We're having pasta." });
+    expect(apiMocks.synthesizeVoice).toHaveBeenCalledWith({ text: "We're having pasta." }, expect.any(AbortSignal));
     // The computer's voice was unavailable, so the browser's voice read the same words.
     expect(speechSynthesis.speak).toHaveBeenCalledTimes(1);
     expect(speechSynthesis.speak.mock.calls[0]?.[0]).toMatchObject({ text: "We're having pasta." });

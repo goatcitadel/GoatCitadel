@@ -14,7 +14,7 @@ import {
   getManagedTtsRuntimeStatus,
   readManagedTtsManifest,
   resolveManagedTtsVoicePaths,
-  writeManagedTtsManifest,
+  updateManagedTtsManifest,
 } from "./tts-status.js";
 
 /**
@@ -54,38 +54,27 @@ export async function installManagedTtsRuntime(
   try {
     const piper = await ensureManagedPiperRuntime(platform, manifest);
     const voiceRecord = await ensureManagedTtsVoice(voice.id, manifest);
-    const selectedVoiceId = input.activate === false ? manifest.selectedVoiceId : voice.id;
-
-    const next: ManagedTtsManifest = {
-      ...manifest,
+    await updateManagedTtsManifest((current) => ({
+      ...current,
       lastError: undefined,
       lastSuccessfulInstallAt: new Date().toISOString(),
-      selectedVoiceId,
+      selectedVoiceId: input.activate === false ? current.selectedVoiceId : voice.id,
       piper,
-      voices: upsertVoice(manifest.voices, voiceRecord),
-    };
-    await writeManagedTtsManifest(next);
+      voices: upsertVoice(current.voices, voiceRecord),
+    }));
     return getManagedTtsRuntimeStatus();
   } catch (error) {
-    const next: ManagedTtsManifest = {
-      ...manifest,
-      lastError: (error as Error).message,
-      voices: manifest.voices ?? [],
-      schemaVersion: 1,
-    };
-    await writeManagedTtsManifest(next);
+    await updateManagedTtsManifest((current) => ({ ...current, lastError: (error as Error).message }));
     throw error;
   }
 }
 
 export async function selectManagedTtsVoice(voiceId: string): Promise<TtsRuntimeStatus> {
-  const manifest = await readManagedTtsManifest();
-  if (!manifest || !manifest.voices.some((item) => item.voiceId === voiceId)) {
-    throw new Error(`TTS voice ${voiceId} is not installed yet.`);
-  }
-  await writeManagedTtsManifest({
-    ...manifest,
-    selectedVoiceId: voiceId,
+  await updateManagedTtsManifest((current) => {
+    if (!current.voices.some((item) => item.voiceId === voiceId)) {
+      throw new Error(`TTS voice ${voiceId} is not installed yet.`);
+    }
+    return { ...current, selectedVoiceId: voiceId };
   });
   return getManagedTtsRuntimeStatus();
 }

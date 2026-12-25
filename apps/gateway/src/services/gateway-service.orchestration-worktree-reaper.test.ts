@@ -159,6 +159,7 @@ describe("GatewayService orchestration worktree reaper scheduler", () => {
       assemblyService: { close: () => Promise<void> };
       chatGoalRuns: { stop: () => void };
       npuSidecar: { close: () => Promise<void> };
+      mediaVoiceService: { close: () => Promise<void> };
       llamaCppRuntime: { close: () => Promise<void> };
       memoryEmbeddings: { close: () => Promise<void> };
       llmService: { close: () => Promise<void> };
@@ -177,6 +178,7 @@ describe("GatewayService orchestration worktree reaper scheduler", () => {
     closable.discordRuntimeService = { close: vi.fn(async () => undefined) };
     closable.assemblyService = { close: vi.fn(async () => undefined) };
     closable.npuSidecar = { close: vi.fn(async () => undefined) };
+    closable.mediaVoiceService = { close: vi.fn(async () => undefined) };
     closable.llamaCppRuntime = { close: vi.fn(async () => undefined) };
     closable.memoryEmbeddings = { close: vi.fn(async () => undefined) };
     closable.llmService = { close: vi.fn(async () => undefined) };
