@@ -41,10 +41,11 @@ describe("shell.background_output", () => {
     await fs.writeFile(script, `console.log("built ${SECRET}"); console.error("one warning"); process.exitCode = 3;`);
     const started = await run("shell.exec_background", { command: `"${process.execPath}" "${script}"` });
     const pid = started.pid as number;
+    const outputId = started.outputId as string;
     const output = await vi.waitFor(
       async () => {
-        const result = await run("shell.background_output", { pid });
-        expect(result).toMatchObject({ running: false, stdout: expect.stringContaining("built") });
+        const result = await run("shell.background_output", { outputId });
+        expect(result).toMatchObject({ outputId, running: false, stdout: expect.stringContaining("built") });
         expect(result.stderr).toContain("one warning");
         return result;
       },
@@ -53,7 +54,8 @@ describe("shell.background_output", () => {
     expect(output).toMatchObject({ exitCode: 3, stderr: expect.stringContaining("one warning") });
     expect(JSON.stringify(output)).not.toContain(SECRET);
     await expect(run("shell.background_output", { pid }, "other-chat")).rejects.toThrow(/No background command/);
-    await expect(run("shell.background_output", { pid: "x" })).rejects.toThrow(/requires the pid/);
+    await expect(run("shell.background_output", { pid: "x" })).rejects.toThrow(/requires the outputId/);
+    await expect(run("shell.background_output", { pid })).resolves.toMatchObject({ outputId });
   });
 
   it("hides a token that crosses the point where long output is cut", async () => {

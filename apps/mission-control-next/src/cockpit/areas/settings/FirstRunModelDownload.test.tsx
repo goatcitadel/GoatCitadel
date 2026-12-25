@@ -229,8 +229,11 @@ describe("FirstRunModelDownload", () => {
     await render({ active: true, start: false }, async (container, _update, client) => {
       await vi.waitFor(() => expect(button(container, "Download model (146 MB)")).toBeDefined());
       const announced = container.querySelector('[role="status"]')!;
+      button(container, "Download model (146 MB)")!.focus();
       await act(async () => button(container, "Download model (146 MB)")!.click());
       await vi.waitFor(() => expect(container.querySelector("progress")).not.toBeNull());
+      // The pressed button is gone: keyboard focus stays here instead of falling back to the page.
+      expect(document.activeElement).toBe(announced.parentElement);
       api.fetchMemoryEmbeddingsStatus.mockResolvedValue(ready);
       await act(async () => vi.advanceTimersByTimeAsync(2_100));
       await vi.waitFor(() => expect(announced.textContent).toContain("Model downloaded."));

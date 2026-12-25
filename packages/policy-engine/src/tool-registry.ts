@@ -1669,7 +1669,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     recommendedContexts: ["cowork", "code", "project_bound"],
     preferredForIntents: ["background_process", "long_running_command", "project_task"],
     usageHints: [
-      "Read what it printed and whether it finished with shell.background_output and the returned pid. It may stop when GoatCitadel restarts.",
+      "Read what it printed and whether it finished with shell.background_output and the returned outputId. It may stop when GoatCitadel restarts.",
       "Use for long-running dev servers or watchers that should not block the turn. For a one-off command whose result you need, such as a file conversion, use shell.exec so you see its exit code and output.",
     ],
   },
@@ -1683,11 +1683,15 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     argSchema: {
       type: "object",
       properties: {
-        pid: { type: "integer", minimum: 1, description: "The pid shell.exec_background returned." },
+        outputId: { type: "string", description: "The outputId shell.exec_background returned." },
+        pid: {
+          type: "integer",
+          minimum: 1,
+          description: "Only when the outputId is not known. The system can give a later command the same pid.",
+        },
       },
-      required: ["pid"],
     },
-    examples: [{ title: "Check a dev server's output", args: { pid: 4242 } }],
+    examples: [{ title: "Check a dev server's output", args: { outputId: "out-1a2b3c4d" } }],
     pack: "devops",
     recommendedContexts: ["cowork", "code", "project_bound"],
     preferredForIntents: ["background_process"],

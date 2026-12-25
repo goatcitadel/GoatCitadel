@@ -55,6 +55,24 @@ describe("whether a reply brought something new", () => {
     expect(broughtSomethingNew([stored(11, `${long}3 failed`)], [stored(12, `${long}2 failed`)])).toBe(true);
   });
 
+  it("does not count the same background command started or read again as new", () => {
+    const started = (pid: number) =>
+      toolRun({
+        toolName: "shell.exec_background",
+        args: { command: "pnpm dev" },
+        result: { pid, outputId: `out-${pid}`, started: true, processIdentity: { creationFileTime: `${pid}` } },
+      });
+    expect(broughtSomethingNew([started(11)], [started(12)])).toBe(false);
+    const read = (pid: number, stdout: string) =>
+      toolRun({
+        toolName: "shell.background_output",
+        args: { outputId: `out-${pid}` },
+        result: { pid, outputId: `out-${pid}`, command: "pnpm dev", stdout },
+      });
+    expect(broughtSomethingNew([read(11, "ready")], [read(12, "ready")])).toBe(false);
+    expect(broughtSomethingNew([read(11, "ready")], [read(12, "crashed")])).toBe(true);
+  });
+
   it("does not count reading the same stored output back as new", () => {
     const read = (id: string, pid: number) =>
       toolRun({

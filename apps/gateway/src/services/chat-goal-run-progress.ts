@@ -51,7 +51,14 @@ export function withGoalComparisonKey(
   full: Record<string, unknown>,
   shortened: Record<string, unknown>,
 ): Record<string, unknown> {
-  const { pid: _pid, query: _query, namespace: _namespace, ...content } = full;
+  const {
+    pid: _pid,
+    outputId: _outputId,
+    processIdentity: _identity,
+    query: _query,
+    namespace: _namespace,
+    ...content
+  } = full;
   const goalComparisonKey = createHash("sha256")
     .update(JSON.stringify(evenOutStrings(content)))
     .digest("hex");
@@ -62,8 +69,10 @@ function withoutPerRunDetails(run: ChatToolRunRecord): ChatToolRunRecord {
   if (!run.result) return run;
   if (run.toolName === "tool_artifact.read") return readBack(run, run.result);
   if (run.toolName === SUBAGENT_FANOUT_TOOL_NAME) return helperFindings(run, run.result);
-  const { pid: _pid, goalComparisonKey, ...result } = run.result;
-  return { ...run, result: goalComparisonKey ? { goalComparisonKey } : asResult(evenOutStrings(result)) };
+  const { pid: _pid, outputId: _outputId, processIdentity: _identity, goalComparisonKey, ...result } = run.result;
+  const compared = { ...run, result: goalComparisonKey ? { goalComparisonKey } : asResult(evenOutStrings(result)) };
+  // Its arguments only name the process, which is another one each time the command is started.
+  return run.toolName === "shell.background_output" ? { ...compared, args: {} } : compared;
 }
 
 /** Every stored copy of the same output has its own ID, and names the process that printed it. */

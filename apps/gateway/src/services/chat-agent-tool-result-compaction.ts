@@ -179,6 +179,7 @@ export function buildCompactToolResultMetadata(result: Record<string, unknown>):
     "kind",
     "exitCode",
     "pid",
+    "outputId",
     "detached",
     "stdoutTruncated",
     "stderrTruncated",

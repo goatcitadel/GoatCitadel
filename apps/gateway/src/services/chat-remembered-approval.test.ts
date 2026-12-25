@@ -13,6 +13,7 @@ function setup(
     facts?: Record<string, unknown>;
     previewFacts?: Record<string, unknown>;
     grants?: ToolGrantRecord[];
+    shellCommandsOn?: boolean;
   } = {},
 ) {
   const approval = {
@@ -67,6 +68,7 @@ function setup(
     },
     resolveApproval,
     publishRealtime,
+    shellCommandsInChatOn: async () => options.shellCommandsOn ?? true,
   } as unknown as ApprovalLifecycleHost;
   const approve = (allowScope: "once" | "session" | "workspace") =>
     resolveChatToolApproval(host, "session-1", "approval-1", "approve", { allowScope, resolvedBy: "operator" });
@@ -114,6 +116,18 @@ describe("remembering a Chat approval", () => {
     const allowed = setup("http.get", { facts: PAGE_FACTS, previewFacts: forged });
     await allowed.approve("session");
     expect(allowed.createGrant.mock.calls[0]?.[0].constraints).toEqual({ allowedHosts: ["docs.example.com"] });
+  });
+
+  it("does not remember a shell command once the setting is off, even if it was on when the command asked", async () => {
+    const facts = { floors: [], argsSha256: HASH };
+    const off = setup("shell.exec", { riskLevel: "danger", facts, shellCommandsOn: false });
+    for (const scope of ["session", "workspace"] as const)
+      await expect(off.approve(scope)).rejects.toThrow("Shell commands in Chat are turned off");
+    expect(off.resolveApproval).not.toHaveBeenCalled();
+    expect(off.createGrant).not.toHaveBeenCalled();
+    const page = setup("http.get", { facts: PAGE_FACTS, shellCommandsOn: false });
+    await page.approve("session");
+    expect(page.createGrant).toHaveBeenCalledOnce();
   });
 
   it("remembers one exact shell command, for the chat or for 30 days in the workspace", async () => {

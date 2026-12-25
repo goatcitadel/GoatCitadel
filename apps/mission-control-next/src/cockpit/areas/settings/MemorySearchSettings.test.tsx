@@ -373,8 +373,12 @@ describe("Settings › Memory › Memory search", () => {
       expect(button(container, "Download model (146 MB)")?.className).toContain("bg-accent");
       expect(button(container, "Smaller download (37 MB)")?.className).toContain("bg-raised");
       expect(container.textContent).toContain("The smaller download suits computers with less memory.");
+      const area = button(container, "Download model (146 MB)")!.closest<HTMLElement>('[tabindex="-1"]');
+      button(container, "Download model (146 MB)")!.focus();
       await click(button(container, "Download model (146 MB)"));
       expect(api.startMemoryEmbeddingModelDownload).toHaveBeenCalledWith(NOMIC);
+      expect(area).not.toBeNull();
+      expect(document.activeElement).toBe(area);
     } finally {
       unmount();
     }
