@@ -3605,6 +3605,14 @@
       "evidence": "chat-turn-entry-service.test.ts and chat-plan-limit-retry-service.test.ts cover the refusal.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 2
+    },
+    {
+      "path": "apps/gateway/src/services/canonical-inbound-chat-response.ts",
+      "planStep": "C0",
+      "reason": "Moved out of gateway-service.ts: finds the answer a channel message already received, so a redelivered message never starts a second turn.",
+      "evidence": "canonical-inbound-chat-response.test.ts covers the match, a missing turn, waiting approvals, conflicts and turns that ended without an answer.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 3
     }
   ]
 }
