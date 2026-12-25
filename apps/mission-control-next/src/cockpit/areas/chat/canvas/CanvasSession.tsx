@@ -21,6 +21,22 @@ export function CanvasTurnWidgets({
     .map((widget) => <CanvasCard key={widget.widgetId} widget={widget} canvas={canvas} onDraft={onDraft} />);
 }
 
+/** Calls back when the element leaves the page while focus is on or inside it. */
+function useRemovedWithFocus<Element extends HTMLElement>(onRemoved: (() => void) | undefined) {
+  const ref = useRef<Element>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    return () => {
+      if (element?.contains(globalThis.document.activeElement)) onRemoved?.();
+    };
+  }, [onRemoved]);
+  return ref;
+}
+
+function PinnedSummary({ onRemovedWithFocus }: { onRemovedWithFocus: () => void }) {
+  return <summary ref={useRemovedWithFocus<HTMLElement>(onRemovedWithFocus)}>Pinned widgets</summary>;
+}
+
 export function CanvasPinnedPanel({
   canvas,
   onDraft,
@@ -45,7 +61,7 @@ export function CanvasPinnedPanel({
   if (!pinned.length) return null;
   return (
     <details ref={panel} className="canvas-pins" onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>Pinned widgets</summary>
+      <PinnedSummary onRemovedWithFocus={returnFocus} />
       {open &&
         pinned.map((widget) => (
           <CanvasCard
@@ -71,13 +87,7 @@ function CanvasCard({
   onDraft: (text: string) => boolean | void;
   onRemovedWithFocus?: () => void;
 }) {
-  const card = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const element = card.current;
-    return () => {
-      if (element?.contains(globalThis.document.activeElement)) onRemovedWithFocus?.();
-    };
-  }, [onRemovedWithFocus]);
+  const card = useRemovedWithFocus<HTMLElement>(onRemovedWithFocus);
   const path = `${CANVAS_WIDGETS_ROUTE}/${encodeURIComponent(widget.widgetId)}/document?${canvas.scope}`;
   const document = useQuery({
     queryKey: ["canvas-document", path, widget.contentHash],

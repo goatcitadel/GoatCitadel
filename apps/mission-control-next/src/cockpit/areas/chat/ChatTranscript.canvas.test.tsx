@@ -229,6 +229,19 @@ describe("Canvas widgets in the Cockpit transcript", () => {
     expect(props.composerRef.current?.focus).toHaveBeenCalledTimes(1);
   });
 
+  it("moves focus to the composer when the last pin goes while the panel's summary has focus", async () => {
+    servePins({ ...report, pinned: true });
+    const props = surface();
+    await render(props);
+    const pins = await openPins();
+    pins.querySelector("summary")!.focus();
+    const card = [...container.querySelectorAll("section.canvas-card")].find((section) => !section.closest("details"))!;
+    // Unpinned somewhere else, so focus is still on the summary when the panel goes.
+    await act(async () => card.querySelector("button")!.click());
+    await settle(() => expect(container.querySelector("details.canvas-pins")).toBeNull());
+    expect(props.composerRef.current?.focus).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps focus in the panel while other widgets stay pinned", async () => {
     const pinned = { ...report, turnId: "other-branch", pinned: true };
     servePins(pinned, { ...pinned, widgetId: "report-2", title: "Second report" });
