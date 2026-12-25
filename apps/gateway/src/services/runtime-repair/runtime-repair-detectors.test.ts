@@ -183,6 +183,12 @@ describe("runtime repair detectors", () => {
 
     it("leaves install-wide approvals alone, because every Inbox lists them", () => {
       expect(ids(observation({ pendingApprovals: [approval({ linkage: undefined })] }))).toEqual([]);
+      // A device access request always has a wait run and request ids, and every Inbox still lists it.
+      const device = approval({
+        kind: "auth.device_access",
+        linkage: { correlationId: "corr-1", durableRunId: "run-1" },
+      });
+      expect(ids(observation({ pendingApprovals: [device] }))).toEqual([]);
     });
 
     it("leaves chat-linked approvals alone, because their chat shows them", () => {

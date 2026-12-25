@@ -1716,6 +1716,8 @@ export async function createDeviceAccessRequest(
         requestedOrigin,
         requestedIp,
       },
+      // The request's own deadline, so the review shows it. The device request still owns expiring both.
+      expiresAt,
     },
     async (createdApproval) => {
       await assertDeviceAccessRequestCapacity(deps, createdAt);

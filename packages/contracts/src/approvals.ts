@@ -182,12 +182,18 @@ export function canOfferChatToolRepeatGrant(
   );
 }
 
+/** A new device (a phone, say) asking to connect to this install. */
+export const DEVICE_ACCESS_APPROVAL_KIND = "auth.device_access";
+
 /**
- * An approval with no linkage belongs to the install, not to a workspace (a skill switch change is one),
- * so every workspace's Inbox lists it. A linkage that exists but names no workspace is not install-wide.
+ * An approval that belongs to the install, not to a workspace, so every workspace's Inbox lists it: one with no
+ * linkage (a skill switch change), or a device access request whose linkage names no workspace. The approval
+ * lifecycle links every device request to its wait run and request ids, so that linkage says nothing about scope.
+ * Any other approval whose linkage names no workspace is not install-wide.
  */
-export function isInstallWideApproval(approval: Pick<ApprovalRequest, "linkage">): boolean {
-  return approval.linkage === undefined;
+export function isInstallWideApproval(approval: Pick<ApprovalRequest, "kind" | "linkage">): boolean {
+  if (approval.linkage === undefined) return true;
+  return approval.kind === DEVICE_ACCESS_APPROVAL_KIND && !approval.linkage.workspaceId?.trim();
 }
 
 export interface ApprovalCreateInput {

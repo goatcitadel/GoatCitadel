@@ -8,6 +8,7 @@
  * (runtime-repair-settings.ts). See docs/RUNTIME_REPAIR_SWEEP.md.
  */
 import {
+  isInstallWideApproval,
   redactSecretText,
   type ApprovalRequest,
   type DurableDeadLetterRecord,
@@ -165,15 +166,15 @@ function detectApprovalWaits(observed: RuntimeRepairObservation, settings: Runti
 
 function detectNoInboxApprovals(observed: RuntimeRepairObservation, settings: RuntimeRepairSettings) {
   return observed.pendingApprovals.flatMap((approval) => {
-    // An approval with no linkage is install-wide and every Inbox lists it.
-    if (!approval.linkage) return [];
-    if (workspaceOf(approval) || approval.linkage.sessionId?.trim()) return [];
+    // Every Inbox lists an install-wide approval.
+    if (isInstallWideApproval(approval)) return [];
+    if (workspaceOf(approval) || approval.linkage?.sessionId?.trim()) return [];
     const age = ageMs(observed.nowMs, approval.createdAt);
     if (age === undefined || age < settings.noInboxGraceMs) return [];
     return [
       candidate(
         "approval.no-inbox",
-        { approvalId: approval.approvalId, runId: approval.linkage.durableRunId ?? approval.linkage.runId },
+        { approvalId: approval.approvalId, runId: approval.linkage?.durableRunId ?? approval.linkage?.runId },
         "An approval is waiting for you, but it belongs to no workspace or chat, so no Inbox shows it.",
         "report",
         { approvalKind: approval.kind, minutesPending: wholeMinutes(age) },

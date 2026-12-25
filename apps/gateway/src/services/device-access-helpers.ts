@@ -22,7 +22,7 @@ import {
 // Constants
 // ---------------------------------------------------------------------------
 
-export const DEVICE_ACCESS_APPROVAL_KIND = "auth.device_access";
+export { DEVICE_ACCESS_APPROVAL_KIND } from "@goatcitadel/contracts";
 export const DEVICE_ACCESS_REQUEST_POLL_AFTER_MS = 2_500;
 export const DEVICE_ACCESS_REQUEST_TTL_MS = 10 * 60 * 1000;
 export const DEVICE_ACCESS_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;

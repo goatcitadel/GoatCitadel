@@ -116,6 +116,7 @@ export function presentAttachmentType(file: { fileName: string; mimeType?: strin
 }
 
 const actionKinds: Record<string, string> = {
+  "auth.device_access": "Allow a device to connect",
   "code_mode.run": "Run code (Code Mode)",
   "code_mode.request": "Run code",
   "browser.errand.action": "Browser errand step",

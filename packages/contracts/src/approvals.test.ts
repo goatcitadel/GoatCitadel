@@ -8,6 +8,7 @@ import type {
   ShellRiskFinding,
   ShellRiskLevel,
 } from "./approvals.js";
+import { DEVICE_ACCESS_APPROVAL_KIND, isInstallWideApproval } from "./approvals.js";
 import {
   EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_APPROVAL_KIND,
   EXTERNAL_SOURCE_KNOWLEDGE_SNAPSHOT_EFFECT_KIND,
@@ -66,6 +67,33 @@ describe("governed lifecycle effect vocabulary (HX-402 P0)", () => {
     expectTypeOf<"capability_candidate">().toExtend<ApprovalEffectTargetKind>();
     expectTypeOf<"improvement_operation">().toExtend<ApprovalEffectTargetKind>();
   });
+});
+
+describe("isInstallWideApproval", () => {
+  const waitRunLinkage = { correlationId: "corr-1", traceId: "trace-1", durableRunId: "run-1" };
+
+  it("counts an approval with no linkage", () => {
+    expect(isInstallWideApproval({ kind: "skill.lifecycle" })).toBe(true);
+  });
+
+  it.each([waitRunLinkage, { ...waitRunLinkage, workspaceId: " " }])(
+    "counts a device access request whose linkage names no workspace",
+    (linkage) => {
+      expect(isInstallWideApproval({ kind: DEVICE_ACCESS_APPROVAL_KIND, linkage })).toBe(true);
+    },
+  );
+
+  it("does not count a device access request that names a workspace", () => {
+    const linkage = { ...waitRunLinkage, workspaceId: "workspace-a" };
+    expect(isInstallWideApproval({ kind: DEVICE_ACCESS_APPROVAL_KIND, linkage })).toBe(false);
+  });
+
+  it.each(["fs.write", "tool.invoke", "skill.lifecycle", "skill_hub.lifecycle"])(
+    "does not count a %s approval whose linkage names no workspace",
+    (kind) => {
+      expect(isInstallWideApproval({ kind, linkage: waitRunLinkage })).toBe(false);
+    },
+  );
 });
 
 describe("ShellRiskFinding + ShellExplanationDetail", () => {
