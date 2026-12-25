@@ -2,6 +2,10 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { SystemWorkers } from "./SystemWorkers";
 import { assignment, workerItem } from "./workers.test-data";
 
@@ -52,6 +56,8 @@ const ready = (items = [workerItem("worker-0001-long-identifier")]) => {
 };
 let host: HTMLDivElement, root: Root;
 beforeEach(() => {
+  // Worker records get no live updates, so Refresh is offered even while the stream is open.
+  publishEventStreamStatus({ state: "open", reconnectAttempts: 0 });
   vi.clearAllMocks();
   route.search = "?workspaceId=ws&keep=yes";
   route.hash = "#x";
@@ -64,6 +70,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => {
+  resetEventStreamStatus();
   act(() => root.unmount());
   host.remove();
 });

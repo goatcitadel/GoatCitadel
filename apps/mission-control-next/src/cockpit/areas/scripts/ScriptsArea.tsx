@@ -1,3 +1,5 @@
+import { RefreshCw } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useLayoutEffect, useRef, useState } from "react";
 import { queryKeys } from "../../data/query-keys";
 import { useAuthorizedQueryData } from "../../data/use-authorized-query-data";
@@ -139,9 +141,13 @@ function ScriptsDirectory({
           description="Files and artifacts created in this workspace, with their sources and retention."
           actions={
             loadError ? null : (
-              <Button size="sm" disabled={inventory.isFetching} onClick={() => void inventory.refetch()}>
-                Refresh
-              </Button>
+              <HeaderAction
+                icon={RefreshCw}
+                label="Refresh"
+                size="sm"
+                disabled={inventory.isFetching}
+                onClick={() => void inventory.refetch()}
+              />
             )
           }
         />

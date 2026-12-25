@@ -27,13 +27,15 @@ export function useInboxAcknowledge({
 }) {
   const [readNotice, setReadNotice] = useState("");
   const [reading, setReading] = useState(false);
+  const readingRef = useRef(false);
   const latestWorkspace = useRef(workspaceId);
   latestWorkspace.current = workspaceId;
 
   async function acknowledge(items: OperatorInboxItem[]) {
-    if (reading) return;
+    if (readingRef.current) return;
     const updates = items.filter((item) => inboxUpdateVersion(item, workspaceId) && !isViewed(item));
     if (!updates.length) return;
+    readingRef.current = true;
     setReading(true);
     setReadNotice("");
     try {
@@ -75,8 +77,9 @@ export function useInboxAcknowledge({
         await refetch();
       } else setReadNotice("Read storage unavailable. Unacknowledged notices remain unread.");
     } catch {
-      setReadNotice("Read status could not be saved. Refresh to check current receipts.");
+      setReadNotice("Read status could not be saved. The Inbox checks what was saved within 30 seconds.");
     } finally {
+      readingRef.current = false;
       setReading(false);
     }
   }

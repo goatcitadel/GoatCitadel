@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
+import { SectionPicker } from "./SectionPicker";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { isModifiedClick } from "../lib/modified-click";
 import { TAB_CLASS, TAB_CURRENT_PAGE_CLASS } from "./tab-style";
@@ -36,11 +37,13 @@ export function OverflowTabs({
   tabs,
   current,
   navigate,
+  pickerClassName = "",
 }: {
   label: string;
   tabs: readonly OverflowTab[];
   current: string;
   navigate: (href: string) => void;
+  pickerClassName?: string;
 }) {
   const phone = useMediaQuery(RESPONSIVE_QUERIES.phone);
   const picker = phone && tabs.length >= PICKER_MIN_TABS;
@@ -55,20 +58,14 @@ export function OverflowTabs({
   if (picker) {
     const selected = tabs.find((tab) => tab.id === current);
     return (
-      <nav aria-label={label} className="cockpit-area-tabs-picker">
-        <select
-          aria-label={`${label}: choose a section`}
+      <nav aria-label={label} className={`cockpit-area-tabs-picker ${pickerClassName}`}>
+        <SectionPicker
+          label={label}
+          options={tabs.map((tab) => ({ value: tab.href, label: tab.label }))}
           value={selected?.href ?? ""}
-          onChange={(event) => navigate(event.target.value)}
-          className="h-11 w-full rounded-md border border-line-control bg-canvas px-2 text-md text-fg"
-        >
-          {selected ? null : <option value="">Choose a section</option>}
-          {tabs.map((tab) => (
-            <option key={tab.id} value={tab.href}>
-              {tab.label}
-            </option>
-          ))}
-        </select>
+          onChange={navigate}
+          className="w-full"
+        />
       </nav>
     );
   }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { requestCockpitSettingsPage, selectCockpitSettingsPage } from "./cockpit-settings-page-navigation.mjs";
+import { requestCockpitSettingsPage, selectCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 
 export function assertNavigationDraftOwner({ before, after, writes, origin, current, retained, expected }) {
   assert.deepEqual(after, before, "Presentation navigation changed the canonical tool-grant owner.");
@@ -94,21 +94,21 @@ export async function proveRetainedSettingsTabDraft({ page, readGrants }) {
   page.on("request", record);
   try {
     await selectCockpitSettingsPage(page, { label: "Safety", href: "/settings/safety" });
-    await page.getByRole("tab", { name: "Tool rules", exact: true }).click();
+    await settingsSection(page, "Tool rules").click();
     await page.waitForURL((url) => url.pathname === "/settings/safety" && url.hash === "#tool-grants");
     const origin = await page.evaluate(() => performance.timeOrigin);
     const { field, value } = await fillNavigationGrantDraft(page);
-    await page.getByRole("tab", { name: "Budgets", exact: true }).click();
+    await settingsSection(page, "Budgets").click();
     await page.waitForURL((url) => url.pathname === "/settings/safety" && url.hash === "#budget-mode");
     assert.equal(await page.getByRole("dialog", { name: "Unsaved changes", exact: true }).count(), 0);
-    await page.getByRole("tab", { name: "Tool rules", exact: true }).click();
+    await settingsSection(page, "Tool rules").click();
     await field.waitFor();
     assert.equal(await field.inputValue(), value);
     const trigger = () => requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
     await reviewNavigationDraft(page, trigger, "Cancel");
     await reviewNavigationDraft(page, trigger, "Keep draft and close");
     await page.waitForURL((url) => url.pathname === "/settings/general");
-    await page.getByRole("tab", { name: "Appearance", exact: true }).waitFor();
+    await settingsSection(page, "Appearance").waitFor();
     await page.goBack();
     await page.waitForURL((url) => url.pathname === "/settings/safety" && url.hash === "#tool-grants");
     await field.waitFor();

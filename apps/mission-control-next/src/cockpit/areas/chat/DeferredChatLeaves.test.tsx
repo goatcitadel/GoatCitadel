@@ -28,7 +28,11 @@ vi.mock("../../../features/threaded-surface/ThreadedBtwSideChatPanel", async () 
   return {
     ThreadedBtwSideChatPanel: ({ sideChat }: { sideChat: { open: boolean } }) => {
       const [value, setValue] = useState(0);
-      return sideChat.open ? <button type="button" onClick={() => setValue(value + 1)}>Aside draft {value}</button> : null;
+      return sideChat.open ? (
+        <button type="button" onClick={() => setValue(value + 1)}>
+          Aside draft {value}
+        </button>
+      ) : null;
     },
   };
 });
@@ -37,7 +41,11 @@ vi.mock("../../../features/threaded-surface/ChatSessionStatusPanel", () => {
   return {
     ChatSessionStatusPanel: () => {
       const [value, setValue] = useState(0);
-      return <button type="button" onClick={() => setValue(value + 1)}>Status view {value}</button>;
+      return (
+        <button type="button" onClick={() => setValue(value + 1)}>
+          Status view {value}
+        </button>
+      );
     },
   };
 });
@@ -66,7 +74,11 @@ vi.mock("./ChatToolActivityBody", () => {
   return {
     ChatToolActivityBody: () => {
       const [value, setValue] = useState(0);
-      return <button type="button" onClick={() => setValue(value + 1)}>Tool detail {value}</button>;
+      return (
+        <button type="button" onClick={() => setValue(value + 1)}>
+          Tool detail {value}
+        </button>
+      );
     },
   };
 });

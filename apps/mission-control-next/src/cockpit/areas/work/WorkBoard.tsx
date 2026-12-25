@@ -1,12 +1,14 @@
+import { HeaderAction } from "../../ui/HeaderAction";
 import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { RefreshCw, Search } from "lucide-react";
+import { ListChecks, Plus, Search } from "lucide-react";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { presentRunStatus, presentTaskStatus } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh, usePageRefreshNeeded } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { isModifiedClick } from "../../lib/modified-click";
@@ -149,6 +151,10 @@ export function WorkBoard() {
     setSelectedIds(new Set());
     setBulkNotice(undefined);
   };
+  // Events refresh the board, so its Refresh shows only while live updates are lost or a read failed.
+  const live = !runs.isError && !tasks.isError;
+  const refreshNeeded = usePageRefreshNeeded(live);
+  const refreshingBoard = runs.isFetching || tasks.isFetching;
   const refreshBoard = () => {
     void runs.refetch();
     void tasks.refetch();
@@ -158,9 +164,7 @@ export function WorkBoard() {
     ...((boardEmpty || unavailable) && !selecting
       ? []
       : [{ label: "Select tasks", disabled: !selecting && !tasks.data, onSelect: toggleSelecting }]),
-    ...(unavailable
-      ? []
-      : [{ label: "Refresh", disabled: runs.isFetching || tasks.isFetching, onSelect: refreshBoard }]),
+    ...(unavailable || !refreshNeeded ? [] : [{ label: "Refresh", disabled: refreshingBoard, onSelect: refreshBoard }]),
   ];
   const open = (path: string) => (event: MouseEvent<HTMLAnchorElement>) => {
     if (isModifiedClick(event)) return;
@@ -174,36 +178,29 @@ export function WorkBoard() {
         description="Workspace tasks and recent Chat or supervised plan runs."
         actions={
           <>
-            <Button
+            <HeaderAction
+              icon={Plus}
+              label="New task"
               ref={newTaskButton}
               size="sm"
               variant="primary"
               onClick={() => setCreating(true)}
               disabled={creating || !writable}
-            >
-              New task
-            </Button>
+            />
             {/* Bulk selection hides until the board has rows (DESIGN.md › Page anatomy). */}
             {(boardEmpty || unavailable) && !selecting ? null : (
-              <Button
+              <HeaderAction
+                icon={ListChecks}
+                label={selecting ? "Done selecting" : "Select tasks"}
                 size="sm"
                 className={selecting ? undefined : "max-sm:hidden"}
                 aria-pressed={selecting}
                 disabled={!selecting && !tasks.data}
                 onClick={toggleSelecting}
-              >
-                {selecting ? "Done selecting" : "Select tasks"}
-              </Button>
+              />
             )}
             {unavailable ? null : (
-              <Button
-                size="sm"
-                className="max-sm:hidden"
-                onClick={refreshBoard}
-                disabled={runs.isFetching || tasks.isFetching}
-              >
-                <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-              </Button>
+              <PageRefresh live={live} className="max-sm:hidden" busy={refreshingBoard} onRefresh={refreshBoard} />
             )}
             <WorkMoreViews phoneActions={phoneActions} />
           </>
@@ -374,7 +371,7 @@ export function WorkBoard() {
           </div>
           <p className="text-xs text-fg-muted">
             {`The Done column shows the latest ${kind === "run" ? "" : `${DONE_LIMIT} tasks`}${kind === "all" ? " and " : ""}${kind === "task" ? "" : `${DONE_LIMIT} runs`}. `}
-            <NativeOwnerLink href="/work/history" scope={workspaceId}>
+            <NativeOwnerLink href="/work/history" scope={workspaceId} className="underline">
               See History
             </NativeOwnerLink>
             {" for older work."}

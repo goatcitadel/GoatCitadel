@@ -349,3 +349,17 @@ it("surfaces a recovered Gmail gap and rebinds only the account version chosen f
     expectedConnectionRevision: newRevision,
   });
 });
+
+it("offers the search only when there are triggers to search, and keeps it while a search is applied", async () => {
+  vi.mocked(fetchTriggers).mockImplementation(async (_workspaceId, filters) =>
+    filters?.triggerSearch ? { ...current, triggers: [] } : current,
+  );
+  await search("nothing like this", container);
+  await vi.waitFor(() => expect(container.textContent).toContain("No triggers match this search."));
+  expect(container.querySelector('input[type="search"]')).not.toBeNull();
+  await click("Clear search", container);
+  await vi.waitFor(() => expect(container.textContent).toContain("Gmail digest"));
+  await refresh({ ...fixture, triggers: [] });
+  await vi.waitFor(() => expect(container.querySelector('input[type="search"]')).toBeNull());
+  expect(container.textContent).toContain("Start work when something happens outside GoatCitadel.");
+});

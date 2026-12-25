@@ -150,6 +150,7 @@ export const CONTROL_ANCHORS: ReadonlyMap<string, string> = new Map([
   ["claude-cli-tool-bridge", "providers"],
   ["claude-cli-warm-continuation", "providers"],
   ["filesystem-write-roots", "errands"],
+  ["gateway-auth", "access"],
   ["gateway-daemon", "server"],
   ["managed-runtime", "server"],
   ["notification-routing", "general"],

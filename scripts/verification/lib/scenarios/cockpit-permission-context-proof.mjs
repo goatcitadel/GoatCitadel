@@ -102,7 +102,7 @@ export async function inspectPermissionContexts({ page, api, workspaceId, writes
     const name = owner.permissionProfileLabel ?? owner.permissionProfile?.label;
     assert.ok(id && name, `${surface} effective owner omitted its profile binding.`);
     assert.ok((await row.innerText()).includes(`Profile: ${name}`));
-    await row.getByText("Profile identity", { exact: true }).click();
+    await row.getByText("Policy identity", { exact: true }).click();
     assert.ok((await row.innerText()).includes(id));
   }
   assert.match(await evidence.innerText(), /do not govern current Chat/);
@@ -151,7 +151,7 @@ export async function revokeDisposableAutonomousGrant({ page, api, workspaceId, 
       .getByRole("listitem")
       .filter({ has: page.getByRole("heading", { name: request.reason, exact: true }) });
     // The action is named by the row's heading, the grant's reason; the grant ID stays in technical details.
-    const review = row.getByRole("button", { name: `Review revocation: ${request.reason}`, exact: true });
+    const review = row.getByRole("button", { name: new RegExp(`^Review revocation ?: ${request.reason}$`, "u") });
     await review.click();
     const dialog = page.getByRole("dialog", { name: "Revoke autonomous activation grant?", exact: true });
     await dialog.waitFor();

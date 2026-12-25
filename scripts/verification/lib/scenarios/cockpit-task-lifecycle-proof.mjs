@@ -1,3 +1,4 @@
+import { switchToClassicView } from "./classic-owner-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -106,7 +107,6 @@ export async function runCockpitTaskLifecycleProof({ context, browser, stack, ci
         await page.getByRole("button", { name: "New task", exact: true }).click();
         await createPanel.getByLabel("Title", { exact: true }).fill(title);
         await createPanel.getByLabel("Description", { exact: true }).fill(`Recorded evidence ${suffix}`);
-        await createPanel.getByRole("button", { name: "Review task", exact: true }).click();
       };
       const taskHref = id => `/work/tasks/${encodeURIComponent(id)}`;
       const reopen = async (id, { keepDraft = false } = {}) => {
@@ -138,15 +138,12 @@ export async function runCockpitTaskLifecycleProof({ context, browser, stack, ci
         capture: (name, target) => capture("task-create-" + name, target),
       });
       await createPanel.getByRole("button", { name: "Close", exact: true }).click();
-      stage = "review and create the exact task";
+      stage = "create the exact task";
       await openCreate(`Task lifecycle ${suffix}`);
-      const beforeCancel = writes.length;
-      await createPanel.getByRole("button", { name: "Keep editing", exact: true }).click();
-      assert.equal(writes.length, beforeCancel);
-      await createPanel.getByRole("button", { name: "Review task", exact: true }).click();
-      assert.match(await createPanel.innerText(), /no revision precondition/);
-      await capture("create-review", createPanel);
-      const created = await responseFor("POST", collection, () => createPanel.getByRole("button", { name: "Confirm create", exact: true }).click());
+      assert.deepEqual(writes, [], "Filling the New task form dispatched a write.");
+      assert.match(await createPanel.innerText(), /Creating a task does not start a run/);
+      await capture("create-form", createPanel);
+      const created = await responseFor("POST", collection, () => createPanel.getByRole("button", { name: "Create task", exact: true }).click());
       ownedIds.add(created.receipt.taskId);
       let current = await read(created.receipt.taskId);
       assertTaskCreated({ ...created, owner: current, workspaceId });
@@ -169,72 +166,69 @@ export async function runCockpitTaskLifecycleProof({ context, browser, stack, ci
         capture: (name, target) => capture("task-detail-" + name, target),
       });
       assert.deepEqual(await read(taskId), current);
-      stage = "cancel detail review without mutation";
+      stage = "save details once with the exact owner revision";
+      const beforeDetailSave = writes.length;
       await details.getByLabel("Description", { exact: true }).fill(`Updated evidence ${suffix}`);
-      await details.getByRole("button", { name: "Review details", exact: true }).click();
-      const detailDialog = page.getByRole("dialog", { name: "Confirm task details", exact: true });
-      const beforeDetailCancel = writes.length;
-      await detailDialog.getByRole("button", { name: "Cancel", exact: true }).click();
-      assert.equal(writes.length, beforeDetailCancel); assert.deepEqual(await read(taskId), current);
-      await details.getByRole("button", { name: "Review details", exact: true }).click();
+      const saveDetails = () => details.getByRole("button", { name: "Save task details", exact: true }).click();
+      const saveStatus = () => status.getByRole("button", { name: "Save task status", exact: true }).click();
+      assert.deepEqual(await read(taskId), current, "Typing in the details form changed the owner before Save.");
+      assert.equal(writes.length, beforeDetailSave, "Typing in the details form wrote before Save.");
       let fields = { title: current.title, description: `Updated evidence ${suffix}`, priority: current.priority };
-      let changed = await responseFor("PATCH", taskPath, () => detailDialog.getByRole("button", { name: "Confirm details", exact: true }).click());
+      let changed = await responseFor("PATCH", taskPath, saveDetails);
+      assert.equal(writes.length, beforeDetailSave + 1);
       assertTaskChanged({ before: current, fields, ...changed, owner: await read(taskId), workspaceId }); current = changed.receipt;
-      await detailDialog.waitFor({ state: "hidden" });
       await adoptCurrentDetails(current, true); await reopen(taskId); await adoptCurrentDetails(current);
 
       stage = "change status with exact owner CAS";
+      const beforeStatusSave = writes.length;
       await status.getByLabel("Status", { exact: true }).selectOption("blocked");
-      await status.getByRole("button", { name: "Review change", exact: true }).click();
-      const statusDialog = page.getByRole("dialog", { name: "Change task status", exact: true });
-      changed = await responseFor("PATCH", taskPath, () => statusDialog.getByRole("button", { name: "Confirm status change", exact: true }).click());
+      assert.equal(writes.length, beforeStatusSave, "Choosing a status wrote before Save.");
+      changed = await responseFor("PATCH", taskPath, saveStatus);
+      assert.equal(writes.length, beforeStatusSave + 1);
       assertTaskChanged({ before: current, fields: { status: "blocked" }, ...changed, owner: await read(taskId), workspaceId }); current = changed.receipt;
-      await statusDialog.waitFor({ state: "hidden" }); await reopen(taskId); await adoptCurrentDetails(current);
+      await reopen(taskId); await adoptCurrentDetails(current);
       const agents = (await api("/api/v1/agents?view=active&limit=300")).items;
       const agent = agents.find(item => item.lifecycleStatus === "active");
       let assignmentProof = "No actual active agent was available; assignment was withheld.";
       if (agent) {
         stage = "assign an actual catalog agent without starting a run";
         await assignment.getByLabel("Agent", { exact: true }).selectOption(agent.agentId);
-        await assignment.getByRole("button", { name: "Review assignment", exact: true }).click();
-        changed = await responseFor("PATCH", taskPath, () => page.getByRole("dialog", { name: "Confirm task assignment", exact: true })
-          .getByRole("button", { name: "Confirm assignment", exact: true }).click());
+        changed = await responseFor("PATCH", taskPath, () =>
+          assignment.getByRole("button", { name: "Save task assignment", exact: true }).click());
         assertTaskChanged({ before: current, fields: { assignedAgentId: agent.agentId }, ...changed, owner: await read(taskId), workspaceId }); current = changed.receipt;
-        await page.getByRole("dialog", { name: "Confirm task assignment", exact: true }).waitFor({ state: "hidden" });
         await reopen(taskId); await adoptCurrentDetails(current);
         assignmentProof = "Actual active catalog agent assigned to the board record only.";
       }
       stage = "reject actual owner change during held preflight";
       await details.getByLabel("Description", { exact: true }).fill(`Stale draft ${suffix}`);
-      await details.getByRole("button", { name: "Review details", exact: true }).click();
       let observedRead, finishedRead;
       let observed = new Promise(resolve => { observedRead = resolve; });
       let held = new Promise(resolve => { releaseRead = resolve; });
       let finished = new Promise(resolve => { finishedRead = resolve; });
       const holdGet = async route => { if (route.request().method() !== "GET") return route.continue();
         observedRead(); await held; const response = await route.fetch(); await route.fulfill({ response }); finishedRead(); };
-      await page.route(`**${taskPath}?*`, holdGet, { times: 1 });
+      // Hold every read of this task: the preflight can share the path with a background refresh.
+      await page.route(`**${taskPath}?*`, holdGet);
       const beforeStale = writes.length;
-      await detailDialog.getByRole("button", { name: "Confirm details", exact: true }).click(); await observed;
+      await saveDetails(); await observed;
       current = await api(`${taskPath}?workspaceId=${encodeURIComponent(workspaceId)}`, { method: "PATCH",
         body: { workspaceId, expectedRevision: current.revision, description: `Concurrent owner edit ${suffix}` } });
       releaseRead(); releaseRead = undefined;
-      await finished; await detailDialog.waitFor({ state: "hidden" });
+      await finished; await details.getByRole("alert").waitFor();
       assert.equal(writes.length, beforeStale); assert.deepEqual(await read(taskId), current);
       await adoptCurrentDetails(current); await reopen(taskId); await adoptCurrentDetails(current);
 
       stage = "cancel preflight by browser-back route navigation";
       await status.getByLabel("Status", { exact: true }).selectOption("inbox");
-      await status.getByRole("button", { name: "Review change", exact: true }).click();
       observed = new Promise(resolve => { observedRead = resolve; }); held = new Promise(resolve => { releaseRead = resolve; });
       finished = new Promise(resolve => { finishedRead = resolve; });
-      await page.route(`**${taskPath}?*`, holdGet, { times: 1 });
       const beforeLeave = writes.length;
-      await statusDialog.getByRole("button", { name: "Confirm status change", exact: true }).click(); await observed;
+      await saveStatus(); await observed;
       await page.goBack(); await page.getByRole("heading", { name: "Board", exact: true }).waitFor();
       releaseRead(); releaseRead = undefined; await finished;
       await page.locator(`a[href="${taskHref(taskId)}"]`).click(); await details.waitFor();
       assert.equal(writes.length, beforeLeave); assert.deepEqual(await read(taskId), current);
+      await page.unroute(`**${taskPath}?*`, holdGet);
 
       stage = "retain a real committed task update after response loss";
       let lostUpdate;
@@ -244,16 +238,15 @@ export async function runCockpitTaskLifecycleProof({ context, browser, stack, ci
         await route.abort("failed");
       });
       await details.getByLabel("Description", { exact: true }).fill(`Lost acknowledgement ${suffix}`);
-      await details.getByRole("button", { name: "Review details", exact: true }).click();
-      await detailDialog.getByRole("button", { name: "Confirm details", exact: true }).click();
+      await saveDetails();
       await details.getByText(/task action outcome is unconfirmed/).waitFor();
       fields = { title: current.title, description: `Lost acknowledgement ${suffix}`, priority: current.priority };
       assertTaskChanged({ before: current, fields, ...lostUpdate, owner: await read(taskId), workspaceId }); current = lostUpdate.receipt;
       await reopen(taskId, { keepDraft: true });
       for (const region of [status, assignment, details]) await region.getByText(/task action outcome is unconfirmed/).waitFor();
-      assert.equal(await status.getByRole("button", { name: "Review change", exact: true }).count(), 0);
-      assert.equal(await assignment.getByRole("button", { name: "Review assignment", exact: true }).count(), 0);
-      assert.equal(await details.getByRole("button", { name: "Review details", exact: true }).count(), 0);
+      assert.equal(await status.getByRole("button", { name: "Save task status", exact: true }).count(), 0);
+      assert.equal(await assignment.getByRole("button", { name: "Save task assignment", exact: true }).count(), 0);
+      assert.equal(await details.getByRole("button", { name: "Save task details", exact: true }).count(), 0);
       await capture("unknown-task", details);
 
       stage = "retain a committed create response loss across shells";
@@ -266,18 +259,19 @@ export async function runCockpitTaskLifecycleProof({ context, browser, stack, ci
         ownedIds.add(lostCreate.receipt.taskId); await route.abort("failed");
       });
       await openCreate(`Lost creation ${suffix}`);
-      await createPanel.getByRole("button", { name: "Confirm create", exact: true }).click();
+      await createPanel.getByRole("button", { name: "Create task", exact: true }).click();
       await createPanel.getByText(/create outcome is unconfirmed/).waitFor();
       assertTaskCreated({ ...lostCreate, owner: await read(lostCreate.receipt.taskId), workspaceId });
       await keepWorkDraftOnLeave({ page, label: "New task",
         action: () => chooseWorkView(page, "History") });
       await chooseWorkView(page, "Board");
       await page.getByRole("button", { name: "New task", exact: true }).click();
-      assert.equal(await createPanel.getByRole("button", { name: "Review task", exact: true }).isDisabled(), true);
+      await createPanel.getByRole("link", { name: "Inspect workspace tasks", exact: true }).waitFor();
+      assert.equal(await createPanel.getByRole("button", { name: "Create task", exact: true }).isDisabled(), true);
       const beforeHandoff = writes.length, documents = navigations;
       await page.evaluate(() => { window.__taskRealm = {}; window.__taskRoot = document.getElementById("root"); });
       await keepWorkDraftOnLeave({ page, label: "New task",
-        action: () => createPanel.getByRole("link", { name: "Review tasks in the classic view", exact: true }).click() });
+        action: () => switchToClassicView(page, variant) });
       await page.waitForSelector('html[data-shell="classic"] .mc-next-shell .mc-next-topbar', { timeout: 30_000 });
       await page.getByRole("heading", { name: "Kanban", exact: true }).waitFor();
       await page.getByRole("button", { name: "New task · Unsaved", exact: true }).click();
@@ -311,7 +305,7 @@ export async function runCockpitTaskLifecycleProof({ context, browser, stack, ci
       for (const item of presence) { if (item.error) throw item.error; checkPresence(page, item, expectedPresence); }
       return { status: "passed", metrics: { actualCreateDetailsStatus: true, assignmentProof, exactReceiptReadback: true,
         taskCreateDraftDecisions: creationDraftProof, taskDetailsDraftDecisions: detailsDraftProof,
-        staleWrites: 0, routeLeaveWrites: 0, reviewCancelWrites: 0, committedUpdateAndCreateResponseLoss: true,
+        staleWrites: 0, routeLeaveWrites: 0, writesBeforeSave: 0, committedUpdateAndCreateResponseLoss: true,
         nativeClassicRetainedLocks: true, sameDocumentHandoff: true, noAgentRunOrToolInvocation: true,
         selectionAndWorkspacePreferencesPreserved: true, blockingAxe: 0, systemPresenceHeartbeats: presence.length,
         limitation: "Disposable task records only. Creation has no CAS/idempotency input. Assignment is board metadata; no agent execution is claimed." }, artifacts: emptyArtifacts({ screenshots }) };

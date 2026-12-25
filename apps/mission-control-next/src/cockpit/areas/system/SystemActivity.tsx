@@ -5,7 +5,6 @@ import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useQuery } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
 import { fetchRealtimeEvents } from "@goatcitadel/mission-control-shared/api/system";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import {
@@ -24,6 +23,7 @@ import { RelatedSystemPages } from "./RelatedSystemPages";
 import { ActivityOlderFooter } from "./ActivityOlderFooter";
 import { MAX_OLDER_SIGNALS, useOlderActivity } from "./use-older-activity";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import {
   activityMetadata,
@@ -148,16 +148,14 @@ export function SystemActivity() {
         title="Activity log"
         description="Recent signals across this installation."
         actions={
-          <Button
-            size="sm"
-            loading={events.isFetching}
-            onClick={() => {
+          <PageRefresh
+            live={!events.isError}
+            busy={events.isFetching}
+            onRefresh={() => {
               older.reset();
               void events.refetch();
             }}
-          >
-            <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-          </Button>
+          />
         }
       >
         {events.dataUpdatedAt ? (

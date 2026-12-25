@@ -1,9 +1,9 @@
 import { useEffect } from "react";
-import { RefreshCw } from "lucide-react";
 import { useOpsRuntimeSnapshot } from "@goatcitadel/mission-control-shared/hooks/useOpsRuntimeSnapshot";
-import { buildSectionDegradedSources } from "../../../features/native-routes/ops/runtime-overview-model";
+import { buildSectionDegradedSources, sourceFailed } from "../../../features/native-routes/ops/runtime-overview-model";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
@@ -29,6 +29,11 @@ export function RuntimeOverview({ workspaceId, sessionId }: { workspaceId: strin
     if (target) document.getElementById(target)?.scrollIntoView?.({ block: "start" });
   }, [hash, loaded]);
   const degraded = data ? buildSectionDegradedSources(data, "runtime") : [];
+  // The model-performance sources are not in the shared list above; each says it is unavailable in its own section.
+  const readFailed =
+    Boolean(runtime.error) ||
+    degraded.length > 0 ||
+    (data ? REQUESTED_SOURCES.some((source) => sourceFailed(data, source)) : false);
   return (
     <section className={AREA_PAGE}>
       <AreaHeader
@@ -37,9 +42,11 @@ export function RuntimeOverview({ workspaceId, sessionId }: { workspaceId: strin
         actions={
           <>
             {runtime.isStale ? <StatusBadge status={{ label: "Data stale", tone: "waiting" }} /> : null}
-            <Button size="sm" onClick={() => void runtime.reload()} disabled={runtime.loading}>
-              <RefreshCw aria-hidden="true" className="size-4" /> Refresh<span className="sr-only"> runtime</span>
-            </Button>
+            <PageRefresh
+              live={!runtime.isStale && !readFailed}
+              busy={runtime.loading}
+              onRefresh={() => void runtime.reload()}
+            />
           </>
         }
       >

@@ -1,3 +1,5 @@
+import { Plus } from "lucide-react";
+import { HeaderAction } from "../../ui/HeaderAction";
 import { WorkScheduleInspector } from "./WorkScheduleInspector";
 import { WorkFollowThrough } from "./WorkFollowThrough";
 import { WorkScheduleCreateForm, type CreateScheduleAction } from "./WorkScheduleCreateForm";
@@ -8,15 +10,13 @@ import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/cl
 import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
 import { scheduleCreateDraftKey } from "../../../features/native-routes/ops/work-form-drafts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
 import { fetchCronJob, fetchCronJobs } from "@goatcitadel/mission-control-shared/api/cron";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 
 import { createScheduleJobId } from "../../../features/native-routes/ops/schedule-id";
 import { useScheduleOperations } from "../../../features/native-routes/ops/use-schedule-operations";
-import type { ScheduleAction } from "../../../features/native-routes/ops/schedule-operation";
-import { sameScheduleReview } from "../../../features/native-routes/ops/schedule-operation";
+import { sameScheduleReview, type ScheduleAction } from "../../../features/native-routes/ops/schedule-operation";
 import type { CronJobRecordResponse } from "@goatcitadel/mission-control-shared/api/types";
 
 import { EMPTY_SCHEDULE_SETTINGS, scheduleSettingsInput } from "./ScheduleAdvancedFields";
@@ -24,6 +24,7 @@ import { queryKeys } from "../../data/query-keys";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { AreaHeader } from "../../ui/AreaHeader";
+import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 
 import { cockpitHref, readCockpitHistory, subscribeCockpitHistory } from "../../app/cockpit-history";
@@ -86,6 +87,7 @@ export function WorkSchedules() {
     queryFn: ({ signal }) => fetchCronJob(selectedId!, { signal }),
     placeholderData: (previous) => (previous?.jobId === selectedId ? previous : undefined),
     enabled: Boolean(selectedId),
+    refetchInterval: 60_000,
   });
   const [pending, setPending] = useState<ScheduleAction | null>(null);
   const reviewedJob = useRef<{ job: CronJobRecordResponse; expires: number; workspace: string | undefined } | null>(
@@ -105,7 +107,8 @@ export function WorkSchedules() {
     active: createOpen,
   });
   const { name, schedule, action: createAction } = editor.value;
-  const selected = !schedules.isError && !detail.isError && detail.data?.jobId === selectedId ? detail.data : undefined;
+  const readFailed = schedules.isError || detail.isError;
+  const selected = !readFailed && detail.data?.jobId === selectedId ? detail.data : undefined;
   const reveal = useRevealScheduleDetail(selected?.jobId);
   const selectedRecoveryParams = new URLSearchParams(recoveryParams);
   if (selected) selectedRecoveryParams.set("jobId", selected.jobId);
@@ -260,7 +263,9 @@ export function WorkSchedules() {
         description="Recurring jobs for this installation"
         actions={
           <>
-            <Button
+            <HeaderAction
+              icon={Plus}
+              label="New schedule"
               size="sm"
               variant="primary"
               onClick={() => {
@@ -268,12 +273,8 @@ export function WorkSchedules() {
                 setCreateOpen(true);
                 setNotice(null);
               }}
-            >
-              New schedule
-            </Button>
-            <Button size="sm" disabled={schedules.isFetching || busy} onClick={() => void refresh()}>
-              <RefreshCw aria-hidden="true" className="size-4" /> Refresh
-            </Button>
+            />
+            <PageRefresh live={!readFailed} busy={schedules.isFetching || busy} onRefresh={() => void refresh()} />
           </>
         }
       />

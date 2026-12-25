@@ -1,21 +1,20 @@
 // Cockpit Chat keeps one conversation list (ConversationListPanel): the desktop rail
 // (complementary "Conversations") and, below md, a "Conversations" sheet opened from the
-// header's "Conversations" button. Both hold the filters, Recent/Archived, the rows in
+// header's "Conversations" button. Both hold search, Filter (Recent/Archived, project, folder), the rows in
 // navigation "Conversations" (the current row has aria-current="page") and Load more.
 // These helpers drive either layout by accessible name.
 import assert from "node:assert/strict";
 
 export const CONVERSATIONS = "Conversations";
 export const CLOSE_SHEET = "Close sheet";
-const SEARCH_HIT_ACTION = "Open matching message";
 
 function escapeRegex(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-/** A row's accessible name starts with the conversation label, then its time, status and preview. */
+/** A row's accessible name starts with the conversation label, then its status, preview, project and time. */
 export function conversationRowName(title) {
-  return new RegExp(`^${escapeRegex(title)}`, "u");
+  return new RegExp(`^${escapeRegex(title)}(?:, |$)`, "u");
 }
 
 function rail(page) {
@@ -56,16 +55,16 @@ export function conversationNavigation(list) {
   return list.getByRole("navigation", { name: CONVERSATIONS, exact: true });
 }
 
-/** Conversation rows only: search-hit "Open matching message" buttons are not conversations. */
+/** Count only the buttons that represent conversations. */
 export function conversationRows(list) {
-  return conversationNavigation(list).getByRole("button").filter({ hasNotText: SEARCH_HIT_ACTION });
+  return conversationNavigation(list).locator("button[data-current-row]").filter({ visible: true });
 }
 
 /** Choose a conversation by its label. Choosing closes the phone sheet. */
 export async function selectConversation(page, title) {
   const list = await openConversationList(page);
-  await conversationNavigation(list)
-    .getByRole("button", { name: conversationRowName(title) })
+  await conversationRows(list)
+    .and(list.getByRole("button", { name: conversationRowName(title) }))
     .first()
     .click();
 }

@@ -7,6 +7,11 @@ import { hasExpired, useMinuteClock } from "../inbox/use-minute-clock";
 
 export type ShellApprovalChoice = "approve" | "deny" | "details";
 
+/** False for a shell request from before GoatCitadel recorded where its command runs: approving it takes a review first. */
+export function showsShellFolder({ kind, preview }: ApprovalRequest): boolean {
+  return kind !== "shell.exec" || (typeof preview?.workingPath === "string" && preview.workingPath.length > 0);
+}
+
 /** Whether the command is the whole preview and nothing else about the request needs the full review. */
 export function fitsShellApprovalCard(
   approval: ApprovalRequest | undefined,
@@ -26,6 +31,7 @@ export function fitsShellApprovalCard(
     approval.riskLevel === "danger" &&
     typeof preview?.command === "string" &&
     preview.command &&
+    showsShellFolder(approval) &&
     context.inlineDangerReview &&
     context.sessionId !== undefined &&
     (linkage?.actionType === undefined || linkage.actionType === "tool.invoke") &&
@@ -53,7 +59,6 @@ export function ShellApprovalCard({
   onChoose: (choice: ShellApprovalChoice, trigger: HTMLButtonElement) => void;
 }) {
   const expired = hasExpired(approval.expiresAt, useMinuteClock(approval.expiresAt));
-  const workingPath = approval.preview?.workingPath;
   return (
     <div className="space-y-3 border-t border-line-subtle pt-3">
       <section
@@ -66,11 +71,9 @@ export function ShellApprovalCard({
         >
           {String(approval.preview?.command)}
         </pre>
-        {typeof workingPath === "string" && workingPath ? (
-          <p>
-            <strong>Working folder:</strong> {workingPath}
-          </p>
-        ) : null}
+        <p>
+          <strong>Working folder:</strong> {String(approval.preview?.workingPath)}
+        </p>
         <p>
           <strong>Scope:</strong> This decision authorizes this command once.
         </p>

@@ -247,11 +247,11 @@ describe("ChatTurnAgentRunner with the Claude Code CLI tool bridge", () => {
         result: { status: "healthy" },
       }),
     });
-    const input = turnInput({ content: "Use session.status again and again until it changes." });
+    const input = turnInput({ content: "Use session.status again and again until it changes.", webMode: "quick" });
 
     const result = await runner.run(input);
 
-    // webMode "off" gives this turn two tool loops. The runner then asks for one
+    // Quick keeps a fixed limit of two tool loops. The runner then asks for one
     // tool-free answer, which is an unbridged step, and spawns nothing after it.
     expect(harness.spawns).toHaveLength(3);
     expect(harness.spawns.map((spawned) => spawned.args.includes("--mcp-config"))).toEqual([true, true, false]);
