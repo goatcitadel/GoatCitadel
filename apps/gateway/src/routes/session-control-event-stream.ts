@@ -186,14 +186,16 @@ export async function streamSessionControlEvents(
   await writeSseChunk(raw, ": connected\n\n", signal);
 
   // Control events are never pruned, so the normal case is "keep paging
-  // forward", NOT a gap. Emit replay-gap ONLY when the client's next-needed
-  // sequence is genuinely older than the oldest retained event (unreachable),
-  // then close so the client does a bounded canonical re-read instead of us
-  // fabricating events. A cursor ahead of the newest is not a gap — the tail
-  // simply has nothing new yet.
-  if (clientCursor !== undefined && initialPage.oldestSequence > 0 && clientCursor + 1 < initialPage.oldestSequence) {
+  // forward", NOT a gap. Emit replay-gap only when the client's next-needed
+  // sequence is genuinely older than the oldest retained event (unreachable), or
+  // its cursor is ahead of every event in the log. The latter means the database
+  // was restored or replaced, and new events below that cursor would be skipped
+  // silently. Then close so the client does a bounded canonical re-read instead
+  // of us fabricating events.
+  const gapReason = findReplayGapReason(clientCursor, initialPage);
+  if (gapReason !== undefined) {
     await sendNamed("replay-gap", {
-      reason: "cursor_before_retained",
+      reason: gapReason,
       requestedCursor: clientCursor,
       oldestRetainedCursor: snapshot.oldestSequence,
       newestRetainedCursor: snapshot.newestSequence,
@@ -370,3 +372,16 @@ export const __internal = {
   readLastEventIdCursor,
   closeReasonForReadDenial,
 };
+
+function findReplayGapReason(
+  clientCursor: number | undefined,
+  page: Pick<ControlEventStreamPage, "oldestSequence" | "newestSequence">,
+): "cursor_before_retained" | "cursor_ahead_of_newest" | undefined {
+  if (clientCursor === undefined) {
+    return undefined;
+  }
+  if (page.oldestSequence > 0 && clientCursor + 1 < page.oldestSequence) {
+    return "cursor_before_retained";
+  }
+  return clientCursor > page.newestSequence ? "cursor_ahead_of_newest" : undefined;
+}

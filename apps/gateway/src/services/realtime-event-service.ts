@@ -175,6 +175,7 @@ export class RealtimeEventService implements RealtimePublisher {
     oldestSequence?: number;
     newestSequence?: number;
     lastPrunedSequence?: number;
+    lastAllocatedSequence?: number;
   }> {
     return await this.deps.storage.realtimeEvents.getSequenceBounds();
   }
