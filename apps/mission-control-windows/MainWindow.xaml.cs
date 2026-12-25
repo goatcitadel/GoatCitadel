@@ -60,9 +60,12 @@ public sealed partial class MainWindow : Window
         _startupDiagnostics = DesktopStartupDiagnostics.TryCreate(_launcherService);
         _runtimeStatusService = new RuntimeStatusService(_launcherService);
         _eventStreamService = new EventStreamService(_runtimeStatusService);
+        var isWindowActive = false;
+        Activated += (_, args) => isWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         _notificationService = new NotificationService(
             route => DispatcherQueue.TryEnqueue(() => OpenRoutePath(route)),
-            message => DispatcherQueue.TryEnqueue(() => ShowToast(message)));
+            message => DispatcherQueue.TryEnqueue(() => ShowToast(message)),
+            () => isWindowActive);
 
         ConfigureWindow();
         ConfigureEvents();
@@ -259,6 +262,7 @@ public sealed partial class MainWindow : Window
                 }
 
                 _webViewNavigationSucceeded = false;
+                _notificationService.ResetAudio();
                 _startupDiagnostics?.RecordPhase("navigating");
                 ResetStartupDraftDestination();
             };
@@ -326,6 +330,9 @@ public sealed partial class MainWindow : Window
             }
             using var document = JsonDocument.Parse(args.WebMessageAsJson);
             var root = document.RootElement;
+            if (StartupDraftHandoff.IsExpectedOrigin(args.Source, sender.Source, _lastRuntime?.UiUrl) &&
+                _notificationService.HandleAudioMessage(root, () =>
+                    sender.PostWebMessageAsJson("""{"type":"goatcitadel.audio.ready"}"""))) return;
             if (TryHandleStartupDraft(sender, args.Source, root)) return;
             if (TryHandleChromeShare(sender, args.Source, root)) return;
             if (TryHandleTalk(sender, args.Source, root)) return;

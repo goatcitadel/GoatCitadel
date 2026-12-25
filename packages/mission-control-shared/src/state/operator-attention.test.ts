@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { playOperatorAttentionSound } from "./operator-attention";
+import { connectWindowsNotificationAudio } from "./windows-notification-audio";
 
 class FakeAudioParam {
   readonly setValueAtTime = vi.fn();
+  readonly linearRampToValueAtTime = vi.fn();
   readonly exponentialRampToValueAtTime = vi.fn();
 }
 
@@ -51,6 +53,40 @@ describe("operator attention", () => {
     expect(await playOperatorAttentionSound("done", "normal")).toBe(false);
   });
 
+  it("uses one player, switching to Windows only after a handshake", async () => {
+    const host = Object.assign(new EventTarget(), { postMessage: vi.fn() });
+    const play = vi.fn();
+    class Audio {
+      play = play;
+    }
+    vi.stubGlobal("window", { chrome: { webview: host }, Audio });
+    const disconnect = connectWindowsNotificationAudio("subtle", true);
+    try {
+      expect(host.postMessage).toHaveBeenCalledWith({
+        type: "goatcitadel.audio.preferences",
+        mode: "subtle",
+        onlyWhenUnfocused: true,
+      });
+      await playOperatorAttentionSound("waiting", "subtle");
+      expect(play).toHaveBeenCalledOnce();
+      host.dispatchEvent(new MessageEvent("message", { data: { type: "goatcitadel.audio.ready" } }));
+      await playOperatorAttentionSound("critical", "off");
+      expect(host.postMessage).toHaveBeenCalledOnce();
+      await playOperatorAttentionSound("critical", "subtle");
+      expect(host.postMessage).toHaveBeenLastCalledWith({ type: "goatcitadel.audio.play", cue: "critical" });
+      expect(play).toHaveBeenCalledOnce();
+      host.postMessage.mockImplementationOnce(() => {
+        throw new Error("host unavailable");
+      });
+      await playOperatorAttentionSound("blocked", "subtle");
+      expect(play).toHaveBeenCalledTimes(2);
+    } finally {
+      disconnect?.();
+    }
+    await playOperatorAttentionSound("waiting", "subtle");
+    expect(play).toHaveBeenCalledTimes(3);
+  });
+
   it("plays synthesized cues when Web Audio is available", async () => {
     Object.defineProperty(globalThis, "window", {
       configurable: true,
@@ -66,6 +102,36 @@ describe("operator attention", () => {
     await expect(playOperatorAttentionSound("waiting", "subtle")).resolves.toBe(true);
     expect(FakeAudioContext.created).toBe(1);
   });
+
+  it.each(["subtle", "normal"] as const)(
+    "fades each %s fallback pulse in and out and backs off on repeats",
+    async (mode) => {
+      vi.useFakeTimers();
+      const gains: FakeAudioParam[] = [];
+      class RecordingContext extends FakeAudioContext {
+        override createGain() {
+          const node = super.createGain();
+          gains.push(node.gain);
+          return node;
+        }
+      }
+      vi.stubGlobal("window", { AudioContext: RecordingContext, setTimeout, clearTimeout });
+      await expect(playOperatorAttentionSound("critical", mode)).resolves.toBe(true);
+      expect(gains).toHaveLength(3);
+      let previous = mode === "subtle" ? 0.05 : 0.09;
+      for (const gain of gains) {
+        const [initial, start] = gain.setValueAtTime.mock.calls[0]!;
+        const [peak, attack] = gain.linearRampToValueAtTime.mock.calls[0]!;
+        expect(initial).toBe(0);
+        expect(attack - start).toBeCloseTo(0.02);
+        expect(peak).toBeGreaterThan(0);
+        expect(peak).toBeLessThan(previous);
+        expect(gain.linearRampToValueAtTime).toHaveBeenLastCalledWith(0, expect.any(Number));
+        previous = peak;
+      }
+      await vi.runAllTimersAsync();
+    },
+  );
 
   it("closes the fallback context when resuming audio rejects", async () => {
     const close = vi.fn(async () => undefined);

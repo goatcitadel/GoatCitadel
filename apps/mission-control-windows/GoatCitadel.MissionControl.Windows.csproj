@@ -29,6 +29,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Assets\tray.ico" LogicalName="GoatCitadel.MissionControl.Windows.Assets.tray.ico" />
+    <EmbeddedResource Include="..\mission-control-next\public\assets\sounds\*.wav" LogicalName="GoatCitadel.Sounds.%(Filename)%(Extension)" />
     <Content Include="..\chrome-extension\native-host.json" Link="chrome-share-host.json"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
