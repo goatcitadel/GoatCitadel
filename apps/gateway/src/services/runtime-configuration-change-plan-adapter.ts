@@ -453,6 +453,8 @@ function settingsPatch(request: ChangePlanRuntimeConfigurationRequest): Omit<Upd
   switch (request.change.operation) {
     case "tool_approval_mode":
       return { toolApprovalMode: request.change.mode };
+    case "daily_spending_limit":
+      return { dailyUsdLimit: request.change.limitUsd };
     case "automatic_background_budget":
       return { automaticBackgroundUsdCap: request.change.limitUsd };
     case "budget_mode":
@@ -522,6 +524,8 @@ function matches(request: ChangePlanRuntimeConfigurationRequest, settings: Runti
   switch (request.change.operation) {
     case "tool_approval_mode":
       return settings.toolApprovalMode === request.change.mode;
+    case "daily_spending_limit":
+      return settings.dailyUsdLimit === request.change.limitUsd;
     case "automatic_background_budget":
       return settings.automaticBackgroundUsdCap === request.change.limitUsd;
     case "budget_mode":
@@ -611,6 +615,8 @@ function targetResourceId(request: ChangePlanRuntimeConfigurationRequest): strin
 const settingLabel = (value: string) => value.replaceAll("_", " ");
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 20 });
 const formatBudget = (amount: number) => (amount > 0 && amount < 1e-20 ? `$${amount}` : usd.format(amount));
+const formatDailyLimit = (amount: number | null | undefined) =>
+  typeof amount === "number" ? formatBudget(amount) : "no limit";
 
 function describe(request: ChangePlanRuntimeConfigurationRequest, settings: RuntimeSettings) {
   switch (request.change.operation) {
@@ -622,6 +628,22 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
         completedSummary: `Tool approval mode is now ${settingLabel(request.change.mode)}.`,
         impact: "Future tool invocations use the selected approval posture; deny-wins policy remains authoritative.",
         risk,
+      };
+    }
+    case "daily_spending_limit": {
+      const { limitUsd } = request.change;
+      return {
+        title: "Set daily spending limit",
+        summary: `Change the daily spending limit from ${formatDailyLimit(settings.dailyUsdLimit)} to ${formatDailyLimit(limitUsd)}.`,
+        completedSummary:
+          limitUsd === null
+            ? "There is no daily spending limit."
+            : `Daily spending limit is ${formatBudget(limitUsd)}.`,
+        impact:
+          limitUsd === null
+            ? "Paid model calls are no longer stopped by a daily limit."
+            : "No paid model call starts after today's cost reaches this amount. Subscriptions and local models keep working.",
+        risk: "caution" as const,
       };
     }
     case "automatic_background_budget":

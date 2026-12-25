@@ -9,6 +9,8 @@ import {
   type VideoWorkflowPorts,
 } from "./video-generation-workflow.js";
 
+import { DailySpendingLimitError } from "../daily-spending-limit.js";
+import { LlmDispatchGuardRejectedError } from "../llm-dispatch-guard.js";
 import { claimVideoPreapprovalSlot, videoPreapprovalSlotIds } from "./video-generation-preapproval.js";
 
 const files = new TempSqliteFiles();
@@ -125,6 +127,16 @@ describe("durable video workflow", () => {
     ).rejects.toThrow(/unavailable/i);
     expect(restarted.poll).toHaveBeenCalledOnce();
     expect(JSON.stringify(second.durableRuns.listCheckpoints(run.runId))).not.toContain("v3.fal.media");
+  });
+
+  it("reports a video the daily spending limit refused as failed, not as possibly paid for", async () => {
+    const storage = open(files.path("video-spending-limit"));
+    const refused = ports(storage);
+    refused.submit = vi.fn(async () => {
+      throw new LlmDispatchGuardRejectedError(new DailySpendingLimitError("Today's spending limit is reached."));
+    });
+    await expect(executeVideoGeneration(createRun(storage), refused)).resolves.toMatchObject({ status: "failed" });
+    expect(refused.poll).not.toHaveBeenCalled();
   });
 
   it("reports an ambiguous submission instead of paying twice after restart", async () => {

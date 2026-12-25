@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ConflictError } from "@goatcitadel/contracts";
+import { BudgetExceededError, ConflictError } from "@goatcitadel/contracts";
 import {
   currentEmbeddingProfile,
   EmbeddingDispatchWithheldError,
@@ -390,6 +390,18 @@ describe("local embeddings canonical usage accounting seam", () => {
     return { prepare, reservation, attempt };
   }
 
+  it("records an embeddings server on this computer as local, not as a paid call", async () => {
+    configureRemote();
+    vi.stubEnv("GOATCITADEL_EMBEDDINGS_URL", "http://127.0.0.1:8080/v1/embeddings");
+    const harness = createAccountingHarness({});
+    await generateEmbedding("local embedding", undefined, undefined, {
+      purpose: "embedding_query",
+      modelUsageAttribution: { operationId: "embedding-op-local", dispatchGeneration: "generation-1" },
+      prepareModelUsageDispatch: harness.prepare,
+    }).catch(() => undefined);
+    expect(harness.prepare.mock.calls[0]?.[0].credential.usagePool).toBe("local");
+  });
+
   it("reserves before fetch, accepts the returned promise, and exposes the terminal usage event", async () => {
     configureRemote();
     const sequence: string[] = [];
@@ -570,6 +582,20 @@ describe("local embeddings canonical usage accounting seam", () => {
       expect(release).toHaveBeenCalledTimes(provider === "llamacpp" ? 1 : 0);
     },
   );
+
+  it("uses the built-in embedding when a spending limit refuses the paid one", async () => {
+    configureRemote();
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const generated = await generateEmbedding("still searchable", undefined, undefined, {
+      purpose: "embedding_query",
+      prepareModelUsageDispatch: async () => {
+        throw new Error("refused", { cause: new BudgetExceededError("Today's spending limit is reached.") });
+      },
+    });
+    expect(generated.metadata.provider).toBe("pseudo");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 
   it("sends the text when the last check before dispatch allows it", async () => {
     configureRemote();

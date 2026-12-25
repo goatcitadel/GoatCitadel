@@ -16,9 +16,9 @@ import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 
 // Keep the current cap exact when comparing a draft with the Gateway approval summary.
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 20 });
-const formatExactCap = (amount: number) => (amount > 0 && amount < 1e-20 ? `$${amount}` : usd.format(amount));
+export const formatExactCap = (amount: number) => (amount > 0 && amount < 1e-20 ? `$${amount}` : usd.format(amount));
 
-function isValidCap(value: string) {
+export function isValidCap(value: string) {
   const amount = Number(value);
   if (!value.trim() || !Number.isFinite(amount) || amount < 0) return false;
   // A nonzero mantissa can underflow to zero when entered with an exponent.
@@ -76,7 +76,7 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
         Automatic background budget
       </h3>
       <p className="mt-1 text-sm text-fg-secondary">
-        Limit what GoatCitadel can use on automatic background model calls each UTC day. The installation-wide limit
+        Limit what GoatCitadel can use on automatic background model calls each UTC day. The daily spending limit above
         also applies. Learning on a ChatGPT or Claude subscription counts here at API prices and uses your plan's
         limits.
       </p>

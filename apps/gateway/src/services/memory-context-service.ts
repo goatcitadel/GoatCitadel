@@ -54,6 +54,7 @@ import {
   createUtilityModelUsageAttribution,
   type TrustedUtilityModelUsageLineage,
 } from "./utility-model-usage-attribution.js";
+import { readDailySpendingRefusal } from "./daily-spending-limit.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
 import { runBoundedUtilityModelCall } from "./utility-model-call.js";
 import { isAuthoritativeModelUsageAccountingError, logger } from "@goatcitadel/gateway-core";
@@ -560,7 +561,11 @@ export class MemoryContextService {
       }
       return enrichedGenerated;
     } catch (error) {
-      if (isAuthoritativeModelUsageAccountingError(error) || error instanceof LlmDispatchGuardRejectedError) {
+      // The daily spending limit stops only this paid step; the context can still be composed without a model.
+      if (
+        isAuthoritativeModelUsageAccountingError(error) ||
+        (error instanceof LlmDispatchGuardRejectedError && !readDailySpendingRefusal(error))
+      ) {
         throw error;
       }
       if (isMemoryContextAbort(error, input.signal)) {

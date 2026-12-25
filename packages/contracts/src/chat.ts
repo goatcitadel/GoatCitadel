@@ -1215,6 +1215,7 @@ export type ChatTurnRecoveryAction =
   | "review_workspace_guidance"
   | "check_gateway_connection"
   | "wait_and_retry"
+  | "change_spending_limit"
   | "shorten_conversation"
   | "check_provider_plan";
 
@@ -1376,8 +1377,9 @@ export function getChatTurnRecoveryAction(failureClass: ChatTurnFailureClass): C
     case "auth_required":
       return "reconnect_auth";
     case "turn_budget_exceeded":
-    case "budget_exceeded":
       return "switch_to_deep_mode";
+    case "budget_exceeded":
+      return "change_spending_limit";
     case "approval_required":
       return "approve_pending_step";
     case "interrupted_by_restart":
@@ -1419,6 +1421,8 @@ export function getChatTurnRecoveryActionLabel(action: ChatTurnRecoveryAction): 
       return "Review workspace guidance";
     case "wait_and_retry":
       return "Wait a moment, then retry";
+    case "change_spending_limit":
+      return "Change the daily spending limit";
     case "shorten_conversation":
       return "Start a new conversation";
     case "check_provider_plan":
@@ -1448,6 +1452,8 @@ export function getChatTurnRecoveryActionSummary(action: ChatTurnRecoveryAction)
       return "Edit the workspace PRODUCT.md or DESIGN.md named in the error under Settings › Workspaces › Design context, then send the message again.";
     case "wait_and_retry":
       return "The provider is limiting how often it takes requests. Wait a minute, then retry, or pick another model.";
+    case "change_spending_limit":
+      return "Raise or remove your daily spending limit in Settings › Safety, switch to a subscription or local model, or continue after midnight UTC.";
     case "shorten_conversation":
       return "This conversation is now longer than the model can read at once. Start a new conversation, or pick a model that reads more.";
     case "check_provider_plan":

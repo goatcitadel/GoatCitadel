@@ -115,6 +115,22 @@ describe("ChatTurnFailureCard provider reach failures", () => {
   });
 });
 
+describe("ChatTurnFailureCard daily spending limit", () => {
+  it.each([
+    [true, "Your daily spending limit stopped this answer"],
+    [false, "This answer may be incomplete"],
+  ])("links to the limit when failed is %s", async (failed, title) => {
+    await render(
+      <ChatTurnFailureCard failed={failed} answered failureClass="budget_exceeded" hint="Raise the limit." />,
+    );
+    expect(container.textContent).toContain(title);
+    expect(container.textContent).toContain("Raise the limit.");
+    const link = Array.from(container.querySelectorAll("a")).find((a) => a.textContent === "Change limit");
+    expect(link?.getAttribute("href")).toMatch(/^\/settings\/safety.*#daily-spending-limit$/u);
+    if (!failed) expect(container.textContent).toContain("Cause: your daily spending limit.");
+  });
+});
+
 describe("ChatTurnFailureCard blocked tools", () => {
   it("links a blocked tool to the tool rules", async () => {
     await render(

@@ -462,6 +462,7 @@ import { collectChatContinuityLinks } from "./chat-continuity-links.js";
 import { BackgroundLearningReadinessRuntime } from "./background-learning-readiness.js";
 import type { BackgroundLearningQueueService } from "./background-learning-queue-service.js";
 import { AutomaticBackgroundBudget, DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD } from "./automatic-background-budget.js";
+import { DailySpendingLimit, readSpendingSettings } from "./daily-spending-limit.js";
 import { StarterHeartbeat } from "./starter-heartbeat.js";
 import { createBackgroundLearningQueueRuntime } from "./gateway/background-learning-queue-runtime.js";
 import { buildSelectedPathTurnIds } from "./chat-thread-utils.js";
@@ -474,7 +475,7 @@ import type { BrowserErrandService } from "./browser-errands/browser-errand-serv
 import * as chatGeneratedArtifactService from "./chat-generated-artifact-service.js";
 import { CanvasWidgetService } from "./canvas-widget-service.js";
 import {
-  runBudgetedChatToolImage,
+  runSerializedChatToolImage,
   runChatImageTool,
   selectChatImageProvider,
 } from "./media-generation/chat-image-tool.js";
@@ -1094,6 +1095,7 @@ export class GatewayService {
   private readonly backgroundReviewService: BackgroundReviewService;
   private readonly backgroundLearningReadiness: BackgroundLearningReadinessRuntime;
   private readonly backgroundLearningQueueService: BackgroundLearningQueueService;
+  private readonly dailySpending: DailySpendingLimit;
   private readonly automaticBackgroundBudget: AutomaticBackgroundBudget;
   private readonly starterHeartbeat: StarterHeartbeat;
   public readonly turnRuntime: GatewayTurnRuntime;
@@ -1373,6 +1375,7 @@ export class GatewayService {
       readChatAttachmentContent: async (id) => await this.readChatAttachmentContent(id),
       getChatAttachment: (id) => this.getChatAttachment(id),
       resolveOpenAIApiKey: () => this.llmService.resolveProviderApiKeyForOrigin("openai", "https://api.openai.com"),
+      readDailySpendingStop: () => this.dailySpending.readStop(),
     });
     this.channelVoiceInboundService = new ChannelVoiceInboundService({
       fetchWithTimeout: async (url, init) => await this.fetchWithDiagnosticsTimeout(url, init),
@@ -1822,6 +1825,8 @@ export class GatewayService {
         });
       },
     });
+    this.dailySpending = new DailySpendingLimit(this.storage, this.llmService, () => this.config.assistant.budgets);
+    this.modelUsageAccounting.setDispatchAuthorizer((input) => this.dailySpending.authorize(input));
     this.automaticBackgroundBudget = new AutomaticBackgroundBudget({
       storage: this.storage,
       getLimits: () => ({
@@ -2030,6 +2035,7 @@ export class GatewayService {
       listCapabilityCatalog: (scope, workspaceId) => this.workspaceTurnSkills.listCatalog(scope, workspaceId),
       revalidateRequesterTool: (profile, canonicalName) => this.revalidateNativeMcpChatTool(profile, canonicalName),
       revalidateMeshTool: (profile, canonicalName) => this.revalidateMeshChatTool(profile, canonicalName),
+      dailySpending: this.dailySpending,
       createChatCompletion: async (request, attribution) => await this.createChatCompletion(request, attribution),
       createChatCompletionStream: async (request, attribution) =>
         await this.createChatCompletionStream(request, attribution),
@@ -3305,6 +3311,7 @@ export class GatewayService {
       memoryEnabled: () => this.config.assistant.memory.enabled,
       readBudgets: () => this.config.assistant.budgets,
       readAutomaticBudget: () => this.automaticBackgroundBudget.snapshot(),
+      readDailySpendingStop: ({ providerId, model }) => this.dailySpending.readStopFor(providerId, model),
       resolveModel: (passive) =>
         passive ? this.readBackgroundModelWithoutProbe() : this.getBackgroundJobModelDefaults(),
       isReplayScratchSession: (sessionId) => this.isReplayScratchSession(sessionId),
@@ -9668,8 +9675,7 @@ export class GatewayService {
         return attachment;
       },
       generate: (input, attribution) =>
-        runBudgetedChatToolImage(this.storage.costLedger, {
-          readDailyUsdHardCap: () => this.config.assistant.budgets.dailyUsdHardCap,
+        runSerializedChatToolImage(this.storage.costLedger, {
           signal: request.signal,
           beforeExternalSideEffect,
           generate: (guard) =>
@@ -10857,11 +10863,11 @@ export class GatewayService {
     const settings = await settingsAuthService.getSettings(
       createSettingsRuntimeDependenciesForGateway(this.getRouteCompositionPort()),
     );
-    const automaticBackground = await this.backgroundLearningReadiness?.readSettings().catch(() => undefined);
+    const spending = await readSpendingSettings(this.backgroundLearningReadiness, this.dailySpending);
     // A concurrent settings change can replace the live limits while usage is loading.
     const generation = this.configGenerationService;
-    return automaticBackground && generation.runtimeReadsReady() && generation.getRevision() === settings.revision
-      ? { ...settings, automaticBackground }
+    return spending && generation.runtimeReadsReady() && generation.getRevision() === settings.revision
+      ? { ...settings, ...spending }
       : settings;
   }
 

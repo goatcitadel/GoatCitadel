@@ -8,6 +8,7 @@ import type {
   VideoGenerationResponse,
 } from "@goatcitadel/contracts";
 import { z } from "zod";
+import { readDailySpendingRefusal } from "../daily-spending-limit.js";
 import { getVideoProviderDescriptor, type VideoOperationHandle, type VideoPollResult } from "./video-providers.js";
 
 export const VIDEO_GENERATION_WORKFLOW = "media.video.generate";
@@ -187,8 +188,10 @@ export async function executeVideoGeneration(
     await ports.checkpoint(run.runId, "video_submission_started", {});
     const submission = await ports.submit({ ...options, providerId }, signal).catch((error: unknown) => {
       if (signal?.aborted) throw error;
-      return undefined;
+      return readDailySpendingRefusal(error) ? ("refused" as const) : undefined;
     });
+    // The spending limit refuses before anything is sent, so the outcome is known.
+    if (submission === "refused") return projectResult("failed");
     if (!submission || submission.handle.providerId !== providerId) return projectResult("outcome_unknown");
     submitted = submittedSchema.parse({
       operationId: submission.handle.operationId,

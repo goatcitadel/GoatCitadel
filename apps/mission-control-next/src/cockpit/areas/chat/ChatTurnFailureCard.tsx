@@ -7,6 +7,7 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { presentFailureClass } from "./chat-optional-vocabulary";
 
 const MODEL_SETTINGS_HREF = "/settings/models#providers";
+const DAILY_SPENDING_LIMIT_HREF = "/settings/safety#daily-spending-limit";
 
 /** A headline per failure kind, so the card says what went wrong before it says what to do. */
 const FAILURE_TITLES: Partial<Record<ChatTurnFailureClass, string>> = {
@@ -23,7 +24,7 @@ const FAILURE_TITLES: Partial<Record<ChatTurnFailureClass, string>> = {
   global_circuit_breaker: "This answer hit a limit",
   tool_run_budget_exceeded: "This answer hit a limit",
   turn_budget_exceeded: "This answer hit a limit",
-  budget_exceeded: "This answer hit a limit",
+  budget_exceeded: "Your daily spending limit stopped this answer",
   skill_security_blocked: "A security check stopped this answer",
   guidance_security_blocked: "A security check stopped this answer",
   approval_required: "This answer is waiting for approval",
@@ -106,6 +107,11 @@ export function ChatTurnFailureCard({
         {known === "tool_blocked" ? (
           <NativeOwnerLink href={SAFETY_RULES_HREF} scope="chat-turn-failure" className="text-sm">
             Open tool rules
+          </NativeOwnerLink>
+        ) : null}
+        {known === "budget_exceeded" ? (
+          <NativeOwnerLink href={DAILY_SPENDING_LIMIT_HREF} scope="chat-turn-failure" className="text-sm">
+            Change limit
           </NativeOwnerLink>
         ) : null}
         {known === "context_too_long" && onNewConversation ? (
