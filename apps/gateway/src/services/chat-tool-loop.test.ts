@@ -368,6 +368,24 @@ describe("listNewToolResults", () => {
     ).toBe(2);
   });
 
+  it("does not count a stored lookup again just because it got a new storage id", () => {
+    const stored = (artifactId: string, artifactPath: string) => ({
+      toolName: "fs.read",
+      args: { path: "notes.md" },
+      result: {
+        path: "notes.md",
+        snippet: "Same start",
+        storedAsArtifact: true,
+        artifactId,
+        artifactPath,
+        artifactRead: { toolName: "tool_artifact.read", args: { artifactId } },
+      },
+    });
+    expect(count(stored("first", "aa/one.txt"), stored("second", "aa/one.txt"))).toBe(1);
+    // The path is named after the content, so a change past the snippet still counts.
+    expect(count(stored("first", "aa/one.txt"), stored("second", "bb/two.txt"))).toBe(2);
+  });
+
   it("counts a repeated lookup whose result changed", () => {
     const args = { query: "coast" };
     expect(

@@ -6996,6 +6996,8 @@ export class ChatTurnAgentRunner {
           ? "The requested PDF slide deck did not produce a verified file artifact."
           : "The requested PowerPoint presentation did not produce a verified file artifact.");
       assistantContent = [
+        // A turn that ran out of total time or tool calls keeps the answer written from its work.
+        ...(stoppedAtTurnCeiling ? [assistantContent] : []),
         lastAttempt
           ? mergePresentationArtifactDeliveryContent("", lastAttempt)
           : intents.presentationPdf
@@ -7005,12 +7007,14 @@ export class ChatTurnAgentRunner {
           ? "No downloadable PDF slide deck was produced."
           : "No downloadable PowerPoint was produced.",
       ].join("\n\n");
-      finalStatus = "failed";
-      finalFailure = buildChatTurnFailureRecord(failureClass, failureMessage);
-      completionState = {
-        ...completionState,
-        status: "interrupted",
-      };
+      if (!stoppedAtTurnCeiling) {
+        finalStatus = "failed";
+        finalFailure = buildChatTurnFailureRecord(failureClass, failureMessage);
+        completionState = {
+          ...completionState,
+          status: "interrupted",
+        };
+      }
     } else if (
       !approvalPayload &&
       !pendingUserInput &&

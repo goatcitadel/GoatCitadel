@@ -335,6 +335,27 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     expect(result.assistantContent.trim()).not.toBe("");
   });
 
+  it("keeps the answer from the work so far when a requested presentation was not made", async () => {
+    const content = "Research my saved notes about the coast, then create a PowerPoint presentation about them.";
+    const { runner } = harness(Infinity);
+    const result = await runner.run(turnInput({ content, historyMessages: [{ role: "user", content }] }));
+    expect(result.turnTrace.status).toBe("partial");
+    expect(result.turnTrace.failure).toMatchObject({
+      failureClass: "tool_run_budget_exceeded",
+      recommendedAction: "continue_from_partial",
+    });
+    expect(result.assistantContent).toContain("Here is what the notes I reached say");
+    expect(result.assistantContent).toContain("No downloadable PowerPoint was produced.");
+  });
+
+  it("still fails a requested presentation when the turn did not reach a total limit", async () => {
+    const content = "Research my saved notes about the coast, then create a PowerPoint presentation about them.";
+    const { runner } = harness(2);
+    const result = await runner.run(turnInput({ content, historyMessages: [{ role: "user", content }] }));
+    expect(result.turnTrace.status).toBe("failed");
+    expect(result.assistantContent).toContain("No downloadable PowerPoint was produced.");
+  });
+
   it("gives the closing answer the same room as any other answer", async () => {
     const { runner, createChatCompletion } = harness(Infinity);
     await runner.run(turnInput());

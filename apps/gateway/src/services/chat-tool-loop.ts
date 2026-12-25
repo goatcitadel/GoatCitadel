@@ -274,6 +274,9 @@ const LOOKUP_TOOLS: ReadonlySet<string> = new Set([
 /** Request fields that searches repeat back; two empty searches would otherwise look like two findings. */
 const ECHOED_REQUEST_FIELDS: ReadonlySet<string> = new Set(["namespace", "query"]);
 
+/** A stored result gets a new id on every call. Its `artifactPath` stays, because that is named after the content. */
+const STORED_RESULT_ID_FIELDS: ReadonlySet<string> = new Set(["artifactId", "artifactRead"]);
+
 /**
  * The tool calls that returned something the turn did not have yet. A read that returns what an earlier read already
  * returned is not new, even with other arguments. Any other tool is compared with its arguments too, because two
@@ -290,7 +293,7 @@ export function listNewToolResults(
       .map((run) => [
         stableStringify(
           isLookup(run.toolName)
-            ? [run.toolName, null, omitEchoedRequest(run.result)]
+            ? [run.toolName, null, omitPerCallFields(run.result)]
             : [run.toolName, run.args ?? {}, run.result],
         ),
         run,
@@ -299,8 +302,13 @@ export function listNewToolResults(
   return [...byResult.values()];
 }
 
-function omitEchoedRequest(result: ChatToolRunRecord["result"]): Record<string, unknown> {
-  return Object.fromEntries(Object.entries(result ?? {}).filter(([field]) => !ECHOED_REQUEST_FIELDS.has(field)));
+function omitPerCallFields(result: ChatToolRunRecord["result"]): Record<string, unknown> {
+  const stored = result?.storedAsArtifact === true;
+  return Object.fromEntries(
+    Object.entries(result ?? {}).filter(
+      ([field]) => !ECHOED_REQUEST_FIELDS.has(field) && !(stored && STORED_RESULT_ID_FIELDS.has(field)),
+    ),
+  );
 }
 
 export function hasConcreteToolResult(run: ChatToolRunRecord): boolean {
