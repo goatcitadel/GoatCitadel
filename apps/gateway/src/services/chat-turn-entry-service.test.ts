@@ -1257,6 +1257,19 @@ describe("agentSendChatMessage", () => {
     expect(result.assistantMessage?.content).toBe("dispatched:chat_thread_turn_edited");
   });
 
+  it("asks whether a retry is still wanted only once it holds the conversation, and stops when it is not", async () => {
+    const host = createHost({});
+    const assertStillWanted = vi.fn(async () => {
+      expect(host.withChatTurnWriteLease).toHaveBeenCalledTimes(1);
+      throw new ConflictError({ message: "moved on" });
+    });
+    await expect(retryChatTurn(host, "session-1", "turn-original", {}, { assertStillWanted })).rejects.toThrow(
+      "moved on",
+    );
+    expect(assertStillWanted).toHaveBeenCalledTimes(1);
+    expect(host.prepareAgentChatTurn).not.toHaveBeenCalled();
+  });
+
   it("routes non-stream send, retry, and edit turns through integration dispatch when bound off LLM", async () => {
     const host = createHost({});
     host.storage.chatSessionBindings.get = vi.fn(() => ({

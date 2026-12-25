@@ -19,6 +19,7 @@ import {
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 
+import type { ChatPlanLimitRetryService } from "./chat-plan-limit-retry-service.js";
 import { buildCodeModeRequestTurnShape, isCodeModeRequestTurnShapeEligible } from "./code-mode-request-eligibility.js";
 
 const TIMER_MESSAGE_MAX_CHARS = 4_000;
@@ -49,7 +50,11 @@ export interface ChatTimerServiceDependencies {
 }
 
 export class ChatTimerService {
-  public constructor(private readonly deps: ChatTimerServiceDependencies) {}
+  public constructor(
+    private readonly deps: ChatTimerServiceDependencies,
+    /** Retries that wait for a plan limit to reset. They share this owner's tick, not its setting or its table. */
+    public readonly planLimitRetries: ChatPlanLimitRetryService,
+  ) {}
 
   public async preview(request: ToolInvokeRequest): Promise<ChatReminderPreview> {
     const { sessionId, turnId, args } = request;

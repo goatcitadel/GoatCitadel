@@ -1248,6 +1248,28 @@ export interface ChatTurnFailureRecord {
   provider?: ChatProviderFailureRecord;
   /** Hash-only promptware evidence. Raw rejected skill instructions are never persisted here. */
   security?: ChatSkillSecurityFailureRecord;
+  /** Set only when a subscription's usage limit stopped the answer, not for an ordinary rate limit. */
+  planLimit?: ChatPlanLimitFailureRecord;
+}
+
+export interface ChatPlanLimitFailureRecord {
+  /** When the provider said the limit resets. Absent when it gave no time. */
+  resetsAt?: string;
+}
+
+/** The one retry a conversation can have waiting for its plan limit to reset. */
+export interface ChatPlanLimitRetryRecord {
+  sessionId: string;
+  /** The stopped turn the retry answers again. */
+  turnId: string;
+  retryAt: string;
+  createdAt: string;
+  /** `failed` when the time passed and the retry could not start. */
+  status: "waiting" | "failed";
+}
+
+export interface ChatPlanLimitRetryResponse {
+  item: ChatPlanLimitRetryRecord | null;
 }
 
 export interface ChatSkillSecurityFailureRecord {
@@ -1690,6 +1712,30 @@ export interface ChatCompactionStateRecord {
   armed: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Whether "Compact now" can do anything for the selected branch. */
+export type ChatContextCompactionAvailability =
+  | "available"
+  /** No older messages can be shortened. */
+  | "nothing_to_compact"
+  /** Asked for, and applied with the next message. */
+  | "requested"
+  /** Shortening is paused until its own recovery action is approved. */
+  | "paused";
+
+/** How much of the model's context window the conversation filled when it was last sent. */
+export interface ChatContextUsageResponse {
+  sessionId: string;
+  /** Null until an answer has recorded its size. */
+  usage: {
+    usedTokens: number;
+    /** Absent when the model's window is unknown. */
+    contextWindowTokens?: number;
+    /** False when the provider reported no count and the size is GoatCitadel's own estimate. */
+    providerReported: boolean;
+  } | null;
+  compaction: ChatContextCompactionAvailability;
 }
 
 export type ChatCompactionBreakerStatus = "closed" | "awaiting_evidence" | "tripped" | "blocked_corrupt";

@@ -10,6 +10,10 @@ export const daemonRoutes: FastifyPluginAsync = async (fastify) => {
     return reply.send(await fastify.services.daemon.getDaemonStatus());
   });
 
+  fastify.get("/api/v1/daemon/running-work", async (_request, reply) => {
+    return reply.send(await fastify.services.daemon.getRunningWork());
+  });
+
   fastify.post("/api/v1/daemon/start", async (_request, reply) => {
     return reply.send(await fastify.services.daemon.daemonStart());
   });

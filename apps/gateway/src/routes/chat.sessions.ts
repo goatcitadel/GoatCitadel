@@ -198,6 +198,11 @@ const createChatTimerSchema = z
   })
   .strict();
 
+const planLimitRetryParamsSchema = z.object({
+  sessionId: z.string().min(1),
+  turnId: z.string().min(1),
+});
+
 const timerParamsSchema = z.object({
   sessionId: z.string().min(1),
   timerId: z.string().min(1),
@@ -606,6 +611,30 @@ export function registerChatSessionRoutes(fastify: FastifyInstance): void {
     }
   });
 
+  fastify.get("/api/v1/chat/sessions/:sessionId/context-usage", async (request, reply) => {
+    const params = sessionParamsSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: params.error.flatten() });
+    try {
+      reply.header("cache-control", "private, no-store");
+      return reply.send(await fastify.services.chatSessions.getChatContextUsage(params.data.sessionId));
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.post("/api/v1/chat/sessions/:sessionId/compact", async (request, reply) => {
+    const params = sessionParamsSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: params.error.flatten() });
+    try {
+      const usage = await fastify.services.chatSessions.compactChatContext(params.data.sessionId);
+      await markMutationCommitted(request);
+      return reply.send(usage);
+    } catch (error) {
+      await markMutationCommittedFromError(request, error);
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
   fastify.get("/api/v1/chat/sessions/:sessionId/timers", async (request, reply) => {
     const params = sessionParamsSchema.safeParse(request.params);
     if (!params.success) return reply.code(400).send({ error: params.error.flatten() });
@@ -665,6 +694,48 @@ export function registerChatSessionRoutes(fastify: FastifyInstance): void {
         ),
       });
     } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  // The one retry this conversation holds until its plan limit resets.
+  fastify.get("/api/v1/chat/sessions/:sessionId/plan-limit-retry", async (request, reply) => {
+    const params = sessionParamsSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: params.error.flatten() });
+    try {
+      reply.header("cache-control", "private, no-store");
+      return reply.send({ item: await fastify.services.chatSessions.getPlanLimitRetry(params.data.sessionId) });
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.post("/api/v1/chat/sessions/:sessionId/turns/:turnId/plan-limit-retry", async (request, reply) => {
+    const params = planLimitRetryParamsSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: params.error.flatten() });
+    try {
+      const item = await fastify.services.chatSessions.schedulePlanLimitRetry(
+        params.data.sessionId,
+        params.data.turnId,
+        { actorId: request.authActorId || "operator", authActorSource: request.authActorSource },
+      );
+      await markMutationCommitted(request);
+      return reply.code(201).send({ item });
+    } catch (error) {
+      await markMutationCommittedFromError(request, error);
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.delete("/api/v1/chat/sessions/:sessionId/plan-limit-retry", async (request, reply) => {
+    const params = sessionParamsSchema.safeParse(request.params);
+    if (!params.success) return reply.code(400).send({ error: params.error.flatten() });
+    try {
+      await fastify.services.chatSessions.cancelPlanLimitRetry(params.data.sessionId);
+      await markMutationCommitted(request);
+      return reply.send({ item: null });
+    } catch (error) {
+      await markMutationCommittedFromError(request, error);
       return sendRouteError(reply, error, request.log);
     }
   });

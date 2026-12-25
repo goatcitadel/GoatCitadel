@@ -70,7 +70,11 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 919: Prompt packs announces what an action did, why it did not, a prompt's result when its run ends, the score your
 // ratings add up to, and that a review was written for an earlier answer (+5). The Classic page it replaces was not
 // counted here. Its loading line, progress count and saved run errors are not announced.
-export const LIVE_REGION_BUDGET = 919;
+// 920: Start with Windows announces its one outcome, a change Windows didn't allow or the app didn't answer (+1).
+// 921: Chat's plan limit notice announces why its later retry was not set or cancelled (+1).
+// 922: Chat announces why a conversation could not be shortened (+1). A success takes focus instead.
+// 923: a waiting update says when its running work changes, when it could not check, and when it is about to install.
+export const LIVE_REGION_BUDGET = 923;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

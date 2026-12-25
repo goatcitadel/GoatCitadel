@@ -9,13 +9,20 @@ public static class ActivationService
     private static readonly object Gate = new();
     private static readonly ActivationDeliveryQueue DeliveryQueue = new();
     private static Action? focusHandler;
+    private static bool focusWaiting;
 
     public static void SetInitialActivationArguments(AppActivationArguments args) =>
         QueueRouteFromActivation(args);
 
     public static void HandleActivation(AppActivationArguments args)
     {
-        focusHandler?.Invoke();
+        Action? focus;
+        lock (Gate)
+        {
+            focus = focusHandler;
+            focusWaiting = focus is null;
+        }
+        focus?.Invoke();
         QueueRouteFromActivation(args);
     }
 
@@ -25,10 +32,15 @@ public static class ActivationService
         Action<string> diagnosticAction)
     {
         DeliveryQueue.Register(routeAction, diagnosticAction);
+        bool focusNow;
         lock (Gate)
         {
             focusHandler = focusAction;
+            focusNow = focusWaiting;
+            focusWaiting = false;
         }
+        // Someone opened the app while its window was still being made. A start in the tray would otherwise stay hidden.
+        if (focusNow) focusAction();
     }
 
     public static void FlushPendingActivation() => DeliveryQueue.FlushPending();

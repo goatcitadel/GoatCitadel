@@ -1,3 +1,4 @@
+import { ChatContextUsagePanel } from "./ChatContextUsage";
 import { ChatConversationSettings } from "./ChatConversationSettings";
 import { ChatAllowances } from "./ChatAllowances";
 import {
@@ -128,6 +129,7 @@ export function ChatInspector({
 
         {tab === "context" ? (
           <div className="space-y-4 text-sm">
+            <ChatContextUsagePanel active={active} sessionId={dock?.selectedSessionId ?? undefined} />
             <section aria-label="Recorded message context" className="space-y-2">
               <h3 className="font-medium text-fg">Recorded for this message</h3>
               {selectedTurn ? (

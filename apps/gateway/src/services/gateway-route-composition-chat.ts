@@ -1,4 +1,6 @@
+import { composePlanLimitRetryRoutes } from "./chat-plan-limit-retry-service.js";
 import { composeChatArtifactRenderDependencies } from "./gateway-route-composition-artifact-renders.js";
+import { composeContextUsageRoutes } from "./chat-context-usage-service.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { ChatAssistantSupportRouteService } from "./chat-assistant-support-route-service.js";
 import { createFollowThroughForGateway } from "./follow-through-composition.js";
@@ -55,13 +57,14 @@ import type { GatewayRouteCompositionPort, RouteDependencyDomain } from "./gatew
 import { createChatThreadKnowledgeDependenciesForGateway } from "./gateway-route-composition-shared.js";
 
 export function composeChatAssistantSupport(gateway: GatewayRouteCompositionPort): ChatAssistantSupportRouteService {
+  const { learnedFacts, setupPlans } = gateway.chatAssistant;
   return new ChatAssistantSupportRouteService({
     assistantReadiness: createAssistantReadinessForGateway(gateway),
     followThrough: createFollowThroughForGateway(gateway),
     learningReceipt: createChatLearningReceiptForGateway(gateway),
     learnedSkills: createLearnedSkillChatForGateway(gateway),
-    learnedFacts: gateway.chatAssistant.learnedFacts,
-    continuations: createChatContinuationForGateway(gateway, gateway.chatAssistant.setupPlans),
+    learnedFacts,
+    continuations: createChatContinuationForGateway(gateway, setupPlans),
     followThroughSetup: createFollowThroughSetupForGateway(gateway),
   });
 }
@@ -342,6 +345,7 @@ export function composeChatRouteDependencies(
       });
     },
     getChatSessionBinding: (sessionId) => chatSessionService.getChatSessionBinding(ChatSessionDependencies, sessionId),
+    ...composeContextUsageRoutes(gateway.chatSessionStatusService),
     getChatSessionStatus: async (sessionId) => {
       if (!(await gateway.isFeatureEnabled("chatSessionStatusV1Enabled"))) {
         throw new NotFoundError({ entity: "Chat session status", id: sessionId });
@@ -477,6 +481,7 @@ export function composeChatRouteDependencies(
       }
       return gateway.chatTimerService.cancel(sessionId, timerId, expectedRevision);
     },
+    ...composePlanLimitRetryRoutes(gateway.chatTimerService),
   };
   const chatDelegate: GatewayRouteServiceDependencies["chatDelegate"] = {
     acceptChatDelegation: (sessionId, input) => gateway.acceptChatDelegation(sessionId, input),

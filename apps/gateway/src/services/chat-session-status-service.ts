@@ -14,6 +14,7 @@ import type {
 } from "@goatcitadel/contracts";
 import { CHAT_SESSION_STATUS_VERSION, NotFoundError } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import type { ChatContextUsageService } from "./chat-context-usage-service.js";
 import { projectDurableBackgroundTaskRail } from "./durable-background-task-projection.js";
 
 const ACTIVE_TURN_STATUSES = [
@@ -34,7 +35,10 @@ export interface ChatSessionStatusServiceDependencies {
 }
 
 export class ChatSessionStatusService {
-  public constructor(private readonly dependencies: ChatSessionStatusServiceDependencies) {}
+  public constructor(
+    private readonly dependencies: ChatSessionStatusServiceDependencies,
+    public readonly contextUsage: ChatContextUsageService,
+  ) {}
 
   public async getOperatorStatus(sessionId: string): Promise<ChatSessionStatusResponse> {
     const session = await this.dependencies.storage.chatSessionMeta.get(sessionId);
@@ -88,10 +92,7 @@ export class ChatSessionStatusService {
         totalSteps: steps.length,
       };
     });
-    const fanoutInvocations = await this.dependencies.storage.chatFanoutInvocations.listActiveBySession(
-      sessionId,
-      100,
-    );
+    const fanoutInvocations = await this.dependencies.storage.chatFanoutInvocations.listActiveBySession(sessionId, 100);
     const durableRunIds = [
       ...traces.map((trace) => trace.durable?.runId),
       ...delegationRuns.flatMap((run) =>
@@ -193,8 +194,14 @@ export class ChatSessionStatusService {
       context,
       work: available({
         ...(latestTrace ? { latestTurnId: latestTrace.turnId } : {}),
-        latestTurn: latestTrace ? { turnId: latestTrace.turnId, status: latestTrace.status, startedAt: latestTrace.startedAt,
-          ...(latestTrace.finishedAt ? { finishedAt: latestTrace.finishedAt } : {}) } : null,
+        latestTurn: latestTrace
+          ? {
+              turnId: latestTrace.turnId,
+              status: latestTrace.status,
+              startedAt: latestTrace.startedAt,
+              ...(latestTrace.finishedAt ? { finishedAt: latestTrace.finishedAt } : {}),
+            }
+          : null,
         turnCounts: Object.fromEntries(
           ACTIVE_TURN_STATUSES.map((status) => [status, traces.filter((trace) => trace.status === status).length]),
         ) as Record<(typeof ACTIVE_TURN_STATUSES)[number], number>,
@@ -322,7 +329,9 @@ export class ChatSessionStatusService {
     snapshot: Awaited<ReturnType<Storage["routedContextSnapshots"]["findByTurn"]>>,
   ): ChatSessionStatusSection<ChatSessionStatusCapabilities> {
     if (!turnId || !profile) {
-      return unavailable("This turn uses the live callable catalog and current tool policy; no frozen capability profile is recorded.");
+      return unavailable(
+        "This turn uses the live callable catalog and current tool policy; no frozen capability profile is recorded.",
+      );
     }
     const attachedContextTools = snapshot?.entries.some(
       (entry) => entry.disposition !== "omitted" && entry.admittedText.length > 0,
@@ -346,14 +355,15 @@ export class ChatSessionStatusService {
   }
 
   private async resolvePendingApprovals(sessionId: string, workspaceId: string) {
-    const canonical = (await this.dependencies.storage.approvals.listPendingBySession(sessionId, workspaceId, 500))
-      .map((approval) => ({
+    const canonical = (await this.dependencies.storage.approvals.listPendingBySession(sessionId, workspaceId, 500)).map(
+      (approval) => ({
         approvalId: approval.approvalId,
         ...(approval.linkage?.turnId ? { turnId: approval.linkage.turnId } : {}),
         kind: approval.kind,
         riskLevel: approval.riskLevel,
         createdAt: approval.createdAt,
-      }));
+      }),
+    );
     const seen = new Set(canonical.map((approval) => approval.approvalId));
     const inline = (await this.dependencies.storage.chatInlineApprovals.listBySession(sessionId))
       .filter((approval) => approval.status === "pending" && !seen.has(approval.approvalId))

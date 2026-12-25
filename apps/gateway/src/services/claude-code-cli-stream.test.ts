@@ -171,6 +171,53 @@ describe("createClaudeCliStreamMapper", () => {
     );
   });
 
+  it("carries the reset time of the limit that refused the request", () => {
+    const mapper = createClaudeCliStreamMapper("sonnet");
+    const limit = (status: string, resetsAt: number) =>
+      line({ type: "rate_limit_event", rate_limit_info: { status, resetsAt, rateLimitType: "five_hour" } });
+    mapper.push(limit("rejected", 1_798_038_000));
+    // A later notice about a limit that is still open must not replace it.
+    mapper.push(limit("allowed", 1_798_500_000));
+    mapper.push(line({ type: "result", subtype: "success", is_error: true, result: "You've hit your usage limit" }));
+    expect(() => mapper.finish({ exitCode: 1, stderrTail: "" })).toThrow(
+      expect.objectContaining({
+        reasonCode: "claude_cli_usage_limited",
+        planLimitResetsAt: new Date(1_798_038_000_000).toISOString(),
+      }),
+    );
+  });
+
+  it("reads the reset time older CLIs put in the message", () => {
+    const mapper = createClaudeCliStreamMapper("sonnet");
+    mapper.push(
+      line({ type: "result", subtype: "success", is_error: true, result: "Claude AI usage limit reached|1798038000" }),
+    );
+    expect(() => mapper.finish({ exitCode: 1, stderrTail: "" })).toThrow(
+      expect.objectContaining({ planLimitResetsAt: new Date(1_798_038_000_000).toISOString() }),
+    );
+  });
+
+  it("reads that reset time from stderr when the CLI stopped without a result", () => {
+    const mapper = createClaudeCliStreamMapper("sonnet");
+    expect(() => mapper.finish({ exitCode: 1, stderrTail: "Claude AI usage limit reached|1798038000" })).toThrow(
+      expect.objectContaining({ planLimitReached: true, planLimitResetsAt: new Date(1_798_038_000_000).toISOString() }),
+    );
+  });
+
+  it("tells the subscription's own limit from ordinary throttling", () => {
+    const failWith = (detail: string, rejected = false) => {
+      const mapper = createClaudeCliStreamMapper("sonnet");
+      if (rejected) mapper.push(line({ type: "rate_limit_event", rate_limit_info: { status: "rejected" } }));
+      mapper.push(line({ type: "result", subtype: "success", is_error: true, result: detail }));
+      return () => mapper.finish({ exitCode: 1, stderrTail: "" });
+    };
+    const limited = (planLimitReached: boolean) =>
+      expect.objectContaining({ reasonCode: "claude_cli_usage_limited", planLimitReached });
+    expect(failWith("rate_limit_error: too many requests")).toThrow(limited(false));
+    expect(failWith("You've hit your usage limit")).toThrow(limited(true));
+    expect(failWith("rate_limit_error: request refused", true)).toThrow(limited(true));
+  });
+
   it("ignores non-JSON and unrelated lines", () => {
     const mapper = createClaudeCliStreamMapper("sonnet");
     expect(mapper.push("not json at all")).toEqual([]);

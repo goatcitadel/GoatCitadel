@@ -18,6 +18,7 @@ const messaging = vi.hoisted(() => ({
 
 vi.mock("./ChatLearnedFactNotice", () => ({ ChatLearnedFactNotices: () => null }));
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
+vi.mock("./ChatContextFullNotice", () => ({ ChatContextFullNotice: () => null }));
 vi.mock("./ThreadList", () => ({ ThreadList: () => null }));
 vi.mock("./MessagingSection", () => ({ MessagingSection: () => null }));
 // The overview has not answered yet in every test here: what the chat does must not wait for it.

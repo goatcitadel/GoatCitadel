@@ -3,6 +3,7 @@ import {
   TIME_UNAVAILABLE,
   formatAbsoluteTime,
   formatBytes,
+  formatDayMonth,
   formatDuration,
   formatMoney,
   formatMoneyLowerBound,
@@ -15,6 +16,13 @@ import {
 const NOW = Date.parse("2026-10-15T12:00:00Z");
 
 describe("format", () => {
+  it("names a day and short month without the year", () => {
+    const text = formatDayMonth(new Date(2026, 11, 28, 9));
+    expect(text).toMatch(/28/);
+    expect(text).not.toMatch(/2026/);
+    expect(formatDayMonth("not a date")).toBe(TIME_UNAVAILABLE);
+  });
+
   it("formats relative times and falls back to the date after a week", () => {
     expect(formatRelativeTime(NOW - 20_000, NOW)).toBe("just now");
     expect(formatRelativeTime(NOW - 30_000, NOW)).toBe("just now");

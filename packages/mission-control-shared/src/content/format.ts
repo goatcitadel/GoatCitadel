@@ -31,6 +31,14 @@ export function formatDate(value: string | number | Date | null | undefined): st
     : new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(epoch);
 }
 
+/** Day and short month, for example "28 Dec", for a date within the next few weeks. */
+export function formatDayMonth(value: string | number | Date | null | undefined): string {
+  const epoch = toEpoch(value);
+  return epoch === undefined
+    ? TIME_UNAVAILABLE
+    : new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short" }).format(epoch);
+}
+
 /** Hour and minute only, for example "14:05", for times that are always today (last check, last version). */
 export function formatClockTime(value: string | number | Date | null | undefined): string {
   const epoch = toEpoch(value);

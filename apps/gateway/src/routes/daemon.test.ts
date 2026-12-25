@@ -40,4 +40,16 @@ describe("daemon routes", () => {
     });
     expect(listDaemonLogs).toHaveBeenCalledWith(7);
   });
+
+  it("returns the work an update would stop", async () => {
+    const work = { items: [{ kind: "chat", title: "Compare heat pump prices" }], total: 1 };
+    app = Fastify();
+    app.decorate("services", { daemon: { getRunningWork: vi.fn(async () => work) } } as never);
+    await app.register(daemonRoutes);
+
+    const response = await app.inject({ method: "GET", url: "/api/v1/daemon/running-work" });
+
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(work);
+  });
 });

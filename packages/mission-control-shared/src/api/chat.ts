@@ -42,6 +42,7 @@ import type {
   ChatSessionForkResponse,
   ChatSessionSearchMode,
   ChatSessionSearchResponse,
+  ChatContextUsageResponse,
   ChatSessionStatusResponse,
   ChatSteerRequest,
   ChatSteerResponse,
@@ -430,6 +431,19 @@ export async function fetchChatSessionStatus(
   return request<ChatSessionStatusResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/status`, {
     cache: "no-store",
     signal,
+  });
+}
+
+export async function fetchChatContextUsage(sessionId: string): Promise<ChatContextUsageResponse> {
+  return request<ChatContextUsageResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/context-usage`, {
+    cache: "no-store",
+  });
+}
+
+/** Asks for the older messages to be shortened from the next message on. */
+export async function compactChatContext(sessionId: string): Promise<ChatContextUsageResponse> {
+  return request<ChatContextUsageResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/compact`, {
+    method: "POST",
   });
 }
 
@@ -1110,6 +1124,11 @@ export async function fetchCrossProjectRecentSessions(
 }
 
 export { fetchChatTimers, createChatTimer, cancelChatTimer } from "./chat-timer-transport.js";
+export {
+  fetchPlanLimitRetry,
+  schedulePlanLimitRetry,
+  cancelPlanLimitRetry,
+} from "./chat-plan-limit-retry-transport.js";
 
 export {
   type CreateChangePlanClientInput,

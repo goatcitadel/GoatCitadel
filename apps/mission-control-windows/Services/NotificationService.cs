@@ -143,6 +143,10 @@ public sealed class NotificationService : IDisposable
         Play("critical", hostAlert: true);
     }
 
+    /// <summary>Windows started the app in the tray and it failed. <paramref name="fallback"/> shows it outside the window.</summary>
+    public void ShowStartFailed(string title, string body, Action fallback) =>
+        Show(title, body, "/system", _ => fallback());
+
     public void Dispose()
     {
         ResetAudio();
@@ -167,11 +171,12 @@ public sealed class NotificationService : IDisposable
         }
     }
 
-    private void Show(string title, string body, string route)
+    private void Show(string title, string body, string route, Action<string>? fallback = null)
     {
+        var fallbackToast = fallback ?? _fallbackToast;
         if (!NavigationPolicy.IsAllowedLocalRoute(route))
         {
-            _fallbackToast("Notification route was rejected by the local navigation policy.");
+            fallbackToast("Notification route was rejected by the local navigation policy.");
             return;
         }
 
@@ -179,7 +184,7 @@ public sealed class NotificationService : IDisposable
         {
             if (!_registered || !AppNotificationManager.IsSupported())
             {
-                _fallbackToast($"{title}: {body}");
+                fallbackToast($"{title}: {body}");
                 return;
             }
 
@@ -200,19 +205,19 @@ public sealed class NotificationService : IDisposable
         }
         catch (InvalidOperationException error)
         {
-            _fallbackToast($"Notification fallback: {title}. {error.Message}");
+            fallbackToast($"Notification fallback: {title}. {error.Message}");
         }
         catch (COMException error)
         {
-            _fallbackToast($"Notification fallback: {title}. {error.Message}");
+            fallbackToast($"Notification fallback: {title}. {error.Message}");
         }
         catch (UnauthorizedAccessException error)
         {
-            _fallbackToast($"Notification fallback: {title}. {error.Message}");
+            fallbackToast($"Notification fallback: {title}. {error.Message}");
         }
         catch (ArgumentException error)
         {
-            _fallbackToast($"Notification fallback: {title}. {error.Message}");
+            fallbackToast($"Notification fallback: {title}. {error.Message}");
         }
     }
 

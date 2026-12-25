@@ -11,6 +11,12 @@ public sealed record DesktopUpdateAsset(string Name, string Url, long SizeBytes,
 public sealed record DesktopUpdateRelease(
     string Version, string SourceCommit, long BuildSequence, string Tag, string Channel,
     DateTimeOffset PublishedAt, string ReleaseNotes, DesktopUpdateAsset Installer, bool PublisherSigned);
+public sealed record RunningWorkItem(string Kind, string Title, DateTimeOffset? StartedAt = null, bool WaitingOnYou = false);
+public sealed record RunningWork(string State, IReadOnlyList<RunningWorkItem> Items, int Total)
+{
+    public static readonly RunningWork None = new("ready", Array.Empty<RunningWorkItem>(), 0);
+}
+public sealed record DesktopUpdateWaitStatus(string Version, string State, RunningWork Work);
 public sealed record DesktopUpdateStatus
 {
     public string Channel { get; init; } = "stable";
@@ -26,5 +32,6 @@ public sealed record DesktopUpdateStatus
     public DateTimeOffset? SnoozedUntil { get; init; }
     public long DownloadedBytes { get; init; }
     public string? DownloadedPath { get; init; }
+    public DesktopUpdateWaitStatus? Waiting { get; init; }
     public string Message { get; init; } = "Check for updates when you are ready.";
 }

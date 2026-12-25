@@ -15,6 +15,8 @@ describe("DaemonRouteService", () => {
     const settings = fakeSettings();
     settings.set("daemon_state_v1", { state: "stopped", lastCommandAt: "2026-05-14T11:59:00.000Z" });
     const service = createDaemonRouteService({ systemSettings: settings });
+    // A missing reader is an error, never an empty list that would let an update stop work.
+    await expect(service.getRunningWork()).rejects.toThrow("Running work is unavailable.");
 
     const status = await service.getDaemonStatus();
     expect(status).toEqual(
