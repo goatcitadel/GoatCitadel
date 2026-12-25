@@ -56,7 +56,7 @@ export class KokoroHelper {
     this.idleMs = options.idleMs ?? IDLE_MS;
   }
 
-  /** Returns WAV. Aborting drops a waiting request at once, and stops one being spoken after its current sentence. */
+  /** Returns WAV. Aborting drops a waiting request at once, and stops one being spoken within about two sentences. */
   public speak(input: { text: string; voiceId: string; signal?: AbortSignal }): Promise<Buffer> {
     const { text, voiceId, signal } = input;
     return new Promise<Buffer>((resolve, reject) => {
@@ -173,7 +173,9 @@ export class KokoroHelper {
   }
 
   private receive(child: ChildProcess, message: KokoroHelperReply): void {
-    if (child !== this.child || !this.active) return;
+    if (child !== this.child) return;
+    if (message.type === "unusable") return this.lose(child, new Error(message.message));
+    if (!this.active) return;
     if (message.type === "ready") return this.expectReply();
     const job = this.active;
     if (message.id !== job.id) return;

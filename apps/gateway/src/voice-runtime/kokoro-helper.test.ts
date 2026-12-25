@@ -1,7 +1,10 @@
 import fs from "node:fs/promises";
+import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { KOKORO_HELPER_FLAG } from "./kokoro-helper-messages.js";
 import { KokoroHelper, type KokoroHelperOptions } from "./kokoro-helper.js";
 
 /** Stands in for the real helper: "slow" waits to be cancelled, "crash" ends the process, "hang" never answers. */
@@ -22,6 +25,26 @@ process.on("message", (message) => {
   const said = text === "env" ? Object.keys(process.env).join(",") : [text, message.speakerId, message.lang, process.pid].join("|");
   process.send({ type: "audio", id, wav: Buffer.from(said) });
 });`;
+
+/** Stands in for the speech library inside the real helper: each word is a sentence that takes a moment. */
+const FAKE_LIBRARY = `
+const speak = async ({ text, onProgress }) => {
+  const samples = [];
+  for (const word of text.split(" ")) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    samples.push(0.5);
+    if (!onProgress()) break;
+  }
+  return { samples: Float32Array.from(samples), sampleRate: 24000 };
+};
+exports.OfflineTts = { createAsync: async () => ({ generateAsync: speak }) };`;
+
+/** Runs the real helper on a folder that stands in for the installed Kokoro. */
+function realHelper(installed: string): () => string[] {
+  const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+  const entry = fileURLToPath(new URL("./kokoro-helper-entry.ts", import.meta.url));
+  return () => ["--import", tsx, entry, KOKORO_HELPER_FLAG, installed];
+}
 
 let folder: string;
 let helper: KokoroHelper;
@@ -141,4 +164,26 @@ describe("KokoroHelper", () => {
     create({ command: () => [path.join(folder, "missing.cjs")] });
     await expect(say("one")).rejects.toThrow("ended unexpectedly");
   });
+
+  it("says why the real helper couldn't load Kokoro", async () => {
+    create({ command: realHelper(folder) });
+    await expect(say("one")).rejects.toThrow(/sherpa-onnx-node/);
+  }, 30_000);
+
+  it("has the real helper stop an unwanted request", async () => {
+    const installed = path.join(folder, "installed");
+    const library = path.join(installed, "node_modules", "sherpa-onnx-node");
+    await fs.mkdir(library, { recursive: true });
+    await fs.writeFile(path.join(library, "index.js"), FAKE_LIBRARY);
+    create({ command: realHelper(installed) });
+    expect(await say("one")).toMatch(/^RIFF/);
+
+    const stop = new AbortController();
+    const minutesLong = say("word ".repeat(10_000), stop.signal);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    stop.abort();
+    await expect(minutesLong).rejects.toThrow("aborted");
+    // Only answered once the helper has let go of the request before it.
+    expect(await say("two")).toMatch(/^RIFF/);
+  }, 30_000);
 });

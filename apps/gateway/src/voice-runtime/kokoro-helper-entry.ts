@@ -20,7 +20,7 @@ interface SpeechEngine {
     text: string;
     enableExternalBuffer: boolean;
     generationConfig: { sid: number; speed: number; silenceScale: number; extra: { lang: string } };
-    /** Called after each sentence; returning false stops. */
+    /** Called after each sentence. Returning false stops after the next one, which the engine has begun by then. */
     onProgress: () => boolean;
   }): Promise<Audio>;
 }
@@ -30,12 +30,14 @@ interface SpeechLibrary {
 }
 
 const MAX_THREADS = 4;
+/** Enough to say what went wrong. A library's own message can be very long. */
+const MAX_PROBLEM_CHARS = 500;
 
-function loadEngine(installDir: string): Promise<SpeechEngine> {
+async function loadEngine(installDir: string): Promise<SpeechEngine> {
   const requireInstalled = createRequire(path.join(installDir, "node_modules", "index.js"));
   const { OfflineTts } = requireInstalled("sherpa-onnx-node") as SpeechLibrary;
   const model = path.join(installDir, "model");
-  return OfflineTts.createAsync({
+  return await OfflineTts.createAsync({
     model: {
       kokoro: {
         model: path.join(model, "model.onnx"),
@@ -53,6 +55,10 @@ function loadEngine(installDir: string): Promise<SpeechEngine> {
   });
 }
 
+function describe(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, MAX_PROBLEM_CHARS);
+}
+
 function start(installDir: string): void {
   const reply = (message: KokoroHelperReply) => process.send?.(message);
   try {
@@ -66,38 +72,41 @@ function start(installDir: string): void {
   const engine = loadEngine(installDir);
   engine.then(
     () => reply({ type: "ready" }),
-    () => process.exit(1),
+    (error: unknown) => {
+      const reason: KokoroHelperReply = { type: "unusable", message: describe(error) };
+      process.send?.(reason, () => process.exit(1));
+    },
   );
-  const cancelled = new Set<number>();
+  /** The last request the Gateway gave up on. One is enough: the next comes only after this one is answered. */
+  let unwanted: number | undefined;
 
   async function speak(request: Extract<KokoroHelperRequest, { type: "speak" }>): Promise<void> {
     const { id, text, speakerId, lang } = request;
     try {
       const loaded = await engine;
-      const audio = cancelled.has(id)
-        ? undefined
-        : await loaded.generateAsync({
-            text,
-            enableExternalBuffer: false,
-            // The engine's own default shortens the pauses between sentences to a fifth.
-            generationConfig: { sid: speakerId, speed: 1, silenceScale: 1, extra: { lang } },
-            onProgress: () => {
-              reply({ type: "progress", id });
-              return !cancelled.has(id);
-            },
-          });
-      if (!audio || cancelled.has(id)) reply({ type: "cancelled", id });
+      const audio =
+        unwanted === id
+          ? undefined
+          : await loaded.generateAsync({
+              text,
+              enableExternalBuffer: false,
+              // The engine's own default shortens the pauses between sentences to a fifth.
+              generationConfig: { sid: speakerId, speed: 1, silenceScale: 1, extra: { lang } },
+              onProgress: () => {
+                reply({ type: "progress", id });
+                return unwanted !== id;
+              },
+            });
+      if (!audio || unwanted === id) reply({ type: "cancelled", id });
       else if (audio.samples.length === 0) reply({ type: "failed", id, message: "Kokoro made no sound." });
       else reply({ type: "audio", id, wav: encodeWav(audio.samples, audio.sampleRate) });
     } catch (error) {
-      reply({ type: "failed", id, message: error instanceof Error ? error.message : String(error) });
-    } finally {
-      cancelled.delete(id);
+      reply({ type: "failed", id, message: describe(error) });
     }
   }
 
   process.on("message", (message: KokoroHelperRequest) => {
-    if (message.type === "cancel") cancelled.add(message.id);
+    if (message.type === "cancel") unwanted = message.id;
     else speak(message).catch(() => process.exit(1));
   });
 }

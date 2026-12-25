@@ -166,7 +166,7 @@ export interface VoiceKokoroStatus {
   state: "not_installed" | "downloading" | "installed" | "broken";
   /** Whether replies are spoken with it. False while the basic voice, or one set by the environment, is in use. */
   inUse: boolean;
-  /** The chosen voice. While downloading, the one that will be used when it finishes. */
+  /** The chosen voice. While downloading, the one used when it finishes; absent if the basic voice is to stay. */
   voiceId?: string;
   downloadBytes: number;
   progress?: { doneBytes: number; totalBytes: number };

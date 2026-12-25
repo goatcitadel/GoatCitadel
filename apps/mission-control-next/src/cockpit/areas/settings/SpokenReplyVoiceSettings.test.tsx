@@ -186,6 +186,7 @@ it("does not let a status read that started before the install finished undo it"
   let staleRead!: (status: VoiceTtsStatus) => void;
   api.fetchVoiceTtsStatus.mockReturnValueOnce(new Promise((resolve) => (staleRead = resolve)));
   await act(async () => void client.refetchQueries({ queryKey: ["settings", "voice-tts"], exact: true }));
+  api.fetchVoiceTtsStatus.mockResolvedValue(ready);
   await act(async () => finish(ready));
   await act(async () => staleRead(missing));
   await vi.waitFor(() => expect(text()).toContain("Ready. LJ Speech, English (US)."));

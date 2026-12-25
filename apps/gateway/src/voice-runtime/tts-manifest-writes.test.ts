@@ -69,18 +69,23 @@ it("carries on after a change that failed", async () => {
 });
 
 it.each([
-  ["finishes", async () => undefined],
-  ["fails", async () => Promise.reject(new Error("offline"))],
-])("keeps a Kokoro choice made while the basic voice's install ran, when it %s", async (_outcome, after) => {
+  ["finishes", undefined],
+  ["fails", "offline"],
+])("keeps a Kokoro choice made while the basic voice's install ran, when it %s", async (_outcome, problem) => {
+  let downloading!: () => void;
+  const started = new Promise<void>((resolve) => (downloading = resolve));
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   gate.download = async () => {
+    downloading();
     await held;
-    await after();
+    if (problem) throw new Error(problem);
   };
-  const install = installManagedTtsRuntime().catch(() => undefined);
+  const install = installManagedTtsRuntime();
+  await started;
   await updateManagedTtsManifest((current) => ({ ...current, kokoro }));
   release();
-  await install;
+  if (problem) await expect(install).rejects.toThrow(problem);
+  else await expect(install).resolves.toMatchObject({ readiness: "ready" });
   expect((await readManagedTtsManifest())?.kokoro).toEqual(kokoro);
 });

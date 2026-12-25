@@ -67,7 +67,7 @@ export async function readManagedTtsManifest(): Promise<ManagedTtsManifest | nul
 }
 
 /** Null when there is no usable file. Rejects when there may be one that can't be read now, such as a locked file. */
-async function loadManagedTtsManifest(): Promise<ManagedTtsManifest | null> {
+export async function loadManagedTtsManifest(): Promise<ManagedTtsManifest | null> {
   const { ttsManifestPath } = resolveVoiceRuntimePaths();
   try {
     return JSON.parse(await fs.readFile(ttsManifestPath, "utf8")) as ManagedTtsManifest;

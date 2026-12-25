@@ -69,6 +69,27 @@ function sayRange(match: string, from: string, dash: string, to: string): string
   return range ? `${from} to ${to}` : match;
 }
 
+const AMOUNT = String.raw`\d+(?:,\d{3})*(?:\.\d+)?`;
+/** "10 - 4 = 6", also with a currency sign on every amount. */
+const SUBTRACTION = new RegExp(
+  String.raw`(?<![\w.,-])([$£€]?)(${AMOUNT})\s?[-–−]\s?\1(${AMOUNT})(?=\s?=\s?([-–−]?)\1(${AMOUNT}))`,
+  "g",
+);
+
+/** "1-3 = 1 point" names a range, not a sum. The two are told apart by whether the sum works out. */
+function saySubtraction(
+  match: string,
+  sign: string,
+  from: string,
+  less: string,
+  minus: string,
+  result: string,
+): string {
+  const [first = 0, second = 0, last = 0] = [from, less, result].map((amount) => Number(amount.replaceAll(",", "")));
+  const worksOut = Math.abs(first - second - (minus ? -last : last)) < 0.001;
+  return worksOut ? `${sign}${from} minus ${sign}${less}` : match;
+}
+
 function sayDate(match: string, year: string, month: string, day: string): string {
   const name = MONTHS[Number(month) - 1];
   return name && Number(day) >= 1 && Number(day) <= 31 ? `${name} ${Number(day)}, ${year}` : match;
@@ -82,6 +103,7 @@ export function kokoroSpeechText(text: string): string {
     .replace(/\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}/gu, " ")
     .replace(/\s*[›→⇒]\s*/g, ", ")
     .replace(/\b(\d{4})-(\d\d)-(\d\d)\b/g, sayDate)
+    .replace(SUBTRACTION, saySubtraction)
     .replace(/(?<=[$£€]\d[\d,.]*)\s*[-–]\s*(?=[$£€]\d)/g, " to ")
     .replace(/(?<![\w.,-])(\d+)\s?([-–])\s?(\d+)(?![\w-]|[.,]\d)/g, sayRange)
     .replace(/\bUS(?=\$\d)/g, "")

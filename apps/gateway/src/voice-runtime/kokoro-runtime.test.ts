@@ -91,6 +91,57 @@ describe("installing and choosing", () => {
     expect(installFiles).toHaveBeenCalledOnce();
   });
 
+  it("leaves the basic voice in use when it was chosen during the download, unless Kokoro is chosen after it", async () => {
+    await runtime.install("af_heart");
+    await runtime.chooseVoice(null);
+    const waiting = await runtime.status();
+    expect(waiting.state).toBe("downloading");
+    expect(waiting.voiceId).toBeUndefined();
+    release?.();
+    await finished();
+    expect(await runtime.status()).toMatchObject({ state: "installed", inUse: false });
+    expect(helper.warm).not.toHaveBeenCalled();
+
+    ready = false;
+    await runtime.install("af_heart");
+    await runtime.chooseVoice(null);
+    await runtime.chooseVoice("bm_george");
+    release?.();
+    await finished();
+    expect(await runtime.status()).toMatchObject({ state: "installed", inUse: true, voiceId: "bm_george" });
+  });
+
+  it.each([
+    ["Cancel, which doesn't switch it on", () => runtime.cancelInstall(), false],
+    ["the Gateway closing, which doesn't change the choice", () => runtime.close(), true],
+  ])("keeps files that were already whole at %s", async (_reason, stop, inUse) => {
+    installFiles.mockImplementationOnce(
+      ({ signal }: { signal: AbortSignal }) =>
+        new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => {
+            ready = true;
+            resolve();
+          }),
+        ),
+    );
+    await runtime.install("bf_emma");
+    await stop();
+    expect(await runtime.status()).toMatchObject({ state: "installed", inUse, voiceId: "bf_emma" });
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it("doesn't take an unreadable settings file for a missing one", async () => {
+    await installed();
+    const locked = () =>
+      vi.spyOn(fs, "readFile").mockRejectedValueOnce(Object.assign(new Error("locked"), { code: "EBUSY" }));
+    locked();
+    await expect(runtime.status()).rejects.toThrow("locked");
+    locked();
+    await expect(runtime.install("bf_emma")).rejects.toThrow("locked");
+    expect(installFiles).toHaveBeenCalledOnce();
+    expect(await runtime.status()).toMatchObject({ state: "installed", inUse: true, voiceId: "af_heart" });
+  });
+
   it("stops the download on Cancel without calling it a failure", async () => {
     await runtime.install("af_heart");
     await runtime.cancelInstall();
@@ -194,6 +245,18 @@ describe("speaking", () => {
     helper.speak.mockRejectedValueOnce(new Error("crashed"));
     expect(await runtime.speak("Hello.")).toBe(WAV);
     expect((await runtime.status()).couldNotSpeak).toBeUndefined();
+  });
+
+  it("does not start the helper again while its files are being replaced", async () => {
+    await installed();
+    helper.speak.mockImplementationOnce(async () => {
+      ready = false;
+      await runtime.install("af_heart");
+      throw new Error("The speech helper was stopped.");
+    });
+    await expect(runtime.speak("Hello.")).rejects.toThrow("stopped");
+    expect(helper.speak).toHaveBeenCalledOnce();
+    await runtime.cancelInstall();
   });
 
   it("after two failures lets another voice take over for a minute, and says so", async () => {

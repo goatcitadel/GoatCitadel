@@ -1,18 +1,13 @@
 import { useState } from "react";
-import { notifyManager } from "@tanstack/react-query";
 import { Check, Play, Square } from "lucide-react";
-import type { VoiceKokoroVoice, VoiceTtsStatus } from "@goatcitadel/contracts";
+import type { VoiceKokoroStatus, VoiceKokoroVoice, VoiceTtsStatus } from "@goatcitadel/contracts";
 import { Button } from "../../ui/Button";
 import { PROGRESS_BAR_CLASS } from "../../ui/progress-bar";
 import { formatMegabytes } from "./memory-search-state";
-import {
-  currentVoiceSample,
-  useBasicVoiceInstall,
-  useVoiceChange,
-  type VoiceChange,
-} from "./spoken-reply-voice-queries";
+import { currentVoiceSample, useBasicVoiceInstall, type useKokoroChoice } from "./spoken-reply-voice-queries";
 import { useVoiceSample } from "./useVoiceSample";
 import { voiceSampleUrl } from "./voice-samples";
+import { VoiceStatusRow } from "./VoiceStatusRow";
 
 const GROUPS = [
   { id: "women", label: "Women" },
@@ -21,64 +16,48 @@ const GROUPS = [
 /** Names the sample of the voice in use, among the samples of Kokoro's voices. */
 const CURRENT_VOICE = "current";
 
+const nameOf = ({ voices }: VoiceKokoroStatus, voiceId?: string) => voices.find(({ id }) => id === voiceId)?.name;
+
 /** Kokoro's voices to hear and choose from, with its download, and the basic voice behind it. */
-export function KokoroVoicePicker({ voice }: { voice: VoiceTtsStatus }) {
+export function KokoroVoicePicker({
+  voice,
+  choice,
+}: {
+  voice: VoiceTtsStatus;
+  choice: ReturnType<typeof useKokoroChoice>;
+}) {
   const { kokoro } = voice;
-  const change = useVoiceChange();
+  const { selected } = choice;
+  const basicInstall = useBasicVoiceInstall();
   const { sample, play, stop } = useVoiceSample();
-  /** A choice not saved yet: still on its way, or waiting for the download to be started. */
-  const [picked, setPicked] = useState<string>();
-  const installed = kokoro.state === "installed";
-  const downloading = kokoro.state === "downloading";
-  const starting = change.isPending && change.variables.kind === "download";
-  const saved = installed && !kokoro.inUse ? undefined : (kokoro.voiceId ?? kokoro.voices[0]?.id);
-  const selected = picked ?? saved;
   const [all, setAll] = useState(() => !kokoro.voices.find((entry) => entry.id === selected)?.featured && !!selected);
   /** Stays in the short list after "Show fewer voices", so the chosen voice never disappears. */
   const [kept, setKept] = useState<string>();
-  const shown = kokoro.voices.filter((entry) => all || entry.featured || entry.id === kept);
+  const shown = kokoro.voices.filter(({ id, featured }) => all || featured || id === kept || id === selected);
   const hiddenCount = kokoro.voices.filter((entry) => !entry.featured).length;
-
-  const save = (next: VoiceChange) =>
-    change.mutate(next, {
-      // Only the last of several quick choices gets here, so an earlier one never flickers back.
-      // Scheduled behind the new status, or the old voice would show again for a moment.
-      onSuccess: () => notifyManager.schedule(() => setPicked(next.kind === "cancel" ? selected : undefined)),
-      // A download that never started keeps the choice for the next try.
-      onError: () => setPicked(next.kind === "choose" ? undefined : selected),
-    });
-  const pick = (voiceId: string) => {
-    setPicked(voiceId);
-    if (installed || downloading || starting) save({ kind: "choose", voiceId });
-  };
-  const nameOf = (voiceId?: string) => kokoro.voices.find((entry) => entry.id === voiceId)?.name ?? "";
 
   return (
     <>
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div role="status" className="min-w-0 max-w-prose flex-1 basis-full space-y-1 sm:basis-64">
-          <KokoroState voice={voice} name={nameOf(selected)} />
-          {change.isError ? (
-            <p className="text-status-failed">The voice couldn&apos;t be changed. Try again.</p>
-          ) : sample?.phase === "failed" ? (
-            <p className="text-status-failed">The sample couldn&apos;t be played. Try again.</p>
-          ) : null}
-        </div>
-        {installed || !selected ? null : (
-          <Button
-            size="sm"
-            variant={downloading ? "secondary" : "primary"}
-            loading={starting || (change.isPending && change.variables.kind === "cancel")}
-            onClick={() => save(downloading ? { kind: "cancel" } : { kind: "download", voiceId: selected })}
-          >
-            {downloading
-              ? "Cancel download"
-              : kokoro.state === "broken"
-                ? `Download again and use ${nameOf(selected)}`
-                : `Download and use ${nameOf(selected)}`}
-          </Button>
-        )}
-      </div>
+      <VoiceStatusRow
+        action={
+          kokoro.state === "downloading" ? (
+            <Button size="sm" loading={choice.starting || choice.cancelling} onClick={choice.cancel}>
+              Cancel download
+            </Button>
+          ) : kokoro.state === "installed" || !selected ? null : (
+            <Button size="sm" variant="primary" loading={choice.starting} onClick={() => choice.download(selected)}>
+              {`Download ${kokoro.state === "broken" ? "again " : ""}and use ${nameOf(kokoro, selected)}`}
+            </Button>
+          )
+        }
+      >
+        <KokoroState voice={voice} />
+        {choice.failed ? (
+          <p className="text-status-failed">The voice couldn&apos;t be changed. Try again.</p>
+        ) : sample?.phase === "failed" ? (
+          <p className="text-status-failed">The sample couldn&apos;t be played. Try again.</p>
+        ) : null}
+      </VoiceStatusRow>
       {kokoro.progress ? <DownloadProgress {...kokoro.progress} /> : null}
       <div className="grid gap-x-10 gap-y-5 md:grid-cols-2">
         {GROUPS.map((group) => (
@@ -92,7 +71,7 @@ export function KokoroVoicePicker({ voice }: { voice: VoiceTtsStatus }) {
                   entry={entry}
                   checked={entry.id === selected}
                   playing={sample?.id === entry.id && sample.phase !== "failed"}
-                  onPick={() => pick(entry.id)}
+                  onPick={() => choice.choose(entry.id)}
                   onPlay={() => void play(entry.id, () => voiceSampleUrl(entry.id))}
                   onStop={stop}
                 />
@@ -100,39 +79,52 @@ export function KokoroVoicePicker({ voice }: { voice: VoiceTtsStatus }) {
           </fieldset>
         ))}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-subtle pt-3">
-        <p className="min-w-0 max-w-prose flex-1 basis-full sm:basis-64">
-          If Kokoro can&apos;t speak, GoatCitadel uses the basic Piper voice if it is installed, then your
-          browser&apos;s voice.
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <BasicVoiceAction
-            voice={voice}
-            busy={change.isPending && change.variables.kind === "choose" && change.variables.voiceId === null}
-            sampling={sample?.id === CURRENT_VOICE && sample.phase !== "failed"}
-            onUse={() => save({ kind: "choose", voiceId: null })}
-            onPlay={() => void play(CURRENT_VOICE, currentVoiceSample)}
-            onStop={stop}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-expanded={all}
-            onClick={() => {
-              setKept(selected);
-              setAll(!all);
-            }}
-          >
-            {all ? "Show fewer voices" : `Show ${hiddenCount} more English voices`}
-          </Button>
-        </div>
+      <div className="border-t border-line-subtle pt-3">
+        <VoiceStatusRow
+          note={
+            <p>
+              If Kokoro can&apos;t speak, GoatCitadel uses the basic Piper voice if it is installed, then your
+              browser&apos;s voice.
+            </p>
+          }
+          action={
+            <div className="flex flex-wrap gap-2">
+              <BasicVoiceAction
+                voice={voice}
+                install={basicInstall}
+                busy={choice.choosingBasic}
+                sampling={sample?.id === CURRENT_VOICE && sample.phase !== "failed"}
+                onUse={choice.chooseBasic}
+                onPlay={() => void play(CURRENT_VOICE, currentVoiceSample)}
+                onStop={stop}
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={all}
+                onClick={() => {
+                  setKept(selected);
+                  setAll(!all);
+                }}
+              >
+                {all ? "Show fewer voices" : `Show ${hiddenCount} more English voices`}
+              </Button>
+            </div>
+          }
+        >
+          {voice.readiness !== "ready" && basicInstall.failed && !basicInstall.installing ? (
+            <p className="text-status-failed">The basic voice couldn&apos;t be installed. Try again.</p>
+          ) : null}
+        </VoiceStatusRow>
       </div>
     </>
   );
 }
 
-function KokoroState({ voice, name }: { voice: VoiceTtsStatus; name: string }) {
+/** What the Gateway has saved. A choice still on its way shows in the list only. */
+function KokoroState({ voice }: { voice: VoiceTtsStatus }) {
   const { kokoro } = voice;
+  const name = nameOf(kokoro, kokoro.voiceId);
   const basicReady = voice.readiness === "ready";
   if (kokoro.inUse) {
     return (
@@ -150,7 +142,9 @@ function KokoroState({ voice, name }: { voice: VoiceTtsStatus; name: string }) {
     );
   }
   if (kokoro.state === "downloading") {
-    return <p>Downloading and checking Kokoro. You can leave this page; {name} is used once it is ready.</p>;
+    return (
+      <p>Downloading and checking Kokoro. You can leave this page{name ? `; ${name} is used once it is ready` : ""}.</p>
+    );
   }
   return (
     <>
@@ -236,6 +230,7 @@ function VoiceRow({
 /** The basic voice's one next step: install it, use it, or hear it. */
 function BasicVoiceAction({
   voice,
+  install,
   busy,
   sampling,
   onUse,
@@ -243,26 +238,19 @@ function BasicVoiceAction({
   onStop,
 }: {
   voice: VoiceTtsStatus;
+  install: ReturnType<typeof useBasicVoiceInstall>;
   busy: boolean;
   sampling: boolean;
   onUse: () => void;
   onPlay: () => void;
   onStop: () => void;
 }) {
-  const install = useBasicVoiceInstall();
   if (voice.readiness !== "ready" || install.installing) {
     return (
-      <>
-        {install.failed && !install.installing ? (
-          <p role="status" className="self-center text-status-failed">
-            The basic voice couldn&apos;t be installed.
-          </p>
-        ) : null}
-        <Button size="sm" loading={install.installing} loadingLabel="Installing…" onClick={install.start}>
-          {voice.readiness === "broken" ? "Install the basic voice again" : "Install the basic voice"} (
-          {voice.starterVoice.approxSizeLabel})
-        </Button>
-      </>
+      <Button size="sm" loading={install.installing} loadingLabel="Installing…" onClick={install.start}>
+        {voice.readiness === "broken" ? "Install the basic voice again" : "Install the basic voice"} (
+        {voice.starterVoice.approxSizeLabel})
+      </Button>
     );
   }
   if (voice.kokoro.inUse) {

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi, type Mock } from "vitest";
 import type { VoiceKokoroStatus, VoiceKokoroVoice, VoiceTtsStatus } from "@goatcitadel/contracts";
 import { SpokenReplyVoiceSettings } from "./SpokenReplyVoiceSettings";
 import { voiceSampleUrl } from "./voice-samples";
@@ -35,6 +35,24 @@ const inUse = (voiceId: string) => status({ state: "installed", inUse: true, voi
 const downloading = (voiceId: string, doneBytes = 100_000_000) =>
   status({ state: "downloading", voiceId, progress: { doneBytes, totalBytes: 363_000_000 } });
 
+/** The Gateway makes a change at once, and reports it from then on. */
+const makes = (call: Mock, next: VoiceTtsStatus) =>
+  call.mockImplementation(async () => {
+    api.fetchVoiceTtsStatus.mockResolvedValue(next);
+    return next;
+  });
+/** Holds a call back until the returned function settles it. The Gateway can know more by then than the answer says. */
+const hold = (call: Mock) => {
+  let settle!: (answer: VoiceTtsStatus | Promise<never>) => void;
+  call.mockReturnValueOnce(new Promise<VoiceTtsStatus>((resolve) => (settle = resolve)));
+  return (answer: VoiceTtsStatus | Error, now = answer) =>
+    act(async () => {
+      if (answer instanceof Error) return settle(Promise.reject(answer));
+      api.fetchVoiceTtsStatus.mockResolvedValue(now);
+      settle(answer);
+    });
+};
+
 class FakeAudio {
   static made: FakeAudio[] = [];
   onended: (() => void) | null = null;
@@ -49,6 +67,8 @@ class FakeAudio {
 let container: HTMLDivElement;
 let root: Root;
 let client: QueryClient;
+/** The chosen voice in the list, after every change to the page. */
+let seen: Array<string | undefined>;
 const text = () => container.textContent ?? "";
 const button = (name: string) =>
   [...container.querySelectorAll("button")].find((b) => (b.getAttribute("aria-label") ?? b.textContent) === name);
@@ -59,12 +79,24 @@ const press = async (name: string) => {
   await act(async () => button(name)!.click());
 };
 const pick = (id: string) => act(async () => radio(id)!.click());
+/** Picks a voice as in a browser, and gives every voice the list then showed as chosen. With act, steps would be missing. */
+async function watchedPick(id: string, saved: string) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
+  radio(id)!.click();
+  seen = [checked()];
+  await vi.waitFor(() => expect(text()).toContain(saved));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  return new Set(seen);
+}
 async function show(initial: VoiceTtsStatus) {
   api.fetchVoiceTtsStatus.mockResolvedValue(initial);
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <SpokenReplyVoiceSettings />
+        <Profiler id="voices" onRender={() => seen.push(checked())}>
+          <SpokenReplyVoiceSettings />
+        </Profiler>
       </QueryClientProvider>,
     ),
   );
@@ -74,6 +106,7 @@ async function show(initial: VoiceTtsStatus) {
 beforeEach(() => {
   vi.resetAllMocks();
   FakeAudio.made = [];
+  seen = [];
   vi.stubGlobal("Audio", FakeAudio);
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   container = document.createElement("div");
@@ -94,8 +127,7 @@ it("offers the voices to hear, then downloads Kokoro with the chosen one", async
   expect(checked()).toBe("af_heart");
   await pick("bf_emma");
   expect(api.chooseSpokenReplyVoice).not.toHaveBeenCalled();
-  api.installKokoroVoice.mockResolvedValue(downloading("bf_emma"));
-  api.fetchVoiceTtsStatus.mockResolvedValue(downloading("bf_emma"));
+  makes(api.installKokoroVoice, downloading("bf_emma"));
   await press("Download and use Emma");
   expect(api.installKokoroVoice).toHaveBeenCalledWith("bf_emma");
   await vi.waitFor(() => expect(text()).toContain("100 MB of 363 MB"));
@@ -116,10 +148,39 @@ it("follows the download until the voice is ready", async () => {
 
 it("cancels the download and keeps the choice", async () => {
   await show(downloading("bf_emma"));
-  api.cancelKokoroInstall.mockResolvedValue(status());
-  api.fetchVoiceTtsStatus.mockResolvedValue(status());
+  const answer = hold(api.cancelKokoroInstall);
+  seen = [];
   await press("Cancel download");
+  // Read again meanwhile, when no voice is to be used any more.
+  await act(async () => client.setQueryData(["settings", "voice-tts"], status({ state: "downloading" })));
+  await answer(status());
   await vi.waitFor(() => expect(button("Download and use Emma")).toBeDefined());
+  expect(new Set(seen)).toEqual(new Set(["bf_emma"]));
+});
+
+it("keeps a voice picked while the download is cancelled for the next one", async () => {
+  await show(downloading("bf_emma"));
+  const answer = hold(api.cancelKokoroInstall);
+  await press("Cancel download");
+  await pick("am_michael");
+  await answer(status());
+  await vi.waitFor(() => expect(button("Download and use Michael")).toBeDefined());
+  expect(api.chooseSpokenReplyVoice).not.toHaveBeenCalled();
+});
+
+it("shows that Kokoro is here but not in use when Cancel comes too late", async () => {
+  await show(downloading("bf_emma"));
+  makes(api.cancelKokoroInstall, status({ state: "installed", voiceId: "bf_emma" }));
+  await press("Cancel download");
+  await vi.waitFor(() => expect(text()).toContain("Kokoro is ready. Choose a voice to use it."));
+  expect(checked()).toBeUndefined();
+});
+
+it("shows a download after which the basic voice stays", async () => {
+  await show(status({ state: "downloading", progress: { doneBytes: 1, totalBytes: 363_000_000 } }));
+  expect(text()).toContain("You can leave this page.");
+  expect(checked()).toBeUndefined();
+  expect(button("Cancel download")).toBeDefined();
 });
 
 it("keeps the choice when the download can't start, and shows one that failed later", async () => {
@@ -132,7 +193,7 @@ it("keeps the choice when the download can't start, and shows one that failed la
   expect(button("Download and use Emma")).toBeDefined();
 
   const failed = status({ installFailed: true, voiceId: "bf_emma" });
-  api.installKokoroVoice.mockResolvedValue(failed);
+  makes(api.installKokoroVoice, failed);
   await press("Download and use Emma");
   await vi.waitFor(() => expect(text()).toContain("Kokoro couldn't be downloaded. Check the connection"));
   expect(button("Download and use Emma")).toBeDefined();
@@ -140,53 +201,88 @@ it("keeps the choice when the download can't start, and shows one that failed la
 
 it("saves a choice at once, and the last of several quick ones stays", async () => {
   await show(inUse("af_heart"));
-  const finish: Array<() => void> = [];
-  api.chooseSpokenReplyVoice.mockImplementation(
-    (id: string) => new Promise((resolve) => finish.push(() => resolve(inUse(id)))),
-  );
+  const emma = hold(api.chooseSpokenReplyVoice);
+  const michael = hold(api.chooseSpokenReplyVoice);
   await pick("bf_emma");
   await pick("am_michael");
+  await emma(inUse("bf_emma"));
+  await vi.waitFor(() => expect(api.chooseSpokenReplyVoice).toHaveBeenCalledTimes(2));
   expect(checked()).toBe("am_michael");
-  await act(async () => finish[0]!());
-  expect(checked()).toBe("am_michael");
-  await vi.waitFor(() => expect(finish).toHaveLength(2));
-  await act(async () => finish[1]!());
+  await michael(inUse("am_michael"));
   expect(api.chooseSpokenReplyVoice.mock.calls).toEqual([["bf_emma"], ["am_michael"]]);
   await vi.waitFor(() => expect(text()).toContain("Ready. Michael is your voice."));
 });
 
-it("never shows the old voice again while a choice is saved", async () => {
+it("shows a choice in the list at once, but calls it your voice only when it is saved", async () => {
   await show(inUse("af_heart"));
-  const names: string[] = [];
-  const watcher = new MutationObserver(() => names.push(/Ready\. (\w+) is/.exec(text())?.[1] ?? ""));
-  watcher.observe(container, { characterData: true, childList: true, subtree: true });
-  api.chooseSpokenReplyVoice.mockResolvedValue(inUse("bf_emma"));
-  radio("bf_emma")!.click();
-  await vi.waitFor(() => expect(client.getQueryData(["settings", "voice-tts"])).toEqual(inUse("bf_emma")));
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  watcher.disconnect();
-  expect(new Set(names)).toEqual(new Set(["Emma"]));
+  const answer = hold(api.chooseSpokenReplyVoice);
+  await pick("bf_emma");
+  expect(checked()).toBe("bf_emma");
+  expect(text()).toContain("Ready. Heart is your voice.");
+  await answer(inUse("bf_emma"));
+  await vi.waitFor(() => expect(text()).toContain("Ready. Emma is your voice."));
 });
 
-it("goes back to the saved voice when a choice can't be saved", async () => {
+it("never goes back to the old voice while a choice is saved", async () => {
   await show(inUse("af_heart"));
-  api.chooseSpokenReplyVoice.mockRejectedValue(new Error("offline"));
+  makes(api.chooseSpokenReplyVoice, inUse("bf_emma"));
+  expect(await watchedPick("bf_emma", "Ready. Emma is your voice.")).toEqual(new Set(["bf_emma"]));
+});
+
+it("does not let an older answer undo a newer choice", async () => {
+  await show(inUse("af_heart"));
+  const answer = hold(api.installVoiceTts);
+  await press("Install the basic voice (60 MB)");
+  makes(api.chooseSpokenReplyVoice, inUse("bf_emma"));
+  await pick("bf_emma");
+  await vi.waitFor(() => expect(text()).toContain("Ready. Emma is your voice."));
+  // Put together before Emma was saved.
+  await answer({ ...inUse("af_heart"), readiness: "ready" }, { ...inUse("bf_emma"), readiness: "ready" });
+  await vi.waitFor(() => expect(button("Use the basic voice")).toBeDefined());
+  expect(text()).toContain("Ready. Emma is your voice.");
+  expect(checked()).toBe("bf_emma");
+});
+
+it("goes back to the saved voice when a choice can't be saved, and shows the next try at once", async () => {
+  await show(inUse("af_heart"));
+  api.chooseSpokenReplyVoice.mockRejectedValueOnce(new Error("offline"));
   await pick("bf_emma");
   await vi.waitFor(() => expect(text()).toContain("The voice couldn't be changed. Try again."));
   expect(checked()).toBe("af_heart");
+  // Settings can draw itself again in between.
+  await show(inUse("af_heart"));
+  makes(api.chooseSpokenReplyVoice, inUse("bf_emma"));
+  expect(await watchedPick("bf_emma", "Ready. Emma is your voice.")).toEqual(new Set(["bf_emma"]));
+  expect(text()).not.toContain("couldn't be changed");
 });
 
-it("changes the voice of a download that is still starting", async () => {
+it("saves every voice picked while the download is still starting", async () => {
   await show(status());
-  let started!: (next: VoiceTtsStatus) => void;
-  api.installKokoroVoice.mockReturnValue(new Promise((resolve) => (started = resolve)));
-  api.chooseSpokenReplyVoice.mockResolvedValue(downloading("bf_emma"));
+  const started = hold(api.installKokoroVoice);
+  const emma = hold(api.chooseSpokenReplyVoice);
+  const michael = hold(api.chooseSpokenReplyVoice);
   await press("Download and use Heart");
   await vi.waitFor(() => expect(button("Download and use Heart")!.getAttribute("aria-busy")).toBe("true"));
   await pick("bf_emma");
-  await act(async () => started(downloading("af_heart")));
+  await pick("am_michael");
+  await started(downloading("af_heart"));
   await vi.waitFor(() => expect(api.chooseSpokenReplyVoice).toHaveBeenCalledWith("bf_emma"));
-  await vi.waitFor(() => expect(checked()).toBe("bf_emma"));
+  await emma(downloading("bf_emma"));
+  await vi.waitFor(() => expect(api.chooseSpokenReplyVoice).toHaveBeenCalledWith("am_michael"));
+  await michael(downloading("am_michael"));
+  await vi.waitFor(() => expect(text()).toContain("Michael is used once it is ready."));
+  expect(checked()).toBe("am_michael");
+});
+
+it("keeps the last voice picked when the download then can't start", async () => {
+  await show(status());
+  const started = hold(api.installKokoroVoice);
+  api.chooseSpokenReplyVoice.mockRejectedValue(new Error("Download Kokoro first."));
+  await press("Download and use Heart");
+  await pick("bf_emma");
+  await started(new Error("offline"));
+  await vi.waitFor(() => expect(text()).toContain("The voice couldn't be changed. Try again."));
+  expect(button("Download and use Emma")).toBeDefined();
 });
 
 it("plays one sample at a time, from this app's own files", async () => {
@@ -208,11 +304,21 @@ it("shows the other voices on request, and never hides the chosen one", async ()
   await show(inUse("af_heart"));
   expect(radio("bf_lily")).toBeNull();
   await press("Show 1 more English voices");
-  api.chooseSpokenReplyVoice.mockResolvedValue(inUse("bf_lily"));
+  makes(api.chooseSpokenReplyVoice, inUse("bf_lily"));
   await pick("bf_lily");
   await press("Show fewer voices");
   expect(checked()).toBe("bf_lily");
   await press("Show 1 more English voices");
+});
+
+it("brings the saved voice back into the short list when another can't be saved", async () => {
+  await show(inUse("bf_lily"));
+  const answer = hold(api.chooseSpokenReplyVoice);
+  await pick("bf_emma");
+  await press("Show fewer voices");
+  expect(radio("bf_lily")).toBeNull();
+  await answer(new Error("offline"));
+  await vi.waitFor(() => expect(checked()).toBe("bf_lily"));
 });
 
 it("starts with every voice shown when the chosen one is not among the first", async () => {
@@ -223,7 +329,8 @@ it("starts with every voice shown when the chosen one is not among the first", a
 
 it("goes back to the basic voice, and can play it", async () => {
   await show({ ...inUse("af_heart"), readiness: "ready", selectedVoiceId: "lj" });
-  api.chooseSpokenReplyVoice.mockResolvedValue(
+  makes(
+    api.chooseSpokenReplyVoice,
     status({ state: "installed", voiceId: "af_heart" }, { readiness: "ready", selectedVoiceId: "lj" }),
   );
   await press("Use the basic voice");
@@ -242,8 +349,12 @@ it("installs the basic voice as the one to fall back on", async () => {
   await show(inUse("af_heart"));
   api.installVoiceTts.mockRejectedValueOnce(new Error("offline"));
   await press("Install the basic voice (60 MB)");
-  await vi.waitFor(() => expect(text()).toContain("The basic voice couldn't be installed."));
-  api.installVoiceTts.mockResolvedValue({ ...inUse("af_heart"), readiness: "ready", selectedVoiceId: "lj" });
+  await vi.waitFor(() =>
+    expect(container.querySelectorAll("[role=status]")[1]?.textContent).toContain(
+      "The basic voice couldn't be installed.",
+    ),
+  );
+  makes(api.installVoiceTts, { ...inUse("af_heart"), readiness: "ready", selectedVoiceId: "lj" });
   await press("Install the basic voice (60 MB)");
   await vi.waitFor(() => expect(button("Use the basic voice")).toBeDefined());
   expect(text()).toContain("Ready. Heart is your voice.");

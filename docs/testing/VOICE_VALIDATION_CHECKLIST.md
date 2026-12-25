@@ -13,8 +13,9 @@ Voice in 1.0 is speech to text with the managed whisper.cpp runtime, spoken repl
 
 ## Manual pass on an installed app
 
-1. Settings › Advanced: install the speech-to-text runtime from Voice setup. Under Voice for spoken replies, play a few samples, then download Kokoro with one of them (about 363 MB) and install the basic voice. Both sections show ready.
-   Choose another voice: the next spoken reply uses it. Restart GoatCitadel: the choice is still there. Choose Use the basic voice, hear a reply, then choose a Kokoro voice again.
+1. Settings › Advanced: install the speech-to-text runtime from Voice setup. Then, under Voice for spoken replies:
+   - On Windows x64, play a few samples, download Kokoro with one of them (about 363 MB) and install the basic voice. Both sections show ready. Choose another voice: the next spoken reply uses it. Restart GoatCitadel: the choice is still there. Choose Use the basic voice, hear a reply, then choose a Kokoro voice again.
+   - On Windows ARM64 there is no Kokoro, so no voices to choose from. Install the basic voice and play it. Restart GoatCitadel: replies still use it. The steps below then use this voice.
 2. Chat › Talk: say a short question, stop speaking, and wait. The question appears as your message, the reply is read aloud in the chosen voice without pauses between its parts, and Talk listens again. Speaking over the reply stops it.
    Try it once with a headset and once with speakers: on speakers, the reply must not interrupt itself or come back as your message. Unplug the microphone while Talk listens: Talk stops and says the microphone disconnected.
 3. Ask Talk for something that needs an approval. Talk says the request needs your approval in Chat and pauses until you decide.
@@ -36,4 +37,4 @@ Voice in 1.0 is speech to text with the managed whisper.cpp runtime, spoken repl
 
 At 390px and 1440px in Light and Dark, check the Talk strip while listening, thinking and speaking, the microphone-denied message, the paused-while-hidden notice, and the Live voice controls. Use the keyboard to start and stop Talk and Live voice.
 
-In Settings › Advanced, check Voice for spoken replies before the download, during it, after a failed one, with a voice in use, with damaged files and with the basic voice in use. Use the keyboard to choose, play and stop voices.
+In Settings › Advanced on Windows x64, check Voice for spoken replies before the download, during it, after a failed one, with a voice in use, with damaged files and with the basic voice in use. Use the keyboard to choose, play and stop voices. Where Kokoro isn't available, such as on Windows ARM64, check that section before the basic voice is installed, during the install, after a failed one and once it is ready.

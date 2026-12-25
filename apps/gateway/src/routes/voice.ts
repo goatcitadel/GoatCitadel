@@ -115,9 +115,12 @@ const TRANSCRIBE_BODY_LIMIT = 8 * 1_024 * 1_024;
 /** Aborts when the browser goes away before its answer, for example because Talk was interrupted. */
 function requestAbandoned(reply: FastifyReply): AbortSignal {
   const abandoned = new AbortController();
-  reply.raw.once("close", () => {
+  const closed = () => {
     if (!reply.raw.writableEnded) abandoned.abort();
-  });
+  };
+  // It can already have gone while the request waited its turn, and "close" doesn't come again.
+  if (reply.raw.destroyed) closed();
+  else reply.raw.once("close", closed);
   return abandoned.signal;
 }
 
@@ -152,6 +155,7 @@ export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
     }
     const abandoned = requestAbandoned(reply);
     try {
+      abandoned.throwIfAborted();
       return reply.send(await fastify.services.voice.synthesizeVoice(parsed.data, abandoned));
     } catch (error) {
       if (abandoned.aborted) return reply.code(499).send();
@@ -162,8 +166,14 @@ export const voiceRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.get("/api/v1/voice/tts", async (_request, reply) => {
-    return reply.send(await fastify.services.voice.getVoiceTtsStatus());
+  fastify.get("/api/v1/voice/tts", async (request, reply) => {
+    try {
+      return reply.send(await fastify.services.voice.getVoiceTtsStatus());
+    } catch (error) {
+      // The error names the settings file.
+      request.log.warn({ err: error }, "reading the spoken-reply voice failed");
+      return reply.code(503).send({ error: "The voice's status couldn't be read. Try again." });
+    }
   });
 
   fastify.post("/api/v1/voice/tts/install", async (_request, reply) => {

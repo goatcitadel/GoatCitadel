@@ -3,12 +3,19 @@ import { Check, Play } from "lucide-react";
 import type { VoiceTtsStatus } from "@goatcitadel/contracts";
 import { Button } from "../../ui/Button";
 import { KokoroVoicePicker } from "./KokoroVoicePicker";
-import { currentVoiceSample, useBasicVoiceInstall, useSpokenVoiceStatus } from "./spoken-reply-voice-queries";
+import {
+  currentVoiceSample,
+  useBasicVoiceInstall,
+  useKokoroChoice,
+  useSpokenVoiceStatus,
+} from "./spoken-reply-voice-queries";
 import { useVoiceSample } from "./useVoiceSample";
+import { VoiceStatusRow } from "./VoiceStatusRow";
 
 export function SpokenReplyVoiceSettings() {
   const status = useSpokenVoiceStatus();
   const voice = status.data;
+  const choice = useKokoroChoice(voice?.kokoro);
   const section = useKeptFocus();
 
   return (
@@ -27,21 +34,22 @@ export function SpokenReplyVoiceSettings() {
         </p>
       </div>
       {status.isError ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p role="status" className="text-status-failed">
-            The voice&apos;s status couldn&apos;t be loaded.
-          </p>
-          <Button size="sm" loading={status.isFetching} onClick={() => void status.refetch()}>
-            Try again
-          </Button>
-        </div>
+        <VoiceStatusRow
+          action={
+            <Button size="sm" loading={status.isFetching} onClick={() => void status.refetch()}>
+              Try again
+            </Button>
+          }
+        >
+          <p className="text-status-failed">The voice&apos;s status couldn&apos;t be loaded.</p>
+        </VoiceStatusRow>
       ) : null}
       {voice?.kokoro.supported && voice.source !== "env_override" ? (
-        <KokoroVoicePicker voice={voice} />
+        <KokoroVoicePicker voice={voice} choice={choice} />
       ) : status.isError ? null : voice ? (
         <BasicVoice voice={voice} />
       ) : (
-        <p role="status">Loading…</p>
+        <p>Loading…</p>
       )}
     </section>
   );
@@ -86,39 +94,40 @@ function BasicVoice({ voice }: { voice: VoiceTtsStatus }) {
         : undefined;
 
   return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div className="min-w-0 max-w-prose flex-1 basis-full space-y-1 sm:basis-64">
-        <div role="status" className="space-y-1">
-          {install.installing ? <p>Downloading and checking the voice…</p> : <VoiceState voice={voice} />}
-          {problem ? <p className="text-status-failed">{problem}</p> : null}
-        </div>
-        {!ready && !install.installing && !external ? (
+    <VoiceStatusRow
+      note={
+        !ready && !install.installing && !external ? (
           <p>
             {voice.starterVoice.label}. The voice is a {voice.starterVoice.approxSizeLabel} download, plus the Piper
             speech program.
           </p>
-        ) : null}
-      </div>
-      {install.installing ? (
-        <Button size="sm" loading loadingLabel="Installing…">
-          Install voice
-        </Button>
-      ) : ready ? (
-        <Button
-          size="sm"
-          loading={sample?.phase === "preparing" || sample?.phase === "playing"}
-          loadingLabel={sample?.phase === "playing" ? "Playing…" : "Preparing…"}
-          onClick={() => void play("current", currentVoiceSample)}
-        >
-          <Play aria-hidden="true" className="size-3.5" />
-          Play a sample
-        </Button>
-      ) : external ? null : (
-        <Button size="sm" onClick={install.start}>
-          {install.failedHere ? "Try again" : voice.readiness === "broken" ? "Install again" : "Install voice"}
-        </Button>
-      )}
-    </div>
+        ) : null
+      }
+      action={
+        install.installing ? (
+          <Button size="sm" loading loadingLabel="Installing…">
+            Install voice
+          </Button>
+        ) : ready ? (
+          <Button
+            size="sm"
+            loading={sample?.phase === "preparing" || sample?.phase === "playing"}
+            loadingLabel={sample?.phase === "playing" ? "Playing…" : "Preparing…"}
+            onClick={() => void play("current", currentVoiceSample)}
+          >
+            <Play aria-hidden="true" className="size-3.5" />
+            Play a sample
+          </Button>
+        ) : external ? null : (
+          <Button size="sm" onClick={install.start}>
+            {install.failedHere ? "Try again" : voice.readiness === "broken" ? "Install again" : "Install voice"}
+          </Button>
+        )
+      }
+    >
+      {install.installing ? <p>Downloading and checking the voice…</p> : <VoiceState voice={voice} />}
+      {problem ? <p className="text-status-failed">{problem}</p> : null}
+    </VoiceStatusRow>
   );
 }
 

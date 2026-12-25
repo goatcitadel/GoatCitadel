@@ -8,9 +8,10 @@ describe("spoken-reply voice routes", () => {
   let app: FastifyInstance | undefined;
   afterEach(async () => await app?.close());
 
-  async function start(voice: Record<string, unknown>) {
+  async function start(voice: Record<string, unknown>, prepare?: (server: FastifyInstance) => void) {
     app = Fastify();
     app.decorate("services", { voice } as never);
+    prepare?.(app);
     await app.register(voiceRoutes);
     return app;
   }
@@ -26,6 +27,14 @@ describe("spoken-reply voice routes", () => {
     expect(installed.statusCode).toBe(200);
     expect(installed.json()).toEqual(status);
     expect(installVoiceTts).toHaveBeenCalledOnce();
+  });
+
+  it("says when the voice's status can't be read, without naming the file", async () => {
+    const getVoiceTtsStatus = vi.fn(async () => Promise.reject(new Error("EBUSY C:/private/tts-manifest.json")));
+    const server = await start({ getVoiceTtsStatus });
+    const response = await server.inject({ method: "GET", url: "/api/v1/voice/tts" });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toEqual({ error: "The voice's status couldn't be read. Try again." });
   });
 
   it("says why an install failed", async () => {
@@ -75,6 +84,30 @@ describe("spoken-reply voice routes", () => {
     leave.abort();
     await expect(request).rejects.toThrow();
     await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+  });
+
+  it("never starts speaking for a browser that left while its request waited", async () => {
+    const synthesizeVoice = vi.fn();
+    const leave = new AbortController();
+    const answered = vi.fn();
+    const server = await start({ synthesizeVoice }, (waiting) => {
+      waiting.addHook("preHandler", async (_request, reply) => {
+        const gone = new Promise((resolve) => reply.raw.once("close", resolve));
+        leave.abort();
+        await gone;
+      });
+      waiting.addHook("onSend", async (_request, reply) => answered(reply.statusCode));
+    });
+    const origin = await server.listen({ port: 0, host: "127.0.0.1" });
+    const request = fetch(`${origin}/api/v1/voice/synthesize`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ text: "Hello" }),
+      signal: leave.signal,
+    });
+    await expect(request).rejects.toThrow();
+    await vi.waitFor(() => expect(answered).toHaveBeenCalledWith(499));
+    expect(synthesizeVoice).not.toHaveBeenCalled();
   });
 
   it("does not call an answered request abandoned", async () => {

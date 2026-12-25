@@ -9,7 +9,7 @@ import {
 import { KokoroHelper } from "./kokoro-helper.js";
 import { installKokoroFiles, kokoroFilesReady } from "./kokoro-installer.js";
 import { kokoroSpeechText } from "./kokoro-speech-text.js";
-import { isPiperSetByEnvironment, readManagedTtsManifest, updateManagedTtsManifest } from "./tts-status.js";
+import { isPiperSetByEnvironment, loadManagedTtsManifest, updateManagedTtsManifest } from "./tts-status.js";
 import { encodeWav } from "./wav.js";
 
 /** After a piece fails twice, the rest of the reply goes straight to the next voice instead of waiting again. */
@@ -28,10 +28,16 @@ export class KokoroVoiceError extends Error {
   }
 }
 
+interface VoiceChoice {
+  readonly voiceId: string;
+  /** False when the basic voice speaks and this one is only remembered. */
+  readonly inUse: boolean;
+}
+
 interface RunningInstall {
   readonly cancel: AbortController;
-  /** The voice to use when it finishes. The operator can change it meanwhile. */
-  voiceId: string;
+  /** What to use when it finishes. The operator can change it meanwhile. */
+  choice: VoiceChoice;
   doneBytes: number;
   finished: Promise<void>;
 }
@@ -70,12 +76,14 @@ export class KokoroRuntime {
     this.now = deps.now ?? Date.now;
   }
 
+  /** Rejects when the saved choice can't be read, because that doesn't mean there is none. */
   public async status(): Promise<VoiceKokoroStatus> {
     const supported = this.supported();
     const saved = await this.readSaved();
     const ready = saved !== undefined && (await this.filesReady());
     const running = this.running;
-    const voiceId = running?.voiceId ?? this.failedVoiceId ?? saved?.voiceId;
+    const wanted = running?.choice.inUse ? running.choice.voiceId : undefined;
+    const voiceId = running ? wanted : (this.failedVoiceId ?? saved?.voiceId);
     return {
       supported,
       state: running ? "downloading" : ready ? "installed" : saved ? "broken" : "not_installed",
@@ -93,14 +101,15 @@ export class KokoroRuntime {
   public async install(voiceId: string): Promise<void> {
     this.requireKnownVoice(voiceId);
     if (!this.supported()) throw new KokoroVoiceError("Kokoro isn't available on this computer.", 409);
-    if (!this.running && (await this.status()).state === "installed") return await this.saveVoice(voiceId);
+    const choice: VoiceChoice = { voiceId, inUse: true };
+    if (!this.running && (await this.status()).state === "installed") return await this.save(choice);
     if (this.running) {
-      this.running.voiceId = voiceId;
+      this.running.choice = choice;
       return;
     }
     const running: RunningInstall = {
       cancel: new AbortController(),
-      voiceId,
+      choice,
       doneBytes: 0,
       finished: Promise.resolve(),
     };
@@ -109,16 +118,19 @@ export class KokoroRuntime {
     running.finished = this.runInstall(running);
   }
 
-  /** Stops the download, if there is one, and clears what it had written. */
+  /**
+   * Stops the download, if there is one, and clears what it had written. When Cancel comes too late for that, Kokoro
+   * stays installed but isn't switched on.
+   */
   public async cancelInstall(): Promise<void> {
-    const running = this.running;
-    running?.cancel.abort();
-    await running?.finished;
+    if (this.running) this.running.choice = { ...this.running.choice, inUse: false };
+    await this.stopInstall();
   }
 
   /** Uses a Kokoro voice from the next reply on, or the basic voice when given null. */
   public async chooseVoice(voiceId: string | null): Promise<void> {
     if (voiceId === null) {
+      if (this.running) this.running.choice = { ...this.running.choice, inUse: false };
       await updateManagedTtsManifest((current) =>
         current.kokoro ? { ...current, kokoro: { ...current.kokoro, inUse: false } } : current,
       );
@@ -126,14 +138,15 @@ export class KokoroRuntime {
       return;
     }
     this.requireKnownVoice(voiceId);
+    const choice: VoiceChoice = { voiceId, inUse: true };
     if (this.running) {
-      this.running.voiceId = voiceId;
+      this.running.choice = choice;
       return;
     }
     if ((await this.status()).state !== "installed") {
       throw new KokoroVoiceError("Download Kokoro before choosing one of its voices.", 409);
     }
-    await this.saveVoice(voiceId);
+    await this.save(choice);
   }
 
   /** WAV, or undefined when Kokoro isn't the chosen voice. Rejects when it is, but couldn't speak. */
@@ -163,15 +176,22 @@ export class KokoroRuntime {
 
   public async close(): Promise<void> {
     this.closed = true;
-    await this.cancelInstall();
+    await this.stopInstall();
     await this.helper.stop();
+  }
+
+  private async stopInstall(): Promise<void> {
+    const running = this.running;
+    running?.cancel.abort();
+    await running?.finished;
   }
 
   private async speakTwice(request: { text: string; voiceId: string; signal?: AbortSignal }): Promise<Buffer> {
     try {
       return await this.helper.speak(request);
     } catch (error) {
-      if (request.signal?.aborted || this.closed) throw error;
+      // Another try would start the helper again, which mustn't hold files that are being replaced.
+      if (request.signal?.aborted || this.closed || this.running) throw error;
       return await this.helper.speak(request);
     }
   }
@@ -184,14 +204,14 @@ export class KokoroRuntime {
         onProgress: (doneBytes) => (running.doneBytes = doneBytes),
         beforeSwap: () => this.helper.stop(),
       });
-      let saved: string;
+      let saved: VoiceChoice;
       do {
-        saved = running.voiceId;
-        await this.saveVoice(saved);
-      } while (running.voiceId !== saved);
+        saved = running.choice;
+        await this.save(saved);
+      } while (running.choice !== saved);
     } catch (error) {
       if (!signal.aborted) {
-        this.failedVoiceId = running.voiceId;
+        this.failedVoiceId = running.choice.voiceId;
         this.report("voice.kokoro.install_failed", "Kokoro could not be downloaded.", error);
       }
     } finally {
@@ -199,7 +219,7 @@ export class KokoroRuntime {
     }
   }
 
-  private async saveVoice(voiceId: string): Promise<void> {
+  private async save({ voiceId, inUse }: VoiceChoice): Promise<void> {
     await updateManagedTtsManifest((current) => ({
       ...current,
       kokoro: {
@@ -207,18 +227,18 @@ export class KokoroRuntime {
         installedAt:
           current.kokoro?.bundle === KOKORO_BUNDLE_ID ? current.kokoro.installedAt : new Date().toISOString(),
         voiceId,
-        inUse: true,
+        inUse,
       },
     }));
     this.failedVoiceId = undefined;
     this.couldNotSpeak = false;
     this.restingUntil = 0;
-    if (!isPiperSetByEnvironment()) this.helper.warm();
+    if (inUse && !isPiperSetByEnvironment()) this.helper.warm();
   }
 
   /** What the operator saved, if it is for this version and names a voice we know. */
   private async readSaved() {
-    const kokoro = (await readManagedTtsManifest())?.kokoro;
+    const kokoro = (await loadManagedTtsManifest())?.kokoro;
     return kokoro?.bundle === KOKORO_BUNDLE_ID && getKokoroVoice(kokoro.voiceId) ? kokoro : undefined;
   }
 

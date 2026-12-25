@@ -74,6 +74,18 @@ describe("splitForSpeech", () => {
     expect(splitForSpeech(words).join(" ")).toBe(words);
     expect(splitForSpeech("x".repeat(260)).map((piece) => piece.length)).toEqual([250, 10]);
   });
+
+  it.each(["$10 million more.", "100 - 25 more."])("does not cut inside %s", (amount) => {
+    const start = `${"word ".repeat(47)}about`;
+    expect(splitForSpeech(`${start} ${amount}`)).toEqual([start, amount]);
+  });
+
+  it("cuts a long run of numbers between two of them", () => {
+    const numbers = "1234 ".repeat(60).trim();
+    const pieces = splitForSpeech(numbers);
+    expect(pieces.length).toBe(2);
+    expect(pieces.join(" ")).toBe(numbers);
+  });
 });
 
 describe("createReplySpeaker", () => {
@@ -147,6 +159,25 @@ describe("reply speech failures", () => {
     const speakWithBrowser = vi.fn(async () => undefined);
     await createReplySpeaker({ synthesize, play, speakWithBrowser }).speak("Hello.", new AbortController().signal);
     expect(speakWithBrowser).toHaveBeenCalledWith("Hello.", expect.any(AbortSignal));
+  });
+
+  it("stops making the next piece when the one before it can't be played", async () => {
+    const first = "The first sentence is long enough to be played all on its own.";
+    const made: AbortSignal[] = [];
+    const synthesize = vi.fn((_text: string, signal: AbortSignal) => {
+      made.push(signal);
+      return made.length === 1
+        ? Promise.resolve({ bytesBase64: "AA==", mimeType: "audio/wav" })
+        : new Promise<never>(() => undefined);
+    });
+    const play = vi.fn(async () => Promise.reject(new Error("The reply couldn't be played.")));
+    const speakWithBrowser = vi.fn(async (_text: string, _signal: AbortSignal) => undefined);
+    const reply = new AbortController().signal;
+    await createReplySpeaker({ synthesize, play, speakWithBrowser }).speak(`${first} And the rest.`, reply);
+    expect(made[1]!.aborted).toBe(true);
+    expect(speakWithBrowser.mock.calls[0]![0]).toBe(`${first} And the rest.`);
+    expect(speakWithBrowser.mock.calls[0]![1]).toBe(reply);
+    expect(reply.aborted).toBe(false);
   });
 
   it("does not fall back once interrupted", async () => {

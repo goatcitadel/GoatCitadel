@@ -62,6 +62,8 @@ export function splitForSpeech(text: string): string[] {
         ? rest.length
         : (sentences.at(-1) ??
           endsOf(/[,;:](?=\s)/g, window).at(-1) ??
+          // Not beside a number if possible: "$10 million" and "100 - 25" are each read as a whole.
+          endsOf(/\p{L}(?=\s)/gu, window).at(-1) ??
           endsOf(/\S(?=\s)/g, window).at(-1) ??
           MAX_PIECE_CHARS));
     pieces.push(rest.slice(0, end));
@@ -90,28 +92,26 @@ export function createReplySpeaker(deps: ReplySpeakerDeps) {
     speak: async (text: string, signal: AbortSignal): Promise<void> => {
       if (signal.aborted) return;
       const pieces = splitForSpeech(text);
-      // The next piece is prepared while the current one plays.
-      let next = prepare(pieces[0], signal);
-      for (let index = 0; index < pieces.length && next; index += 1) {
-        let audio: VoiceSynthesizeResponse;
-        try {
-          audio = await next;
-        } catch {
+      const making = new AbortController();
+      const stopMaking = () => making.abort();
+      signal.addEventListener("abort", stopMaking, { once: true });
+      let index = 0;
+      try {
+        // The next piece is prepared while the current one plays.
+        for (let next = prepare(pieces[0], making.signal); next; index += 1) {
+          const audio = await next;
           if (signal.aborted) return;
-          await deps.speakWithBrowser(pieces.slice(index).join(" "), signal);
-          return;
-        }
-        if (signal.aborted) return;
-        next = prepare(pieces[index + 1], signal);
-        try {
+          next = prepare(pieces[index + 1], making.signal);
           await deps.play(audio, signal);
           if (signal.aborted) return;
-        } catch {
-          if (signal.aborted) return;
-          // Audio the computer made but the browser can't play: read the rest with the browser's voice instead.
-          await deps.speakWithBrowser(pieces.slice(index).join(" "), signal);
-          return;
         }
+      } catch {
+        if (signal.aborted) return;
+        // Not made, or not playable here: the browser's voice reads the rest, so the next piece isn't needed either.
+        stopMaking();
+        await deps.speakWithBrowser(pieces.slice(index).join(" "), signal);
+      } finally {
+        signal.removeEventListener("abort", stopMaking);
       }
     },
   };

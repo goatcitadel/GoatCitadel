@@ -6,6 +6,8 @@ export type KokoroHelperRequest =
 
 export type KokoroHelperReply =
   | { type: "ready" }
+  /** Kokoro couldn't be loaded, and the helper ends. */
+  | { type: "unusable"; message: string }
   /** One more sentence is done. */
   | { type: "progress"; id: number }
   | { type: "audio"; id: number; wav: Uint8Array }
