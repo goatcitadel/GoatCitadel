@@ -13,8 +13,6 @@ import type {
   DurableRunCreateRequest,
   DurableRunDetail,
   DurableRunRecord,
-  DurableRunHistoryPage,
-  DurableRunHistoryQuery,
   DurableRunTimelineEvent,
   DurableWakeResult,
   MemoryContextPack,
@@ -25,6 +23,8 @@ import type {
 import { getGatewayApiBaseUrl, request } from "./client-core.js";
 import { getGatewayAccessRevision, getGatewayCallerScopeRevision } from "./access-scope.js";
 import { ApiRequestError } from "./http-internal.js";
+
+export { fetchDurableRunHistory } from "./durable-run-history.js";
 
 export type RunTraceAvailabilityState = "available" | "not_available" | "unknown";
 
@@ -201,19 +201,6 @@ export async function fetchDurableRuns(limit = 100): Promise<{ items: DurableRun
   return request<{ items: DurableRunRecord[] }>(`/api/v1/durable/runs?limit=${Math.max(1, Math.min(limit, 500))}`);
 }
 
-export async function fetchDurableRunHistory(
-  query: DurableRunHistoryQuery,
-  options?: { signal?: AbortSignal },
-): Promise<DurableRunHistoryPage> {
-  const params = new URLSearchParams({ workspaceId: query.workspaceId });
-  if (query.limit !== undefined) params.set("limit", String(query.limit));
-  if (query.cursor !== undefined) params.set("cursor", query.cursor);
-  return request<DurableRunHistoryPage>(
-    `/api/v1/durable/runs?${params.toString()}`,
-    options?.signal ? { signal: options.signal, cache: "no-store" } : undefined,
-  );
-}
-
 export async function fetchDurableDeadLetters(limit = 100): Promise<{ items: DurableDeadLetterRecord[] }> {
   return request<{ items: DurableDeadLetterRecord[] }>(
     `/api/v1/durable/dead-letters?limit=${Math.max(1, Math.min(limit, 500))}`,
@@ -307,7 +294,13 @@ export async function controlDurableBackgroundTask(
   const assertCurrent = durableBackgroundTaskScopeFence("POST", path);
   const snapshot = { ...input };
   const body = JSON.stringify(snapshot);
-  const expected = { parentRunId, watcherId, workspaceId: snapshot.workspaceId, sessionId: snapshot.sessionId, action: snapshot.action };
+  const expected = {
+    parentRunId,
+    watcherId,
+    workspaceId: snapshot.workspaceId,
+    sessionId: snapshot.sessionId,
+    action: snapshot.action,
+  };
   // A failed or stale validator load must never send a governed mutation.
   const { parseDurableBackgroundTaskControlResponse } = await import("./durable-background-task-validation.js");
   assertCurrent();
@@ -322,8 +315,15 @@ function durableBackgroundTaskScopeFence(method: "GET" | "POST", path: string, s
   const callerRevision = getGatewayCallerScopeRevision();
   return () => {
     signal?.throwIfAborted();
-    if (installation !== getGatewayApiBaseUrl() || accessRevision !== getGatewayAccessRevision() || callerRevision !== getGatewayCallerScopeRevision()) {
-      throw new ApiRequestError("Gateway access changed while durable background-task validation was pending. Refresh current caller state.", { kind: "protocol", method, path });
+    if (
+      installation !== getGatewayApiBaseUrl() ||
+      accessRevision !== getGatewayAccessRevision() ||
+      callerRevision !== getGatewayCallerScopeRevision()
+    ) {
+      throw new ApiRequestError(
+        "Gateway access changed while durable background-task validation was pending. Refresh current caller state.",
+        { kind: "protocol", method, path },
+      );
     }
   };
 }
