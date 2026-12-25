@@ -200,7 +200,7 @@ function buildWriteAndRunPolicySection(toolset: BaseAgentPromptToolset): string 
     lines.push(`To allow shell commands, ${switchedOffRemedy("shell.exec", held, unreadable)}`);
   } else if (shellDenied) {
     lines.push(
-      "To allow shell commands, the owner turns on Shell commands in Chat in Settings › Safety › Errands and files. It works only in the owner's own chats, not in schedules, helpers or messaging channels, and each command asks first. You cannot propose that change.",
+      "To allow shell commands, the owner turns on Shell commands in Chat in Settings › Safety › Errands and files. It works only in the owner's own chats, not in schedules, helpers or messaging channels, and each command asks first unless the owner chose to remember it. If it is already on there, a broader deny rule still blocks them. You cannot propose that change.",
     );
   }
   return lines.join("\n");

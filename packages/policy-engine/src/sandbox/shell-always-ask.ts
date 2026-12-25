@@ -23,6 +23,10 @@ const INLINE_CODE: ReadonlyArray<{ program: RegExp; short: RegExp; long?: RegExp
   { program: /^php[\d.]*$/u, short: /[rBRE]/u },
 ];
 const PACKAGE_RUNNERS = /^(?:npm|pnpm|npx|pnpx|yarn|bunx)$/u;
+const DIRECT_RUNNERS = /^(?:npx|pnpx|bunx)$/u;
+const RUNNER_COMMANDS = /^(?:exec|x|dlx)$/u;
+/** Longer than anyone reads before approving. It also bounds the word-by-word checks below. */
+const MAX_REMEMBERED_COMMAND_LENGTH = 8_192;
 /** Git commands that delete, send, or run a program the command line or its settings name. */
 const GIT_ALWAYS_ASKS = new Set([
   ...["push", "send-pack", "clean", "restore", "config", "filter-branch", "foreach", "bisect", "difftool", "mergetool"],
@@ -40,7 +44,7 @@ function programName(token: string): string {
 function takesInlineCode(program: string, args: readonly string[]): boolean {
   if (program === "deno") return args.includes("eval");
   if (PACKAGE_RUNNERS.test(program)) {
-    const startsProgram = /^(?:npx|pnpx|bunx)$/u.test(program) || args.some((arg) => /^(?:exec|x|dlx)$/u.test(arg));
+    const startsProgram = DIRECT_RUNNERS.test(program) || args.some((arg) => RUNNER_COMMANDS.test(arg));
     return args.some((arg) => /^--(?:call|shell-mode)(?:=|$)/u.test(arg) || (startsProgram && /^-[a-z]*c/u.test(arg)));
   }
   const rule = INLINE_CODE.find((candidate) => candidate.program.test(program));
@@ -71,12 +75,31 @@ function gitAlwaysAsks(args: readonly string[]): boolean {
   );
 }
 
+/** The program a package runner starts, as in `pnpm exec dd`; `pnpm watch` starts a script, not a program. */
+function runnerProgram(program: string, args: readonly string[]): string | undefined {
+  if (!PACKAGE_RUNNERS.test(program)) return undefined;
+  const start = DIRECT_RUNNERS.test(program) ? 0 : args.findIndex((arg) => RUNNER_COMMANDS.test(arg)) + 1;
+  if (start === 0 && !DIRECT_RUNNERS.test(program)) return undefined;
+  const started = args.slice(start).find((arg) => !arg.startsWith("-"));
+  return started === undefined ? undefined : programName(started);
+}
+
+/** Whether these options make a program delete, send, or start something else. */
+function optionsAlwaysAsk(program: string, args: readonly string[]): boolean {
+  if (program === "git") return gitAlwaysAsks(args);
+  if (program === "find") return args.some((arg) => /^-(?:delete|exec|execdir|ok|okdir)$/u.test(arg));
+  if (program === "robocopy") return args.some((arg) => /^\/(?:mir|purge|mov|move)$/iu.test(arg));
+  if (program === "rsync") return args.some((arg) => /^--(?:del|remove|rsh)|^-[a-z]*e/iu.test(arg));
+  return takesInlineCode(program, args);
+}
+
 /**
  * Commands that ask every time, whatever was remembered: known ways to delete or `git push`, and anything that starts a shell or
  * another program or runs code given on the command line. This decides only whether an approval may be remembered.
  * It is not a sandbox: a script the command runs can still do any of these.
  */
 export function shellCommandAlwaysAsks(command: string): boolean {
+  if (command.length > MAX_REMEMBERED_COMMAND_LENGTH) return true;
   let parsed: ReturnType<typeof parseExecFileCommand>;
   try {
     parsed = parseExecFileCommand(command);
@@ -88,13 +111,9 @@ export function shellCommandAlwaysAsks(command: string): boolean {
   const program = names[0] ?? "";
   // Any word that names a launcher or a deleter counts, so `npx sh x` and `xargs rm` can't hide behind the first word.
   if (names.some((name) => LAUNCHERS.has(name) || DELETERS.has(name))) return true;
-  if (FIRST_WORD_ONLY.has(program)) return true;
+  if (FIRST_WORD_ONLY.has(program) || FIRST_WORD_ONLY.has(runnerProgram(program, args) ?? "")) return true;
   // Code can also arrive as a data: address, as in `node --import data:text/javascript,...`.
   if (args.some((arg) => /(?:^|=)data:/iu.test(arg))) return true;
-  if (program === "git" && gitAlwaysAsks(args)) return true;
-  if (program === "find" && args.some((arg) => /^-(?:delete|exec|execdir|ok|okdir)$/u.test(arg))) return true;
-  if (program === "robocopy" && args.some((arg) => /^\/(?:mir|purge|mov|move)$/iu.test(arg))) return true;
-  if (program === "rsync" && args.some((arg) => /^--(?:del|remove|rsh)|^-[a-z]*e/iu.test(arg))) return true;
-  // An interpreter counts wherever it is named, so `pnpm exec node -e x` asks too.
-  return names.some((name, index) => takesInlineCode(name, args.slice(index)));
+  // A program counts wherever it is named, so `pnpm exec git push` and `pnpm exec node -e x` ask too.
+  return names.some((name, index) => optionsAlwaysAsk(name, args.slice(index)));
 }

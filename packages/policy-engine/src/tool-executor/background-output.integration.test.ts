@@ -55,4 +55,20 @@ describe("shell.background_output", () => {
     await expect(run("shell.background_output", { pid }, "other-chat")).rejects.toThrow(/No background command/);
     await expect(run("shell.background_output", { pid: "x" })).rejects.toThrow(/requires the pid/);
   });
+
+  it("hides a token that crosses the point where long output is cut", async () => {
+    const script = path.join(dir, "long.cjs");
+    // One token every 50 bytes, so a cut falls inside one wherever it is made.
+    await fs.writeFile(script, `console.log("${SECRET} ........\\n".repeat(4000));`);
+    const { pid } = await run("shell.exec_background", { command: `"${process.execPath}" "${script}"` });
+    const output = await vi.waitFor(
+      async () => {
+        const result = await run("shell.background_output", { pid });
+        expect(result).toMatchObject({ running: false, stdoutTruncated: true });
+        return result;
+      },
+      { timeout: 10_000, interval: 50 },
+    );
+    expect(output.stdout).not.toMatch(/ghp_|a1B2/);
+  });
 });

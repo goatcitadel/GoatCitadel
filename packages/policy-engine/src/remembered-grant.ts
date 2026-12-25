@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   canonicalJsonString,
   HEARTBEAT_PERMISSION_PROFILE_ID,
+  redactSecretText,
   rememberBindingFor,
   SCHEDULED_TURN_PERMISSION_PROFILE_ID,
   type ApprovalRememberFacts,
@@ -125,4 +126,12 @@ export function isUnattendedPermissionProfile(profileId: string | undefined): bo
     profileId === HEARTBEAT_PERMISSION_PROFILE_ID ||
     profileId?.startsWith("scheduled-intersection:") === true
   );
+}
+
+/** The words of a shell command an approval may remember, so Settings can later name what the fingerprint covers. */
+export function rememberedCommandFact(request: Pick<ToolAccessEvaluateRequest, "toolName" | "args">) {
+  const { command, cwd } = request.args ?? {};
+  if (request.toolName !== "shell.exec" || typeof command !== "string") return {};
+  const redact = (value: string) => redactSecretText(value, { env: process.env }).value;
+  return { rememberedCommand: { command: redact(command), ...(typeof cwd === "string" ? { cwd: redact(cwd) } : {}) } };
 }

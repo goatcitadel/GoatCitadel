@@ -333,8 +333,23 @@ it.each([
 ])("%s approves and remembers the command once", async (label, scope) => {
   record = rememberableShell() as typeof record;
   api.fetchApproval.mockResolvedValue(record);
-  chatApi.approveChatToolRepeatedly.mockReset().mockResolvedValue({ approval: { ...record, status: "approved" } });
-  await act(async () => renderDirect({ inlineDangerReview: true, onTemporaryGrantResolved: () => undefined }));
+  const grant = {
+    grantId: "grant-a",
+    toolPattern: "shell.exec",
+    decision: "allow",
+    scope,
+    scopeRef: scope === "workspace" ? "workspace-a" : "session-a",
+    ...(scope === "workspace"
+      ? { grantType: "ttl", expiresAt: new Date(Date.now() + 86_400_000).toISOString() }
+      : { grantType: "persistent" }),
+  };
+  chatApi.approveChatToolRepeatedly.mockReset().mockImplementation(async () => {
+    record = { ...record, status: "approved" };
+    api.fetchApproval.mockResolvedValue(record);
+    return { approval: record, grant };
+  });
+  const onTemporaryGrantResolved = vi.fn();
+  await act(async () => renderDirect({ inlineDangerReview: true, onTemporaryGrantResolved }));
   await act(async () => {
     button(label).click();
     button(label).click();
@@ -342,6 +357,8 @@ it.each([
   await settleCode();
   await vi.waitFor(() => expect(chatApi.approveChatToolRepeatedly).toHaveBeenCalledTimes(1));
   expect(JSON.stringify(chatApi.approveChatToolRepeatedly.mock.calls[0])).toContain(`"${scope}"`);
+  await vi.waitFor(() => expect(onTemporaryGrantResolved).toHaveBeenCalledTimes(1));
+  expect(JSON.stringify(onTemporaryGrantResolved.mock.calls[0])).toContain("Approved and remembered");
   expect(api.resolveApproval).not.toHaveBeenCalled();
 });
 it("does not offer to remember a command that changed until it is reviewed again", async () => {

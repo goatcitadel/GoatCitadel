@@ -99,7 +99,12 @@ import {
   type ToolRegistry,
 } from "./tool-registry.js";
 import { matchesAnyToolPattern, matchesToolPattern } from "./tool-patterns.js";
-import { buildApprovalRememberFacts, isRememberedGrant, rememberedGrantApplies } from "./remembered-grant.js";
+import {
+  buildApprovalRememberFacts,
+  isRememberedGrant,
+  rememberedCommandFact,
+  rememberedGrantApplies,
+} from "./remembered-grant.js";
 import {
   readMcpToolPolicyBinding,
   readMcpPolicyTargetFromWrapper,
@@ -1130,7 +1135,7 @@ export class ToolPolicyEngine {
               matchedGrantId: evaluation.matchedGrantId,
               reasonCodes: evaluation.reasonCodes,
               wardEffect: evaluation.wardEffect,
-              ...(rememberFacts ? { rememberFacts } : {}),
+              ...(rememberFacts ? { rememberFacts, ...rememberedCommandFact(request) } : {}),
               ...(evaluation.outsideRootWrite ? { outsideRootWrite: evaluation.outsideRootWrite } : {}),
               // Only from a minted marker; executeApprovedAction re-mints from it (P2-R4a).
               ...ownDeliveryRegistrationFact(options.ownDelivery),

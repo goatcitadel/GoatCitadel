@@ -207,6 +207,20 @@ describe("remember facts", () => {
     };
   }
 
+  it("records the exact command a remembered shell approval covers, with secrets hidden", async () => {
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const { engine, events } = harness([], { allowsOwnerChatShell: async () => true });
+    const args = { command: `pnpm test ${secret}`, cwd: "./workspace" };
+    const result = await engine.invoke({ ...request({ toolName: "shell.exec", args }), args });
+    expect(result.outcome).toBe("approval_required");
+    const registered = events.find((event) => event.eventType === "pending_action_registered")?.payload;
+    expect(registered?.rememberedCommand).toEqual({
+      command: expect.stringMatching(/^pnpm test .*REDACTED/),
+      cwd: "./workspace",
+    });
+    expect(JSON.stringify(registered)).not.toContain(secret);
+  });
+
   it("approval preview records remember facts the caller cannot supply", async () => {
     const args = { url: PAGE, rememberFacts: { floors: [], hosts: ["evil.test"] } };
     const { preview, registered, level } = await raise({ args });

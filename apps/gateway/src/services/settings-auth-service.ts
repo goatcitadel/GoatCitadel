@@ -252,7 +252,7 @@ export async function getSettings(deps: SettingsRuntimeDependencies): Promise<Ru
       allowedByPolicyFile: !(toolPolicy.tools.deny ?? []).some((name) => ["shell.exec", "shell.*", "*"].includes(name)),
       // Rules the Shell commands in Chat setting does not lift: a wildcard deny, or the switched-off tool group.
       blockedByToolRules:
-        projectSwitchedOffToolGroups(toolPolicy).includes("shell_and_code") ||
+        unionSwitchedOffToolGroups(operatorSwitchedOffToolGroups, pluginToolGroupHolds).includes("shell_and_code") ||
         (toolPolicy.tools.deny ?? []).some((name) => ["shell.*", "*"].includes(name)),
       windows: process.platform === "win32",
     },

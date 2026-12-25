@@ -56,6 +56,13 @@ describe("shellCommandAlwaysAsks", () => {
     "rsync -a --delete a/ b/",
     "awk 'BEGIN{x}'",
     "timeout 5 ls",
+    "pnpm exec git push origin main",
+    "npx git push",
+    "uv run git reset --hard",
+    "pnpm exec find . -delete",
+    "pnpm exec rsync -a --delete a/ b/",
+    "pnpm exec dd if=a of=b",
+    "npx --yes timeout 5 ls",
     "",
     'node "unclosed',
   ])("%s", (command) => expect(shellCommandAlwaysAsks(command)).toBe(true));
@@ -72,9 +79,15 @@ describe("shellCommandAlwaysAsks", () => {
     "git log --oneline",
     "node server.js -p 3000",
     "pnpm watch",
+    "pnpm exec git status",
+    "npx vitest watch",
     "pnpm --filter @scope/app test -- -c vitest.config.ts",
     "robocopy a b /E",
     "npx tsc --noEmit",
     "eslint -c eslint.config.js",
   ])("may be remembered: %s", (command) => expect(shellCommandAlwaysAsks(command)).toBe(false));
+
+  it("asks for a command too long to read", () => {
+    expect(shellCommandAlwaysAsks(`echo ${"a ".repeat(5_000)}`)).toBe(true);
+  });
 });
