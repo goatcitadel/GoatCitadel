@@ -119,6 +119,8 @@ export class ChatBackgroundHelpersService {
     const posted = await storage.runImmediateTransaction(async () => {
       // The chat can be archived or deleted at any moment; the next sweep then deals with it.
       if ((await storage.chatSessionMeta.getForUpdate(sessionId))?.lifecycleStatus !== "active") return false;
+      // Undo takes the same lock, so a turn that is still here stays until the findings are saved.
+      if (!(await storage.chatTurnTraces.getByTurnIds([turnId])).has(turnId)) return false;
       // The person's own message goes first; the sweep comes back after its answer.
       if ((await storage.sessionMutationAdmissions.listActive(workspaceId, sessionId)).length > 0) return false;
       if (!(await storage.chatFanoutInvocations.markBackgroundDelivered(invocationId, at))) return false;

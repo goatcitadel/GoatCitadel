@@ -105,6 +105,8 @@ export async function undoChatTurns(
     ]);
     const now = new Date().toISOString();
     const mutation = await deps.storage.runImmediateTransaction(async () => {
+      // Background helpers save their findings under this lock. Whichever comes second sees what the other did.
+      await deps.storage.chatSessionMeta.getForUpdate(sessionId);
       // Claim the observed branch before deleting. The claim rolls back with
       // the deletions if the transaction fails.
       if (!(await deps.storage.chatSessionBranchState.clearIfCurrent(sessionId, activeLeafTurnId))) {

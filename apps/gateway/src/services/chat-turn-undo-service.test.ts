@@ -41,7 +41,10 @@ function createDeps(
       chatMessages: { deleteByMessageIds: deleteMessages },
       chatTurnTraces: { deleteByTurnIds: deleteTraces },
       chatSessionBranchState: { setActiveLeaf, clearIfCurrent: clearBranch },
-      chatSessionMeta: { get: vi.fn(() => ({ lifecycleStatus: "active" })) },
+      chatSessionMeta: {
+        get: vi.fn(() => ({ lifecycleStatus: "active" })),
+        getForUpdate: vi.fn(async () => ({ lifecycleStatus: "active" })),
+      },
     },
     withChatTurnWriteLease: vi.fn(async (_sessionId, _operation, task) => task()),
   } as ChatTurnUndoDependencies;
@@ -102,6 +105,25 @@ describe("chat turn undo service", () => {
     expect(deleteMessages).not.toHaveBeenCalled();
     expect(deleteTraces).not.toHaveBeenCalled();
     expect(deps.publishRealtime).not.toHaveBeenCalled();
+  });
+
+  it("locks the chat before it removes anything, so helper findings cannot be saved in between", async () => {
+    const order: string[] = [];
+    const deps = createDeps({
+      traces: [
+        { turnId: "turn-1", userMessageId: "user-1", status: "completed", toolRuns: [] },
+      ] as unknown as ChatTurnTraceRecord[],
+      activeLeafTurnId: "turn-1",
+      clearBranch: vi.fn(async () => Boolean(order.push("branch"))),
+      deleteMessages: vi.fn(() => order.push("messages")),
+      deleteTraces: vi.fn(() => order.push("turns")),
+    });
+    vi.mocked(deps.storage.chatSessionMeta.getForUpdate).mockImplementation(async () => {
+      order.push("lock");
+      return undefined;
+    });
+    await undoChatTurns(deps, "session-1");
+    expect(order).toEqual(["lock", "branch", "messages", "turns"]);
   });
 
   it("returns an empty result when the session has no active leaf", async () => {

@@ -93,7 +93,7 @@ function createDeps(input: {
       chatMessages: { deleteByMessageIds: deleteMessages },
       chatTurnTraces: { deleteByTurnIds: deleteTraces },
       chatSessionBranchState: { setActiveLeaf: vi.fn(), clearIfCurrent: vi.fn(async () => true) },
-      chatSessionMeta: { get: vi.fn(getSessionMeta) },
+      chatSessionMeta: { get: vi.fn(getSessionMeta), getForUpdate: vi.fn(getSessionMeta) },
     },
     withChatTurnWriteLease: leaseSpy as ChatTurnUndoDependencies["withChatTurnWriteLease"],
   } as ChatTurnUndoDependencies;

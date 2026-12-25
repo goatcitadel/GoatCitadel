@@ -53,6 +53,8 @@ function setup(
     busy: options.busy ?? false,
     parent: options.parent ?? "completed",
     sessionAtPost: { lifecycleStatus: "active" } as { lifecycleStatus: string } | undefined,
+    undone: options.undone ?? false,
+    undoneBeforePost: false,
   };
   const enqueue = vi.fn(async () => undefined);
   const deliver = vi.fn(async (_id: string, at: string) => {
@@ -77,12 +79,16 @@ function setup(
     chatMessages: { upsert: async (message: ChatMessageRecord) => void posted.push(message) },
     chatSessionMeta: {
       get: async () => (options.session === null ? undefined : (options.session ?? { lifecycleStatus: "active" })),
-      getForUpdate: async () => state.sessionAtPost,
+      getForUpdate: async () => {
+        // The lock is granted once an undo that held it has finished.
+        state.undone ||= state.undoneBeforePost;
+        return state.sessionAtPost;
+      },
     },
     chatToolRuns: { listByTurn: async () => options.tools ?? [] },
     chatTurnTraces: {
       get: async () => ({ status: options.trace ?? "running" }),
-      getByTurnIds: async (ids: string[]) => new Map(options.undone ? [] : ids.map((id) => [id, {}])),
+      getByTurnIds: async (ids: string[]) => new Map(state.undone ? [] : ids.map((id) => [id, {}])),
     },
     sessions: { getBySessionId: async () => ({ sessionKey: "key-1" }) },
     transcriptOutbox: { enqueue },
@@ -130,6 +136,19 @@ describe("ChatBackgroundHelpersService delivery", () => {
     state.busy = false;
     await service.sweep();
     expect(posted).toHaveLength(1);
+  });
+
+  it("posts nothing when the turn is undone just before the findings are saved", async () => {
+    const { service, posted, enqueue, state, deliver, publishThreadUpdated } = setup();
+    state.undoneBeforePost = true;
+    await service.settle(ID);
+    expect(posted).toEqual([]);
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(deliver).not.toHaveBeenCalled();
+    await service.sweep();
+    expect(posted).toEqual([]);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(publishThreadUpdated).not.toHaveBeenCalled();
   });
 
   it("waits for the turn that started the helpers", async () => {
