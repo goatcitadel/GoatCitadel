@@ -48,7 +48,7 @@ export const goalTotal = (run: ChatGoalRunRecord) => `${formatCostUsd(run.costUs
 /** What a paused goal says under its title. */
 export function goalPausedDetail(run: ChatGoalRunRecord): string | undefined {
   const why = run.reason === "same_failure" ? run.lastCheck?.output.trim().split(/\r?\n/u).at(-1)?.trim() : run.detail;
-  return [why, moreAllowed(run)].filter(Boolean).join(" ") || undefined;
+  return [why, moreAllowed(run)].filter(Boolean).join("\n") || undefined;
 }
 
 /** "Keep going" allows more only once the limit is reached and no reply is still waiting to be checked. */

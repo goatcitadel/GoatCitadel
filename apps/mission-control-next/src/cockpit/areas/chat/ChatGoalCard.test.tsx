@@ -283,7 +283,7 @@ it.each([
   [
     { reason: "needs_you", detail: "Which database?", costUsd: 3.1, ...LIMITED },
     "Goal paused: it needs something from you",
-    "Which database? Keep going allows another $3.",
+    "Which database?\nKeep going allows another $3.",
   ],
   [{ reason: "needs_you", detail: "Which database?" }, "Goal paused: it needs something from you", "Which database?"],
   [{ reason: "step_stopped" }, "Goal paused: you stopped the reply", ""],

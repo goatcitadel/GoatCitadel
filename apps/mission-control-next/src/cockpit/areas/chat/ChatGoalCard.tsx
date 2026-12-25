@@ -208,7 +208,7 @@ function GoalStatus({
         )}
       </div>
       {run.status === "paused" ? <p className="line-clamp-2 wrap-anywhere">{run.goal}</p> : null}
-      {detail ? <p className="wrap-anywhere">{detail}</p> : null}
+      {detail ? <p className="whitespace-pre-line wrap-anywhere">{detail}</p> : null}
       {done && run.reason !== "check_passed" ? (
         <p>GoatCitadel says it’s done. There was no command to confirm it.</p>
       ) : null}
