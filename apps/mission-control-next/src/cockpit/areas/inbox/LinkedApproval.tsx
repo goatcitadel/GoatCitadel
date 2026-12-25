@@ -113,6 +113,14 @@ export function LinkedApprovalDetail({ approvalId }: { approvalId: string }) {
       </section>
     );
   }
+  const installWide = isInstallWideApproval(approval);
+  // Read by its id alone, so it is known to be waiting; a read scoped to a workspace would only say it is missing.
+  if (approval.status === "pending" && !installWide && !recordWorkspace)
+    return (
+      <p role="status">
+        This approval is still waiting, but its record names no workspace, so it cannot be reviewed or decided here.
+      </p>
+    );
   return (
     <InboxApprovalDetail
       workspaceId={workspaceId}
@@ -124,8 +132,9 @@ export function LinkedApprovalDetail({ approvalId }: { approvalId: string }) {
         title: "Linked approval",
         summary: "Review the current approval",
         createdAt: approval.createdAt,
-        // An approval of no workspace (a skill change) is shown as the Inbox lists it: read and decided without one.
-        source: { workspaceId, approvalId, ...(isInstallWideApproval(approval) ? { installWide: true as const } : {}) },
+        // An approval of no workspace (a skill change, a device access request) is shown as the Inbox lists it: read
+        // and decided without one.
+        source: { workspaceId, approvalId, ...(installWide ? { installWide: true as const } : {}) },
         href,
       }}
     />

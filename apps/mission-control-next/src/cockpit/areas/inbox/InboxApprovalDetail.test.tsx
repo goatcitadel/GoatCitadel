@@ -61,6 +61,7 @@ vi.mock("./InboxApprovalActions", () => ({
     checking?: boolean;
     workspaceId: string | null;
     reviewedInPlace?: boolean;
+    withholdApprove?: boolean;
     onResolved: (message: string) => void;
     onInvalidated: (message?: string) => void;
   }) => {
@@ -391,7 +392,7 @@ describe("Inbox approval detail", () => {
     expect(shown?.getAttribute("role")).toBeNull();
     await act(async () => release());
     await settleUntil(() => !container.textContent?.includes("Loading the current approval"));
-    expect(container.textContent).not.toContain("This approval is no longer waiting.");
+    expect(container.textContent).not.toContain("This approval could not be found from this workspace.");
     expect(container.textContent).toContain(notice);
     expect(document.activeElement?.textContent).toBe(notice);
   });
@@ -420,7 +421,7 @@ describe("Inbox approval detail", () => {
       () =>
         api.fetchApproval.mockResolvedValue({ ...approval, status: "approved", linkage: { workspaceId: "default" } }),
     ],
-  ])("says %s is no longer waiting and offers no decision", async (_label, arrange) => {
+  ])("says what is known about %s and offers no decision", async (_label, arrange) => {
     arrange();
     await act(async () =>
       root.render(
@@ -431,12 +432,16 @@ describe("Inbox approval detail", () => {
     );
     await settleUntil(() =>
       Boolean(
-        container.textContent?.includes(_label === "a decided approval" ? "Decision recorded" : "no longer waiting"),
+        container.textContent?.includes(_label === "a decided approval" ? "Decision recorded" : "could not be found"),
       ),
     );
     expect(container.textContent).toContain(
-      _label === "a decided approval" ? "Decision recorded: Approved" : "This approval is no longer waiting.",
+      _label === "a decided approval"
+        ? "Decision recorded: Approved"
+        : "This approval could not be found from this workspace.",
     );
+    // A missing read does not say whether the approval still waits elsewhere.
+    expect(container.textContent).not.toContain("no longer waiting");
     expect(container.textContent).not.toContain("Decision controls");
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
@@ -734,7 +739,9 @@ describe("Inbox approval detail for approvals of no workspace", () => {
       ),
     );
   const lastActions = () =>
-    actions.props.mock.lastCall?.[0] as { workspaceId: string | null; reviewedInPlace?: boolean } | undefined;
+    actions.props.mock.lastCall?.[0] as
+      | { workspaceId: string | null; reviewedInPlace?: boolean; withholdApprove?: boolean }
+      | undefined;
 
   it("reads an install-wide approval without a workspace and decides it in place", async () => {
     api.fetchApproval.mockResolvedValue(skillChange);
@@ -752,8 +759,10 @@ describe("Inbox approval detail for approvals of no workspace", () => {
   it("treats an install-wide read that returns another workspace's approval as not available", async () => {
     api.fetchApproval.mockResolvedValue({ ...skillChange, linkage: { workspaceId: "workspace-b" } });
     await renderItem(installWideItem);
-    await settleUntil(() => Boolean(container.textContent?.includes("no longer waiting")));
-    expect(container.textContent).toContain("This approval is no longer waiting.");
+    await settleUntil(() => Boolean(container.textContent?.includes("could not be found")));
+    expect(container.textContent).toContain("This approval could not be found from this workspace.");
+    // The record is still pending in its own workspace.
+    expect(container.textContent).not.toContain("no longer waiting");
     expect(container.textContent).not.toContain("Decision controls");
     expect(actions.props).not.toHaveBeenCalled();
   });
@@ -764,11 +773,16 @@ describe("Inbox approval detail for approvals of no workspace", () => {
       approvalId: "skill-a",
       kind: "auth.device_access",
       riskLevel: "danger",
+      preview: { title: "Allow new device access", deviceLabel: "Pixel 8", deviceType: "mobile" },
+      // As the Gateway stores it: a wait run and request ids, and no workspace.
+      linkage: { correlationId: "corr-1", traceId: "trace-1", durableRunId: "run-1" },
     });
     await renderItem(installWideItem);
     await settleUntil(() => Boolean(container.textContent?.includes("Decision controls")));
+    expect(container.textContent).toContain("Decision controls");
     expect(lastActions()?.workspaceId).toBeNull();
     expect(lastActions()?.reviewedInPlace).toBe(false);
+    expect(lastActions()?.withholdApprove).toBe(false);
   });
 
   it("reads a linked approval in its workspace and keeps its review step", async () => {

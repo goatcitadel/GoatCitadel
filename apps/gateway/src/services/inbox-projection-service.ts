@@ -7,7 +7,11 @@ import type {
   OperatorInboxResponse,
   OperatorInboxSourceCoverage,
 } from "@goatcitadel/contracts";
-import { capabilitySkillReactivationSummary, isInstallWideApproval } from "@goatcitadel/contracts";
+import {
+  capabilitySkillReactivationSummary,
+  DEVICE_ACCESS_APPROVAL_KIND,
+  isInstallWideApproval,
+} from "@goatcitadel/contracts";
 import { codeRunSummary, shellCommandSummary } from "./inbox-preview-text.js";
 import { redactUrlForError } from "@goatcitadel/policy-engine";
 import { redactLocalHomePaths } from "./user-facing-failure-text.js";
@@ -119,6 +123,31 @@ function skillLifecycleApproval(
   return {
     ...(title ? { title: bounded(title) } : {}),
     summary: changedSkill ? bounded(capabilitySkillReactivationSummary(changedSkill)) : "Applies to every workspace.",
+  };
+}
+
+/** A device type in words. A device that gave none, or an unknown one, is named without it. */
+const DEVICE_TYPE_WORDS: ReadonlyMap<string, string> = new Map([
+  ["mobile", "phone"],
+  ["tablet", "tablet"],
+  ["desktop", "desktop"],
+  ["browser", "browser"],
+]);
+
+/** A device access request reads as who is asking: the name the device gave, in quotes, with its type and platform. */
+function deviceAccessApproval(
+  kind: string,
+  preview: Record<string, unknown>,
+): { title: string; summary: string } | undefined {
+  if (kind !== DEVICE_ACCESS_APPROVAL_KIND) return undefined;
+  const text = (value: unknown) => (typeof value === "string" && value.trim() ? bounded(value, 80) : undefined);
+  const label = text(preview.deviceLabel);
+  const type = typeof preview.deviceType === "string" ? DEVICE_TYPE_WORDS.get(preview.deviceType) : undefined;
+  const details = [type, text(preview.platform)].filter((part) => part !== undefined).join(", ");
+  const device = `${label ? `“${label}”` : "A device"}${details ? ` (${details})` : ""}`;
+  return {
+    title: "Allow new device access",
+    summary: `${device} is asking to connect. Applies to every workspace.`,
   };
 }
 
@@ -292,7 +321,8 @@ export class InboxProjectionService {
     };
 
     await collect("approvals", ["needs_decision"], async () => {
-      // Approvals that belong to no workspace (a skill switch change) are listed in every workspace's Inbox.
+      // Approvals that belong to no workspace (a skill switch change, a device access request) are listed in every
+      // workspace's Inbox.
       const page = await this.deps.storage.approvals.listPage({
         status: "pending",
         limit: SOURCE_LIMIT,
@@ -303,16 +333,22 @@ export class InboxProjectionService {
         partial: Boolean(page.nextCursor),
         items: page.items.map((approval): OperatorInboxItem => {
           const plan = changePlanApproval(approval.kind, approval.payload, approval.preview);
-          const skill = skillLifecycleApproval(approval.kind, approval.preview);
+          const installWide =
+            skillLifecycleApproval(approval.kind, approval.preview) ??
+            deviceAccessApproval(approval.kind, approval.preview);
           const target = approvalTargetSummary(approval.preview, approval.kind);
           return {
             id: `approval:${approval.approvalId}`,
             kind: "approval",
             group: "needs_decision",
             title:
-              plan?.title ?? skill?.title ?? `Review ${approvalKindWords(approval.linkage?.toolName ?? approval.kind)}`,
-            summary: plan?.summary ?? skill?.summary ?? target.summary,
-            ...(!plan?.summary && !skill?.summary && target.namesCommand ? { summaryNamesCommand: true as const } : {}),
+              plan?.title ??
+              installWide?.title ??
+              `Review ${approvalKindWords(approval.linkage?.toolName ?? approval.kind)}`,
+            summary: plan?.summary ?? installWide?.summary ?? target.summary,
+            ...(!plan?.summary && !installWide?.summary && target.namesCommand
+              ? { summaryNamesCommand: true as const }
+              : {}),
             createdAt: approval.createdAt,
             expiresAt: approval.expiresAt,
             riskLevel: approval.riskLevel,

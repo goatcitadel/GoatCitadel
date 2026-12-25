@@ -1237,6 +1237,24 @@ describe("ApprovalRepository.listPage install-wide", () => {
     assert.deepEqual(pendingPage(repo, "workspace-a", false), [a2, a1]);
   });
 
+  it("keeps a device access request whose linkage names no workspace in every workspace page", () => {
+    created = 0;
+    const { db, repo } = createInMemoryHarness();
+    const device = repo.create({
+      kind: "auth.device_access",
+      riskLevel: "danger",
+      payload: { deviceLabel: "Pixel 8" },
+      preview: { title: "Allow new device access", deviceLabel: "Pixel 8" },
+      linkage: { correlationId: "corr-1", traceId: "trace-1", durableRunId: "run-1" },
+    });
+    stampCreationOrder(db, device.approvalId);
+    linkedApproval(repo, db, { correlationId: "corr-2", traceId: "trace-2", durableRunId: "run-2" });
+
+    assert.deepEqual(pendingPage(repo, "workspace-a", true), [device.approvalId]);
+    assert.deepEqual(pendingPage(repo, "workspace-b", true), [device.approvalId]);
+    assert.deepEqual(pendingPage(repo, "workspace-a"), []);
+  });
+
   it("treats a row with legacy payload linkage as linked, not install-wide", () => {
     created = 0;
     const { db, repo } = createInMemoryHarness();
