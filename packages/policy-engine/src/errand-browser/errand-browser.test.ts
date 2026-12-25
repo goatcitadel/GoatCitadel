@@ -555,6 +555,27 @@ describe("errand browser launcher", () => {
     }
   });
 
+  it("starts Chromium on Linux with the font variable it would otherwise add while starting", async () => {
+    const realPlatform = process.platform;
+    const launchPersistentContext = vi.fn().mockRejectedValue(new Error("stop here"));
+    const loading = vi
+      .spyOn(playwrightRuntime, "loadPlaywright")
+      .mockResolvedValueOnce({ chromium: { launch: vi.fn(), launchPersistentContext } } as never);
+    Object.defineProperty(process, "platform", { value: "linux" });
+    try {
+      await expect(
+        launchErrandBrowser({ profileDir: makeProfileDir(), headless: true, networkAllowlist: ["127.0.0.1"] }),
+      ).rejects.toMatchObject({ code: "launch_failed" });
+      expect(launchPersistentContext).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({ env: expect.objectContaining({ FC_FONTATIONS: expect.any(String) }) }),
+      );
+    } finally {
+      Object.defineProperty(process, "platform", { value: realPlatform });
+      loading.mockRestore();
+    }
+  });
+
   it("classifies a failed Playwright import as a browser launch error", async () => {
     const loaderFailure = new Error("Playwright fixture failed");
     const loading = vi.spyOn(playwrightRuntime, "loadPlaywright").mockRejectedValueOnce(loaderFailure);

@@ -1,3 +1,5 @@
+import { playWindowsNotificationAudio } from "./windows-notification-audio.js";
+
 export type OperatorAttentionSoundCue =
   | "blocked"
   | "connected"
@@ -88,7 +90,7 @@ export async function playOperatorAttentionSound(
     return false;
   }
 
-  if (await playSoundAsset(cue, mode)) {
+  if (playWindowsNotificationAudio(cue) || (await playSoundAsset(cue, mode))) {
     return true;
   }
   return playSynthFallback(cue, mode);
@@ -126,10 +128,11 @@ async function playSynthFallback(cue: OperatorAttentionSoundCue, mode: OperatorA
     if (context.state === "suspended" && !(await resumeSynthContext(context))) {
       return false;
     }
-    const volume = mode === "normal" ? 0.09 : 0.045;
+    const volume = mode === "normal" ? 0.08 : 0.04;
     const now = context.currentTime;
-    for (const note of SOUND_PATTERNS[cue]) {
-      playNote(context, now + note.startMs / 1000, note.frequency, note.durationMs / 1000, volume);
+    for (const [index, note] of SOUND_PATTERNS[cue].entries()) {
+      // Let successive pulses recede, including on critical alerts.
+      playNote(context, now + note.startMs / 1000, note.frequency, note.durationMs / 1000, volume * 0.88 ** index);
     }
     window.setTimeout(() => void closeSynthContext(context), SYNTH_PLAYBACK_WINDOW_MS);
     contextToRelease = undefined;
@@ -195,9 +198,11 @@ function playNote(
   const gain = context.createGain();
   oscillator.type = "sine";
   oscillator.frequency.setValueAtTime(frequency, startTime);
-  gain.gain.setValueAtTime(0.0001, startTime);
-  gain.gain.exponentialRampToValueAtTime(volume, startTime + 0.015);
-  gain.gain.exponentialRampToValueAtTime(0.0001, startTime + durationSeconds);
+  // A gradual attack avoids a sharp ping when a WAV is unavailable.
+  gain.gain.setValueAtTime(0, startTime);
+  gain.gain.linearRampToValueAtTime(volume, startTime + 0.02);
+  gain.gain.exponentialRampToValueAtTime(volume * 0.02, startTime + durationSeconds);
+  gain.gain.linearRampToValueAtTime(0, startTime + durationSeconds + 0.02);
   oscillator.connect(gain);
   gain.connect(context.destination);
   oscillator.start(startTime);

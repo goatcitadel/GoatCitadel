@@ -12,6 +12,10 @@ on:
 permissions:
   contents: read
 
+# Chromium adds this while it starts, which can crash it (signal 11) on Ubuntu 24.04. Already set, nothing changes.
+env:
+  FC_FONTATIONS: "1"
+
 # The lane used to run as one serial job that outgrew its 45-minute budget and was
 # killed mid-run. Its work is now spread across jobs that run at the same time: the
 # non-test checks, the three test slices, and the real-Postgres lanes all finish
