@@ -7,6 +7,7 @@ import { installBrowserRequestGuards, buildPlaywrightContextOptions } from "../b
 import { startBrowserEgressProxy, type BrowserEgressProxy } from "../browser-egress-proxy.js";
 import {
   BROWSER_CHROMIUM_SECURITY_ARGS,
+  chromiumLaunchEnvironment,
   isMissingPlaywrightBrowserError,
   loadPlaywright,
 } from "../playwright-runtime.js";
@@ -159,6 +160,7 @@ export async function launchErrandBrowser(options: ErrandBrowserLaunchOptions): 
       viewport: { ...VIEWPORT },
       deviceScaleFactor: 1,
       args: [...BROWSER_CHROMIUM_SECURITY_ARGS],
+      ...chromiumLaunchEnvironment(),
       proxy,
       serviceWorkers,
     });

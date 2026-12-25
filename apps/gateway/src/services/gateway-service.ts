@@ -3145,11 +3145,12 @@ export class GatewayService {
       recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
     });
     this.memoryMaintenanceService = new MemoryMaintenanceService(serviceCtx, {
-      createDurableRun: (input, options) =>
-        options?.deferRealtime
-          ? this.durableRunService.createDurableRun(input, { publishRealtime: false })
-          : this.createDurableRun(input),
+      createDurableRun: (input) => this.durableRunService.createDurableRun(input, { publishRealtime: false }),
       getDurableRun: (runId) => this.getDurableRun(runId),
+      publishDurableRunCreated: async (run, workspaceId) => {
+        await this.durableRunService.publishCreatedRun(run, workspaceId);
+        this.durableRunService.requestRunProcessing(run.runId);
+      },
     });
     const chatPostCommitEffectAuthority: ChatPostCommitEffectAuthorityPort = {
       predispatch: async ({ authority, parentRunId, postCommitGenerationId, effect }) => {
