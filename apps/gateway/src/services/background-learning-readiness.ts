@@ -231,10 +231,10 @@ export class BackgroundLearningReadinessRuntime {
           // The chat's own limit does not come back with the allowance, so it is checked first.
           if (tokens + 6400 > cap.sessionTokenHardCap) return { ready: false, reasonCode: "budget_exhausted" };
           if (
-            price.reservedCostUsd > 0 &&
-            automatic.spentUsd + automatic.reservedUsd + price.reservedCostUsd > automatic.limitUsd
+            price.allowanceUsd > 0 &&
+            automatic.spentUsd + automatic.reservedUsd + price.allowanceUsd > automatic.limitUsd
           ) {
-            const neverFits = price.reservedCostUsd > automatic.limitUsd;
+            const neverFits = price.allowanceUsd > automatic.limitUsd;
             return { ready: false, reasonCode: neverFits ? "budget_exhausted" : ALLOWANCE_USED_TODAY };
           }
           const spent = days.reduce((total, day) => total + day.costUsd, 0);

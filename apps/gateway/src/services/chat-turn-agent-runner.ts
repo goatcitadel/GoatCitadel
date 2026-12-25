@@ -230,6 +230,7 @@ import {
   isPromptLabHarnessContent,
   looksLikeRepoGroundedInspectionPrompt,
 } from "./prompt-pack-harness-normalization.js";
+import { mayReferToPastConversation } from "./chat-past-conversation-cue.js";
 import { resolveChatReasoningEffort, resolvePromptLabReasoningEffort } from "./chat-reasoning-controls.js";
 import {
   CODE_MODE_ONLY_TOOL_NAMES,
@@ -7467,7 +7468,8 @@ export class ChatTurnAgentRunner {
       catalog.map((tool) => tool.toolName),
     );
     const memoryLookupIntent = detectMemoryLookupIntent(input.content) || detectMemoryToolsOnlyPrompt(input.content);
-    const conversationRecallIntent = detectConversationRecallIntent(input.content);
+    const conversationRecallIntent =
+      detectConversationRecallIntent(input.content) || mayReferToPastConversation(input.content);
     const memoryPersistenceIntent = detectMemoryPersistenceIntent(input.content);
     const webLookupIntent = intents.webLookup || [...explicitToolMentions].some((toolName) => isWebToolName(toolName));
     const promptLabHasExplicitToolFamily =

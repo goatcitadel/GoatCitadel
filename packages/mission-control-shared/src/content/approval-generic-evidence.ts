@@ -26,6 +26,14 @@ export interface ApprovalEvidenceModel {
   supporting: string[];
 }
 
+/** The text of a file change or web post, which shows even when it is one line. */
+const CONTENT_OPERATION_LABELS: Readonly<Record<string, string>> = {
+  newContent: "New content",
+  textToReplace: "Text to replace",
+  replacementText: "Replacement text",
+  requestBody: "Request body",
+};
+
 const PURPOSE_SPECIFIC_KINDS = new Set([
   "external_source.knowledge_snapshot",
   "communications.mail.send",
@@ -285,6 +293,15 @@ function collectApprovalEvidence(
             collector.changes,
             collector.seenBlocks,
             key === "content" ? "Widget content" : "Image prompt",
+            value,
+            collector.exact,
+            true,
+          );
+        } else if (record.reviewKind === "content.operation" && CONTENT_OPERATION_LABELS[key]) {
+          pushEvidenceBlock(
+            collector.changes,
+            collector.seenBlocks,
+            CONTENT_OPERATION_LABELS[key],
             value,
             collector.exact,
             true,

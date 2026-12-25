@@ -1822,6 +1822,11 @@ function normalizeTelegramInlineKeyboard(value: unknown): Record<string, unknown
   return buttons.length > 0 ? { inline_keyboard: [buttons] } : undefined;
 }
 
+/** Telegram refuses the whole message (a 400) when its Markdown or HTML is unbalanced, so nothing was delivered. */
+function isTelegramFormatRefusal(response: Response, body: Record<string, unknown>): boolean {
+  return response.status === 400 && /can't parse entities/i.test(asString(body.description) ?? "");
+}
+
 async function telegramSendText(
   config: Record<string, unknown>,
   allowlist: string[],
@@ -1832,6 +1837,7 @@ async function telegramSendText(
   replyMarkup?: Record<string, unknown>,
   grantAllowlist?: string[],
 ): Promise<string> {
+  const parseMode = asString(config.parseMode) ?? undefined;
   const res = await fetchAllowlisted(
     `https://api.telegram.org/bot${token}/sendMessage`,
     {
@@ -1840,7 +1846,7 @@ async function telegramSendText(
       body: JSON.stringify({
         chat_id: chatId,
         text: message,
-        parse_mode: asString(config.parseMode) ?? undefined,
+        parse_mode: parseMode,
         reply_parameters: replyToMessageId ? { message_id: replyToMessageId } : undefined,
         reply_markup: replyMarkup,
       }),
@@ -1851,6 +1857,19 @@ async function telegramSendText(
   );
   const bodyText = await res.response.text();
   const body = parseJsonRecord(bodyText);
+  if (parseMode && isTelegramFormatRefusal(res.response, body)) {
+    const plainConfig = { ...config, parseMode: undefined };
+    return telegramSendText(
+      plainConfig,
+      allowlist,
+      token,
+      chatId,
+      message,
+      replyToMessageId,
+      replyMarkup,
+      grantAllowlist,
+    );
+  }
   if (!res.response.ok || body.ok === false) {
     if (!res.response.ok) {
       throwChannelProviderFailure("telegram.send", res.response, asString(body.description));
@@ -1932,6 +1951,21 @@ async function telegramSendAttachment(
   );
   const bodyText = await res.response.text();
   const payload = parseJsonRecord(bodyText);
+  if (parseMode && isTelegramFormatRefusal(res.response, payload)) {
+    const plainConfig = { ...config, parseMode: undefined };
+    return telegramSendAttachment(
+      plainConfig,
+      allowlist,
+      token,
+      chatId,
+      attachment,
+      index,
+      caption,
+      replyToMessageId,
+      grantAllowlist,
+      replyMarkup,
+    );
+  }
   if (!res.response.ok || payload.ok === false) {
     if (!res.response.ok) {
       throwChannelProviderFailure("telegram.send", res.response, asString(payload.description));
