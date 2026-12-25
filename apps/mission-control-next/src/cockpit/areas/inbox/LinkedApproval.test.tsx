@@ -119,6 +119,44 @@ it("opens a linked install-wide approval as an install-wide item", async () => {
     expect(options).not.toHaveProperty("workspaceId");
   }
 });
+it("opens a linked device access request, whose linkage names no workspace, as an install-wide item", async () => {
+  detail.real = true;
+  api.read.mockImplementation(async (_id: string, options?: { workspaceId?: string }) => {
+    if (options?.workspaceId) throw new Error("A read scoped to a workspace does not find this approval.");
+    return {
+      approvalId: "a/1",
+      kind: "auth.device_access",
+      riskLevel: "danger",
+      status: "pending",
+      payload: {},
+      preview: { title: "Allow new device access", deviceLabel: "Pixel 8", deviceType: "mobile" },
+      linkage: { correlationId: "corr-1", traceId: "trace-1", durableRunId: "run-1" },
+      createdAt: "2026-12-24T10:00:00Z",
+      explanationStatus: "not_requested",
+    };
+  });
+  await render();
+  await vi.waitFor(() => expect(host.textContent).toContain("Decision controls"));
+  expect(host.textContent).not.toContain("no longer waiting");
+});
+it("says a pending approval that names no workspace is still waiting and offers no decision", async () => {
+  detail.real = true;
+  api.read.mockResolvedValue({
+    approvalId: "a/1",
+    kind: "fs.write",
+    riskLevel: "caution",
+    status: "pending",
+    payload: {},
+    preview: { path: "notes/loose.md" },
+    linkage: { durableRunId: "run-1" },
+    createdAt: "2026-12-24T10:00:00Z",
+    explanationStatus: "not_requested",
+  });
+  await render();
+  await vi.waitFor(() => expect(host.textContent).toContain("This approval is still waiting"));
+  expect(host.textContent).not.toContain("no longer waiting");
+  expect(host.textContent).not.toContain("Decision controls");
+});
 it("opens specialist decisions in the native owner without rewriting its source URL", async () => {
   api.read.mockResolvedValue({
     approvalId: "a/1",

@@ -346,6 +346,14 @@ describe.skipIf(!url)("Inbox projection approvals on isolated real PostgreSQL", 
       preview: { toolName: "fs.write", path: "notes/loose.md" },
       linkage: { toolName: "fs.write" },
     });
+    // A device access request is install-wide, although its wait run and request ids give it a linkage.
+    const device = await storage.approvals.create({
+      kind: "auth.device_access",
+      riskLevel: "danger",
+      payload: { deviceLabel: "Pixel 8", deviceType: "mobile" },
+      preview: { title: "Allow new device access", deviceLabel: "Pixel 8", deviceType: "mobile" },
+      linkage: { correlationId: "corr-1", traceId: "trace-1", durableRunId: "run-1" },
+    });
     const service = new InboxProjectionService(projectionDependencies(storage));
 
     const approvalItems = async (workspaceId: string) =>
@@ -353,8 +361,12 @@ describe.skipIf(!url)("Inbox projection approvals on isolated real PostgreSQL", 
     const inboxA = await approvalItems("workspace-a");
     const inboxB = await approvalItems("workspace-b");
 
-    expect(inboxA.map((item) => item.source.approvalId).sort()).toEqual([linkedA.approvalId, skill.approvalId].sort());
-    expect(inboxB.map((item) => item.source.approvalId).sort()).toEqual([linkedB.approvalId, skill.approvalId].sort());
+    expect(inboxA.map((item) => item.source.approvalId).sort()).toEqual(
+      [linkedA.approvalId, skill.approvalId, device.approvalId].sort(),
+    );
+    expect(inboxB.map((item) => item.source.approvalId).sort()).toEqual(
+      [linkedB.approvalId, skill.approvalId, device.approvalId].sort(),
+    );
     for (const [workspaceId, inbox] of [
       ["workspace-a", inboxA],
       ["workspace-b", inboxB],
@@ -365,7 +377,9 @@ describe.skipIf(!url)("Inbox projection approvals on isolated real PostgreSQL", 
         summary: "Applies to every workspace.",
         source: { workspaceId, installWide: true },
       });
-      const linkedItem = inbox.find((item) => item.source.approvalId !== skill.approvalId);
+      const deviceItem = inbox.find((item) => item.source.approvalId === device.approvalId);
+      expect(deviceItem?.source).toMatchObject({ workspaceId, installWide: true });
+      const linkedItem = inbox.find((item) => item !== skillItem && item !== deviceItem);
       expect(linkedItem?.source).not.toHaveProperty("installWide");
       expect(inbox.map((item) => item.source.approvalId)).not.toContain(toolOnly.approvalId);
     }

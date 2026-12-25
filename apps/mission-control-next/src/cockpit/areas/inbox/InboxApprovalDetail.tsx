@@ -190,7 +190,8 @@ export function InboxApprovalDetail({
       ) : null}
       {recordAnswered(view) && !approval && !settled && !decisionNotice ? (
         <p className="text-fg-muted">
-          This approval is no longer waiting. Its record is not available in this workspace.
+          This approval could not be found from this workspace. It may have been removed, or it may belong to another
+          workspace.
         </p>
       ) : null}
       {approval ? (

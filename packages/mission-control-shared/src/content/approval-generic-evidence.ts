@@ -35,6 +35,7 @@ const CONTENT_OPERATION_LABELS: Readonly<Record<string, string>> = {
 };
 
 const PURPOSE_SPECIFIC_KINDS = new Set([
+  "auth.device_access",
   "external_source.knowledge_snapshot",
   "communications.mail.send",
   "change.request",

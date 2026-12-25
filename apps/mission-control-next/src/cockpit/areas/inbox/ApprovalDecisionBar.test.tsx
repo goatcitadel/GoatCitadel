@@ -101,6 +101,43 @@ it("reviews two planned Chat actions with one Approve once control", async () =>
   await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledTimes(1));
 });
 
+it("reviews a device access request with its device, address and expiry before the danger step", async () => {
+  const record: ApprovalRequest = {
+    ...approval,
+    kind: "auth.device_access",
+    preview: {
+      title: "Allow new device access",
+      requestId: "request-1",
+      deviceLabel: "Pixel 8",
+      deviceType: "mobile",
+      platform: "Android",
+      requestedIp: "127.0.0.1",
+    },
+    linkage: { correlationId: "corr-1", traceId: "trace-1", durableRunId: "run-1" },
+    expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+  };
+  api.fetchApproval.mockResolvedValue(record);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ApprovalDecisionBar approval={record} workspaceId={null} onResolved={vi.fn()} onInvalidated={vi.fn()} />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(container.textContent).toContain("Device name: Pixel 8"));
+  expect(container.textContent).toContain("Action: Allow a device to connect");
+  expect(container.textContent).toContain("Device type: Phone");
+  expect(container.textContent).toContain("Platform: Android");
+  expect(container.textContent).toContain("Connection seen from: This computer (127.0.0.1).");
+  expect(container.textContent).toContain("Scope: Every workspace on this install.");
+  expect(container.textContent).not.toContain("No expiry set");
+  // Approve is offered, behind the danger review step, and nothing is sent until that review is confirmed.
+  expect(button("Approve once")).toBeUndefined();
+  await act(async () => button("Review danger approval").click());
+  expect(document.body.querySelector("[role=dialog]")).not.toBeNull();
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
+
 it("denies in one neutral click, because denying is the safe choice", async () => {
   await act(async () =>
     root.render(

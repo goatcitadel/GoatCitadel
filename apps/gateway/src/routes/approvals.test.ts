@@ -648,6 +648,41 @@ describe("approvals routes", () => {
     expect(createApproval).toHaveBeenCalledTimes(expectedStatus === 201 ? 1 : 0);
   });
 
+  it.each(["none", "token"])(
+    "refuses a device access approval made outside a device's own request (%s)",
+    async (source) => {
+      // It would have no device request behind it, so no Inbox decision could ever settle it.
+      vi.stubEnv("GOATCITADEL_REMOTE_APPROVAL_CREATE_TOKEN", "remote-create-token");
+      const createApproval = vi.fn();
+      const built = buildApp({ createApproval });
+      app = built.app;
+      installCompanionIdentity(app);
+      await app.register(approvalsRoutes);
+
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/approvals",
+        headers: {
+          "idempotency-key": "device-kind-ingress-" + source,
+          "x-auth-source": source,
+          ...(source === "none" ? { "x-goatcitadel-approval-create-token": "remote-create-token" } : {}),
+        },
+        payload: {
+          kind: "auth.device_access",
+          riskLevel: "danger",
+          payload: {},
+          preview: { deviceLabel: "Pixel 8" },
+          sourceConnectorId: "fixture-connector",
+          sourceTraceId: "fixture-trace",
+        },
+      });
+
+      expect(response.statusCode).toBe(400);
+      expect(response.json().error).toContain("the device itself");
+      expect(createApproval).not.toHaveBeenCalled();
+    },
+  );
+
   it("rejects remote approval creation with a bad scoped token", async () => {
     vi.stubEnv("GOATCITADEL_REMOTE_APPROVAL_CREATE_TOKEN", "remote-create-token");
     const createApproval = vi.fn();

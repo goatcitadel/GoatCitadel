@@ -44,8 +44,8 @@ export interface OperatorInboxItem {
     deadLetterId?: string;
     approvalId?: string;
     /**
-     * The approval belongs to no workspace (install-wide, such as a skill switch change). Every workspace's Inbox
-     * lists it, `workspaceId` is then the Inbox it is listed in, and its record is read without a workspace.
+     * The approval belongs to no workspace (install-wide, such as a skill switch change or a device access
+     * request). Every workspace's Inbox lists it, `workspaceId` is then the Inbox it is listed in, and its record is read without a workspace.
      * Present only on approval items whose approval `isInstallWideApproval`.
      */
     installWide?: true;

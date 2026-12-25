@@ -168,6 +168,13 @@ export const approvalsRoutes: FastifyPluginAsync = async (fastify) => {
         return reply.code(403).send({ error: "Scoped approval creation cannot create Citadel Ward push approvals." });
       }
 
+      // Without the device's own request behind it, no decision could settle it and it would stay in every Inbox.
+      if (parsed.data.kind === DEVICE_ACCESS_APPROVAL_KIND) {
+        return reply.code(400).send({
+          error: "Device access must be requested by the device itself, through POST /api/v1/auth/device-requests.",
+        });
+      }
+
       const { sourceConnectorId, sourceTraceId, ...approvalInput } = parsed.data;
       const linkage = {
         ...(approvalInput.linkage ?? {}),

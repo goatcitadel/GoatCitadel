@@ -1,4 +1,5 @@
 import {
+  DEVICE_ACCESS_APPROVAL_KIND,
   redactStructuredSecrets,
   type ApprovalExplanation,
   type ApprovalRequest,
@@ -30,6 +31,11 @@ export class ApprovalExplainerService {
 
   public shouldExplain(approval: ApprovalRequest): boolean {
     if (!this.config.enabled || this.config.mode !== "async") {
+      return false;
+    }
+    // The device chose its own name, and behind a proxy the address is this computer's: a model would repeat both as
+    // fact above the decision. The review states them itself, with what is not checked.
+    if (approval.kind === DEVICE_ACCESS_APPROVAL_KIND) {
       return false;
     }
     if (approval.explanationStatus === "pending" || approval.explanationStatus === "completed") {
