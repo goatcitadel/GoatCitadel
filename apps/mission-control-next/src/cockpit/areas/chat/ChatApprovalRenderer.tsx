@@ -5,6 +5,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -13,7 +14,6 @@ import {
   type ComponentProps,
 } from "react";
 import type { ApprovalRequest } from "@goatcitadel/contracts";
-import { ShieldAlert } from "lucide-react";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import {
   getGatewayAccessRevision,
@@ -24,10 +24,14 @@ import {
 import { readCockpitHistory, subscribeCockpitHistory } from "../../app/cockpit-history";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { ApprovalDecisionHelp } from "../inbox/ApprovalDecisionHelp";
-import { hasExpired, useMinuteClock } from "../inbox/use-minute-clock";
 import { ChatApprovalPausedFieldset } from "./ChatApprovalPausedFieldset";
 import { importChatApprovalRendererBody, importChatApprovalSettlement } from "./load-chat-approval-renderer";
+import {
+  fitsShellApprovalCard,
+  ShellApprovalCard,
+  showsShellFolder,
+  type ShellApprovalChoice,
+} from "./ShellApprovalCard";
 
 type DecisionCode = Awaited<ReturnType<typeof importChatApprovalRendererBody>>;
 type SettlementCode = Awaited<ReturnType<typeof importChatApprovalSettlement>>;
@@ -35,7 +39,10 @@ type RendererCode = ({ kind: "decision" } & DecisionCode) | ({ kind: "settlement
 type RendererKind = RendererCode["kind"];
 type DecisionProps = ComponentProps<DecisionCode["ApprovalDecisionBar"]>;
 type DecisionIntent = NonNullable<DecisionProps["deferredIntent"]>;
-type ChatApprovalRendererProps = Omit<DecisionProps, "approval" | "workspaceId" | "deferredIntent"> & {
+type ChatApprovalRendererProps = Omit<
+  DecisionProps,
+  "approval" | "workspaceId" | "deferredIntent" | "dangerReviewShown"
+> & {
   /** Chat reads and decides its approvals in the conversation's workspace. */
   workspaceId: string;
   approvalId: string;
@@ -101,6 +108,17 @@ function loadRendererCode(kind: RendererKind) {
   }));
 }
 
+/** Everything on the record except its background explanations, which can arrive without changing what is decided. */
+function approvalDecisionKey(record: ApprovalRequest | undefined): string {
+  return JSON.stringify({
+    ...record,
+    explanationStatus: undefined,
+    explanation: undefined,
+    explanationError: undefined,
+    shellExplanations: undefined,
+  });
+}
+
 type Owner = { scope: string; kind: RendererKind | undefined };
 type LoadState = { owner: Owner; code: RendererCode } | { owner: Owner; failed: true };
 type ReloadReview = { owner: Owner; history: string; url: string; trigger: HTMLButtonElement };
@@ -140,37 +158,29 @@ export function ChatApprovalRenderer({
   const owner = useMemo<Owner>(() => ({ scope, kind }), [scope, kind]);
   const committedOwner = useRef(owner);
   const committedRecord = useRef({ record, connectionLost });
-  useLayoutEffect(() => {
+  // Before any layout effect: a decision bar mounting in this commit reads it from its own, which runs first.
+  useInsertionEffect(() => {
     committedRecord.current = { record, connectionLost };
   }, [record, connectionLost]);
   const [intent, setIntent] = useState<{
     owner: Owner;
     record: ApprovalRequest;
-    decision: DecisionIntent;
+    decision?: DecisionIntent;
     trigger: HTMLButtonElement;
   }>();
-  const matchingIntent = intent?.owner === owner && intent.record === record ? intent.decision : undefined;
-  const shellReview =
-    kind === "decision" &&
-    record?.kind === "shell.exec" &&
-    record.riskLevel === "danger" &&
-    Boolean(record.preview?.command && typeof record.preview.command === "string") &&
-    decisionProps.inlineDangerReview &&
-    decisionProps.sessionId !== undefined &&
-    (record.linkage?.actionType === undefined || record.linkage.actionType === "tool.invoke") &&
-    record.linkage?.workspaceId === decisionProps.workspaceId &&
-    record.linkage.sessionId === decisionProps.sessionId &&
-    !decisionProps.specialistEvidence &&
-    !decisionProps.reviewAgain &&
-    !decisionProps.withholdApprove &&
-    !decisionProps.focusAction;
-  const shouldLoad = !shellReview || intent?.owner === owner;
-  const expired = hasExpired(
-    shellReview ? record?.expiresAt : undefined,
-    useMinuteClock(shellReview ? record?.expiresAt : undefined),
-  );
-  const decisionRequested = useRef<Owner | undefined>(undefined);
-  const focusOnDecision = useRef<DecisionIntent["action"] | undefined>(undefined);
+  const matchingIntent =
+    intent?.owner === owner && approvalDecisionKey(intent.record) === approvalDecisionKey(record)
+      ? intent.decision
+      : undefined;
+  // What the card showed first. If the action changes after that, one click is no longer offered for it.
+  const actionKey = JSON.stringify([record?.kind, record?.riskLevel, record?.preview]);
+  const [firstShown, setFirstShown] = useState({ owner, actionKey });
+  if (firstShown.owner !== owner) setFirstShown({ owner, actionKey });
+  const actionChanged = firstShown.owner === owner && firstShown.actionKey !== actionKey;
+  const lightShellCard = kind === "decision" && !actionChanged && fitsShellApprovalCard(record, decisionProps);
+  const shouldLoad = !lightShellCard || intent?.owner === owner;
+  const requested = useRef<Owner | undefined>(undefined);
+  const [focusOnLoad, setFocusOnLoad] = useState<{ owner: Owner; action: "approve" | "deny" }>();
   const mounted = useRef(true);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const activeReview = useRef<ReloadReview | undefined>(undefined);
@@ -210,8 +220,9 @@ export function ChatApprovalRenderer({
     void loadRendererCode(kind).then(
       (code) => {
         if (owned()) {
-          focusOnDecision.current =
-            intent?.owner === owner && document.activeElement === intent.trigger ? intent.decision.action : undefined;
+          // Opening the details lands on Deny, so a second key press there can never approve.
+          if (intent?.owner === owner && document.activeElement === intent.trigger)
+            setFocusOnLoad({ owner, action: intent.decision?.action ?? "deny" });
           setState({ owner, code });
         }
       },
@@ -226,31 +237,28 @@ export function ChatApprovalRenderer({
   const ownedState = state?.owner === owner ? state : undefined;
   const code = ownedState && "code" in ownedState ? ownedState.code : undefined;
   const failed = Boolean(ownedState && "failed" in ownedState);
-  const requestShellDecision = (action: DecisionIntent["action"], trigger: HTMLButtonElement) => {
-    if (!record || !current() || expired || connectionLost || decisionRequested.current === owner) return;
-    decisionRequested.current = owner;
+  const requestFromLightCard = (action: ShellApprovalChoice, trigger: HTMLButtonElement) => {
+    if (!record || !current() || connectionLost || requested.current === owner) return;
+    requested.current = owner;
+    if (action === "details") {
+      setIntent({ owner, record, trigger });
+      return;
+    }
     const capturedHistory = readCockpitHistory();
     let claimed = false;
-    setIntent({
-      owner,
-      record,
-      trigger,
-      decision: {
-        action,
-        claim: () => {
-          if (
-            claimed ||
-            !current() ||
-            committedRecord.current.record !== record ||
-            committedRecord.current.connectionLost ||
-            capturedHistory !== readCockpitHistory()
-          )
-            return false;
-          claimed = true;
-          return true;
-        },
-      },
-    });
+    const claim = () => {
+      if (
+        claimed ||
+        !current() ||
+        approvalDecisionKey(committedRecord.current.record) !== approvalDecisionKey(record) ||
+        committedRecord.current.connectionLost ||
+        capturedHistory !== readCockpitHistory()
+      )
+        return false;
+      claimed = true;
+      return true;
+    };
+    setIntent({ owner, record, trigger, decision: { action, claim } });
   };
   const hasRecord = Boolean(record);
   useLayoutEffect(() => {
@@ -297,36 +305,9 @@ export function ChatApprovalRenderer({
                 Reload app
               </Button>
             </div>
-          ) : !code && shellReview ? (
+          ) : !code && lightShellCard ? (
             <ChatApprovalPausedFieldset paused={connectionLost}>
-              <div className="space-y-2 border-t border-line-subtle pt-3">
-                {expired ? (
-                  <p className="text-fg-muted">This approval has expired and can no longer be decided.</p>
-                ) : (
-                  <div role="group" aria-label="Approval decisions" className="flex flex-wrap gap-2">
-                    <Button
-                      type="button"
-                      variant="danger"
-                      size="sm"
-                      aria-disabled={shouldLoad || undefined}
-                      onClick={(event) => requestShellDecision("review", event.currentTarget)}
-                    >
-                      <ShieldAlert aria-hidden="true" className="size-4 shrink-0" />
-                      Review danger approval
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      aria-disabled={shouldLoad || undefined}
-                      onClick={(event) => requestShellDecision("deny", event.currentTarget)}
-                    >
-                      Deny
-                    </Button>
-                  </div>
-                )}
-                {shouldLoad ? <p aria-busy="true">Loading approval controls…</p> : null}
-                <ApprovalDecisionHelp />
-              </div>
+              <ShellApprovalCard approval={record} busy={shouldLoad} onChoose={requestFromLightCard} />
             </ChatApprovalPausedFieldset>
           ) : !code ? (
             <p className="min-h-10">
@@ -342,14 +323,15 @@ export function ChatApprovalRenderer({
                   decisionProps.withholdApprove ||
                   (record.kind === "video.generate" && !code.approvalTargetLine(record.kind, record.preview))
                 }
+                dangerReviewShown={
+                  decisionProps.inlineDangerReview &&
+                  !decisionProps.reviewAgain &&
+                  !actionChanged &&
+                  showsShellFolder(record)
+                }
                 deferredIntent={matchingIntent}
                 focusAction={
-                  decisionProps.focusAction ??
-                  (matchingIntent && focusOnDecision.current
-                    ? focusOnDecision.current === "review"
-                      ? "approve"
-                      : "deny"
-                    : undefined)
+                  decisionProps.focusAction ?? (focusOnLoad?.owner === owner ? focusOnLoad.action : undefined)
                 }
               />
               {decisionProps.sessionId ? (

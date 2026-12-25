@@ -28,9 +28,9 @@ function isValidCap(value: string) {
 const reasons: Record<string, string> = {
   autonomy_disabled: "Automatic work is paused.",
   provider_unavailable: "Choose a model for background work in Settings › Models.",
-  background_budget_exhausted: "Today's paid allowance is used or reserved. Eligible local models can still run.",
+  background_budget_exhausted: "Today's background allowance is used or reserved. Eligible local models can still run.",
   installation_budget_exhausted: "The installation's daily spending limit has been reached.",
-  pricing_unavailable: "GoatCitadel needs a model with known prices for paid background work.",
+  pricing_unavailable: "Choose a background model with a known price in Settings › Models.",
   budget_unavailable: "Usage needs reconciliation before paid background work can continue.",
 };
 
@@ -76,13 +76,14 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
         Automatic background budget
       </h3>
       <p className="mt-1 text-sm text-fg-secondary">
-        Limit what GoatCitadel can spend on automatic background model calls each UTC day. The installation-wide limit
-        also applies.
+        Limit what GoatCitadel can use on automatic background model calls each UTC day. The installation-wide limit
+        also applies. Learning on a ChatGPT or Claude subscription counts here at API prices and uses your plan's
+        limits.
       </p>
       {stats ? (
         <div className="mt-3 space-y-1 break-words text-sm text-fg-secondary">
           <p>
-            {stats.utcDay} UTC · {formatMoney(stats.spentUsd)} spent · {formatMoney(stats.reservedUsd)} reserved for{" "}
+            {stats.utcDay} UTC · {formatMoney(stats.spentUsd)} used · {formatMoney(stats.reservedUsd)} reserved for{" "}
             {stats.pendingCount} pending {stats.pendingCount === 1 ? "call" : "calls"}
           </p>
           <p>Effective daily limit {formatMoney(stats.limitUsd)}</p>
@@ -97,7 +98,7 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
             </>
           ) : null}
           {stats.limitUsd === 0 ? (
-            <p>Paid automatic background calls are off.</p>
+            <p>Paid and subscription background calls are off.</p>
           ) : stats.reason ? (
             <p>{reasons[stats.reason] ?? "Background work needs attention."}</p>
           ) : null}
@@ -118,7 +119,7 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
           <div className="mt-3 max-w-sm">
             <Field
               label="Daily cap in US dollars"
-              help="Set zero to stop paid automatic background calls. Eligible local models remain available."
+              help="Set zero to stop paid and subscription background calls. Eligible local models remain available."
               error={governed.draft.isDirty && !isValidCap(draft) ? "Enter an amount of zero or more." : undefined}
             >
               {(props) => (

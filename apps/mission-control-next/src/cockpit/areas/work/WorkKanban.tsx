@@ -60,7 +60,7 @@ export function WorkKanban() {
         />
         <p className="text-sm text-fg-secondary">
           {"Editing a task here does not start a run. Archived tasks are in "}
-          <NativeOwnerLink href="/work/archive" scope={workspaceId} className="font-medium text-accent hover:underline">
+          <NativeOwnerLink href="/work/archive" scope={workspaceId} className="font-medium underline">
             Work › Archived tasks
           </NativeOwnerLink>
           .

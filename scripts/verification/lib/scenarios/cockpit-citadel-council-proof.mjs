@@ -1,10 +1,10 @@
-import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
+import { requestCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
 import { observeMountedPresence } from "./mounted-presence.mjs";
-import { clickClassicOwnerNavigation } from "./classic-owner-navigation.mjs";
+import { clickClassicOwnerNavigation, switchToClassicView } from "./classic-owner-navigation.mjs";
 
 export function assertCouncilMutationOwner({ before, request, receipt, owner, agentId, remove = false }) {
   assert.deepEqual(
@@ -176,7 +176,7 @@ export async function runCockpitCitadelCouncilProof({ context, browser, stack, v
           await panel.getByRole("button", { name: "Review Council seat", exact: true }).click();
           await assign.waitFor();
           assert.match(await assign.innerText(), /No agent is started/);
-          assert.ok((await assign.innerText()).includes(profile.name));
+          await assign.getByText(profile.name, { exact: true }).waitFor();
           await capture("seat-review", assign, ["Confirm Council seat", "Cancel"]);
           await assign.getByRole("button", { name: "Cancel", exact: true }).click();
           assert.equal(writes.length, 0);
@@ -258,9 +258,8 @@ export async function runCockpitCitadelCouncilProof({ context, browser, stack, v
             receipt: lostReceipt,
             owner: committedUnknown,
           });
-          const nav = page.getByRole("navigation", { name: "Settings pages", exact: true });
-          await nav.getByRole("link", { name: "General", exact: true }).click();
-          await nav.getByRole("link", { name: "Citadel", exact: true }).click();
+          await requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
+          await requestCockpitSettingsPage(page, { label: "Citadel", href: "/settings/citadel" });
           await settingsSection(page, "Agents · Council").click();
           await panel.getByText(/^Citadel access outcome is unconfirmed/).waitFor();
           await manage.click();
@@ -283,7 +282,7 @@ export async function runCockpitCitadelCouncilProof({ context, browser, stack, v
             window.__councilDocument = {};
             window.__councilRoot = document.getElementById("root");
           });
-          await page.getByRole("link", { name: "Open Citadel governance", exact: true }).click();
+          await switchToClassicView(page, variant);
           await page.waitForFunction(() => document.documentElement.dataset.shell === "classic");
           const openNavFor = (target) => clickClassicOwnerNavigation(page, target);
           await openNavFor(
@@ -294,7 +293,7 @@ export async function runCockpitCitadelCouncilProof({ context, browser, stack, v
           await openNavFor(page.getByRole("button", { name: /^Citadel: / }));
           await page
             .getByRole("navigation", { name: "Citadel sections", exact: true })
-            .getByRole("button", { name: "Council", exact: true })
+            .getByRole("button", { name: "Agents · Council", exact: true })
             .click();
           await page.getByText(/^Citadel access outcome is unconfirmed/).waitFor();
           await page

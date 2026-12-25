@@ -193,6 +193,12 @@ function AgentsWorkspace({ workspaceId, identity }: { workspaceId: string; ident
             name={LIBRARY_SECTION_LABELS.capabilities}
             about="Proposed by GoatCitadel or offered by your other devices"
           />
+          <RelatedPageRow
+            href="/library/prompt-packs?shell=cockpit"
+            scope={["library-agents-related", workspaceId]}
+            name={LIBRARY_SECTION_LABELS["prompt-packs"]}
+            about="See how well a model answers a set of prompts you choose"
+          />
         </ul>
       </Section>
     </section>

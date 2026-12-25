@@ -3567,6 +3567,30 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/chat-past-conversation-cue.ts",
+      "planStep": "C0",
+      "reason": "Pure text check that decides whether a Chat turn is offered past-chat search.",
+      "evidence": "chat-past-conversation-cue.test.ts covers matches and near misses. chat-turn-agent-runner.tool-budget.test.ts covers the offered tools.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-compaction-thresholds.ts",
+      "planStep": "C0",
+      "reason": "Pure arithmetic that scales the Chat summary thresholds to the model's context window.",
+      "evidence": "chat-message-history-service.hysteresis.test.ts covers unknown, small and large windows.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/subscription-reference-pricing.ts",
+      "planStep": "C0",
+      "reason": "Pure lookup of what a subscription's model costs on the matching public API, used to size automatic learning calls that send no bill.",
+      "evidence": "automatic-background-budget.test.ts and background-learning-readiness.test.ts cover ChatGPT, Claude and Claude Code CLI sign-ins, unlisted models and settlement.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
       "path": "apps/gateway/src/services/chat-background-helpers-service.ts",
       "planStep": "C0",
       "reason": "Posts what background helpers found once, after the turn that started them.",
@@ -3579,6 +3603,14 @@
       "planStep": "C0",
       "reason": "Writes the helpers' message and recognises it again for the thread and the model's history.",
       "evidence": "chat-background-helpers-service.test.ts and chat-message-history-service.test.ts cover its text, trust framing and branch placement.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-message-part.ts",
+      "planStep": "C0",
+      "reason": "Moved out of chat-message-history-service.ts: pure reader for one stored Chat message part.",
+      "evidence": "chat-message-part.test.ts covers each kind of part and malformed ones.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
     }

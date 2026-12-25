@@ -12,11 +12,13 @@ export interface HeaderActionProps extends Omit<ButtonProps, "children" | "loadi
   label: string;
   /** Shows the icon before the label on wider screens too. */
   wideIcon?: boolean;
+  /** A page's main action may keep a word beside its icon on a phone. It must start the label ("Add", "Add knowledge"). */
+  phoneLabel?: string;
 }
 
 /** A page action in `AreaHeader`: its label on wider screens, its icon on a phone, one accessible name on both. */
 export const HeaderAction = forwardRef<HTMLButtonElement, HeaderActionProps>(function HeaderAction(
-  { icon: Icon, label, variant = "secondary", wideIcon = false, className, ...props },
+  { icon: Icon, label, variant = "secondary", wideIcon = false, phoneLabel, className, ...props },
   ref,
 ) {
   const compact = useContext(HeaderCompactContext);
@@ -26,6 +28,13 @@ export const HeaderAction = forwardRef<HTMLButtonElement, HeaderActionProps>(fun
         {wideIcon ? <Icon aria-hidden="true" className="size-4" /> : null}
         {wideIcon ? " " : null}
         {label}
+      </Button>
+    );
+  if (phoneLabel)
+    return (
+      <Button ref={ref} variant={variant} aria-label={label} className={cn("min-h-11 shrink-0", className)} {...props}>
+        <Icon aria-hidden="true" className="size-4" />
+        {phoneLabel}
       </Button>
     );
   return (

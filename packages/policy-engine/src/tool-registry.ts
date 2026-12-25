@@ -1034,7 +1034,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "safe",
     requiresApproval: false,
     description:
-      "Search chat messages. Use scope 'prior' for earlier chats in this workspace, 'session' for this chat, or 'all' for both. Shared chats can only search their own history.",
+      "Search chat messages. Use scope 'prior' for earlier chats in this workspace, 'session' for this chat, or 'all' for both. Shared chats can only search their own history. Search before asking the user to repeat something they said in an earlier chat.",
     argSchema: {
       type: "object",
       properties: {

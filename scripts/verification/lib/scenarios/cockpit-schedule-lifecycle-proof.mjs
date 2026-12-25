@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { observeMountedPresence } from "./mounted-presence.mjs";
+import { switchToClassicView } from "./classic-owner-navigation.mjs";
 import { chooseWorkView, runWorkDraftLeaveProof } from "./cockpit-work-draft-proof.mjs";
 
 // Weekly scheduling is supported by the canonical simple-cron owner.
@@ -298,6 +299,9 @@ export async function runCockpitScheduleLifecycleProof({
           await detail.getByRole("button", { name: "Run now", exact: true }).click();
           await review.getByRole("button", { name: "Run schedule now", exact: true }).click();
           await observed;
+          // The open review covers the page, so leaving during its check means browser Back.
+          await page.goBack();
+          await review.waitFor({ state: "hidden" });
           await chooseWorkView(page, "History");
           const settledRead = page.waitForResponse(
             (reply) => reply.request().method() === "GET" && new URL(reply.url()).pathname === routeFor(seed.jobId),
@@ -337,6 +341,11 @@ export async function runCockpitScheduleLifecycleProof({
             receipt: committed,
             owner: await read(seed.jobId),
           });
+          // The review stays open to say what happened; its action must stay locked.
+          await review.getByText(/action outcome is unconfirmed/).waitFor();
+          assert.equal(await review.getByRole("button", { name: "Pause schedule", exact: true }).isDisabled(), true);
+          await review.getByRole("button", { name: "Don't pause", exact: true }).click();
+          await review.waitFor({ state: "hidden" });
           await chooseWorkView(page, "History");
           await chooseWorkView(page, "Schedules");
           // Opening the schedule reads it again, so no Refresh is needed.
@@ -362,13 +371,7 @@ export async function runCockpitScheduleLifecycleProof({
             window.__scheduleRoot = document.getElementById("root");
           });
           // Schedule detail no longer links to Classic; switch layouts where the shell offers it (lands on /ops/schedules).
-          if (variant === "mobile") {
-            await page.getByRole("button", { name: "More areas and settings", exact: true }).click();
-            await page.getByRole("button", { name: "Switch to the classic view", exact: true }).click();
-          } else {
-            await page.getByRole("button", { name: "Settings and theme", exact: true }).click();
-            await page.getByRole("menuitem", { name: "Switch to the classic view", exact: true }).click();
-          }
+          await switchToClassicView(page, variant);
           await page.waitForSelector('html[data-shell="classic"] .mc-next-shell .mc-next-topbar', { timeout: 30_000 });
           await page.getByRole("button", { name: `Inspect schedule ${seed.name}`, exact: true }).click();
           await page

@@ -1,9 +1,8 @@
-import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
+import { requestCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { startDeterministicLlmStub } from "./deterministic-llm-stub.mjs";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
-import { buildClassicOwnerUrl } from "./classic-owner-navigation.mjs";
 
 export function assertLlamaPrepared({ plan, request, settings, workspaceId }) {
   assert.equal(plan.origin?.surface, "settings"); assert.equal(plan.origin?.workspaceId, workspaceId);
@@ -29,7 +28,12 @@ export function assertLlamaApprovalDestination({ plan, href, replay, approvalWri
   assert.equal(plan.requiredAction?.kind, "approval");
   const id = plan.requiredAction.approvalId;
   assert.ok(id && plan.approvalRefs.includes(id));
-  assert.equal(href, buildClassicOwnerUrl(`/ops/approvals?approvalId=${encodeURIComponent(id)}&shell=classic`));
+  // The approval opens in the Inbox of this shell, in the plan's own workspace.
+  const destination = new URL(href, "http://cockpit.invalid");
+  assert.equal(destination.pathname, "/inbox");
+  assert.deepEqual(destination.searchParams.getAll("approvalId"), [id]);
+  assert.deepEqual(destination.searchParams.getAll("workspaceId"), [plan.origin.workspaceId]);
+  assert.notEqual(destination.searchParams.get("shell"), "classic");
   assert.equal(replay.approval.approvalId, id);
   assert.equal(replay.approval.kind, "change_plan_effect");
   assert.equal(replay.approval.status, "pending");
@@ -187,49 +191,16 @@ export async function runCockpitLlamaSetupProof({ context, browser, stack, citad
         assert.equal(await url.inputValue(), stub.baseUrl);
         assert.equal(await panel.getByRole("combobox", { name: "Model for Chat", exact: true }).inputValue(), model);
         await reviewSetupNavigation(() => approvalLink.click(), "Keep draft and close");
-        await page.waitForURL(value => value.pathname === "/ops/approvals"
-          && value.searchParams.get("approvalId") === exactApproval && value.searchParams.get("shell") === "classic");
-        await page.getByRole("heading", { name: "Approvals", exact: true }).waitFor();
-        await page.getByText("Replay trail and pending action", { exact: true }).click();
-        const replayWait = page.waitForResponse(result => result.request().method() === "GET" && new URL(result.url()).pathname === replayPath);
-        void replayWait.catch(() => {});
-        await page.getByRole("button", { name: "Load replay trail", exact: true }).click();
-        const replayHttp = await replayWait;
-        assert.equal(replayHttp.status(), 200);
-        assertLlamaApprovalDestination({ plan: waiting, href, replay: await replayHttp.json(), approvalWrites });
+        await page.waitForURL(value => value.pathname === "/inbox" && value.searchParams.get("approvalId") === exactApproval);
+        await page.getByRole("heading", { name: "Inbox", exact: true }).waitFor();
+        const returnToSetup = page.getByRole("link", { name: "Return to llama.cpp setup", exact: true });
+        await returnToSetup.waitFor();
+        assertLlamaApprovalDestination({ plan: waiting, href, replay: await api(replayPath), approvalWrites });
         assert.equal(await page.evaluate(() => window.__llamaApprovalDocument), documentMarker, "Approval handoff reloaded the document.");
         assert.equal(writes.length, beforeOwnerHandoff, "Approval inspection changed the setup owner.");
         const approvalScreenshot = path.join(screenshotDir, `ux-budgets-cockpit-llama-setup-${variant}-exact-approval-owner.png`);
         await page.screenshot({ path: approvalScreenshot, fullPage: false }); screenshots.push(relativeToRun(context, approvalScreenshot));
-        // Shell switches deliberately replace the history entry. Return through the actual UI;
-        // native within-shell Back behavior is proved separately by the navigation journeys.
-        const approvalDetails = page.locator('[data-inspector-owner="feature"]').filter({
-          has: page.getByRole("heading", { name: "change_plan_effect", exact: true }),
-        });
-        assert.equal(await approvalDetails.count(), 1, "Return must close the exact inspected approval pane.");
-        await approvalDetails.getByRole("button", { name: "Close details", exact: true }).click();
-        await approvalDetails.waitFor({ state: "hidden" });
-        assert.deepEqual(approvalWrites, [], "Closing approval details changed an approval.");
-        if (variant === "mobile") await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-        await page.getByRole("navigation", { name: "Primary mission areas", exact: true })
-          .getByRole("button", { name: "Settings", exact: true }).click();
-        await page.waitForURL(value => value.pathname === "/settings/general");
-        const navigation = page.getByRole("dialog", { name: "Navigation", exact: true });
-        if (await navigation.isVisible()) await navigation.getByRole("button", { name: "Close navigation", exact: true }).click();
-        await navigation.waitFor({ state: "hidden" });
-        // This Classic button is inside a wrapping SettingsField label; its accessible name includes that field.
-        const returnToCockpit = page.locator("label.mc-next-settings-field").filter({
-          has: page.getByText("New Mission Control (preview)", { exact: true }),
-        }).getByRole("button").filter({ hasText: /^Try the new Mission Control$/u });
-        await returnToCockpit.waitFor();
-        assert.equal(await returnToCockpit.count(), 1, "Return requires the exact visible interface-switch control.");
-        await returnToCockpit.click();
-        await page.waitForFunction(() => document.documentElement.dataset.shell === "cockpit");
-        await settingsSection(page, "Appearance").waitFor();
-        // llama.cpp setup has one owner: Models › Local AI (the Models page opens on Providers by default).
-        await page.getByRole("navigation", { name: "Settings pages", exact: true })
-          .getByRole("link", { name: "Models", exact: true }).click();
-        await settingsSection(page, "Local AI").click();
+        await returnToSetup.click();
         await page.waitForURL(sourceUrl);
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
         assert.equal(await page.evaluate(() => window.__llamaApprovalDocument), documentMarker, "Return from approval owner reloaded the document.");
@@ -272,16 +243,15 @@ export async function runCockpitLlamaSetupProof({ context, browser, stack, citad
         assert.deepEqual(approvalWrites, []);
         abortCreate = true; await finish.click(); await prepareDialog.getByRole("button", { name: "Prepare reviewed setup", exact: true }).click();
         await panel.getByRole("alert").filter({ hasText: "outcome is uncertain" }).waitFor();
-        const pages = page.getByRole("navigation", { name: "Settings pages", exact: true });
         const beforeUncertainNavigation = writes.length;
-        const openGeneral = () => pages.getByRole("link", { name: "General", exact: true }).click();
+        const openGeneral = () => requestCockpitSettingsPage(page, { label: "General", href: "/settings/general" });
         await reviewSetupNavigation(openGeneral, "Cancel");
         assert.equal(await url.inputValue(), stub.baseUrl);
         assert.equal(await panel.getByRole("combobox", { name: "Model for Chat", exact: true }).inputValue(), model);
         await reviewSetupNavigation(openGeneral, "Keep draft and close");
         await page.waitForURL(value => value.pathname === "/settings/general");
         await settingsSection(page, "Appearance").waitFor();
-        await pages.getByRole("link", { name: "Models", exact: true }).click();
+        await requestCockpitSettingsPage(page, { label: "Models", href: "/settings/models" });
         await settingsSection(page, "Local AI").click();
         await page.waitForURL(value => value.pathname === "/settings/models" && value.hash === "#local-ai");
         await panel.getByRole("alert").filter({ hasText: "outcome is uncertain" }).waitFor();

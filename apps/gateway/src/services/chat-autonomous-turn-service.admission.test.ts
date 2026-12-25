@@ -191,6 +191,7 @@ function buildDeps(overrides: Partial<ChatAutonomousTurnDeps> = {}) {
     if (stored) stored.status = "cancelled";
   });
   const baseStorage = {
+    cronRuns: { get: vi.fn(async () => undefined) },
     permissionProfiles: {
       getProfile: async () => ({
         ...SCHEDULED_RESTRICTED_PROFILE,
@@ -818,6 +819,70 @@ describe("deterministic autonomous Chat child admission", () => {
       featureReferenceSha256: expect.stringMatching(/^[a-f0-9]{64}$/u),
     });
     expect(createDurableRun.mock.calls[0]?.[0].payload).not.toHaveProperty("capabilityProfileId");
+  });
+
+  it("attaches a late child an older version stored without the notice, and no other prompt", async () => {
+    const config = {
+      prompt: "Read one authorized fixture",
+      sessionId: "session-cron",
+      createdBy: { operatorId: "fixture-operator", permissionProfileId: "fixture-creator" },
+    };
+    const occurrence = {
+      ...CRON_TOKEN,
+      status: "admitting",
+      action: "agent_turn",
+      trigger: "scheduled_due",
+      admissionKey: "scheduled:2026-10-11T09:00:00Z",
+      scheduledFor: "2026-10-11T09:00:00Z",
+      createdAt: "2026-10-11T09:00:00Z",
+      actionSnapshot: { action: "agent_turn", actionConfig: { agentTurn: config } },
+    };
+    const job = {
+      jobId: CRON_TOKEN.jobId,
+      activeRunId: CRON_TOKEN.runId,
+      executionGeneration: CRON_TOKEN.executionGeneration,
+      name: "Review",
+      action: "agent_turn",
+      enabled: true,
+      schedule: "0 9 * * *",
+    } as CronJobRecord;
+    job.creatorAuthority = buildCronCreatorAuthority(
+      { ...job, actionConfig: { agentTurn: config } },
+      { actorId: "fixture-operator", source: "authenticated_operator" },
+    );
+    const launch = (deps: ChatAutonomousTurnDeps) =>
+      runCronAgentTurn(deps, { job, runId: CRON_TOKEN.runId, cronRun: CRON_TOKEN, config });
+    const storage = {
+      cronRuns: { get: async () => occurrence },
+      cronJobs: { get: async () => job },
+    } as unknown as ChatAutonomousTurnDeps["storage"];
+    // On time, so this stores the plain prompt, as an older version did for a late run too.
+    const older = buildDeps({ storage });
+    const first = await launch(older.deps);
+    occurrence.scheduledFor = "2026-10-11T03:00:00Z";
+    occurrence.admissionKey = "scheduled:2026-10-11T03:00:00Z";
+    await expect(launch(older.deps)).resolves.toEqual(first);
+    expect(older.createDurableRun).toHaveBeenCalledTimes(1);
+
+    const newer = buildDeps({ storage });
+    await launch(newer.deps);
+    const stored = newer.createDurableRun.mock.calls[0]?.[0].payload as { request: { content: string } };
+    expect(stored.request.content).toContain("This scheduled run is late");
+    await expect(launch(newer.deps)).resolves.toMatchObject({ mode: "agent_turn" });
+    // Scheduled chat turned off after the child was stored: a repeated call still finds that child.
+    for (const { deps, createDurableRun } of [newer, older]) {
+      const off = { ...deps, isFeatureEnabled: async (flag: string) => flag === "durableKernelV1Enabled" };
+      await expect(launch(off as ChatAutonomousTurnDeps)).resolves.toMatchObject({ mode: "agent_turn" });
+      expect(createDurableRun).toHaveBeenCalledTimes(1);
+    }
+
+    const run = older.durableRecords.get(first.durableRunId!)!;
+    const payload = run.payload as { request: Record<string, unknown> };
+    older.durableRecords.set(run.runId, {
+      ...run,
+      payload: { ...payload, request: { ...payload.request, content: "Something else" } },
+    });
+    await expect(launch(older.deps)).rejects.toThrow(/conflicting v2 admission lineage/);
   });
 
   it("refuses a configured cron session that sits outside the job's citadel workspace", async () => {

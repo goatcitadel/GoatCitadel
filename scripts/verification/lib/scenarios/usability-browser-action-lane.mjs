@@ -710,8 +710,6 @@ export function adaptInlineDecisionsStepForCockpit(sourceStep) {
     operations: [
       { kind: "fixture-session", sessionKey: "approval" },
       { kind: "assert-text", value: "Approval needed" },
-      { kind: "click", name: "Review danger approval", exact: true },
-      { kind: "assert-control", name: "Hide review", exact: true },
       { kind: "click", name: "Approve once", exact: true },
       { kind: "api", probe: "cockpit-inline-approval-settled" },
       { kind: "fixture-session", sessionKey: "userInput" },

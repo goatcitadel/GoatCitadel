@@ -1,3 +1,4 @@
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 
@@ -89,7 +90,7 @@ export async function runCockpitMcpModePreviewsProof({ context, browser, stack, 
           page.on("request", (request) => {
             const pathname = new URL(request.url()).pathname;
             if ([MANIFEST, REMOTE].includes(pathname)) reads.push({ pathname, method: request.method() });
-            if (pathname.startsWith("/api/v1/") && ["POST", "PUT", "PATCH", "DELETE"].includes(request.method()))
+            if (classifyCockpitProofWrite(request.method(), pathname) === "owner")
               mutations.push({ pathname, method: request.method() });
           });
           await page.goto(
@@ -124,7 +125,7 @@ export async function runCockpitMcpModePreviewsProof({ context, browser, stack, 
           const [manifest, remote] = await open(() => inspect.click());
           const dialog = page.getByRole("dialog", { name: "MCP installation previews", exact: true });
           await dialog
-            .getByText("Installation-wide Gateway projections, not filtered to the selected workspace.", {
+            .getByText("Installation-wide previews, not filtered to the selected workspace.", {
               exact: false,
             })
             .waitFor();

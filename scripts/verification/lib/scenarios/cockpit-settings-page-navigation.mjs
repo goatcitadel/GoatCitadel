@@ -17,7 +17,7 @@ export async function selectCockpitSettingsPage(page, { label, href }) {
 
 /** Trigger navigation so callers can resolve any unsaved-changes dialog before waiting for the URL. */
 export async function requestCockpitSettingsPage(page, { label, href }) {
-  assert.equal(({ General: "/settings/general", Models: "/settings/models", Safety: "/settings/safety", Citadel: "/settings/citadel", Advanced: "/settings/advanced" })[label], href);
+  assert.equal(({ General: "/settings/general", Models: "/settings/models", Safety: "/settings/safety", Access: "/settings/access", Citadel: "/settings/citadel", Advanced: "/settings/advanced" })[label], href);
   const nav = page.getByRole("navigation", { name: "Settings pages", exact: true });
   assert.equal(await nav.count(), 1);
   const picker = nav.getByRole("combobox", { name: "Settings pages: choose a section", exact: true });
@@ -75,4 +75,13 @@ export async function assertPageDescription(page, text) {
   await page.getByRole("dialog", { name: "About this page", exact: true }).getByText(text, { exact: true }).waitFor();
   await page.keyboard.press("Escape");
   await shown.waitFor({ state: "detached" });
+}
+
+/** Open one section of an area through the control shown at this width: a tab link, or the phone's section picker. */
+export async function chooseAreaSection(page, navigationName, name) {
+  const navigation = page.getByRole("navigation", { name: navigationName, exact: true });
+  await navigation.waitFor({ state: "visible" });
+  const picker = navigation.getByRole("combobox", { name: `${navigationName}: choose a section`, exact: true });
+  if (await picker.isVisible()) await picker.selectOption({ label: name });
+  else await navigation.getByRole("link", { name, exact: true }).click();
 }

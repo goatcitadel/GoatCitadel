@@ -1,3 +1,4 @@
+import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import { settingsSection } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
@@ -20,6 +21,10 @@ export function assertMcpOAuthStartAgreement({ before, request, receipt, owner }
   expected.searchParams.set("response_type", "code"); expected.searchParams.set("state", receipt.state);
   expected.searchParams.set("redirect_uri", before.oauth.redirectUri);
   expected.searchParams.set("scope", before.oauth.scopes.join(" "));
+  // PKCE: only the S256 challenge may leave the Gateway, never its verifier.
+  assert.match(actual.searchParams.get("code_challenge") ?? "", /^[A-Za-z0-9_-]{43}$/u);
+  expected.searchParams.set("code_challenge", actual.searchParams.get("code_challenge"));
+  expected.searchParams.set("code_challenge_method", "S256");
   expected.searchParams.sort(); actual.searchParams.sort(); assert.equal(actual.toString(), expected.toString());
 }
 
@@ -51,7 +56,7 @@ export async function runCockpitMcpOAuthProof({ context, browser, stack, citadel
         page = await browserContext.newPage();
         page.on("request", request => {
           const pathname = new URL(request.url()).pathname;
-          if (!["POST", "PATCH", "PUT", "DELETE"].includes(request.method()) || !pathname.startsWith("/api/v1/")) return;
+          if (classifyCockpitProofWrite(request.method(), pathname) !== "owner") return;
           if (pathname === startRoute && request.method() === "POST") writes.push(request.postDataJSON());
           else unexpected.push(`${request.method()} ${pathname}`);
         });
