@@ -35,7 +35,7 @@ internal sealed class NotificationAudio
     // Native-only alerts (including a stopped Gateway) do not have an Inbox item to consult.
     public byte[]? ReadCue(string? cue, bool hostAlertWhileFocused = false)
     {
-        if (_gain == 0 || (_onlyWhenUnfocused && hostAlertWhileFocused) ||
+        if (_gain <= 0 || (_onlyWhenUnfocused && hostAlertWhileFocused) ||
             string.IsNullOrEmpty(cue) || cue.Length > 32 || cue.Any(c => c != '_' && !char.IsAsciiLetterLower(c)))
             return null;
         using var stream = typeof(NotificationAudio).Assembly.GetManifestResourceStream($"GoatCitadel.Sounds.{cue}.wav");

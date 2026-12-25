@@ -60,10 +60,12 @@ public sealed partial class MainWindow : Window
         _startupDiagnostics = DesktopStartupDiagnostics.TryCreate(_launcherService);
         _runtimeStatusService = new RuntimeStatusService(_launcherService);
         _eventStreamService = new EventStreamService(_runtimeStatusService);
+        var isWindowActive = false;
+        Activated += (_, args) => isWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         _notificationService = new NotificationService(
             route => DispatcherQueue.TryEnqueue(() => OpenRoutePath(route)),
             message => DispatcherQueue.TryEnqueue(() => ShowToast(message)),
-            () => GetForegroundWindow() == WinRT.Interop.WindowNative.GetWindowHandle(this));
+            () => isWindowActive);
 
         ConfigureWindow();
         ConfigureEvents();
@@ -93,9 +95,6 @@ public sealed partial class MainWindow : Window
     [DllImport("user32.dll", ExactSpelling = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(nint window);
-
-    [DllImport("user32.dll")]
-    private static extern nint GetForegroundWindow();
 
     internal void ShowActivationDiagnostic(string diagnostic) => ShowToast(diagnostic);
 
