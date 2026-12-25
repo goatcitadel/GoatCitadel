@@ -39,7 +39,7 @@ describe("background output", () => {
       stdout: { head: "ready\n" },
     });
     process.emit("close", 2, null);
-    expect(readBackgroundOutput("chat", 301)?.stdout).toMatchObject({ head: "ready\ntoken=partial" });
+    expect(readBackgroundOutput("chat", 301)).toMatchObject({ stdout: { head: "ready\ntoken=partial" } });
   });
 
   it("belongs to the chat that started it", () => {
@@ -48,10 +48,31 @@ describe("background output", () => {
     expect(readBackgroundOutput("chat", 9999)).toBeUndefined();
   });
 
-  it("reads the newest process when a pid is reused", () => {
-    start(303).emit("exit", 1, null);
-    start(303);
-    expect(readBackgroundOutput("chat", 303)?.running).toBe(true);
+  it("tells two commands with the same process number apart", () => {
+    const first = child(303);
+    const firstId = captureBackgroundOutput(first as unknown as ChildProcess, { command: "one", sessionId: "chat" });
+    first.emit("exit", 1, null);
+    expect(readBackgroundOutput("chat", 303)).toMatchObject({ command: "one" });
+    const second = child(303);
+    const secondId = captureBackgroundOutput(second as unknown as ChildProcess, { command: "two", sessionId: "chat" });
+    expect(readBackgroundOutput("chat", firstId!)).toMatchObject({ command: "one", running: false });
+    expect(readBackgroundOutput("chat", secondId!)).toMatchObject({ command: "two", running: true });
+    expect(readBackgroundOutput("other", secondId!)).toBeUndefined();
+    // The number alone no longer says which one is meant.
+    expect(readBackgroundOutput("chat", 303)).toEqual({
+      sharedPid: [
+        expect.objectContaining({ outputId: firstId, command: "one" }),
+        expect.objectContaining({ outputId: secondId, command: "two" }),
+      ],
+    });
+  });
+
+  it("does not pass a newer command off as an older one whose output is gone", () => {
+    start(304_000).emit("exit", 0, null);
+    for (let index = 0; index < BACKGROUND_OUTPUT_FINISHED_LIMIT; index += 1)
+      start(304_001 + index).emit("exit", 0, null);
+    start(304_000);
+    expect(readBackgroundOutput("chat", 304_000)).toMatchObject({ sharedPid: [{ command: "pnpm dev" }] });
   });
 
   it("reports a program that could not start or was stopped", () => {
@@ -65,7 +86,7 @@ describe("background output", () => {
       start(400 + index).emit("exit", 0, null);
     expect(readBackgroundOutput("chat", 401)).toBeUndefined();
     expect(readBackgroundOutput("chat", 402)).toBeDefined();
-    expect(readBackgroundOutput("chat", 400)?.running).toBe(true);
+    expect(readBackgroundOutput("chat", 400)).toMatchObject({ running: true });
     // It started first but finished last, so its output is still there.
     server.emit("exit", 1, null);
     expect(readBackgroundOutput("chat", 400)).toMatchObject({ running: false, exitCode: 1 });

@@ -2595,6 +2595,7 @@ export class GatewayService {
           this.config.assistant.approvalExplainer.autoRejectDangerThreshold ??
           this.config.assistant.shellExplainerPolicy.autoRejectDangerThreshold,
       },
+      shellCommandsInChatOn: () => this.isFeatureEnabled("shellCommandsInChatEnabled"),
       publishRealtime: async (eventType, source, payload, options) =>
         await this.publishRealtime(eventType, source, payload, options),
       requireConnectorRecord: async (connectorId) => await this.requireConnectorRecord(connectorId),

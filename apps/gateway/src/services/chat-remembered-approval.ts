@@ -33,7 +33,7 @@ export interface RememberedApprovalPlan {
  * approval cannot be remembered, so it stays pending and can still be approved once.
  */
 export async function planRememberedApproval(
-  host: Pick<ApprovalLifecycleHost, "storage">,
+  host: Pick<ApprovalLifecycleHost, "storage" | "shellCommandsInChatOn">,
   request: {
     approval: ApprovalRequest;
     sessionId: string;
@@ -44,7 +44,7 @@ export async function planRememberedApproval(
   },
 ): Promise<RememberedApprovalPlan> {
   const { sessionId, scope, duration, toolRun, createdBy } = request;
-  const { storage } = host;
+  const { storage, shellCommandsInChatOn } = host;
   const approval = await withRegisteredFacts(storage, request.approval);
   const toolName = approval.kind;
   const workspaceId = (await storage.chatSessionMeta.get(sessionId))?.workspaceId;
@@ -57,6 +57,11 @@ export async function planRememberedApproval(
       : canOfferChatToolRepeatGrant(approval, sessionId, workspaceId));
   if (!offered || !toolRun || toolRun.toolName !== toolName || toolRun.turnId !== approval.linkage?.turnId) {
     throw new ValidationError({ message: "This approval can't be remembered. Approve it once instead." });
+  }
+  if (toolName.startsWith("shell.") && !(await shellCommandsInChatOn())) {
+    throw new ValidationError({
+      message: "Shell commands in Chat are turned off, so this command can't be remembered. Approve it once instead.",
+    });
   }
   const facts = readApprovalRememberFacts(approval.preview.rememberFacts);
   const constraints = isGoogleWorkspaceReadTool(toolName)
@@ -100,11 +105,11 @@ export async function planRememberedApproval(
  * thing, so remembering again restarts the 30 days and ending the grant leaves no older copy behind.
  */
 export async function mintRememberedApproval(
-  host: Pick<ApprovalLifecycleHost, "storage" | "policyEngine" | "publishRealtime">,
+  host: Pick<ApprovalLifecycleHost, "storage" | "policyEngine">,
   { input, ttlMs }: RememberedApprovalPlan,
+  publish: (event: Record<string, unknown>) => Promise<unknown>,
 ): Promise<{ grant?: ToolGrantRecord; grantError?: string }> {
   const { policyEngine, storage } = host;
-  const publish = (event: Record<string, unknown>) => host.publishRealtime("system", "tools", event);
   let minted: { grant: ToolGrantRecord; replaced: ToolGrantRecord[] };
   try {
     minted = await storage.runImmediateTransaction(async () => {

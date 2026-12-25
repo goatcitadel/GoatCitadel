@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import type { ChildProcess } from "node:child_process";
 import { ShellOutputCapture, type CapturedShellOutput } from "./shell-output-capture.js";
 
@@ -7,7 +8,10 @@ const BACKGROUND_OUTPUT_MAX_BYTES = 64 * 1024;
 export const BACKGROUND_OUTPUT_FINISHED_LIMIT = 32;
 
 interface BackgroundOutputRecord {
+  readonly outputId: string;
   readonly pid: number;
+  /** An earlier command of this chat had the same process number, so the number alone may mean either. */
+  readonly sharesPid: boolean;
   readonly sessionId: string;
   readonly command: string;
   readonly startedAt: string;
@@ -18,7 +22,13 @@ interface BackgroundOutputRecord {
   readonly closed?: true;
 }
 
+/** The system reuses process numbers, so a number can stand for more than one command. */
+export interface SharedPid {
+  sharedPid: { outputId: string; command: string; startedAt: string }[];
+}
+
 export interface BackgroundOutputSnapshot {
+  outputId: string;
   pid: number;
   command: string;
   startedAt: string;
@@ -32,16 +42,26 @@ export interface BackgroundOutputSnapshot {
 
 // In memory only, like the process registry: a Gateway restart loses both.
 let records: readonly BackgroundOutputRecord[] = [];
+/** Every chat and process number seen, including commands whose output is gone. */
+const seenPids = new Set<string>();
 
-export function captureBackgroundOutput(child: ChildProcess, owner: { command: string; sessionId: string }): void {
-  if (typeof child.pid !== "number") return;
+/** Returns the ID that reads this command's output, whatever later happens to its process number. */
+export function captureBackgroundOutput(
+  child: ChildProcess,
+  owner: { command: string; sessionId: string },
+): string | undefined {
+  if (typeof child.pid !== "number") return undefined;
+  const pidKey = `${child.pid}:${owner.sessionId}`;
   const record: BackgroundOutputRecord = {
+    outputId: `out-${randomUUID().slice(0, 8)}`,
     pid: child.pid,
+    sharesPid: seenPids.has(pidKey),
     ...owner,
     startedAt: new Date().toISOString(),
     stdout: new ShellOutputCapture(BACKGROUND_OUTPUT_MAX_BYTES),
     stderr: new ShellOutputCapture(BACKGROUND_OUTPUT_MAX_BYTES),
   };
+  seenPids.add(pidKey);
   records = [...records, record];
   child.stdout?.on("data", (chunk: Buffer) => record.stdout.append(chunk));
   child.stderr?.on("data", (chunk: Buffer) => record.stderr.append(chunk));
@@ -60,6 +80,7 @@ export function captureBackgroundOutput(child: ChildProcess, owner: { command: s
   child.once("close", () => {
     records = records.map((entry) => (entry.stdout === record.stdout ? { ...entry, closed: true } : entry));
   });
+  return record.outputId;
 }
 
 function dropOldFinished(entries: readonly BackgroundOutputRecord[]): readonly BackgroundOutputRecord[] {
@@ -69,12 +90,24 @@ function dropOldFinished(entries: readonly BackgroundOutputRecord[]): readonly B
   return entries.filter((entry) => !dropped.has(entry));
 }
 
-/** What a background command of this chat has printed. The caller removes secrets before anyone sees it. */
-export function readBackgroundOutput(sessionId: string, pid: number): BackgroundOutputSnapshot | undefined {
-  const record = records.filter((entry) => entry.pid === pid && entry.sessionId === sessionId).at(-1);
+/**
+ * What a background command of this chat has printed, by output ID or process number. A number that stood for more
+ * than one command returns the ones to choose from. The caller removes secrets before anyone sees any of it.
+ */
+export function readBackgroundOutput(
+  sessionId: string,
+  command: string | number,
+): BackgroundOutputSnapshot | SharedPid | undefined {
+  const matches = records.filter(
+    (entry) => entry.sessionId === sessionId && (entry.outputId === command || entry.pid === command),
+  );
+  const record = matches.at(-1);
   if (!record) return undefined;
+  if (typeof command === "number" && matches.some((entry) => entry.sharesPid))
+    return { sharedPid: matches.map(({ outputId, command, startedAt }) => ({ outputId, command, startedAt })) };
   const read = (capture: ShellOutputCapture) => (record.closed ? capture.finish() : completeLines(capture.finish()));
   return {
+    outputId: record.outputId,
     pid: record.pid,
     command: record.command,
     startedAt: record.startedAt,
