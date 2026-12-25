@@ -73,7 +73,10 @@ describe("FirstRunModelDownload", () => {
     api.startMemoryEmbeddingModelDownload.mockResolvedValue(downloading(0));
     api.fetchMemoryEmbeddingsStatus.mockResolvedValue(downloading(58_000_000));
     await render({ active: true, start: true }, async (container) => {
+      const announced = container.querySelector('[role="status"]')!;
       await vi.waitFor(() => expect(container.textContent).toContain("of 146 MB"));
+      // The progress is polled, so it is not announced.
+      expect(announced.textContent).toBe("");
       expect(api.startMemoryEmbeddingModelDownload).toHaveBeenCalledExactlyOnceWith(NOMIC);
       await act(async () => vi.advanceTimersByTimeAsync(2_100));
       expect(container.textContent).toContain("Downloading the model: 58 MB of 146 MB. You can carry on with setup");
@@ -82,6 +85,9 @@ describe("FirstRunModelDownload", () => {
       await act(async () => vi.advanceTimersByTimeAsync(2_100));
       await vi.waitFor(() => expect(container.textContent).toContain("GoatCitadel now finds memories by meaning."));
       expect(container.querySelector("progress")).toBeNull();
+      // The same region as before, so a screen reader hears it wherever setup has moved on to.
+      expect(container.querySelector('[role="status"]')).toBe(announced);
+      expect(announced.textContent).toContain("Model downloaded.");
       expect(api.startMemoryEmbeddingModelDownload).toHaveBeenCalledTimes(1);
     });
   });

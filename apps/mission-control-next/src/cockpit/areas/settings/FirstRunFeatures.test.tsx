@@ -12,6 +12,7 @@ import {
 } from "../../../features/native-routes/settings/llama-setup.test-support";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { FirstRunFeatures, FIRST_RUN_FEATURE_ROWS } from "./FirstRunFeatures";
+import { MEMORY_EMBEDDINGS_STATUS_KEY } from "./memory-search-state";
 import {
   changedFeatureChoices,
   decodeFeatureChoices,
@@ -43,6 +44,7 @@ async function withStep(
     open: ReturnType<typeof vi.fn>,
     unmount: () => Promise<void>,
     requested: ReturnType<typeof vi.fn>,
+    client: QueryClient,
   ) => Promise<void>,
 ) {
   const container = document.createElement("div");
@@ -68,7 +70,7 @@ async function withStep(
         </QueryClientProvider>,
       ),
     );
-    await verify(container, done, open, unmount, requested);
+    await verify(container, done, open, unmount, requested, query);
   } finally {
     await unmount();
     query.clear();
@@ -282,6 +284,22 @@ describe("Find memories by meaning", () => {
     });
   });
 
+  it("offers another check when the reading that llama.cpp is missing could not be renewed", async () => {
+    api.fetchSettings.mockResolvedValue(withMemory(4, { provider: "off" }));
+    reportStatus({ localServerInstalled: false });
+    await withStep(async (container, _done, _open, _unmount, _requested, client) => {
+      await vi.waitFor(() => expect(container.textContent).toContain("Needs llama.cpp"));
+      expect(button(container, "Check again")).toBeUndefined();
+      memoryApi.fetchMemoryEmbeddingsStatus.mockRejectedValue(new Error("offline"));
+      await act(async () => void (await client.refetchQueries({ queryKey: MEMORY_EMBEDDINGS_STATUS_KEY })));
+      await vi.waitFor(() => expect(container.textContent).toContain("This is the last reading."));
+      reportStatus();
+      await act(async () => button(container, "Check again")!.click());
+      await vi.waitFor(() => expect(switchFor(container, LABEL)?.disabled).toBe(false));
+      expect(container.textContent).not.toContain("last reading");
+    });
+  });
+
   it("can still be switched off when llama.cpp has gone", async () => {
     api.fetchSettings.mockResolvedValue(withMemory(4, localModel));
     reportStatus({ configuredProvider: "local", localServerInstalled: false });
@@ -346,6 +364,32 @@ describe("Find memories by meaning", () => {
       expect(firstRunPlanMatches(plan(memoryOff), draft)).toBe(false);
       const talkOff = { operation: "feature_flag", flag: "voiceTalkLoopV1Enabled", enabled: false };
       expect(firstRunPlanMatches(plan(talkOff), draft)).toBe(true);
+    });
+  });
+
+  it("takes only the whole change for its own when features and memory search were saved together", async () => {
+    api.fetchSettings.mockResolvedValue(withMemory(4, { provider: "off" }));
+    reportStatus();
+    await withStep(async (container) => {
+      await vi.waitFor(() => expect(switchFor(container, LABEL)?.disabled).toBe(false));
+      await act(async () => switchFor(container, "Hands-free talk")!.click());
+      await act(async () => switchFor(container, LABEL)!.click());
+      api.patchSettings.mockRejectedValue(new Error("lost"));
+      await act(async () => button(container, "Apply 2 changes")!.click());
+      const draft = encodeFeatureChoices({ ...defaults, voiceTalkLoopV1Enabled: false, memorySearch: true });
+      const matches = (change: Record<string, unknown>) =>
+        firstRunPlanMatches(
+          {
+            ...llamaPlanFixture(),
+            request: { kind: "runtime_configuration", change },
+            target: { ownerId: "runtime_settings", resourceId: "x", expectedRevision: 4 },
+          } as never,
+          draft,
+        );
+      const flags = { voiceTalkLoopV1Enabled: false };
+      expect(matches({ operation: "memory_embeddings_configuration", config: localModel })).toBe(false);
+      expect(matches({ operation: "feature_flags", flags })).toBe(false);
+      expect(matches({ operation: "feature_flags", flags, memorySearch: "local" })).toBe(true);
     });
   });
 

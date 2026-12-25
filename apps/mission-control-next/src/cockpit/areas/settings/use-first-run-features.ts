@@ -109,21 +109,36 @@ export function rebaseFeatureChoices(draft: string, baseline: string, latest: st
   return encodeFeatureChoices({ ...saved, ...Object.fromEntries(edits) });
 }
 
-/** Whether a plan is the one a submitted draft asked for. Only what the draft changed counts, once that is known. */
-export function firstRunPlanMatches(plan: ChangePlanRecord, submitted: string): boolean {
-  if (plan.kind !== "runtime_configuration" || plan.request.kind !== "runtime_configuration") return false;
-  if (plan.target.ownerId !== "runtime_settings") return false;
-  const wanted = submittedChanges.get(submitted) ?? decodeFeatureChoices(submitted);
+/** The choices a plan sets, or nothing when it sets something this step can't. */
+function plannedChoices(plan: ChangePlanRecord): FeatureChoices | undefined {
+  if (plan.kind !== "runtime_configuration" || plan.request.kind !== "runtime_configuration") return undefined;
+  if (plan.target.ownerId !== "runtime_settings") return undefined;
   const change = plan.request.change;
-  if (change.operation === "feature_flag") return wanted[change.flag] === change.enabled;
-  const wantsMemorySearch = (choice: string | undefined) =>
-    choice !== undefined && wanted.memorySearch === (choice === "local");
-  if (change.operation === "memory_embeddings_configuration")
-    return wantsMemorySearch(firstRunMemorySearchChoice(change.config));
-  if (change.operation !== "feature_flags") return false;
+  if (change.operation === "feature_flag") return { [change.flag]: change.enabled };
+  if (change.operation === "memory_embeddings_configuration") {
+    const choice = firstRunMemorySearchChoice(change.config);
+    return choice && { memorySearch: choice === "local" };
+  }
+  if (change.operation !== "feature_flags") return undefined;
+  return {
+    ...change.flags,
+    ...(change.memorySearch === undefined ? {} : { memorySearch: change.memorySearch === "local" }),
+  };
+}
+
+/**
+ * Whether a plan is the one a submitted draft asked for: all it changed and nothing else. After a reload only the whole
+ * draft is known, not which switches it changed, so a plan that agrees with it counts.
+ */
+export function firstRunPlanMatches(plan: ChangePlanRecord, submitted: string): boolean {
+  const planned = plannedChoices(plan);
+  if (!planned) return false;
+  const changes = submittedChanges.get(submitted);
+  const wanted = changes ?? decodeFeatureChoices(submitted);
+  const entries = Object.entries(planned);
   return (
-    Object.entries(change.flags).every(([flag, enabled]) => wanted[flag as FirstRunChoice] === enabled) &&
-    (change.memorySearch === undefined || wantsMemorySearch(change.memorySearch))
+    entries.every(([flag, enabled]) => wanted[flag as FirstRunChoice] === enabled) &&
+    (!changes || entries.length === Object.keys(changes).length)
   );
 }
 

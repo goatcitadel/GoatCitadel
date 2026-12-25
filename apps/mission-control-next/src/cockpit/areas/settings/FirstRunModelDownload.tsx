@@ -78,8 +78,13 @@ export function FirstRunModelDownload({
   }, [confirmed, reset]);
   if (!active) return null;
 
-  if (download.isPending)
-    return <p className="text-sm text-fg-secondary">Starting the memory search model download…</p>;
+  // Setup may have moved on, so the start and the end are announced; the polled progress in between is not.
+  const outcome = download.isPending
+    ? "Starting the memory search model download…"
+    : start && status.data?.matchMode === "meaning"
+      ? "Model downloaded. GoatCitadel now finds memories by meaning."
+      : null;
+
   const startFailed = download.isError && !confirmed && status.data?.matchMode !== "meaning";
   const problem = startFailed
     ? `The memory search model download did not start. ${describeApiError(download.error).summary}`
@@ -95,79 +100,83 @@ export function FirstRunModelDownload({
       Check again
     </Button>
   );
-  // The error count stays while a retry runs, so the message and its button don't come and go.
-  if (!problem && !status.data && status.errorUpdateCount > 0)
-    return (
-      <div className="flex flex-wrap items-center gap-2 text-sm text-fg-secondary">
-        <span>GoatCitadel couldn&apos;t check the memory search model.</span>
-        {checkAgain}
-      </div>
-    );
-  const stale =
-    status.data && status.isError ? (
-      <div className="flex flex-wrap items-center gap-2 text-sm text-status-waiting">
-        <span>GoatCitadel couldn&apos;t check again just now. This is the last reading.</span>
-        {checkAgain}
-      </div>
-    ) : null;
-  if (problem)
-    return (
-      <Callout tone="error">
-        <p>
-          {problem} {WORDS_UNTIL_THEN}
-        </p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <Button
-            size="sm"
-            disabled={checksAgain && status.isFetching}
-            onClick={() => (checksAgain ? void status.refetch() : mutate())}
-          >
-            Try again
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => onOpen("/settings/memory")}>
-            Open Settings › Memory
-          </Button>
-        </div>
-        {stale ? <div className="mt-2">{stale}</div> : null}
-      </Callout>
-    );
-  switch (phase.kind) {
-    case "downloading":
-      return (
-        <div className="space-y-2">
-          <label className="block space-y-1 text-sm text-fg-secondary">
-            <span>
-              Downloading the model: {formatMegabytes(phase.bytes)} of {formatMegabytes(phase.total)}. You can carry on
-              with setup; it starts by itself when the download is checked.
-            </span>
-            <progress
-              aria-label="Memory search model download"
-              className="block w-full max-w-md"
-              value={phase.bytes}
-              max={phase.total || 1}
-            />
-          </label>
-          {stale}
-        </div>
-      );
-    case "model_missing":
+  const renderState = () => {
+    // The error count stays while a retry runs, so the message and its button don't come and go.
+    if (!problem && !status.data && status.errorUpdateCount > 0)
       return (
         <div className="flex flex-wrap items-center gap-2 text-sm text-fg-secondary">
-          <span>Finding memories by meaning needs its model. {WORDS_UNTIL_THEN}</span>
-          <Button size="sm" onClick={() => mutate()}>
-            Download model ({formatMegabytes(DEFAULT_DOWNLOAD.sizeBytes)})
-          </Button>
-          {stale}
+          <span>GoatCitadel couldn&apos;t check the memory search model.</span>
+          {checkAgain}
         </div>
       );
-    default:
+    const stale =
+      status.data && status.isError ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-status-waiting">
+          <span>GoatCitadel couldn&apos;t check again just now. This is the last reading.</span>
+          {checkAgain}
+        </div>
+      ) : null;
+    if (problem)
       return (
-        <>
-          {start && status.data?.matchMode === "meaning" ? (
-            <p className="text-sm text-fg-secondary">Model downloaded. GoatCitadel now finds memories by meaning.</p>
-          ) : null}
-          {stale}
-        </>
+        <Callout tone="error">
+          <p>
+            {problem} {WORDS_UNTIL_THEN}
+          </p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              disabled={checksAgain && status.isFetching}
+              onClick={() => (checksAgain ? void status.refetch() : mutate())}
+            >
+              Try again
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => onOpen("/settings/memory")}>
+              Open Settings › Memory
+            </Button>
+          </div>
+          {stale ? <div className="mt-2">{stale}</div> : null}
+        </Callout>
       );
-  }
+    switch (phase.kind) {
+      case "downloading":
+        return (
+          <div className="space-y-2">
+            <label className="block space-y-1 text-sm text-fg-secondary">
+              <span>
+                Downloading the model: {formatMegabytes(phase.bytes)} of {formatMegabytes(phase.total)}. You can carry
+                on with setup; it starts by itself when the download is checked.
+              </span>
+              <progress
+                aria-label="Memory search model download"
+                className="block w-full max-w-md"
+                value={phase.bytes}
+                max={phase.total || 1}
+              />
+            </label>
+            {stale}
+          </div>
+        );
+      case "model_missing":
+        return (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-fg-secondary">
+            <span>Finding memories by meaning needs its model. {WORDS_UNTIL_THEN}</span>
+            <Button size="sm" onClick={() => mutate()}>
+              Download model ({formatMegabytes(DEFAULT_DOWNLOAD.sizeBytes)})
+            </Button>
+            {stale}
+          </div>
+        );
+      default:
+        return stale;
+    }
+  };
+  const state = download.isPending ? null : renderState();
+  return (
+    <div className={outcome || state ? undefined : "sr-only"}>
+      <div role="status" className="text-sm text-fg-secondary">
+        {outcome}
+      </div>
+      {state}
+    </div>
+  );
 }

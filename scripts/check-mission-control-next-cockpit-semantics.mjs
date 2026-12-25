@@ -76,7 +76,8 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 923: a waiting update says when its running work changes, when it could not check, and when it is about to install.
 // 924: first run says when the memory search model could not be downloaded or used, since setup has moved on by then.
 // 926: Chat announces that it could not check on its background helpers, and why stopping one failed (+2).
-export const LIVE_REGION_BUDGET = 926;
+// 927: first run says when the memory search model starts downloading and when it is in use (+1); not its progress.
+export const LIVE_REGION_BUDGET = 927;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

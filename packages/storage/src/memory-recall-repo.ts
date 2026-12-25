@@ -54,12 +54,12 @@ const postgresRank = (config: PostgresTextSearch): string =>
 
 /** Words as the search index splits them: letters and digits only, so `open_ports` is two words. */
 const INDEXED_WORD = /[\p{L}\p{N}\p{M}]+/gu;
-/** The index ignores case and accents. */
-const foldWord = (word: string): string =>
-  word
-    .normalize("NFD")
-    .replace(/\p{M}+/gu, "")
-    .toLowerCase();
+/** The index ignores case and accents, but keeps a single character that carries two marks, such as "ộ". */
+const foldCharacter = (character: string): string => {
+  const base = character.normalize("NFD").replace(/\p{M}/u, "");
+  return /\p{M}/u.test(base) ? character : base;
+};
+const foldWord = (word: string): string => [...word].map(foldCharacter).join("").toLowerCase();
 
 /**
  * Where the snippet should centre: the first place the longest matching query word appears as itself, or failing that

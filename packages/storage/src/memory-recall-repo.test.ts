@@ -93,6 +93,7 @@ it("centres the snippet on the exact word before another word that only looks li
   insert.run("joined", `${"Nothing of note here. ".repeat(200)}open_gates 7001.`, now, now);
   insert.run("connected", `${"Nothing of note here. ".repeat(200)}We connected to host 9.`, now, now);
   insert.run("accent", `${"Nothing of note here. ".repeat(200)}Met at the café downtown.`, now, now);
+  insert.run("marks", `hộp ${"Nothing of note here. ".repeat(200)}Take a hop by the pier.`, now, now);
   const repo = new MemoryRecallRepository(db);
   const snippet = (query: string, ref: string) =>
     repo
@@ -104,6 +105,8 @@ it("centres the snippet on the exact word before another word that only looks li
   assert.match(snippet("open_gates", "joined") ?? "", /7001/u);
   assert.match(snippet("connection", "connected") ?? "", /connected to host/u);
   assert.match(snippet("cafe", "accent") ?? "", /downtown/u);
+  // The index keeps a letter that carries two marks, so "hộp" is not a match for "hop".
+  assert.match(snippet("hop", "marks") ?? "", /by the pier/u);
 });
 
 it("backfills a bounded page without changing canonical data, and does not infer ownership of legacy knowledge", () => {

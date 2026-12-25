@@ -99,6 +99,21 @@ describe("chat thread utils", () => {
     expect(thread.systemNotices[0]?.noticeId).toBe("notice-015");
     expect(thread.systemNotices.at(-1)?.noticeId).toBe("notice-074");
     expect(thread.systemNoticeHiddenCount).toBe(19);
+
+    const findings: ChatThreadSystemNoticeRecord = {
+      ...notices[0]!,
+      kind: "helpers_finished",
+      noticeId: "helpers:turn-1:chat-fanout-a",
+    };
+    const withFindings = buildChatThreadResponse({
+      sessionId: "sess-1",
+      turns: [],
+      systemNotices: [...notices, findings],
+    });
+    // What helpers found is shown nowhere else, so other notices never push it out.
+    expect(withFindings.systemNotices[0]?.noticeId).toBe(findings.noticeId);
+    expect(withFindings.systemNotices).toHaveLength(61);
+    expect(withFindings.systemNoticeHiddenCount).toBe(15);
   });
 
   it("shows a turn's saved reasoning as its thinking and leaves it off the trace", () => {

@@ -158,6 +158,20 @@ describe("helpers card", () => {
     expect(container.querySelector('[role="alert"]')).toBeTruthy();
   });
 
+  it("says when it shows the last reading, until a check succeeds", async () => {
+    api.fetchChatHelpers.mockResolvedValue(group(helper(0, { pagesRead: 4 })));
+    await render();
+    api.fetchChatHelpers.mockRejectedValue(new Error("offline"));
+    await tick(3_100);
+    expect(container.textContent).toContain("read 4 pages");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Could not check on the helpers.");
+    expect(container.textContent).toContain("This is the last reading.");
+    api.fetchChatHelpers.mockResolvedValue(group(helper(0, { pagesRead: 5 })));
+    await tick(3_100);
+    expect(container.textContent).toContain("read 5 pages");
+    expect(container.textContent).not.toContain("last reading");
+  });
+
   it.each([
     ["the findings are posted", { notices: [notice("x")] }],
     ["the reply waited for its helpers", { turn: turn("completed") }],

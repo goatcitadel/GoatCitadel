@@ -41,25 +41,25 @@ export function FirstRunMemorySearchRow({
       {text}
     </button>
   );
+  const checkAgain = (
+    <button type="button" className={LINK} onClick={() => void status.refetch({ cancelRefetch: false })}>
+      Check again
+    </button>
+  );
   // A choice already on, saved or drafted, stays switchable so it can be switched off.
   const switchable = !ownSetup && !environment && ((!missingServer && !unread) || saved || checked);
   const detail = () => {
     if (environment) return "Set by GoatCitadel's environment variables, so it can't be changed here.";
     if (ownSetup) return <>Uses the setup you chose in Settings › Memory. {openMemory("Review it")}</>;
-    if (unread)
-      return (
-        <>
-          GoatCitadel couldn&apos;t check whether this computer can run it.{" "}
-          <button type="button" className={LINK} onClick={() => void status.refetch({ cancelRefetch: false })}>
-            Check again
-          </button>
-        </>
-      );
+    if (unread) return <>GoatCitadel couldn&apos;t check whether this computer can run it. {checkAgain}</>;
     if (missingServer)
       return (
         <>
           Needs llama.cpp, which isn&apos;t on this computer. Until then, memory search matches words.{" "}
           {openMemory("See the options")} or later in Settings › Memory.
+          {status.isError ? (
+            <> GoatCitadel couldn&apos;t check again just now. This is the last reading. {checkAgain}</>
+          ) : null}
         </>
       );
     return saved

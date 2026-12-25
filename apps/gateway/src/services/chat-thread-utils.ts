@@ -33,10 +33,11 @@ export function buildChatThreadResponse(input: {
     const timestampOrder = toTimestampMs(left.message.timestamp) - toTimestampMs(right.message.timestamp);
     return timestampOrder || left.noticeId.localeCompare(right.noticeId);
   });
-  const locallyHiddenSystemNoticeCount = Math.max(0, orderedSystemNotices.length - CHAT_THREAD_SYSTEM_NOTICE_LIMIT);
-  const systemNotices = locallyHiddenSystemNoticeCount
-    ? orderedSystemNotices.slice(locallyHiddenSystemNoticeCount)
-    : orderedSystemNotices;
+  // What helpers found is shown nowhere else and comes only with its loaded turn, so the limit leaves it alone.
+  const limited = orderedSystemNotices.filter((notice) => notice.kind !== "helpers_finished");
+  const locallyHiddenSystemNoticeCount = Math.max(0, limited.length - CHAT_THREAD_SYSTEM_NOTICE_LIMIT);
+  const hidden = new Set(limited.slice(0, locallyHiddenSystemNoticeCount));
+  const systemNotices = orderedSystemNotices.filter((notice) => !hidden.has(notice));
   const systemNoticeHiddenCount = Math.max(0, input.systemNoticeHiddenCount ?? 0) + locallyHiddenSystemNoticeCount;
   const nodes = input.turns
     .filter((item): item is ThreadNode => Boolean(item.userMessage))

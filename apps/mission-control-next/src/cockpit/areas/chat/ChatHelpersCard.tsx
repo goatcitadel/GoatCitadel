@@ -64,13 +64,13 @@ export function ChatHelpersCard({
     }
   }, [phase, onRefreshThread, client, sessionId, invocationId]);
 
-  if (!group) {
-    return query.isError ? (
-      <p role="alert" className="mt-2 text-sm text-fg-muted">
-        Could not check on the helpers. {describeApiError(query.error).summary}
-      </p>
-    ) : null;
-  }
+  const unchecked = query.isError ? (
+    <p role="alert" className="mt-2 text-sm text-fg-muted wrap-anywhere">
+      Could not check on the helpers. {describeApiError(query.error).summary}
+      {group ? " This is the last reading." : null}
+    </p>
+  ) : null;
+  if (!group) return unchecked;
   const working = group.helpers.filter(isWorking).length;
   const stopHelpers = (index?: number) => {
     // The pressed button goes away with its helper.
@@ -122,6 +122,7 @@ export function ChatHelpersCard({
           </li>
         ))}
       </ul>
+      {unchecked}
       {working ? null : <p className="pb-1">What they found is posted here once the chat is free.</p>}
       {stop.isError ? (
         <p role="alert" className="pb-1 text-status-failed wrap-anywhere">
