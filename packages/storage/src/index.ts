@@ -48,6 +48,8 @@ import { ChannelSetupEvidenceRepository } from "./channel-setup-evidence-repo.js
 import { ChannelOAuthAttemptRepository } from "./channel-oauth-attempt-repo.js";
 import { MailDraftRepository } from "./mail-draft-repo.js";
 import { TriggerRepository } from "./trigger-repo.js";
+import { ChatGoalRunRepository } from "./chat-goal-run-repo.js";
+export type { ChatGoalRunPatch, StartChatGoalRunInput, StoredChatGoalRun } from "./chat-goal-run-repo.js";
 export { ChannelSetupEvidenceRepository } from "./channel-setup-evidence-repo.js";
 export { ChannelOAuthAttemptRepository } from "./channel-oauth-attempt-repo.js";
 export { MailDraftRepository } from "./mail-draft-repo.js";
@@ -412,6 +414,7 @@ export class Storage {
   public readonly channelOAuthAttempts: ChannelOAuthAttemptRepository;
   public readonly mailDrafts: MailDraftRepository;
   public readonly triggers: TriggerRepository;
+  public readonly chatGoalRuns: ChatGoalRunRepository;
   public readonly agentProfiles: AgentProfileRepository;
   public readonly importedAgentCatalog: ImportedAgentCatalogRepository;
   public readonly mesh: MeshRepository;
@@ -616,6 +619,7 @@ export class Storage {
     this.channelOAuthAttempts = new ChannelOAuthAttemptRepository(this.db);
     this.mailDrafts = new MailDraftRepository(this.db);
     this.triggers = new TriggerRepository(this.db);
+    this.chatGoalRuns = new ChatGoalRunRepository(this.db);
     this.agentProfiles = new AgentProfileRepository(this.db);
     this.importedAgentCatalog = new ImportedAgentCatalogRepository(this.db);
     this.mesh = new MeshRepository(this.db);

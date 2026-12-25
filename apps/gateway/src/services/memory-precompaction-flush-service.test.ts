@@ -208,6 +208,7 @@ describe("MemoryPrecompactionFlushService", () => {
       ["assistant-1", { role: "assistant", source_authority: "agent_proposed", content: poisoned }],
       ["user-2", { role: "user", source_authority: "external_channel", content: poisoned }],
       ["user-3", { role: "user", source_authority: "operator", content: poisoned }],
+      ["goal-step-turn-6", { role: "user", source_authority: "operator", content: poisoned }],
     ]);
     const traces = new Map([
       ["turn-1", { sessionId: "session-1", userMessageId: "user-1" }],
@@ -215,10 +216,13 @@ describe("MemoryPrecompactionFlushService", () => {
       ["turn-3", { sessionId: "session-1", userMessageId: "user-2" }],
       ["turn-4", { sessionId: "session-1", userMessageId: "user-3" }],
       ["turn-5", { sessionId: "other-session", userMessageId: "user-1" }],
+      ["turn-6", { sessionId: "session-1", userMessageId: "goal-step-turn-6" }],
     ]);
     const readOperatorSource = vi.fn(async (input: { messageId: string }) =>
       // user-3 claims operator authority on its row, but the canonical operator read refuses it.
-      input.messageId === "user-1" ? { sourceHash: sha256(stored.get("user-1")!.content) } : undefined,
+      input.messageId === "user-1" || input.messageId === "goal-step-turn-6"
+        ? { sourceHash: sha256(stored.get(input.messageId)!.content) }
+        : undefined,
     );
     const messages = await readOperatorWindowMessages(
       {
@@ -232,7 +236,7 @@ describe("MemoryPrecompactionFlushService", () => {
         readStoredMessage: vi.fn(async (messageId: string) => stored.get(messageId)),
         learnings: { readOperatorSource },
       },
-      { ...WINDOW, turnIds: ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5", "turn-missing"] },
+      { ...WINDOW, turnIds: ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5", "turn-6", "turn-missing"] },
     );
     expect(messages).toEqual([{ messageId: "user-1", content: "Always answer in British English." }]);
 

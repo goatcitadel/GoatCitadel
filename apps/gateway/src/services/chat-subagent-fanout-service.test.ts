@@ -12,6 +12,7 @@ import {
   SUBAGENT_FANOUT_TOOL_NAME,
   SubagentFanoutRuntime,
 } from "./chat-subagent-fanout-service.js";
+import { goalStepMessageId } from "./chat-goal-run-messages.js";
 import type { PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
 
 function fanoutRequest(args: Record<string, unknown>, sessionId = "sess-fanout"): ToolInvokeRequest {
@@ -41,11 +42,21 @@ function preparedFake(): PreparedAgentChatTurn {
 
 describe("parseSubagentFanoutSubtasks", () => {
   it("preserves a bounded result schema and rejects unsupported schemas before dispatch", () => {
-    const resultSchema = { type: "object", properties: { answer: { type: "string", maxLength: 100 } }, required: ["answer"], additionalProperties: false };
-    expect(parseSubagentFanoutSubtasks({ subtasks: [{ objective: "Answer", resultSchema }] }))
-      .toEqual({ ok: true, subtasks: [{ objective: "Answer", resultSchema }] });
-    expect(parseSubagentFanoutSubtasks({ subtasks: [{ objective: "Answer", resultSchema: { type: "string", pattern: "(a+)+$" } }] }))
-      .toMatchObject({ ok: false });
+    const resultSchema = {
+      type: "object",
+      properties: { answer: { type: "string", maxLength: 100 } },
+      required: ["answer"],
+      additionalProperties: false,
+    };
+    expect(parseSubagentFanoutSubtasks({ subtasks: [{ objective: "Answer", resultSchema }] })).toEqual({
+      ok: true,
+      subtasks: [{ objective: "Answer", resultSchema }],
+    });
+    expect(
+      parseSubagentFanoutSubtasks({
+        subtasks: [{ objective: "Answer", resultSchema: { type: "string", pattern: "(a+)+$" } }],
+      }),
+    ).toMatchObject({ ok: false });
   });
   it("accepts exactly one through three bounded subtask records", () => {
     const parsed = parseSubagentFanoutSubtasks({
@@ -157,6 +168,18 @@ describe("SubagentFanoutRuntime", () => {
 });
 
 describe("createSubagentFanoutExecutor", () => {
+  it("waits for the helpers of a goal's reply, so what they use counts towards the goal", async () => {
+    const execute = vi.fn(async () => ({ status: "waiting", fanoutInvocationId: "fanout-1" }));
+    const startFrom = async (userMessageId: string) => {
+      const prepared = { ...preparedFake(), userMessage: { messageId: userMessageId } } as never;
+      const executor = createSubagentFanoutExecutor({} as never, prepared, { durableFanout: { execute } });
+      await executor({ subtasks: [{ objective: "A" }], background: true });
+      return (execute.mock.lastCall as unknown as [{ background?: boolean }])[0].background;
+    };
+    expect(await startFrom("user-1")).toBe(true);
+    expect(await startFrom(goalStepMessageId("turn-parent"))).toBeUndefined();
+  });
+
   it("never provides a legacy fallback when durable fan-out composition is missing", async () => {
     const executor = createSubagentFanoutExecutor({} as never, preparedFake(), {});
     await expect(executor({ subtasks: [{ objective: "A" }] })).rejects.toThrow(/fails closed/i);

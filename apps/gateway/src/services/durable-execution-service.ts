@@ -71,6 +71,7 @@ import { dispatchConnectorDelivery } from "./connector-delivery.js";
 import { OWN_DELIVERY, type OwnDeliveryOption } from "./comms-service.js";
 import type { ChatProactiveService } from "./chat-proactive-service.js";
 import * as chatTurnDispatchService from "./chat-turn-dispatch-service.js";
+import { isGoalStepRun } from "./chat-goal-run-messages.js";
 import { readChatTurnControl } from "./chat-turn-control.js";
 import { hasConfirmedDelegationWaitingEvidence } from "./chat-confirmed-delegation-service.js";
 import { hasDurableFanoutWaitingEvidence } from "./chat-fanout-wait-evidence.js";
@@ -494,7 +495,7 @@ async function isAutonomyKillSwitchEnabled(host: {
 }
 
 function isAutonomousDurableRun(run: DurableRunRecord): boolean {
-  if (run.workflowKey === "proactive.tick") {
+  if (run.workflowKey === "proactive.tick" || isGoalStepRun(run)) {
     return true;
   }
   const metadata = run.metadata as Record<string, unknown> | undefined;

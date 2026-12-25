@@ -20,6 +20,7 @@ import type { BackupRetentionService } from "./backup-retention-service.js";
 import type { CapabilitySystemService } from "./capability-system-service.js";
 import type { ChatProjectService } from "./chat-project-service.js";
 import type { ChatSessionStatusService } from "./chat-session-status-service.js";
+import type { ChatGoalRunRuntime } from "./chat-goal-run-runtime.js";
 import type { ChatTimerService } from "./chat-timer-service.js";
 import type { ChatProactiveService } from "./chat-proactive-service.js";
 import type { ChatSteerService } from "./chat-steer-service.js";
@@ -75,6 +76,7 @@ type RouteDependencyMethod<
 > = GatewayRouteServiceDependencies[TDomain][TMethod];
 
 interface ChatAssistantRoutePort {
+  goalRuns: Pick<ChatGoalRunRuntime, "service">;
   learnedSkills: Pick<LearnedSkillAutoActivationService, "whyOff">;
   learnedFacts: Pick<LearnedFactService, "list" | "change">;
   changePlans: Pick<ChatChangePlanCompatibilityService, "create" | "list" | "confirm" | "cancel">;

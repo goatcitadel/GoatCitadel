@@ -8,6 +8,7 @@ import {
 } from "@goatcitadel/contracts";
 import type { AssistantReadinessService } from "./assistant-readiness-service.js";
 import type { ChatContinuationService } from "./chat-continuation-service.js";
+import type { ChatGoalRunService } from "./chat-goal-run-service.js";
 import type { ChatLearningReceiptService } from "./chat-learning-receipt-service.js";
 import type { FollowThroughProjectionService } from "./follow-through-projection-service.js";
 import type { FollowThroughSetupService } from "./follow-through-setup-service.js";
@@ -20,6 +21,7 @@ interface ChatAssistantSupportRouteDependencies {
   followThrough?: Pick<FollowThroughProjectionService, "listFollowThrough" | "requestFollowThroughAction">;
   learningReceipt?: Pick<ChatLearningReceiptService, "getTurnLearningReceipt">;
   learnedSkills?: Pick<LearnedSkillChatService, "list" | "change">;
+  goalRuns?: Pick<ChatGoalRunService, "status" | "start" | "act">;
   learnedFacts?: Pick<LearnedFactService, "list" | "change">;
   continuations?: Pick<ChatContinuationService, "inspect" | "prepare">;
   followThroughSetup?: Pick<FollowThroughSetupService, "inspect" | "create">;
@@ -52,11 +54,31 @@ export class ChatAssistantSupportRouteService {
   }
 
   public async listLearnedSkills(sessionId: string, workspaceId?: string): Promise<ChatLearnedSkillsResponse> {
-    return await requireOwner(this.deps.learnedSkills, "Learned skills", "are").list(sessionId, workspaceId);
+    return await this.learnedSkills().list(sessionId, workspaceId);
   }
 
   public async changeLearnedSkill(input: LearnedSkillChangeInput, on: boolean): Promise<ChatLearnedSkillChange> {
-    return await requireOwner(this.deps.learnedSkills, "Learned skills", "are").change(input, on);
+    return await this.learnedSkills().change(input, on);
+  }
+
+  public getGoalRun(sessionId: string) {
+    return this.goalRuns().status(sessionId);
+  }
+
+  public startGoalRun(input: Parameters<ChatGoalRunService["start"]>[0]) {
+    return this.goalRuns().start(input);
+  }
+
+  public changeGoalRun(input: Parameters<ChatGoalRunService["act"]>[0]) {
+    return this.goalRuns().act(input);
+  }
+
+  private learnedSkills() {
+    return requireOwner(this.deps.learnedSkills, "Learned skills", "are");
+  }
+
+  private goalRuns() {
+    return requireOwner(this.deps.goalRuns, "Goals", "are");
   }
 
   public async listLearnedFacts(sessionId: string, workspaceId?: string): Promise<ChatLearnedFactsResponse> {

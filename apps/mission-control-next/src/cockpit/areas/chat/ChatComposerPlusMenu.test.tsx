@@ -256,3 +256,24 @@ it("moves focus to the message box when a mode pill is removed", async () => {
   expect(onToggleModelCouncil).toHaveBeenCalledOnce();
   expect(document.activeElement).toBe(composerRef.current);
 });
+it("opens the goal form for this conversation, and offers none before a conversation exists", async () => {
+  const { useChatGoalUi } = await import("./chat-goal-ui");
+  const Probe = () => <output>{useChatGoalUi().formSessionId ?? "none"}</output>;
+  const draw = (selectedSessionId: string | null) =>
+    act(async () =>
+      root.render(
+        <>
+          <Harness props={composerProps({ selectedSessionId })} onToggle={vi.fn()} />
+          <Probe />
+        </>,
+      ),
+    );
+  await draw(null);
+  await open();
+  expect(button("Work until this is done")).toBeUndefined();
+  await draw("s1");
+  await vi.waitFor(() => expect(host.querySelector('[aria-expanded="false"]')).toBeTruthy());
+  await open();
+  await act(async () => button("Work until this is done").click());
+  expect(host.querySelector("output")?.textContent).toBe("s1");
+});

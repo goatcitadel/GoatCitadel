@@ -255,7 +255,12 @@ describe("Route fallback notice (CH-13)", () => {
       } as never,
     });
     await act(async () => root.render(<ChatComposerControls props={input} />));
-    expect(container.textContent).toContain("This message would go to cloud-model instead of your chosen model.");
+    await import("./ChatRouteNotices");
+    const message = "This message would go to cloud-model instead of your chosen model.";
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.textContent).toContain(message);
+    });
     expect(container.textContent).toContain("It is a cloud model, so this conversation would leave this computer.");
     expect(container.textContent).not.toContain("provider_unavailable");
     const choose = [...container.querySelectorAll("button")].find((b) => b.textContent === "Choose another model")!;
@@ -289,6 +294,11 @@ describe("File output notice", () => {
       } as never,
     });
     await act(async () => root.render(<ChatComposerControls props={input} />));
+    await import("./ChatRouteNotices");
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(container.textContent).toContain("Can create files");
+    });
     const notice = [...container.querySelectorAll("div")].find((node) =>
       node.firstElementChild?.textContent?.includes("cannot create a PDF, document, or deck"),
     );

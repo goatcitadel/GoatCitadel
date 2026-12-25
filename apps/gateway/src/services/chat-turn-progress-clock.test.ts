@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   createTurnProgressClock,
   creditTurnProgressClock,
+  describeTurnCeiling,
   readTurnCeiling,
   renewTurnDeadline,
   TURN_FINAL_ANSWER_RESERVE_MS,
@@ -47,6 +48,10 @@ describe("chat turn progress clock", () => {
     expect(read(lastStart - 1, 9)).toBeUndefined();
     expect(read(lastStart, 9)).toBe("time");
     expect(read(0, 10)).toBe("tool_runs");
+  });
+
+  it("says a goal's limit stopped the reply, also for a turn without totals", () => {
+    expect(describeTurnCeiling("spend")).toBe("This goal used up the limit you set before the work was finished.");
   });
 
   it("gives back the time a browser errand took", () => {

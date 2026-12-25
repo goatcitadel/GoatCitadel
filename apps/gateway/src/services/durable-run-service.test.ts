@@ -3988,6 +3988,23 @@ describe("DurableRunService", () => {
     },
   );
 
+  it("refuses to resume a paused goal step while the autonomy kill switch is engaged", async () => {
+    const run = {
+      ...createRun("run-goal-step-paused", "paused", "chat.turn.execute"),
+      payload: { turnId: "turn-1", userMessageId: "goal-step-turn-1" },
+    };
+    const runs = new Map<string, DurableRunRecord>([[run.runId, run]]);
+    const service = new DurableRunService(
+      createContext(runs, [], [], {
+        publishRealtime: vi.fn(),
+        isFeatureEnabled: (feature) => feature === "autonomyV1Disabled",
+      }) as unknown as ServiceContext,
+    );
+
+    await expect(service.resumeDurableRun(run.runId, "operator-1")).rejects.toThrow(/autonomy kill switch/i);
+    expect(runs.get(run.runId)?.status).toBe("paused");
+  });
+
   it("refuses to resume paused autonomous runs while the autonomy kill switch is engaged", async () => {
     const run = {
       ...createRun("run-autonomous-paused", "paused", "chat.turn.execute"),

@@ -430,6 +430,8 @@ import {
   TURN_FINAL_ANSWER_RESERVE_MS,
   type TurnCeiling,
 } from "./chat-turn-progress-clock.js";
+import { isGoalStepTurn } from "./chat-goal-run-messages.js";
+import { withGoalComparisonKey } from "./chat-goal-run-progress.js";
 import { buildTurnWorkDigest } from "./chat-turn-work-digest.js";
 import {
   buildPromptContextBudgetReceipt,
@@ -1100,6 +1102,12 @@ export interface ChatTurnAgentRunnerDeps {
   revalidateMeshTool?: (profile: ChatTurnCapabilityProfileRecord, canonicalName: string) => Promise<void>;
   /** The operator's daily spending limit. Absent means no limit. */
   dailySpending?: Pick<DailySpendingLimit, "readStopFor" | "runClosingAnswer">;
+  /** What a goal's own limit leaves for the reply that is running. Undefined means no such limit. */
+  readGoalUseLeftUsd?: (reply: {
+    sessionId: string;
+    turnId: string;
+    userMessageId: string;
+  }) => Promise<number | undefined>;
   createChatCompletion: (
     request: ChatCompletionRequest,
     attribution?: ModelUsageAttributionContext,
@@ -3271,11 +3279,18 @@ export class ChatTurnAgentRunner {
       noteDegradedOutcome(failureClass);
     };
     const stopAtTurnCeiling = (ceiling: TurnCeiling): void => {
-      if (!turnExtension) return;
+      if (ceiling !== "spend" && !turnExtension) return;
+      const failureClass = ceiling === "spend" ? "budget_exceeded" : "turn_budget_exceeded";
       stopWithWorkKept(
-        ceiling === "tool_runs" ? "tool_run_budget_exceeded" : "turn_budget_exceeded",
+        ceiling === "tool_runs" ? "tool_run_budget_exceeded" : failureClass,
         describeTurnCeiling(ceiling, turnExtension),
       );
+    };
+    const reachedGoalLimit = async (): Promise<TurnCeiling | undefined> => {
+      if (codingState) return undefined;
+      const { sessionId, turnId, userMessageId } = input;
+      const left = await this.deps.readGoalUseLeftUsd?.({ sessionId, turnId, userMessageId });
+      return left !== undefined && left <= 0 ? "spend" : undefined;
     };
     // Ends the reply before more work starts, so a tool never runs when the model could not read its result.
     const readSpendingStop = async (): Promise<string | undefined> =>
@@ -4876,7 +4891,10 @@ export class ChatTurnAgentRunner {
             }
           }
           renewTurnBudgetOnProgress();
-          const turnCeiling = toolRuns.length > 0 ? (reachedTurnCeiling() ?? reachedContextCeiling()) : undefined;
+          const turnCeiling =
+            toolRuns.length > 0
+              ? (reachedTurnCeiling() ?? reachedContextCeiling() ?? (await reachedGoalLimit()))
+              : undefined;
           if (turnCeiling) {
             stopAtTurnCeiling(turnCeiling);
             break;
@@ -9695,7 +9713,8 @@ export class ChatTurnAgentRunner {
     // The reader already bounds its page. Virtualizing it again would replace
     // the requested evidence with another artifact reference indefinitely.
     if (input.toolName === "tool_artifact.read") return input.result;
-    if (!input.result || !this.deps.persistToolArtifact) {
+    const { persistToolArtifact } = this.deps;
+    if (!input.result || !persistToolArtifact) {
       return input.result
         ? compactToolResultForExecutionProfile(input.toolName, input.result, input.normalizationProfile)
         : input.result;
@@ -9710,7 +9729,7 @@ export class ChatTurnAgentRunner {
       return compactToolResultForExecutionProfile(input.toolName, input.result, input.normalizationProfile);
     }
     await this.runCanonicalWrite(input.turnInput, () => undefined);
-    const persisted = await this.deps.persistToolArtifact({
+    const persisted = await persistToolArtifact({
       sessionId: input.sessionId,
       turnId: input.turnId,
       toolRunId: input.toolRunId,
@@ -9722,7 +9741,7 @@ export class ChatTurnAgentRunner {
       ...(input.turnInput.canonicalWriteFence ? { canonicalWriteFence: input.turnInput.canonicalWriteFence } : {}),
     });
     await this.runCanonicalWrite(input.turnInput, () => undefined);
-    return compactToolResultForTurn(input.result, {
+    const shortened = compactToolResultForTurn(input.result, {
       artifactId: persisted.artifactId,
       storageRelPath: persisted.storageRelPath,
       byteLength: persisted.byteLength,
@@ -9732,6 +9751,9 @@ export class ChatTurnAgentRunner {
       virtualized: content.virtualized,
       compactMode: content.compactMode,
     });
+    return isGoalStepTurn(input.turnId, input.turnInput.userMessageId)
+      ? withGoalComparisonKey(input.result, shortened)
+      : shortened;
   }
 
   private async finalizeBrowserToolCall(input: {

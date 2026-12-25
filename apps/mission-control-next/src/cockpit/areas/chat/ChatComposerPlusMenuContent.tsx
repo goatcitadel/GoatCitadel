@@ -1,7 +1,9 @@
-import { Command, Library, Paperclip } from "lucide-react";
+import { useEffect } from "react";
+import { Command, Library, Paperclip, Target } from "lucide-react";
 import { ChatComposerModeOptions } from "./ChatComposerControls";
 import { ChatMediaControls } from "./ChatMediaControls";
 import { ChatOptionRow } from "./ChatOptionRow";
+import { openChatGoalForm } from "./chat-goal-ui";
 import { sourcesChipLabel } from "./ChatSourcesChip";
 import type { ComposerSources } from "./ChatComposerTools";
 import type { ComposerProps } from "./ChatTextComposer.types";
@@ -19,6 +21,9 @@ export function ChatComposerPlusMenuContent({
 }) {
   const disabled = props.historicalReadOnly || props.sending;
   const sourceControls = props.externalSourceControls;
+  const sessionId = props.selectedSessionId;
+  // The goal form takes focus when it opens, so its code should be here by then.
+  useEffect(() => void import("./ChatGoalCard").catch(() => undefined), []);
   return (
     <>
       <div className="space-y-0.5">
@@ -46,6 +51,14 @@ export function ChatComposerPlusMenuContent({
           disabled={!props.composerPalette?.enabled}
           onClick={() => act(() => props.composerPalette?.onOpen(), true)}
         />
+        {channelConversation || !sessionId ? null : (
+          <ChatOptionRow
+            icon={<Target aria-hidden="true" className="size-4 shrink-0" />}
+            label="Work until this is done"
+            disabled={props.historicalReadOnly}
+            onClick={() => act(() => openChatGoalForm(sessionId), true)}
+          />
+        )}
       </div>
       {channelConversation ? null : (
         <>

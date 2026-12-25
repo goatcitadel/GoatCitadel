@@ -9,6 +9,7 @@ import type {
 } from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage } from "@goatcitadel/storage";
+import { isGoalStepMessageId } from "./chat-goal-run-messages.js";
 import { mapLearnedItemTypeToTraceCandidateType, type StoredChatMemorySource } from "./chat-memory-capture-service.js";
 import { extractLearnedMemoryCandidates } from "./learned-memory-utils.js";
 import { normalizeMemoryLifecycleText } from "./memory-lifecycle-policy.js";
@@ -205,6 +206,7 @@ export async function readOperatorWindowMessages(
       .catch(() => undefined);
     if (!trace?.userMessageId || trace.sessionId !== window.sessionId) continue;
     const messageId = trace.userMessageId;
+    if (isGoalStepMessageId(messageId)) continue;
     const stored = await sources.readStoredMessage(messageId, window.sessionId);
     if (stored?.role !== "user" || stored.source_authority !== "operator" || typeof stored.content !== "string")
       continue;

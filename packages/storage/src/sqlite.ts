@@ -1,5 +1,6 @@
 import { CHAT_ARTIFACT_RENDER_RECEIPTS_SQLITE_SQL } from "./chat-artifact-render-schema.js";
 import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "./chat-approval-mode-schema.js";
+import { createChatGoalRunSchema } from "./chat-goal-run-schema.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "./managed-project-file-schema.js";
 import { upgradeMemoryClaimsSchema } from "./memory-claims-schema.js";
 import { upgradeMemoryRecallSchema, upgradeMemoryRecallWordForms } from "./memory-recall-schema.js";
@@ -7641,6 +7642,7 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
       { version: 295, name: "commitment_settled_delete", up: allowSettledCommitmentDeleteSqlite },
       { version: 296, name: "memory_recall_word_forms", up: upgradeMemoryRecallWordForms },
       { version: 297, name: "chat_background_helpers", up: createChatBackgroundHelperSchema },
+      { version: 298, name: "chat_goal_runs", up: createChatGoalRunSchema },
     ],
   },
 ];

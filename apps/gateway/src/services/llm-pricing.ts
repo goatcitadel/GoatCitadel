@@ -489,6 +489,37 @@ export function resolveModelPricingLineage(
   };
 }
 
+/**
+ * What a finished call costs at the provider's list price, for a call with no recorded cost. Without a known cached
+ * share the whole prompt counts at the full input price, so this can be more than the real bill. Tokens written to a cache count at the input
+ * price, because a saved call does not say how many there were; where writing costs more, this can be a little less.
+ */
+export function estimateListPriceUsd(input: {
+  providerId: string | undefined;
+  model: string | undefined;
+  inputTokens: number;
+  outputTokens: number;
+  cachedInputTokens?: number;
+}): number | undefined {
+  const { inputTokens, outputTokens, cachedInputTokens = 0 } = input;
+  const counts = [inputTokens, outputTokens, cachedInputTokens];
+  if (!counts.every((count) => Number.isSafeInteger(count) && count >= 0)) return undefined;
+  if (cachedInputTokens > inputTokens) return undefined;
+  const providerId = normalizeId(input.providerId);
+  if (!providerId) return undefined;
+  if (ZERO_COST_PROVIDER_IDS.has(providerId)) return 0;
+  const pricing = findPricing(providerId, input.model);
+  if (!pricing) return undefined;
+  const { longPrompt } = pricing;
+  const rates: TokenRates = longPrompt && inputTokens > longPrompt.aboveInputTokens ? longPrompt : pricing;
+  return (
+    ((inputTokens - cachedInputTokens) * rates.inputUsdPerMillion +
+      cachedInputTokens * (rates.cachedInputUsdPerMillion ?? rates.inputUsdPerMillion) +
+      outputTokens * rates.outputUsdPerMillion) /
+    1_000_000
+  );
+}
+
 export function estimateUsageCostUsd(input: EstimateUsageCostInput): number | undefined {
   const usage = input.usage;
   if (!usage) {

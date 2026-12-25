@@ -117,6 +117,7 @@ import {
   ownDeliveryRegistrationFact,
   type OwnDeliveryMarker,
 } from "./own-delivery.js";
+import { goalCheckCovers, type GoalCheckMarker } from "./goal-check.js";
 import {
   readMeshToolPolicyBinding,
   MESH_TOOL_POLICY_DEFINITION,
@@ -451,6 +452,11 @@ export interface ToolPolicyEvaluateOptions {
    * never read from ToolInvokeRequest or policyContext. A genuine marker skips only the switched-off tool group check.
    */
   ownDelivery?: OwnDeliveryMarker;
+  /**
+   * Gateway-minted for the check command the operator typed when starting a goal, never read from ToolInvokeRequest
+   * or policyContext. It covers that one command in that one folder and chat.
+   */
+  goalCheck?: GoalCheckMarker;
 }
 
 export interface ToolPolicyInvokeOptions extends ToolPolicyEvaluateOptions {
@@ -1832,7 +1838,12 @@ export class ToolPolicyEngine {
       !mappedTarget &&
       request.toolName === BACKGROUND_OUTPUT_TOOL_NAME &&
       (await this.runtimeHooks.allowsOwnerChatShell?.(request)) === true;
-    const liftedDeny = fixtureAllowed ? "mcp.invoke" : ownerShellAllowed ? request.toolName : undefined;
+    const goalCheckAllowed = !mappedTarget && goalCheckCovers(options.goalCheck, request);
+    const liftedDeny = fixtureAllowed
+      ? "mcp.invoke"
+      : ownerShellAllowed || goalCheckAllowed
+        ? request.toolName
+        : undefined;
     // The temporary rule replaces only the global blanket rule for this
     // bound request. Normal deny matching still applies to every other rule.
     const policy = resolveEffectivePolicy(
@@ -2068,7 +2079,7 @@ export class ToolPolicyEngine {
     }
     const codeModeRunPreapproved = Boolean(request.policyContext?.approvedCodeModeRunId);
     if (
-      codeModeRunPreapproved &&
+      (codeModeRunPreapproved || goalCheckAllowed) &&
       !wardRequiresApproval &&
       riskLevel !== "nuclear" &&
       !shellRisk?.risky &&
@@ -2147,6 +2158,10 @@ export class ToolPolicyEngine {
     if (ownerShellRequiresApproval) {
       accessReason.reasonCodes.push("owner_chat_shell_requires_approval");
       accessReason.policyReason = "running a shell command needs the operator's approval";
+    }
+    if (goalCheckAllowed) {
+      accessReason.reasonCodes.push("goal_check_command");
+      if (!requiresApproval) accessReason.policyReason = "allowed when the operator started this goal";
     }
     if (scheduledGoogleRead && !monitoringGrant) {
       accessReason.reasonCodes.push("scheduled_google_read_requires_approval");
