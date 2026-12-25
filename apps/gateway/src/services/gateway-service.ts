@@ -908,6 +908,7 @@ import { ReviewReadinessService } from "./review-readiness-service.js";
 import { ChatSessionStatusService } from "./chat-session-status-service.js";
 import { loadCanonicalInboundChatResponse } from "./canonical-inbound-chat-response.js";
 import { ChatTimerService } from "./chat-timer-service.js";
+import { createChatPlanLimitRetryService } from "./chat-plan-limit-retry-service.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
 import { buildCommunicationsApprovalEffectDeps } from "./communications-approval-effect-service.js";
 import { buildCitadelWardApprovalEffectDeps } from "./citadel-ward-approval-effect-service.js";
@@ -1860,15 +1861,22 @@ export class GatewayService {
       getModelContextWindow: (providerId, model) => this.llmService.getModelContextWindow(providerId, model),
       getRuntimeIdentity: () => this.reviewReadinessService.getRuntimeIdentity(),
     });
-    this.chatTimerService = new ChatTimerService({
-      storage: this.storage,
-      ownerId: `gateway:${config.assistant.mesh.nodeId}:chat-timers`,
-      normalizeWorkspaceId: (workspaceId) => this.normalizeWorkspaceId(workspaceId),
-      dispatchNotificationEvent: (workspaceId, input) =>
-        createNotificationRoutingServiceForGateway(this.getRouteCompositionPort()).dispatch(workspaceId, input),
-      publishRealtime: async (eventType, source, payload, options) =>
-        await this.publishRealtime(eventType, source, payload, options),
+    const planLimitRetries = createChatPlanLimitRetryService(this, {
+      retryTurn: async (...args) => await this.chatTurnRuntime.retryChatTurn(...args),
+      runWork: (run) => this.tryRunWithSharedHostWork<unknown>("agent", "chat-plan-limit", () => this.closing || run()),
     });
+    this.chatTimerService = new ChatTimerService(
+      {
+        storage: this.storage,
+        ownerId: `gateway:${config.assistant.mesh.nodeId}:chat-timers`,
+        normalizeWorkspaceId: (workspaceId) => this.normalizeWorkspaceId(workspaceId),
+        dispatchNotificationEvent: (workspaceId, input) =>
+          createNotificationRoutingServiceForGateway(this.getRouteCompositionPort()).dispatch(workspaceId, input),
+        publishRealtime: async (eventType, source, payload, options) =>
+          await this.publishRealtime(eventType, source, payload, options),
+      },
+      planLimitRetries,
+    );
     this.assemblyService = new AssemblyService({
       storage: this.storage,
       rootDir: config.rootDir,
@@ -5387,6 +5395,7 @@ export class GatewayService {
       intervalMs: CHAT_TIMER_SCHEDULER_INTERVAL_MS,
       bootDelayMs: 250,
       task: async () => {
+        await this.chatTimerService.planLimitRetries.runDue();
         if (!(await this.isFeatureEnabled("chatTimersV1Enabled"))) return;
         await this.tryRunWithSharedHostWork("cron", "chat-timer-due-sweep", () => this.chatTimerService.runDue());
       },

@@ -1248,6 +1248,28 @@ export interface ChatTurnFailureRecord {
   provider?: ChatProviderFailureRecord;
   /** Hash-only promptware evidence. Raw rejected skill instructions are never persisted here. */
   security?: ChatSkillSecurityFailureRecord;
+  /** Set only when a subscription's usage limit stopped the answer, not for an ordinary rate limit. */
+  planLimit?: ChatPlanLimitFailureRecord;
+}
+
+export interface ChatPlanLimitFailureRecord {
+  /** When the provider said the limit resets. Absent when it gave no time. */
+  resetsAt?: string;
+}
+
+/** The one retry a conversation can have waiting for its plan limit to reset. */
+export interface ChatPlanLimitRetryRecord {
+  sessionId: string;
+  /** The stopped turn the retry answers again. */
+  turnId: string;
+  retryAt: string;
+  createdAt: string;
+  /** `failed` when the time passed and the retry could not start. */
+  status: "waiting" | "failed";
+}
+
+export interface ChatPlanLimitRetryResponse {
+  item: ChatPlanLimitRetryRecord | null;
 }
 
 export interface ChatSkillSecurityFailureRecord {

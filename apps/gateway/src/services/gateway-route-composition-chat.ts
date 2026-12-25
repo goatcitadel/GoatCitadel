@@ -1,3 +1,4 @@
+import { composePlanLimitRetryRoutes } from "./chat-plan-limit-retry-service.js";
 import { composeChatArtifactRenderDependencies } from "./gateway-route-composition-artifact-renders.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { ChatAssistantSupportRouteService } from "./chat-assistant-support-route-service.js";
@@ -477,6 +478,7 @@ export function composeChatRouteDependencies(
       }
       return gateway.chatTimerService.cancel(sessionId, timerId, expectedRevision);
     },
+    ...composePlanLimitRetryRoutes(gateway.chatTimerService),
   };
   const chatDelegate: GatewayRouteServiceDependencies["chatDelegate"] = {
     acceptChatDelegation: (sessionId, input) => gateway.acceptChatDelegation(sessionId, input),

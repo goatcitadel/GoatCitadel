@@ -18,6 +18,7 @@ import { CHAT_SHELL_FRAME } from "./ChatHostStatus";
 import { ChatTranscript } from "./ChatTranscript";
 import { ChatNoticeText } from "./ChatNoticeText";
 import { ChatTextComposer } from "./ChatTextComposer";
+import { useTranscriptRequests } from "./use-transcript-requests";
 import { NativeTalkShortcutGate, startupDraftFor } from "./NativeStartupDraftGate";
 import { ChatManagedFilesSlot, useChatApprovalModeIntent } from "./chat-managed-files-surface";
 import { artifactInspectorHistoryMatches, buildEditorTurnId, inspectorTabFor } from "./chat-area-inspector-target";
@@ -243,7 +244,7 @@ export function ChatAreaView({
   // The transcript's turns are memoized, so its handlers keep one identity and call the latest versions.
   const inspectTurn = useStableHandler((turnId: string) => openInspector(turnId, "turn"));
   const inspectRun = useStableHandler((turnId: string) => openInspector(turnId, "run"));
-  const startNewConversation = useStableHandler(() => void input.sessionRail.onCreateSession());
+  const requests = useTranscriptRequests(() => void input.sessionRail.onCreateSession());
   const reviewChangePlan = useOptionalStableHandler(input.onReviewChangePlan);
   const openProjects = () => navigate("/chat/projects");
   // Messaging lists this workspace's channels under the conversations; a channel row opens that channel's page.
@@ -359,7 +360,8 @@ export function ChatAreaView({
                 channel={channel}
                 receipt={input.changePlanReceipt}
                 onReviewPlan={reviewChangePlan}
-                onNewConversation={startNewConversation}
+                onNewConversation={requests.startNewConversation}
+                onChooseModel={requests.chooseModel}
                 onInspectTurn={inspectTurn}
                 onInspectRun={inspectRun}
                 onOpenArtifact={openTranscriptArtifact}
@@ -398,6 +400,7 @@ export function ChatAreaView({
               startupDraftContext={startupDraftFor(active, activeWorkspaceId, selectedSessionId, session?.sessionId)}
               reasoningEfforts={input.contextDockProps?.selectedModelReasoningEfforts}
               onOpenSchedules={() => navigate("/work/schedules")}
+              chooseModelRef={requests.chooseModelRequest}
             />
           </AreaErrorBoundary>
         ) : null}

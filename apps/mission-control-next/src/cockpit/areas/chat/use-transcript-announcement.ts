@@ -48,4 +48,6 @@ export type ChatTranscriptProps = {
   onReviewPlan?: MissionThreadedRenderSurfaceInput["onReviewChangePlan"];
   /** Opens a fresh conversation; a failed turn offers it when the conversation is too long for the model. */
   onNewConversation?: () => void;
+  /** Opens the composer's model choice. Callers keep it stable. */
+  onChooseModel?: () => void;
 };

@@ -58,6 +58,9 @@ export const chatSessionsRouteMethods = [
   "updateChatSession",
   "updateChatApprovalMode",
   "cancelChatTimer",
+  "getPlanLimitRetry",
+  "schedulePlanLimitRetry",
+  "cancelPlanLimitRetry",
 ] as const;
 
 export type ChatSessionsRouteMethod = (typeof chatSessionsRouteMethods)[number];

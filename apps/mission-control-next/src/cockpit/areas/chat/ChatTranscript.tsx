@@ -40,6 +40,7 @@ export function ChatTranscript({
   onOpenArtifact,
   onReviewPlan,
   onNewConversation,
+  onChooseModel,
 }: ChatTranscriptProps) {
   const preview = useChatStreamingPreviewSnapshot(props.selectedSessionId);
   const turns = props.thread?.turns;
@@ -316,6 +317,7 @@ export function ChatTranscript({
         onInspectTurn={onInspectTurn}
         onOpenArtifact={onOpenArtifact}
         onNewConversation={offerNewConversation}
+        onChooseModel={onChooseModel}
       />
     </>
   );

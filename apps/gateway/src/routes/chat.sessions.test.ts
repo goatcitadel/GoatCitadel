@@ -249,6 +249,25 @@ describe("chat session routes", () => {
     expect(cancelledTimer.statusCode).toBe(200);
     expect(chatSessions.cancelChatTimer).toHaveBeenCalledWith("sess-1", "timer-1", 3);
 
+    const retryUrl = "/api/v1/chat/sessions/sess-1/plan-limit-retry";
+    const scheduled = await app.inject({
+      method: "POST",
+      url: "/api/v1/chat/sessions/sess-1/turns/turn-2/plan-limit-retry",
+    });
+    expect(scheduled.statusCode).toBe(201);
+    expect(scheduled.json()).toEqual({ item: { turnId: "turn-2", status: "waiting" } });
+    expect(chatSessions.schedulePlanLimitRetry).toHaveBeenCalledWith(
+      "sess-1",
+      "turn-2",
+      expect.objectContaining({ actorId: "operator" }),
+    );
+    const waiting = await app.inject({ method: "GET", url: retryUrl });
+    expect(waiting.headers["cache-control"]).toBe("private, no-store");
+    expect(waiting.json()).toEqual({ item: { turnId: "turn-2", status: "waiting" } });
+    const cancelledRetry = await app.inject({ method: "DELETE", url: retryUrl });
+    expect(cancelledRetry.json()).toEqual({ item: null });
+    expect(chatSessions.cancelPlanLimitRetry).toHaveBeenCalledWith("sess-1");
+
     const forked = await app.inject({
       method: "POST",
       url: "/api/v1/chat/sessions/sess-1/turns/turn-2/fork",
@@ -811,6 +830,9 @@ function createChatSessionsService(overrides: Record<string, unknown> = {}) {
     listChatTimers: vi.fn(() => [{ timerId: "timer-1", status: "active" }]),
     createChatTimer: vi.fn(() => ({ timerId: "timer-created", status: "active" })),
     cancelChatTimer: vi.fn(() => ({ timerId: "timer-1", status: "cancelled" })),
+    getPlanLimitRetry: vi.fn(() => ({ turnId: "turn-2", status: "waiting" })),
+    schedulePlanLimitRetry: vi.fn(() => ({ turnId: "turn-2", status: "waiting" })),
+    cancelPlanLimitRetry: vi.fn(async () => undefined),
     forkChatSessionFromTurn: vi.fn(async () => ({
       session: { sessionId: "sess-fork", revision: 1, updatedAt: "2026-05-14T00:00:00.000Z" },
       manifest: { forkId: "fork-1" },
