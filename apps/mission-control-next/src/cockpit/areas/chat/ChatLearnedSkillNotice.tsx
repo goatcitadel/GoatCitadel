@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ChatLearnedSkill } from "@goatcitadel/contracts";
 import { changeChatLearnedSkill, fetchChatLearnedSkills } from "@goatcitadel/mission-control-shared/api/chat-learning";
 import { subscribeRefresh, type RefreshSignal } from "@goatcitadel/mission-control-shared/state/refresh-bus";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
-import { Button } from "../../ui/Button";
+import { LearnedNotice } from "./LearnedNotice";
 
 const Instructions = lazy(async () => ({
   default: (await import("@goatcitadel/mission-control-shared/components/chat/AssistantMessageRenderer"))
@@ -25,6 +25,10 @@ const TITLES: Record<ChatLearnedSkill["state"], (name: string) => string> = {
   archived: (name) => `Learned: ${name}, archived`,
   undone: (name) => `Undone. ${name} is off.`,
 };
+const LABELS = {
+  undo: { label: "Undo", busyLabel: "Undoing…" },
+  "switch-on": { label: "Switch on", busyLabel: "Switching on…" },
+} as const;
 const ACTIONS: Partial<Record<ChatLearnedSkill["state"], "undo" | "switch-on">> = {
   switched_on_automatically: "undo",
   switched_on: "undo",
@@ -85,9 +89,6 @@ function LearnedSkillNotice({
   isCurrent: () => boolean;
   onChanged: () => Promise<void>;
 }) {
-  const errorId = useId();
-  const titleRef = useRef<HTMLParagraphElement>(null);
-  const busy = useRef(false);
   const [open, setOpen] = useState(false);
   const change = useMutation({
     mutationFn: ({ action }: { action: "undo" | "switch-on"; from: ChatLearnedSkill["state"] }) =>
@@ -100,58 +101,27 @@ function LearnedSkillNotice({
   const waiting =
     change.data?.status === "waiting" && change.variables?.from === skill.state ? change.data.approvalId : undefined;
 
-  async function run(next: "undo" | "switch-on") {
-    if (busy.current || !isCurrent()) return;
-    busy.current = true;
-    try {
-      await change.mutateAsync({ action: next, from: skill.state });
-      if (isCurrent()) titleRef.current?.focus({ preventScroll: true });
-    } catch {
-      // Already shown below the notice; the button stays for another try.
-    } finally {
-      busy.current = false;
-    }
-  }
-
   return (
-    <section aria-label={`Learned skill: ${skill.name}`} className="mt-3 border-t border-line-subtle pt-3 text-sm">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        {/* Not a live region: it is in every old turn too, and a change made here moves focus to it. */}
-        <p
-          ref={titleRef}
-          tabIndex={-1}
-          className="min-w-0 rounded-sm font-medium text-fg wrap-anywhere focus-visible:outline-2"
-        >
-          {TITLES[skill.state](skill.name)}
-        </p>
-        {action ? (
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            disabled={change.isPending}
-            aria-label={`${action === "undo" ? "Undo" : "Switch on"}: ${skill.name}`}
-            aria-describedby={change.isError ? errorId : undefined}
-            onClick={() => void run(action)}
-          >
-            {action === "undo"
-              ? change.isPending
-                ? "Undoing…"
-                : "Undo"
-              : change.isPending
-                ? "Switching on…"
-                : "Switch on"}
-          </Button>
-        ) : null}
-      </div>
-      {skill.state === "undone" || skill.reason ? (
-        <p className="mt-1 text-fg-secondary">{skill.state === "undone" ? "Chat won’t use it." : skill.reason}</p>
-      ) : null}
-      {change.isError ? (
-        <p id={errorId} role="alert" className="mt-1 text-status-failed">
-          Could not confirm the change. Try again.
-        </p>
-      ) : null}
+    <LearnedNotice
+      label={`Learned skill: ${skill.name}`}
+      name={skill.name}
+      title={TITLES[skill.state](skill.name)}
+      reason={skill.state === "undone" ? "Chat won’t use it." : skill.reason}
+      actions={
+        action
+          ? [
+              {
+                ...LABELS[action],
+                active: true,
+                run: () => change.mutateAsync({ action, from: skill.state }),
+              },
+            ]
+          : []
+      }
+      pending={change.isPending}
+      failed={change.isError}
+      isCurrent={isCurrent}
+    >
       {waiting ? (
         <p className="mt-1 text-fg-secondary">
           This change needs a separate approval.{" "}
@@ -173,6 +143,6 @@ function LearnedSkillNotice({
           </div>
         ) : null}
       </details>
-    </section>
+    </LearnedNotice>
   );
 }

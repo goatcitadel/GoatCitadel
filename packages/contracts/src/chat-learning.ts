@@ -54,5 +54,24 @@ export interface ChatLearnedSkill {
 export interface ChatLearnedSkillsResponse {
   items: ChatLearnedSkill[];
 }
+/** A fact a chat taught, shown under the message that said it. */
+export interface ChatLearnedFact {
+  candidateId: string;
+  /** Names exactly what was shown, including the saved fact it would replace. */
+  revision: string;
+  /** The operator's message that said it. */
+  messageId: string;
+  text: string;
+  state: "saved" | "asks" | "undone" | "declined";
+  /** Why it asks, or where it came from, in words for the operator. */
+  reason?: string;
+  /** False when it asks but can't be saved from Chat. */
+  canSave?: false;
+}
+export interface ChatLearnedFactsResponse {
+  items: ChatLearnedFact[];
+}
+export type ChatLearnedFactAction = "undo" | "save" | "dismiss";
+
 /** `waiting`: this install asks for the change to be approved separately. */
 export type ChatLearnedSkillChange = { status: "done" } | { status: "waiting"; approvalId: string };

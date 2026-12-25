@@ -133,16 +133,16 @@ async function readDraftSources(
     sessionId,
     sourceTurnIds,
     sourcesCurrent: await draftSourcesAreCurrent(deps, version),
-    chat: await readDraftChat(deps.storage, { workspaceId: version.workspaceId, sessionId, sourceTurnIds }),
+    chat: await readLearningSourceChat(deps.storage, { workspaceId: version.workspaceId, sessionId, sourceTurnIds }),
   };
 }
 
 /**
- * The conversation behind every source turn. The last turn usually covers the others, but not one that was retried or
- * edited: that turn is on another branch, and the draft was written from its answer all the same.
+ * What reached the conversation behind every source turn. The last turn usually covers the others, but not one that was retried or
+ * edited: that turn is on another branch, and the lesson was written from its answer all the same.
  */
-async function readDraftChat(
-  storage: LearnedSkillAssessmentDeps["storage"],
+export async function readLearningSourceChat(
+  storage: LearnedSkillChatStorage,
   input: { workspaceId: string; sessionId: string; sourceTurnIds: string[] },
 ): Promise<LearnedSkillChatProvenance> {
   const { sessionId, workspaceId, sourceTurnIds } = input;

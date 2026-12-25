@@ -16,6 +16,7 @@ const messaging = vi.hoisted(() => ({
   composer: [] as Array<Record<string, unknown>>,
 }));
 
+vi.mock("./ChatLearnedFactNotice", () => ({ ChatLearnedFactNotices: () => null }));
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("./ThreadList", () => ({ ThreadList: () => null }));
 vi.mock("./MessagingSection", () => ({ MessagingSection: () => null }));

@@ -10,12 +10,11 @@ import {
 import { resolveChatLearningMemoryManifest } from "./chat-learning-memory-manifest.js";
 import { assertMcpAdmissionToolAllowed } from "./mcp-admission-tool-policy-guard.js";
 import { resolveMcpToolPolicyOptions, type McpApprovalReliefPort } from "./mcp-approval-relief.js";
-import { buildChatRuntimeSkillReceipts } from "./chat-skill-selection-runtime.js";
+import { buildChatRuntimeSkillReceipts, resolveChatRuntimeSkillSelection } from "./chat-skill-selection-runtime.js";
 import { resolveChatLearningSkillManifest } from "./chat-learning-skill-manifest.js";
 import { runFollowThroughEventSweep } from "./follow-through-event-runtime.js";
 import { executeApprovedIntegrationDryRunCommit } from "./approved-integration-dry-run-owner.js";
 import { commitProviderSecretGeneration } from "./provider-secret-generation-owner.js";
-import { resolveChatRuntimeSkillSelection } from "./chat-skill-selection-runtime.js";
 import { createReplayScratchSession, REPLAY_SCRATCH_SESSION_TITLE_PREFIX } from "./chat-replay-session-owner.js";
 import { projectCanonicalNotificationEvent } from "./notification-event-projection.js";
 import {
@@ -36,7 +35,7 @@ import {
 } from "./mcp-requester-admission-context.js";
 import { restoreMcpChatAdmissionSchemas } from "./mcp-chat-admission-schemas.js";
 import { assertMcpRequesterAdmissionScopeCurrent } from "./mcp-requester-admission-scope.js";
-import { McpRequesterResolutionError } from "./mcp-requester-resolution.js";
+import { McpRequesterResolutionError, type McpRequesterResolverRegistryInput } from "./mcp-requester-resolution.js";
 import { restoreSelectedMeshAdmission, selectCallableMeshChatAdmission } from "./chat-mesh-admission-service.js";
 import { createMeshAdmissionTurnContext, readMeshAdmissionTurnContext } from "./gateway/mesh-chat-binding.js";
 import {
@@ -129,8 +128,8 @@ import {
   CapabilityScopeResolver,
   isCapabilityAllowed,
   reportCapabilityScopeFault,
+  type EffectiveCapabilitySet,
 } from "./capability-scope-resolver.js";
-import type { EffectiveCapabilitySet } from "./capability-scope-resolver.js";
 import { isOperatorPrivateSession, WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 import { createCapabilityKnowledge } from "./capability-knowledge-runtime.js";
 import {
@@ -447,7 +446,6 @@ import { scoutCapabilityUpgradeSuggestions, withUnreadableTurnAttachments } from
 import { classifyCapabilityGapFromTrace } from "./capability-gap-classifier.js";
 import { collectMcpBrowserFallbackTargets, invokeMcpRuntimeTool, type StdioClient } from "./mcp-runtime.js";
 import { McpStdioSessionPool } from "./mcp-stdio-session-pool.js";
-import { type McpRequesterResolverRegistryInput } from "./mcp-requester-resolution.js";
 import { buildMcpRequesterScopedTurnContextFromCapabilityProfile } from "./mcp-requester-resolution-service.js";
 
 import { readApprovedExternalChatProfile } from "./mcp-approved-chat-context.js";
@@ -536,6 +534,7 @@ import { GatewayTurnRuntime } from "./chat-turn-runtime.js";
 import { ResearchService } from "./research-service.js";
 import { ObsidianVaultService } from "./obsidian-vault-service.js";
 import { SkillImportService, type SkillImportRedirectResult } from "./skill-import-service.js";
+import { wireFactSaver, type LearnedFactService } from "./learned-fact-service.js";
 import { LearnedSkillAutoActivationService } from "./learned-skill-auto-activation-service.js";
 import { SkillLearningService } from "./skill-learning-service.js";
 import {
@@ -656,7 +655,6 @@ import {
 } from "./provider-secret-persistence.js";
 import * as onboardingStateService from "./onboarding-state-service.js";
 import * as mcpDiagnosticsService from "./mcp-diagnostics-service.js";
-import type { McpRequesterScopePosture } from "./mcp-diagnostics-service.js";
 import * as mcpServerAdminService from "./mcp-server-admin-service.js";
 import { McpOAuthTokenService } from "./mcp-oauth-token-service.js";
 import {
@@ -1191,6 +1189,7 @@ export class GatewayService {
   private readonly skillHubReviewService: SkillHubReviewService;
   private readonly skillLearningService: SkillLearningService;
   private readonly learnedSkills: LearnedSkillAutoActivationService;
+  private readonly learnedFacts: LearnedFactService;
   private readonly taskLifecycleService: TaskLifecycleService;
   private readonly mcpOAuthTokenService: McpOAuthTokenService;
   private readonly mcpStaticEnvironment: McpStaticEnvironmentService;
@@ -3202,6 +3201,7 @@ export class GatewayService {
       effectAuthority: chatPostCommitEffectAuthority,
       resolveBackgroundLearningReadiness: (input) => this.backgroundLearningReadiness.resolve(input),
       enqueueLearningReview: (input) => this.backgroundLearningQueueService.enqueueLearningReview(input),
+      saveStatedFacts: (input) => this.learnedFacts.saveFromTurn(input),
       evaluateGovernedMemoryMaintenance: (input) =>
         this.memoryMaintenanceService.evaluateGovernedPostTurn(input, (request) =>
           this.backgroundLearningQueueService.enqueueLearningReview(request),
@@ -3323,6 +3323,7 @@ export class GatewayService {
         passive ? this.readBackgroundModelWithoutProbe() : this.getBackgroundJobModelDefaults(),
       isReplayScratchSession: (sessionId) => this.isReplayScratchSession(sessionId),
     });
+    this.learnedFacts = wireFactSaver(config, this.storage, this.memoryLifecycleService, () => this.readFeatureFlags());
     this.backgroundLearningQueueService = createBackgroundLearningQueueRuntime({
       storage: this.storage,
       review: this.backgroundReviewService,
@@ -3334,6 +3335,7 @@ export class GatewayService {
       memory: this.memoryLifecycleService,
       skillDrafts: new BackgroundSkillDraftService(skillCandidateFiles),
       learnedSkills: this.learnedSkills,
+      learnedFacts: this.learnedFacts,
       publishRealtime: (eventType, source, payload) => this.publishRealtime(eventType, source, payload),
     });
     this.durableOperatorService = new DurableOperatorService({
@@ -3633,6 +3635,7 @@ export class GatewayService {
         },
         readLearningReadiness: (input) => this.backgroundLearningReadiness.resolve(input, { passive: true }),
         learnedSkills: this.learnedSkills,
+        learnedFacts: this.learnedFacts,
       },
       chatCompactionBreakerActionService: this.chatCompactionBreakerActionService,
       chatMessageRouteRuntimeHost: this.buildChatMessageRouteRuntimeHost(),
@@ -5482,6 +5485,7 @@ export class GatewayService {
           ),
       },
       { label: "learned skills", run: () => this.learnedSkills.runMaintenance() },
+      { label: "learned facts", run: () => this.learnedFacts.recoverPending() },
       { label: "runtime repair sweep", run: () => this.routeServices?.runtimeRepairs?.runIfDue() },
       {
         label: "channel deliveries",
@@ -7548,6 +7552,7 @@ export class GatewayService {
     return chatTurnPrepService.prepareAgentChatTurn(this, sessionId, input, {
       ...options,
       naturalMemoryReviewConfigured: this.config.assistant.memory.enabled,
+      factsMayAutoSave: () => this.learnedFacts.noteTurn(),
     });
   }
 
@@ -11220,7 +11225,7 @@ export class GatewayService {
    * never an endpoint, header, URL component, actor/channel identifier,
    * resolver cause text, or secret-derived hash.
    */
-  public async listMcpRequesterScopePostures(): Promise<McpRequesterScopePosture[]> {
+  public async listMcpRequesterScopePostures(): Promise<mcpDiagnosticsService.McpRequesterScopePosture[]> {
     const servers = await this.readMcpServers();
     return mcpDiagnosticsService.listMcpRequesterScopePostures({
       listMcpServers: () => servers,

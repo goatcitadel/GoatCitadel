@@ -216,6 +216,7 @@ export interface FeatureFlagsConfig {
   backgroundSkillDraftsV1Enabled?: boolean;
   /** Switches on learned skills that pass the safety floor. Ignored on `remote_hardened`. */
   learnedSkillsAutoActivateV1Enabled?: boolean;
+  learnedMemoryAutoSaveV1Enabled?: boolean;
   /**
    * Records a signed `cron_job_executed` evidence envelope for every cron run
    * (success and failure) and pins the envelope id on the job record.
@@ -1007,6 +1008,7 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["memoryCorpusRecallV1Enabled", process.env.GOATCITADEL_FEATURE_MEMORY_CORPUS_RECALL_V1_ENABLED],
     ["backgroundSkillDraftsV1Enabled", process.env.GOATCITADEL_FEATURE_BACKGROUND_SKILL_DRAFTS_V1_ENABLED],
     ["learnedSkillsAutoActivateV1Enabled", process.env.GOATCITADEL_FEATURE_LEARNED_SKILLS_AUTO_ACTIVATE_V1_ENABLED],
+    ["learnedMemoryAutoSaveV1Enabled", process.env.GOATCITADEL_FEATURE_LEARNED_MEMORY_AUTO_SAVE_V1_ENABLED],
     ["cronEvidenceV1Enabled", process.env.GOATCITADEL_FEATURE_CRON_EVIDENCE_V1_ENABLED],
     ["utilityModelRoutingV1Enabled", process.env.GOATCITADEL_FEATURE_UTILITY_MODEL_ROUTING_V1_ENABLED],
     [

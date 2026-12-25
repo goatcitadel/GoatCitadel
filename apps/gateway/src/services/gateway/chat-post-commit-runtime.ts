@@ -33,6 +33,7 @@ export interface ChatPostCommitRuntimeCompositionInput {
   resolveBackgroundLearningReadiness: ChatPostCommitEffectServiceDeps["resolveBackgroundLearningReadiness"];
   enqueueLearningReview: NonNullable<ChatPostCommitEffectServiceDeps["enqueueLearningReview"]>;
   evaluateGovernedMemoryMaintenance: NonNullable<ChatPostCommitEffectServiceDeps["evaluateGovernedMemoryMaintenance"]>;
+  saveStatedFacts: NonNullable<ChatPostCommitEffectServiceDeps["saveStatedFacts"]>;
   /** Required in production composition: post-commit children must never run unfenced. */
   effectAuthority: ChatPostCommitEffectAuthorityPort;
   isAutonomyDisabled(): Promise<boolean>;
@@ -94,6 +95,7 @@ export function createChatPostCommitRuntime(
     enqueueLearningReview: input.enqueueLearningReview,
     evaluateGovernedMemoryMaintenance: input.evaluateGovernedMemoryMaintenance,
     resolveBackgroundLearningReadiness,
+    saveStatedFacts: input.saveStatedFacts,
     proposeTraceMemoryCandidate: input.proposeTraceMemoryCandidate,
     effectAuthority: input.effectAuthority,
     isAutonomyDisabled: input.isAutonomyDisabled,

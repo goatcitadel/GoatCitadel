@@ -23,6 +23,7 @@ const viewport = vi.hoisted(() => ({
   initialIndex: 0,
 }));
 
+vi.mock("./ChatLearnedFactNotice", () => ({ ChatLearnedFactNotices: () => null }));
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/approvals")>()),

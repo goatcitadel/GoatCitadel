@@ -698,6 +698,7 @@ export interface RuntimeSettingsResponse {
     memoryCorpusRecallV1Enabled?: boolean;
     backgroundSkillDraftsV1Enabled?: boolean;
     learnedSkillsAutoActivateV1Enabled?: boolean;
+    learnedMemoryAutoSaveV1Enabled?: boolean;
     cronEvidenceV1Enabled?: boolean;
     utilityModelRoutingV1Enabled?: boolean;
     chatTurnInterruptionRecoveryV1Disabled?: boolean;

@@ -11,6 +11,43 @@ import { ChatTurnTraceRepository } from "./chat-turn-trace-repo.js";
 
 const files = new TempSqliteFiles();
 afterEach(() => files.cleanup());
+it("reads every saved and turned-down fact of one workspace, and says when there are more", () => {
+  const db = files.open({ dbPath: files.path("fact-history") });
+  const repo = new MemoryLearningRepository(db);
+  const now = "2026-12-23T00:00:00.000Z";
+  const learning = (learningId: string, status: MemoryLearningRecord["status"], workspaceId = "default") =>
+    repo.insert({
+      learningId,
+      workspaceId,
+      key: learningId,
+      type: "operator_preference",
+      insight: learningId,
+      confidence: 0.9,
+      status,
+      authority: "operator",
+      sourceRefs: [],
+      fileRefs: [],
+      createdAt: now,
+      updatedAt: now,
+    });
+  learning("kept", "trusted");
+  learning("undone", "forgotten");
+  learning("waiting", "proposed");
+  learning("elsewhere", "trusted", "other");
+  const insert = db.prepare(
+    "INSERT INTO memory_trace_candidates (candidate_id, workspace_id, candidate_type, status, source_text, proposed_insight, confidence, source_refs_json, metadata_json, authority, actor_id, dedupe_key, created_at, updated_at) VALUES (@id, 'default', 'fact', @status, '', @id, 0.9, '[]', '{}', 'agent_proposed', @actor, @id, @now, @now)",
+  );
+  insert.run({ id: "refused", status: "rejected", actor: "operator", now });
+  insert.run({ id: "refused-by-nobody", status: "rejected", actor: null, now });
+  insert.run({ id: "repeat", status: "rejected", actor: "system", now });
+  insert.run({ id: "open", status: "proposed", actor: "operator", now });
+  const read = (limit: number) => repo.readFactHistory({ workspaceId: "default", ignoreRejectionsBy: "system", limit });
+  const all = read(4);
+  assert.deepEqual(all.saved, ["kept"]);
+  assert.deepEqual([...all.declined].sort(), ["refused", "refused-by-nobody", "undone"]);
+  assert.equal(all.complete, true);
+  assert.equal(read(3).complete, false);
+});
 it("binds consolidation to full canonical private operator source bytes and current scope", () => {
   const db = files.open({ dbPath: files.path("canonical-consolidation") }),
     repo = new MemoryLearningRepository(db),

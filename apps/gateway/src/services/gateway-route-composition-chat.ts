@@ -60,6 +60,7 @@ export function composeChatAssistantSupport(gateway: GatewayRouteCompositionPort
     followThrough: createFollowThroughForGateway(gateway),
     learningReceipt: createChatLearningReceiptForGateway(gateway),
     learnedSkills: createLearnedSkillChatForGateway(gateway),
+    learnedFacts: gateway.chatAssistant.learnedFacts,
     continuations: createChatContinuationForGateway(gateway, gateway.chatAssistant.setupPlans),
     followThroughSetup: createFollowThroughSetupForGateway(gateway),
   });

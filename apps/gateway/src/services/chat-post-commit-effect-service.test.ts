@@ -499,6 +499,33 @@ describe("ChatPostCommitEffectService D3 authority and safe disposition", () => 
     expect(metadataText).not.toContain("PreparedSkillMutationPlan");
   });
 
+  it.each([
+    ["the operator's own turn", {}, 1],
+    ["a delegated child", { delegatedChild: true }, 0],
+    ["an autonomous turn", { autonomous: true }, 0],
+  ])("lets stated facts save after %s", async (_label, input, calls) => {
+    const storage = createStorage();
+    seedEffectRun(storage, "effect-facts", "background_review", "worker-current");
+    const saveStatedFacts = vi.fn(async () => undefined);
+    const service = createService(storage, {
+      authority: authorityHarness([], { readDurableRunVersion: (runId) => storage.durableRuns.getRun(runId).version })
+        .port,
+      backgroundReview: {
+        extractTurnMemoryFacts: vi.fn(async () => []),
+        suggestTurnSkill: vi.fn(async () => ({ shouldAuthor: false })),
+      } as unknown as BackgroundReviewService,
+      saveStatedFacts,
+    });
+    await service.execute({ ...backgroundInput(), ...input }, context("effect-facts", "worker-current"));
+    expect(saveStatedFacts).toHaveBeenCalledTimes(calls);
+    if (calls)
+      expect(saveStatedFacts).toHaveBeenCalledWith({
+        workspaceId: "workspace-1",
+        sessionId: "session-1",
+        turnId: "turn-1",
+      });
+  });
+
   it("runs the first eligible review per workspace, then returns to the five-turn cadence", async () => {
     const storage = createStorage();
     const extractTurnMemoryFacts = vi.fn(async () => [
@@ -918,6 +945,7 @@ function createService(
       sessionId: string;
     }) => Promise<BackgroundLearningReadiness>;
     enqueueLearningReview?: ChatPostCommitEffectServiceDeps["enqueueLearningReview"];
+    saveStatedFacts?: ChatPostCommitEffectServiceDeps["saveStatedFacts"];
     legacyMemoryMaintenance?: ReturnType<typeof vi.fn>;
     legacyRunRequest?: ReturnType<typeof vi.fn>;
   } = {},
@@ -946,6 +974,7 @@ function createService(
     isReplayScratchSession: () => false,
     publishRealtime: overrides.publishRealtime ?? vi.fn(async () => undefined),
     ...(overrides.enqueueLearningReview ? { enqueueLearningReview: overrides.enqueueLearningReview } : {}),
+    ...(overrides.saveStatedFacts ? { saveStatedFacts: overrides.saveStatedFacts } : {}),
     // Deliberately unsupported legacy dependencies: tests prove the service never calls them.
     memoryMaintenance: { noteSuccessfulRootTurnSync: overrides.legacyMemoryMaintenance },
     requestDurableRunProcessing: overrides.legacyRunRequest,

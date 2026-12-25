@@ -213,6 +213,7 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "memoryCorpusRecallV1Enabled",
   "backgroundSkillDraftsV1Enabled",
   "learnedSkillsAutoActivateV1Enabled",
+  "learnedMemoryAutoSaveV1Enabled",
   "channelVoiceInboundV1Enabled",
   "channelVoiceReplyV1Enabled",
   "externalSideEffectReplayJobsV1Disabled",

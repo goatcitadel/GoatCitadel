@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
+  ChatLearnedFact,
+  ChatLearnedFactsResponse,
   ChatLearnedSkill,
   ChatLearnedSkillsResponse,
   ChatThreadResponse,
@@ -192,6 +194,40 @@ describe("learned skills over the real Gateway", { timeout: 300_000 }, () => {
     expect(await change("switch-on")).toEqual({ status: "done" });
     expect((await read()).state).toBe("switched_on");
     expect((await chat("What is four plus four?")).sent).toContain(listed);
+  });
+
+  it("saves a stated fact, uses it in the next chat, asks about a personal one, and takes it back on Undo", async () => {
+    const facts = async (source: { url: string }) =>
+      (await call<ChatLearnedFactsResponse>("GET", `${source.url}/learned-facts?workspaceId=default`)).items;
+    const settled = async (source: { url: string }, state: ChatLearnedFact["state"]) =>
+      await vi.waitFor(
+        async () => {
+          const [fact] = await facts(source);
+          expect(fact?.state).toBe(state);
+          return fact!;
+        },
+        { timeout: 60_000, interval: 250 },
+      );
+    const change = async (source: { url: string }, fact: ChatLearnedFact, action: string) =>
+      await call("POST", `${source.url}/learned-facts/${fact.candidateId}/${action}`, {
+        workspaceId: "default",
+        revision: fact.revision,
+      });
+
+    const source = await chat("I prefer 24-hour times.");
+    const saved = await settled(source, "saved");
+    expect(saved.text).toBe("You prefer 24-hour times.");
+    expect((await chat("Which 24-hour times do I prefer for the schedule?")).sent).toContain("I prefer 24-hour times.");
+
+    const personal = await chat("Remember that I'm allergic to penicillin.");
+    const asked = await settled(personal, "asks");
+    expect(asked.reason).toBe("Health details are saved only when you say so.");
+    await change(personal, asked, "dismiss");
+    await settled(personal, "declined");
+
+    await change(source, saved, "undo");
+    await settled(source, "undone");
+    expect((await chat("Which 24-hour times do I prefer for the plan?")).sent).not.toContain("I prefer 24-hour times.");
   });
 });
 
