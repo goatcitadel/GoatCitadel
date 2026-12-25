@@ -88,6 +88,7 @@ function runtime(input: {
   allowance?: { limitUsd: number; spentUsd: number };
   sessionTokensKnown?: boolean;
   sessionTokenHardCap?: number;
+  spendingStop?: string;
 }) {
   const known = { complete: input.sessionTokensKnown ?? true };
   return new BackgroundLearningReadinessRuntime({
@@ -124,6 +125,7 @@ function runtime(input: {
       memoryMaintenanceV1Enabled: false,
     }),
     memoryEnabled: () => true,
+    readDailySpendingStop: async () => input.spendingStop,
     readBudgets: () => ({ dailyUsdHardCap: 50, sessionTokenHardCap: input.sessionTokenHardCap ?? 1_000_000 }),
     readAutomaticBudget: async () => ({
       utcDay: "2026-12-22",
@@ -210,6 +212,13 @@ it("tells an allowance that is used up for today from one that can never cover a
   const none = await runtime({ model: PRICED, allowance: { limitUsd: 0, spentUsd: 0 } }).resolve(chat);
   expect(none.budget).toEqual({ state: "blocked", reasonCode: "budget_exhausted" });
   expect(learningCanWait(none)).toBe(false);
+});
+it("waits for tomorrow, and says why in Settings, once the daily spending limit is reached", async () => {
+  const stopped = runtime({ model: PRICED, spendingStop: "Today's spending limit is reached." });
+  const readiness = await stopped.resolve(chat);
+  expect(readiness.budget).toEqual({ state: "blocked", reasonCode: "background_budget_exhausted" });
+  expect(learningCanWait(readiness)).toBe(true);
+  await expect(stopped.readSettings()).resolves.toMatchObject({ reason: "installation_budget_exhausted" });
 });
 it("does not hold a turn for tomorrow's allowance when the chat's own limit blocks it anyway", async () => {
   const usedUp = { model: PRICED, allowance: { limitUsd: 0.25, spentUsd: 0.25 } };

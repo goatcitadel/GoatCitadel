@@ -355,6 +355,28 @@ describe("RuntimeConfigurationChangePlanAdapter", () => {
     expect(outcome.result?.summary).toBe(`Automatic background budget is ${display} per UTC day.`);
   });
 
+  it.each([
+    [null, 10, "from no limit to $10.00", "Daily spending limit is $10.00."],
+    [10, 0, "from $10.00 to $0.00", "Daily spending limit is $0.00."],
+    [10, null, "from $10.00 to no limit", "There is no daily spending limit."],
+  ])("changes the daily spending limit from %s to %s", async (before, limitUsd, change, completed) => {
+    const updateSettings = vi.fn(async () => settings({ revision: 8, dailyUsdLimit: limitUsd }));
+    const adapter = new RuntimeConfigurationChangePlanAdapter({
+      ...authCredentialDeps,
+      getSettings: async () => settings({ dailyUsdLimit: before }),
+      updateSettings,
+    });
+    const request = {
+      kind: "runtime_configuration",
+      change: { operation: "daily_spending_limit", limitUsd },
+    } as const;
+    const prepared = await adapter.prepare(context, request);
+    expect(prepared.summary).toBe(`Change the daily spending limit ${change}.`);
+    const outcome = await adapter.apply(context, { request, target: prepared.target } as ChangePlanRecord);
+    expect(updateSettings).toHaveBeenCalledWith({ expectedRevision: 7, dailyUsdLimit: limitUsd });
+    expect(outcome.result?.summary).toBe(completed);
+  });
+
   it("maps only registered typed operations to the settings owner", async () => {
     const updateSettings = vi.fn(async (input) => settings({ revision: 8, budgetMode: input.budgetMode }));
     const adapter = new RuntimeConfigurationChangePlanAdapter({

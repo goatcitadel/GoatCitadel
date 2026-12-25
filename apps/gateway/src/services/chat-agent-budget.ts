@@ -655,8 +655,9 @@ export function buildUserSafeFailureMessage(failure: ChatTurnFailureRecord): str
       return "This turn stopped after repeated tool failures tripped the circuit breaker. Retry with a narrower request or continue from the strongest evidence already gathered.";
     case "tool_run_budget_exceeded":
       return "This turn hit the current tool-run budget before a full pass finished. Narrow the request or continue from the strongest leads already gathered.";
-    case "turn_budget_exceeded":
     case "budget_exceeded":
+      return failure.message;
+    case "turn_budget_exceeded":
       return "This turn hit the current execution budget before a full pass finished. Continue from the strongest leads or switch to a deeper mode.";
     case "approval_required":
       return "This turn is waiting for approval before it can continue.";

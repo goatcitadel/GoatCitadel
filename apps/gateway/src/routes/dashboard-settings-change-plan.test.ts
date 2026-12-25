@@ -8,7 +8,8 @@ import {
   CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
   ValidationError,
 } from "@goatcitadel/contracts";
-import { settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
+import { assertGovernedOnlySettingsReachPlan, settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
+import { updateSettingsSchema } from "./dashboard.js";
 
 describe("settingsChangePlanRequest public web address", () => {
   it("maps a save to its own governed operation with the address tidied", () => {
@@ -152,5 +153,24 @@ describe("settingsChangePlanRequest feature switches", () => {
   it("features patch with 17 flags makes no plan", () => {
     const features = Object.fromEntries(CHANGE_PLAN_RUNTIME_FEATURE_FLAGS.slice(0, 17).map((flag) => [flag, true]));
     expect(settingsChangePlanRequest({ expectedRevision: 3, features })).toBeNull();
+  });
+});
+
+describe("daily spending limit", () => {
+  it.each([12.5, 0, null])("maps %s to its own governed operation", (dailyUsdLimit) => {
+    expect(settingsChangePlanRequest({ expectedRevision: 7, dailyUsdLimit })).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "daily_spending_limit", limitUsd: dailyUsdLimit },
+    });
+  });
+
+  it("is never written without a plan", () => {
+    expect(() => assertGovernedOnlySettingsReachPlan({ expectedRevision: 7, dailyUsdLimit: null }, null, true)).toThrow(
+      /Settings Change Plan/u,
+    );
+  });
+
+  it.each([-1, Number.POSITIVE_INFINITY, "10"])("refuses %s at the route", (dailyUsdLimit) => {
+    expect(updateSettingsSchema.safeParse({ expectedRevision: 7, dailyUsdLimit }).success).toBe(false);
   });
 });

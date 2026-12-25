@@ -5,6 +5,8 @@ import { ChatSteerService } from "./chat-steer-service.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { ChatTurnExecutionRegistry } from "./chat-turn-execution-registry.js";
 import type { ChatTurnStreamHost } from "./chat-turn-stream-service.js";
+import { DailySpendingLimitError } from "./daily-spending-limit.js";
+import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
 import { routeWithModelRouter } from "./model-router-decision-service.js";
 
 const { isChatTurnCancelledErrorMock } = vi.hoisted(() => ({
@@ -488,6 +490,27 @@ describe("streamPreparedAgentChatTurn", () => {
       );
     },
   );
+
+  it("marks a delegated step that the daily spending limit stopped", async () => {
+    const host = createHost();
+    const message = "Today's spending limit is reached.";
+    host.agentSendChatMessage = vi.fn(async () => ({
+      sessionId: "delegate-session",
+      userMessage: { messageId: "delegate-user" },
+      assistantMessage: { messageId: "delegate-assistant", content: "Notes gathered so far." },
+      turnId: "delegate-turn",
+      trace: {
+        turnId: "delegate-turn",
+        sessionId: "delegate-session",
+        status: "partial",
+        failure: { failureClass: "budget_exceeded", message, retryable: true },
+      },
+      citations: [],
+    })) as never;
+    await expect(
+      executeDelegatedPlanStep(host, createPreparedTurn({ mode: "cowork" }), createDelegatedStepInput() as never),
+    ).resolves.toMatchObject({ output: "Notes gathered so far.", spendingRefusal: message });
+  });
 
   it("converts delegated child failure responses into failed step results with guidance", async () => {
     const host = createHost();
@@ -1588,6 +1611,36 @@ describe("streamPreparedAgentChatTurn", () => {
       expect.objectContaining({
         decision: "bypassed",
         reason: expect.stringContaining("frozen provider/model budget"),
+      }),
+    );
+  });
+
+  it("records the daily spending limit as what stopped an orchestrated reply", async () => {
+    const host = createHost();
+    const reason = "Today's spending limit is reached.";
+    host.createChatCompletion = vi
+      .fn()
+      .mockRejectedValue(new LlmDispatchGuardRejectedError(new DailySpendingLimitError(reason))) as never;
+    const chunks = [];
+    for await (const chunk of streamPreparedAgentChatTurn(
+      host,
+      "session-1",
+      { content: "plan dinner", mode: "cowork" } as never,
+      createPreparedTurn({ mode: "cowork" }),
+      "chat_thread_turn_appended",
+      createModeOrchestrationResolution(),
+    )) {
+      chunks.push(chunk);
+    }
+    expect(host.createChatCompletion).toHaveBeenCalledTimes(1);
+    expect(chunks.find((chunk) => chunk.type === "message_done")).toMatchObject({ content: reason });
+    expect(vi.mocked(host.storage.chatTurnTraces.patchIfStatus).mock.calls.map((call) => call[2])).toContainEqual(
+      expect.objectContaining({
+        failure: expect.objectContaining({
+          failureClass: "budget_exceeded",
+          message: reason,
+          recommendedAction: "change_spending_limit",
+        }),
       }),
     );
   });

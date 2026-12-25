@@ -445,6 +445,9 @@ export interface RuntimeSettingsResponse {
   toolApprovalMode: "approve_all" | "approve_risky" | "bypass";
   /** How shell commands would run on the Gateway. Absent from an older Gateway. */
   shellCommandsHost?: { allowedByPolicyFile: boolean; blockedByToolRules: boolean; windows: boolean };
+  /** The operator's daily spending limit; `null` means there is none. */
+  dailyUsdLimit?: number | null;
+  dailySpending?: import("@goatcitadel/contracts").DailySpendingStatus;
   automaticBackgroundUsdCap?: number;
   automaticBackground?: import("@goatcitadel/contracts").AutomaticBackgroundSettings;
   budgetMode: "saver" | "balanced" | "power";

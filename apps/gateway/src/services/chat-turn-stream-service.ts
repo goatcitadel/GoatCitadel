@@ -68,6 +68,8 @@ import {
   toTitleCase,
   truncateSummaryLine,
 } from "./chat-turn-helpers.js";
+import { buildChatTurnFailureRecord } from "./chat-turn-agent-runner/failure-records.js";
+import { readDailySpendingRefusal } from "./daily-spending-limit.js";
 import type { ChatStreamMutationLifecycle, PreparedChatExecutionPlanResolution } from "./chat-turn-types.js";
 import { buildChatTurnRealtimeOptions } from "./chat-turn-realtime.js";
 import {
@@ -1333,6 +1335,7 @@ export async function executeDelegatedPlanStep(
       output,
       summary: truncateSummaryLine(output, 180),
       error: failed ? (traceFailure?.message ?? output) : undefined,
+      ...(traceFailure?.failureClass === "budget_exceeded" ? { spendingRefusal: traceFailure.message } : {}),
       failureGuidance,
       citations: response.citations ?? [],
       routing: response.routing,
@@ -1403,6 +1406,7 @@ export async function executeDelegatedPlanStep(
       status: cancelled ? "cancelled" : "failed",
       summary: cancelled ? `${toTitleCase(delegatedRole)} cancelled` : `${toTitleCase(delegatedRole)} failed`,
       error: message,
+      spendingRefusal: readDailySpendingRefusal(error)?.message,
       failureGuidance: buildDelegationFailureGuidance(message, delegatedRole),
       citations: [],
       childRunId: undefined,
@@ -2092,6 +2096,15 @@ export async function* streamPreparedAgentChatTurn(
           mode: prepared.autonomy.proactiveMode,
         },
         orchestration: orchestrationResult.summary,
+        ...(orchestrationResult.spendingRefusal
+          ? {
+              failure: buildChatTurnFailureRecord(
+                "budget_exceeded",
+                orchestrationResult.spendingRefusal,
+                "change_spending_limit",
+              ),
+            }
+          : {}),
         guidance: {
           workspaceId: prepared.workspaceId,
           globalFilesUsed: prepared.resolvedGuidance.globalFilesUsed,

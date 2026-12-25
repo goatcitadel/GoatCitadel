@@ -286,6 +286,8 @@ export interface ChangePlanLlamaCppConfiguration {
 
 export type ChangePlanRuntimeConfigurationOperation =
   | { readonly operation: "tool_approval_mode"; readonly mode: "approve_all" | "approve_risky" | "bypass" }
+  /** `null` removes the limit. */
+  | { readonly operation: "daily_spending_limit"; readonly limitUsd: number | null }
   | { readonly operation: "automatic_background_budget"; readonly limitUsd: number }
   | { readonly operation: "budget_mode"; readonly mode: "saver" | "balanced" | "power" }
   | { readonly operation: "deployment_profile"; readonly profile: "local_dev" | "trusted_local" | "remote_hardened" }
@@ -850,6 +852,12 @@ function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRun
       return (
         hasOnlyKeys(value, ["operation", "mode"]) &&
         ["approve_all", "approve_risky", "bypass"].includes(String(value.mode))
+      );
+    case "daily_spending_limit":
+      return (
+        hasOnlyKeys(value, ["operation", "limitUsd"]) &&
+        (value.limitUsd === null ||
+          (typeof value.limitUsd === "number" && Number.isFinite(value.limitUsd) && value.limitUsd >= 0))
       );
     case "automatic_background_budget":
       return (

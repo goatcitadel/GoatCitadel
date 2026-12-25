@@ -45,6 +45,7 @@ import { DEFAULT_MAX_CONCURRENT_CHAT_TURNS, MAX_CONCURRENT_CHAT_TURNS_LIMIT } fr
 import { DEFAULT_LLAMACPP_ALIAS } from "./services/llama-cpp-runtime-service.js";
 import { normalizeLlamaCppEmbeddingConfig } from "./services/memory-embedding-model-catalog.js";
 import type { VideoGenerationSettings } from "./services/media-generation/video-generation-governance.js";
+import { SHIPPED_DAILY_USD_HARD_CAP } from "./daily-usd-limit.js";
 
 const configLog = logger.child("config");
 
@@ -96,7 +97,10 @@ export interface AssistantConfig {
   streamIdleTimeoutMs?: number;
   budgets: {
     dailyUsdWarning: number;
+    /** Limits automatic background work. Chat uses `dailyUsdLimit`. */
     dailyUsdHardCap: number;
+    /** The operator's own daily spending limit. `null` is a saved "no limit". */
+    dailyUsdLimit?: number | null;
     automaticBackgroundUsdCap?: number;
     sessionTokenHardCap: number;
   };
@@ -1607,7 +1611,8 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
     streamIdleTimeoutMs: clampOptionalInt(input.streamIdleTimeoutMs, undefined, 5_000, 3_600_000),
     budgets: {
       dailyUsdWarning: input.budgets?.dailyUsdWarning ?? 10,
-      dailyUsdHardCap: input.budgets?.dailyUsdHardCap ?? 50,
+      dailyUsdHardCap: input.budgets?.dailyUsdHardCap ?? SHIPPED_DAILY_USD_HARD_CAP,
+      ...(input.budgets?.dailyUsdLimit !== undefined ? { dailyUsdLimit: input.budgets.dailyUsdLimit } : {}),
       automaticBackgroundUsdCap: input.budgets?.automaticBackgroundUsdCap ?? 0.25,
       sessionTokenHardCap: input.budgets?.sessionTokenHardCap ?? 120000,
     },

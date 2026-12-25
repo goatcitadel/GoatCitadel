@@ -136,6 +136,7 @@ export * from "./change-plan-chat-compat.js";
 export * from "./change-plan-feature-flag-labels.js";
 export * from "./shipped-feature-defaults.js";
 export * from "./automatic-background-settings.js";
+export * from "./daily-spending.js";
 export * from "./operator-write-access.js";
 export * from "./outside-root-write.js";
 export type * from "./chat-fanout.js";

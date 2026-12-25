@@ -1,5 +1,6 @@
 import type { FastifyBaseLogger, FastifyReply } from "fastify";
 import { isGoatError, redactStructuredSecrets } from "@goatcitadel/contracts";
+import { readDailySpendingRefusal } from "../services/daily-spending-limit.js";
 
 /**
  * Shared route error handler.  Maps GoatError subclasses to the appropriate
@@ -12,10 +13,11 @@ export function sendRouteError(
   error: unknown,
   log: FastifyBaseLogger,
 ): ReturnType<FastifyReply["send"]> {
-  if (isGoatError(error)) {
-    const projected = redactStructuredSecrets(error.toJSON()).value;
-    log.warn({ err: projected, code: error.code }, projected.error);
-    return reply.code(error.httpStatus).send(projected);
+  const known = readDailySpendingRefusal(error) ?? error;
+  if (isGoatError(known)) {
+    const projected = redactStructuredSecrets(known.toJSON()).value;
+    log.warn({ err: projected, code: known.code }, projected.error);
+    return reply.code(known.httpStatus).send(projected);
   }
 
   // Legacy plain Error — retain projected diagnostics server-side and send a

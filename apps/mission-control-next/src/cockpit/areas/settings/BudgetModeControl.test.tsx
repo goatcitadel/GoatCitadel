@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { getDirtySectionActions, getDirtySectionKeys } from "../../../features/native-routes/library/use-form-dirty";
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
+import { formatClockTime } from "@goatcitadel/mission-control-shared/content/format";
 import { BudgetModeControl } from "./BudgetModeControl";
 import { resetSettingsAttempt } from "./settings-attempt.test-support";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
@@ -431,5 +432,120 @@ describe("automatic background budget in Safety", () => {
     await act(async () => button("Refresh change status").click());
     await vi.waitFor(() => expect(panel.textContent).toContain("Change saved and confirmed"));
     expect(api.patchSettings).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("daily spending limit in Safety", () => {
+  const resetsAt = "2026-12-25T00:00:00.000Z";
+  const baseline = {
+    revision: 2,
+    budgetMode: "balanced",
+    dailyUsdLimit: null as number | null,
+    dailySpending: { limitUsd: null as number | null, spentUsd: 3.2, unpricedCalls: 2, resetsAt },
+  };
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/settings/safety?shell=cockpit#daily-spending-limit");
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    client.clear();
+    container.remove();
+  });
+
+  async function renderLimit(settings: object = baseline) {
+    api.fetchSettings.mockResolvedValue(settings);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <CockpitNavigationProvider>
+            <BudgetModeControl />
+          </CockpitNavigationProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("Current: Balanced"));
+    return container.querySelector<HTMLElement>("#daily-spending-limit")!;
+  }
+  const input = () => container.querySelector<HTMLInputElement>("#daily-spending-limit input")!;
+  const save = () =>
+    [...container.querySelectorAll<HTMLButtonElement>("#daily-spending-limit button")].find(
+      (item) => item.textContent === "Save limit",
+    )!;
+  async function edit(amount: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(), amount);
+      input().dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("shows today's cost, the local reset time and what is not counted", async () => {
+    const panel = await renderLimit();
+    expect(panel.textContent).toContain(`Today: $3.20 · starts again at ${formatClockTime(resetsAt)}`);
+    expect(panel.textContent).toContain("2 calls today have no known price and are not counted.");
+    expect(panel.textContent).toContain("Live voice with OpenAI is not counted either.");
+    expect(panel.textContent).not.toContain("The limit is reached");
+    expect(input().value).toBe("");
+    expect(save().disabled).toBe(true);
+  });
+
+  it("says when the limit is reached", async () => {
+    const dailySpending = { limitUsd: 3, spentUsd: 3.2, unpricedCalls: 0, resetsAt };
+    const panel = await renderLimit({ ...baseline, dailyUsdLimit: 3, dailySpending });
+    expect(panel.textContent).toContain("The limit is reached, so paid model calls are stopped.");
+    expect(panel.textContent).toContain("Live voice with OpenAI is not counted.");
+    expect(input().value).toBe("3");
+  });
+
+  it.each([
+    [null, "12.50", 12.5],
+    [null, "0", 0],
+    [10, "", null],
+  ])("saves %s changed to %j", async (before, typed, dailyUsdLimit) => {
+    const settings = { ...baseline, dailyUsdLimit: before };
+    const panel = await renderLimit(settings);
+    await edit(typed);
+    const updated = { ...settings, revision: 3, dailyUsdLimit };
+    api.patchSettings.mockImplementation(async () => {
+      api.fetchSettings.mockResolvedValue(updated);
+      return updated;
+    });
+    await act(async () => save().click());
+    expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({ expectedRevision: 2, dailyUsdLimit });
+    await vi.waitFor(() => expect(panel.textContent).toContain("Daily spending limit saved"));
+  });
+
+  it.each(["-1", "ten", "1,000", "0x10", "1e-400"])("never reads %j as a limit or as no limit", async (typed) => {
+    const panel = await renderLimit({ ...baseline, dailyUsdLimit: 10 });
+    await edit(typed);
+    expect(panel.textContent).toContain("Enter an amount of zero or more, or leave it empty.");
+    expect(save().disabled).toBe(true);
+  });
+
+  it("keeps the approval pending and links back here", async () => {
+    const panel = await renderLimit({ ...baseline, dailyUsdLimit: 10 });
+    const plan = {
+      ...awaitingLlamaApproval(llamaPlanFixture()),
+      revision: 1,
+      origin: { workspaceId: "default", surface: "settings" },
+      request: { kind: "runtime_configuration", change: { operation: "daily_spending_limit", limitUsd: null } },
+      target: { ownerId: "runtime_settings", resourceId: "daily_spending_limit", expectedRevision: 2 },
+    };
+    api.patchSettings.mockResolvedValue({ ...baseline, dailyUsdLimit: 10, changePlanReceipt: plan });
+    api.fetchChangePlan.mockResolvedValue(plan);
+    await edit("");
+    await act(async () => save().click());
+    await vi.waitFor(() => expect(panel.querySelector('a[href^="/inbox?"]')).not.toBeNull());
+    expect(new URL(panel.querySelector<HTMLAnchorElement>('a[href^="/inbox?"]')!.href).hash).toBe(
+      "#daily-spending-limit",
+    );
+    expect(input().disabled).toBe(true);
   });
 });

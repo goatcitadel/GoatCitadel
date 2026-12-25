@@ -95,6 +95,7 @@ export class CostLedgerRepository {
   private readonly summaryByAgentStmt;
   private readonly summaryByTaskStmt;
   private readonly summaryUsageAvailabilityStmt;
+  private readonly countUnpricedMeteredCallsStmt;
   private readonly dailySeriesStmt;
   private readonly pruneStmt;
   private readonly usageMaskSupported;
@@ -271,6 +272,17 @@ export class CostLedgerRepository {
       ORDER BY SUM(cost_usd) DESC
     `);
 
+    this.countUnpricedMeteredCallsStmt = canonicalUsageSupported
+      ? db.prepare(`
+          SELECT COUNT(*) AS calls
+          FROM model_usage_events
+          WHERE terminal_outcome = 'succeeded'
+            AND cost_usd IS NULL
+            AND usage_pool NOT IN ('subscription', 'local')
+            AND started_at >= @from
+            AND started_at <= @to
+        `)
+      : undefined;
     this.summaryUsageAvailabilityStmt = canonicalUsageSupported
       ? db.prepare(`
           SELECT
@@ -435,6 +447,12 @@ export class CostLedgerRepository {
 
     const rows = toSummaryRows(this.summaryByTaskStmt.all({ from: fromIso, to: toIso }));
     return rows.map((row) => mapSummaryRow(scope, row));
+  }
+
+  /** Finished calls on a model billed per call whose cost is not known, so cost totals leave them out. */
+  public countUnpricedMeteredCalls(fromIso: string, toIso: string): number {
+    const row = this.countUnpricedMeteredCallsStmt?.get({ from: fromIso, to: toIso }) as { calls: number } | undefined;
+    return Number(row?.calls ?? 0);
   }
 
   public usageAvailability(fromIso: string, toIso: string): CostUsageAvailability {

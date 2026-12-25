@@ -114,6 +114,8 @@ export interface OrchestrationStepExecutionResult {
   output?: string;
   summary?: string;
   error?: string;
+  /** The operator's daily spending limit stopped this step. */
+  spendingRefusal?: string;
   failureGuidance?: string;
   degradedHandoffStepIds?: string[];
   repairedFromStepId?: string;
@@ -130,6 +132,8 @@ export interface OrchestrationExecutionResult {
   finalOutput: string;
   finalSummary: string;
   finalStep?: OrchestrationStepExecutionResult;
+  /** Why the operator's daily spending limit ended the workflow early. */
+  spendingRefusal?: string;
   integritySignals?: string[];
   citations: ChatCitationRecord[];
   routeDecision: ChatOrchestrationRouteDecision;

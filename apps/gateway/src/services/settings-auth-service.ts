@@ -77,6 +77,7 @@ import {
 import type { MeshService } from "@goatcitadel/mesh-core";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
+import { resolveDailyUsdLimit } from "../daily-usd-limit.js";
 import {
   preserveSettingsSecretsForPublicUpdate,
   requiresSettingsPublicProjectionReconciliation,
@@ -257,6 +258,7 @@ export async function getSettings(deps: SettingsRuntimeDependencies): Promise<Ru
       windows: process.platform === "win32",
     },
     budgetMode: config.budgets.mode,
+    dailyUsdLimit: resolveDailyUsdLimit(assistant.budgets) ?? null,
     automaticBackgroundUsdCap: assistant.budgets?.automaticBackgroundUsdCap ?? DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD,
     workspaceDir: assistant.workspaceDir,
     ...(assistant.publicWebAddress ? { publicWebAddress: assistant.publicWebAddress } : {}),
@@ -352,6 +354,8 @@ export interface UpdateSettingsInput {
   expectedRevision?: number;
   deploymentProfile?: DeploymentProfile;
   toolApprovalMode?: ToolApprovalMode;
+  /** `null` removes the limit. */
+  dailyUsdLimit?: number | null;
   automaticBackgroundUsdCap?: number;
   budgetMode?: "saver" | "balanced" | "power";
   readAccessMode?: FilesystemReadAccessMode;
@@ -617,6 +621,12 @@ export async function updateSettings(
     });
   }
 
+  if (input.dailyUsdLimit !== undefined) {
+    if (input.dailyUsdLimit !== null && !(Number.isFinite(input.dailyUsdLimit) && input.dailyUsdLimit >= 0)) {
+      throw new ValidationError({ message: "Enter a finite daily amount of zero dollars or more." });
+    }
+    deps.config.assistant.budgets.dailyUsdLimit = input.dailyUsdLimit;
+  }
   if (input.automaticBackgroundUsdCap !== undefined) {
     if (!Number.isFinite(input.automaticBackgroundUsdCap) || input.automaticBackgroundUsdCap < 0) {
       throw new ValidationError({ message: "Enter a finite daily amount of zero dollars or more." });

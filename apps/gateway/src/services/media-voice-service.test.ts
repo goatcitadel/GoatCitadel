@@ -682,6 +682,26 @@ describe("MediaVoiceService", () => {
     }
   });
 
+  it("starts no new live voice session once the daily spending limit is reached", async () => {
+    const service = new MediaVoiceService({
+      ...createDeps(),
+      resolveOpenAIApiKey: () => "test-key",
+      readDailySpendingStop: async () => "Today's spending limit is reached.",
+    });
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn();
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      await expect(service.createRealtimeVoiceClientSecret({ surface: "chat" })).rejects.toMatchObject({
+        message: "Today's spending limit is reached.",
+        statusCode: 429,
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("reports missing_api_key when neither Providers nor OPENAI_API_KEY has a key", async () => {
     const service = new MediaVoiceService({ ...createDeps(), resolveOpenAIApiKey: () => undefined });
     const env = {
