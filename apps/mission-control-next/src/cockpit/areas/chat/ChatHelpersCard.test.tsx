@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ChatHelper, ChatThreadSystemNoticeRecord, ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { ChatSystemNotice } from "./ChatSystemNotice";
 import { DeferredChatHelpers } from "./DeferredChatLeaves";
 import "./ChatHelpersCard";
@@ -156,6 +157,19 @@ describe("helpers card", () => {
     await act(async () => button("Stop all")!.click());
     await tick(50);
     expect(container.querySelector('[role="alert"]')).toBeTruthy();
+  });
+
+  it("says when a stop is still being finished", async () => {
+    api.fetchChatHelpers.mockResolvedValue(group(helper(0)));
+    await render();
+    api.stopChatFanout.mockRejectedValue(
+      new ApiRequestError("conflict", { kind: "http", method: "POST", path: "/stop", status: 409 }),
+    );
+    await act(async () => button("Stop all")!.click());
+    await tick(50);
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("GoatCitadel keeps trying.");
+    expect(alert?.textContent).not.toContain("changed somewhere else");
   });
 
   it("says when it shows the last reading, until a check succeeds", async () => {

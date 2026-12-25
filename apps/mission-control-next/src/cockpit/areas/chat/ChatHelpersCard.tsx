@@ -126,11 +126,19 @@ export function ChatHelpersCard({
       {working ? null : <p className="pb-1">What they found is posted here once the chat is free.</p>}
       {stop.isError ? (
         <p role="alert" className="pb-1 text-status-failed wrap-anywhere">
-          {describeApiError(stop.error).summary}
+          {describeStopProblem(stop.error, stop.variables)}
         </p>
       ) : null}
     </section>
   );
+}
+
+/** Stopping the group answers with a conflict only while a helper is left, which the Gateway then stops by itself. */
+function describeStopProblem(error: unknown, index: number | undefined): string {
+  const problem = describeApiError(error);
+  return index === undefined && problem.category === "conflict"
+    ? "Some helpers could not be stopped yet. GoatCitadel keeps trying."
+    : problem.summary;
 }
 
 function isWorking(helper: ChatHelper): boolean {

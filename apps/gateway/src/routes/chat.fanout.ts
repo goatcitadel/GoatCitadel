@@ -1,6 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import { NotFoundError } from "@goatcitadel/contracts";
+import { ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import { sessionParamsSchema } from "./chat.shared.js";
 
 const fanoutParamsSchema = sessionParamsSchema.extend({
@@ -33,7 +33,7 @@ export function registerChatFanoutRoutes(fastify: FastifyInstance): void {
       if (error instanceof NotFoundError) {
         return reply.code(404).send({ error: "Chat fan-out invocation was not found for this session." });
       }
-      return reply.code(400).send({ error: (error as Error).message });
+      return reply.code(error instanceof ConflictError ? 409 : 400).send({ error: (error as Error).message });
     }
   });
 

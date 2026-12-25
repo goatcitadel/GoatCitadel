@@ -104,12 +104,21 @@ describe("chat thread utils", () => {
       ...notices[0]!,
       kind: "helpers_finished",
       noticeId: "helpers:turn-1:chat-fanout-a",
+      turnId: "turn-1",
     };
+    const sibling = { ...findings, noticeId: "helpers:turn-2:chat-fanout-b", turnId: "turn-2" };
     const withFindings = buildChatThreadResponse({
       sessionId: "sess-1",
-      turns: [],
-      systemNotices: [...notices, findings],
+      activeLeafTurnId: "turn-1",
+      turns: ["turn-1", "turn-2"].map((turnId) => ({
+        trace: makeTrace(turnId),
+        userMessage: makeMessage(`user-${turnId}`, "user", "hi"),
+      })),
+      systemNotices: [...notices, findings, sibling],
     });
+    // Chat shows findings only on their own branch, so the other branch's are not sent.
+    expect(withFindings.turns.map((turn) => turn.turnId)).toEqual(["turn-1"]);
+    expect(withFindings.systemNotices).not.toContainEqual(sibling);
     // What helpers found is shown nowhere else, so other notices never push it out.
     expect(withFindings.systemNotices[0]?.noticeId).toBe(findings.noticeId);
     expect(withFindings.systemNotices).toHaveLength(61);

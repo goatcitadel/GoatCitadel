@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
-import { NotFoundError } from "@goatcitadel/contracts";
+import { ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import { registerChatFanoutRoutes } from "./chat.fanout.js";
 
 describe("chat fan-out routes", () => {
@@ -50,6 +50,21 @@ describe("chat fan-out routes", () => {
     expect(response.statusCode).toBe(404);
     expect(response.json()).toEqual({ error: "Chat fan-out invocation was not found for this session." });
     expect(response.body).not.toContain("fanout-other-session");
+  });
+
+  it("reports a stop that is not finished yet as a conflict", async () => {
+    const message = "One helper could not be stopped yet. GoatCitadel keeps trying.";
+    const stopChatFanout = vi.fn(async () => {
+      throw new ConflictError({ message });
+    });
+    app = buildApp({ stopChatFanout });
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/chat/sessions/session-1/fanouts/fanout-1/stop",
+      payload: {},
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toEqual({ error: message });
   });
 
   it("lists this chat's helpers and stops one of them", async () => {

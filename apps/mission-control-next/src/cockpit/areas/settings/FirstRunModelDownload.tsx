@@ -83,7 +83,7 @@ export function FirstRunModelDownload({
   // Setup may have moved on, so the start and the end are announced; the polled progress in between is not.
   const outcome = download.isPending
     ? "Starting the memory search model download…"
-    : asked && status.data?.matchMode === "meaning"
+    : asked && !status.isError && status.data?.matchMode === "meaning"
       ? "Model downloaded. GoatCitadel now finds memories by meaning."
       : null;
 

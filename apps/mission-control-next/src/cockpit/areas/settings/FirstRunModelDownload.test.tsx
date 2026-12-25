@@ -33,7 +33,7 @@ const ready = status({ state: "stopped" }, { matchMode: "meaning", effectiveProv
 type Props = { active: boolean; start: boolean };
 async function render(
   props: Props,
-  verify: (container: HTMLElement, update: (next: Props) => Promise<void>) => Promise<void>,
+  verify: (container: HTMLElement, update: (next: Props) => Promise<void>, client: QueryClient) => Promise<void>,
   cached?: Record<string, unknown>,
 ) {
   const container = document.createElement("div");
@@ -52,7 +52,7 @@ async function render(
     );
   try {
     await update(props);
-    await verify(container, update);
+    await verify(container, update, client);
   } finally {
     await act(async () => root.unmount());
     client.clear();
@@ -226,7 +226,7 @@ describe("FirstRunModelDownload", () => {
   it("announces the end of a download started from its button", async () => {
     api.fetchMemoryEmbeddingsStatus.mockResolvedValue(status({ state: "model_missing" }));
     api.startMemoryEmbeddingModelDownload.mockResolvedValue(downloading(1_000_000));
-    await render({ active: true, start: false }, async (container) => {
+    await render({ active: true, start: false }, async (container, _update, client) => {
       await vi.waitFor(() => expect(button(container, "Download model (146 MB)")).toBeDefined());
       const announced = container.querySelector('[role="status"]')!;
       await act(async () => button(container, "Download model (146 MB)")!.click());
@@ -235,6 +235,15 @@ describe("FirstRunModelDownload", () => {
       await act(async () => vi.advanceTimersByTimeAsync(2_100));
       await vi.waitFor(() => expect(announced.textContent).toContain("Model downloaded."));
       expect(announced.isConnected).toBe(true);
+      // A failed check later says so, instead of repeating the success as if it were current.
+      api.fetchMemoryEmbeddingsStatus.mockRejectedValue(new Error("offline"));
+      await act(async () => client.refetchQueries({ queryKey: MEMORY_EMBEDDINGS_STATUS_KEY }));
+      await vi.waitFor(() => expect(container.textContent).toContain("This is the last reading."));
+      expect(announced.textContent).toBe("");
+      api.fetchMemoryEmbeddingsStatus.mockResolvedValue(ready);
+      await act(async () => button(container, "Check again")!.click());
+      await vi.waitFor(() => expect(announced.textContent).toContain("Model downloaded."));
+      expect(container.textContent).not.toContain("last reading");
     });
   });
 
