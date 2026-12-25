@@ -271,10 +271,15 @@ class FakeCronJobs {
     return this.upsert({ ...(next as unknown as CronJobRecord), revision: expectedRevision + 1 });
   }
 
-  public mergeRuntimeTelemetry(jobId: string, patch: Partial<CronJobRecord>): CronJobRecord {
+  public mergeRuntimeTelemetry(
+    jobId: string,
+    patch: Partial<CronJobRecord> & { nextRunAtRevision?: number },
+  ): CronJobRecord {
     const current = this.rows.get(jobId) as CronJobRecord;
     const next = { ...current } as Record<string, unknown>;
-    for (const [key, value] of Object.entries(patch)) {
+    const { nextRunAtRevision = current.revision, ...fields } = patch;
+    for (const [key, value] of Object.entries(fields)) {
+      if (key === "nextRunAt" && nextRunAtRevision !== current.revision) continue;
       if (value === null) delete next[key];
       else next[key] = value;
     }
@@ -2034,15 +2039,39 @@ describe("missed runs catch up once", () => {
   });
 
   it.each([
-    ["finishes", "task", false],
-    ["fails", "task", true],
-    ["finishes", "no_agent", false],
-  ] as const)("keeps the next run of a schedule edited before its run %s (%s)", async (_label, action, fails) => {
+    ["during its run", "task", false],
+    ["during its run", "task", true],
+    ["during its run", "no_agent", false],
+    ["while its result is being saved", "task", false],
+    ["while its result is being saved", "task", true],
+    ["while its result is being saved", "no_agent", false],
+  ] as const)("keeps the next run of a schedule edited %s (%s, fails: %s)", async (when, action, fails) => {
     const cronJobs = new FakeCronJobs();
     const cronRuns = new FakeCronRuns(cronJobs);
-    const run = vi.fn(async () => {
+    const editSchedule = async () => {
       const current = cronJobs.get("daily-task")!;
       await service.updateCronJob("daily-task", { schedule: "30 11 * * * UTC" }, current.revision);
+    };
+    if (when !== "during its run") {
+      const save = cronJobs.mergeRuntimeTelemetry.bind(cronJobs);
+      let edited = false;
+      vi.spyOn(cronJobs, "mergeRuntimeTelemetry").mockImplementation((async (
+        jobId: string,
+        patch: Partial<CronJobRecord>,
+      ) => {
+        if (patch.lastRunStatus && !edited) {
+          edited = true;
+          await editSchedule();
+        }
+        return save(jobId, patch);
+      }) as never);
+    }
+    const run = vi.fn(async () => {
+      if (when === "during its run") {
+        await editSchedule();
+        // Ends after the edited slot, so working the next run out again would give tomorrow's.
+        vi.setSystemTime(new Date("2026-12-11T11:36:00.000Z"));
+      }
       if (fails) throw new Error("no luck");
       return action === "task" ? { taskId: "task-1" } : { stdout: "done", stderr: "", exitCode: 0 };
     });

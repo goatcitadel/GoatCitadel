@@ -14,6 +14,11 @@ import { createUtilityModelUsageAttribution } from "./utility-model-usage-attrib
 import { runBoundedUtilityModelCall } from "./utility-model-call.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { resolveModelPricingLineage } from "./llm-pricing.js";
+import {
+  estimateSubscriptionReferenceUsd,
+  resolveSubscriptionReferencePricing,
+  SUBSCRIPTION_OUTPUT_TOKEN_ALLOWANCE,
+} from "./subscription-reference-pricing.js";
 import { LEFT_OUT_MARKER } from "./learning-turn-text.js";
 import { validateWorkflowSkillDraft } from "./workflow-skill-draft-validation.js";
 
@@ -46,6 +51,8 @@ import { validateWorkflowSkillDraft } from "./workflow-skill-draft-validation.js
  */
 
 const DEFAULT_TIMEOUT_MS = 15_000;
+/** A subscription call may start the Claude Code CLI cold, or reason before it answers. */
+const SUBSCRIPTION_TIMEOUT_MS = 60_000;
 const MAX_TRANSCRIPT_CHARS = 8_000;
 const MAX_FACTS_PER_REVIEW = 8;
 const MAX_FACT_LENGTH = 280;
@@ -335,7 +342,11 @@ export class BackgroundReviewService {
         },
       });
       response = await runBoundedUtilityModelCall({
-        timeoutMs: this.deps.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        timeoutMs:
+          this.deps.timeoutMs ??
+          (resolveSubscriptionReferencePricing(defaults.providerId, defaults.model)
+            ? SUBSCRIPTION_TIMEOUT_MS
+            : DEFAULT_TIMEOUT_MS),
         timeoutMessage: "background review model call timed out",
         parentSignal: signal,
         start: async (boundedSignal) => {
@@ -465,6 +476,11 @@ function buildTranscript(userText: string, assistantText: string): string {
   return truncate(parts.join("\n\n"), MAX_TRANSCRIPT_CHARS);
 }
 
+export interface BackgroundReviewReservation extends LearningDispatchBudget {
+  /** What the review holds against the automatic daily allowance; more than its reserved cost on a subscription. */
+  allowanceUsd: number;
+}
+
 export function estimateBackgroundReviewReservation(input: {
   stage: "memory" | "skill";
   userText: string;
@@ -472,12 +488,47 @@ export function estimateBackgroundReviewReservation(input: {
   providerId: string;
   model: string;
   dailyCostCeilingUsd: number;
-}): LearningDispatchBudget | undefined {
-  const pricing = resolveModelPricingLineage(input.providerId, input.model);
+}): BackgroundReviewReservation | undefined {
+  const listed = resolveModelPricingLineage(input.providerId, input.model);
+  const pricing = listed ?? resolveSubscriptionReferencePricing(input.providerId, input.model);
   if (!pricing || !(input.dailyCostCeilingUsd > 0) || !Number.isFinite(input.dailyCostCeilingUsd)) return undefined;
   const transcript = buildTranscript(input.userText, input.assistantText);
+  // UTF-8 bytes conservatively bound text tokens; reserve framing/normalization
+  // plus the current bounded auth/output-cap/metadata transport recovery paths.
+  // This is a local-catalog reservation, not a guarantee of a vendor's invoice.
+  const inputBound = boundReviewInput(input.stage, transcript);
+  const listedCostUsd =
+    Math.ceil(
+      ((4 * (inputBound * pricing.inputRateUsdPerMillion + 1200 * pricing.outputRateUsdPerMillion)) / 1_000_000) * 1e8,
+    ) / 1e8;
+  // A subscription sends no bill, so it reserves no money, only allowance. The size is the largest review's, whatever
+  // this one holds: a smaller figure would let a review start that the allowance then refuses, over and over.
+  const subscriptionUsd = listed
+    ? undefined
+    : estimateSubscriptionReferenceUsd({
+        providerId: input.providerId,
+        model: input.model,
+        inputTokens: Math.max(...REVIEW_STAGES.map((stage) => boundReviewInput(stage, LARGEST_TRANSCRIPT))),
+        outputTokens: SUBSCRIPTION_OUTPUT_TOKEN_ALLOWANCE,
+      });
+  return {
+    providerId: input.providerId,
+    model: input.model,
+    pricingCatalogVersion: pricing.catalogVersion,
+    pricingCatalogHash: pricing.catalogHash,
+    reservedCostUsd: listed ? listedCostUsd : 0,
+    allowanceUsd: subscriptionUsd ?? listedCostUsd,
+    dailyCostCeilingUsd: input.dailyCostCeilingUsd,
+  };
+}
+
+const REVIEW_STAGES = ["memory", "skill"] as const;
+/** Three-byte characters, the most UTF-8 bytes a transcript of this length commonly takes. */
+const LARGEST_TRANSCRIPT = "\u4e00".repeat(MAX_TRANSCRIPT_CHARS);
+
+function boundReviewInput(stage: (typeof REVIEW_STAGES)[number], transcript: string): number {
   const messages =
-    input.stage === "memory"
+    stage === "memory"
       ? [
           { role: "system", content: buildMemorySystemPrompt() },
           { role: "user", content: buildMemoryUserPrompt(transcript) },
@@ -486,22 +537,7 @@ export function estimateBackgroundReviewReservation(input: {
           { role: "system", content: buildSkillSystemPrompt() },
           { role: "user", content: buildSkillUserPrompt(transcript) },
         ];
-  // UTF-8 bytes conservatively bound text tokens; reserve framing/normalization
-  // plus the current bounded auth/output-cap/metadata transport recovery paths.
-  // This is a local-catalog reservation, not a guarantee of a vendor's invoice.
-  const inputBound = Buffer.byteLength(JSON.stringify(messages), "utf8") + 2048;
-  const reservedCostUsd =
-    Math.ceil(
-      ((4 * (inputBound * pricing.inputRateUsdPerMillion + 1200 * pricing.outputRateUsdPerMillion)) / 1_000_000) * 1e8,
-    ) / 1e8;
-  return {
-    providerId: input.providerId,
-    model: input.model,
-    pricingCatalogVersion: pricing.catalogVersion,
-    pricingCatalogHash: pricing.catalogHash,
-    reservedCostUsd,
-    dailyCostCeilingUsd: input.dailyCostCeilingUsd,
-  };
+  return Buffer.byteLength(JSON.stringify(messages), "utf8") + 2048;
 }
 
 function parseMemoryFacts(content: string): OperatorProfileFact[] {

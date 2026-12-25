@@ -3583,6 +3583,14 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/subscription-reference-pricing.ts",
+      "planStep": "C0",
+      "reason": "Pure lookup of what a subscription's model costs on the matching public API, used to size automatic learning calls that send no bill.",
+      "evidence": "automatic-background-budget.test.ts and background-learning-readiness.test.ts cover ChatGPT, Claude and Claude Code CLI sign-ins, unlisted models and settlement.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
       "path": "apps/gateway/src/services/owner-chat-shell-eligibility.ts",
       "planStep": "C0",
       "reason": "Decides whether a request comes from the owner's own live Chat turn while shell commands in Chat are on.",

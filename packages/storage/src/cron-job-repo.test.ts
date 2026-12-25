@@ -265,6 +265,33 @@ describe("CronJobRepository sanitization", () => {
 });
 
 describe("CronJobRepository workdir/contextFrom/lastRunOutput/lastRunId", () => {
+  it("saves a guarded next run only while the job is unedited, and the rest of the result either way", () => {
+    const repo = createRepo();
+    const next = "2026-12-12T10:30:00.000Z";
+    const { revision } = repo.createSpec({
+      jobId: "guarded",
+      name: "Guarded",
+      action: "task",
+      schedule: "30 10 * * * UTC",
+      enabled: true,
+    });
+    const unedited = repo.mergeRuntimeTelemetry("guarded", { nextRunAt: next, nextRunAtRevision: revision });
+    assert.equal(unedited.nextRunAt, next);
+
+    const edited = "2026-12-11T11:30:00.000Z";
+    repo.updateSpecWithRevision("guarded", { schedule: "30 11 * * * UTC" }, revision);
+    repo.mergeRuntimeTelemetry("guarded", { nextRunAt: edited });
+    const late = repo.mergeRuntimeTelemetry("guarded", {
+      lastRunId: "run-1",
+      lastRunStatus: "ok",
+      nextRunAt: next,
+      nextRunAtRevision: revision,
+    });
+    assert.equal(late.nextRunAt, edited);
+    assert.equal(late.lastRunId, "run-1");
+    assert.equal(late.lastRunStatus, "ok");
+  });
+
   it("persists and reads new columns", () => {
     const repo = createRepo();
     const saved = repo.upsert({

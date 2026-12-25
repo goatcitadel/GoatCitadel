@@ -11642,7 +11642,7 @@ export class GatewayService {
       attribution.utilityKind === "background_skill_suggestion" ||
       attribution.utilityKind === "memory_candidate_consolidation"
     ) {
-      return await this.automaticBackgroundBudget.run(complete, async () => {
+      const assertDestination = async () => {
         const flags = await this.readFeatureFlags();
         let allowed = !flags.autonomyV1Disabled;
         if (attribution.utilityKind === "memory_candidate_consolidation") {
@@ -11665,6 +11665,9 @@ export class GatewayService {
         }
         if (!allowed)
           throw new ConflictError({ message: "The automatic learning destination changed before model dispatch." });
+      };
+      return await this.automaticBackgroundBudget.run(complete, assertDestination, undefined, {
+        meterSubscriptions: true,
       });
     }
     return await complete();
