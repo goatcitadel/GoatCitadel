@@ -1,6 +1,6 @@
 import { useLibraryOperation } from "./use-library-operation";
 import { useSessionViewState } from "../../../hooks/use-session-view-state";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Upload } from "lucide-react";
 import { LIBRARY_TOOLBAR_PANEL } from "./library-toolbar";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -75,17 +75,22 @@ function LibraryFileUploadContent({
     undefined,
   );
   const [busy, setBusy] = useState(false);
-  const [chooserKey, setChooserKey] = useState(0);
   const [chooserError, setChooserError] = useState<string | undefined>();
+  const draftRevision = useRef(0);
+  function updateDraft(value: typeof EMPTY) {
+    draftRevision.current += 1;
+    draft.setValue(value);
+  }
   async function chooseFile(file: File | undefined) {
     if (!file) return;
+    const revision = ++draftRevision.current;
+    setChooserError(undefined);
     const read = await readTextFileForUpload(file);
-    setChooserKey((key) => key + 1);
+    if (revision !== draftRevision.current || !operation.current()) return;
     if (!read.ok) {
       setChooserError(read.message);
       return;
     }
-    setChooserError(undefined);
     draft.setValue({ path: draft.value.path.trim() ? draft.value.path : read.name, content: read.content });
   }
   const target = review ? splitUploadPath(review.path) : undefined;
@@ -187,11 +192,14 @@ function LibraryFileUploadContent({
             {(props) => (
               <input
                 {...props}
-                key={chooserKey}
                 type="file"
                 accept=".txt,.md,.markdown,.json,.csv,.log,.yaml,.yml,text/*"
                 className={INPUT}
-                onChange={(event) => void chooseFile(event.target.files?.[0])}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  void chooseFile(file);
+                }}
               />
             )}
           </Field>
@@ -207,7 +215,7 @@ function LibraryFileUploadContent({
                 {...props}
                 className={INPUT}
                 value={draft.value.path}
-                onChange={(event) => draft.setValue({ ...draft.value, path: event.target.value })}
+                onChange={(event) => updateDraft({ ...draft.value, path: event.target.value })}
               />
             )}
           </Field>
@@ -218,7 +226,7 @@ function LibraryFileUploadContent({
                 className={INPUT}
                 rows={6}
                 value={draft.value.content}
-                onChange={(event) => draft.setValue({ ...draft.value, content: event.target.value })}
+                onChange={(event) => updateDraft({ ...draft.value, content: event.target.value })}
               />
             )}
           </Field>
@@ -227,13 +235,21 @@ function LibraryFileUploadContent({
               disabled={!draft.value.path.trim() || !draft.value.content || busy}
               onClick={() => {
                 if (operation.locked || !operation.current()) return;
+                draftRevision.current += 1;
                 setResult(undefined);
                 setReview({ ...draft.value });
               }}
             >
               Review upload
             </Button>
-            <Button variant="ghost" disabled={busy} onClick={draft.discard}>
+            <Button
+              variant="ghost"
+              disabled={busy}
+              onClick={() => {
+                draftRevision.current += 1;
+                draft.discard();
+              }}
+            >
               Discard upload draft
             </Button>
           </div>

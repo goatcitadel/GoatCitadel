@@ -92,6 +92,27 @@ it("renders no tab row outside an area and keeps sections and metrics flat", asy
   expect(container.querySelector('dl[aria-label="Spend summary"] dt')?.textContent).toBe("Cost");
 });
 
+it("puts the Cockpit override in the parent link while keeping normal clicks in the current shell", async () => {
+  const navigate = vi.fn();
+  await act(async () =>
+    root.render(
+      <AreaTabsProvider
+        label="System views"
+        current="runtime"
+        navigate={navigate}
+        tabs={[]}
+        parent={{ id: "health", label: "Health", href: "/system?workspaceId=active#status" }}
+      >
+        <AreaHeader title="Runtime" />
+      </AreaTabsProvider>,
+    ),
+  );
+  const back = container.querySelector<HTMLAnchorElement>("a")!;
+  expect(back.getAttribute("href")).toBe("/system?workspaceId=active&shell=cockpit#status");
+  await act(async () => back.click());
+  expect(navigate).toHaveBeenCalledExactlyOnceWith("/system?workspaceId=active#status");
+});
+
 it("lets the actions row shrink and wrap inside a phone-width header", async () => {
   await act(async () => root.render(<AreaHeader title="Settings" actions={<button type="button">Refresh</button>} />));
   const actions = container.querySelector("button")!.parentElement!;

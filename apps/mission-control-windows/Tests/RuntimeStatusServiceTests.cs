@@ -64,10 +64,10 @@ public sealed class RuntimeStatusServiceTests
         finally
         {
             await cancel.CancelAsync();
-            try
+            try { await pending; }
+            catch (OperationCanceledException cancelled) when (pending.IsCanceled)
             {
-                await Task.WhenAny(pending);
-                if (!pending.IsCanceled) await pending;
+                Assert.IsFalse(cancelled.Data.Contains("LauncherCleanup"), "Cancelled launcher did not finish cleanup.");
             }
             finally { Directory.Delete(root, recursive: true); }
         }
