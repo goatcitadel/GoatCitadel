@@ -4,6 +4,7 @@ import { BackgroundLearningQueueService } from "../background-learning-queue-ser
 import { estimateBackgroundReviewReservation, type BackgroundReviewService } from "../background-review-service.js";
 import type { BackgroundSkillDraftService } from "../background-skill-draft-service.js";
 import { collectChatContinuityLinks } from "../chat-continuity-links.js";
+import type { LearnedFactService } from "../learned-fact-service.js";
 import type { LearnedSkillAutoActivationService } from "../learned-skill-auto-activation-service.js";
 import type { LlmService } from "../llm-service.js";
 import type { MemoryLifecycleService } from "../memory-lifecycle-service.js";
@@ -21,8 +22,12 @@ interface BackgroundLearningQueueRuntimeDeps {
   llm: Pick<LlmService, "getRuntimeConfig">;
   hasForegroundExecution(): boolean;
   memory: Pick<MemoryLifecycleService, "prepareMemoryMaintenancePlan" | "proposeTraceMemoryCandidate">;
-  skillDrafts: Pick<BackgroundSkillDraftService, "proposeBackgroundSkillDraft">;
+  skillDrafts: Pick<
+    BackgroundSkillDraftService,
+    "proposeBackgroundSkillDraft" | "proposeSkillImprovement" | "readImprovableSkills"
+  >;
   learnedSkills: Pick<LearnedSkillAutoActivationService, "activateProposals">;
+  learnedFacts: Pick<LearnedFactService, "saveCandidates">;
   publishRealtime(eventType: "system", source: "memory" | "skills", payload: Record<string, unknown>): Promise<unknown>;
 }
 
@@ -34,6 +39,7 @@ export function createBackgroundLearningQueueRuntime(
     backgroundReview: deps.review,
     readiness: (input) => deps.readiness.resolve(input),
     readDestinations: (input) => deps.readiness.readDestinations(input),
+    readImprovableSkills: (input) => deps.skillDrafts.readImprovableSkills(input),
     estimateBudget: async (input) => {
       const defaults = await deps.resolveBackgroundModel();
       const reservation = defaults
@@ -107,7 +113,7 @@ export function createBackgroundLearningQueueRuntime(
               learningReviewSources: sources,
               operatorProfileReviewCandidate: true,
               operatorProfileFactKind: fact.kind,
-              ...(governedMemoryPlan ? { governedMemoryPlan } : {}),
+              ...(governedMemoryPlan ? { governedMemoryPlan } : { learnedFact: true }),
             },
           },
           "background-reviewer",
@@ -120,17 +126,22 @@ export function createBackgroundLearningQueueRuntime(
     },
     proposeSkill: async (job, sources, suggestion) => {
       if (!suggestion.shouldAuthor || !suggestion.draftMarkdown) return [];
-      const draft = await deps.skillDrafts.proposeBackgroundSkillDraft({
+      const input = {
         jobId: job.jobId,
         workspaceId: job.workspaceId,
         sessionId: job.sessionId,
         sources,
         markdown: suggestion.draftMarkdown,
-      });
-      return [draft.proposalId];
+      };
+      const { improves } = suggestion;
+      const draft = improves
+        ? await deps.skillDrafts.proposeSkillImprovement({ ...input, improves })
+        : await deps.skillDrafts.proposeBackgroundSkillDraft(input);
+      return draft ? [draft.proposalId] : [];
     },
     publishCommittedProposals: async (input) => {
-      // Before the refresh below, so Chat reads each skill's final state.
+      // Before the refresh below, so Chat reads each fact's and skill's final state.
+      await deps.learnedFacts.saveCandidates(input.candidateIds, input.workspaceId);
       await deps.learnedSkills.activateProposals(input.skillProposalIds);
       const signals = input.candidateIds.map((candidateId) =>
         deps.publishRealtime("system", "memory", {

@@ -27,6 +27,8 @@ export interface RuntimeSettings {
   environment: string;
   deploymentProfile: DeploymentProfile;
   toolApprovalMode: ToolApprovalMode;
+  /** How shell commands would run here: whether the tool policy file already allows them, and on what host. */
+  shellCommandsHost?: { allowedByPolicyFile: boolean; blockedByToolRules: boolean; windows: boolean };
   /** The operator's daily spending limit; `null` when there is none. */
   dailyUsdLimit?: number | null;
   dailySpending?: import("@goatcitadel/contracts").DailySpendingStatus;
@@ -190,6 +192,7 @@ export interface RuntimeSettings {
     chatVideoGenerationV1Enabled?: boolean;
     inboundTriggersV1Enabled?: boolean;
     desktopErrandsV1Enabled?: boolean;
+    shellCommandsInChatEnabled?: boolean;
     /** Inbound channel voice ingestion (B2a). On by default; an explicit false restores the pre-voice placeholder/drop behavior for Telegram/WhatsApp/Slack/Discord. */
     channelVoiceInboundV1Enabled?: boolean;
     /** Round-3 kill switch: planner triviality-skip + speed-model drafting. Absent/false ⇒ feature ON. */
@@ -244,6 +247,7 @@ export interface RuntimeSettings {
     memoryCorpusRecallV1Enabled?: boolean;
     backgroundSkillDraftsV1Enabled?: boolean;
     learnedSkillsAutoActivateV1Enabled?: boolean;
+    learnedMemoryAutoSaveV1Enabled?: boolean;
     /** Signed cron_job_executed evidence envelopes for scheduled runs. */
     cronEvidenceV1Enabled?: boolean;
     /** Allows background jobs to use a configured utility model. */

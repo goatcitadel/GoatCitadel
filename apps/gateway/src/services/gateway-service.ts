@@ -10,12 +10,11 @@ import {
 import { resolveChatLearningMemoryManifest } from "./chat-learning-memory-manifest.js";
 import { assertMcpAdmissionToolAllowed } from "./mcp-admission-tool-policy-guard.js";
 import { resolveMcpToolPolicyOptions, type McpApprovalReliefPort } from "./mcp-approval-relief.js";
-import { buildChatRuntimeSkillReceipts } from "./chat-skill-selection-runtime.js";
+import { buildChatRuntimeSkillReceipts, resolveChatRuntimeSkillSelection } from "./chat-skill-selection-runtime.js";
 import { resolveChatLearningSkillManifest } from "./chat-learning-skill-manifest.js";
 import { runFollowThroughEventSweep } from "./follow-through-event-runtime.js";
 import { executeApprovedIntegrationDryRunCommit } from "./approved-integration-dry-run-owner.js";
 import { commitProviderSecretGeneration } from "./provider-secret-generation-owner.js";
-import { resolveChatRuntimeSkillSelection } from "./chat-skill-selection-runtime.js";
 import { createReplayScratchSession, REPLAY_SCRATCH_SESSION_TITLE_PREFIX } from "./chat-replay-session-owner.js";
 import { projectCanonicalNotificationEvent } from "./notification-event-projection.js";
 import {
@@ -36,7 +35,7 @@ import {
 } from "./mcp-requester-admission-context.js";
 import { restoreMcpChatAdmissionSchemas } from "./mcp-chat-admission-schemas.js";
 import { assertMcpRequesterAdmissionScopeCurrent } from "./mcp-requester-admission-scope.js";
-import { McpRequesterResolutionError } from "./mcp-requester-resolution.js";
+import { McpRequesterResolutionError, type McpRequesterResolverRegistryInput } from "./mcp-requester-resolution.js";
 import { restoreSelectedMeshAdmission, selectCallableMeshChatAdmission } from "./chat-mesh-admission-service.js";
 import { createMeshAdmissionTurnContext, readMeshAdmissionTurnContext } from "./gateway/mesh-chat-binding.js";
 import {
@@ -129,8 +128,8 @@ import {
   CapabilityScopeResolver,
   isCapabilityAllowed,
   reportCapabilityScopeFault,
+  type EffectiveCapabilitySet,
 } from "./capability-scope-resolver.js";
-import type { EffectiveCapabilitySet } from "./capability-scope-resolver.js";
 import { isOperatorPrivateSession, WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 import { createCapabilityKnowledge } from "./capability-knowledge-runtime.js";
 import {
@@ -447,7 +446,6 @@ import { scoutCapabilityUpgradeSuggestions, withUnreadableTurnAttachments } from
 import { classifyCapabilityGapFromTrace } from "./capability-gap-classifier.js";
 import { collectMcpBrowserFallbackTargets, invokeMcpRuntimeTool, type StdioClient } from "./mcp-runtime.js";
 import { McpStdioSessionPool } from "./mcp-stdio-session-pool.js";
-import { type McpRequesterResolverRegistryInput } from "./mcp-requester-resolution.js";
 import { buildMcpRequesterScopedTurnContextFromCapabilityProfile } from "./mcp-requester-resolution-service.js";
 
 import { readApprovedExternalChatProfile } from "./mcp-approved-chat-context.js";
@@ -537,6 +535,7 @@ import { GatewayTurnRuntime } from "./chat-turn-runtime.js";
 import { ResearchService } from "./research-service.js";
 import { ObsidianVaultService } from "./obsidian-vault-service.js";
 import { SkillImportService, type SkillImportRedirectResult } from "./skill-import-service.js";
+import { wireFactSaver, type LearnedFactService } from "./learned-fact-service.js";
 import { LearnedSkillAutoActivationService } from "./learned-skill-auto-activation-service.js";
 import { SkillLearningService } from "./skill-learning-service.js";
 import {
@@ -657,7 +656,6 @@ import {
 } from "./provider-secret-persistence.js";
 import * as onboardingStateService from "./onboarding-state-service.js";
 import * as mcpDiagnosticsService from "./mcp-diagnostics-service.js";
-import type { McpRequesterScopePosture } from "./mcp-diagnostics-service.js";
 import * as mcpServerAdminService from "./mcp-server-admin-service.js";
 import { McpOAuthTokenService } from "./mcp-oauth-token-service.js";
 import {
@@ -817,6 +815,7 @@ import { buildDelegatedSessionToolGrantCopies } from "./delegated-session-tool-g
 import { resolveToolRequestPathsForSessionScope, withSharedSessionPathScopeReads } from "./tool-path-session-scope.js";
 import { buildToolRuntimeOwnerBinding } from "./tool-runtime-interposition.js";
 import { isOutsideRootWriteEligible } from "./outside-root-write-eligibility.js";
+import { isOwnerChatShellEligible } from "./owner-chat-shell-eligibility.js";
 import {
   configurationFeatureFlags,
   featurePreferenceMetadata,
@@ -907,6 +906,7 @@ import { TaskLifecycleService } from "./task-lifecycle-service.js";
 import type { BrowserSessionRuntimeService } from "./browser-session-runtime-service.js";
 import { ReviewReadinessService } from "./review-readiness-service.js";
 import { ChatSessionStatusService } from "./chat-session-status-service.js";
+import { loadCanonicalInboundChatResponse } from "./canonical-inbound-chat-response.js";
 import { ChatTimerService } from "./chat-timer-service.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
 import { buildCommunicationsApprovalEffectDeps } from "./communications-approval-effect-service.js";
@@ -1191,6 +1191,7 @@ export class GatewayService {
   private readonly skillHubReviewService: SkillHubReviewService;
   private readonly skillLearningService: SkillLearningService;
   private readonly learnedSkills: LearnedSkillAutoActivationService;
+  private readonly learnedFacts: LearnedFactService;
   private readonly taskLifecycleService: TaskLifecycleService;
   private readonly mcpOAuthTokenService: McpOAuthTokenService;
   private readonly mcpStaticEnvironment: McpStaticEnvironmentService;
@@ -1407,6 +1408,12 @@ export class GatewayService {
       respondToExistingChatMessage: async (sessionId, eventId, options) =>
         await this.respondToExistingChatMessage(sessionId, eventId, options),
       transcribeChannelVoice: (input, owner) => this.channelVoiceInboundService.transcribe(input, owner),
+      inboundMedia: {
+        readRecordedMessage: async (messageId) => await this.storage.chatMessages.get(messageId),
+        downloadChannelMedia: (input, owner) => this.channelVoiceInboundService.downloadFile(input, owner),
+        uploadChatAttachment: (input) =>
+          chatAttachmentService.uploadChatAttachment(this.buildChatAttachmentHost(), input),
+      },
       executeInboundCommand: (input) =>
         input.channel === "telegram"
           ? executeTelegramInboundCommand(this, input)
@@ -1589,6 +1596,11 @@ export class GatewayService {
           request,
           slides,
           generateImage: (imageRequest, attribution) => this.llmService.generateImage(imageRequest, attribution),
+        }),
+      allowsOwnerChatShell: (request) =>
+        isOwnerChatShellEligible(request, {
+          storage: this.storage,
+          isEnabled: () => this.isFeatureEnabled("shellCommandsInChatEnabled"),
         }),
     });
     this.approvalRemoteTokenSecrets = new ApprovalRemoteTokenSecretService(
@@ -3195,6 +3207,7 @@ export class GatewayService {
       effectAuthority: chatPostCommitEffectAuthority,
       resolveBackgroundLearningReadiness: (input) => this.backgroundLearningReadiness.resolve(input),
       enqueueLearningReview: (input) => this.backgroundLearningQueueService.enqueueLearningReview(input),
+      saveStatedFacts: (input) => this.learnedFacts.saveFromTurn(input),
       evaluateGovernedMemoryMaintenance: (input) =>
         this.memoryMaintenanceService.evaluateGovernedPostTurn(input, (request) =>
           this.backgroundLearningQueueService.enqueueLearningReview(request),
@@ -3317,6 +3330,7 @@ export class GatewayService {
         passive ? this.readBackgroundModelWithoutProbe() : this.getBackgroundJobModelDefaults(),
       isReplayScratchSession: (sessionId) => this.isReplayScratchSession(sessionId),
     });
+    this.learnedFacts = wireFactSaver(config, this.storage, this.memoryLifecycleService, () => this.readFeatureFlags());
     this.backgroundLearningQueueService = createBackgroundLearningQueueRuntime({
       storage: this.storage,
       review: this.backgroundReviewService,
@@ -3328,6 +3342,7 @@ export class GatewayService {
       memory: this.memoryLifecycleService,
       skillDrafts: new BackgroundSkillDraftService(skillCandidateFiles),
       learnedSkills: this.learnedSkills,
+      learnedFacts: this.learnedFacts,
       publishRealtime: (eventType, source, payload) => this.publishRealtime(eventType, source, payload),
     });
     this.durableOperatorService = new DurableOperatorService({
@@ -3627,6 +3642,7 @@ export class GatewayService {
         },
         readLearningReadiness: (input) => this.backgroundLearningReadiness.resolve(input, { passive: true }),
         learnedSkills: this.learnedSkills,
+        learnedFacts: this.learnedFacts,
       },
       chatCompactionBreakerActionService: this.chatCompactionBreakerActionService,
       chatMessageRouteRuntimeHost: this.buildChatMessageRouteRuntimeHost(),
@@ -4973,6 +4989,7 @@ export class GatewayService {
       } = input;
       const request: ChatSendMessageRequest = {
         content: userMessage.content,
+        attachments: userMessage.attachments?.map((attachment) => attachment.attachmentId),
         ...chatInput,
       };
       const turnId = inboundDurableIdentity?.turnId ?? randomUUID();
@@ -4980,7 +4997,7 @@ export class GatewayService {
       let deliveryFallbackMessageId = userMessage.messageId;
       const voiceConnection = await this.voiceReplyConnection(binding.connectionId);
       let response = inboundDurableIdentity
-        ? await this.loadCanonicalInboundChatResponse(sessionId, request, inboundDurableIdentity)
+        ? await loadCanonicalInboundChatResponse(this.storage, sessionId, request, inboundDurableIdentity)
         : undefined;
       if (response) {
         await inboundDurableIdentity?.onDurableRunLaunched?.(inboundDurableIdentity.durableRunId);
@@ -5156,72 +5173,6 @@ export class GatewayService {
         transport: "integration",
       };
     });
-  }
-
-  private async loadCanonicalInboundChatResponse(
-    sessionId: string,
-    request: ChatSendMessageRequest,
-    identity: InboundChannelDeterministicIdentity,
-  ): Promise<ChatSendMessageResponse | undefined> {
-    let trace: ChatTurnTraceRecord;
-    try {
-      trace = await this.storage.chatTurnTraces.get(identity.turnId);
-    } catch (error) {
-      if (error instanceof NotFoundError) {
-        return undefined;
-      }
-      throw error;
-    }
-    const userMessage = await this.storage.chatMessages.get(identity.userMessageId);
-    const assistantMessage = trace.assistantMessageId
-      ? await this.storage.chatMessages.get(trace.assistantMessageId)
-      : undefined;
-    if (
-      trace.sessionId !== sessionId ||
-      trace.userMessageId !== identity.userMessageId ||
-      trace.durable?.runId !== identity.durableRunId ||
-      (trace.assistantMessageId !== undefined && trace.assistantMessageId !== identity.assistantMessageId) ||
-      !userMessage ||
-      userMessage.sessionId !== sessionId ||
-      userMessage.role !== "user" ||
-      userMessage.content.trim() !== request.content.trim() ||
-      (assistantMessage !== undefined &&
-        (assistantMessage.messageId !== identity.assistantMessageId ||
-          assistantMessage.sessionId !== sessionId ||
-          assistantMessage.role !== "assistant"))
-    ) {
-      throw new ConflictError({
-        message: `Canonical inbound Chat turn ${identity.turnId} conflicts with its deterministic identity.`,
-      });
-    }
-    const waitingForApproval = trace.status === "waiting_for_approval";
-    if (!waitingForApproval && isChatTurnActiveStatus(trace.status)) {
-      throw new ConflictError({ message: `Canonical inbound Chat turn ${identity.turnId} is still active.` });
-    }
-    if (trace.status === "failed" || trace.status === "cancelled") {
-      throw new InboundChannelTurnTerminalError(
-        `Canonical inbound Chat turn ${identity.turnId} settled as ${trace.status}.`,
-      );
-    }
-    if (
-      !waitingForApproval &&
-      ((trace.status !== "completed" && trace.status !== "partial") || !assistantMessage?.content.trim())
-    ) {
-      throw new InboundChannelTurnTerminalError(
-        `Canonical inbound Chat turn ${identity.turnId} has no deliverable terminal response.`,
-      );
-    }
-    return {
-      sessionId,
-      userMessage,
-      assistantMessage,
-      transport: "integration",
-      model: trace.model,
-      turnId: trace.turnId,
-      trace,
-      citations: trace.citations,
-      routing: trace.routing,
-    };
   }
 
   /** The connection whose replies may be spoken, or undefined (flag off or unreadable): text is never held up. */
@@ -5541,6 +5492,7 @@ export class GatewayService {
           ),
       },
       { label: "learned skills", run: () => this.learnedSkills.runMaintenance() },
+      { label: "learned facts", run: () => this.learnedFacts.recoverPending() },
       { label: "runtime repair sweep", run: () => this.routeServices?.runtimeRepairs?.runIfDue() },
       {
         label: "channel deliveries",
@@ -7607,6 +7559,7 @@ export class GatewayService {
     return chatTurnPrepService.prepareAgentChatTurn(this, sessionId, input, {
       ...options,
       naturalMemoryReviewConfigured: this.config.assistant.memory.enabled,
+      factsMayAutoSave: () => this.learnedFacts.noteTurn(),
     });
   }
 
@@ -11274,7 +11227,7 @@ export class GatewayService {
    * never an endpoint, header, URL component, actor/channel identifier,
    * resolver cause text, or secret-derived hash.
    */
-  public async listMcpRequesterScopePostures(): Promise<McpRequesterScopePosture[]> {
+  public async listMcpRequesterScopePostures(): Promise<mcpDiagnosticsService.McpRequesterScopePosture[]> {
     const servers = await this.readMcpServers();
     return mcpDiagnosticsService.listMcpRequesterScopePostures({
       listMcpServers: () => servers,
@@ -11545,6 +11498,7 @@ export class GatewayService {
       message: {
         role: input.role ?? "user",
         content: input.content,
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       },
       usage: input.usage,
     };

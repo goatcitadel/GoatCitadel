@@ -57,6 +57,20 @@ describe("tool executor - Change Plan request", () => {
     expect(requestChangePlan).not.toHaveBeenCalled();
   });
 
+  it("never lets Chat propose turning on shell commands, alone or among other features", async () => {
+    const requestChangePlan = vi.fn();
+    const run = (change: object) =>
+      executeTool(changeRequest({ intent: { kind: "runtime_configuration", change } }), config(), storageStub(), {
+        requestChangePlan,
+      } as never);
+    const flags = { shellCommandsInChatEnabled: true, canvasWidgetsV1Enabled: true };
+    await expect(run({ operation: "feature_flags", flags })).rejects.toThrow(/operator turns them on in Settings/);
+    await expect(run({ operation: "feature_flag", flag: "shellCommandsInChatEnabled", enabled: true })).rejects.toThrow(
+      /operator turns them on in Settings/,
+    );
+    expect(requestChangePlan).not.toHaveBeenCalled();
+  });
+
   it("fails closed when the Gateway Change Plan owner is unavailable", async () => {
     await expect(
       executeTool(

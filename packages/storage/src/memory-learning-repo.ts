@@ -236,6 +236,33 @@ export class MemoryLearningRepository {
       .map(mapLearning);
   }
 
+  /** Every fact this workspace holds or turned down, for telling a repeat from something new. */
+  public readFactHistory(input: { workspaceId: string; ignoreRejectionsBy: string; limit: number }): {
+    saved: string[];
+    declined: string[];
+    complete: boolean;
+  } {
+    const rows = this.db
+      .prepare(
+        `SELECT status, insight FROM memory_learnings
+           WHERE workspace_id = @workspaceId AND status IN ('trusted', 'forgotten')
+         UNION ALL
+         SELECT status, proposed_insight AS insight FROM memory_trace_candidates
+           WHERE workspace_id = @workspaceId AND status = 'rejected' AND COALESCE(actor_id, '') <> @ignored
+         LIMIT @limit`,
+      )
+      .all<{ status: string; insight: string }>({
+        workspaceId: input.workspaceId,
+        ignored: input.ignoreRejectionsBy,
+        limit: input.limit + 1,
+      });
+    return {
+      saved: rows.filter((row) => row.status === "trusted").map((row) => row.insight),
+      declined: rows.filter((row) => row.status !== "trusted").map((row) => row.insight),
+      complete: rows.length <= input.limit,
+    };
+  }
+
   public insert(record: MemoryLearningRecord): MemoryLearningRecord {
     return this.db.transaction("immediate", () => this.insertAtomic(record));
   }

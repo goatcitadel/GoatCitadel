@@ -643,11 +643,15 @@ export async function prepareAgentChatTurn(
     skipProviderPreparation?: boolean;
     /** Server configuration snapshot for review-only memory writes. */
     naturalMemoryReviewConfigured?: boolean;
+    /** Whether an ordinary fact may save itself, so the model is told what will happen. */
+    factsMayAutoSave?: () => Promise<boolean>;
     /** Exact server-only posture; never accepted from a client request. */
     serverOnlyPosture?: SystemHeartbeatTurnPrepPosture;
   },
 ): Promise<PreparedAgentChatTurn> {
   const preparationStartedAt = performance.now();
+  // Before the message exists: whether a fact may save itself is settled by when it was said.
+  const mayAutoSave = (await options?.factsMayAutoSave?.()) === true;
   const turnId = options?.turnId ?? randomUUID();
   const isFeatureEnabled = (flag: string) => host.isFeatureEnabled(flag);
   const isDurableChatExecution = async () => (await host.isDurableChatExecutionEnabled?.()) ?? false;
@@ -1177,11 +1181,14 @@ export async function prepareAgentChatTurn(
     (await isFeatureEnabled("memoryLifecycleAdminV1Enabled"));
   const naturalMemoryReviewInstruction =
     !options?.skipProviderPreparation && naturalMemoryReviewEligible
-      ? buildNaturalMemoryReviewInstruction({
-          content: userMessage.content,
-          sourceAuthority: userMessage.sourceAuthority ?? "unknown",
-          sourceMessageId: userMessage.messageId,
-        })
+      ? buildNaturalMemoryReviewInstruction(
+          {
+            content: userMessage.content,
+            sourceAuthority: userMessage.sourceAuthority ?? "unknown",
+            sourceMessageId: userMessage.messageId,
+          },
+          { mayAutoSave },
+        )
       : undefined;
   const naturalMemoryReviewOnly = Boolean(
     naturalMemoryReviewEligible &&
@@ -1215,7 +1222,7 @@ export async function prepareAgentChatTurn(
       try {
         promptCapabilityCatalog = withoutUnofferedCodeModeTools(
           withoutUnadmittedFanout(
-            await host.resolveBasePromptCapabilityCatalog({ sessionId, workspaceId, mode: effectiveMode }),
+            await host.resolveBasePromptCapabilityCatalog({ sessionId, workspaceId, mode: effectiveMode, turnId }),
             prefs.subagentPolicy,
           ),
           codeModeRequestEligible,

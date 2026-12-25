@@ -1,11 +1,17 @@
 import { ShieldAlert } from "lucide-react";
-import type { ApprovalRequest } from "@goatcitadel/contracts";
+import {
+  canOfferChatToolRepeatGrant,
+  type ApprovalRequest,
+  type ChatToolRepeatGrantScope,
+} from "@goatcitadel/contracts";
+import { isPracticeGateway } from "@goatcitadel/mission-control-shared/api/gateway-transport";
 import { Button } from "../../ui/Button";
 import { TimeText } from "../../ui/TimeText";
 import { ApprovalDecisionHelp } from "../inbox/ApprovalDecisionHelp";
+import { AlwaysAsksNote, RememberCommandChoices } from "../inbox/RememberCommandChoices";
 import { hasExpired, useMinuteClock } from "../inbox/use-minute-clock";
 
-export type ShellApprovalChoice = "approve" | "deny" | "details";
+export type ShellApprovalChoice = "approve" | "deny" | "details" | ChatToolRepeatGrantScope;
 
 /** False for a shell request from before GoatCitadel recorded where its command runs: approving it takes a review first. */
 export function showsShellFolder({ kind, preview }: ApprovalRequest): boolean {
@@ -50,15 +56,22 @@ export function fitsShellApprovalCard(
  */
 export function ShellApprovalCard({
   approval,
+  workspaceId,
+  sessionId,
   busy,
   onChoose,
 }: {
   approval: ApprovalRequest;
+  workspaceId: string;
+  /** The chat a remembered command belongs to. Absent where a command can't be remembered. */
+  sessionId?: string;
   /** A button was used and its code is loading. */
   busy: boolean;
   onChoose: (choice: ShellApprovalChoice, trigger: HTMLButtonElement) => void;
 }) {
   const expired = hasExpired(approval.expiresAt, useMinuteClock(approval.expiresAt));
+  const canRemember =
+    sessionId !== undefined && !isPracticeGateway() && canOfferChatToolRepeatGrant(approval, sessionId, workspaceId);
   return (
     <div className="space-y-3 border-t border-line-subtle pt-3">
       <section
@@ -74,9 +87,11 @@ export function ShellApprovalCard({
         <p>
           <strong>Working folder:</strong> {String(approval.preview?.workingPath)}
         </p>
-        <p>
-          <strong>Scope:</strong> This decision authorizes this command once.
-        </p>
+        {canRemember ? null : (
+          <p>
+            <strong>Scope:</strong> This decision authorizes this command once.
+          </p>
+        )}
         {approval.expiresAt ? (
           <p>
             <strong>Expiry:</strong> <TimeText value={approval.expiresAt} absolute />
@@ -115,6 +130,11 @@ export function ShellApprovalCard({
             More details
           </Button>
         </div>
+      )}
+      {expired ? null : canRemember ? (
+        <RememberCommandChoices busy={busy} onChoose={onChoose} />
+      ) : (
+        <AlwaysAsksNote approval={approval} />
       )}
       {busy ? <p aria-busy="true">Loading approval controls…</p> : null}
       <ApprovalDecisionHelp />

@@ -40,6 +40,14 @@ Inbound capability is derived from the runtime capability rules (`packages/gatew
 - **Bidirectional (inbound available when configured):** Telegram, Slack, Discord, WhatsApp (app secret + verify token), LINE (channel secret), Nextcloud Talk (webhook), ntfy (opt-in persistent subscription to a topic's JSON stream; the topic is the sender, so allow `ntfy-topic:<topic>`, and GoatCitadel's own publishes are tagged and ignored on the way back in. The token gates reading the topic; anyone able to publish to the subscribed topic can start turns, so use a topic whose write access is limited to trusted publishers. Messages published while the gateway is disconnected or restarting are skipped: no history is fetched on reconnect after a restart or a connection edit. A stream silent for 2 minutes is reconnected), Mattermost (opt-in persistent bot WebSocket for `posted` events; allow the Mattermost user ids that may start turns, and the bot's own and system posts are ignored; Mattermost has no replay, so posts sent while the socket is disconnected or that fail acceptance are not recovered; the bot pings the socket every 30 seconds and reconnects one that answers nothing for 90 seconds), QQBot (signed webhook; the app secret verifies every request, and you allow the QQ openids that may start turns; see below), WeCom (encrypted callback when the Token and EncodingAESKey are set; you allow the WeCom userids that may start turns; see below), Matrix (opt-in `/sync` long-poll; allow the Matrix user ids such as `@alice:example.com` that may start turns; the bot's own messages are ignored and the `since` token is persisted, so a restart resumes where it stopped; if the homeserver rejects the stored token the runtime re-primes and messages in that gap are skipped; see below), Google Chat (Chat app mode only: a service-account key plus `audienceType`/`audience`; see below).
 - **Outbound delivery today:** Microsoft Teams, Google Chat webhook mode, Zalo OA.
 
+### Inbound photos and files
+
+A photo, document or video sent on Telegram, WhatsApp, Slack or Discord is downloaded and saved as an attachment of the message's Chat, so the turn can read it the way it reads a file you add yourself. The message's text or caption stays the message; a file on its own arrives as, for example, `[telegram photo]`. Only senders who pass the connection's allowlist, pairing and policy gates have a file downloaded, and only a reference (never a key) is stored before that.
+
+Limits: 20 MB a file and 6 files a message. A file that is too large, can't be downloaded or can't be saved never drops the message: the text names the file and says why, and a `channel.media_receive_failed` diagnostic records the reason. Each picture of a Telegram album arrives as its own message, so each starts its own turn. Telegram stickers are not read, and a file sent with a `/command` or as the answer to a waiting browser errand isn't received. Images are read as JPEG, PNG, GIF or WebP; any other image format is saved as a plain file. Audio follows the voice setting below.
+
+Slack needs the `files:read` scope and works on the signed web address only: a Socket Mode app has no `files:read` scope, so a file shared there is ignored. The network allowlist needs the same hosts as voice: `files.slack.com` for Slack, `cdn.discordapp.com` and `media.discordapp.net` for Discord.
+
 ### Inbound voice (on by default)
 
 Inbound channel voice is on by default (`channelVoiceInboundV1Enabled`). Telegram voice and audio messages, WhatsApp audio messages, Slack audio file shares that arrive on the signed web address (Socket Mode leaves voice out), and Discord audio attachments are downloaded (8 MB cap, provider-allowlisted hosts only, no redirects) and transcribed by the local media voice pipeline (the managed whisper.cpp runtime plus ffmpeg; see `docs/INSTALL_SETUP_TESTING.md`). The transcript starts the turn as untrusted content, and any typed caption follows it. Senders still pass the same allowlist, pairing, and policy gates as text.
@@ -244,7 +252,7 @@ Official references:
 1. Open the Slack API app dashboard.
 2. Create a new app `From scratch`.
 3. Choose your workspace.
-4. Under `OAuth & Permissions`, add bot scopes such as `chat:write`.
+4. Under `OAuth & Permissions`, add bot scopes such as `chat:write`, and `files:read` to receive photos and files.
 5. Install or reinstall the app to the workspace.
 6. Copy the Bot User OAuth token into `SLACK_BOT_TOKEN`.
 7. In GoatCitadel `Connections`, add `channel.slack`.

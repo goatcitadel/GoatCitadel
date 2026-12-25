@@ -91,3 +91,69 @@ function unquotedOperatorAt(char: string, next: string, previous: string): Shell
       return undefined;
   }
 }
+
+/** Splits a command into its program and arguments, as shell.exec runs it. */
+export function parseExecFileCommand(command: string): { file: string; args: string[] } {
+  const input = command.trim();
+  if (input.includes("\u0000")) {
+    throw new Error("shell.exec command contains invalid null byte");
+  }
+
+  const tokens: string[] = [];
+  let current: string | undefined;
+  let inSingle = false;
+  let inDouble = false;
+  let escaping = false;
+
+  for (let index = 0; index < input.length; index += 1) {
+    const char = input[index] ?? "";
+    if (escaping) {
+      current = (current ?? "") + char;
+      escaping = false;
+      continue;
+    }
+    if (char === "\\" && !inSingle) {
+      const next = input[index + 1] ?? "";
+      if (process.platform === "win32" && next === "\\") {
+        current = (current ?? "") + "\\\\";
+        index += 1;
+        continue;
+      }
+      const escapable = next === '"' || next === "'" || next === "\\" || /\s/.test(next);
+      if (!escapable) {
+        current = (current ?? "") + char;
+        continue;
+      }
+      escaping = true;
+      continue;
+    }
+    if (char === "'" && !inDouble) {
+      current ??= "";
+      inSingle = !inSingle;
+      continue;
+    }
+    if (char === '"' && !inSingle) {
+      current ??= "";
+      inDouble = !inDouble;
+      continue;
+    }
+    if (!inSingle && !inDouble && /\s/.test(char)) {
+      if (current !== undefined) {
+        tokens.push(current);
+        current = undefined;
+      }
+      continue;
+    }
+    current = (current ?? "") + char;
+  }
+
+  if (escaping || inSingle || inDouble) {
+    throw new Error("shell.exec command has unmatched quotes or escape sequence");
+  }
+  if (current !== undefined) {
+    tokens.push(current);
+  }
+  const [file, ...args] = tokens;
+  if (!file) throw new Error("shell.exec requires a non-empty executable name");
+  return { file, args };
+}

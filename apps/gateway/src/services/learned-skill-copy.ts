@@ -1,6 +1,14 @@
 import type { LearnedSkillFloorReason } from "@goatcitadel/contracts";
 
-export type LearnedSkillAskReason = LearnedSkillFloorReason | "setting_off" | "remote_hardened" | "decided" | "failed";
+/** Why an improvement that passed the checks still waits. */
+export type LearnedSkillImprovementAskReason = "yours_in_use" | "undone_before" | "not_in_use";
+export type LearnedSkillAskReason =
+  | LearnedSkillFloorReason
+  | LearnedSkillImprovementAskReason
+  | "setting_off"
+  | "remote_hardened"
+  | "decided"
+  | "failed";
 export type LearnedSkillActivation = { status: "switched_on" } | { status: "asks"; reason: LearnedSkillAskReason };
 
 /** Says only what was checked. None of it claims the skill works. */
@@ -25,6 +33,9 @@ export const LEARNED_SKILL_ASK_COPY: Readonly<Record<LearnedSkillAskReason, stri
   setting_off: "Switching on learned skills automatically is off in Settings.",
   remote_hardened: "Shared remote installs always ask first.",
   decided: "You declined or switched off this skill earlier.",
+  yours_in_use: "You switched this skill on yourself, so improvements wait for you.",
+  undone_before: "You undid a change to this skill earlier, so improvements wait for you.",
+  not_in_use: "The version it improves is no longer in use.",
   failed: "The checks couldn't finish, so it didn't switch on by itself.",
 };
 

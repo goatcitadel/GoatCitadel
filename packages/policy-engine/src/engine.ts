@@ -99,7 +99,12 @@ import {
   type ToolRegistry,
 } from "./tool-registry.js";
 import { matchesAnyToolPattern, matchesToolPattern } from "./tool-patterns.js";
-import { buildApprovalRememberFacts, isRememberedGrant, rememberedGrantApplies } from "./remembered-grant.js";
+import {
+  buildApprovalRememberFacts,
+  isRememberedGrant,
+  rememberedCommandFact,
+  rememberedGrantApplies,
+} from "./remembered-grant.js";
 import {
   readMcpToolPolicyBinding,
   readMcpPolicyTargetFromWrapper,
@@ -378,6 +383,11 @@ export interface ToolPolicyEngineRuntimeHooks extends ToolExecutorRuntimeHooks {
   isRemoteHardened?: () => boolean;
   /** An operator-configured, expiring replacement for the blanket MCP deny in one fixture Chat. */
   matchesLocalMcpFixture?: (request: ToolAccessEvaluateRequest, serverId: string) => Promise<boolean>;
+  /**
+   * True only for the owner's own live Chat turn while they have shell commands in Chat switched on. It replaces the
+   * exact `shell.exec` and `shell.exec_background` deny entries for that one request; every other rule still applies.
+   */
+  allowsOwnerChatShell?: (request: ToolAccessEvaluateRequest) => Promise<boolean>;
   /** Additional Gateway restrictions, evaluated on both fresh and approved execution paths. */
   resolveExecutionRestriction?: (
     request: ToolInvokeRequest,
@@ -1125,7 +1135,7 @@ export class ToolPolicyEngine {
               matchedGrantId: evaluation.matchedGrantId,
               reasonCodes: evaluation.reasonCodes,
               wardEffect: evaluation.wardEffect,
-              ...(rememberFacts ? { rememberFacts } : {}),
+              ...(rememberFacts ? { rememberFacts, ...rememberedCommandFact(request) } : {}),
               ...(evaluation.outsideRootWrite ? { outsideRootWrite: evaluation.outsideRootWrite } : {}),
               // Only from a minted marker; executeApprovedAction re-mints from it (P2-R4a).
               ...ownDeliveryRegistrationFact(options.ownDelivery),
@@ -1813,11 +1823,21 @@ export class ToolPolicyEngine {
       mappedTarget?.policyToolName === "mcp.invoke" &&
       config.tools.deny.includes("mcp.invoke") &&
       (await this.runtimeHooks.matchesLocalMcpFixture?.(request, mappedTarget.serverId)) === true;
+    const ownerShellAllowed =
+      !mappedTarget &&
+      isShellCommandTool(request.toolName) &&
+      config.tools.deny.includes(request.toolName) &&
+      (await this.runtimeHooks.allowsOwnerChatShell?.(request)) === true;
+    const ownerOutputReader =
+      !mappedTarget &&
+      request.toolName === BACKGROUND_OUTPUT_TOOL_NAME &&
+      (await this.runtimeHooks.allowsOwnerChatShell?.(request)) === true;
+    const liftedDeny = fixtureAllowed ? "mcp.invoke" : ownerShellAllowed ? request.toolName : undefined;
     // The temporary rule replaces only the global blanket rule for this
     // bound request. Normal deny matching still applies to every other rule.
     const policy = resolveEffectivePolicy(
-      fixtureAllowed
-        ? { ...config, tools: { ...config.tools, deny: config.tools.deny.filter((name) => name !== "mcp.invoke") } }
+      liftedDeny
+        ? { ...config, tools: { ...config.tools, deny: config.tools.deny.filter((name) => name !== liftedDeny) } }
         : config,
       request.agentId,
       request.policyContext?.permissionProfile,
@@ -1964,7 +1984,12 @@ export class ToolPolicyEngine {
 
     const inProfile = toolNames.some((name) => matchesAnyToolPattern(policy.effectiveTools, name));
     const hasAllowGrant = grantDecision?.decision === "allow" && !grantDecision.constraintsError;
-    if (!inProfile && (!hasAllowGrant || grantDecision?.grant.constraints?.googleRead) && !fixtureAllowed) {
+    if (
+      !inProfile &&
+      (!hasAllowGrant || grantDecision?.grant.constraints?.googleRead) &&
+      !liftedDeny &&
+      !ownerOutputReader
+    ) {
       return withWard(withPolicy(deny(riskLevel, "policy_disallow", "tool not available in resolved policy")));
     }
 
@@ -1995,9 +2020,14 @@ export class ToolPolicyEngine {
       allowGrants,
     );
 
+    // Only the exact command the operator chose to remember may run without asking.
+    const rememberedShellGrant = isShellCommandTool(request.toolName)
+      ? allowGrants?.find(isRememberedGrant)
+      : undefined;
     if (
       riskLevel === "danger" &&
       grantDecision?.decision === "allow" &&
+      !rememberedShellGrant &&
       isMutationTool(toolDef) &&
       (await this.isFirstMutationInScope(
         request,
@@ -2076,7 +2106,10 @@ export class ToolPolicyEngine {
     const nativeGoogleReviewRequired =
       Boolean(nativeGoogleAction(request.toolName)) ||
       ["gmail.send", "calendar.create_event", "calendar.respond_event"].includes(request.toolName);
-    if (codeModeRequestRequiresApproval || fixtureAllowed || nativeGoogleReviewRequired) {
+    // Bypass mode, an ordinary allow grant or an approved Code Mode run never clears the ask for these commands.
+    const ownerShellRequiresApproval =
+      ownerShellAllowed && isShellCommandTool(request.toolName) && !rememberedShellGrant;
+    if (codeModeRequestRequiresApproval || fixtureAllowed || nativeGoogleReviewRequired || ownerShellRequiresApproval) {
       requiresApproval = true;
     }
     const scheduledGoogleRead =
@@ -2110,6 +2143,10 @@ export class ToolPolicyEngine {
     if (codeModeRequestRequiresApproval) {
       accessReason.reasonCodes.push("code_mode_request_requires_approval");
       accessReason.policyReason = "running code needs the operator's approval";
+    }
+    if (ownerShellRequiresApproval) {
+      accessReason.reasonCodes.push("owner_chat_shell_requires_approval");
+      accessReason.policyReason = "running a shell command needs the operator's approval";
     }
     if (scheduledGoogleRead && !monitoringGrant) {
       accessReason.reasonCodes.push("scheduled_google_read_requires_approval");
@@ -2145,6 +2182,7 @@ export class ToolPolicyEngine {
 
     const effectiveAllowGrant =
       monitoringGrant ??
+      rememberedShellGrant ??
       (officialSearchRequest
         ? officialSearchConsentGrant
         : outsideRootWrite.status === "admitted" && outsideRootWrite.grant
@@ -2331,7 +2369,13 @@ export class ToolPolicyEngine {
     return evaluateWardsForActions(await citadelRepo.listWards(citadelId), actions);
   }
 
+  /** A command is remembered, and a remembered one used, only in the owner's own Chat turns with the setting on. */
+  private async mayRememberShellCommand(request: ToolAccessEvaluateRequest): Promise<boolean> {
+    return !isShellCommandTool(request.toolName) || (await this.runtimeHooks.allowsOwnerChatShell?.(request)) === true;
+  }
+
   private async describeRememberFacts(request: ToolInvokeRequest, evaluation: AccessEvaluation) {
+    if (!(await this.mayRememberShellCommand(request))) return undefined;
     const hosts = isOfficialSearchRequest(request)
       ? officialSearchHosts(request)
       : request.toolName === "browser.search"
@@ -2413,6 +2457,7 @@ export class ToolPolicyEngine {
         continue;
       }
       const remembered = isRememberedGrant(grant);
+      if (remembered && !(await this.mayRememberShellCommand(request))) continue;
       if (
         remembered &&
         !rememberedGrantApplies(grant, request, {
@@ -3580,6 +3625,8 @@ export class ToolPolicyEngine {
     });
   }
 }
+
+const BACKGROUND_OUTPUT_TOOL_NAME = "shell.background_output";
 
 function isShellCommandTool(toolName: string): boolean {
   return toolName === "shell.exec" || toolName === "shell.exec_background";

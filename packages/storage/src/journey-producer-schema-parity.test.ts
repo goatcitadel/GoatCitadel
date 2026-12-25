@@ -459,6 +459,16 @@ describe("HX-402 live PostgreSQL foundation proof (skips without GOATCITADEL_TES
         });
         assert.deepEqual(events.findLatestCandidateSwitchOn("candidate-1", "version-1"), candidate);
         assert.equal(events.findLatestCandidateSwitchOn("candidate-1", "missing"), undefined);
+        const restored = events.create({
+          ...candidate,
+          eventId: "candidate-restored",
+          idempotencyKey: "candidate-restored",
+          operation: "candidate_rolled_back",
+          recordedAt: "2026-07-23T12:02:00.000Z",
+        });
+        assert.deepEqual(events.findLatestCandidateSwitchOn("candidate-1", "version-1"), restored);
+        assert.deepEqual(events.findLatestCandidatePromotion("candidate-1", "version-1"), candidate);
+        assert.equal(events.findLatestCandidatePromotion("candidate-1", "missing"), undefined);
 
         // --- Improvement one-winner claim under REAL concurrency. ---
         const improvements = new ImprovementLifecycleOperationRepository(liveDb);

@@ -196,6 +196,10 @@ describe("client event stream", () => {
 
     await vi.advanceTimersByTimeAsync(1000);
     await waitForEventSourceCount(2);
+    // The rejected cursor must not be sent again, or the gap would repeat forever.
+    const reconnectUrl = new URL(FakeEventSource.instances[1]!.url);
+    expect(reconnectUrl.searchParams.has("afterCursor")).toBe(false);
+    expect(reconnectUrl.searchParams.get("replay")).toBe("20");
     expect(states.at(-1)).toBe("connecting");
     const stateCountAfterReconnect = states.length;
     const eventCountAfterReconnect = events.length;

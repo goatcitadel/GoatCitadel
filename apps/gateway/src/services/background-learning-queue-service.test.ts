@@ -696,3 +696,44 @@ it("does not count worker interruption, pause, cancel or a foreground preemption
   expect(await service.process(run)).toMatchObject({ disposition: "complete", candidateIds: ["candidate-1"] });
   expect(f.extract).toHaveBeenCalledTimes(5);
 });
+
+it("offers the review the learned skills its turns used, holds budget for them and files the improvement", async () => {
+  const f = fixture();
+  const skill = { candidateId: "c1", versionId: "v1", markdown: "# Skill" };
+  const improves = { candidateId: "c1", versionId: "v1", reason: "Totals first." };
+  const suggestion = { shouldAuthor: true, summary: "Totals first.", draftMarkdown: "# Better", improves };
+  const readImprovableSkills = vi.fn(async () => [skill]);
+  const estimateBudget = vi.fn(f.deps.estimateBudget);
+  const suggestTurnSkill = vi.fn(async () => suggestion);
+  const proposeSkill = vi.fn(async () => ["proposal-1"]);
+  Object.assign(f.deps, {
+    readImprovableSkills,
+    estimateBudget,
+    proposeSkill,
+    backgroundReview: { ...f.deps.backgroundReview, suggestTurnSkill },
+    readiness: async () => ({ ...ready(), skill: { state: "ready" }, canDraftSkill: true }),
+    readDestinations: async () => ({ memory: false, skill: true, maintenance: false }),
+  });
+  const queued = f.storage.backgroundLearningJobs.enqueue({
+    source: source(1),
+    kind: "review",
+    destinations: ["skill"],
+    due: true,
+  });
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: f.storage.backgroundLearningJobs.get(queued.jobId)!.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  expect(await f.service().process(run)).toMatchObject({ disposition: "complete", skillProposalIds: ["proposal-1"] });
+  expect(readImprovableSkills).toHaveBeenCalledWith({ workspaceId: "default", sources: [source(1)] });
+  expect(estimateBudget).toHaveBeenCalledWith(expect.objectContaining({ stage: "skill", improvable: [skill] }));
+  expect(suggestTurnSkill).toHaveBeenCalledWith(
+    expect.any(String),
+    expect.any(String),
+    expect.anything(),
+    expect.anything(),
+    [skill],
+  );
+  expect(proposeSkill).toHaveBeenCalledWith(expect.anything(), [source(1)], suggestion);
+});

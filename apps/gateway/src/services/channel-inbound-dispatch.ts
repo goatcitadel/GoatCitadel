@@ -3,10 +3,12 @@ import {
   type ChannelActivityInput,
   type ChannelActivityResult,
   type ChatChannelConversation,
+  type ChatMessageRecord,
 } from "@goatcitadel/contracts";
 import type { ChatCommandOptions } from "./chat-command-service.js";
 import type { ChannelSecretOwner } from "./channel-secret-resolution.js";
 import type { ChannelVoiceInboundRequest, ChannelVoiceTranscriptionResult } from "./channel-voice-inbound-service.js";
+import type { ChannelInboundMediaRequest } from "./channel-inbound-media.js";
 import { ChannelBotLoopGuard, type BotLoopGuardConfig } from "./channel-bot-loop-guard.js";
 import { INTEGRATION_CATALOG } from "./integration-catalog.js";
 
@@ -75,6 +77,8 @@ export type IngestChannelMessageInput = {
   actorType?: "user" | "agent" | "system";
   displayName?: string;
   content: string;
+  /** Files already saved in the message's Chat session. */
+  attachments?: ChatMessageRecord["attachments"];
   metadata?: Record<string, unknown>;
 };
 
@@ -228,6 +232,8 @@ export type InboundWebhookDispatchOptions = {
   inboundAccessConfig?: Record<string, unknown>;
   allowedSenders?: readonly string[];
   message: IngestChannelMessageInput;
+  /** Photos and files sent with the message: secret-free references the durable worker downloads. */
+  mediaRequests?: readonly ChannelInboundMediaRequest[];
   responseOptions?: {
     deliveryReplyToMessageId?: string;
     channelSystemInstruction?: string;

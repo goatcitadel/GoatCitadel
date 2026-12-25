@@ -166,7 +166,8 @@ it("finds an older lesson by search when there are more than one read returns", 
   // A lesson no longer on screen is no longer chosen.
   await search("yarn");
   await vi.waitFor(() => expect(container.textContent).toContain("No lesson you can replace matches."));
-  expect(button().textContent).toBe("Save to memory");
+  // The choice is cleared just after the list changes.
+  await vi.waitFor(() => expect(button().textContent).toBe("Save to memory"));
   // A search that is cut off too can't say that nothing matches.
   await search("use");
   await vi.waitFor(() => expect(container.textContent).toContain("Too many lessons match. Add more words."));

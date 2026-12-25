@@ -33,7 +33,7 @@ describe("tool group map contract", () => {
         seen.set(toolName, group.id);
       }
     }
-    expect(seen.size).toBe(137);
+    expect(seen.size).toBe(138);
   });
 
   it("puts every native Google action in Email and calendar", () => {

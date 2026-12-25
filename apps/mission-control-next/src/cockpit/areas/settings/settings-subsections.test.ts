@@ -44,6 +44,7 @@ const TAB_OF_ANCHOR: Record<string, [page: string, tab: string]> = {
   "browser-errands": ["safety", "errands"],
   "browser-errand-approvals": ["safety", "errands"],
   "desktop-errands": ["safety", "errands"],
+  "shell-commands": ["safety", "errands"],
   "filesystem-write-roots": ["safety", "errands"],
   "tool-grants": ["safety", "tool-rules"],
   "daily-spending-limit": ["safety", "budget"],

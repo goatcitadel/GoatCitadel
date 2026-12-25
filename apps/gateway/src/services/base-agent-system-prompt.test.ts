@@ -263,7 +263,9 @@ describe("buildBaseAgentSystemPrompt", () => {
     expect(tail).toContain("cannot create or change code files or run scripts");
     expect(tail).toContain("Settings › Safety › Errands and files › Global filesystem tool access");
     expect(tail).toContain("change.request");
-    expect(tail).toContain("tool policy file");
+    expect(tail).toContain("Shell commands in Chat in Settings › Safety › Errands and files");
+    expect(tail).toContain("If it is already on there, a broader deny rule still blocks them");
+    expect(tail).not.toContain("tool policy file");
     expect(tail).toMatch(/do not save code through document tools/i);
     expect(tail).toMatch(/test, lint or build tool/i);
   });
@@ -274,7 +276,7 @@ describe("buildBaseAgentSystemPrompt", () => {
     ).volatileTail;
     expect(tail).toContain("Settings › Safety › Errands and files › Global filesystem tool access");
     expect(tail).not.toContain("change.request");
-    expect(tail).not.toContain("tool policy file");
+    expect(tail).not.toContain("Shell commands in Chat");
   });
 
   it("distinguishes blocked workspace writes from an offered governed code request", () => {

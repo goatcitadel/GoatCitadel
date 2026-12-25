@@ -61,6 +61,11 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS: Partial<
     description:
       "When on, a skill learned from your own private chats switches on by itself if it passes the safety checks and used nothing from outside. Chat shows a notice with Undo. When off, you switch each one on. Shared remote installs always ask.",
   },
+  learnedMemoryAutoSaveV1Enabled: {
+    label: "Save ordinary facts automatically",
+    description:
+      "When on, a fact you state in your own private chats is saved by itself, and Chat shows a notice with Undo. Text that looks like a password or code is never saved. Personal details, and facts that conflict with a saved one, ask first. When off, and on shared remote installs, every fact waits for your review.",
+  },
   memoryMaintenanceV1Enabled: {
     label: "Memory maintenance",
     description:
@@ -124,6 +129,11 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAG_LABELS: Partial<
   desktopErrandsV1Enabled: {
     label: "Desktop errands",
     description: "Allow errands in a Windows app you select on the PC.",
+  },
+  shellCommandsInChatEnabled: {
+    label: "Shell commands in Chat",
+    description:
+      "Let Chat ask to run commands on this computer. You approve each one unless you choose to remember it. Commands run with your account's access and aren't limited to your write folders. Scheduled jobs, helpers, messaging channels and remote workers can't use this.",
   },
   inboundTriggersV1Enabled: {
     label: "Inbound triggers",

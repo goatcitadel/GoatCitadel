@@ -5,7 +5,13 @@ import { LearnedSkillChatService } from "./learned-skill-chat-service.js";
 import { readLearnedSkillChatProvenance } from "./learned-skill-chat-provenance.js";
 import { LEARNED_SKILL_ASK_COPY, LEARNED_SKILL_SWITCHED_ON_COPY } from "./learned-skill-copy.js";
 import { LEARNED_SKILL_ACTOR_ID } from "./learned-skill-lifecycle.js";
-import { backgroundDraft, cleanupLearnedSkillFixtures, learnedCorrection } from "./learned-skill.test-support.js";
+import {
+  backgroundDraft,
+  cleanupLearnedSkillFixtures,
+  IMPROVEMENT_REASON,
+  learnedCorrection,
+  stageImprovement,
+} from "./learned-skill.test-support.js";
 import { MIGRATED_STORAGE_WARMUP_TIMEOUT_MS, warmMigratedStorage } from "./migrated-storage.test-support.js";
 
 vi.mock("./learned-skill-chat-provenance.js", async (importOriginal) => ({
@@ -27,7 +33,7 @@ afterEach(async () => {
 
 function chatFor(f: LearnedSkillFixture, sessionId = "chat") {
   const a = activationFor(f);
-  for (const id of ["chat", "chat-a", "chat-c", "other-chat"]) {
+  for (const id of ["chat", "chat-a", "chat-c", "chat-2", "chat-3", "other-chat"]) {
     f.storage.chatSessionMeta.ensure(id, undefined, "default");
     f.storage.chatSessionMeta.patch(id, { origin: "operator" });
   }
@@ -223,5 +229,122 @@ describe("learned skills in their chat", () => {
       ),
     ).rejects.toMatchObject({ httpStatus: 404 });
     expect(c.state()).toBe("candidate");
+  });
+});
+
+describe("improvements in their chat", () => {
+  const CHANGES = [{ section: "Instructions", removed: [], added: ["Start with the totals."] }];
+
+  async function improved(start: "automatic" | "operator" = "automatic") {
+    const f = await backgroundDraft();
+    const c = chatFor(f);
+    if (start === "automatic") await c.service.activate(f.version.candidateId);
+    else await c.change(true);
+    const improvement = (await stageImprovement(f))!.version;
+    const { candidateId } = f.version;
+    const click = async (on: boolean, versionId = improvement.versionId, sessionId = "chat-2") =>
+      c.chat.change({ sessionId, candidateId, versionId, expectedRevision: c.revision(), actorId: "operator-1" }, on);
+    const shown = async (sessionId = "chat-2") => (await c.chat.list(sessionId)).items;
+    const stateOf = (id: string) => f.storage.candidateSkillVersions.get(id).lifecycleState;
+    return { ...f, ...c, improvement, click, shown, stateOf };
+  }
+
+  it("shows what changed and why, only in the chat that improved it", async () => {
+    const f = await improved();
+    await f.service.activate(f.version.candidateId);
+    expect(await f.shown()).toEqual([
+      expect.objectContaining({
+        versionId: f.improvement.versionId,
+        turnId: "chat-2-turn-2",
+        name: "document-review",
+        state: "switched_on_automatically",
+        reason: IMPROVEMENT_REASON,
+        improvement: { changes: CHANGES },
+        instructions: expect.stringContaining("Start with the totals."),
+      }),
+    ]);
+    expect(await f.shown("chat")).toEqual([]);
+  });
+
+  it("Undo puts the previous version back, even after its chat has gone", async () => {
+    const f = await improved();
+    await f.service.activate(f.version.candidateId);
+    f.eligible.mockReturnValue(undefined as never);
+    expect(await f.click(false)).toEqual({ status: "done" });
+    expect(f.stateOf(f.version.versionId)).toBe("approved");
+    expect(f.stateOf(f.improvement.versionId)).toBe("deprecated");
+    expect(await f.shown()).toMatchObject([{ versionId: f.improvement.versionId, state: "restored" }]);
+    expect(await f.shown("chat")).toMatchObject([
+      { versionId: f.version.versionId, state: "switched_on_automatically" },
+    ]);
+    expect(await f.click(false)).toEqual({ status: "done" });
+  });
+
+  it("Undo doesn't count as approving the version it puts back", async () => {
+    const f = await improved();
+    await f.service.activate(f.version.candidateId);
+    await f.click(false);
+    expect((await f.catalog())[0]).toMatchObject({ trustLabel: "Learned, switched on automatically" });
+  });
+
+  it("answers two Undo clicks at once with done", async () => {
+    const f = await improved();
+    await f.service.activate(f.version.candidateId);
+    expect(await Promise.all([f.click(false), f.click(false)])).toEqual([{ status: "done" }, { status: "done" }]);
+    expect(f.stateOf(f.version.versionId)).toBe("approved");
+  });
+
+  it("Undo goes back one version at a time", async () => {
+    const f = await improved("operator");
+    await f.click(true);
+    const second = (await stageImprovement(f, {
+      sessionId: "chat-3",
+      change: (markdown) => markdown.replace("Record discrepancies", "Record discrepancies by section"),
+    }))!.version;
+    await f.click(true, second.versionId, "chat-3");
+    expect(f.stateOf(second.versionId)).toBe("approved");
+    expect(await f.shown()).toEqual([]);
+    await f.click(false, second.versionId, "chat-3");
+    expect(await f.shown("chat-3")).toMatchObject([{ state: "restored" }]);
+    expect(await f.shown()).toMatchObject([{ state: "switched_on" }]);
+    await f.click(false);
+    expect(await f.shown("chat-3")).toEqual([]);
+    expect(await f.shown()).toMatchObject([{ state: "restored" }]);
+    expect(f.stateOf(f.version.versionId)).toBe("approved");
+  });
+
+  it("offers one that waits, and one click uses it", async () => {
+    const f = await improved("operator");
+    const [waiting] = await f.shown();
+    expect(waiting).toMatchObject({ state: "off", improvement: { changes: CHANGES } });
+    expect(waiting).not.toHaveProperty("reason");
+    expect(waiting).not.toHaveProperty("canSwitchOn");
+    expect(await f.click(true)).toEqual({ status: "done" });
+    expect(await f.shown()).toMatchObject([{ state: "switched_on", reason: IMPROVEMENT_REASON }]);
+    expect(f.stateOf(f.version.versionId)).toBe("deprecated");
+    await f.click(false);
+    expect((await f.catalog())[0]).toMatchObject({ trustLabel: "Operator approved" });
+  });
+
+  it("Use it says yes to the change, not to group chats", async () => {
+    const f = await improved();
+    expect(await f.click(true)).toEqual({ status: "done" });
+    expect(f.stateOf(f.improvement.versionId)).toBe("approved");
+    expect((await f.catalog())[0]).toMatchObject({ trustLabel: "Learned, switched on automatically" });
+  });
+
+  it("says so when a safety check is why it waits", async () => {
+    readChat.mockResolvedValue(OUTSIDE_CHAT);
+    const f = await improved("operator");
+    expect(await f.shown()).toMatchObject([{ state: "off", reason: LEARNED_SKILL_ASK_COPY.outside_content }]);
+  });
+
+  it("stops offering one when the version it improves is no longer in use, and refuses a late click", async () => {
+    const f = await improved("operator");
+    await f.click(false, f.version.versionId, "chat");
+    expect(f.stateOf(f.version.versionId)).toBe("revoked");
+    expect(await f.shown()).toEqual([]);
+    await expect(f.click(true)).rejects.toMatchObject({ httpStatus: 404 });
+    expect(f.stateOf(f.improvement.versionId)).toBe("candidate");
   });
 });

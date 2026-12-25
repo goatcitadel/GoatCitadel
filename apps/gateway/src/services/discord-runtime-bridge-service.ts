@@ -808,6 +808,8 @@ function readString(value: unknown): string | undefined {
 
 /** Fallback/marker content for an inbound Discord voice message. */
 export const DISCORD_VOICE_MESSAGE_PLACEHOLDER = "[voice message]";
+/** What a message that is only files says. */
+export const DISCORD_FILE_PLACEHOLDER = "[discord file]";
 
 /**
  * Commits a gated Discord gateway message (pairing / guild allowlist already
@@ -836,6 +838,7 @@ export async function handleDiscordRuntimeInbound(
     threadId?: string;
     metadata?: Record<string, unknown>;
     voiceAttachment?: { attachmentId: string; url: string; mimeType?: string };
+    files?: { attachmentId: string; url: string; fileName?: string; mimeType?: string }[];
   },
 ): Promise<boolean> {
   const text = input.content.trim();
@@ -843,7 +846,8 @@ export async function handleDiscordRuntimeInbound(
     input.voiceAttachment && (await host.isFeatureEnabled("channelVoiceInboundV1Enabled"))
       ? input.voiceAttachment
       : undefined;
-  if (!voiceAttachment && !text) {
+  const files = input.files ?? [];
+  if (!voiceAttachment && !text && files.length === 0) {
     return false;
   }
   const route = await resolveDiscordInboundRoute(host, input);
@@ -851,7 +855,9 @@ export async function handleDiscordRuntimeInbound(
     ? text
       ? `${DISCORD_VOICE_MESSAGE_PLACEHOLDER} ${text}`
       : DISCORD_VOICE_MESSAGE_PLACEHOLDER
-    : input.content;
+    : text
+      ? input.content
+      : DISCORD_FILE_PLACEHOLDER;
   await host.acceptInboundChannelEvent({
     channel: "discord",
     acceptedConnectionRevision: input.acceptedConnectionRevision,
@@ -872,6 +878,9 @@ export async function handleDiscordRuntimeInbound(
       displayName: input.displayName,
       metadata: input.metadata,
     },
+    ...(files.length > 0
+      ? { mediaRequests: files.map((file) => ({ channel: "discord" as const, connectionConfig: {}, ...file })) }
+      : {}),
     ...(voiceAttachment
       ? {
           dispatchKind: "voice_agent_turn" as const,

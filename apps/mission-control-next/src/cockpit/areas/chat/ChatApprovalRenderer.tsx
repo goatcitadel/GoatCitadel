@@ -258,7 +258,9 @@ export function ChatApprovalRenderer({
       claimed = true;
       return true;
     };
-    setIntent({ owner, record, trigger, decision: { action, claim } });
+    const decision: DecisionIntent =
+      action === "approve" || action === "deny" ? { action, claim } : { action: "approve", remember: action, claim };
+    setIntent({ owner, record, trigger, decision });
   };
   const hasRecord = Boolean(record);
   useLayoutEffect(() => {
@@ -307,7 +309,13 @@ export function ChatApprovalRenderer({
             </div>
           ) : !code && lightShellCard ? (
             <ChatApprovalPausedFieldset paused={connectionLost}>
-              <ShellApprovalCard approval={record} busy={shouldLoad} onChoose={requestFromLightCard} />
+              <ShellApprovalCard
+                approval={record}
+                workspaceId={decisionProps.workspaceId}
+                sessionId={decisionProps.onTemporaryGrantResolved ? decisionProps.sessionId : undefined}
+                busy={shouldLoad}
+                onChoose={requestFromLightCard}
+              />
             </ChatApprovalPausedFieldset>
           ) : !code ? (
             <p className="min-h-10">

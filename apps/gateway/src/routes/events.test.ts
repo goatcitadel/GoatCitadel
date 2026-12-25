@@ -205,6 +205,68 @@ describe("events stream route", () => {
     });
   }
 
+  for (const { name, cursor, bounds, gap } of [
+    {
+      name: "a cursor from before a restore to an older database",
+      cursor: 190,
+      bounds: { oldestSequence: 1, newestSequence: 88, lastAllocatedSequence: 88 },
+      gap: true,
+    },
+    {
+      name: "a cursor kept across a new, empty database",
+      cursor: 190,
+      bounds: { lastAllocatedSequence: 0 },
+      gap: true,
+    },
+    {
+      name: "a cursor at the newest event",
+      cursor: 88,
+      bounds: { oldestSequence: 1, newestSequence: 88, lastAllocatedSequence: 88 },
+      gap: false,
+    },
+    {
+      name: "a cursor within the numbers this store has handed out",
+      cursor: 89,
+      bounds: { oldestSequence: 1, newestSequence: 88, lastAllocatedSequence: 89 },
+      gap: false,
+    },
+  ]) {
+    it(`${gap ? "signals a replay gap for" : "keeps streaming for"} ${name}`, async () => {
+      app = Fastify();
+      const closeRealtimeStreamLease = vi.fn();
+      const unsubscribe = vi.fn();
+      const listRealtimeEventsAfterSequence = vi.fn(() => []);
+      decorateRealtimeEvents(app, {
+        listRealtimeEvents: () => [],
+        listRealtimeEventsAfterSequence,
+        getRealtimeEventSequenceBounds: () => bounds,
+        subscribeRealtime: () => unsubscribe,
+        openRealtimeStreamLease: () => ({ leaseId: "ahead", clientId: "client", gatewayNodeId: "node" }),
+        touchRealtimeStreamLease: () => undefined,
+        closeRealtimeStreamLease,
+      });
+      await app.register(eventsRoutes);
+      const address = await app.listen({ host: "127.0.0.1", port: 0 });
+      const response = await fetch(`${address}/api/v1/events/stream?afterCursor=${cursor}`);
+      const text = await readSseUntil(
+        response,
+        (buffer) => buffer.includes("event: replay-gap") || buffer.includes("event: stream-ready"),
+      );
+      if (gap) {
+        expect(text).toContain("event: replay-gap");
+        expect(text).toContain('"reason":"cursor_ahead_of_store"');
+        expect(text).toContain('"requestedCursor":190');
+        expect(text).not.toContain("event: stream-ready");
+        expect(listRealtimeEventsAfterSequence).not.toHaveBeenCalled();
+        expect(unsubscribe).toHaveBeenCalledTimes(1);
+        expect(closeRealtimeStreamLease).toHaveBeenCalledWith({ leaseId: "ahead", closeReason: "replay_gap" });
+      } else {
+        expect(text).toContain("event: stream-ready");
+        expect(text).not.toContain("event: replay-gap");
+      }
+    });
+  }
+
   it("does not interpret unused allocation integers inside replay as lost events", async () => {
     app = Fastify();
     decorateRealtimeEvents(app, {

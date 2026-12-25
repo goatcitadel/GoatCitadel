@@ -249,6 +249,14 @@ export async function getSettings(deps: SettingsRuntimeDependencies): Promise<Ru
     environment: assistant.environment,
     deploymentProfile: assistant.deploymentProfile,
     toolApprovalMode: toolPolicy.tools.approvalMode ?? assistant.toolApprovalMode ?? "approve_risky",
+    shellCommandsHost: {
+      allowedByPolicyFile: !(toolPolicy.tools.deny ?? []).some((name) => ["shell.exec", "shell.*", "*"].includes(name)),
+      // Rules the Shell commands in Chat setting does not lift: a wildcard deny, or the switched-off tool group.
+      blockedByToolRules:
+        unionSwitchedOffToolGroups(operatorSwitchedOffToolGroups, pluginToolGroupHolds).includes("shell_and_code") ||
+        (toolPolicy.tools.deny ?? []).some((name) => ["shell.*", "*"].includes(name)),
+      windows: process.platform === "win32",
+    },
     budgetMode: config.budgets.mode,
     dailyUsdLimit: resolveDailyUsdLimit(assistant.budgets) ?? null,
     automaticBackgroundUsdCap: assistant.budgets?.automaticBackgroundUsdCap ?? DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD,

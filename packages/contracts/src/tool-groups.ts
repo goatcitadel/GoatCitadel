@@ -91,7 +91,7 @@ export const TOOL_GROUPS: readonly ToolGroupDefinition[] = [
     label: "Shell and code",
     description: "Run shell commands and your project's test, lint and build scripts.",
     switchable: true,
-    toolNames: ["shell.exec", "shell.exec_background", "tests.run", "lint.run", "build.run"],
+    toolNames: ["shell.exec", "shell.exec_background", "shell.background_output", "tests.run", "lint.run", "build.run"],
   },
   {
     id: "git",

@@ -195,6 +195,7 @@ export interface FeatureFlagsConfig {
   chatVideoGenerationV1Enabled?: boolean;
   inboundTriggersV1Enabled?: boolean;
   desktopErrandsV1Enabled?: boolean;
+  shellCommandsInChatEnabled?: boolean;
   /** Makes voice replies available on configured audio-capable channels. */
   channelVoiceReplyV1Enabled?: boolean;
   /**
@@ -219,6 +220,7 @@ export interface FeatureFlagsConfig {
   backgroundSkillDraftsV1Enabled?: boolean;
   /** Switches on learned skills that pass the safety floor. Ignored on `remote_hardened`. */
   learnedSkillsAutoActivateV1Enabled?: boolean;
+  learnedMemoryAutoSaveV1Enabled?: boolean;
   /**
    * Records a signed `cron_job_executed` evidence envelope for every cron run
    * (success and failure) and pins the envelope id on the job record.
@@ -999,6 +1001,7 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["claudeCliWarmContinuationEnabled", process.env.GOATCITADEL_FEATURE_CLAUDE_CLI_WARM_CONTINUATION_ENABLED],
     ["browserErrandsEnabled", process.env.GOATCITADEL_FEATURE_BROWSER_ERRANDS_ENABLED],
     ["evolutionControlPlaneV1Enabled", process.env.GOATCITADEL_FEATURE_EVOLUTION_CONTROL_PLANE_V1_ENABLED],
+    ["shellCommandsInChatEnabled", process.env.GOATCITADEL_FEATURE_SHELL_COMMANDS_IN_CHAT_ENABLED],
     ["settingsApprovalSkipEnabled", process.env.GOATCITADEL_FEATURE_SETTINGS_APPROVAL_SKIP_ENABLED],
     ["improvementLocalObservationV1Enabled", process.env.GOATCITADEL_FEATURE_IMPROVEMENT_LOCAL_OBSERVATION_V1_ENABLED],
     ["improvementModelEvaluationV1Enabled", process.env.GOATCITADEL_FEATURE_IMPROVEMENT_MODEL_EVALUATION_V1_ENABLED],
@@ -1009,6 +1012,7 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["memoryCorpusRecallV1Enabled", process.env.GOATCITADEL_FEATURE_MEMORY_CORPUS_RECALL_V1_ENABLED],
     ["backgroundSkillDraftsV1Enabled", process.env.GOATCITADEL_FEATURE_BACKGROUND_SKILL_DRAFTS_V1_ENABLED],
     ["learnedSkillsAutoActivateV1Enabled", process.env.GOATCITADEL_FEATURE_LEARNED_SKILLS_AUTO_ACTIVATE_V1_ENABLED],
+    ["learnedMemoryAutoSaveV1Enabled", process.env.GOATCITADEL_FEATURE_LEARNED_MEMORY_AUTO_SAVE_V1_ENABLED],
     ["cronEvidenceV1Enabled", process.env.GOATCITADEL_FEATURE_CRON_EVIDENCE_V1_ENABLED],
     ["utilityModelRoutingV1Enabled", process.env.GOATCITADEL_FEATURE_UTILITY_MODEL_ROUTING_V1_ENABLED],
     [

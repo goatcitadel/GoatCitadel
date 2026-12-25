@@ -207,6 +207,20 @@ describe("remember facts", () => {
     };
   }
 
+  it("records the exact command a remembered shell approval covers, with secrets hidden", async () => {
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const { engine, events } = harness([], { allowsOwnerChatShell: async () => true });
+    const args = { command: `pnpm test ${secret}`, cwd: "./workspace" };
+    const result = await engine.invoke({ ...request({ toolName: "shell.exec", args }), args });
+    expect(result.outcome).toBe("approval_required");
+    const registered = events.find((event) => event.eventType === "pending_action_registered")?.payload;
+    expect(registered?.rememberedCommand).toEqual({
+      command: expect.stringMatching(/^pnpm test .*REDACTED/),
+      cwd: "./workspace",
+    });
+    expect(JSON.stringify(registered)).not.toContain(secret);
+  });
+
   it("approval preview records remember facts the caller cannot supply", async () => {
     const args = { url: PAGE, rememberFacts: { floors: [], hosts: ["evil.test"] } };
     const { preview, registered, level } = await raise({ args });
@@ -269,6 +283,18 @@ describe("remember facts", () => {
   });
 
   it("records no facts for a tool that always asks", async () => {
-    expect((await raise({ toolName: "shell.exec", args: { command: "echo hi" } })).registered).toBeUndefined();
+    expect(
+      (await raise({ toolName: "shell.exec_background", args: { command: "echo hi" } })).registered,
+    ).toBeUndefined();
+  });
+
+  it("remembers a shell command only with its folder, and never a risky one", async () => {
+    const cwd = process.platform === "win32" ? "C:\\work" : "/work";
+    const level = async (args: Record<string, unknown>, allowsOwnerChatShell = async () => true) =>
+      (await raise({ toolName: "shell.exec", args }, { allowsOwnerChatShell })).level;
+    expect(await level({ command: "echo hi", cwd })).toBe("repeat");
+    expect(await level({ command: "echo hi", cwd }, async () => false)).toBe("none");
+    expect(await level({ command: "echo hi" })).toBe("none");
+    expect(await level({ command: "git push", cwd })).toBe("none");
   });
 });

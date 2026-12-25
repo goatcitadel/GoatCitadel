@@ -443,6 +443,8 @@ export interface RuntimeSettingsResponse {
   environment: string;
   deploymentProfile: "local_dev" | "trusted_local" | "remote_hardened";
   toolApprovalMode: "approve_all" | "approve_risky" | "bypass";
+  /** How shell commands would run on the Gateway. Absent from an older Gateway. */
+  shellCommandsHost?: { allowedByPolicyFile: boolean; blockedByToolRules: boolean; windows: boolean };
   /** The operator's daily spending limit; `null` means there is none. */
   dailyUsdLimit?: number | null;
   dailySpending?: import("@goatcitadel/contracts").DailySpendingStatus;
@@ -687,6 +689,7 @@ export interface RuntimeSettingsResponse {
     /** Browser errands in GoatCitadel's own Chrome window on this PC (off by default). */
     browserErrandsEnabled?: boolean;
     desktopErrandsV1Enabled?: boolean;
+    shellCommandsInChatEnabled?: boolean;
     evolutionControlPlaneV1Enabled?: boolean;
     settingsApprovalSkipEnabled?: boolean;
     improvementLocalObservationV1Enabled?: boolean;
@@ -698,6 +701,7 @@ export interface RuntimeSettingsResponse {
     memoryCorpusRecallV1Enabled?: boolean;
     backgroundSkillDraftsV1Enabled?: boolean;
     learnedSkillsAutoActivateV1Enabled?: boolean;
+    learnedMemoryAutoSaveV1Enabled?: boolean;
     cronEvidenceV1Enabled?: boolean;
     utilityModelRoutingV1Enabled?: boolean;
     chatTurnInterruptionRecoveryV1Disabled?: boolean;

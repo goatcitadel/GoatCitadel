@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- This established owner exceeds the line limit; decomposition belongs in a separate behavior-preserving tranche. */
 import path from "node:path";
+import type { Socket } from "node:net";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { userInfo } from "node:os";
 import { execFile, spawn } from "node:child_process";
@@ -18,6 +19,7 @@ import type {
 } from "@goatcitadel/contracts";
 import {
   CAPABILITY_DISCOVERY_LIMITS,
+  OPERATOR_ONLY_FEATURE_FLAGS,
   GIT_REPOSITORY_ENV_KEYS,
   buildScrubbedSpawnEnv,
   coerceRetryAfterMs,
@@ -26,6 +28,7 @@ import {
   isOpenCodeJsonInvocation,
   parseCapabilityExplanationArgs,
   parseOpenCodeRunOutput,
+  redactSecretText,
   splitUtf8HeadTail,
   truncateUtf8Bytes,
 } from "@goatcitadel/contracts";
@@ -67,7 +70,11 @@ import {
 } from "./tool-registry.js";
 import type { AcquireLocalEmbeddingLease, PrepareEmbeddingUsageDispatch } from "./local-embeddings.js";
 import { classifyShellRisk } from "./sandbox/shell-risk-gate.js";
-import { detectShellScriptSyntax, formatShellScriptSyntaxError } from "./sandbox/shell-command-syntax.js";
+import {
+  detectShellScriptSyntax,
+  formatShellScriptSyntaxError,
+  parseExecFileCommand,
+} from "./sandbox/shell-command-syntax.js";
 import { resolveShellExecTimeout } from "./tool-executor/shell-timeout.js";
 import {
   assertGitRepositoryAllowed,
@@ -76,6 +83,11 @@ import {
 } from "./tool-executor/git-working-folder.js";
 import { captureBackgroundProcessIdentity } from "./tool-executor/background-process-identity.js";
 import { ShellOutputCapture, type CapturedShellOutput } from "./tool-executor/shell-output-capture.js";
+import {
+  BACKGROUND_OUTPUT_FINISHED_LIMIT,
+  captureBackgroundOutput,
+  readBackgroundOutput,
+} from "./tool-executor/background-output.js";
 import {
   killBackgroundProcess,
   registerBackgroundProcess,
@@ -401,7 +413,9 @@ function boundCapturedShellWindow(capture: CapturedShellOutput): CapturedShellOu
 }
 
 function scrubCapturedShellOutput(output: CapturedShellOutput): CapturedShellOutput {
-  return { ...output, head: scrubSensitiveOutput(output.head), tail: scrubSensitiveOutput(output.tail) };
+  // The shared redactor runs again on the finished result, but by then the cut may have halved a token it would know.
+  const scrub = (text: string) => redactSecretText(scrubSensitiveOutput(text)).value;
+  return { ...output, head: scrub(output.head), tail: scrub(output.tail) };
 }
 
 function resolveToolActorId(request: ToolInvokeRequest): string {
@@ -696,6 +710,8 @@ export async function executeTool(
       return finalizeToolResult(await shellExec(request, config, storage, runtimeHooks));
     case "shell.exec_background":
       return finalizeToolResult(await shellExecBackground(request, config, storage, runtimeHooks));
+    case "shell.background_output":
+      return finalizeToolResult(shellBackgroundOutput(request));
     case "git.status":
       return finalizeToolResult(await gitStatus(request, config, storage));
     case "git.diff":
@@ -778,6 +794,13 @@ export async function executeTool(
   }
 }
 
+function changedFeatureFlags(intent: ChangePlanRequest): string[] {
+  if (intent.kind !== "runtime_configuration") return [];
+  const { change } = intent;
+  if (change.operation === "feature_flag") return [change.flag];
+  return change.operation === "feature_flags" ? Object.keys(change.flags) : [];
+}
+
 function readChangePlanIntent(args: Record<string, unknown>): ChangePlanRequest {
   if (Object.keys(args).length !== 1 || !Object.hasOwn(args, "intent")) {
     throw new Error("change.request accepts only intent.");
@@ -791,6 +814,9 @@ function readChangePlanIntent(args: Record<string, unknown>): ChangePlanRequest 
     args.intent.change.operation === "memory_embeddings_configuration"
   ) {
     throw new Error("change.request cannot change memory search embeddings; the operator chooses them in Settings.");
+  }
+  if (changedFeatureFlags(args.intent).some((flag) => OPERATOR_ONLY_FEATURE_FLAGS.has(flag))) {
+    throw new Error("change.request cannot change shell commands in Chat; the operator turns them on in Settings.");
   }
   return args.intent;
 }
@@ -1197,11 +1223,14 @@ async function shellExecBackground(
       cwd,
       env: buildModelSpawnEnv(config),
       detached: process.platform !== "win32",
-      stdio: "ignore",
+      stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });
     child.once("error", reject);
     const pid = child.pid;
+    captureBackgroundOutput(child, { command, sessionId: request.sessionId });
+    // Reading its output must not keep the Gateway running, as the child itself does not.
+    for (const stream of [child.stdout, child.stderr]) (stream as Socket).unref?.();
     registerBackgroundProcess(child, command, cwd, { sessionId: request.sessionId, turnId: request.turnId });
     const onAbort = () => {
       if (typeof pid === "number") {
@@ -1239,6 +1268,31 @@ async function shellExecBackground(
       })().catch(reject);
     }, 20);
   });
+}
+
+function shellBackgroundOutput(request: ToolInvokeRequest) {
+  const pid = request.args.pid;
+  if (typeof pid !== "number" || !Number.isSafeInteger(pid) || pid < 1) {
+    throw new Error("shell.background_output requires the pid shell.exec_background returned.");
+  }
+  const snapshot = readBackgroundOutput(request.sessionId, pid);
+  if (!snapshot) {
+    throw new Error(
+      `No background command with pid ${pid} is recorded for this chat. Output is kept until GoatCitadel restarts, and only for the ${BACKGROUND_OUTPUT_FINISHED_LIMIT} commands that finished last.`,
+    );
+  }
+  const redactedStdout = scrubCapturedShellOutput(snapshot.stdout);
+  const redactedStderr = scrubCapturedShellOutput(snapshot.stderr);
+  const stdout = boundShellStream(redactedStdout.head, redactedStdout);
+  const stderr = boundShellStream(redactedStderr.head, redactedStderr);
+  return {
+    ...snapshot,
+    command: scrubSensitiveOutput(snapshot.command),
+    stdout: stdout.text,
+    stderr: stderr.text,
+    ...(stdout.truncated ? { stdoutTruncated: true } : {}),
+    ...(stderr.truncated ? { stderrTruncated: true } : {}),
+  };
 }
 
 /**
@@ -1660,17 +1714,18 @@ function windowsPackageManagerCli(manager: "npm" | "pnpm"): string {
   const systemModules = "C:\\Program Files\\nodejs\\node_modules";
   const globalCli = path.join(home, "AppData", "Roaming", "npm", "node_modules", entry);
   const machineCli = path.join(systemModules, entry);
-  const candidates = manager === "npm"
-    ? [bundled, machineCli, globalCli]
-    : [
-        globalCli,
-        bundled,
-        machineCli,
-        path.join(home, "AppData", "Local", "pnpm", "node_modules", entry),
-        path.join(home, "setup-pnpm", "node_modules", entry),
-        path.join(nodeDir, "node_modules", "corepack", "dist", "pnpm.js"),
-        path.join(systemModules, "corepack", "dist", "pnpm.js"),
-      ];
+  const candidates =
+    manager === "npm"
+      ? [bundled, machineCli, globalCli]
+      : [
+          globalCli,
+          bundled,
+          machineCli,
+          path.join(home, "AppData", "Local", "pnpm", "node_modules", entry),
+          path.join(home, "setup-pnpm", "node_modules", entry),
+          path.join(nodeDir, "node_modules", "corepack", "dist", "pnpm.js"),
+          path.join(systemModules, "corepack", "dist", "pnpm.js"),
+        ];
   // An absent CLI fails as a missing module, never as a shell fallback.
   return candidates.find((candidate) => existsSync(candidate)) ?? bundled;
 }
@@ -1813,71 +1868,6 @@ function assertNoShellScriptSyntax(toolName: string, command: string): void {
   if (finding) {
     throw new Error(formatShellScriptSyntaxError(toolName, finding));
   }
-}
-
-function parseExecFileCommand(command: string): { file: string; args: string[] } {
-  const input = command.trim();
-  if (input.includes("\u0000")) {
-    throw new Error("shell.exec command contains invalid null byte");
-  }
-
-  const tokens: string[] = [];
-  let current: string | undefined;
-  let inSingle = false;
-  let inDouble = false;
-  let escaping = false;
-
-  for (let index = 0; index < input.length; index += 1) {
-    const char = input[index] ?? "";
-    if (escaping) {
-      current = (current ?? "") + char;
-      escaping = false;
-      continue;
-    }
-    if (char === "\\" && !inSingle) {
-      const next = input[index + 1] ?? "";
-      if (process.platform === "win32" && next === "\\") {
-        current = (current ?? "") + "\\\\";
-        index += 1;
-        continue;
-      }
-      const escapable = next === '"' || next === "'" || next === "\\" || /\s/.test(next);
-      if (!escapable) {
-        current = (current ?? "") + char;
-        continue;
-      }
-      escaping = true;
-      continue;
-    }
-    if (char === "'" && !inDouble) {
-      current ??= "";
-      inSingle = !inSingle;
-      continue;
-    }
-    if (char === '"' && !inSingle) {
-      current ??= "";
-      inDouble = !inDouble;
-      continue;
-    }
-    if (!inSingle && !inDouble && /\s/.test(char)) {
-      if (current !== undefined) {
-        tokens.push(current);
-        current = undefined;
-      }
-      continue;
-    }
-    current = (current ?? "") + char;
-  }
-
-  if (escaping || inSingle || inDouble) {
-    throw new Error("shell.exec command has unmatched quotes or escape sequence");
-  }
-  if (current !== undefined) {
-    tokens.push(current);
-  }
-  const [file, ...args] = tokens;
-  if (!file) throw new Error("shell.exec requires a non-empty executable name");
-  return { file, args };
 }
 
 async function assertReadPathAllowedForRequest(

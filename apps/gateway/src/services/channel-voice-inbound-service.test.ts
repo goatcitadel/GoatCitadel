@@ -613,3 +613,76 @@ describe("ChannelVoiceInboundService — discord", () => {
     expect(fetchWithTimeout).not.toHaveBeenCalled();
   });
 });
+
+describe("ChannelVoiceInboundService — photos and files", () => {
+  const OWNER = { connectionId: "connection-1" };
+  it("returns the bytes of a file larger than a voice message may be, without transcribing", async () => {
+    const { service, fetchWithTimeout, transcribeVoice } = createService();
+    const bytes = Buffer.alloc(MAX_CHANNEL_VOICE_MEDIA_BYTES + 1, 1);
+    fetchWithTimeout
+      .mockResolvedValueOnce(
+        jsonResponse({ ok: true, result: { file_path: "documents/file_7.pdf", file_size: bytes.length } }),
+      )
+      .mockResolvedValueOnce(bytesResponse(bytes));
+    const result = await service.downloadFile(
+      { channel: "telegram", connectionConfig: { botToken: "123456:bot-secret" }, fileId: "file-1" },
+      OWNER,
+    );
+    // No audio type is guessed for a file that came without one.
+    expect(result).toMatchObject({ ok: true, mimeType: "application/octet-stream" });
+    expect(result.ok && result.bytes.length).toBe(bytes.length);
+    expect(transcribeVoice).not.toHaveBeenCalled();
+  });
+
+  it("refuses Slack's sign-in page instead of keeping it as the file", async () => {
+    const { service, fetchWithTimeout } = createService();
+    fetchWithTimeout.mockResolvedValueOnce(
+      new Response("<html>Sign in</html>", { headers: { "content-type": "text/html; charset=utf-8" } }),
+    );
+    expect(
+      await service.downloadFile(
+        {
+          channel: "slack",
+          connectionConfig: { botToken: "xoxb-test" },
+          fileId: "F0123456",
+          downloadUrl: "https://files.slack.com/files-pri/T1-F0123456/download/a.pdf",
+          mimeType: "application/pdf",
+        },
+        OWNER,
+      ),
+    ).toMatchObject({ ok: false, reason: "missing_permission" });
+  });
+
+  it("says a file Telegram refuses for its size is too large", async () => {
+    const { service, fetchWithTimeout } = createService();
+    fetchWithTimeout.mockResolvedValueOnce(
+      jsonResponse({ ok: false, description: "Bad Request: file is too big" }, 400),
+    );
+    expect(
+      await service.downloadFile(
+        { channel: "telegram", connectionConfig: { botToken: "123456:bot-secret" }, fileId: "file-1" },
+        OWNER,
+      ),
+    ).toMatchObject({ ok: false, reason: "media_too_large" });
+  });
+
+  it("refuses a file over 20 MB and a download address on another host", async () => {
+    const { service, fetchWithTimeout } = createService();
+    fetchWithTimeout.mockResolvedValueOnce(
+      jsonResponse({ ok: true, result: { file_path: "documents/film.mkv", file_size: 21 * 1024 * 1024 } }),
+    );
+    expect(
+      await service.downloadFile(
+        { channel: "telegram", connectionConfig: { botToken: "123456:bot-secret" }, fileId: "file-1" },
+        OWNER,
+      ),
+    ).toMatchObject({ ok: false, reason: "media_too_large" });
+    expect(
+      await service.downloadFile(
+        { channel: "discord", connectionConfig: {}, attachmentId: "222333444555", url: "https://evil.example/a.png" },
+        OWNER,
+      ),
+    ).toMatchObject({ ok: false, reason: "url_not_allowlisted" });
+    expect(fetchWithTimeout).toHaveBeenCalledTimes(1);
+  });
+});

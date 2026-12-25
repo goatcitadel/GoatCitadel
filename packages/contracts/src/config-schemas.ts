@@ -910,6 +910,7 @@ export const AssistantConfigInputSchema = z
         memoryCorpusRecallV1Enabled: z.boolean().optional(),
         backgroundSkillDraftsV1Enabled: z.boolean().optional(),
         learnedSkillsAutoActivateV1Enabled: z.boolean().optional(),
+        learnedMemoryAutoSaveV1Enabled: z.boolean().optional(),
         // Records a signed cron_job_executed evidence envelope for every cron
         // run and pins the envelope id on the job record. Absent/false
         // (default) ⇒ cron runs record no evidence, exactly as today.
@@ -924,6 +925,7 @@ export const AssistantConfigInputSchema = z
         productSourceEvolutionV1Enabled: z.boolean().optional(),
         runtimeRepairSweepV1Enabled: z.boolean().optional(),
         desktopErrandsV1Enabled: z.boolean().optional(),
+        shellCommandsInChatEnabled: z.boolean().optional(),
       })
       .passthrough()
       .optional(),

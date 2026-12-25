@@ -11,6 +11,7 @@ import {
   WHATSAPP_REPLY_WINDOW_CLOSED,
 } from "@goatcitadel/contracts";
 import type {
+  ChatAttachmentRecord,
   ChatChannelConversation,
   ChatMessageRecord,
   ChatSendMessageResponse,
@@ -361,6 +362,7 @@ describe("InboundChannelEventService", () => {
       hasRunningTurn: async () => false,
       respondToExistingChatMessage,
       transcribeChannelVoice: vi.fn(async () => ({ ok: false as const, reason: "transcription_failed" })),
+      inboundMedia: unusedInboundMedia,
       executeInboundCommand: vi.fn(async () => ({ resultText: "Command completed." })),
       decideBotLoop: () => ({ action: "allow" }),
       emitChannelActivity: vi.fn(async () => undefined),
@@ -1195,6 +1197,87 @@ describe("InboundChannelEventService", () => {
     const persisted = JSON.stringify(harness.storage.inboundChannelEvents.get(first.inboundEventId)?.payload);
     expect(persisted).not.toContain("must-not-persist");
     expect(persisted).toContain("voice-file-1");
+  });
+
+  it("saves a photo in the message's Chat and downloads it once, however often the turn waits", async () => {
+    let recorded: ChatMessageRecord | undefined;
+    const downloadChannelMedia = vi.fn(async () => ({
+      ok: true as const,
+      bytes: Buffer.from("ffd8ffe000104a464946", "hex"),
+      mimeType: "image/jpeg",
+    }));
+    const attachment = { attachmentId: "att-1", fileName: "photo-7.jpg", mimeType: "image/jpeg", sizeBytes: 5 };
+    const uploadChatAttachment = vi.fn(async () => attachment as ChatAttachmentRecord);
+    const busy = [true, false];
+    const harness = await createHarness({
+      hasRunningTurn: async () => busy.shift() ?? false,
+      getIntegrationConnection: async () =>
+        ({ key: "telegram", enabled: true, status: "connected", config: { botToken: "current-key" } }) as never,
+      ingestChannelMessage: vi.fn(async (_channel, _key, message) => {
+        recorded = { content: message.content, attachments: message.attachments } as ChatMessageRecord;
+        return { deduped: false, session: { sessionId: "session-1", sessionKey: "channel:test" } };
+      }),
+      inboundMedia: { readRecordedMessage: async () => recorded, downloadChannelMedia, uploadChatAttachment },
+    });
+    const { inboundEventId } = await harness.service.accept(
+      buildInput({
+        mediaRequests: [
+          {
+            channel: "telegram",
+            connectionConfig: { botToken: "must-not-persist" },
+            fileId: "photo-file-1",
+            fileName: "photo-7.jpg",
+            mimeType: "image/jpeg",
+          },
+        ],
+      }),
+    );
+    await waitFor(() => harness.storage.inboundChannelEvents.get(inboundEventId)?.status === "completed", 10_000);
+
+    expect(downloadChannelMedia).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ fileId: "photo-file-1", connectionConfig: { botToken: "current-key" } }),
+      { connectionId: "connection-1" },
+    );
+    expect(uploadChatAttachment).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ sessionId: "session-1", fileName: "photo-7.jpg", mimeType: "image/jpeg" }),
+    );
+    // Both attempts record exactly the same event, or the second would be refused as a changed replay.
+    const ingested = harness.ingestChannelMessage.mock.calls.map((call) => call[2]);
+    expect(ingested).toHaveLength(2);
+    expect(ingested[0]).toMatchObject({ content: "hello durable world", attachments: [attachment] });
+    expect(ingested[1]).toEqual(ingested[0]);
+    const persisted = JSON.stringify(harness.storage.inboundChannelEvents.get(inboundEventId)?.payload);
+    expect(persisted).toContain("photo-file-1");
+    expect(persisted).not.toContain("must-not-persist");
+  });
+
+  it("answers the message and names the file when it can't be downloaded", async () => {
+    const recordDevDiagnostic = vi.fn();
+    const harness = await createHarness({
+      recordDevDiagnostic,
+      inboundMedia: {
+        readRecordedMessage: async () => undefined,
+        downloadChannelMedia: async () => ({ ok: false, reason: "media_too_large" }),
+        uploadChatAttachment: vi.fn(),
+      },
+    });
+    const { inboundEventId } = await harness.service.accept(
+      buildInput({
+        mediaRequests: [{ channel: "telegram", connectionConfig: {}, fileId: "big", fileName: "film.mkv" }],
+      }),
+    );
+    await waitFor(() => harness.storage.inboundChannelEvents.get(inboundEventId)?.status === "completed");
+    expect(harness.ingestChannelMessage).toHaveBeenCalledWith(
+      "telegram",
+      inboundEventId,
+      expect.objectContaining({
+        content: 'hello durable world\n[The file "film.mkv" could not be received: it is too large (20 MB at most).]',
+      }),
+    );
+    expect(harness.respondToExistingChatMessage).toHaveBeenCalledTimes(1);
+    expect(recordDevDiagnostic).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "channel.media_receive_failed" }),
+    );
   });
 
   it("persists Slack and Discord voice references without connection config and transcribes them in the worker", async () => {
@@ -2258,6 +2341,7 @@ describe("InboundChannelEventService", () => {
       readChatSessionBinding: vi.fn(async () => undefined),
       hasRunningTurn: () => false,
       transcribeChannelVoice: vi.fn(async () => ({ ok: false as const, reason: "transcription_failed" })),
+      inboundMedia: unusedInboundMedia,
       executeInboundCommand: vi.fn(async () => ({ resultText: "Command completed." })),
       decideBotLoop: () => ({ action: "allow" }),
       emitChannelActivity: vi.fn(async () => undefined),
@@ -2291,6 +2375,17 @@ describe("InboundChannelEventService", () => {
     };
   }
 });
+
+/** No test message carries a file unless it brings its own media deps. */
+const unusedInboundMedia: InboundChannelEventServiceDeps["inboundMedia"] = {
+  readRecordedMessage: async () => undefined,
+  downloadChannelMedia: async () => {
+    throw new Error("unexpected download");
+  },
+  uploadChatAttachment: async () => {
+    throw new Error("unexpected upload");
+  },
+};
 
 function buildInput(overrides: Partial<DurableInboundChannelAcceptInput> = {}): DurableInboundChannelAcceptInput {
   return {

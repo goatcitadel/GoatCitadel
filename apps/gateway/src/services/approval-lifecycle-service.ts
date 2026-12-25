@@ -71,6 +71,7 @@ import {
 } from "./chat-approval-write-grant.js";
 import { createGoogleReadAllowanceCommit } from "./chat-google-read-allowance.js";
 import { mintRememberedApproval, planRememberedApproval } from "./chat-remembered-approval.js";
+import { withRememberedCommands } from "./remembered-command-projection.js";
 import { CHAT_TOOL_BATCH, type ApprovalCreateAuthority, type ToolPolicyEngine } from "@goatcitadel/policy-engine";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 
@@ -355,7 +356,10 @@ export async function listToolGrants(
   scopeRef?: string,
   limit = 200,
 ): Promise<ToolGrantRecord[]> {
-  return host.policyEngine.listGrants(scope, scopeRef, limit);
+  return await withRememberedCommands(
+    host.storage.approvalEvents,
+    await host.policyEngine.listGrants(scope, scopeRef, limit),
+  );
 }
 
 export async function createToolGrant(

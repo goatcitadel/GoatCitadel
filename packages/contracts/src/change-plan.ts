@@ -213,6 +213,7 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "memoryCorpusRecallV1Enabled",
   "backgroundSkillDraftsV1Enabled",
   "learnedSkillsAutoActivateV1Enabled",
+  "learnedMemoryAutoSaveV1Enabled",
   "channelVoiceInboundV1Enabled",
   "channelVoiceReplyV1Enabled",
   "externalSideEffectReplayJobsV1Disabled",
@@ -222,7 +223,11 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "chatVideoGenerationV1Enabled",
   "inboundTriggersV1Enabled",
   "desktopErrandsV1Enabled",
+  "shellCommandsInChatEnabled",
 ] as const;
+
+/** Only the operator turns these on, from Settings. Chat may not propose them. */
+export const OPERATOR_ONLY_FEATURE_FLAGS: ReadonlySet<string> = new Set(["shellCommandsInChatEnabled"]);
 
 export type ChangePlanRuntimeFeatureFlag = (typeof CHANGE_PLAN_RUNTIME_FEATURE_FLAGS)[number];
 
