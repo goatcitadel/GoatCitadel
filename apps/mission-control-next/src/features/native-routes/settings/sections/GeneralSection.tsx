@@ -137,7 +137,7 @@ export function GeneralSection(props: SettingsSectionProps) {
               <option value="normal">Normal</option>
             </select>
             <p className="mc-next-settings-field-note">
-              Sounds use short synthesized cues for done, waiting, and problem states.
+              Short sounds let you know when a decision is needed or something goes wrong.
             </p>
           </SettingsField>
           <SettingsField label="Desktop notifications" group>

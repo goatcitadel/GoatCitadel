@@ -249,6 +249,9 @@ public sealed class EventStreamService
                 Title = "GoatCitadel needs attention",
                 Body = "A run or runtime signal needs operator review.",
                 RoutePath = "/ops/notifications",
+                // Ordinary run failures play through Mission Control's scoped Inbox delivery.
+                HostSoundCue = signal.Contains("critical", StringComparison.Ordinal) ? "critical"
+                    : IsRuntimeDegradedSignal(signal) ? "problem" : null,
             };
             return true;
         }

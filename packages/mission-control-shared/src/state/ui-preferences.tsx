@@ -2,6 +2,7 @@ import { isPracticeGateway } from "../api/gateway-transport.js";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { UiEffectsMode } from "./effects-mode";
 import type { OperatorAttentionSoundMode } from "./operator-attention";
+import { connectWindowsNotificationAudio } from "./windows-notification-audio.js";
 
 type ShellNavMode = "expanded" | "compact" | "icon";
 export type UiExperienceMode = "simple" | "advanced";
@@ -132,6 +133,11 @@ export function UiPreferencesProvider(props: { children: ReactNode }) {
   const [notifications, setNotificationsState] = useState<UiNotificationPreferences>(() =>
     readNotificationPreferencesFromStorage(),
   );
+  useEffect(() => {
+    if (!isPracticeGateway()) {
+      return connectWindowsNotificationAudio(notifications.soundMode, notifications.onlyWhenUnfocused);
+    }
+  }, [notifications.soundMode, notifications.onlyWhenUnfocused]);
   const setActiveCitadelId = useCallback(
     (citadelId: string) => {
       const normalized = normalizeCitadelId(citadelId);
