@@ -551,9 +551,9 @@ describe("MemoryMaintenanceService due evaluation", () => {
     vi.useRealTimers();
   });
 
-  it("queues a scheduled Dream run when the schedule is due and thresholds are met", async () => {
+  it("queues a due scheduled Dream run and retains the backlog recommendation timestamp", async () => {
     const harness = createHarness();
-    harness.changedSessionCounts.set("default", 3);
+    harness.changedSessionCounts.set("default", 6);
 
     await harness.service.patchPolicy("default", {
       expectedRevision: (await harness.service.getPolicy("default")).revision,
@@ -588,7 +588,12 @@ describe("MemoryMaintenanceService due evaluation", () => {
       providerId: "ollama",
       model: "qwen3",
     });
-    expect(harness.memoryMaintenance.requireState("default").activeRunId).toBe(runs[0]?.runId);
+    const [recommendation] = harness.memoryMaintenance.recommendations.values();
+    expect(recommendation?.kind).toBe("threshold_adjustment");
+    expect(harness.memoryMaintenance.requireState("default")).toMatchObject({
+      activeRunId: runs[0]?.runId,
+      lastRecommendationAt: recommendation?.createdAt,
+    });
     expect(harness.publishRealtime).toHaveBeenCalledWith(
       "system",
       "memory",

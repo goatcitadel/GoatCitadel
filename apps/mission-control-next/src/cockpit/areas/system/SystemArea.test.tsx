@@ -82,7 +82,7 @@ it.each([
 ])("leads back from %s", (path, label, parent) => {
   open(path);
   const back = [...host.querySelectorAll("a")].find((link) => link.textContent === label)!;
-  expect(back.getAttribute("href")).toBe(parent);
+  expect(back.getAttribute("href")).toBe(`${parent}?shell=cockpit`);
   act(() => back.click());
   expect(route.navigate).toHaveBeenCalledWith(parent);
 });

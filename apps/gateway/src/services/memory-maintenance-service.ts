@@ -758,7 +758,8 @@ export class MemoryMaintenanceService {
       return { status: "evaluated", workspaceId, reason: "post_turn_not_hybrid" };
     }
     const triggerSource = policy.runMode === "scheduled" ? "scheduled" : "hybrid_due";
-    return await this.enqueueRun(state, policy, triggerSource);
+    // Recommendation creation can update the locked state after the eligibility check.
+    return await this.enqueueRun(await this.ensureState(workspaceId), policy, triggerSource);
   }
 
   private async enqueueRun(
