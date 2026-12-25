@@ -367,7 +367,7 @@ describe("ChatTurnAgentRunner incremental thinking stream", () => {
         chunks.push(chunk);
 
       expect(invokeTool).toHaveBeenCalledTimes(2);
-      expect(replies).toHaveLength(webMode === "off" ? 1 : 0);
+      expect(replies).toHaveLength(0);
       expect(chunks.filter((chunk) => chunk.type === "delta").map((chunk) => chunk.delta)).toEqual(
         foundOnRetry || memory === "prepared" ? [supportedAnswer] : [],
       );

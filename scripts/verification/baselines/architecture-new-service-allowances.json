@@ -3591,6 +3591,22 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/chat-turn-progress-clock.ts",
+      "planStep": "C0",
+      "reason": "Pure rules for how long a working Chat turn may continue: the turn budget counts from the last new tool result, within a total time, a total number of tool calls and the model's context window. No I/O and no host access.",
+      "evidence": "chat-turn-progress-clock.test.ts covers renewal, the totals and the errand credit; chat-turn-agent-runner.longer-turns.test.ts covers each stop through the runner.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-turn-work-digest.ts",
+      "planStep": "C0",
+      "reason": "Pure text record of a turn's conversation and tool results for the closing answer of a turn that reached its total limit. No I/O and no host access.",
+      "evidence": "chat-turn-work-digest.test.ts covers order, system text left out and fitting to size; chat-turn-agent-runner.longer-turns.test.ts covers its use in the closing request.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
       "path": "apps/gateway/src/services/owner-chat-shell-eligibility.ts",
       "planStep": "C0",
       "reason": "Decides whether a request comes from the owner's own live Chat turn while shell commands in Chat are on.",
