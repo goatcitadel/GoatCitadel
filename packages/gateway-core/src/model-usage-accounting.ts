@@ -568,9 +568,14 @@ function hasAnyUsage(value: ModelUsageObservation): boolean {
   );
 }
 
+/** An error may name the exact code its usage record keeps, instead of its class name. Never free text. */
+export type ErrorWithUsageCode = Error & { usageErrorCode?: string };
+
 function classifyErrorCode(error: unknown): string {
   if (isCancellation(error)) return "cancelled";
   if (error instanceof Error) {
+    const { usageErrorCode } = error as ErrorWithUsageCode;
+    if (typeof usageErrorCode === "string" && /^[a-z][a-z0-9_]{0,79}$/u.test(usageErrorCode)) return usageErrorCode;
     const name = error.name
       .trim()
       .toLowerCase()

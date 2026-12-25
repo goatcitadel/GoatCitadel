@@ -607,7 +607,7 @@ export async function revealComposerOptions(page) {
 /** Model fields live in the deferred chip popup, not directly in phone Options. */
 export async function openComposerModelOptions(page) {
   await revealComposerOptions(page);
-  const trigger = page.getByRole("button", { name: /· Model and reasoning options$/u });
+  const trigger = page.getByRole("button", { name: /(?:^Model and reasoning options ·|· Model and reasoning options$)/u });
   assert.equal(await trigger.count(), 1, "Expected one current composer model-options owner");
   if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
   let controls;

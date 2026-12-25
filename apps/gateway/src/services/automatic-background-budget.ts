@@ -12,6 +12,17 @@ const SETTING_PREFIX = "automatic_background_budget_v1:";
 const MAX_PENDING = 2048;
 const MAX_WRITE_ATTEMPTS = 12;
 const USD_EPSILON = 1e-10;
+/** The provider turned the call away before doing any work. Every other failure may have used tokens. */
+const REJECTED_BEFORE_USAGE = new Set([
+  "claude_cli_usage_limited",
+  "claude_cli_logged_out",
+  "provider_http_400",
+  "provider_http_401",
+  "provider_http_403",
+  "provider_http_404",
+  "provider_http_429",
+  "providercredentialexpirederror",
+]);
 
 interface DailyBudget {
   spentUsd: number;
@@ -249,8 +260,11 @@ function settledCost(record: ModelUsageEventRecord | undefined): number | undefi
   // Only a metered subscription call holds a reservation and never gets a cost. Count what its tokens are worth.
   if (record.usagePool !== "subscription") return undefined;
   if (record.inputTokens === undefined || record.outputTokens === undefined) {
-    // A plan limit or sign-in failure used nothing. A cancelled call may have, so its estimate stays held.
-    return record.terminalOutcome === "failed_before_usage" ? 0 : undefined;
+    // A plan limit or sign-in failure used nothing. A timed-out, cut-off or cancelled call may have, so its estimate
+    // stays held.
+    const rejected =
+      record.terminalOutcome === "failed_before_usage" && REJECTED_BEFORE_USAGE.has(record.errorCode ?? "");
+    return rejected ? 0 : undefined;
   }
   return estimateSubscriptionReferenceUsd({
     providerId: record.effectiveProviderId,

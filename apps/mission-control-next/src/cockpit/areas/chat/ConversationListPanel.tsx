@@ -10,8 +10,7 @@ import { TimeText } from "../../ui/TimeText";
 import { ChatConversationFilters, type ChatProjectFilterOption } from "./ChatConversationFilters";
 import { MessagingSection } from "./MessagingSection";
 import { isChannelConversation } from "./channel-conversation-scope";
-import { startConversation } from "./conversation-reuse";
-import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
+import { NewConversationButton } from "./NewConversationButton";
 
 type RailSession = MissionThreadedSessionRailData["missionSessions"][number];
 
@@ -27,25 +26,26 @@ function rowContext(session: RailSession): string | null {
 }
 
 /**
- * #500: the row's name, in the order the row shows it: title, time, notable status, project and preview. It is set
+ * #500: the row's name: title, notable status, preview, project and time. The row shows one of the middle three to stay
+ * short; the name keeps them all. It is set
  * explicitly so every assistive tool reads the title first instead of an unnamed button.
  */
 function rowName(title: string, session: RailSession, activity: ThreadActivityRecord | undefined): string {
   return [
     title,
     session.pinned ? "Pinned" : null,
-    presentTime(session.lastActivityAt)?.text ?? TIME_UNAVAILABLE,
     isNotableThreadActivity(activity) && activity ? threadActivityLabel(activity) : null,
-    rowContext(session),
     session.lastMessagePreview,
+    rowContext(session),
+    presentTime(session.lastActivityAt)?.text ?? TIME_UNAVAILABLE,
   ]
     .filter(Boolean)
     .join(", ");
 }
 
 /**
- * The conversation list: new, filters, Recent/Archived, the rows and Load more. The desktop rail and the phone
- * Conversations sheet share it; in the sheet the sheet title names it, targets are 44px and a choice closes the sheet.
+ * The conversation list: New, search and Filter, the rows and Load more. The desktop rail and the phone Conversations
+ * sheet share it; in the sheet the title row names it and holds New, targets are 44px and a choice closes the sheet.
  */
 export function ConversationListPanel({
   rail,
@@ -66,7 +66,6 @@ export function ConversationListPanel({
   /** The open conversation while it holds typed text or attachments: New never reuses it. */
   unsentSessionId?: string | null;
 }) {
-  const { activeWorkspaceId } = useUiPreferences();
   // Messaging lists the active channel conversations, so the list leaves them out while Messaging is shown and the
   // view is Recent with no search. Messaging reads neither the Archived view nor the search, so there the list stays
   // the only way to reach a channel conversation (to find it, or to restore it).
@@ -85,25 +84,16 @@ export function ConversationListPanel({
   const touch = inSheet ? "min-h-11" : "";
   return (
     <>
-      <div className={`space-y-2 border-b border-line-subtle ${inSheet ? "pb-3" : "p-3"}`}>
-        <div className={`flex items-center gap-2 ${inSheet ? "justify-end" : "justify-between"}`}>
-          {inSheet ? null : <h2 className="text-sm font-semibold text-fg">Conversations</h2>}
-          <button
-            type="button"
-            onClick={() => {
-              startConversation(rail, activeWorkspaceId ?? undefined, unsentSessionId);
-              onDone?.();
-            }}
-            disabled={rail.creatingSession || rail.loading}
-            className={`rounded-md border border-line-control px-2 py-1 text-xs font-medium text-accent hover:border-accent disabled:opacity-60 ${inSheet ? "min-h-11 px-3" : ""}`}
-          >
-            {rail.creatingSession ? "Creating…" : "New"}
-          </button>
-        </div>
+      <div className={`space-y-2.5 border-b border-line-subtle ${inSheet ? "pb-3" : "p-3"}`}>
+        {inSheet ? null : (
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-fg">Conversations</h2>
+            <NewConversationButton rail={rail} unsentSessionId={unsentSessionId} onDone={onDone} />
+          </div>
+        )}
         <ChatConversationFilters
           rail={rail}
           projectOptions={projectOptions}
-          touch={touch}
           onOpenProjects={
             onOpenProjects
               ? () => {
@@ -113,19 +103,6 @@ export function ConversationListPanel({
               : undefined
           }
         />
-        <div role="group" className="flex gap-1" aria-label="Conversation history">
-          {(["active", "archived"] as const).map((view) => (
-            <button
-              key={view}
-              type="button"
-              onClick={() => rail.onHistoryViewChange(view)}
-              aria-pressed={rail.historyView === view}
-              className={`rounded-md px-2 py-1 text-xs text-fg-secondary hover:bg-sunken aria-[pressed=true]:bg-sunken aria-[pressed=true]:text-fg ${touch}`}
-            >
-              {view === "active" ? "Recent" : "Archived"}
-            </button>
-          ))}
-        </div>
       </div>
       <nav aria-label="Conversations" className={inSheet ? "py-1" : "flex min-h-0 flex-1 flex-col overflow-hidden p-1"}>
         {sessions.length ? (
@@ -156,25 +133,23 @@ export function ConversationListPanel({
                   data-current-row=""
                   className="flex w-full items-start rounded-md p-2 text-left hover:bg-sunken aria-[current=page]:bg-accent/10"
                 >
-                  {/* The title has its own line so it is not cut short by the time; the second line carries when, a running, waiting or failed status, the project, and the preview. */}
+                  {/* The title has its own line. The second says one thing, the most useful one, with the time at its end. */}
                   <span className="min-w-0 flex-1">
                     <span className="block min-w-0 truncate text-sm font-medium text-fg">
                       {rail.renderSessionLabel(session.sessionId)}
                     </span>
-                    <span className="flex min-w-0 items-center gap-1 text-xs text-fg-muted">
+                    <span className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-fg-muted">
                       {session.pinned ? (
                         <Pin role="img" aria-label="Pinned" className="size-3 shrink-0 text-accent" />
                       ) : null}
-                      <TimeText value={session.lastActivityAt} className="shrink-0 text-xs text-fg-muted" />
                       {isNotableThreadActivity(activity[session.sessionId]) ? (
                         <ThreadRowStatus record={activity[session.sessionId]} />
-                      ) : null}
-                      {rowContext(session) ? (
-                        <span className="min-w-0 max-w-1/3 shrink truncate">{rowContext(session)}</span>
-                      ) : null}
-                      {session.lastMessagePreview ? (
-                        <span className="min-w-0 truncate text-fg-secondary">{session.lastMessagePreview}</span>
-                      ) : null}
+                      ) : (
+                        <span className="min-w-0 truncate text-fg-secondary">
+                          {session.lastMessagePreview || rowContext(session)}
+                        </span>
+                      )}
+                      <TimeText value={session.lastActivityAt} className="ml-auto shrink-0 text-xs text-fg-muted" />
                     </span>
                   </span>
                 </button>

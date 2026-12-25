@@ -31,6 +31,7 @@ let view: ReactTestRenderer | undefined;
 let profiles: PermissionProfileSnapshotRecord[];
 let client: QueryClient;
 let surface: "profiles" | "overrides";
+let available: boolean;
 const text = (node: ReactTestInstance | string): string =>
   typeof node === "string" ? node : node.children.map(text).join("");
 const button = (label: string) => view!.root.findAllByType("button").find((node) => text(node) === label)!;
@@ -57,7 +58,7 @@ function element() {
         <PermissionProfileEditor
           workspaceId="work-a"
           profiles={profiles}
-          available
+          available={available}
           deploymentProfile="local_dev"
           reload={async () => {
             view?.update(element());
@@ -86,6 +87,7 @@ beforeEach(() => {
   __resetFormDirtyRegistryForTests();
   client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   surface = "profiles";
+  available = true;
   profiles = [];
   api.getGatewayApiBaseUrl.mockReturnValue("http://gateway-a");
   api.fetchSettings.mockResolvedValue(gatewayAuthSettingsFixture());
@@ -160,6 +162,47 @@ it("input edits synchronously invalidate the native reviewed profile", async () 
   expect(field("Profile name").props.value).toBe("Newer draft");
 });
 
+it("keeps the open review while the page refreshes in the background", async () => {
+  profiles = [profile];
+  await render();
+  await click(`Edit ${profile.label}`);
+  await change("Profile name", "Reviewed name");
+  await click("Review profile change");
+  for (const settled of [false, true]) {
+    available = settled;
+    await render();
+    expect(text(view!.root)).toContain("Update Reviewed name");
+  }
+  expect(api.updatePermissionProfile).not.toHaveBeenCalled();
+});
+
+it("holds Apply, but not Cancel, while the saved permissions cannot be read", async () => {
+  profiles = [profile];
+  await render();
+  await click(`Edit ${profile.label}`);
+  await change("Profile name", "Reviewed name");
+  await click("Review profile change");
+  expect(button("Apply reviewed permission change").props.disabled).toBe(false);
+  available = false;
+  await render();
+  expect(button("Apply reviewed permission change").props.disabled).toBe(true);
+  expect(button("Cancel permission change").props.disabled).toBe(false);
+});
+
+it("holds Apply on a temporary override after a refresh fails", async () => {
+  surface = "overrides";
+  await render();
+  await change("Override reason", override.reason, "textarea");
+  await act(async () => view!.root.findByProps({ type: "checkbox" }).props.onChange({ target: { checked: true } }));
+  await click("Review temporary override");
+  expect(button("Apply reviewed permission change").props.disabled).toBe(false);
+  api.fetchActiveLocalOperatorOverrides.mockRejectedValue(new Error("Gateway down"));
+  await click("Refresh temporary overrides");
+  await render();
+  expect(button("Apply reviewed permission change").props.disabled).toBe(true);
+  expect(button("Cancel permission change").props.disabled).toBe(false);
+});
+
 it("retains a native unknown write and its dirty draft after remount", async () => {
   profiles = [profile];
   api.updatePermissionProfile.mockRejectedValue(new Error("response lost"));
@@ -224,4 +267,23 @@ it("uses the exact current override record when reviewing an end request", async
   expect(text(view!.root)).toContain("End a temporary override");
   await click("Cancel permission change");
   expect(api.revokeLocalOperatorOverride).not.toHaveBeenCalled();
+});
+
+it("keeps the override form and end buttons usable while the page refreshes in the background", async () => {
+  surface = "overrides";
+  api.fetchActiveLocalOperatorOverrides.mockResolvedValue({ items: [override] });
+  await render();
+  await change("Override reason", override.reason, "textarea");
+  let finish: (value: unknown) => void = () => undefined;
+  api.fetchActiveLocalOperatorOverrides.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+  await click("Refresh temporary overrides");
+  expect(button("Refresh temporary overrides").props.disabled).toBe(true);
+  // A locked fieldset swallows the press that lands during the refresh, so the tick would be lost.
+  expect(view!.root.findByType("fieldset").props.disabled).toBe(false);
+  expect(button("Review ending override").props.disabled).toBe(false);
+  await act(async () => {
+    finish({ items: [override] });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  expect(field("Override reason", "textarea").props.value).toBe(override.reason);
 });

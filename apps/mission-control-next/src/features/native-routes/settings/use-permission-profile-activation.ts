@@ -50,7 +50,9 @@ export function usePermissionProfileActivation(options: {
   reload: () => Promise<unknown>;
 }) {
   const { workspaceId, profile, available, deploymentProfile } = options;
-  const identity = canonicalJsonString({ key: options.key, workspaceId, profile, available, deploymentProfile });
+  // Not `available`: a background refresh must not close an open review. `ready` still blocks it, and applying re-reads
+  // the settings and the reviewed selection first.
+  const identity = canonicalJsonString({ key: options.key, workspaceId, profile, deploymentProfile });
   const owner = useRef({ identity, generation: 0, mounted: true, lifetime: 0, action: 0 });
   if (owner.current.identity !== identity) {
     owner.current.identity = identity;

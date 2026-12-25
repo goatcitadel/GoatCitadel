@@ -34,18 +34,18 @@ export function pageScopeLine(citadel: Read, workspace: Read): string {
   return `In ${citadel.name} / ${workspace.name}`;
 }
 
-function ScopeLineText() {
+function ScopeLineText({ className }: { className: string }) {
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
   const workspace = useWorkspaceNameRead(activeCitadelId, activeWorkspaceId);
   const citadel = useCitadelNameRead(activeCitadelId, true);
   return (
-    <p data-cockpit-page-scope="" className="mt-1 truncate text-xs text-fg-muted">
+    <p data-cockpit-page-scope="" className={`${className} truncate text-xs text-fg-muted`}>
       {pageScopeLine(citadel, workspace)}
     </p>
   );
 }
 
 /** One quiet line under a page heading naming the Citadel and workspace; nothing outside a provider or on a desktop. */
-export function ScopeLine() {
-  return useContext(ScopeLineContext) ? <ScopeLineText /> : null;
+export function ScopeLine({ className = "mt-1" }: { className?: string }) {
+  return useContext(ScopeLineContext) ? <ScopeLineText className={className} /> : null;
 }

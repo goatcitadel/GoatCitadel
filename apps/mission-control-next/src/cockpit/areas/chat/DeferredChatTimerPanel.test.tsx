@@ -54,11 +54,19 @@ afterEach(async () => {
 
 const render = (open: boolean) => act(async () => root.render(<TimerPanel panel={{ ...panel, open }} />));
 const close = () => document.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!;
-const settleImports = () => act(async () => { await vi.dynamicImportSettled(); });
+const settleImports = () =>
+  act(async () => {
+    await vi.dynamicImportSettled();
+  });
 
 it("keeps the timer code cold when closed and honors dismissal during loading", async () => {
   let release!: () => void;
-  load.mockImplementationOnce(() => new Promise<void>((resolve) => { release = resolve; }));
+  load.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+  );
   await render(false);
   await settleImports();
   expect(load).not.toHaveBeenCalled();

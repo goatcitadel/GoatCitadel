@@ -352,3 +352,11 @@ export const NOTE_REVISION_SOURCE: Record<NoteRevisionRecord["source"], string> 
   proposal: "From an approved proposal",
   migration: "Migrated",
 };
+
+/** Where a knowledge source is kept, in words. A workspace's own path carries its id, which is never shown. */
+export function knowledgePlaceLabel(namespace: string, workspaceId: string): string {
+  const owner = /^workspace\/([^/]+)(?:\/|$)/u.exec(namespace)?.[1];
+  if (owner) return owner === workspaceId ? "This workspace" : "Another workspace";
+  if (/^shared(?:\/|$)/u.test(namespace)) return "Shared";
+  return memoryNamespaceLabel(namespace);
+}

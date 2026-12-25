@@ -271,10 +271,15 @@ class FakeCronJobs {
     return this.upsert({ ...(next as unknown as CronJobRecord), revision: expectedRevision + 1 });
   }
 
-  public mergeRuntimeTelemetry(jobId: string, patch: Partial<CronJobRecord>): CronJobRecord {
+  public mergeRuntimeTelemetry(
+    jobId: string,
+    patch: Partial<CronJobRecord> & { nextRunAtRevision?: number },
+  ): CronJobRecord {
     const current = this.rows.get(jobId) as CronJobRecord;
     const next = { ...current } as Record<string, unknown>;
-    for (const [key, value] of Object.entries(patch)) {
+    const { nextRunAtRevision = current.revision, ...fields } = patch;
+    for (const [key, value] of Object.entries(fields)) {
+      if (key === "nextRunAt" && nextRunAtRevision !== current.revision) continue;
       if (value === null) delete next[key];
       else next[key] = value;
     }
@@ -1979,6 +1984,153 @@ describe("missed runs catch up once", () => {
       for (const now of ["2026-12-11T10:26:00.000Z", "2026-12-11T10:32:00.000Z", "2026-12-11T10:33:00.000Z"]) {
         vi.setSystemTime(new Date(now));
         await service.runDueTaskCronJobs(new Date(now));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(cronRuns.list().map((run) => run.scheduledFor)).toEqual([
+      "2026-12-10T10:30:00.000Z",
+      "2026-12-11T10:30:00.000Z",
+    ]);
+  });
+
+  it.each([
+    ["the hour", "58 9 * * * UTC", "2026-12-11T10:01:00.000Z", "2026-12-11T09:58:00.000Z"],
+    ["midnight", "58 23 * * * UTC", "2026-12-12T00:01:00.000Z", "2026-12-11T23:58:00.000Z"],
+    ["a weekday", "58 23 * * 5 UTC", "2026-12-12T00:01:00.000Z", "2026-12-11T23:58:00.000Z"],
+  ])("keeps a slot whose window crosses %s as the next run after a catch-up", (_label, schedule, finishedAt, slot) => {
+    const job = buildTaskJob({ jobId: "late-task", action: "task", schedule });
+    const next = (coveredSlot: string) => computeNextCronJobRunAfterFinish(job, new Date(finishedAt), coveredSlot);
+    expect(next("2026-12-04T09:58:00.000Z")).toBe(slot);
+    // A run for that slot itself moves on.
+    expect(Date.parse(next(slot)!)).toBeGreaterThan(Date.parse(finishedAt));
+  });
+
+  it("runs a slot late when the catch-up before it ended past the hour", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const task = vi.fn(async () => {
+      if (task.mock.calls.length === 1) vi.setSystemTime(new Date("2026-12-11T10:01:00.000Z"));
+      return { taskId: "task-1" };
+    });
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "daily-task",
+        action: "task",
+        schedule: "58 9 * * * UTC",
+        lastRunAt: "2026-12-01T09:58:00.000Z",
+        nextRunAt: "2026-12-02T09:58:00.000Z",
+      }),
+    );
+    const service = createService(new FakeDb(), vi.fn(), { cronJobs, cronRuns, handlers: { task } });
+    vi.useFakeTimers();
+    try {
+      for (const now of ["2026-12-11T09:55:00.000Z", "2026-12-11T10:03:00.000Z", "2026-12-11T10:04:00.000Z"]) {
+        vi.setSystemTime(new Date(now));
+        await service.runDueTaskCronJobs(new Date(now));
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(cronRuns.list().map((run) => run.scheduledFor)).toEqual([
+      "2026-12-10T09:58:00.000Z",
+      "2026-12-11T09:58:00.000Z",
+    ]);
+  });
+
+  it.each([
+    ["during its run", "task", false],
+    ["during its run", "task", true],
+    ["during its run", "no_agent", false],
+    ["while its result is being saved", "task", false],
+    ["while its result is being saved", "task", true],
+    ["while its result is being saved", "no_agent", false],
+  ] as const)("keeps the next run of a schedule edited %s (%s, fails: %s)", async (when, action, fails) => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const editSchedule = async () => {
+      const current = cronJobs.get("daily-task")!;
+      await service.updateCronJob("daily-task", { schedule: "30 11 * * * UTC" }, current.revision);
+    };
+    if (when !== "during its run") {
+      const save = cronJobs.mergeRuntimeTelemetry.bind(cronJobs);
+      let edited = false;
+      vi.spyOn(cronJobs, "mergeRuntimeTelemetry").mockImplementation((async (
+        jobId: string,
+        patch: Partial<CronJobRecord>,
+      ) => {
+        if (patch.lastRunStatus && !edited) {
+          edited = true;
+          await editSchedule();
+        }
+        return save(jobId, patch);
+      }) as never);
+    }
+    const run = vi.fn(async () => {
+      if (when === "during its run") {
+        await editSchedule();
+        // Ends after the edited slot, so working the next run out again would give tomorrow's.
+        vi.setSystemTime(new Date("2026-12-11T11:36:00.000Z"));
+      }
+      if (fails) throw new Error("no luck");
+      return action === "task" ? { taskId: "task-1" } : { stdout: "done", stderr: "", exitCode: 0 };
+    });
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "daily-task",
+        action,
+        schedule: "30 10 * * * UTC",
+        ...(action === "no_agent" ? { actionConfig: { noAgent: { command: "node", args: ["job.js"] } } } : {}),
+        lastRunAt: "2026-12-10T10:30:00.000Z",
+        nextRunAt: "2026-12-11T10:30:00.000Z",
+      }),
+    );
+    const service = createService(new FakeDb(), vi.fn(), {
+      cronJobs,
+      cronRuns,
+      handlers: action === "task" ? { task: run } : { noAgent: run },
+    } as never);
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-11T10:30:00.000Z"));
+      await service.runDueTaskCronJobs(new Date());
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(run).toHaveBeenCalledOnce();
+    expect(cronJobs.get("daily-task")).toMatchObject({
+      schedule: "30 11 * * * UTC",
+      nextRunAt: "2026-12-11T11:30:00.000Z",
+      lastRunStatus: fails ? "failed" : "ok",
+    });
+  });
+
+  it.each([
+    ["just before it", "2026-12-11T10:26:00.000Z"],
+    ["inside its window", "2026-12-11T10:31:00.000Z"],
+  ])("catches up today's slot once when the app closed after a catch-up that ended %s", async (_label, endedAt) => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const task = vi.fn(async () => {
+      if (task.mock.calls.length === 1) vi.setSystemTime(new Date(endedAt));
+      return { taskId: "task-1" };
+    });
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "daily-task",
+        action: "task",
+        schedule: "30 10 * * * UTC",
+        lastRunAt: "2026-12-01T10:30:00.000Z",
+        nextRunAt: "2026-12-02T10:30:00.000Z",
+      }),
+    );
+    const service = createService(new FakeDb(), vi.fn(), { cronJobs, cronRuns, handlers: { task } });
+    vi.useFakeTimers();
+    try {
+      for (const now of ["2026-12-11T10:26:00.000Z", "2026-12-11T10:36:00.000Z", "2026-12-11T10:37:00.000Z"]) {
+        vi.setSystemTime(new Date(now));
+        await service.runDueTaskCronJobs(new Date(now));
+        if (now.includes("10:26")) expect(cronJobs.get("daily-task")?.nextRunAt).toBe("2026-12-11T10:30:00.000Z");
       }
     } finally {
       vi.useRealTimers();

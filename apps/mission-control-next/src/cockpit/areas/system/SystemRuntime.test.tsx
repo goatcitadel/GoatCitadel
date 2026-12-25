@@ -3,6 +3,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  publishEventStreamStatus,
+  resetEventStreamStatus,
+} from "@goatcitadel/mission-control-shared/state/event-stream-status-store";
 import { getGatewayCallerScope, setGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { queryKeys } from "../../data/query-keys";
 import { SystemRuntime } from "./SystemRuntime";
@@ -54,6 +58,8 @@ function render(_section: "runtime" = "runtime") {
   );
 }
 beforeEach(() => {
+  // Live updates are lost, so the page offers its Refresh.
+  publishEventStreamStatus({ state: "error", reconnectAttempts: 1 });
   vi.clearAllMocks();
   fixture.identity = "owner-a";
   fixture.workspaceId = "workspace-a";
@@ -71,6 +77,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(() => {
+  resetEventStreamStatus();
   act(() => root.unmount());
   host.remove();
   client.clear();
@@ -114,11 +121,25 @@ describe("native Runtime page", () => {
     expect(host.querySelector("summary")?.textContent).toBe("2 runtime sources are unavailable");
   });
 
+  it.each(["llamaCpp", "mcpServers", "runtimeMeasurements", "localEngines", "evalProofRuns"] as const)(
+    "offers Refresh while live updates are on when %s failed, and hides it after recovery",
+    (source) => {
+      const refresh = () => [...host.querySelectorAll("button")].find((node) => node.textContent?.trim() === "Refresh");
+      act(() => publishEventStreamStatus({ state: "open", reconnectAttempts: 0 }));
+      ready([source]);
+      act(() => render("runtime"));
+      expect(refresh()).toBeDefined();
+      ready();
+      act(() => render("runtime"));
+      expect(refresh()).toBeUndefined();
+    },
+  );
+
   it("gives Refresh an accessible name that starts with its visible text", () => {
     act(() => render("runtime"));
     const refresh = [...host.querySelectorAll("button")].find((node) =>
       node.textContent?.trim().startsWith("Refresh"),
     )!;
-    expect(refresh.textContent?.trim()).toBe("Refresh runtime");
+    expect(refresh.textContent?.trim()).toBe("Refresh");
   });
 });

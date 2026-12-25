@@ -72,6 +72,8 @@ export interface CronJobSpecPatch {
 export interface CronJobRuntimeTelemetryPatch {
   lastRunAt?: string | null;
   nextRunAt?: string | null;
+  /** Not stored. Saves nextRunAt only if the job still has this revision, checked by the write itself. */
+  nextRunAtRevision?: number;
   lastRunOutput?: string | null;
   lastRunId?: string | null;
   lastRunStatus?: CronJobRecord["lastRunStatus"] | null;
@@ -134,7 +136,10 @@ export class CronJobRepository {
     this.telemetryMergeStmt = db.prepare(`
       UPDATE cron_jobs
       SET last_run_at = CASE WHEN @writeLastRunAt = 1 THEN @lastRunAt ELSE last_run_at END,
-          next_run_at = CASE WHEN @writeNextRunAt = 1 THEN @nextRunAt ELSE next_run_at END,
+          next_run_at = CASE
+            WHEN @writeNextRunAt = 1 AND revision = COALESCE(@nextRunAtRevision, revision) THEN @nextRunAt
+            ELSE next_run_at
+          END,
           last_run_output = CASE WHEN @writeLastRunOutput = 1 THEN @lastRunOutput ELSE last_run_output END,
           last_run_id = CASE WHEN @writeLastRunId = 1 THEN @lastRunId ELSE last_run_id END,
           last_run_status = CASE WHEN @writeLastRunStatus = 1 THEN @lastRunStatus ELSE last_run_status END,
@@ -152,7 +157,10 @@ export class CronJobRepository {
     this.generationTelemetryMergeStmt = db.prepare(`
       UPDATE cron_jobs
       SET last_run_at = CASE WHEN @writeLastRunAt = 1 THEN @lastRunAt ELSE last_run_at END,
-          next_run_at = CASE WHEN @writeNextRunAt = 1 THEN @nextRunAt ELSE next_run_at END,
+          next_run_at = CASE
+            WHEN @writeNextRunAt = 1 AND revision = COALESCE(@nextRunAtRevision, revision) THEN @nextRunAt
+            ELSE next_run_at
+          END,
           last_run_output = CASE WHEN @writeLastRunOutput = 1 THEN @lastRunOutput ELSE last_run_output END,
           last_run_id = CASE WHEN @writeLastRunId = 1 THEN @lastRunId ELSE last_run_id END,
           last_run_status = CASE WHEN @writeLastRunStatus = 1 THEN @lastRunStatus ELSE last_run_status END,
@@ -706,6 +714,7 @@ function toTelemetryParams(jobId: string, patch: CronJobRuntimeTelemetryPatch, n
     lastRunAt: patch.lastRunAt ?? null,
     writeNextRunAt: hasOwn(patch, "nextRunAt") ? 1 : 0,
     nextRunAt: patch.nextRunAt ?? null,
+    nextRunAtRevision: patch.nextRunAtRevision ?? null,
     writeLastRunOutput: hasOwn(patch, "lastRunOutput") ? 1 : 0,
     lastRunOutput: patch.lastRunOutput ?? null,
     writeLastRunId: hasOwn(patch, "lastRunId") ? 1 : 0,

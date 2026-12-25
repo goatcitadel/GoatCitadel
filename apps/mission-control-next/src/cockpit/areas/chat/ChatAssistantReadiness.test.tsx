@@ -45,23 +45,24 @@ it("shows a scoped setup decision and never starts setup merely by rendering", a
   await act(async () => tree.root.findByProps({ "data-readiness-action": "memory" }).props.onClick());
   expect(action).toHaveBeenCalledWith(readiness.items[0]!.nextAction);
 });
-it("says learning waits for the daily allowance without promising when it resumes", async () => {
+it.each([
+  ["background_budget_exhausted", "Learning is waiting for background allowance, which resets each day."],
+  ["budget_exhausted", "The background learning budget is used up, or too small for this model."],
+])("explains why learning waits (%s)", async (reasonCode, message) => {
   const readiness = {
     items: [],
     learning: {
       canExtractMemory: false,
       canDraftSkill: false,
       provider: { state: "ready" },
-      budget: { state: "blocked", reasonCode: "background_budget_exhausted" },
+      budget: { state: "blocked", reasonCode },
     },
     indexedRecall: { state: "disabled" },
   } as unknown as AssistantReadinessResponse;
   await act(async () => {
     tree = create(<ChatAssistantReadiness readiness={readiness} onAction={vi.fn()} onRefresh={vi.fn()} />);
   });
-  expect(JSON.stringify(tree.toJSON())).toContain(
-    "Learning is waiting for background allowance, which resets each day.",
-  );
+  expect(JSON.stringify(tree.toJSON())).toContain(message);
 });
 it("keeps unavailable distinct from disabled and offers a retry without showing fake readiness", async () => {
   await act(async () => {

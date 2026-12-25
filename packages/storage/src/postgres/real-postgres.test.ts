@@ -39,6 +39,7 @@ import { ToolGrantRepository } from "../tool-grant-repo.js";
 import { Storage } from "../index.js";
 import { ChatSessionBranchStateRepository } from "../chat-session-branch-state-repo.js";
 import { ChatSessionLifecycleRepository } from "../chat-session-lifecycle-repo.js";
+import { ChatSessionMetaRepository } from "../chat-session-meta-repo.js";
 import {
   assertSingleObservabilityChain,
   runConcurrentObservabilityWorkers,
@@ -5539,6 +5540,53 @@ test(
           .sort(),
         ["mem-canonical-a", "mem-global", "mem-legacy-a"],
       );
+      const version = "2026-04-01T08:00:00.000Z";
+      const sessionMeta = new ChatSessionMetaRepository(syncClient);
+      sessionMeta.ensure("sess-pending", version, "workspace-a");
+      sessionMeta.patch("sess-pending", { origin: "operator", includeInHistory: true }, version);
+      await scopedPool.query(
+        `
+          INSERT INTO chat_session_bindings (session_id, transport, writable, created_at, updated_at)
+          VALUES ('sess-pending', 'llm', 1, $1, $1)
+        `,
+        [version],
+      );
+      await scopedPool.query(
+        `
+          INSERT INTO chat_turn_traces (
+            turn_id, session_id, user_message_id, assistant_message_id, status, mode, web_mode,
+            memory_mode, thinking_level, routing_json, started_at, finished_at
+          ) VALUES ('turn-pending', 'sess-pending', 'user', 'assistant', 'completed', 'chat',
+            'off', 'auto', 'standard', '{}', $1, $1)
+        `,
+        [version],
+      );
+      assert.equal(repo.countChangedSessions("workspace-a", undefined, true), 1);
+      assert.deepEqual(repo.listEligibleSessions("workspace-a", undefined, 24, true), [
+        { sessionId: "sess-pending", modifiedAt: version },
+      ]);
+      const run = repo.createRun({
+        workspaceId: "workspace-a",
+        triggerSource: "manual",
+        status: "completed",
+        policySnapshot: {},
+        sourceSessionCount: 1,
+        changedArtifactCount: 0,
+        createdAt: version,
+        finishedAt: version,
+        updatedAt: version,
+      });
+      repo.replaceRunSources(run.runId, [
+        {
+          sourceId: randomUUID(),
+          runId: run.runId,
+          sourceKind: "transcript",
+          sourceRef: "sess-pending",
+          modifiedAt: version,
+          createdAt: version,
+        },
+      ]);
+      assert.equal(repo.countChangedSessions("workspace-a", undefined, true), 0);
     } finally {
       syncClient?.close();
       await scopedPool.end();

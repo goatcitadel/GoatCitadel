@@ -145,14 +145,14 @@ describe("Work task draft browser fences", () => {
       innerText: async () => "You have unsaved changes in Task details.",
       getByRole: (role, options) => {
         assert.equal(role, "button"); assert.deepEqual(options, { name: "Keep draft and close", exact: true });
-        return { click: async () => { calls.push("keep"); } };
+        return { waitFor: async () => { calls.push("keep offered"); }, click: async () => { calls.push("keep"); } };
       },
     };
     const page = { getByRole: (role, options) => {
       assert.equal(role, "dialog"); assert.deepEqual(options, { name: "Unsaved changes", exact: true }); return dialog;
     } };
     await keepWorkDraftOnLeave({ page, label: "Task details", action: async () => { calls.push("request leave"); } });
-    assert.deepEqual(calls, ["request leave", "dialog visible", "keep", "dialog hidden"]);
+    assert.deepEqual(calls, ["request leave", "keep offered", "keep", "dialog hidden"]);
     for (const invalid of [{ count: async () => 2 }, { innerText: async () => "Another editor" }]) {
       const wrong = { getByRole: () => ({ ...dialog, ...invalid }) };
       await assert.rejects(keepWorkDraftOnLeave({ page: wrong, label: "Task details", action: async () => {} }));

@@ -1,3 +1,4 @@
+import { openSettingsSearch } from "./cockpit-settings-page-navigation.mjs";
 import assert from "node:assert/strict";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 import { mkdir } from "node:fs/promises";
@@ -181,7 +182,7 @@ export async function runCockpitWorkspacesProof({ context, browser, stack, citad
         await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
         await page.waitForFunction((value) => document.documentElement.dataset.theme === value, theme);
         const initialDocumentNavigations = documentNavigations;
-        await page.getByRole("searchbox", { name: "Search settings", exact: true }).fill("workspaces");
+        await (await openSettingsSearch(page)).fill("workspaces");
         await page.locator('a[href="/settings/citadel#workspace-directory"]').click();
         const panel = page.getByRole("region", { name: "Workspace directory", exact: true });
         await panel.getByRole("button", { name: "New workspace", exact: true }).waitFor();
