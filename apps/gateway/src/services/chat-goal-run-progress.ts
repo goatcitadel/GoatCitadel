@@ -78,7 +78,10 @@ function withoutPerRunDetails(run: ChatToolRunRecord): ChatToolRunRecord {
 /** Every stored copy of the same output has its own ID, and names the process that printed it. */
 function readBack(run: ChatToolRunRecord, result: Record<string, unknown>): ChatToolRunRecord {
   const { artifactId: _artifactId, ...args } = run.args ?? {};
-  const content = typeof result.content === "string" ? result.content.replace(/"pid":\s*\d+/gu, "") : result.content;
+  const content =
+    typeof result.content === "string"
+      ? result.content.replace(/"pid":\s*\d+|"outputId":\s*"[^"]*"/gu, "")
+      : result.content;
   return { ...run, args, result: asResult(evenOutStrings({ sourceToolName: result.sourceToolName, content })) };
 }
 

@@ -78,7 +78,7 @@ describe("whether a reply brought something new", () => {
       toolRun({
         toolName: "tool_artifact.read",
         args: { artifactId: id },
-        result: { artifactId: id, content: `{ "pid": ${pid}, "stdout": "3 failed" }` },
+        result: { artifactId: id, content: `{ "outputId": "out-${pid}", "pid": ${pid}, "stdout": "3 failed" }` },
       });
     expect(broughtSomethingNew([read("a-1", 11)], [read("a-2", 12)])).toBe(false);
   });
