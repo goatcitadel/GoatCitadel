@@ -1,5 +1,6 @@
+import { DesktopUpdateWaitCard } from "./DesktopUpdateWaitCard";
 import { UnsignedUpdateNotice } from "../../../features/desktop-updates/UnsignedUpdateNotice";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { formatBytes } from "@goatcitadel/mission-control-shared/content/format";
 import { Dialog } from "../../ui/Dialog";
 import type { DesktopUpdateChannel } from "@goatcitadel/contracts";
@@ -14,6 +15,7 @@ import { DesktopRollbackSettings } from "./DesktopRollbackSettings";
 export function DesktopUpdateSettings() {
   const status = useDesktopUpdates();
   const [review, setReview] = useState<string>();
+  const sectionRef = useRef<HTMLElement>(null);
   const binding = status
     ? JSON.stringify([status.channel, status.installedVersion, status.installedCommit])
     : undefined;
@@ -31,7 +33,13 @@ export function DesktopUpdateSettings() {
       </TechnicalDetails>
     ) : null;
   return (
-    <section id="application-updates" aria-label="App updates" className="space-y-3">
+    <section
+      ref={sectionRef}
+      id="application-updates"
+      aria-label="App updates"
+      tabIndex={-1}
+      className="space-y-3 outline-none"
+    >
       <header>
         <h3 className="text-md font-semibold text-fg">App updates</h3>
         <p className="mt-1 text-sm text-fg-secondary">Choose when to download a version and run its installer.</p>
@@ -105,19 +113,32 @@ export function DesktopUpdateSettings() {
               </details>
             </>
           ) : null}
+          {status.waiting ? (
+            <DesktopUpdateWaitCard
+              waiting={status.waiting}
+              disabled={actionBusy}
+              onUpdateNow={() => void act("install")}
+              onCancel={() =>
+                // The card goes away with the button that had focus.
+                void act("cancel-wait").then(() => sectionRef.current?.focus({ preventScroll: true }))
+              }
+            />
+          ) : null}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" disabled={busy} onClick={() => void act("check")}>
               Check for updates
             </Button>
             {offered ? (
               <>
-                <Button
-                  size="sm"
-                  disabled={actionBusy}
-                  onClick={() => void act(readyToInstall ? "install" : "download")}
-                >
-                  {readyToInstall ? "Update and restart" : "Download"}
-                </Button>
+                {status.waiting ? null : (
+                  <Button
+                    size="sm"
+                    disabled={actionBusy}
+                    onClick={() => void act(readyToInstall ? "install" : "download")}
+                  >
+                    {readyToInstall ? "Update and restart" : "Download"}
+                  </Button>
+                )}
                 <Button size="sm" disabled={actionBusy} onClick={() => void act("notes")}>
                   View release notes
                 </Button>

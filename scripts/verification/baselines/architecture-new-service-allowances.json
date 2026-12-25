@@ -3567,6 +3567,14 @@
       "maxDependencyMemberAccesses": 2
     },
     {
+      "path": "apps/gateway/src/services/running-work-service.ts",
+      "planStep": "C0",
+      "reason": "Desktop updates wait for running work. One owner reads the stored turns, schedules and runs a stop would interrupt.",
+      "evidence": "running-work-service.test.ts covers chats, schedules, background runs, operator waits, paging and bounds.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
       "path": "apps/gateway/src/services/recommended-skill-catalog.ts",
       "planStep": "C0",
       "reason": "F13 Task 13.2 reads and validates the bounded shipped Recommended skills manifest.",

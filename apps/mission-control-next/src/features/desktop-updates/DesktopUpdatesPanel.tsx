@@ -4,6 +4,7 @@ import { NativeCard } from "../native-routes/NativeRoutePageLayout";
 import { NativeButton } from "../native-routes/primitives";
 import { SettingsButtonRow, SettingsField } from "../native-routes/settings/SettingsShared";
 import { useDesktopUpdates } from "./desktop-update-bridge";
+import { describeUpdateWait } from "./describe-update-wait";
 import { useDesktopUpdateActions } from "./use-desktop-update-actions";
 
 export function DesktopUpdatesPanel() {
@@ -11,6 +12,7 @@ export function DesktopUpdatesPanel() {
   const { act, busy, error, uncertain } = useDesktopUpdateActions(status);
   const actionBusy = busy || uncertain;
   const offered = status?.availableRelease;
+  const wait = status?.waiting ? describeUpdateWait(status.waiting) : null;
   const readyToInstall = status?.phase === "downloaded" && Boolean(status.downloadedPath);
   return (
     <section id="updates" aria-label="App updates">
@@ -74,19 +76,37 @@ export function DesktopUpdatesPanel() {
                 </details>
               </>
             ) : null}
+            {wait ? (
+              <div role="group" aria-label={wait.title}>
+                <p>
+                  <strong>{wait.title}</strong>
+                </p>
+                <p role="status">{wait.detail}</p>
+                <SettingsButtonRow>
+                  <NativeButton type="button" disabled={actionBusy} onClick={() => void act("install")}>
+                    Update now
+                  </NativeButton>
+                  <NativeButton type="button" disabled={actionBusy} onClick={() => void act("cancel-wait")}>
+                    Don’t update yet
+                  </NativeButton>
+                </SettingsButtonRow>
+              </div>
+            ) : null}
             <SettingsButtonRow>
               <NativeButton type="button" disabled={busy} onClick={() => void act("check")}>
                 Check for updates
               </NativeButton>
               {offered ? (
                 <>
-                  <NativeButton
-                    type="button"
-                    disabled={actionBusy}
-                    onClick={() => void act(readyToInstall ? "install" : "download")}
-                  >
-                    {readyToInstall ? "Update and restart" : "Download"}
-                  </NativeButton>
+                  {wait ? null : (
+                    <NativeButton
+                      type="button"
+                      disabled={actionBusy}
+                      onClick={() => void act(readyToInstall ? "install" : "download")}
+                    >
+                      {readyToInstall ? "Update and restart" : "Download"}
+                    </NativeButton>
+                  )}
                   <NativeButton type="button" disabled={actionBusy} onClick={() => void act("notes")}>
                     View release notes
                   </NativeButton>

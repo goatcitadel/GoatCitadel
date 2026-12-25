@@ -571,7 +571,12 @@ public sealed partial class MainWindow : Window
     {
         if (_cleanedUp || _profileRecoveryChanging) return false;
         // An operator stop (or an update handoff) must not be undone by the watchdog.
-        if (!byWatchdog) Watchdog.Pause();
+        if (!byWatchdog)
+        {
+            Watchdog.Pause();
+            // A stopped runtime has no running work, which must not start the update the operator is waiting for.
+            EndUpdateWait("You stopped the local runtime, so GoatCitadel is no longer waiting to update.");
+        }
         CancelWaitingTalk();
         var observation = _runtimeLifecycle.BeginStop();
         _deferredRoutes.MarkUnavailable();
