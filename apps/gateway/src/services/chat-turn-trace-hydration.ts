@@ -279,7 +279,7 @@ export async function loadChatTurnSessionState(
   if (historyPending && activeLeafTurnId !== listedTraces[0]?.turnId) {
     return loadChatTurnSessionState(deps, sessionId);
   }
-  let rawTraces =
+  const rawTraces =
     activeLeaf && !listedConversationTraces.includes(activeLeaf)
       ? [...listedTraces.filter((trace) => trace.turnId !== activeLeaf.turnId), activeLeaf].sort((left, right) =>
           right.startedAt.localeCompare(left.startedAt),
@@ -307,16 +307,15 @@ export async function loadChatTurnSessionState(
     selectedPathTurnIds = selectedPathTurnIds.slice(-INITIAL_THREAD_TURNS);
   } else if (activeLeafTurnId && missingAncestorId && !rawTraceById.has(missingAncestorId)) {
     const olderTraces = await chatTurnTraces.listLineageFrom(sessionId, missingAncestorId);
-    const added: ChatTurnTraceRecord[] = [];
+    let addedAncestor = false;
     for (const trace of olderTraces) {
       if (trace.sessionId !== sessionId || (options.isConversationTrace && !options.isConversationTrace(trace))) break;
       if (rawTraceById.has(trace.turnId)) continue;
       rawTraceById.set(trace.turnId, trace);
       turnLineageById.set(trace.turnId, { turnId: trace.turnId, parentTurnId: trace.parentTurnId });
-      added.push(trace);
+      addedAncestor = true;
     }
-    if (added.length) {
-      rawTraces = [...rawTraces, ...added].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
+    if (addedAncestor) {
       selectedPathTurnIds = buildSelectedPathTurnIds(turnLineageById, activeLeafTurnId);
     }
   }
@@ -326,13 +325,14 @@ export async function loadChatTurnSessionState(
   for (const siblings of siblingTracesByParent.values()) {
     for (const sibling of siblings) {
       if (historyPending && !rawTraceById.has(sibling.turnId)) return loadChatTurnSessionState(deps, sessionId);
-      if (options.isConversationTrace && !options.isConversationTrace(sibling)) {
+      if (sibling.sessionId !== sessionId || (options.isConversationTrace && !options.isConversationTrace(sibling))) {
         continue;
       }
       visibleTurnIds.add(sibling.turnId);
       if (!rawTraceById.has(sibling.turnId)) {
         rawTraceById.set(sibling.turnId, sibling);
       }
+      turnLineageById.set(sibling.turnId, { turnId: sibling.turnId, parentTurnId: sibling.parentTurnId });
     }
   }
   const visibleRawTraces = [...visibleTurnIds]
@@ -345,7 +345,11 @@ export async function loadChatTurnSessionState(
       })
     ).map((trace) => [trace.turnId, trace]),
   );
-  const traces = rawTraces.map((trace) => hydratedVisibleTracesById.get(trace.turnId) ?? trace);
+  const orderedTraces =
+    rawTraceById.size === rawTraces.length
+      ? rawTraces
+      : [...rawTraceById.values()].sort((left, right) => right.startedAt.localeCompare(left.startedAt));
+  const traces = orderedTraces.map((trace) => hydratedVisibleTracesById.get(trace.turnId) ?? trace);
   const messageIds = visibleRawTraces.flatMap((trace) => [
     trace.userMessageId,
     ...(trace.assistantMessageId ? [trace.assistantMessageId] : []),

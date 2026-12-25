@@ -205,7 +205,7 @@ export function useChatOperatorPrompts({
   // A shared decision owner can resolve without invoking Chat's legacy approve/deny action.
   // Re-read both canonical owners; a decision alone never advances execution or clears a prompt.
   const refreshThreadAndApprovals = useCallback(async () => {
-    if (!selectedSessionId || !scope.active || scopeRef.current !== scope) return;
+    if (!selectedSessionId || !scope.active || scopeRef.current !== scope) return false;
     const revision = getGatewayAccessRevision();
     const stale = () => !scope.active || scopeRef.current !== scope || revision !== getGatewayAccessRevision();
     try {
@@ -213,8 +213,10 @@ export function useChatOperatorPrompts({
         refreshPendingApprovalQueue(selectedSessionId, stale),
         loadSessionCoreState(selectedSessionId, { background: true, includeThread: true }),
       ]);
+      return !stale();
     } catch (err) {
       if (!stale()) setError((err as Error).message, "approval");
+      return false;
     }
   }, [loadSessionCoreState, refreshPendingApprovalQueue, scope, selectedSessionId, setError]);
 

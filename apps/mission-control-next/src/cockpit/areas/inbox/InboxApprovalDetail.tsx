@@ -8,11 +8,12 @@ import { ApprovalSettlement } from "./ApprovalSettlement";
 import { RiskBadge } from "../../ui/RiskBadge";
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { isGoogleWorkspaceReadTool, type OperatorInboxItem } from "@goatcitadel/contracts";
+import { DEVICE_ACCESS_APPROVAL_KIND, isGoogleWorkspaceReadTool, type OperatorInboxItem } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { isPracticeGateway } from "@goatcitadel/mission-control-shared/api/gateway-transport";
 import { buildApprovalEvidenceModel } from "@goatcitadel/mission-control-shared/content/approval-helpers";
 import { buildApprovalReviewEvidenceModel } from "@goatcitadel/mission-control-shared/content/approval-generic-evidence";
+import { buildApprovalRequestReviewEvidenceModel } from "@goatcitadel/mission-control-shared/content/approval-purpose-evidence";
 import {
   presentApprovalOutcome,
   presentApprovalStatus,
@@ -95,6 +96,8 @@ export function InboxApprovalDetail({
     approval && reviewsMemoryWrite(approval) ? buildApprovalReviewEvidenceModel(approval.preview) : null;
   // A decided record stays evidence: its request is shown read-only, never with decision controls.
   const settledEvidence = settled ? buildApprovalEvidenceModel(settled.preview) : null;
+  const settledDevice =
+    settled?.kind === DEVICE_ACCESS_APPROVAL_KIND ? buildApprovalRequestReviewEvidenceModel(settled) : null;
   // Still reading: say so, and raise an alert only once the read has failed or returned something else (IN-16).
   const specialistChecking = !specialistQuery.isError && (specialistQuery.isPending || specialistQuery.isFetching);
   const support = splitApprovalSupport(evidence?.supporting ?? []);
@@ -177,6 +180,11 @@ export function InboxApprovalDetail({
             <RiskBadge risk={settled.riskLevel} />
             <StatusBadge status={presentApprovalStatus(settled.status)} />
           </div>
+          {settledDevice?.targetEntries?.map(({ label, value }) => (
+            <p key={label} className="wrap-anywhere text-fg-secondary">
+              <strong>{label}:</strong> {value}
+            </p>
+          ))}
           {settledEvidence?.commands.length ? (
             <ul className="space-y-1">
               {settledEvidence.commands.map((command) => (

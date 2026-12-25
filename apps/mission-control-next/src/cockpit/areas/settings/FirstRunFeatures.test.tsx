@@ -311,6 +311,12 @@ describe("Find memories by meaning", () => {
 
   it.each([
     [
+      "the default local model with custom dimensions",
+      { ...localModel, dimensions: 384 },
+      { configuredProvider: "local" },
+      "Uses the setup you chose",
+    ],
+    [
       "a remote service",
       { provider: "remote", url: "https://e.example/v1/embeddings" },
       {},

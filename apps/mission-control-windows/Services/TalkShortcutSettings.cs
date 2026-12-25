@@ -53,15 +53,14 @@ public sealed record TalkShortcutSettings(bool Enabled, string Keys, uint Modifi
     {
         var parts = keys.Split('+', StringSplitOptions.TrimEntries);
         uint modifiers = 0;
-        foreach (var part in parts[..^1].Select(part => part.ToUpperInvariant()))
+        foreach (var modifier in parts[..^1].Select(static part => part.ToUpperInvariant() switch
         {
-            var modifier = part switch
-            {
-                "CTRL" or "CONTROL" => Control,
-                "ALT" => Alt,
-                "SHIFT" => Shift,
-                _ => 0u,
-            };
+            "CTRL" or "CONTROL" => Control,
+            "ALT" => Alt,
+            "SHIFT" => Shift,
+            _ => 0u,
+        }))
+        {
             if (modifier == 0 || (modifiers & modifier) != 0) return null;
             modifiers |= modifier;
         }

@@ -19,8 +19,8 @@ export function ChatHelpersCard({
   sessionId: string;
   invocationId: string;
   readOnly: boolean;
-  /** Re-reads the thread and Chat's approval queue. */
-  onRefreshThread: () => void;
+  /** Re-reads the thread and Chat's approval queue, returning whether both reads succeeded. */
+  onRefreshThread: () => Promise<boolean>;
 }) {
   const client = useQueryClient();
   const queryKey = ["chat", "helpers", sessionId, invocationId];
@@ -52,17 +52,20 @@ export function ChatHelpersCard({
   useEffect(() => {
     const before = lastPhase.current;
     lastPhase.current = phase;
-    if (before === phase) return;
-    if (phase === "posted") {
-      // Once per group: a group that ended without a message would otherwise ask again on every mount.
-      const caughtUp = ["chat", "helpers-caught-up", sessionId, invocationId];
-      if (client.getQueryData(caughtUp)) return;
-      client.setQueryData(caughtUp, true);
-      onRefreshThread();
-    } else if (phase === "needs_approval") {
-      onRefreshThread();
-    }
-  }, [phase, onRefreshThread, client, sessionId, invocationId]);
+    if (phase === "needs_approval" && before !== phase) void onRefreshThread();
+  }, [phase, onRefreshThread]);
+  // Cache success per group so a group that ended without a message does not refresh on every mount.
+  useQuery({
+    queryKey: ["chat", "helpers-caught-up", sessionId, invocationId],
+    queryFn: async () => {
+      if (!(await onRefreshThread())) throw new Error("Could not refresh the conversation.");
+      return true;
+    },
+    enabled: phase === "posted",
+    staleTime: Infinity,
+    retry: 2,
+    retryDelay: POLL_MS,
+  });
 
   const unchecked = query.isError ? (
     <p role="alert" className="mt-2 text-sm text-fg-muted wrap-anywhere">

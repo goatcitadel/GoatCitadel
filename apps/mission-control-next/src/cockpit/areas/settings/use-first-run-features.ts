@@ -1,5 +1,4 @@
 import {
-  DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   firstRunFeatureChoices,
   firstRunMemorySearchChoice,
   firstRunMemorySearchConfig,
@@ -41,17 +40,13 @@ export function decodeFeatureChoices(value: string): FeatureChoices {
 }
 
 /**
- * The saved memory search setting as this step's choice. A remote service, a local server of the operator's own or
- * another model gives nothing: the step can't describe it, so it must not offer to replace it. Neither does a local
- * setting that names no model, because llama.cpp's own setting may then choose another one.
+ * The saved memory search setting as this step's choice. Custom settings belong in Settings › Memory.
  */
 export function savedMemorySearchChoice(
   settings: RuntimeSettingsResponse | undefined,
 ): FirstRunMemorySearchChoice | undefined {
   const config = settings?.memory?.embeddings;
-  if (config?.provider === "off") return "off";
-  const managed = config?.provider === "local" && !config.url && config.model === DEFAULT_MEMORY_EMBEDDING_MODEL_ID;
-  return managed ? "local" : undefined;
+  return config && firstRunMemorySearchChoice(config);
 }
 
 /** Reads the reported first-run switches; `undefined` when the Gateway reported none of them. */
