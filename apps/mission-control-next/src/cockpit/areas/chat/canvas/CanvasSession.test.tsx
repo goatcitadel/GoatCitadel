@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
 import { request } from "@goatcitadel/mission-control-shared/api/client-core";
+import { notifyGatewayAccessChanged } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { CanvasPinnedPanel } from "./CanvasSession";
 import { useSessionCanvas } from "./use-session-canvas";
@@ -30,6 +31,34 @@ describe("Canvas session pins", () => {
       await act(async () => root.render(<Session />));
       expect(request).toHaveBeenCalledWith("/api/v1/canvas/widgets?sessionId=session-a&workspaceId=workspace-a");
       expect(container.querySelector("summary")?.textContent).toBe("Pinned widgets");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("shows none of the earlier widgets after access changes, even if the next read fails", async () => {
+    vi.mocked(request)
+      .mockReset()
+      .mockResolvedValueOnce({
+        htmlEnabled: true,
+        widgets: [{ widgetId: "pinned-a", turnId: "t1", pinned: true, title: "Launch report" }],
+      })
+      .mockRejectedValue(
+        new ApiRequestError("Unavailable", {
+          kind: "http",
+          method: "GET",
+          path: "/api/v1/canvas/widgets",
+          status: 503,
+        }),
+      );
+    const container = globalThis.document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<Session />));
+      expect(container.querySelector("summary")).not.toBeNull();
+      await act(async () => notifyGatewayAccessChanged());
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(container.querySelector("summary")).toBeNull();
     } finally {
       await act(async () => root.unmount());
     }

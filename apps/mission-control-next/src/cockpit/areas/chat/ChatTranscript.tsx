@@ -24,8 +24,7 @@ import { useOptionalStableHandler } from "../../../features/threaded-surface/use
 import { useScrollToBottom } from "@goatcitadel/mission-control-shared/components/chat/useScrollToBottom";
 import { ChatTranscriptNavigation } from "./ChatTranscriptNavigation";
 import { DeferredChatHelpers } from "./DeferredChatLeaves";
-import { DeferredCanvasPinnedPanel, DeferredCanvasTurnWidgets } from "./canvas/DeferredCanvas";
-import { useTranscriptCanvas } from "./canvas/use-transcript-canvas";
+import { useTranscriptCanvas } from "./canvas/DeferredCanvas";
 import "../../../features/threaded-surface/styles/code-highlight.css";
 import "../../styles/chat-display.css";
 
@@ -256,7 +255,7 @@ export function ChatTranscript({
   }, []);
   const offerNewConversation = useOptionalStableHandler(onNewConversation);
   const turnActions = useTurnActions(props, onReviewPlan);
-  const { canvas, addCanvasDraft } = useTranscriptCanvas(props);
+  const { pinnedWidgets, turnWidgets } = useTranscriptCanvas(props);
 
   if (props.historicalWindow || props.historicalWindowLoading || props.historicalWindowError)
     return (
@@ -323,7 +322,7 @@ export function ChatTranscript({
         onNewConversation={offerNewConversation}
         onChooseModel={onChooseModel}
       />
-      <DeferredCanvasTurnWidgets canvas={canvas} turnId={turn.turnId} onDraft={addCanvasDraft} />
+      {turnWidgets(turn.turnId)}
       {renderHelpers(turn)}
     </>
   );
@@ -349,7 +348,7 @@ export function ChatTranscript({
         <span role="status" className="sr-only">
           {announcement}
         </span>
-        <DeferredCanvasPinnedPanel canvas={canvas} onDraft={addCanvasDraft} />
+        {pinnedWidgets}
         <div className="relative flex min-h-0 flex-1 flex-col">
           <ChatTranscriptNavigation
             scroller={scrollElement}

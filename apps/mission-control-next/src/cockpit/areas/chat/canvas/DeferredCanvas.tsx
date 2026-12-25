@@ -1,33 +1,46 @@
-import { lazy, type ComponentProps } from "react";
+import { lazy, useState } from "react";
+import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { DeferredChatLeaf } from "../DeferredChatLeaves";
+import type { SessionCanvas } from "./use-session-canvas";
 
-const CanvasTurnWidgets = lazy(async () => ({
-  default: (await import("./CanvasSession")).CanvasTurnWidgets,
-}));
-const CanvasPinnedPanel = lazy(async () => ({
-  default: (await import("./CanvasSession")).CanvasPinnedPanel,
-}));
+const CockpitCanvasPins = lazy(async () => ({ default: (await import("./CockpitCanvas")).CockpitCanvasPins }));
+const CockpitTurnWidgets = lazy(async () => ({ default: (await import("./CockpitCanvas")).CockpitTurnWidgets }));
 
-/** The Canvas widgets a turn made, below it. A turn without any loads no Canvas code. */
-export function DeferredCanvasTurnWidgets(props: ComponentProps<typeof CanvasTurnWidgets>) {
-  if (!props.canvas.widgets.some((widget) => widget.turnId === props.turnId)) return null;
-  return (
-    <div className="mx-auto w-full max-w-3xl space-y-3 px-3 pb-4 sm:px-6">
-      <DeferredChatLeaf label="Canvas widgets" identity={props.turnId}>
-        <CanvasTurnWidgets {...props} />
-      </DeferredChatLeaf>
-    </div>
-  );
-}
-
-/** Pinned widgets stay above the messages; an open one scrolls in its own space and never hides the conversation. */
-export function DeferredCanvasPinnedPanel(props: ComponentProps<typeof CanvasPinnedPanel>) {
-  if (!props.canvas.widgets.some((widget) => widget.pinned)) return null;
-  return (
-    <div className="mx-auto max-h-1/2 w-full max-w-3xl shrink-0 overflow-y-auto px-3 py-2 sm:px-6">
-      <DeferredChatLeaf label="Pinned widgets" identity={props.canvas.scope} loadingVisible={false}>
-        <CanvasPinnedPanel key={props.canvas.scope} {...props} />
-      </DeferredChatLeaf>
-    </div>
-  );
+/** The open conversation's Canvas widgets. A conversation without any loads no Canvas code. */
+export function useTranscriptCanvas(props: MissionThreadedActiveSessionSurfaceProps) {
+  const [canvas, setCanvas] = useState<SessionCanvas>();
+  const { thread, workspaceId, composerRef } = props;
+  const focusComposer = () => composerRef.current?.focus();
+  // A widget may suggest words for the composer, but never replaces the operator's own and never sends.
+  const offerDraft = (text: string) => {
+    if (props.draft.trim() || props.historicalReadOnly || props.sending) return false;
+    props.onDraftChange(text);
+    focusComposer();
+    return true;
+  };
+  const hasWidgets =
+    thread?.hasCanvasWidgets ||
+    thread?.turns.some((turn) => turn.generatedArtifacts?.some((artifact) => artifact.kind === "canvas"));
+  const identity = JSON.stringify([workspaceId, thread?.sessionId]);
+  return {
+    pinnedWidgets:
+      thread && hasWidgets ? (
+        <DeferredChatLeaf label="Pinned widgets" identity={identity} loadingVisible={false}>
+          <CockpitCanvasPins
+            key={identity}
+            sessionId={thread.sessionId}
+            workspaceId={workspaceId}
+            onCanvas={setCanvas}
+            onDraft={offerDraft}
+            onFocusLost={focusComposer}
+          />
+        </DeferredChatLeaf>
+      ) : null,
+    turnWidgets: (turnId: string) =>
+      canvas?.widgets.some((widget) => widget.turnId === turnId) ? (
+        <DeferredChatLeaf label="Canvas widgets" identity={turnId}>
+          <CockpitTurnWidgets canvas={canvas} turnId={turnId} onDraft={offerDraft} />
+        </DeferredChatLeaf>
+      ) : null,
+  };
 }

@@ -104,6 +104,25 @@ const settle = (check: () => void) =>
     await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
     check();
   });
+const openPins = async () => {
+  await settle(() => expect(container.querySelector("summary")?.textContent).toBe("Pinned widgets"));
+  const pins = container.querySelector<HTMLDetailsElement>("details.canvas-pins")!;
+  await act(async () => {
+    pins.open = true;
+    pins.dispatchEvent(new Event("toggle"));
+  });
+  return pins;
+};
+/** Serves the list as the Gateway would, with each saved pin showing in the next read. */
+const servePins = (...widgets: (typeof report)[]) => {
+  let current = widgets;
+  vi.mocked(request).mockImplementation(async (path, init) => {
+    if (path === LIST) return { widgets: current, htmlEnabled: true };
+    const { pinned } = JSON.parse(String(init?.body)) as { pinned: boolean };
+    current = current.map((widget) => (path.includes(`/${widget.widgetId}/pin?`) ? { ...widget, pinned } : widget));
+    return {};
+  });
+};
 const button = (label: string) =>
   [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === label);
 const findButton = async (label: string) => {
@@ -167,18 +186,75 @@ describe("Canvas widgets in the Cockpit transcript", () => {
   it("offers a pinned widget even when its turn is on another branch", async () => {
     serve({ ...report, turnId: "other-branch", pinned: true });
     await render(surface());
-    await settle(() => expect(container.querySelector("summary")?.textContent).toBe("Pinned widgets"));
+    const pins = await openPins();
+    expect(pins.querySelector('section[aria-label="Launch report"]')?.textContent).toContain(
+      "Three launches are ready.",
+    );
   });
 
-  it("saves a pin from the card", async () => {
-    serve(report);
+  it("saves a pin from the card, shows it, and keeps focus on the button", async () => {
+    servePins(report);
     await render(surface());
     const pin = await findButton("Pin");
+    pin.focus();
     await act(async () => pin.click());
+    await settle(() => expect(pin.textContent).toBe("Unpin"));
+    expect(document.activeElement).toBe(pin);
+    expect(vi.mocked(request).mock.calls.filter(([path]) => path === LIST).length).toBeGreaterThan(1);
     expect(request).toHaveBeenCalledWith(
       "/api/v1/canvas/widgets/report-1/pin?sessionId=session-1&workspaceId=workspace-1",
       { method: "PUT", body: JSON.stringify({ pinned: true }) },
     );
+  });
+
+  it("says when a pin couldn't be saved", async () => {
+    vi.mocked(request).mockImplementation(async (path) => {
+      if (path === LIST) return { widgets: [report], htmlEnabled: true };
+      throw new Error("Unavailable");
+    });
+    await render(surface());
+    const pin = await findButton("Pin");
+    await act(async () => pin.click());
+    await settle(() => expect(container.textContent).toContain("The pin couldn’t be saved."));
+  });
+
+  it("moves focus to the composer when the last pinned widget is unpinned from the panel", async () => {
+    servePins({ ...report, turnId: "other-branch", pinned: true });
+    const props = surface();
+    await render(props);
+    const unpin = (await openPins()).querySelector("button")!;
+    unpin.focus();
+    await act(async () => unpin.click());
+    await settle(() => expect(container.querySelector("details.canvas-pins")).toBeNull());
+    expect(props.composerRef.current?.focus).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps focus in the panel while other widgets stay pinned", async () => {
+    const pinned = { ...report, turnId: "other-branch", pinned: true };
+    servePins(pinned, { ...pinned, widgetId: "report-2", title: "Second report" });
+    const props = surface();
+    await render(props);
+    const pins = await openPins();
+    const unpin = pins.querySelector("button")!;
+    unpin.focus();
+    await act(async () => unpin.click());
+    await settle(() => expect(pins.querySelectorAll("section")).toHaveLength(1));
+    expect(document.activeElement).toBe(pins.querySelector("summary"));
+    expect(props.composerRef.current?.focus).not.toHaveBeenCalled();
+  });
+
+  it("leaves focus alone when the panel goes while the operator is elsewhere", async () => {
+    servePins({ ...report, pinned: true });
+    const props = surface();
+    await render(props);
+    await openPins();
+    const card = [...container.querySelectorAll("section.canvas-card")].find((section) => !section.closest("details"))!;
+    const unpin = card.querySelector("button")!;
+    unpin.focus();
+    await act(async () => unpin.click());
+    await settle(() => expect(container.querySelector("details.canvas-pins")).toBeNull());
+    expect(document.activeElement).toBe(unpin);
+    expect(props.composerRef.current?.focus).not.toHaveBeenCalled();
   });
 
   it("puts a widget's prompt in the empty composer and focuses it, without sending", async () => {
