@@ -111,7 +111,11 @@ describe("background helpers over the real Gateway", { timeout: 180_000 }, () =>
     await fs.rm(root, { recursive: true, force: true });
   });
 
-  async function call_<T>(method: "GET" | "POST", url: string, payload?: Record<string, unknown>): Promise<T> {
+  async function call_<T>(
+    method: "GET" | "POST" | "DELETE",
+    url: string,
+    payload?: Record<string, unknown>,
+  ): Promise<T> {
     const response = await app!.inject({ method, url, headers: headers(), ...(payload ? { payload } : {}) });
     expect(response.statusCode, response.body.slice(0, 2_000)).toBeLessThan(300);
     return (response.headers["content-type"]?.toString().includes("json") ? response.json() : undefined) as T;
@@ -255,6 +259,32 @@ describe("background helpers over the real Gateway", { timeout: 180_000 }, () =>
     expect(await notices(url)).toEqual([]);
     await send(url, "START_HELPERS again");
     expect((await helpers(url)).group?.invocationId).not.toBe(group!.invocationId);
+  });
+
+  it("stops the helpers of a deleted chat", async () => {
+    const url = await newChat();
+    await send(url, "START_HELPERS please");
+    const { group } = await helpers(url);
+    const runIds = await vi.waitFor(async () => {
+      const ids = (await helpers(url)).group!.helpers.map((helper) => helper.runId);
+      expect(ids.filter(Boolean)).toHaveLength(2);
+      return ids;
+    });
+    expect(group!.helpers).toHaveLength(2);
+    const { items } = await call_<{ items: Array<{ sessionId: string; revision: number }> }>(
+      "GET",
+      "/api/v1/chat/sessions?workspaceId=default&limit=100",
+    );
+    const { revision } = items.find((session) => url.endsWith(session.sessionId))!;
+    await call_("DELETE", `${url}?mode=hard&expectedRevision=${revision}`);
+    await vi.waitFor(
+      async () => {
+        for (const runId of runIds) {
+          expect(await call_("GET", `/api/v1/durable/runs/${runId}`)).toMatchObject({ status: "cancelled" });
+        }
+      },
+      { timeout: 30_000, interval: 200 },
+    );
   });
 
   it("stops all helpers and says so", async () => {

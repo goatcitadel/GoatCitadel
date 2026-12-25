@@ -14,6 +14,7 @@ import {
 } from "./chat-fanout-admission-authority.js";
 import {
   canonicalJsonString,
+  ConflictError,
   isDurableRunTerminal,
   readDurableChatTurnExecutionPayloadAuthority,
   type DurableRunRecord,
@@ -153,6 +154,13 @@ export class ChatFanoutLedger {
   }
   public async readSteps(delegationRunId: string) {
     return await this.storage.chatDelegationSteps.listByRun(delegationRunId);
+  }
+  /** The helper runs of a group, from links that outlive its chat: deleting a chat removes the steps. */
+  public async readLinkedRunIds(invocation: ChatFanoutInvocationRecord): Promise<string[]> {
+    const watchers = await this.storage.durableChildWatchers.listByParent(invocation.parentRunId, 500);
+    return watchers
+      .filter((watcher) => watcher.metadata?.delegationRunId === invocation.delegationRunId)
+      .map((watcher) => watcher.childRunId);
   }
   public async readRun(runId: string) {
     return await this.storage.durableRuns.getRun(runId);
@@ -527,6 +535,10 @@ export class ChatDurableFanoutService {
     if (invocation.background) {
       // The last stopped helper, or the sweep, can settle the group first; it has ended either way.
       const current = await this.ledger.readInvocation(invocationId);
+      if (cancellation.unresolved && !isTerminal(current.status)) {
+        // A group that has ended can't be stopped again, so it stays active while a helper still works.
+        throw new BackgroundHelpersStillRunningError(cancellation.unresolved);
+      }
       const ended = isTerminal(current.status)
         ? current
         : await this.ledger.transitionInvocation(invocationId, {
@@ -567,7 +579,18 @@ export class ChatDurableFanoutService {
   /** Revocation is an authority loss, so every nonterminal aggregate using it is stopped durably. */
   public async cancelForGrant(grantId: string, reason = "grant_revoked"): Promise<ChatFanoutInvocationRecord[]> {
     const active = (await this.ledger.listActiveInvocations()).filter((invocation) => invocation.grantId === grantId);
-    return await Promise.all(active.map(async (invocation) => await this.cancel(invocation.invocationId, reason)));
+    return await Promise.all(
+      active.map(async (invocation) => {
+        try {
+          return await this.cancel(invocation.invocationId, reason);
+        } catch (error) {
+          if (!(error instanceof BackgroundHelpersStillRunningError)) throw error;
+          // The grant is gone, so what still works loses its authority; the revocation itself stands.
+          log.warn("background helpers were not stopped yet", { invocationId: invocation.invocationId, reason });
+          return await this.ledger.readInvocation(invocation.invocationId);
+        }
+      }),
+    );
   }
 
   /**
@@ -816,21 +839,54 @@ export class ChatDurableFanoutService {
   ): Promise<{ requested: number; unresolved: number }> {
     if (!invocation.delegationRunId || !this.host.cancelDurableChatRun) return { requested: 0, unresolved: 0 };
     const steps = await this.ledger.readSteps(invocation.delegationRunId);
-    const active = steps.filter(
-      (step) => (step.status === "pending" || step.status === "running") && Boolean(step.durableRunId?.trim()),
-    );
-    const outcomes = await Promise.allSettled(
-      active.map(async (step) => await this.cancelChild(step.durableRunId!, reason)),
-    );
-    return {
-      requested: active.length,
-      unresolved: outcomes.filter((outcome) => outcome.status === "rejected").length,
-    };
+    const active =
+      steps.length || !invocation.background
+        ? steps
+            .filter((step) => step.status === "pending" || step.status === "running")
+            .flatMap((step) => step.durableRunId?.trim() || [])
+        : await this.listLinkedActiveRunIds(invocation);
+    const outcomes = await Promise.all(active.map(async (runId) => await this.stopChild(runId, reason)));
+    return { requested: active.length, unresolved: outcomes.filter((stopped) => !stopped).length };
+  }
+
+  private async listLinkedActiveRunIds(invocation: ChatFanoutInvocationRecord): Promise<string[]> {
+    const runIds = await this.ledger.readLinkedRunIds(invocation);
+    const ended = await Promise.all(runIds.map(async (runId) => await this.hasEnded(runId)));
+    return runIds.filter((_, index) => !ended[index]);
+  }
+
+  private async hasEnded(runId: string): Promise<boolean> {
+    return isDurableRunTerminal((await this.ledger.readRun(runId)).status);
+  }
+
+  /** Whether the run no longer works: a run that ended by itself in the meantime refuses to be cancelled. */
+  private async stopChild(runId: string, reason: string): Promise<boolean> {
+    try {
+      await this.cancelChild(runId, reason);
+      return true;
+    } catch (error) {
+      log.warn("fan-out child was not cancelled", {
+        runId,
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return await this.hasEnded(runId).catch(() => false);
+    }
   }
 
   private async projectResult(invocation: ChatFanoutInvocationRecord): Promise<Record<string, unknown>> {
     const steps = invocation.delegationRunId ? await this.ledger.readSteps(invocation.delegationRunId) : [];
     return projectCanonicalResult(invocation, steps);
+  }
+}
+
+class BackgroundHelpersStillRunningError extends ConflictError {
+  public constructor(count: number) {
+    super({
+      message:
+        count === 1
+          ? "One helper could not be stopped yet. Try again."
+          : `${count} helpers could not be stopped yet. Try again.`,
+    });
   }
 }
 

@@ -703,6 +703,43 @@ describe("background helpers", () => {
     expect(g.onBackgroundEnded).toHaveBeenCalledOnce();
   });
 
+  it("keeps a group running that could not be stopped, so the stop can be tried again", async () => {
+    const f = await started();
+    const id = f.invocation.invocationId;
+    const stopChild = vi.fn().mockRejectedValueOnce(new Error("storage busy"));
+    f.host.cancelDurableChatRun = stopChild;
+    await expect(f.service.cancel(id)).rejects.toThrow("One helper could not be stopped yet");
+    expect(f.invocations.get(id)!.status).toBe(f.invocation.status);
+    expect(f.onBackgroundEnded).not.toHaveBeenCalled();
+    await expect(f.service.cancel(id)).resolves.toMatchObject({ status: "cancelled" });
+    expect(f.onBackgroundEnded).toHaveBeenCalledOnce();
+  });
+
+  it("lets a grant be revoked although a helper could not be stopped yet", async () => {
+    const f = await started();
+    f.host.cancelDurableChatRun = vi.fn().mockRejectedValueOnce(new Error("storage busy"));
+    await expect(f.service.cancelForGrant(f.invocation.grantId!)).resolves.toMatchObject([
+      { status: f.invocation.status },
+    ]);
+  });
+
+  it("finds the helpers of a deleted chat, and only those of this group", async () => {
+    const f = await started();
+    const { invocationId, parentRunId, delegationRunId } = f.invocation;
+    f.host.storage.chatDelegationSteps = { listByRun: vi.fn(async () => []) } as never;
+    const listByParent = vi.fn(async () => [
+      { childRunId: "child-a", metadata: { delegationRunId } },
+      { childRunId: "child-other", metadata: { delegationRunId: "another-group" } },
+    ]);
+    f.host.storage.durableChildWatchers = { listByParent } as never;
+    f.host.storage.durableRuns.getRun = vi.fn(async () => ({ status: "running" })) as never;
+    const stopChild = vi.fn(async () => ({}));
+    f.host.cancelDurableChatRun = stopChild;
+    await new ChatDurableFanoutService(f.host).cancel(invocationId, "chat_or_turn_removed");
+    expect(listByParent).toHaveBeenCalledWith(parentRunId, expect.any(Number));
+    expect(stopChild).toHaveBeenCalledExactlyOnceWith("child-a", "fanout:chat_or_turn_removed");
+  });
+
   it("hands ended helpers over for posting and wakes no turn", async () => {
     const f = await started();
     await f.service.cancel(f.invocation.invocationId, "operator_stop");
