@@ -143,6 +143,33 @@ test("verification cleanup observes a signalled child and flushes both diagnosti
   }
 });
 
+test("a restarted process keeps the logs of the one it replaced", async () => {
+  const artifactRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-runtime-"));
+  const start = async (name, output) => {
+    // A new context object for each start: lanes may pass a copy.
+    const handle = await startProcess({ artifactRoot }, name, [
+      process.execPath,
+      "-e",
+      `process.stdout.write("${output}"); process.stderr.write("${output} error")`,
+    ]);
+    await handle.logsFlushed;
+    return handle;
+  };
+  try {
+    const first = await start("gateway", "first");
+    const second = await start("gateway", "second");
+    const other = await start("ui", "other");
+    const names = [first, second, other].map((handle) => path.basename(handle.stdoutPath));
+    assert.deepEqual(names, ["gateway.stdout.log", "gateway-2.stdout.log", "ui.stdout.log"]);
+    assert.equal(await fs.readFile(first.stdoutPath, "utf8"), "first");
+    assert.equal(await fs.readFile(first.stderrPath, "utf8"), "first error");
+    assert.equal(await fs.readFile(second.stdoutPath, "utf8"), "second");
+    assert.equal(await fs.readFile(second.stderrPath, "utf8"), "second error");
+  } finally {
+    await fs.rm(artifactRoot, { recursive: true, force: true });
+  }
+});
+
 test("verification diagnostics keep draining the child when one log cannot be opened", async () => {
   const artifactRoot = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-runtime-"));
   await fs.mkdir(path.join(artifactRoot, "diagnostics", "fixture.stdout.log"), { recursive: true });

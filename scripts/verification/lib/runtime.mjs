@@ -233,11 +233,22 @@ export async function waitForHttp(url, label, timeoutMs = 180000, handle = null)
   );
 }
 
+const processStartCounts = new Map();
+
+/** Numbers later starts of one process in a run, so a restart keeps the log of the process it replaced. */
+function nextProcessLogName(diagnosticsDir, name) {
+  const key = path.join(diagnosticsDir, name);
+  const count = (processStartCounts.get(key) ?? 0) + 1;
+  processStartCounts.set(key, count);
+  return count === 1 ? name : `${name}-${count}`;
+}
+
 export async function startProcess(context, name, commandArgs, extraEnv, options = {}) {
   const [command, ...args] = commandArgs;
   const diagnosticsDir = path.join(context.artifactRoot, "diagnostics");
-  const stdoutPath = path.join(diagnosticsDir, `${name}.stdout.log`);
-  const stderrPath = path.join(diagnosticsDir, `${name}.stderr.log`);
+  const logName = nextProcessLogName(diagnosticsDir, name);
+  const stdoutPath = path.join(diagnosticsDir, `${logName}.stdout.log`);
+  const stderrPath = path.join(diagnosticsDir, `${logName}.stderr.log`);
   // Attempt both log files independently even if the directory could not be created.
   await fs.mkdir(diagnosticsDir, { recursive: true }).catch(() => undefined);
   const child = spawnVerificationProcess(command, args, {

@@ -124,7 +124,7 @@
     "verify:engineering-learnings": "pnpm --filter @goatcitadel/gateway exec vitest run src/services/engineering-learning-service.test.ts src/services/delegated-work-result-service.test.ts src/services/structured-review-v2.test.ts",
     "verify:orchestration:perf": "node scripts/verification/run.mjs orchestration-performance",
     "verify:orchestration:perf:raw": "corepack pnpm --filter @goatcitadel/gateway exec tsx src/orchestration/performance-gates-cli.ts",
-    "verify:auth:matrix": "node --test scripts/verification/lib/sse-probe.test.mjs && node scripts/verification/run.mjs auth-matrix",
+    "verify:auth:matrix": "node --test scripts/verification/lib/sse-probe.test.mjs scripts/verification/lib/runtime.test.mjs && node scripts/verification/run.mjs auth-matrix",
     "verify:ui:parity": "node scripts/verification/run.mjs ui-parity",
     "verify:memory:truth": "node scripts/verification/run.mjs memory-truth",
     "verify:permissions:revisions": "node scripts/verification/run.mjs permission-profile-revisions",
