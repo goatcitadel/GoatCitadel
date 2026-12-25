@@ -10,6 +10,7 @@ import { formatOpsSavedBoardsWidgetLabel } from "../../../features/native-routes
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { queryKeys } from "../../data/query-keys";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
+import { cockpitHref } from "../../app/cockpit-history";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { SavedBoardGrid } from "./SavedBoardGrid";
@@ -165,7 +166,7 @@ function BoardIndex({
                   ))}
                 </ul>
                 <a
-                  href={`/system/dashboards/${encodeURIComponent(board.boardId)}`}
+                  href={cockpitHref(`/system/dashboards/${encodeURIComponent(board.boardId)}`) ?? undefined}
                   onClick={(event) => {
                     if (isModifiedClick(event)) return;
                     event.preventDefault();
@@ -274,7 +275,7 @@ function BoardDetail({
         ) : null}
       </AreaHeader>
       <a
-        href="/system/dashboards"
+        href={cockpitHref("/system/dashboards") ?? undefined}
         onClick={(event) => {
           if (isModifiedClick(event)) return;
           event.preventDefault();
@@ -341,7 +342,7 @@ function BoardReadRecovery({
   if (description.category === "authentication" || description.category === "permission")
     return (
       <a
-        href="/settings/access#device-access"
+        href={cockpitHref("/settings/access#device-access") ?? undefined}
         className="text-sm text-accent hover:underline"
         onClick={(event) => {
           if (isModifiedClick(event)) return;
