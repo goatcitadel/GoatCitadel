@@ -1,6 +1,7 @@
 import { forwardRef, type ReactNode } from "react";
 import { ArrowLeft, Info } from "lucide-react";
 import { ScopeLine } from "../app/scope-line";
+import { cockpitHref } from "../app/cockpit-history";
 import { cn } from "../lib/cn";
 import { isModifiedClick } from "../lib/modified-click";
 import type { AreaHeaderProps, AreaTabsValue } from "./AreaHeader";
@@ -92,7 +93,7 @@ function BackArrow({
 }: Pick<AreaTabsValue, "navigate"> & { parent: { label: string; href: string } }) {
   return (
     <a
-      href={parent.href}
+      href={cockpitHref(parent.href) ?? parent.href}
       aria-label={`Back to ${parent.label}`}
       onClick={(event) => {
         if (isModifiedClick(event)) return;

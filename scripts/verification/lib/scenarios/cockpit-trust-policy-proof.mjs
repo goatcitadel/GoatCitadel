@@ -2,14 +2,22 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 
+const trustSettingsHref = "/settings/safety?shell=cockpit#trust-policy";
+
 export async function assertTrustProofOwnerLink(dialog, capability) {
   const destination = ({ "capabilities.catalog": ["Open Library / Suggested skills and tools", "/library/shared?shell=cockpit#trust-policy"],
     "skills.lifecycle": ["Open Capabilities / Skills", "/capabilities/skills?shell=cockpit"] })[capability.source];
   assert.ok(destination, "Unknown Trust record owner source");
   const [label, href] = destination;
+  const expected = new URL(href, "http://cockpit.invalid");
+  expected.hash ||= new URL(trustSettingsHref, expected.origin).hash;
   const ownerLink = dialog.getByRole("link", { name: label, exact: true });
   assert.equal(await ownerLink.count(), 1, "Expected one exact selected-record owner link");
-  assert.equal(await ownerLink.getAttribute("href"), href, "Trust owner link left its exact native destination");
+  assert.equal(
+    await ownerLink.getAttribute("href"),
+    expected.pathname + expected.search + expected.hash,
+    "Trust owner link left its exact native destination",
+  );
 }
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -17,13 +25,16 @@ const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function selectTrustProofCapability(snapshot) {
   assert.equal(snapshot.readOnly, true);
   assert.equal(snapshot.mutationSemantics, "none");
-  const candidates = snapshot.capabilities.callable.length
-    ? snapshot.capabilities.callable
-    : snapshot.capabilities.inspectable;
-  const item = candidates.find((candidate) => {
+  const capabilitiesById = new Map(
+    [...snapshot.capabilities.inspectable, ...snapshot.capabilities.callable].map((item) => [item.capabilityId, item]),
+  );
+  const candidates = [...capabilitiesById.values()];
+  const callableIds = new Set(snapshot.capabilities.callable.map((item) => item.capabilityId));
+  const unique = candidates.filter((candidate) => {
     const label = candidate.title ?? candidate.capabilityId;
     return label && candidates.filter((other) => (other.title ?? other.capabilityId) === label).length === 1;
   });
+  const item = unique.find((candidate) => callableIds.has(candidate.capabilityId)) ?? unique[0];
   assert.ok(item, "The live snapshot must provide a uniquely named capability to inspect.");
   return item;
 }
@@ -70,7 +81,7 @@ export async function runCockpitTrustPolicyProof({ context, browser, stack, cita
             response.request().method() === "GET" &&
             new URL(response.url()).pathname === "/api/v1/trust/policy-snapshot";
           const firstRead = page.waitForResponse(isSnapshot);
-          await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/safety?shell=cockpit#trust-policy"), {
+          await page.goto(buildVerificationUiUrl(stack.uiUrl, trustSettingsHref), {
             waitUntil: "domcontentloaded",
           });
           await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
