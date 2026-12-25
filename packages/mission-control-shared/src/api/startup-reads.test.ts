@@ -316,6 +316,20 @@ it("coalesces promise-scheduled metadata reads within the same browser task", as
   expect(await responses[1]!.json()).toEqual({ owner: "agents" });
 });
 
+it("sends the open conversation's size with the other startup reads, but never the request to shorten it", async () => {
+  const fetch = vi.fn().mockResolvedValue(json({ items: [result({ usage: null }), result({ revision: 2 })] }));
+  vi.stubGlobal("fetch", fetch);
+  beginStartupReadWindow(scope);
+  const session = scope.installation + "/api/v1/chat/sessions/s1";
+  const size = fetchStartupRead(session + "/context-usage", { ...init(), cache: "no-store" }, scope, () => true);
+  const settings = fetchStartupRead(scope.installation + "/api/v1/settings", init(), scope, () => true);
+  expect(await (await size).json()).toEqual({ usage: null });
+  await settings;
+  expect(fetch).toHaveBeenCalledOnce();
+  await fetchStartupRead(session + "/compact", { ...init(), method: "POST" }, scope, () => true);
+  expect(new URL(fetch.mock.calls[1]![0]).pathname).toBe("/api/v1/chat/sessions/s1/compact");
+});
+
 it("coalesces a no-store workspace Messaging read with startup reads and preserves unread counts", async () => {
   const overview = {
     workspaceId: "workspace-a",

@@ -355,6 +355,28 @@ describe("RuntimeConfigurationChangePlanAdapter", () => {
     expect(outcome.result?.summary).toBe(`Automatic background budget is ${display} per UTC day.`);
   });
 
+  it.each([
+    [null, 10, "from no limit to $10.00", "Daily spending limit is $10.00."],
+    [10, 0, "from $10.00 to $0.00", "Daily spending limit is $0.00."],
+    [10, null, "from $10.00 to no limit", "There is no daily spending limit."],
+  ])("changes the daily spending limit from %s to %s", async (before, limitUsd, change, completed) => {
+    const updateSettings = vi.fn(async () => settings({ revision: 8, dailyUsdLimit: limitUsd }));
+    const adapter = new RuntimeConfigurationChangePlanAdapter({
+      ...authCredentialDeps,
+      getSettings: async () => settings({ dailyUsdLimit: before }),
+      updateSettings,
+    });
+    const request = {
+      kind: "runtime_configuration",
+      change: { operation: "daily_spending_limit", limitUsd },
+    } as const;
+    const prepared = await adapter.prepare(context, request);
+    expect(prepared.summary).toBe(`Change the daily spending limit ${change}.`);
+    const outcome = await adapter.apply(context, { request, target: prepared.target } as ChangePlanRecord);
+    expect(updateSettings).toHaveBeenCalledWith({ expectedRevision: 7, dailyUsdLimit: limitUsd });
+    expect(outcome.result?.summary).toBe(completed);
+  });
+
   it("maps only registered typed operations to the settings owner", async () => {
     const updateSettings = vi.fn(async (input) => settings({ revision: 8, budgetMode: input.budgetMode }));
     const adapter = new RuntimeConfigurationChangePlanAdapter({
@@ -1114,6 +1136,59 @@ describe("RuntimeConfigurationChangePlanAdapter - memory search embeddings", () 
       adapter.prepare({ ...context, origin: { ...context.origin, surface: "chat" } }, request({ provider: "local" })),
     ).rejects.toThrow(/only from Settings/);
     await expect(adapter.prepare(context, request({ provider: "local" }))).resolves.toMatchObject({ risk: "caution" });
+  });
+
+  describe("with first run's features", () => {
+    const local = { provider: "local", model: "nomic-embed-text-v1.5-q8_0" };
+    const combined = (memorySearch: "local" | "off") =>
+      ({
+        kind: "runtime_configuration",
+        change: { operation: "feature_flags", flags: { voiceTalkLoopV1Enabled: false }, memorySearch },
+      }) as const;
+
+    it("saves the features and the memory choice together, and names the download", async () => {
+      const { adapter, updateSettings } = embeddingsAdapter([]);
+      const prepared = await adapter.prepare(context, combined("local"));
+      expect(prepared.title).toBe("Change 2 features");
+      expect(prepared.summary).toContain("Find memories by meaning: on");
+      expect(prepared.impact).toMatch(/146 MB/);
+      expect(prepared.impact).toMatch(/stays on this computer/);
+      expect(prepared.risk).toBe("caution");
+      await adapter.apply(context, { request: combined("local"), target: prepared.target } as ChangePlanRecord);
+      expect(updateSettings).toHaveBeenCalledExactlyOnceWith({
+        expectedRevision: 7,
+        features: { voiceTalkLoopV1Enabled: false },
+        memory: { embeddings: local },
+      });
+      expect((await adapter.prepare(context, combined("off"))).summary).toContain("Find memories by meaning: off");
+    });
+
+    it("counts as done only when both were saved", async () => {
+      const verify = async (features: Record<string, boolean>, embeddings: Record<string, unknown>) => {
+        const current = settings({ revision: 8, features, memory: { embeddings } });
+        const adapter = new RuntimeConfigurationChangePlanAdapter({
+          ...authCredentialDeps,
+          getSettings: async () => current,
+          updateSettings: vi.fn(),
+        });
+        const target = { ownerId: "runtime_settings", resourceId: "feature_flags", expectedRevision: 7 };
+        return (await adapter.verify(context, { request: combined("local"), target } as ChangePlanRecord)).status;
+      };
+      expect(await verify({ voiceTalkLoopV1Enabled: false }, local)).toBe("completed");
+      expect(await verify({ voiceTalkLoopV1Enabled: false }, { provider: "off" })).not.toBe("completed");
+      expect(await verify({ voiceTalkLoopV1Enabled: true }, local)).not.toBe("completed");
+    });
+
+    it("is refused from Chat, where features alone are allowed", async () => {
+      const { adapter } = embeddingsAdapter([]);
+      const chat = { ...context, origin: { ...context.origin, surface: "chat" as const } };
+      await expect(adapter.prepare(chat, combined("local"))).rejects.toThrow(/only from Settings/);
+      await expect(adapter.prepare(chat, combined("off"))).rejects.toThrow(/only from Settings/);
+      const featuresOnly = { operation: "feature_flags", flags: { voiceTalkLoopV1Enabled: false } } as const;
+      await expect(
+        adapter.prepare(chat, { kind: "runtime_configuration", change: featuresOnly }),
+      ).resolves.toMatchObject({ risk: "caution" });
+    });
   });
 
   it("model change.request cannot select remote embeddings", async () => {

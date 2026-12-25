@@ -187,6 +187,12 @@ describe("summarizeTurnToolRuns", () => {
     );
   });
 
+  it("reads background output as output, never as a page", () => {
+    const checks = [run("shell.background_output", { pid: 1 }), run("shell.background_output", { pid: 2 })];
+    expect(summarizeTurnToolRuns([checks[0]!], false)).toBe("Read 1 command output");
+    expect(summarizeTurnToolRuns(checks, false)).toBe("Read 2 command outputs");
+  });
+
   it("reads a tool lookup as a looked-up tool, never as a page", () => {
     expect(summarizeTurnToolRuns([run("capabilities.describe", { toolId: "session.history" })], false)).toBe(
       "Looked up session.history",

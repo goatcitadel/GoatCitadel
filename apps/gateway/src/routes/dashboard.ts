@@ -132,6 +132,7 @@ export const updateSettingsSchema = z.object({
   deploymentProfile: z.enum(["local_dev", "trusted_local", "remote_hardened"]).optional(),
   toolApprovalMode: z.enum(["approve_all", "approve_risky", "bypass"]).optional(),
   defaultToolProfile: z.never().optional(),
+  dailyUsdLimit: z.number().nonnegative().nullable().optional(),
   automaticBackgroundUsdCap: z.number().nonnegative().optional(),
   budgetMode: z.enum(["saver", "balanced", "power"]).optional(),
   readAccessMode: z.enum(["roots_only", "approval_required", "full_disk"]).optional(),

@@ -1,4 +1,16 @@
+import {
+  CHAT_COMPACTION_RECENT_TURN_LIMIT,
+  CHAT_COMPACTION_WINDOW_SIZE,
+  buildBranchTurnRecords,
+  collectCompactableTurnIds,
+  hasRichMessageContent,
+  hashBranchTurnSource,
+  selectCompatibleCompactionState,
+  serializeSummarySource,
+} from "./chat-compaction-branch.js";
+import { COMPACTION_REQUEST_DIMENSION_HASH } from "./chat-compaction-request.js";
 import { resolveCompactionThresholds } from "./chat-compaction-thresholds.js";
+import { normalizeMessagePart } from "./chat-message-part.js";
 import { resolveExactFirstProviderUsage, buildLegacyCompactionDimension } from "./chat-compaction-provider-evidence.js";
 import { createHash } from "node:crypto";
 import {
@@ -9,7 +21,6 @@ import {
   type ChatCompletionRequest,
   type ChatCompactionAttemptDisposition,
   type ChatCompactionBreakerRecord,
-  type ChatCompactionStateRecord,
   type ChatInputPart,
   type ChatMessageRecord,
   type TranscriptEvent,
@@ -28,13 +39,7 @@ import type { ChatTurnSessionState } from "./chat-turn-prep-service.js";
 
 type ChatSystemInstructionContent = ChatCompletionRequest["messages"][number]["content"];
 
-const CHAT_COMPACTION_RECENT_TURN_LIMIT = 6;
-const CHAT_COMPACTION_WINDOW_SIZE = 8;
 const CHAT_COMPACTION_MIN_GROWTH_TOKENS = 600;
-// Keep the durable boundary within the storage contract. Once a session grows
-// beyond this prefix, the remaining turns stay verbatim instead of risking an
-// oversized state write or silently dropping context.
-const CHAT_COMPACTION_MAX_BOUNDARY_TURNS = 512;
 
 export interface ChatCompactionDimension {
   dimensionHash: string;
@@ -186,43 +191,7 @@ export async function buildLlmMessagesFromBranchPath(
   state?: ChatTurnSessionState,
 ): Promise<ChatCompletionRequest["messages"]> {
   const sessionState = state ?? (await deps.loadChatTurnSessionState(sessionId));
-  const orderedMessages: ChatMessageRecord[] = [];
-  const turnRecordsById = new Map<string, ChatMessageRecord[]>();
-  // Only explicit turn links may cross into later history. Older unlinked
-  // steers cannot be safely assigned to a branch by timestamp.
-  const steers = new Map<string, ChatMessageRecord[]>();
-  for (const message of sessionState.messagesById.values()) {
-    if (!message.steered || message.role !== "user" || message.sessionId !== sessionId) continue;
-    const owner = /^steer:(.+):[a-f0-9-]{36}$/.exec(message.messageId)?.[1];
-    if (!owner) continue;
-    const records = steers.get(owner) ?? [];
-    records.push(message);
-    steers.set(owner, records);
-  }
-  for (const turnId of pathTurnIds) {
-    const trace = sessionState.tracesById.get(turnId);
-    if (!trace) {
-      continue;
-    }
-    const userMessage = sessionState.messagesById.get(trace.userMessageId);
-    const turnRecords: ChatMessageRecord[] = [];
-    if (userMessage) {
-      orderedMessages.push(userMessage);
-      turnRecords.push(userMessage);
-    }
-    for (const steer of (steers.get(turnId) ?? []).sort((a, b) => a.timestamp.localeCompare(b.timestamp))) {
-      orderedMessages.push(steer);
-      turnRecords.push(steer);
-    }
-    if (trace.assistantMessageId) {
-      const assistantMessage = sessionState.messagesById.get(trace.assistantMessageId);
-      if (assistantMessage) {
-        orderedMessages.push(assistantMessage);
-        turnRecords.push(assistantMessage);
-      }
-    }
-    turnRecordsById.set(turnId, turnRecords);
-  }
+  const { orderedMessages, turnRecordsById } = buildBranchTurnRecords(sessionState, sessionId, pathTurnIds);
   if (currentUserMessage) {
     orderedMessages.push(currentUserMessage);
   }
@@ -439,23 +408,13 @@ async function compactBranchMappedMessages(
     return input.mapped;
   }
 
-  const recentTurnIds = input.branchTurnIds.slice(-CHAT_COMPACTION_RECENT_TURN_LIMIT);
-  const olderTurnIds = input.branchTurnIds.slice(0, Math.max(0, input.branchTurnIds.length - recentTurnIds.length));
   const grouped = input.turnRecordsById ?? buildBranchRecordGroups(input.branchTurnIds, input.records).turnMessagesById;
   const protectedTurnIds = new Set(input.protectedTurnIds ?? []);
-  const safePrefixTurnIds = collectSafeCompleteSummaryTurnIds(olderTurnIds, grouped);
-  // A summary boundary is always an exact *contiguous prefix* of the branch.
-  // Filtering an active parent out of a later window would make the resulting
-  // list non-contiguous, then the render path could hide that protected turn
-  // while calculating a count-based prefix. Stop before it instead.
-  const firstProtectedIndex = safePrefixTurnIds.findIndex((turnId) => protectedTurnIds.has(turnId));
-  const compactablePrefixTurnIds =
-    firstProtectedIndex >= 0 ? safePrefixTurnIds.slice(0, firstProtectedIndex) : safePrefixTurnIds;
-  const compactableBoundaryLength =
-    Math.floor(
-      Math.min(compactablePrefixTurnIds.length, CHAT_COMPACTION_MAX_BOUNDARY_TURNS) / CHAT_COMPACTION_WINDOW_SIZE,
-    ) * CHAT_COMPACTION_WINDOW_SIZE;
-  const safeCompleteOlderTurnIds = compactablePrefixTurnIds.slice(0, compactableBoundaryLength);
+  const safeCompleteOlderTurnIds = collectCompactableTurnIds(
+    input.branchTurnIds,
+    grouped,
+    input.protectedTurnIds ?? [],
+  );
   if (safeCompleteOlderTurnIds.length === 0) {
     return input.mapped;
   }
@@ -494,6 +453,15 @@ async function compactBranchMappedMessages(
   const compatibleState = selectedCompatibleState?.boundaryTurnIds.some((turnId) => protectedTurnIds.has(turnId))
     ? undefined
     : selectedCompatibleState;
+  // What the operator last asked to compact on this branch, whichever model or tools answered then.
+  const compactionRequest = supportsState
+    ? selectCompatibleCompactionState(
+        await summaryRepo.listCompactionStates(input.sessionId, COMPACTION_REQUEST_DIMENSION_HASH),
+        input.branchTurnIds,
+        grouped,
+      )
+    : undefined;
+  const requestedTurnCount = compactionRequest?.boundaryTurnIds.length ?? 0;
   let breaker: ChatCompactionBreakerRecord | undefined;
   try {
     breaker = supportsBreaker
@@ -597,8 +565,19 @@ async function compactBranchMappedMessages(
         observedInputTokens >= triggerTokens &&
         observedInputTokens - activeState.baselineInputTokens >= CHAT_COMPACTION_MIN_GROWTH_TOKENS)),
   );
-  const targetBoundaryTurnIds =
-    canCreateInitialBoundary || canExtendBoundary ? safeCompleteOlderTurnIds : (activeState?.boundaryTurnIds ?? []);
+  const automaticAttempt = canCreateInitialBoundary || canExtendBoundary;
+  // A request waits for a tripped breaker's governed recovery like any other attempt. It is not an experiment the
+  // breaker should judge, so it leaves no attempt or no-progress record behind. For the same reason it need not wait
+  // for the usage that judges the last automatic attempt, which some providers never report.
+  const operatorAttempt =
+    !automaticAttempt &&
+    (breakerAllowsAttempt || breaker?.status === "awaiting_evidence") &&
+    Math.min(requestedTurnCount, safeCompleteOlderTurnIds.length) > existingBoundaryCount;
+  const targetBoundaryTurnIds = automaticAttempt
+    ? safeCompleteOlderTurnIds
+    : operatorAttempt
+      ? safeCompleteOlderTurnIds.slice(0, requestedTurnCount)
+      : (activeState?.boundaryTurnIds ?? []);
   if (targetBoundaryTurnIds.length === 0) {
     return input.mapped;
   }
@@ -642,8 +621,8 @@ async function compactBranchMappedMessages(
     }
   }
   const completedBoundaryTurnIds = targetBoundaryTurnIds.slice(0, completedBoundaryCount);
-  const attemptedNewBoundary = canCreateInitialBoundary || canExtendBoundary;
-  if (supportsBreaker && attemptedNewBoundary && completedBoundaryCount === existingBoundaryCount) {
+  const attemptedNewBoundary = automaticAttempt || operatorAttempt;
+  if (supportsBreaker && automaticAttempt && completedBoundaryCount === existingBoundaryCount) {
     const attemptedSourceHash = hashBranchTurnSource(targetBoundaryTurnIds, grouped);
     const attemptId = buildChatCompactionAttemptId({
       ...breakerIdentity,
@@ -696,7 +675,7 @@ async function compactBranchMappedMessages(
       disposition,
     });
     try {
-      if (supportsBreaker) {
+      if (supportsBreaker && automaticAttempt) {
         const committed = await summaryRepo.commitCompactionBoundary({
           state: nextState,
           attemptId,
@@ -715,7 +694,7 @@ async function compactBranchMappedMessages(
       // If the same breaker revision is still current, the eligible attempt
       // genuinely failed to commit and receives one idempotent no-progress
       // strike. Revision drift belongs to another writer and is not charged.
-      if (!supportsBreaker) {
+      if (!supportsBreaker || !automaticAttempt) {
         return input.mapped;
       }
       try {
@@ -762,6 +741,17 @@ async function compactBranchMappedMessages(
   }
 
   const renderedBoundaryCount = activeState?.boundaryTurnIds.length ?? completedBoundaryCount;
+  // A request that shortened nothing new stays armed, so the operator is offered it again. One that shortened only as
+  // much as fits is done.
+  const requestApplied =
+    renderedBoundaryCount >= requestedTurnCount || (operatorAttempt && renderedBoundaryCount > existingBoundaryCount);
+  if (compactionRequest?.armed && requestApplied) {
+    try {
+      await summaryRepo.upsertCompactionState({ ...compactionRequest, armed: false });
+    } catch {
+      // The request only stays offered in the meter; this message is already shortened and must still go out.
+    }
+  }
   return renderBoundaryContinuity(renderedBoundaryCount) ?? input.mapped;
 
   function renderBoundaryContinuity(count: number): ChatCompletionRequest["messages"] | undefined {
@@ -925,113 +915,8 @@ function isStructuredConversationSummary(summary: string): boolean {
   return summary.trimStart().startsWith("Compacted conversation context.");
 }
 
-function collectSafeCompleteSummaryTurnIds(
-  olderTurnIds: string[],
-  grouped: Map<string, ChatMessageRecord[]>,
-): string[] {
-  const safeTurnIds: string[] = [];
-  const completeTurnCount = Math.floor(olderTurnIds.length / CHAT_COMPACTION_WINDOW_SIZE) * CHAT_COMPACTION_WINDOW_SIZE;
-  for (let index = 0; index < completeTurnCount; index += CHAT_COMPACTION_WINDOW_SIZE) {
-    const windowTurnIds = olderTurnIds.slice(index, index + CHAT_COMPACTION_WINDOW_SIZE);
-    const windowRecords = windowTurnIds.flatMap((turnId) => grouped.get(turnId) ?? []);
-    const hasCompleteTurns = windowTurnIds.every((turnId) => {
-      const records = grouped.get(turnId) ?? [];
-      return records.some((record) => record.role === "user") && records.some((record) => record.role === "assistant");
-    });
-    if (!hasCompleteTurns || windowRecords.length === 0 || windowRecords.some(hasRichMessageContent)) {
-      break;
-    }
-    safeTurnIds.push(...windowTurnIds);
-  }
-  return safeTurnIds;
-}
-
-function selectCompatibleCompactionState(
-  states: ChatCompactionStateRecord[],
-  branchTurnIds: string[],
-  grouped: Map<string, ChatMessageRecord[]>,
-): ChatCompactionStateRecord | undefined {
-  return states
-    .filter((state) => isExactPrefix(state.boundaryTurnIds, branchTurnIds))
-    .filter((state) => state.boundarySourceHash === hashBranchTurnSource(state.boundaryTurnIds, grouped))
-    .sort((left, right) => right.boundaryTurnIds.length - left.boundaryTurnIds.length)[0];
-}
-
-function hashBranchTurnSource(turnIds: string[], grouped: Map<string, ChatMessageRecord[]>): string {
-  const records = turnIds.flatMap((turnId) => grouped.get(turnId) ?? []);
-  return createHash("sha256").update(serializeSummarySource(turnIds, records)).digest("hex");
-}
-
-function serializeSummarySource(turnIds: string[], messages: ChatMessageRecord[]): string {
-  return JSON.stringify({
-    version: 2,
-    turnIds,
-    messages: messages.map((message) => ({
-      messageId: message.messageId,
-      role: message.role,
-      actorType: message.actorType,
-      sourceAuthority: message.sourceAuthority ?? "unknown",
-      parentDelegationStepId: message.parentDelegationStepId ?? null,
-      content: message.content,
-      parts: message.parts ?? null,
-      attachments: message.attachments ?? null,
-    })),
-  });
-}
-
-function hasRichMessageContent(message: ChatMessageRecord): boolean {
-  if (message.attachments?.length) return true;
-  // The send path always persists a text part. Only drop redundant framing.
-  const parts = message.parts;
-  if (!parts?.length) return false;
-  return parts.length !== 1 || parts[0]?.type !== "text" || parts[0].text !== message.content;
-}
-
-function isExactPrefix(prefix: string[], path: string[]): boolean {
-  return prefix.length <= path.length && prefix.every((turnId, index) => turnId === path[index]);
-}
-
 function arraysEqual(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
-}
-
-function normalizeMessagePart(input: unknown): ChatInputPart | undefined {
-  if (!input || typeof input !== "object") {
-    return undefined;
-  }
-  const value = input as Record<string, unknown>;
-  const type = typeof value.type === "string" ? value.type : undefined;
-  if (!type) {
-    return undefined;
-  }
-  if (type === "text") {
-    const text = typeof value.text === "string" ? value.text : undefined;
-    return text !== undefined ? { type: "text", text } : undefined;
-  }
-  if (type === "image_ref") {
-    const attachmentId = typeof value.attachmentId === "string" ? value.attachmentId : undefined;
-    if (!attachmentId) {
-      return undefined;
-    }
-    return {
-      type,
-      attachmentId,
-      mimeType: typeof value.mimeType === "string" ? value.mimeType : undefined,
-      detail: value.detail === "low" || value.detail === "high" || value.detail === "auto" ? value.detail : undefined,
-    };
-  }
-  if (type === "audio_ref" || type === "video_ref" || type === "file_ref") {
-    const attachmentId = typeof value.attachmentId === "string" ? value.attachmentId : undefined;
-    if (!attachmentId) {
-      return undefined;
-    }
-    return {
-      type,
-      attachmentId,
-      mimeType: typeof value.mimeType === "string" ? value.mimeType : undefined,
-    };
-  }
-  return undefined;
 }
 
 function inferModelVisionSupport(model: string): boolean {

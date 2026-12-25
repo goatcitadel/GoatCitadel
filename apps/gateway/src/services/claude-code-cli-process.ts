@@ -39,18 +39,33 @@ export function isClaudeCliReasonCode(value: string): value is ClaudeCliReasonCo
 
 export class ClaudeCliError extends Error {
   public readonly reasonCode: ClaudeCliReasonCode;
+  /** Kept on the call's usage record, so a plan limit can be told from a call that may have used tokens. */
+  public readonly usageErrorCode: ClaudeCliReasonCode;
   public readonly exitCode?: number | null;
   public readonly stderrTail?: string;
+  /** The subscription's own limit refused the request, not ordinary throttling, which has the same reason code. */
+  public readonly planLimitReached: boolean;
+  /** When the plan limit resets, if the CLI said so. */
+  public readonly planLimitResetsAt?: string;
 
   public constructor(
     reasonCode: ClaudeCliReasonCode,
     message: string,
-    details: { exitCode?: number | null; stderrTail?: string; cause?: unknown } = {},
+    details: {
+      exitCode?: number | null;
+      stderrTail?: string;
+      cause?: unknown;
+      planLimitReached?: boolean;
+      planLimitResetsAt?: string;
+    } = {},
   ) {
     super(`${message} (${reasonCode})`, details.cause === undefined ? undefined : { cause: details.cause });
     this.name = "ClaudeCliError";
     this.reasonCode = reasonCode;
+    this.usageErrorCode = reasonCode;
     this.exitCode = details.exitCode;
+    this.planLimitReached = details.planLimitReached ?? false;
+    this.planLimitResetsAt = details.planLimitResetsAt;
     // Errors are logged with their own properties; never carry raw CLI stderr (it can echo secrets).
     this.stderrTail = details.stderrTail === undefined ? undefined : redactSecretText(details.stderrTail).value;
   }

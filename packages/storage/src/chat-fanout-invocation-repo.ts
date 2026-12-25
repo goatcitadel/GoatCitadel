@@ -4,7 +4,7 @@ import type {
   ChatFanoutInvocationRecord,
   ChatFanoutInvocationStatus,
 } from "@goatcitadel/contracts";
-import { NotFoundError, readChatDelegationResultSchema } from "@goatcitadel/contracts";
+import { ConflictError, NotFoundError, readChatDelegationResultSchema } from "@goatcitadel/contracts";
 
 interface ChatFanoutInvocationRow {
   invocation_id: string;
@@ -30,7 +30,16 @@ interface ChatFanoutInvocationRow {
   updated_at: string;
   finished_at: string | null;
   terminal_reason: string | null;
+  background_since: string | null;
+  background_delivered_at: string | null;
 }
+
+/** Every read carries whether the group works in the background; the extra table holds only that. */
+const SELECT_INVOCATIONS = `
+  SELECT invocation.*, helpers.created_at AS background_since, helpers.delivered_at AS background_delivered_at
+  FROM chat_fanout_invocations invocation
+  LEFT JOIN chat_background_helpers helpers ON helpers.invocation_id = invocation.invocation_id
+`;
 
 const TERMINAL_STATUSES = new Set<ChatFanoutInvocationStatus>([
   "completed",
@@ -54,10 +63,10 @@ export class ChatFanoutInvocationRepository {
   private readonly listActiveBySessionStmt;
 
   public constructor(private readonly db: DatabaseClient) {
-    this.getStmt = db.prepare("SELECT * FROM chat_fanout_invocations WHERE invocation_id = ?");
+    this.getStmt = db.prepare(`${SELECT_INVOCATIONS} WHERE invocation.invocation_id = ?`);
     this.getByParentToolStmt = db.prepare(`
-      SELECT * FROM chat_fanout_invocations
-      WHERE parent_run_id = ? AND tool_run_id = ?
+      ${SELECT_INVOCATIONS}
+      WHERE invocation.parent_run_id = ? AND invocation.tool_run_id = ?
     `);
     this.insertStmt = db.prepare(`
       INSERT INTO chat_fanout_invocations (
@@ -86,15 +95,15 @@ export class ChatFanoutInvocationRepository {
       WHERE invocation_id = @invocationId
     `);
     this.listActiveStmt = db.prepare(`
-      SELECT * FROM chat_fanout_invocations
-      WHERE status IN ('reserving', 'reserved', 'dispatching', 'waiting')
-      ORDER BY updated_at ASC, invocation_id ASC
+      ${SELECT_INVOCATIONS}
+      WHERE invocation.status IN ('reserving', 'reserved', 'dispatching', 'waiting')
+      ORDER BY invocation.updated_at ASC, invocation.invocation_id ASC
       LIMIT ?
     `);
     this.listActiveBySessionStmt = db.prepare(`
-      SELECT * FROM chat_fanout_invocations
-      WHERE session_id = ? AND status IN ('reserving', 'reserved', 'dispatching', 'waiting')
-      ORDER BY updated_at ASC, invocation_id ASC
+      ${SELECT_INVOCATIONS}
+      WHERE invocation.session_id = ? AND invocation.status IN ('reserving', 'reserved', 'dispatching', 'waiting')
+      ORDER BY invocation.updated_at ASC, invocation.invocation_id ASC
       LIMIT ?
     `);
   }
@@ -114,6 +123,7 @@ export class ChatFanoutInvocationRepository {
         return { invocation: existing, created: false };
       }
       const now = input.updatedAt ?? input.createdAt;
+      if (input.background) this.openBackground(input);
       this.insertStmt.run({
         invocationId: input.invocationId,
         parentRunId: input.parentRunId,
@@ -147,6 +157,50 @@ export class ChatFanoutInvocationRepository {
     });
   }
 
+  private openBackground(input: Pick<ChatFanoutInvocationRecord, "invocationId" | "sessionId" | "createdAt">): void {
+    const open = this.db
+      .prepare("SELECT invocation_id FROM chat_background_helpers WHERE session_id = ? AND delivered_at IS NULL")
+      .get(input.sessionId);
+    if (open) {
+      throw new ConflictError({
+        message:
+          "Helpers are already working in this chat. Wait for their results, or stop them, before starting more.",
+      });
+    }
+    this.db
+      .prepare("INSERT INTO chat_background_helpers (invocation_id, session_id, created_at) VALUES (?, ?, ?)")
+      .run(input.invocationId, input.sessionId, input.createdAt);
+  }
+
+  /** One page of the background groups whose chat has no result yet, by id, so held groups cannot hide later ones. */
+  public listUndeliveredBackground(limit = 100, afterInvocationId = ""): ChatFanoutInvocationRecord[] {
+    return this.readBackground(
+      "helpers.delivered_at IS NULL AND helpers.invocation_id > ? ORDER BY helpers.invocation_id ASC LIMIT ?",
+      afterInvocationId,
+      limit,
+    );
+  }
+
+  /** The latest background groups of one chat, newest first. */
+  public listBackgroundBySession(sessionId: string, limit = 50): ChatFanoutInvocationRecord[] {
+    return this.readBackground("helpers.session_id = ? ORDER BY helpers.created_at DESC LIMIT ?", sessionId, limit);
+  }
+
+  private readBackground(where: string, ...params: Array<string | number>): ChatFanoutInvocationRecord[] {
+    return this.db
+      .prepare(`${SELECT_INVOCATIONS} WHERE helpers.invocation_id IS NOT NULL AND ${where}`)
+      .all(...params)
+      .flatMap((row: unknown) => mapRow(row) ?? []);
+  }
+
+  /** True for the one caller that settles the group's result; run it in the transaction that saves the message. */
+  public markBackgroundDelivered(invocationId: string, at: string): boolean {
+    const { changes } = this.db
+      .prepare("UPDATE chat_background_helpers SET delivered_at = ? WHERE invocation_id = ? AND delivered_at IS NULL")
+      .run(at, invocationId);
+    return Number(changes) === 1;
+  }
+
   public get(invocationId: string): ChatFanoutInvocationRecord {
     const row = mapRow(this.getStmt.get(invocationId));
     if (!row) throw new NotFoundError({ entity: "Chat fan-out invocation", id: invocationId });
@@ -162,7 +216,9 @@ export class ChatFanoutInvocationRepository {
     const safeLimit = Math.max(1, Math.min(100, Math.floor(limit) || 100));
     // Portable SQLite/PostgreSQL join. JSON authority is validated by its shared
     // runtime reader after discovery, never inferred from text SQL comparisons.
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(
+        `
       SELECT invocation.invocation_id FROM chat_fanout_invocations invocation
       JOIN durable_runs parent ON parent.run_id = invocation.parent_run_id
       WHERE parent.workflow_key = 'chat.turn.execute'
@@ -171,7 +227,9 @@ export class ChatFanoutInvocationRepository {
         AND invocation.delegation_run_id IS NOT NULL
         AND invocation.invocation_id > @afterInvocationId
       ORDER BY invocation.invocation_id ASC LIMIT @limit
-    `).all<{ invocation_id: string }>({ afterInvocationId: afterInvocationId ?? "", limit: safeLimit });
+    `,
+      )
+      .all<{ invocation_id: string }>({ afterInvocationId: afterInvocationId ?? "", limit: safeLimit });
     return rows.map((row) => row.invocation_id);
   }
 
@@ -278,7 +336,12 @@ function mapRow(value: unknown): ChatFanoutInvocationRecord | undefined {
     objective: row.objective,
     ...(row.capability_profile_hash ? { capabilityProfileHash: row.capability_profile_hash } : {}),
     ...(row.policy_profile_hash ? { policyProfileHash: row.policy_profile_hash } : {}),
-    ...(row.parent_admission_json ? { parentAdmission: readParentAdmission(JSON.parse(row.parent_admission_json)) } : {}),
+    ...(row.parent_admission_json
+      ? { parentAdmission: readParentAdmission(JSON.parse(row.parent_admission_json)) }
+      : {}),
+    ...(row.background_since
+      ? { background: row.background_delivered_at ? { deliveredAt: row.background_delivered_at } : {} }
+      : {}),
     projectBindingHash: row.project_binding_hash,
     grantBindingHash: row.grant_binding_hash,
     createdAt: row.created_at,
@@ -291,10 +354,17 @@ function mapRow(value: unknown): ChatFanoutInvocationRecord | undefined {
 function readParentAdmission(value: unknown): NonNullable<ChatFanoutInvocationRecord["parentAdmission"]> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid fanout parent admission");
   const row = value as Record<string, unknown>;
-  if (Object.keys(row).length !== 4 || typeof row.admissionId !== "string" || !row.admissionId ||
-    typeof row.sessionIncarnationId !== "string" || !row.sessionIncarnationId ||
-    typeof row.materialSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(row.materialSha256) ||
-    typeof row.featureReferenceSha256 !== "string" || !/^[a-f0-9]{64}$/u.test(row.featureReferenceSha256)) {
+  if (
+    Object.keys(row).length !== 4 ||
+    typeof row.admissionId !== "string" ||
+    !row.admissionId ||
+    typeof row.sessionIncarnationId !== "string" ||
+    !row.sessionIncarnationId ||
+    typeof row.materialSha256 !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(row.materialSha256) ||
+    typeof row.featureReferenceSha256 !== "string" ||
+    !/^[a-f0-9]{64}$/u.test(row.featureReferenceSha256)
+  ) {
     throw new Error("Invalid fanout parent admission");
   }
   return row as NonNullable<ChatFanoutInvocationRecord["parentAdmission"]>;
@@ -314,7 +384,9 @@ function parseSubtasks(value: string): ChatFanoutInvocationRecord["subtasks"] | 
         ...(typeof record.expectedOutput === "string" && record.expectedOutput.trim()
           ? { expectedOutput: record.expectedOutput }
           : {}),
-        ...(record.resultSchema !== undefined ? { resultSchema: readChatDelegationResultSchema(record.resultSchema) } : {}),
+        ...(record.resultSchema !== undefined
+          ? { resultSchema: readChatDelegationResultSchema(record.resultSchema) }
+          : {}),
       };
     });
     return subtasks.every(Boolean) ? (subtasks as ChatFanoutInvocationRecord["subtasks"]) : undefined;

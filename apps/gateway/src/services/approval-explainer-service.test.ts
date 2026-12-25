@@ -108,6 +108,16 @@ describe("ApprovalExplainerService", () => {
     );
   });
 
+  it("never sends a device access request to a model", async () => {
+    // The device chose its own name, and a proxied address is this computer's: a model would repeat both as fact.
+    const ctx = createService();
+    const request = { ...defaultApproval, kind: "auth.device_access" };
+    expect(ctx.service.shouldExplain(request)).toBe(false);
+    await ctx.service.explainApproval(request);
+    expect(ctx.markExplanationPending).not.toHaveBeenCalled();
+    expect(ctx.chatCompletions).not.toHaveBeenCalled();
+  });
+
   it("omits sampling and response format controls for OpenAI Codex approval explanations", async () => {
     const ctx = createService({ apiStyle: "openai-codex-responses" });
     await ctx.service.explainApproval(defaultApproval);

@@ -6,7 +6,7 @@ import { ChatAttachmentChips } from "./ChatAttachmentChips";
 import type { Controls } from "./ChatComposerControls";
 import { routeMatchesSelection } from "./ChatModelOptionsButton";
 import { presentPreflightReason } from "./chat-model-reason";
-import { DeferredChatRouteNotices } from "./DeferredChatLeaves";
+import { DeferredChatRouteNotices } from "./DeferredComposerNotices";
 
 /** Attached files, the route fallback acknowledgement and the file input stay beside the draft at every width. */
 export function ChatComposerNotices({ props, onChooseModel }: { props: Controls; onChooseModel?: () => void }) {

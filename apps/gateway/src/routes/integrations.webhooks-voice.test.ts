@@ -200,7 +200,7 @@ describe("inbound voice webhooks (Slack, Nextcloud Talk)", () => {
     );
   });
 
-  it("Slack: with voice disabled every file_share (audio or image, captioned or not) stays ignored", async () => {
+  it("Slack: with voice disabled an audio share stays ignored, captioned or not", async () => {
     const acceptInboundChannelEvent = createDurableAcceptanceMock();
     const built = await buildApp({
       getIntegrationConnection: vi.fn(() => slackConnection()),
@@ -208,7 +208,7 @@ describe("inbound voice webhooks (Slack, Nextcloud Talk)", () => {
       acceptInboundChannelEvent,
     });
 
-    for (const payload of [slackVoicePayload("listen to this"), slackImageSharePayload("look at this")]) {
+    for (const payload of [slackVoicePayload("listen to this"), slackVoicePayload()]) {
       const response = await postSlack(built, payload);
       expect(response.statusCode).toBe(200);
       expect(response.json()).toMatchObject({ accepted: true, ignored: true });
@@ -216,19 +216,32 @@ describe("inbound voice webhooks (Slack, Nextcloud Talk)", () => {
     expect(acceptInboundChannelEvent).not.toHaveBeenCalled();
   });
 
-  it("Slack: with voice enabled a non-audio file_share is still ignored", async () => {
+  it("Slack: accepts a shared image as a file reference, whatever the voice setting", async () => {
     const acceptInboundChannelEvent = createDurableAcceptanceMock();
     const built = await buildApp({
       getIntegrationConnection: vi.fn(() => slackConnection()),
-      isVoiceInboundEnabled: () => true,
+      isVoiceInboundEnabled: () => false,
       acceptInboundChannelEvent,
     });
 
     const response = await postSlack(built, slackImageSharePayload("look at this"));
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toMatchObject({ accepted: true, ignored: true });
-    expect(acceptInboundChannelEvent).not.toHaveBeenCalled();
+    expect(response.json()).toMatchObject({ accepted: true, durableAccepted: true });
+    expect(acceptInboundChannelEvent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        dispatchKind: "agent_turn",
+        mediaRequests: [
+          {
+            channel: "slack",
+            connectionConfig: {},
+            fileId: "F0IMAGE01",
+            downloadUrl: "https://files.slack.com/files-pri/T111-F0IMAGE01/download/shot.png",
+            mimeType: "image/png",
+          },
+        ],
+      }),
+    );
   });
 
   it("Slack: with voice disabled a voice-only share is still ignored (default behavior unchanged)", async () => {

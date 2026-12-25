@@ -1,4 +1,5 @@
 import os from "node:os";
+import type { RunningWorkSnapshot } from "@goatcitadel/contracts";
 
 const DAEMON_LOG_TAIL_SETTING_KEY = "daemon_log_tail_v1";
 
@@ -34,6 +35,8 @@ interface DaemonRuntimeProbe {
 
 export interface DaemonRoutePort {
   systemSettings: DaemonSystemSettings;
+  /** Without it, asking for running work is an error: an empty answer would let an update stop work. */
+  runningWork?: { read(): Promise<RunningWorkSnapshot> };
   runtime?: Partial<DaemonRuntimeProbe>;
 }
 
@@ -75,6 +78,12 @@ export interface DaemonStatus {
 
 export class DaemonRouteService {
   public constructor(private readonly daemon: DaemonRoutePort) {}
+
+  public async getRunningWork(): Promise<RunningWorkSnapshot> {
+    const { runningWork } = this.daemon;
+    if (!runningWork) throw new Error("Running work is unavailable.");
+    return await runningWork.read();
+  }
 
   public async getDaemonStatus(): Promise<DaemonStatus> {
     const runtime = resolveRuntimeProbe(this.daemon.runtime);
@@ -147,13 +156,17 @@ export class DaemonRouteService {
   }
 
   public async listDaemonLogs(tail = 200): Promise<DaemonLogRecord[]> {
-    const rows = (await this.daemon.systemSettings.get<DaemonLogRecord[]>(DAEMON_LOG_TAIL_SETTING_KEY))?.value ?? [];
+    const rows = await this.readLogTail();
     const bounded = Math.max(1, Math.min(2000, Math.floor(tail)));
     return rows.slice(-bounded);
   }
 
+  private async readLogTail(): Promise<DaemonLogRecord[]> {
+    return (await this.daemon.systemSettings.get<DaemonLogRecord[]>(DAEMON_LOG_TAIL_SETTING_KEY))?.value ?? [];
+  }
+
   private async appendDaemonLog(eventType: string, payload: Record<string, unknown>): Promise<void> {
-    const current = (await this.daemon.systemSettings.get<DaemonLogRecord[]>(DAEMON_LOG_TAIL_SETTING_KEY))?.value ?? [];
+    const current = await this.readLogTail();
     const level: DaemonLogRecord["level"] = eventType === "error" ? "error" : eventType === "warn" ? "warn" : "info";
     const next = [
       ...current,

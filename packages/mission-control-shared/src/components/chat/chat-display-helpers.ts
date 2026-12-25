@@ -1,12 +1,14 @@
 import {
   getChatTurnRecoveryActionLabel,
   isChatTurnActiveStatus,
-  isChatTurnTerminalStatus,
   type ChatCapabilityUpgradeSuggestion,
   type ChatThreadTurnRecord,
   type ChatTurnTraceRecord,
 } from "@goatcitadel/contracts";
 import { plural } from "../../content/format.js";
+
+export { canRetryTurn } from "./chat-turn-retry.js";
+export { parseTimestamp } from "./parse-timestamp.js";
 
 export type ChatTraceTone = "muted" | "warning" | "critical" | "success";
 
@@ -36,11 +38,6 @@ function unavailableReviewLabel(reason: string | undefined): string {
   const text = reason?.trim().replace(/\.$/u, "");
   if (!text || text.length > 120) return "Review unavailable";
   return `Review unavailable: ${text.charAt(0).toLowerCase()}${text.slice(1)}`;
-}
-
-export function parseTimestamp(timestamp: string): number | null {
-  const parsed = Date.parse(timestamp);
-  return Number.isNaN(parsed) ? null : parsed;
 }
 
 export function toTitleCase(value: string): string {
@@ -79,18 +76,6 @@ export function humanizeEnum(value?: string | null): string {
 
 export function turnHasRepairedAssistantOutput(turn: ChatThreadTurnRecord): boolean {
   return Boolean(turn.trace.completion?.repaired);
-}
-
-/**
- * A finished turn is retryable when it produced assistant output, was cancelled,
- * or failed with a retryable failure. Cancelled and interrupted turns can have
- * no assistant message at all.
- */
-export function canRetryTurn(turn: Pick<ChatThreadTurnRecord, "assistantMessage" | "trace">): boolean {
-  return (
-    isChatTurnTerminalStatus(turn.trace.status) &&
-    (Boolean(turn.assistantMessage) || turn.trace.status === "cancelled" || turn.trace.failure?.retryable === true)
-  );
 }
 
 export function getTraceTone(trace: ChatTurnTraceRecord): ChatTraceTone {

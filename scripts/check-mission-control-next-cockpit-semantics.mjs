@@ -70,9 +70,16 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 919: Prompt packs announces what an action did, why it did not, a prompt's result when its run ends, the score your
 // ratings add up to, and that a review was written for an earlier answer (+5). The Classic page it replaces was not
 // counted here. Its loading line, progress count and saved run errors are not announced.
-// 921: a chat's goal announces when it starts, pauses or finishes, and why a change to it was refused (+2). Its step and
-// spend counts are read on a timer and stay silent.
-export const LIVE_REGION_BUDGET = 921;
+// 920: Start with Windows announces its one outcome, a change Windows didn't allow or the app didn't answer (+1).
+// 921: Chat's plan limit notice announces why its later retry was not set or cancelled (+1).
+// 922: Chat announces why a conversation could not be shortened (+1). A success takes focus instead.
+// 923: a waiting update says when its running work changes, when it could not check, and when it is about to install.
+// 924: first run says when the memory search model could not be downloaded or used, since setup has moved on by then.
+// 926: Chat announces that it could not check on its background helpers, and why stopping one failed (+2).
+// 927: first run says when the memory search model starts downloading and when it is in use (+1); not its progress.
+// 929: a chat's goal announces when it starts, pauses or finishes, and why a change to it was refused (+2). What it has
+// used is read on a timer and stays silent.
+export const LIVE_REGION_BUDGET = 929;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;
@@ -102,7 +109,6 @@ export const MODIFIED_CLICK_BASELINE = new Set([
   "areas/settings/SettingsArea.tsx",
   "areas/settings/TrustPolicySettings.tsx",
   "areas/system/HealthLocalRuntimeActions.tsx",
-  "areas/system/SystemDashboards.tsx",
   "areas/work/WorkRunDetail.tsx",
   "areas/work/WorkTaskDetail.tsx",
   "ui/ClassicOwnerLink.tsx",

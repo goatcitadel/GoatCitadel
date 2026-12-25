@@ -9,7 +9,6 @@ import {
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { parseSkillMarkdown } from "@goatcitadel/skills";
 import { readCandidateSkillArtifacts } from "./candidate-skill-artifact-review.js";
-import { listCandidateSwitches } from "./learned-skill-lifecycle.js";
 import { assertBackgroundSkillSourcesCurrent } from "./background-skill-draft-service.js";
 export type BackgroundSkillEvidenceStorage = Pick<
   AsyncStorage,
@@ -102,12 +101,13 @@ export async function assertBackgroundSkillSourcesUnchanged(
   version: CandidateSkillVersionRecord,
 ): Promise<void> {
   if (version.sourceKind !== "background_workflow") return;
-  // Switching an approved draft back on reuses the review it already had; its chat may be long gone. The caller still
-  // checks every file's hash.
-  if (version.lifecycleState === "revoked") {
-    const switches = await listCandidateSwitches(deps.storage, version.candidateId);
-    if (switches.some((event) => event.operation === "candidate_promoted" && event.sourceId === version.versionId))
-      return;
-  }
+  // Going back to an approved draft, switched off or replaced since, reuses the review it already had; its chat may be
+  // long gone. The caller still checks every file's hash.
+  const { candidateId, versionId, lifecycleState } = version;
+  if (
+    (lifecycleState === "revoked" || lifecycleState === "deprecated") &&
+    (await deps.storage.governedLifecycleEvents.findLatestCandidatePromotion(candidateId, versionId))
+  )
+    return;
   await readBackgroundSkillEvaluationTarget(deps, version);
 }

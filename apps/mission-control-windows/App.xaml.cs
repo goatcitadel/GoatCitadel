@@ -23,7 +23,7 @@ public partial class App : Application
             route => _window.DispatcherQueue.TryEnqueue(() => _window.OpenRoutePath(route)),
             () => _window.DispatcherQueue.TryEnqueue(_window.ShowAndFocus),
             diagnostic => _window.DispatcherQueue.TryEnqueue(() => _window.ShowActivationDiagnostic(diagnostic)));
-        _window.Activate();
+        if (!_window.StaysInTray) _window.Activate();
         ActivationService.FlushPendingActivation();
         if (Environment.GetCommandLineArgs().Contains("--rollback-dialog", StringComparer.Ordinal))
             _window.DispatcherQueue.TryEnqueue(() => _ = _window.ShowRollbackAsync());

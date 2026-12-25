@@ -137,7 +137,7 @@ function identifyProperty(content: string): PropertyHint | undefined {
 }
 
 /** Every known question the words answer, the most telling first. */
-function identifyProperties(content: string): PropertyHint[] {
+export function identifyProperties(content: string): PropertyHint[] {
   const hints: PropertyHint[] = [];
   const add = (predicate: string, value: string) =>
     hints.push({ subject: "operator", predicate, cardinality: "scalar", value });
@@ -214,8 +214,11 @@ export function identifyReviewMemoryProperty(content: string): MemoryIntentPropo
 /** Model guidance only; the completed-turn owner still rechecks all write authority. */
 export function buildNaturalMemoryReviewInstruction(
   input: Parameters<typeof classifyMemoryIntent>[0],
+  options: { mayAutoSave?: boolean } = {},
 ): string | undefined {
   if (!classifyMemoryIntent(input).proposals.length) return undefined;
+  if (options.mayAutoSave)
+    return "Memory handling for this turn: Gateway handles matching facts and preferences from the user's message after this turn succeeds. It may save an ordinary one by itself and show a notice with Undo under your reply; a personal, conflicting or unclear one waits for the user's decision. They are not saved yet, and you cannot tell which will happen, so do not say one was saved. Do not call memory.upsert or memory.write for them. For a preference-only request, acknowledge it briefly without calling tools. Continue any other requested work under current policy. Do not ask the user to repeat it, add a special prefix, or send another save request. Reading existing memory for other requested work still follows current policy.";
   return "Memory handling for this turn: Gateway is responsible for preparing matching preferences from the user's message for explicit operator review after this turn succeeds. They are not saved yet. Do not call memory.upsert or memory.write for those same preferences or report them as saved. For a preference-only request, acknowledge pending review without calling tools; Gateway handles matching existing preferences. Continue any other requested work under current policy. The current message already qualifies: do not ask the user to repeat it, add a special prefix, or send another save request. Explain that the preference needs the Save to memory review decision. Do not claim a proposal was created before its receipt. Reading existing memory for other requested work still follows current policy.";
 }
 

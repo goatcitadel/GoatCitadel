@@ -143,18 +143,28 @@ public sealed class EventStreamServiceTests
             out var completed));
         Assert.AreEqual("GoatCitadel run completed", completed.Title);
         Assert.AreEqual("/ops/activity", completed.RoutePath);
+        Assert.IsNull(completed.HostSoundCue);
 
         Assert.IsTrue(EventStreamService.TryParseOperatorAttentionNotification(
             """{"eventType":"provider_failed","payload":{"status":"failed"}}""",
             out var failed));
         Assert.AreEqual("GoatCitadel needs attention", failed.Title);
         Assert.AreEqual("/ops/notifications", failed.RoutePath);
+        Assert.AreEqual("problem", failed.HostSoundCue);
+
+        Assert.IsTrue(EventStreamService.TryParseOperatorAttentionNotification(
+            """{"eventType":"run_failed","payload":{"status":"failed"}}""", out var inboxFailure));
+        Assert.IsNull(inboxFailure.HostSoundCue);
+        Assert.IsTrue(EventStreamService.TryParseOperatorAttentionNotification(
+            """{"eventType":"orchestration_event","payload":{"status":"critical"}}""", out var critical));
+        Assert.AreEqual("critical", critical.HostSoundCue);
 
         Assert.IsTrue(EventStreamService.TryParseOperatorAttentionNotification(
             """{"eventType":"orchestration_event","payload":{"event":"run_paused_for_approval"}}""",
             out var waiting));
         Assert.AreEqual("GoatCitadel is waiting", waiting.Title);
         Assert.AreEqual("/inbox", waiting.RoutePath);
+        Assert.IsNull(waiting.HostSoundCue);
     }
 
     [TestMethod]

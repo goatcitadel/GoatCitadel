@@ -910,6 +910,7 @@ export const AssistantConfigInputSchema = z
         memoryCorpusRecallV1Enabled: z.boolean().optional(),
         backgroundSkillDraftsV1Enabled: z.boolean().optional(),
         learnedSkillsAutoActivateV1Enabled: z.boolean().optional(),
+        learnedMemoryAutoSaveV1Enabled: z.boolean().optional(),
         // Records a signed cron_job_executed evidence envelope for every cron
         // run and pins the envelope id on the job record. Absent/false
         // (default) ⇒ cron runs record no evidence, exactly as today.
@@ -932,6 +933,8 @@ export const AssistantConfigInputSchema = z
       .object({
         dailyUsdWarning: z.number().optional(),
         dailyUsdHardCap: z.number().optional(),
+        /** The operator's daily spending limit. `null` is a saved "no limit". */
+        dailyUsdLimit: z.number().nonnegative().nullable().optional(),
         automaticBackgroundUsdCap: z.number().nonnegative().optional(),
         sessionTokenHardCap: z.number().optional(),
       })

@@ -134,6 +134,8 @@ export interface MediaVoiceDeps {
   readonly getChatAttachment: (attachmentId: string) => Promise<ChatAttachmentRecord>;
   /** The OpenAI provider's key as chat resolves it (keychain, then its env var, then inline config). */
   readonly resolveOpenAIApiKey?: () => string | undefined;
+  /** Why the operator's daily spending limit stops paid work now. Live voice cost is not recorded, so only its start can be held. */
+  readonly readDailySpendingStop?: () => Promise<string | undefined>;
 }
 
 // ---------------------------------------------------------------------------
@@ -809,9 +811,10 @@ export class MediaVoiceService {
   }
 
   public async selectVoiceRuntimeModel(modelId: string): Promise<VoiceRuntimeStatus> {
-    const status = await selectManagedVoiceModel(this.deps.storage.systemSettings, modelId);
-    await this.deps.storage.systemSettings.set(VOICE_STATUS_SETTING_KEY, {
-      ...((await this.deps.storage.systemSettings.get<VoiceStatus["stt"]>(VOICE_STATUS_SETTING_KEY))?.value ?? {
+    const { systemSettings } = this.deps.storage;
+    const status = await selectManagedVoiceModel(systemSettings, modelId);
+    await systemSettings.set(VOICE_STATUS_SETTING_KEY, {
+      ...((await systemSettings.get<VoiceStatus["stt"]>(VOICE_STATUS_SETTING_KEY))?.value ?? {
         state: "stopped" as const,
         provider: DEFAULT_VOICE_PROVIDER,
         updatedAt: new Date().toISOString(),
@@ -1107,6 +1110,8 @@ export class MediaVoiceService {
       await systemSettings.set(VOICE_REALTIME_STATUS_SETTING_KEY, status);
       throw new OpenAIRealtimeVoiceError(OPENAI_REALTIME_MISSING_KEY_MESSAGE, 400);
     }
+    const spendingStop = await this.deps.readDailySpendingStop?.();
+    if (spendingStop) throw new OpenAIRealtimeVoiceError(spendingStop, 429);
 
     if (input.surface === "google-meet" && input.meetingSessionId) {
       const meetSession = await this.requireGoogleMeetSession(input.meetingSessionId);

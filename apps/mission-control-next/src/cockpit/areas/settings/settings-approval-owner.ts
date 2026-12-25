@@ -1,4 +1,9 @@
-import { canonicalJsonString, firstRunFeatureChoices, type ChangePlanRecord } from "@goatcitadel/contracts";
+import {
+  canonicalJsonString,
+  firstRunFeatureChoices,
+  firstRunMemorySearchChoice,
+  type ChangePlanRecord,
+} from "@goatcitadel/contracts";
 import { isFeatureSwitchFlag } from "./feature-switches";
 
 const FIRST_RUN_FLAGS: ReadonlySet<string> = new Set(firstRunFeatureChoices().map((choice) => choice.flag));
@@ -11,6 +16,7 @@ export type SettingsApprovalOwner =
   | "provider-management"
   | "guided-model"
   | "tool-approval"
+  | "daily-spending-limit"
   | "automatic-background-budget"
   | "budget-mode"
   | "filesystem-write-access"
@@ -98,6 +104,7 @@ export function settingsApprovalOwnerBinding(
       "managed-runtime",
       "llama-setup",
       "tool-approval",
+      "daily-spending-limit",
       "automatic-background-budget",
       "budget-mode",
       "firecrawl",
@@ -114,21 +121,23 @@ export function settingsApprovalOwnerBinding(
           ? "llama_cpp_configuration"
           : owner === "tool-approval"
             ? "tool_approval_mode"
-            : owner === "automatic-background-budget"
-              ? "automatic_background_budget"
-              : owner === "budget-mode"
-                ? "budget_mode"
-                : owner === "firecrawl"
-                  ? "web_firecrawl_configuration"
-                  : owner === "search-engine-order"
-                    ? "web_search_configuration"
-                    : owner === "memory-search"
-                      ? "memory_embeddings_configuration"
-                      : owner === "public-web-address"
-                        ? "public_web_address_configuration"
-                        : owner === "browser-errand-approvals"
-                          ? "browser_errand_approval_conversation"
-                          : "llama_cpp_setup";
+            : owner === "daily-spending-limit"
+              ? "daily_spending_limit"
+              : owner === "automatic-background-budget"
+                ? "automatic_background_budget"
+                : owner === "budget-mode"
+                  ? "budget_mode"
+                  : owner === "firecrawl"
+                    ? "web_firecrawl_configuration"
+                    : owner === "search-engine-order"
+                      ? "web_search_configuration"
+                      : owner === "memory-search"
+                        ? "memory_embeddings_configuration"
+                        : owner === "public-web-address"
+                          ? "public_web_address_configuration"
+                          : owner === "browser-errand-approvals"
+                            ? "browser_errand_approval_conversation"
+                            : "llama_cpp_setup";
     expectedWorkspace = owner === "llama-setup" ? workspaceId : "default";
     matches =
       plan.kind === "runtime_configuration" &&
@@ -210,7 +219,8 @@ export function settingsApprovalOwnerBinding(
       plan.adapter.version === 2 &&
       plan.scope === "runtime";
   } else if (owner === "first-run-features") {
-    // First run's "Choose what's on": one plan over its own switches only, or one of them on its own.
+    // First run's "Choose what's on": one plan over its own switches only, or one of them on its own. Its memory search
+    // choice on its own is the Settings › Memory change, for the two settings this step can choose.
     expectedWorkspace = "default";
     const change = plan.request.kind === "runtime_configuration" ? plan.request.change : undefined;
     const flags =
@@ -219,10 +229,14 @@ export function settingsApprovalOwnerBinding(
         : change?.operation === "feature_flag"
           ? [change.flag]
           : [];
-    const resourceId = change?.operation === "feature_flag" ? `feature:${change.flag}` : "feature_flags";
+    const memorySearchAlone =
+      change?.operation === "memory_embeddings_configuration" &&
+      firstRunMemorySearchChoice(change.config) !== undefined;
+    const resourceId =
+      change?.operation === "feature_flag" ? `feature:${change.flag}` : (change?.operation ?? "feature_flags");
     matches =
       plan.kind === "runtime_configuration" &&
-      flags.length > 0 &&
+      (memorySearchAlone || flags.length > 0) &&
       flags.every((flag) => FIRST_RUN_FLAGS.has(flag)) &&
       plan.target.ownerId === "runtime_settings" &&
       plan.target.resourceId === resourceId &&

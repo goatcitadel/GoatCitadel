@@ -938,14 +938,15 @@ describe("Postgres migration ledger compatibility", () => {
     // v242 adds the two-column chat stream sequence state table. v243 and v244 only update data.
     // v245 and v246 add two trigger tables, 19 columns, and three indexes.
     // v247 adds four remembered-approval columns to tool_grants.
-    // v250 adds the chat goal table (25 columns, one index).
+    // v250 adds the memory word form index. v251 adds the background helper table (four columns, two indexes).
+    // v252 adds the chat goal table (25 columns, one index).
     // Keep independent drift tripwires for the complete current shape.
-    assert.equal(manifest.tables.length, 386);
+    assert.equal(manifest.tables.length, 387);
     assert.equal(
       manifest.tables.reduce((count, table) => count + table.columns.length, 0),
-      5_272,
+      5_276,
     );
-    assert.equal(manifest.indexes.length, 791);
+    assert.equal(manifest.indexes.length, 794);
     assert.deepEqual(
       manifest.tables
         .find((table) => table.name === "model_comparison_execution_claims")
@@ -1177,8 +1178,8 @@ describe("Postgres migration ledger compatibility", () => {
 
   it("covers every canonical IF NOT EXISTS table and index and fails closed on catalog issues", () => {
     const manifest = buildPostgresSchemaShapeManifest(POSTGRES_MIGRATIONS);
-    assert.equal(manifest.tables.length, 386);
-    assert.equal(manifest.indexes.length, 808);
+    assert.equal(manifest.tables.length, 387);
+    assert.equal(manifest.indexes.length, 811);
     assert.equal(
       manifest.tables.every((table) => table.columns.length > 0),
       true,

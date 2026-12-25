@@ -23,6 +23,10 @@ permissions:
   contents: write
   pull-requests: write
 
+# Chromium adds this while it starts, which can crash it (signal 11) on Ubuntu 24.04. Already set, nothing changes.
+env:
+  FC_FONTATIONS: "1"
+
 jobs:
   visual-rebaseline:
     # Pinned: ubuntu-latest is moving to 26.04, where the pinned Playwright cannot install Chromium, and the visual

@@ -273,6 +273,7 @@ describe("GatewayService maintenance scheduler facade behavior", () => {
     const backfillPage = vi.fn(async () => undefined);
     const refreshEngineeringLearnings = vi.fn(async () => undefined);
     const maintainLearnedSkills = vi.fn(async () => undefined);
+    const recoverLearnedFacts = vi.fn(async () => undefined);
     const drainDueChannelDeliveries = vi.fn(async () => []);
     const gateway = createGatewayHarness({
       closing: true,
@@ -286,6 +287,7 @@ describe("GatewayService maintenance scheduler facade behavior", () => {
       storage: { memoryRecall: { backfillPage } },
       engineeringLearningService: { refreshAll: refreshEngineeringLearnings },
       learnedSkills: { runMaintenance: maintainLearnedSkills },
+      learnedFacts: { recoverPending: recoverLearnedFacts },
       drainDueChannelDeliveries,
     });
 
@@ -293,6 +295,7 @@ describe("GatewayService maintenance scheduler facade behavior", () => {
     expect(maybeRunIdleCurator).not.toHaveBeenCalled();
     expect(backfillPage).not.toHaveBeenCalled();
     expect(maintainLearnedSkills).not.toHaveBeenCalled();
+    expect(recoverLearnedFacts).not.toHaveBeenCalled();
 
     gateway.closing = false;
     await (GatewayService.prototype as any).runMaintenanceSchedulerTick.call(gateway);
@@ -305,6 +308,7 @@ describe("GatewayService maintenance scheduler facade behavior", () => {
     expect(backfillPage).toHaveBeenCalledExactlyOnceWith({ limit: 200 });
     expect(refreshEngineeringLearnings).toHaveBeenCalledTimes(1);
     expect(maintainLearnedSkills).toHaveBeenCalledTimes(1);
+    expect(recoverLearnedFacts).toHaveBeenCalledTimes(1);
     expect(drainDueChannelDeliveries).toHaveBeenCalledTimes(1);
   });
 

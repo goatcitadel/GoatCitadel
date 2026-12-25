@@ -1902,6 +1902,9 @@ describe("settings-auth-service operator write access", () => {
     host.config.toolPolicy.tools.disabledGroups = ["shell_and_code"];
     expect(await blocked()).toBe(true);
     host.config.toolPolicy.tools.disabledGroups = [];
+    const hold = { groupId: "shell_and_code", pluginId: "example", pluginName: "Example" };
+    const held = await getSettings({ ...host, readPluginToolGroupHolds: () => [hold] });
+    expect(held.shellCommandsHost?.blockedByToolRules).toBe(true);
     const { deny } = host.config.toolPolicy.tools;
     host.config.toolPolicy.tools.deny = ["shell.*"];
     expect(await blocked()).toBe(true);

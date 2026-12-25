@@ -17,6 +17,7 @@ import {
   hasRepositoryReviewIntent,
   CHAT_COMPLETION_TIMEOUT_MS_BY_MODE,
   CHAT_TURN_BUDGET_MS_BY_MODE,
+  ORDINARY_TURN_EXTENSION,
   toolRunBudgetCostForToolCall,
   type ResolveChatExecutionBudgetInput,
   shouldExtendTurnBudgetForBrowserExecution,
@@ -38,8 +39,8 @@ describe("chat-agent-budget", () => {
       maxToolLoops: 8,
       maxToolRunsPerTurn: 20,
       turnBudgetMs: 480000,
-      maxTokens: 1800,
-      loopLimitBehavior: "terminal",
+      maxTokens: 4096,
+      loopLimitBehavior: "checkpoint_continue",
     });
     expect(resolveChatExecutionBudget({ ...input, webMode: "off" })).toMatchObject({
       profile: "repo_review",
@@ -84,7 +85,7 @@ describe("chat-agent-budget", () => {
         loopLimitBehavior: "checkpoint_continue",
         maxToolRunsPerTurn: 24,
         searchMaxResults: 8,
-        maxTokens: 2600,
+        maxTokens: 4096,
       }),
     );
 
@@ -215,7 +216,7 @@ describe("chat-agent-budget", () => {
         loopLimitBehavior: "checkpoint_continue",
         maxToolRunsPerTurn: 48,
         searchMaxResults: 8,
-        maxTokens: 1600,
+        maxTokens: 4096,
         minSynthesisReserveMs: 15000,
       }),
     );
@@ -306,6 +307,64 @@ describe("chat-agent-budget", () => {
         thinkingLevel: "standard",
       }),
     ).toEqual(expect.objectContaining({ maxToolLoops: 12, loopLimitBehavior: "checkpoint_continue" }));
+  });
+
+  it("lets every working profile continue while it makes progress, and keeps fast and measured ones fixed", () => {
+    const base = { mode: "chat", webMode: "auto", thinkingLevel: "standard" } as const;
+    const extended: Array<Partial<ResolveChatExecutionBudgetInput>> = [
+      {},
+      { webMode: "off" },
+      { webMode: "deep" },
+      { webLookupIntent: true },
+      { repoReviewIntent: true },
+      { artifactIntent: true },
+      { researchListIntent: true },
+    ];
+    for (const overrides of extended) {
+      expect(resolveChatExecutionBudget({ ...base, ...overrides })).toMatchObject({
+        loopLimitBehavior: "checkpoint_continue",
+        extension: ORDINARY_TURN_EXTENSION,
+      });
+    }
+    const fixed: Array<Partial<ResolveChatExecutionBudgetInput>> = [
+      { webMode: "quick" },
+      { executionProfile: "quick_web" },
+      { executionProfile: "sustained_local_coding" },
+      { promptLabHarness: true },
+      { promptLabExplicitTools: true },
+      { singleWindow: true },
+      { webMode: "quick", webLookupIntent: true, artifactIntent: true },
+      { providerId: "ollama", model: "qwen3" },
+      { providerId: "llamacpp", model: "gemma-3" },
+    ];
+    for (const overrides of fixed) {
+      expect(resolveChatExecutionBudget({ ...base, ...overrides }).extension).toBeUndefined();
+    }
+  });
+
+  it("continues a local model's turn only when its context window is known", () => {
+    const input = {
+      mode: "chat",
+      webMode: "auto",
+      thinkingLevel: "standard",
+      providerId: "ollama",
+      model: "qwen3",
+    } as const;
+    expect(resolveChatExecutionBudget(input)).toMatchObject({ loopLimitBehavior: "terminal", maxTokens: 900 });
+    expect(resolveChatExecutionBudget({ ...input, readContextWindowTokens: () => 32_768 }).extension).toEqual(
+      ORDINARY_TURN_EXTENSION,
+    );
+  });
+
+  it("gives ordinary answers and file writes room to finish, within what the model allows", () => {
+    const base = { mode: "chat", webMode: "auto", thinkingLevel: "standard" } as const;
+    for (const overrides of [{}, { webMode: "off" }, { webLookupIntent: true }] as const) {
+      expect(resolveChatExecutionBudget({ ...base, ...overrides }).maxTokens).toBe(4096);
+    }
+    expect(resolveChatExecutionBudget({ ...base, modelOutputTokenLimit: 2048 }).maxTokens).toBe(2048);
+    expect(resolveChatExecutionBudget({ ...base, thinkingLevel: "ultra" }).maxTokens).toBe(8192);
+    expect(resolveChatExecutionBudget({ ...base, providerId: "llamacpp", model: "gemma-3" }).maxTokens).toBe(1400);
+    expect(resolveChatExecutionBudget({ ...base, webMode: "quick" }).maxTokens).toBe(600);
   });
 
   it("never gives Deep fewer tool runs than Auto for the same research list", () => {
@@ -596,6 +655,14 @@ describe("chat-agent-budget", () => {
     for (const failureClass of failureClasses) {
       expect(buildUserSafeFailureMessage({ failureClass, message: "raw", retryable: true })).not.toBe("raw");
     }
+    expect(
+      buildUserSafeFailureMessage({
+        failureClass: "provider_rate_limited",
+        message: "raw",
+        retryable: true,
+        planLimit: {},
+      }),
+    ).toContain("plan's usage limit");
     expect(
       buildUserSafeFailureMessage({ failureClass: "interrupted_by_restart", message: "raw", retryable: true }),
     ).toContain("gateway restarted");

@@ -1,5 +1,6 @@
 import type { IntegrationFormSchema } from "./ui-forms.js";
 import type { EvidenceEnvelopeSignatureStatus } from "./evidence.js";
+import type { GatewayEventInput } from "./session.js";
 
 export type AuthMode = "none" | "token" | "basic";
 export type DeploymentProfile = "local_dev" | "trusted_local" | "remote_hardened";
@@ -355,6 +356,8 @@ export interface ChannelInboundMessageInput {
   actorType?: "user" | "agent" | "system";
   role?: "user" | "assistant";
   content: string;
+  /** Files already saved in the message's Chat session. */
+  attachments?: GatewayEventInput["message"]["attachments"];
   displayName?: string;
   usage?: {
     inputTokens?: number;

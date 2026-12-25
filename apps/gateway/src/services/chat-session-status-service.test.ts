@@ -33,31 +33,37 @@ function harness() {
   storage.chatSessionMeta.ensure("session-1", "2026-07-27T00:00:00.000Z", "workspace-1");
   storage.chatSessionPrefs.ensure("session-1", "2026-07-27T00:00:00.000Z");
   storage.chatSessionPrefs.patch("session-1", { providerId: "openai", model: "gpt-status" });
-  const service = new ChatSessionStatusService({
-    storage: createSqliteAsyncStorage(storage),
-    getModelContextWindow: () => 128_000,
-    getRuntimeIdentity: () => ({
-      schemaVersion: 1,
-      kind: "development",
-      version: "1.0.0",
-      integrity: "unknown",
-      identitySource: "unavailable",
-      release: {
-        verified: false,
-        certificateState: "absent",
-        requiredProof: { total: 0, passed: 0, missing: 0, failed: 0, stale: 0 },
-        acceptedFailureCount: 0,
-        acceptedFailures: [],
-        certificateAttestation: { status: "not_applicable" },
-        runtimePayloadIntegrity: { status: "not_applicable" },
-        reasonCodes: ["identity_sha_unavailable"],
-        reasons: ["identity unavailable"],
-      },
-    }),
-    now: () => "2026-07-27T01:00:00.000Z",
-  });
+  const service = new ChatSessionStatusService(
+    {
+      storage: createSqliteAsyncStorage(storage),
+      getModelContextWindow: () => 128_000,
+      getRuntimeIdentity: () => ({
+        schemaVersion: 1,
+        kind: "development",
+        version: "1.0.0",
+        integrity: "unknown",
+        identitySource: "unavailable",
+        release: {
+          verified: false,
+          certificateState: "absent",
+          requiredProof: { total: 0, passed: 0, missing: 0, failed: 0, stale: 0 },
+          acceptedFailureCount: 0,
+          acceptedFailures: [],
+          certificateAttestation: { status: "not_applicable" },
+          runtimePayloadIntegrity: { status: "not_applicable" },
+          reasonCodes: ["identity_sha_unavailable"],
+          reasons: ["identity unavailable"],
+        },
+      }),
+      now: () => "2026-07-27T01:00:00.000Z",
+    },
+    NO_CONTEXT_USAGE,
+  );
   return { storage, service };
 }
+
+// These tests never read the context meter.
+const NO_CONTEXT_USAGE = {} as ConstructorParameters<typeof ChatSessionStatusService>[1];
 
 describe("ChatSessionStatusService", () => {
   it("projects only the latest canonical turn while preserving current active counts", async () => {

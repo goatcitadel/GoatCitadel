@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { MemoryEmbeddingsProvider, MemoryEmbeddingsStatus } from "@goatcitadel/contracts";
+import type { MemoryEmbeddingsProvider } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import {
   fetchMemoryEmbeddingsStatus,
@@ -36,9 +36,11 @@ import {
   matchesMemorySearchPlan,
   MEMORY_EMBEDDINGS_OPERATION,
   MEMORY_EMBEDDINGS_STATUS_KEY,
+  MEMORY_SEARCH_ACTIVE_POLL_MS,
   MEMORY_SEARCH_ANCHOR,
   MEMORY_SEARCH_CHOICES,
   memorySearchConfig,
+  memorySearchIsMoving,
   memorySearchPhase,
   normalizeMemorySearchDraft,
   readMemorySearchDraft,
@@ -51,18 +53,7 @@ import {
   type MemorySearchDraft,
 } from "./memory-search-state";
 
-const ACTIVE_POLL_MS = 2_000;
 const IDLE_POLL_MS = 30_000;
-
-function statusIsMoving(status: MemoryEmbeddingsStatus | undefined): boolean {
-  const download = status?.server?.download?.status;
-  return (
-    download === "queued" ||
-    download === "running" ||
-    status?.server?.state === "starting" ||
-    status?.reindex.state === "running"
-  );
-}
 
 /** Why Review change is unavailable, as the line under it says. */
 function reviewHelp(draft: MemorySearchDraft, dirty: boolean, gapHost: string | undefined): string | undefined {
@@ -88,7 +79,7 @@ export function MemorySearchSettings() {
   const status = useQuery({
     queryKey: MEMORY_EMBEDDINGS_STATUS_KEY,
     queryFn: fetchMemoryEmbeddingsStatus,
-    refetchInterval: (query) => (statusIsMoving(query.state.data) ? ACTIVE_POLL_MS : IDLE_POLL_MS),
+    refetchInterval: (query) => (memorySearchIsMoving(query.state.data) ? MEMORY_SEARCH_ACTIVE_POLL_MS : IDLE_POLL_MS),
   });
   const governed = useGovernedRuntimeSetting<string>({
     settings,

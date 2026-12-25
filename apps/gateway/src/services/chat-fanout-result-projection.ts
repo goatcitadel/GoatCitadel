@@ -1,3 +1,4 @@
+import { redactSecretText } from "@goatcitadel/contracts";
 import type { ChatDelegateResponse, ChatFanoutInvocationRecord } from "@goatcitadel/contracts";
 
 /** Pure projection of committed fanout evidence; never admits, dispatches or settles work. */
@@ -35,6 +36,9 @@ export function projectCanonicalResult(
   stitchedOutput?: string,
   citations?: unknown[],
 ): Record<string, unknown> {
+  if (invocation.background && !["failed", "cancelled", "blocked"].includes(invocation.status)) {
+    return projectStartedHelpers(invocation);
+  }
   const results = [...steps]
     .sort((left, right) => left.index - right.index)
     .map((step) => {
@@ -85,6 +89,28 @@ export function projectCanonicalResult(
   };
 }
 
+/** The turn that starts background helpers never sees their results: one later message carries them. */
+function projectStartedHelpers(invocation: ChatFanoutInvocationRecord): Record<string, unknown> {
+  return {
+    status: "started",
+    fanoutInvocationId: invocation.invocationId,
+    parentRunId: invocation.parentRunId,
+    toolRunId: invocation.toolRunId,
+    ...(invocation.delegationRunId ? { delegationRunId: invocation.delegationRunId } : {}),
+    childCount: invocation.childCount,
+    helpers: invocation.subtasks.map((subtask, index) => ({ index, label: readHelperLabel(invocation, index) })),
+    guidance:
+      "The helpers work in the background and what they find is posted in this chat when they finish. Tell the person that, then end your answer. Do not wait for them, start them again, do their work yourself, or guess what they will find.",
+  };
+}
+
+export function readHelperLabel(invocation: Pick<ChatFanoutInvocationRecord, "subtasks">, index: number): string {
+  const subtask = invocation.subtasks[index];
+  const label = redactSecretText(subtask?.label ?? subtask?.objective ?? "")
+    .value.replace(/\s+/gu, " ")
+    .trim();
+  return (label.length > 80 ? `${label.slice(0, 79)}…` : label) || `Helper ${index + 1}`;
+}
 
 function truncate(value: string, limit: number): string {
   return value.length > limit ? value.slice(0, limit) : value;

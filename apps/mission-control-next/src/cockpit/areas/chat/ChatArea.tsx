@@ -16,10 +16,12 @@ import { ChatSessionHeader } from "./ChatAreaChrome";
 import { canMoveChatSetupToMenu } from "./chat-setup-progress";
 import { CHAT_SHELL_FRAME } from "./ChatHostStatus";
 import { ChatTranscript } from "./ChatTranscript";
-import { ChatNoticeText } from "./ChatNoticeText";
+import { ChatNoticeStrip } from "./ChatNoticeText";
 import { ChatTextComposer } from "./ChatTextComposer";
+import { useTranscriptRequests } from "./use-transcript-requests";
 import { NativeTalkShortcutGate, startupDraftFor } from "./NativeStartupDraftGate";
 import { ChatGoalSlot } from "./ChatGoalSlot";
+import { ChatContextFullNotice } from "./ChatContextFullNotice";
 import { ChatManagedFilesSlot, useChatApprovalModeIntent } from "./chat-managed-files-surface";
 import { artifactInspectorHistoryMatches, buildEditorTurnId, inspectorTabFor } from "./chat-area-inspector-target";
 import { chatSelectionHref } from "./chat-selection-evidence";
@@ -244,7 +246,7 @@ export function ChatAreaView({
   // The transcript's turns are memoized, so its handlers keep one identity and call the latest versions.
   const inspectTurn = useStableHandler((turnId: string) => openInspector(turnId, "turn"));
   const inspectRun = useStableHandler((turnId: string) => openInspector(turnId, "run"));
-  const startNewConversation = useStableHandler(() => void input.sessionRail.onCreateSession());
+  const requests = useTranscriptRequests(() => void input.sessionRail.onCreateSession());
   const reviewChangePlan = useOptionalStableHandler(input.onReviewChangePlan);
   const openProjects = () => navigate("/chat/projects");
   // Messaging lists this workspace's channels under the conversations; a channel row opens that channel's page.
@@ -340,11 +342,7 @@ export function ChatAreaView({
             className="mx-3 my-2"
           />
         ) : null}
-        {buildOpen && latestLocalNotice ? (
-          <div role="status" className="border-b border-line-subtle bg-sunken px-3 py-2 text-sm text-fg-secondary">
-            <ChatNoticeText content={latestLocalNotice.content} />
-          </div>
-        ) : null}
+        {buildOpen && latestLocalNotice ? <ChatNoticeStrip content={latestLocalNotice.content} /> : null}
         {buildOpen && canOpenBuildEditor ? (
           <DeferredChatBuildEditor
             panel={codePanel}
@@ -360,7 +358,8 @@ export function ChatAreaView({
                 channel={channel}
                 receipt={input.changePlanReceipt}
                 onReviewPlan={reviewChangePlan}
-                onNewConversation={startNewConversation}
+                onNewConversation={requests.startNewConversation}
+                onChooseModel={requests.chooseModel}
                 onInspectTurn={inspectTurn}
                 onInspectRun={inspectRun}
                 onOpenArtifact={openTranscriptArtifact}
@@ -394,12 +393,14 @@ export function ChatAreaView({
         <ChatGoalSlot hidden={buildOpen} {...{ composerProps, session, activeWorkspaceId, latestTurnId }} />
         {composerProps && !buildOpen ? (
           <AreaErrorBoundary label="Message composer" resetKey={inspectorIdentity}>
+            <ChatContextFullNotice active={active} sessionId={selectedSessionId} />
             <ChatTextComposer
               props={composerProps}
               gatewayUnavailable={gatewayUnavailable}
               startupDraftContext={startupDraftFor(active, activeWorkspaceId, selectedSessionId, session?.sessionId)}
               reasoningEfforts={input.contextDockProps?.selectedModelReasoningEfforts}
               onOpenSchedules={() => navigate("/work/schedules")}
+              chooseModelRef={requests.chooseModelRequest}
             />
           </AreaErrorBoundary>
         ) : null}

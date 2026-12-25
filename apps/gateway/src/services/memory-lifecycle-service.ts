@@ -318,7 +318,7 @@ export interface MemoryLifecycleDependencies {
   ) => Promise<MemoryCorpusSearchResult>;
   readonly learnings?: Pick<
     AsyncStorage["memoryLearnings"],
-    "list" | "get" | "insert" | "supersede" | "findClaim" | "readOperatorSource"
+    "list" | "get" | "insert" | "supersede" | "findClaim" | "readOperatorSource" | "readFactHistory"
   >;
   readonly recallStorage?: Pick<AsyncStorage, "sessions" | "chatSessionMeta" | "chatSessionProjects" | "chatProjects"> &
     Partial<Pick<AsyncStorage, "chatTurnTraces" | "contextManifests">>;
@@ -362,6 +362,10 @@ export class MemoryLifecycleService {
   private readonly corpus: MemoryCorpusService;
   private readonly chatCapture: ChatMemoryCaptureService;
   private readonly precompactionFlush?: MemoryPrecompactionFlushService;
+
+  private get isPostgres(): boolean {
+    return this.deps.admin.gatewaySql.dialect === "postgres";
+  }
 
   /** Realtime is an operator signal; a delivery outage never turns a committed mutation into a retryable failure. */
   private async publishMemorySignal(channel: string, topic: string, payload: Record<string, unknown>): Promise<void> {
@@ -2582,7 +2586,7 @@ export class MemoryLifecycleService {
                  created_at, updated_at, forgotten_at, workspace_id
           FROM memory_items
           WHERE workspace_id = @workspaceId AND item_id IN (${placeholders.join(", ")})
-          ORDER BY item_id${this.deps.admin.gatewaySql.dialect === "postgres" ? " FOR UPDATE" : ""}
+          ORDER BY item_id${this.isPostgres ? " FOR UPDATE" : ""}
         `,
         )
         .all<MemoryForgetSelectionRow>(params);
@@ -3431,6 +3435,7 @@ export class MemoryLifecycleService {
     input: {
       workspaceId?: string;
       status?: TraceMemoryCandidateStatus | "all";
+      sessionId?: string;
       limit?: number;
     } = {},
   ): Promise<TraceMemoryCandidateRecord[]> {
@@ -3440,6 +3445,14 @@ export class MemoryLifecycleService {
       workspaceId: normalizeStructuredWorkspaceId(input.workspaceId),
       limit: normalizeStructuredLimit(input.limit),
     };
+    if (input.sessionId) {
+      clauses.push(
+        this.isPostgres
+          ? "metadata_json::jsonb->>'sourceSessionId' = @sessionId"
+          : "json_extract(metadata_json,'$.sourceSessionId') = @sessionId",
+      );
+      params.sessionId = input.sessionId;
+    }
     if (input.status && input.status !== "all") {
       clauses.push("status = @status");
       params.status = input.status;
@@ -3463,6 +3476,27 @@ export class MemoryLifecycleService {
     return await Promise.all(candidates.map((item) => withReplacementChoice(item, this.deps.learnings)));
   }
 
+  /** Every fact this workspace holds or turned down, for telling a repeat from something new. */
+  public async readFactHistory(
+    workspaceId: string,
+    options: { ignoreRejectionsBy: string; limit: number },
+  ): Promise<{ saved: string[]; declined: string[]; complete: boolean }> {
+    await this.requireAdminSchema("learnings");
+    await this.requireAdminSchema("trace_candidates");
+    // What can't be compared can't be saved without asking.
+    const { learnings } = this.deps;
+    if (!learnings) return { saved: [], declined: [], complete: false };
+    return await learnings.readFactHistory({
+      workspaceId: normalizeStructuredWorkspaceId(workspaceId),
+      ...options,
+    });
+  }
+
+  /** For a proposal whose capture deferred its signal, so an open Chat can show the question. */
+  public async announceTraceMemoryCandidate(candidateId: string): Promise<void> {
+    await this.publishMemorySignal("system", "memory", { type: "memory_trace_candidate_proposed", candidateId });
+  }
+
   public async listTraceMemoryCandidatesForTurn(input: {
     workspaceId: string;
     sessionId: string;
@@ -3470,7 +3504,7 @@ export class MemoryLifecycleService {
     messageIds: string[];
   }): Promise<{ items: TraceMemoryCandidateRecord[]; truncated: boolean }> {
     await this.requireAdminSchema("trace_candidates");
-    const json = this.deps.admin.gatewaySql.dialect === "postgres";
+    const json = this.isPostgres;
     const metadataTurn = json
       ? "metadata_json::jsonb->>'sourceTurnId'"
       : "json_extract(metadata_json,'$.sourceTurnId')";
@@ -3850,6 +3884,8 @@ export class MemoryLifecycleService {
     candidateId: string,
     actorId = "operator",
     review?: TraceMemoryCandidatePromoteInput,
+    /** `automatic`: no operator approved it, and its records say so. */
+    options: { automatic?: boolean } = {},
   ): Promise<MemoryLearningRecord> {
     await this.requireAdminSchema("trace_candidates");
     const candidate = await this.requireTraceMemoryCandidate(candidateId);
@@ -3941,7 +3977,7 @@ export class MemoryLifecycleService {
           insight: current.proposedInsight,
           confidence: current.confidence,
           sourceRefs: promotedSourceRefs,
-          authority: "operator",
+          authority: options.automatic ? "trusted_lifecycle" : "operator",
           ...(naturalClaim ? { claim: naturalClaim } : {}),
         },
         actorId,
@@ -3956,6 +3992,21 @@ export class MemoryLifecycleService {
       return saved;
     });
     await this.publishMemoryLearningCreated(learning);
+    if (options.automatic)
+      await this.deps.evidence?.createEnvelope({
+        eventKind: "memory_write",
+        workspaceId: candidate.workspaceId,
+        sessionId: candidate.sourceSessionId,
+        memoryLineage: [learning.learningId],
+        metadata: {
+          traceMemoryCandidate: true,
+          status: "promoted",
+          automatic: true,
+          savedBy: actorId,
+          authority: learning.authority,
+          dedupeKey: candidate.dedupeKey,
+        },
+      });
     await this.publishMemorySignal("system", "memory", {
       type: "memory_trace_candidate_promoted",
       candidateId,
@@ -4650,7 +4701,7 @@ export class MemoryLifecycleService {
   private async requireTraceMemoryCandidate(candidateId: string, lock = false): Promise<TraceMemoryCandidateRecord> {
     const row = await this.deps.admin.gatewaySql
       .prepare(
-        `SELECT * FROM memory_trace_candidates WHERE candidate_id = ?${lock && this.deps.admin.gatewaySql.dialect === "postgres" ? " FOR UPDATE" : ""}`,
+        `SELECT * FROM memory_trace_candidates WHERE candidate_id = ?${lock && this.isPostgres ? " FOR UPDATE" : ""}`,
       )
       .get<TraceMemoryCandidateRow>(candidateId);
     if (!row) {

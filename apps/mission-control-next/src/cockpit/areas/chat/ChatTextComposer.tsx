@@ -1,7 +1,7 @@
 import type { ComposerProps } from "./ChatTextComposer.types";
 export type { ComposerProps } from "./ChatTextComposer.types";
 import { getWorkflowSkillCaptureDisplay } from "@goatcitadel/mission-control-shared/components/chat/workflow-skill-capture-display";
-import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { Button } from "../../ui/Button";
 import { warmControlWave } from "../../ui/use-control-wave";
 import {
@@ -25,7 +25,8 @@ import type { StartupDraftContext } from "./startup-draft-bridge";
 import { NativeChromeShareDraftGate, NativeStartupDraftGate } from "./NativeStartupDraftGate";
 import { useProjectSwitchReview } from "../../../features/threaded-surface/useProjectSwitchReview";
 import { useChatSelectionReview } from "./use-chat-owner-navigation";
-import { DeferredCapturedWorkflowReview, DeferredSessionControlBanner } from "./DeferredChatLeaves";
+import { DeferredSessionControlBanner } from "./DeferredChatLeaves";
+import { DeferredCapturedWorkflowReview } from "./DeferredComposerNotices";
 import { useAutoGrowTextarea } from "../../../features/threaded-surface/useAutoGrowTextarea";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
 import { ChatLegacyInputNotice } from "./ChatLegacyInputNotice";
@@ -57,12 +58,15 @@ export function ChatTextComposer({
   gatewayUnavailable = false,
   reasoningEfforts,
   startupDraftContext,
+  chooseModelRef,
 }: {
   props: ComposerProps;
   onOpenSchedules?: () => void;
   gatewayUnavailable?: boolean;
   reasoningEfforts?: ChatCompletionReasoningEffort[];
   startupDraftContext?: StartupDraftContext;
+  /** Lets the conversation open the model choice: the model button's popover, or the phone's options sheet. */
+  chooseModelRef?: ModelOptionsRequest;
 }) {
   const capture = getWorkflowSkillCaptureDisplay(props.draft);
   useAutoGrowTextarea(props.composerRef, props.draft, { minLines: 2, maxLines: 8 });
@@ -73,6 +77,13 @@ export function ChatTextComposer({
   const { sendButton, requestSendWave } = useChatSendWave(phone, props);
   const [optionsOpen, setOptionsOpen] = useState(false);
   const modelOptionsRequest: ModelOptionsRequest = useRef(null);
+  useEffect(() => {
+    if (!chooseModelRef) return;
+    chooseModelRef.current = () => (phone ? setOptionsOpen(true) : modelOptionsRequest.current?.());
+    return () => {
+      chooseModelRef.current = null;
+    };
+  }, [chooseModelRef, phone]);
   const channelConversation = Boolean(props.channelReply || props.channelCheck);
   const sources = useComposerSources(
     JSON.stringify([props.selectedSessionId, phone, channelConversation, Boolean(props.externalSourceControls)]),

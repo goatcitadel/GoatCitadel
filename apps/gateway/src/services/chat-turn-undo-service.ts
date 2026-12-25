@@ -1,3 +1,4 @@
+import { listHelperResultMessageIds } from "./chat-background-helper-message.js";
 import { ConflictError, isChatTurnActiveStatus } from "@goatcitadel/contracts";
 import type {
   ChatTurnTraceRecord,
@@ -100,18 +101,22 @@ export async function undoChatTurns(
     const removedMessageIds = removedTraces.flatMap((trace) => [
       trace.userMessageId,
       ...(trace.assistantMessageId ? [trace.assistantMessageId] : []),
+      ...listHelperResultMessageIds(trace),
     ]);
     const now = new Date().toISOString();
-    const mutation = await deps.storage.runImmediateTransaction(async () => {
+    const { storage } = deps;
+    const mutation = await storage.runImmediateTransaction(async () => {
+      // Background helpers save their findings under this lock. Whichever comes second sees what the other did.
+      await storage.chatSessionMeta.getForUpdate(sessionId);
       // Claim the observed branch before deleting. The claim rolls back with
       // the deletions if the transaction fails.
-      if (!(await deps.storage.chatSessionBranchState.clearIfCurrent(sessionId, activeLeafTurnId))) {
+      if (!(await storage.chatSessionBranchState.clearIfCurrent(sessionId, activeLeafTurnId))) {
         throw new ConflictError({ message: "The selected branch changed. Review the current branch before undoing." });
       }
-      const removedMessageCount = await deps.storage.chatMessages.deleteByMessageIds(sessionId, removedMessageIds);
-      const removedTraceCount = await deps.storage.chatTurnTraces.deleteByTurnIds(sessionId, removedTurnIds);
+      const removedMessageCount = await storage.chatMessages.deleteByMessageIds(sessionId, removedMessageIds);
+      const removedTraceCount = await storage.chatTurnTraces.deleteByTurnIds(sessionId, removedTurnIds);
       if (nextActiveLeafTurnId) {
-        await deps.storage.chatSessionBranchState.setActiveLeaf(sessionId, nextActiveLeafTurnId, now);
+        await storage.chatSessionBranchState.setActiveLeaf(sessionId, nextActiveLeafTurnId, now);
       }
       return { removedMessageCount, removedTraceCount };
     });

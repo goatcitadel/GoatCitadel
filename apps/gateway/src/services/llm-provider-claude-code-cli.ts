@@ -317,6 +317,7 @@ export const claudeCodeCliProviderAdapter: LlmProviderAdapter = {
             transportAttemptIndex: 0,
             // The CLI ignores the profile baseUrl; authorize the origin it actually reaches.
             targetUrl: `${CLAUDE_CODE_CLI_EGRESS_BASE_URL}/messages`,
+            requestInputBytes: Buffer.byteLength(JSON.stringify([request.messages, request.tools ?? []]), "utf8"),
           }),
       );
 

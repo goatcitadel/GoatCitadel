@@ -146,6 +146,9 @@ const AUTOMATIC_API_OWNERS = new Set([
   "chat-history-reads",
   "chat-session-evidence",
   "chat-live-stream",
+  // Startup reads only their one-function leaves (approval-record and durable-run-history).
+  "approvals",
+  "durable",
 ]);
 const AUTOMATIC_NATIVE_PRIMITIVES = new Set([
   "FilterPillGroup",
@@ -179,6 +182,11 @@ export function usesAutomaticCockpitPlacement(id: string): boolean {
   if (contract && AUTOMATIC_CONTRACT_OWNERS.has(contract[1]!)) return true;
   const api = normalized.match(/\/packages\/mission-control-shared\/(?:dist|src)\/api\/([^/]+)\.[jt]s$/);
   if (api && AUTOMATIC_API_OWNERS.has(api[1]!)) return true;
+  // Startup needs only its chat-turn-retry and parse-timestamp leaves.
+  if (
+    /\/packages\/mission-control-shared\/(?:dist|src)\/components\/chat\/chat-display-helpers\.[jt]s$/u.test(normalized)
+  )
+    return true;
   const primitive = normalized.match(
     /\/apps\/mission-control-next\/src\/features\/native-routes\/primitives\/([^/]+)\.tsx$/,
   );

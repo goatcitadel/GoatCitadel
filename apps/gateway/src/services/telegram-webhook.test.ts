@@ -202,3 +202,42 @@ describe("telegram inbound voice media (channelVoiceInboundV1Enabled)", () => {
     expect(normalized).not.toHaveProperty("voiceMedia");
   });
 });
+
+describe("telegram photos and files", () => {
+  const normalize = (message: Record<string, unknown>) =>
+    normalizeTelegramWebhookPayload({
+      connectionId: "conn-telegram",
+      payload: {
+        update_id: 9200,
+        message: { message_id: 7, from: { id: 777, is_bot: false }, chat: { id: 777, type: "private" }, ...message },
+      },
+    });
+
+  it("reads the largest photo a vision model takes, and keeps the caption as the message", () => {
+    const photo = [
+      { file_id: "small", file_size: 1_000 },
+      { file_id: "large", file_size: 200_000 },
+      { file_id: "huge", file_size: 9_000_000 },
+    ];
+    const fileMedia = { fileId: "large", fileName: "photo-7.jpg", mimeType: "image/jpeg" };
+    expect(normalize({ photo, caption: "what is this?" })).toMatchObject({ content: "what is this?", fileMedia });
+    expect(normalize({ photo })).toMatchObject({ kind: "message", content: "[telegram photo]", fileMedia });
+  });
+
+  it("reads a document with its own name and type, and a video", () => {
+    expect(
+      normalize({ document: { file_id: "doc", file_name: "bill.pdf", mime_type: "application/pdf" } }),
+    ).toMatchObject({
+      content: "[telegram document]",
+      fileMedia: { fileId: "doc", fileName: "bill.pdf", mimeType: "application/pdf" },
+    });
+    expect(normalize({ video: { file_id: "vid" } })).toMatchObject({
+      content: "[telegram video]",
+      fileMedia: { fileId: "vid", fileName: "video-7.mp4", mimeType: "video/mp4" },
+    });
+  });
+
+  it("carries no file on a text message", () => {
+    expect(normalize({ text: "hi" })).not.toHaveProperty("fileMedia");
+  });
+});

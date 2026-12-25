@@ -29,6 +29,9 @@ export interface RuntimeSettings {
   toolApprovalMode: ToolApprovalMode;
   /** How shell commands would run here: whether the tool policy file already allows them, and on what host. */
   shellCommandsHost?: { allowedByPolicyFile: boolean; blockedByToolRules: boolean; windows: boolean };
+  /** The operator's daily spending limit; `null` when there is none. */
+  dailyUsdLimit?: number | null;
+  dailySpending?: import("@goatcitadel/contracts").DailySpendingStatus;
   automaticBackgroundUsdCap?: number;
   automaticBackground?: import("@goatcitadel/contracts").AutomaticBackgroundSettings;
   budgetMode: "saver" | "balanced" | "power";
@@ -244,6 +247,7 @@ export interface RuntimeSettings {
     memoryCorpusRecallV1Enabled?: boolean;
     backgroundSkillDraftsV1Enabled?: boolean;
     learnedSkillsAutoActivateV1Enabled?: boolean;
+    learnedMemoryAutoSaveV1Enabled?: boolean;
     /** Signed cron_job_executed evidence envelopes for scheduled runs. */
     cronEvidenceV1Enabled?: boolean;
     /** Allows background jobs to use a configured utility model. */

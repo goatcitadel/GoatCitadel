@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { estimateBackgroundReviewReservation } from "./background-review-service.js";
 import {
   BackgroundLearningReadinessRuntime,
   learningCanWait,
@@ -87,6 +88,7 @@ function runtime(input: {
   allowance?: { limitUsd: number; spentUsd: number };
   sessionTokensKnown?: boolean;
   sessionTokenHardCap?: number;
+  spendingStop?: string;
 }) {
   const known = { complete: input.sessionTokensKnown ?? true };
   return new BackgroundLearningReadinessRuntime({
@@ -123,6 +125,7 @@ function runtime(input: {
       memoryMaintenanceV1Enabled: false,
     }),
     memoryEnabled: () => true,
+    readDailySpendingStop: async () => input.spendingStop,
     readBudgets: () => ({ dailyUsdHardCap: 50, sessionTokenHardCap: input.sessionTokenHardCap ?? 1_000_000 }),
     readAutomaticBudget: async () => ({
       utcDay: "2026-12-22",
@@ -136,6 +139,10 @@ function runtime(input: {
 }
 const LOCAL = { providerId: "llamacpp", model: "local" };
 const PRICED = { providerId: "openai", model: "gpt-4.1-mini" };
+const CHATGPT = { providerId: "openai-codex", model: "gpt-6-sol" };
+const CHATGPT_55 = { providerId: "openai-codex", model: "gpt-5.5" };
+const CLAUDE = { providerId: "claude-code", model: "claude-sonnet-5-5" };
+const CLAUDE_CLI = { providerId: "claude-code-cli", model: "claude-opus-5-5" };
 const chat = { workspaceId: "A", sessionId: "s" };
 
 it.each([
@@ -146,6 +153,50 @@ it.each([
     budget: { state: "ready" },
     canExtractMemory: true,
     canDraftSkill: true,
+  });
+});
+it.each([
+  ["ChatGPT", CHATGPT],
+  ["ChatGPT (gpt-5.5)", CHATGPT_55],
+  ["Claude", CLAUDE],
+  ["Claude Code CLI", CLAUDE_CLI],
+])("learns on a %s subscription inside the same daily allowance", async (_label, model) => {
+  expect(await runtime({ model }).resolve(chat)).toMatchObject({ budget: { state: "ready" }, canExtractMemory: true });
+  const usedUp = await runtime({ model, allowance: { limitUsd: 0.25, spentUsd: 0.25 } }).resolve(chat);
+  expect(usedUp.budget).toEqual({ state: "blocked", reasonCode: "background_budget_exhausted" });
+  expect(learningCanWait(usedUp)).toBe(true);
+});
+it("is ready only when the largest review would also pass the allowance check", async () => {
+  const largest = ["memory", "skill"].map((stage) => {
+    const review = estimateBackgroundReviewReservation({
+      stage: stage as "memory" | "skill",
+      userText: "\u4e00".repeat(20_000),
+      assistantText: "",
+      ...CLAUDE,
+      dailyCostCeilingUsd: 50,
+    })!;
+    expect(review.reservedCostUsd).toBe(0);
+    return review.allowanceUsd;
+  });
+  const short = estimateBackgroundReviewReservation({
+    stage: "memory",
+    userText: "",
+    assistantText: "",
+    ...CLAUDE,
+    dailyCostCeilingUsd: 50,
+  })!;
+  expect(short.allowanceUsd).toBe(Math.max(...largest));
+  // 8,000 characters of three bytes each, plus the output allowance.
+  expect(short.allowanceUsd).toBeGreaterThan((24_000 * 2 + 3_000 * 10) / 1_000_000);
+  const left = short.allowanceUsd - 0.001;
+  const blocked = await runtime({ model: CLAUDE, allowance: { limitUsd: 0.25, spentUsd: 0.25 - left } }).resolve(chat);
+  expect(blocked.budget).toEqual({ state: "blocked", reasonCode: "background_budget_exhausted" });
+});
+it("still refuses a subscription model with no listed API price", async () => {
+  const unlisted = { providerId: "claude-code", model: "claude-unlisted" };
+  expect((await runtime({ model: unlisted }).resolve(chat)).budget).toEqual({
+    state: "blocked",
+    reasonCode: "pricing_unavailable",
   });
 });
 it("still needs known token use for the chat's own token limit", async () => {
@@ -161,6 +212,13 @@ it("tells an allowance that is used up for today from one that can never cover a
   const none = await runtime({ model: PRICED, allowance: { limitUsd: 0, spentUsd: 0 } }).resolve(chat);
   expect(none.budget).toEqual({ state: "blocked", reasonCode: "budget_exhausted" });
   expect(learningCanWait(none)).toBe(false);
+});
+it("waits for tomorrow, and says why in Settings, once the daily spending limit is reached", async () => {
+  const stopped = runtime({ model: PRICED, spendingStop: "Today's spending limit is reached." });
+  const readiness = await stopped.resolve(chat);
+  expect(readiness.budget).toEqual({ state: "blocked", reasonCode: "background_budget_exhausted" });
+  expect(learningCanWait(readiness)).toBe(true);
+  await expect(stopped.readSettings()).resolves.toMatchObject({ reason: "installation_budget_exhausted" });
 });
 it("does not hold a turn for tomorrow's allowance when the chat's own limit blocks it anyway", async () => {
   const usedUp = { model: PRICED, allowance: { limitUsd: 0.25, spentUsd: 0.25 } };

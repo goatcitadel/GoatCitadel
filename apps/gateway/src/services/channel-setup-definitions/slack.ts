@@ -114,7 +114,7 @@ export function createSlackDefinition(): ChannelSetupRuntimeDefinition {
               ordered: true,
               items: [
                 "Open api.slack.com/apps › Create New App › From scratch, and pick your workspace.",
-                "Open OAuth & Permissions. Under Bot Token Scopes add chat:write. Add chat:write.public if you won't invite the bot to the channel.",
+                "Open OAuth & Permissions. Under Bot Token Scopes add chat:write. Add chat:write.public if you won't invite the bot to the channel. Add files:read to receive photos and files.",
                 "Click Install to Workspace and allow it.",
                 "Copy the Bot User OAuth Token (it starts with xoxb-).",
                 "For a private channel, type /invite @your-app in that channel.",

@@ -109,6 +109,8 @@ interface BackgroundLearningRuntimeDeps {
   memoryEnabled(): boolean;
   readBudgets(): { dailyUsdHardCap: number; sessionTokenHardCap: number };
   readAutomaticBudget: AutomaticBackgroundBudget["snapshot"];
+  /** Why the operator's daily spending limit would refuse this model now. */
+  readDailySpendingStop(model: { providerId: string; model: string }): Promise<string | undefined>;
   resolveModel(passive: boolean): Promise<{ providerId: string; model: string } | undefined>;
   isReplayScratchSession(sessionId: string): Promise<boolean>;
 }
@@ -122,7 +124,8 @@ export class BackgroundLearningReadinessRuntime {
       this.deps.storage.chatSessionPrefs.get(input.sessionId),
     ]);
     const allowed = !flags.autonomyV1Disabled && prefs?.memoryMode !== "off";
-    const memory = allowed && this.deps.memoryEnabled() && flags.memoryLifecycleAdminV1Enabled;
+    const memoryEnabled = this.deps.memoryEnabled();
+    const memory = allowed && memoryEnabled && flags.memoryLifecycleAdminV1Enabled;
     return {
       memory,
       skill: allowed && flags.backgroundSkillDraftsV1Enabled === true,
@@ -130,7 +133,7 @@ export class BackgroundLearningReadinessRuntime {
       memoryReasonCode:
         prefs?.memoryMode === "off"
           ? "session_memory_off"
-          : !this.deps.memoryEnabled()
+          : !memoryEnabled
             ? "memory_disabled"
             : !flags.memoryLifecycleAdminV1Enabled
               ? "memory_administration_disabled"
@@ -145,6 +148,7 @@ export class BackgroundLearningReadinessRuntime {
       this.deps.resolveModel(true),
       this.deps.readFeatureFlags().then((flags) => flags.autonomyV1Disabled),
     ]);
+    const spendingStopped = Boolean(model && (await this.deps.readDailySpendingStop(model)));
     const paidAllowanceUsed = budget.spentUsd + budget.reservedUsd >= budget.limitUsd;
     return {
       ...budget,
@@ -153,9 +157,11 @@ export class BackgroundLearningReadinessRuntime {
         ? "autonomy_disabled"
         : !model
           ? "provider_unavailable"
-          : paidAllowanceUsed
-            ? ALLOWANCE_USED_TODAY
-            : undefined,
+          : spendingStopped
+            ? "installation_budget_exhausted"
+            : paidAllowanceUsed
+              ? ALLOWANCE_USED_TODAY
+              : undefined,
     };
   }
 
@@ -231,12 +237,15 @@ export class BackgroundLearningReadinessRuntime {
           // The chat's own limit does not come back with the allowance, so it is checked first.
           if (tokens + 6400 > cap.sessionTokenHardCap) return { ready: false, reasonCode: "budget_exhausted" };
           if (
-            price.reservedCostUsd > 0 &&
-            automatic.spentUsd + automatic.reservedUsd + price.reservedCostUsd > automatic.limitUsd
+            price.allowanceUsd > 0 &&
+            automatic.spentUsd + automatic.reservedUsd + price.allowanceUsd > automatic.limitUsd
           ) {
-            const neverFits = price.reservedCostUsd > automatic.limitUsd;
+            const neverFits = price.allowanceUsd > automatic.limitUsd;
             return { ready: false, reasonCode: neverFits ? "budget_exhausted" : ALLOWANCE_USED_TODAY };
           }
+          // The daily spending limit comes back at midnight UTC too, so the review waits instead of using up attempts.
+          if (defaults && (await this.deps.readDailySpendingStop(defaults)))
+            return { ready: false, reasonCode: ALLOWANCE_USED_TODAY };
           const spent = days.reduce((total, day) => total + day.costUsd, 0);
           return Math.max(spent, reservations.spentCostUsd) + reservations.reservedCostUsd + price.reservedCostUsd <=
             cap.dailyUsdHardCap

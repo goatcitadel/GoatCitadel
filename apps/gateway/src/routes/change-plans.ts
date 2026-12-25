@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
   CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
+  FIRST_RUN_MEMORY_SEARCH_CHOICES,
   isMemoryEmbeddingsConfig,
   LlmProviderAuthModeSchema,
   MEMORY_EMBEDDINGS_PROVIDERS,
@@ -311,6 +312,7 @@ const requestSchema = z.discriminatedUnion("kind", [
           .object({
             operation: z.literal("feature_flags"),
             flags: z.partialRecord(z.enum(CHANGE_PLAN_RUNTIME_FEATURE_FLAGS), z.boolean()),
+            memorySearch: z.enum(FIRST_RUN_MEMORY_SEARCH_CHOICES).optional(),
           })
           .strict(),
         z

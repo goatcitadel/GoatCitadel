@@ -108,6 +108,7 @@ export class ChatMemoryCaptureService {
         workspaceId: input.workspaceId,
         sessionId: input.sessionId,
         sourceRef: input.messageId,
+        turnId: input.turnId,
         content: input.content,
         intent,
       },
@@ -286,10 +287,19 @@ export class ChatMemoryCaptureService {
   }
 
   private async proposeNaturalMemoryIntents(
-    input: { workspaceId: string; sessionId: string; sourceRef: string; content: string; intent: MemoryIntentResult },
+    input: {
+      workspaceId: string;
+      sessionId: string;
+      sourceRef: string;
+      /** Known once the turn has finished, which saving without asking needs. */
+      turnId?: string;
+      content: string;
+      intent: MemoryIntentResult;
+    },
     options: { deferNotification?: boolean } = {},
   ): Promise<void> {
     const sourceHash = createHash("sha256").update(input.content).digest("hex");
+    const { learnings } = this.deps;
     if (
       (
         await this.deps.learnings?.readOperatorSource({
@@ -312,7 +322,7 @@ export class ChatMemoryCaptureService {
             value: proposal.claimHint.value,
           })
         : undefined;
-      const targets = claim && this.deps.learnings ? await this.deps.learnings.findClaim(input.workspaceId, claim) : [];
+      const targets = claim && learnings ? await learnings.findClaim(input.workspaceId, claim) : [];
       const correctionTarget =
         proposal.kind === "correction" && targets.length === 1 && targets[0]?.sourceHash
           ? { sourceRef: targets[0].learningId, expectedSourceHash: targets[0].sourceHash }
@@ -333,6 +343,7 @@ export class ChatMemoryCaptureService {
           metadata: {
             memoryIntent: proposal.kind,
             sourceMessageHash: sourceHash,
+            ...(input.turnId ? { learnedFact: true, sourceTurnId: input.turnId } : {}),
             ...(claim ? { claim } : {}),
             ...(correctionTarget
               ? { correctionTarget }

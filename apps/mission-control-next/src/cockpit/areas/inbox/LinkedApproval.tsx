@@ -71,8 +71,18 @@ export function LinkedApprovalDetail({ approvalId }: { approvalId: string }) {
   if (query.isPending || (query.isFetching && !query.data)) return <p role="status">Loading the linked approval…</p>;
   if (query.isError) return <p role="alert">{describeApiError(query.error).summary}</p>;
   const approval = query.data;
-  if (!approval) return <p role="status">Approval not found.</p>;
-  const recordWorkspace = approval.linkage?.workspaceId;
+  const recordWorkspace = approval?.linkage?.workspaceId;
+  const installWide = approval ? isInstallWideApproval(approval) : false;
+  // Read by its id alone, so it is known to be waiting; a read scoped to a workspace would only say it is missing.
+  const waitingNowhere = approval?.status === "pending" && !installWide && !recordWorkspace;
+  if (!approval || waitingNowhere)
+    return (
+      <p role="status">
+        {waitingNowhere
+          ? "This approval is still waiting, but its record names no workspace, so it cannot be reviewed or decided here."
+          : "Approval not found."}
+      </p>
+    );
   const parameters = new URLSearchParams(search);
   parameters.set("approvalId", approvalId);
   if (recordWorkspace) parameters.set("workspaceId", recordWorkspace);
@@ -124,8 +134,9 @@ export function LinkedApprovalDetail({ approvalId }: { approvalId: string }) {
         title: "Linked approval",
         summary: "Review the current approval",
         createdAt: approval.createdAt,
-        // An approval of no workspace (a skill change) is shown as the Inbox lists it: read and decided without one.
-        source: { workspaceId, approvalId, ...(isInstallWideApproval(approval) ? { installWide: true as const } : {}) },
+        // An approval of no workspace (a skill change, a device access request) is shown as the Inbox lists it: read
+        // and decided without one.
+        source: { workspaceId, approvalId, ...(installWide ? { installWide: true as const } : {}) },
         href,
       }}
     />

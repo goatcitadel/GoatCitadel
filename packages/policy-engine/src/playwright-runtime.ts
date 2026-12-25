@@ -15,10 +15,26 @@ export const BROWSER_CHROMIUM_SECURITY_ARGS: readonly string[] = Object.freeze([
   "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
 ]);
 
+/**
+ * Launch options that keep Chromium from crashing while it starts on Linux.
+ *
+ * Chromium adds FC_FONTATIONS=1 to its own environment from a worker thread. When the variable is new, glibc before
+ * 2.41 can move the environment and free the old copy while another thread reads it, and the browser dies with signal
+ * 11. When it is already set, nothing moves. The value is the one Chromium uses, so the browser behaves the same.
+ */
+export function chromiumLaunchEnvironment(
+  platform: NodeJS.Platform = process.platform,
+  source: NodeJS.ProcessEnv = process.env,
+): { env?: Record<string, string> } {
+  if (platform !== "linux") return {};
+  const inherited = Object.entries(source).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  return { env: { FC_FONTATIONS: "1", ...Object.fromEntries(inherited) } };
+}
+
 /** The narrowest Playwright surface the launcher needs; callers refine the browser type they expect. */
 export interface PlaywrightLauncherLike<TBrowser> {
   chromium: {
-    launch: (options: { headless: boolean; args?: string[] }) => Promise<TBrowser>;
+    launch: (options: { headless: boolean; args?: string[]; env?: Record<string, string> }) => Promise<TBrowser>;
   };
 }
 
@@ -38,7 +54,7 @@ export async function launchPlaywrightChromium<TBrowser>(
   playwright: PlaywrightLauncherLike<TBrowser>,
   headless: boolean,
 ): Promise<TBrowser> {
-  const launchOptions = { headless, args: [...BROWSER_CHROMIUM_SECURITY_ARGS] };
+  const launchOptions = { headless, args: [...BROWSER_CHROMIUM_SECURITY_ARGS], ...chromiumLaunchEnvironment() };
   try {
     return await playwright.chromium.launch(launchOptions);
   } catch (error) {

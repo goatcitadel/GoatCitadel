@@ -3,6 +3,7 @@ import {
   SHIPPED_FEATURE_CONTROLS,
   checkPublicWebAddress,
   ConflictError,
+  firstRunMemorySearchConfig,
   SemanticValidationError,
   ValidationError,
   type ChangePlanRecord,
@@ -48,6 +49,7 @@ import {
 import type { LlamaCppRuntimeStatus } from "@goatcitadel/contracts";
 import {
   assertMemoryEmbeddingsPlanOrigin,
+  describeFirstRunMemorySearch,
   describeMemoryEmbeddingsChange,
   matchesMemoryEmbeddingsChange,
 } from "./memory-embeddings-runtime.js";
@@ -391,6 +393,14 @@ export class RuntimeConfigurationChangePlanAdapter implements EvolutionControlPl
       assertMemoryEmbeddingsPlanOrigin(context, request.change.config, settings.networkAllowlist);
       return;
     }
+    if (request.change.operation === "feature_flags" && request.change.memorySearch) {
+      assertMemoryEmbeddingsPlanOrigin(
+        context,
+        firstRunMemorySearchConfig(request.change.memorySearch),
+        settings.networkAllowlist,
+      );
+      return;
+    }
     if (request.change.operation === "llama_cpp_setup") {
       await validateLlamaSetup(this.deps, request.change, workspaceId);
       return;
@@ -453,6 +463,8 @@ function settingsPatch(request: ChangePlanRuntimeConfigurationRequest): Omit<Upd
   switch (request.change.operation) {
     case "tool_approval_mode":
       return { toolApprovalMode: request.change.mode };
+    case "daily_spending_limit":
+      return { dailyUsdLimit: request.change.limitUsd };
     case "automatic_background_budget":
       return { automaticBackgroundUsdCap: request.change.limitUsd };
     case "budget_mode":
@@ -514,7 +526,12 @@ function settingsPatch(request: ChangePlanRuntimeConfigurationRequest): Omit<Upd
         },
       };
     case "feature_flags":
-      return { features: { ...request.change.flags } };
+      return {
+        features: { ...request.change.flags },
+        ...(request.change.memorySearch
+          ? { memory: { embeddings: firstRunMemorySearchConfig(request.change.memorySearch) } }
+          : {}),
+      };
   }
 }
 
@@ -522,6 +539,8 @@ function matches(request: ChangePlanRuntimeConfigurationRequest, settings: Runti
   switch (request.change.operation) {
     case "tool_approval_mode":
       return settings.toolApprovalMode === request.change.mode;
+    case "daily_spending_limit":
+      return settings.dailyUsdLimit === request.change.limitUsd;
     case "automatic_background_budget":
       return settings.automaticBackgroundUsdCap === request.change.limitUsd;
     case "budget_mode":
@@ -587,8 +606,15 @@ function matches(request: ChangePlanRuntimeConfigurationRequest, settings: Runti
       });
     }
     case "feature_flags":
-      return Object.entries(request.change.flags).every(
-        ([flag, enabled]) => settings.features[flag as keyof RuntimeSettings["features"]] === enabled,
+      return (
+        Object.entries(request.change.flags).every(
+          ([flag, enabled]) => settings.features[flag as keyof RuntimeSettings["features"]] === enabled,
+        ) &&
+        (!request.change.memorySearch ||
+          matchesMemoryEmbeddingsChange(
+            settings.memory.embeddings,
+            firstRunMemorySearchConfig(request.change.memorySearch),
+          ))
       );
   }
 }
@@ -611,6 +637,8 @@ function targetResourceId(request: ChangePlanRuntimeConfigurationRequest): strin
 const settingLabel = (value: string) => value.replaceAll("_", " ");
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 20 });
 const formatBudget = (amount: number) => (amount > 0 && amount < 1e-20 ? `$${amount}` : usd.format(amount));
+const formatDailyLimit = (amount: number | null | undefined) =>
+  typeof amount === "number" ? formatBudget(amount) : "no limit";
 
 function describe(request: ChangePlanRuntimeConfigurationRequest, settings: RuntimeSettings) {
   switch (request.change.operation) {
@@ -624,6 +652,22 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
         risk,
       };
     }
+    case "daily_spending_limit": {
+      const { limitUsd } = request.change;
+      return {
+        title: "Set daily spending limit",
+        summary: `Change the daily spending limit from ${formatDailyLimit(settings.dailyUsdLimit)} to ${formatDailyLimit(limitUsd)}.`,
+        completedSummary:
+          limitUsd === null
+            ? "There is no daily spending limit."
+            : `Daily spending limit is ${formatBudget(limitUsd)}.`,
+        impact:
+          limitUsd === null
+            ? "Paid model calls are no longer stopped by a daily limit."
+            : "No paid model call starts after today's cost reaches this amount. Subscriptions and local models keep working.",
+        risk: "caution" as const,
+      };
+    }
     case "automatic_background_budget":
       return {
         title: "Set automatic background budget",
@@ -631,7 +675,7 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
         completedSummary: `Automatic background budget is ${formatBudget(request.change.limitUsd)} per UTC day.`,
         impact:
           request.change.limitUsd === 0
-            ? "Paid automatic background calls stop. Eligible local models remain available."
+            ? "Paid and subscription background calls stop. Eligible local models remain available."
             : "The Gateway applies this limit alongside installation-wide spending limits.",
         risk: "caution" as const,
       };
@@ -788,16 +832,21 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
       };
     }
     case "feature_flags": {
-      const description = Object.entries(request.change.flags)
-        .map(([flag, enabled]) => `${featureFlagName(flag)}: ${enabled ? "on" : "off"}`)
-        .join("; ");
       const { flags } = request.change;
-      const count = Object.keys(flags).length;
+      const memorySearch = describeFirstRunMemorySearch(request.change.memorySearch);
+      const names = [
+        ...Object.entries(flags).map(([flag, enabled]) => `${featureFlagName(flag)}: ${enabled ? "on" : "off"}`),
+        ...memorySearch.names,
+      ];
+      const description = names.join("; ");
+      const count = names.length;
       return {
         title: `Change ${count} ${count === 1 ? "feature" : "features"}`,
         summary: description,
         completedSummary: `Features saved: ${description}`,
-        impact: "These features change together. Your approval rule, tool permissions and memory settings still apply.",
+        impact: request.change.memorySearch
+          ? `These features change together. Your approval rule and tool permissions still apply.${memorySearch.impact}`
+          : "These features change together. Your approval rule, tool permissions and memory settings still apply.",
         risk: DANGER_FEATURE_FLAGS.some((flag) => flags[flag]) ? ("danger" as const) : ("caution" as const),
       };
     }

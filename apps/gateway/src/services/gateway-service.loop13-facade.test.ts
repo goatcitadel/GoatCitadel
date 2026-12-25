@@ -528,7 +528,7 @@ describe("GatewayService Loop 13 chat facade forwarding", () => {
       gateway,
       "session-1",
       { content: "hello" },
-      { branchKind: "append", naturalMemoryReviewConfigured: true },
+      { branchKind: "append", naturalMemoryReviewConfigured: true, factsMayAutoSave: expect.any(Function) },
     );
     expect(llmCompletionService.createChatCompletion).toHaveBeenCalledWith(gateway, { messages: [] }, {});
   });

@@ -1,5 +1,6 @@
 /* eslint-disable max-lines -- Chat API helpers intentionally centralize chat surface transport contracts and request wiring. */
 import type {
+  ChatHelpersResponse,
   ChatAttachmentPreviewResponse,
   ChatArtifactCritiqueResponse,
   ChatArtifactRenderResponse,
@@ -42,6 +43,7 @@ import type {
   ChatSessionForkResponse,
   ChatSessionSearchMode,
   ChatSessionSearchResponse,
+  ChatContextUsageResponse,
   ChatSessionStatusResponse,
   ChatSteerRequest,
   ChatSteerResponse,
@@ -433,6 +435,19 @@ export async function fetchChatSessionStatus(
   });
 }
 
+export async function fetchChatContextUsage(sessionId: string): Promise<ChatContextUsageResponse> {
+  return request<ChatContextUsageResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/context-usage`, {
+    cache: "no-store",
+  });
+}
+
+/** Asks for the older messages to be shortened from the next message on. */
+export async function compactChatContext(sessionId: string): Promise<ChatContextUsageResponse> {
+  return request<ChatContextUsageResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/compact`, {
+    method: "POST",
+  });
+}
+
 /**
  * The Messaging overview: channel conversations grouped by their connection, with status and new-message counts.
  * The Gateway builds it per operator, so it is never served from a cache.
@@ -470,6 +485,23 @@ export interface ChatFanoutStopResponse {
 export async function stopChatFanout(sessionId: string, invocationId: string): Promise<ChatFanoutStopResponse> {
   return request<ChatFanoutStopResponse>(
     `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/fanouts/${encodeURIComponent(invocationId)}/stop`,
+    { method: "POST", body: JSON.stringify({}) },
+  );
+}
+
+/** The background helpers of this chat whose findings are not posted yet. */
+export async function fetchChatHelpers(sessionId: string): Promise<ChatHelpersResponse> {
+  return request<ChatHelpersResponse>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/helpers`);
+}
+
+/** Stops one background helper; the others in its group go on. */
+export async function stopChatHelper(
+  sessionId: string,
+  invocationId: string,
+  index: number,
+): Promise<ChatHelpersResponse> {
+  return request<ChatHelpersResponse>(
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/fanouts/${encodeURIComponent(invocationId)}/helpers/${index}/stop`,
     { method: "POST", body: JSON.stringify({}) },
   );
 }
@@ -1110,6 +1142,11 @@ export async function fetchCrossProjectRecentSessions(
 }
 
 export { fetchChatTimers, createChatTimer, cancelChatTimer } from "./chat-timer-transport.js";
+export {
+  fetchPlanLimitRetry,
+  schedulePlanLimitRetry,
+  cancelPlanLimitRetry,
+} from "./chat-plan-limit-retry-transport.js";
 
 export {
   type CreateChangePlanClientInput,

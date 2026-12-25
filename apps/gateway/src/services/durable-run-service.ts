@@ -3584,18 +3584,20 @@ export class DurableRunService {
       this.scheduleCommittedBackgroundAttention(run.runId, "run_waiting");
     }
     if (options.publishRealtime !== false) {
-      await this.publishDurableRealtimeSafely(
-        run.runId,
-        {
-          type: "durable_run_created",
-          runId: run.runId,
-          workflowKey: run.workflowKey,
-          status: run.status,
-        },
-        runWorkspaceId(run),
-      );
+      await this.publishCreatedRun(run, runWorkspaceId(run));
     }
     return run;
+  }
+
+  async publishCreatedRun(
+    run: Pick<DurableRunRecord, "runId" | "workflowKey" | "status">,
+    workspaceId: string | null,
+  ): Promise<void> {
+    await this.publishDurableRealtimeSafely(
+      run.runId,
+      { type: "durable_run_created", runId: run.runId, workflowKey: run.workflowKey, status: run.status },
+      workspaceId,
+    );
   }
 
   async pauseDurableRun(runId: string, actorId = "operator"): Promise<DurableRunRecord> {

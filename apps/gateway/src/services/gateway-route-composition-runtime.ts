@@ -26,6 +26,7 @@ import { ModelComparisonService } from "./model-comparison-service.js";
 import { createNpuRoutePort } from "./npu-route-service.js";
 import { ResearchSearchBrokerService } from "./research-search-broker-service.js";
 import { composeRemoteWorkerRouteDependencies } from "./remote-worker-route-composition.js";
+import { RunningWorkService } from "./running-work-service.js";
 import { createSessionsListRoutePort } from "./sessions-list-route-service.js";
 import { UpdateScoutService } from "./update-scout-service.js";
 import { WorkflowRecipeService } from "./workflow-recipe-service.js";
@@ -293,6 +294,7 @@ export function composeRuntimeAdminRouteDependencies(
       storage: gateway.storage,
     }),
     daemon: {
+      runningWork: new RunningWorkService(gateway.storage),
       systemSettings: gateway.storage.systemSettings,
     },
     devDiagnostics: {

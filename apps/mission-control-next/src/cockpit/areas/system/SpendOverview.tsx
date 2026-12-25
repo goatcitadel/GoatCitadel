@@ -151,12 +151,15 @@ export function SpendOverview() {
               </p>
             ) : null}
             <p className="mt-2 text-xs text-fg-muted">
-              The mode is not a spend limit. The daily cap covers paid automatic background calls. Installation-wide
-              limits still apply.
+              The mode is not a spend limit. The daily cap covers paid automatic background calls. Your daily spending
+              limit, if you set one, covers all paid model calls.
             </p>
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2 text-sm font-medium">
               <NativeOwnerLink scope="installation-budget" href="/settings/safety#budget-mode">
                 Review budget preference
+              </NativeOwnerLink>
+              <NativeOwnerLink scope="daily-spending-limit" href="/settings/safety#daily-spending-limit">
+                Review daily spending limit
               </NativeOwnerLink>
               <NativeOwnerLink scope="automatic-background-budget" href="/settings/safety#automatic-background-budget">
                 Review automatic background budget

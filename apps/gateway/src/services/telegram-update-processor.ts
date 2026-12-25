@@ -211,7 +211,10 @@ export async function dispatchTelegramUpdate(
     return {
       method: "sendMessage",
       chat_id: commandEligible,
-      text: renderDurableCommandResult(command.result),
+      text: [
+        renderDurableCommandResult(command.result),
+        ...(parsed.fileMedia ? ["The file you sent with this command was not received."] : []),
+      ].join("\n"),
     };
   }
   const routedTelegramMessage = applyTelegramChannelSessionRotation(connection.config, {
@@ -240,6 +243,9 @@ export async function dispatchTelegramUpdate(
       content: parsed.content,
       metadata: parsed.metadata,
     },
+    ...(parsed.fileMedia
+      ? { mediaRequests: [{ channel: "telegram" as const, connectionConfig: {}, ...parsed.fileMedia }] }
+      : {}),
     responseOptions: {
       deliveryReplyToMessageId: parsed.deliveryReplyToMessageId,
       channelSystemInstruction: target
@@ -274,8 +280,11 @@ export class TelegramPollRevisionChangedError extends Error {
 }
 
 export function isTelegramPollRevisionConflict(error: unknown): boolean {
-  return error instanceof ConflictError &&
-    error.code === "WRITE_CONFLICT" && error.details?.reason === "INTEGRATION_CONNECTION_REVISION_CONFLICT";
+  return (
+    error instanceof ConflictError &&
+    error.code === "WRITE_CONFLICT" &&
+    error.details?.reason === "INTEGRATION_CONNECTION_REVISION_CONFLICT"
+  );
 }
 
 /**

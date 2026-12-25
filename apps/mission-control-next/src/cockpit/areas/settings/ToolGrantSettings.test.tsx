@@ -424,34 +424,75 @@ it("defaults a new grant to an expiring one-hour grant and preserves until-revok
   expect(input("Grant type").props.value).toBe("persistent");
   expect(api.createToolGrant).not.toHaveBeenCalled();
 });
+const rememberedGrant = {
+  grantId: "grant-command",
+  toolPattern: "shell.exec",
+  decision: "allow",
+  scope: "workspace",
+  scopeRef: "workspace-a",
+  grantType: "persistent",
+  createdBy: "operator",
+  createdAt: "2026-12-20T00:00:00Z",
+  sourceApprovalId: "approval-a",
+  argsSha256: "a".repeat(64),
+  useCount: 0,
+  rememberedCommand: { command: "pnpm test", cwd: "/work/project" },
+};
+const rememberedRows = () =>
+  view!.root
+    .findAllByProps({ "aria-labelledby": "remembered-commands", className: "divide-y divide-line-subtle" })
+    .flatMap((list) => list.findAllByType("li"));
 it("lists a remembered command with its folder and ends it after a review", async () => {
-  const grant = {
-    grantId: "grant-command",
-    toolPattern: "shell.exec",
-    decision: "allow",
-    scope: "workspace",
-    scopeRef: "workspace-a",
-    grantType: "persistent",
-    createdBy: "operator",
-    createdAt: "2026-12-20T00:00:00Z",
-    sourceApprovalId: "approval-a",
-    argsSha256: "a".repeat(64),
-    useCount: 0,
-    rememberedCommand: { command: "pnpm test", cwd: "/work/project" },
-  };
-  api.fetchToolGrants.mockResolvedValue({ items: [grant, { ...grant, grantId: "ended", revokedAt: grant.createdAt }] });
-  api.revokeToolGrant.mockResolvedValue({ ...grant, revokedAt: grant.createdAt });
-  await render();
-  const section = view!.root.findByProps({
-    "aria-labelledby": "remembered-commands",
-    className: "divide-y divide-line-subtle",
+  const ended = { ...rememberedGrant, grantId: "ended", revokedAt: rememberedGrant.createdAt };
+  let current: object = rememberedGrant;
+  api.fetchToolGrants.mockImplementation(async () => ({ items: [current, ended] }));
+  api.revokeToolGrant.mockImplementation(async (grantId: string) => {
+    current = { ...rememberedGrant, revokedAt: new Date().toISOString(), revokedBy: "operator" };
+    return { revoked: true, grantId, revokedBy: "operator" };
   });
-  expect(section.findAllByType("li")).toHaveLength(1);
+  await render();
+  expect(rememberedRows()).toHaveLength(1);
   expect(JSON.stringify(view!.toJSON())).toContain("/work/project");
   await act(async () => button("End").props.onClick());
   const dialog = view!.root.findByProps({ role: "dialog", "aria-label": "Revoke tool grant" });
   expect(dialog.findAllByType("p").map((item) => item.children.join(""))).toContain("In /work/project");
   expect(api.revokeToolGrant).not.toHaveBeenCalled();
   await act(async () => button("Confirm revocation").props.onClick());
-  await vi.waitFor(() => expect(api.revokeToolGrant.mock.calls[0]?.[0]).toBe("grant-command"));
+  await vi.waitFor(() => expect(rememberedRows()).toHaveLength(0));
+  expect(api.revokeToolGrant.mock.calls[0]?.[0]).toBe("grant-command");
+  expect(view!.root.findAllByProps({ role: "alert" })).toHaveLength(0);
+  expect(JSON.stringify(view!.toJSON())).toContain("Tool grant revoked.");
+});
+it("says beside the command when ending it could not be confirmed", async () => {
+  const other = {
+    ...rememberedGrant,
+    grantId: "grant-other",
+    rememberedCommand: { command: "pnpm lint", cwd: "/work/project" },
+  };
+  api.fetchToolGrants.mockResolvedValue({ items: [rememberedGrant, other] });
+  api.revokeToolGrant.mockRejectedValue(new Error("connection lost"));
+  await render();
+  await act(async () => button("End").props.onClick());
+  await act(async () => button("Confirm revocation").props.onClick());
+  await vi.waitFor(() => expect(rememberedRows()[0]!.findByType("button").props.disabled).toBe(true));
+  await act(async () => button("Cancel")?.props.onClick());
+  // Reviewing another command clears the notice at the top; the row still explains itself.
+  await act(async () => rememberedRows()[1]!.findByType("button").props.onClick());
+  await act(async () => button("Cancel").props.onClick());
+  const words = (row: number) =>
+    rememberedRows()
+      [row]!.findAllByType("p")
+      .map((item) => item.children.join(""));
+  expect(words(0).join(" ")).toContain("outcome is unconfirmed");
+  expect(words(1).join(" ")).not.toContain("unconfirmed");
+});
+it("moves a remembered command out of the list the moment it expires", async () => {
+  const expiresAt = new Date(Date.now() + 400).toISOString();
+  api.fetchToolGrants.mockResolvedValue({ items: [{ ...rememberedGrant, grantType: "ttl", expiresAt }] });
+  await render();
+  expect(rememberedRows()).toHaveLength(1);
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 500)));
+  expect(rememberedRows()).toHaveLength(0);
+  expect(JSON.stringify(view!.toJSON())).toContain("Showing");
+  expect(api.fetchToolGrants).toHaveBeenCalledTimes(1);
 });

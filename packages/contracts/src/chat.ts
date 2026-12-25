@@ -1215,6 +1215,7 @@ export type ChatTurnRecoveryAction =
   | "review_workspace_guidance"
   | "check_gateway_connection"
   | "wait_and_retry"
+  | "change_spending_limit"
   | "shorten_conversation"
   | "check_provider_plan";
 
@@ -1247,6 +1248,28 @@ export interface ChatTurnFailureRecord {
   provider?: ChatProviderFailureRecord;
   /** Hash-only promptware evidence. Raw rejected skill instructions are never persisted here. */
   security?: ChatSkillSecurityFailureRecord;
+  /** Set only when a subscription's usage limit stopped the answer, not for an ordinary rate limit. */
+  planLimit?: ChatPlanLimitFailureRecord;
+}
+
+export interface ChatPlanLimitFailureRecord {
+  /** When the provider said the limit resets. Absent when it gave no time. */
+  resetsAt?: string;
+}
+
+/** The one retry a conversation can have waiting for its plan limit to reset. */
+export interface ChatPlanLimitRetryRecord {
+  sessionId: string;
+  /** The stopped turn the retry answers again. */
+  turnId: string;
+  retryAt: string;
+  createdAt: string;
+  /** `failed` when the time passed and the retry could not start. */
+  status: "waiting" | "failed";
+}
+
+export interface ChatPlanLimitRetryResponse {
+  item: ChatPlanLimitRetryRecord | null;
 }
 
 export interface ChatSkillSecurityFailureRecord {
@@ -1376,8 +1399,9 @@ export function getChatTurnRecoveryAction(failureClass: ChatTurnFailureClass): C
     case "auth_required":
       return "reconnect_auth";
     case "turn_budget_exceeded":
-    case "budget_exceeded":
       return "switch_to_deep_mode";
+    case "budget_exceeded":
+      return "change_spending_limit";
     case "approval_required":
       return "approve_pending_step";
     case "interrupted_by_restart":
@@ -1419,6 +1443,8 @@ export function getChatTurnRecoveryActionLabel(action: ChatTurnRecoveryAction): 
       return "Review workspace guidance";
     case "wait_and_retry":
       return "Wait a moment, then retry";
+    case "change_spending_limit":
+      return "Change the daily spending limit";
     case "shorten_conversation":
       return "Start a new conversation";
     case "check_provider_plan":
@@ -1448,6 +1474,8 @@ export function getChatTurnRecoveryActionSummary(action: ChatTurnRecoveryAction)
       return "Edit the workspace PRODUCT.md or DESIGN.md named in the error under Settings › Workspaces › Design context, then send the message again.";
     case "wait_and_retry":
       return "The provider is limiting how often it takes requests. Wait a minute, then retry, or pick another model.";
+    case "change_spending_limit":
+      return "Raise or remove your daily spending limit in Settings › Safety, switch to a subscription or local model, or continue after midnight UTC.";
     case "shorten_conversation":
       return "This conversation is now longer than the model can read at once. Start a new conversation, or pick a model that reads more.";
     case "check_provider_plan":
@@ -1684,6 +1712,30 @@ export interface ChatCompactionStateRecord {
   armed: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+/** Whether "Compact now" can do anything for the selected branch. */
+export type ChatContextCompactionAvailability =
+  | "available"
+  /** No older messages can be shortened. */
+  | "nothing_to_compact"
+  /** Asked for, and applied with the next message. */
+  | "requested"
+  /** Shortening is paused until its own recovery action is approved. */
+  | "paused";
+
+/** How much of the model's context window the conversation filled when it was last sent. */
+export interface ChatContextUsageResponse {
+  sessionId: string;
+  /** Null until an answer has recorded its size. */
+  usage: {
+    usedTokens: number;
+    /** Absent when the model's window is unknown. */
+    contextWindowTokens?: number;
+    /** False when the provider reported no count and the size is GoatCitadel's own estimate. */
+    providerReported: boolean;
+  } | null;
+  compaction: ChatContextCompactionAvailability;
 }
 
 export type ChatCompactionBreakerStatus = "closed" | "awaiting_evidence" | "tripped" | "blocked_corrupt";
@@ -2482,7 +2534,7 @@ export interface ChatThreadTurnRecord {
  * persisted or synthetic user message and never participates in branch state.
  */
 export interface ChatThreadSystemNoticeRecord {
-  kind: "system_heartbeat" | "timer_due";
+  kind: "system_heartbeat" | "timer_due" | "helpers_finished";
   noticeId: string;
   turnId: string;
   message: ChatMessageRecord;

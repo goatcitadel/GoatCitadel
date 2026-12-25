@@ -1,6 +1,10 @@
 import { ConflictError, type ModelUsageEventRecord } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { LlmDispatchGuard, LlmDispatchGuardInput, LlmDispatchRoute } from "./llm-dispatch-guard.js";
+import {
+  estimateSubscriptionReferenceUsd,
+  SUBSCRIPTION_OUTPUT_TOKEN_ALLOWANCE,
+} from "./subscription-reference-pricing.js";
 import { resolveHighestInputRate, resolveLongPromptRates } from "./llm-pricing.js";
 
 export const DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD = 0.25;
@@ -8,6 +12,17 @@ const SETTING_PREFIX = "automatic_background_budget_v1:";
 const MAX_PENDING = 2048;
 const MAX_WRITE_ATTEMPTS = 12;
 const USD_EPSILON = 1e-10;
+/** The provider turned the call away before doing any work. Every other failure may have used tokens. */
+const REJECTED_BEFORE_USAGE = new Set([
+  "claude_cli_usage_limited",
+  "claude_cli_logged_out",
+  "provider_http_400",
+  "provider_http_401",
+  "provider_http_403",
+  "provider_http_404",
+  "provider_http_429",
+  "providercredentialexpirederror",
+]);
 
 interface DailyBudget {
   spentUsd: number;
@@ -20,6 +35,11 @@ export interface AutomaticBackgroundBudgetSnapshot {
   spentUsd: number;
   reservedUsd: number;
   pendingCount: number;
+}
+
+export interface AutomaticBackgroundRunOptions {
+  /** Count subscription calls at the matching public API price instead of refusing them for having no price. */
+  meterSubscriptions?: boolean;
 }
 
 interface AutomaticBackgroundBudgetDeps {
@@ -70,12 +90,13 @@ export class AutomaticBackgroundBudget {
     operation: () => Promise<T>,
     assertAuthority?: () => Promise<void>,
     onRefused?: (refusal: AutomaticBackgroundBudgetError, route: LlmDispatchRoute) => Promise<void> | void,
+    options: AutomaticBackgroundRunOptions = {},
   ): Promise<T> {
     const days = new Set<string>();
     try {
       return await this.deps.runWithDispatchGuard(async (input) => {
         await assertAuthority?.();
-        const day = await this.reserve(input).catch(async (error: unknown) => {
+        const day = await this.reserve(input, options).catch(async (error: unknown) => {
           // A recurring caller records the refusal so later occurrences can
           // wait instead of failing again for the same reason. The refusal
           // stays the reported error; a failed record is reported as a
@@ -107,8 +128,14 @@ export class AutomaticBackgroundBudget {
     }
   }
 
-  private async reserve(input: LlmDispatchGuardInput): Promise<string | undefined> {
-    const estimateUsd = estimateAutomaticDispatchUsd(input);
+  private async reserve(
+    input: LlmDispatchGuardInput,
+    options: AutomaticBackgroundRunOptions,
+  ): Promise<string | undefined> {
+    const estimateUsd =
+      options.meterSubscriptions && input.route.credential.usagePool === "subscription"
+        ? estimateSubscriptionDispatchUsd(input)
+        : estimateAutomaticDispatchUsd(input);
     if (estimateUsd === 0) return undefined;
     const now = this.now();
     const day = now.slice(0, 10);
@@ -227,9 +254,57 @@ function sumPending(book: DailyBudget): number {
 function settledCost(record: ModelUsageEventRecord | undefined): number | undefined {
   if (record?.dispatchReconciliation === "confirmed_not_dispatched") return 0;
   if (record?.transportStatus !== "accepted" || record.terminalOutcome === "in_flight") return undefined;
-  return record.costUsd !== undefined && Number.isFinite(record.costUsd) && record.costUsd >= 0
-    ? record.costUsd
-    : undefined;
+  if (record.costUsd !== undefined) {
+    return Number.isFinite(record.costUsd) && record.costUsd >= 0 ? record.costUsd : undefined;
+  }
+  // Only a metered subscription call holds a reservation and never gets a cost. Count what its tokens are worth.
+  if (record.usagePool !== "subscription") return undefined;
+  if (record.inputTokens === undefined || record.outputTokens === undefined) {
+    // A plan limit or sign-in failure used nothing. A timed-out, cut-off or cancelled call may have, so its estimate
+    // stays held.
+    const rejected =
+      record.terminalOutcome === "failed_before_usage" && REJECTED_BEFORE_USAGE.has(record.errorCode ?? "");
+    return rejected ? 0 : undefined;
+  }
+  return estimateSubscriptionReferenceUsd({
+    providerId: record.effectiveProviderId,
+    model: record.dispatchedModelId ?? record.effectiveModelId,
+    inputTokens: record.inputTokens,
+    outputTokens: record.outputTokens,
+  });
+}
+
+function estimateSubscriptionDispatchUsd(input: LlmDispatchGuardInput): number {
+  const inputTokens = boundInputTokens(input);
+  const estimateUsd =
+    inputTokens === undefined
+      ? undefined
+      : estimateSubscriptionReferenceUsd({
+          providerId: input.route.providerId,
+          model: input.route.modelId,
+          inputTokens,
+          outputTokens: input.effectiveOutputTokenCap ?? SUBSCRIPTION_OUTPUT_TOKEN_ALLOWANCE,
+        });
+  if (estimateUsd === undefined) {
+    throw new AutomaticBackgroundBudgetError(
+      "pricing_unavailable",
+      "Automatic learning needs a subscription model with a listed API price.",
+    );
+  }
+  return estimateUsd;
+}
+
+/**
+ * For a textual JSON request, the full UTF-8 body plus framing comfortably bounds the provider's tokenization of the
+ * message and tool payload. The advertised context limit applies when only the normalized route is known.
+ */
+function boundInputTokens({
+  route,
+  requestInputBytes,
+}: Pick<LlmDispatchGuardInput, "route" | "requestInputBytes">): number | undefined {
+  if (requestInputBytes === undefined) return route.configuredContextWindowTokens;
+  const bodyBound = requestInputBytes + 1024;
+  return Math.min(bodyBound, route.configuredContextWindowTokens ?? bodyBound);
 }
 
 export function estimateAutomaticDispatchUsd({
@@ -239,20 +314,14 @@ export function estimateAutomaticDispatchUsd({
   localTransport,
 }: LlmDispatchGuardInput): number {
   if (route.credential.usagePool === "local") {
-    if (localTransport) return 0;
+    // A self-hosted server without a zero-cost price entry stays refused here: it could forward to a paid model.
+    if (localTransport && route.pricing) return 0;
     throw new AutomaticBackgroundBudgetError(
       "pricing_unavailable",
       "Automatic work needs verified pricing for a hosted model.",
     );
   }
-  // For a textual JSON request, the full UTF-8 body plus framing comfortably
-  // bounds the provider's tokenization of the message and tool payload. Use
-  // the advertised context limit when only the normalized route is known.
-  const bodyBound = requestInputBytes === undefined ? undefined : requestInputBytes + 1024;
-  const inputTokens =
-    bodyBound === undefined
-      ? route.configuredContextWindowTokens
-      : Math.min(bodyBound, route.configuredContextWindowTokens ?? bodyBound);
+  const inputTokens = boundInputTokens({ route, requestInputBytes });
   const price = route.pricing;
   const inputRate = price?.inputRateUsdPerMillion;
   const outputRate = price?.outputRateUsdPerMillion;

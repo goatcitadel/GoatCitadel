@@ -14,7 +14,12 @@ import {
   type BrowserErrandApprovalConversationRuntimeOperation,
 } from "./browser-errand-approval-conversation.js";
 import { isWebSearchRuntimeOperation, type WebSearchRuntimeOperation } from "./web-search.js";
-import { isMemoryEmbeddingsRuntimeOperation, type MemoryEmbeddingsRuntimeOperation } from "./memory-embeddings.js";
+import {
+  isFirstRunMemorySearchChoice,
+  isMemoryEmbeddingsRuntimeOperation,
+  type FirstRunMemorySearchChoice,
+  type MemoryEmbeddingsRuntimeOperation,
+} from "./memory-embeddings.js";
 
 /**
  * Public Change Plan contract for the Gateway-owned Evolution Control Plane.
@@ -213,6 +218,7 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "memoryCorpusRecallV1Enabled",
   "backgroundSkillDraftsV1Enabled",
   "learnedSkillsAutoActivateV1Enabled",
+  "learnedMemoryAutoSaveV1Enabled",
   "channelVoiceInboundV1Enabled",
   "channelVoiceReplyV1Enabled",
   "externalSideEffectReplayJobsV1Disabled",
@@ -285,6 +291,8 @@ export interface ChangePlanLlamaCppConfiguration {
 
 export type ChangePlanRuntimeConfigurationOperation =
   | { readonly operation: "tool_approval_mode"; readonly mode: "approve_all" | "approve_risky" | "bypass" }
+  /** `null` removes the limit. */
+  | { readonly operation: "daily_spending_limit"; readonly limitUsd: number | null }
   | { readonly operation: "automatic_background_budget"; readonly limitUsd: number }
   | { readonly operation: "budget_mode"; readonly mode: "saver" | "balanced" | "power" }
   | { readonly operation: "deployment_profile"; readonly profile: "local_dev" | "trusted_local" | "remote_hardened" }
@@ -320,6 +328,8 @@ export type ChangePlanRuntimeConfigurationOperation =
   | {
       readonly operation: "feature_flags";
       readonly flags: Readonly<Partial<Record<ChangePlanRuntimeFeatureFlag, boolean>>>;
+      /** First run's memory search choice, approved together with its features. Accepted from Settings only. */
+      readonly memorySearch?: FirstRunMemorySearchChoice;
     }
   | {
       readonly operation: "feature_flag";
@@ -850,6 +860,12 @@ function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRun
         hasOnlyKeys(value, ["operation", "mode"]) &&
         ["approve_all", "approve_risky", "bypass"].includes(String(value.mode))
       );
+    case "daily_spending_limit":
+      return (
+        hasOnlyKeys(value, ["operation", "limitUsd"]) &&
+        (value.limitUsd === null ||
+          (typeof value.limitUsd === "number" && Number.isFinite(value.limitUsd) && value.limitUsd >= 0))
+      );
     case "automatic_background_budget":
       return (
         hasOnlyKeys(value, ["operation", "limitUsd"]) &&
@@ -943,7 +959,8 @@ function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRun
       );
     case "feature_flags":
       return (
-        hasOnlyKeys(value, ["operation", "flags"]) &&
+        hasOnlyKeys(value, ["operation", "flags", "memorySearch"]) &&
+        (!Object.hasOwn(value, "memorySearch") || isFirstRunMemorySearchChoice(value.memorySearch)) &&
         isPlainObject(value.flags) &&
         Object.keys(value.flags).length > 0 &&
         Object.keys(value.flags).length <= FEATURE_FLAGS_PLAN_MAX &&

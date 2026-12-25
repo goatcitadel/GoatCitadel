@@ -10,12 +10,11 @@ import {
 import { resolveChatLearningMemoryManifest } from "./chat-learning-memory-manifest.js";
 import { assertMcpAdmissionToolAllowed } from "./mcp-admission-tool-policy-guard.js";
 import { resolveMcpToolPolicyOptions, type McpApprovalReliefPort } from "./mcp-approval-relief.js";
-import { buildChatRuntimeSkillReceipts } from "./chat-skill-selection-runtime.js";
+import { buildChatRuntimeSkillReceipts, resolveChatRuntimeSkillSelection } from "./chat-skill-selection-runtime.js";
 import { resolveChatLearningSkillManifest } from "./chat-learning-skill-manifest.js";
 import { runFollowThroughEventSweep } from "./follow-through-event-runtime.js";
 import { executeApprovedIntegrationDryRunCommit } from "./approved-integration-dry-run-owner.js";
 import { commitProviderSecretGeneration } from "./provider-secret-generation-owner.js";
-import { resolveChatRuntimeSkillSelection } from "./chat-skill-selection-runtime.js";
 import { createReplayScratchSession, REPLAY_SCRATCH_SESSION_TITLE_PREFIX } from "./chat-replay-session-owner.js";
 import { projectCanonicalNotificationEvent } from "./notification-event-projection.js";
 import {
@@ -36,7 +35,7 @@ import {
 } from "./mcp-requester-admission-context.js";
 import { restoreMcpChatAdmissionSchemas } from "./mcp-chat-admission-schemas.js";
 import { assertMcpRequesterAdmissionScopeCurrent } from "./mcp-requester-admission-scope.js";
-import { McpRequesterResolutionError } from "./mcp-requester-resolution.js";
+import { McpRequesterResolutionError, type McpRequesterResolverRegistryInput } from "./mcp-requester-resolution.js";
 import { restoreSelectedMeshAdmission, selectCallableMeshChatAdmission } from "./chat-mesh-admission-service.js";
 import { createMeshAdmissionTurnContext, readMeshAdmissionTurnContext } from "./gateway/mesh-chat-binding.js";
 import {
@@ -129,8 +128,8 @@ import {
   CapabilityScopeResolver,
   isCapabilityAllowed,
   reportCapabilityScopeFault,
+  type EffectiveCapabilitySet,
 } from "./capability-scope-resolver.js";
-import type { EffectiveCapabilitySet } from "./capability-scope-resolver.js";
 import { isOperatorPrivateSession, WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 import { createCapabilityKnowledge } from "./capability-knowledge-runtime.js";
 import {
@@ -447,7 +446,6 @@ import { scoutCapabilityUpgradeSuggestions, withUnreadableTurnAttachments } from
 import { classifyCapabilityGapFromTrace } from "./capability-gap-classifier.js";
 import { collectMcpBrowserFallbackTargets, invokeMcpRuntimeTool, type StdioClient } from "./mcp-runtime.js";
 import { McpStdioSessionPool } from "./mcp-stdio-session-pool.js";
-import { type McpRequesterResolverRegistryInput } from "./mcp-requester-resolution.js";
 import { buildMcpRequesterScopedTurnContextFromCapabilityProfile } from "./mcp-requester-resolution-service.js";
 
 import { readApprovedExternalChatProfile } from "./mcp-approved-chat-context.js";
@@ -462,6 +460,7 @@ import { collectChatContinuityLinks } from "./chat-continuity-links.js";
 import { BackgroundLearningReadinessRuntime } from "./background-learning-readiness.js";
 import type { BackgroundLearningQueueService } from "./background-learning-queue-service.js";
 import { AutomaticBackgroundBudget, DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD } from "./automatic-background-budget.js";
+import { DailySpendingLimit, addSpendingSettings } from "./daily-spending-limit.js";
 import { StarterHeartbeat } from "./starter-heartbeat.js";
 import { createBackgroundLearningQueueRuntime } from "./gateway/background-learning-queue-runtime.js";
 import { buildSelectedPathTurnIds } from "./chat-thread-utils.js";
@@ -474,7 +473,7 @@ import type { BrowserErrandService } from "./browser-errands/browser-errand-serv
 import * as chatGeneratedArtifactService from "./chat-generated-artifact-service.js";
 import { CanvasWidgetService } from "./canvas-widget-service.js";
 import {
-  runBudgetedChatToolImage,
+  runSerializedChatToolImage,
   runChatImageTool,
   selectChatImageProvider,
 } from "./media-generation/chat-image-tool.js";
@@ -536,6 +535,7 @@ import { GatewayTurnRuntime } from "./chat-turn-runtime.js";
 import { ResearchService } from "./research-service.js";
 import { ObsidianVaultService } from "./obsidian-vault-service.js";
 import { SkillImportService, type SkillImportRedirectResult } from "./skill-import-service.js";
+import { wireFactSaver, type LearnedFactService } from "./learned-fact-service.js";
 import { LearnedSkillAutoActivationService } from "./learned-skill-auto-activation-service.js";
 import { SkillLearningService } from "./skill-learning-service.js";
 import {
@@ -656,7 +656,6 @@ import {
 } from "./provider-secret-persistence.js";
 import * as onboardingStateService from "./onboarding-state-service.js";
 import * as mcpDiagnosticsService from "./mcp-diagnostics-service.js";
-import type { McpRequesterScopePosture } from "./mcp-diagnostics-service.js";
 import * as mcpServerAdminService from "./mcp-server-admin-service.js";
 import { McpOAuthTokenService } from "./mcp-oauth-token-service.js";
 import {
@@ -751,6 +750,10 @@ import { ChatSteerService } from "./chat-steer-service.js";
 import * as chatTurnStreamService from "./chat-turn-stream-service.js";
 import { SubagentFanoutRuntime } from "./chat-subagent-fanout-service.js";
 import { ChatDurableFanoutService } from "./chat-durable-fanout-service.js";
+import {
+  createChatBackgroundHelpersForGateway,
+  type ChatBackgroundHelpersService,
+} from "./chat-background-helpers-service.js";
 import { ChatFanoutApprovalResumeRequiredError, resumeChatFanoutApprovals } from "./chat-fanout-approval-service.js";
 import * as chatTurnDispatchService from "./chat-turn-dispatch-service.js";
 import { createChatTurnRuntimeHost, type ChatTurnRuntimeHost } from "./chat-turn-runtime-host-composition.js";
@@ -906,9 +909,12 @@ import { resolveProbeCitadelId, withBasePromptPolicyScope } from "./base-prompt-
 import { TaskLifecycleService } from "./task-lifecycle-service.js";
 import type { BrowserSessionRuntimeService } from "./browser-session-runtime-service.js";
 import { ReviewReadinessService } from "./review-readiness-service.js";
+import { ChatContextUsageService } from "./chat-context-usage-service.js";
 import { ChatSessionStatusService } from "./chat-session-status-service.js";
+import { loadCanonicalInboundChatResponse } from "./canonical-inbound-chat-response.js";
 import { ChatTimerService } from "./chat-timer-service.js";
 import { ChatGoalRunRuntime } from "./chat-goal-run-runtime.js";
+import { createChatPlanLimitRetryService } from "./chat-plan-limit-retry-service.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
 import { buildCommunicationsApprovalEffectDeps } from "./communications-approval-effect-service.js";
 import { buildCitadelWardApprovalEffectDeps } from "./citadel-ward-approval-effect-service.js";
@@ -1096,6 +1102,7 @@ export class GatewayService {
   private readonly backgroundReviewService: BackgroundReviewService;
   private readonly backgroundLearningReadiness: BackgroundLearningReadinessRuntime;
   private readonly backgroundLearningQueueService: BackgroundLearningQueueService;
+  private readonly dailySpending: DailySpendingLimit;
   private readonly automaticBackgroundBudget: AutomaticBackgroundBudget;
   private readonly starterHeartbeat: StarterHeartbeat;
   public readonly turnRuntime: GatewayTurnRuntime;
@@ -1150,6 +1157,7 @@ export class GatewayService {
   private readonly chatDelegationService: ChatDelegationService;
   /** Chat-native durable aggregate behind the default-disabled fan-out rollout. */
   public readonly durableFanout: ChatDurableFanoutService;
+  public readonly chatBackgroundHelpers: ChatBackgroundHelpersService;
   public readonly steerService: ChatSteerService;
   /**
    * HX-415 composed requester-scoped MCP runtime (one per process). Public and
@@ -1191,6 +1199,7 @@ export class GatewayService {
   private readonly skillHubReviewService: SkillHubReviewService;
   private readonly skillLearningService: SkillLearningService;
   private readonly learnedSkills: LearnedSkillAutoActivationService;
+  private readonly learnedFacts: LearnedFactService;
   private readonly taskLifecycleService: TaskLifecycleService;
   private readonly mcpOAuthTokenService: McpOAuthTokenService;
   private readonly mcpStaticEnvironment: McpStaticEnvironmentService;
@@ -1380,6 +1389,7 @@ export class GatewayService {
       readChatAttachmentContent: async (id) => await this.readChatAttachmentContent(id),
       getChatAttachment: (id) => this.getChatAttachment(id),
       resolveOpenAIApiKey: () => this.llmService.resolveProviderApiKeyForOrigin("openai", "https://api.openai.com"),
+      readDailySpendingStop: () => this.dailySpending.readStop(),
     });
     this.channelVoiceInboundService = new ChannelVoiceInboundService({
       fetchWithTimeout: async (url, init) => await this.fetchWithDiagnosticsTimeout(url, init),
@@ -1411,6 +1421,12 @@ export class GatewayService {
       respondToExistingChatMessage: async (sessionId, eventId, options) =>
         await this.respondToExistingChatMessage(sessionId, eventId, options),
       transcribeChannelVoice: (input, owner) => this.channelVoiceInboundService.transcribe(input, owner),
+      inboundMedia: {
+        readRecordedMessage: async (messageId) => await this.storage.chatMessages.get(messageId),
+        downloadChannelMedia: (input, owner) => this.channelVoiceInboundService.downloadFile(input, owner),
+        uploadChatAttachment: (input) =>
+          chatAttachmentService.uploadChatAttachment(this.buildChatAttachmentHost(), input),
+      },
       executeInboundCommand: (input) =>
         input.channel === "telegram"
           ? executeTelegramInboundCommand(this, input)
@@ -1834,6 +1850,8 @@ export class GatewayService {
         });
       },
     });
+    this.dailySpending = new DailySpendingLimit(this.storage, this.llmService, () => this.config.assistant.budgets);
+    this.modelUsageAccounting.setDispatchAuthorizer((input) => this.dailySpending.authorize(input));
     this.automaticBackgroundBudget = new AutomaticBackgroundBudget({
       storage: this.storage,
       getLimits: () => ({
@@ -1850,20 +1868,34 @@ export class GatewayService {
         recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
       }),
     );
-    this.chatSessionStatusService = new ChatSessionStatusService({
+    const modelContext = {
       storage: this.storage,
-      getModelContextWindow: (providerId, model) => this.llmService.getModelContextWindow(providerId, model),
-      getRuntimeIdentity: () => this.reviewReadinessService.getRuntimeIdentity(),
+      getModelContextWindow: (providerId: string, model: string) =>
+        this.llmService.getModelContextWindow(providerId, model),
+    };
+    this.chatSessionStatusService = new ChatSessionStatusService(
+      { ...modelContext, getRuntimeIdentity: () => this.reviewReadinessService.getRuntimeIdentity() },
+      new ChatContextUsageService({
+        ...modelContext,
+        loadSessionState: async (sessionId) => await this.loadChatTurnSessionState(sessionId),
+      }),
+    );
+    const planLimitRetries = createChatPlanLimitRetryService(this, {
+      retryTurn: async (...args) => await this.chatTurnRuntime.retryChatTurn(...args),
+      runWork: (run) => this.tryRunWithSharedHostWork<unknown>("agent", "chat-plan-limit", () => this.closing || run()),
     });
-    this.chatTimerService = new ChatTimerService({
-      storage: this.storage,
-      ownerId: `gateway:${config.assistant.mesh.nodeId}:chat-timers`,
-      normalizeWorkspaceId: (workspaceId) => this.normalizeWorkspaceId(workspaceId),
-      dispatchNotificationEvent: (workspaceId, input) =>
-        createNotificationRoutingServiceForGateway(this.getRouteCompositionPort()).dispatch(workspaceId, input),
-      publishRealtime: async (eventType, source, payload, options) =>
-        await this.publishRealtime(eventType, source, payload, options),
-    });
+    this.chatTimerService = new ChatTimerService(
+      {
+        storage: this.storage,
+        ownerId: `gateway:${config.assistant.mesh.nodeId}:chat-timers`,
+        normalizeWorkspaceId: (workspaceId) => this.normalizeWorkspaceId(workspaceId),
+        dispatchNotificationEvent: (workspaceId, input) =>
+          createNotificationRoutingServiceForGateway(this.getRouteCompositionPort()).dispatch(workspaceId, input),
+        publishRealtime: async (eventType, source, payload, options) =>
+          await this.publishRealtime(eventType, source, payload, options),
+      },
+      planLimitRetries,
+    );
     this.assemblyService = new AssemblyService({
       storage: this.storage,
       rootDir: config.rootDir,
@@ -2042,6 +2074,7 @@ export class GatewayService {
       listCapabilityCatalog: (scope, workspaceId) => this.workspaceTurnSkills.listCatalog(scope, workspaceId),
       revalidateRequesterTool: (profile, canonicalName) => this.revalidateNativeMcpChatTool(profile, canonicalName),
       revalidateMeshTool: (profile, canonicalName) => this.revalidateMeshChatTool(profile, canonicalName),
+      dailySpending: this.dailySpending,
       createChatCompletion: async (request, attribution) => await this.createChatCompletion(request, attribution),
       createChatCompletionStream: async (request, attribution) =>
         await this.createChatCompletionStream(request, attribution),
@@ -2233,7 +2266,8 @@ export class GatewayService {
     this.durableRunService = new DurableRunService(serviceCtx, {
       backgroundTasks: this.backgroundTasks,
       reconcileWaitingChatDelegations: () => this.chatTurnControl.reconcileWaitingDelegations(),
-      reconcileWaitingChatFanouts: () => this.durableFanout.reconcileWaitingParents(),
+      reconcileWaitingChatFanouts: () =>
+        this.durableFanout.reconcileWaitingParents().finally(() => this.chatBackgroundHelpers.sweep()),
       reconcileWaitingOrchestrationPhases: () =>
         orchestrationLifecycleService.reconcileWaitingOrchestrationPhases(this),
       reconcileTerminalOrchestrationRuns: () =>
@@ -2788,7 +2822,9 @@ export class GatewayService {
       wakeDurableChatRun: async (runId, event) => await this.wakeDurableRun(runId, event),
       isEnabled: async () => await this.isFeatureEnabled("durableChatFanoutV1Enabled"),
       isLiveAdmissionEnabled: async () => await this.isFeatureEnabled("chatAutomaticFanoutV1Enabled"),
+      onBackgroundEnded: (invocationId) => this.chatBackgroundHelpers.settle(invocationId),
     });
+    this.chatBackgroundHelpers = createChatBackgroundHelpersForGateway(this);
     // HX-415 slice 7d composition root: build the requester-scoped MCP runtime
     // exactly once, from server-owned ports only. Resolvers come exclusively
     // from the Gateway-owned constructor option (default EMPTY = fail closed).
@@ -3151,11 +3187,12 @@ export class GatewayService {
       recordDevDiagnostic: (input) => this.recordDevDiagnostic(input),
     });
     this.memoryMaintenanceService = new MemoryMaintenanceService(serviceCtx, {
-      createDurableRun: (input, options) =>
-        options?.deferRealtime
-          ? this.durableRunService.createDurableRun(input, { publishRealtime: false })
-          : this.createDurableRun(input),
+      createDurableRun: (input) => this.durableRunService.createDurableRun(input, { publishRealtime: false }),
       getDurableRun: (runId) => this.getDurableRun(runId),
+      publishDurableRunCreated: async (run, workspaceId) => {
+        await this.durableRunService.publishCreatedRun(run, workspaceId);
+        this.durableRunService.requestRunProcessing(run.runId);
+      },
     });
     const chatPostCommitEffectAuthority: ChatPostCommitEffectAuthorityPort = {
       predispatch: async ({ authority, parentRunId, postCommitGenerationId, effect }) => {
@@ -3200,6 +3237,7 @@ export class GatewayService {
       effectAuthority: chatPostCommitEffectAuthority,
       resolveBackgroundLearningReadiness: (input) => this.backgroundLearningReadiness.resolve(input),
       enqueueLearningReview: (input) => this.backgroundLearningQueueService.enqueueLearningReview(input),
+      saveStatedFacts: (input) => this.learnedFacts.saveFromTurn(input),
       evaluateGovernedMemoryMaintenance: (input) =>
         this.memoryMaintenanceService.evaluateGovernedPostTurn(input, (request) =>
           this.backgroundLearningQueueService.enqueueLearningReview(request),
@@ -3317,10 +3355,12 @@ export class GatewayService {
       memoryEnabled: () => this.config.assistant.memory.enabled,
       readBudgets: () => this.config.assistant.budgets,
       readAutomaticBudget: () => this.automaticBackgroundBudget.snapshot(),
+      readDailySpendingStop: ({ providerId, model }) => this.dailySpending.readStopFor(providerId, model),
       resolveModel: (passive) =>
         passive ? this.readBackgroundModelWithoutProbe() : this.getBackgroundJobModelDefaults(),
       isReplayScratchSession: (sessionId) => this.isReplayScratchSession(sessionId),
     });
+    this.learnedFacts = wireFactSaver(config, this.storage, this.memoryLifecycleService, () => this.readFeatureFlags());
     this.backgroundLearningQueueService = createBackgroundLearningQueueRuntime({
       storage: this.storage,
       review: this.backgroundReviewService,
@@ -3332,6 +3372,7 @@ export class GatewayService {
       memory: this.memoryLifecycleService,
       skillDrafts: new BackgroundSkillDraftService(skillCandidateFiles),
       learnedSkills: this.learnedSkills,
+      learnedFacts: this.learnedFacts,
       publishRealtime: (eventType, source, payload) => this.publishRealtime(eventType, source, payload),
     });
     this.durableOperatorService = new DurableOperatorService({
@@ -3632,6 +3673,7 @@ export class GatewayService {
         },
         readLearningReadiness: (input) => this.backgroundLearningReadiness.resolve(input, { passive: true }),
         learnedSkills: this.learnedSkills,
+        learnedFacts: this.learnedFacts,
       },
       chatCompactionBreakerActionService: this.chatCompactionBreakerActionService,
       chatMessageRouteRuntimeHost: this.buildChatMessageRouteRuntimeHost(),
@@ -4977,6 +5019,7 @@ export class GatewayService {
       } = input;
       const request: ChatSendMessageRequest = {
         content: userMessage.content,
+        attachments: userMessage.attachments?.map((attachment) => attachment.attachmentId),
         ...chatInput,
       };
       const turnId = inboundDurableIdentity?.turnId ?? randomUUID();
@@ -4984,7 +5027,7 @@ export class GatewayService {
       let deliveryFallbackMessageId = userMessage.messageId;
       const voiceConnection = await this.voiceReplyConnection(binding.connectionId);
       let response = inboundDurableIdentity
-        ? await this.loadCanonicalInboundChatResponse(sessionId, request, inboundDurableIdentity)
+        ? await loadCanonicalInboundChatResponse(this.storage, sessionId, request, inboundDurableIdentity)
         : undefined;
       if (response) {
         await inboundDurableIdentity?.onDurableRunLaunched?.(inboundDurableIdentity.durableRunId);
@@ -5160,72 +5203,6 @@ export class GatewayService {
         transport: "integration",
       };
     });
-  }
-
-  private async loadCanonicalInboundChatResponse(
-    sessionId: string,
-    request: ChatSendMessageRequest,
-    identity: InboundChannelDeterministicIdentity,
-  ): Promise<ChatSendMessageResponse | undefined> {
-    let trace: ChatTurnTraceRecord;
-    try {
-      trace = await this.storage.chatTurnTraces.get(identity.turnId);
-    } catch (error) {
-      if (error instanceof NotFoundError) {
-        return undefined;
-      }
-      throw error;
-    }
-    const userMessage = await this.storage.chatMessages.get(identity.userMessageId);
-    const assistantMessage = trace.assistantMessageId
-      ? await this.storage.chatMessages.get(trace.assistantMessageId)
-      : undefined;
-    if (
-      trace.sessionId !== sessionId ||
-      trace.userMessageId !== identity.userMessageId ||
-      trace.durable?.runId !== identity.durableRunId ||
-      (trace.assistantMessageId !== undefined && trace.assistantMessageId !== identity.assistantMessageId) ||
-      !userMessage ||
-      userMessage.sessionId !== sessionId ||
-      userMessage.role !== "user" ||
-      userMessage.content.trim() !== request.content.trim() ||
-      (assistantMessage !== undefined &&
-        (assistantMessage.messageId !== identity.assistantMessageId ||
-          assistantMessage.sessionId !== sessionId ||
-          assistantMessage.role !== "assistant"))
-    ) {
-      throw new ConflictError({
-        message: `Canonical inbound Chat turn ${identity.turnId} conflicts with its deterministic identity.`,
-      });
-    }
-    const waitingForApproval = trace.status === "waiting_for_approval";
-    if (!waitingForApproval && isChatTurnActiveStatus(trace.status)) {
-      throw new ConflictError({ message: `Canonical inbound Chat turn ${identity.turnId} is still active.` });
-    }
-    if (trace.status === "failed" || trace.status === "cancelled") {
-      throw new InboundChannelTurnTerminalError(
-        `Canonical inbound Chat turn ${identity.turnId} settled as ${trace.status}.`,
-      );
-    }
-    if (
-      !waitingForApproval &&
-      ((trace.status !== "completed" && trace.status !== "partial") || !assistantMessage?.content.trim())
-    ) {
-      throw new InboundChannelTurnTerminalError(
-        `Canonical inbound Chat turn ${identity.turnId} has no deliverable terminal response.`,
-      );
-    }
-    return {
-      sessionId,
-      userMessage,
-      assistantMessage,
-      transport: "integration",
-      model: trace.model,
-      turnId: trace.turnId,
-      trace,
-      citations: trace.citations,
-      routing: trace.routing,
-    };
   }
 
   /** The connection whose replies may be spoken, or undefined (flag off or unreadable): text is never held up. */
@@ -5438,6 +5415,7 @@ export class GatewayService {
       intervalMs: CHAT_TIMER_SCHEDULER_INTERVAL_MS,
       bootDelayMs: 250,
       task: async () => {
+        await this.chatTimerService.planLimitRetries.runDue();
         if (!(await this.isFeatureEnabled("chatTimersV1Enabled"))) return;
         await this.tryRunWithSharedHostWork("cron", "chat-timer-due-sweep", () => this.chatTimerService.runDue());
       },
@@ -5543,6 +5521,7 @@ export class GatewayService {
           ),
       },
       { label: "learned skills", run: () => this.learnedSkills.runMaintenance() },
+      { label: "learned facts", run: () => this.learnedFacts.recoverPending() },
       { label: "runtime repair sweep", run: () => this.routeServices?.runtimeRepairs?.runIfDue() },
       {
         label: "channel deliveries",
@@ -7400,15 +7379,6 @@ export class GatewayService {
     return await this.durableOperatorService.cancelRun(runId, actorId);
   }
 
-  /** Chat's narrow aggregate-stop control; it never retries or rewires child work. */
-  public async stopChatFanout(sessionId: string, invocationId: string) {
-    const invocation = await this.storage.chatFanoutInvocations.get(invocationId);
-    if (invocation.sessionId !== sessionId) {
-      throw new NotFoundError({ entity: "Chat fan-out invocation", id: invocationId });
-    }
-    return await this.durableFanout.cancel(invocationId, "operator_stop");
-  }
-
   public async retryDurableRun(
     runId: string,
     reason = "manual_retry",
@@ -7605,6 +7575,7 @@ export class GatewayService {
     return chatTurnPrepService.prepareAgentChatTurn(this, sessionId, input, {
       ...options,
       naturalMemoryReviewConfigured: this.config.assistant.memory.enabled,
+      factsMayAutoSave: () => this.learnedFacts.noteTurn(),
     });
   }
 
@@ -9674,8 +9645,7 @@ export class GatewayService {
         return attachment;
       },
       generate: (input, attribution) =>
-        runBudgetedChatToolImage(this.storage.costLedger, {
-          readDailyUsdHardCap: () => this.config.assistant.budgets.dailyUsdHardCap,
+        runSerializedChatToolImage(this.storage.costLedger, {
           signal: request.signal,
           beforeExternalSideEffect,
           generate: (guard) =>
@@ -10864,12 +10834,8 @@ export class GatewayService {
     const settings = await settingsAuthService.getSettings(
       createSettingsRuntimeDependenciesForGateway(this.getRouteCompositionPort()),
     );
-    const automaticBackground = await this.backgroundLearningReadiness?.readSettings().catch(() => undefined);
-    // A concurrent settings change can replace the live limits while usage is loading.
     const generation = this.configGenerationService;
-    return automaticBackground && generation.runtimeReadsReady() && generation.getRevision() === settings.revision
-      ? { ...settings, automaticBackground }
-      : settings;
+    return await addSpendingSettings(settings, generation, this.backgroundLearningReadiness, this.dailySpending);
   }
 
   public readSettingsRevision(): number {
@@ -11278,7 +11244,7 @@ export class GatewayService {
    * never an endpoint, header, URL component, actor/channel identifier,
    * resolver cause text, or secret-derived hash.
    */
-  public async listMcpRequesterScopePostures(): Promise<McpRequesterScopePosture[]> {
+  public async listMcpRequesterScopePostures(): Promise<mcpDiagnosticsService.McpRequesterScopePosture[]> {
     const servers = await this.readMcpServers();
     return mcpDiagnosticsService.listMcpRequesterScopePostures({
       listMcpServers: () => servers,
@@ -11549,6 +11515,7 @@ export class GatewayService {
       message: {
         role: input.role ?? "user",
         content: input.content,
+        ...(input.attachments?.length ? { attachments: input.attachments } : {}),
       },
       usage: input.usage,
     };
@@ -11643,7 +11610,7 @@ export class GatewayService {
       attribution.utilityKind === "background_skill_suggestion" ||
       attribution.utilityKind === "memory_candidate_consolidation"
     ) {
-      return await this.automaticBackgroundBudget.run(complete, async () => {
+      const assertDestination = async () => {
         const flags = await this.readFeatureFlags();
         let allowed = !flags.autonomyV1Disabled;
         if (attribution.utilityKind === "memory_candidate_consolidation") {
@@ -11666,6 +11633,9 @@ export class GatewayService {
         }
         if (!allowed)
           throw new ConflictError({ message: "The automatic learning destination changed before model dispatch." });
+      };
+      return await this.automaticBackgroundBudget.run(complete, assertDestination, undefined, {
+        meterSubscriptions: true,
       });
     }
     return await complete();

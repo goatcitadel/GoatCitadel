@@ -6,7 +6,7 @@ import { SkillDraftEmpty } from "./use-turn-skill-capture";
 import { useTurnActions } from "./use-turn-actions";
 import { selectTurnCapabilitySuggestions } from "./turn-capability-suggestions";
 import { useChannelReading } from "./use-channel-conversation";
-import { ChatInspectorLoadFailure } from "./ChatInspectorLoadFailure";
+import { ChatTranscriptRest } from "./ChatTranscriptRest";
 import {
   focusAfterJump,
   JumpToLatestButton,
@@ -22,6 +22,7 @@ import { useChatStreamingPreviewSnapshot } from "@goatcitadel/mission-control-sh
 import { HistoricalConversationView } from "../../../features/threaded-surface/ThreadHistoricalConversation";
 import { useScrollToBottom } from "@goatcitadel/mission-control-shared/components/chat/useScrollToBottom";
 import { ChatTranscriptNavigation } from "./ChatTranscriptNavigation";
+import { DeferredChatHelpers } from "./DeferredChatLeaves";
 import "../../../features/threaded-surface/styles/code-highlight.css";
 import "../../styles/chat-display.css";
 
@@ -40,6 +41,7 @@ export function ChatTranscript({
   onOpenArtifact,
   onReviewPlan,
   onNewConversation,
+  onChooseModel,
 }: ChatTranscriptProps) {
   const preview = useChatStreamingPreviewSnapshot(props.selectedSessionId);
   const turns = props.thread?.turns;
@@ -296,6 +298,10 @@ export function ChatTranscript({
   const fallbackOffset = props.followOutput ? visibleTurns.length - fallbackTurns.length : 0;
   // Only a stopped latest turn can offer Continue, which follows the live draft and send state.
   const continueTurnId = latestTurn?.trace.status === "cancelled" ? latestTurn.turnId : undefined;
+  const { historicalReadOnly: readOnly, onRefreshThread } = props;
+  const renderHelpers = (turn: ChatThreadTurnRecord) => (
+    <DeferredChatHelpers key={turn.turnId} {...{ turn, notices: systemNotices, readOnly, onRefreshThread }} />
+  );
   const renderTurn = (turn: ChatThreadTurnRecord, position: number) => (
     <>
       {noticesBeforeTurn.get(turn.turnId)?.map((notice) => (
@@ -316,7 +322,9 @@ export function ChatTranscript({
         onInspectTurn={onInspectTurn}
         onOpenArtifact={onOpenArtifact}
         onNewConversation={offerNewConversation}
+        onChooseModel={onChooseModel}
       />
+      {renderHelpers(turn)}
     </>
   );
   const footerContext: TranscriptFooterContext = {
@@ -394,20 +402,15 @@ export function ChatTranscript({
           {trailingNotices.map((notice) => (
             <ChatSystemNotice key={notice.noticeId} notice={notice} />
           ))}
+          {/* Trying again or editing leaves the first reply's helpers at work on the other branch. */}
+          {turns?.map((turn) => (turn.branch.isSelectedPath ? null : renderHelpers(turn)))}
           {!virtualized && visibleTurns.length > 100 ? (
-            virtualizationFailure ? (
-              <p role="alert" className="p-3 text-sm text-fg-muted">
-                More messages could not be shown. Visible messages and pending decisions are still available.{" "}
-                <button type="button" onClick={retryVirtualization} className="text-accent underline">
-                  Try again
-                </button>{" "}
-                · <ChatInspectorLoadFailure current={() => mounted.current} />
-              </p>
-            ) : (
-              <p role="status" className="p-3 text-sm text-fg-muted">
-                Loading {visibleTurns.length} conversation turns…
-              </p>
-            )
+            <ChatTranscriptRest
+              failed={Boolean(virtualizationFailure)}
+              turnCount={visibleTurns.length}
+              onRetry={retryVirtualization}
+              isCurrent={() => mounted.current}
+            />
           ) : null}
           <ChatTranscriptFooter context={footerContext} />
         </div>

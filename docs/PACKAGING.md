@@ -87,6 +87,15 @@ The watchdog never undoes a deliberate stop. Stopping from the desktop app or th
 - Each restart and give-up is appended to `%LOCALAPPDATA%\GoatCitadel\runtime\logs\desktop-watchdog.jsonl` (newest 200 entries, no credentials or URLs). System › Repairs lists the ones from the last 7 days under "Restarted by the desktop app".
 - The watchdog runs only while the desktop app is open. It does not supervise a runtime started from a terminal without the app, and Docker installs rely on the container restart policy instead.
 
+### Start with Windows
+
+**Settings › General › Start GoatCitadel when I sign in to Windows** is off by default and shows only in the installed Windows app. When it is on, Windows starts the app in the tray at sign-in, without opening a window, and the app starts its local runtime as usual. If the tray icon isn't available, the window opens instead.
+
+- It is a `GoatCitadel` entry under this account's `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. It needs no administrator and does not start before you sign in.
+- If you turn GoatCitadel off under **Startup apps** in Windows Settings, GoatCitadel says so and leaves that choice to you.
+- If the runtime doesn't start, or the window can't load, a Windows notification says so, because no window is open to show it. Without Windows notifications, the tray icon shows it.
+- Uninstalling removes the entry.
+
 ### Talk shortcut
 
 While the desktop app is running, including hidden in the tray, **Ctrl+Alt+T** starts hands-free Talk from any program, and pressing it again stops it. The tray menu's **Start or Stop Talk** does the same. The window comes forward before Talk starts, which also takes you out of a full-screen game. Switching to another program before Talk is on cancels it. Once Talk is on, switching does not stop it; hiding the app to the tray does.

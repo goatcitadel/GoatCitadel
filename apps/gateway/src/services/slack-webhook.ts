@@ -11,6 +11,12 @@ const SLACK_AUDIO_FILE_SUBTYPE = "slack_audio";
 /** Fallback/marker content for an inbound Slack voice message. */
 export const SLACK_VOICE_MESSAGE_PLACEHOLDER = "[voice message]";
 
+/** What a message that is only files says. */
+export const SLACK_FILE_PLACEHOLDER = "[slack file]";
+
+/** A photo or file shared in Slack: a reference only, never bytes. */
+export type SlackFileRef = { fileId: string; downloadUrl: string; fileName?: string; mimeType?: string };
+
 /** Secret-free reference to a Slack audio file (download needs the bot token). */
 export type SlackVoiceMediaRef = {
   fileId: string;
@@ -40,6 +46,8 @@ export type SlackWebhookNormalization =
       voiceMedia?: SlackVoiceMediaRef;
       /** The typed text sent with the audio, kept so a successful transcript does not drop it. */
       voiceCaption?: string;
+      /** Photos and files shared with the message, when file inbound is enabled. */
+      files?: SlackFileRef[];
     }
   | {
       kind: "ignore";
@@ -141,6 +149,8 @@ export function normalizeSlackWebhookPayload(input: {
    * file_share message stays ignored, exactly as before voice inbound existed.
    */
   voiceInboundEnabled?: boolean;
+  /** Read photos and files. Off for Socket Mode, whose app is made without the `files:read` scope. */
+  fileInboundEnabled?: boolean;
 }): SlackWebhookNormalization {
   const root = asRecord(input.payload);
   const envelopeType = asString(root.type);
@@ -180,11 +190,14 @@ export function normalizeSlackWebhookPayload(input: {
   const subtype = asString(event.subtype);
   // `file_share` is the subtype Slack uses for a message carrying uploaded
   // files. It stays ignored exactly as before unless voice inbound is enabled
-  // AND the share carries an audio file; image/PDF shares are never routed.
+  // AND the share carries an audio file, or file inbound is enabled and it carries another file.
   // A mention never carries voice: audio is read from plain messages only.
   const voiceMedia =
     input.voiceInboundEnabled === true && eventType === "message" ? readSlackVoiceMedia(event) : undefined;
-  if (subtype && !(subtype === SLACK_FILE_SHARE_SUBTYPE && voiceMedia)) {
+  const files = input.fileInboundEnabled === true ? readSlackFiles(event) : [];
+  const unreadableFiles = input.fileInboundEnabled === true ? countUnreadableSlackFiles(event) : 0;
+  const hasFiles = files.length > 0 || unreadableFiles > 0;
+  if (subtype && !(subtype === SLACK_FILE_SHARE_SUBTYPE && (voiceMedia || hasFiles))) {
     return {
       kind: "ignore",
       eventType,
@@ -224,7 +237,12 @@ export function normalizeSlackWebhookPayload(input: {
 
   const rawText = asString(event.text);
   const text = eventType === "app_mention" ? stripLeadingSlackMention(rawText, input.botUserId) : rawText;
-  const content = voiceMedia ? buildSlackVoiceFallbackContent(text) : text;
+  const typed = text ?? (hasFiles ? SLACK_FILE_PLACEHOLDER : undefined);
+  const content = voiceMedia
+    ? buildSlackVoiceFallbackContent(text)
+    : typed && unreadableFiles > 0
+      ? `${typed}\n[Shared files that could not be received, because Slack gives no download for them: ${unreadableFiles}]`
+      : typed;
   const channel = asString(event.channel);
   const channelType = asString(event.channel_type);
   const messageTs = asString(event.ts) ?? asString(event.event_ts);
@@ -253,6 +271,7 @@ export function normalizeSlackWebhookPayload(input: {
     threadId: threadTs,
     deliveryReplyToMessageId: threadTs ?? messageTs,
     ...(voiceMedia ? { voiceMedia, ...(text ? { voiceCaption: text } : {}) } : {}),
+    ...(files.length > 0 ? { files } : {}),
     metadata: {
       teamId,
       channel,
@@ -299,6 +318,40 @@ function readSlackVoiceMedia(event: Record<string, unknown>): SlackVoiceMediaRef
     }
   }
   return undefined;
+}
+
+/** Shared files that aren't audio and come without a private download, such as one kept outside Slack. */
+function countUnreadableSlackFiles(event: Record<string, unknown>): number {
+  const files = Array.isArray(event.files) ? event.files : [];
+  return files.map((entry) => asRecord(entry)).filter((file) => !isSlackAudio(file) && !readSlackFile(file)).length;
+}
+
+/** Every shared file that isn't audio. A file Slack only links to (an external one) has no private download address. */
+function readSlackFiles(event: Record<string, unknown>): SlackFileRef[] {
+  const files = Array.isArray(event.files) ? event.files : [];
+  return files.flatMap((entry) => {
+    const file = asRecord(entry);
+    const readable = isSlackAudio(file) ? undefined : readSlackFile(file);
+    return readable ? [readable] : [];
+  });
+}
+
+function readSlackFile(file: Record<string, unknown>): SlackFileRef | undefined {
+  const fileId = asString(file.id);
+  const downloadUrl = asString(file.url_private_download);
+  if (!fileId || !downloadUrl) {
+    return undefined;
+  }
+  const mimeType = asString(file.mimetype);
+  const fileName = asString(file.name) ?? asString(file.title);
+  return { fileId, downloadUrl, ...(fileName ? { fileName } : {}), ...(mimeType ? { mimeType } : {}) };
+}
+
+function isSlackAudio(file: Record<string, unknown>): boolean {
+  return (
+    asString(file.subtype) === SLACK_AUDIO_FILE_SUBTYPE ||
+    asString(file.mimetype)?.toLowerCase().startsWith("audio/") === true
+  );
 }
 
 function buildSlackVoiceFallbackContent(text: string | undefined): string {

@@ -96,6 +96,7 @@ SOFTWARE.
 | `apps/gateway/src/services/llama-cpp-embedding-runtime.ts` | `extensions/llama-cpp/src/llama-server-preset.ts` | `0b53e1442b4` | Embedding defaults (`parallel 1`, ctx and ubatch equal) applied to a separate llama-server process with explicit `--pooling`. |
 | `apps/gateway/src/services/browser-errands/errand-model-tools.ts`, `apps/gateway/src/services/browser-errands/errand-loop.ts` | `src/agents/tools/computer-tool.ts` | `0b53e1442b4` | Adapted the latest-frame echo and metadata-only unchanged response to GoatCitadel's single-action desktop loop. |
 | `apps/gateway/src/services/chat-past-conversation-cue.ts` | `extensions/active-memory/escalation.ts` | `7559fb21a57` | English recall patterns only; a match offers past-chat search instead of running a recall. |
+| `apps/gateway/src/services/skill-improvement-review.ts` | `src/skills/workshop/experience-review-prompt.ts` | `7559fb21a57` | Adapted when to change a skill and how little; asks for exact text edits to numbered skills that the Gateway applies itself. |
 | `apps/gateway/src/services/gmail-trigger-poller.ts` | `src/hooks/gmail.ts` | `0b53e1442b4` | Adapted the label and optional body intake model to the saved OAuth connection, a durable Gmail history cursor, and metadata-only defaults. |
 | `packages/threaded-surface-core/src/chat/voice-talk-noise.ts` | `apps/macos/Sources/OpenClaw/TalkModeRuntime.swift` | `efb26001eef` | Adapted the tracked noise floor with speech measured as a multiple of it; the floor is a low quantile of recent levels instead of a running average. |
 

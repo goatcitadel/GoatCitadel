@@ -21,6 +21,8 @@ import type {
 import type { ApprovalReplayResponse, ApprovalResolveResponse, ApprovalsResponse } from "./types.js";
 import { request } from "./client-core.js";
 
+export { fetchApproval } from "./approval-record.js";
+
 type ToolGrantCreateRequestInput = Omit<ToolGrantCreateInput, "createdBy">;
 type PermissionProfileCreateRequestInput = Omit<PermissionProfileCreateInput, "createdBy" | "scope"> & {
   scope?: Exclude<NonNullable<PermissionProfileCreateInput["scope"]>, "global">;
@@ -54,18 +56,6 @@ export async function fetchApprovals(
   if (options.runId?.trim()) query.set("runId", options.runId.trim());
   if (options.sessionId?.trim()) query.set("sessionId", options.sessionId.trim());
   return request<ApprovalsResponse>(`/api/v1/approvals${query.size > 0 ? `?${query.toString()}` : ""}`);
-}
-
-/** One approval by id; a workspace-scoped read answers not found for another workspace's approval. */
-export async function fetchApproval(
-  approvalId: string,
-  options: { workspaceId?: string; signal?: AbortSignal } = {},
-): Promise<ApprovalRequest> {
-  const query = options.workspaceId?.trim() ? `?workspaceId=${encodeURIComponent(options.workspaceId.trim())}` : "";
-  return request<ApprovalRequest>(
-    `/api/v1/approvals/${encodeURIComponent(approvalId)}${query}`,
-    options.signal ? { signal: options.signal } : undefined,
-  );
 }
 
 export async function resolveApproval(

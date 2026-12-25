@@ -357,7 +357,7 @@ export async function listToolGrants(
   limit = 200,
 ): Promise<ToolGrantRecord[]> {
   return await withRememberedCommands(
-    host.storage.approvals,
+    host.storage.approvalEvents,
     await host.policyEngine.listGrants(scope, scopeRef, limit),
   );
 }

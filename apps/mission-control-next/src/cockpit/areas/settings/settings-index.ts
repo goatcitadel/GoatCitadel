@@ -36,7 +36,7 @@ export function settingsEntryKey(entry: Pick<SettingsIndexEntry, "section" | "su
 /** Search words by tab. A split tab also keeps the words its section was found by before the split. */
 const CONTROL_TERMS: Record<string, string> = {
   general:
-    "change theme color appearance mode light dark match system density guided expert technical details saved automatically notifications notification routing destination rule webhook test delivery desktop system permission sound unfocused updates download installer",
+    "change theme color appearance mode light dark match system density guided expert technical details saved automatically notifications notification routing destination rule webhook test delivery desktop system permission sound unfocused updates download installer start with windows startup sign in tray",
   personalities: "tone style overlay create edit delete work default personality",
   onboarding: "first run setup choose model test message safety network allowlist safe demo",
   providers:
@@ -141,10 +141,17 @@ export const SAFETY_CONTROLS: readonly {
   },
   {
     tab: "budget",
+    label: "Daily spending limit",
+    anchor: "daily-spending-limit",
+    description: "Stop paid model calls once today's cost reaches an amount you choose.",
+    searchTerms: "daily limit spending limit budget stop spending maximum cost",
+  },
+  {
+    tab: "budget",
     label: "Automatic background budget",
     anchor: "automatic-background-budget",
     description: "Set a daily cap for paid background model calls.",
-    searchTerms: "daily cap daily limit spending limit background spending background calls",
+    searchTerms: "daily cap background spending background calls",
   },
 ];
 

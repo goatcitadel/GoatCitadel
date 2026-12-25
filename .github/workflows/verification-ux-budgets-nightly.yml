@@ -33,6 +33,10 @@ on:
 permissions:
   contents: read
 
+# Chromium adds this while it starts, which can crash it (signal 11) on Ubuntu 24.04. Already set, nothing changes.
+env:
+  FC_FONTATIONS: "1"
+
 # Each pull request has its own queue. Scheduled and manual runs also queue separately.
 concurrency:
   group: verification-ux-budgets-nightly-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.long_list_count }}

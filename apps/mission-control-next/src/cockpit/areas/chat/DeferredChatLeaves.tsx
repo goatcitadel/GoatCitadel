@@ -1,4 +1,9 @@
-import { isBackgroundChatUserInputPrompt, type ApprovalRequest } from "@goatcitadel/contracts";
+import {
+  isBackgroundChatUserInputPrompt,
+  type ApprovalRequest,
+  type ChatThreadSystemNoticeRecord,
+  type ChatThreadTurnRecord,
+} from "@goatcitadel/contracts";
 import { CircleAlert, Clock } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import {
@@ -67,28 +72,6 @@ export function DeferredChatChangePlanReceipt(props: ComponentProps<typeof ChatC
     </DeferredChatLeaf>
   );
 }
-const CapturedWorkflowReview = lazy(async () => ({
-  default: (await import("./ChatCapturedWorkflowReview")).ChatCapturedWorkflowReview,
-}));
-
-export function DeferredCapturedWorkflowReview(props: ComponentProps<typeof CapturedWorkflowReview>) {
-  return (
-    <DeferredChatLeaf label="Captured workflow" identity="">
-      <CapturedWorkflowReview {...props} />
-    </DeferredChatLeaf>
-  );
-}
-
-const RouteNotices = lazy(async () => ({ default: (await import("./ChatRouteNotices")).ChatRouteNotices }));
-
-export function DeferredChatRouteNotices(props: ComponentProps<typeof RouteNotices>) {
-  return (
-    <DeferredChatLeaf label="Model notice" identity="">
-      <RouteNotices {...props} />
-    </DeferredChatLeaf>
-  );
-}
-
 const timerLoader = createDeferredDialogRuntime(() =>
   import("../../../features/threaded-surface/ChatTimerPanel").then(({ ChatTimerPanel }) => ChatTimerPanel),
 );
@@ -288,6 +271,30 @@ export function DeferredCodeModeRequestCard(props: ComponentProps<typeof CodeMod
     </DeferredChatLeaf>
   );
 }
+const HelpersCard = lazy(async () => ({ default: (await import("./ChatHelpersCard")).ChatHelpersCard }));
+
+/** The helpers this reply left working. Once what they found is in the chat there is nothing to load or ask. */
+export function DeferredChatHelpers({
+  turn,
+  notices,
+  ...props
+}: Omit<ComponentProps<typeof HelpersCard>, "invocationId" | "sessionId"> & {
+  turn: ChatThreadTurnRecord;
+  notices: readonly ChatThreadSystemNoticeRecord[] | undefined;
+}) {
+  const run = turn.toolRuns.find((tool) => tool.toolName === "agent.fanout" && tool.result?.status === "started");
+  const invocationId = run?.result?.fanoutInvocationId;
+  if (!run || typeof invocationId !== "string") return null;
+  if (notices?.some((notice) => notice.noticeId === `helpers:${turn.turnId}:${invocationId}`)) return null;
+  return (
+    <div className="mx-auto w-full max-w-4xl px-4">
+      <DeferredChatLeaf label="Helpers" identity={invocationId}>
+        <HelpersCard {...props} sessionId={run.sessionId} invocationId={invocationId} />
+      </DeferredChatLeaf>
+    </div>
+  );
+}
+
 export function DeferredBrowserErrandCards(props: ComponentProps<typeof ErrandCards>) {
   if (!props.toolRuns.some((run) => run.toolName === "browser.errand")) return null;
   return (

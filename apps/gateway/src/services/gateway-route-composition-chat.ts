@@ -1,4 +1,7 @@
+import { composeBackgroundHelperRoutes } from "./chat-background-helpers-service.js";
+import { composePlanLimitRetryRoutes } from "./chat-plan-limit-retry-service.js";
 import { composeChatArtifactRenderDependencies } from "./gateway-route-composition-artifact-renders.js";
+import { composeContextUsageRoutes } from "./chat-context-usage-service.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { ChatAssistantSupportRouteService } from "./chat-assistant-support-route-service.js";
 import { createFollowThroughForGateway } from "./follow-through-composition.js";
@@ -55,13 +58,15 @@ import type { GatewayRouteCompositionPort, RouteDependencyDomain } from "./gatew
 import { createChatThreadKnowledgeDependenciesForGateway } from "./gateway-route-composition-shared.js";
 
 export function composeChatAssistantSupport(gateway: GatewayRouteCompositionPort): ChatAssistantSupportRouteService {
+  const { learnedFacts, setupPlans } = gateway.chatAssistant;
   return new ChatAssistantSupportRouteService({
     assistantReadiness: createAssistantReadinessForGateway(gateway),
     followThrough: createFollowThroughForGateway(gateway),
     learningReceipt: createChatLearningReceiptForGateway(gateway),
     learnedSkills: createLearnedSkillChatForGateway(gateway),
     goalRuns: gateway.chatAssistant.goalRuns.service,
-    continuations: createChatContinuationForGateway(gateway, gateway.chatAssistant.setupPlans),
+    learnedFacts,
+    continuations: createChatContinuationForGateway(gateway, setupPlans),
     followThroughSetup: createFollowThroughSetupForGateway(gateway),
   });
 }
@@ -342,6 +347,7 @@ export function composeChatRouteDependencies(
       });
     },
     getChatSessionBinding: (sessionId) => chatSessionService.getChatSessionBinding(ChatSessionDependencies, sessionId),
+    ...composeContextUsageRoutes(gateway.chatSessionStatusService),
     getChatSessionStatus: async (sessionId) => {
       if (!(await gateway.isFeatureEnabled("chatSessionStatusV1Enabled"))) {
         throw new NotFoundError({ entity: "Chat session status", id: sessionId });
@@ -477,6 +483,7 @@ export function composeChatRouteDependencies(
       }
       return gateway.chatTimerService.cancel(sessionId, timerId, expectedRevision);
     },
+    ...composePlanLimitRetryRoutes(gateway.chatTimerService),
   };
   const chatDelegate: GatewayRouteServiceDependencies["chatDelegate"] = {
     acceptChatDelegation: (sessionId, input) => gateway.acceptChatDelegation(sessionId, input),
@@ -526,7 +533,7 @@ export function composeChatRouteDependencies(
     runChatDelegation: (sessionId, input) => gateway.runChatDelegation(sessionId, input),
     runChatDelegationStream: (sessionId, input, options) => gateway.runChatDelegationStream(sessionId, input, options),
     suggestChatDelegation: (sessionId, input) => gateway.suggestChatDelegation(sessionId, input),
-    stopChatFanout: (sessionId, invocationId) => gateway.stopChatFanout(sessionId, invocationId),
+    ...composeBackgroundHelperRoutes(gateway.chatBackgroundHelpers),
   };
   const chatTools: GatewayRouteServiceDependencies["chatTools"] = {
     getChatToolArtifactContent: (artifactId, options) =>

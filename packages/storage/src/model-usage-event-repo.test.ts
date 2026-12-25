@@ -106,6 +106,42 @@ function zeroFinal(overrides: Partial<FinalizeModelUsageAttemptInput> = {}): Fin
 }
 
 describe("ModelUsageEventRepository", () => {
+  it("counts only finished calls billed per call whose cost is unknown", () => {
+    const storage = createStorage();
+    seedSession(storage);
+    const unpriced = { costUsd: undefined, pricingSource: "not_available", costSource: "not_available" } as const;
+    const record = (
+      key: string,
+      begin: Partial<BeginModelUsageAttemptInput>,
+      final: Partial<FinalizeModelUsageAttemptInput>,
+    ) => {
+      storage.modelUsageEvents.begin(
+        beginInput({ eventId: key, idempotencyKey: key, operationId: `turn-a:${key}`, ...begin }),
+      );
+      storage.modelUsageEvents.acceptTransport(key, "gateway-owner-a", "2999-01-01T00:00:00.000Z");
+      storage.modelUsageEvents.finalizeAndProject(key, zeroFinal({ ...unpriced, ...final }));
+    };
+    record("metered", {}, {});
+    record("unknown-billing", { usagePool: "unknown" }, {});
+    record("subscription", { usagePool: "subscription" }, {});
+    record("local", { usagePool: "local" }, {});
+    record("priced", {}, { costUsd: 0.5, pricingSource: "gateway_estimate", costSource: "gateway_estimate" });
+    record(
+      "failed",
+      {},
+      {
+        terminalOutcome: "failed_before_usage",
+        availability: "unknown",
+        inputTokens: undefined,
+        outputTokens: undefined,
+        cachedInputTokens: undefined,
+      },
+    );
+    record("yesterday", { startedAt: "2026-07-12T23:59:59.999Z" }, {});
+    const count = storage.costLedger.countUnpricedMeteredCalls("2026-07-13T00:00:00.000Z", "2026-07-13T23:59:59.999Z");
+    assert.equal(count, 2);
+  });
+
   it("round-trips complete requested/effective output-cap recovery lineage", () => {
     const storage = createStorage();
     storage.modelUsageEvents.begin(

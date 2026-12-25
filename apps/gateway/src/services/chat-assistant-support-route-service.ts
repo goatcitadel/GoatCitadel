@@ -1,6 +1,8 @@
 import {
   ServiceUnavailableError,
   type AssistantSetupReviewInput,
+  type ChatLearnedFactAction,
+  type ChatLearnedFactsResponse,
   type ChatLearnedSkillChange,
   type ChatLearnedSkillsResponse,
 } from "@goatcitadel/contracts";
@@ -10,6 +12,7 @@ import type { ChatGoalRunService } from "./chat-goal-run-service.js";
 import type { ChatLearningReceiptService } from "./chat-learning-receipt-service.js";
 import type { FollowThroughProjectionService } from "./follow-through-projection-service.js";
 import type { FollowThroughSetupService } from "./follow-through-setup-service.js";
+import type { LearnedFactChangeInput, LearnedFactService } from "./learned-fact-service.js";
 import type { LearnedSkillChangeInput, LearnedSkillChatService } from "./learned-skill-chat-service.js";
 
 interface ChatAssistantSupportRouteDependencies {
@@ -19,6 +22,7 @@ interface ChatAssistantSupportRouteDependencies {
   learningReceipt?: Pick<ChatLearningReceiptService, "getTurnLearningReceipt">;
   learnedSkills?: Pick<LearnedSkillChatService, "list" | "change">;
   goalRuns?: Pick<ChatGoalRunService, "status" | "start" | "act">;
+  learnedFacts?: Pick<LearnedFactService, "list" | "change">;
   continuations?: Pick<ChatContinuationService, "inspect" | "prepare">;
   followThroughSetup?: Pick<FollowThroughSetupService, "inspect" | "create">;
 }
@@ -75,6 +79,17 @@ export class ChatAssistantSupportRouteService {
 
   private goalRuns() {
     return requireOwner(this.deps.goalRuns, "Goals", "are");
+  }
+
+  public async listLearnedFacts(sessionId: string, workspaceId?: string): Promise<ChatLearnedFactsResponse> {
+    return await requireOwner(this.deps.learnedFacts, "Learned facts", "are").list(sessionId, workspaceId);
+  }
+
+  public async changeLearnedFact(
+    input: LearnedFactChangeInput,
+    action: ChatLearnedFactAction,
+  ): Promise<{ status: "done" }> {
+    return await requireOwner(this.deps.learnedFacts, "Learned facts", "are").change(input, action);
   }
 
   public listFollowThrough(sessionId: string, workspaceId?: string) {

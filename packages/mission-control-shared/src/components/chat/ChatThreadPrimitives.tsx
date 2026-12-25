@@ -317,8 +317,8 @@ export function ChatThreadSystemNoticeCard({ notice }: { notice: ChatThreadSyste
   const [dismissed, setDismissed] = useState(false);
   const [open, setOpen] = useState(false);
   const contentId = useId();
-  const isTimer = notice.kind === "timer_due";
-  const label = isTimer ? "Timer due" : "Heartbeat";
+  const label =
+    notice.kind === "timer_due" ? "Timer due" : notice.kind === "helpers_finished" ? "Helpers" : "Heartbeat";
   if (dismissed) {
     return null;
   }

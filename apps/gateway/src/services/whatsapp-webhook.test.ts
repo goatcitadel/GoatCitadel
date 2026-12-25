@@ -827,3 +827,30 @@ describe("whatsapp webhook route negative paths", () => {
     return next;
   }
 });
+
+describe("whatsapp photos and files", () => {
+  const normalize = (message: Record<string, unknown>) =>
+    normalizeWhatsAppWebhookPayload({
+      connectionId: "conn-wa",
+      payload: {
+        object: "whatsapp_business_account",
+        entry: [{ changes: [{ value: { messages: [{ from: "15551234567", id: "wamid.1", ...message }] } }] }],
+      },
+    });
+  it("reads an image and a named document", () => {
+    expect(normalize({ type: "image", image: { id: "123", mime_type: "image/jpeg", caption: "look" } })).toMatchObject({
+      content: "look",
+      fileMedia: { mediaId: "123", fileName: "photo.jpg", mimeType: "image/jpeg" },
+    });
+    expect(
+      normalize({ type: "document", document: { id: "124", mime_type: "application/pdf", filename: "bill.pdf" } }),
+    ).toMatchObject({
+      content: "[whatsapp document]",
+      fileMedia: { mediaId: "124", fileName: "bill.pdf", mimeType: "application/pdf" },
+    });
+  });
+  it("carries no file on text or audio", () => {
+    expect(normalize({ type: "text", text: { body: "hi" } })).not.toHaveProperty("fileMedia");
+    expect(normalize({ type: "audio", audio: { id: "125" } })).not.toHaveProperty("fileMedia");
+  });
+});

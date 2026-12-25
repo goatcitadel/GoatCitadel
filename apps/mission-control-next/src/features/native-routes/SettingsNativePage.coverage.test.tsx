@@ -1516,6 +1516,7 @@ describe("SettingsNativePage broad native sections", () => {
     await click(sendTest);
     expect(notificationConstructor).toHaveBeenCalledWith("GoatCitadel test notification", {
       body: "System notifications are working in this host.",
+      silent: true,
     });
     expect(collectText(page.root)).toContain("Test notification requested. Check your host's notification area.");
   });

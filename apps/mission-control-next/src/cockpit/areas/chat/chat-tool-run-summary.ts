@@ -13,6 +13,7 @@ type ToolCategory =
   | "lookup"
   | "interact"
   | "run"
+  | "output"
   | "create"
   | "send"
   | "other";
@@ -26,6 +27,7 @@ const CATEGORY_ORDER: readonly ToolCategory[] = [
   "lookup",
   "interact",
   "run",
+  "output",
   "create",
   "send",
   "other",
@@ -41,6 +43,7 @@ const CATEGORY_COPY: Record<ToolCategory, CategoryCopy> = {
   lookup: { noun: ["tool", "tools"], base: "look up", past: "Looked up", present: "Looking up" },
   interact: { noun: ["browser action", "browser actions"], base: "perform", past: "Performed", present: "Performing" },
   run: { noun: ["command", "commands"], base: "run", past: "Ran", present: "Running" },
+  output: { noun: ["command output", "command outputs"], base: "read", past: "Read", present: "Reading" },
   create: { noun: ["document", "documents"], base: "create", past: "Created", present: "Creating" },
   send: { noun: ["message", "messages"], base: "send", past: "Sent", present: "Sending" },
   other: { noun: ["tool", "tools"], base: "use", past: "Used", present: "Using" },
@@ -126,7 +129,7 @@ const TOOL_CATEGORY: Record<string, ToolCategory> = {
   "http.get": "read",
   "shell.exec": "run",
   "shell.exec_background": "run",
-  "shell.background_output": "read",
+  "shell.background_output": "output",
   "tests.run": "run",
   "lint.run": "run",
   "build.run": "run",

@@ -1,3 +1,4 @@
+import type { ChatBackgroundHelpersService } from "./chat-background-helpers-service.js";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { ToolPolicyEngine } from "@goatcitadel/policy-engine";
 import type { MeshService } from "@goatcitadel/mesh-core";
@@ -35,6 +36,7 @@ import type { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-servi
 import type { HooksService } from "./hooks-service.js";
 import type { ImprovementService } from "./improvement-service.js";
 import type { AutonomyControlService } from "./autonomy-control-service.js";
+import type { LearnedFactService } from "./learned-fact-service.js";
 import type { LearnedSkillAutoActivationService } from "./learned-skill-auto-activation-service.js";
 import type { LlamaCppRuntimeService } from "./llama-cpp-runtime-service.js";
 import type { LlamaCppSetupService } from "./llama-cpp-setup-service.js";
@@ -76,6 +78,7 @@ type RouteDependencyMethod<
 interface ChatAssistantRoutePort {
   goalRuns: Pick<ChatGoalRunRuntime, "service">;
   learnedSkills: Pick<LearnedSkillAutoActivationService, "whyOff">;
+  learnedFacts: Pick<LearnedFactService, "list" | "change">;
   changePlans: Pick<ChatChangePlanCompatibilityService, "create" | "list" | "confirm" | "cancel">;
   setupPlans: Pick<EvolutionControlPlaneService, "get" | "create" | "cancel" | "findReplay" | "findByIdempotencyKey">;
   readLearningReadiness(input: {
@@ -278,7 +281,7 @@ export interface GatewayRouteCompositionPort {
   respondToExistingChatMessage: RouteDependencyMethod<"integrationWebhooks", "respondToExistingChatMessage">;
   runChatDelegation: RouteDependencyMethod<"chatDelegate", "runChatDelegation">;
   runChatDelegationStream: RouteDependencyMethod<"chatDelegate", "runChatDelegationStream">;
-  stopChatFanout: RouteDependencyMethod<"chatDelegate", "stopChatFanout">;
+  chatBackgroundHelpers: Pick<ChatBackgroundHelpersService, "list" | "stop" | "stopGroup">;
   runChatResearch: RouteDependencyMethod<"chatSupport", "research">["runChatResearch"];
   runDatabaseCutover: RouteDependencyMethod<"authAdmin", "runDatabaseCutover">;
   runOrchestrationPlan: RouteDependencyMethod<"orchestration", "runOrchestrationPlan">;
@@ -521,7 +524,7 @@ export function createGatewayRouteCompositionPort(
     respondToExistingChatMessage: gateway.respondToExistingChatMessage.bind(gateway),
     runChatDelegation: gateway.runChatDelegation.bind(gateway),
     runChatDelegationStream: gateway.runChatDelegationStream.bind(gateway),
-    stopChatFanout: gateway.stopChatFanout.bind(gateway),
+    chatBackgroundHelpers: gateway.chatBackgroundHelpers,
     runChatResearch: gateway.runChatResearch.bind(gateway),
     runDatabaseCutover: gateway.runDatabaseCutover.bind(gateway),
     runOrchestrationPlan: gateway.runOrchestrationPlan.bind(gateway),

@@ -220,6 +220,16 @@ export class LlamaCppEmbeddingRuntime {
     return this.snapshot().state;
   }
 
+  /**
+   * Refreshes, then says whether llama-server is on this computer whatever the provider is. "Missing" is remembered
+   * only while the server is in use, so it never holds back a later switch to the local model.
+   */
+  public async refreshInstalled(): Promise<boolean> {
+    await this.refresh();
+    if (!this.resolve().active && this.installed !== true && (await this.detectInstall())) this.installed = true;
+    return this.installed === true;
+  }
+
   /** The live state for `resolveMemoryEmbeddingsRuntime`. Synchronous; never notifies. */
   public localServer(): MemoryEmbeddingsLocalServer {
     this.syncConfigWithoutRestart();
@@ -623,8 +633,8 @@ export function installManagedEmbeddingRuntime(host: ManagedEmbeddingRuntimeHost
     runtime,
     routePort: {
       getEmbeddingsStatus: async () => {
-        await runtime.refresh();
-        return status();
+        const localServerInstalled = await runtime.refreshInstalled();
+        return { ...status(), localServerInstalled };
       },
       downloadEmbeddingModel: async (modelId) => {
         await runtime.startModelDownload(modelId);

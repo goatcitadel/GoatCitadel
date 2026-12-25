@@ -6,9 +6,11 @@ import {
   PUBLIC_WEB_ADDRESS_NOT_URL,
   PUBLIC_WEB_ADDRESS_TOO_LONG,
   CHANGE_PLAN_RUNTIME_FEATURE_FLAGS,
+  DEFAULT_MEMORY_EMBEDDING_MODEL_ID,
   ValidationError,
 } from "@goatcitadel/contracts";
-import { settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
+import { assertGovernedOnlySettingsReachPlan, settingsChangePlanRequest } from "./dashboard-settings-change-plan.js";
+import { updateSettingsSchema } from "./dashboard.js";
 
 describe("settingsChangePlanRequest public web address", () => {
   it("maps a save to its own governed operation with the address tidied", () => {
@@ -133,6 +135,41 @@ describe("settingsChangePlanRequest feature switches", () => {
     });
   });
 
+  it.each([
+    [{ provider: "local", model: DEFAULT_MEMORY_EMBEDDING_MODEL_ID }, "local"],
+    [{ provider: "off" }, "off"],
+  ] as const)("features plus first run's memory search choice %j make one plan", (embeddings, memorySearch) => {
+    expect(
+      settingsChangePlanRequest({
+        expectedRevision: 3,
+        features: { voiceTalkLoopV1Enabled: false },
+        memory: { embeddings },
+      }),
+    ).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "feature_flags", flags: { voiceTalkLoopV1Enabled: false }, memorySearch },
+    });
+  });
+
+  it.each([
+    [
+      "a remote service",
+      { embeddings: { provider: "remote", url: "https://e.example/v1/embeddings", remoteOptIn: true } },
+    ],
+    ["another local model", { embeddings: { provider: "local", model: "bge-small-en-v1.5-q8_0" } }],
+    [
+      "an address",
+      { embeddings: { provider: "local", model: DEFAULT_MEMORY_EMBEDDING_MODEL_ID, url: "http://127.0.0.1:1" } },
+    ],
+    ["another memory setting", { enabled: true, embeddings: { provider: "off" } }],
+    ["no embeddings", { enabled: true }],
+  ] as const)("features plus %s make no plan, so the save is refused", (_name, memory) => {
+    const input = { expectedRevision: 3, features: { voiceTalkLoopV1Enabled: false }, memory };
+    expect(settingsChangePlanRequest(input)).toBeNull();
+    if ("embeddings" in memory)
+      expect(() => assertGovernedOnlySettingsReachPlan(input, null, true)).toThrow(/Change Plan/);
+  });
+
   it("features patch with one flag still makes feature_flag", () => {
     expect(settingsChangePlanRequest({ expectedRevision: 3, features: { canvasWidgetsV1Enabled: false } })).toEqual({
       kind: "runtime_configuration",
@@ -152,5 +189,24 @@ describe("settingsChangePlanRequest feature switches", () => {
   it("features patch with 17 flags makes no plan", () => {
     const features = Object.fromEntries(CHANGE_PLAN_RUNTIME_FEATURE_FLAGS.slice(0, 17).map((flag) => [flag, true]));
     expect(settingsChangePlanRequest({ expectedRevision: 3, features })).toBeNull();
+  });
+});
+
+describe("daily spending limit", () => {
+  it.each([12.5, 0, null])("maps %s to its own governed operation", (dailyUsdLimit) => {
+    expect(settingsChangePlanRequest({ expectedRevision: 7, dailyUsdLimit })).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "daily_spending_limit", limitUsd: dailyUsdLimit },
+    });
+  });
+
+  it("is never written without a plan", () => {
+    expect(() => assertGovernedOnlySettingsReachPlan({ expectedRevision: 7, dailyUsdLimit: null }, null, true)).toThrow(
+      /Settings Change Plan/u,
+    );
+  });
+
+  it.each([-1, Number.POSITIVE_INFINITY, "10"])("refuses %s at the route", (dailyUsdLimit) => {
+    expect(updateSettingsSchema.safeParse({ expectedRevision: 7, dailyUsdLimit }).success).toBe(false);
   });
 });

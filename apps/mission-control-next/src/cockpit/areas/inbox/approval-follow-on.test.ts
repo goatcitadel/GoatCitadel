@@ -106,6 +106,19 @@ describe("an approval of no workspace (a skill change)", () => {
     expect(result.wait).toBeUndefined();
     expect(api.run).not.toHaveBeenCalled();
   });
+  it("accepts a decided device access request, whose linkage holds only its wait run", async () => {
+    const device = { ...installWide, kind: "auth.device_access", linkage: { durableRunId: "wait" } } as ApprovalRequest;
+    api.replay.mockResolvedValue({ approval: device, durableRunId: "wait", effects: [], events: [] });
+    api.lifecycle.mockResolvedValue({
+      approval: device,
+      canonical: { approvalId: "a", runId: "wait" },
+      resolution: { runIdSource: "approval_linkage" },
+      turns: [],
+    });
+    const result = await readApprovalFollowOn(device, "default", () => true);
+    expect(result.wait?.status).toBe("completed");
+    expect(result.run).toBeUndefined();
+  });
   it("refuses follow-on records of an install-wide approval that name a workspace", async () => {
     const linked = { ...installWide, linkage: { workspaceId: "default" } };
     for (const [replay, lifecycle] of [

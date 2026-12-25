@@ -264,6 +264,7 @@ describe("buildBaseAgentSystemPrompt", () => {
     expect(tail).toContain("Settings › Safety › Errands and files › Global filesystem tool access");
     expect(tail).toContain("change.request");
     expect(tail).toContain("Shell commands in Chat in Settings › Safety › Errands and files");
+    expect(tail).toContain("If it is already on there, a broader deny rule still blocks them");
     expect(tail).not.toContain("tool policy file");
     expect(tail).toMatch(/do not save code through document tools/i);
     expect(tail).toMatch(/test, lint or build tool/i);

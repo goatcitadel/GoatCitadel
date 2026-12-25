@@ -45,6 +45,7 @@ import { DEFAULT_MAX_CONCURRENT_CHAT_TURNS, MAX_CONCURRENT_CHAT_TURNS_LIMIT } fr
 import { DEFAULT_LLAMACPP_ALIAS } from "./services/llama-cpp-runtime-service.js";
 import { normalizeLlamaCppEmbeddingConfig } from "./services/memory-embedding-model-catalog.js";
 import type { VideoGenerationSettings } from "./services/media-generation/video-generation-governance.js";
+import { SHIPPED_DAILY_USD_HARD_CAP } from "./daily-usd-limit.js";
 
 const configLog = logger.child("config");
 
@@ -96,7 +97,10 @@ export interface AssistantConfig {
   streamIdleTimeoutMs?: number;
   budgets: {
     dailyUsdWarning: number;
+    /** Limits automatic background work. Chat uses `dailyUsdLimit`. */
     dailyUsdHardCap: number;
+    /** The operator's own daily spending limit. `null` is a saved "no limit". */
+    dailyUsdLimit?: number | null;
     automaticBackgroundUsdCap?: number;
     sessionTokenHardCap: number;
   };
@@ -216,6 +220,7 @@ export interface FeatureFlagsConfig {
   backgroundSkillDraftsV1Enabled?: boolean;
   /** Switches on learned skills that pass the safety floor. Ignored on `remote_hardened`. */
   learnedSkillsAutoActivateV1Enabled?: boolean;
+  learnedMemoryAutoSaveV1Enabled?: boolean;
   /**
    * Records a signed `cron_job_executed` evidence envelope for every cron run
    * (success and failure) and pins the envelope id on the job record.
@@ -1007,6 +1012,7 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ["memoryCorpusRecallV1Enabled", process.env.GOATCITADEL_FEATURE_MEMORY_CORPUS_RECALL_V1_ENABLED],
     ["backgroundSkillDraftsV1Enabled", process.env.GOATCITADEL_FEATURE_BACKGROUND_SKILL_DRAFTS_V1_ENABLED],
     ["learnedSkillsAutoActivateV1Enabled", process.env.GOATCITADEL_FEATURE_LEARNED_SKILLS_AUTO_ACTIVATE_V1_ENABLED],
+    ["learnedMemoryAutoSaveV1Enabled", process.env.GOATCITADEL_FEATURE_LEARNED_MEMORY_AUTO_SAVE_V1_ENABLED],
     ["cronEvidenceV1Enabled", process.env.GOATCITADEL_FEATURE_CRON_EVIDENCE_V1_ENABLED],
     ["utilityModelRoutingV1Enabled", process.env.GOATCITADEL_FEATURE_UTILITY_MODEL_ROUTING_V1_ENABLED],
     [
@@ -1605,7 +1611,8 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
     streamIdleTimeoutMs: clampOptionalInt(input.streamIdleTimeoutMs, undefined, 5_000, 3_600_000),
     budgets: {
       dailyUsdWarning: input.budgets?.dailyUsdWarning ?? 10,
-      dailyUsdHardCap: input.budgets?.dailyUsdHardCap ?? 50,
+      dailyUsdHardCap: input.budgets?.dailyUsdHardCap ?? SHIPPED_DAILY_USD_HARD_CAP,
+      ...(input.budgets?.dailyUsdLimit !== undefined ? { dailyUsdLimit: input.budgets.dailyUsdLimit } : {}),
       automaticBackgroundUsdCap: input.budgets?.automaticBackgroundUsdCap ?? 0.25,
       sessionTokenHardCap: input.budgets?.sessionTokenHardCap ?? 120000,
     },

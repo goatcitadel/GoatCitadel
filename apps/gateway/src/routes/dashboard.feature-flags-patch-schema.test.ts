@@ -52,6 +52,7 @@ const EXPECTED_PATCH_TOGGLEABLE: Record<keyof FeatureFlagsConfig, true> = {
   memoryCorpusRecallV1Enabled: true,
   backgroundSkillDraftsV1Enabled: true,
   learnedSkillsAutoActivateV1Enabled: true,
+  learnedMemoryAutoSaveV1Enabled: true,
   cronEvidenceV1Enabled: true,
   utilityModelRoutingV1Enabled: true,
   chatTurnInterruptionRecoveryV1Disabled: true,

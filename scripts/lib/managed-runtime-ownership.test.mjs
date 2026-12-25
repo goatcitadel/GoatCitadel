@@ -852,7 +852,7 @@ function materializeLauncherCodeFixture(codeRoot, gatewayPort, uiPort) {
   fs.writeFileSync(fixtureLauncher, source, "utf8");
   for (const helper of [
     "managed-runtime-lifecycle.mjs", "managed-runtime-ownership.mjs", "ui-target.mjs",
-    "installed-runtime-settings.mjs", "gateway-startup-failure.mjs",
+    "installed-runtime-settings.mjs", "gateway-startup-failure.mjs", "running-work.mjs",
     "installed-profile-recovery.mjs", "installed-profile-windows.mjs", "windows-rollback.mjs",
   ]) {
     fs.copyFileSync(path.join(repoRoot, "scripts", "lib", helper), path.join(helperDir, helper));

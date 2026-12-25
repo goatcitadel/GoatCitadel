@@ -20,6 +20,9 @@ export type TelegramVoiceMediaRef = {
   durationSeconds?: number;
 };
 
+/** A photo or file on a Telegram message: a reference only, never bytes. */
+export type TelegramFileMediaRef = { fileId: string; fileName?: string; mimeType?: string };
+
 export type TelegramWebhookNormalization =
   | {
       kind: "message";
@@ -36,6 +39,8 @@ export type TelegramWebhookNormalization =
       metadata: Record<string, unknown>;
       /** Present only when channelVoiceInboundV1Enabled and the update carries voice/audio. */
       voiceMedia?: TelegramVoiceMediaRef;
+      /** The photo, document or video on the message. Telegram puts one on each; an album is several messages. */
+      fileMedia?: TelegramFileMediaRef;
     }
   | {
       kind: "callback";
@@ -129,10 +134,11 @@ export function normalizeTelegramWebhookPayload(input: {
   const chatId = valueToIdString(chat.id);
   const messageId = valueToIdString(effectiveMessage.message_id);
   const voiceMedia = input.voiceInboundEnabled === true ? readTelegramVoiceMedia(effectiveMessage) : undefined;
+  const file = readTelegramFileMedia(effectiveMessage, messageId);
   const content =
     asString(effectiveMessage.text) ??
     asString(effectiveMessage.caption) ??
-    (voiceMedia ? `[telegram ${voiceMedia.kind} message]` : undefined);
+    (voiceMedia ? `[telegram ${voiceMedia.kind} message]` : file ? `[telegram ${file.kind}]` : undefined);
   const actorId = valueToIdString(from.id) ?? valueToIdString(senderChat.id);
   const actorType: "user" | "system" = valueToIdString(from.id) ? "user" : "system";
 
@@ -158,6 +164,7 @@ export function normalizeTelegramWebhookPayload(input: {
     actorType,
     content,
     ...(voiceMedia ? { voiceMedia } : {}),
+    ...(file ? { fileMedia: file.media } : {}),
     room: isPrivate ? undefined : chatId,
     peer: isPrivate ? chatId : undefined,
     threadId,
@@ -248,6 +255,43 @@ function readTelegramVoiceMedia(message: JsonRecord): TelegramVoiceMediaRef | un
         ? { durationSeconds: duration }
         : {}),
     };
+  }
+  return undefined;
+}
+
+/** Largest photo a vision model is sent; Telegram offers each photo in several sizes, smallest first. */
+const MAX_VISION_PHOTO_BYTES = 5 * 1024 * 1024;
+
+function readTelegramFileMedia(
+  message: JsonRecord,
+  messageId: string | undefined,
+): { kind: "photo" | "document" | "video"; media: TelegramFileMediaRef } | undefined {
+  const sizes = (Array.isArray(message.photo) ? message.photo : [])
+    .map((entry) => asRecord(entry))
+    .filter((size) => asString(size.file_id));
+  const usable = sizes.filter((size) => typeof size.file_size !== "number" || size.file_size <= MAX_VISION_PHOTO_BYTES);
+  const photoId = asString((usable.at(-1) ?? sizes[0])?.file_id);
+  if (photoId) {
+    // Telegram always re-encodes a photo as JPEG and gives it no name.
+    return {
+      kind: "photo",
+      media: { fileId: photoId, fileName: `photo-${messageId ?? "telegram"}.jpg`, mimeType: "image/jpeg" },
+    };
+  }
+  for (const [key, kind] of [
+    ["document", "document"],
+    ["video", "video"],
+    ["video_note", "video"],
+  ] as const) {
+    const media = asRecord(message[key]);
+    const fileId = asString(media.file_id);
+    if (!fileId) {
+      continue;
+    }
+    const mimeType = asString(media.mime_type) ?? (kind === "video" ? "video/mp4" : undefined);
+    const fileName =
+      asString(media.file_name) ?? (kind === "video" ? `video-${messageId ?? "telegram"}.mp4` : undefined);
+    return { kind, media: { fileId, ...(fileName ? { fileName } : {}), ...(mimeType ? { mimeType } : {}) } };
   }
   return undefined;
 }

@@ -1104,11 +1104,7 @@ describe("DiscordRuntimeService", () => {
       const onInboundMessage = vi.fn(async () => undefined);
       const service = createService({ onInboundMessage });
 
-      const configs = [
-        {},
-        { ownerActorIds: [] },
-        { allowedSenders: [], ownerActorIds: ["333"] },
-      ];
+      const configs = [{}, { ownerActorIds: [] }, { allowedSenders: [], ownerActorIds: ["333"] }];
       for (const config of configs) {
         const connection = defaultChannelConnection(config);
         // Anyone who mentions the bot in the default channel is answered, and a message with no mention is not.
@@ -1500,6 +1496,31 @@ describe("DiscordRuntimeService", () => {
         },
       }),
     );
+  });
+
+  it("routes a Discord photo with no text as a file, not as voice", async () => {
+    const onInboundMessage = vi.fn(async () => undefined);
+    const service = createService({
+      findApprovedPairing: () => createPairingRecord({ status: "approved" }),
+      touchPairing: vi.fn(),
+      onInboundMessage,
+    });
+    const url = "https://cdn.discordapp.com/attachments/1/222333444555/cat.png";
+    const message = {
+      channel: { isDMBased: () => true, send: vi.fn() },
+      channelId: "dm_1",
+      author: { id: "user_1", username: "goat-user" },
+      content: "",
+      attachments: new Map([["a", { id: "222333444555", url, name: "cat.png", contentType: "image/png" }]]),
+      id: "msg_dm_photo",
+      react: vi.fn().mockResolvedValue(undefined),
+    } as any;
+    expect(await (service as any).handleDirectMessage({} as any, createConnection(), message)).toBe(true);
+    const sent = (onInboundMessage.mock.calls as unknown[][])[0]![0];
+    expect(sent).toMatchObject({
+      files: [{ attachmentId: "222333444555", url, fileName: "cat.png", mimeType: "image/png" }],
+    });
+    expect(sent).not.toHaveProperty("voiceAttachment");
   });
 
   it("keeps the pairing gate for Discord DM voice messages from unpaired users", async () => {

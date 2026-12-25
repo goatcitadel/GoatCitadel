@@ -22,6 +22,7 @@ import { RulesPrecedenceLink } from "./RulesPrecedence";
 import { ToolGrantSourceFilter } from "./ToolGrantSourceFilter";
 import { ToolGrantSummary } from "./ToolGrantSummary";
 import { rememberedGrantSubject } from "../inbox/remembered-subject";
+import { earliestUpcomingExpiry, useMinuteClock } from "../inbox/use-minute-clock";
 import {
   describeToolGrant,
   isFromChatApproval,
@@ -79,10 +80,13 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
           .includes(search.toLowerCase()),
       )
     : [];
+  // Re-renders when the next grant expires, so a command leaves the remembered list on time.
+  const clock = useMinuteClock(earliestUpcomingExpiry(owner.data?.grants ?? []));
+  const nowMs = Math.max(clock, Date.now());
   const grants = grantsReady
     ? owner.data!.grants.filter(
         (item) =>
-          !isActiveRememberedCommand(item) &&
+          !isActiveRememberedCommand(item, nowMs) &&
           (!fromChat || isFromChatApproval(item)) &&
           (!selectedTool || matchesToolGrant(item, selectedTool)) &&
           `${grantName(item)} ${item.toolPattern} ${item.scope} ${item.scopeRef} ${item.decision} ${item.grantId}`
@@ -209,7 +213,12 @@ export function ToolGrantSettings({ workspaceId }: { workspaceId: string }) {
       </div>
       <RememberedCommands
         grants={grantsReady ? owner.data!.grants : []}
+        nowMs={nowMs}
         isPending={(grant) => Boolean(revokeAttempt(grant) || owner.isFetching)}
+        problemFor={(grant) => {
+          const attempt = revokeAttempt(grant);
+          return attempt?.phase === "uncertain" ? attempt.message : undefined;
+        }}
         onEnd={actions.requestRevoke}
       />
       <div className="space-y-3 border-t border-line-subtle pt-3">

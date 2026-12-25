@@ -5,10 +5,8 @@ import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMedi
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { Check, MoreHorizontal } from "lucide-react";
 import { useRef, useState } from "react";
-import { Button } from "../../ui/Button";
-import { Dialog } from "../../ui/Dialog";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../../ui/Menu";
-import { mayChangeThingsOnRetry } from "./chat-tool-run-summary";
+import { ChatRetryConfirmDialog, countEffectfulTools } from "./ChatRetryConfirmDialog";
 
 export type TurnActionHandlers = Pick<
   MissionThreadedActiveSessionSurfaceProps,
@@ -60,9 +58,8 @@ export function ChatTurnActions({
   // Choosing Save as skill hands focus to the block it opens, so the menu must not give it back to its trigger.
   const handedFocusOn = useRef(false);
   const canRetry = canRetryTurn(turn) && !streaming && !readOnly && !resendBlocked;
-  // Only a tool recorded as a read, or known to explore with nothing recorded, retries without asking; any other can
-  // change things again on retry, so that retry is confirmed.
-  const effectfulTools = (turn.toolRuns ?? []).filter(mayChangeThingsOnRetry).length;
+  // A tool that can change things again on retry is confirmed first.
+  const effectfulTools = countEffectfulTools(turn);
   const retry = () => actions.onRetryTurn(turn.turnId);
   const canBranch = !streaming && !readOnly;
   const canSave = Boolean(turn.assistantMessage) && turn.trace.status !== "failed" && !readOnly;
@@ -96,27 +93,16 @@ export function ChatTurnActions({
         </button>
       ) : null}
       {effectfulTools ? (
-        <Dialog open={confirmRetry && canRetry} onOpenChange={setConfirmRetry} title="Retry this answer?">
-          <p className="mb-3 text-sm text-fg-secondary">
-            {effectfulTools === 1
-              ? "1 tool in this answer may change things outside the chat."
-              : `${effectfulTools} tools in this answer may change things outside the chat.`}{" "}
-            Retrying may run them again. Approvals still apply.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              variant="primary"
-              onClick={() => {
-                setConfirmRetry(false);
-                // Retry eligibility can change while the dialog is open; never dispatch a stale retry.
-                if (canRetry) retry();
-              }}
-            >
-              Retry answer
-            </Button>
-            <Button onClick={() => setConfirmRetry(false)}>Cancel</Button>
-          </div>
-        </Dialog>
+        <ChatRetryConfirmDialog
+          effectfulTools={effectfulTools}
+          open={confirmRetry && canRetry}
+          onOpenChange={setConfirmRetry}
+          onConfirm={() => {
+            setConfirmRetry(false);
+            // Retry eligibility can change while the dialog is open; never dispatch a stale retry.
+            if (canRetry) retry();
+          }}
+        />
       ) : null}
       {hasAnswer ? (
         <button type="button" onClick={onCopy} className={phone ? PHONE : INLINE}>

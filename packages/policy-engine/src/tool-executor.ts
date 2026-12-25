@@ -28,6 +28,7 @@ import {
   isOpenCodeJsonInvocation,
   parseCapabilityExplanationArgs,
   parseOpenCodeRunOutput,
+  redactSecretText,
   splitUtf8HeadTail,
   truncateUtf8Bytes,
 } from "@goatcitadel/contracts";
@@ -82,7 +83,11 @@ import {
 } from "./tool-executor/git-working-folder.js";
 import { captureBackgroundProcessIdentity } from "./tool-executor/background-process-identity.js";
 import { ShellOutputCapture, type CapturedShellOutput } from "./tool-executor/shell-output-capture.js";
-import { captureBackgroundOutput, readBackgroundOutput } from "./tool-executor/background-output.js";
+import {
+  BACKGROUND_OUTPUT_FINISHED_LIMIT,
+  captureBackgroundOutput,
+  readBackgroundOutput,
+} from "./tool-executor/background-output.js";
 import {
   killBackgroundProcess,
   registerBackgroundProcess,
@@ -408,7 +413,9 @@ function boundCapturedShellWindow(capture: CapturedShellOutput): CapturedShellOu
 }
 
 function scrubCapturedShellOutput(output: CapturedShellOutput): CapturedShellOutput {
-  return { ...output, head: scrubSensitiveOutput(output.head), tail: scrubSensitiveOutput(output.tail) };
+  // The shared redactor runs again on the finished result, but by then the cut may have halved a token it would know.
+  const scrub = (text: string) => redactSecretText(scrubSensitiveOutput(text)).value;
+  return { ...output, head: scrub(output.head), tail: scrub(output.tail) };
 }
 
 function resolveToolActorId(request: ToolInvokeRequest): string {
@@ -804,7 +811,8 @@ function readChangePlanIntent(args: Record<string, unknown>): ChangePlanRequest 
   // Memory search embeddings can send memory text off the machine, so only the operator's Settings save may change them.
   if (
     args.intent.kind === "runtime_configuration" &&
-    args.intent.change.operation === "memory_embeddings_configuration"
+    (args.intent.change.operation === "memory_embeddings_configuration" ||
+      (args.intent.change.operation === "feature_flags" && args.intent.change.memorySearch !== undefined))
   ) {
     throw new Error("change.request cannot change memory search embeddings; the operator chooses them in Settings.");
   }
@@ -1271,7 +1279,7 @@ function shellBackgroundOutput(request: ToolInvokeRequest) {
   const snapshot = readBackgroundOutput(request.sessionId, pid);
   if (!snapshot) {
     throw new Error(
-      `No background command with pid ${pid} is recorded for this chat. Output is kept until GoatCitadel restarts.`,
+      `No background command with pid ${pid} is recorded for this chat. Output is kept until GoatCitadel restarts, and only for the ${BACKGROUND_OUTPUT_FINISHED_LIMIT} commands that finished last.`,
     );
   }
   const redactedStdout = scrubCapturedShellOutput(snapshot.stdout);

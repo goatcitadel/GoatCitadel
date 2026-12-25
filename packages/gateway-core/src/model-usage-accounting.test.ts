@@ -159,6 +159,22 @@ describe("ModelUsageAccountingService", { timeout: 20_000 }, () => {
     assert.equal(storage.modelUsageEvents.findByEventId(call.handle.eventId)?.terminalOutcome, "in_flight");
   });
 
+  it("records nothing for a call the installed check refuses", async () => {
+    const { storage, accounting } = harness;
+    const refusal = new Error("refused");
+    const seen: BeginModelUsageDispatchInput[] = [];
+    accounting.setDispatchAuthorizer(async (input) => {
+      seen.push(input);
+      throw refusal;
+    });
+    const input = dispatchInput();
+    await assert.rejects(accounting.prepareDispatch(input), (error) => error === refusal);
+    assert.deepEqual(seen, [input]);
+    assert.equal(storage.modelUsageEvents.list({ workspaceId: "workspace-1" }).summary.attemptCount, 0);
+    accounting.setDispatchAuthorizer(undefined);
+    await (await accounting.prepareDispatch(input)).abandon();
+  });
+
   it("abandons a synchronous fetch throw without counting a network attempt", async () => {
     const { storage, accounting } = harness;
     const reservation = await accounting.prepareDispatch(dispatchInput());
@@ -243,6 +259,20 @@ describe("ModelUsageAccountingService", { timeout: 20_000 }, () => {
     const accepted = storage.modelUsageEvents.findByEventId(call.handle.eventId);
     assert.equal(accepted?.transportStatus, "accepted");
     assert.equal(accepted?.terminalOutcome, "in_flight");
+  });
+
+  it("records the exact code an error names, and only a well-formed one", async () => {
+    const { accounting } = harness;
+    for (const [transportAttemptIndex, [usageErrorCode, expected]] of [
+      ["provider_http_429", "provider_http_429"],
+      ["Not a code: secret", "error"],
+    ].entries()) {
+      const reservation = await accounting.prepareDispatch({ ...dispatchInput(), transportAttemptIndex });
+      const failure = Object.assign(new Error("Rejected"), { usageErrorCode });
+      const { pending, handle } = await invokeFetch(reservation, () => Promise.reject(failure));
+      await assert.rejects(pending, /Rejected/u);
+      assert.equal((await handle.fail(failure)).errorCode, expected);
+    }
   });
 
   it("records promise rejection as failed_before_usage", async () => {

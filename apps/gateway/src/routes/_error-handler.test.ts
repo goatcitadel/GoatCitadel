@@ -1,13 +1,30 @@
 import { describe, expect, it, vi } from "vitest";
 import { ConflictError, FeatureDisabledError } from "@goatcitadel/contracts";
+import { DailySpendingLimitError } from "../services/daily-spending-limit.js";
+import { LlmDispatchGuardRejectedError } from "../services/llm-dispatch-guard.js";
 import { sendRouteError } from "./_error-handler.js";
 
 describe("sendRouteError", () => {
   it("preserves the disabled-feature wire contract through the shared handler", () => {
     const reply = createReply();
-    const payload = sendRouteError(reply as never, new FeatureDisabledError("codeModeV1Enabled"), { warn: vi.fn(), error: vi.fn() } as never);
+    const payload = sendRouteError(reply as never, new FeatureDisabledError("codeModeV1Enabled"), {
+      warn: vi.fn(),
+      error: vi.fn(),
+    } as never);
     expect(reply.code).toHaveBeenCalledWith(409);
     expect(payload).toMatchObject({ code: "FEATURE_DISABLED", details: { flag: "codeModeV1Enabled" } });
+  });
+  it("answers a daily spending refusal with its reason", () => {
+    const reply = createReply();
+    const log = { warn: vi.fn(), error: vi.fn() };
+    const refusal = new LlmDispatchGuardRejectedError(
+      new DailySpendingLimitError("Today's spending limit is reached."),
+    );
+    expect(sendRouteError(reply as never, refusal, log as never)).toMatchObject({
+      error: "Today's spending limit is reached.",
+    });
+    expect(reply.code).toHaveBeenCalledWith(429);
+    expect(log.error).not.toHaveBeenCalled();
   });
   it("returns typed GoatError responses with their declared status and body", () => {
     const reply = createReply();
