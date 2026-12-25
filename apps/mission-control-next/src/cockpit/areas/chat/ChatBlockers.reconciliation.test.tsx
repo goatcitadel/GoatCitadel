@@ -39,7 +39,7 @@ function Harness() {
       props={{
         ...owner,
         selectedSessionId: session.sessionId,
-        onRefreshThread: () => void owner.refreshThreadAndApprovals(),
+        onRefreshThread: owner.refreshThreadAndApprovals,
         onApprovePending: noop,
         onDenyPending: noop,
         onSubmitUserInput: noop,

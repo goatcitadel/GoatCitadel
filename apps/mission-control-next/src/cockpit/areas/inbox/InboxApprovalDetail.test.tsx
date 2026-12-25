@@ -785,6 +785,30 @@ describe("Inbox approval detail for approvals of no workspace", () => {
     expect(lastActions()?.withholdApprove).toBe(false);
   });
 
+  it.each(["approved", "rejected"])("keeps the device identity in a %s request", async (status) => {
+    api.fetchApproval.mockResolvedValue({
+      ...approval,
+      status,
+      approvalId: "skill-a",
+      kind: "auth.device_access",
+      riskLevel: "danger",
+      linkage: { correlationId: "corr-1", traceId: "trace-1", durableRunId: "run-1" },
+      preview: {
+        deviceLabel: "Pixel 8",
+        deviceType: "mobile",
+        platform: "Android",
+        requestedIp: "192.0.2.10",
+      },
+    });
+    await renderItem(installWideItem);
+    const receipt = () => container.querySelector('[aria-label="Decided request"]');
+    await settleUntil(() => Boolean(receipt()));
+    for (const detail of ["Device name: Pixel 8", "Device type: Phone", "Platform: Android", "192.0.2.10"]) {
+      expect(receipt()?.textContent).toContain(detail);
+    }
+    expect(actions.props).not.toHaveBeenCalled();
+  });
+
   it("reads a linked approval in its workspace and keeps its review step", async () => {
     api.fetchApproval.mockResolvedValue({ ...approval, riskLevel: "danger", linkage: { workspaceId: "default" } });
     await renderItem(item);

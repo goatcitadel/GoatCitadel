@@ -248,7 +248,7 @@ export interface MissionControlActiveSessionSurfaceProps {
   onDenyPending: () => void;
   onOpenApprovals: () => void;
   onSubmitUserInput: (response: ChatUserInputPromptResponse) => void;
-  onRefreshThread: () => void;
+  onRefreshThread: () => Promise<boolean>;
   isDragActive: boolean;
   queueItems: ChatQueueItemView[];
   editingTurnId: string | null;

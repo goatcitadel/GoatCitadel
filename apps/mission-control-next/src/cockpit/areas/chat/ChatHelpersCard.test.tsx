@@ -43,9 +43,10 @@ const group = (...helpers: ChatHelper[]) => ({ group: { invocationId: ID, helper
 
 let root: Root;
 let container: HTMLDivElement;
-const onRefreshThread = vi.fn();
+const onRefreshThread = vi.fn<() => Promise<boolean>>();
 
 beforeEach(() => {
+  onRefreshThread.mockReset().mockResolvedValue(true);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   container = document.body.appendChild(document.createElement("div"));
   root = createRoot(container);
@@ -138,6 +139,19 @@ describe("helpers card", () => {
     api.fetchChatHelpers.mockResolvedValue({ group: null });
     await render({}, client);
     expect(onRefreshThread).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a failed catch-up and only caches a successful refresh", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const key = ["chat", "helpers-caught-up", "session-1", ID];
+    api.fetchChatHelpers.mockResolvedValue({ group: null });
+    onRefreshThread.mockResolvedValueOnce(false);
+    await render({}, client);
+    expect(onRefreshThread).toHaveBeenCalledTimes(1);
+    expect(client.getQueryData(key)).toBeUndefined();
+    await tick(3_100);
+    expect(onRefreshThread).toHaveBeenCalledTimes(2);
+    expect(client.getQueryData(key)).toBe(true);
   });
 
   it("says findings are on their way while the chat is busy", async () => {
