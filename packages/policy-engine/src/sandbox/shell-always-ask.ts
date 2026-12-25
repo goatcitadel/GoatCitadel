@@ -27,9 +27,13 @@ const DIRECT_RUNNERS = /^(?:npx|pnpx|bunx)$/u;
 const RUNNER_COMMANDS = /^(?:exec|x|dlx)$/u;
 /** Longer than anyone reads before approving. It also bounds the word-by-word checks below. */
 const MAX_REMEMBERED_COMMAND_LENGTH = 8_192;
-/** Git commands that delete, send, or run a program the command line or its settings name. */
+/**
+ * Git commands that delete, send, or run a program the command line or its settings name. `checkout` is here because
+ * `git checkout notes` discards edits when `notes` is a file; `git switch` only takes a branch.
+ */
 const GIT_ALWAYS_ASKS = new Set([
   ...["push", "send-pack", "clean", "restore", "config", "filter-branch", "foreach", "bisect", "difftool", "mergetool"],
+  "checkout",
 ]);
 
 function programName(token: string): string {
@@ -71,7 +75,7 @@ function gitAlwaysAsks(args: readonly string[]): boolean {
     (has("reset") && args.some((arg) => arg.startsWith("--h"))) ||
     (has("branch", "tag") && args.some((arg) => /^-[a-z]*d/iu.test(arg))) ||
     (has("stash") && has("drop", "clear")) ||
-    (has("checkout", "switch") && args.some((arg) => arg === "--" || arg === "." || /^(?:-f|--f|--disc)/u.test(arg)))
+    (has("switch") && args.some((arg) => /^(?:-f|--f|--disc)/u.test(arg)))
   );
 }
 
