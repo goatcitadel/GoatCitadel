@@ -129,10 +129,25 @@ describe("Work signed evidence receipt", () => {
     expect(container.textContent).not.toContain("no integrity failures");
   });
 
-  it.each([
-    "OS keychain is unavailable, so the Evidence Receipt signing key cannot be loaded or created on this host.",
-    "Evidence Receipt signing has no key store on this host yet, so new receipts cannot be built.",
-  ])("explains when the isolated host cannot create a signing key (%s)", async (error) => {
+  it("shows the Gateway's own words when the signing key is missing", async () => {
+    const message = "The key that signs run receipts is missing from this computer's key store.";
+    vi.mocked(fetchEvidenceReceipt).mockRejectedValue(
+      new ApiRequestError("API error 503", {
+        kind: "http",
+        method: "POST",
+        path: `/api/v1/runs/${runId}/evidence-receipt`,
+        status: 503,
+        body: { code: "PROTECTED_KEY_UNUSABLE", error: message },
+      }),
+    );
+    await act(async () => root.render(<RunSignedReceipt runId={runId} />));
+    await act(async () => clickButton("Inspect signed receipt"));
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(message);
+  });
+
+  it("explains when the isolated host cannot create a signing key", async () => {
+    const error =
+      "OS keychain is unavailable, so the Evidence Receipt signing key cannot be loaded or created on this host.";
     vi.mocked(fetchEvidenceReceipt).mockRejectedValue(
       new ApiRequestError("API error 503", {
         kind: "http",

@@ -15,20 +15,40 @@ function createRepo(): ExternalSideEffectRunRepository {
 describe("approval-key receipt discovery", () => {
   it("finds historical candidates across catalog and scope drift without trusting the key as authority", () => {
     const repo = createRepo();
-    const original = repo.createOrGet({ workspaceId: "workspace-original", boundary: "comms_gmail_send",
-      routePath: "external_side_effect:comms_gmail_send:custom.gmail:account:gmail.send", catalogId: "custom.gmail",
-      connectionId: "account", actionId: "gmail.send", actorScope: "account", idempotencyKey: "communications:approval",
-      payloadHash: "immutable-payload", requestPayload: { provider: "gmail", connectionId: "account", subject: "approved" } });
+    const original = repo.createOrGet({
+      workspaceId: "workspace-original",
+      boundary: "comms_gmail_send",
+      routePath: "external_side_effect:comms_gmail_send:custom.gmail:account:gmail.send",
+      catalogId: "custom.gmail",
+      connectionId: "account",
+      actionId: "gmail.send",
+      actorScope: "account",
+      idempotencyKey: "communications:approval",
+      payloadHash: "immutable-payload",
+      requestPayload: { provider: "gmail", connectionId: "account", subject: "approved" },
+    });
     const first = repo.findByIdempotencyKey("communications:approval");
     assert.equal(first.length, 1);
     assert.equal(first[0]?.runId, original.runId);
     assert.equal(first[0]?.workspaceId, "workspace-original");
     assert.equal(first[0]?.catalogId, "custom.gmail");
     assert.deepEqual(repo.findByIdempotencyKey("communications:other-approval"), []);
-    for (let index = 0; index < 3; index += 1) repo.createOrGet({ workspaceId: "foreign", boundary: "comms_smtp_send",
-      routePath: `different-route-${index}`, connectionId: `foreign-${index}`, actionId: "smtp.send", actorScope: `foreign-${index}`,
-      idempotencyKey: "communications:approval", payloadHash: "different-payload" });
-    assert.equal(repo.findByIdempotencyKey("communications:approval").length, 2, "bounded ambiguity evidence must never become a guessed success");
+    for (let index = 0; index < 3; index += 1)
+      repo.createOrGet({
+        workspaceId: "foreign",
+        boundary: "comms_smtp_send",
+        routePath: `different-route-${index}`,
+        connectionId: `foreign-${index}`,
+        actionId: "smtp.send",
+        actorScope: `foreign-${index}`,
+        idempotencyKey: "communications:approval",
+        payloadHash: "different-payload",
+      });
+    assert.equal(
+      repo.findByIdempotencyKey("communications:approval").length,
+      2,
+      "bounded ambiguity evidence must never become a guessed success",
+    );
   });
 });
 describe("ExternalSideEffectRunRepository", () => {
@@ -350,6 +370,28 @@ describe("ExternalSideEffectRunRepository", () => {
     assert.equal(repo.hasReplayRecords(), true);
     repo.markCompleted(run.runId, { externalReferenceId: "ref-1" });
     assert.equal(repo.hasReplayRecords(), false);
+  });
+
+  it("counts and discards only sealed records under another key", () => {
+    const repo = createRepo();
+    const current = "a".repeat(32);
+    const mine = seedRun(repo, "replay-key-current");
+    repo.attachReplayRecord(mine.runId, JSON.stringify({ v: 1, keyId: current }));
+    assert.equal(repo.hasReplayRecords(), true);
+    assert.equal(repo.hasReplayRecords(current), false);
+
+    const other = seedRun(repo, "replay-key-other");
+    repo.attachReplayRecord(other.runId, JSON.stringify({ v: 1, keyId: "b".repeat(32) }));
+    const unnamed = seedRun(repo, "replay-key-unnamed");
+    repo.attachReplayRecord(unnamed.runId, JSON.stringify({ v: 1 }));
+    assert.equal(repo.hasReplayRecords(current), true);
+    assert.equal(repo.discardReplayRecords(current), 2);
+    assert.equal(repo.getReplayRecord(other.runId), undefined);
+    assert.equal(repo.get(other.runId).runId, other.runId);
+    assert.notEqual(repo.getReplayRecord(mine.runId), undefined);
+    assert.equal(repo.discardReplayRecords(), 1);
+    assert.equal(repo.hasReplayRecords(), false);
+    assert.throws(() => repo.hasReplayRecords("%"), /32 hex digits/u);
   });
 
   it("markCompletedIfStatus settles only from the expected status", () => {

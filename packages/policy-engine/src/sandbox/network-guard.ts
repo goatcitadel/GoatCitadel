@@ -1,6 +1,7 @@
 import { lookup as nodeDnsLookup } from "node:dns";
 import type { LookupAddress, LookupOptions } from "node:dns";
 import { isIP } from "node:net";
+import os from "node:os";
 import { redactSecretText, type EgressDecision } from "@goatcitadel/contracts";
 import { Agent, fetch as undiciFetch } from "undici";
 import type { Dispatcher } from "undici";
@@ -12,6 +13,34 @@ import {
 
 const DISALLOWED_HOSTS = new Set(["0.0.0.0", "169.254.169.254", "metadata.google.internal", "100.100.100.200"]);
 const DEFAULT_GLOBAL_FETCH = globalThis.fetch;
+const DEFAULT_PORTS: Record<string, number> = { "http:": 80, "ws:": 80, "https:": 443, "wss:": 443 };
+
+const ownListeners = new Set<{ port: number }>();
+
+/**
+ * Refuses every guarded request to this port on this computer until the returned function is called. The
+ * Gateway registers its own port: its API may trust local callers, so no allowlist entry may open it to a tool,
+ * a browser page or a redirect.
+ */
+export function refuseRequestsToOwnPort(port: number): () => void {
+  const listener = { port };
+  ownListeners.add(listener);
+  return () => {
+    ownListeners.delete(listener);
+  };
+}
+
+function isOwnAddress(hostname: string, port: number | undefined): boolean {
+  if (![...ownListeners].some((listener) => listener.port === port)) {
+    return false;
+  }
+  const name = hostname.replace(/\.$/, "");
+  return (
+    name === "localhost" ||
+    isLoopbackAddress(name) ||
+    Object.values(os.networkInterfaces()).some((entries) => entries?.some((entry) => entry.address === name))
+  );
+}
 
 // SECURITY (codex finding #25b, #26): Channel integrations embed secrets in
 // URLs (BlueBubbles `?password=…`, Telegram `/bot<token>/…`, Zalo path tokens).
@@ -66,6 +95,16 @@ export function evaluateHostEgress(hostOrUrl: string, allowlist: string[]): Egre
       allowed: false,
       approvalState: "blocked",
       reason: "Host is empty.",
+    };
+  }
+
+  if (isOwnAddress(hostname, parsed.port)) {
+    return {
+      target: hostOrUrl,
+      hostname,
+      allowed: false,
+      approvalState: "blocked",
+      reason: `Requests to GoatCitadel's own address are blocked: ${redactUrlForError(hostOrUrl)}`,
     };
   }
 
@@ -368,7 +407,7 @@ export function assertHostAllowedInDangerProfile(hostOrUrl: string, allowlist: s
   }
 }
 
-function parseHost(hostOrUrl: string): { host: string; hostname: string; invalidReason?: string } {
+function parseHost(hostOrUrl: string): { host: string; hostname: string; port?: number; invalidReason?: string } {
   const trimmed = normalizeUrlAuthorityWhitespace(hostOrUrl.trim());
   if (!trimmed) {
     return { host: "", hostname: "" };
@@ -387,6 +426,7 @@ function parseHost(hostOrUrl: string): { host: string; hostname: string; invalid
       return {
         host: parsed.host,
         hostname: stripIpv6Brackets(parsed.hostname),
+        port: parsed.port ? Number(parsed.port) : DEFAULT_PORTS[parsed.protocol],
       };
     }
     if (trimmed.includes("://")) {
@@ -416,6 +456,7 @@ function parseHost(hostOrUrl: string): { host: string; hostname: string; invalid
       return {
         host: `${host}${portSuffix}`,
         hostname: withoutPath.slice(1, end),
+        ...(portSuffix ? { port: Number(portSuffix.slice(1)) } : {}),
       };
     }
   }
@@ -437,6 +478,7 @@ function parseHost(hostOrUrl: string): { host: string; hostname: string; invalid
     return {
       host: withoutPath,
       hostname,
+      ...(port ? { port: Number(port) } : {}),
     };
   }
 
@@ -857,11 +899,13 @@ function findBlockedResolvedAddress(
   address: string | LookupAddress[],
 ): string | undefined {
   const addresses = Array.isArray(address) ? address.map((entry) => entry.address) : [address];
+  const { port } = parseHost(hostOrUrl);
   return addresses.find(
     (candidate) =>
-      isPrivateOrReservedHost(stripIpv6Brackets(candidate.toLowerCase())) &&
-      !isResolvedLoopbackAllowed(hostOrUrl, allowlist, candidate) &&
-      !isResolvedExactLanAllowed(hostOrUrl, allowlist, candidate),
+      isOwnAddress(candidate.toLowerCase(), port) ||
+      (isPrivateOrReservedHost(stripIpv6Brackets(candidate.toLowerCase())) &&
+        !isResolvedLoopbackAllowed(hostOrUrl, allowlist, candidate) &&
+        !isResolvedExactLanAllowed(hostOrUrl, allowlist, candidate)),
   );
 }
 

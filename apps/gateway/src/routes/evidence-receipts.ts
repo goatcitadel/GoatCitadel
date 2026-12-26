@@ -1,6 +1,8 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { NotFoundError } from "@goatcitadel/contracts";
+import { ProtectedKeyError } from "../services/protected-key-error.js";
+import { sendRouteError } from "./_error-handler.js";
 import { withRouteAccess } from "./route-access.js";
 
 const runParamsSchema = z.object({
@@ -26,6 +28,9 @@ export const evidenceReceiptsRoutes: FastifyPluginAsync = async (fastify) => {
     } catch (error) {
       if (error instanceof NotFoundError) {
         return reply.code(404).send({ error: error.message });
+      }
+      if (error instanceof ProtectedKeyError) {
+        return sendRouteError(reply, error, request.log);
       }
       const httpStatus = readHttpStatus(error);
       if (httpStatus) {

@@ -3,7 +3,7 @@ import { startupReadRoutes } from "./routes/startup-reads.js";
 import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import cors from "@fastify/cors";
-import { registerGatewayHostGuard } from "./gateway-host-guard.js";
+import { refuseRequestsToThisGateway, registerGatewayHostGuard } from "./gateway-host-guard.js";
 import rateLimit from "@fastify/rate-limit";
 import { MISSION_CONTROL_SHELL_CSP } from "@goatcitadel/policy-engine";
 import { enterRequestAttribution } from "@goatcitadel/storage";
@@ -87,6 +87,7 @@ import { devVerificationRoutes } from "./routes/dev-verification.js";
 import { mcpRoutes } from "./routes/mcp.js";
 import { evidenceRoutes } from "./routes/evidence.js";
 import { evidenceReceiptsRoutes } from "./routes/evidence-receipts.js";
+import { protectedKeysRoutes } from "./routes/protected-keys.js";
 import { voiceRoutes } from "./routes/voice.js";
 import { mediaRoutes } from "./routes/media.js";
 import { daemonRoutes } from "./routes/daemon.js";
@@ -179,6 +180,7 @@ export async function buildApp(options: GatewayPluginOptions = {}) {
       activateImmediately: false,
     });
     registerGatewayHostGuard(app);
+    refuseRequestsToThisGateway(app);
     installEmptyBodyTolerantJsonParser(app);
     const allowedOrigins = resolveAllowedOrigins();
     const allowTailnetDevOrigins = resolveAllowTailnetDevOrigins();
@@ -525,6 +527,7 @@ export async function buildApp(options: GatewayPluginOptions = {}) {
     await app.register(trustRoutes);
     await app.register(evidenceRoutes);
     await app.register(evidenceReceiptsRoutes);
+    await app.register(protectedKeysRoutes);
     await app.register(adminRoutes);
     await app.register(autonomyControlRoutes);
     await app.register(docsRoutes);

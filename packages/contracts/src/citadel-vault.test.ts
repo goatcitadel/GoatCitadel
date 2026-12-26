@@ -52,6 +52,13 @@ describe("citadel-vault", () => {
 
       expect(() => openValue(tampered, key)).toThrow();
     });
+
+    it("refuses an envelope with a shortened tag", () => {
+      const key = generateVaultKey();
+      const sealed = sealValue("sensitive data", key);
+      const tag = Buffer.from(sealed.tag, "base64").subarray(0, 8).toString("base64");
+      expect(() => openValue({ ...sealed, tag }, key)).toThrow(/tag length/);
+    });
   });
 
   describe("associated data binding", () => {

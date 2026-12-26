@@ -70,6 +70,7 @@ import {
   TempMigratedStorages,
   warmMigratedStorage,
 } from "./migrated-storage.test-support.js";
+import { fixedSealingKeys } from "./sealing-key.js";
 
 const storages = new TempMigratedStorages();
 beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
@@ -8413,7 +8414,7 @@ describe("citadel ward approval effects", () => {
     };
     const executors = buildCitadelWardApprovalEffectDeps({
       storage,
-      requestVault: () => createCitadelWardRequestVault(async () => WARD_KEY),
+      requestVault: () => createCitadelWardRequestVault(fixedSealingKeys(WARD_KEY)),
       integrationHost: () => {
         throw new Error("no integration host in this harness");
       },

@@ -433,6 +433,72 @@ describe("SecretStoreService", () => {
     }
   });
 
+  it("tells a confirmed miss from a failed lookup on every backend", async () => {
+    const found = { status: 0, stdout: "", stderr: "" };
+    const cases = [
+      {
+        platform: "linux",
+        miss: { status: 1, stdout: "", stderr: "" },
+        failure: { status: 1, stdout: "", stderr: "no bus" },
+      },
+      {
+        platform: "darwin",
+        miss: { status: 44, stdout: "", stderr: "" },
+        failure: { status: 36, stdout: "", stderr: "locked" },
+      },
+    ] as const;
+    for (const { platform, miss, failure } of cases) {
+      setPlatform(platform);
+      const service = new SecretStoreService();
+      const lookup = (result: object) => {
+        spawnSyncMock.mockReset();
+        spawnSyncMock.mockImplementation((command) => (command === "which" ? found : { ...found, ...result }) as never);
+        return service.lookupSecret("citadel:c1:vault_master_key");
+      };
+      await expect(lookup(miss)).resolves.toBeUndefined();
+      await expect(lookup(failure)).rejects.toThrow();
+      await expect(lookup({ status: 0, stdout: "" })).rejects.toThrow(/no value/u);
+      await expect(lookup({ status: 0, stdout: "stored" })).resolves.toBe("stored");
+    }
+
+    setPlatform("win32");
+    spawnSyncMock.mockReset();
+    spawnSyncMock.mockReturnValue(found as never);
+    const service = new SecretStoreService();
+    const lookup = (error: { code: number } | null, stdout: string) => {
+      execFileMock.mockImplementationOnce((...args: unknown[]) => {
+        (args.at(-1) as KeychainReadCallback)(error as ExecFileException | null, stdout, "");
+        return {} as never;
+      });
+      return service.lookupSecret("citadel:c1:vault_master_key");
+    };
+    await expect(lookup({ code: 3 }, "")).resolves.toBeUndefined();
+    await expect(lookup({ code: 1 }, "")).rejects.toThrow("Windows credential read failed.");
+    await expect(lookup(null, "\r\n")).rejects.toThrow(/no value/u);
+    await expect(lookup(null, "stored\r\n")).resolves.toBe("stored");
+  });
+
+  it("creates an entry only where there is none", () => {
+    setPlatform("linux");
+    const service = new SecretStoreService();
+    spawnSyncMock.mockReturnValue({ status: 0, stdout: "taken", stderr: "" } as never);
+    expect(() => service.createSecret("citadel:c1:vault_master_key", "new-value")).toThrow(/already exists/u);
+    // A lookup that failed is no proof that the entry is free.
+    spawnSyncMock.mockReturnValue({ status: 1, stdout: "", stderr: "Cannot autolaunch D-Bus" } as never);
+    expect(() => service.createSecret("citadel:c1:vault_master_key", "new-value")).toThrow(/lookup failed/u);
+    expect(spawnSyncMock.mock.calls.some(([, args]) => args?.includes("store"))).toBe(false);
+
+    setPlatform("win32");
+    spawnSyncMock.mockReset();
+    const custodyId = "a".repeat(64);
+    spawnSyncMock
+      .mockReturnValueOnce({ status: 0 } as never)
+      .mockReturnValueOnce({ status: 0, stdout: custodyId, stderr: "" } as never)
+      .mockReturnValueOnce({ status: 1, stdout: "", stderr: "occupied" } as never);
+    expect(() => service.createSecret("citadel:c1:vault_master_key", "new-value")).toThrow(/custody/iu);
+    expect(spawnSyncMock.mock.calls[2]![2]).toMatchObject({ input: "new-value" });
+  });
+
   it("returns empty status instead of leaking keychain backend failures", () => {
     setPlatform("darwin");
     const service = new SecretStoreService();
