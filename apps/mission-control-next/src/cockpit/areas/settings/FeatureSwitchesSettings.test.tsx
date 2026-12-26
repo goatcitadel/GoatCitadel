@@ -181,7 +181,7 @@ describe("cockpit Features switches", () => {
         ...SHOWN_FEATURE_GROUPS.map((group) => group.label),
       ]);
       const groupLine = container.querySelector(`#${MORE_FEATURES[0]!.anchor}`)!.closest("details")!.firstElementChild!;
-      expect(groupLine.textContent).toContain("More features (35)");
+      expect(groupLine.textContent).toContain("More features (34)");
       // The line names every area the switches inside are used in.
       const named = /used in (.+)\./u.exec(groupLine.textContent!)![1]!.split(/, | and /u);
       for (const { flag, usedIn } of MORE_FEATURES)

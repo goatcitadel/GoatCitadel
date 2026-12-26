@@ -15,7 +15,7 @@ import { useChatSessionSelection } from "./useChatSessionSelection";
 type Input = {
   sessionData: Pick<
     ReturnType<typeof useChatSessionData>,
-    "settings" | "projects" | "threadKnowledgeAttachments" | "commandCatalog" | "installedSkills" | "thread" | "prefs"
+    "settings" | "projects" | "threadKnowledgeAttachments" | "commandCatalog" | "installedSkills" | "prefs"
   >;
   draft: string;
   composerPaletteGlobalOpen: boolean;
@@ -29,7 +29,6 @@ type Input = {
   >;
   presetCatalog: Pick<ReturnType<typeof useChatPresetCatalogState>, "activeAgents">;
   externalSourceAttachments: Pick<ReturnType<typeof useExternalSourceAttachments>, "supported">;
-  selectedTurnId: string | null;
   typedRunVariablesEnabled: boolean;
   documentEditingEnabled: boolean;
   setComposerPaletteGlobalOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -50,7 +49,6 @@ export function useChatPaletteAndQueuePreferences({
   providerRouting,
   presetCatalog,
   externalSourceAttachments,
-  selectedTurnId,
   typedRunVariablesEnabled,
   documentEditingEnabled,
   setComposerPaletteGlobalOpen,
@@ -86,13 +84,6 @@ export function useChatPaletteAndQueuePreferences({
     projects: composerPaletteProjects,
     knowledgeAttachments: composerPaletteKnowledge,
     externalSourcesAvailable: externalSourceAttachments.supported === true,
-    workspaceExplorerAvailable: Boolean(
-      threadController.selectedSession?.projectId &&
-      (sessionData.thread?.turns.find((turn) => turn.turnId === selectedTurnId) ?? sessionData.thread?.turns.at(-1))
-        ?.trace?.durable?.runId &&
-      !(sessionData.thread?.turns.find((turn) => turn.turnId === selectedTurnId) ?? sessionData.thread?.turns.at(-1))
-        ?.trace?.orchestration?.runId,
-    ),
     typedRunVariablesEnabled,
     documentEditingEnabled,
     sessionId: selection.selectedSessionId ?? undefined,

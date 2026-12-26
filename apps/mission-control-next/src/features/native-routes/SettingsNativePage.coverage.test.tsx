@@ -4247,8 +4247,7 @@ describe("SettingsNativePage partial gateway responses", () => {
 
     expect(collectText(localAi.root)).toContain("Hardware readiness");
     expect(collectText(localAi.root)).toContain("Unknown");
-    await click(findButton(localAi.root, "Jobs and endpoints"));
-    expect(collectText(localAi.root)).toContain("Serve jobs");
+    expect(collectText(localAi.root)).not.toContain("Jobs and endpoints");
     expect(collectText(localAi.root)).toContain("Local AI readiness is incomplete");
     expect(collectText(localAi.root)).not.toContain("No Local AI job endpoint is registered here");
 
