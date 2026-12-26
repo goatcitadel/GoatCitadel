@@ -12,6 +12,7 @@ const api = vi.hoisted(() => ({
   fetchWorkspaceHooks: vi.fn(),
   redriveWorkspaceHookRun: vi.fn(),
   testWorkspaceHook: vi.fn(),
+  updateWorkspaceHook: vi.fn(),
 }));
 vi.mock("../../../features/native-routes/settings/sections/hooks-api", () => api);
 vi.mock("../../data/use-workspace-name", () => ({ useActiveWorkspaceLabel: () => "Research" }));

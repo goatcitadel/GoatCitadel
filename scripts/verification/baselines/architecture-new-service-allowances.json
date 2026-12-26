@@ -3633,15 +3633,15 @@
     {
       "path": "apps/gateway/src/services/chat-turn-progress-clock.ts",
       "planStep": "C0",
-      "reason": "Pure rules for how long a working Chat turn may continue: the turn budget counts from the last new tool result, within a total time, a total number of tool calls and the model's context window. No I/O and no host access.",
-      "evidence": "chat-turn-progress-clock.test.ts covers renewal, the totals and the errand credit; chat-turn-agent-runner.longer-turns.test.ts covers each stop through the runner.",
+      "reason": "Pure rules for how long a working Chat turn may continue: the turn budget counts from the last new tool result, within the model's context window and any limits the user set. No I/O and no host access.",
+      "evidence": "chat-turn-progress-clock.test.ts covers renewal, the limits the user set and the errand credit; chat-turn-agent-runner.longer-turns.test.ts covers each stop through the runner.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
     },
     {
       "path": "apps/gateway/src/services/chat-turn-work-digest.ts",
       "planStep": "C0",
-      "reason": "Pure text record of a turn's conversation and tool results for the closing answer of a turn that reached its total limit. No I/O and no host access.",
+      "reason": "Pure text record of a turn's conversation and tool results for the closing answer of a turn that stopped with its work kept. No I/O and no host access.",
       "evidence": "chat-turn-work-digest.test.ts covers order, system text left out and fitting to size; chat-turn-agent-runner.longer-turns.test.ts covers its use in the closing request.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
@@ -3759,12 +3759,28 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/chat-work-coordination-service.ts",
+      "planStep": "C0",
+      "reason": "Lets running chats share an identical search and notice each other's file changes and searches, so gateway-service.ts and the turn runner do not grow.",
+      "evidence": "chat-work-coordination-service.test.ts and chat-work-coordination.integration.test.ts cover sharing, stops, archiving, refused access and broken records.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 9
+    },
+    {
       "path": "apps/gateway/src/services/chat-goal-run-progress.ts",
       "planStep": "C0",
       "reason": "Decides whether a goal's reply brought something new.",
       "evidence": "chat-goal-run-progress.test.ts covers repeated commands, times, the operator's own turns and other branches.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/gateway/cron-review-queue.ts",
+      "planStep": "C0",
+      "reason": "Keeps the scheduler's review items: runs one again, settles it from that run's saved end, and records a dismissal.",
+      "evidence": "cron-review-queue.test.ts covers real runs, two retries at once, restarts, waiting runs, holds and dismissals.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 20
     },
     {
       "path": "apps/gateway/src/services/protected-key-custody.ts",

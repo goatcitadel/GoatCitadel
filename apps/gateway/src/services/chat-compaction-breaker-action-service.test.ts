@@ -267,7 +267,13 @@ describe("ChatCompactionBreakerActionService", () => {
       expect(approvalInput).toMatchObject({
         kind: "chat_compaction_breaker_recovery",
         riskLevel: "danger",
-        preview: { expiresInSeconds: 90 },
+        preview: {
+          title: "Try shortening this conversation again?",
+          summary: "Your next message shortens the older ones first. The model then reads a summary of them.",
+          impact: "Allows one try. No message is deleted, and you still see all of them.",
+          rollbackNote: "There is nothing to undo: no message is changed or deleted.",
+          expiresInSeconds: 90,
+        },
         linkage: {
           sessionId: "session-1",
           workspaceId: "workspace-1",
@@ -299,6 +305,49 @@ describe("ChatCompactionBreakerActionService", () => {
         }),
       ).rejects.toThrow(/revision changed/i);
       expect(createApproval).toHaveBeenCalledTimes(1);
+    } finally {
+      fixture.db.close();
+    }
+  });
+
+  it("asks for a repair in words that say what happens to the damaged record", async () => {
+    const fixture = createFixture();
+    try {
+      const breaker = tripBreaker(fixture.repo, "session-1", "dimension-a");
+      fixture.db
+        .prepare("UPDATE chat_compaction_breakers SET status = 'blocked_corrupt' WHERE session_id = ?")
+        .run("session-1");
+      const createApproval = vi.fn(async (_input: ApprovalCreateInput) => {
+        throw new Error("no approval store here");
+      });
+      const service = new ChatCompactionBreakerActionService({
+        repository: fixture.repo,
+        governance: { authorize: vi.fn() },
+        audit: { append: vi.fn() },
+        approvals: { create: createApproval },
+        resolveSessionWorkspaceId: () => "workspace-1",
+        isUseAuthorized: () => true,
+        now: () => NOW,
+      });
+
+      await expect(
+        service.requestApproval({
+          sessionId: "session-1",
+          actorId: "token:operator-1",
+          request: {
+            dimensionHash: "dimension-a",
+            actionKind: "repair",
+            expectedBreakerRevision: breaker.revision,
+            reason: "Reviewed the damaged record",
+          },
+        }),
+      ).rejects.toThrow("no approval store here");
+      expect(createApproval.mock.calls[0]![0].preview).toMatchObject({
+        title: "Set the damaged shortening record aside?",
+        summary: "GoatCitadel's record of earlier shortening in this conversation is damaged and can't be used.",
+        impact:
+          "The record is kept but no longer used. No message is deleted. Another approval then allows the next try.",
+      });
     } finally {
       fixture.db.close();
     }

@@ -14,6 +14,7 @@ import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { SpendAttempts } from "./SpendAttempts";
+import { SpendCallsToCheck } from "./SpendCallsToCheck";
 import { BUDGET_MODE } from "./system-vocabulary";
 import { SpendDailyChart } from "./SpendDailyChart";
 import { AreaHeader } from "../../ui/AreaHeader";
@@ -97,7 +98,12 @@ export function SpendOverview() {
               </div>
             </details>
           </div>
-
+        </>
+      ) : null}
+      {/* Stays through a failed refresh of the totals, so a note being written here isn't lost. */}
+      <SpendCallsToCheck key={activeWorkspaceId ?? "default"} workspaceId={activeWorkspaceId ?? "default"} />
+      {summary && projection && !costs.isError ? (
+        <>
           <Section
             title="Cost by day (UTC)"
             description="Bars show cost in USD recorded in UTC day buckets. The period above uses local time; these aggregates cannot be rebucketed into local days. “At least” marks a lower bound."

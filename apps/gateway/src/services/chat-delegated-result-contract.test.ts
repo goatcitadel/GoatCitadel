@@ -171,6 +171,29 @@ describe("admitted delegated result correction", () => {
     expect(JSON.parse(result.assistantContent)).toEqual({ answer: "Use logical replication." });
     expect(f.storage.durableRuns.createCheckpoint).not.toHaveBeenCalled();
   });
+  it("keeps the list of costs out of a structured child result", async () => {
+    const f = fixture();
+    const at = new Date().toISOString();
+    (f.storage as unknown as { chatToolRuns: { create(row: unknown): void } }).chatToolRuns.create({
+      toolRunId: "errand",
+      sessionId: f.input.sessionId,
+      turnId: f.input.turnId,
+      toolName: "browser.errand",
+      args: { goal: "Compare lamp prices and shipping" },
+      status: "executed",
+      startedAt: at,
+      finishedAt: at,
+      result: { outcome: "done", research: { version: 1, findings: [] } },
+    });
+    const runner = new ChatTurnAgentRunner({
+      storage: f.storage as never,
+      listToolCatalog: () => [],
+      invokeTool: vi.fn(),
+      createChatCompletion: vi.fn(async () => response('{"answer":"The lamp costs $19.95."}')),
+    });
+    const result = await runner.run(f.input);
+    expect(result.assistantContent).toBe('{"answer":"The lamp costs $19.95."}');
+  });
   it("does not retry a second invalid correction and never labels it completed", async () => {
     const f = fixture();
     const createChatCompletion = vi.fn(async () => response("Still not JSON."));

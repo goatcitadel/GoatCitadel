@@ -1,12 +1,15 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
-import { formatMoney } from "@goatcitadel/mission-control-shared/content/format";
+import { formatMoney, plural } from "@goatcitadel/mission-control-shared/content/format";
+import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useModelLabel } from "../../data/use-model-label";
+import { CALLS_TO_CHECK_HREF, useUncheckedModelCalls } from "../../data/use-unchecked-model-calls";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { cockpitInputClass } from "../../ui/input-class";
+import { AutomaticWorkControl } from "./AutomaticWorkControl";
 import {
   GovernedSettingChangeStatus,
   GovernedSettingDraftState,
@@ -31,10 +34,37 @@ const reasons: Record<string, string> = {
   background_budget_exhausted: "Today's background allowance is used or reserved. Eligible local models can still run.",
   installation_budget_exhausted: "The installation's daily spending limit has been reached.",
   pricing_unavailable: "Choose a background model with a known price in Settings › Models.",
-  budget_unavailable: "Usage needs reconciliation before paid background work can continue.",
 };
 
+/** A call with an unknown outcome keeps its share of the budget until the operator says it never went out. */
+function CallsToCheck() {
+  const { activeWorkspaceId } = useUiPreferences();
+  const count = useUncheckedModelCalls(activeWorkspaceId ?? "default").data?.summary.uncertainDispatchCount ?? 0;
+  if (count === 0) return null;
+  return (
+    <div className="mt-3 space-y-1 text-sm text-fg-secondary">
+      <p>
+        {plural(count, "model call")} in this workspace {count === 1 ? "needs" : "need"} checking. Budget held for a
+        call is released once you say it never reached the provider.
+      </p>
+      <NativeOwnerLink href={CALLS_TO_CHECK_HREF} scope="automatic-background-budget">
+        Check calls in System › Spend
+      </NativeOwnerLink>
+    </div>
+  );
+}
+
+/** Whether GoatCitadel does automatic work, then what that work may spend. */
 export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQueryResult<RuntimeSettingsResponse> }) {
+  return (
+    <>
+      <AutomaticWorkControl settings={settings} />
+      <BackgroundBudget settings={settings} />
+    </>
+  );
+}
+
+function BackgroundBudget({ settings }: { settings: UseQueryResult<RuntimeSettingsResponse> }) {
   const governed = useGovernedRuntimeSetting<string>({
     settings,
     draftKey: "budget:system:automatic-background",
@@ -109,6 +139,7 @@ export function AutomaticBackgroundBudgetControl({ settings }: { settings: UseQu
       ) : settings.data ? (
         <p className="mt-2 text-sm text-fg-muted">Today's background usage is unavailable.</p>
       ) : null}
+      <CallsToCheck />
       <GovernedSettingLoadState
         governed={governed}
         loading="Loading spending limit…"

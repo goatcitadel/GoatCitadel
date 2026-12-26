@@ -121,6 +121,12 @@ function resolvePrimaryCompletionModel(
 
 export type { LlmCompletionHost } from "./llm-completion-host.js";
 
+async function readCompletionRuntime(host: Pick<LlmCompletionHost, "llmService">) {
+  const llm = host.llmService;
+  const read = () => llm.getRuntimeConfig({ includeKeychainForActiveProvider: true, useCache: true });
+  return llm.withPublicCodexStatusSnapshot ? llm.withPublicCodexStatusSnapshot(read) : read();
+}
+
 // A regional restriction, policy refusal or unknown 403 must not be routed around.
 function backupAccountFailure(error: Error): string | undefined {
   const failure = classifyProviderFailure(error);
@@ -307,10 +313,7 @@ export async function createChatCompletion(
   });
 
   const llmService = host.llmService;
-  const runtime = llmService.getRuntimeConfig({
-    includeKeychainForActiveProvider: true,
-    useCache: true,
-  });
+  const runtime = await readCompletionRuntime(host);
   const primaryProviderId = hookableRequest.providerId ?? runtime.activeProviderId;
   const primaryModel = resolvePrimaryCompletionModel(hookableRequest.model, primaryProviderId, runtime);
   const primaryApiStyle = llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
@@ -875,10 +878,7 @@ export async function* createChatCompletionStream(
     },
   });
 
-  const runtime = host.llmService.getRuntimeConfig({
-    includeKeychainForActiveProvider: true,
-    useCache: true,
-  });
+  const runtime = await readCompletionRuntime(host);
   assertRequiredRuntimeTarget(request, withContext);
   const primaryProviderId = withContext.providerId ?? runtime.activeProviderId;
   const primaryProvider = runtime.providers.find((item) => item.providerId === primaryProviderId);

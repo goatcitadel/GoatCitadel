@@ -135,7 +135,7 @@ export function ProviderOAuthPanel({
             label: "Login",
             value: oauth.codexOAuthPending
               ? "Pending activation"
-              : !codexOAuthStatus
+              : !codexOAuthStatus || codexOAuthStatus.available === false
                 ? "Unavailable"
                 : codexOAuthConnected
                   ? "Connected"

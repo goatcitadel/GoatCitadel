@@ -383,6 +383,10 @@ function createGateway() {
     },
     chatSessionStatusService: {
       getOperatorStatus: fn((sessionId: string) => ({ sessionId, status: "idle" })),
+      contextUsage: { saveRequest: fn(async () => undefined) },
+    },
+    chatCompactionBreakerActionService: {
+      createAction: fn(async () => ({ actionId: "action-1", actionKind: "force", status: "pending" })),
     },
     researchService: {
       getRun: fn((sessionId: string, runId: string) => ({ sessionId, runId })),
@@ -1203,6 +1207,15 @@ describe("composeChatRouteDependencies", () => {
     expect(gateway.isFeatureEnabled).toHaveBeenCalledWith("chatSessionStatusV1Enabled");
     expect(forkChatSessionFromTurn).toHaveBeenCalledTimes(1);
     expect(gateway.chatSessionStatusService.getOperatorStatus).toHaveBeenCalledWith("session-1");
+  });
+
+  it("saves an approved shortening retry as a request for the next message too", async () => {
+    const gateway = createGateway();
+    const deps = composeChatRouteDependencies(gateway as never);
+    const input = { sessionId: "session-1", actorId: "token:operator-1", request: {} };
+    await deps.chatCompactionBreakerActions.createAction(input as never);
+    expect(gateway.chatCompactionBreakerActionService.createAction).toHaveBeenCalledWith(input);
+    expect(gateway.chatSessionStatusService.contextUsage.saveRequest).toHaveBeenCalledWith("session-1");
   });
 
   it("forwards bounded session attachment reads to the existing attachment owner", async () => {

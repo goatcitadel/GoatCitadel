@@ -5,6 +5,8 @@ import { createEmptyLlmTransportDraft } from "@goatcitadel/mission-control-share
 import { ProviderProfileFields } from "./ProviderProfileFields";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { ProviderAdvicePanel } from "./ProviderAdvicePanel";
+import { ProviderOAuthPanel } from "./ProviderOAuthPanel";
+import { NativeMetricGrid } from "../../primitives";
 import { SettingsActionList, SettingsField, SettingsNotice } from "../SettingsShared";
 import { createEmptyProviderEditorDraft } from "../../SettingsNativePage";
 
@@ -131,5 +133,21 @@ describe("extracted provider presentation", () => {
     );
     expect(renderer.root.findByType("button").props.disabled).toBe(true);
     expect(JSON.stringify(renderer.toJSON())).toContain("Advice has not been loaded.");
+  });
+
+  it.each([
+    [{ available: false, connected: false }, "Unavailable"],
+    [{ available: true, connected: false }, "Not started"],
+    [{ available: true, connected: true }, "Connected"],
+  ])("shows the ChatGPT login state %j as %s", (codexOAuthStatus, label) => {
+    const props = {
+      oauth: { codexOAuthStatus, codexOAuthConnected: codexOAuthStatus.connected, mutation: {} },
+      codexSetup: { change: undefined, refresh: vi.fn() },
+      hasCodexOAuthProvider: true,
+    } as unknown as ComponentProps<typeof ProviderOAuthPanel>;
+    act(() => {
+      renderer = create(<ProviderOAuthPanel {...props} />);
+    });
+    expect(renderer.root.findByType(NativeMetricGrid).props.items).toContainEqual({ label: "Login", value: label });
   });
 });

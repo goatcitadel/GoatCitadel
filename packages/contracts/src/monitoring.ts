@@ -264,6 +264,35 @@ export interface OperatorSummary {
   lastActivityAt?: string;
 }
 
+/** How a retry's run ended. Only `completed` resolves the item it belongs to. */
+export type CronReviewRetryOutcome =
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "skipped"
+  | "partial"
+  /** The run finished, but flagged something again. */
+  | "flagged"
+  /** Nobody can tell whether the run finished. */
+  | "unconfirmed"
+  /** GoatCitadel stopped before the run began. */
+  | "not_started";
+
+export interface CronReviewRetry {
+  runId: string;
+  /** The run the item was about before this retry. */
+  previousRunId: string;
+  startedAt: string;
+  startedBy?: string;
+  settledAt?: string;
+  outcome?: CronReviewRetryOutcome;
+  /** The recorded failure, or the reason code of a skipped or partial run. */
+  message?: string;
+  childDurableRunId?: string;
+  /** Worked out on read: the run is held up, by an approval for example. */
+  waiting?: boolean;
+}
+
 export interface CronReviewItem {
   itemId: string;
   jobId: string;
@@ -272,6 +301,13 @@ export interface CronReviewItem {
   status: "open" | "resolved" | "retrying" | "ignored";
   summary: Record<string, unknown>;
   diff?: Record<string, unknown>;
+  lastRetry?: CronReviewRetry;
+  /** Worked out on read for an open item: why its schedule can't be run again now. */
+  retryBlocked?: string;
+  /** Worked out on read: the schedule doesn't run until this item is retried or dismissed. */
+  holdsSchedule?: boolean;
+  dismissedAt?: string;
+  dismissedBy?: string;
   createdAt: string;
   updatedAt: string;
   resolvedAt?: string;

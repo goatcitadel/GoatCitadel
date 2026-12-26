@@ -1,11 +1,13 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import { HOOK_TRIGGER_VALUES, type HookTrigger } from "@goatcitadel/contracts";
+import { HOOK_TRIGGER_VALUES, SECRET_REDACTION_MARKER, isGoatError, type HookTrigger } from "@goatcitadel/contracts";
 import {
   projectHookRecordForPublicResponse,
   projectHookRecordsForPublicResponse,
   projectHookRunsForPublicResponse,
 } from "../services/hooks-public-projection.js";
+import { markMutationCommitted, markMutationCommittedFromError } from "../plugins/idempotency.js";
+import { sendRouteError } from "./_error-handler.js";
 import { sendPluginOwnedRefusal } from "./_plugin-owned-refusal.js";
 
 const workspaceParamsSchema = z.object({
@@ -24,20 +26,32 @@ const listRunsQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(500).default(200),
 });
 
+const hookWebhookSchema = z.object({
+  url: z.string().url(),
+  /** Raw write-only input; the service replaces it with an opaque keychain reference. */
+  secret: z.string().min(1).optional(),
+  secretRef: z.string().min(1).optional(),
+});
+
+const managedPackageActionSchema = z.object({
+  type: z.literal("managed_package"),
+  managedPackage: z.object({ packageId: z.string().min(1), manifestHash: z.string().min(16) }),
+});
+
 const hookActionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("webhook"), webhook: hookWebhookSchema }),
+  managedPackageActionSchema,
+]);
+
+/** Every answer hides the saved address behind the marker, so an edit that sends the marker back keeps that address. */
+const hookActionUpdateSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("webhook"),
-    webhook: z.object({
-      url: z.string().url(),
-      /** Raw write-only input; the service replaces it with an opaque keychain reference. */
-      secret: z.string().min(1).optional(),
-      secretRef: z.string().min(1).optional(),
+    webhook: hookWebhookSchema.extend({
+      url: z.union([z.literal(SECRET_REDACTION_MARKER), hookWebhookSchema.shape.url]),
     }),
   }),
-  z.object({
-    type: z.literal("managed_package"),
-    managedPackage: z.object({ packageId: z.string().min(1), manifestHash: z.string().min(16) }),
-  }),
+  managedPackageActionSchema,
 ]);
 
 const createHookSchema = z.object({
@@ -59,8 +73,18 @@ const updateHookSchema = z.object({
   timeoutMs: z.number().int().positive().optional(),
   failPolicy: z.enum(["open", "closed"]).optional(),
   dataScope: z.enum(["metadata", "content"]).optional(),
-  action: hookActionSchema.optional(),
+  action: hookActionUpdateSchema.optional(),
 });
+
+/**
+ * Answers when saving a hook ended in an error. A refusal is a 400 with its reason. Any other error may have come after
+ * the save, whose audit line is written last, so it is a server error: a 400 says that nothing was saved.
+ */
+async function sendHookSaveError(request: FastifyRequest, reply: FastifyReply, error: unknown): Promise<FastifyReply> {
+  await markMutationCommittedFromError(request, error);
+  if (isGoatError(error) && error.httpStatus < 500) return reply.code(400).send({ error: error.message });
+  return sendRouteError(reply, error, request.log);
+}
 
 export const hooksRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get("/api/v1/workspaces/:workspaceId/hooks", async (request, reply) => {
@@ -115,9 +139,10 @@ export const hooksRoutes: FastifyPluginAsync = async (fastify) => {
         ...body.data,
         workspaceId: params.data.workspaceId,
       });
+      await markMutationCommitted(request);
       return reply.code(201).send(projectHookRecordForPublicResponse(created));
     } catch (error) {
-      return reply.code(400).send({ error: (error as Error).message });
+      return await sendHookSaveError(request, reply, error);
     }
   });
 
@@ -138,12 +163,13 @@ export const hooksRoutes: FastifyPluginAsync = async (fastify) => {
         params.data.hookId,
         body.data,
       );
+      await markMutationCommitted(request);
       return reply.send(projectHookRecordForPublicResponse(updated));
     } catch (error) {
       // A hook a plugin added only switches on and off here: any other edit is a 409 naming the plugin.
       return (
         (await sendPluginOwnedRefusal(fastify, reply, error, request.log)) ??
-        reply.code(400).send({ error: (error as Error).message })
+        (await sendHookSaveError(request, reply, error))
       );
     }
   });

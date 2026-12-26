@@ -191,7 +191,7 @@ describe("device access approvals in the Inbox", () => {
     }
   });
 
-  it("still lists no tool approval that names no workspace", async () => {
+  it("lists a tool approval that names no workspace in one Inbox, not in every one", async () => {
     const gateway = createGateway();
     try {
       const tool = await gateway.approvals.createApproval({
@@ -200,8 +200,12 @@ describe("device access approvals in the Inbox", () => {
         payload: { path: "notes/loose.md" },
         preview: { toolName: "fs.write", path: "notes/loose.md" },
       });
-      expect(tool.linkage).toMatchObject({ durableRunId: expect.any(String) });
-      for (const workspaceId of WORKSPACES) expect(await gateway.approvalItems(workspaceId)).toEqual([]);
+      expect(tool.linkage).toMatchObject({ durableRunId: expect.any(String), workspaceId: "default" });
+      expect(await gateway.approvalItems("default")).toEqual([
+        expect.objectContaining({ source: expect.objectContaining({ approvalId: tool.approvalId }) }),
+      ]);
+      expect((await gateway.approvalItems("default"))[0]!.source.installWide).toBeUndefined();
+      expect(await gateway.approvalItems("workspace-b")).toEqual([]);
     } finally {
       gateway.db.close();
     }

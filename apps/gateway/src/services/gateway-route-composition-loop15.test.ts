@@ -324,6 +324,22 @@ describe("route composition loop 15 delegates", () => {
     await expect(toolsDeps.llm.getLlmConfigWithDetails()).rejects.toThrow(fence);
   });
 
+  it("reads the skills again once an undo changed a skill file", async () => {
+    const gateway = createGateway();
+    const { autonomyControl } = composeSystemRouteDependencies(gateway as never);
+    const undo = async (...results: unknown[]) => {
+      gateway.autonomyControlService.revertAutonomousChangesSince.mockResolvedValueOnce({ results } as never);
+      return await autonomyControl.revertAutonomousChangesSince("2026-12-24T00:00:00.000Z", {});
+    };
+
+    await undo({ kind: "curator_archive", status: "reverted" }, { kind: "skill_revision", status: "failed" });
+    expect(gateway.reloadSkills).not.toHaveBeenCalled();
+
+    const results = [{ kind: "skill_revision", status: "reverted" }];
+    await expect(undo(...results)).resolves.toEqual({ results });
+    expect(gateway.reloadSkills).toHaveBeenCalledTimes(1);
+  });
+
   it("wires system route dependencies to runtime services and settings helpers", async () => {
     const gateway = createGateway();
     const readSettings = gateway.settingsRuntime.getSettings;
@@ -451,13 +467,15 @@ describe("route composition loop 15 delegates", () => {
     });
     expect(gateway.llmService.generateImage).toHaveBeenCalledTimes(1);
     expect(gateway.llmService.generateImage).toHaveBeenCalledWith({ prompt: "ship" }, attribution);
-    expect(deps.llm.getOpenAICodexOAuthStatus()).toEqual({ connected: true });
+    expect(await deps.llm.getOpenAICodexOAuthStatus()).toEqual({ connected: true });
     expect(await deps.llm.getLlmConfigWithDetails()).toMatchObject({
       activeProviderId: "openai",
       providerConfigs: [{ providerId: "openai" }],
     });
     expect(deps.llm.listLlmModels("openai")).toEqual([{ providerId: "openai", model: "gpt" }]);
-    expect(deps.llm.listLlmProviders()).toEqual([{ providerId: "openai" }]);
+    expect(await deps.llm.listLlmProviders()).toEqual([{ providerId: "openai" }]);
+    // Each of these reads the ChatGPT sign-in, which may take seconds on Windows, before it builds its answer.
+    expect(gateway.llmService.withPublicCodexStatusSnapshot).toHaveBeenCalledTimes(3);
     expect(deps.llm.pollOpenAICodexOAuthDeviceFlow("flow-1")).toEqual({ flowId: "flow-1", status: "pending" });
     expect(deps.llm.previewLlmModels({ providerId: "openai" })).toEqual({
       input: { providerId: "openai" },

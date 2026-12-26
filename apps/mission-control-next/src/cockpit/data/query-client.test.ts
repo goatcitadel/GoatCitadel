@@ -12,6 +12,15 @@ describe("cockpit query client", () => {
     expect(shouldRetryQuery(1, offline)).toBe(false);
   });
 
+  it("asks again for Settings that are being changed, and for no other conflict", () => {
+    const conflict = (path: string) =>
+      new ApiRequestError("API error 409", { kind: "http", method: "GET", path, status: 409 });
+    expect(shouldRetryQuery(0, conflict("/api/v1/settings"))).toBe(true);
+    expect(shouldRetryQuery(2, conflict("/api/v1/settings"))).toBe(true);
+    expect(shouldRetryQuery(3, conflict("/api/v1/settings"))).toBe(false);
+    expect(shouldRetryQuery(0, conflict("/api/v1/cron/review-queue"))).toBe(false);
+  });
+
   it("uses thirty-second staleness and topic-prefixed keys", () => {
     expect(createCockpitQueryClient().getDefaultOptions().queries?.staleTime).toBe(COCKPIT_STALE_TIME_MS);
     expect(queryKeys.workspaces("c-1")[0]).toBe("system");

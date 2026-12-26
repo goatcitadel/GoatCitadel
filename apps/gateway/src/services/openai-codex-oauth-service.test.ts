@@ -1,7 +1,7 @@
 import { createServer } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SecretStoreService } from "./secret-store-service.js";
-import { OpenAICodexOAuthService } from "./openai-codex-oauth-service.js";
+import { CODEX_SIGN_IN_UNREADABLE, OpenAICodexOAuthService } from "./openai-codex-oauth-service.js";
 
 describe("OpenAICodexOAuthService", () => {
   let service: OpenAICodexOAuthService | null = null;
@@ -61,6 +61,7 @@ describe("OpenAICodexOAuthService", () => {
       redirectUri: `http://localhost:${port}/auth/callback`,
     });
 
+    expect(service.getStatus().connected).toBe(false);
     const flow = await service.startDeviceFlow();
     const authorizationUrl = new URL(flow.verificationUrl);
     const state = authorizationUrl.searchParams.get("state");
@@ -77,6 +78,7 @@ describe("OpenAICodexOAuthService", () => {
       status: "connected",
       accountLabel: "user@example.com",
     });
+    expect(service.getRecentStatus(60_000).connected).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [tokenUrl, tokenInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect(tokenUrl).toBe("https://auth.openai.com/oauth/token");
@@ -626,7 +628,7 @@ describe("OpenAICodexOAuthService", () => {
     };
     service = new OpenAICodexOAuthService(throwingStore);
     expect(service.getStatus()).toMatchObject({
-      available: true,
+      available: false,
       connected: false,
     });
   });
@@ -818,6 +820,205 @@ describe("OpenAICodexOAuthService", () => {
   });
 });
 
+describe("OpenAICodexOAuthService credential reads", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const account = "provider:openai-codex:oauth";
+  const initial = JSON.stringify({ accessToken: "previous", refreshToken: "fixture" });
+  const replacement = JSON.stringify({ accessToken: "fresh", refreshToken: "fixture" });
+
+  it.each([undefined, "", "{incomplete", '{"accessToken":"partial"}'])(
+    "confirms an unexpected empty or incomplete read against the same account (%#)",
+    async (incomplete) => {
+      const store = createMemorySecretStore();
+      store.setSecret(account, initial);
+      const service = new OpenAICodexOAuthService(store);
+      expect(service.getStatus().connected).toBe(true);
+      const read = vi.fn().mockResolvedValueOnce(incomplete).mockResolvedValueOnce(replacement);
+      store.getSecretAsync = read;
+      await expect(service.resolveAccessToken()).resolves.toBe("fresh");
+      expect(read.mock.calls).toEqual([[account], [account]]);
+    },
+  );
+
+  it("checks a missing follow-up read after direct dispatch and clears discovery after confirmed removal", async () => {
+    const store = createMemorySecretStore();
+    const service = new OpenAICodexOAuthService(store);
+    const read = vi
+      .fn()
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(replacement);
+    store.getSecretAsync = read;
+    await expect(service.resolveAccessToken()).resolves.toBe("previous");
+    await expect(service.resolveAccessToken()).resolves.toBe("fresh");
+    expect(service.hasKnownConnection()).toBe(true);
+    await expect(service.resolveAccessToken()).rejects.toThrow("not connected");
+    expect(read).toHaveBeenCalledTimes(5);
+    expect(service.hasKnownConnection()).toBe(false);
+  });
+
+  it("distinguishes an unreadable record from a confirmed missing credential without exposing its contents", async () => {
+    const store = createMemorySecretStore();
+    store.setSecret(account, initial);
+    const service = new OpenAICodexOAuthService(store);
+    expect(service.getStatus().connected).toBe(true);
+    const read = vi.fn().mockResolvedValue("truncated-private-fixture");
+    store.getSecretAsync = read;
+    await expect(service.resolveAccessToken()).rejects.toMatchObject({
+      message: CODEX_SIGN_IN_UNREADABLE,
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(service.hasKnownConnection()).toBe(false);
+    read.mockClear().mockResolvedValue(undefined);
+    await expect(service.resolveAccessToken()).rejects.toThrow("not connected");
+    expect(read).toHaveBeenCalledTimes(2);
+    read
+      .mockClear()
+      .mockResolvedValue(JSON.stringify({ accessToken: "rejected", refreshToken: "fixture", requiresReauth: true }));
+    await expect(service.resolveAccessToken()).rejects.toThrow("not connected");
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  /** Holds the next read until the test lets it go, with what the keychain held when it started. */
+  function holdNextRead(store: SecretStoreService) {
+    const held = Promise.withResolvers<void>();
+    const read = vi.fn(async (name: string) => store.getSecret(name));
+    read.mockImplementationOnce(async (name) => {
+      const raw = store.getSecret(name);
+      await held.promise;
+      return raw;
+    });
+    store.getSecretAsync = read;
+    return { read, release: () => held.resolve() };
+  }
+
+  it("reads again when the operator disconnects during the read", async () => {
+    const store = createMemorySecretStore();
+    store.setSecret(account, initial);
+    const service = new OpenAICodexOAuthService(store);
+    const { read, release } = holdNextRead(store);
+    const pending = service.resolveAccessToken();
+    expect(service.deleteCredential().connected).toBe(false);
+    release();
+    await expect(pending).rejects.toThrow("not connected");
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(service.hasKnownConnection()).toBe(false);
+  });
+
+  it("uses the renewed token when another request refreshes it during the read", async () => {
+    const store = createMemorySecretStore();
+    store.setSecret(account, JSON.stringify({ accessToken: "old", refreshToken: "used-once", expiresAt: 1 }));
+    const fetchMock = vi.fn(async () =>
+      Response.json({ access_token: "renewed", refresh_token: "next", expires_in: 3600 }),
+    );
+    const service = new OpenAICodexOAuthService(store, fetchMock as unknown as typeof fetch);
+    const { release } = holdNextRead(store);
+    const overlapped = service.resolveAccessToken();
+    await expect(service.resolveAccessToken()).resolves.toBe("renewed");
+    release();
+    await expect(overlapped).resolves.toBe("renewed");
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a renewed token when the keychain is busy for a moment right after the renewal", async () => {
+    const store = createMemorySecretStore();
+    store.setSecret(account, JSON.stringify({ accessToken: "old", refreshToken: "used-once", expiresAt: 1 }));
+    const fetchMock = vi.fn(async () =>
+      Response.json({ access_token: "renewed", refresh_token: "next", expires_in: 3600 }),
+    );
+    const service = new OpenAICodexOAuthService(store, fetchMock as unknown as typeof fetch);
+    const read = store.getSecret.bind(store);
+    store.getSecretAsync = async (name) => read(name);
+    vi.spyOn(store, "getSecret").mockImplementationOnce(() => {
+      throw new Error("busy");
+    });
+    await expect(service.resolveAccessToken()).resolves.toBe("renewed");
+    expect(JSON.parse(read(account)!)).toMatchObject({ accessToken: "renewed", refreshToken: "next" });
+  });
+
+  it("reports a sign-in that finished during the status read", async () => {
+    const store = createMemorySecretStore();
+    store.setSecret("staged", initial);
+    const service = new OpenAICodexOAuthService(store);
+    const { release } = holdNextRead(store);
+    const status = service.withPublicStatusSnapshot(() => service.getStatus());
+    service.promoteCredential("staged");
+    release();
+    await expect(status).resolves.toMatchObject({ available: true, connected: true });
+  });
+
+  it("retries a failed read without blocking the Gateway and never repeats what the keychain said", async () => {
+    const store = createMemorySecretStore();
+    const service = new OpenAICodexOAuthService(store);
+    const read = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValue(new Error("private detail"));
+    store.getSecretAsync = read;
+    await expect(service.resolveAccessToken("specific")).resolves.toBe("previous");
+    expect(read.mock.calls).toEqual([["specific"], ["specific"]]);
+    await expect(service.resolveAccessToken("specific")).rejects.toThrow("not connected");
+    expect(read).toHaveBeenCalledTimes(3);
+    const failure = await service.resolveAccessToken("specific").catch((error: Error) => error);
+    expect(failure).toMatchObject({ httpStatus: 503, message: CODEX_SIGN_IN_UNREADABLE });
+    expect(JSON.stringify([failure, (failure as Error).cause])).not.toContain("private detail");
+    expect(read).toHaveBeenCalledTimes(5);
+    await expect(service.withPublicStatusSnapshot(() => service.getStatus())).resolves.toMatchObject({
+      available: false,
+      connected: false,
+    });
+  });
+
+  it("tries a blocking status read only once", () => {
+    const store = createMemorySecretStore();
+    store.getSecret = vi
+      .fn()
+      .mockImplementationOnce(() => {
+        throw new Error("busy");
+      })
+      .mockReturnValue(initial);
+    const service = new OpenAICodexOAuthService(store);
+    expect(service.getStatus()).toMatchObject({ available: false, connected: false });
+    expect(store.getSecret).toHaveBeenCalledOnce();
+    expect(service.getStatus()).toMatchObject({ available: true, connected: true });
+  });
+
+  it("answers from the last read for as long as the caller accepts, and at once after a change", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const store = createMemorySecretStore();
+    store.setSecret(account, initial);
+    const service = new OpenAICodexOAuthService(store);
+    const blocking = vi.spyOn(store, "getSecret");
+    store.getSecretAsync = async () => initial;
+    await service.resolveAccessToken();
+    expect(service.getRecentStatus(60_000).connected).toBe(true);
+    vi.setSystemTime(Date.now() + 59_000);
+    expect(service.getRecentStatus(60_000).connected).toBe(true);
+    expect(blocking).not.toHaveBeenCalled();
+    vi.setSystemTime(Date.now() + 2_000);
+    expect(service.getRecentStatus(60_000).connected).toBe(true);
+    expect(blocking).toHaveBeenCalledOnce();
+    service.deleteCredential();
+    expect(service.getRecentStatus(60_000).connected).toBe(false);
+  });
+
+  it("does not keep answering that the sign-in could not be read", async () => {
+    const store = createMemorySecretStore();
+    store.setSecret(account, initial);
+    const service = new OpenAICodexOAuthService(store);
+    store.getSecretAsync = async () => {
+      throw new Error("the profile is in use");
+    };
+    await expect(service.resolveAccessToken()).rejects.toThrow(CODEX_SIGN_IN_UNREADABLE);
+    expect(service.getRecentStatus(60_000)).toMatchObject({ available: true, connected: true });
+  });
+});
+
 function createMemorySecretStore(): SecretStoreService {
   const secrets = new Map<string, string>();
   return {
@@ -833,6 +1034,9 @@ function createMemorySecretStore(): SecretStoreService {
       secrets.set(account, secret);
     },
     getSecret: (account: string) => secrets.get(account),
+    async getSecretAsync(this: SecretStoreService, account: string): Promise<string | undefined> {
+      return this.getSecret(account);
+    },
     deleteSecret: (account: string) => {
       secrets.delete(account);
     },

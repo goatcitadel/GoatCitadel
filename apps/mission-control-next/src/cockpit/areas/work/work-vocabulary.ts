@@ -6,6 +6,8 @@ import type {
   ChatSessionWorkbenchWorktreeStatus,
   ChatToolRunRecord,
   CronJobAction,
+  CronReviewRetry,
+  CronReviewRetryOutcome,
   DurableChildWatcherState,
   TaskActivityType,
   TaskDeliverableType,
@@ -245,13 +247,33 @@ export function presentRecordedCancellation(recorded: string | null | undefined)
   return Object.hasOwn(SYSTEM_CANCELLATIONS, actor) ? SYSTEM_CANCELLATIONS[actor] : undefined;
 }
 
+/** A scheduled command's failure as the Gateway records it: how the command ended, then the end of what it printed. */
+const COMMAND_FAILURE =
+  /^no_agent cron job failed: .+? \(exitCode=(-?\d+|null), timedOut=(true|false)(?:, spawnError=(\w+))?\)(?: stderr: ([\s\S]+))?$/u;
+
+function presentCommandEnd(exitCode: string, timedOut: boolean, spawnError?: string): string {
+  if (spawnError === "ENOENT") return "The command wasn't found.";
+  if (spawnError) return `The command couldn't start (${spawnError}).`;
+  if (timedOut) return "The command took too long and was stopped.";
+  if (exitCode === "null") return "The command was stopped before it ended.";
+  return `The command ended with exit code ${exitCode}.`;
+}
+
+/** Any failure other than a command's is recorded as a sentence already. */
+export function presentRunFailure(recorded: string): string {
+  const [, exitCode, timedOut, spawnError, printed] = COMMAND_FAILURE.exec(recorded) ?? [];
+  if (!exitCode) return recorded;
+  const end = presentCommandEnd(exitCode, timedOut === "true", spawnError);
+  return printed ? `${end} It printed: ${printed}` : end;
+}
+
 export const SCHEDULER_REVIEW_STATUSES: Readonly<
   Record<"open" | "resolved" | "retrying" | "ignored", StatusPresentation>
 > = {
   open: status("Needs review", "waiting"),
   resolved: status("Resolved", "done"),
   retrying: status("Retrying", "running"),
-  ignored: status("Ignored", "neutral"),
+  ignored: status("Dismissed", "neutral"),
 };
 
 export const REVIEW_SEVERITY_LABELS: Readonly<Record<"low" | "medium" | "high" | "critical", string>> = {
@@ -271,9 +293,33 @@ const REVIEW_TRIGGER_LABELS: Readonly<Record<string, string>> = {
   forced: "Run now",
   force_run: "Run now",
   watchdog: "Watchdog check",
+  run_failed: "Run failed",
+  run_unconfirmed: "Outcome unknown",
   agent_turn_profile_warning: "Profile warning",
   canonical_agent_turn_settlement: "Run finished",
 };
+
+const REVIEW_RETRY_OUTCOMES: Readonly<Record<CronReviewRetryOutcome, string>> = {
+  completed: "The run finished.",
+  failed: "The run failed.",
+  cancelled: "The run was stopped.",
+  skipped: "The run was skipped and did no work.",
+  partial: "The run stopped before finishing all of its work.",
+  flagged: "The run finished, but it needs review again.",
+  unconfirmed: "It isn't known whether the run finished.",
+  not_started: "GoatCitadel stopped before the run began.",
+};
+
+/** How a review item's last retry ended, with the reason its run recorded. */
+export function presentReviewRetry({ outcome, message }: CronReviewRetry): string {
+  if (!outcome) return "";
+  const byReasonCode = outcome === "skipped" || outcome === "partial";
+  const reason =
+    message && byReasonCode
+      ? `Reason: ${presentScheduleReason(message)}.`
+      : (presentRecordedCancellation(message) ?? presentRunFailure(message ?? ""));
+  return [REVIEW_RETRY_OUTCOMES[outcome], reason].filter(Boolean).join(" ");
+}
 
 /** The profile a scheduled agent run used. */
 const REVIEW_PROFILE_LABELS: Readonly<Record<string, string>> = {

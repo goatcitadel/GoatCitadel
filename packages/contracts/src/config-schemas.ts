@@ -935,6 +935,13 @@ export const AssistantConfigInputSchema = z
         dailyUsdHardCap: z.number().optional(),
         /** The operator's daily spending limit. `null` is a saved "no limit". */
         dailyUsdLimit: z.number().nonnegative().nullable().optional(),
+        /** The operator's limits for one Chat reply. A missing or `null` value is "no limit". */
+        chatReplyLimits: z
+          .object({
+            maxMinutes: z.number().int().positive().nullable().optional(),
+            maxToolCalls: z.number().int().positive().nullable().optional(),
+          })
+          .optional(),
         automaticBackgroundUsdCap: z.number().nonnegative().optional(),
         sessionTokenHardCap: z.number().optional(),
       })

@@ -23,6 +23,7 @@ function fixture(sourceAuthority: "operator" | "agent_proposed" | "external_chan
     sessionChannel: async () => (sourceAuthority === "external_channel" ? "telegram" : "mission"),
     binding: async () => undefined,
     turnSender: async () => ({ actorId: "guest", sourceAuthority }),
+    turnCodexModel: async () => undefined,
     connection: async () => undefined,
     readDiscordPairings: async () => [],
   };

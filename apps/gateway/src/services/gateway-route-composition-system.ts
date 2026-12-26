@@ -64,8 +64,15 @@ export function composeSystemRouteDependencies(
     },
     autonomyControl: {
       getStatus: (recentLimit) => autonomyControlService.getStatus(recentLimit),
-      revertAutonomousChangesSince: (sinceIso, opts) =>
-        autonomyControlService.revertAutonomousChangesSince(sinceIso, opts),
+      previewAutonomousChangesSince: (sinceIso) => autonomyControlService.previewAutonomousChangesSince(sinceIso),
+      revertAutonomousChangesSince: async (sinceIso, opts) => {
+        const summary = await autonomyControlService.revertAutonomousChangesSince(sinceIso, opts);
+        // Chats use the skills loaded in memory, so a skill file that was put back or deleted has to be read again.
+        if (summary.results.some((change) => change.kind === "skill_revision" && change.status === "reverted")) {
+          await gateway.reloadSkills();
+        }
+        return summary;
+      },
       setKillSwitch: (disabled, expectedRevision) => autonomyControlService.setKillSwitch(disabled, expectedRevision),
     },
     costs: createCostsRoutePort({

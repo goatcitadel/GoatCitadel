@@ -15,6 +15,8 @@
  *     un-reverted ledger entries with `occurredAt >= since` (newest-first) and
  *     restores each via its kind's existing restore function, marking each
  *     reverted. Per-entry failure isolation: one failure logs + continues.
+ *   - {@link AutonomyControlService.previewAutonomousChangesSince}: the same
+ *     selection, read only.
  *   - {@link AutonomyControlService.getStatus} — master kill-switch state +
  *     current settings revision + recent-audit summary.
  *   - {@link AutonomyControlService.setKillSwitch} — toggles `autonomyV1Disabled`
@@ -32,9 +34,10 @@ import type {
   AutonomyAuditSummary,
   AutonomyControlStatus,
   AutonomyRevertEntryResult,
+  AutonomyRevertPreview,
   AutonomyRevertSummary,
 } from "@goatcitadel/contracts";
-import { AUTONOMY_AUDIT_KINDS, redactStructuredSecrets } from "@goatcitadel/contracts";
+import { AUTONOMY_AUDIT_KINDS, ConflictError, redactStructuredSecrets } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 
 type AutonomyControlStorage = Pick<Storage, "autonomyAudit">;
@@ -86,6 +89,8 @@ export interface RevertAutonomousChangesOptions {
   kinds?: AutonomyAuditKind[];
   /** Cap how many entries are reverted in one pass (default: unbounded). */
   limit?: number;
+  /** The entries the operator was shown. If the set has changed since, nothing is reverted (default: not checked). */
+  expectedAuditIds?: string[];
 }
 
 const DEFAULT_RECENT_LIMIT = 20;
@@ -146,6 +151,27 @@ export class AutonomyControlService {
     return await this.getStatus();
   }
 
+  /** What a revert since T would undo now, newest first. Reads only. */
+  public async previewAutonomousChangesSince(sinceIso: string): Promise<AutonomyRevertPreview> {
+    const candidates = await this.listRevertCandidates(sinceIso);
+    return {
+      since: sinceIso,
+      changes: candidates.map(({ auditId, kind, targetKey, occurredAt, restoreRef }) => ({
+        auditId,
+        kind,
+        targetKey,
+        occurredAt,
+        ...(createdItsTarget(restoreRef) ? { removesTarget: true as const } : {}),
+      })),
+    };
+  }
+
+  /** The preview and the revert read the ledger the same way, so they can't disagree. */
+  private async listRevertCandidates(sinceIso: string, limit?: number): Promise<AutonomyAuditEntry[]> {
+    // The ledger compares timestamps as text, so a time with an offset has to become UTC first.
+    return await this.storage.autonomyAudit.listUnrevertedSince(new Date(sinceIso).toISOString(), limit);
+  }
+
   /**
    * Revert every un-reverted autonomous change with `occurredAt >= sinceIso`,
    * newest-first. Each entry is restored via its kind's restore callback; a
@@ -164,15 +190,23 @@ export class AutonomyControlService {
     // under-return. In that case the repo's default bound still keeps the fetch
     // from loading an unbounded backlog, and the post-filter slice below applies
     // the caller's limit.
-    let candidates =
-      hasLimit && !kindFilter
-        ? await this.storage.autonomyAudit.listUnrevertedSince(sinceIso, Math.floor(opts.limit as number))
-        : await this.storage.autonomyAudit.listUnrevertedSince(sinceIso);
+    let candidates = await this.listRevertCandidates(
+      sinceIso,
+      hasLimit && !kindFilter ? Math.floor(opts.limit as number) : undefined,
+    );
     if (kindFilter) {
       candidates = candidates.filter((entry) => kindFilter.has(entry.kind));
     }
     if (hasLimit) {
       candidates = candidates.slice(0, Math.floor(opts.limit as number));
+    }
+    if (opts.expectedAuditIds) {
+      const expected = new Set(opts.expectedAuditIds);
+      if (expected.size !== candidates.length || !candidates.every((entry) => expected.has(entry.auditId))) {
+        throw new ConflictError({
+          message: "The automatic changes are no longer the ones that were shown. Look at the list again.",
+        });
+      }
     }
 
     const results: AutonomyRevertEntryResult[] = [];
@@ -271,6 +305,13 @@ export class AutonomyControlService {
       recent: recent.map((entry) => redactStructuredSecrets(entry).value),
     };
   }
+}
+
+/** A skill file that didn't exist before the change is deleted by its restore. */
+function createdItsTarget(ref: AutonomyAuditRestoreRef): boolean {
+  if (ref.kind !== "skill_revision") return false;
+  const snapshotRef = ref.snapshotRef as { metadata?: { snapshot?: { existed?: unknown } } } | undefined;
+  return snapshotRef?.metadata?.snapshot?.existed === false;
 }
 
 function describeError(error: unknown): string {

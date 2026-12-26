@@ -59,7 +59,10 @@ describe("chat message routes", () => {
       app.decorateRequest("authActorSource", "loopback");
       app.decorate("requireOperatorAuth", async () => undefined);
       app.decorate("gatewayRuntime", { browserErrandService: { continuation } } as never);
-      app.decorate("services", { chatMessages: { agentSendChatMessage, routePreflight } } as never);
+      app.decorate("services", {
+        chatSupport: { getChatSessionPrefs: async () => ({ providerId: "session-provider", model: "session-model" }) },
+        chatMessages: { agentSendChatMessage, routePreflight },
+      } as never);
       await app.register(chatRoutes);
       const send = () =>
         app!.inject({
@@ -88,6 +91,11 @@ describe("chat message routes", () => {
         url: "/api/v1/chat/sessions/session/browser-research/tool/continue",
       });
       expect(eligibility.json()).toEqual({ eligible: false });
+      expect(routePreflight).toHaveBeenNthCalledWith(
+        1,
+        "session",
+        expect.objectContaining({ providerId: "session-provider", model: "session-model" }),
+      );
       expect((await send()).statusCode).toBe(409);
       expect(agentSendChatMessage).toHaveBeenCalledTimes(scenario === "busy" ? 2 : 1);
       expect(agentSendChatMessage.mock.calls[0]).toContainEqual(

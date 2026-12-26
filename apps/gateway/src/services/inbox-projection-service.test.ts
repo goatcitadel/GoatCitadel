@@ -878,6 +878,34 @@ describe("Gateway inbox projection", () => {
     });
   });
 
+  it("names another try at shortening a conversation in the words of its approval", async () => {
+    const deps = dependencies();
+    vi.mocked(deps.storage.approvals.listPage).mockResolvedValue({
+      items: [
+        {
+          approvalId: "approval-shortening",
+          kind: "chat_compaction_breaker_recovery",
+          riskLevel: "danger",
+          status: "pending",
+          payload: { actionKind: "force" },
+          preview: {
+            title: "Try shortening this conversation again?",
+            summary: "Your next message shortens the older ones.",
+          },
+          linkage: { workspaceId: "workspace-a", sessionId: "chat-a", actionType: "chat_compaction_breaker_force" },
+          createdAt: "2026-12-25T12:00:00.000Z",
+        },
+      ],
+    } as never);
+
+    const projection = await new InboxProjectionService(deps).getProjection("workspace-a");
+    expect(projection.items[0]).toMatchObject({
+      title: "Try shortening this conversation again?",
+      summary: "Your next message shortens the older ones.",
+      source: { approvalId: "approval-shortening", sessionId: "chat-a" },
+    });
+  });
+
   it("projects only pending document proposals in the selected workspace without their diff", async () => {
     const deps = dependencies();
     const pending = {

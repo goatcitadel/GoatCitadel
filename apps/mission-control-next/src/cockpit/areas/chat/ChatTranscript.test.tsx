@@ -101,6 +101,11 @@ vi.mock("@goatcitadel/mission-control-shared/api/workspaces", async (importOrigi
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/workspaces")>()),
   fetchWorkspaces: vi.fn(async () => ({ items: [] })),
 }));
+vi.mock("@goatcitadel/mission-control-shared/api/chat-work-coordination", () => ({
+  fetchChatWorkCoordination: async () => ({
+    items: [{ kind: "file", label: "notes.md", sessionId: "session-2", title: "Release notes" }],
+  }),
+}));
 refuseNetwork();
 
 function turn(turnId: string, selected: boolean, status: "completed" | "failed" = "completed"): ChatThreadTurnRecord {
@@ -1822,4 +1827,29 @@ it("says when only the start of a sent text attachment was read", async () => {
   const items = [...container.querySelectorAll('[aria-label="Sent attachments"] li')].map((li) => li.textContent);
   expect(items[0]).toContain("Only its first 1,600 characters may have been read");
   expect(items[1]).not.toContain("Only its first");
+});
+
+it("tells which other chats work on the same thing while this one is at work", async () => {
+  const live = turn("live", true);
+  const toolRuns = [
+    { toolRunId: "write", turnId: "live", sessionId: "session-1", toolName: "fs.write", status: "started" } as never,
+  ];
+  const render = (status: ChatThreadTurnRecord["trace"]["status"]) =>
+    act(async () =>
+      renderWithProviders(
+        <InspectorProvider>
+          <ChatTranscript props={sessionProps([{ ...live, toolRuns, trace: { ...live.trace, status } }])} />
+        </InspectorProvider>,
+      ),
+    );
+  const notice = () => container.querySelector('[aria-label="Work in another chat"]')?.textContent;
+  for (const atWork of ["running", "waiting_for_tool"] as const) {
+    await render(atWork);
+    await vi.waitFor(() => expect(notice()).toContain("Another chat is editing the same file: notes.md"));
+  }
+  for (const idle of ["waiting_for_approval", "completed"] as const) {
+    await render(idle);
+    await act(async () => vi.dynamicImportSettled());
+    expect(notice()).toBeUndefined();
+  }
 });

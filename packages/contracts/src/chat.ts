@@ -1250,6 +1250,11 @@ export interface ChatTurnFailureRecord {
   security?: ChatSkillSecurityFailureRecord;
   /** Set only when a subscription's usage limit stopped the answer, not for an ordinary rate limit. */
   planLimit?: ChatPlanLimitFailureRecord;
+  /**
+   * Set only when a reply that was still getting somewhere ended early with its results kept, so it can be continued:
+   * at a limit the user set for Chat replies, or because the model could not read much more.
+   */
+  replyStop?: "user_limit" | "context_full";
 }
 
 export interface ChatPlanLimitFailureRecord {
@@ -1724,6 +1729,15 @@ export type ChatContextCompactionAvailability =
   /** Shortening is paused until its own recovery action is approved. */
   | "paused";
 
+/** Why shortening is paused, and what the action that ends the pause is bound to. */
+export interface ChatContextCompactionPause {
+  /** `force` allows one more try. `repair` first sets a damaged saved state aside. */
+  actionKind: ChatCompactionBreakerActionKind;
+  lastOutcome: ChatCompactionAttemptOutcome;
+  dimensionHash: string;
+  breakerRevision: number;
+}
+
 /** How much of the model's context window the conversation filled when it was last sent. */
 export interface ChatContextUsageResponse {
   sessionId: string;
@@ -1736,6 +1750,10 @@ export interface ChatContextUsageResponse {
     providerReported: boolean;
   } | null;
   compaction: ChatContextCompactionAvailability;
+  /** Only while `compaction` is `paused`. */
+  pause?: ChatContextCompactionPause;
+  /** An approved retry waits for this operator's next message until then; `compaction` is `requested` meanwhile. */
+  retryUntil?: string;
 }
 
 export type ChatCompactionBreakerStatus = "closed" | "awaiting_evidence" | "tripped" | "blocked_corrupt";
@@ -1901,9 +1919,11 @@ export interface ChatTurnTraceRecord {
     };
     executionProfile?: ChatTurnExecutionProfile;
     codingRun?: {
-      activeLimitMs: number;
+      /** The user's own limit, when they set one. Traces from earlier releases carry a built-in one. */
+      activeLimitMs?: number;
       activeUsedMs: number;
-      toolRunLimit: number;
+      /** As for `activeLimitMs`. */
+      toolRunLimit?: number;
       toolRunsUsed: number;
       windowIndex: number;
       nextAction: string;

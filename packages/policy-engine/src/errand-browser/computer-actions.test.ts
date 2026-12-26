@@ -291,6 +291,29 @@ describe("errand browser computer actions", () => {
     return browser;
   }
 
+  it("distinguishes a scrolled product link from its adjacent cart button", async () => {
+    const browser = await launch();
+    const page = browser.page();
+    await page.setContent(`<body style="margin:0;width:5000px;height:5000px">
+      <div style="position:absolute;left:2020px;top:2100px;display:flex;width:400px">
+        <a href="#product" style="display:inline-block;width:200px;height:40px">Retail Booster Box</a>
+        <button style="width:150px;height:40px">Add to cart</button>
+      </div></body>`);
+    await page.evaluate(() => window.scrollTo(2000, 2000));
+    expect(await browser.describeTarget(40, 118)).toMatchObject({
+      role: "link",
+      text: "Retail Booster Box",
+      isOpaque: false,
+    });
+    expect(await browser.describeTarget(260, 118)).toMatchObject({
+      role: "button",
+      text: "Add to cart",
+      isOpaque: false,
+    });
+    await browser.runActions([{ type: "click", x: 40, y: 118, button: "left" }], async () => "proceed");
+    await page.waitForURL("**/#product", { timeout: 5000 });
+  }, 60_000);
+
   it("maps keys", async () => {
     const browser = await launch();
     const { actions } = normalizeComputerActions([

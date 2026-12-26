@@ -346,6 +346,21 @@ it("restores focus when the dialog unmounts after a decision", async () => {
   expect(document.activeElement?.getAttribute("aria-label")).toBe("Show model reasoning in Chat");
 });
 
+it("goes back to the setting when saving had already dropped focus", async () => {
+  await act(async () => root.render(withSetting(false)));
+  // Save switches itself off while it saves, and the browser drops focus from a control that is off.
+  expect(document.activeElement).toBe(document.body);
+  await act(async () => root.render(withSetting(true, true)));
+  await settle(0);
+  expect(dialog()).not.toBeNull();
+  await act(async () => {
+    button("Approve once")!.click();
+    root.render(withSetting(false, true));
+  });
+  await settle(15);
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Show model reasoning in Chat");
+});
+
 it("does not take focus from an element the operator moved to", async () => {
   await act(async () => root.render(withSetting(false)));
   document.querySelector<HTMLInputElement>('[aria-label="Show model reasoning in Chat"]')!.focus();

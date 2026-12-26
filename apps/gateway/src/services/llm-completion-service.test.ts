@@ -386,6 +386,27 @@ describe("citadel ward dispatch rejection", () => {
 });
 
 describe("completion deadline includes preparation", () => {
+  it.each([false, true])("reads completion readiness inside the async status scope (stream %s)", async (stream) => {
+    const host = createHost(async function* () {
+      yield { choices: [{ delta: { content: "answer" } }] };
+    }, []);
+    vi.mocked(host.llmService.chatCompletions).mockResolvedValue({
+      model: "model",
+      choices: [{ index: 0, message: { role: "assistant", content: "answer" } }],
+    });
+    const readConfig = host.llmService.getRuntimeConfig;
+    const snapshot = vi.fn(async (read: () => unknown) => {
+      expect(readConfig).not.toHaveBeenCalled();
+      const value = read();
+      expect(readConfig).toHaveBeenCalledOnce();
+      return value;
+    });
+    Object.assign(host.llmService, { withPublicCodexStatusSnapshot: snapshot });
+    if (stream) expect((await collectStream(createChatCompletionStream(host, createRequest()))).error).toBeUndefined();
+    else await createChatCompletion(host, createRequest());
+    expect(snapshot).toHaveBeenCalledOnce();
+  });
+
   it.each([false, true])("keeps context and hooks inside the original deadline (stream %s)", async (stream) => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(1000);
     const host = createHost(async function* (request) {

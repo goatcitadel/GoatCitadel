@@ -509,6 +509,7 @@ describe("dashboard cron routes", () => {
       runCronJobNow: vi.fn(async () => rawRun),
       listCronReviewQueue: vi.fn(() => [rawReview]),
       retryCronReviewQueueItem: vi.fn(() => rawReview),
+      dismissCronReviewQueueItem: vi.fn(() => rawReview),
       getCronRunDiff: vi.fn(() => rawDiff),
     };
     app = Fastify();
@@ -536,6 +537,7 @@ describe("dashboard cron routes", () => {
       app.inject({ method: "POST", url: "/api/v1/cron/jobs/secret-job/run" }),
       app.inject({ method: "GET", url: "/api/v1/cron/review-queue" }),
       app.inject({ method: "POST", url: "/api/v1/cron/review-queue/review-1/retry" }),
+      app.inject({ method: "POST", url: "/api/v1/cron/review-queue/review-1/dismiss" }),
       app.inject({ method: "GET", url: "/api/v1/cron/runs/run-1/diff" }),
     ]);
 
@@ -551,6 +553,37 @@ describe("dashboard cron routes", () => {
     expect(rawJob.actionConfig.apiKey).toBe("cron-config-secret");
     expect(rawReview.summary).toContain("cron-review-secret");
   });
+
+  it.each(["retry", "dismiss"] as const)(
+    "passes who asked to %s a review item, and why the queue refused",
+    async (action) => {
+      const handle = vi.fn(async (itemId: string, _actorId: string) => {
+        if (itemId === "busy") throw new ConflictError({ message: "A retry of this item is already running." });
+        if (itemId === "missing") throw new Error("Cron review item not found: missing");
+        if (itemId === "refused") throw new Error("The Gateway is shutting down.");
+        return { itemId };
+      });
+      app = Fastify();
+      app.decorateRequest("authActorId", "auth:owner");
+      app.decorate("services", {
+        cron: { retryCronReviewQueueItem: handle, dismissCronReviewQueueItem: handle },
+      } as never);
+      await app.register(dashboardRoutes);
+      const post = async (itemId: string) => {
+        const response = await app!.inject({ method: "POST", url: `/api/v1/cron/review-queue/${itemId}/${action}` });
+        return [response.statusCode, response.json()];
+      };
+
+      expect(await post("item-1")).toEqual([200, { itemId: "item-1" }]);
+      expect(handle).toHaveBeenCalledWith("item-1", "auth:owner");
+      expect(await post("busy")).toEqual([
+        409,
+        expect.objectContaining({ code: "STATE_CONFLICT", error: "A retry of this item is already running." }),
+      ]);
+      expect(await post("missing")).toEqual([404, { error: "Cron review item not found: missing" }]);
+      expect(await post("refused")).toEqual([409, { error: "The Gateway is shutting down." }]);
+    },
+  );
 
   it("reconciles projected cron fields before a routine update", async () => {
     const rawJob = {

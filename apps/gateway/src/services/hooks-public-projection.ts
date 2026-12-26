@@ -25,7 +25,14 @@ export function projectHookRunsForPublicResponse(records: HookRunRecord[]): Hook
     // Delivery payloads and remote responses are retained only in Gateway-owned
     // evidence. A client needs status and retry truth, not the data that crossed
     // the egress boundary (which could itself contain secrets or prompt text).
-    const { requestPayload: _requestPayload, responsePayload: _responsePayload, decision: _decision, patchSummary: _patchSummary, errorText, ...safeRecord } = record;
+    const {
+      requestPayload: _requestPayload,
+      responsePayload: _responsePayload,
+      decision: _decision,
+      patchSummary: _patchSummary,
+      errorText,
+      ...safeRecord
+    } = record;
     return projectPublicSecretValue({
       ...safeRecord,
       ...(errorText ? { errorText: summarizeHookRunError(errorText) } : {}),
@@ -45,7 +52,17 @@ export function preserveHookSecretsForPublicUpdate(current: HookRecord, input: H
   ) as unknown as HookActionConfig;
   return {
     ...input,
-    action,
+    action: keepSavedSigningSecret(current.action, action),
+  };
+}
+
+/** The secret is write-only, so an edit that names none, neither a new one nor the saved reference, keeps the saved one. */
+function keepSavedSigningSecret(saved: HookActionConfig, next: HookActionConfig): HookActionConfig {
+  if (saved.type !== "webhook" || next.type !== "webhook" || next.webhook.secret || next.webhook.secretRef) return next;
+  const { secret, secretRef } = saved.webhook;
+  return {
+    ...next,
+    webhook: { ...next.webhook, ...(secretRef ? { secretRef } : {}), ...(secret ? { secret } : {}) },
   };
 }
 

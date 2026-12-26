@@ -45,6 +45,8 @@ function useCredential(provider: ProviderModelCatalogOption, credentialStatus?: 
         ready: false,
         meta: oauth.isError ? "Login status unavailable" : "Checking login",
       };
+    if (status.available === false)
+      return { known: false, failed: true, ready: false, meta: "ChatGPT login could not be read" };
     return {
       known: true,
       failed: false,
