@@ -1,27 +1,24 @@
-import type { ChatCompletionRequest } from "@goatcitadel/contracts";
+import type { ChatCompletionRequest, ChatReplyLimits } from "@goatcitadel/contracts";
 import { estimateFirstProviderRequestInputTokens } from "./chat-agent-prompt-budget-receipt.js";
 
 /**
  * How long a Chat turn may keep working. The turn budget counts from the last tool call that returned something
- * new, so work that is getting somewhere continues, while a stuck turn still ends after one budget. The totals
- * are the hard stop.
+ * new, so work that is getting somewhere continues, while a stuck turn still ends after one budget. Past that only
+ * the model's context window ends the turn, and the limits the user set, if any.
  */
-export interface ChatTurnExtension {
-  readonly totalBudgetMs: number;
-  readonly totalToolRuns: number;
-}
-
 export interface TurnProgressClock {
-  readonly hardDeadline: number;
-  readonly totalToolRuns: number;
+  /** From here on nothing new starts. Infinity without a time limit. */
+  readonly stopStartingAt: number;
+  /** Infinity without a limit. */
+  readonly maxToolCalls: number;
   /** Tool calls with a result when the deadline last moved. */
   readonly productiveToolRuns: number;
 }
 
-/** `spend` is a goal's own limit, which also holds for a turn without totals. */
+/** `spend` is a goal's own limit, which also holds for a turn that keeps one window. */
 export type TurnCeiling = "time" | "tool_runs" | "context" | "spend";
 
-/** Kept free at the end of the total time for the answer written from the work so far. */
+/** Always left for the answer written from the work so far. */
 export const TURN_FINAL_ANSWER_RESERVE_MS = 60_000;
 
 /** Assumed when a hosted model's window is not known. */
@@ -32,10 +29,10 @@ const MAX_DIGEST_CHARS = 400_000;
 /** Share of the window a continued turn may fill; the next tool results still need room. */
 const MAX_CONTEXT_FILL = 0.85;
 
-export function createTurnProgressClock(extension: ChatTurnExtension, now: number): TurnProgressClock {
+export function createTurnProgressClock(limits: ChatReplyLimits, now: number): TurnProgressClock {
   return {
-    hardDeadline: now + extension.totalBudgetMs,
-    totalToolRuns: extension.totalToolRuns,
+    stopStartingAt: now + (limits.maxMinutes ?? Number.POSITIVE_INFINITY) * 60_000,
+    maxToolCalls: limits.maxToolCalls ?? Number.POSITIVE_INFINITY,
     productiveToolRuns: 0,
   };
 }
@@ -52,25 +49,24 @@ export function renewTurnDeadline(input: {
   }
   return {
     clock: { ...input.clock, productiveToolRuns: input.productiveToolRuns },
-    deadline: Math.max(input.deadline, Math.min(input.clock.hardDeadline, input.now + input.windowMs)),
+    deadline: Math.max(input.deadline, input.now + input.windowMs),
   };
 }
 
 /** Time a browser errand took does not count against the turn. */
 export function creditTurnProgressClock(clock: TurnProgressClock, elapsedMs: number): TurnProgressClock {
-  return { ...clock, hardDeadline: clock.hardDeadline + Math.max(0, elapsedMs) };
+  return { ...clock, stopStartingAt: clock.stopStartingAt + Math.max(0, elapsedMs) };
 }
 
-/** Whether to stop gathering now, so the last model call and the final answer still fit in the totals. */
+/** Whether a limit the user set ends the gathering now. Work already running may finish. */
 export function readTurnCeiling(input: {
   readonly clock: TurnProgressClock;
   readonly toolRunsUsed: number;
-  readonly completionTimeoutMs: number;
   readonly now: number;
 }): TurnCeiling | undefined {
-  if (input.toolRunsUsed >= input.clock.totalToolRuns) return "tool_runs";
-  const lastStart = input.clock.hardDeadline - input.completionTimeoutMs - TURN_FINAL_ANSWER_RESERVE_MS;
-  return input.now >= lastStart ? "time" : undefined;
+  // Time comes first: past the tool-call limit a proved coding run may still ask for its answer, past the time not.
+  if (input.now >= input.clock.stopStartingAt) return "time";
+  return input.toolRunsUsed >= input.clock.maxToolCalls ? "tool_runs" : undefined;
 }
 
 /** How much text the closing answer pass may read about the work so far. */
@@ -85,25 +81,32 @@ export function isTurnContextNearlyFull(input: {
   readonly tools: ChatCompletionRequest["tools"];
   readonly maxOutputTokens: number;
   readonly contextWindowTokens?: number;
+  /** What the model's server counted in an earlier, shorter request of the turn. The estimate runs low on dense code. */
+  readonly tokensRead?: number;
 }): boolean {
   const messages = input.messages.map((message) =>
     Array.isArray(message.content)
       ? { ...message, content: message.content.filter((part) => part.type === "text") }
       : message,
   );
-  const estimated = estimateFirstProviderRequestInputTokens({ messages, tools: input.tools });
+  const estimated = Math.max(
+    input.tokensRead ?? 0,
+    estimateFirstProviderRequestInputTokens({ messages, tools: input.tools }),
+  );
   const windowTokens = input.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS;
   return estimated + input.maxOutputTokens >= windowTokens * MAX_CONTEXT_FILL;
 }
 
-export function describeTurnCeiling(ceiling: TurnCeiling, extension?: ChatTurnExtension): string {
-  if (ceiling === "spend" || !extension) {
-    return "This goal used up the limit you set before the work was finished.";
-  }
+export function describeTurnCeiling(ceiling: TurnCeiling, limits: ChatReplyLimits = {}): string {
+  if (ceiling === "spend") return "This goal used up the limit you set before the work was finished.";
   if (ceiling === "context") {
-    return "This turn gathered nearly as much as the model can read at once before the work was finished.";
+    return "This reply gathered nearly as much as the model can read at once before the work was finished.";
   }
-  return ceiling === "tool_runs"
-    ? `This turn reached its total of ${extension.totalToolRuns} tool calls before the work was finished.`
-    : `This turn reached its total of ${Math.round(extension.totalBudgetMs / 60_000)} minutes before the work was finished.`;
+  const amount =
+    ceiling === "tool_runs"
+      ? countOf(limits.maxToolCalls ?? 0, "tool call")
+      : countOf(limits.maxMinutes ?? 0, "minute");
+  return `This reply reached the limit you set (${amount}) before the work was finished.`;
 }
+
+const countOf = (count: number, unit: string) => `${count.toLocaleString("en-US")} ${unit}${count === 1 ? "" : "s"}`;

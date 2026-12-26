@@ -1,10 +1,7 @@
 import type { ComposerPaletteItem } from "./composer-palette.js";
 import type { BuildSourcesInput } from "./composer-palette-source-types.js";
 
-export type ComposerPaletteCommandInput = Pick<
-  BuildSourcesInput,
-  "commandCatalog" | "inlineCommandSuggestions" | "workspaceExplorerAvailable"
->;
+export type ComposerPaletteCommandInput = Pick<BuildSourcesInput, "commandCatalog" | "inlineCommandSuggestions">;
 
 /** Commands depend on the current draft and are ready before any context sources load. */
 export function buildComposerPaletteCommands(input: ComposerPaletteCommandInput): ComposerPaletteItem[] {
@@ -31,20 +28,5 @@ export function buildComposerPaletteCommands(input: ComposerPaletteCommandInput)
       action: { type: "insert_command", value: entry.command },
       keywords: [entry.usage],
     }));
-  const explorer: ComposerPaletteItem[] = input.workspaceExplorerAvailable
-    ? [
-        {
-          key: "workspace-explorer",
-          command: "Explore workspace",
-          description: "Run the current draft as one governed, read-only workspace exploration.",
-          applyValue: "",
-          source: "commands",
-          sourceLabel: "Workspace explorer",
-          availabilityLabel: "Read-only delegated scope",
-          action: { type: "explore_workspace" },
-          keywords: ["workspace", "explore", "read-only", "files"],
-        },
-      ]
-    : [];
-  return [...explorer, ...specific, ...catalog];
+  return [...specific, ...catalog];
 }

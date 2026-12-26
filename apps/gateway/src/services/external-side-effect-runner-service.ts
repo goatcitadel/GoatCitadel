@@ -16,6 +16,7 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 import type { EvidenceEnvelopeService } from "./evidence-envelope-service.js";
 import { wardRequiresDryRun } from "./dry-run-commit-service.js";
 import { reconcileCrossedExternalSideEffectRun } from "./external-side-effect-reconciliation.js";
+import { ProtectedKeyError } from "./protected-key-error.js";
 
 const log = logger.child("external-side-effect-runner");
 const EXTERNAL_SIDE_EFFECT_DIGEST_DOMAIN_KEY = "goatcitadel:external-side-effect-digest:v1";
@@ -610,13 +611,14 @@ export async function runReplaySafeExternalSideEffectWorker<TValue>(
       );
       continue;
     }
-    const job = await input.buildJob(run);
+    const { job, keyProblem } = await buildReplayJob(run, input);
     if (!job) {
       results.push({
         status: "skipped",
         run,
         reason: "job_unavailable",
         message:
+          keyProblem ??
           "External side-effect replay requires the owning integration to reconstruct the original safe payload; no replay job was available.",
       });
       continue;
@@ -1088,6 +1090,19 @@ function readExternalSideEffectReplayEligibility(
   };
 }
 
+/** A key problem skips this run with its own message; the other runs in the batch still go on. */
+async function buildReplayJob<TValue>(
+  run: ExternalSideEffectRunRecord,
+  input: ExternalSideEffectReplayWorkerInput<TValue>,
+): Promise<{ job?: IdempotentExternalSideEffectRunInput<TValue>; keyProblem?: string }> {
+  try {
+    return { job: await input.buildJob(run) };
+  } catch (error) {
+    if (!(error instanceof ProtectedKeyError)) throw error;
+    return { keyProblem: error.message };
+  }
+}
+
 /**
  * Crossed runs are never resent. A job that supplies a provider read probe may
  * settle a proven-landed effect; anything else keeps the boundary-crossed skip.
@@ -1096,9 +1111,9 @@ async function reconcileCrossedReplayRun<TValue>(
   run: ExternalSideEffectRunRecord,
   input: ExternalSideEffectReplayWorkerInput<TValue>,
 ): Promise<ExternalSideEffectReplayWorkerResult<TValue> | undefined> {
-  const job = await input.buildJob(run);
+  const { job, keyProblem } = await buildReplayJob(run, input);
   if (!job) {
-    return undefined;
+    return keyProblem ? { status: "skipped", run, reason: "job_unavailable", message: keyProblem } : undefined;
   }
   const identityMismatch = readReplayJobIdentityMismatch(run, job);
   if (identityMismatch) {
@@ -1372,7 +1387,9 @@ async function markExternalSideEffectRunCompleted(
           ...summarizeExternalSideEffectPayload(value),
           ...(providerMessageId ? { providerMessageId } : {}),
         },
-        externalReferenceId: providerMessageId ? `providerMessageId:${providerMessageId}` : readExternalReferenceId(value),
+        externalReferenceId: providerMessageId
+          ? `providerMessageId:${providerMessageId}`
+          : readExternalReferenceId(value),
       },
       checkedAt,
     );
@@ -1385,9 +1402,12 @@ export function readExternalSideEffectProviderMessageId(value: unknown): string 
   const record = value as Record<string, unknown>;
   const nested = record.result;
   const source =
-    typeof record.dispatchKind === "string" && typeof record.capabilityId === "string" &&
-    nested && typeof nested === "object" && !Array.isArray(nested)
-      ? nested as Record<string, unknown>
+    typeof record.dispatchKind === "string" &&
+    typeof record.capabilityId === "string" &&
+    nested &&
+    typeof nested === "object" &&
+    !Array.isArray(nested)
+      ? (nested as Record<string, unknown>)
       : record;
   const candidate = typeof source.providerMessageId === "string" ? source.providerMessageId.trim() : "";
   if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(candidate)) return undefined;

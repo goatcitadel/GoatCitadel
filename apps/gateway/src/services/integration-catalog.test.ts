@@ -288,6 +288,9 @@ describe("integration-catalog", () => {
   it("marks the local-first voice runtime surface as beta", () => {
     const voice = requireCatalogEntry("automation.voice-wake-talk");
 
+    expect(voice.label).toBe("Talk");
+    expect(voice.description).not.toMatch(/wake/i);
+
     expect(voice.maturity).toBe("beta");
     expect(resolveIntegrationCatalogMaturity(voice)).toBe("beta");
     expect(voice.capabilities).toEqual(expect.arrayContaining(["voice"]));

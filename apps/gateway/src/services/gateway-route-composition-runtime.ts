@@ -4,6 +4,9 @@ import { DEFAULT_CITADEL_ID } from "@goatcitadel/contracts";
 import { getStartupPhaseRecorder } from "../diagnostics/startup-phases.js";
 import type { RuntimeSettings } from "./gateway/runtime-settings.js";
 import { CapabilityPluginStore } from "./capability-plugin-store.js";
+import { createCitadelVaultKeys } from "./citadel-vault-keys.js";
+import { canKeepProtectedKeys } from "./protected-key-custody.js";
+import { fixedSealingKeys } from "./sealing-key.js";
 import { reportCapabilityScopeFault } from "./capability-scope-resolver.js";
 import { createCronRoutePort } from "./cron-route-service.js";
 import { createDashboardRoutePort } from "./dashboard-route-service.js";
@@ -75,8 +78,7 @@ export function composeRuntimeAdminRouteDependencies(
   | "capabilityScope"
   | "citadels"
   | "masonInterpret"
-  | "vaultKey"
-  | "vaultCryptoAvailability"
+  | "citadelVault"
   | "cron"
   | "dashboard"
   | "daemon"
@@ -267,19 +269,15 @@ export function composeRuntimeAdminRouteDependencies(
         return "";
       }
     },
-    vaultCryptoAvailability: devVerificationVaultKey ? "available" : "release_hold",
-    vaultKey: (): Buffer | undefined => {
+    citadelVault: {
+      audit: gateway.storage.audit,
+      availability: devVerificationVaultKey || canKeepProtectedKeys(gateway.secretStore) ? "available" : "unavailable",
       // The deterministic key is accepted only while the private dev-verification
       // surface is enabled. It keeps exact usability proof hermetic without
       // reading or writing the operator's OS keychain.
-      if (devVerificationVaultKey) {
-        return Buffer.from(devVerificationVaultKey);
-      }
-      // Keychain-held per-Citadel master keys wait for the operator's approval:
-      // a lookup miss would mint a replacement key and orphan every sealed
-      // secret, and the macOS adapter would put the key on argv. Until then the
-      // Vault fails closed (never a plaintext fallback).
-      return undefined;
+      keys: devVerificationVaultKey
+        ? () => fixedSealingKeys(devVerificationVaultKey)
+        : createCitadelVaultKeys(gateway.secretStore, gateway.storage.citadels),
     },
     cron: createCronRoutePort(gateway.cronAutomationService),
     dashboard: createDashboardRoutePort({

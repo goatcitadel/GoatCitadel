@@ -343,7 +343,6 @@ export type VoiceRecoveryActionId =
   | "install-starter-model"
   | "activate-installed-model"
   | "stop-talk-session"
-  | "stop-wake-listener"
   | "refresh-runtime-state";
 
 export interface VoiceRecoveryAction {
@@ -376,7 +375,7 @@ export function buildVoiceRecoveryActions(
       id: "repair-runtime",
       title: runtimeMissing ? "Install or repair the managed runtime" : "Repair the managed runtime",
       description: runtimeMissing
-        ? "The local voice runtime is not ready yet. Install or repair it before trying transcription, talk mode, or wake."
+        ? "The local voice runtime is not ready yet. Install or repair it before trying transcription or Talk."
         : "The managed runtime is present but incomplete. Repair it so the binary, helper tools, and selected model return to a ready state.",
       tone: "critical",
     });
@@ -414,16 +413,6 @@ export function buildVoiceRecoveryActions(
       id: "stop-talk-session",
       title: "Stop the current talk session",
       description: `Talk Mode is still running on ${voiceStatus.talk.activeSessionId}. Stop it before starting a clean proof pass or retrying a failed talk run.`,
-      tone: "warning",
-    });
-  }
-
-  if (voiceStatus?.wake?.enabled) {
-    actions.push({
-      id: "stop-wake-listener",
-      title: "Disable the wake listener",
-      description:
-        "Wake is still enabled. Disable it so you can re-run a clean enable/disable cycle and verify operator control.",
       tone: "warning",
     });
   }
@@ -499,11 +488,6 @@ export function buildVoiceOperatorGuidance(
     blockingIssues.push(`Last runtime error: ${lastError}`);
   }
 
-  if (status.wake.enabled && runtime.readiness !== "ready") {
-    blockingIssues.push("Wake mode is enabled while the managed runtime is not ready.");
-    recommendedActions.push("Disable wake mode until the managed runtime reports ready.");
-  }
-
   if (status.talk.state === "running") {
     recommendedActions.push("Stop the current talk session before changing models or repairing the runtime.");
   }
@@ -512,11 +496,11 @@ export function buildVoiceOperatorGuidance(
     "Generate the voice proof-lane draft from System, then run the transcription, Talk and desktop app checks.",
   );
 
-  let postureSummary = `Voice runtime is ${runtime.readiness}, talk is ${status.talk.state}, and wake is ${status.wake.enabled ? status.wake.state : "disabled"}.`;
+  let postureSummary = `Voice runtime is ${runtime.readiness} and Talk is ${status.talk.state}.`;
   if (runtime.readiness === "ready" && runtime.selectedModelId) {
-    postureSummary = `Voice runtime is ready on ${runtime.selectedModelId}, talk is ${status.talk.state}, and wake is ${status.wake.enabled ? status.wake.state : "disabled"}.`;
+    postureSummary = `Voice runtime is ready on ${runtime.selectedModelId} and Talk is ${status.talk.state}.`;
   } else if (runtime.readiness !== "ready" || !runtime.selectedModelId) {
-    postureSummary = `Voice is still in recovery posture: runtime ${runtime.readiness}, model ${runtime.selectedModelId ?? "not selected"}, talk ${status.talk.state}, wake ${status.wake.enabled ? status.wake.state : "disabled"}.`;
+    postureSummary = `Voice is still in recovery posture: runtime ${runtime.readiness}, model ${runtime.selectedModelId ?? "not selected"}, Talk ${status.talk.state}.`;
   }
 
   return {

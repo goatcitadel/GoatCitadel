@@ -1,4 +1,5 @@
 import { isIPv6 } from "node:net";
+import { refuseRequestsToOwnPort } from "@goatcitadel/policy-engine";
 import type { FastifyInstance } from "fastify";
 
 function normalizeHost(value: string): string | undefined {
@@ -34,5 +35,16 @@ export function registerGatewayHostGuard(app: FastifyInstance, env = process.env
     if (!host || !accepted.has(host) || (match?.[2] && (+match[2] === 0 || +match[2] > 65535))) {
       return reply.code(421).send({ error: "Unrecognized Gateway host" });
     }
+  });
+}
+
+/** While this Gateway listens, no tool, browser page or redirect may call its own API back. */
+export function refuseRequestsToThisGateway(app: FastifyInstance) {
+  let release: Array<() => void> = [];
+  app.addHook("onListen", async () => {
+    release = app.addresses().map(({ port }) => refuseRequestsToOwnPort(port));
+  });
+  app.addHook("onClose", async () => {
+    for (const allow of release) allow();
   });
 }

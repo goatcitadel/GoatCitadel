@@ -4977,6 +4977,7 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
         listToolCatalog: () => createToolCatalog(["browser.search", "browser.navigate"]),
         createChatCompletion,
         invokeTool,
+        readReplyLimits: () => ({ maxMinutes: 30 }),
       });
 
       const result = await orchestrator.run({

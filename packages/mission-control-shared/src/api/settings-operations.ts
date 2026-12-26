@@ -66,6 +66,8 @@ export async function patchSettings(input: {
   toolApprovalMode?: "approve_all" | "approve_risky" | "bypass";
   /** `null` removes the limit. */
   dailyUsdLimit?: number | null;
+  /** Both limits together; `null` removes one. */
+  chatReplyLimits?: { maxMinutes: number | null; maxToolCalls: number | null };
   automaticBackgroundUsdCap?: number;
   budgetMode?: "saver" | "balanced" | "power";
   readAccessMode?: "roots_only" | "approval_required" | "full_disk";

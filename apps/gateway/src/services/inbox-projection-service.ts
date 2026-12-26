@@ -9,6 +9,7 @@ import type {
 } from "@goatcitadel/contracts";
 import {
   capabilitySkillReactivationSummary,
+  CITADEL_WARD_APPROVAL_KIND_PREFIX,
   DEVICE_ACCESS_APPROVAL_KIND,
   isInstallWideApproval,
 } from "@goatcitadel/contracts";
@@ -148,6 +149,19 @@ function deviceAccessApproval(
   return {
     title: "Allow new device access",
     summary: `${device} is asking to connect. Applies to every workspace.`,
+  };
+}
+
+/** A Citadel Ward's request reads as its own title, which names the action and never holds the request's values. */
+function citadelWardApproval(
+  kind: string,
+  preview: Record<string, unknown>,
+): { title?: string; summary: string } | undefined {
+  if (!kind.startsWith(CITADEL_WARD_APPROVAL_KIND_PREFIX)) return undefined;
+  const title = typeof preview.title === "string" ? preview.title.trim() : "";
+  return {
+    ...(title ? { title: bounded(title) } : {}),
+    summary: "A Citadel Ward asks you to approve this request first.",
   };
 }
 
@@ -333,9 +347,10 @@ export class InboxProjectionService {
         partial: Boolean(page.nextCursor),
         items: page.items.map((approval): OperatorInboxItem => {
           const plan = changePlanApproval(approval.kind, approval.payload, approval.preview);
-          const installWide =
+          const worded =
             skillLifecycleApproval(approval.kind, approval.preview) ??
-            deviceAccessApproval(approval.kind, approval.preview);
+            deviceAccessApproval(approval.kind, approval.preview) ??
+            citadelWardApproval(approval.kind, approval.preview);
           const target = approvalTargetSummary(approval.preview, approval.kind);
           return {
             id: `approval:${approval.approvalId}`,
@@ -343,10 +358,10 @@ export class InboxProjectionService {
             group: "needs_decision",
             title:
               plan?.title ??
-              installWide?.title ??
+              worded?.title ??
               `Review ${approvalKindWords(approval.linkage?.toolName ?? approval.kind)}`,
-            summary: plan?.summary ?? installWide?.summary ?? target.summary,
-            ...(!plan?.summary && !installWide?.summary && target.namesCommand
+            summary: plan?.summary ?? worded?.summary ?? target.summary,
+            ...(!plan?.summary && !worded?.summary && target.namesCommand
               ? { summaryNamesCommand: true as const }
               : {}),
             createdAt: approval.createdAt,

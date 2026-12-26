@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { startFakeOpenAiCompatibleServer, type FakeOpenAiServer } from "../test/fake-openai-server.js";
 import { createOpenAiCompatibleLlmService } from "../test/llm-fixtures.js";
+import { classifyChatTurnFailure } from "./chat-turn-agent-runner/failure-records.js";
 
 describe("LlmService fake OpenAI-compatible provider contracts", () => {
   let server: FakeOpenAiServer | undefined;
@@ -127,6 +128,22 @@ describe("LlmService fake OpenAI-compatible provider contracts", () => {
         messages: [{ role: "user", content: "hello" }],
       }),
     ).rejects.toThrow(/chat completion failed \(429 Too Many Requests\)/);
+  });
+
+  it.each(["plain", "streamed"])("tells Chat that a %s request is too long for llama.cpp", async (kind) => {
+    const message = "request (41234 tokens) exceeds the available context size (40960 tokens), try increasing it";
+    server = await startFakeOpenAiCompatibleServer(() => ({
+      status: 400,
+      body: { error: { code: 400, message, type: "exceed_context_size_error" } },
+    }));
+    const service = createOpenAiCompatibleLlmService(server.baseUrl);
+    const request = { providerId: "fake-openai", messages: [{ role: "user" as const, content: "hello" }] };
+
+    const answer = kind === "plain" ? service.chatCompletions(request) : service.chatCompletionsStream(request).next();
+    const error = await Promise.resolve(answer).catch((reason: unknown) => reason);
+
+    expect(classifyChatTurnFailure({ error, toolRuns: [] })).toBe("context_too_long");
+    expect(server.requests).toHaveLength(1);
   });
 
   it("ignores malformed stream frames while continuing valid provider chunks", async () => {

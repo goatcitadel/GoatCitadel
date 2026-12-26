@@ -1,3 +1,4 @@
+import type { ModelComparisonRun } from "@goatcitadel/contracts";
 import { vi, type Mock } from "vitest";
 
 /** One pack whose seven prompts cover every result a prompt can have, and the requests the page makes. */
@@ -150,8 +151,80 @@ export const api = Object.fromEntries(REQUESTS.map((name) => [name, vi.fn()])) a
   Mock
 >;
 
+/** Two models, three of the pack's prompts, every answer in, and nothing judged yet. */
+export function comparison(change: Partial<ModelComparisonRun> = {}): ModelComparisonRun {
+  const candidates = [
+    { candidateId: "cA", providerId: "anthropic", model: "claude-opus-5", blindLabel: "A" },
+    { candidateId: "cB", providerId: "openai", model: "gpt-5", blindLabel: "B" },
+  ];
+  const testIds = ["t0", "t1", "t3"];
+  return {
+    comparisonId: "cmp-1",
+    packId: "pack-1",
+    status: "completed",
+    title: "Blind model comparison for pack-1",
+    candidates,
+    testIds,
+    results: testIds.flatMap((testId) =>
+      candidates.map(({ candidateId, blindLabel }) => ({
+        resultId: `${testId}:${candidateId}`,
+        testId,
+        candidateId,
+        responseText: `${blindLabel} answers ${testId}.`,
+        latencyMs: blindLabel === "A" ? 6_000 : 4_000,
+        costUsd: blindLabel === "A" ? 0.02 : 0.01,
+      })),
+    ),
+    judgments: [],
+    createdAt: at,
+    updatedAt: at,
+    ...change,
+  };
+}
+/** The same comparison without the answers named, such as "t1:cB". */
+export const withoutAnswers = (run: ModelComparisonRun, ...missing: string[]): ModelComparisonRun => ({
+  ...run,
+  results: run.results.map((result) =>
+    missing.includes(result.resultId)
+      ? { resultId: result.resultId, testId: result.testId, candidateId: result.candidateId }
+      : result,
+  ),
+});
+export const judgment = (testId: string, winnerCandidateId?: string, qualityA?: 0 | 1 | 2 | 3 | 4) => ({
+  judgmentId: `judged-${testId}-${winnerCandidateId ?? "equal"}`,
+  testId,
+  winnerCandidateId,
+  scores: qualityA === undefined ? [] : [{ candidateId: "cA", quality: qualityA }],
+  createdAt: at,
+});
+
+const COMPARISON_REQUESTS = [
+  "cancelModelComparison",
+  "createModelComparison",
+  "deleteModelComparison",
+  "fetchModelComparison",
+  "judgeModelComparison",
+  "listModelComparisons",
+  "runModelComparison",
+] as const;
+export const comparisons = Object.fromEntries(COMPARISON_REQUESTS.map((name) => [name, vi.fn()])) as Record<
+  (typeof COMPARISON_REQUESTS)[number],
+  Mock
+>;
+
 export function resetApi() {
-  for (const request of Object.values(api)) request.mockReset();
+  for (const request of [...Object.values(api), ...Object.values(comparisons)]) request.mockReset();
+  comparisons.listModelComparisons.mockResolvedValue({ items: [] });
+  comparisons.createModelComparison.mockResolvedValue(comparison({ status: "queued" }));
+  comparisons.runModelComparison.mockResolvedValue(comparison({ status: "running" }));
+  comparisons.cancelModelComparison.mockResolvedValue(comparison({ status: "cancelled" }));
+  comparisons.fetchModelComparison.mockResolvedValue(comparison());
+  comparisons.deleteModelComparison.mockResolvedValue({ deleted: true });
+  comparisons.judgeModelComparison.mockImplementation(async (_id: string, input: { testId: string }) => ({
+    judgmentId: `judged-${input.testId}`,
+    createdAt: at,
+    ...input,
+  }));
   const saved = { packId: "pack-1", path: "logs/pack.md", exists: true, sizeBytes: 10 };
   const score = { weightedScore: 90, autoVerdict: "pass" };
   api.fetchPromptPacks.mockResolvedValue({ items: [PACK] });

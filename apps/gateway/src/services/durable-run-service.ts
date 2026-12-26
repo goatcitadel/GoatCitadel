@@ -50,6 +50,7 @@ import type { DurableWorkflowExecutorRegistry } from "./durable-execution-servic
 import {
   canStartDurableRun,
   describeDurableRunLane,
+  createChatTurnActivityCheck,
   resolveDurableWorkflowTimeoutMs,
   type DurableRunLaneFacts,
 } from "./durable-run-lanes.js";
@@ -5266,6 +5267,11 @@ export class DurableRunService {
           timeoutMs,
           run.runId,
           controller,
+          createChatTurnActivityCheck(
+            run,
+            (turnId) => this.ctx.storage.chatStreamEvents.getLatestSequence(turnId),
+            (error, failedReads) => this.reportUnreadTurnActivity(run.runId, error, failedReads),
+          ),
         ),
       );
     } catch (error) {
@@ -5467,25 +5473,48 @@ export class DurableRunService {
     );
   }
 
+  private reportUnreadTurnActivity(runId: string, error: unknown, failedReads: number): void {
+    try {
+      this.resolveLogger().warn(
+        { runId, failedReads, error: boundedRecoveryError(error) },
+        "chat turn activity could not be read",
+      );
+    } catch {
+      // Ignored on purpose: a hung turn still has to end when the log cannot be written.
+    }
+  }
+
   private executeWithTimeout<T>(
     execute: () => Promise<T>,
     timeoutMs: number,
     runId: string,
     controller: AbortController,
+    isStillActive?: () => Promise<boolean>,
   ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
+      let settled = false;
+      const expire = async () => {
+        if (await isStillActive?.()) {
+          if (!settled) timer = setTimeout(() => void expire(), timeoutMs);
+          return;
+        }
+        if (settled) return;
         const error = new DurableWorkflowTimeoutError(runId, timeoutMs);
         controller.abort(error);
         reject(error);
-      }, timeoutMs);
+      };
+      let timer = setTimeout(() => void expire(), timeoutMs);
+      const settle = () => {
+        settled = true;
+        clearTimeout(timer);
+      };
       execute().then(
         (value) => {
-          clearTimeout(timer);
+          settle();
           resolve(value);
         },
         (error) => {
-          clearTimeout(timer);
+          settle();
           reject(error);
         },
       );

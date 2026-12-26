@@ -435,18 +435,6 @@ vi.mock("./api-client.js", () => ({
       return this.forward("getImprovementReplayRun", ...args);
     }
 
-    public createReplayDraft(...args: unknown[]) {
-      return this.forward("createReplayDraft", ...args);
-    }
-
-    public executeReplayOverride(...args: unknown[]) {
-      return this.forward("executeReplayOverride", ...args);
-    }
-
-    public getReplayDiff(...args: unknown[]) {
-      return this.forward("getReplayDiff", ...args);
-    }
-
     public listSessions(...args: unknown[]) {
       return this.forward("listSessions", ...args);
     }
@@ -921,7 +909,7 @@ describe("tui main loop28 entry coverage", () => {
       "promptlab",
       "run-test",
       "improvement",
-      "draft",
+      "run",
       "sessions",
       "costs",
       "day",
@@ -930,21 +918,7 @@ describe("tui main loop28 entry coverage", () => {
       "system",
       "exit",
     ];
-    state.inputQueue = [
-      "",
-      "pack-1",
-      "test-1",
-      "session-1",
-      "",
-      "run-1",
-      '[{"field":"mode","value":"safe"}]',
-      "",
-      "",
-      "",
-      "Find browser skill",
-      "",
-      "",
-    ];
+    state.inputQueue = ["", "pack-1", "test-1", "session-1", "", "run-1", "", "", "", "Find browser skill", "", ""];
     state.loadResolvedProfile.mockResolvedValue({
       profileName: "ops",
       filePath: "profile.json",
@@ -966,12 +940,13 @@ describe("tui main loop28 entry coverage", () => {
     expect(state.client.runPromptPackTest).toHaveBeenCalledWith("pack-1", "test-1", {
       sessionId: "session-1",
     });
-    expect(state.client.createReplayDraft).toHaveBeenCalledWith("run-1", [
-      {
-        field: "mode",
-        value: "safe",
-      },
-    ]);
+    expect(state.client.getImprovementReplayRun).toHaveBeenCalledWith("run-1");
+    const { select } = await import("@inquirer/prompts");
+    const offered = vi
+      .mocked(select)
+      .mock.calls.flatMap(([options]) => (options.choices as Array<{ name?: string }>).map((choice) => choice.name));
+    expect(offered).toContain("Show replay run detail");
+    expect(offered.filter((name) => /replay (override|diff)/i.test(name ?? ""))).toEqual([]);
     expect(state.client.listSessions).toHaveBeenCalledWith(100);
     expect(state.client.listCosts).toHaveBeenCalledWith("day");
     expect(state.client.runCheaper).toHaveBeenCalledTimes(1);
@@ -1280,8 +1255,6 @@ describe("tui main loop28 entry coverage", () => {
       "report",
       "improvement",
       "run",
-      "improvement",
-      "diff",
       "integrations",
       "delete",
       "mesh",
@@ -1308,8 +1281,6 @@ describe("tui main loop28 entry coverage", () => {
       "5",
       "",
       "report-1",
-      "",
-      "run-1",
       "",
       "run-1",
       "",
@@ -1351,7 +1322,6 @@ describe("tui main loop28 entry coverage", () => {
     expect(state.client.runImprovementReplay).toHaveBeenCalledWith({ sampleSize: 5 });
     expect(state.client.getImprovementReport).toHaveBeenCalledWith("report-1");
     expect(state.client.getImprovementReplayRun).toHaveBeenCalledWith("run-1");
-    expect(state.client.getReplayDiff).toHaveBeenCalledWith("run-1");
     expect(state.client.deleteIntegrationConnection).toHaveBeenCalledWith("connection-1", "a".repeat(64));
     expect(state.client.meshReleaseLease).toHaveBeenCalledWith({
       leaseKey: "lease-1",
@@ -1877,7 +1847,15 @@ function createMockTuiClient() {
       connectionId: "connection-created",
       ...connection,
     })),
-    getIntegrationConnection: vi.fn(async () => ({ connectionId: "connection-1", revision: "a".repeat(64), label: "Discord Ops", status: "connected", enabled: true, config: {}, updatedAt: "2026-09-13T00:00:00.000Z" })),
+    getIntegrationConnection: vi.fn(async () => ({
+      connectionId: "connection-1",
+      revision: "a".repeat(64),
+      label: "Discord Ops",
+      status: "connected",
+      enabled: true,
+      config: {},
+      updatedAt: "2026-09-13T00:00:00.000Z",
+    })),
     updateIntegrationConnection: vi.fn(async () => ({ connectionId: "connection-1", status: "paused" })),
     deleteIntegrationConnection: vi.fn(async (connectionId: string) => ({ connectionId, deleted: true })),
     meshStatus: vi.fn(async () => ({ nodeId: "node-1", role: "leader", healthy: true })),
@@ -1981,17 +1959,6 @@ function createMockTuiClient() {
     runImprovementReplay: vi.fn(async () => ({ runId: "run-manual", status: "queued" })),
     getImprovementReport: vi.fn(async (reportId: string) => ({ reportId, status: "ready" })),
     getImprovementReplayRun: vi.fn(async (runId: string) => ({ runId, status: "completed" })),
-    createReplayDraft: vi.fn(async (runId: string, overrides: Array<Record<string, unknown>>) => ({
-      runId,
-      overrides,
-      draftId: "draft-1",
-    })),
-    executeReplayOverride: vi.fn(async (runId: string, overrides: Array<Record<string, unknown>>) => ({
-      runId,
-      overrides,
-      executed: true,
-    })),
-    getReplayDiff: vi.fn(async (runId: string) => ({ runId, diff: [] })),
     listSessions: vi.fn(async () => ({
       items: [
         {

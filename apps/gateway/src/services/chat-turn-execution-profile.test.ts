@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { buildCodingCheckpoint } from "./chat-sustained-coding-state.js";
 import {
   resolveChatNormalizationProfile,
   resolveSustainedLocalCodingProfile,
@@ -47,6 +48,18 @@ describe("chat turn execution profile", () => {
       const request = { content: "look up sushi etiquette", thinkingLevel };
       expect(resolveChatNormalizationProfile({ request })).toBe("live");
     }
+  });
+
+  it("takes a repeated request that ends with Chat's Continue message as the same coding work", () => {
+    const request = "Create Example.ps1, then run tests.ps1.";
+    const followUp = `${request}\n\nContinue from where you stopped.`;
+    const profile = (content: string) =>
+      resolveSustainedLocalCodingProfile({ content, providerId: "llamacpp", durableEnabled: true });
+    expect(profile("Continue from where you stopped.")).toBe("standard");
+    expect(profile(followUp)).toBe("sustained_local_coding");
+    const acceptance = (content: string) =>
+      buildCodingCheckpoint({ turnId: "turn", userMessageId: "user", request: content, webOff: false }).acceptance;
+    expect(acceptance(followUp)).toEqual(acceptance(request));
   });
 
   it("never gives a Plan first turn the sustained coding profile", () => {

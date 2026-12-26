@@ -294,6 +294,12 @@ export type ChangePlanRuntimeConfigurationOperation =
   /** `null` removes the limit. */
   | { readonly operation: "daily_spending_limit"; readonly limitUsd: number | null }
   | { readonly operation: "automatic_background_budget"; readonly limitUsd: number }
+  /** `null` removes that limit. */
+  | {
+      readonly operation: "chat_reply_limits";
+      readonly maxMinutes: number | null;
+      readonly maxToolCalls: number | null;
+    }
   | { readonly operation: "budget_mode"; readonly mode: "saver" | "balanced" | "power" }
   | { readonly operation: "deployment_profile"; readonly profile: "local_dev" | "trusted_local" | "remote_hardened" }
   | { readonly operation: "read_access_policy"; readonly mode: "roots_only" | "approval_required" | "full_disk" }
@@ -852,6 +858,11 @@ export function isProviderProfileCheckpoint(value: unknown): value is ProviderPr
   );
 }
 
+/** Whether a value can be saved as a Chat reply limit: any whole number of 1 or more, or `null` for none. */
+export function isChatReplyLimit(value: unknown): value is number | null {
+  return value === null || (Number.isSafeInteger(value) && Number(value) >= 1);
+}
+
 function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRuntimeConfigurationOperation {
   if (!isPlainObject(value) || typeof value.operation !== "string") return false;
   switch (value.operation) {
@@ -865,6 +876,12 @@ function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRun
         hasOnlyKeys(value, ["operation", "limitUsd"]) &&
         (value.limitUsd === null ||
           (typeof value.limitUsd === "number" && Number.isFinite(value.limitUsd) && value.limitUsd >= 0))
+      );
+    case "chat_reply_limits":
+      return (
+        hasOnlyKeys(value, ["operation", "maxMinutes", "maxToolCalls"]) &&
+        isChatReplyLimit(value.maxMinutes) &&
+        isChatReplyLimit(value.maxToolCalls)
       );
     case "automatic_background_budget":
       return (
