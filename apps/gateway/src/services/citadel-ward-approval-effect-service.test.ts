@@ -41,6 +41,8 @@ import {
   TempMigratedStorages,
   warmMigratedStorage,
 } from "./migrated-storage.test-support.js";
+import { fixedSealingKeys } from "./sealing-key.js";
+import { ProtectedKeyError } from "./protected-key-error.js";
 
 const storages = new TempMigratedStorages();
 beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
@@ -49,7 +51,13 @@ afterEach(() => storages.cleanup());
 const ACTIVEPIECES_WARD_ACTION = "integration.automation.activepieces.trigger_webhook";
 const CONNECTION_ID = "11111111-1111-1111-1111-111111111111";
 const TEST_KEY = randomBytes(32);
-const TEST_VAULT = createCitadelWardRequestVault(async () => TEST_KEY);
+const failingKeys = (error: Error) => {
+  const fail = async () => {
+    throw error;
+  };
+  return { forProtecting: fail, forOpening: fail, inspect: fail };
+};
+const TEST_VAULT = createCitadelWardRequestVault(fixedSealingKeys(TEST_KEY));
 
 function activepiecesConnection(overrides: Partial<IntegrationConnection> = {}): IntegrationConnection {
   return {
@@ -396,7 +404,7 @@ describe("citadel ward approval effects", () => {
     const a2a = fakeA2A();
     const storage = approvalStore(integration, outbound, plaintext);
     const rotated = buildCitadelWardApprovalEffectDeps({
-      requestVault: () => createCitadelWardRequestVault(async () => randomBytes(32)),
+      requestVault: () => createCitadelWardRequestVault(fixedSealingKeys(randomBytes(32))),
       storage,
       integrationHost: integrationHost as never,
       a2a: () => a2a,
@@ -821,9 +829,7 @@ describe("citadel ward approval effects", () => {
     const integrationHost = vi.fn();
     const unavailable = buildCitadelWardApprovalEffectDeps({
       requestVault: () =>
-        createCitadelWardRequestVault(async () => {
-          throw new Error("keychain locked");
-        }),
+        createCitadelWardRequestVault(failingKeys(new ProtectedKeyError("saved_requests", "unreadable", "entry"))),
       storage: approvalStore(approval),
       integrationHost: integrationHost as never,
       a2a: () => fakeA2A(),
@@ -835,7 +841,7 @@ describe("citadel ward approval effects", () => {
     expect(deferred.approvalEffects.completeEffect).not.toHaveBeenCalled();
 
     const keyless = buildCitadelWardApprovalEffectDeps({
-      requestVault: () => createCitadelWardRequestVault(async () => undefined),
+      requestVault: () => createCitadelWardRequestVault(fixedSealingKeys(undefined)),
       storage: approvalStore(approval),
       integrationHost: integrationHost as never,
       a2a: () => fakeA2A(),
@@ -849,6 +855,18 @@ describe("citadel ward approval effects", () => {
       expect.objectContaining({ result: { errorCode: "invalid_payload" } }),
     );
     expect(failed.deferForRetry).not.toHaveBeenCalled();
+
+    const missing = new ProtectedKeyError("saved_requests", "missing", "entry");
+    const lost = buildCitadelWardApprovalEffectDeps({
+      requestVault: () => createCitadelWardRequestVault(failingKeys(missing)),
+      storage: approvalStore(approval),
+      integrationHost: integrationHost as never,
+      a2a: () => fakeA2A(),
+    });
+    const refused = fakeSettlement();
+    await runCitadelWardApprovalEffect(claimedEffect(approval, "approve"), lost, refused);
+    expect(JSON.stringify(refused.approvalEffects.failEffect.mock.calls)).toContain(missing.message);
+    expect(refused.deferForRetry).not.toHaveBeenCalled();
     expect(integrationHost).not.toHaveBeenCalled();
   });
 

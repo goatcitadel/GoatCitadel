@@ -48,9 +48,9 @@ The Cockpit router owns path resolution. The launch registry anchors these statu
 | `/library/citadel` | `ship` | Draft a Citadel through guided setup and review its Blueprint. |
 | `/library/citadel-overview` | `ship` | Inspect Citadel identity, governance and current state. |
 | `/library/citadel-blueprint` | `ship` | Export a secret-free Blueprint or review an import. |
-| `/library/citadel-wards` | `ship` | Author and test deny-wins rules. Replay-dependent integration and outbound A2A actions remain blocked when approval is required. |
+| `/library/citadel-wards` | `ship` | Author and test deny-wins rules. Integration and outbound A2A actions that require approval ask first, and stay blocked where no key store can seal the request. |
 | `/library/citadel-council` | `ship` | Inspect Council seats and review changes to agent membership. |
-| `/library/citadel-vault` | `experimental` | Storing and revealing secrets are disabled while the production Vault key is held. Metadata and removal of existing records remain governed. |
+| `/library/citadel-vault` | `experimental` | Store, reveal and remove secrets sealed with a key in the operating system's key store. Unavailable where there is no usable key store, and refused when the key is missing or replaced. Metadata and removal of existing records remain governed. |
 | `/scripts` | `ship` | Review workspace-scoped recorded files and artifacts, open read-only previews or the original record, and manage inert retention labels. |
 | `/system` | `ship` | Inspect health and follow checks to their details. |
 | `/system/runtime` | `ship` | Inspect local models, integrations and measured performance. |
@@ -68,7 +68,7 @@ The Cockpit router owns path resolution. The launch registry anchors these statu
 | `/settings/general` | `ship` | Configure general and appearance defaults. |
 | `/settings/models` | `ship` | Configure providers, test connections and inspect model or local runtime options. |
 | `/settings/safety` | `ship` | Review approvals, trust policy and permission settings. |
-| `/settings/citadel` | `ship` | Manage Citadel and workspace settings with the same Vault hold as Library. |
+| `/settings/citadel` | `ship` | Manage Citadel and workspace settings with the same Vault limits as Library. |
 | `/settings/access` | `ship` | Inspect access and authentication settings. |
 | `/settings/advanced` | `ship` | Inspect and configure advanced runtime and lifecycle settings. |
 | `/settings/first-run` | `ship` | Step through first-run setup and open Chat for the first completed turn. |
@@ -93,14 +93,14 @@ The Classic route model and release registry own the compatibility table. [Class
 | `/library/communications` | `ship` | Inspect mail, agenda, contacts, and approval-gated drafts without storing raw credentials or sending without approval. |
 | `/library/files` | `ship` | Browse the shared installation file root across workspaces. |
 | `/library/artifacts` | `ship` | Reopen artifacts and expose linked run/source/decision provenance. |
-| `/library/prompt-packs` | `ship` | Author, export, benchmark, review prompt packs, and inspect model-comparison judgments. |
+| `/library/prompt-packs` | `ship` | Author, export, benchmark, review prompt packs, and compare models by judging their answers without the models' names. |
 | `/library/curator` | `experimental` | Skill-health proposals only; not release automation. |
 | `/library/citadel` | `ship` | Stage a Citadel with the Mason and review the drafted Blueprint before connecting accounts or opening Gates. |
 | `/library/citadel-overview` | `ship` | Inspect how the active workspace is governed as a Citadel — Charter, Chambers, and Gatehouse posture. |
 | `/library/citadel-wards` | `ship` | List, add, and test Gatehouse Wards (deny-wins) for the active Citadel. |
 | `/library/citadel-council` | `ship` | Inspect the agents seated in the Citadel by reference to the agents catalog. |
 | `/library/citadel-blueprint` | `ship` | Export the active Citadel as a secret-free Blueprint, or validate and import one. |
-| `/library/citadel-vault` | `experimental` | Storing and revealing secrets are disabled while the production Vault key is held. Metadata and removal of existing records remain governed. |
+| `/library/citadel-vault` | `experimental` | Store, reveal and remove secrets sealed with a key in the operating system's key store. Unavailable where there is no usable key store, and refused when the key is missing or replaced. Metadata and removal of existing records remain governed. |
 | `/ops/boards` | `ship` | Create, select, edit, archive, and restore trusted layouts composed from five compiled Ops summaries; each widget reloads its canonical source and the saved layout is never runtime authority. |
 | `/ops/activity` | `ship` | Inspect retained events and Ops attention signals. |
 | `/ops/sessions` | `ship` | Inspect session timelines, summaries, and operator evidence. |

@@ -185,15 +185,19 @@ export function canOfferChatToolRepeatGrant(
 /** A new device (a phone, say) asking to connect to this install. */
 export const DEVICE_ACCESS_APPROVAL_KIND = "auth.device_access";
 
+/** Every kind of approval a Citadel Ward asks for starts with this. */
+export const CITADEL_WARD_APPROVAL_KIND_PREFIX = "citadel_ward.";
+
 /**
  * An approval that belongs to the install, not to a workspace, so every workspace's Inbox lists it: one with no
- * linkage (a skill switch change), or a device access request whose linkage names no workspace. The approval
- * lifecycle links every device request to its wait run and request ids, so that linkage says nothing about scope.
- * Any other approval whose linkage names no workspace is not install-wide.
+ * linkage (a skill switch change), or a device access request or Citadel Ward request whose linkage names no
+ * workspace. The approval lifecycle links each of those to its wait run and request ids, so that linkage says nothing
+ * about scope. Any other approval whose linkage names no workspace is not install-wide.
  */
 export function isInstallWideApproval(approval: Pick<ApprovalRequest, "kind" | "linkage">): boolean {
   if (approval.linkage === undefined) return true;
-  return approval.kind === DEVICE_ACCESS_APPROVAL_KIND && !approval.linkage.workspaceId?.trim();
+  if (approval.linkage.workspaceId?.trim()) return false;
+  return approval.kind === DEVICE_ACCESS_APPROVAL_KIND || approval.kind.startsWith(CITADEL_WARD_APPROVAL_KIND_PREFIX);
 }
 
 export interface ApprovalCreateInput {

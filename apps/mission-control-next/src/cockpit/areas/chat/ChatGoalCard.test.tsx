@@ -207,7 +207,7 @@ it("keeps the form and says why when the Gateway refuses the goal", async () => 
       method: "POST",
       path: "/goal-runs",
       status: 409,
-      body: { error: "Work without you is switched off, so a goal can't run." },
+      body: { error: "Automatic work is paused, so a goal can't run. Turn it on in Settings › Safety." },
       bodyText: "",
     }),
   );
@@ -216,7 +216,7 @@ it("keeps the form and says why when the Gateway refuses the goal", async () => 
   await type("Goal", "Tidy the notes");
   await click("Start");
   expect(host.querySelector("[role=alert]")?.textContent).toBe(
-    "Work without you is switched off, so a goal can't run.",
+    "Automatic work is paused, so a goal can't run. Turn it on in Settings › Safety.",
   );
   expect(host.querySelector("textarea")?.value).toBe("Tidy the notes");
 });

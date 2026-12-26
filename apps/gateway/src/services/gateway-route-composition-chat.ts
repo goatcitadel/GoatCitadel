@@ -1,7 +1,7 @@
 import { composeBackgroundHelperRoutes } from "./chat-background-helpers-service.js";
 import { composePlanLimitRetryRoutes } from "./chat-plan-limit-retry-service.js";
 import { composeChatArtifactRenderDependencies } from "./gateway-route-composition-artifact-renders.js";
-import { composeContextUsageRoutes } from "./chat-context-usage-service.js";
+import { composeCompactionRecoveryRoutes, composeContextUsageRoutes } from "./chat-context-usage-service.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { ChatAssistantSupportRouteService } from "./chat-assistant-support-route-service.js";
 import { createFollowThroughForGateway } from "./follow-through-composition.js";
@@ -86,7 +86,7 @@ export function composeChatRouteDependencies(
   | "chatSupport"
   | "chatTools"
 > {
-  const { storage, config } = gateway;
+  const { storage, config, chatCompactionBreakerActionService, chatSessionStatusService } = gateway;
   const agents = createAgentsRoutePort({
     storage,
     normalizeWorkspaceId: (workspaceId) => gateway.normalizeWorkspaceId(workspaceId),
@@ -347,12 +347,12 @@ export function composeChatRouteDependencies(
       });
     },
     getChatSessionBinding: (sessionId) => chatSessionService.getChatSessionBinding(ChatSessionDependencies, sessionId),
-    ...composeContextUsageRoutes(gateway.chatSessionStatusService),
+    ...composeContextUsageRoutes(chatSessionStatusService, chatCompactionBreakerActionService),
     getChatSessionStatus: async (sessionId) => {
       if (!(await gateway.isFeatureEnabled("chatSessionStatusV1Enabled"))) {
         throw new NotFoundError({ entity: "Chat session status", id: sessionId });
       }
-      return gateway.chatSessionStatusService.getOperatorStatus(sessionId);
+      return chatSessionStatusService.getOperatorStatus(sessionId);
     },
     getChatSessionWorkbench: (sessionId, options) =>
       chatWorkbenchService.getChatSessionWorkbench(ChatWorkbenchDependencies, sessionId, options),
@@ -756,7 +756,10 @@ export function composeChatRouteDependencies(
     agents,
     chatArtifactRenders,
     chatAttachments,
-    chatCompactionBreakerActions: gateway.chatCompactionBreakerActionService,
+    chatCompactionBreakerActions: composeCompactionRecoveryRoutes(
+      chatSessionStatusService,
+      chatCompactionBreakerActionService,
+    ),
     chatDelegate,
     chatMessages,
     // HX-411 controller-protocol owner. Sourced from the same storage-keyed

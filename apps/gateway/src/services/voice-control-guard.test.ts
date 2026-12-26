@@ -5,7 +5,6 @@ import { buildVoiceControlStartFailure } from "./voice-control-guard.js";
 function createVoiceStatus(overrides?: {
   stt?: Partial<VoiceStatus["stt"]>;
   talk?: Partial<VoiceStatus["talk"]>;
-  wake?: Partial<VoiceStatus["wake"]>;
 }): VoiceStatus {
   return {
     stt: {
@@ -24,9 +23,8 @@ function createVoiceStatus(overrides?: {
     wake: {
       enabled: false,
       state: "stopped",
-      model: "openwakeword",
+      model: "none",
       updatedAt: "2026-03-31T18:20:00.000Z",
-      ...overrides?.wake,
     },
   };
 }
@@ -48,7 +46,6 @@ function createVoiceRuntime(overrides?: Partial<VoiceRuntimeStatus>): VoiceRunti
 describe("buildVoiceControlStartFailure", () => {
   it("blocks talk start when the managed runtime is not ready", () => {
     const failure = buildVoiceControlStartFailure({
-      action: "talk",
       now: "2026-03-31T18:25:00.000Z",
       runtime: createVoiceRuntime({
         readiness: "missing",
@@ -74,9 +71,8 @@ describe("buildVoiceControlStartFailure", () => {
     );
   });
 
-  it("blocks wake start when no managed model is selected", () => {
+  it("blocks talk start when no managed model is selected", () => {
     const failure = buildVoiceControlStartFailure({
-      action: "wake",
       now: "2026-03-31T18:25:00.000Z",
       runtime: createVoiceRuntime({
         selectedModelId: undefined,
@@ -86,18 +82,14 @@ describe("buildVoiceControlStartFailure", () => {
 
     expect(failure).toEqual(
       expect.objectContaining({
-        message: "Cannot start Wake listener until a managed voice model is selected.",
-        wake: expect.objectContaining({
-          enabled: false,
-          state: "error",
-        }),
+        message: "Cannot start Talk Mode until a managed voice model is selected.",
+        talk: expect.objectContaining({ state: "error" }),
       }),
     );
   });
 
   it("keeps an already-running talk session visible when a duplicate start is attempted", () => {
     const failure = buildVoiceControlStartFailure({
-      action: "talk",
       now: "2026-03-31T18:25:00.000Z",
       runtime: createVoiceRuntime(),
       status: createVoiceStatus({
@@ -123,7 +115,6 @@ describe("buildVoiceControlStartFailure", () => {
   it("returns undefined when the control start is allowed", () => {
     expect(
       buildVoiceControlStartFailure({
-        action: "wake",
         now: "2026-03-31T18:25:00.000Z",
         runtime: createVoiceRuntime(),
         status: createVoiceStatus(),

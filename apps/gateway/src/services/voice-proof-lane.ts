@@ -100,7 +100,7 @@ function buildVoiceProofLaneMarkdown(
 ): string {
   return [
     ...formatProofLaneMarkdownHeader({
-      title: "Voice Wake And Talk Proof Bundle Draft",
+      title: "Talk Proof Bundle Draft",
       generatedAt,
       deploymentProfile: report.deploymentProfile,
       authMode: report.authMode,
@@ -111,7 +111,6 @@ function buildVoiceProofLaneMarkdown(
     `- Runtime readiness: ${report.voice.runtimeReadiness}`,
     `- Selected model: ${report.voice.selectedModelId ?? "none"}`,
     `- Talk state: ${report.voice.talkState}`,
-    `- Wake state: ${report.voice.wakeEnabled ? report.voice.wakeState : "disabled"}`,
     `- Last error: ${report.voice.lastError ?? "none"}`,
     "",
     "## Recovery Actions",

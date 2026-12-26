@@ -1,5 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
+import { ProtectedKeyError } from "../services/protected-key-error.js";
+import { sendRouteError } from "./_error-handler.js";
 import { withRouteAccess } from "./route-access.js";
 
 const exportBodySchema = z.object({
@@ -26,6 +28,9 @@ export const complianceRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       return reply.send(await compliance.buildComplianceBundle(parsed.data));
     } catch (error) {
+      if (error instanceof ProtectedKeyError) {
+        return sendRouteError(reply, error, request.log);
+      }
       const httpStatus = readHttpStatus(error);
       if (httpStatus) {
         return reply.code(httpStatus).send({ error: errorMessage(error) });

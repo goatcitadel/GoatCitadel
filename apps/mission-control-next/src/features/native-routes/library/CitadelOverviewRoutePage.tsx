@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Archive, Castle, Hammer, Lock, RotateCcw, Save, Shield, Sparkles } from "lucide-react";
+import { Archive, Castle, Hammer, RotateCcw, Save, Shield, Sparkles } from "lucide-react";
 import { NativeCard, NativeDisclosureCard, NativeGrid, NativeList, NativePageFrame } from "../NativeRoutePageLayout";
 import { CitadelBriefPanel } from "./CitadelBriefPanel";
 import { EmptyState, NativeButton, NoticeBanner } from "../primitives";
@@ -89,7 +89,7 @@ export function CitadelOverviewRoutePage({
           <NativeDisclosureCard
             id="citadel-defaults"
             title="Default Citadels"
-            subtitle="Personal and Company are the two default starting points; both stay approval-governed until you connect Gates."
+            subtitle="Personal and Company are the two default starting points."
             className="mc-next-citadel-default-card"
             stats={[
               { label: "Defaults", value: templateState.error ? "Unavailable" : String(defaultTemplates.length) },
@@ -283,7 +283,7 @@ export function CitadelOverviewRoutePage({
             {view === "chambers" ? (
               <NativeCard
                 title="Chambers"
-                subtitle="Areas of work, each with its own sensitivity. Sealed Chambers stay restricted."
+                subtitle="Areas of work, each with a saved sensitivity."
                 stats={[
                   { label: "Chambers", value: String(gatehouse?.chamberCount ?? citadel?.chambers.length ?? 0) },
                   { label: "Sealed", value: String(gatehouse?.sealedChamberCount ?? 0) },
@@ -303,7 +303,7 @@ export function CitadelOverviewRoutePage({
             {gatehouse && view === "gatehouse" ? (
               <NativeCard
                 title="Gatehouse"
-                subtitle="The default posture every Chamber inherits until a Ward overrides it."
+                subtitle="Settings saved with this Citadel. Only its Wards restrict what runs."
                 stats={[
                   { label: "Wards", value: String(gatehouse.wardCount) },
                   { label: "Sealed", value: String(gatehouse.sealedChamberCount) },
@@ -371,8 +371,8 @@ export function CitadelOverviewRoutePage({
       {state.staged ? (
         <p className="mc-next-citadel-footnote">
           <Shield size={12} aria-hidden="true" />
-          Wards and Gates are evaluated deny-wins. <Lock size={12} aria-hidden="true" /> Sealed Chambers never widen
-          access.
+          Wards are evaluated deny-wins. The other settings here are saved with this Citadel and don&apos;t restrict
+          anything yet.
         </p>
       ) : null}
       {leave.dialog}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { CitadelVaultSnapshot } from "@goatcitadel/contracts";
+import type { CitadelVaultSnapshot, ProtectedKeyProblem } from "@goatcitadel/contracts";
 import { getCitadelVaultSnapshot } from "@goatcitadel/mission-control-shared/api/client";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { withFreshReads } from "@goatcitadel/mission-control-shared/api/fresh-reads";
@@ -9,6 +9,7 @@ import {
   vaultMutationMatches,
   hasVaultSnapshot,
   isVaultPrewriteRejection,
+  vaultKeyProblem,
   type VaultChange,
 } from "./citadel-vault-binding";
 import { vaultAttempt, vaultLocked, setVaultAttempt, subscribeVaultAttempts } from "./citadel-vault-state";
@@ -181,7 +182,7 @@ export function useCitadelVaultReview(citadelId: string) {
           setVaultAttempt(key, { phase: "idle" });
           if (current()) {
             const conflict = dispatched && isApiRequestError(error) && error.status === 409;
-            setState((previous) => ({ ...previous, error: describeVaultError(error), reviewRequired: conflict }));
+            setState((previous) => ({ ...previous, error: describeVaultChangeError(error), reviewRequired: conflict }));
             if (conflict) await reload();
           }
         } else
@@ -199,7 +200,7 @@ export function useCitadelVaultReview(citadelId: string) {
   );
   return {
     snapshot,
-    cryptoHeld: snapshot?.keys.cryptoAvailability === "release_hold",
+    cryptoUnavailable: snapshot?.keys.cryptoAvailability === "unavailable",
     loading: state.loading,
     error: attempt.phase === "uncertain" ? (attempt.message ?? null) : state.error,
     reviewRequired: state.reviewRequired,
@@ -218,8 +219,29 @@ export function useCitadelVaultReview(citadelId: string) {
   };
 }
 
-/** Never surface upstream error text that could contain submitted credential bytes. */
+const VAULT_KEY_PROBLEMS: Readonly<Record<ProtectedKeyProblem, string>> = {
+  missing:
+    "The key for this Vault is missing from this computer's key store, so its saved secrets can't be opened and no new ones can be stored. Restore the key from a backup of the key store. If you can't, delete the saved secrets, and the next one you store gets a new key.",
+  changed:
+    "The key in this computer's key store is not the one that sealed some of these secrets, so they can't be opened and no new ones can be stored. Put the original key back, or delete the secrets that can't be opened.",
+  damaged:
+    "The key for this Vault is damaged in this computer's key store, so its saved secrets can't be opened and no new ones can be stored. Restore the key from a backup of the key store. If you can't, delete the saved secrets, then remove the damaged key store entry.",
+  unreadable:
+    "This computer's key store couldn't be read, so Vault secrets can't be stored or opened right now. Nothing was changed. Unlock the key store, then try again.",
+  not_saved:
+    "A new Vault key couldn't be confirmed in this computer's key store, so the secret was not stored. Try again.",
+};
+
+/** A refused change also needs a fresh read of the Vault before the next one. */
+function describeVaultChangeError(error: unknown): string {
+  const text = describeVaultError(error);
+  return vaultKeyProblem(error) ? `${text} Refresh the Vault metadata before the next change.` : text;
+}
+
+/** Fixed copy only: never surface upstream error text that could contain submitted credential bytes. */
 export function describeVaultError(error: unknown): string {
+  const problem = vaultKeyProblem(error);
+  if (problem) return VAULT_KEY_PROBLEMS[problem];
   return isApiRequestError(error) && error.status === 503
     ? "Vault unavailable. Refresh its metadata to check the current state."
     : "The Vault request could not be confirmed. Refresh its metadata to inspect the current state.";

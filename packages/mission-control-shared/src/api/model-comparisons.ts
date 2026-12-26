@@ -17,10 +17,18 @@ export async function fetchModelComparison(comparisonId: string): Promise<ModelC
   return request<ModelComparisonRun>(`/api/v1/model-comparisons/${encodeURIComponent(comparisonId)}`);
 }
 
-export async function listModelComparisons(limit = 50): Promise<{ items: ModelComparisonRun[] }> {
+/** Every pack's comparisons, or one pack's. One pack's say which answers are there, without their text. */
+export async function listModelComparisons(limit = 50, packId?: string): Promise<{ items: ModelComparisonRun[] }> {
+  const pack = packId ? `&packId=${encodeURIComponent(packId)}` : "";
   return request<{ items: ModelComparisonRun[] }>(
-    `/api/v1/model-comparisons?limit=${Math.max(1, Math.min(limit, 200))}`,
+    `/api/v1/model-comparisons?limit=${Math.max(1, Math.min(limit, 200))}${pack}`,
   );
+}
+
+export async function deleteModelComparison(comparisonId: string): Promise<{ deleted: true }> {
+  return request<{ deleted: true }>(`/api/v1/model-comparisons/${encodeURIComponent(comparisonId)}`, {
+    method: "DELETE",
+  });
 }
 
 export async function judgeModelComparison(

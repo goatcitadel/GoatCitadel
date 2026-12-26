@@ -121,9 +121,6 @@ export function useChatComposerPaletteActions({
               "warning",
             );
             break;
-          case "explore_workspace":
-            pushLocalNotice("Explore workspace delegation is temporarily unavailable.", "warning");
-            break;
           case "open_template_form": {
             await openRunVariableForm({
               title: item.command,

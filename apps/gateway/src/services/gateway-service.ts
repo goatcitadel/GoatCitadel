@@ -2076,6 +2076,7 @@ export class GatewayService {
       revalidateRequesterTool: (profile, canonicalName) => this.revalidateNativeMcpChatTool(profile, canonicalName),
       revalidateMeshTool: (profile, canonicalName) => this.revalidateMeshChatTool(profile, canonicalName),
       dailySpending: this.dailySpending,
+      readReplyLimits: () => this.config.assistant.budgets?.chatReplyLimits,
       createChatCompletion: async (request, attribution) => await this.createChatCompletion(request, attribution),
       createChatCompletionStream: async (request, attribution) =>
         await this.createChatCompletionStream(request, attribution),

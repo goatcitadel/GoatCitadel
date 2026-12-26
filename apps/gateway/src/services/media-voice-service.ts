@@ -61,7 +61,6 @@ export { VoiceTalkStopRefusedError };
 // ---------------------------------------------------------------------------
 
 const VOICE_STATUS_SETTING_KEY = "voice_status_v1";
-const VOICE_WAKE_STATUS_SETTING_KEY = "voice_wake_status_v1";
 const VOICE_REALTIME_STATUS_SETTING_KEY = "voice_realtime_status_v1";
 const OPENAI_REALTIME_MISSING_KEY_MESSAGE =
   "No OpenAI API key: add one under Settings › Providers › OpenAI, or set OPENAI_API_KEY.";
@@ -151,6 +150,10 @@ function safeJsonParse<T>(raw: string, fallback: T): T {
   } catch {
     return fallback;
   }
+}
+
+function noVoiceWake(updatedAt: string): VoiceStatus["wake"] {
+  return { enabled: false, state: "stopped", model: "none", updatedAt };
 }
 
 function throwIfAborted(signal: AbortSignal | undefined, message: string): void {
@@ -772,13 +775,7 @@ export class MediaVoiceService {
       modelId: runtime.selectedModelId,
       updatedAt: now,
     };
-    const wake = (await this.deps.storage.systemSettings.get<VoiceStatus["wake"]>(VOICE_WAKE_STATUS_SETTING_KEY))
-      ?.value ?? {
-      enabled: false,
-      state: "stopped",
-      model: "openwakeword",
-      updatedAt: now,
-    };
+    const wake = noVoiceWake(now);
     const talkRecord = (
       await this.deps.storage.systemSettings.get<{
         activeSessionId?: string;
@@ -888,16 +885,13 @@ export class MediaVoiceService {
       this.getVoiceStatus(),
     ]);
     const failure = buildVoiceControlStartFailure({
-      action: "talk",
       now,
       runtime,
       status: voiceStatus,
     });
     if (failure) {
       await this.deps.storage.systemSettings.set(VOICE_STATUS_SETTING_KEY, failure.stt);
-      if (failure.talk) {
-        await this.deps.storage.systemSettings.set("voice_talk_status_v1", failure.talk);
-      }
+      await this.deps.storage.systemSettings.set("voice_talk_status_v1", failure.talk);
       throw new Error(failure.message);
     }
     // Loading takes a few seconds, so it starts now rather than at the first reply. Talk works without it.
@@ -1258,59 +1252,13 @@ export class MediaVoiceService {
 
   // ── Wake word ───────────────────────────────────────────────────────────
 
+  /** 1.0 has no wake word, and nothing listens for one; older versions could save a "running" status here. */
   public async startVoiceWake(): Promise<VoiceStatus["wake"]> {
-    const now = new Date().toISOString();
-    const [runtime, voiceStatus] = await Promise.all([
-      getManagedVoiceRuntimeStatus(this.deps.storage.systemSettings),
-      this.getVoiceStatus(),
-    ]);
-    const failure = buildVoiceControlStartFailure({
-      action: "wake",
-      now,
-      runtime,
-      status: voiceStatus,
-    });
-    if (failure) {
-      await this.deps.storage.systemSettings.set(VOICE_STATUS_SETTING_KEY, failure.stt);
-      if (failure.wake) {
-        await this.deps.storage.systemSettings.set(VOICE_WAKE_STATUS_SETTING_KEY, failure.wake);
-      }
-      throw new Error(failure.message);
-    }
-    const status: VoiceStatus["wake"] = {
-      enabled: true,
-      state: "running",
-      model: "openwakeword",
-      updatedAt: now,
-    };
-    await this.deps.storage.systemSettings.set(VOICE_WAKE_STATUS_SETTING_KEY, status);
-    await this.deps.storage.systemSettings.set(VOICE_STATUS_SETTING_KEY, {
-      ...voiceStatus.stt,
-      state: "stopped",
-      provider: runtime.provider,
-      modelId: runtime.selectedModelId,
-      runtimeReady: runtime.readiness === "ready",
-      lastError: undefined,
-      updatedAt: now,
-    });
-    await this.deps.publishRealtime("system", "voice", {
-      type: "voice_wake_started",
-    });
-    return status;
+    throw new Error("GoatCitadel has no wake word. Start Talk from Chat instead.");
   }
 
   public async stopVoiceWake(): Promise<VoiceStatus["wake"]> {
-    const status: VoiceStatus["wake"] = {
-      enabled: false,
-      state: "stopped",
-      model: "openwakeword",
-      updatedAt: new Date().toISOString(),
-    };
-    await this.deps.storage.systemSettings.set(VOICE_WAKE_STATUS_SETTING_KEY, status);
-    await this.deps.publishRealtime("system", "voice", {
-      type: "voice_wake_stopped",
-    });
-    return status;
+    return noVoiceWake(new Date().toISOString());
   }
 
   // ── Google Meet realtime voice ──────────────────────────────────────────

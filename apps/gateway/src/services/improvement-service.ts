@@ -3678,53 +3678,12 @@ export class ImprovementService {
     };
   }
 
-  async executeReplayOverride(
-    sourceRunId: string,
-    overrides: ReplayOverrideStep[] = [],
-    links?: { capabilityGapEventId?: string; repairCandidateId?: string },
-  ): Promise<ReplayOverrideDraft> {
+  /** Nothing re-runs a source run with changed inputs, so this refuses rather than record an empty comparison. */
+  async executeReplayOverride(sourceRunId: string, overrides: ReplayOverrideStep[] = []): Promise<ReplayOverrideDraft> {
     await this.ctx.requireFeatureEnabled("replayOverridesV1Enabled");
-    const draft = await this.createReplayOverrideDraft(sourceRunId, overrides, links);
-    await this.ctx.storage.db
-      .prepare(
-        `
-      UPDATE replay_override_runs
-      SET status = 'running'
-      WHERE replay_run_id = @replayRunId
-    `,
-      )
-      .run({
-        replayRunId: draft.replayRunId,
-      });
-
-    const summary = this.computeReplayDiffSummary(sourceRunId, draft.replayRunId, draft.overrides);
-    const finishedAt = new Date().toISOString();
-    await this.ctx.storage.db
-      .prepare(
-        `
-      UPDATE replay_override_runs
-      SET status = 'completed',
-          diff_json = @diffJson,
-          finished_at = @finishedAt
-      WHERE replay_run_id = @replayRunId
-    `,
-      )
-      .run({
-        replayRunId: draft.replayRunId,
-        diffJson: JSON.stringify(summary),
-        finishedAt,
-      });
-    await this.ctx.publishRealtime("system", "improvement", {
-      type: "replay_override_completed",
-      replayRunId: draft.replayRunId,
-      sourceRunId,
-    });
-    return {
-      ...draft,
-      status: "completed",
-      updatedAt: finishedAt,
-      finishedAt,
-    };
+    throw new Error(
+      `Replaying a run with changed inputs is not available. Run ${sourceRunId} was not replayed and ${overrides.length} changed step(s) were not saved.`,
+    );
   }
 
   async getReplayDiffSummary(replayRunId: string): Promise<ReplayDiffSummary> {
@@ -3750,7 +3709,10 @@ export class ImprovementService {
     if (!row) {
       throw new Error(`Replay override run not found: ${replayRunId}`);
     }
-    const parsed = safeJsonParse<Record<string, unknown>>(row.diff_json ?? "", {});
+    if (!row.diff_json) {
+      throw new Error(`Replay override run ${replayRunId} has no result; it was never replayed.`);
+    }
+    const parsed = safeJsonParse<Record<string, unknown>>(row.diff_json, {});
     return {
       replayRunId: row.replay_run_id,
       sourceRunId: row.source_run_id,
@@ -3798,23 +3760,6 @@ export class ImprovementService {
         createdAt: now,
       });
     }
-  }
-
-  private computeReplayDiffSummary(
-    sourceRunId: string,
-    replayRunId: string,
-    overrides: ReplayOverrideStep[],
-  ): ReplayDiffSummary["summary"] {
-    void sourceRunId;
-    void replayRunId;
-    return {
-      latencyDeltaMs: 0,
-      inputTokensDelta: 0,
-      outputTokensDelta: 0,
-      cachedInputTokensDelta: 0,
-      costUsdDelta: Number(overrides.length) * 0,
-      errorChanged: false,
-    };
   }
 
   private async upsertRepairCandidate(input: {

@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CitadelRecord, CronJobRecord, CronRunRecord, DurableRunStatus } from "@goatcitadel/contracts";
+import type {
+  CitadelRecord,
+  CronJobRecord,
+  CronReviewItem,
+  CronRunRecord,
+  DurableRunStatus,
+} from "@goatcitadel/contracts";
 import { NotFoundError, PolicyViolationError, ValidationError } from "@goatcitadel/contracts";
 import type { Storage } from "@goatcitadel/storage";
 import {
@@ -34,210 +40,21 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-interface CronReviewRow {
-  item_id: string;
-  job_id: string;
-  run_id: string;
-  severity: "low" | "medium" | "high" | "critical";
-  status: "open" | "resolved" | "retrying" | "ignored";
-  summary_json: string;
-  diff_json: string | null;
-  created_at: string;
-  updated_at: string;
-  resolved_at: string | null;
-}
-
+/** The review queue's rows. `cron-review-queue.test.ts` covers the queue itself, on real storage. */
 class FakeDb {
-  public review = new Map<string, CronReviewRow>();
-  public diffs = new Map<
-    string,
-    {
-      diff_id: string;
-      run_id: string;
-      previous_run_id: string | null;
-      previousRunId: string | null;
-      diff_json: string;
-      created_at: string;
-    }
-  >();
-  public failDiffInsert = false;
-  public dropUpdatedReviewSelect = false;
-  private snapshot: {
-    review: Map<string, CronReviewRow>;
-    diffs: Map<
-      string,
-      {
-        diff_id: string;
-        run_id: string;
-        previous_run_id: string | null;
-        previousRunId: string | null;
-        diff_json: string;
-        created_at: string;
-      }
-    >;
-  } | null = null;
+  public review = new Map<string, CronReviewItem>();
 
-  public exec(sql: string): void {
-    // "BEGIN IMMEDIATE" is sqlite-only and breaks on the Postgres driver
-    // (syntax error at or near "IMMEDIATE"); raw COMMIT/ROLLBACK would bypass
-    // the sync client's transaction bookkeeping. Reject them so any regression
-    // back to raw transaction-control exec fails here the way it does live.
-    const leadingKeyword =
-      sql
-        .trim()
-        .split(/[\s;(]+/, 1)[0]
-        ?.toUpperCase() ?? "";
-    if (["BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "END"].includes(leadingKeyword)) {
-      throw new Error(
-        `raw transaction-control exec is dialect-unsafe; use storage.runImmediateTransaction (got: ${sql.trim()})`,
-      );
-    }
+  public list(limit: number): CronReviewItem[] {
+    return [...this.review.values()].slice(0, limit);
   }
 
-  public async runImmediateTransaction<T>(callback: () => T | Promise<T>): Promise<T> {
-    const snapshot = {
-      review: new Map([...this.review.entries()].map(([id, row]) => [id, { ...row }])),
-      diffs: new Map(this.diffs),
-    };
-    this.snapshot = snapshot;
-    try {
-      const result = await callback();
-      this.snapshot = null;
-      return result;
-    } catch (error) {
-      this.review = new Map(snapshot.review);
-      this.diffs = new Map(snapshot.diffs);
-      this.snapshot = null;
-      throw error;
-    }
+  public listUnsettled(): CronReviewItem[] {
+    return this.list(Infinity).filter((item) => item.status === "open" || item.status === "retrying");
   }
 
-  public prepare(sql: string): {
-    get: (arg?: unknown) => unknown;
-    run: (arg?: unknown) => unknown;
-    all: (arg?: unknown) => unknown[];
-  } {
-    if (sql.includes("FROM cron_review_items") && sql.includes("ORDER BY updated_at DESC")) {
-      return {
-        get: () => undefined,
-        run: () => undefined,
-        all: (limit?: unknown) => {
-          const safeLimit = typeof limit === "number" ? limit : 200;
-          return [...this.review.values()]
-            .sort((left, right) => right.updated_at.localeCompare(left.updated_at))
-            .slice(0, safeLimit);
-        },
-      };
-    }
-
-    if (sql.includes("FROM cron_review_items") && sql.includes("WHERE item_id = ?")) {
-      return {
-        get: (itemId?: unknown) =>
-          typeof itemId === "string" && !(this.dropUpdatedReviewSelect && this.snapshot)
-            ? this.review.get(itemId)
-            : undefined,
-        run: () => undefined,
-        all: () => [],
-      };
-    }
-
-    if (sql.includes("UPDATE cron_review_items")) {
-      return {
-        get: () => undefined,
-        run: (params?: unknown) => {
-          const payload = params as { itemId: string; runId: string; updatedAt: string };
-          const current = this.review.get(payload.itemId);
-          if (!current) {
-            return undefined;
-          }
-          this.review.set(payload.itemId, {
-            ...current,
-            status: "retrying",
-            run_id: payload.runId,
-            updated_at: payload.updatedAt,
-            resolved_at: null,
-          });
-          return undefined;
-        },
-        all: () => [],
-      };
-    }
-
-    if (sql.includes("INSERT INTO cron_run_diffs")) {
-      return {
-        get: () => undefined,
-        run: (params?: unknown) => {
-          if (this.failDiffInsert) {
-            throw new Error("cron_run_diffs unavailable");
-          }
-          const payload = params as {
-            diffId: string;
-            runId: string;
-            previousRunId: string | null;
-            diffJson: string;
-            createdAt: string;
-          };
-          this.diffs.set(payload.runId, {
-            diff_id: payload.diffId,
-            run_id: payload.runId,
-            previous_run_id: payload.previousRunId,
-            previousRunId: payload.previousRunId,
-            diff_json: payload.diffJson,
-            created_at: payload.createdAt,
-          });
-          return undefined;
-        },
-        all: () => [],
-      };
-    }
-
-    if (sql.includes("FROM cron_run_diffs") && sql.includes("WHERE run_id = ?")) {
-      return {
-        get: (runId?: unknown) => (typeof runId === "string" ? this.diffs.get(runId) : undefined),
-        run: () => undefined,
-        all: () => [],
-      };
-    }
-
-    if (sql.includes("INSERT INTO cron_review_items")) {
-      return {
-        get: () => undefined,
-        run: (params?: unknown) => {
-          const payload = params as {
-            itemId: string;
-            jobId: string;
-            runId: string;
-            severity: CronReviewRow["severity"];
-            status: CronReviewRow["status"];
-            summaryJson: string;
-            diffJson: string | null;
-            createdAt: string;
-            updatedAt: string;
-            resolvedAt: string | null;
-          };
-          this.review.set(payload.itemId, {
-            item_id: payload.itemId,
-            job_id: payload.jobId,
-            run_id: payload.runId,
-            severity: payload.severity,
-            status: payload.status,
-            summary_json: payload.summaryJson,
-            diff_json: payload.diffJson,
-            created_at: payload.createdAt,
-            updated_at: payload.updatedAt,
-            resolved_at: payload.resolvedAt,
-          });
-          return undefined;
-        },
-        all: () => [],
-      };
-    }
-
-    return {
-      get: () => undefined,
-      run: () => undefined,
-      all: () => [],
-    };
+  public add(item: CronReviewItem): CronReviewItem {
+    this.review.set(item.itemId, item);
+    return item;
   }
 }
 
@@ -477,11 +294,10 @@ function createService(
   const cronRuns = options.cronRuns ?? new FakeCronRuns(cronJobs);
   return new CronAutomationService({
     storage: {
-      db,
+      cronReviews: db,
       cronJobs,
       cronRuns,
       citadels: options.citadels ?? { findRecord: () => undefined, getCitadel: () => undefined },
-      runImmediateTransaction: <T>(callback: () => T): T => db.runImmediateTransaction(callback),
       durableRuns: {
         getRun: (runId: string) => {
           const owner = cronRuns.findByDurableRunId(runId);
@@ -1025,17 +841,10 @@ describe("CronAutomationService job behavior", () => {
     expect(handlers.costReport).toHaveBeenCalledTimes(1);
     expect(handlers.updateReview).toHaveBeenCalledTimes(1);
     expect(handlers.curator).toHaveBeenCalledTimes(1);
-    expect([...db.review.values()].map((row) => row.status)).toEqual([
-      "resolved",
-      "resolved",
-      "resolved",
-      "resolved",
-      "resolved",
-      "resolved",
-    ]);
-    for (const row of db.review.values()) {
-      expect(row.run_id).toBe(runIdsByJob.get(row.job_id));
-    }
+    // The update review adds its own row, with what it found.
+    runIdsByJob.delete("update-review-job");
+    expect(new Map([...db.review.values()].map((row) => [row.jobId, row.runId]))).toEqual(runIdsByJob);
+    expect(new Set([...db.review.values()].map((row) => row.status))).toEqual(new Set(["resolved"]));
   });
 
   it("creates, runs now, and runs on schedule for no_agent jobs without any env gate", async () => {
@@ -1292,7 +1101,7 @@ describe("CronAutomationService job behavior", () => {
       skipReason: "memory_consolidation_flags_disabled",
       skipDetail: { memoryConsolidationV1Enabled: false, memoryLifecycleAdminV1Enabled: true },
     });
-    const reviewSummaries = [...db.review.values()].map((row) => JSON.parse(row.summary_json));
+    const reviewSummaries = [...db.review.values()].map((row) => row.summary);
     expect(reviewSummaries).toEqual([
       expect.objectContaining({ result: "skipped", skipReason: "memory_consolidation_flags_disabled" }),
     ]);
@@ -1370,65 +1179,60 @@ describe("CronAutomationService job behavior", () => {
     const db = new FakeDb();
     const cronJobs = new FakeCronJobs();
     const publishRealtime = vi.fn();
-    const recordSpy = vi.spyOn(CronAutomationService.prototype, "recordCronReviewItem").mockImplementation(() => {});
-    try {
-      const service = createService(db, publishRealtime, {
-        cronJobs,
-        handlers: {
-          watchdog: async () => ({
-            status: "warning",
+    const service = createService(db, publishRealtime, {
+      cronJobs,
+      handlers: {
+        watchdog: async () => ({
+          status: "warning",
+          checkId: "runtime_health",
+          summary: "latency elevated",
+          notifyHomeChannel: true,
+        }),
+      },
+    });
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: "watchdog-job",
+        action: "watchdog",
+        actionConfig: {
+          watchdog: {
             checkId: "runtime_health",
-            summary: "latency elevated",
+            severityThreshold: "error",
             notifyHomeChannel: true,
-          }),
-        },
-      });
-      cronJobs.upsert(
-        buildTaskJob({
-          jobId: "watchdog-job",
-          action: "watchdog",
-          actionConfig: {
-            watchdog: {
-              checkId: "runtime_health",
-              severityThreshold: "error",
-              notifyHomeChannel: true,
-            },
-          },
-        }),
-      );
-
-      await service.runCronJobNow("watchdog-job");
-      expect(recordSpy).not.toHaveBeenCalled();
-      expect(publishRealtime).toHaveBeenCalledWith(
-        "cron_job_run",
-        "cron",
-        expect.objectContaining({ type: "watchdog_check_attention_required", status: "warning" }),
-      );
-
-      await service.updateCronJob(
-        "watchdog-job",
-        {
-          actionConfig: {
-            watchdog: {
-              checkId: "runtime_health",
-              severityThreshold: "warning",
-            },
           },
         },
-        1,
-      );
-      const warningResult = await service.runCronJobNow("watchdog-job");
-      expect(recordSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          jobId: "watchdog-job",
-          runId: warningResult.runId,
-          severity: "medium",
-          status: "open",
-        }),
-      );
-    } finally {
-      recordSpy.mockRestore();
-    }
+      }),
+    );
+
+    await service.runCronJobNow("watchdog-job");
+    expect(db.review.size).toBe(0);
+    expect(publishRealtime).toHaveBeenCalledWith(
+      "cron_job_run",
+      "cron",
+      expect.objectContaining({ type: "watchdog_check_attention_required", status: "warning" }),
+    );
+
+    await service.updateCronJob(
+      "watchdog-job",
+      {
+        actionConfig: {
+          watchdog: {
+            checkId: "runtime_health",
+            severityThreshold: "warning",
+          },
+        },
+      },
+      1,
+    );
+    const warningResult = await service.runCronJobNow("watchdog-job");
+    expect([...db.review.values()]).toEqual([
+      expect.objectContaining({
+        jobId: "watchdog-job",
+        runId: warningResult.runId,
+        severity: "medium",
+        status: "open",
+      }),
+    ]);
   });
 
   it("records watchdog details at the default warning threshold", async () => {
@@ -1463,15 +1267,11 @@ describe("CronAutomationService job behavior", () => {
 
     const [row] = [...db.review.values()];
     expect(row).toMatchObject({
-      job_id: "watchdog-details",
-      run_id: result.runId,
+      jobId: "watchdog-details",
+      runId: result.runId,
       severity: "high",
       status: "open",
-    });
-    expect(JSON.parse(row?.summary_json ?? "{}")).toMatchObject({
-      trigger: "watchdog",
-      checkId: "durable_dead_letters",
-      details: { count: 3 },
+      summary: { trigger: "watchdog", checkId: "durable_dead_letters", details: { count: 3 } },
     });
 
     const created = await service.createCronJob({
@@ -1495,11 +1295,10 @@ function makeServiceWithNoAgent(opts: {
   realtime: ReturnType<typeof vi.fn>;
   runner: (input: unknown) => Promise<{ stdout: string; stderr: string; exitCode: number | null; timedOut: boolean }>;
 }): CronAutomationService {
-  const db = new FakeDb();
   const cronJobs = new FakeCronJobs();
   const cronRuns = new FakeCronRuns(cronJobs);
   const deps: CronAutomationServiceDeps = {
-    storage: { db, cronJobs, cronRuns } as unknown as Storage,
+    storage: { cronJobs, cronRuns } as unknown as Storage,
     specOwner: createTestCronSpecOwner(cronJobs),
     publishRealtime: opts.realtime,
     requireFeatureEnabled: () => {},
@@ -1687,8 +1486,8 @@ describe("system maintenance cron jobs on the due sweep", () => {
     }
 
     const reviews = [...db.review.values()].map((row) => ({
-      trigger: (JSON.parse(row.summary_json) as { trigger?: string }).trigger,
-      diffType: (JSON.parse(row.diff_json ?? "{}") as { type?: string }).type,
+      trigger: row.summary.trigger,
+      diffType: row.diff?.type,
     }));
     expect(reviews).toEqual([
       { trigger: "scheduled_run", diffType: "scheduled_run" },
@@ -2316,10 +2115,9 @@ describe("contextFrom resolution", () => {
     cronJobs: FakeCronJobs;
     task: CronAutomationServiceDeps["runHandlers"]["task"];
   }): CronAutomationService {
-    const db = new FakeDb();
     const cronRuns = new FakeCronRuns(opts.cronJobs);
     const deps: CronAutomationServiceDeps = {
-      storage: { db, cronJobs: opts.cronJobs, cronRuns } as unknown as Storage,
+      storage: { cronJobs: opts.cronJobs, cronRuns } as unknown as Storage,
       specOwner: createTestCronSpecOwner(opts.cronJobs),
       publishRealtime: opts.realtime,
       requireFeatureEnabled: () => {},
@@ -2853,149 +2651,6 @@ describe("no_agent workdir forwarding", () => {
     });
     await service.runCronJobNow("wd-job");
     expect(captured[0]?.workdir).toBe("/tmp/test");
-  });
-});
-
-describe("CronAutomationService.retryCronReviewQueueItem", () => {
-  it("lists review queue items and resolves cron run diffs", async () => {
-    const db = new FakeDb();
-    db.review.set("older", {
-      item_id: "older",
-      job_id: "job-1",
-      run_id: "run-1",
-      severity: "low",
-      status: "resolved",
-      summary_json: "null",
-      diff_json: JSON.stringify(["not", "an", "object"]),
-      created_at: "2026-03-05T00:00:00.000Z",
-      updated_at: "2026-03-05T00:00:00.000Z",
-      resolved_at: "2026-03-05T00:00:00.000Z",
-    });
-    db.review.set("newer", {
-      item_id: "newer",
-      job_id: "job-2",
-      run_id: "run-2",
-      severity: "medium",
-      status: "open",
-      summary_json: "{broken",
-      diff_json: JSON.stringify({ changed: true }),
-      created_at: "2026-03-06T00:00:00.000Z",
-      updated_at: "2026-03-06T00:00:00.000Z",
-      resolved_at: null,
-    });
-    db.diffs.set("run-2", {
-      diff_id: "diff-2",
-      run_id: "run-2",
-      previous_run_id: "run-1",
-      previousRunId: "run-1",
-      diff_json: JSON.stringify({ changed: true }),
-      created_at: "2026-03-06T00:00:00.000Z",
-    });
-
-    const service = createService(db);
-
-    expect(await service.listCronReviewQueue(1.5)).toEqual([
-      expect.objectContaining({
-        itemId: "newer",
-        summary: {},
-        diff: { changed: true },
-      }),
-    ]);
-    expect((await service.listCronReviewQueue(5))[1]).toMatchObject({
-      itemId: "older",
-      summary: {},
-      diff: {},
-      resolvedAt: "2026-03-05T00:00:00.000Z",
-    });
-    expect(await service.getCronRunDiff("run-2")).toEqual({
-      diffId: "diff-2",
-      runId: "run-2",
-      previousRunId: "run-1",
-      diff: { changed: true },
-      createdAt: "2026-03-06T00:00:00.000Z",
-    });
-    await expect(service.getCronRunDiff("missing")).rejects.toThrow("Cron run diff not found for run missing");
-  });
-
-  it("rolls back review-item update when diff insert fails", async () => {
-    const db = new FakeDb();
-    db.review.set("item-1", {
-      item_id: "item-1",
-      job_id: "job-1",
-      run_id: "run-old",
-      severity: "low",
-      status: "open",
-      summary_json: JSON.stringify({ trigger: "test" }),
-      diff_json: null,
-      created_at: "2026-03-05T00:00:00.000Z",
-      updated_at: "2026-03-05T00:00:00.000Z",
-      resolved_at: null,
-    });
-    db.failDiffInsert = true;
-
-    const service = createService(db);
-    await expect(service.retryCronReviewQueueItem("missing")).rejects.toThrow("Cron review item not found: missing");
-    await expect(service.retryCronReviewQueueItem("item-1")).rejects.toThrow("cron_run_diffs unavailable");
-
-    const row = db.review.get("item-1");
-    expect(row?.status).toBe("open");
-    expect(row?.run_id).toBe("run-old");
-  });
-
-  it("throws when retry update cannot reload the review item", async () => {
-    const db = new FakeDb();
-    db.dropUpdatedReviewSelect = true;
-    db.review.set("item-stale", {
-      item_id: "item-stale",
-      job_id: "job-1",
-      run_id: "run-old",
-      severity: "low",
-      status: "open",
-      summary_json: JSON.stringify({ trigger: "test" }),
-      diff_json: null,
-      created_at: "2026-03-05T00:00:00.000Z",
-      updated_at: "2026-03-05T00:00:00.000Z",
-      resolved_at: null,
-    });
-
-    const service = createService(db);
-    await expect(service.retryCronReviewQueueItem("item-stale")).rejects.toThrow(
-      "Cron review item retry update failed.",
-    );
-  });
-
-  it("updates item and publishes retry event on success", async () => {
-    const db = new FakeDb();
-    const publishRealtime = vi.fn();
-    db.review.set("item-2", {
-      item_id: "item-2",
-      job_id: "job-2",
-      run_id: "run-prev",
-      severity: "medium",
-      status: "open",
-      summary_json: JSON.stringify({ trigger: "test" }),
-      diff_json: null,
-      created_at: "2026-03-05T00:00:00.000Z",
-      updated_at: "2026-03-05T00:00:00.000Z",
-      resolved_at: null,
-    });
-
-    const service = createService(db, publishRealtime);
-    const updated = await service.retryCronReviewQueueItem("item-2");
-
-    expect(updated.itemId).toBe("item-2");
-    expect(updated.status).toBe("retrying");
-    expect(updated.runId).not.toBe("run-prev");
-    expect(db.diffs.get(updated.runId)?.previousRunId).toBe("run-prev");
-    expect(publishRealtime).toHaveBeenCalledWith(
-      "system",
-      "cron",
-      expect.objectContaining({
-        type: "cron_review_item_retried",
-        itemId: "item-2",
-        runId: updated.runId,
-      }),
-    );
   });
 });
 

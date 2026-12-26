@@ -401,13 +401,13 @@ async function assertReleaseSurfaceBehavior(page, slug, fixture) {
     case "library-citadel-vault": {
       const main = page.locator("main");
       await main
-        .getByText("Storing and revealing secrets are disabled in this release.", { exact: true })
+        .getByText("This computer has no secure key store GoatCitadel can use", { exact: false })
         .waitFor({ state: "visible" });
       await main.getByRole("heading", { name: "Stored secrets", exact: true }).waitFor({ state: "visible" });
       const store = main.getByRole("button", { name: "Store secret", exact: true });
       await store.waitFor({ state: "visible" });
-      assert.equal(await store.isDisabled(), true, "a held Vault must disable storing secrets");
-      return { vaultCryptoAvailability: "release_hold" };
+      assert.equal(await store.isDisabled(), true, "an unavailable Vault must disable storing secrets");
+      return { vaultCryptoAvailability: "unavailable" };
     }
     default:
       return {};

@@ -483,8 +483,7 @@ function hashMutationPayload(request: FastifyRequest): string {
     });
   }
   if (
-    routePath === "/api/v1/citadels/:citadelId/vault-secrets" ||
-    routePath === "/api/v1/citadels/:citadelId/vault-secrets/:secretId" ||
+    routePath.startsWith("/api/v1/citadels/:citadelId/vault-secrets") ||
     routePath === "/api/v1/integrations/connections" ||
     routePath === "/api/v1/integrations/connections/:connectionId"
   ) {

@@ -169,14 +169,14 @@ describe("CitadelVaultRoutePage", () => {
     expect(markup).toContain("Vault");
   });
 
-  it("shows the release hold while keeping saved names inspectable in Classic", async () => {
+  it("says when there is no key store while keeping saved names inspectable in Classic", async () => {
     const owner = vaultSnapshot();
     apiMocks.getCitadelVaultSnapshot.mockResolvedValue({
       ...owner,
-      keys: { ...owner.keys, cryptoAvailability: "release_hold" },
+      keys: { ...owner.keys, cryptoAvailability: "unavailable" },
     });
     const renderer = await mountVault();
-    expect(treeString(renderer)).toContain("Storing and revealing secrets are disabled in this release.");
+    expect(treeString(renderer)).toContain("This computer has no secure key store GoatCitadel can use");
     expect(buttonByLabel(renderer, "Store secret").props.disabled).toBe(true);
     await act(async () => buttonByLabel(renderer, "Refresh Vault metadata").props.onClick());
     expect(apiMocks.getCitadelVaultSnapshot).toHaveBeenCalledTimes(2);
@@ -296,9 +296,42 @@ describe("CitadelVaultRoutePage", () => {
       const shown = treeString(renderer);
       expect(shown).toContain("Vault unavailable. Refresh its metadata to check the current state.");
       expect(shown).not.toContain("keychain could not provide a key");
-      expect(shown).not.toContain("disabled in this release");
+      expect(shown).not.toContain("no secure key store");
     }
     await act(async () => renderer.unmount());
+  });
+
+  it("names a missing key in fixed words, keeps the draft and leaves the Vault usable", async () => {
+    const missing = (method: string, path: string) =>
+      Object.assign(rejected(503, method), {
+        path: `/api/v1/citadels/default/vault-secrets${path}`,
+        body: {
+          code: "PROTECTED_KEY_UNUSABLE",
+          message: "upstream echoed synthetic-draft",
+          details: { protectedKey: "citadel_vault", problem: "missing" },
+        },
+      });
+    const renderer = await mountVault();
+    await openDraft(renderer);
+    apiMocks.storeCitadelVaultSecret.mockRejectedValueOnce(missing("POST", ""));
+    await act(async () => buttonByLabel(renderer, "Seal & store").props.onClick());
+    expect(treeString(renderer)).toContain("The key for this Vault is missing from this computer's key store");
+    expect(treeString(renderer)).toContain("Refresh the Vault metadata before the next change.");
+    expect(treeString(renderer)).not.toContain("upstream echoed");
+    expect(inputByPlaceholder(renderer, "sk-live-…").props.value).toBe("synthetic-draft");
+    await act(async () => buttonByLabel(renderer, "Refresh Vault metadata").props.onClick());
+    expect(buttonByLabel(renderer, "Seal & store").props.disabled).toBe(false);
+    await act(async () => renderer.unmount());
+    __resetSessionDraftsForTests();
+
+    const second = await mountVault();
+    apiMocks.revealCitadelVaultSecret.mockRejectedValueOnce(missing("POST", "/s1/reveal"));
+    await act(async () => buttonByLabel(second, "stripe").props.onClick());
+    await act(async () => buttonByLabel(second, "Reveal").props.onClick());
+    expect(treeString(second)).toContain("The key for this Vault is missing from this computer's key store");
+    expect(treeString(second)).not.toContain("before the next change");
+    expect(buttonByLabel(second, "Delete secret").props.disabled).toBe(false);
+    await act(async () => second.unmount());
   });
 
   it("suppresses double submits and ignores an old Citadel's acknowledgement", async () => {

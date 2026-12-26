@@ -1265,9 +1265,6 @@ async function viewImprovement(client: TuiApiClient): Promise<void> {
       { name: "Run manual replay", value: "manual-run" },
       { name: "Show report detail", value: "report" },
       { name: "Show replay run detail", value: "run" },
-      { name: "Create replay override draft", value: "draft" },
-      { name: "Execute replay override", value: "execute" },
-      { name: "Show replay diff", value: "diff" },
     ],
   });
   if (action === "back") {
@@ -1304,46 +1301,6 @@ async function viewImprovement(client: TuiApiClient): Promise<void> {
     await pause();
     return;
   }
-
-  if (action === "diff") {
-    const replayRunId = (await input({ message: "Replay run ID for diff" })).trim();
-    if (!replayRunId) {
-      return;
-    }
-    const diff = await client.getReplayDiff(replayRunId);
-    console.log(JSON.stringify(diff, null, 2));
-    await pause();
-    return;
-  }
-
-  const runId = (await input({ message: "Base run ID" })).trim();
-  if (!runId) {
-    return;
-  }
-  const overrideJson =
-    (
-      await input({
-        message: "Overrides JSON array (blank for [])",
-        default: "[]",
-      })
-    ).trim() || "[]";
-  let overrides: Array<Record<string, unknown>>;
-  try {
-    overrides = JSON.parse(overrideJson) as Array<Record<string, unknown>>;
-    if (!Array.isArray(overrides)) {
-      throw new Error("Overrides must be an array");
-    }
-  } catch (error) {
-    console.log(chalk.red(`Invalid override JSON: ${(error as Error).message}`));
-    await pause();
-    return;
-  }
-  const result =
-    action === "draft"
-      ? await client.createReplayDraft(runId, overrides)
-      : await client.executeReplayOverride(runId, overrides);
-  console.log(JSON.stringify(result, null, 2));
-  await pause();
 }
 
 async function viewApprovals(client: TuiApiClient): Promise<void> {
@@ -1930,7 +1887,9 @@ async function viewIntegrations(client: TuiApiClient): Promise<void> {
     return;
   }
   const reviewedConnection = await client.getIntegrationConnection(connectionId.trim());
-  console.log(`${reviewedConnection.label} · ${reviewedConnection.status} · ${reviewedConnection.enabled ? "enabled" : "disabled"} · Updated ${reviewedConnection.updatedAt}`);
+  console.log(
+    `${reviewedConnection.label} · ${reviewedConnection.status} · ${reviewedConnection.enabled ? "enabled" : "disabled"} · Updated ${reviewedConnection.updatedAt}`,
+  );
   if (action === "toggle") {
     const next = await select({
       message: "Set status",

@@ -429,7 +429,7 @@ describe("SettingsNativePage helpers", () => {
     const lanes = deriveEcosystemProofLaneItems();
 
     expect(lanes.map((item) => item.label)).toEqual([
-      "Voice Wake / Talk Mode",
+      "Talk",
       "Browser control",
       "Extension SDK breadth",
       "Packaging and remote deployment parity",

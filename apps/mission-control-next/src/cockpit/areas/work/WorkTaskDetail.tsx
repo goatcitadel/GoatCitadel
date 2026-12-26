@@ -14,6 +14,7 @@ import { EmptyState } from "../../ui/EmptyState";
 import { taskMatchesWorkspace } from "./work-tasks";
 import { TaskAssignmentControl } from "./TaskAssignmentControl";
 import { TaskDetailsEditor } from "./TaskDetailsEditor";
+import { TaskWarnings } from "./TaskWarnings";
 import { StatusBadge } from "../../ui/StatusBadge";
 import { TimeText } from "../../ui/TimeText";
 import { useCockpitTitleDetail } from "../../app/cockpit-title-detail";
@@ -97,17 +98,7 @@ export function WorkTaskDetail({ taskId }: { taskId: string }) {
       ) : null}
       {task ? (
         <>
-          {task.distressSignals
-            ?.filter((signal) => !signal.resolvedAt)
-            .map((signal) => (
-              <p
-                key={signal.signalId}
-                role="status"
-                className="rounded-md border border-line p-3 text-sm text-fg-secondary"
-              >
-                {signal.title}: {signal.summary}
-              </p>
-            ))}
+          <TaskWarnings key={`${workspaceId}:${task.taskId}:warnings`} task={task} workspaceId={workspaceId} />
           {task.status === "blocked" && !task.distressSignals?.some((signal) => !signal.resolvedAt) ? (
             <p className="text-sm text-fg-secondary">
               This task is blocked. No blocker reason was recorded; review its activity.

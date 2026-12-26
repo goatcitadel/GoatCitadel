@@ -292,6 +292,7 @@ export async function storeCitadelVaultSecret(
 export async function revealCitadelVaultSecret(citadelId: string, secretId: string): Promise<string> {
   const { value } = await request<{ value: string }>(
     `/api/v1/citadels/${id(citadelId)}/vault-secrets/${id(secretId)}/reveal`,
+    { method: "POST" },
   );
   return value;
 }

@@ -1,79 +1,110 @@
-import { useRef } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import type { ChatContextCompactionAvailability } from "@goatcitadel/contracts";
+import { useEffect, useId } from "react";
+import { useIsMutating, useMutation, useQueryClient } from "@tanstack/react-query";
+import type { ChatContextCompactionPause, ChatContextUsageResponse } from "@goatcitadel/contracts";
 import { compactChatContext } from "@goatcitadel/mission-control-shared/api/chat";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
+import { formatClockTime } from "@goatcitadel/mission-control-shared/content/format";
 import { Button } from "../../ui/Button";
 import { PROGRESS_BAR_CLASS } from "../../ui/progress-bar";
 import { useChatContextUsageQuery, type ChatContextUsageProps } from "./chat-context-usage-query";
+import { describePause, retryShortening, useShorteningApproval } from "./ChatShorteningRetry";
 import { contextPercent, describeContextUsage } from "./context-usage-words";
 
-const REQUESTED_TEXT = "Older messages will be shortened from the next message on.";
-const UNAVAILABLE_TEXT: Partial<Record<ChatContextCompactionAvailability, string>> = {
-  nothing_to_compact: "There is nothing more to shorten right now.",
-  paused: "Shortening is paused here because earlier attempts didn't help.",
-};
+const NOTHING_TEXT = "There is nothing more to shorten right now.";
+
+/** What was asked for or why it is paused, or undefined when there is nothing to say about it. */
+function describeShortening(usage: ChatContextUsageResponse | undefined): string | undefined {
+  if (usage?.compaction === "paused") return describePause(usage.sessionId, usage.pause);
+  if (usage?.compaction !== "requested") return undefined;
+  return usage.retryUntil
+    ? `Your next message shortens the older ones first. Send it before ${formatClockTime(usage.retryUntil)}.`
+    : "Older messages will be shortened from the next message on.";
+}
 
 function useContextUsage(props: ChatContextUsageProps) {
   const client = useQueryClient();
   const { usage, queryKey } = useChatContextUsageQuery(props);
+  const pause = usage.data?.pause;
+  // Nothing else tells this page that the time for an approved try is over.
+  const { refetch, dataUpdatedAt } = usage;
+  const retryUntil = usage.data?.retryUntil;
+  useEffect(() => {
+    if (!retryUntil) return;
+    const timer = window.setTimeout(() => void refetch(), Math.max(5_000, Date.parse(retryUntil) - Date.now() + 1_000));
+    return () => window.clearTimeout(timer);
+  }, [retryUntil, dataUpdatedAt, refetch]);
+  // The conversation can be shown in two places at once, and what was pressed in one is under way in both.
+  const mutationKey = queryKey.slice(0, 3);
+  const compacting = useIsMutating({ mutationKey, exact: true }) > 0;
   const compact = useMutation({
+    mutationKey,
     // The answer belongs to the conversation and turn it was asked for, which may no longer be the ones on screen.
-    mutationFn: (asked: typeof queryKey) => compactChatContext(asked[2]!),
-    onSuccess: (response, asked) => client.setQueryData(asked, response),
-    onError: (_error, asked) => client.invalidateQueries({ queryKey: asked }),
+    mutationFn: async ({ asked, paused }: { asked: typeof queryKey; paused?: ChatContextCompactionPause }) =>
+      paused ? await retryShortening(asked[2]!, paused) : await compactChatContext(asked[2]!),
+    onSuccess: (response, { asked }) =>
+      response ? client.setQueryData(asked, response) : client.invalidateQueries({ queryKey: asked.slice(0, 3) }),
+    onError: (_error, { asked }) => client.invalidateQueries({ queryKey: asked.slice(0, 3) }),
   });
+  const approval = useShorteningApproval(queryKey[2], compact.isPending);
   return {
     usage,
-    compact: () => compact.mutate(queryKey),
-    compacting: compact.isPending,
-    compactError: compact.isError && compact.variables?.[3] === queryKey[3] ? compact.error : undefined,
+    pause,
+    compact: () => compact.mutate({ asked: queryKey, paused: pause }),
+    compacting,
+    compactError: compact.isError && compact.variables.asked[3] === queryKey[3] ? compact.error : undefined,
     canCompact: props.active?.historicalReadOnly !== true,
+    approval,
   };
 }
 
-function CompactControl({ context }: { context: ReturnType<typeof useContextUsage> }) {
-  const { usage, compact, compacting, compactError, canCompact } = context;
+// The place whose buttons, or whose approval, were used last.
+let usedPlace: string | undefined;
+
+/** `lead` starts the line that says what was asked for or why it is paused. */
+function CompactControl({ context, lead }: { context: ReturnType<typeof useContextUsage>; lead?: string }) {
+  const { usage, pause, compact, compacting, compactError, canCompact, approval } = context;
+  const place = useId();
   // The pressed button is replaced by what happens next, so focus moves to that text and it is read out.
-  const pressed = useRef(false);
   const focusResult = (element: HTMLParagraphElement | null) => {
-    if (!element || !pressed.current) return;
-    pressed.current = false;
-    // Only when the button took focus with it; never away from something the operator moved to meanwhile.
-    if (document.activeElement && document.activeElement !== document.body) return;
+    if (!element || usedPlace !== place) return;
+    usedPlace = undefined;
+    // Only when the button took focus with it, which leaves focus on the page or the sheet around this; never away from
+    // something the operator moved to meanwhile.
+    if (document.activeElement && !document.activeElement.contains(element)) return;
     element.focus({ preventScroll: true });
   };
-  const availability = usage.data?.compaction;
-  if (availability === "requested") {
-    return (
-      <p ref={focusResult} tabIndex={-1} className="text-fg-secondary">
-        {REQUESTED_TEXT}
-      </p>
-    );
-  }
-  const offered = canCompact && availability === "available";
-  if (!offered && !compactError) return null;
+  const offered = canCompact && (usage.data?.compaction === "available" || pause !== undefined);
+  const text = [lead, describeShortening(usage.data)].filter(Boolean).join(" ");
   return (
-    <div className="flex flex-col items-start gap-1">
-      {offered ? (
-        <Button
-          size="sm"
-          loading={compacting}
-          loadingLabel="Compacting…"
-          onClick={() => {
-            pressed.current = true;
-            compact();
-          }}
+    <>
+      {text ? (
+        <p
+          ref={offered || compactError ? undefined : focusResult}
+          tabIndex={-1}
+          className="min-w-0 flex-1 basis-64 text-fg-secondary"
         >
-          Compact now
-        </Button>
+          {text}
+        </p>
+      ) : null}
+      {offered ? (
+        <div className="flex flex-wrap items-center gap-2" onClickCapture={() => void (usedPlace = place)}>
+          <Button
+            size="sm"
+            loading={compacting}
+            loadingLabel={approval ? "Waiting for approval…" : pause ? "One moment…" : "Compacting…"}
+            onClick={compact}
+          >
+            {pause ? "Try shortening again" : "Compact now"}
+          </Button>
+          {approval}
+        </div>
       ) : null}
       {compactError ? (
-        <p ref={offered ? undefined : focusResult} tabIndex={-1} role="alert" className="text-status-failed">
+        <p ref={offered ? undefined : focusResult} tabIndex={-1} role="alert" className="basis-full text-status-failed">
           {describeApiError(compactError).summary}
         </p>
       ) : null}
-    </div>
+    </>
   );
 }
 
@@ -87,7 +118,12 @@ function UsagePanel(props: ChatContextUsageProps) {
   const { usage } = context;
   if (!usage.data && !usage.isError) return null;
   const percent = contextPercent(usage.data?.usage);
-  const unavailable = usage.data ? UNAVAILABLE_TEXT[usage.data.compaction] : undefined;
+  const explanation =
+    usage.data?.compaction === "nothing_to_compact"
+      ? NOTHING_TEXT
+      : usage.data?.compaction === "paused"
+        ? "Nothing is deleted. The model gets a summary of the older messages. You still see all of them."
+        : "Compacting shortens older messages for the model. You still see all of them.";
   return (
     <section aria-label="Conversation size" className="space-y-2 border-b border-line-subtle pb-3">
       <h3 className="font-medium text-fg">This conversation</h3>
@@ -98,9 +134,7 @@ function UsagePanel(props: ChatContextUsageProps) {
             <progress aria-label="Conversation size" className={PROGRESS_BAR_CLASS} value={percent} max={100} />
           )}
           <CompactControl context={context} />
-          <p className="text-fg-muted">
-            {unavailable ?? "Compacting shortens older messages for the model. You still see all of them."}
-          </p>
+          <p className="text-fg-muted">{explanation}</p>
         </>
       ) : (
         <p className="text-fg-muted">The size of this conversation could not be loaded.</p>
@@ -112,18 +146,18 @@ function UsagePanel(props: ChatContextUsageProps) {
 /** Above the message box. ChatContextFullNotice loads it once the conversation is getting full. */
 export function ChatContextNotice({ percent, ...props }: ChatContextUsageProps & { percent: number }) {
   const context = useContextUsage(props);
-  const unavailable = context.usage.data ? UNAVAILABLE_TEXT[context.usage.data.compaction] : undefined;
   return (
     <div className="border-t border-line-subtle bg-raised px-3 py-2 max-sm:px-2">
-      <div
+      <section
         role="group"
         aria-label="Conversation size"
         className="mx-auto flex min-h-7 max-w-3xl flex-wrap items-center justify-between gap-2 text-sm"
       >
-        <p className="text-fg-secondary">{`This conversation is about ${percent}% full.`}</p>
-        <CompactControl context={context} />
-        {unavailable ? <p className="text-fg-muted">{unavailable}</p> : null}
-      </div>
+        <CompactControl context={context} lead={`This conversation is about ${percent}% full.`} />
+        {context.usage.data?.compaction === "nothing_to_compact" ? (
+          <p className="text-fg-muted">{NOTHING_TEXT}</p>
+        ) : null}
+      </section>
     </div>
   );
 }

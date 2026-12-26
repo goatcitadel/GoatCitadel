@@ -1,6 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
-import { HOOK_TRIGGER_VALUES, type HookTrigger } from "@goatcitadel/contracts";
+import { HOOK_TRIGGER_VALUES, SECRET_REDACTION_MARKER, type HookTrigger } from "@goatcitadel/contracts";
 import {
   projectHookRecordForPublicResponse,
   projectHookRecordsForPublicResponse,
@@ -24,20 +24,32 @@ const listRunsQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(500).default(200),
 });
 
+const hookWebhookSchema = z.object({
+  url: z.string().url(),
+  /** Raw write-only input; the service replaces it with an opaque keychain reference. */
+  secret: z.string().min(1).optional(),
+  secretRef: z.string().min(1).optional(),
+});
+
+const managedPackageActionSchema = z.object({
+  type: z.literal("managed_package"),
+  managedPackage: z.object({ packageId: z.string().min(1), manifestHash: z.string().min(16) }),
+});
+
 const hookActionSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("webhook"), webhook: hookWebhookSchema }),
+  managedPackageActionSchema,
+]);
+
+/** Every answer hides the saved address behind the marker, so an edit that sends the marker back keeps that address. */
+const hookActionUpdateSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("webhook"),
-    webhook: z.object({
-      url: z.string().url(),
-      /** Raw write-only input; the service replaces it with an opaque keychain reference. */
-      secret: z.string().min(1).optional(),
-      secretRef: z.string().min(1).optional(),
+    webhook: hookWebhookSchema.extend({
+      url: z.union([z.literal(SECRET_REDACTION_MARKER), hookWebhookSchema.shape.url]),
     }),
   }),
-  z.object({
-    type: z.literal("managed_package"),
-    managedPackage: z.object({ packageId: z.string().min(1), manifestHash: z.string().min(16) }),
-  }),
+  managedPackageActionSchema,
 ]);
 
 const createHookSchema = z.object({
@@ -59,7 +71,7 @@ const updateHookSchema = z.object({
   timeoutMs: z.number().int().positive().optional(),
   failPolicy: z.enum(["open", "closed"]).optional(),
   dataScope: z.enum(["metadata", "content"]).optional(),
-  action: hookActionSchema.optional(),
+  action: hookActionUpdateSchema.optional(),
 });
 
 export const hooksRoutes: FastifyPluginAsync = async (fastify) => {

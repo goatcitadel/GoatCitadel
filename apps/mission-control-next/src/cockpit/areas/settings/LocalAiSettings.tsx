@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { useLocalAiSettings } from "../../../features/native-routes/settings/use-local-ai-settings";
-import { LocalAiRequestConfirmation } from "../../../features/native-routes/settings/LocalAiRequestConfirmation";
 import {
   formatLocalAiBytes,
   formatLocalAiFit,
@@ -13,7 +12,7 @@ import { LocalAiHardware, LocalAiJobs, LocalAiFitEvidence } from "./LocalAiEvide
 import { TimeText } from "../../ui/TimeText";
 import { presentHostOs } from "./settings-vocabulary";
 
-/** Installation-scoped owner reads; explicit requests record approval intent, not successful model work. */
+/** Installation-scoped hardware and model fit reads. llama.cpp setup is what runs a model. */
 export function LocalAiSettings() {
   const { navigate } = useCockpitRoute();
   const control = useLocalAiSettings();
@@ -44,9 +43,11 @@ export function LocalAiSettings() {
         <Button size="sm" disabled={!readiness} onClick={() => setInspection("hardware")}>
           Hardware details
         </Button>
-        <Button size="sm" disabled={!readiness} onClick={() => setInspection("jobs")}>
-          Jobs and endpoints
-        </Button>
+        {control.hasRetainedRecords ? (
+          <Button size="sm" onClick={() => setInspection("jobs")}>
+            Jobs and endpoints
+          </Button>
+        ) : null}
       </div>
       {control.loading ? (
         <p role="status" className="text-sm text-fg-muted">
@@ -64,31 +65,8 @@ export function LocalAiSettings() {
         </p>
       ))}
       {!control.loading && !readiness ? (
-        <p className="text-sm text-fg-secondary">Local AI status could not load. Refresh before reviewing a request.</p>
+        <p className="text-sm text-fg-secondary">Local AI status could not load. Refresh to try again.</p>
       ) : null}
-      {control.notice ? (
-        <p
-          role={control.notice.tone === "error" ? "alert" : "status"}
-          className="break-words text-sm text-fg-secondary"
-        >
-          {control.notice.message}
-        </p>
-      ) : null}
-      {(["download", "serve"] as const).map((kind) => {
-        const state = control.stateFor(kind);
-        return state?.message && state.message !== control.notice?.message ? (
-          <div key={kind} className="space-y-2">
-            <p role={state.phase === "uncertain" ? "alert" : "status"} className="text-sm text-fg-secondary">
-              {state.message}
-            </p>
-            {state.phase === "uncertain" && state.transport ? (
-              <Button size="sm" disabled={state.checking} onClick={() => void control.checkOutcome(kind)}>
-                {state.checking ? "Checking outcome…" : "Check outcome"}
-              </Button>
-            ) : null}
-          </div>
-        ) : null;
-      })}
       {readiness ? (
         <>
           <dl className="grid gap-3 text-sm sm:grid-cols-3">
@@ -137,7 +115,6 @@ export function LocalAiSettings() {
             Model and backend
             <select
               className="mt-1 block min-h-10 w-full rounded-md border border-line-control bg-canvas px-3 text-fg"
-              disabled={control.queueing}
               value={selected ? localAiModelKey(selected) : ""}
               onChange={(event) => control.setSelectedModelKey(event.target.value)}
             >
@@ -166,16 +143,12 @@ export function LocalAiSettings() {
           </p>
           {control.recommendations.length > 80 ? (
             <nav aria-label="Model fit pages" className="flex flex-wrap gap-2">
-              <Button
-                size="sm"
-                disabled={fitPage === 0 || control.queueing}
-                onClick={() => setFitPageIndex(fitPage - 1)}
-              >
+              <Button size="sm" disabled={fitPage === 0} onClick={() => setFitPageIndex(fitPage - 1)}>
                 Previous model fits
               </Button>
               <Button
                 size="sm"
-                disabled={fitStart + fits.length >= control.recommendations.length || control.queueing}
+                disabled={fitStart + fits.length >= control.recommendations.length}
                 onClick={() => setFitPageIndex(fitPage + 1)}
               >
                 Next model fits
@@ -221,24 +194,9 @@ export function LocalAiSettings() {
             </div>
           ) : (
             <p className="text-sm text-fg-muted">
-              No selected model fit is available. Choose a returned recommendation to review a request.
+              No selected model fit is available. Choose a returned recommendation to see its details.
             </p>
           )}
-          <details>
-            <summary>Advisory approval requests (no execution)</summary>
-            <p className="text-sm text-fg-secondary">
-              This GoatCitadel version records approval intent only. These requests do not download models, start
-              servers, or configure a provider. Approval does not supply the missing execution step.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <Button disabled={!selected || control.queueing} onClick={() => control.requestReview("download")}>
-                Request download approval
-              </Button>
-              <Button disabled={!selected || control.queueing} onClick={() => control.requestReview("serve")}>
-                Request serve approval
-              </Button>
-            </div>
-          </details>
         </>
       ) : null}
       <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm">
@@ -275,7 +233,6 @@ export function LocalAiSettings() {
           </p>
         )}
       </Sheet>
-      <LocalAiRequestConfirmation control={control} />
     </section>
   );
 }

@@ -1242,8 +1242,8 @@ export const INTEGRATION_CATALOG: IntegrationCatalogEntry[] = [
   entry(
     "automation",
     "voice-wake-talk",
-    "Voice Wake + Talk",
-    "Wake-word and voice interaction pipeline.",
+    "Talk",
+    "Speak with GoatCitadel in Chat. Set up the voices in Settings › Voice.",
     "beta",
     ["local"],
     ["voice"],

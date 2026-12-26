@@ -3609,7 +3609,7 @@ describe("SettingsNativePage providers", () => {
     expect(text).toContain("Starter ready");
     expect(text).not.toContain("starter-ready");
     expect(text).toContain("Ecosystem proof lanes");
-    expect(text).toContain("Voice Wake / Talk Mode");
+    expect(text).not.toContain("Voice Wake");
     expect(text).toContain("Provider configured");
     expect(text).toContain("Provider or local runtime setup");
     expect(text).toContain("Install verification");

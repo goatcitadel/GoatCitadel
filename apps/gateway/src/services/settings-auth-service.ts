@@ -61,6 +61,7 @@ import {
   type DeviceAccessRequestCreateInput,
   type DeviceAccessRequestCreateResponse,
   type DeviceAccessRequestStatus,
+  type ChatReplyLimits,
   type DeviceAccessRequestStatusResponse,
   type FilesystemReadAccessMode,
   type OutsideRootWriteMode,
@@ -71,6 +72,7 @@ import {
   type RealtimeEvent,
   type ToolApprovalMode,
   type ToolGroupChange,
+  isChatReplyLimit,
   isWebSearchEngineOrder,
   normalizeWebSearchEngineOrder,
 } from "@goatcitadel/contracts";
@@ -259,6 +261,10 @@ export async function getSettings(deps: SettingsRuntimeDependencies): Promise<Ru
     },
     budgetMode: config.budgets.mode,
     dailyUsdLimit: resolveDailyUsdLimit(assistant.budgets) ?? null,
+    chatReplyLimits: {
+      maxMinutes: assistant.budgets?.chatReplyLimits?.maxMinutes ?? null,
+      maxToolCalls: assistant.budgets?.chatReplyLimits?.maxToolCalls ?? null,
+    },
     automaticBackgroundUsdCap: assistant.budgets?.automaticBackgroundUsdCap ?? DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD,
     workspaceDir: assistant.workspaceDir,
     ...(assistant.publicWebAddress ? { publicWebAddress: assistant.publicWebAddress } : {}),
@@ -356,6 +362,7 @@ export interface UpdateSettingsInput {
   toolApprovalMode?: ToolApprovalMode;
   /** `null` removes the limit. */
   dailyUsdLimit?: number | null;
+  chatReplyLimits?: ChatReplyLimits;
   automaticBackgroundUsdCap?: number;
   budgetMode?: "saver" | "balanced" | "power";
   readAccessMode?: FilesystemReadAccessMode;
@@ -626,6 +633,13 @@ export async function updateSettings(
       throw new ValidationError({ message: "Enter a finite daily amount of zero dollars or more." });
     }
     deps.config.assistant.budgets.dailyUsdLimit = input.dailyUsdLimit;
+  }
+  if (input.chatReplyLimits) {
+    const { maxMinutes = null, maxToolCalls = null } = input.chatReplyLimits;
+    if (!isChatReplyLimit(maxMinutes) || !isChatReplyLimit(maxToolCalls)) {
+      throw new ValidationError({ message: "Enter a whole number of 1 or more, or leave the limit empty." });
+    }
+    deps.config.assistant.budgets.chatReplyLimits = { maxMinutes, maxToolCalls };
   }
   if (input.automaticBackgroundUsdCap !== undefined) {
     if (!Number.isFinite(input.automaticBackgroundUsdCap) || input.automaticBackgroundUsdCap < 0) {

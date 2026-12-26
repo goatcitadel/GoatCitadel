@@ -9,6 +9,7 @@ import {
   type ChangePlanRecord,
   type ChangePlanRuntimeFeatureFlag,
   type ChangePlanRuntimeConfigurationRequest,
+  type ChatReplyLimits,
   type LlmModelRecord,
   type LlmModelPreviewResponse,
 } from "@goatcitadel/contracts";
@@ -465,6 +466,10 @@ function settingsPatch(request: ChangePlanRuntimeConfigurationRequest): Omit<Upd
       return { toolApprovalMode: request.change.mode };
     case "daily_spending_limit":
       return { dailyUsdLimit: request.change.limitUsd };
+    case "chat_reply_limits": {
+      const { maxMinutes, maxToolCalls } = request.change;
+      return { chatReplyLimits: { maxMinutes, maxToolCalls } };
+    }
     case "automatic_background_budget":
       return { automaticBackgroundUsdCap: request.change.limitUsd };
     case "budget_mode":
@@ -541,6 +546,11 @@ function matches(request: ChangePlanRuntimeConfigurationRequest, settings: Runti
       return settings.toolApprovalMode === request.change.mode;
     case "daily_spending_limit":
       return settings.dailyUsdLimit === request.change.limitUsd;
+    case "chat_reply_limits":
+      return (
+        (settings.chatReplyLimits?.maxMinutes ?? null) === request.change.maxMinutes &&
+        (settings.chatReplyLimits?.maxToolCalls ?? null) === request.change.maxToolCalls
+      );
     case "automatic_background_budget":
       return settings.automaticBackgroundUsdCap === request.change.limitUsd;
     case "budget_mode":
@@ -640,6 +650,13 @@ const formatBudget = (amount: number) => (amount > 0 && amount < 1e-20 ? `$${amo
 const formatDailyLimit = (amount: number | null | undefined) =>
   typeof amount === "number" ? formatBudget(amount) : "no limit";
 
+const countOf = (count: number, unit: string) => `${count.toLocaleString("en-US")} ${unit}${count === 1 ? "" : "s"}`;
+const formatReplyLimits = ({ maxMinutes, maxToolCalls }: ChatReplyLimits = {}) =>
+  [
+    ...(maxMinutes ? [countOf(maxMinutes, "minute")] : []),
+    ...(maxToolCalls ? [countOf(maxToolCalls, "tool call")] : []),
+  ].join(" and ") || "no limit";
+
 function describe(request: ChangePlanRuntimeConfigurationRequest, settings: RuntimeSettings) {
   switch (request.change.operation) {
     case "tool_approval_mode": {
@@ -665,6 +682,21 @@ function describe(request: ChangePlanRuntimeConfigurationRequest, settings: Runt
           limitUsd === null
             ? "Paid model calls are no longer stopped by a daily limit."
             : "No paid model call starts after today's cost reaches this amount. Subscriptions and local models keep working.",
+        risk: "caution" as const,
+      };
+    }
+    case "chat_reply_limits": {
+      const { maxMinutes, maxToolCalls } = request.change;
+      const none = maxMinutes === null && maxToolCalls === null;
+      return {
+        title: "Set Chat reply limits",
+        summary: `Change the limits for one Chat reply from ${formatReplyLimits(settings.chatReplyLimits)} to ${formatReplyLimits(request.change)}.`,
+        completedSummary: none
+          ? "Chat replies have no time or tool call limit."
+          : `A Chat reply is limited to ${formatReplyLimits(request.change)}.`,
+        impact: none
+          ? "A Chat reply keeps going while its tool calls return new results. The daily spending limit still applies if you set one."
+          : "From the next reply on, a Chat reply that reaches a limit answers from what it has found.",
         risk: "caution" as const,
       };
     }

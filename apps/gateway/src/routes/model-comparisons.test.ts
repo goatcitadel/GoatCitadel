@@ -67,6 +67,51 @@ describe("model comparison routes", () => {
     expect(judgment.statusCode).toBe(201);
   });
 
+  it("lists one pack, deletes, and takes a judgment without scores", async () => {
+    const calls: unknown[] = [];
+    app = Fastify();
+    app.decorate("services", {
+      modelComparisons: {
+        listComparisons: async (...input: unknown[]) => {
+          calls.push(["list", ...input]);
+          return { items: [] };
+        },
+        deleteComparison: async (id: string) => {
+          calls.push(["delete", id]);
+          if (id === "running") throw new ConflictError({ message: "Stop this comparison before you delete it." });
+          if (id === "missing") throw new NotFoundError({ entity: "Model comparison", id });
+        },
+        addJudgment: async (id: string, input: unknown) => {
+          calls.push(["judge", id, input]);
+          return { judgmentId: "judgment-1", testId: "test-a", scores: [], createdAt: "2026-06-05T12:00:00.000Z" };
+        },
+      },
+    } as never);
+    await app.register(modelComparisonRoutes);
+
+    const list = await app.inject({ method: "GET", url: "/api/v1/model-comparisons?packId=pack-1&limit=20" });
+    const deleted = await app.inject({ method: "DELETE", url: "/api/v1/model-comparisons/cmp-1" });
+    const running = await app.inject({ method: "DELETE", url: "/api/v1/model-comparisons/running" });
+    const missing = await app.inject({ method: "DELETE", url: "/api/v1/model-comparisons/missing" });
+    const judged = await app.inject({
+      method: "POST",
+      url: "/api/v1/model-comparisons/cmp-1/judgments",
+      payload: { testId: "test-a", winnerCandidateId: "c1" },
+    });
+
+    expect(list.statusCode).toBe(200);
+    expect([deleted.statusCode, deleted.json()]).toEqual([200, { deleted: true }]);
+    expect([running.statusCode, missing.statusCode]).toEqual([409, 404]);
+    expect(judged.statusCode).toBe(201);
+    expect(calls).toEqual([
+      ["list", 20, "pack-1"],
+      ["delete", "cmp-1"],
+      ["delete", "running"],
+      ["delete", "missing"],
+      ["judge", "cmp-1", expect.objectContaining({ testId: "test-a", winnerCandidateId: "c1", scores: [] })],
+    ]);
+  });
+
   it("starts and cancels comparisons with conflict and not-found mapping", async () => {
     const run = { comparisonId: "cmp-1", status: "running" } as Record<string, unknown>;
     app = Fastify();

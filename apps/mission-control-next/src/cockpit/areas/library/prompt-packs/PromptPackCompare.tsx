@@ -1,14 +1,25 @@
 import { useState } from "react";
 import { Button } from "../../../ui/Button";
+import { Callout } from "../../../ui/Callout";
 import { Field } from "../../../ui/Field";
 import { cockpitInputClass } from "../../../ui/input-class";
 import { PromptPackCheckbox } from "./PromptPackCheckbox";
+import { PromptPackComparisonList } from "./PromptPackComparisonList";
+import type { PromptPackGo } from "./PromptPackLink";
 import { isPackBusy, type PromptPacksState } from "./prompt-pack-state";
+import { useStartComparison } from "./use-prompt-pack-comparisons";
 
-export function PromptPackCompare({ state }: { state: PromptPacksState }) {
+export function PromptPackCompare(props: {
+  state: PromptPacksState;
+  workspaceId: string;
+  packId: string;
+  go: PromptPackGo;
+}) {
+  const { state } = props;
   // Run all uses the same request. Only a comparison started here is shown on this button.
   const [asked, setAsked] = useState(false);
   const comparing = asked && state.benchmarkPending;
+  const judged = useStartComparison(props);
   return (
     <div className="space-y-3">
       <Field label="Prompts" help="Their codes, separated by commas. A prompt's page shows its code.">
@@ -36,15 +47,24 @@ export function PromptPackCompare({ state }: { state: PromptPacksState }) {
       <div className="flex flex-wrap gap-2">
         <Button
           loading={comparing}
-          disabled={isPackBusy(state) && !comparing}
+          disabled={(isPackBusy(state) && !comparing) || judged.starting}
           onClick={() => {
             setAsked(true);
             void state.runBenchmark().finally(() => setAsked(false));
           }}
         >
-          Compare models
+          Score them for me
         </Button>
         <Button
+          loading={judged.starting}
+          loadingLabel="Starting…"
+          disabled={isPackBusy(state)}
+          onClick={() => void judged.start()}
+        >
+          Judge them myself
+        </Button>
+        <Button
+          variant="ghost"
           loading={state.regressionPending}
           loadingLabel="Repeating…"
           disabled={state.running}
@@ -64,6 +84,12 @@ export function PromptPackCompare({ state }: { state: PromptPacksState }) {
           </Button>
         ) : null}
       </div>
+      {judged.problem ? <Callout tone="error">{judged.problem}</Callout> : null}
+      <p className="text-xs text-fg-muted">
+        &quot;Judge them myself&quot; runs each prompt once per model, then shows you the answers without the
+        models&apos; names. Answers this pack already has are used again.
+      </p>
+      <PromptPackComparisonList {...props} />
     </div>
   );
 }

@@ -29,7 +29,6 @@ import type {
   CitadelTemplate,
   CitadelTemplateSnapshot,
   CitadelUpdateInput,
-  CitadelVaultCryptoAvailability,
   CitadelVaultMutation,
   CitadelVaultSnapshot,
   CitadelVaultSecretMetadata,
@@ -55,17 +54,17 @@ import {
   summarizeCitadelGatehouse,
   validateCitadelBlueprint,
 } from "@goatcitadel/contracts";
-import { openValue, sealValue } from "@goatcitadel/contracts/citadel-vault-node";
+import {
+  isSealedUnderVaultKey,
+  openVaultValue,
+  sealVaultValue,
+  vaultKeyChangedError,
+  type CitadelVaultCrypto,
+} from "./citadel-vault-keys.js";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
 
 /** Interprets a freeform message into raw model output (the Mason's one LLM dependency). */
 export type MasonInterpret = (prompt: string, attribution: ModelUsageAttributionContext) => Promise<string>;
-
-/**
- * Resolves the per-Citadel Vault master key. Returns undefined when the secret
- * store is unavailable — the Vault then fails closed (never plaintext fallback).
- */
-export type VaultKeyProvider = (citadelId: string) => Buffer | undefined;
 
 export type VaultStoreResult = { ok: false; reason: "unavailable" } | { ok: true; snapshot: CitadelVaultSnapshot };
 
@@ -122,8 +121,7 @@ export class CitadelsRouteService {
   public constructor(
     private readonly citadels: CitadelsRoutePort,
     private readonly masonInterpret?: MasonInterpret,
-    private readonly vaultKey?: VaultKeyProvider,
-    private readonly vaultCryptoAvailability?: CitadelVaultCryptoAvailability,
+    private readonly vault?: CitadelVaultCrypto,
   ) {}
 
   public async listRecords(view: CitadelLifecycleStatus | "all" = "active", limit = 200): Promise<CitadelRecord[]> {
@@ -264,41 +262,56 @@ export class CitadelsRouteService {
     return this.withVaultCryptoAvailability(await this.citadels.getVaultSnapshot(citadelId));
   }
 
-  /** Seal a plaintext under the Citadel's master key and persist it. Fails closed if no key. */
+  /**
+   * Seal a plaintext under the Citadel's Vault key and persist it. Never falls back to plaintext: without a
+   * key store the result is `unavailable`, and a key that saved secrets need but cannot be used throws.
+   */
   public async storeVaultSecret(
     citadelId: string,
     secretName: string,
     plaintext: string,
     expectedRevision: string,
   ): Promise<VaultStoreResult> {
-    const key = this.vaultKey?.(citadelId);
+    const key = await this.vault?.keys(citadelId).forProtecting();
     if (!key) {
       return { ok: false, reason: "unavailable" };
     }
+    const sealedValue = sealVaultValue({ citadelId, secretName }, plaintext, key);
     const snapshot = await this.citadels.mutateVault({
       citadelId,
       expectedRevision,
-      change: { type: "store", secretName, sealedValue: sealValue(plaintext, key) },
+      change: { type: "store", secretName, sealedValue },
     });
     return { ok: true, snapshot: this.withVaultCryptoAvailability(snapshot) };
   }
 
-  /** Open a stored secret with the Citadel's master key. Fails closed if no key or undecryptable. */
+  /**
+   * Open a stored secret with the Citadel's Vault key. A missing or replaced key throws its own error. Each reveal is
+   * recorded first, so a value whose record cannot be written is not shown.
+   */
   public async revealVaultSecret(citadelId: string, secretId: string): Promise<VaultRevealResult> {
-    const key = this.vaultKey?.(citadelId);
-    if (!key) {
-      return { ok: false, reason: "unavailable" };
-    }
     const record = await this.citadels.getVaultSecret(citadelId, secretId);
     if (!record) {
       return { ok: false, reason: "not_found" };
     }
-    try {
-      return { ok: true, value: openValue(record.sealedValue, key) };
-    } catch {
-      // Wrong key or tampered envelope — never leak ciphertext or a partial result.
+    const { vault } = this;
+    const key = await vault?.keys(citadelId).forOpening();
+    if (!vault || !key) {
       return { ok: false, reason: "unavailable" };
     }
+    if (!isSealedUnderVaultKey(record, key)) {
+      throw vaultKeyChangedError(citadelId);
+    }
+    let value: string;
+    try {
+      value = openVaultValue(record, key);
+    } catch {
+      // The right key but a damaged or misplaced envelope: never leak ciphertext or a partial result.
+      return { ok: false, reason: "unavailable" };
+    }
+    const { secretName } = record;
+    await vault.audit.append("approvals", { event: "citadel_vault.secret.revealed", citadelId, secretId, secretName });
+    return { ok: true, value };
   }
 
   public async deleteVaultSecret(
@@ -315,8 +328,8 @@ export class CitadelsRouteService {
   }
 
   private withVaultCryptoAvailability(snapshot: CitadelVaultSnapshot): CitadelVaultSnapshot {
-    if (!this.vaultCryptoAvailability) return snapshot;
-    return { ...snapshot, keys: { ...snapshot.keys, cryptoAvailability: this.vaultCryptoAvailability } };
+    const cryptoAvailability = this.vault?.availability;
+    return cryptoAvailability ? { ...snapshot, keys: { ...snapshot.keys, cryptoAvailability } } : snapshot;
   }
 
   /** The Council is the set of existing agents assigned to this Citadel (by id). */

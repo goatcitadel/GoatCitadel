@@ -57,7 +57,7 @@ it("distinguishes provider accounting, estimate and missing price with explicit 
     await vi.waitFor(() => expect(container.textContent).toContain("User Model · User Provider"));
     expect(container.textContent).not.toContain("user-provider");
     expect(container.textContent).not.toContain("workspace-a");
-    expect(container.textContent).toContain("3 recorded call attempts · 1 dispatch outcome uncertain");
+    expect(container.textContent).toContain("3 recorded call attempts · 1 with an unknown outcome");
     expect(container.textContent).toContain("10 tokens");
     expect(container.textContent).toContain("15 ms");
     expect(container.textContent).toContain("Price unavailable");
@@ -68,6 +68,42 @@ it("distinguishes provider accounting, estimate and missing price with explicit 
     act(() => root.unmount());
     client.clear();
     container.remove();
+  }
+});
+it("says what became of a call that may not have reached the provider, instead of a missing price", async () => {
+  const start = "2026-10-06T01:02:03.000Z";
+  const unknown = { startedAt: start, transportStatus: "dispatch_unknown", costSource: "not_available" };
+  api.read.mockResolvedValue({
+    items: [
+      { ...unknown, eventId: "open" },
+      { ...unknown, eventId: "never", dispatchReconciliation: "confirmed_not_dispatched" },
+      { ...unknown, eventId: "reached", dispatchReconciliation: "confirmed_dispatched_usage_unknown" },
+      { ...unknown, eventId: "replaced", dispatchReconciliation: "superseded_by_new_generation" },
+    ],
+    summary: { attemptCount: 1, uncertainDispatchCount: 2 },
+  });
+  const container = document.createElement("div"),
+    root = createRoot(container),
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <SpendAttempts workspaceId="w" from={start} to={start} />
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(() => expect(container.querySelectorAll("li")).toHaveLength(4));
+    const lines = [...container.querySelectorAll("li")].map((row) => row.querySelector("p")?.textContent);
+    expect(lines).toEqual([
+      "Outcome unknown: it may not have reached the provider",
+      "Never reached the provider",
+      "Reached the provider, usage unknown",
+      "Replaced by a newer call",
+    ]);
+  } finally {
+    act(() => root.unmount());
+    client.clear();
   }
 });
 it("never substitutes zero calls or price when the owner read fails", async () => {

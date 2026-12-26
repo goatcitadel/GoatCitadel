@@ -314,7 +314,6 @@ export function useChatSubmissionComposition({
     providerRouting,
     presetCatalog,
     externalSourceAttachments: session.externalSourceAttachments,
-    selectedTurnId,
     typedRunVariablesEnabled: session.typedRunVariablesEnabled,
     documentEditingEnabled: session.documentEditingEnabled && !orchestration.editingTurnId,
     setComposerPaletteGlobalOpen,

@@ -10,6 +10,7 @@ import {
   CitadelMasonSettings,
   CitadelOverviewSettings,
   CitadelVaultSettings,
+  ProtectedKeyIssues,
   CitadelWardsSettings,
   ClaudeCliToolBridgeControl,
   ClaudeCliWarmContinuationControl,
@@ -76,7 +77,12 @@ export function SettingsSectionControls({
     case "citadel-council":
       return <CitadelCouncilSettings key={citadelId} citadelId={citadelId} />;
     case "citadel-vault":
-      return <CitadelVaultSettings key={citadelId} citadelId={citadelId} />;
+      return (
+        <>
+          <CitadelVaultSettings key={citadelId} citadelId={citadelId} />
+          <ProtectedKeyIssues />
+        </>
+      );
     case "citadel-capabilities":
       return <CapabilityScopesSettings key={`citadel:${citadelId}`} scopeKind="citadel" scopeId={citadelId} />;
     case "workspace-capabilities":

@@ -71,7 +71,7 @@ export function createCostsRoutePort(deps: CostsRoutePortDependencies): CostsRou
       if (redactSecretText(evidence).redactionCount > 0) {
         throw new ValidationError({
           field: "evidence",
-          message: "Reconciliation evidence must not contain secrets or credentials.",
+          message: "The note looks like it contains a key or password. Remove it, then save again.",
         });
       }
       let record;

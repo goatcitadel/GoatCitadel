@@ -18,7 +18,6 @@ export interface BuildSourcesInput {
   projects: ChatProjectRecord[];
   knowledgeAttachments: ThreadKnowledgeAttachmentRecord[];
   externalSourcesAvailable: boolean;
-  workspaceExplorerAvailable?: boolean;
   typedRunVariablesEnabled: boolean;
   documentEditingEnabled?: boolean;
   sessionId?: string;

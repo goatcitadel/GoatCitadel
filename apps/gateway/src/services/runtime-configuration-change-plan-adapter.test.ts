@@ -377,6 +377,43 @@ describe("RuntimeConfigurationChangePlanAdapter", () => {
     expect(outcome.result?.summary).toBe(completed);
   });
 
+  it.each([
+    [
+      undefined,
+      { maxMinutes: 30, maxToolCalls: 1200 },
+      "from no limit to 30 minutes and 1,200 tool calls",
+      "A Chat reply is limited to 30 minutes and 1,200 tool calls.",
+    ],
+    [
+      { maxMinutes: 1, maxToolCalls: null },
+      { maxMinutes: null, maxToolCalls: 1 },
+      "from 1 minute to 1 tool call",
+      "A Chat reply is limited to 1 tool call.",
+    ],
+    [
+      { maxMinutes: 5, maxToolCalls: 5 },
+      { maxMinutes: null, maxToolCalls: null },
+      "from 5 minutes and 5 tool calls to no limit",
+      "Chat replies have no time or tool call limit.",
+    ],
+  ])("changes the Chat reply limits from %j to %j", async (before, limits, change, completed) => {
+    const updateSettings = vi.fn(async () => settings({ revision: 8, chatReplyLimits: limits }));
+    const adapter = new RuntimeConfigurationChangePlanAdapter({
+      ...authCredentialDeps,
+      getSettings: async () => settings({ chatReplyLimits: before }),
+      updateSettings,
+    });
+    const request = {
+      kind: "runtime_configuration",
+      change: { operation: "chat_reply_limits", ...limits },
+    } as const;
+    const prepared = await adapter.prepare(context, request);
+    expect(prepared.summary).toBe(`Change the limits for one Chat reply ${change}.`);
+    const outcome = await adapter.apply(context, { request, target: prepared.target } as ChangePlanRecord);
+    expect(updateSettings).toHaveBeenCalledWith({ expectedRevision: 7, chatReplyLimits: limits });
+    expect(outcome.result?.summary).toBe(completed);
+  });
+
   it("maps only registered typed operations to the settings owner", async () => {
     const updateSettings = vi.fn(async (input) => settings({ revision: 8, budgetMode: input.budgetMode }));
     const adapter = new RuntimeConfigurationChangePlanAdapter({

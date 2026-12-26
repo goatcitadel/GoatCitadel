@@ -228,7 +228,10 @@ export class HooksService {
     return created;
   }
 
-  /** A hook a plugin added only switches on or off, unless the plugin service passes its own `pluginPass`. */
+  /**
+   * A hook a plugin added only switches on or off, unless the plugin service passes its own `pluginPass`. Turning a hook
+   * off always works, whatever its workspace allows by now.
+   */
   public async updateWorkspaceHook(
     workspaceId: string,
     hookId: string,
@@ -238,12 +241,15 @@ export class HooksService {
     const normalizedWorkspaceId = this.ctx.normalizeWorkspaceId(workspaceId);
     const storage = this.ctx.storage;
     const current = await storage.workspaceHooks.get(normalizedWorkspaceId, hookId);
-    if (!switchesOnlyOnOrOff(input)) await assertNotPluginOwned(this.deps.findPluginOwningHook, hookId, pluginPass);
-    const nextMode = current.mode;
-    await this.assertModeAllowed(normalizedWorkspaceId, nextMode);
-    this.assertTriggerModeSupported(current.trigger, nextMode);
-    this.assertDataScopeAllowed(input.dataScope ?? current.dataScope);
+    const onlySwitches = switchesOnlyOnOrOff(input);
+    if (!onlySwitches) await assertNotPluginOwned(this.deps.findPluginOwningHook, hookId, pluginPass);
+    if (!onlySwitches || input.enabled !== false) {
+      await this.assertModeAllowed(normalizedWorkspaceId, current.mode);
+      this.assertTriggerModeSupported(current.trigger, current.mode);
+      this.assertDataScopeAllowed(input.dataScope ?? current.dataScope);
+    }
     const action = input.action ? this.prepareActionForPersistence(input.action) : undefined;
+    if (input.enabled === true && !current.enabled && !action) await this.assertSigningSecretPresent(current);
     const updated = await storage.workspaceHooks.update(normalizedWorkspaceId, hookId, {
       ...input,
       ...(action ? { action } : {}),
@@ -1201,6 +1207,30 @@ export class HooksService {
     throw new ConflictError({
       code: "STATE_CONFLICT",
       message: `Workspace ${workspaceId} is not allowed to register intercepting hooks.`,
+    });
+  }
+
+  /**
+   * A webhook hook turns on only with a signing secret to use: without one, the next read of the hooks would turn it off
+   * again. A key store that can't be reached says nothing about the secret, so it refuses nothing.
+   */
+  private async assertSigningSecretPresent(record: HookRecord): Promise<void> {
+    if (record.action.type !== "webhook") return;
+    const { secret, secretRef } = record.action.webhook;
+    if (secret?.trim()) return;
+    if (secretRef) {
+      try {
+        this.deps.resolveWebhookSecret?.(secretRef);
+        return;
+      } catch (error) {
+        if (!(error instanceof ValidationError)) return;
+      }
+    }
+    const fromPlugin = await this.deps.findPluginOwningHook?.(record.hookId);
+    throw new ValidationError({
+      message: `This hook's signing secret is missing, so it can't be turned on. ${
+        fromPlugin ? "Uninstall its plugin and install it again to set a new one." : "Give it a new one first."
+      }`,
     });
   }
 

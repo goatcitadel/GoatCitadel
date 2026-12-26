@@ -54,6 +54,7 @@ import {
   type CronCitadelReader,
 } from "./cron-citadel-scope.js";
 import { withProjectedNextRun, withTaskDestination } from "./cron-next-run-projection.js";
+import { CronReviewQueue, type CronReviewEntry } from "./cron-review-queue.js";
 import { normalizeNoAgentCronActionConfig, runNoAgentCronJob } from "./cron-no-agent-support.js";
 import {
   COST_REPORT_HOURLY_JOB_ID,
@@ -72,19 +73,6 @@ export {
   PRIVATE_BETA_BACKUP_JOB_ID,
   UPDATE_REVIEW_DAILY_JOB_ID,
 } from "./cron-job-ids.js";
-
-interface CronReviewRow {
-  item_id: string;
-  job_id: string;
-  run_id: string;
-  severity: CronReviewItem["severity"];
-  status: CronReviewItem["status"];
-  summary_json: string;
-  diff_json: string | null;
-  created_at: string;
-  updated_at: string;
-  resolved_at: string | null;
-}
 
 export interface CronRunSnapshot {
   runId: string;
@@ -119,14 +107,6 @@ export interface CronRunSnapshot {
   backoffUntil?: string;
 }
 
-interface CronRunDiffRow {
-  diff_id: string;
-  run_id: string;
-  previous_run_id: string | null;
-  diff_json: string;
-  created_at: string;
-}
-
 const PROTECTED_BUILTIN_CRON_JOB_IDS = new Set([
   IMPROVEMENT_WEEKLY_JOB_ID,
   PRIVATE_BETA_BACKUP_JOB_ID,
@@ -150,6 +130,10 @@ export interface CronRunOptions {
   scheduledFor?: string;
   /** Optional caller-owned idempotency key for this occurrence. */
   admissionKey?: string;
+  /** The id a new occurrence gets, for a caller that has to recognise its run. */
+  runId?: string;
+  /** Run even while the schedule waits after a failure. Unlike `force`, a paused or ended schedule still refuses. */
+  ignoreBackoff?: boolean;
   eventSource?: import("@goatcitadel/contracts").CronEventSource;
 }
 
@@ -262,8 +246,11 @@ export class CronAutomationService {
   private readonly agentTurnAdmissionsInFlight = new Map<string, Promise<CronRunResult>>();
   /** Event occurrences whose child turn admission found the session busy; retried with backoff. */
   private readonly eventSessionRetries = new CronEventSessionRetries();
+  public readonly reviews: CronReviewQueue;
 
-  public constructor(private readonly deps: CronAutomationServiceDeps) {}
+  public constructor(private readonly deps: CronAutomationServiceDeps) {
+    this.reviews = new CronReviewQueue({ ...deps, runNow: (jobId, options) => this.runCronJobNow(jobId, options) });
+  }
 
   private citadelReader(): CronCitadelReader {
     return this.deps.storage.citadels;
@@ -500,7 +487,7 @@ export class CronAutomationService {
     if (!force && job.endAt && Date.parse(job.endAt) < Date.now()) {
       throw new Error(`Cron job has ended: ${normalizedJobId}`);
     }
-    if (!force && isCronJobBackedOff(job, new Date())) {
+    if (!force && !options.ignoreBackoff && isCronJobBackedOff(job, new Date())) {
       throw new Error(`Cron job is in backoff until ${job.backoffUntil}: ${normalizedJobId}`);
     }
     // Citadel scope is enforced for every trigger (due sweep, manual, forced): a job whose
@@ -525,7 +512,6 @@ export class CronAutomationService {
       if (canonical.outcome === "existing") return canonical.result;
       const { runId, token } = canonical;
       let runSummary: Record<string, unknown> = { result: "ok" };
-      let watchdogReviewRecorded = false;
       try {
         if (job.action === "task") {
           const context = await this.resolveCronJobContext(job);
@@ -579,7 +565,7 @@ export class CronAutomationService {
               (await this.deps.isFeatureEnabled("cronReviewQueueV1Enabled")) &&
               shouldRecordWatchdogReview(job, watchdogResult)
             ) {
-              await this.recordCronReviewItem({
+              await this.reviews.record({
                 jobId: normalizedJobId,
                 runId,
                 severity: watchdogResult.status === "error" ? "high" : "medium",
@@ -597,7 +583,6 @@ export class CronAutomationService {
                   changed: false,
                 },
               });
-              watchdogReviewRecorded = true;
             }
           }
         } else if (isSystemHandlerAction(job.action)) {
@@ -628,46 +613,6 @@ export class CronAutomationService {
         } else {
           throw new Error(`Cron job has no runnable handler: ${normalizedJobId}`);
         }
-        if (
-          (await this.deps.isFeatureEnabled("cronReviewQueueV1Enabled")) &&
-          job.action !== "watchdog" &&
-          !watchdogReviewRecorded
-        ) {
-          const warning = readCronReviewWarning(runSummary);
-          if (warning) {
-            await this.recordCronReviewItem({
-              jobId: normalizedJobId,
-              runId,
-              severity: "medium",
-              status: "open",
-              summary: {
-                trigger: "agent_turn_profile_warning",
-                ...runSummary,
-                warning,
-              },
-              diff: { type: "agent_turn_profile_warning", changed: false },
-            });
-            watchdogReviewRecorded = true;
-          }
-        }
-        if (
-          (await this.deps.isFeatureEnabled("cronReviewQueueV1Enabled")) &&
-          job.action !== "watchdog" &&
-          !watchdogReviewRecorded
-        ) {
-          const trigger = cronRunTrigger(force, options.reason);
-          await this.recordCronReviewItem({
-            jobId: normalizedJobId,
-            runId,
-            severity: "low",
-            status: "resolved",
-            summary: {
-              trigger,
-              ...runSummary,
-            },
-            diff: { type: trigger === "scheduled_run" ? "scheduled_run" : "manual_run", changed: false },
-          });
-        }
         const evidenceEnvelopeId = await this.finalizeCronRunEvidenceOnSuccess(normalizedJobId, runId, runSummary);
         const skipReason = runSummary.result === "skipped" ? readString(runSummary.skipReason) : undefined;
         const terminal = await this.deps.storage.cronRuns.terminalize(token, {
@@ -676,6 +621,7 @@ export class CronAutomationService {
           ...(evidenceEnvelopeId ? { evidenceEnvelopeId } : {}),
         });
         if (!terminal) throw new Error(`Canonical cron run ${runId} lost ownership before success settlement.`);
+        await this.reviews.runEnded(terminal, { trigger: cronRunTrigger(force, options.reason), ...runSummary });
         const childRun = await this.resolveCronChildRunSummary(runSummary);
         return {
           jobId: normalizedJobId,
@@ -698,6 +644,7 @@ export class CronAutomationService {
         if (!settled) {
           throw new Error(`Canonical cron run ${runId} lost ownership before failure settlement.`, { cause: error });
         }
+        await this.reviews.runEnded(settled);
         throw error;
       }
     } finally {
@@ -718,7 +665,7 @@ export class CronAutomationService {
     | { outcome: "admitted"; runId: string; token: CronRunExecutionToken }
     | { outcome: "existing"; result: CronRunResult }
   > {
-    const requestedRunId = randomUUID();
+    const requestedRunId = options.runId ?? randomUUID();
     const trigger = options.force === true ? "forced" : options.reason === "scheduled_due" ? "scheduled_due" : "manual";
     const scheduledFor = normalizeCronOccurrenceTimestamp(options.scheduledFor ?? new Date().toISOString());
     const admissionKey =
@@ -754,7 +701,7 @@ export class CronAutomationService {
       if (existing) return this.toCanonicalCronRunResult(existing);
       options = { ...options, scheduledFor: once.at, admissionKey: `one-shot:${once.at}` };
     }
-    const requestedRunId = randomUUID();
+    const requestedRunId = options.runId ?? randomUUID();
     const trigger = options.force === true ? "forced" : options.reason === "scheduled_due" ? "scheduled_due" : "manual";
     const scheduledFor = normalizeCronOccurrenceTimestamp(options.scheduledFor ?? new Date().toISOString());
     const admissionKey =
@@ -848,6 +795,7 @@ export class CronAutomationService {
           summary.errors.push({ runId: observed.runId, error: normalizeCronFailureMessage(error) });
         }
       }
+      await this.reviews.catchUp();
       return summary;
     } finally {
       if (lifecycleAdmission?.admitted) lifecycleAdmission.reservation.release();
@@ -1310,19 +1258,7 @@ export class CronAutomationService {
       return await this.toCanonicalCronRunResult(current);
     }
     await this.recordCanonicalCronTerminalTelemetry(job, terminal, summary, details.failureMessage, settledAt);
-    if (await this.deps.isFeatureEnabled("cronReviewQueueV1Enabled")) {
-      const warning = readCronReviewWarning(summary);
-      await this.recordCronReviewItem({
-        jobId: terminal.jobId,
-        runId: terminal.runId,
-        severity: warning ? "medium" : "low",
-        status: warning ? "open" : "resolved",
-        summary: warning
-          ? { trigger: "agent_turn_profile_warning", ...summary, warning }
-          : { trigger: "canonical_agent_turn_settlement", ...summary },
-        diff: { type: warning ? "agent_turn_profile_warning" : "canonical_agent_turn_settlement", changed: false },
-      });
-    }
+    await this.reviews.runEnded(terminal, { trigger: "canonical_agent_turn_settlement", ...summary });
     await this.deps.publishRealtime("cron_job_run", "cron", {
       type: status === "completed" ? "cron_agent_turn_completed" : "cron_agent_turn_terminal",
       jobId: terminal.jobId,
@@ -1541,6 +1477,7 @@ export class CronAutomationService {
         });
       }
     }
+    await this.reviews.catchUp();
     return summary;
   }
 
@@ -1659,117 +1596,20 @@ export class CronAutomationService {
   }
 
   public async listCronReviewQueue(limit = 200): Promise<CronReviewItem[]> {
-    await this.deps.requireFeatureEnabled("cronReviewQueueV1Enabled");
-    const safeLimit = Math.max(1, Math.min(1_000, Math.floor(limit)));
-    const rows = (await this.deps.storage.db
-      .prepare(
-        `
-      SELECT item_id, job_id, run_id, severity, status, summary_json, diff_json, created_at, updated_at, resolved_at
-      FROM cron_review_items
-      ORDER BY updated_at DESC
-      LIMIT ?
-    `,
-      )
-      .all(safeLimit)) as CronReviewRow[];
-    return rows.map((row) => mapCronReviewItemRow(row));
+    return await this.reviews.list(limit);
   }
 
   public async retryCronReviewQueueItem(itemId: string): Promise<CronReviewItem> {
-    await this.deps.requireFeatureEnabled("cronReviewQueueV1Enabled");
-    const existing = (await this.deps.storage.db
-      .prepare(
-        `
-      SELECT item_id, job_id, run_id, severity, status, summary_json, diff_json, created_at, updated_at, resolved_at
-      FROM cron_review_items
-      WHERE item_id = ?
-    `,
-      )
-      .get(itemId)) as CronReviewRow | undefined;
-    if (!existing) {
-      throw new Error(`Cron review item not found: ${itemId}`);
-    }
-
-    const retriedRunId = randomUUID();
-    const now = new Date().toISOString();
-    // Raw "BEGIN IMMEDIATE" is sqlite-only syntax; the helper picks the
-    // driver-appropriate transaction statements on Postgres deployments.
-    const updated = await this.deps.storage.runImmediateTransaction(async () => {
-      await this.deps.storage.db
-        .prepare(
-          `
-        UPDATE cron_review_items
-        SET status = 'retrying',
-            run_id = @runId,
-            updated_at = @updatedAt,
-            resolved_at = NULL
-        WHERE item_id = @itemId
-      `,
-        )
-        .run({
-          itemId,
-          runId: retriedRunId,
-          updatedAt: now,
-        });
-      await this.deps.storage.db
-        .prepare(
-          `
-        INSERT INTO cron_run_diffs (diff_id, run_id, previous_run_id, diff_json, created_at)
-        VALUES (@diffId, @runId, @previousRunId, @diffJson, @createdAt)
-      `,
-        )
-        .run({
-          diffId: randomUUID(),
-          runId: retriedRunId,
-          previousRunId: existing.run_id,
-          diffJson: JSON.stringify({ retried: true, previousRunId: existing.run_id }),
-          createdAt: now,
-        });
-      return (await this.deps.storage.db
-        .prepare(
-          `
-        SELECT item_id, job_id, run_id, severity, status, summary_json, diff_json, created_at, updated_at, resolved_at
-        FROM cron_review_items
-        WHERE item_id = ?
-      `,
-        )
-        .get(itemId)) as CronReviewRow | undefined;
-    });
-    if (!updated) {
-      throw new Error("Cron review item retry update failed.");
-    }
-    const mapped = mapCronReviewItemRow(updated);
-    await this.deps.publishRealtime("system", "cron", {
-      type: "cron_review_item_retried",
-      itemId,
-      jobId: mapped.jobId,
-      runId: mapped.runId,
-    });
-    return mapped;
+    return await this.reviews.retry(itemId);
   }
 
   public async getCronRunDiff(runId: string): Promise<CronRunDiff> {
-    await this.deps.requireFeatureEnabled("cronReviewQueueV1Enabled");
-    const row = (await this.deps.storage.db
-      .prepare(
-        `
-      SELECT diff_id, run_id, previous_run_id, diff_json, created_at
-      FROM cron_run_diffs
-      WHERE run_id = ?
-      ORDER BY created_at DESC
-      LIMIT 1
-    `,
-      )
-      .get(runId)) as CronRunDiffRow | undefined;
-    if (!row) {
-      throw new Error(`Cron run diff not found for run ${runId}`);
-    }
-    return {
-      diffId: row.diff_id,
-      runId: row.run_id,
-      previousRunId: row.previous_run_id ?? undefined,
-      diff: parseJsonRecord(row.diff_json),
-      createdAt: row.created_at,
-    };
+    return await this.reviews.getRunDiff(runId);
+  }
+
+  /** For work that reports from inside its own run, such as the update review. */
+  public async recordCronReviewItem(entry: CronReviewEntry): Promise<void> {
+    await this.reviews.record(entry);
   }
 
   private async recordCronRunSuccess(
@@ -1942,53 +1782,6 @@ export class CronAutomationService {
       contextOutput: upstream?.lastRunOutput,
     };
   }
-
-  public async recordCronReviewItem(input: {
-    jobId: string;
-    runId: string;
-    severity: CronReviewItem["severity"];
-    status: CronReviewItem["status"];
-    summary: Record<string, unknown>;
-    diff?: Record<string, unknown>;
-  }): Promise<void> {
-    await this.deps.storage.db
-      .prepare(
-        `
-      INSERT INTO cron_review_items (
-        item_id, job_id, run_id, severity, status, summary_json, diff_json, created_at, updated_at, resolved_at
-      ) VALUES (
-        @itemId, @jobId, @runId, @severity, @status, @summaryJson, @diffJson, @createdAt, @updatedAt, @resolvedAt
-      )
-    `,
-      )
-      .run({
-        itemId: randomUUID(),
-        jobId: normalizeCronJobId(input.jobId),
-        runId: input.runId,
-        severity: input.severity,
-        status: input.status,
-        summaryJson: JSON.stringify(input.summary),
-        diffJson: input.diff ? JSON.stringify(input.diff) : null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        resolvedAt: input.status === "resolved" ? new Date().toISOString() : null,
-      });
-  }
-}
-
-function mapCronReviewItemRow(row: CronReviewRow): CronReviewItem {
-  return {
-    itemId: row.item_id,
-    jobId: row.job_id,
-    runId: row.run_id,
-    severity: row.severity,
-    status: row.status,
-    summary: parseJsonRecord(row.summary_json),
-    diff: row.diff_json ? parseJsonRecord(row.diff_json) : undefined,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    resolvedAt: row.resolved_at ?? undefined,
-  };
 }
 
 function parseJsonRecord(value: string): Record<string, unknown> {
@@ -2155,13 +1948,6 @@ function canonicalCronOutcomeFromRunSummary(
   const partialReason = runSummary.result === "partial" ? readString(runSummary.partialReason) : undefined;
   if (partialReason) return { result: "partial", action, partialReason };
   return { result: "ok", action };
-}
-
-function readCronReviewWarning(summary: Record<string, unknown>): string | undefined {
-  if (summary.cronReviewWarning !== true) {
-    return undefined;
-  }
-  return readString(summary.profileWarning) ?? "Cron run accepted but recorded a scheduler review warning.";
 }
 
 export function normalizeCronJobId(value: string): string {

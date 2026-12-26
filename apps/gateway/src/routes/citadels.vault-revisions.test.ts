@@ -6,6 +6,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { CitadelsRouteService } from "../services/citadels-route-service.js";
+import { fixedSealingKeys } from "../services/sealing-key.js";
 import { citadelsRoutes } from "./citadels.js";
 import {
   MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
@@ -58,9 +59,10 @@ async function createApp(mutation: (typeof mutations)[number]) {
   const app = Fastify();
   apps.push(app);
   app.decorate("services", {
-    citadels: new CitadelsRouteService(createSqliteAsyncStorage(storage).citadels, undefined, () =>
-      Buffer.alloc(32, 7),
-    ),
+    citadels: new CitadelsRouteService(createSqliteAsyncStorage(storage).citadels, undefined, {
+      keys: () => fixedSealingKeys(Buffer.alloc(32, 7)),
+      audit: storage.audit,
+    }),
   } as never);
   const auth = vi.fn(async () => undefined);
   app.decorate("requireOperatorAuth", auth);
