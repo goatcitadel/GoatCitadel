@@ -92,6 +92,7 @@ vi.mock("./CapabilityScopesSettings", () => ({
 vi.mock("./McpServersSettings", () => ({ McpServersSettings: () => <OwnerProbe name="MCP owner" /> }));
 vi.mock("./WebSearchSettings", () => ({ WebSearchSettings: () => <OwnerProbe name="Web & Search owner" /> }));
 vi.mock("./ApprovalModeControl", () => ({ ApprovalModeControl: () => <OwnerProbe name="Approval owner" /> }));
+vi.mock("./ProtectedKeyIssues", () => ({ ProtectedKeyIssues: () => <OwnerProbe name="Protected keys owner" /> }));
 vi.mock("./FilesystemWriteRootsControl", () => ({
   FilesystemWriteRootsControl: () => <OwnerProbe name="Filesystem write roots owner" />,
 }));
