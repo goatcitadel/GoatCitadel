@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
-import type { HookRecord, HookRunRecord } from "@goatcitadel/contracts";
+import type { HookRecord, HookRunRecord, HookUpdateInput } from "@goatcitadel/contracts";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { readPluginOwnedRefusal } from "@goatcitadel/mission-control-shared/api/plugin-owned-refusal";
 import { useSessionDraft } from "../../library/session-drafts";
@@ -14,24 +14,31 @@ import {
   fetchWorkspaceHooks,
   redriveWorkspaceHookRun,
   testWorkspaceHook,
+  updateWorkspaceHook,
 } from "./hooks-api";
 import {
   assertHookCreated,
   assertHookRun,
+  assertHookUpdated,
+  describeHookUpdate,
   EMPTY_HOOK_FORM,
   exactHookRecord,
   hookCanRedrive,
+  hookChangeRefused,
   hookCreateInput,
+  hookEditForm,
+  hookUpdateInput,
   HOOK_OWNER_BOUNDARY,
   HOOK_OWNER_LIMIT,
   hooksEqual,
   scopedHookRecords,
+  type HookEditForm,
   type HookForm,
   type HookPrivateForm,
   type HookReview,
 } from "./hooks-owner-binding";
 
-type View = "new" | "hook" | "history" | null;
+type View = "new" | "hook" | "edit" | "history" | null;
 export function useHooksSettings(workspaceId: string) {
   const base = getGatewayApiBaseUrl(),
     scope = JSON.stringify([base, workspaceId]),
@@ -53,6 +60,10 @@ export function useHooksSettings(workspaceId: string) {
   });
   const privateValue = privateFields.scope === scope ? privateFields : { url: "", secret: "" };
   const form: HookForm = { ...editor.value, url: privateValue.url, secret: privateValue.secret };
+  // An edit starts from the saved hook and lives in this page only, as it can hold a new endpoint and secret.
+  const [editing, setEditing] = useState<{ scope: string; hook: HookRecord; form: HookEditForm } | null>(null);
+  const edit = view === "edit" && editing?.scope === scope && editing.hook.hookId === selectedHookId ? editing : null;
+  const [switching, setSwitching] = useState<string | null>(null);
   const [review, setReview] = useState<HookReview | null>(null),
     reviewRef = useRef<HookReview | null>(null);
   useEffect(() => {
@@ -60,9 +71,12 @@ export function useHooksSettings(workspaceId: string) {
     reviewRef.current = null;
     setReview(null);
     setNotice(null);
+    setEditing(null);
   }, [scope]);
+  const liveScope = useRef(scope);
+  liveScope.current = scope;
   const generation = useRef({ identity: "", mounted: true });
-  const identity = JSON.stringify([scope, view, selectedHookId, selectedRunId, form]);
+  const identity = JSON.stringify([scope, view, selectedHookId, selectedRunId, form, edit?.form]);
   if (generation.current.identity !== identity) generation.current = { identity, mounted: true };
   const captured = generation.current;
   useEffect(() => {
@@ -92,15 +106,26 @@ export function useHooksSettings(workspaceId: string) {
       setPrivateFields({ scope, url: "", secret: "" });
     },
   });
+  const editKey = `${key}:edit`;
+  const closeEdit = () => {
+    invalidate();
+    setEditing(null);
+  };
+  useFormDirty(editKey, Boolean(edit && !hooksEqual(edit.form, hookEditForm(edit.hook))), {
+    label: edit?.hook.label ?? "Hook",
+    keepDraft: false,
+    onDiscard: closeEdit,
+  });
   const leave = useDraftLeave();
-  const changeView = (next: View, hookId = selectedHookId, runId = "") =>
+  const changeView = (next: View, hookId = selectedHookId, runId = "", opened: typeof editing = null) =>
     leave.request(() => {
       invalidate();
       setView(next);
       setSelectedHookId(hookId);
       setSelectedRunId(runId);
       setNotice(null);
-    }, [editor.key, ephemeralKey]);
+      setEditing(opened);
+    }, [editor.key, ephemeralKey, editKey]);
   const load = useCallback(async () => {
     if (!workspaceId.trim()) throw new Error("Select a workspace to inspect hooks.");
     const [hooks, runs] = await Promise.all([
@@ -135,9 +160,112 @@ export function useHooksSettings(workspaceId: string) {
     reviewRef.current = null;
     setReview(null);
   };
+  const requireInstallation = () => {
+    if (getGatewayApiBaseUrl() !== base) throw new Error("Gateway installation changed before hook readback.");
+  };
+  const readHooks = async () => {
+    requireInstallation();
+    const value = await fetchWorkspaceHooks(workspaceId, HOOK_OWNER_LIMIT);
+    requireInstallation();
+    return scopedHookRecords(value.items, workspaceId);
+  };
+  const readRuns = async () => {
+    requireInstallation();
+    const value = await fetchWorkspaceHookRuns(workspaceId, HOOK_OWNER_LIMIT);
+    requireInstallation();
+    return scopedHookRecords(value.items, workspaceId);
+  };
+  type Operation = NonNullable<ReturnType<typeof beginIntegrationMutation>>;
+  /** Writes a change to a hook's record. A refusal the Gateway sent back leaves nothing in doubt, so it doesn't lock. */
+  const writeRecord = <T>(
+    operation: Operation,
+    dispatch: () => Promise<T>,
+    verify: (receipt: T) => void | Promise<void>,
+  ) => {
+    let answered = false;
+    return operation.write(
+      dispatch,
+      (receipt) => {
+        answered = true;
+        return verify(receipt);
+      },
+      (error) => !answered && hookChangeRefused(error),
+    );
+  };
+  /** Saves a change, then puts the record it read back in the list, so the page needn't load again. */
+  async function saveHook(operation: Operation, hook: HookRecord, input: HookUpdateInput): Promise<HookRecord> {
+    let read = hook;
+    await writeRecord(
+      operation,
+      () => updateWorkspaceHook(workspaceId, hook.hookId, input),
+      async (receipt) => {
+        assertHookUpdated(receipt, hook, input);
+        read = exactHookRecord(await readHooks(), hook.hookId, "hookId");
+        assertHookUpdated(read, hook, input);
+      },
+    );
+    loaded.updateData((value) =>
+      value.scope === scope
+        ? { ...value, hooks: value.hooks.map((item) => (item.hookId === read.hookId ? read : item)) }
+        : value,
+    );
+    return read;
+  }
+  function showFailure(error: unknown) {
+    // A plugin's hook: GoatCitadel's own sentence says which plugin, and that uninstalling it removes the hook.
+    const refusal = readPluginOwnedRefusal(error);
+    setNotice({
+      tone: "error",
+      message: refusal?.message ?? getErrorMessage(error),
+      ...(refusal?.pluginId ? { pluginId: refusal.pluginId } : {}),
+    });
+  }
+  /** Reversible, so it applies at once. The outcome names the hook, so it shows even after another one was opened. */
+  async function switchHook(hook: HookRecord): Promise<boolean> {
+    if (!current() || hook.workspaceId !== workspaceId) return false;
+    const operation = beginIntegrationMutation(key);
+    if (!operation) return false;
+    const showing = () => liveScope.current === scope && getGatewayApiBaseUrl() === base;
+    setNotice(null);
+    setSwitching(hook.hookId);
+    try {
+      const saved = await saveHook(operation, hook, { enabled: !hook.enabled });
+      if (showing())
+        setNotice({ tone: "success", message: `${saved.label} is turned ${saved.enabled ? "on" : "off"}.` });
+      return true;
+    } catch (error) {
+      if (showing()) showFailure(error);
+      return false;
+    } finally {
+      operation.finish();
+      setSwitching(null);
+    }
+  }
+  function openEdit() {
+    if (!selectedHook || selectedHook.fromPlugin || mutation.locked) return;
+    const hook = structuredClone(selectedHook);
+    changeView("edit", hook.hookId, "", { scope, hook, form: hookEditForm(hook) });
+  }
+  function reviewEdit() {
+    const hook = selectedHook;
+    if (!edit || !hook) return;
+    try {
+      const input = hookUpdateInput(edit.hook, edit.form);
+      showReview({
+        kind: "edit",
+        hook: structuredClone(hook),
+        input,
+        title: `Save changes to ${hook.label}?`,
+        description: describeHookUpdate(hook, input),
+      });
+    } catch (error) {
+      if (current()) setNotice({ tone: "warning", message: getErrorMessage(error) });
+    }
+  }
   function showReview(
     value:
       | Omit<Extract<HookReview, { kind: "create" }>, "current">
+      | Omit<Extract<HookReview, { kind: "edit" }>, "current">
       | Omit<Extract<HookReview, { kind: "test" | "delete" }>, "current">
       | Omit<Extract<HookReview, { kind: "redrive" }>, "current">,
   ) {
@@ -202,28 +330,15 @@ export function useHooksSettings(workspaceId: string) {
     if (!reviewed?.current()) return false;
     const operation = beginIntegrationMutation(key);
     if (!operation) return false;
-    const requireInstallation = () => {
-      if (getGatewayApiBaseUrl() !== base) throw new Error("Gateway installation changed before hook readback.");
-    };
-    const readHooks = async () => {
-      requireInstallation();
-      const value = await fetchWorkspaceHooks(workspaceId, HOOK_OWNER_LIMIT);
-      requireInstallation();
-      return scopedHookRecords(value.items, workspaceId);
-    };
-    const readRuns = async () => {
-      requireInstallation();
-      const value = await fetchWorkspaceHookRuns(workspaceId, HOOK_OWNER_LIMIT);
-      requireInstallation();
-      return scopedHookRecords(value.items, workspaceId);
-    };
     try {
       const priorHooks = await readHooks();
       if (!reviewed.current()) return false;
       let message: string;
+      let visible = false;
       let acknowledge: (() => void) | undefined;
       if (reviewed.kind === "create") {
-        const receipt = await operation.write(
+        const receipt = await writeRecord(
+          operation,
           () => createWorkspaceHook(workspaceId, reviewed.input),
           async (saved) => {
             assertHookCreated(saved, reviewed.input, workspaceId, priorHooks);
@@ -245,12 +360,21 @@ export function useHooksSettings(workspaceId: string) {
         const fresh = exactHookRecord(priorHooks, reviewed.hook.hookId, "hookId");
         if (!hooksEqual(fresh, reviewed.hook))
           throw new Error("The hook changed. Refresh and review its current public record.");
-        if (reviewed.kind === "delete") {
+        if (reviewed.kind === "edit") {
+          const saved = await saveHook(operation, fresh, reviewed.input);
+          acknowledge = () => {
+            if (!visible) return;
+            setEditing(null);
+            setView("hook");
+          };
+          message = `Changes to ${saved.label} saved.`;
+        } else if (reviewed.kind === "delete") {
           if (priorHooks.length >= HOOK_OWNER_LIMIT)
             throw new Error(
               "The hook list may be truncated. Deletion cannot be verified through this bounded owner read.",
             );
-          await operation.write(
+          await writeRecord(
+            operation,
             () => deleteWorkspaceHook(workspaceId, fresh.hookId),
             async (saved) => {
               if (saved.deleted !== true) throw new Error("The Gateway did not confirm deletion.");
@@ -283,13 +407,13 @@ export function useHooksSettings(workspaceId: string) {
           message = `Hook delivery ${receipt.runId}: ${receipt.status}, attempt ${receipt.attemptCount}, confirmed by the Gateway. A queued record does not prove delivery.`;
         }
       }
-      const visible = reviewed.current();
+      visible = reviewed.current();
       if (visible) {
         cancelReview();
         setNotice({ tone: "success", message });
       }
       acknowledge?.();
-      if (visible) {
+      if (visible && reviewed.kind !== "edit") {
         try {
           await loaded.reload();
         } catch {
@@ -300,13 +424,7 @@ export function useHooksSettings(workspaceId: string) {
     } catch (error) {
       if (reviewed.current()) {
         cancelReview();
-        // A plugin's hook: GoatCitadel's own sentence says which plugin, and that uninstalling it removes the hook.
-        const refusal = readPluginOwnedRefusal(error);
-        setNotice({
-          tone: "error",
-          message: refusal?.message ?? getErrorMessage(error),
-          ...(refusal?.pluginId ? { pluginId: refusal.pluginId } : {}),
-        });
+        showFailure(error);
       }
       return false;
     } finally {
@@ -340,6 +458,17 @@ export function useHooksSettings(workspaceId: string) {
     reviewCreate,
     reviewHook,
     reviewRedrive,
+    switchHook,
+    /** The hook being turned on or off right now. */
+    switching,
+    openEdit,
+    editForm: edit?.form ?? null,
+    setEditForm: (form: HookEditForm) => {
+      if (!edit) return;
+      invalidate();
+      setEditing({ ...edit, form });
+    },
+    reviewEdit,
     confirmReview,
     cancelReview,
     uncertainty:

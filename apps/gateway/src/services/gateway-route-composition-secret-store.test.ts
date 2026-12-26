@@ -11,11 +11,11 @@ import {
 } from "./gateway-route-composition-integrations.js";
 import { composeMemoryKnowledgeRouteDependencies } from "./gateway-route-composition-memory.js";
 import { EvidenceReceiptSigningKeyUnavailableError } from "./evidence-receipt-signing-key.js";
+import { createFakeKeyStore } from "./protected-key-store.test-support.js";
 
 /**
  * Every route-side reader of the OS key store, composed through the port exactly as GatewayService
- * builds it. A reader that is switched on must reach the gateway's store; a held reader must never
- * touch it, even though the port now carries one.
+ * builds it. Each reader must reach the gateway's store and touch only its own entries.
  */
 describe("OS key store readers through the real route port", () => {
   it("delivers notification webhooks from notification keychain entries only", async () => {
@@ -40,57 +40,65 @@ describe("OS key store readers through the real route port", () => {
     expect(store.getSecret).not.toHaveBeenCalled();
   });
 
-  it("holds integration replay sealing out of the OS keychain", async () => {
+  it("seals integration replays and Ward requests under their one shared entry", async () => {
     const { port, store, externalSideEffectRuns } = realRoutePort();
     const host = buildIntegrationActionHostForGateway(port);
-
     await expect(host.replayRecords!.seal({ runId: "run-1", payloadHash: "hash-1", payload: { a: 1 } })).resolves.toBe(
-      false,
+      true,
     );
-    await expect(host.replayRecords!.open({ runId: "run-1", payloadHash: "hash-1" })).resolves.toBeUndefined();
-    expect(externalSideEffectRuns.attachReplayRecord).not.toHaveBeenCalled();
-    expectStoreUntouched(store);
-  });
-
-  it("holds the Citadel Ward request vault out of the OS keychain, so Ward-gated actions stay blocked", async () => {
-    const { port, store } = realRoutePort();
-    const vault = buildCitadelWardRequestVaultForGateway(port);
-
+    expect(externalSideEffectRuns.attachReplayRecord).toHaveBeenCalledTimes(1);
     await expect(
-      vault.seal("citadel_ward.integration_action", {
+      buildCitadelWardRequestVaultForGateway(port).seal("citadel_ward.integration_action", {
         wardAction: "integration.action",
         citadelId: "citadel-1",
         workspaceId: "workspace-1",
         request: { connectionId: "connection-1" },
       }),
-    ).resolves.toBeUndefined();
-    expectStoreUntouched(store);
+    ).resolves.toMatchObject({ sealedRequest: { v: 1 } });
+    expectOnlyEntry(store, "external-side-effect-replay:master_key");
   });
 
-  it("holds the Evidence Receipt signing key out of the OS keychain", () => {
+  it("signs receipts and compliance exports with the signing entry", async () => {
     const { port, store } = realRoutePort();
     const deps = composeMemoryKnowledgeRouteDependencies(port);
+    const receipt = await deps.evidenceReceipts!.signingKeys.getSigningKeyPair();
+    const bundle = await deps.compliance!.signingKeys.getSigningKeyPair();
+    expect(bundle.publicKeySpkiBase64).toBe(receipt.publicKeySpkiBase64);
+    expectOnlyEntry(store, "evidence-receipt:signing-key:v1");
+  });
 
-    expect(() => deps.evidenceReceipts!.signingKeys.getSigningKeyPair()).toThrow(
+  it("refuses to sign where there is no key store", async () => {
+    const { port, store } = realRoutePort();
+    store.isAvailable.mockReturnValue(false);
+    const deps = composeMemoryKnowledgeRouteDependencies(port);
+    await expect(deps.evidenceReceipts!.signingKeys.getSigningKeyPair()).rejects.toBeInstanceOf(
       EvidenceReceiptSigningKeyUnavailableError,
     );
-    expect(() => deps.compliance!.signingKeys.getSigningKeyPair()).toThrow(/no key store on this host yet/u);
-    expectStoreUntouched(store);
+    expect(store.createSecret).not.toHaveBeenCalled();
   });
 });
 
 function realRoutePort(): {
   port: GatewayRouteCompositionPort;
-  store: ReturnType<typeof createSecretStore>;
+  store: ReturnType<typeof createFakeKeyStore>;
   externalSideEffectRuns: { hasReplayRecords: ReturnType<typeof vi.fn>; attachReplayRecord: ReturnType<typeof vi.fn> };
 } {
-  const store = createSecretStore();
+  const store = createFakeKeyStore();
   const externalSideEffectRuns = {
     hasReplayRecords: vi.fn(() => false),
     attachReplayRecord: vi.fn(() => true),
     getReplayRecord: vi.fn(() => undefined),
   };
-  const host = { secretStore: store, storage: { externalSideEffectRuns } };
+  const settings = new Map<string, unknown>();
+  const systemSettings = {
+    get: async (key: string) => (settings.has(key) ? { key, value: settings.get(key), updatedAt: "t" } : undefined),
+    compareAndSet: async (key: string, _expected: unknown, value: unknown) => {
+      settings.set(key, value);
+      return { key, value, updatedAt: "t" };
+    },
+  };
+  const approvals = { hasUnsettledSealedRequest: vi.fn(async () => false) };
+  const host = { secretStore: store, storage: { externalSideEffectRuns, approvals, systemSettings } };
   const fallback = new Map<PropertyKey, unknown>();
   const gateway = new Proxy(host, {
     get: (target, key) => {
@@ -106,19 +114,10 @@ function realRoutePort(): {
   };
 }
 
-function createSecretStore() {
-  return {
-    isAvailable: vi.fn(() => true),
-    isWriteCustodySafe: vi.fn(() => true),
-    getSecret: vi.fn((_account: string): string | undefined => undefined),
-    setSecret: vi.fn(),
-    deleteSecret: vi.fn(),
-  };
-}
-
-function expectStoreUntouched(store: ReturnType<typeof createSecretStore>): void {
+function expectOnlyEntry(store: ReturnType<typeof createFakeKeyStore>, account: string): void {
+  expect([...store.entries.keys()]).toEqual([account]);
+  expect(new Set(store.lookupSecret.mock.calls.map(([asked]) => asked))).toEqual(new Set([account]));
   expect(store.getSecret).not.toHaveBeenCalled();
-  expect(store.setSecret).not.toHaveBeenCalled();
   expect(store.deleteSecret).not.toHaveBeenCalled();
 }
 

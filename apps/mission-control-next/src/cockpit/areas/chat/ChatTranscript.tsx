@@ -294,8 +294,9 @@ export function ChatTranscript({
       ? visibleTurns.slice(props.followOutput ? -100 : 0, props.followOutput ? undefined : 100)
       : visibleTurns;
   const fallbackOffset = props.followOutput ? visibleTurns.length - fallbackTurns.length : 0;
-  // Only a stopped latest turn can offer Continue, which follows the live draft and send state.
-  const continueTurnId = latestTurn?.trace.status === "cancelled" ? latestTurn.turnId : undefined;
+  // Only a latest turn that ended early can offer Continue, which follows the live draft and send state.
+  const latestStatus = latestTurn?.trace.status;
+  const continueTurnId = latestStatus === "cancelled" || latestStatus === "partial" ? latestTurn?.turnId : undefined;
   const { historicalReadOnly: readOnly, onRefreshThread } = props;
   const renderHelpers = (turn: ChatThreadTurnRecord) => (
     <DeferredChatHelpers key={turn.turnId} {...{ turn, notices: systemNotices, readOnly, onRefreshThread }} />

@@ -9,12 +9,7 @@ import {
 } from "./assembly-route-service.js";
 import type { ApprovalRuntime } from "./approval-runtime-service.js";
 import { ApprovalsRouteService } from "./approvals-route-service.js";
-import {
-  CitadelsRouteService,
-  type CitadelsRoutePort,
-  type MasonInterpret,
-  type VaultKeyProvider,
-} from "./citadels-route-service.js";
+import { CitadelsRouteService, type CitadelsRoutePort, type MasonInterpret } from "./citadels-route-service.js";
 import { CapabilitiesRouteService, type CapabilitiesRoutePort } from "./capabilities-route-service.js";
 import type { CapabilityConnectorsService } from "./capability-connectors-service.js";
 import type { CapabilityPluginsRouteService } from "./capability-plugins-route-service.js";
@@ -107,6 +102,12 @@ import {
   type EvidenceReceiptsRouteService,
 } from "./evidence-receipts-route-service.js";
 import type { EvidenceReceiptServiceDeps } from "./evidence-receipt-service.js";
+import type { CitadelVaultCrypto } from "./citadel-vault-keys.js";
+import {
+  createProtectedKeyIssuesService,
+  type ProtectedKeyIssuesDeps,
+  type ProtectedKeyIssuesRouteService,
+} from "./protected-key-issues-service.js";
 import {
   createGatewayEventsRouteService,
   type GatewayEventsRoutePort,
@@ -363,6 +364,7 @@ export interface GatewayRouteServices {
   durable: DurableRouteService;
   evidence: EvidenceRouteService;
   evidenceReceipts: EvidenceReceiptsRouteService;
+  protectedKeys: ProtectedKeyIssuesRouteService;
   evolution?: EvolutionControlPlaneService;
   evolutionChannelConnection?: EvolutionChannelConnectionRouteService;
   evolutionManagedSource?: EvolutionManagedSourceRouteService;
@@ -448,8 +450,8 @@ export interface GatewayRouteServiceDependencies {
   capabilityScope: CapabilityScopeRouteServiceDeps;
   citadels: CitadelsRoutePort;
   masonInterpret?: MasonInterpret;
-  vaultKey?: VaultKeyProvider;
-  vaultCryptoAvailability?: CitadelVaultCryptoAvailability;
+  citadelVault?: CitadelVaultCrypto;
+  protectedKeys: ProtectedKeyIssuesDeps;
   compliance: ComplianceExportServiceDeps;
   capabilities: CapabilitiesRoutePort;
   chatArtifactRenders: ChatArtifactRendersRoutePort;
@@ -534,7 +536,7 @@ export function createGatewayRouteServices(
     autonomyControl: createAutonomyControlRouteService(deps.autonomyControl),
     approvals: new ApprovalsRouteService(deps.approvals),
     capabilityScope: new CapabilityScopeRouteService(deps.capabilityScope),
-    citadels: new CitadelsRouteService(deps.citadels, deps.masonInterpret, deps.vaultKey, deps.vaultCryptoAvailability),
+    citadels: new CitadelsRouteService(deps.citadels, deps.masonInterpret, deps.citadelVault),
     compliance: createComplianceRouteService(deps.compliance),
     capabilities: new CapabilitiesRouteService(deps.capabilities),
     chatArtifactRenders: createChatArtifactRendersRouteService(deps.chatArtifactRenders),
@@ -559,6 +561,7 @@ export function createGatewayRouteServices(
     durable: new DurableRouteService(deps.durable),
     evidence: createEvidenceRouteService(deps.evidence),
     evidenceReceipts: createEvidenceReceiptsRouteService(deps.evidenceReceipts),
+    protectedKeys: createProtectedKeyIssuesService(deps.protectedKeys),
     files: createFilesRouteService(deps.files),
     gatewayEvents: createGatewayEventsRouteService(deps.gatewayEvents),
     health: createHealthRouteService(deps.health),
@@ -600,4 +603,4 @@ export function createGatewayRouteServices(
     workspaces: createWorkspacesRouteService(deps.workspaces),
   };
 }
-import type { ChangePlanRecord, CitadelVaultCryptoAvailability } from "@goatcitadel/contracts";
+import type { ChangePlanRecord } from "@goatcitadel/contracts";

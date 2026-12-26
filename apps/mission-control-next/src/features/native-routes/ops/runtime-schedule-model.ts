@@ -57,6 +57,11 @@ export function formatWorkflowTemplateExportProofItems(
   ];
 }
 
+/** The queue also keeps a finished row for every ordinary run, and what was dismissed. Only the rest needs someone. */
+export function schedulerReviewsLeft(queue: CronReviewItem[] | undefined): CronReviewItem[] {
+  return (queue ?? []).filter(({ status }) => status !== "resolved" && status !== "ignored");
+}
+
 export function formatSchedulerReviewItem(item: CronReviewItem): { title: string; meta?: string; body?: string } {
   const summary = item.summary ?? {};
   const trigger = readSummaryString(summary.trigger);

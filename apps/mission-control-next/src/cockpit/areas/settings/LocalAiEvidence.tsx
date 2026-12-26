@@ -233,7 +233,7 @@ export function LocalAiJobs({ readiness }: { readiness: LocalAiReadinessResponse
     <div className="space-y-4 text-sm text-fg-secondary">
       <p>
         These job and endpoint records live in GoatCitadel memory and are lost when GoatCitadel restarts. They are not a
-        run history. Download and serve requests currently record approval intent only.
+        run history. Approving a download or serve record does not start anything.
       </p>
       {(
         [

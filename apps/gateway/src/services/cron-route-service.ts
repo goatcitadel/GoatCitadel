@@ -4,6 +4,7 @@ import type { CronAutomationService } from "./gateway/cron-automation-service.js
 export const cronRouteMethods = [
   "createCronJob",
   "deleteCronJob",
+  "dismissCronReviewQueueItem",
   "findCronRunById",
   "getCronJob",
   "getCronRunDiff",
@@ -20,15 +21,17 @@ export type CronRoutePort = RoutePort<CronRouteMethod>;
 export type CronRouteService = RouteService<CronRouteMethod>;
 
 export function createCronRoutePort(cronAutomationService: CronAutomationService): CronRoutePort {
+  const { reviews } = cronAutomationService;
   return {
     createCronJob: (input, creatorAuthority) => cronAutomationService.createCronJob(input, creatorAuthority),
     deleteCronJob: (jobId, expectedRevision) => cronAutomationService.deleteCronJob(jobId, expectedRevision),
+    dismissCronReviewQueueItem: (itemId, actorId) => reviews.dismiss(itemId, actorId),
     findCronRunById: (runId) => cronAutomationService.findCronRunById(runId),
     getCronJob: (jobId) => cronAutomationService.getCronJobView(jobId),
-    getCronRunDiff: (runId) => cronAutomationService.getCronRunDiff(runId),
+    getCronRunDiff: (runId) => reviews.getRunDiff(runId),
     listCronJobs: (citadel) => cronAutomationService.listCronJobs(citadel),
-    listCronReviewQueue: (limit) => cronAutomationService.listCronReviewQueue(limit),
-    retryCronReviewQueueItem: (itemId) => cronAutomationService.retryCronReviewQueueItem(itemId),
+    listCronReviewQueue: (limit) => reviews.list(limit),
+    retryCronReviewQueueItem: (itemId, actorId) => reviews.retry(itemId, actorId),
     runCronJobNow: (jobId) => cronAutomationService.runCronJobNow(jobId),
     setCronJobEnabled: (jobId, enabled, expectedRevision) =>
       cronAutomationService.setCronJobEnabled(jobId, enabled, expectedRevision),

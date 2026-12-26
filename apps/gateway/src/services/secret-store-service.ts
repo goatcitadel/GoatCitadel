@@ -3,6 +3,7 @@ import { channel } from "node:diagnostics_channel";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GoatError } from "@goatcitadel/contracts";
+import { withKeyCreationLock } from "./key-creation-lock.js";
 import { WINDOWS_CREDENTIAL_DELETE_SCRIPT } from "./windows-credential-delete.js";
 import {
   WINDOWS_CREDENTIAL_CUSTODY_READ_SCRIPT,
@@ -191,9 +192,52 @@ export class SecretStoreService {
     return unwrapCredential(account, value);
   }
 
+  /**
+   * A read that never reports a failure as absence: undefined only when the key store confirms there is no
+   * entry. An entry with no value, or a lookup that failed in any way, throws. Callers that would create a
+   * replacement on a miss must use this instead of `getSecret`.
+   */
+  public async lookupSecret(account: string): Promise<string | undefined> {
+    assertSecretAccount(account);
+    this.assertAvailable();
+    const read =
+      process.platform === "win32" ? await this.readWindowsCredentialAsync(account) : this.readCredential(account);
+    if (!read.found) return undefined;
+    if (!read.value) throw new SecretStoreUnavailableError("The key store entry has no value.");
+    return unwrapCredential(account, read.value);
+  }
+
+  /**
+   * Writes an entry that must not exist yet. Windows refuses an occupied entry inside the write itself; the
+   * other backends have no such write, so theirs is checked and written under a lock between processes. Callers
+   * must read the entry back.
+   */
+  public createSecret(account: string, secret: string): void {
+    if (process.platform === "win32") {
+      const custodyId = this.getCredentialCustodyId();
+      if (!custodyId) throw new SecretStoreUnavailableError("Windows credential custody was not acknowledged.");
+      this.setSecretForCustody(account, secret, custodyId);
+      return;
+    }
+    withKeyCreationLock(() => {
+      if (this.readCredential(account).found) throw new Error("The key store entry already exists.");
+      this.setSecret(account, secret);
+    });
+  }
+
+  /** macOS and Linux. Like `lookupSecret`, it never reports a failed read as absence. */
+  private readCredential(account: string): CredentialRead {
+    return process.platform === "darwin" ? this.readMacCredential(account) : this.readLinuxCredential(account);
+  }
+
   /** Let Windows PasswordVault reads overlap other Gateway work. */
   public async getSecretAsync(account: string): Promise<string | undefined> {
     if (process.platform !== "win32") return this.getSecret(account);
+    const read = await this.readWindowsCredentialAsync(account);
+    return read.found ? unwrapCredential(account, read.value) : undefined;
+  }
+
+  private async readWindowsCredentialAsync(account: string): Promise<CredentialRead> {
     assertSecretAccount(account);
     if (!isSecretStoreExplicitlyDisabled() && this.windowsResource !== SECRET_SERVICE) {
       const helper = resolveNativeWindowsCredentialReader();
@@ -207,13 +251,13 @@ export class SecretStoreService {
             durationMs: performance.now() - startedAt,
           });
         }
-        if (result.status === "missing") return undefined;
-        if (result.status === "found") return unwrapCredential(account, result.value);
+        if (result.status === "missing") return { found: false };
+        if (result.status === "found") return { found: true, value: result.value };
       }
     }
     this.assertAvailable();
     const startedAt = performance.now();
-    const read = new Promise<string | undefined>((resolve, reject) => {
+    const read = new Promise<CredentialRead>((resolve, reject) => {
       execFile(
         "powershell",
         WINDOWS_CREDENTIAL_READ_ARGS,
@@ -225,14 +269,14 @@ export class SecretStoreService {
           env: { ...minimalHelperEnv(), ...this.windowsCredentialReadEnv(account) },
         },
         (error, stdout) => {
-          if (error?.code === 3) resolve(undefined);
+          if (error?.code === 3) resolve({ found: false });
           else if (error) reject(new SecretStoreUnavailableError("Windows credential read failed."));
-          else resolve(readWindowsCredentialOutput(stdout));
+          else resolve({ found: true, value: readWindowsCredentialOutput(stdout) });
         },
       );
     });
     try {
-      return unwrapCredential(account, await read);
+      return await read;
     } finally {
       if (credentialReadTiming.hasSubscribers) {
         credentialReadTiming.publish({ backend: "powershell", durationMs: performance.now() - startedAt });
@@ -472,6 +516,11 @@ try {
   }
 
   private getMacCredential(account: string): string | undefined {
+    const read = this.readMacCredential(account);
+    return read.found ? read.value : undefined;
+  }
+
+  private readMacCredential(account: string): CredentialRead {
     const result = runCommand(
       "security",
       ["find-generic-password", "-a", account, "-s", SECRET_SERVICE, "-w"],
@@ -479,11 +528,11 @@ try {
       { allowExitCodes: [44] },
     );
     if (result.status === 44) {
-      return undefined;
+      return { found: false };
     }
     // Apple's security -w appends one LF to its output.
     const value = result.stdout.endsWith("\n") ? result.stdout.slice(0, -1) : result.stdout;
-    return value || undefined;
+    return { found: true, value: value || undefined };
   }
 
   private deleteMacCredential(account: string): void {
@@ -512,6 +561,15 @@ try {
     return result.stdout || undefined;
   }
 
+  /** secret-tool exits 1 both for no match and for a failed lookup; only a failure writes to stderr. */
+  private readLinuxCredential(account: string): CredentialRead {
+    const result = runCommand("secret-tool", ["lookup", "service", SECRET_SERVICE, "account", account], undefined, {
+      allowExitCodes: [1],
+    });
+    if (result.stderr.trim()) throw new SecretStoreUnavailableError("The key store lookup failed.");
+    return result.status === 1 ? { found: false } : { found: true, value: result.stdout || undefined };
+  }
+
   private deleteLinuxCredential(account: string): void {
     runCommand("secret-tool", ["clear", "service", SECRET_SERVICE, "account", account], undefined, {
       allowExitCodes: [1],
@@ -531,6 +589,8 @@ function resolveNativeWindowsCredentialReader(): string | undefined {
   if (path.resolve(process.execPath).toLowerCase() !== bundledNode.toLowerCase()) return undefined;
   return path.join(appDir, "desktop", "GoatCitadel-Credential-Read.exe");
 }
+
+type CredentialRead = { found: false } | { found: true; value: string | undefined };
 
 type NativeWindowsRead = { status: "missing" | "unavailable" } | { status: "found"; value: string | undefined };
 

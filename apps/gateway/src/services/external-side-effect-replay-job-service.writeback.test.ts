@@ -19,6 +19,7 @@ import {
   TempMigratedStorages,
   warmMigratedStorage,
 } from "./migrated-storage.test-support.js";
+import { fixedSealingKeys } from "./sealing-key.js";
 
 const storages = new TempMigratedStorages();
 beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
@@ -148,7 +149,7 @@ async function createHarness(
     mutationStore: options.failFirstDispatch ? failFirstDispatch(mutationStore) : mutationStore,
     sideEffectRunStore: asyncStorage.externalSideEffectRuns,
     replayRecords: createExternalSideEffectReplayRecords({
-      resolveKey: () => REPLAY_KEY,
+      keys: fixedSealingKeys(REPLAY_KEY),
       runs: asyncStorage.externalSideEffectRuns,
     }),
   };

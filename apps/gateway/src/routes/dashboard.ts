@@ -133,6 +133,13 @@ export const updateSettingsSchema = z.object({
   toolApprovalMode: z.enum(["approve_all", "approve_risky", "bypass"]).optional(),
   defaultToolProfile: z.never().optional(),
   dailyUsdLimit: z.number().nonnegative().nullable().optional(),
+  chatReplyLimits: z
+    .object({
+      maxMinutes: z.number().int().positive().nullable(),
+      maxToolCalls: z.number().int().positive().nullable(),
+    })
+    .strict()
+    .optional(),
   automaticBackgroundUsdCap: z.number().nonnegative().optional(),
   budgetMode: z.enum(["saver", "balanced", "power"]).optional(),
   readAccessMode: z.enum(["roots_only", "approval_required", "full_disk"]).optional(),
@@ -667,10 +674,34 @@ export const dashboardRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     try {
+      const actorId = request.authActorId?.trim() || `ip:${request.ip ?? "unknown"}`;
       return reply.send(
-        projectPublicSecretValue(await fastify.services.cron.retryCronReviewQueueItem(parsed.data.itemId)),
+        projectPublicSecretValue(await fastify.services.cron.retryCronReviewQueueItem(parsed.data.itemId, actorId)),
       );
     } catch (error) {
+      if (isGoatError(error)) {
+        return sendRouteError(reply, error, request.log);
+      }
+      const message = (error as Error).message;
+      const notFound = message.toLowerCase().includes("not found");
+      return reply.code(notFound ? 404 : 409).send({ error: message });
+    }
+  });
+
+  fastify.post("/api/v1/cron/review-queue/:itemId/dismiss", async (request, reply) => {
+    const parsed = cronReviewParamsSchema.safeParse(request.params);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      const actorId = request.authActorId?.trim() || `ip:${request.ip ?? "unknown"}`;
+      return reply.send(
+        projectPublicSecretValue(await fastify.services.cron.dismissCronReviewQueueItem(parsed.data.itemId, actorId)),
+      );
+    } catch (error) {
+      if (isGoatError(error)) {
+        return sendRouteError(reply, error, request.log);
+      }
       const message = (error as Error).message;
       const notFound = message.toLowerCase().includes("not found");
       return reply.code(notFound ? 404 : 409).send({ error: message });

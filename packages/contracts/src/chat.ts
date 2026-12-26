@@ -1250,6 +1250,11 @@ export interface ChatTurnFailureRecord {
   security?: ChatSkillSecurityFailureRecord;
   /** Set only when a subscription's usage limit stopped the answer, not for an ordinary rate limit. */
   planLimit?: ChatPlanLimitFailureRecord;
+  /**
+   * Set only when a reply that was still getting somewhere ended early with its results kept, so it can be continued:
+   * at a limit the user set for Chat replies, or because the model could not read much more.
+   */
+  replyStop?: "user_limit" | "context_full";
 }
 
 export interface ChatPlanLimitFailureRecord {
@@ -1914,9 +1919,11 @@ export interface ChatTurnTraceRecord {
     };
     executionProfile?: ChatTurnExecutionProfile;
     codingRun?: {
-      activeLimitMs: number;
+      /** The user's own limit, when they set one. Traces from earlier releases carry a built-in one. */
+      activeLimitMs?: number;
       activeUsedMs: number;
-      toolRunLimit: number;
+      /** As for `activeLimitMs`. */
+      toolRunLimit?: number;
       toolRunsUsed: number;
       windowIndex: number;
       nextAction: string;

@@ -148,6 +148,13 @@ export const SAFETY_CONTROLS: readonly {
   },
   {
     tab: "budget",
+    label: "Chat reply limits",
+    anchor: "chat-reply-limits",
+    description: "Stop a long Chat reply after the minutes or tool calls you choose.",
+    searchTerms: "time limit minutes tool calls maximum steps long reply stop",
+  },
+  {
+    tab: "budget",
     label: "Automatic work",
     anchor: "automatic-work",
     description: "Pause what GoatCitadel does by itself, or undo its recent changes.",

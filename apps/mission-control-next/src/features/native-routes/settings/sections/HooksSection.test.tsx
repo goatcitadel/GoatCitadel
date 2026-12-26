@@ -9,6 +9,7 @@ const api = vi.hoisted(() => ({
   fetchWorkspaceHooks: vi.fn(),
   redriveWorkspaceHookRun: vi.fn(),
   testWorkspaceHook: vi.fn(),
+  updateWorkspaceHook: vi.fn(),
 }));
 
 vi.mock("./hooks-api", () => api);

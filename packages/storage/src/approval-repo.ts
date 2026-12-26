@@ -19,6 +19,7 @@ import {
 import type { DatabaseClient } from "./db.js";
 import { randomUUID } from "node:crypto";
 import { safeJsonParse } from "./safe-json.js";
+import { sealedUnderKeyPattern } from "./sealed-key-pattern.js";
 import { createCandidateLifecycleDecisionReader } from "./approval-candidate-lifecycle.js";
 import { assertCanonicalApprovalIdentifier, assertSafePlainApprovalRecord } from "./approval-input-guards.js";
 
@@ -591,6 +592,25 @@ export class ApprovalRepository {
         .all({ kind, pattern: `%${escapeLikePattern(serializedPair)}%`, limit: boundedLimit }),
     );
     return rows.map(mapRow).filter((approval) => approval.kind === kind && approval.payload[key] === value);
+  }
+
+  /**
+   * Whether an approval of this kind may still have to open its sealed request: it is pending, or approved
+   * with its effect unfinished. With `exceptKeyId`, requests sealed under that key do not count.
+   */
+  public hasUnsettledSealedRequest(kind: string, effectKind: string, exceptKeyId?: string): boolean {
+    return (
+      this.db
+        .prepare(
+          `SELECT approval_id FROM approvals WHERE kind = @kind
+             AND (status = 'pending' OR (status = 'approved' AND NOT EXISTS (
+               SELECT 1 FROM approval_effects WHERE approval_effects.approval_id = approvals.approval_id
+                 AND approval_effects.effect_kind = @effectKind
+                 AND approval_effects.status IN ('completed', 'skipped', 'failed'))))
+             AND payload_json NOT LIKE @sealedUnder LIMIT 1`,
+        )
+        .get({ kind, effectKind, sealedUnder: sealedUnderKeyPattern(exceptKeyId) }) !== undefined
+    );
   }
 
   public listPage(input: {

@@ -243,12 +243,11 @@ export const SHIPPED_FEATURE_CONTROLS = {
     firstRunGroup: "voice",
   },
   replayOverridesV1Enabled: {
-    legacyDefaultCouldBeOff: true,
     label: "Replay overrides",
-    description: "Lets you review alternate inputs for a replay.",
+    description: "Records alternate inputs for a replay. Running the replay with them is not available.",
     usedIn: "System",
     slug: "replay-overrides",
-    switchable: true,
+    switchable: false,
   },
   replayRegressionV1Enabled: {
     legacyDefaultCouldBeOff: true,

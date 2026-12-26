@@ -132,6 +132,14 @@ describe("CitadelWardsRoutePage", () => {
     expect(markup).toContain("Wards");
   });
 
+  it("does not claim that Gatehouse defaults act where there are no Wards", async () => {
+    let renderer: ReactTestRenderer | null = null;
+    await act(async () => {
+      renderer = create(<CitadelWardsRoutePage {...makeProps()} />);
+    });
+    expect(treeString(renderer!)).toContain("No Wards yet. Your usual permissions and approvals apply.");
+  });
+
   it("lists existing wards", async () => {
     apiMocks.listCitadelWards.mockResolvedValue([
       {

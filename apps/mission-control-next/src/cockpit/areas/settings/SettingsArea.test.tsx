@@ -405,6 +405,7 @@ describe("Settings section tabs", () => {
     ["Browser errands", "browser-errands", false],
     ["Desktop errands", "desktop-errands", true],
     ["Daily spending limit", "daily-spending-limit", true],
+    ["Chat reply limits", "chat-reply-limits", true],
     ["Automatic work", "automatic-work", true],
     ["Automatic background budget", "automatic-background-budget", true],
   ])("opens the %s control from a search result", async (label, anchor, scrolls) => {

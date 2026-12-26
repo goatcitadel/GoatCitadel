@@ -9,6 +9,7 @@ import { registerApprovalHandledInPlace } from "../../data/approvals-handled-in-
 import { queryKeys } from "../../data/query-keys";
 import { ApprovalDecisionBar } from "../inbox/ApprovalDecisionBar";
 import { ApprovalReviewSummary } from "../inbox/ApprovalReviewSummary";
+import { useInboxApprovalAttempt } from "../inbox/inbox-approval-attempts";
 import { nullWhenMissing } from "../inbox/inbox-record-read";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -113,10 +114,14 @@ export function SettingsApprovalDialog({
   const access = useProjectAccess(scope);
   const queryClient = useQueryClient();
   const queryKey = ["approvals", "record", workspaceId, approvalId, access.identity];
+  const attempt = useInboxApprovalAttempt(scope, approvalId)?.phase;
   const query = useQuery({
     queryKey,
     queryFn: ({ signal }) => nullWhenMissing(fetchApproval(approvalId, { ...readScope, signal })),
     staleTime: 15_000,
+    // A live update can show the decision before its own answer arrives. Reading it then would take the review away,
+    // and with it the answer that tells the owner to look at its change again.
+    enabled: attempt !== "checking" && attempt !== "submitted",
   });
   const approval = query.data;
   const mismatched = Boolean(
@@ -131,6 +136,7 @@ export function SettingsApprovalDialog({
   const [message, setMessage] = useState<string>();
   // Where focus was when the dialog opened, so a decision (which removes the Review button) hands it back to the setting.
   const origin = useRef<{ opener: HTMLElement | null; region: HTMLElement | null }>({ opener: null, region: null });
+  const reviewButton = useRef<HTMLButtonElement>(null);
   // A decision was made and focus has not been handed back yet. The owner often drops this dialog from its own
   // `onResolved`, so the unmount hands focus back too; whichever comes first does it, once.
   const owed = useRef(false);
@@ -146,7 +152,8 @@ export function SettingsApprovalDialog({
     owed.current = false;
     const active = document.activeElement;
     const opener = active instanceof HTMLElement && active !== document.body ? active : null;
-    origin.current = { opener, region: opener?.closest("section") ?? null };
+    // Save switches itself off while it saves, which drops focus; the setting is then the section this sits in.
+    origin.current = { opener, region: (opener ?? reviewButton.current)?.closest("section") ?? null };
   };
   const reviewTitleId = useId();
   const inlineReview = useRef<HTMLElement>(null);
@@ -278,6 +285,7 @@ export function SettingsApprovalDialog({
   return (
     <>
       <Button
+        ref={reviewButton}
         size="sm"
         variant="primary"
         onClick={() => {

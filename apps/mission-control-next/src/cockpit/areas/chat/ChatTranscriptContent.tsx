@@ -84,8 +84,8 @@ export const Turn = memo(function Turn({
    */
   capabilitySuggestions: ChatCapabilityUpgradeSuggestion[];
   /**
-   * The live session surface, passed only to a stopped latest turn: Continue follows the composer's draft and send
-   * state, so that one turn re-renders as the draft changes.
+   * The live session surface, passed only to a latest turn that ended early: Continue follows the composer's draft and
+   * send state, so that one turn re-renders as the draft changes.
    */
   continueActions?: MissionThreadedActiveSessionSurfaceProps;
   /** Set in a channel conversation, so each message can say where it came from. Callers keep it stable. */
@@ -250,6 +250,7 @@ export const Turn = memo(function Turn({
               failed={failed}
               answered={Boolean(assistantText)}
               resendable={resendable}
+              continueActions={continueActions}
               onNewConversation={actions.historicalReadOnly ? undefined : onNewConversation}
             />
           )}

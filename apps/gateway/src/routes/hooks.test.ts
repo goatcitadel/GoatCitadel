@@ -132,6 +132,38 @@ describe("hooks routes", () => {
     expect(hooks.deleteWorkspaceHook).toHaveBeenCalledWith("workspace-1", "hook-1");
   });
 
+  it("takes the hidden address back as unchanged on an edit, and only there", async () => {
+    const hooks = createHooksService();
+    app = buildApp(hooks);
+    const action = { type: "webhook", webhook: { url: "[REDACTED]", secret: "rotated-secret" } };
+
+    const edited = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/workspaces/workspace-1/hooks/hook-1",
+      payload: { action },
+    });
+    expect(edited.statusCode).toBe(200);
+    expect(edited.body).not.toContain("rotated-secret");
+    expect(hooks.updateWorkspaceHook).toHaveBeenCalledWith("workspace-1", "hook-1", { action });
+
+    for (const [method, url, payload] of [
+      [
+        "PATCH",
+        "/api/v1/workspaces/workspace-1/hooks/hook-1",
+        { action: { ...action, webhook: { url: "not-a-url" } } },
+      ],
+      [
+        "POST",
+        "/api/v1/workspaces/workspace-1/hooks",
+        { label: "New", trigger: "tool.call.after", mode: "observe", action },
+      ],
+    ] as const) {
+      await expect(app.inject({ method, url, payload })).resolves.toMatchObject({ statusCode: 400 });
+    }
+    expect(hooks.updateWorkspaceHook).toHaveBeenCalledOnce();
+    expect(hooks.createWorkspaceHook).not.toHaveBeenCalled();
+  });
+
   it("returns validation failures and maps service errors to 400", async () => {
     const hooks = createHooksService({
       createWorkspaceHook: vi.fn(() => {

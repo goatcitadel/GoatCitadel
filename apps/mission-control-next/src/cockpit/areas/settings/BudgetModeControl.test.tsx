@@ -578,3 +578,110 @@ describe("daily spending limit in Safety", () => {
     expect(input().disabled).toBe(true);
   });
 });
+
+describe("Chat reply limits in Safety", () => {
+  const baseline = {
+    revision: 2,
+    budgetMode: "balanced",
+    dailyUsdLimit: null,
+    chatReplyLimits: { maxMinutes: null as number | null, maxToolCalls: null as number | null },
+  };
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/settings/safety?shell=cockpit#chat-reply-limits");
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    client.clear();
+    container.remove();
+  });
+
+  async function renderLimits(settings: object) {
+    api.fetchSettings.mockResolvedValue(settings);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <CockpitNavigationProvider>
+            <BudgetModeControl />
+          </CockpitNavigationProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("Current: Balanced"));
+    return container.querySelector<HTMLElement>("#chat-reply-limits")!;
+  }
+  const inputs = () => [...container.querySelectorAll<HTMLInputElement>("#chat-reply-limits input")];
+  const save = () =>
+    [...container.querySelectorAll<HTMLButtonElement>("#chat-reply-limits button")].find(
+      (item) => item.textContent === "Save limits",
+    )!;
+  async function edit(index: number, typed: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(inputs()[index], typed);
+      inputs()[index]!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("is empty when no limit is set", async () => {
+    await renderLimits(baseline);
+    expect(inputs().map((input) => input.value)).toEqual(["", ""]);
+    expect(save().disabled).toBe(true);
+  });
+
+  it.each([
+    ["one limit", {}, ["45", ""], { maxMinutes: 45, maxToolCalls: null }],
+    ["both limits", {}, ["100000", " 7 "], { maxMinutes: 100_000, maxToolCalls: 7 }],
+    ["no limit again", { maxMinutes: 30, maxToolCalls: 80 }, ["", ""], { maxMinutes: null, maxToolCalls: null }],
+  ])("saves %s", async (_name, before, typed, chatReplyLimits) => {
+    const settings = { ...baseline, chatReplyLimits: { ...baseline.chatReplyLimits, ...before } };
+    const panel = await renderLimits(settings);
+    await edit(0, typed[0]!);
+    await edit(1, typed[1]!);
+    const updated = { ...settings, revision: 3, chatReplyLimits };
+    api.patchSettings.mockImplementation(async () => {
+      api.fetchSettings.mockResolvedValue(updated);
+      return updated;
+    });
+    await act(async () => save().click());
+    expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({ expectedRevision: 2, chatReplyLimits });
+    await vi.waitFor(() => expect(panel.textContent).toContain("Chat reply limits saved"));
+  });
+
+  it.each(["0", "-1", "1.5", "ten", "1,000", "0x10", "1e3", "99999999999999999999"])(
+    "never reads %j as a limit or as no limit",
+    async (typed) => {
+      const panel = await renderLimits({ ...baseline, chatReplyLimits: { maxMinutes: 30, maxToolCalls: null } });
+      await edit(1, typed);
+      expect(panel.textContent).toContain("Enter a whole number of 1 or more, or leave it empty.");
+      expect(save().disabled).toBe(true);
+    },
+  );
+
+  it("keeps the approval pending and links back here", async () => {
+    const panel = await renderLimits(baseline);
+    const plan = {
+      ...awaitingLlamaApproval(llamaPlanFixture()),
+      revision: 1,
+      origin: { workspaceId: "default", surface: "settings" },
+      request: {
+        kind: "runtime_configuration",
+        change: { operation: "chat_reply_limits", maxMinutes: null, maxToolCalls: 9 },
+      },
+      target: { ownerId: "runtime_settings", resourceId: "chat_reply_limits", expectedRevision: 2 },
+    };
+    api.patchSettings.mockResolvedValue({ ...baseline, changePlanReceipt: plan });
+    api.fetchChangePlan.mockResolvedValue(plan);
+    await edit(1, "9");
+    await act(async () => save().click());
+    await vi.waitFor(() => expect(panel.querySelector('a[href^="/inbox?"]')).not.toBeNull());
+    expect(new URL(panel.querySelector<HTMLAnchorElement>('a[href^="/inbox?"]')!.href).hash).toBe("#chat-reply-limits");
+    expect(inputs().every((input) => input.disabled)).toBe(true);
+  });
+});

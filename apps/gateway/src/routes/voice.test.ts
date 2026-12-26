@@ -353,9 +353,9 @@ describe("voice routes", () => {
     });
   });
 
-  it("returns a bad request when wake start is blocked by runtime posture", async () => {
+  it("returns a bad request when wake start is refused", async () => {
     const startVoiceWake = vi.fn(async () => {
-      throw new Error("Cannot start Wake listener until a managed voice model is selected.");
+      throw new Error("GoatCitadel has no wake word. Start Talk from Chat instead.");
     });
     app = Fastify();
     app.decorate("services", {
@@ -371,7 +371,7 @@ describe("voice routes", () => {
     expect(response.statusCode).toBe(400);
     expect(startVoiceWake).toHaveBeenCalled();
     expect(response.json()).toEqual({
-      error: "Cannot start Wake listener until a managed voice model is selected.",
+      error: "GoatCitadel has no wake word. Start Talk from Chat instead.",
     });
   });
 

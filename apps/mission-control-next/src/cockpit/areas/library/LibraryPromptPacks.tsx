@@ -15,7 +15,8 @@ const PACK_VIEW = "pack:";
 
 /**
  * Library › Prompt packs, scoped to the active workspace: the pack list, one pack (`view=pack:<id>`), one of its
- * prompts (`testId`), or one exact saved run (`runId`, with `sessionId` and `scoring`).
+ * prompts (`testId`) or comparisons (`comparison`), or one exact saved run (`runId`, with `sessionId` and
+ * `scoring`).
  */
 export function LibraryPromptPacks({ workspaceId }: { workspaceId: string }) {
   const route = useCockpitRoute();
@@ -23,12 +24,15 @@ export function LibraryPromptPacks({ workspaceId }: { workspaceId: string }) {
   const view = query.get("view") ?? "";
   const initialPackId = view.startsWith(PACK_VIEW) ? view.slice(PACK_VIEW.length).trim() || undefined : undefined;
   const testId = query.get("testId") || undefined;
+  const comparisonId = query.get("comparison") || undefined;
   const requestedRun = query.get("runId"),
     requestedSession = query.get("sessionId"),
     requestedScoring = query.get("scoring");
   const initialRunId = requestedRun && requestedRun.trim() ? requestedRun : undefined,
     initialSessionId = requestedSession && requestedSession.trim() ? requestedSession : undefined;
-  const focusError = ["view", "testId", "runId", "sessionId", "scoring"].some((key) => query.getAll(key).length > 1)
+  const focusError = ["view", "testId", "runId", "sessionId", "scoring", "comparison"].some(
+    (key) => query.getAll(key).length > 1,
+  )
     ? "The prompt-pack record link contains conflicting selection values."
     : (requestedRun !== null && requestedRun.length > 256) ||
         (requestedSession !== null && requestedSession.length > 256)
@@ -58,7 +62,7 @@ export function LibraryPromptPacks({ workspaceId }: { workspaceId: string }) {
   const header = <AreaHeader title={LIBRARY_SECTION_LABELS["prompt-packs"]} />;
   if (focusError) {
     const inspect = new URLSearchParams(route.search);
-    for (const key of ["testId", "runId", "sessionId", "scoring"]) inspect.delete(key);
+    for (const key of ["testId", "runId", "sessionId", "scoring", "comparison"]) inspect.delete(key);
     if (query.getAll("view").length !== 1) inspect.delete("view");
     return (
       <div className={AREA_PAGE}>
@@ -92,6 +96,7 @@ export function LibraryPromptPacks({ workspaceId }: { workspaceId: string }) {
         navigate={navigate}
         packId={initialPackId}
         testId={testId}
+        comparisonId={comparisonId}
         runId={initialRunId}
         sessionId={initialSessionId}
         scoring={requestedScoring !== null}

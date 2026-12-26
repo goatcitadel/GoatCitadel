@@ -1,0 +1,113 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { test } from "node:test";
+import type { CronReviewItem } from "@goatcitadel/contracts";
+import { createPostgresRemoteStorage } from "./postgres/remote-storage.js";
+import { createRemoteWorkerPostgresTestScope } from "./remote-worker-test-fixtures.js";
+import { TempSqliteFiles } from "./temp-sqlite.test-support.js";
+
+const connectionString = process.env.GOATCITADEL_TEST_POSTGRES_URL?.trim();
+
+const at = (minute: number) => `2026-12-25T08:${String(minute).padStart(2, "0")}:00.000Z`;
+
+function item(itemId: string, minute: number, overrides: Partial<CronReviewItem> = {}): CronReviewItem {
+  return {
+    itemId,
+    jobId: "nightly-digest",
+    runId: `run-${itemId}`,
+    severity: "medium",
+    status: "open",
+    summary: { trigger: "run_failed", message: "The provider was down." },
+    createdAt: at(minute),
+    updatedAt: at(minute),
+    ...overrides,
+  };
+}
+
+test(
+  "two PostgreSQL storage workers list open items first and let one of two retries win",
+  { skip: !connectionString, timeout: 120_000 },
+  async () => {
+    assert.ok(connectionString);
+    const scope = await createRemoteWorkerPostgresTestScope(connectionString, "cron_review_repo");
+    const files = new TempSqliteFiles();
+    const workers: ReturnType<typeof createPostgresRemoteStorage>[] = [];
+    try {
+      const url = new URL(connectionString);
+      url.searchParams.set("options", `-csearch_path=${scope.schemaName}`);
+      for (const id of ["a", "b"]) {
+        const dir = path.dirname(files.path(`gc-cron-review-pg-${id}`));
+        workers.push(
+          createPostgresRemoteStorage({
+            connection: { connectionString: url.toString(), database: url.pathname.slice(1) },
+            migrationsTable: "schema_migrations",
+            transcriptsDir: dir,
+            auditDir: dir,
+            startupWaitTimeoutMs: 60_000,
+          }),
+        );
+      }
+      await Promise.all(workers.map((worker) => worker.waitUntilReady()));
+      const [a, b] = workers;
+      assert.ok(a && b);
+
+      const open = item("open", 1, { diff: { type: "run_failed" } });
+      assert.deepEqual(await a.cronReviews.add(open), open);
+      await a.cronReviews.add(item("retrying", 2, { status: "retrying" }));
+      await a.cronReviews.add(item("resolved", 3, { status: "resolved", resolvedAt: at(3) }));
+      const ids = async (limit: number) => (await b.cronReviews.list(limit)).map((row) => row.itemId);
+      assert.deepEqual(await ids(2), ["retrying", "open"]);
+      assert.deepEqual(await ids(100), ["retrying", "open", "resolved"]);
+      assert.deepEqual(
+        (await b.cronReviews.listUnsettled()).map((row) => row.itemId),
+        ["retrying", "open"],
+      );
+
+      const claim = (worker: typeof a, runId: string) =>
+        worker.cronReviews.replace(open, { ...open, status: "retrying", runId, updatedAt: at(4) });
+      const claims = await Promise.all([claim(a, "run-first"), claim(b, "run-second")]);
+      const [claimed] = claims.filter((row) => row !== undefined);
+      assert.ok(claimed);
+      assert.equal(claims.filter((row) => row !== undefined).length, 1);
+      assert.deepEqual(await b.cronReviews.get("open"), claimed);
+
+      const settled: CronReviewItem = {
+        ...claimed,
+        status: "ignored",
+        lastRetry: {
+          runId: claimed.runId,
+          previousRunId: open.runId,
+          startedAt: at(4),
+          startedBy: "auth:operator",
+          settledAt: at(5),
+          outcome: "failed",
+          message: "Still down.",
+        },
+        dismissedAt: at(6),
+        dismissedBy: "auth:operator",
+        updatedAt: at(6),
+      };
+      assert.equal(await b.cronReviews.getRunDiff(claimed.runId), undefined);
+      assert.deepEqual(await a.cronReviews.replace(claimed, settled, { retryOf: open.runId }), settled);
+      assert.deepEqual(await b.cronReviews.get("open"), settled);
+      const link = await b.cronReviews.getRunDiff(claimed.runId);
+      assert.equal(link?.previousRunId, open.runId);
+      assert.deepEqual(link?.diff, { retried: true, previousRunId: open.runId });
+
+      const [retrying] = await b.cronReviews.listUnsettled();
+      assert.ok(retrying);
+      await a.db.exec("DROP TABLE cron_run_diffs");
+      await assert.rejects(
+        a.cronReviews.replace(retrying, { ...retrying, status: "resolved" }, { retryOf: "earlier" }),
+      );
+      assert.equal((await b.cronReviews.get("retrying"))?.status, "retrying");
+    } finally {
+      try {
+        await Promise.allSettled(workers.map((worker) => worker.close()));
+        await scope.teardown();
+      } finally {
+        files.cleanup();
+      }
+    }
+  },
+);

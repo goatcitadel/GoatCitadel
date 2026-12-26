@@ -65,6 +65,17 @@ describe("Evolution Control Plane Change Plan contract", () => {
     expect(
       isChangePlanRequest({ kind: "runtime_configuration", change: { operation: "budget_mode", mode: "balanced" } }),
     ).toBe(true);
+    const replyLimits = (maxMinutes: unknown, maxToolCalls: unknown) =>
+      isChangePlanRequest({
+        kind: "runtime_configuration",
+        change: { operation: "chat_reply_limits", maxMinutes, maxToolCalls },
+      });
+    expect(replyLimits(null, null)).toBe(true);
+    expect(replyLimits(1, 100_000)).toBe(true);
+    for (const value of [0, -1, 1.5, "10", undefined, Number.POSITIVE_INFINITY]) {
+      expect(replyLimits(value, null)).toBe(false);
+      expect(replyLimits(null, value)).toBe(false);
+    }
     expect(
       isChangePlanRequest({
         kind: "runtime_configuration",

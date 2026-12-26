@@ -1,5 +1,6 @@
 import type { FastifyInstance, FastifyPluginAsync, FastifyRequest } from "fastify";
 import { z } from "zod";
+import { CITADEL_WARD_APPROVAL_KIND_PREFIX } from "@goatcitadel/contracts";
 import { approvalTargetLine } from "@goatcitadel/contracts/approval-target";
 import {
   COMPANION_APPROVE_REFUSED_MESSAGE,
@@ -9,7 +10,6 @@ import {
 } from "../services/companion-signed-approval.js";
 import { timingSafeStringEqual } from "../services/crypto-equals.js";
 import { DEVICE_ACCESS_APPROVAL_KIND } from "../services/device-access-helpers.js";
-import { CITADEL_WARD_A2A_PUSH_APPROVAL_KIND } from "../services/citadel-ward-approval.js";
 import {
   buildErrandPhoneApprovalView,
   readErrandPhoneScreenshot,
@@ -164,15 +164,17 @@ export const approvalsRoutes: FastifyPluginAsync = async (fastify) => {
         });
       }
 
-      if (ingress.kind === "remote" && parsed.data.kind === CITADEL_WARD_A2A_PUSH_APPROVAL_KIND) {
-        return reply.code(403).send({ error: "Scoped approval creation cannot create Citadel Ward push approvals." });
-      }
-
       // Without the device's own request behind it, no decision could settle it and it would stay in every Inbox.
       if (parsed.data.kind === DEVICE_ACCESS_APPROVAL_KIND) {
         return reply.code(400).send({
           error: "Device access must be requested by the device itself, through POST /api/v1/auth/device-requests.",
         });
+      }
+      // The same holds without the sealed request a rule puts behind it, and the wording would be the caller's own.
+      if (parsed.data.kind.startsWith(CITADEL_WARD_APPROVAL_KIND_PREFIX)) {
+        return reply
+          .code(400)
+          .send({ error: "Only a Citadel rule can ask for this approval, when it holds an action." });
       }
 
       const { sourceConnectorId, sourceTraceId, ...approvalInput } = parsed.data;

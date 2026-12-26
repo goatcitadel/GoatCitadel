@@ -99,6 +99,9 @@ export const CitadelCouncilSettings = preloadable(async () => ({
 export const CitadelVaultSettings = preloadable(async () => ({
   default: (await import("./CitadelVaultSettings")).CitadelVaultSettings,
 }));
+export const ProtectedKeyIssues = preloadable(async () => ({
+  default: (await import("./ProtectedKeyIssues")).ProtectedKeyIssues,
+}));
 export const DaemonDiagnostics = preloadable(async () => ({
   default: (await import("./DaemonDiagnostics")).DaemonDiagnostics,
 }));
@@ -127,7 +130,7 @@ const SECTION_CONTROLS: Record<string, readonly { preload: () => Promise<void> }
   citadel: [CitadelMasonSettings],
   "citadel-wards": [CitadelWardsSettings],
   "citadel-council": [CitadelCouncilSettings],
-  "citadel-vault": [CitadelVaultSettings],
+  "citadel-vault": [CitadelVaultSettings, ProtectedKeyIssues],
   "citadel-capabilities": [CapabilityScopesSettings],
   "workspace-capabilities": [CapabilityScopesSettings],
   integrations: [IntegrationConnectionsSettings],

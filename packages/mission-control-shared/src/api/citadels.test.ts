@@ -24,7 +24,20 @@ function body(init: RequestInit | undefined): unknown {
 
 describe("citadel api client", () => {
   it("stages a reviewed Mason Blueprint using its exact Citadel and opaque revision", async () => {
-    const blueprint = { schemaVersion: "goatcitadel.blueprint.v1" as const, metadata: { name: "Review" }, charter: { purpose: "Review", kind: "team" as const, goals: [], boundaries: [], successDefinition: [], riskPosture: "balanced" as const, modelPolicyDefault: "hybrid_guarded" as const }, chambers: [] };
+    const blueprint = {
+      schemaVersion: "goatcitadel.blueprint.v1" as const,
+      metadata: { name: "Review" },
+      charter: {
+        purpose: "Review",
+        kind: "team" as const,
+        goals: [],
+        boundaries: [],
+        successDefinition: [],
+        riskPosture: "balanced" as const,
+        modelPolicyDefault: "hybrid_guarded" as const,
+      },
+      chambers: [],
+    };
     const revision = "a".repeat(64);
     await citadels.stageMasonBlueprint("one/two", blueprint, revision);
     expect(lastCall()[0]).toBe("/api/v1/citadels/one%2Ftwo/mason/stage");
@@ -95,7 +108,11 @@ describe("citadel api client", () => {
     const [path, init] = lastCall();
     expect(path).toBe("/api/v1/citadels/c1/from-template");
     expect(init?.method).toBe("POST");
-    expect(body(init)).toEqual({ templateId: "founder", expectedRevision: "target-review", expectedTemplateRevision: "template-review" });
+    expect(body(init)).toEqual({
+      templateId: "founder",
+      expectedRevision: "target-review",
+      expectedTemplateRevision: "template-review",
+    });
   });
 
   it("reads empty structures and binds Chamber and Blueprint writes to their reviewed target", async () => {
@@ -105,7 +122,10 @@ describe("citadel api client", () => {
     expect(body(lastCall()[1])).toEqual({ name: "Reviewed", expectedRevision: "chamber-review" });
     await citadels.importCitadelBlueprint("c/1", { schemaVersion: "blueprint" } as never, "import-review");
     expect(lastCall()[0]).toBe("/api/v1/citadels/c%2F1/from-blueprint");
-    expect(body(lastCall()[1])).toEqual({ blueprint: { schemaVersion: "blueprint" }, expectedRevision: "import-review" });
+    expect(body(lastCall()[1])).toEqual({
+      blueprint: { schemaVersion: "blueprint" },
+      expectedRevision: "import-review",
+    });
   });
 
   it("evaluateCitadelGatehouseAction POSTs the action", async () => {
@@ -133,8 +153,20 @@ describe("citadel api client", () => {
     expect(await citadels.unassignCitadelCouncilAgent("c/1", "agent/1", "review")).toEqual(saved);
     expect(lastCall()[0]).toBe("/api/v1/citadels/c%2F1/council/agent%2F1");
     expect(body(lastCall()[1])).toEqual({ expectedRevision: "review" });
-    expect(await citadels.addCitadelWard("c/1", { name: "Deny", actionPattern: "*", effect: "deny", expectedRevision: "review" })).toEqual(saved);
-    expect(body(lastCall()[1])).toEqual({ name: "Deny", actionPattern: "*", effect: "deny", expectedRevision: "review" });
+    expect(
+      await citadels.addCitadelWard("c/1", {
+        name: "Deny",
+        actionPattern: "*",
+        effect: "deny",
+        expectedRevision: "review",
+      }),
+    ).toEqual(saved);
+    expect(body(lastCall()[1])).toEqual({
+      name: "Deny",
+      actionPattern: "*",
+      effect: "deny",
+      expectedRevision: "review",
+    });
   });
 
   it("validateCitadelBlueprint posts to the shared validate endpoint", async () => {
@@ -172,10 +204,11 @@ describe("citadel api client", () => {
     expect(body(init)).toEqual({ name: "stripe", value: "sk-live-123", expectedRevision: "a".repeat(64) });
   });
 
-  it("revealCitadelVaultSecret GETs the reveal endpoint and returns the value", async () => {
+  it("revealCitadelVaultSecret POSTs to the reveal endpoint and returns the value", async () => {
     apiMocks.request.mockResolvedValueOnce({ value: "sk-live-123" });
     expect(await citadels.revealCitadelVaultSecret("c1", "s1")).toBe("sk-live-123");
     expect(lastCall()[0]).toBe("/api/v1/citadels/c1/vault-secrets/s1/reveal");
+    expect(lastCall()[1]?.method).toBe("POST");
   });
 
   it("deleteCitadelVaultSecret DELETEs the secret", async () => {

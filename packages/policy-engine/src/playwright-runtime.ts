@@ -42,11 +42,16 @@ export async function loadPlaywright<
   TModule extends PlaywrightLauncherLike<unknown> = PlaywrightLauncherLike<unknown>,
 >(): Promise<TModule> {
   const moduleName = "playwright";
+  // A library bundled in Playwright replaces the process's fetch while it loads. Guarded requests would then pair
+  // Node's built-in client with our undici connections, which newer Node versions refuse until a restart.
+  const ownFetch = globalThis.fetch;
   try {
     const loaded = await import(moduleName);
     return loaded as TModule;
   } catch (error) {
     throw browserChromiumManualRequiredError(error);
+  } finally {
+    globalThis.fetch = ownFetch;
   }
 }
 
