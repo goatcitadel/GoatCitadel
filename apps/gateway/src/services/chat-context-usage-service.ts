@@ -26,7 +26,7 @@ export interface ChatContextUsageDependencies {
 /** The chat-session routes the meter owns; kept here so route composition only spreads them. */
 export function composeContextUsageRoutes(
   owner: { readonly contextUsage: ChatContextUsageService },
-  recovery: Pick<ChatCompactionBreakerActionService, "findUsableForceAction">,
+  recovery: Pick<ChatCompactionBreakerActionService, "findRecovery">,
 ) {
   return {
     getChatContextUsage: async (
@@ -35,11 +35,10 @@ export function composeContextUsageRoutes(
     ): Promise<ChatContextUsageResponse> => {
       const { pause, ...usage } = await owner.contextUsage.get(sessionId);
       if (!pause) return usage;
-      const retry =
-        operator && pause.actionKind === "force"
-          ? await recovery.findUsableForceAction({ ...operator, sessionId, dimensionHash: pause.dimensionHash })
-          : undefined;
-      return retry ? { ...usage, compaction: "requested", retryUntil: retry.expiresAt } : { ...usage, pause };
+      if (!operator) return { ...usage, pause };
+      const { retryUntil, approvalId } = await recovery.findRecovery({ ...operator, sessionId, pause });
+      if (retryUntil) return { ...usage, compaction: "requested", retryUntil };
+      return { ...usage, pause: approvalId ? { ...pause, approvalId } : pause };
     },
     compactChatContext: async (sessionId: string) => await owner.contextUsage.requestCompaction(sessionId),
   };

@@ -7,6 +7,7 @@ import type {
   ChatCompactionBreakerActionCreateRequest,
   ChatCompactionBreakerActionRecord,
   ChatCompactionBreakerRepairResponse,
+  ChatContextCompactionPause,
 } from "@goatcitadel/contracts";
 import { ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
@@ -105,6 +106,8 @@ export interface ChatCompactionBreakerAuditPort {
 
 export interface ChatCompactionBreakerApprovalPort {
   create(input: ApprovalCreateInput, authority?: { ttlMs: number }): Promise<ApprovalRequest>;
+  /** The recovery approvals of one conversation, newest first. */
+  listForSession(sessionId: string): Promise<ApprovalRequest[]>;
 }
 
 export interface ChatCompactionBreakerActionServiceDependencies {
@@ -117,6 +120,11 @@ export interface ChatCompactionBreakerActionServiceDependencies {
   now?: () => Date;
   createActionId?: () => string;
 }
+
+type RecoveryOfPause = ChatCompactionRecoveryOperator & {
+  sessionId: string;
+  pause: Pick<ChatContextCompactionPause, "actionKind" | "dimensionHash" | "breakerRevision">;
+};
 
 export class ChatCompactionBreakerActionService {
   private readonly now: () => Date;
@@ -137,8 +145,7 @@ export class ChatCompactionBreakerActionService {
     await this.requireRecoveryBreakerState(input.sessionId, input.request);
     const actionId = this.createActionId();
     const createdAt = this.now().toISOString();
-    const ttlSeconds = normalizeActionTtl(input.request.expiresInSeconds);
-    const expiresAt = new Date(Date.parse(createdAt) + ttlSeconds * 1_000).toISOString();
+    const expiresAt = await this.resolveActionExpiry(input.sessionId, input.request, createdAt);
     const reason = normalizeRecoveryReason(input.request.reason);
     const binding = {
       version: 1,
@@ -329,7 +336,7 @@ export class ChatCompactionBreakerActionService {
       throw new ConflictError({ code: "STATE_CONFLICT", message: "A pending repair action is required" });
     }
     const consumedAt = this.now().toISOString();
-    if (!(await this.dependencies.isUseAuthorized({ action, observedAt: consumedAt }))) {
+    if (!(await this.mayUse(action, consumedAt))) {
       throw new ConflictError({
         code: "STATE_CONFLICT",
         message: "The pending repair action is no longer authorized by current policy and approval state",
@@ -355,7 +362,34 @@ export class ChatCompactionBreakerActionService {
       actorHash: hashActorId(input.actorId, input.noSignIn),
       observedAt,
     });
-    return action && (await this.dependencies.isUseAuthorized({ action, observedAt })) ? action : undefined;
+    return action && (await this.mayUse(action, observedAt)) ? action : undefined;
+  }
+
+  /** How far this operator's recovery has come: a retry that waits for the next message, or an approval for one. */
+  public async findRecovery(input: RecoveryOfPause): Promise<{ retryUntil?: string; approvalId?: string }> {
+    const { pause, ...operator } = input;
+    const retry =
+      pause.actionKind === "force"
+        ? await this.findUsableForceAction({ ...operator, dimensionHash: pause.dimensionHash })
+        : undefined;
+    if (retry) return { retryUntil: retry.expiresAt };
+    const approvalId = await this.findOpenApproval(input);
+    return approvalId ? { approvalId } : {};
+  }
+
+  /** The approval that was already asked for, pending or given, if it can still start exactly this recovery. */
+  private async findOpenApproval({ pause, ...input }: RecoveryOfPause): Promise<string | undefined> {
+    const actorHash = hashActorId(input.actorId, input.noSignIn);
+    const usableUntil = this.now().getTime() + CHAT_COMPACTION_BREAKER_MIN_ACTION_TTL_SECONDS * 1_000;
+    return (await this.listApprovals(input.sessionId)).find(
+      ({ status, expiresAt, payload }) =>
+        (status === "pending" || status === "approved") &&
+        Date.parse(expiresAt ?? "") >= usableUntil &&
+        payload.actorHash === actorHash &&
+        payload.actionKind === pause.actionKind &&
+        payload.dimensionHash === pause.dimensionHash &&
+        payload.expectedBreakerRevision === pause.breakerRevision,
+    )?.approvalId;
   }
 
   /**
@@ -369,6 +403,28 @@ export class ChatCompactionBreakerActionService {
     const { sealedDimensionHash: dimensionHash, ...operator } = input;
     const action = await this.findUsableForceAction({ ...operator, dimensionHash });
     return action ? { actionId: action.actionId, actorHash: action.actorHash } : undefined;
+  }
+
+  /** A recovery ends with its approval, which may have been given a while ago. A missing or old one is refused later. */
+  private async resolveActionExpiry(
+    sessionId: string,
+    request: ChatCompactionBreakerActionCreateRequest,
+    createdAt: string,
+  ): Promise<string> {
+    const startedAt = Date.parse(createdAt);
+    const asked = startedAt + normalizeActionTtl(request.expiresInSeconds) * 1_000;
+    const approvals = await this.listApprovals(sessionId);
+    const approval = approvals.find(({ approvalId }) => approvalId === request.approvalId);
+    const approvedUntil = Date.parse(approval?.expiresAt ?? "");
+    return new Date(approvedUntil > startedAt ? Math.min(asked, approvedUntil) : asked).toISOString();
+  }
+
+  private listApprovals(sessionId: string): Promise<ApprovalRequest[]> {
+    return this.dependencies.approvals.listForSession(sessionId);
+  }
+
+  private mayUse(action: ChatCompactionBreakerActionRecord, observedAt: string): Promise<boolean> {
+    return this.dependencies.isUseAuthorized({ action, observedAt });
   }
 
   private async requireRecoveryBreakerState(

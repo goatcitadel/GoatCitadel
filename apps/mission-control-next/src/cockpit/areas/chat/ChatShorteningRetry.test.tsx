@@ -341,6 +341,64 @@ describe("a try that waits for its approval", () => {
     await approveWith("Review approval");
     expect(document.activeElement?.textContent).toMatch(/^Your next message shortens/);
   });
+
+  describe("and was asked for before the page was loaded", () => {
+    const requested = () => usage({ compaction: "requested", retryUntil: minutes(5) });
+    beforeEach(() => {
+      askFor("approval-0", "Try shortening this conversation again?");
+      chat.fetchChatContextUsage.mockResolvedValue(usage({ pause: tripped({ approvalId: "approval-0" }) }));
+    });
+    afterEach(() => expect(recovery.requestCompactionRecoveryApproval).not.toHaveBeenCalled());
+
+    it("goes on with that approval once, and doesn't open it unasked", async () => {
+      await render(Both);
+      expect(dialog()).toBeNull();
+      expect(buttons("Waiting for approval…")).toHaveLength(2);
+      await press(buttons("Review approval")[0]!);
+      chat.fetchChatContextUsage.mockResolvedValue(requested());
+      await press("Approve once");
+      expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
+      expect(recovery.startCompactionRecovery.mock.calls[0]![2]).toMatchObject({ approvalId: "approval-0" });
+      expect(container.textContent).toContain("Your next message shortens the older ones first.");
+    });
+
+    it("starts the try when it was approved in the meantime", async () => {
+      decide("approval-0", "approved");
+      recovery.startCompactionRecovery.mockImplementation(async () => {
+        chat.fetchChatContextUsage.mockResolvedValue(requested());
+        return { actionId: "action-1", status: "pending" };
+      });
+      await render(Both);
+      expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain("Your next message shortens the older ones first.");
+    });
+
+    it("does not try by itself again after GoatCitadel refused it", async () => {
+      decide("approval-0", "approved");
+      recovery.startCompactionRecovery.mockResolvedValue({ actionId: "action-1", status: "rejected" });
+      await render(Both);
+      expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("GoatCitadel refused the new try");
+      expect(buttons("Try shortening again")).toHaveLength(2);
+    });
+
+    it("says nothing is wrong when another window started the try first", async () => {
+      decide("approval-0", "approved");
+      recovery.startCompactionRecovery.mockImplementation(async () => {
+        chat.fetchChatContextUsage.mockResolvedValue(requested());
+        throw new Error("A pending compaction breaker action already exists");
+      });
+      await render();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.textContent).toContain("Your next message shortens the older ones first.");
+    });
+
+    it("leaves a conversation that can only be read alone", async () => {
+      decide("approval-0", "approved");
+      await render(ChatContextUsagePanel, active({ historicalReadOnly: true }));
+      expect(recovery.startCompactionRecovery).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("what became of an approved try", () => {

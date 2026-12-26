@@ -47,7 +47,7 @@ describe("ChatCompactionBreakerActionService", () => {
         repository: fixture.repo,
         governance: { authorize: governance },
         audit: { append: audit },
-        approvals: { create: vi.fn() },
+        approvals: { create: vi.fn(), listForSession: async () => [] },
         resolveSessionWorkspaceId: () => "workspace-1",
         isUseAuthorized,
         now: () => NOW,
@@ -137,7 +137,7 @@ describe("ChatCompactionBreakerActionService", () => {
           }),
         },
         audit: { append: async () => ({ committed: true, receiptId: "audit-receipt-2" }) },
-        approvals: { create: vi.fn() },
+        approvals: { create: vi.fn(), listForSession: async () => [] },
         resolveSessionWorkspaceId: () => "workspace-1",
         isUseAuthorized: () => true,
         now: () => NOW,
@@ -170,6 +170,56 @@ describe("ChatCompactionBreakerActionService", () => {
     }
   });
 
+  it("ends a recovery with the approval it was made from", async () => {
+    const fixture = createFixture();
+    try {
+      const breaker = tripBreaker(fixture.repo, "session-1", "dimension-a");
+      const approvals = ["2026-07-14T06:01:10.000Z", "2026-07-14T07:00:00.000Z"].map(
+        (expiresAt, index) => ({ approvalId: `approval-${index + 1}`, expiresAt }) as ApprovalRequest,
+      );
+      const service = new ChatCompactionBreakerActionService({
+        repository: fixture.repo,
+        governance: {
+          authorize: async (input) => ({
+            decision: "allow",
+            decisionId: "policy-decision-1",
+            approvalId: input.requestedApprovalId,
+            approvalStatus: "approved",
+            approvalBindingHash: input.expectedApprovalBindingHash,
+          }),
+        },
+        audit: { append: async () => ({ committed: true, receiptId: "audit-receipt-1" }) },
+        approvals: { create: vi.fn(), listForSession: async () => approvals },
+        resolveSessionWorkspaceId: async () => "workspace-1",
+        isUseAuthorized: async () => true,
+        now: () => NOW,
+      });
+      const expiryWith = async (approvalId: string) => {
+        const action = await service.createAction({
+          sessionId: "session-1",
+          actorId: "token:operator-1",
+          request: {
+            dimensionHash: "dimension-a",
+            actionKind: "force",
+            expectedBreakerRevision: breaker.revision,
+            approvalId,
+            reason: "Reviewed exact receipts",
+            expiresInSeconds: 300,
+          },
+        });
+        fixture.db.prepare("DELETE FROM chat_compaction_breaker_actions").run();
+        return action.expiresAt;
+      };
+
+      expect(await expiryWith("approval-1")).toBe("2026-07-14T06:01:10.000Z");
+      expect(await expiryWith("approval-2")).toBe("2026-07-14T06:05:00.000Z");
+      // Not found here: whether it counts at all is for the approval check to say.
+      expect(await expiryWith("approval-3")).toBe("2026-07-14T06:05:00.000Z");
+    } finally {
+      fixture.db.close();
+    }
+  });
+
   it("fails closed without a committed audit receipt", async () => {
     const fixture = createFixture();
     try {
@@ -186,7 +236,7 @@ describe("ChatCompactionBreakerActionService", () => {
           }),
         },
         audit: { append: async () => ({ committed: false }) },
-        approvals: { create: vi.fn() },
+        approvals: { create: vi.fn(), listForSession: async () => [] },
         resolveSessionWorkspaceId: () => "workspace-1",
         isUseAuthorized: () => true,
         now: () => NOW,
@@ -236,7 +286,7 @@ describe("ChatCompactionBreakerActionService", () => {
         repository: fixture.repo,
         governance: { authorize: vi.fn() },
         audit: { append: vi.fn() },
-        approvals: { create: createApproval },
+        approvals: { create: createApproval, listForSession: async () => [] },
         resolveSessionWorkspaceId: () => "workspace-1",
         isUseAuthorized: () => true,
         now: () => NOW,
@@ -324,7 +374,7 @@ describe("ChatCompactionBreakerActionService", () => {
         repository: fixture.repo,
         governance: { authorize: vi.fn() },
         audit: { append: vi.fn() },
-        approvals: { create: createApproval },
+        approvals: { create: createApproval, listForSession: async () => [] },
         resolveSessionWorkspaceId: () => "workspace-1",
         isUseAuthorized: () => true,
         now: () => NOW,
@@ -386,7 +436,7 @@ describe("ChatCompactionBreakerActionService", () => {
         repository: fixture.repo,
         governance: { authorize: vi.fn() },
         audit: { append: vi.fn() },
-        approvals: { create: vi.fn() },
+        approvals: { create: vi.fn(), listForSession: async () => [] },
         resolveSessionWorkspaceId: () => "workspace-1",
         isUseAuthorized,
         now: () => NOW,
@@ -419,6 +469,7 @@ describe("ChatCompactionBreakerActionService", () => {
             await new Promise((resolve) => setTimeout(resolve, 25));
             return approvals.createWithTtlDuration(input, authority!.ttlMs);
           },
+          listForSession: async () => [],
         },
         resolveSessionWorkspaceId: () => "workspace-1",
         isUseAuthorized: () => true,

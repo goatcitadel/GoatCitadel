@@ -58,6 +58,8 @@ interface WaitingApproval {
 // show the approval that was asked for, so none of them asks for a second one.
 const waitingApprovals = new Map<string, WaitingApproval>();
 const waitingListeners = new Set<() => void>();
+// The approvals this page went on with, so that one it could not use isn't tried again by itself.
+const takenUp = new Set<string>();
 
 function subscribeWaiting(listener: () => void) {
   waitingListeners.add(listener);
@@ -70,10 +72,20 @@ function setWaiting(sessionId: string, waiting: WaitingApproval | undefined) {
   for (const listener of waitingListeners) listener();
 }
 
-/** Asks for the approval, waits for the decision, and starts what was approved. */
+/** True once for an approval that was asked for before this page was loaded, or in another window: go on with it. */
+export function takeUpApproval({ approvalId }: ChatContextCompactionPause): boolean {
+  if (!approvalId || takenUp.has(approvalId)) return false;
+  takenUp.add(approvalId);
+  return true;
+}
+
+/** Asks for the approval, or goes on with the one already asked for, waits for the decision, and starts the try. */
 async function startApproved(sessionId: string, pause: ChatContextCompactionPause) {
-  const { approval } = await requestCompactionRecoveryApproval(sessionId, pause);
-  const decided = await waitForDecision(sessionId, approval);
+  const approval = pause.approvalId
+    ? await fetchApproval(pause.approvalId)
+    : (await requestCompactionRecoveryApproval(sessionId, pause)).approval;
+  takenUp.add(approval.approvalId);
+  const decided = approval.status === "pending" ? await waitForDecision(sessionId, approval) : approval;
   if (decided.status === "pending") throw new Error(RAN_OUT);
   if (decided.status !== "approved") throw new Error("The new try was denied, so shortening stays paused.");
   // The Gateway checks the approval again when the message is sent, so the try may not outlast it. Both times are the
@@ -96,7 +108,12 @@ export async function retryShortening(sessionId: string, pause: ChatContextCompa
     return;
   }
   const { breaker } = await repairCompactionRecord(sessionId, action.actionId);
-  await retryShortening(sessionId, { ...pause, actionKind: "force", breakerRevision: breaker.revision });
+  await retryShortening(sessionId, {
+    ...pause,
+    actionKind: "force",
+    breakerRevision: breaker.revision,
+    approvalId: undefined,
+  });
 }
 
 /** It can also be decided in Inbox or on another device, so the record is read until it is decided or out of time. */
@@ -151,4 +168,5 @@ export function useShorteningApproval(sessionId: string | undefined, askedHere: 
 export function __resetShorteningTriesForTests() {
   startedTries.clear();
   waitingApprovals.clear();
+  takenUp.clear();
 }

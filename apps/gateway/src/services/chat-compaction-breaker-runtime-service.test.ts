@@ -340,6 +340,8 @@ function createFixture(wards: CitadelWard[] = []) {
         }
         return fixture.approval;
       },
+      listByKindAndPayloadString: (kind: string, key: string, value: string) =>
+        [fixture.approval].filter((approval) => approval?.kind === kind && approval.payload[key] === value),
     },
     audit: { append: auditAppend },
     chatConversationSummaries: repo,
