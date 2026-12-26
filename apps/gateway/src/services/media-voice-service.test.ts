@@ -358,9 +358,9 @@ describe("MediaVoiceService", () => {
         state: "stopped",
       });
 
-      await expect(service.startVoiceWake()).resolves.toMatchObject({
-        enabled: true,
-        state: "running",
+      await expect(service.startVoiceWake()).rejects.toThrow("GoatCitadel has no wake word");
+      await expect(service.getVoiceStatus()).resolves.toMatchObject({
+        wake: { enabled: false, state: "stopped", model: "none" },
       });
       await expect(service.stopVoiceWake()).resolves.toMatchObject({
         enabled: false,
@@ -370,11 +370,6 @@ describe("MediaVoiceService", () => {
         "system",
         "voice",
         expect.objectContaining({ type: "voice_talk_started" }),
-      );
-      expect(publishRealtime).toHaveBeenCalledWith(
-        "system",
-        "voice",
-        expect.objectContaining({ type: "voice_wake_stopped" }),
       );
     } finally {
       process.env.GOATCITADEL_WHISPER_CPP_BIN = env.GOATCITADEL_WHISPER_CPP_BIN;

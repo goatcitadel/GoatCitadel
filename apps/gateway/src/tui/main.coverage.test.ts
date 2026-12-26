@@ -252,15 +252,10 @@ function buildResponse(methodName: string): unknown {
       return { items: [{ replayRunId: "replay-1", status: "completed" }] };
     case "runImprovementReplay":
       return { replayRunId: "replay-1" };
-    case "createReplayDraft":
-    case "executeReplayOverride":
-      return { replayRunId: "replay-2" };
     case "getImprovementReport":
       return { reportId: "report-1", summary: {} };
     case "getImprovementReplayRun":
       return { replayRunId: "replay-1", status: "completed" };
-    case "getReplayDiff":
-      return { before: {}, after: {}, summary: {} };
     case "listSessions":
       return { items: [{ sessionId: "session-1", title: "Coverage session", updatedAt: now }] };
     case "listCosts":

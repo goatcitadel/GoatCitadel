@@ -11,7 +11,8 @@ describe("feature switches", () => {
     expect(FEATURE_SWITCHES.map((entry) => entry.flag)).toEqual(
       SHIPPED_FEATURE_FLAGS.filter((flag) => SHIPPED_FEATURE_CONTROLS[flag].switchable),
     );
-    expect(FEATURE_SWITCHES).toHaveLength(58);
+    expect(FEATURE_SWITCHES).toHaveLength(57);
+    expect(isFeatureSwitchFlag("replayOverridesV1Enabled")).toBe(false);
     const establishedLabels = [
       "Memory administration",
       "Memory maintenance",

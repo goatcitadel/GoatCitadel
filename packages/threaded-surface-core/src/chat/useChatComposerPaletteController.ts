@@ -54,7 +54,6 @@ export function useChatComposerPaletteController(
     providerOptions,
     sessionId,
     typedRunVariablesEnabled,
-    workspaceExplorerAvailable,
   } = input;
 
   const callerRevision = getGatewayCallerScopeRevision();
@@ -107,7 +106,9 @@ export function useChatComposerPaletteController(
   );
   const searchIdentityRef = useRef(searchIdentity);
   searchIdentityRef.current = searchIdentity;
-  const [context, setContext] = useState<(ComposerPaletteSearchResult & { search: typeof searchIdentity }) | null>(null);
+  const [context, setContext] = useState<(ComposerPaletteSearchResult & { search: typeof searchIdentity }) | null>(
+    null,
+  );
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -201,10 +202,9 @@ export function useChatComposerPaletteController(
         ? buildComposerPaletteCommands({
             commandCatalog,
             inlineCommandSuggestions,
-            ...(workspaceExplorerAvailable !== undefined ? { workspaceExplorerAvailable } : {}),
           })
         : [];
     const items = rankComposerPaletteItems([...commands, ...(current?.items ?? [])], mode, query).slice(0, 24);
     return { items, failures: current?.failures ?? [], loading };
-  }, [searchIdentity, context, commandCatalog, inlineCommandSuggestions, workspaceExplorerAvailable]);
+  }, [searchIdentity, context, commandCatalog, inlineCommandSuggestions]);
 }

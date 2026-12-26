@@ -3,7 +3,6 @@ import { DetailInspector } from "../../../../components/DetailInspector";
 // per-section settings decomposition.
 import { useState } from "react";
 import { useLocalAiSettings } from "../use-local-ai-settings";
-import { LocalAiRequestConfirmation } from "../LocalAiRequestConfirmation";
 import { formatLocalAiBytes, formatLocalAiFit } from "../local-ai-model";
 export { groupLocalAiRecommendations } from "../local-ai-model";
 import {
@@ -26,33 +25,17 @@ export function LocalAiSection(_props: SettingsSectionProps) {
     error,
     data,
     reload,
-    notice,
     recommendations,
     topRecommendation,
     hasDetectedRuntime,
     hasRegisteredEndpoint,
+    hasRetainedRecords,
     recommendationRows,
-    queueing,
     setSelectedModelKey,
   } = control;
 
   return (
     <SettingsSectionShell loading={loading && !data} error={error} onRetry={reload}>
-      {notice ? <SettingsNotice notice={notice} /> : null}
-      <LocalAiRequestConfirmation control={control} />
-      {(["download", "serve"] as const).map((kind) => {
-        const state = control.stateFor(kind);
-        return state?.message && state.message !== notice?.message ? (
-          <div key={kind}>
-            <SettingsNotice notice={{ tone: state.phase === "uncertain" ? "error" : "info", message: state.message }} />
-            {state.phase === "uncertain" && state.transport ? (
-              <NativeButton variant="outline" disabled={state.checking} onClick={() => void control.checkOutcome(kind)}>
-                {state.checking ? "Checking outcome…" : "Check outcome"}
-              </NativeButton>
-            ) : null}
-          </div>
-        ) : null;
-      })}
       <SettingsLoadWarnings issues={data?.issues ?? []} onRetry={reload} />
       <SettingsStack>
         <NativeCard
@@ -104,9 +87,11 @@ export function LocalAiSection(_props: SettingsSectionProps) {
             <NativeButton variant="outline" onClick={() => setDetailView("hardware")}>
               Hardware details
             </NativeButton>
-            <NativeButton variant="outline" onClick={() => setDetailView("jobs")}>
-              Jobs and endpoints
-            </NativeButton>
+            {hasRetainedRecords ? (
+              <NativeButton variant="outline" onClick={() => setDetailView("jobs")}>
+                Jobs and endpoints
+              </NativeButton>
+            ) : null}
           </SettingsButtonRow>
           <SettingsButtonRow>
             <NativeButton
@@ -135,7 +120,7 @@ export function LocalAiSection(_props: SettingsSectionProps) {
               density="compact"
               className="mc-next-settings-panel"
               title="Model fit"
-              subtitle="Advisory fit only. Requests record approval intent; these routes do not download or start models."
+              subtitle="Advisory fit only. Use Set up llama.cpp for Chat to run a model."
             >
               <label className="mc-next-settings-field">
                 <span>Model and backend</span>
@@ -164,24 +149,6 @@ export function LocalAiSection(_props: SettingsSectionProps) {
                 items={recommendationRows}
                 emptyLabel="No recommendations returned yet."
               />
-              <SettingsButtonRow>
-                <button
-                  type="button"
-                  className="mc-next-settings-filter"
-                  disabled={queueing || !topRecommendation}
-                  onClick={() => control.requestReview("download")}
-                >
-                  Request download approval
-                </button>
-                <button
-                  type="button"
-                  className="mc-next-settings-filter"
-                  disabled={queueing || !topRecommendation}
-                  onClick={() => control.requestReview("serve")}
-                >
-                  Request serve approval
-                </button>
-              </SettingsButtonRow>
             </NativeCard>
           </DetailInspector>
           <DetailInspector open={detailView === "jobs"} title="Jobs and endpoints" onClose={() => setDetailView(null)}>
@@ -189,7 +156,7 @@ export function LocalAiSection(_props: SettingsSectionProps) {
               density="compact"
               className="mc-next-settings-panel"
               title="Jobs and endpoints"
-              subtitle="Process-memory job records. Approval requests do not execute model work."
+              subtitle="Process-memory job records. They are lost when GoatCitadel restarts."
             >
               <NativeMetricGrid
                 items={[

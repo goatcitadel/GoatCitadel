@@ -8,6 +8,7 @@ import {
   fetchTask,
   fetchTaskActivities,
   fetchTaskDeliverables,
+  resolveTaskDistress,
   updateTask,
 } from "@goatcitadel/mission-control-shared/api/tasks";
 import { fetchAgents } from "@goatcitadel/mission-control-shared/api/operators-agents-files";
@@ -18,6 +19,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/tasks", () => ({
   fetchTask: vi.fn(),
   fetchTaskActivities: vi.fn(),
   fetchTaskDeliverables: vi.fn(),
+  resolveTaskDistress: vi.fn(),
   updateTask: vi.fn(),
   addTaskDeliverable: vi.fn(),
 }));
@@ -239,6 +241,88 @@ describe("Work task detail", () => {
       expect(container.textContent).toContain("A run is handling this task, but no link to it was recorded."),
     );
     expect([...container.querySelectorAll("a")].some((link) => link.textContent === "Open Work history")).toBe(true);
+  });
+
+  describe("warnings", () => {
+    const warning = {
+      signalId: "signal-1",
+      code: "tool_error",
+      severity: "warn",
+      title: "Tool failed",
+      summary: "The file could not be read.",
+      createdAt: "2026-09-29T00:30:00.000Z",
+    } as const;
+    const dismiss = () =>
+      [...container.querySelectorAll("button")].find((item) => item.textContent === "Dismiss warning");
+
+    it("dismisses a warning against the task revision on screen and drops it from the page", async () => {
+      vi.mocked(fetchTask).mockResolvedValue(task({ distressSignals: [warning] }));
+      vi.mocked(resolveTaskDistress).mockImplementation(async () => {
+        const saved = task({
+          revision: 3,
+          distressSignals: [{ ...warning, resolvedAt: "2026-09-29T02:00:00.000Z", resolvedBy: "operator" }],
+        });
+        vi.mocked(fetchTask).mockResolvedValue(saved);
+        return saved;
+      });
+      await render();
+      await vi.waitFor(() => expect(container.textContent).toContain("Tool failed: The file could not be read."));
+      await act(async () => dismiss()!.click());
+      expect(resolveTaskDistress).toHaveBeenCalledExactlyOnceWith("task-a", "signal-1", {
+        expectedRevision: 2,
+        workspaceId: "workspace-a",
+      });
+      await vi.waitFor(() => expect(container.textContent).not.toContain("Tool failed"));
+    });
+
+    it("keeps the warning, says why, and reads the task again when the dismissal is refused", async () => {
+      vi.mocked(fetchTask).mockResolvedValue(task({ distressSignals: [warning] }));
+      vi.mocked(resolveTaskDistress).mockRejectedValue(new Error("The task changed."));
+      await render();
+      await vi.waitFor(() => expect(dismiss()).toBeDefined());
+      const reads = vi.mocked(fetchTask).mock.calls.length;
+      await act(async () => dismiss()!.click());
+      await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain("not dismissed"));
+      expect(container.textContent).toContain("Tool failed");
+      expect(vi.mocked(fetchTask).mock.calls.length).toBeGreaterThan(reads);
+    });
+
+    it("names each button by its warning and hands focus on when the pressed one goes away", async () => {
+      const second = { ...warning, signalId: "signal-2", title: "Helper stopped replying" };
+      vi.mocked(fetchTask).mockResolvedValue(task({ distressSignals: [warning, second] }));
+      vi.mocked(resolveTaskDistress).mockImplementation(async (_taskId, signalId) => {
+        const current = await vi.mocked(fetchTask)("task-a", "workspace-a");
+        const saved = task({
+          revision: current.revision + 1,
+          distressSignals: current.distressSignals!.map((signal) =>
+            signal.signalId === signalId ? { ...signal, resolvedAt: "2026-09-29T02:00:00.000Z" } : signal,
+          ),
+        });
+        vi.mocked(fetchTask).mockResolvedValue(saved);
+        return saved;
+      });
+      await render();
+      const named = (title: string) =>
+        container.querySelector<HTMLButtonElement>(`button[aria-label="Dismiss warning: ${title}"]`);
+      await vi.waitFor(() => expect(named("Tool failed")).not.toBeNull());
+      const press = async (title: string) => {
+        named(title)!.focus();
+        await act(async () => named(title)!.click());
+      };
+      await press("Tool failed");
+      await vi.waitFor(() => expect(named("Tool failed")).toBeNull());
+      await vi.waitFor(() => expect(document.activeElement).toBe(named("Helper stopped replying")));
+      await press("Helper stopped replying");
+      await vi.waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
+    });
+
+    it("offers dismissal on a task a run is handling", async () => {
+      vi.mocked(fetchTask).mockResolvedValue(
+        task({ distressSignals: [warning], agenticContext: { runId: "run-a" } as TaskRecord["agenticContext"] }),
+      );
+      await render();
+      await vi.waitFor(() => expect(dismiss()).toBeDefined());
+    });
   });
 
   it("links the durable run when one is recorded", async () => {
