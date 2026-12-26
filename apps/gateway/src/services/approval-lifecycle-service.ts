@@ -22,7 +22,9 @@ import {
   type ApprovalListResponse,
   type ApprovalReplayEvent,
   ConflictError,
+  hasSealedApprovalLinkage,
   isChatTurnTerminalStatus,
+  isInstallWideApproval,
   NotFoundError,
   type ChatTurnTraceRecord,
   type ChatToolGrantDuration,
@@ -649,6 +651,20 @@ function withoutRememberFacts(previewMerge: Record<string, unknown> = {}): Recor
   return merge;
 }
 
+/**
+ * No Inbox lists an approval that names no workspace, so it is saved in the one whose hooks run for it. The kinds that
+ * every Inbox lists stay without one, and a sealed linkage stays as given.
+ */
+function withApprovalWorkspace(
+  linkage: ApprovalLinkage | undefined,
+  kind: string,
+  workspaceId: string,
+): ApprovalLinkage | undefined {
+  const isListedAlready =
+    Boolean(linkage?.workspaceId?.trim()) || isInstallWideApproval({ kind, linkage: linkage ?? {} });
+  return isListedAlready || hasSealedApprovalLinkage(kind) ? linkage : { ...linkage, workspaceId };
+}
+
 export async function createApproval(
   host: ApprovalLifecycleHost,
   input: ApprovalCreateInput,
@@ -752,7 +768,11 @@ export async function createApproval(
   const createInput = policyOutcome.elevatedRiskLevel
     ? { ...hookableInput, riskLevel: policyOutcome.elevatedRiskLevel }
     : hookableInput;
-  const approvalLinkage = host.approvalWaitRunService.buildApprovalLinkage(hookableInput.linkage, hookableInput.kind);
+  const approvalLinkage = withApprovalWorkspace(
+    host.approvalWaitRunService.buildApprovalLinkage(hookableInput.linkage, hookableInput.kind),
+    hookableInput.kind,
+    approvalHookWorkspaceId,
+  );
   const transactionalCreateInput = approvalLinkage ? { ...createInput, linkage: approvalLinkage } : createInput;
 
   let approval!: ApprovalRequest;

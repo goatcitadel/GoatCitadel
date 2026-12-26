@@ -192,7 +192,8 @@ export const CITADEL_WARD_APPROVAL_KIND_PREFIX = "citadel_ward.";
  * An approval that belongs to the install, not to a workspace, so every workspace's Inbox lists it: one with no
  * linkage (a skill switch change), or a device access request or Citadel Ward request whose linkage names no
  * workspace. The approval lifecycle links each of those to its wait run and request ids, so that linkage says nothing
- * about scope. Any other approval whose linkage names no workspace is not install-wide.
+ * about scope. Any other approval whose linkage names no workspace is not install-wide: the lifecycle saves those in a
+ * workspace, so only older ones are left without one.
  */
 export function isInstallWideApproval(approval: Pick<ApprovalRequest, "kind" | "linkage">): boolean {
   if (approval.linkage === undefined) return true;
