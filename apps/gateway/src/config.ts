@@ -7,6 +7,7 @@ import type {
   MemoryEmbeddingsConfig,
   A2ABridgeRuntimeConfig,
   AuthMode,
+  ChatReplyLimits,
   DeploymentProfile,
   LlmConfigFile,
   ToolApprovalMode,
@@ -101,6 +102,8 @@ export interface AssistantConfig {
     dailyUsdHardCap: number;
     /** The operator's own daily spending limit. `null` is a saved "no limit". */
     dailyUsdLimit?: number | null;
+    /** The operator's own limits for one Chat reply. A missing or `null` value is "no limit". */
+    chatReplyLimits?: ChatReplyLimits;
     automaticBackgroundUsdCap?: number;
     sessionTokenHardCap: number;
   };
@@ -1613,6 +1616,7 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
       dailyUsdWarning: input.budgets?.dailyUsdWarning ?? 10,
       dailyUsdHardCap: input.budgets?.dailyUsdHardCap ?? SHIPPED_DAILY_USD_HARD_CAP,
       ...(input.budgets?.dailyUsdLimit !== undefined ? { dailyUsdLimit: input.budgets.dailyUsdLimit } : {}),
+      ...(input.budgets?.chatReplyLimits ? { chatReplyLimits: input.budgets.chatReplyLimits } : {}),
       automaticBackgroundUsdCap: input.budgets?.automaticBackgroundUsdCap ?? 0.25,
       sessionTokenHardCap: input.budgets?.sessionTokenHardCap ?? 120000,
     },

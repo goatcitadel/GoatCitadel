@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RoutingPreflightResult } from "@goatcitadel/contracts";
+import type { ChatReplyLimits, RoutingPreflightResult } from "@goatcitadel/contracts";
 import { buildApp } from "./app.js";
 import { GatewayService } from "./services/gateway-service.js";
 import { startFakeOpenAiCompatibleServer, type FakeOpenAiServer } from "./test/fake-openai-server.js";
@@ -22,7 +22,7 @@ const ENV = {
 };
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
-describe("daily spending limit in Chat", { timeout: 180_000 }, () => {
+describe("the limits a user sets for Chat", { timeout: 180_000 }, () => {
   const originalEnv = new Map<string, string | undefined>();
   let root = "";
   let provider: FakeOpenAiServer | undefined;
@@ -66,7 +66,8 @@ describe("daily spending limit in Chat", { timeout: 180_000 }, () => {
     },
     { name: "today's cost is below the limit", budgets: { dailyUsdLimit: 10 }, spentUsd: 5, limitUsd: 10 },
   ])("replies when $name", async ({ budgets, spentUsd, limitUsd }) => {
-    const { chatCalls, body, dailySpending } = await sendOneMessage(budgets, spentUsd);
+    const { chatCalls, body, dailySpending, chatReplyLimits } = await sendOneMessage(budgets, spentUsd);
+    expect(chatReplyLimits).toEqual({ maxMinutes: null, maxToolCalls: null });
     expect(chatCalls.length).toBeGreaterThan(0);
     expect(body).toContain("A normal reply.");
     expect(body).not.toContain("spending limit");
@@ -74,16 +75,32 @@ describe("daily spending limit in Chat", { timeout: 180_000 }, () => {
     expect(dailySpending?.spentUsd).toBeGreaterThan(spentUsd);
   });
 
+  it("stops a reply at the user's own tool-call limit, read from the saved settings", async () => {
+    const { body, chatReplyLimits } = await sendOneMessage({ chatReplyLimits: { maxToolCalls: 2 } }, 0, true);
+    expect(chatReplyLimits).toEqual({ maxMinutes: null, maxToolCalls: 2 });
+    expect(body).toContain('"replyStop":"user_limit"');
+    expect(body).toContain("This reply reached the limit you set (2 tool calls) before the work was finished.");
+  });
+
   /** Sends one Chat message on a real Gateway whose paid model is a local fake, after `spentUsd` was spent today. */
-  async function sendOneMessage(budgets: Budgets, spentUsd: number) {
+  async function sendOneMessage(budgets: Budgets, spentUsd: number, keepsSearching = false) {
     const chatCalls: string[] = [];
     provider = await startFakeOpenAiCompatibleServer(async (request) => {
       if (request.path !== "/v1/chat/completions")
         return { body: { data: [{ id: "gpt-6.3-astra", object: "model" }] } };
-      const body = request.body as { stream?: boolean; messages: { content: unknown }[] };
+      const body = request.body as { stream?: boolean; messages: { content: unknown }[]; tools?: unknown[] };
       chatCalls.push(JSON.stringify(body.messages.at(-1)?.content).slice(0, 160));
       const usage = { prompt_tokens: 1_000, completion_tokens: 1_000, prompt_tokens_details: { cached_tokens: 0 } };
-      const message = { role: "assistant", content: "A normal reply." };
+      const search = {
+        index: 0,
+        id: `search-${chatCalls.length}`,
+        type: "function",
+        function: { name: "capabilities_search", arguments: JSON.stringify({ query: `topic ${chatCalls.length}` }) },
+      };
+      const message =
+        keepsSearching && body.tools?.length
+          ? { role: "assistant", content: "", tool_calls: [search] }
+          : { role: "assistant", content: "A normal reply." };
       if (!body.stream)
         return { body: { model: "gpt-6.3-astra", choices: [{ index: 0, message, finish_reason: "stop" }], usage } };
       const frame = { model: "gpt-6.3-astra", choices: [{ index: 0, delta: message, finish_reason: "stop" }], usage };
@@ -118,7 +135,7 @@ describe("daily spending limit in Chat", { timeout: 180_000 }, () => {
       const created = await post("/api/v1/chat/sessions", "limit-session", { title: "Daily limit" });
       expect(created.statusCode, created.body).toBe(201);
       const chat = `/api/v1/chat/sessions/${created.json<{ sessionId: string }>().sessionId}`;
-      const content = "Say hello.";
+      const content = keepsSearching ? "Find out which of your tools can work with my calendar." : "Say hello.";
       const preflight = await post(`${chat}/route-preflight`, "limit-preflight", {
         action: "send",
         content,
@@ -139,6 +156,7 @@ describe("daily spending limit in Chat", { timeout: 180_000 }, () => {
         usage: events.items.map(({ callKind, usagePool, costUsd }) => ({ callKind, usagePool, costUsd })),
         body: reply.body,
         dailySpending: settings.dailySpending,
+        chatReplyLimits: settings.chatReplyLimits,
       };
     } finally {
       await app.close();
@@ -146,7 +164,7 @@ describe("daily spending limit in Chat", { timeout: 180_000 }, () => {
   }
 });
 
-type Budgets = { dailyUsdLimit?: number | null; dailyUsdHardCap?: number };
+type Budgets = { dailyUsdLimit?: number | null; dailyUsdHardCap?: number; chatReplyLimits?: ChatReplyLimits };
 
 function writeConfig(configDir: string, providerBaseUrl: string, budgets: Budgets): void {
   fs.cpSync(path.join(REPO_ROOT, "config"), configDir, { recursive: true });

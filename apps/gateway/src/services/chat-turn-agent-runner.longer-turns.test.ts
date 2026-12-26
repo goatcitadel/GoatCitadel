@@ -5,19 +5,21 @@ import {
   SCHEDULED_TURN_PERMISSION_PROFILE_ID,
   type ChatCompletionRequest,
   type ChatCompletionResponse,
+  type ChatReplyLimits,
   type ToolInvokeResult,
 } from "@goatcitadel/contracts";
 import { isChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
-import { ORDINARY_TURN_EXTENSION } from "./chat-agent-budget.js";
 import { ChatTurnAgentRunner, type ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { createMockStorage, createToolCatalog } from "./chat-turn-agent-runner-test-fixtures.js";
 import { initializeToolLoopGuardState } from "./chat-tool-loop.js";
-import { TURN_FINAL_ANSWER_RESERVE_MS } from "./chat-turn-progress-clock.js";
 
 const CONTENT = "Compare my saved notes about the coast, the hills and the river, then summarise them.";
 const SESSION_ID = "sess-longer-turn";
 /** Stops a script that would otherwise never end when a limit is missing. */
 const RUNAWAY_CALLS = 200;
+/** Limits the user set, for the tests about stopping. Without them a reply has no such limit. */
+const LIMITS = { maxMinutes: 30, maxToolCalls: 80 };
+const MINUTE_MS = 60_000;
 
 function searchCompletion(step: number, callsPerStep = 1, toolName = "memory_search"): ChatCompletionResponse {
   return {
@@ -85,6 +87,7 @@ function harness(
     toolResult?: Record<string, unknown>;
     loopDetection?: boolean;
     closing?: () => ChatCompletionResponse;
+    limits?: ChatReplyLimits;
   } = {},
 ) {
   let calls = 0;
@@ -136,6 +139,7 @@ function harness(
     listToolCatalog: () => createToolCatalog(["memory.search", "memory.read"]),
     createChatCompletion: createChatCompletion as never,
     invokeTool,
+    readReplyLimits: () => options.limits,
     inspectToolAccess: async () => {
       options.onAccess?.();
       return { allowed: true, requiresApproval: false, reasonCodes: [] };
@@ -171,10 +175,61 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     expect(result.assistantContent).toContain("agree on the main points");
   });
 
-  it("stops at the total tool-call limit and answers from what it has", async () => {
-    const { runner, invokeTool } = harness(Infinity);
+  it("has no tool-call or time limit of its own", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { runner, invokeTool } = harness(150, { toolMs: 60_000 });
     const result = await runner.run(turnInput());
-    expect(invokeTool).toHaveBeenCalledTimes(ORDINARY_TURN_EXTENSION.totalToolRuns);
+    expect(invokeTool).toHaveBeenCalledTimes(150);
+    expect(result.turnTrace.status).toBe("completed");
+    expect(result.turnTrace.failure).toBeUndefined();
+    expect(result.turnTrace.toolRuns).toHaveLength(150);
+    expect(result.assistantContent).toContain("agree on the main points");
+  });
+
+  it("keeps running updates small once a reply has many tool calls", async () => {
+    const { runner } = harness(100);
+    const updates: number[] = [];
+    let last = 0;
+    for await (const chunk of runner.runStream(turnInput())) {
+      if (chunk.type !== "trace_update") continue;
+      last = chunk.trace.toolRuns.length;
+      if (chunk.trace.status === "running") updates.push(last);
+    }
+    expect(Math.max(...updates)).toBe(80);
+    expect(last).toBe(100);
+  });
+
+  it.each([1, 2, 5])("stops at a small limit of %i tool calls", async (maxToolCalls) => {
+    const { runner, invokeTool } = harness(Infinity, {
+      limits: { maxToolCalls },
+      callsPerStep: 3,
+      toolName: "memory_read",
+    });
+    const result = await runner.run(turnInput({ webMode: "deep" }));
+    expect(invokeTool).toHaveBeenCalledTimes(maxToolCalls);
+    expect(result.turnTrace.failure).toMatchObject({
+      failureClass: "tool_run_budget_exceeded",
+      replyStop: "user_limit",
+    });
+  });
+
+  it("works through a limit of one minute, then answers", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const { runner, invokeTool } = harness(Infinity, { limits: { maxMinutes: 1 }, toolMs: 25_000 });
+    const result = await runner.run(turnInput());
+    expect(invokeTool).toHaveBeenCalledTimes(3);
+    expect(result.turnTrace.failure).toMatchObject({
+      failureClass: "turn_budget_exceeded",
+      replyStop: "user_limit",
+      message: "This reply reached the limit you set (1 minute) before the work was finished.",
+    });
+    expect(result.assistantContent).toContain("Here is what the notes I reached say");
+  });
+
+  it("stops at the user's tool-call limit and answers from what it has", async () => {
+    const { runner, invokeTool } = harness(Infinity, { limits: LIMITS });
+    const result = await runner.run(turnInput());
+    expect(invokeTool).toHaveBeenCalledTimes(LIMITS.maxToolCalls);
     expect(result.turnTrace.status).toBe("partial");
     expect(result.turnTrace.failure).toMatchObject({
       failureClass: "tool_run_budget_exceeded",
@@ -184,7 +239,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
   });
 
   it("writes the closing answer from all of the work and the conversation, not only the last results", async () => {
-    const { runner, createChatCompletion } = harness(Infinity);
+    const { runner, createChatCompletion } = harness(Infinity, { limits: LIMITS });
     await runner.run(
       turnInput({
         historyMessages: [
@@ -196,23 +251,23 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     );
     const closing = JSON.stringify(createChatCompletion.mock.calls.at(-1)?.[0].messages);
     expect(closing).toContain("the cabin is near the coast");
-    for (const finding of [1, 40, ORDINARY_TURN_EXTENSION.totalToolRuns]) {
+    for (const finding of [1, 40, LIMITS.maxToolCalls]) {
       expect(closing).toContain(`Finding number ${finding}.`);
     }
   });
 
   it("does not let a batch of reads go past the total", async () => {
-    const { runner, invokeTool } = harness(Infinity, { callsPerStep: 3, toolName: "memory_read" });
+    const { runner, invokeTool } = harness(Infinity, { limits: LIMITS, callsPerStep: 3, toolName: "memory_read" });
     const result = await runner.run(turnInput({ webMode: "deep" }));
-    expect(invokeTool.mock.calls.length).toBeLessThanOrEqual(ORDINARY_TURN_EXTENSION.totalToolRuns);
+    expect(invokeTool.mock.calls.length).toBeLessThanOrEqual(LIMITS.maxToolCalls);
     expect(result.turnTrace.failure?.failureClass).toBe("tool_run_budget_exceeded");
   });
 
-  it("stops at the total time limit with time left for the answer", async () => {
+  it("stops at the user's time limit with time left for the answer", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    const { runner, invokeTool } = harness(Infinity, { toolMs: 200_000 });
+    const { runner, invokeTool } = harness(Infinity, { limits: LIMITS, toolMs: 200_000 });
     const result = await runner.run(turnInput());
-    expect(invokeTool.mock.calls.length).toBeLessThanOrEqual(ORDINARY_TURN_EXTENSION.totalBudgetMs / 200_000);
+    expect(invokeTool.mock.calls.length).toBeLessThanOrEqual((LIMITS.maxMinutes * MINUTE_MS) / 200_000);
     expect(invokeTool.mock.calls.length).toBeGreaterThan(5);
     expect(result.turnTrace.status).toBe("partial");
     expect(result.turnTrace.failure).toMatchObject({
@@ -226,10 +281,11 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     let starting = 0;
     const { runner, invokeTool } = harness(Infinity, {
+      limits: LIMITS,
       toolMs: 100_000,
       onToolStarting: () => {
         starting += 1;
-        if (starting === 16) vi.setSystemTime(Date.now() + 150_000);
+        if (starting === 16) vi.setSystemTime(Date.now() + 310_000);
       },
     });
     const result = await runner.run(turnInput());
@@ -252,6 +308,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     expect(invokeTool.mock.calls.length).toBeLessThan(40);
     expect(result.turnTrace.failure).toMatchObject({
       failureClass: "turn_budget_exceeded",
+      replyStop: "context_full",
       message: expect.stringContaining("can read at once"),
     });
     expect(result.assistantContent).toContain("Here is what the notes I reached say");
@@ -262,6 +319,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     const result = await runner.run(turnInput());
     expect(invokeTool.mock.calls.length).toBeLessThanOrEqual(14);
     expect(result.turnTrace.failure?.failureClass).toBe("tool_loop_guard");
+    expect(result.turnTrace.failure).not.toHaveProperty("replyStop");
   });
 
   it("does not count the same result again as progress", async () => {
@@ -288,6 +346,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const startedAt = Date.now();
     const { runner, invokeTool, createChatCompletion } = harness(Infinity, {
+      limits: LIMITS,
       callsPerStep: 3,
       toolName: "memory_read",
       modelMs: 100_000,
@@ -300,10 +359,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
         }
       },
     });
-    const lastStartMs = (): number =>
-      ORDINARY_TURN_EXTENSION.totalBudgetMs -
-      createChatCompletion.mock.calls[0]![0].timeoutMs! -
-      TURN_FINAL_ANSWER_RESERVE_MS;
+    const lastStartMs = (): number => LIMITS.maxMinutes * MINUTE_MS;
     const starts: number[] = [];
     const invoke = invokeTool.getMockImplementation()!;
     invokeTool.mockImplementation(async () => {
@@ -325,7 +381,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
       },
     ],
   ])("stays partial when the closing answer %s", async (_name, closing) => {
-    const { runner } = harness(Infinity, { closing });
+    const { runner } = harness(Infinity, { limits: LIMITS, closing });
     const result = await runner.run(turnInput());
     expect(result.turnTrace.status).toBe("partial");
     expect(result.turnTrace.failure).toMatchObject({
@@ -337,7 +393,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
 
   it("keeps the answer from the work so far when a requested presentation was not made", async () => {
     const content = "Research my saved notes about the coast, then create a PowerPoint presentation about them.";
-    const { runner } = harness(Infinity);
+    const { runner } = harness(Infinity, { limits: LIMITS });
     const result = await runner.run(turnInput({ content, historyMessages: [{ role: "user", content }] }));
     expect(result.turnTrace.status).toBe("partial");
     expect(result.turnTrace.failure).toMatchObject({
@@ -348,7 +404,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     expect(result.assistantContent).toContain("No downloadable PowerPoint was produced.");
   });
 
-  it("still fails a requested presentation when the turn did not reach a total limit", async () => {
+  it("still fails a requested presentation when the turn did not reach a limit", async () => {
     const content = "Research my saved notes about the coast, then create a PowerPoint presentation about them.";
     const { runner } = harness(2);
     const result = await runner.run(turnInput({ content, historyMessages: [{ role: "user", content }] }));
@@ -357,7 +413,7 @@ describe("ordinary Chat turns keep working while they make progress", () => {
   });
 
   it("gives the closing answer the same room as any other answer", async () => {
-    const { runner, createChatCompletion } = harness(Infinity);
+    const { runner, createChatCompletion } = harness(Infinity, { limits: LIMITS });
     await runner.run(turnInput());
     const gathering = createChatCompletion.mock.calls[0]![0];
     const closing = createChatCompletion.mock.calls.at(-1)![0];

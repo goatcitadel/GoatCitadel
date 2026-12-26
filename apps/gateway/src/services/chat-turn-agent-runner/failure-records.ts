@@ -24,7 +24,14 @@ const PROVIDER_FAILURE_CLASSES: Partial<Record<ProviderFailureClass, ChatTurnFai
 const HTTP_429 = /\(429(?=[)\s:])/;
 const PERIOD_QUOTA = /\b(per\s+(second|minute|hour|day)|(requests|tokens)\s+per|rpm|tpm|rpd|tpd)\b/i;
 
+/**
+ * How llama.cpp turns away a request that does not fit. Only Chat names it: in the shared classifier it would keep the
+ * request from a backup model that has more room.
+ */
+const CONTEXT_SIZE_EXCEEDED = /exceeds? the available context size|exceed_context_size_error/i;
+
 function classifyChatProviderFailure(error: Error): ChatTurnFailureClass | undefined {
+  if (CONTEXT_SIZE_EXCEEDED.test(error.message)) return "context_too_long";
   const providerClass = classifyProviderFailure(error);
   if (providerClass === "business_denial" && HTTP_429.test(error.message) && PERIOD_QUOTA.test(error.message)) {
     return "provider_rate_limited";

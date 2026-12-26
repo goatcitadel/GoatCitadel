@@ -17,7 +17,6 @@ import {
   hasRepositoryReviewIntent,
   CHAT_COMPLETION_TIMEOUT_MS_BY_MODE,
   CHAT_TURN_BUDGET_MS_BY_MODE,
-  ORDINARY_TURN_EXTENSION,
   toolRunBudgetCostForToolCall,
   type ResolveChatExecutionBudgetInput,
   shouldExtendTurnBudgetForBrowserExecution,
@@ -311,6 +310,7 @@ describe("chat-agent-budget", () => {
 
   it("lets every working profile continue while it makes progress, and keeps fast and measured ones fixed", () => {
     const base = { mode: "chat", webMode: "auto", thinkingLevel: "standard" } as const;
+    const replyLimits = { maxMinutes: 45, maxToolCalls: null };
     const extended: Array<Partial<ResolveChatExecutionBudgetInput>> = [
       {},
       { webMode: "off" },
@@ -323,13 +323,13 @@ describe("chat-agent-budget", () => {
     for (const overrides of extended) {
       expect(resolveChatExecutionBudget({ ...base, ...overrides })).toMatchObject({
         loopLimitBehavior: "checkpoint_continue",
-        extension: ORDINARY_TURN_EXTENSION,
+        extension: {},
       });
+      expect(resolveChatExecutionBudget({ ...base, ...overrides, replyLimits }).extension).toEqual(replyLimits);
     }
     const fixed: Array<Partial<ResolveChatExecutionBudgetInput>> = [
       { webMode: "quick" },
       { executionProfile: "quick_web" },
-      { executionProfile: "sustained_local_coding" },
       { promptLabHarness: true },
       { promptLabExplicitTools: true },
       { singleWindow: true },
@@ -338,7 +338,27 @@ describe("chat-agent-budget", () => {
       { providerId: "llamacpp", model: "gemma-3" },
     ];
     for (const overrides of fixed) {
-      expect(resolveChatExecutionBudget({ ...base, ...overrides }).extension).toBeUndefined();
+      expect(resolveChatExecutionBudget({ ...base, ...overrides, replyLimits }).extension).toBeUndefined();
+    }
+  });
+
+  it("gives coding on a local model the user's limits and keeps its windows as they are", () => {
+    const coding = {
+      mode: "chat",
+      webMode: "auto",
+      thinkingLevel: "standard",
+      providerId: "llamacpp",
+      executionProfile: "sustained_local_coding",
+    } as const;
+    const windows = { turnBudgetMs: 720_000, completionTimeoutMs: 360_000, maxToolLoops: 8, maxToolRunsPerTurn: 12 };
+    const replyLimits = { maxMinutes: 45, maxToolCalls: null };
+    // A scheduled job can start one too, and it goes on window after window all the same.
+    for (const overrides of [{}, { singleWindow: true }]) {
+      expect(resolveChatExecutionBudget({ ...coding, ...overrides })).toMatchObject({ ...windows, extension: {} });
+      expect(resolveChatExecutionBudget({ ...coding, ...overrides, replyLimits })).toEqual({
+        ...resolveChatExecutionBudget({ ...coding, ...overrides }),
+        extension: replyLimits,
+      });
     }
   });
 
@@ -351,9 +371,7 @@ describe("chat-agent-budget", () => {
       model: "qwen3",
     } as const;
     expect(resolveChatExecutionBudget(input)).toMatchObject({ loopLimitBehavior: "terminal", maxTokens: 900 });
-    expect(resolveChatExecutionBudget({ ...input, readContextWindowTokens: () => 32_768 }).extension).toEqual(
-      ORDINARY_TURN_EXTENSION,
-    );
+    expect(resolveChatExecutionBudget({ ...input, readContextWindowTokens: () => 32_768 }).extension).toEqual({});
   });
 
   it("gives ordinary answers and file writes room to finish, within what the model allows", () => {

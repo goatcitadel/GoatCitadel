@@ -166,6 +166,10 @@ function summarizeTraceRouting(trace: ChatTurnTraceRecord): {
   };
 }
 
+const toMinutes = (ms: number) => Math.floor(ms / 60_000);
+/** Names a limit only when the run had one: the user's own, or the built-in one of an earlier release. */
+const usedOf = (used: number, limit?: number) => (limit ? `${used} of ${limit}` : `${used}`);
+
 export function ChatTraceCard({
   trace,
   workspaceId,
@@ -200,7 +204,7 @@ export function ChatTraceCard({
           {answerReviewLabel ? <p className="chat-trace-meta">{answerReviewLabel}</p> : null}
           {trace.routing.executionProfile === "sustained_local_coding" ? (
             <p className="chat-trace-meta">
-              Sustained local coding · up to 90 active minutes · 120 tool calls
+              Sustained local coding
               {trace.routing.codingRun ? ` · window ${trace.routing.codingRun.windowIndex + 1}` : ""}
             </p>
           ) : null}
@@ -244,16 +248,14 @@ export function ChatTraceCard({
               ) : null}
               <p>Current step: {trace.routing.codingRun.nextAction}</p>
               <p>
-                Active time remaining:{" "}
-                {Math.max(
-                  0,
-                  Math.ceil((trace.routing.codingRun.activeLimitMs - trace.routing.codingRun.activeUsedMs) / 60_000),
+                Active time used:{" "}
+                {usedOf(
+                  toMinutes(trace.routing.codingRun.activeUsedMs),
+                  toMinutes(trace.routing.codingRun.activeLimitMs ?? 0),
                 )}{" "}
                 min
               </p>
-              <p>
-                Tool calls: {trace.routing.codingRun.toolRunsUsed}/{trace.routing.codingRun.toolRunLimit}
-              </p>
+              <p>Tool calls: {usedOf(trace.routing.codingRun.toolRunsUsed, trace.routing.codingRun.toolRunLimit)}</p>
               <p>
                 Latest test:{" "}
                 {trace.routing.codingRun.latestTest

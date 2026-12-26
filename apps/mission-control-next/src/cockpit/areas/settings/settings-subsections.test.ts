@@ -48,6 +48,7 @@ const TAB_OF_ANCHOR: Record<string, [page: string, tab: string]> = {
   "filesystem-write-roots": ["safety", "errands"],
   "tool-grants": ["safety", "tool-rules"],
   "daily-spending-limit": ["safety", "budget"],
+  "chat-reply-limits": ["safety", "budget"],
   "automatic-background-budget": ["safety", "budget"],
   "voice-runtime": ["advanced", "voice"],
   "spoken-reply-voice": ["advanced", "voice"],

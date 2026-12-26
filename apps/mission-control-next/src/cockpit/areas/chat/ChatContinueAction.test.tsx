@@ -22,6 +22,16 @@ afterEach(() => {
 const stopped = (status = "cancelled", content = "Partial text") =>
   ({ turnId: "t1", trace: { status }, assistantMessage: { content } }) as unknown as ChatThreadTurnRecord;
 
+const partial = (replyStop?: string) =>
+  ({
+    turnId: "t1",
+    trace: {
+      status: "partial",
+      failure: { failureClass: "turn_budget_exceeded", message: "It ended early.", replyStop },
+    },
+    assistantMessage: { content: "What I found" },
+  }) as unknown as ChatThreadTurnRecord;
+
 function props(over: Record<string, unknown> = {}) {
   return {
     draft: "",
@@ -48,7 +58,12 @@ describe("ChatContinueAction visibility", () => {
     render(stopped(), true, props());
     expect(button()?.textContent).toBe("Continue");
   });
+  it.each(["user_limit", "context_full"])("shows on a reply that ended early: %s", (replyStop) => {
+    render(partial(replyStop), true, props());
+    expect(button()?.textContent).toBe("Continue");
+  });
   it.each([
+    ["a partial turn that failed on its own", partial(), true, {}],
     ["an older turn", stopped(), false, {}],
     ["a completed turn", stopped("completed"), true, {}],
     ["a stopped turn with no text", stopped("cancelled", "  "), true, {}],
@@ -71,6 +86,21 @@ describe("ChatContinueAction click", () => {
     expect(p.onDraftChange).toHaveBeenCalledWith(CONTINUE_MESSAGE);
     expect(p.onSend).not.toHaveBeenCalled();
     render(stopped(), true, { ...p, draft: CONTINUE_MESSAGE });
+    expect(p.onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a coding run", "Fix Example.ps1 and run tests.ps1."],
+    ["a coding run that was continued before", `Fix Example.ps1 and run tests.ps1.\n\n${CONTINUE_MESSAGE}`],
+  ])("repeats the request of %s, because its words make the follow-up a coding run too", (_name, content) => {
+    const message = `Fix Example.ps1 and run tests.ps1.\n\n${CONTINUE_MESSAGE}`;
+    const p = props();
+    const run = partial("user_limit");
+    const turn = { ...run, userMessage: { content }, trace: { ...run.trace, routing: { codingRun: {} } } } as never;
+    render(turn, true, p);
+    act(() => button()?.click());
+    expect(p.onDraftChange).toHaveBeenCalledWith(message);
+    render(turn, true, { ...p, draft: message });
     expect(p.onSend).toHaveBeenCalledTimes(1);
   });
 

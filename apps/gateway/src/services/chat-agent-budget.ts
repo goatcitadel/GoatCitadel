@@ -1,6 +1,7 @@
 import {
   BudgetExceededError,
   type ChatMode,
+  type ChatReplyLimits,
   type ChatThinkingLevel,
   type ChatToolRunRecord,
   type ChatTurnExecutionProfile,
@@ -14,7 +15,6 @@ import {
   SUBAGENT_FANOUT_MAX_SUBTASKS,
   SUBAGENT_FANOUT_TOOL_NAME,
 } from "@goatcitadel/policy-engine";
-import type { ChatTurnExtension } from "./chat-turn-progress-clock.js";
 
 const MAX_TOOL_LOOPS = 6;
 const MAX_TOOL_RUNS_PER_TURN = 12;
@@ -87,11 +87,6 @@ export const CHAT_COMPLETION_TIMEOUT_MS_BY_MODE = {
 
 export type ChatLoopLimitBehavior = "terminal" | "checkpoint_continue";
 
-export const SUSTAINED_LOCAL_CODING_ACTIVE_BUDGET_MS = 90 * 60_000;
-export const SUSTAINED_LOCAL_CODING_TOOL_RUN_LIMIT = 120;
-
-/** Total a working Chat turn may use while its tool calls keep returning new results. */
-export const ORDINARY_TURN_EXTENSION: ChatTurnExtension = { totalBudgetMs: 30 * 60_000, totalToolRuns: 80 };
 /** Room for a full answer, or for a file written through a tool call, whose arguments count as output. */
 const WORKING_TURN_MIN_MAX_TOKENS = 4096;
 
@@ -114,8 +109,11 @@ export interface ChatExecutionBudget {
   readonly completionTimeoutMs: number;
   readonly maxToolLoops: number;
   readonly loopLimitBehavior: ChatLoopLimitBehavior;
-  /** Set when the turn may go past one window, and past turnBudgetMs, while it makes progress. */
-  readonly extension?: ChatTurnExtension;
+  /**
+   * Set when the turn may go past one window, and past turnBudgetMs, while it makes progress. It holds the limits the
+   * user set; empty means none.
+   */
+  readonly extension?: ChatReplyLimits;
   readonly maxToolRunsPerTurn: number;
   readonly searchMaxResults: number;
   readonly maxTokens?: number;
@@ -139,8 +137,10 @@ export interface ResolveChatExecutionBudgetInput {
   readonly modelOutputTokenLimit?: number;
   /** Known context window of the routed model. Read only for local models. */
   readonly readContextWindowTokens?: () => number | undefined;
-  /** Heartbeats, scheduled jobs and delegated helpers stay within one window. */
+  /** Heartbeats, scheduled jobs and delegated helpers stay within one window. Coding on a local model does not. */
   readonly singleWindow?: boolean;
+  /** The limits the user set for a Chat reply. Missing means none. */
+  readonly replyLimits?: ChatReplyLimits;
 }
 
 export class ChatTurnBudgetExceededError extends BudgetExceededError {
@@ -403,6 +403,8 @@ function applyWorkingTurnExtension(
   budget: ChatExecutionBudget,
   input: ResolveChatExecutionBudgetInput,
 ): ChatExecutionBudget {
+  // It goes on window after window wherever it runs, so the user's limits always hold.
+  if (budget.profile === "sustained_local_coding") return { ...budget, extension: input.replyLimits ?? {} };
   if (
     input.singleWindow ||
     input.webMode === "quick" ||
@@ -410,15 +412,14 @@ function applyWorkingTurnExtension(
     (isLocalModelRoute(input.providerId, input.model) && !input.readContextWindowTokens?.()) ||
     input.promptLabHarness ||
     input.promptLabExplicitTools ||
-    budget.profile === "quick_web" ||
-    budget.profile === "sustained_local_coding"
+    budget.profile === "quick_web"
   ) {
     return budget;
   }
   return {
     ...budget,
     loopLimitBehavior: "checkpoint_continue",
-    extension: ORDINARY_TURN_EXTENSION,
+    extension: input.replyLimits ?? {},
     // A constrained local model keeps its small output limit; its context window is small too.
     ...(shouldUseConstrainedLocalAgentProfile(input.providerId, input.model)
       ? {}
