@@ -620,6 +620,21 @@ describe("settings-auth-service durable settings", () => {
     expect((await getSettings(host)).features.durableKernelV1Enabled).toBe(true);
   });
 
+  it("saves limits for a Chat reply, has none until then, and refuses other values", async () => {
+    const host = buildHost();
+    expect((await getSettings(host)).chatReplyLimits).toEqual({ maxMinutes: null, maxToolCalls: null });
+    Object.assign(host.config.assistant, { budgets: {} });
+    const limits = { maxMinutes: 45, maxToolCalls: null };
+    expect((await updateSettings(host, { chatReplyLimits: limits })).chatReplyLimits).toEqual(limits);
+    expect(host.config.assistant.budgets).toMatchObject({ chatReplyLimits: limits });
+    for (const value of [0, -5, 2.5, Number.NaN]) {
+      await expect(updateSettings(host, { chatReplyLimits: { maxMinutes: value } })).rejects.toThrow(
+        "Enter a whole number of 1 or more",
+      );
+    }
+    expect((await getSettings(host)).chatReplyLimits).toEqual(limits);
+  });
+
   it("ignores inherited settings mutation fields and rejects dangerous own keys", async () => {
     const host = buildHost();
     const inheritedInput = Object.create({ budgetMode: "power" });

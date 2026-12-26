@@ -4,9 +4,9 @@ export const DEFAULT_MAX_CONCURRENT_CHAT_TURNS = 4;
 export const MAX_CONCURRENT_CHAT_TURNS_LIMIT = 16;
 
 /**
- * Backstop for a Chat turn that stopped responding. A turn ends itself through its own limits (up to
- * 90 active minutes for sustained coding, and a browser errand's clock pauses while it waits for the
- * operator), so this must stay above all of them.
+ * How long a Chat turn may go without a sign of work before it counts as hung. A turn has no total time limit, so this
+ * is not one either: see createChatTurnActivityCheck. One quiet step can be long (up to 12 minutes for a window of
+ * sustained coding, and a browser errand's clock pauses while it waits for the operator), so this must stay above those.
  */
 const CHAT_TURN_BACKSTOP_MS = 2 * 60 * 60_000;
 
@@ -75,6 +75,29 @@ export function resolveDurableWorkflowTimeoutMs(
   defaultTimeoutMs: number,
 ): number {
   return run.workflowKey === "chat.turn.execute" ? Math.max(defaultTimeoutMs, CHAT_TURN_BACKSTOP_MS) : defaultTimeoutMs;
+}
+
+/**
+ * Tells whether a Chat turn has done anything since the last look: every step, tool call and piece of an answer adds to
+ * the turn's stored stream. A failed read says nothing about the turn, so it is left running until the next look.
+ */
+export function createChatTurnActivityCheck(
+  run: Pick<DurableRunRecord, "workflowKey" | "payload">,
+  readLatestSequence: (turnId: string) => Promise<number>,
+): (() => Promise<boolean>) | undefined {
+  const turnId = readText(run.payload?.turnId);
+  if (run.workflowKey !== "chat.turn.execute" || !turnId) return undefined;
+  let lastSeen = 0;
+  return async () => {
+    try {
+      const latest = await readLatestSequence(turnId);
+      const active = latest > lastSeen;
+      lastSeen = latest;
+      return active;
+    } catch {
+      return true;
+    }
+  };
 }
 
 function readRecord(value: unknown): Record<string, unknown> | undefined {

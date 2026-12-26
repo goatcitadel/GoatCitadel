@@ -38,7 +38,7 @@ import {
 import { SharedHostLifecycleService } from "./shared-host-lifecycle-service.js";
 import { resolveDurableWorkflowTimeoutMs } from "./durable-run-lanes.js";
 import { ERRAND_MAX_ACTIVE_MS } from "./browser-errands/errand-constants.js";
-import { CHAT_TURN_BUDGET_MS_BY_MODE, SUSTAINED_LOCAL_CODING_ACTIVE_BUDGET_MS } from "./chat-agent-budget.js";
+import { CHAT_TURN_BUDGET_MS_BY_MODE, resolveChatExecutionBudget } from "./chat-agent-budget.js";
 
 const TEST_POST_COMMIT_ELIGIBILITY = {
   version: 1 as const,
@@ -5584,7 +5584,10 @@ describe("DurableRunService — running work side by side", () => {
     ...extra,
   });
 
-  function startWith(queued: DurableRunRecord[], options: { maxConcurrentChatTurns?: number } = {}) {
+  function startWith(
+    queued: DurableRunRecord[],
+    options: { maxConcurrentChatTurns?: number; readLatestSequence?: (turnId: string) => Promise<number> } = {},
+  ) {
     const runs = new Map(queued.map((run) => [run.runId, run]));
     const backgroundTasks = new Set<Promise<void>>();
     const timeline: Array<{ runId: string; eventType: string }> = [];
@@ -5596,6 +5599,7 @@ describe("DurableRunService — running work side by side", () => {
     if (options.maxConcurrentChatTurns !== undefined) {
       Object.assign(context.config.assistant.durable, { maxConcurrentChatTurns: options.maxConcurrentChatTurns });
     }
+    Object.assign(context.storage, { chatStreamEvents: { getLatestSequence: options.readLatestSequence } });
     const service = new DurableRunService(context as unknown as ServiceContext, {
       backgroundTasks,
       workflowRegistry: {
@@ -5755,6 +5759,38 @@ describe("DurableRunService — running work side by side", () => {
     await worker.finishAll();
   });
 
+  it("cuts a chat turn off for having gone quiet, never for how long it has worked", async () => {
+    const idleLimitMs = resolveDurableWorkflowTimeoutMs(createRun("chat", "running"), 5 * 60_000);
+    const realSetTimeout = globalThis.setTimeout;
+    const looks: Array<() => void> = [];
+    const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, delay?: number) => {
+      if (delay !== idleLimitMs) return realSetTimeout(run, delay);
+      looks.push(run);
+      return undefined;
+    }) as never);
+    try {
+      let sequence = 0;
+      const worker = startWith([chat("long", "chat-a", { payload: { sessionId: "chat-a", turnId: "turn-1" } })], {
+        readLatestSequence: async (turnId) => (turnId === "turn-1" ? sequence : 0),
+      });
+      await settle();
+      for (let look = 1; look <= 6; look += 1) {
+        expect(looks).toHaveLength(look);
+        sequence += 1;
+        looks.at(-1)!();
+        await settle();
+      }
+      expect(worker.signals.get("long")?.aborted).toBe(false);
+      looks.at(-1)!();
+      await settle();
+      expect(worker.signals.get("long")?.aborted).toBe(true);
+      expect(looks).toHaveLength(7);
+      await worker.finishAll();
+    } finally {
+      timers.mockRestore();
+    }
+  });
+
   it("stops every running chat when the worker stops, and starts no more", async () => {
     const worker = startWith(
       ["a", "b", "c"].map((id) => chat(id, `chat-${id}`)),
@@ -5776,7 +5812,13 @@ describe("DurableRunService — running work side by side", () => {
 describe("resolveDurableWorkflowTimeoutMs", () => {
   it("lets a chat turn reach its own limits before the worker cuts it off", () => {
     const limit = resolveDurableWorkflowTimeoutMs(createRun("chat", "running"), 5 * 60_000);
-    expect(limit).toBeGreaterThan(SUSTAINED_LOCAL_CODING_ACTIVE_BUDGET_MS);
+    const codingWindow = resolveChatExecutionBudget({
+      mode: "chat",
+      webMode: "off",
+      thinkingLevel: "standard",
+      executionProfile: "sustained_local_coding",
+    });
+    expect(limit).toBeGreaterThan(codingWindow.turnBudgetMs);
     expect(limit).toBeGreaterThan(CHAT_TURN_BUDGET_MS_BY_MODE.deepResearchArtifact + ERRAND_MAX_ACTIVE_MS);
   });
 
