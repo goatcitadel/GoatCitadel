@@ -145,6 +145,7 @@ class LocalAsyncStorageClient {
 
   public constructor(private readonly storage: Storage) {}
 
+  /** Its objects answer for every name but `then`: `await` would take them for a promise that never settles. */
   public proxy(): AsyncStorage {
     return new Proxy<Record<string, unknown>>(
       {},
@@ -155,7 +156,7 @@ class LocalAsyncStorageClient {
           if (property === "db") return this.databaseProxy();
           if (property === "gatewaySql") return this.gatewaySqlProxy();
           if (property === "sessionMutationAdmissions") return this.sessionMutationAdmissionsProxy();
-          if (typeof property !== "string") return undefined;
+          if (typeof property !== "string" || property === "then") return undefined;
           return this.pathProxy([property]);
         },
       },
@@ -216,7 +217,7 @@ class LocalAsyncStorageClient {
           if (property === "runImmediateTransaction") {
             return <T>(callback: () => T | Promise<T>) => this.runTransaction("immediate", callback);
           }
-          if (typeof property !== "string") return undefined;
+          if (typeof property !== "string" || property === "then") return undefined;
           return (...args: unknown[]) => this.schedule(() => invokePath(this.storage, ["gatewaySql", property], args));
         },
       },
@@ -236,7 +237,7 @@ class LocalAsyncStorageClient {
               ) => PostCommitChildStageCallbackOutcome<T> | Promise<PostCommitChildStageCallbackOutcome<T>>,
             ) => this.runPostCommitChildStage(input, callback);
           }
-          if (typeof property !== "string") return undefined;
+          if (typeof property !== "string" || property === "then") return undefined;
           return this.pathProxy(["sessionMutationAdmissions", property]);
         },
       },

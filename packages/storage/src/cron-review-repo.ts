@@ -34,6 +34,7 @@ export class CronReviewRepository {
   private readonly getStmt;
   private readonly listStmt;
   private readonly listUnsettledStmt;
+  private readonly knowsEndStmt;
   private readonly insertStmt;
   private readonly replaceStmt;
   private readonly insertDiffStmt;
@@ -53,6 +54,12 @@ export class CronReviewRepository {
       WHERE status IN ('open', 'retrying')
       ORDER BY updated_at DESC, item_id
     `);
+    this.knowsEndStmt = db.prepare(`
+      SELECT 1 AS known FROM cron_review_items
+      WHERE job_id = @jobId
+        AND (updated_at >= @settledAt OR (run_id = @runId AND status NOT IN ('open', 'retrying')))
+      LIMIT 1
+    `);
     this.insertStmt = db.prepare(`
       INSERT INTO cron_review_items (
         item_id, job_id, run_id, severity, status, summary_json, diff_json, created_at, updated_at, resolved_at
@@ -69,7 +76,7 @@ export class CronReviewRepository {
           diff_json = @diffJson,
           updated_at = @updatedAt,
           resolved_at = @resolvedAt
-      WHERE item_id = @itemId AND status = @readStatus AND run_id = @readRunId
+      WHERE item_id = @itemId AND status = @readStatus AND run_id = @readRunId AND updated_at = @readUpdatedAt
     `);
     this.insertDiffStmt = db.prepare(`
       INSERT INTO cron_run_diffs (diff_id, run_id, previous_run_id, diff_json, created_at)
@@ -103,6 +110,33 @@ export class CronReviewRepository {
   }
 
   /**
+   * Adds an open item, or refreshes the one its schedule already has of that kind. It is one step, so two runs that end
+   * at once share an item.
+   */
+  public addOrRefresh(item: CronReviewItem): CronReviewItem {
+    return this.db.transaction("immediate", () => {
+      if (this.db.dialect === "postgres") {
+        // Two transactions can look at once there, and neither would see the item that the other is about to add.
+        this.db
+          .prepare("SELECT pg_advisory_xact_lock(hashtextextended(@jobId, 544)) AS locked")
+          .get({ jobId: item.jobId });
+      }
+      const same = this.listUnsettled().find(
+        ({ status, jobId, diff }) => status === "open" && jobId === item.jobId && diff?.type === item.diff?.type,
+      );
+      const { runId, severity, summary, diff, updatedAt } = item;
+      const refreshed = same && this.replace(same, { ...same, runId, severity, summary, diff, updatedAt });
+      return refreshed ?? this.add(item);
+    });
+  }
+
+  /** Whether the queue has dealt with a run's end: its schedule's items changed since, or a person settled its item. */
+  public knowsEnd(run: { jobId: string; runId: string; settledAt: string }): boolean {
+    const { jobId, runId, settledAt } = run;
+    return this.knowsEndStmt.get({ jobId, runId, settledAt }) !== undefined;
+  }
+
+  /**
    * Replaces an item, but only while it is still as the caller read it: of two changes at once the second gets nothing.
    * `retryOf` also links the item's run to the one it retried.
    */
@@ -117,6 +151,7 @@ export class CronReviewRepository {
         itemId: read.itemId,
         readStatus: read.status,
         readRunId: read.runId,
+        readUpdatedAt: read.updatedAt,
       });
       if (changed.changes === 0) return undefined;
       if (options.retryOf) {

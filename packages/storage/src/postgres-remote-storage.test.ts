@@ -211,6 +211,25 @@ test("remote Postgres storage exposes awaited repository calls and nested transa
   assert.equal(worker.terminated, true);
 });
 
+test("remote Postgres storage arrives when an async function answers with it", async () => {
+  const worker = new FakeRemoteStorageWorker();
+  const storage = createPostgresRemoteStorage(
+    {
+      connection: { database: "test" },
+      migrationsTable: "schema_migrations",
+      transcriptsDir: "transcripts",
+      auditDir: "audit",
+    },
+    { workerFactory: () => worker as never },
+  );
+  await storage.waitUntilReady();
+  // `await` waits on whatever has a `then`, and these objects answer for every name.
+  for (const part of [storage, storage.gatewaySql, storage.sessionMutationAdmissions]) {
+    assert.ok((await (async () => part)()) === part);
+  }
+  await storage.close();
+});
+
 test("remote Postgres storage bridges an awaited post-commit callback under one worker transaction", async () => {
   const worker = new FakeRemoteStorageWorker();
   const storage = createPostgresRemoteStorage(

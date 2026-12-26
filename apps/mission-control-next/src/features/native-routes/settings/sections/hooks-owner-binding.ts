@@ -133,8 +133,10 @@ export function describeHookUpdate(hook: HookRecord, input: HookUpdateInput): st
 /** The Gateway answered that it made no change, so nothing is in doubt. A repeated attempt's answer doesn't say that. */
 export function hookChangeRefused(error: unknown): boolean {
   if (!isApiRequestError(error) || error.kind !== "http" || !error.status) return false;
+  const { code, error: reason } = (error.body ?? {}) as { code?: unknown; error?: unknown };
+  // The key store is asked before anything is saved.
+  if (code === "SECRET_STORE_UNAVAILABLE") return true;
   if (error.status < 400 || error.status >= 500 || error.status === 408 || error.status === 429) return false;
-  const reason = (error.body as { error?: unknown } | undefined)?.error;
   return !(typeof reason === "string" && reason.includes("Idempotency-Key"));
 }
 export function scopedHookRecords<T extends HookRecord | HookRunRecord>(items: T[], workspaceId: string): T[] {
