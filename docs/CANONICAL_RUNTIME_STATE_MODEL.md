@@ -816,7 +816,8 @@ Notes:
 - The current task classifier is local, deterministic, versioned, bounded, and secret-free. Its reasons describe generic cues rather than copying task text.
 - For new turns the complete Work Passport is part of the turn's immutable feature references and their reference hash; durable replay reuses it and never reclassifies. Historical passports are covered by the capability profile's immutable JSON, selection hash, preflight fingerprint, profile hash, and persisted integrity verification.
 - A passport is rendered as an advisory system instruction. It is not part of the compaction dimension and never changes the callable catalog.
-- Mission Control may project and correct the baseline, but the Gateway owns persistence and classification. A successful correction forces a fresh preflight.
+- Mission Control may project and correct the baseline (Settings › General › Your work), but the Gateway owns persistence and classification. A correction applies from the next turn; admitted turns keep their record.
+- `GET /api/v1/chat/sessions/:sessionId/turns/:turnId/work-passport` projects one turn's record, checked against the reference hash the turn was admitted with. It returns `null` when nothing was recorded, and never rebuilds a passport from the current baseline.
 - Review and action posture are advisory governance context. They do not grant tools, bypass deny-wins policy, satisfy approvals, or prove that review occurred.
 - Profiles created before Work Passport remain valid with the optional field absent.
 

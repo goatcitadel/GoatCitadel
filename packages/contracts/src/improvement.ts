@@ -411,6 +411,19 @@ export interface ImprovementCandidateRecord {
   updatedByActorType?: ImprovementActorType;
 }
 
+/**
+ * When a suggestion someone put off comes back to the Inbox; undefined once that date has come. A decided suggestion has
+ * no reminder: its date only holds back a new suggestion like it.
+ */
+export function improvementReminderAt(
+  candidate: Pick<ImprovementCandidateRecord, "status" | "suppressionUntil">,
+  now = Date.now(),
+): string | undefined {
+  if (!candidate.suppressionUntil || candidate.status === "rejected" || candidate.status === "superseded")
+    return undefined;
+  return Date.parse(candidate.suppressionUntil) > now ? candidate.suppressionUntil : undefined;
+}
+
 export interface ImprovementCandidateRevisionRecord {
   revisionId: string;
   candidateId: string;

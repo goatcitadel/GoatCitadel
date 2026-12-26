@@ -85,6 +85,21 @@ describe("WorkPassportService", () => {
     expect(() => assertWorkPassportRecord(passport)).not.toThrow();
   });
 
+  it("asks the model to back up important facts whenever a message leaves the person's fields", async () => {
+    const { service, workspaceId } = await createHarness();
+    await service.updateBaseline({ workspaceId, primaryDomains: ["engineering"] });
+    const askedFor = async (message: string) =>
+      (await service.classify(workspaceId, message)).evidenceRequirements.includes(
+        "Back up important facts with a source or evidence the reader can check.",
+      );
+
+    // Nothing else about marketing asks for this: only some fields have a request of their own.
+    expect(await askedFor("Write a marketing campaign for our spring launch.")).toBe(true);
+    expect(await askedFor("Debug the software API and write a marketing campaign for it.")).toBe(true);
+    expect(await askedFor("Debug the software API.")).toBe(false);
+    expect(await askedFor("Hello there.")).toBe(false);
+  });
+
   it("requires expert review for consequential high-stakes work and never grants action authority", async () => {
     const { service, workspaceId } = await createHarness();
     await service.updateBaseline({ workspaceId, roleLabel: "Engineer", primaryDomains: ["engineering"] });
@@ -95,6 +110,47 @@ describe("WorkPassportService", () => {
     expect(passport.review.posture).toBe("domain_expert_required");
     expect(passport.actionPosture).toBe("approval_before_external_action");
     expect(passport.limitations.join(" ")).toContain("does not grant tools");
+  });
+
+  it("says why it did not save a description that looks like a key, and keeps what was saved before", async () => {
+    const { service, workspaceId } = await createHarness();
+    await service.updateBaseline({ workspaceId, roleLabel: "Engineer", primaryDomains: ["engineering"] });
+    const refused = await service
+      .updateBaseline({
+        workspaceId,
+        roleLabel: "My API key is sk-abcdef0123456789abcdef.",
+        primaryDomains: ["engineering", "design"],
+      })
+      .catch((error: unknown) => error);
+
+    expect(refused).toMatchObject({ code: "FIELD_INVALID", httpStatus: 400, details: { field: "roleLabel" } });
+    expect((refused as Error).message).toBe(
+      "The description of what you do looks like a password or key, so nothing was saved.",
+    );
+    expect(await service.getBaseline(workspaceId)).toMatchObject({
+      roleLabel: "Engineer",
+      primaryDomains: ["engineering"],
+    });
+  });
+
+  it("tells the model what the person does and which fields they know well, in words", async () => {
+    const { service, workspaceId, operatorProfiles } = await createHarness();
+    await operatorProfiles.recordOperatorProfileFacts(workspaceId, {
+      authority: "operator",
+      facts: [{ kind: "fact", content: "Lives in Lisbon.", confidence: 1, sourceRef: "manual" }],
+    });
+    await service.updateBaseline({
+      workspaceId,
+      roleLabel: "Runs an online shop",
+      primaryDomains: ["sales", "human_resources"],
+    });
+
+    expect(await operatorProfiles.composeFrozenProfileDigest(workspaceId)).toBe(
+      [
+        "Operator profile (durable; persists across sessions):",
+        "Facts:\n- Lives in Lisbon.\n- What they do: Runs an online shop\n- Fields they know well: sales, human resources",
+      ].join("\n\n"),
+    );
   });
 
   it("preserves operator-profile facts outside the Work Passport namespace", async () => {

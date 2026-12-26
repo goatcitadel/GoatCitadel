@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import {
+  ValidationError,
   WORK_PASSPORT_DOMAINS,
   assertWorkPassportBaseline,
   type OperatorProfileRecord,
@@ -14,10 +15,12 @@ import {
   type WorkPassportTaskSignal,
 } from "@goatcitadel/contracts";
 import type { OperatorProfileService } from "./operator-profile-service.js";
+import {
+  WORK_PASSPORT_DOMAIN_SOURCE_PREFIX as DOMAIN_SOURCE_PREFIX,
+  WORK_PASSPORT_ROLE_SOURCE as ROLE_SOURCE,
+  WORK_PASSPORT_SOURCE_PREFIX as SOURCE_PREFIX,
+} from "./work-passport-facts.js";
 
-const SOURCE_PREFIX = "work-passport:";
-const ROLE_SOURCE = `${SOURCE_PREFIX}role`;
-const DOMAIN_SOURCE_PREFIX = `${SOURCE_PREFIX}domain:`;
 const SENSITIVE_DOMAINS = new Set<WorkPassportDomain>([
   "finance",
   "healthcare",
@@ -230,8 +233,12 @@ export class WorkPassportService {
         })),
       ],
     });
+    // The fields come from a fixed list, so only the free text can look like a secret.
     if (result.blockedFacts.length > 0) {
-      throw new Error("The Work Passport baseline was rejected because it resembles sensitive secret material.");
+      throw new ValidationError({
+        field: "roleLabel",
+        message: "The description of what you do looks like a password or key, so nothing was saved.",
+      });
     }
     return baselineFromProfile(result.record);
   }
@@ -250,7 +257,7 @@ export class WorkPassportService {
           ? "moderate"
           : "low";
     const review = buildReview(consequence, boundary, sensitive);
-    const evidenceRequirements = collectEvidence(taskSignals, review.requirements);
+    const evidenceRequirements = collectEvidence(taskSignals, review.requirements, boundary);
     const actionPosture: WorkPassportActionPosture = externalAction
       ? "approval_before_external_action"
       : consequence === "high" || review.posture !== "self_check"
@@ -347,8 +354,15 @@ function buildReview(
   };
 }
 
-function collectEvidence(taskSignals: WorkPassportTaskSignal[], reviewRequirements: string[]): string[] {
+function collectEvidence(
+  taskSignals: WorkPassportTaskSignal[],
+  reviewRequirements: string[],
+  boundary: WorkPassportBoundary,
+): string[] {
   const requirements = new Set<string>(reviewRequirements);
+  if (boundary === "cross_domain" || boundary === "mixed") {
+    requirements.add("Back up important facts with a source or evidence the reader can check.");
+  }
   for (const signal of taskSignals) {
     if (signal.domain === "research" || signal.domain === "legal" || signal.domain === "healthcare") {
       requirements.add("Cite current primary sources for material factual claims.");

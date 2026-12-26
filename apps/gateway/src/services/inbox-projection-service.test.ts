@@ -1590,3 +1590,29 @@ it("names a knowledge write's action and title, and nothing new for other titled
   expect(summary("mail")).toBe(generic);
   expect(summary("peer")).toBe(generic);
 });
+
+it("leaves out a suggestion someone put off until its date, and opens suggestions on System › Improvement", async () => {
+  const deps = dependencies();
+  const inDays = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+  const suggestion = (candidateId: string, suppressionUntil?: string) => ({
+    candidate: {
+      candidateId,
+      workspaceId: "workspace-a",
+      status: "ready_for_approval",
+      summary: `Suggestion ${candidateId}`,
+      suppressionUntil,
+      createdAt: "2026-12-01T00:00:00Z",
+      updatedAt: "2026-12-02T00:00:00Z",
+    },
+  });
+  vi.mocked(deps.improvement.listCuratorReviewItems).mockResolvedValue({
+    generatedAt: "now",
+    items: [suggestion("open"), suggestion("put-off", inDays(7)), suggestion("back-again", inDays(-1))],
+  } as never);
+
+  const projection = await new InboxProjectionService(deps).getProjection("workspace-a");
+
+  const suggestions = projection.items.filter((item) => item.kind === "improvement_proposal");
+  expect(suggestions.map((item) => item.source.proposalId).sort()).toEqual(["back-again", "open"]);
+  expect(suggestions.map((item) => item.href)).toEqual(["/system/improvement", "/system/improvement"]);
+});

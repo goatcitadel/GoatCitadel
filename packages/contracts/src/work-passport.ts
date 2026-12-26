@@ -84,6 +84,14 @@ export interface WorkPassportBaselineResponse {
   baseline: WorkPassportBaseline;
 }
 
+/** What was recorded with one reply when its message was sent; null when nothing was. */
+export interface ChatTurnWorkPassportResponse {
+  sessionId: string;
+  turnId: string;
+  workspaceId: string;
+  workPassport: WorkPassportRecord | null;
+}
+
 const DOMAIN_SET: ReadonlySet<string> = new Set(WORK_PASSPORT_DOMAINS);
 const BOUNDARIES: ReadonlySet<string> = new Set([
   "baseline_not_configured",

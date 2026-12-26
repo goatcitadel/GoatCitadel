@@ -189,6 +189,8 @@ export interface ChatToolArtifactResponse {
     createdAt: string;
   };
   content: string;
+  /** Present when values that look like secrets were taken out of `content`. */
+  publicProjection?: { contentRedacted: true; redactionCount: number };
 }
 
 export interface ChatGeneratedArtifactsResponse {

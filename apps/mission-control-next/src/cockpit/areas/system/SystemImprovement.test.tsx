@@ -12,6 +12,7 @@ import {
 } from "@goatcitadel/mission-control-shared/api/improvement";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
+import { formatDate } from "@goatcitadel/mission-control-shared/content/format";
 import { SystemImprovement } from "./SystemImprovement";
 
 vi.mock("@goatcitadel/mission-control-shared/api/improvement", () => ({
@@ -220,6 +221,21 @@ it("does not offer a Change Plan for a skill revision, which needs a Code Mode p
   expect(container.textContent).toContain("needs a Code Mode proposal");
   expect(container.textContent).not.toContain("Ready for a Change Plan");
   expect(button("Copy request")).toBeUndefined();
+});
+
+it("keeps listing a suggestion that was put off, with the day it comes back to the Inbox", async () => {
+  const suppressionUntil = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  vi.mocked(fetchCuratorReviewItems).mockResolvedValue({
+    generatedAt: "now",
+    items: [
+      { ...suggestion, candidate: { ...suggestion.candidate, status: "ready_for_approval", suppressionUntil } },
+      { ...suggestion, candidate: { ...suggestion.candidate, candidateId: "cand-2", summary: "Another one" } },
+    ],
+  } as never);
+  await open("/system/improvement");
+  await vi.waitFor(() => expect(container.textContent).toContain("Prefer cached lookups"));
+  const text = `Back in the Inbox on ${formatDate(suppressionUntil)}`;
+  expect(container.textContent?.split(text)).toHaveLength(2);
 });
 
 it("states an inbox failure without claiming there are no suggestions", async () => {

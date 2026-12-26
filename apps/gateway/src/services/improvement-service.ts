@@ -6,6 +6,7 @@ import {
   computeImprovementLifecycleResultSha256,
   ConflictError,
   IMPROVEMENT_LIFECYCLE_APPROVAL_KIND,
+  improvementReminderAt,
   type ApprovalCreateInput,
   type ApprovalRequest,
   type AgenticDiagnosticSignal,
@@ -1057,6 +1058,8 @@ export class ImprovementService {
         }
         this.assertCandidateNotCorruptOrQuarantined(candidate, revision);
         await this.updateCandidateStatus(candidateId, "approved", actorId, "operator");
+        // The decision answers the reminder. A pause after a rollback stays: that suggestion was already closed.
+        if (improvementReminderAt(candidate)) await this.clearCandidateSuppression(candidateId, actorId, "operator");
         return {
           candidateId,
           workspaceId: candidate.workspaceId,
@@ -1094,6 +1097,7 @@ export class ImprovementService {
     }
   }
 
+  /** Puts a suggestion off: it stays undecided, and the Inbox shows it again from that date. */
   async snoozeImprovementCandidate(
     candidateId: string,
     input: ImprovementCandidateLifecycleInput = {},
@@ -1107,7 +1111,9 @@ export class ImprovementService {
     await this.ctx.storage.runImmediateTransaction(async () => {
       await this.lockCandidateForLifecycleMutation(candidateId);
       await this.assertCandidateHasNoAppliedActivation(candidateId);
-      await this.updateCandidateStatus(candidateId, "rejected", actorId, "operator");
+      // A request to turn it on that still waits for an approval is withdrawn, so a late approval applies nothing.
+      if ((await this.readImprovementCandidate(candidateId)).status === "approval_pending")
+        await this.updateCandidateStatus(candidateId, "ready_for_approval", actorId, "operator");
       await this.setCandidateSuppression(candidateId, snoozeUntil, actorId, "operator");
     });
     const review = await this.getCuratorReviewItem(candidateId);

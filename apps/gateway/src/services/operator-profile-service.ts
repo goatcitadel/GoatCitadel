@@ -39,6 +39,7 @@ import {
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { createOperatorProfileId } from "@goatcitadel/storage";
 import { MemoryWriteGateService } from "./memory-write-gate-service.js";
+import { describeWorkPassportFacts } from "./work-passport-facts.js";
 
 type OperatorProfileStorage = Pick<Storage, "operatorProfiles" | "workspaces">;
 
@@ -462,10 +463,12 @@ function renderFrozenProfileDigest(profile: OperatorProfileRecord, gate: MemoryW
     sections.push(clampText(summary, MAX_OPERATOR_PROFILE_SUMMARY_LENGTH));
   }
 
-  const safeFacts = profile.facts
-    .filter((fact) => fact.content.trim())
-    .filter((fact) => gate.evaluate({ authority: "operator", content: fact.content }).decision !== "blocked")
-    .slice(0, MAX_OPERATOR_PROFILE_FACTS);
+  const safeFacts = describeWorkPassportFacts(
+    profile.facts
+      .filter((fact) => fact.content.trim())
+      .filter((fact) => gate.evaluate({ authority: "operator", content: fact.content }).decision !== "blocked")
+      .slice(0, MAX_OPERATOR_PROFILE_FACTS),
+  );
 
   for (const kind of FACT_KIND_ORDER) {
     const ofKind = safeFacts.filter((fact) => fact.kind === kind);

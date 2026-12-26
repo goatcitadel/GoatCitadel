@@ -1,6 +1,6 @@
 # Work Passport
 
-Status: implemented vertical slice for Chat preflight and immutable turn inspection.
+Status: implemented for Chat: the fields a person chooses, a local check of each new message, and the result in that reply's details.
 
 ## Product intent
 
@@ -22,20 +22,18 @@ The feature also adopts the ILO's task-level framing that transformation is gene
 
 ## User experience
 
-1. The operator writes a task in Chat.
-2. Normal route preflight resolves a server-owned capability profile.
-3. The Gateway creates a local deterministic Work Passport for the task and freezes it into that profile.
-4. Chat shows a compact card with:
-   - detected task domains
-   - within-baseline, cross-domain, mixed, unclear, or baseline-not-configured status
-   - low, moderate, or high consequence
-   - self-check, independent-review, or domain-expert-required posture
-   - concrete evidence requirements
-5. The operator may expand the card and correct the workspace baseline by editing a role label and selecting primary domains.
-6. Saving the baseline forces a fresh preflight. The turn cannot silently reuse the prior fingerprint.
-7. The frozen Work Passport appears again in persisted run detail.
+The app doesn't use the name "Work Passport"; it speaks of "your work" and "your fields".
 
-If no baseline exists, GoatCitadel may show task-domain signals but must not claim that the operator crossed a boundary.
+1. **Settings › General › Your work** has a short description of what you do (up to 120 characters) and up to eight of the sixteen fields. Each workspace keeps its own. A change applies from the next message.
+2. When you send a message, the Gateway checks it on this computer and records the result with the reply.
+3. When the message is outside your fields, or partly outside, the model is asked to back up important facts with a source or evidence you can check, and to say what it isn't sure of.
+4. That reply's details (Chat details › Message) then show **Your fields**: which fields the message was outside of, whether someone who knows the field should check the reply before you act on it, and a link to change your fields.
+
+Nothing shows on a reply when the message was inside your fields, or when you chose none. Without a chosen field there is nothing to compare with, and GoatCitadel must not claim that a message crossed a boundary.
+
+**Settings › Advanced › Features › Extra care outside your fields** turns the comparison off. The fields stay saved.
+
+Replies from before 2026-09-25 kept their record in the turn's capability profile. Classic still shows the card for those.
 
 ## Data and authority model
 
@@ -73,15 +71,15 @@ The v1 taxonomy is:
 
 ### Immutable turn binding
 
-Since the 2026-09-25 profile-free transition, new Chat turns no longer freeze a capability profile. With `chatWorkPassportV1Enabled` (on by default; operators can turn it off), a new operator turn instead classifies its passport once at turn admission and records it as `workPassport` in the turn's immutable feature references (`ChatTurnFeatureReferences`). Durable replay reuses that record and never reclassifies, so a later baseline change does not alter an admitted turn. A passport-only admission does not need a provider route. The Chat preflight card above still reads historical profile-bound passports; projecting the feature-reference passport into the card and run detail is a follow-up.
+Since the 2026-09-25 profile-free transition, new Chat turns no longer freeze a capability profile. With `chatWorkPassportV1Enabled` (on by default; operators can turn it off), a new operator turn instead classifies its passport once at turn admission and records it as `workPassport` in the turn's immutable feature references (`ChatTurnFeatureReferences`). Durable replay reuses that record and never reclassifies, so a later baseline change does not alter an admitted turn. A passport-only admission does not need a provider route. The reply's details read this record back through the route below; the read checks that the record still matches the one the turn was admitted with, and refuses it otherwise.
 
 For historical profile-bound turns, the record is stored at `ChatTurnCapabilityProfileSelection.workPassport`. The existing capability-profile canonical JSON, section hashes, preflight fingerprint, insert-only persistence, and verification cover it. Adding the optional selection field requires no database migration because the repository already stores and verifies the complete profile JSON.
 
-The model receives a concise server-owned instruction containing boundary, consequence, review posture, action posture, and evidence requirements. The instruction explicitly says that the passport is advisory and that review must not be represented as completed without evidence.
+The model receives a concise server-owned instruction containing boundary, consequence, review posture, action posture, and evidence requirements. A `cross_domain` or `mixed` task adds "Back up important facts with a source or evidence the reader can check." to those requirements. The instruction explicitly says that the passport is advisory and that review must not be represented as completed without evidence.
 
 ## API
 
-Both routes are operator-scoped and first verify that the workspace exists.
+All routes are operator-scoped. The two baseline routes first verify that the workspace exists.
 
 ### Read baseline
 
@@ -113,7 +111,24 @@ Response:
 }
 ```
 
-An empty role and domain list clears the baseline. Domains outside the finite taxonomy fail validation.
+An empty role and domain list clears the baseline. Domains outside the finite taxonomy fail validation. A description that looks like a password or key is refused, and nothing is saved.
+
+### Read what was recorded with one reply
+
+`GET /api/v1/chat/sessions/<session-id>/turns/<turn-id>/work-passport?workspaceId=<id>`
+
+Response:
+
+```json
+{
+  "sessionId": "session-id",
+  "turnId": "turn-id",
+  "workspaceId": "workspace-id",
+  "workPassport": null
+}
+```
+
+`workPassport` is the recorded passport, or `null` when the reply has none: the feature was off, or the reply is older than this record. A reply that belongs to another conversation or workspace is not found. The record holds field names and the workspace's own description, never message text.
 
 ## Consequence and review policy
 
@@ -142,8 +157,9 @@ The role label is optional, bounded, secret-checked, and workspace-scoped. Task 
 - No domain signal: `generic_or_unclear`, with a self-check requirement.
 - No baseline: `baseline_not_configured`; do not claim crossover.
 - Multiple signals spanning the baseline: `mixed`.
-- Baseline update failure: retain the old frozen preflight and show an error.
-- Baseline update success: force a new preflight before send.
+- Baseline update failure: keep what was saved before, keep what was typed, and show an error.
+- Baseline update success: the next message is compared with the new fields. Earlier replies keep their record.
+- The record of a reply can't be read: the rest of its details still show, without the fields.
 - Persisted malformed passport: capability-profile verification fails closed.
 - Legacy profiles without a passport: remain readable as legacy-compatible capability profiles.
 

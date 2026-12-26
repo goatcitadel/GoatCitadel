@@ -895,6 +895,21 @@ export function registerChatMessageRoutes(fastify: FastifyInstance): void {
     }
   });
 
+  fastify.get("/api/v1/chat/sessions/:sessionId/turns/:turnId/work-passport", async (request, reply) => {
+    const params = turnParamsSchema.safeParse(request.params);
+    const query = capabilityProfileQuerySchema.safeParse(request.query ?? {});
+    if (!params.success || !query.success) return reply.code(400).send({ error: "Invalid work passport scope." });
+    try {
+      return reply.send(
+        await fastify.services.chatMessages.getChatTurnWorkPassport(params.data.sessionId, params.data.turnId, {
+          workspaceId: query.data.workspaceId,
+        }),
+      );
+    } catch (error) {
+      return sendChatWriteError(reply, error);
+    }
+  });
+
   fastify.get("/api/v1/chat/sessions/:sessionId/turns/:turnId/capability-profile", async (request, reply) => {
     const params = turnParamsSchema.safeParse(request.params);
     const query = capabilityProfileQuerySchema.safeParse(request.query ?? {});

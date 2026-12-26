@@ -66,7 +66,7 @@ const NATIVE_SECTIONS = new Set([
 ]);
 
 const PAGE_DESCRIPTIONS: Partial<Record<string, string>> = {
-  general: "Choose how GoatCitadel looks, how it notifies you, and its tone.",
+  general: "Choose how GoatCitadel looks and notifies you, what it knows about your work, and its tone.",
   models: "Connect model providers, run models on your own hardware, and set up memory search.",
   safety: "Choose what asks first, what tools may do, and how much may be spent.",
   citadel: "Manage this Citadel’s workspaces, agents, rules, and secrets.",
@@ -75,6 +75,10 @@ const PAGE_DESCRIPTIONS: Partial<Record<string, string>> = {
 };
 
 const SUBSECTION_COPY: Record<SettingsSubsection, { label: string; description: string }> = {
+  "your-work": {
+    label: "Your work",
+    description: "What you do and the fields you know well, so GoatCitadel is more careful outside them.",
+  },
   approvals: {
     label: "Approvals",
     description: "Choose which tools ask first, and whether your own settings changes do.",
@@ -103,7 +107,7 @@ function destinationEntries(section: NonNullable<AppRoute["section"]>, discovery
     discoverable,
     releaseStatus: getRouteReleaseStatus(item),
     anchor: href.split("#")[1] ?? section,
-    tabLabel: section === "general" ? "Appearance" : undefined,
+    tabLabel: section === "general" && !subsection ? "Appearance" : undefined,
     completeNative: NATIVE_SECTIONS.has(section),
     ...(subsection ? SUBSECTION_COPY[subsection] : { label: item.label, description: item.description }),
     href,

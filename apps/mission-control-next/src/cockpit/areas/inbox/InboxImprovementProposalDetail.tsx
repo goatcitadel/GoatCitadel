@@ -1,15 +1,9 @@
 import { useRef, useState } from "react";
 import { ImprovementWatchEvidence } from "../system/ImprovementWatchEvidence";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { CuratorReviewItem, OperatorInboxItem, OperatorInboxResponse } from "@goatcitadel/contracts";
+import type { CuratorReviewItem, OperatorInboxItem } from "@goatcitadel/contracts";
 import { isStaticImprovementEvaluation } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
-import {
-  approveImprovementCandidate,
-  fetchCuratorReviewItem,
-  rejectImprovementCandidate,
-} from "@goatcitadel/mission-control-shared/api/improvement";
-import { fetchOperatorInbox } from "@goatcitadel/mission-control-shared/api/operator-inbox";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { presentRiskLevel } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
@@ -25,61 +19,14 @@ import { useCachedInboxItem } from "../../data/use-operator-inbox";
 import { Button } from "../../ui/Button";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { classifyOperationFailure } from "./approval-operation-attempts";
+import {
+  canDecideImprovementProposal,
+  type ImprovementProposalAction,
+  needsProposalCheck,
+  readCurrentReview,
+  runProposalAction,
+} from "./improvement-proposal-actions";
 import { callableImpactLabels, curatorRiskAsApprovalRisk, improvementEvaluationLabels } from "./inbox-vocabulary";
-
-type Decision = "approve" | "reject";
-
-export function canDecideImprovementProposal(
-  item: OperatorInboxItem,
-  review: CuratorReviewItem | undefined,
-  workspaceId: string,
-  decision: Decision,
-): boolean {
-  const binding = review?.reviewPrecondition;
-  return Boolean(
-    item.kind === "improvement_proposal" &&
-    item.source.workspaceId === workspaceId &&
-    item.source.proposalId &&
-    review?.candidate.candidateId === item.source.proposalId &&
-    review.candidate.workspaceId === workspaceId &&
-    review.actionStatuses[decision] === "ready" &&
-    review.corruptionStatus === "clean" &&
-    binding?.workspaceId === workspaceId &&
-    binding.expectedStatus === review.candidate.status &&
-    binding.expectedRevisionId === (review.candidate.currentRevisionId ?? null) &&
-    binding.expectedRevisionId === (review.currentRevision?.revisionId ?? null) &&
-    binding.expectedChangeHash === (review.currentRevision?.changeHash ?? null) &&
-    (!review.currentRevision || review.currentRevision.candidateId === item.source.proposalId),
-  );
-}
-
-/**
- * The review, still in this workspace's Inbox. Opening the detail checks the cached Inbox; the decision
- * re-reads the Inbox once (no `cached`) so it never acts on a superseded item.
- */
-async function readCurrentReview(
-  item: OperatorInboxItem,
-  workspaceId: string,
-  cached?: OperatorInboxResponse,
-): Promise<CuratorReviewItem | null> {
-  if (!item.source.proposalId) return null;
-  const projection = cached ?? (await fetchOperatorInbox(workspaceId));
-  if (
-    projection.workspaceId !== workspaceId ||
-    !projection.items.some(
-      (current) =>
-        current.id === item.id &&
-        current.kind === item.kind &&
-        current.source.workspaceId === workspaceId &&
-        current.source.proposalId === item.source.proposalId,
-    )
-  )
-    return null;
-  const review = await fetchCuratorReviewItem(item.source.proposalId);
-  return review.candidate.workspaceId === workspaceId && review.candidate.candidateId === item.source.proposalId
-    ? review
-    : null;
-}
 
 export function InboxImprovementProposalDetail({
   item,
@@ -112,10 +59,12 @@ export function InboxImprovementProposalDetail({
   const checking = view.phase === "checking";
   const lastVersion = lastVersionNote(view);
   const current = view.record;
+  // While the check is missing, the offer to run it says why keeping isn't possible yet.
+  const decisions = current && needsProposalCheck(current) ? (["reject"] as const) : (["approve", "reject"] as const);
   // A decided or changed proposal is superseded: drop it while it is read again (T15-M1).
   const rereadSuperseded = () => void queryClient.resetQueries({ queryKey, exact: true });
 
-  async function decide(reviewing: { review: CuratorReviewItem; decision: Decision }) {
+  async function run(action: ImprovementProposalAction, reviewed: CuratorReviewItem) {
     if (
       !item.source.proposalId ||
       locked.current ||
@@ -128,41 +77,25 @@ export function InboxImprovementProposalDetail({
     locked.current = true;
     setPending(true);
     setError("");
+    setNotice("");
     let mutationAttempted = false;
     try {
       const latest = await readCurrentReview(item, workspaceId);
       if (
         scopeRef.current !== workspaceId ||
         !latest ||
-        !canDecideImprovementProposal(item, latest, workspaceId, reviewing.decision) ||
-        JSON.stringify(latest) !== JSON.stringify(reviewing.review)
+        !canDecideImprovementProposal(item, latest, workspaceId, action) ||
+        JSON.stringify(latest) !== JSON.stringify(reviewed)
       ) {
         setError("The proposal or its action readiness changed. Refresh its current review before deciding.");
         rereadSuperseded();
         return;
       }
       mutationAttempted = true;
-      const input = { reviewPrecondition: reviewing.review.reviewPrecondition };
-      const result =
-        reviewing.decision === "approve"
-          ? await approveImprovementCandidate(item.source.proposalId, input)
-          : await rejectImprovementCandidate(item.source.proposalId, input);
-      if (
-        result.action !== reviewing.decision ||
-        result.status !== (reviewing.decision === "approve" ? "approved" : "rejected") ||
-        result.review.candidate.candidateId !== item.source.proposalId ||
-        result.review.candidate.workspaceId !== workspaceId ||
-        result.review.candidate.currentRevisionId !== reviewing.review.candidate.currentRevisionId ||
-        result.review.currentRevision?.changeHash !== reviewing.review.currentRevision?.changeHash ||
-        result.review.candidate.status !== result.status
-      )
-        throw new Error("The saved result did not match the reviewed proposal.");
-      setCompleted(true);
-      setNotice(
-        reviewing.decision === "approve"
-          ? "Proposal kept. It is not active yet; turning it on is a separate step."
-          : "Proposal discarded.",
-      );
+      const saved = await runProposalAction(action, reviewed);
+      // A check only makes the decision possible; the others answer the proposal.
+      if (action !== "validate") setCompleted(true);
+      setNotice(saved);
       rereadSuperseded();
       void queryClient.invalidateQueries({ queryKey: queryKeys.inbox(workspaceId) });
     } catch (cause) {
@@ -172,7 +105,7 @@ export function InboxImprovementProposalDetail({
       } else if (mutationAttempted) {
         setUncertain(true);
         setError(
-          `Decision outcome is uncertain. Use Open Curator to check the proposal before trying again. ${describeApiError(cause).summary}`,
+          `Decision outcome is uncertain. Open Improvement to check the proposal before trying again. ${describeApiError(cause).summary}`,
         );
       } else setError(`Could not check the current proposal. ${describeApiError(cause).summary}`);
     } finally {
@@ -198,7 +131,7 @@ export function InboxImprovementProposalDetail({
       </div>
       {!item.source.proposalId ? (
         <p role="alert" className="text-status-failed">
-          This item has no candidate ID, so it can&apos;t be reviewed here. Use Open Curator to find it.
+          This item has no candidate ID, so it can&apos;t be reviewed here. Open Improvement to find it.
         </p>
       ) : null}
       {view.phase === "loading" ? (
@@ -218,7 +151,7 @@ export function InboxImprovementProposalDetail({
       {lastVersion ? <p className="text-fg-muted">{lastVersion}</p> : null}
       {recordAnswered(view) && !current ? (
         <p className="text-fg-muted">
-          The proposal is no longer in this workspace&apos;s Inbox. Use Open Curator to check its current status.
+          The proposal is no longer in this workspace&apos;s Inbox. Open Improvement to check its current status.
         </p>
       ) : null}
       {scopeChanged ? (
@@ -258,25 +191,48 @@ export function InboxImprovementProposalDetail({
             </p>
           ) : null}
           {!completed && !uncertain && !scopeChanged ? (
-            <div className="flex flex-wrap gap-2">
-              {(["approve", "reject"] as const).map((decision) =>
+            <div className="flex flex-wrap items-center gap-2">
+              {canDecideImprovementProposal(item, current, workspaceId, "validate") && needsProposalCheck(current) ? (
+                <>
+                  <p className="w-full">This version hasn&apos;t been checked yet. Check it before you decide.</p>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={pending || checking}
+                    onClick={() => void run("validate", current)}
+                  >
+                    Check this version
+                  </Button>
+                </>
+              ) : null}
+              {decisions.map((decision) =>
                 canDecideImprovementProposal(item, current, workspaceId, decision) ? (
                   <Button
                     key={decision}
                     size="sm"
                     variant={decision === "reject" ? "secondary" : "primary"}
                     disabled={pending || checking}
-                    onClick={() => void decide({ review: current, decision })}
+                    onClick={() => void run(decision, current)}
                   >
                     {decision === "approve" ? "Keep proposal" : "Discard proposal"}
                   </Button>
                 ) : (
                   <p key={decision} className="text-xs text-fg-muted">
                     {decision === "approve" ? "Keep" : "Discard"} unavailable:{" "}
-                    {current.disabledReasons[decision] ?? "Curator has not marked this action ready."}
+                    {current.disabledReasons[decision] ?? "This isn't possible for this proposal right now."}
                   </p>
                 ),
               )}
+              {canDecideImprovementProposal(item, current, workspaceId, "snooze") ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={pending || checking}
+                  onClick={() => void run("snooze", current)}
+                >
+                  Remind me in a week
+                </Button>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -297,11 +253,11 @@ export function InboxImprovementProposalDetail({
         </p>
       ) : null}
       <NativeOwnerLink
-        href="/library/curator"
+        href="/system/improvement"
         scope={[workspaceId, item.id]}
         className="w-fit text-sm font-medium text-accent hover:underline"
       >
-        Open Curator
+        Open Improvement
       </NativeOwnerLink>
     </section>
   );

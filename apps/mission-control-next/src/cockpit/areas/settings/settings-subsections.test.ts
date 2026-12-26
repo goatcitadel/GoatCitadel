@@ -79,6 +79,9 @@ describe("the tab each Settings link opens", () => {
     ["/settings/tools#desktop-errands", "errands"],
     ["/settings/permissions", "permissions"],
     ["/settings/budget", "budget"],
+    ["/settings/general", "general"],
+    ["/settings/general#your-work", "your-work"],
+    ["/settings/personalities", "personalities"],
   ])("opens %s on %s", (href, tab) => {
     const url = new URL(href, "http://cockpit.invalid");
     const route = url.pathname.split("/")[2]!;
@@ -110,6 +113,7 @@ describe("the tab each Settings link opens", () => {
 
   it("keeps the page mounted when one of its tabs opens another", () => {
     for (const [path, id] of [
+      ["general", "general"],
       ["advanced", "advanced"],
       ["safety", "safety"],
       // A link to the section itself keeps its own path until a tab is chosen.
@@ -136,6 +140,11 @@ describe("the short sections", () => {
   it("names the tabs in order, each with its own address and description", () => {
     const labels = (id: string) => pageOf(id).entries.map((entry) => entry.label);
     expect(labels("advanced")).toEqual(["Features", "Voice", "Server"]);
+    expect(pageOf("general").entries.map((entry) => entry.tabLabel ?? entry.label)).toEqual([
+      "Appearance",
+      "Your work",
+      "Personalities",
+    ]);
     expect(labels("safety")).toEqual([
       "Approvals",
       "Errands and files",
@@ -146,10 +155,10 @@ describe("the short sections", () => {
       "Budgets",
     ]);
     const split = pages.flatMap((page) => page.entries).filter((entry) => entry.subsection);
-    expect(split).toHaveLength(6);
+    expect(split).toHaveLength(7);
     for (const field of ["href", "label", "description", "searchTerms"] as const)
-      expect(new Set(split.map((entry) => entry[field])).size, field).toBe(6);
-    expect(Object.values(SETTINGS_SUBSECTIONS).flat()).toHaveLength(6);
+      expect(new Set(split.map((entry) => entry[field])).size, field).toBe(7);
+    expect(Object.values(SETTINGS_SUBSECTIONS).flat()).toHaveLength(7);
   });
 
   // Every phrase these two sections were found by before they were split, and the tab that holds the control now.
@@ -190,6 +199,10 @@ describe("the short sections", () => {
     ["scoped allow", "tool-rules"],
     ["tool catalog", "tool-rules"],
     ["tools", "tool-rules"],
+    ["job title", "your-work"],
+    ["what you do", "your-work"],
+    ["fields you know well", "your-work"],
+    ["work passport", "your-work"],
   ])("finds %s on the %s tab", (term, tab) => {
     const holder = pages.flatMap((page) => page.entries).find((entry) => entry.subsection === tab)!;
     const found = rankSearch(term, buildSettingsSearchEntries(pages));

@@ -404,8 +404,9 @@ export const SHIPPED_FEATURE_CONTROLS = {
     switchable: true,
   },
   chatWorkPassportV1Enabled: {
-    label: "Work passports",
-    description: "Shows context and authority for a conversation’s work.",
+    label: "Extra care outside your fields",
+    description:
+      "Compares each new message with the fields you chose in Settings › General › Your work. Outside them, the model is asked to back up important facts and to say what it isn’t sure of.",
     usedIn: "Chat",
     slug: "chat-work-passport",
     switchable: true,

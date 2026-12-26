@@ -5,13 +5,17 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { CuratorReviewItem, OperatorInboxItem, OperatorInboxResponse } from "@goatcitadel/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
-import { canDecideImprovementProposal, InboxImprovementProposalDetail } from "./InboxImprovementProposalDetail";
+import { formatDate } from "@goatcitadel/mission-control-shared/content/format";
+import { InboxImprovementProposalDetail } from "./InboxImprovementProposalDetail";
+import { canDecideImprovementProposal } from "./improvement-proposal-actions";
 import { queryKeys } from "../../data/query-keys";
 
 const api = vi.hoisted(() => ({
   fetchCuratorReviewItem: vi.fn(),
   approveImprovementCandidate: vi.fn(),
   rejectImprovementCandidate: vi.fn(),
+  snoozeImprovementCandidate: vi.fn(),
+  validateImprovementCandidate: vi.fn(),
   fetchOperatorInbox: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/improvement", () => api);
@@ -30,7 +34,7 @@ const item: OperatorInboxItem = {
   summary: "Improve routing",
   createdAt: "2026-09-28T00:00:00.000Z",
   source: { workspaceId: "workspace-a", proposalId: "candidate-a" },
-  href: "/library/curator?shell=classic",
+  href: "/system/improvement",
 };
 const review = {
   candidate: {
@@ -52,7 +56,7 @@ const review = {
   risk: "low",
   callableImpact: "none",
   corruptionStatus: "clean",
-  actionStatuses: { approve: "ready", reject: "ready" },
+  actionStatuses: { validate: "ready", approve: "ready", reject: "ready", snooze: "ready" },
   disabledReasons: {},
 } as unknown as CuratorReviewItem;
 const projection = { workspaceId: "workspace-a", items: [item] } as OperatorInboxResponse;
@@ -101,6 +105,14 @@ beforeEach(() => {
     status: "rejected",
     review: { ...review, candidate: { ...review.candidate, status: "rejected" } },
   });
+  api.snoozeImprovementCandidate
+    .mockReset()
+    .mockImplementation(async (_id: string, input: { snoozeUntil: string }) => ({
+      action: "snooze",
+      status: "snoozed",
+      review: { ...review, candidate: { ...review.candidate, suppressionUntil: input.snoozeUntil } },
+    }));
+  api.validateImprovementCandidate.mockReset().mockResolvedValue({ action: "validate", status: "validated", review });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   container = document.createElement("div");
   document.body.appendChild(container);
@@ -254,8 +266,67 @@ describe("Inbox improvement proposal review", () => {
     await settle();
     expect(api.rejectImprovementCandidate).toHaveBeenCalledTimes(2);
     expect(container.textContent).toContain("Proposal discarded.");
-    const curatorLink = [...container.querySelectorAll("a")].find((link) => link.textContent === "Open Curator");
-    expect(curatorLink?.getAttribute("href")).toContain("/library/curator");
+  });
+
+  it("opens the page that lists these proposals", async () => {
+    await render();
+    const link = [...container.querySelectorAll("a")].find((entry) => entry.textContent === "Open Improvement");
+    expect(link?.getAttribute("href")).toContain("/system/improvement");
+  });
+
+  it("puts a proposal off for a week, and says when it comes back", async () => {
+    await render();
+    const before = Date.now();
+    await act(async () => button("Remind me in a week").click());
+    await settle();
+    expect(api.snoozeImprovementCandidate).toHaveBeenCalledTimes(1);
+    const [candidateId, input] = api.snoozeImprovementCandidate.mock.calls[0] as [string, { snoozeUntil: string }];
+    expect(candidateId).toBe("candidate-a");
+    const week = 7 * 24 * 60 * 60 * 1000;
+    expect(Date.parse(input.snoozeUntil)).toBeGreaterThanOrEqual(before + week);
+    expect(Date.parse(input.snoozeUntil)).toBeLessThan(before + week + 60_000);
+    expect(container.textContent).toContain(`You'll see it here again on ${formatDate(input.snoozeUntil)}.`);
+    expect(container.textContent).not.toContain("Remind me in a week");
+    expect(api.approveImprovementCandidate).not.toHaveBeenCalled();
+    expect(api.rejectImprovementCandidate).not.toHaveBeenCalled();
+  });
+
+  it("doesn't promise a date the answer doesn't confirm", async () => {
+    api.snoozeImprovementCandidate.mockResolvedValue({ action: "snooze", status: "snoozed", review });
+    await render();
+    await act(async () => button("Remind me in a week").click());
+    await settle();
+    expect(container.textContent).not.toContain("You'll see it here again");
+    expect(container.textContent).toContain("Open Improvement to check");
+  });
+
+  it("checks a version that has no check yet, and then offers the decision", async () => {
+    api.fetchCuratorReviewItem.mockResolvedValue({
+      ...review,
+      actionStatuses: { ...review.actionStatuses, approve: "blocked" },
+      disabledReasons: { approve: "Candidate must pass validation before approval." },
+    });
+    await render();
+    expect(container.textContent).toContain("This version hasn't been checked yet.");
+    expect(container.textContent).not.toContain("must pass validation");
+    expect([...container.querySelectorAll("button")].map((entry) => entry.textContent)).not.toContain("Keep proposal");
+    api.validateImprovementCandidate.mockImplementation(async () => {
+      api.fetchCuratorReviewItem.mockResolvedValue(review);
+      return { action: "validate", status: "validated", review };
+    });
+    await act(async () => button("Check this version").click());
+    await settle();
+    expect(api.validateImprovementCandidate).toHaveBeenCalledExactlyOnceWith("candidate-a", {});
+    await vi.waitFor(() => expect(container.textContent).toContain("Checked. You can decide now."));
+    expect(button("Keep proposal").disabled).toBe(false);
+    expect(container.textContent).not.toContain("hasn't been checked yet");
+  });
+
+  it("doesn't offer a check that already passed", async () => {
+    await render();
+    expect([...container.querySelectorAll("button")].map((entry) => entry.textContent)).not.toContain(
+      "Check this version",
+    );
   });
 
   it("keeps older Gateway records inspectable without offering unbound decisions", async () => {

@@ -721,6 +721,7 @@ Expected:
 - Recall strategy/provenance is visible where applicable.
 - Tool use is neither hidden nor overclaimed.
 - Memory is not silently promoted from temporary context.
+- A tool result too long to keep in the conversation offers **See the full output**. It opens in place, names what was hidden because it looked like a secret, and can be saved as a file.
 
 Result:
 
@@ -1621,14 +1622,17 @@ Result:
 
 Steps:
 
-1. Open `/ops/improvement`.
+1. Open `/ops/improvement` (Classic) and `/system/improvement` (Cockpit).
 2. Inspect replay/self-improvement support.
 3. Run only safe read-only paths unless explicitly testing improvement loops.
+4. If the Cockpit Inbox lists a suggested improvement, open it and choose **Remind me in a week**.
 
 Expected:
 
 - Surface is experimental.
 - No copy implies autonomous release magic.
+- The suggestion leaves the Inbox, names the day it comes back, and System › Improvement shows the same day. It is not rejected.
+- A version that was never checked offers **Check this version** before it can be kept.
 
 Result:
 
@@ -1830,6 +1834,26 @@ Expected:
 
 - Preference persists at intended scope.
 - Unsaved changes are protected.
+
+Result:
+
+### SET-01A Your Work
+
+Steps:
+
+1. Open `/settings/general#your-work`.
+2. Describe what you do, choose one field such as Sales, and save.
+3. In Chat, ask something clearly outside that field, such as a contract or a diagnosis question.
+4. Open Chat details › Message for the reply.
+5. Ask something inside the field and open that reply's details.
+6. Switch workspace and open Your work again.
+
+Expected:
+
+- The first reply's details show **Your fields** with the field it was outside of and a link back to the setting. A legal, medical, financial, HR or security question also says someone who knows the field should check it.
+- The second reply shows no such section.
+- Text that looks like a password or key is refused and nothing is saved.
+- Each workspace has its own description and fields.
 
 Result:
 
