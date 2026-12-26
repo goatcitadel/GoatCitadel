@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { shouldAttemptCrossProviderFallback } from "../llm-completion-helpers.js";
 import {
   buildChatTurnFailureRecord,
   classifyChatTurnFailure,
@@ -96,6 +97,12 @@ describe("chat turn provider failure classes", () => {
       "shorten_conversation",
       true,
     ],
+    [
+      'chat completion failed (400 Bad Request): {"error":{"code":400,"message":"request (41234 tokens) exceeds the available context size (40960 tokens), try increasing it","type":"exceed_context_size_error"}}',
+      "context_too_long",
+      "shorten_conversation",
+      true,
+    ],
     ["Provider request failed (402): insufficient credit balance", "provider_billing", "check_provider_plan", false],
     [
       "Provider request failed (429): requests per minute quota exceeded",
@@ -117,6 +124,12 @@ describe("chat turn provider failure classes", () => {
       recommendedAction: action,
       retryable,
     });
+  });
+
+  it("still lets a first message that is too long for a local model go to a backup model", () => {
+    const refusal = new Error("chat completion failed (400): the request exceeds the available context size");
+    expect(classifyChatTurnFailure({ error: refusal, toolRuns: [] })).toBe("context_too_long");
+    expect(shouldAttemptCrossProviderFallback(refusal)).toBe(true);
   });
 
   it("keeps sign-in, timeout and tool failures on their existing classes", () => {

@@ -192,6 +192,30 @@ describe("settingsChangePlanRequest feature switches", () => {
   });
 });
 
+describe("Chat reply limits", () => {
+  const chatReplyLimits = { maxMinutes: 45, maxToolCalls: null };
+  it("become one governed operation", () => {
+    expect(settingsChangePlanRequest({ expectedRevision: 7, chatReplyLimits })).toEqual({
+      kind: "runtime_configuration",
+      change: { operation: "chat_reply_limits", ...chatReplyLimits },
+    });
+  });
+
+  it("are never written without a plan", () => {
+    expect(() => assertGovernedOnlySettingsReachPlan({ expectedRevision: 7, chatReplyLimits }, null, true)).toThrow(
+      /Settings Change Plan/u,
+    );
+  });
+
+  it.each([0, -1, 1.5, "10", undefined, Number.POSITIVE_INFINITY])("refuse %s at the route", (maxMinutes) => {
+    const parse = (limits: object) =>
+      updateSettingsSchema.safeParse({ expectedRevision: 7, chatReplyLimits: limits }).success;
+    expect(parse({ maxMinutes, maxToolCalls: null })).toBe(false);
+    expect(parse({ maxMinutes: null, maxToolCalls: maxMinutes })).toBe(false);
+    expect(parse({ maxMinutes: 100_000, maxToolCalls: 1 })).toBe(true);
+  });
+});
+
 describe("daily spending limit", () => {
   it.each([12.5, 0, null])("maps %s to its own governed operation", (dailyUsdLimit) => {
     expect(settingsChangePlanRequest({ expectedRevision: 7, dailyUsdLimit })).toEqual({

@@ -24,6 +24,8 @@ export interface SettingsChangePlanInput {
   readonly toolApprovalMode?: RuntimeChangeFor<"tool_approval_mode">["mode"];
   /** `null` removes the limit. */
   readonly dailyUsdLimit?: number | null;
+  /** Both limits together; `null` removes one. */
+  readonly chatReplyLimits?: Omit<RuntimeChangeFor<"chat_reply_limits">, "operation">;
   readonly automaticBackgroundUsdCap?: number;
   readonly budgetMode?: RuntimeChangeFor<"budget_mode">["mode"];
   readonly deploymentProfile?: RuntimeChangeFor<"deployment_profile">["profile"];
@@ -103,6 +105,9 @@ export function assertGovernedOnlySettingsReachPlan(
   if (input.dailyUsdLimit !== undefined) {
     throw new SemanticValidationError("Change the daily spending limit through an enabled Settings Change Plan.");
   }
+  if (input.chatReplyLimits !== undefined) {
+    throw new SemanticValidationError("Change the Chat reply limits through an enabled Settings Change Plan.");
+  }
   if (input.automaticBackgroundUsdCap !== undefined) {
     throw new SemanticValidationError(
       "Change the automatic background budget through an enabled Settings Change Plan.",
@@ -133,6 +138,10 @@ export function settingsChangePlanRequest(input: SettingsChangePlanInput): Chang
             kind: "runtime_configuration",
             change: { operation: "daily_spending_limit", limitUsd: input.dailyUsdLimit },
           }
+        : null;
+    case "chatReplyLimits":
+      return input.chatReplyLimits
+        ? { kind: "runtime_configuration", change: { operation: "chat_reply_limits", ...input.chatReplyLimits } }
         : null;
     case "automaticBackgroundUsdCap":
       return input.automaticBackgroundUsdCap !== undefined

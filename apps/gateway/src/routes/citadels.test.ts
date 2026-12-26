@@ -61,8 +61,16 @@ describe("citadels routes", () => {
       url: "/api/v1/citadels/client",
       payload: { name: "Client One", expectedRevision },
     });
-    const archiveResponse = await app.inject({ method: "POST", url: "/api/v1/citadels/client/archive", payload: { expectedRevision } });
-    const restoreResponse = await app.inject({ method: "POST", url: "/api/v1/citadels/client/restore", payload: { expectedRevision } });
+    const archiveResponse = await app.inject({
+      method: "POST",
+      url: "/api/v1/citadels/client/archive",
+      payload: { expectedRevision },
+    });
+    const restoreResponse = await app.inject({
+      method: "POST",
+      url: "/api/v1/citadels/client/restore",
+      payload: { expectedRevision },
+    });
 
     expect(createResponse.statusCode).toBe(201);
     expect(updateResponse.statusCode).toBe(200);
@@ -206,7 +214,12 @@ describe("citadels routes", () => {
       payload: { templateId: "company-co-founder", expectedRevision, expectedTemplateRevision },
     });
     expect(response.statusCode).toBe(201);
-    expect(createFromTemplate).toHaveBeenCalledWith("ws-1", "company-co-founder", expectedRevision, expectedTemplateRevision);
+    expect(createFromTemplate).toHaveBeenCalledWith(
+      "ws-1",
+      "company-co-founder",
+      expectedRevision,
+      expectedTemplateRevision,
+    );
   });
 
   it("returns 404 for an unknown template", async () => {
@@ -255,7 +268,11 @@ describe("citadels routes", () => {
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const response = await app.inject({ method: "POST", url: "/api/v1/citadels/ws-1/from-blueprint", payload: { blueprint: {}, expectedRevision } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/citadels/ws-1/from-blueprint",
+      payload: { blueprint: {}, expectedRevision },
+    });
     expect(response.statusCode).toBe(400);
   });
 
@@ -274,7 +291,11 @@ describe("citadels routes", () => {
       payload: { blueprint: { schemaVersion: "goatcitadel.blueprint.v1" }, expectedRevision },
     });
     expect(response.statusCode).toBe(201);
-    expect(createFromBlueprint).toHaveBeenCalledWith("ws-1", { schemaVersion: "goatcitadel.blueprint.v1" }, expectedRevision);
+    expect(createFromBlueprint).toHaveBeenCalledWith(
+      "ws-1",
+      { schemaVersion: "goatcitadel.blueprint.v1" },
+      expectedRevision,
+    );
   });
 
   it("lists the council (agent assignments) for a citadel", async () => {
@@ -310,18 +331,28 @@ describe("citadels routes", () => {
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const response = await app.inject({ method: "POST", url: "/api/v1/citadels/ws-1/council", payload: { expectedRevision,} });
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/citadels/ws-1/council",
+      payload: { expectedRevision },
+    });
     expect(response.statusCode).toBe(400);
     expect(assignAgent).not.toHaveBeenCalled();
   });
 
   it("returns 404 when unassigning an agent that is not on the council", async () => {
-    const unassignAgent = vi.fn(() => { throw new NotFoundError({ entity: "Citadel access rule" }); });
+    const unassignAgent = vi.fn(() => {
+      throw new NotFoundError({ entity: "Citadel access rule" });
+    });
     const built = buildApp({ unassignAgent });
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const response = await app.inject({ method: "DELETE", url: "/api/v1/citadels/ws-1/council/agent-x", payload: { expectedRevision } });
+    const response = await app.inject({
+      method: "DELETE",
+      url: "/api/v1/citadels/ws-1/council/agent-x",
+      payload: { expectedRevision },
+    });
     expect(response.statusCode).toBe(404);
     expect(unassignAgent).toHaveBeenCalledWith("ws-1", "agent-x", expectedRevision);
   });
@@ -364,18 +395,28 @@ describe("citadels routes", () => {
   });
 
   it("returns 404 when removing a missing ward", async () => {
-    const removeWard = vi.fn(() => { throw new NotFoundError({ entity: "Citadel access rule" }); });
+    const removeWard = vi.fn(() => {
+      throw new NotFoundError({ entity: "Citadel access rule" });
+    });
     const built = buildApp({ removeWard });
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const response = await app.inject({ method: "DELETE", url: "/api/v1/citadels/ws-1/wards/w9", payload: { expectedRevision } });
+    const response = await app.inject({
+      method: "DELETE",
+      url: "/api/v1/citadels/ws-1/wards/w9",
+      payload: { expectedRevision },
+    });
     expect(response.statusCode).toBe(404);
     expect(removeWard).toHaveBeenCalledWith("ws-1", "w9", expectedRevision);
   });
 
   it("stores and lists vault secrets (metadata only)", async () => {
-    const snapshot = { citadelId: "ws-1", revision: expectedRevision, items: [{ secretId: "s1", secretName: "stripe", createdAt: "t", updatedAt: "t" }] };
+    const snapshot = {
+      citadelId: "ws-1",
+      revision: expectedRevision,
+      items: [{ secretId: "s1", secretName: "stripe", createdAt: "t", updatedAt: "t" }],
+    };
     const getVaultSnapshot = vi.fn(() => snapshot);
     const storeVaultSecret = vi.fn(() => ({
       ok: true as const,
@@ -414,7 +455,7 @@ describe("citadels routes", () => {
     expect(response.statusCode).toBe(503);
   });
 
-  it("reveals a vault secret, and 404s a missing one", async () => {
+  it("reveals a vault secret only on an explicit POST, and 404s a missing one", async () => {
     const revealVaultSecret = vi.fn((_cid: string, secretId: string) =>
       secretId === "s1"
         ? { ok: true as const, value: "sk-live-123" }
@@ -424,11 +465,15 @@ describe("citadels routes", () => {
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const ok = await app.inject({ method: "GET", url: "/api/v1/citadels/ws-1/vault-secrets/s1/reveal" });
+    const read = await app.inject({ method: "GET", url: "/api/v1/citadels/ws-1/vault-secrets/s1/reveal" });
+    expect(read.statusCode).toBe(404);
+    expect(revealVaultSecret).not.toHaveBeenCalled();
+
+    const ok = await app.inject({ method: "POST", url: "/api/v1/citadels/ws-1/vault-secrets/s1/reveal" });
     expect(ok.statusCode).toBe(200);
     expect(ok.json()).toEqual({ value: "sk-live-123" });
 
-    const missing = await app.inject({ method: "GET", url: "/api/v1/citadels/ws-1/vault-secrets/nope/reveal" });
+    const missing = await app.inject({ method: "POST", url: "/api/v1/citadels/ws-1/vault-secrets/nope/reveal" });
     expect(missing.statusCode).toBe(404);
   });
 
@@ -441,11 +486,19 @@ describe("citadels routes", () => {
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const ok = await app.inject({ method: "DELETE", url: "/api/v1/citadels/ws-1/vault-secrets/s1", payload: { expectedRevision } });
+    const ok = await app.inject({
+      method: "DELETE",
+      url: "/api/v1/citadels/ws-1/vault-secrets/s1",
+      payload: { expectedRevision },
+    });
     expect(ok.statusCode).toBe(200);
     expect(deleteVaultSecret).toHaveBeenCalledWith("ws-1", "s1", expectedRevision);
 
-    const missing = await app.inject({ method: "DELETE", url: "/api/v1/citadels/ws-1/vault-secrets/nope", payload: { expectedRevision } });
+    const missing = await app.inject({
+      method: "DELETE",
+      url: "/api/v1/citadels/ws-1/vault-secrets/nope",
+      payload: { expectedRevision },
+    });
     expect(missing.statusCode).toBe(404);
   });
 
@@ -491,12 +544,18 @@ describe("citadels routes", () => {
   });
 
   it("returns 404 when removing a missing passage", async () => {
-    const removePassage = vi.fn(() => { throw new NotFoundError({ entity: "Citadel access rule" }); });
+    const removePassage = vi.fn(() => {
+      throw new NotFoundError({ entity: "Citadel access rule" });
+    });
     const built = buildApp({ removePassage });
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const response = await app.inject({ method: "DELETE", url: "/api/v1/citadels/ws-1/passages/p9", payload: { expectedRevision } });
+    const response = await app.inject({
+      method: "DELETE",
+      url: "/api/v1/citadels/ws-1/passages/p9",
+      payload: { expectedRevision },
+    });
     expect(response.statusCode).toBe(404);
     expect(removePassage).toHaveBeenCalledWith("ws-1", "p9", expectedRevision);
   });
@@ -539,12 +598,18 @@ describe("citadels routes", () => {
   });
 
   it("returns 404 when removing a missing member", async () => {
-    const removeMember = vi.fn(() => { throw new NotFoundError({ entity: "Citadel access rule" }); });
+    const removeMember = vi.fn(() => {
+      throw new NotFoundError({ entity: "Citadel access rule" });
+    });
     const built = buildApp({ removeMember });
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const response = await app.inject({ method: "DELETE", url: "/api/v1/citadels/ws-1/members/ghost", payload: { expectedRevision } });
+    const response = await app.inject({
+      method: "DELETE",
+      url: "/api/v1/citadels/ws-1/members/ghost",
+      payload: { expectedRevision },
+    });
     expect(response.statusCode).toBe(404);
     expect(removeMember).toHaveBeenCalledWith("ws-1", "ghost", expectedRevision);
   });
@@ -632,7 +697,11 @@ describe("citadels routes", () => {
       citadel: { citadelId: "ws-1", charter: {}, chambers: [] },
       review: { name: "Co" },
     });
-    expect(stageBlueprint).toHaveBeenCalledWith("ws-1", { schemaVersion: "goatcitadel.blueprint.v1" }, expectedRevision);
+    expect(stageBlueprint).toHaveBeenCalledWith(
+      "ws-1",
+      { schemaVersion: "goatcitadel.blueprint.v1" },
+      expectedRevision,
+    );
   });
 
   it("rejects staging an invalid blueprint via the Mason", async () => {
@@ -641,7 +710,11 @@ describe("citadels routes", () => {
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const response = await app.inject({ method: "POST", url: "/api/v1/citadels/ws-1/mason/stage", payload: { blueprint: {}, expectedRevision } });
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/citadels/ws-1/mason/stage",
+      payload: { blueprint: {}, expectedRevision },
+    });
     expect(response.statusCode).toBe(400);
   });
 
@@ -798,12 +871,18 @@ describe("citadels routes", () => {
   });
 
   it("returns 404 when removing a missing integration grant", async () => {
-    const removeIntegration = vi.fn(() => { throw new NotFoundError({ entity: "Citadel access rule" }); });
+    const removeIntegration = vi.fn(() => {
+      throw new NotFoundError({ entity: "Citadel access rule" });
+    });
     const built = buildApp({ removeIntegration });
     app = built.app;
     await app.register(citadelsRoutes);
 
-    const response = await app.inject({ method: "DELETE", url: "/api/v1/citadels/ws-1/integrations/g9", payload: { expectedRevision } });
+    const response = await app.inject({
+      method: "DELETE",
+      url: "/api/v1/citadels/ws-1/integrations/g9",
+      payload: { expectedRevision },
+    });
     expect(response.statusCode).toBe(404);
     expect(removeIntegration).toHaveBeenCalledWith("ws-1", "g9", expectedRevision);
   });

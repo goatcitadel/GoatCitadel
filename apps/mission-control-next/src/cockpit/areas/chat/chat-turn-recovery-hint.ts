@@ -35,6 +35,7 @@ export function recoveryHint(turn: ChatThreadTurnRecord, resendable: boolean): s
   if (!resendable) return RUN_DETAILS_HINT;
   if (stoppedByGoalLimit(turn)) return "This goal used up the limit you set. Keep going on the goal allows more.";
   const failure = turn.trace.failure;
+  if (failure?.replyStop === "user_limit") return "Ask GoatCitadel to continue, or change the limit.";
   if (failure?.failureClass === "budget_exceeded") {
     const stoppedAt = turn.trace.finishedAt ?? turn.trace.startedAt;
     return spendingLimitHint(failure.message, stoppedAt, turn.trace.status === "failed");

@@ -2,7 +2,9 @@
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ChatTurnFailureCard } from "./ChatTurnFailureCard";
+import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
+import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
+import { ChatTurnFailure, ChatTurnFailureCard } from "./ChatTurnFailureCard";
 
 vi.mock("../../data/use-model-label", () => ({
   useProviderLabelLookup: () => (id?: string) => (id === "ut11-local-unreachable" ? "Local test runtime" : undefined),
@@ -128,6 +130,63 @@ describe("ChatTurnFailureCard daily spending limit", () => {
     const link = Array.from(container.querySelectorAll("a")).find((a) => a.textContent === "Change limit");
     expect(link?.getAttribute("href")).toMatch(/^\/settings\/safety.*#daily-spending-limit$/u);
     if (!failed) expect(container.textContent).toContain("Cause: your daily spending limit.");
+  });
+});
+
+describe("a reply that ended early", () => {
+  const LIMIT = "This reply reached the limit you set (30 minutes) before the work was finished.";
+  const CONTEXT = "This reply gathered nearly as much as the model can read at once before the work was finished.";
+  const turn = (replyStop: string, message: string) =>
+    ({
+      turnId: "t1",
+      trace: {
+        status: "partial",
+        failure: {
+          failureClass: "turn_budget_exceeded",
+          message,
+          recommendedAction: "continue_from_partial",
+          replyStop,
+        },
+      },
+      assistantMessage: { content: "What I found" },
+    }) as unknown as ChatThreadTurnRecord;
+  const composer = { draft: "", canSend: true, selectedSessionId: "s1", onDraftChange: vi.fn(), onSend: vi.fn() };
+  const show = (replyStop: string, message: string, resendable = true) =>
+    render(
+      <ChatTurnFailure
+        turn={turn(replyStop, message)}
+        failed={false}
+        answered
+        resendable={resendable}
+        continueActions={composer as unknown as MissionThreadedActiveSessionSurfaceProps}
+      />,
+    );
+  const continueButton = () =>
+    Array.from(container.querySelectorAll("button")).find((b) => b.textContent === "Continue");
+  const limitLink = () => Array.from(container.querySelectorAll("a")).find((a) => a.textContent === "Change limit");
+
+  it("says the user's own limit stopped it and links to that limit", async () => {
+    await show("user_limit", LIMIT);
+    expect(container.textContent).toContain(
+      "This reply reached the limit you set (30 minutes) before the work was finished. Ask GoatCitadel to continue, or change the limit.",
+    );
+    expect(container.textContent).not.toContain("Cause:");
+    expect(limitLink()?.getAttribute("href")).toMatch(/^\/settings\/safety.*#chat-reply-limits$/u);
+    expect(continueButton()).toBeDefined();
+  });
+
+  it("does not call a full model context a limit", async () => {
+    await show("context_full", CONTEXT);
+    expect(container.textContent).toContain("as much as the model can read at once");
+    expect(container.textContent).not.toContain("limit");
+    expect(limitLink()).toBeUndefined();
+    expect(continueButton()).toBeDefined();
+  });
+
+  it("never suggests continuing in a channel conversation", async () => {
+    await show("user_limit", LIMIT, false);
+    expect(container.textContent).toContain(LIMIT);
+    expect(container.textContent).not.toMatch(/continue/iu);
   });
 });
 
