@@ -1,7 +1,15 @@
 import { createHash } from "node:crypto";
 import { canonicalJsonString } from "@goatcitadel/contracts";
-import { openReplayEnvelope, sealReplayEnvelope, type ReplayEnvelope } from "./external-side-effect-replay-record.js";
+import {
+  assertSealedUnderKey,
+  openReplayEnvelope,
+  sealReplayEnvelope,
+  type ReplayEnvelope,
+} from "./external-side-effect-replay-record.js";
+import type { ProtectedKeyCustodian } from "./protected-key-custody.js";
+import { ProtectedKeyError } from "./protected-key-error.js";
 import { projectPublicSecretValue } from "./public-secret-projection.js";
+import type { SealingKey } from "./sealing-key.js";
 
 /**
  * Citadel Ward `require_approval` effects on integration actions, A2A outbound sends and
@@ -123,8 +131,8 @@ export function openCitadelWardApprovalRequest(
 }
 
 /**
- * The key store (or its sealed-record guard) threw while opening a ward request. This is
- * transient infrastructure, not a refusal: the approval effect retries rather than failing.
+ * The key store could not be read (or reading it failed unexpectedly) while opening a ward request.
+ * This is transient infrastructure, not a refusal: the approval effect retries rather than failing.
  */
 export class CitadelWardRequestVaultUnavailableError extends Error {
   public constructor(cause: unknown) {
@@ -134,37 +142,62 @@ export class CitadelWardRequestVaultUnavailableError extends Error {
 }
 
 /**
- * Seals and opens ward approval requests under the shared external side-effect replay key.
- * Without a key (no keychain, unsafe write custody, a lookup miss) or on any cipher failure,
- * `seal` and `open` return undefined, and callers fail closed. `seal` never throws; `open`
- * throws `CitadelWardRequestVaultUnavailableError` only when resolving the key throws.
+ * Seals and opens ward approval requests under the key shared with external side-effect replay.
+ * Without a key store, or on any cipher failure, `seal` and `open` return undefined. A key that is
+ * missing, replaced or damaged throws `ProtectedKeyError`. `open` reports a failed key store read as
+ * `CitadelWardRequestVaultUnavailableError` instead, so an approved effect retries. Callers fail
+ * closed on every one of these.
  */
 export interface CitadelWardRequestVault {
   seal(kind: string, input: CitadelWardApprovalPayloadInput): Promise<CitadelWardSealedApprovalPayload | undefined>;
   open(kind: string, payload: CitadelWardSealedApprovalPayload): Promise<Record<string, unknown> | undefined>;
 }
 
-export function createCitadelWardRequestVault(
-  resolveKey: () => Buffer | undefined | Promise<Buffer | undefined>,
-): CitadelWardRequestVault {
+export function createCitadelWardRequestVault(keys: ProtectedKeyCustodian<SealingKey>): CitadelWardRequestVault {
   return {
     seal: async (kind, input) => {
       try {
-        const key = await resolveKey();
-        return key ? sealCitadelWardApprovalPayload(key, kind, input) : undefined;
-      } catch {
+        const key = await keys.forProtecting();
+        return key ? sealCitadelWardApprovalPayload(key.key, kind, input) : undefined;
+      } catch (error) {
+        if (error instanceof ProtectedKeyError) throw error;
         return undefined;
       }
     },
     open: async (kind, payload) => {
-      let key: Buffer | undefined;
+      let key: SealingKey | undefined;
       try {
-        key = await resolveKey();
+        key = await keys.forOpening();
       } catch (error) {
+        if (error instanceof ProtectedKeyError && !error.retryable) throw error;
         throw new CitadelWardRequestVaultUnavailableError(error);
       }
-      return key ? openCitadelWardApprovalRequest(key, kind, payload) : undefined;
+      if (!key) return undefined;
+      assertSealedUnderKey(key, payload.sealedRequest);
+      return openCitadelWardApprovalRequest(key.key, kind, payload);
     },
+  };
+}
+
+/**
+ * Seals a request for its approval, or says in plain words why no approval can be opened. A caller
+ * that gets a problem must block the action.
+ */
+export async function sealCitadelWardRequest(
+  vault: CitadelWardRequestVault | undefined,
+  kind: string,
+  input: CitadelWardApprovalPayloadInput,
+): Promise<{ payload: CitadelWardSealedApprovalPayload } | { problem: string }> {
+  try {
+    const payload = await vault?.seal(kind, input);
+    if (payload) return { payload };
+  } catch (error) {
+    if (!(error instanceof ProtectedKeyError)) throw error;
+    return { problem: error.message };
+  }
+  return {
+    problem:
+      "The request could not be sealed for the approval record, because this computer has no key store that can hold the key for it.",
   };
 }
 

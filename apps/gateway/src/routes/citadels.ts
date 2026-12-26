@@ -24,22 +24,26 @@ const citadelRecordSchema = z.object({
 const citadelRevisionSchema = z.object({ expectedRevision: z.string().regex(/^[a-f0-9]{64}$/) });
 const citadelRecordPatchSchema = citadelRecordSchema.partial().merge(citadelRevisionSchema);
 
-const charterSchema = z.object({
-  purpose: z.string().min(1),
-  kind: z.enum(["personal", "company", "project", "household", "client", "creator", "learning", "team", "custom"]),
-  goals: z.array(z.string().min(1)).optional(),
-  boundaries: z.array(z.string().min(1)).optional(),
-  successDefinition: z.array(z.string().min(1)).optional(),
-  defaultChamberId: z.string().min(1).optional(),
-  riskPosture: z.enum(["conservative", "balanced", "collaborative", "automation_forward"]).optional(),
-  modelPolicyDefault: z.enum(["local_only", "hybrid_guarded", "approved_cloud", "hosted_team"]).optional(),
-}).merge(citadelRevisionSchema);
+const charterSchema = z
+  .object({
+    purpose: z.string().min(1),
+    kind: z.enum(["personal", "company", "project", "household", "client", "creator", "learning", "team", "custom"]),
+    goals: z.array(z.string().min(1)).optional(),
+    boundaries: z.array(z.string().min(1)).optional(),
+    successDefinition: z.array(z.string().min(1)).optional(),
+    defaultChamberId: z.string().min(1).optional(),
+    riskPosture: z.enum(["conservative", "balanced", "collaborative", "automation_forward"]).optional(),
+    modelPolicyDefault: z.enum(["local_only", "hybrid_guarded", "approved_cloud", "hosted_team"]).optional(),
+  })
+  .merge(citadelRevisionSchema);
 
-const chamberSchema = z.object({
-  name: z.string().min(1),
-  sensitivity: z.enum(["public", "internal", "private", "sensitive", "restricted", "secret"]).optional(),
-  sealed: z.boolean().optional(),
-}).merge(citadelRevisionSchema);
+const chamberSchema = z
+  .object({
+    name: z.string().min(1),
+    sensitivity: z.enum(["public", "internal", "private", "sensitive", "restricted", "secret"]).optional(),
+    sealed: z.boolean().optional(),
+  })
+  .merge(citadelRevisionSchema);
 
 const paramsSchema = z.object({
   citadelId: z.string().min(1),
@@ -53,59 +57,71 @@ const briefQuerySchema = z.object({
 
 const DEFAULT_BRIEF_WINDOW_MS = 24 * 60 * 60 * 1000;
 
-const fromTemplateSchema = z.object({
-  templateId: z.string().min(1),
-  expectedTemplateRevision: z.string().regex(/^[a-f0-9]{64}$/),
-}).merge(citadelRevisionSchema);
+const fromTemplateSchema = z
+  .object({
+    templateId: z.string().min(1),
+    expectedTemplateRevision: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .merge(citadelRevisionSchema);
 
 const fromBlueprintSchema = z.object({ blueprint: z.unknown() }).merge(citadelRevisionSchema);
 
-const assignAgentSchema = z.object({
-  agentId: z.string().min(1),
-}).merge(citadelRevisionSchema);
+const assignAgentSchema = z
+  .object({
+    agentId: z.string().min(1),
+  })
+  .merge(citadelRevisionSchema);
 
 const councilParamsSchema = z.object({
   citadelId: z.string().min(1),
   agentId: z.string().min(1),
 });
 
-const wardSchema = z.object({
-  name: z.string().min(1),
-  actionPattern: z.string().min(1),
-  effect: z.enum(["allow", "deny", "require_approval", "require_dry_run", "redact", "route_local"]),
-}).merge(citadelRevisionSchema);
+const wardSchema = z
+  .object({
+    name: z.string().min(1),
+    actionPattern: z.string().min(1),
+    effect: z.enum(["allow", "deny", "require_approval", "require_dry_run", "redact", "route_local"]),
+  })
+  .merge(citadelRevisionSchema);
 
 const wardParamsSchema = z.object({
   citadelId: z.string().min(1),
   wardId: z.string().min(1),
 });
 
-const vaultSecretSchema = z.object({
-  name: z.string().min(1),
-  value: z.string().min(1),
-}).merge(citadelRevisionSchema);
+const vaultSecretSchema = z
+  .object({
+    name: z.string().min(1),
+    value: z.string().min(1),
+  })
+  .merge(citadelRevisionSchema);
 
 const vaultSecretParamsSchema = z.object({
   citadelId: z.string().min(1),
   secretId: z.string().min(1),
 });
 
-const passageSchema = z.object({
-  destinationCitadelId: z.string().min(1),
-  allowedFields: z.array(z.string().min(1)),
-  sourceChamberId: z.string().min(1).optional(),
-  expiresAt: z.string().datetime().optional(),
-}).merge(citadelRevisionSchema);
+const passageSchema = z
+  .object({
+    destinationCitadelId: z.string().min(1),
+    allowedFields: z.array(z.string().min(1)),
+    sourceChamberId: z.string().min(1).optional(),
+    expiresAt: z.string().datetime().optional(),
+  })
+  .merge(citadelRevisionSchema);
 
 const passageParamsSchema = z.object({
   citadelId: z.string().min(1),
   passageId: z.string().min(1),
 });
 
-const memberSchema = z.object({
-  subjectId: z.string().min(1),
-  role: z.enum(["owner", "steward", "builder", "operator", "contributor", "viewer", "guest", "agent"]),
-}).merge(citadelRevisionSchema);
+const memberSchema = z
+  .object({
+    subjectId: z.string().min(1),
+    role: z.enum(["owner", "steward", "builder", "operator", "contributor", "viewer", "guest", "agent"]),
+  })
+  .merge(citadelRevisionSchema);
 
 const memberRouteParamsSchema = z.object({
   citadelId: z.string().min(1),
@@ -138,13 +154,15 @@ const masonMessageSchema = z.object({
   message: z.string().min(1),
 });
 
-const integrationSchema = z.object({
-  provider: z.string().min(1),
-  account: z.string().min(1).optional(),
-  capabilities: z.array(z.string().min(1)),
-  mode: z.enum(["read", "write", "destructive"]),
-  expiresAt: z.string().datetime().optional(),
-}).merge(citadelRevisionSchema);
+const integrationSchema = z
+  .object({
+    provider: z.string().min(1),
+    account: z.string().min(1).optional(),
+    capabilities: z.array(z.string().min(1)),
+    mode: z.enum(["read", "write", "destructive"]),
+    expiresAt: z.string().datetime().optional(),
+  })
+  .merge(citadelRevisionSchema);
 
 const integrationParamsSchema = z.object({
   citadelId: z.string().min(1),
@@ -420,7 +438,12 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     try {
-      const citadel = await citadels.createFromTemplate(params.data.citadelId, parsed.data.templateId, parsed.data.expectedRevision, parsed.data.expectedTemplateRevision);
+      const citadel = await citadels.createFromTemplate(
+        params.data.citadelId,
+        parsed.data.templateId,
+        parsed.data.expectedRevision,
+        parsed.data.expectedTemplateRevision,
+      );
       if (!citadel) {
         return reply.code(404).send({ error: `Template ${parsed.data.templateId} not found.` });
       }
@@ -464,7 +487,11 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       const parsed = fromBlueprintSchema.safeParse(request.body ?? {});
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
-      const result = await citadels.createFromBlueprint(params.data.citadelId, parsed.data.blueprint, parsed.data.expectedRevision);
+      const result = await citadels.createFromBlueprint(
+        params.data.citadelId,
+        parsed.data.blueprint,
+        parsed.data.expectedRevision,
+      );
       if (!result.ok) {
         return reply.code(400).send({ error: { blueprint: result.errors } });
       }
@@ -527,7 +554,11 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = citadelRevisionSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
     try {
-      const snapshot = await citadels.unassignAgent(params.data.citadelId, params.data.agentId, parsed.data.expectedRevision);
+      const snapshot = await citadels.unassignAgent(
+        params.data.citadelId,
+        params.data.agentId,
+        parsed.data.expectedRevision,
+      );
       await markMutationCommitted(request);
       return reply.send(snapshot);
     } catch (error) {
@@ -576,7 +607,11 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = citadelRevisionSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
     try {
-      const snapshot = await citadels.removeWard(params.data.citadelId, params.data.wardId, parsed.data.expectedRevision);
+      const snapshot = await citadels.removeWard(
+        params.data.citadelId,
+        params.data.wardId,
+        parsed.data.expectedRevision,
+      );
       await markMutationCommitted(request);
       return reply.send(snapshot);
     } catch (error) {
@@ -607,7 +642,12 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     try {
-      const result = await citadels.storeVaultSecret(params.data.citadelId, parsed.data.name, parsed.data.value, parsed.data.expectedRevision);
+      const result = await citadels.storeVaultSecret(
+        params.data.citadelId,
+        parsed.data.name,
+        parsed.data.value,
+        parsed.data.expectedRevision,
+      );
       if (!result.ok) {
         return reply.code(503).send({ error: "Vault is unavailable — the secret store could not provide a key." });
       }
@@ -619,7 +659,8 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.get("/api/v1/citadels/:citadelId/vault-secrets/:secretId/reveal", operatorOnly, async (request, reply) => {
+  // POST: a page load, a read-only tool or a retried read must never open a secret.
+  fastify.post("/api/v1/citadels/:citadelId/vault-secrets/:secretId/reveal", operatorOnly, async (request, reply) => {
     const params = vaultSecretParamsSchema.safeParse(request.params);
     if (!params.success) {
       return reply.code(400).send({ error: params.error.flatten() });
@@ -644,7 +685,11 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = citadelRevisionSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
     try {
-      const snapshot = await citadels.deleteVaultSecret(params.data.citadelId, params.data.secretId, parsed.data.expectedRevision);
+      const snapshot = await citadels.deleteVaultSecret(
+        params.data.citadelId,
+        params.data.secretId,
+        parsed.data.expectedRevision,
+      );
       await markMutationCommitted(request);
       return reply.send(snapshot);
     } catch (error) {
@@ -693,7 +738,11 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = citadelRevisionSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
     try {
-      const snapshot = await citadels.removePassage(params.data.citadelId, params.data.passageId, parsed.data.expectedRevision);
+      const snapshot = await citadels.removePassage(
+        params.data.citadelId,
+        params.data.passageId,
+        parsed.data.expectedRevision,
+      );
       await markMutationCommitted(request);
       return reply.send(snapshot);
     } catch (error) {
@@ -742,7 +791,11 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = citadelRevisionSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
     try {
-      const snapshot = await citadels.removeMember(params.data.citadelId, params.data.subjectId, parsed.data.expectedRevision);
+      const snapshot = await citadels.removeMember(
+        params.data.citadelId,
+        params.data.subjectId,
+        parsed.data.expectedRevision,
+      );
       await markMutationCommitted(request);
       return reply.send(snapshot);
     } catch (error) {
@@ -791,7 +844,11 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
     const parsed = citadelRevisionSchema.safeParse(request.body ?? {});
     if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
     try {
-      const snapshot = await citadels.removeIntegration(params.data.citadelId, params.data.grantId, parsed.data.expectedRevision);
+      const snapshot = await citadels.removeIntegration(
+        params.data.citadelId,
+        params.data.grantId,
+        parsed.data.expectedRevision,
+      );
       await markMutationCommitted(request);
       return reply.send(snapshot);
     } catch (error) {
@@ -951,7 +1008,11 @@ export const citadelsRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       const parsed = fromBlueprintSchema.safeParse(request.body ?? {});
       if (!parsed.success) return reply.code(400).send({ error: parsed.error.flatten() });
-      const result = await citadels.stageBlueprint(params.data.citadelId, parsed.data.blueprint, parsed.data.expectedRevision);
+      const result = await citadels.stageBlueprint(
+        params.data.citadelId,
+        parsed.data.blueprint,
+        parsed.data.expectedRevision,
+      );
       if (!result.ok) {
         return reply.code(400).send({ error: { blueprint: result.errors } });
       }

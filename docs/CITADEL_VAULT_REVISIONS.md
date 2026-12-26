@@ -17,7 +17,7 @@ metadata is separate from the nonsecret access-rule snapshot.
 | --- | --- | --- |
 | `POST /api/v1/citadels/:citadelId/vault-secrets` | `name`, `value`, `expectedRevision` | 201 and the committed metadata snapshot |
 | `DELETE /api/v1/citadels/:citadelId/vault-secrets/:secretId` | `expectedRevision` | 200 and the committed metadata snapshot |
-| `GET /api/v1/citadels/:citadelId/vault-secrets/:secretId/reveal` | None | Explicitly opened value, as before |
+| `POST /api/v1/citadels/:citadelId/vault-secrets/:secretId/reveal` | None | Explicitly opened value, recorded in the audit log |
 
 Existing operator authentication remains required. The URL controls scope;
 body scope fields cannot redirect a write. Missing or invalid revisions receive
@@ -25,7 +25,12 @@ body scope fields cannot redirect a write. Missing or invalid revisions receive
 consuming a revision. Older clients must refresh and send the new revision.
 
 The dedicated credential service resolves the Citadel key and seals the value
-before passing it to storage. It fails closed when no key is available. Generic
+before passing it to storage. It fails closed when no key is available. Each
+sealed value records its key's fingerprint, and a missing, replaced, damaged or
+unreadable key answers 503 `PROTECTED_KEY_UNUSABLE` before anything is written:
+a new key is created only for a Vault with no secrets saved under another key. Each
+reveal is written to the audit log first, with the Citadel, secret ID and secret name but
+never the value; a value whose record cannot be written is not returned. Generic
 HTTP idempotency now binds Vault requests to the concrete, query-free path and
 attempt key without hashing any body field. A completed duplicate is blocked,
 including a duplicate carrying different bytes; an explicit new attempt uses a

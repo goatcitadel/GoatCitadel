@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getEventListeners } from "node:events";
-import { createServer } from "node:http";
+import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { fetchAllowlisted, fetchAllowlistedOnce } from "./network-guard.js";
+import { fetchAllowlisted, fetchAllowlistedOnce, refuseRequestsToOwnPort } from "./network-guard.js";
 
 // Regression coverage for CODEX_FINDING #11 (Firecrawl redirect bypass) and
 // #14 (skill-lookup SSRF). The fix consolidates outbound HTTP through
@@ -105,6 +105,35 @@ describe("fetchAllowlisted (codex #11, #14)", () => {
       expect(await response.text()).toBe("local-ok");
     } finally {
       await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
+    }
+  });
+
+  it("does not follow a local service's redirect to the Gateway's own address", async () => {
+    let hit = false;
+    const listen = async (server: Server) => {
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      return (server.address() as AddressInfo).port;
+    };
+    const gateway = createServer((_request, response) => {
+      hit = true;
+      response.end("secret");
+    });
+    const gatewayPort = await listen(gateway);
+    const other = createServer((_request, response) => {
+      response.writeHead(302, { location: `http://127.0.0.1:${gatewayPort}/reveal` });
+      response.end();
+    });
+    const otherPort = await listen(other);
+    const release = refuseRequestsToOwnPort(gatewayPort);
+    try {
+      await expect(
+        fetchAllowlisted(`http://127.0.0.1:${otherPort}/`, { allowlist: ["127.0.0.1", "localhost"] }),
+      ).rejects.toThrow(/own address/);
+      expect(hit).toBe(false);
+    } finally {
+      release();
+      gateway.close();
+      other.close();
     }
   });
 
