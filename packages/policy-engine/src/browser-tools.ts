@@ -11,14 +11,18 @@ import type {
 import { clampInt, resolveWebSearchEngineCandidates } from "@goatcitadel/contracts";
 import { startBrowserEgressProxy, type BrowserEgressProxy } from "./browser-egress-proxy.js";
 import { createUntrustedContentEnvelope } from "./browser-content-guard.js";
+import { rankBrowserSearchHits, type BrowserSearchHit } from "./browser-search-relevance.js";
 import { stripHtmlNoiseTags, stripHtmlTags } from "./html-noise.js";
 import { assertHostAllowed, assertNotPrivateOrReservedHost, fetchAllowlisted } from "./sandbox/network-guard.js";
 import { assertToolWritePath } from "./sandbox/tool-write-gate.js";
 import {
+  FIRECRAWL_SEARCH_PAUSE_MS,
   FirecrawlUnavailableError,
   isFirecrawlConnectFailure,
   isFirecrawlCoolingDown,
+  isFirecrawlSearchPaused,
   recordFirecrawlConnectFailure,
+  recordFirecrawlSearch,
   recordFirecrawlSuccess,
 } from "./firecrawl-reachability.js";
 import {
@@ -298,39 +302,7 @@ async function executeBrowserSearch(
   const requestedReadBackend = requestedBackend === "firecrawl" ? "firecrawl" : "native";
   const limit = clampInt(args.limit ?? args.maxResults, 5, 1, 25);
   if (requestedReadBackend === "firecrawl") {
-    try {
-      const firecrawl = await executeBrowserSearchViaFirecrawl(query, limit, args, config, executionContext);
-      return {
-        ...firecrawl,
-        action: "search",
-        requestedEngine,
-        attemptedEngines: ["firecrawl"],
-        backend: "firecrawl",
-        backendUsed: true,
-        fallbackUsed: false,
-      };
-    } catch (firecrawlError) {
-      if (!asBoolean(args.firecrawlFallbackToNative, true)) {
-        throw firecrawlError;
-      }
-      const nativeResult = await executeBrowserSearchNative(
-        query,
-        requestedEngine,
-        requestedBackend === "ollama" ? "ollama" : undefined,
-        limit,
-        args,
-        config,
-        executionContext,
-      );
-      return {
-        ...nativeResult,
-        backend: "native",
-        requestedBackend: "firecrawl",
-        backendUsed: true,
-        fallbackUsed: true,
-        fallbackReason: (firecrawlError as Error).message,
-      };
-    }
+    return await executeBrowserSearchFirecrawlFirst(query, requestedEngine, limit, args, config, executionContext);
   }
 
   const nativeResult = await executeBrowserSearchNative(
@@ -349,6 +321,101 @@ async function executeBrowserSearch(
   };
 }
 
+/** Why a search left Firecrawl for the built-in engines. Chat words its notice from this, never from raw error text. */
+type FirecrawlFallbackCause = "unavailable" | "no_results" | "paused";
+
+/** One chat's pause for one endpoint. The endpoint may carry a token, so only a digest of it is kept. */
+function firecrawlPauseKey(
+  args: Record<string, unknown>,
+  executionContext?: BrowserExecutionContext,
+): string | undefined {
+  if (!executionContext?.sessionId) return undefined;
+  try {
+    const { baseUrl } = resolveFirecrawlRuntimeConfig(args, executionContext);
+    return createHash("sha256")
+      .update(JSON.stringify([baseUrl, executionContext.sessionId]))
+      .digest("hex");
+  } catch {
+    // The call names an endpoint it may not use. The search itself refuses it and says why.
+    return undefined;
+  }
+}
+
+async function executeBrowserSearchFirecrawlFirst(
+  query: string,
+  requestedEngine: "auto" | "duckduckgo" | "bing" | "google",
+  limit: number,
+  args: Record<string, unknown>,
+  config: ToolPolicyConfig,
+  executionContext?: BrowserExecutionContext,
+): Promise<Record<string, unknown>> {
+  const fallbackAllowed = asBoolean(args.firecrawlFallbackToNative, true);
+  const pauseKey = fallbackAllowed ? firecrawlPauseKey(args, executionContext) : undefined;
+  let fallback: { fallbackCause: FirecrawlFallbackCause; fallbackReason: string };
+  let emptyAnswer: Record<string, unknown> | undefined;
+  if (pauseKey && isFirecrawlSearchPaused(pauseKey)) {
+    const minutes = Math.round(FIRECRAWL_SEARCH_PAUSE_MS / 60_000);
+    fallback = {
+      fallbackCause: "paused",
+      fallbackReason: `Firecrawl twice found nothing where the built-in search engines did, so searches in this chat skip it for up to ${minutes} minutes.`,
+    };
+  } else {
+    try {
+      const { found, ...firecrawl } = await executeBrowserSearchViaFirecrawl(
+        query,
+        limit,
+        args,
+        config,
+        executionContext,
+      );
+      const answer = {
+        ...firecrawl,
+        action: "search",
+        requestedEngine,
+        attemptedEngines: ["firecrawl"],
+        backend: "firecrawl",
+        backendUsed: true,
+        fallbackUsed: false,
+      };
+      if (found && pauseKey) recordFirecrawlSearch(pauseKey, "found");
+      // Results that policy hid still count as found: nothing may ask a second provider for them.
+      if (found || !fallbackAllowed) return answer;
+      emptyAnswer = answer;
+      fallback = { fallbackCause: "no_results", fallbackReason: "Firecrawl returned no results." };
+    } catch (firecrawlError) {
+      if (!fallbackAllowed) throw firecrawlError;
+      fallback = { fallbackCause: "unavailable", fallbackReason: (firecrawlError as Error).message };
+    }
+  }
+  try {
+    const nativeResult = await executeBrowserSearchNative(
+      query,
+      requestedEngine,
+      undefined,
+      limit,
+      args,
+      config,
+      executionContext,
+    );
+    const nativeFound = (nativeResult.results as unknown[]).length > 0;
+    if (emptyAnswer && !nativeFound) return emptyAnswer;
+    if (emptyAnswer && pauseKey) recordFirecrawlSearch(pauseKey, "missed");
+    return {
+      ...nativeResult,
+      backend: "native",
+      requestedBackend: "firecrawl",
+      backendUsed: true,
+      fallbackUsed: true,
+      ...fallback,
+    };
+  } catch (nativeError) {
+    executionContext?.signal?.throwIfAborted();
+    // Firecrawl did answer. A backup that cannot run must not turn "nothing found" into a failed search.
+    if (emptyAnswer) return emptyAnswer;
+    throw nativeError;
+  }
+}
+
 async function executeBrowserSearchNative(
   query: string,
   requestedEngine: "auto" | "duckduckgo" | "bing" | "google",
@@ -361,8 +428,13 @@ async function executeBrowserSearchNative(
   const attemptedEngines: string[] = [];
   const failures: string[] = [];
   let emptyResult: Record<string, unknown> | undefined;
+  // The first engine's results when none clearly matched: better than reporting that the search found nothing.
+  let closest: { found: Parameters<typeof applySearchBackend>[0]; extra: Record<string, unknown> } | undefined;
+  const rankAllowed = (hits: BrowserSearchHit[]) =>
+    rankBrowserSearchHits(query, filterBrowserSearchResultsForPolicy(hits, config, executionContext, hits.length));
 
   for (const engine of resolveWebSearchEngineCandidates(requestedEngine, args.searchEngineOrder)) {
+    executionContext?.signal?.throwIfAborted();
     attemptedEngines.push(engine);
     const searchUrl = buildSearchUrl(engine, query);
     const searchBackendContext = browserSearchBackendExecutionContext(executionContext);
@@ -413,20 +485,20 @@ async function executeBrowserSearchNative(
               ) {
                 continue;
               }
-              if (seen.has(href)) {
-                continue;
-              }
               const title = (anchor.textContent ?? "").replace(/\s+/g, " ").trim();
-              if (!title) {
+              // A breadcrumb can link to the same address before the headline does, so an address may appear twice here.
+              const key = href + "\n" + title;
+              if (!title || seen.has(key)) {
                 continue;
               }
-              const containerText = (anchor.closest("article, li, div")?.textContent ?? "").replace(/\s+/g, " ").trim();
+              const container = anchor.closest("li.b_algo, article") ?? anchor.closest("li, div");
+              const containerText = (container?.textContent ?? "").replace(/\s+/g, " ").trim();
               out.push({
                 href: href.slice(0, 1200),
                 title: title.slice(0, 240),
                 snippet: containerText.slice(0, 420),
               });
-              seen.add(href);
+              seen.add(key);
             }
             return out;
           },
@@ -444,20 +516,16 @@ async function executeBrowserSearchNative(
         };
       });
 
+      const ranked = rankAllowed(snapshot.results as BrowserSearchHit[]);
       const normalizedSnapshot = {
         requestedEngine,
         engine,
         query,
         finalUrl: String(snapshot.finalUrl ?? searchUrl),
-        results: filterBrowserSearchResultsForPolicy(
-          snapshot.results as Array<{ title: string; url: string; snippet: string }>,
-          config,
-          executionContext,
-          limit,
-        ),
+        results: ranked.results.slice(0, limit),
       };
 
-      if (normalizedSnapshot.results.length) {
+      if (ranked.matches > 0) {
         const withBackend = await applySearchBackend(normalizedSnapshot, {
           args,
           config,
@@ -472,12 +540,20 @@ async function executeBrowserSearchNative(
         };
       }
 
+      if (ranked.results.length > 0) {
+        // This engine's plain page would list the same results, so go on to the next enabled engine.
+        closest ??= { found: normalizedSnapshot, extra: { fallbackUsed: false, message: ranked.note } };
+        failures.push(`${engine}: no result clearly matched the search words`);
+        continue;
+      }
+
       failures.push(`${engine}: no usable results from browser page`);
       emptyResult = normalizedSnapshot;
     } catch (playwrightError) {
       failures.push(`${engine}: ${(playwrightError as Error).message}`);
     }
 
+    executionContext?.signal?.throwIfAborted();
     try {
       const fallback = await executeBrowserSearchFallback(
         query,
@@ -487,23 +563,21 @@ async function executeBrowserSearchNative(
         searchBackendContext,
         executionContext?.signal,
       );
-      const fallbackResults = filterBrowserSearchResultsForPolicy(fallback.results, config, executionContext, limit);
-      if (fallbackResults.length > 0) {
-        const withBackend = await applySearchBackend(
-          {
-            requestedEngine,
-            engine,
-            query,
-            finalUrl: fallback.finalUrl,
-            results: fallbackResults,
-          },
-          {
-            args,
-            config,
-            requestedBackend,
-            signal: executionContext?.signal,
-          },
-        );
+      const ranked = rankAllowed(fallback.results);
+      const found = {
+        requestedEngine,
+        engine,
+        query,
+        finalUrl: fallback.finalUrl,
+        results: ranked.results.slice(0, limit),
+      };
+      if (ranked.matches > 0) {
+        const withBackend = await applySearchBackend(found, {
+          args,
+          config,
+          requestedBackend,
+          signal: executionContext?.signal,
+        });
         return {
           ...withBackend,
           action: "search",
@@ -515,15 +589,33 @@ async function executeBrowserSearchNative(
           fallbackReason: failures.at(-1),
         };
       }
+      if (ranked.results.length > 0) {
+        closest ??= {
+          found,
+          extra: { fallbackUsed: true, fallbackReason: failures.at(-1), message: ranked.note },
+        };
+        failures.push(`${engine}: no fallback result clearly matched the search words`);
+        continue;
+      }
       failures.push(`${engine}: fallback returned no usable results`);
     } catch (fallbackError) {
       failures.push(`${engine}: ${(fallbackError as Error).message}`);
     }
   }
 
+  executionContext?.signal?.throwIfAborted();
+  if (closest) {
+    const withBackend = await applySearchBackend(closest.found, {
+      args,
+      config,
+      requestedBackend,
+      signal: executionContext?.signal,
+    });
+    return { ...withBackend, action: "search", attemptedEngines, ...closest.extra };
+  }
+
   // A reviewed alternate query can run when an enabled engine returned an
   // empty result set. Policy refusals and runs with no response still fail.
-  executionContext?.signal?.throwIfAborted();
   if (args.allowEmptyResults === true && emptyResult) {
     return { ...emptyResult, action: "search", attemptedEngines, fallbackUsed: false };
   }
@@ -2607,7 +2699,7 @@ async function executeBrowserSearchViaFirecrawl(
   args: Record<string, unknown>,
   config: ToolPolicyConfig,
   executionContext?: BrowserExecutionContext,
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, unknown> & { found: boolean }> {
   const firecrawl = await withFirecrawlKeychainCredential(
     resolveFirecrawlRuntimeConfig(args, executionContext),
     executionContext,
@@ -2636,17 +2728,20 @@ async function executeBrowserSearchViaFirecrawl(
   }
   const payload = (await response.json()) as Record<string, unknown>;
   const payloadData = asRecord(payload.data);
-  const results = readFirecrawlSearchItems(payload)
+  const items = readFirecrawlSearchItems(payload);
+  const allowed = items
     .map((item) => normalizeFirecrawlSearchResult(item))
-    .filter((item): item is { title: string; url: string; snippet: string } => Boolean(item))
-    .filter((item) => isBrowserSearchResultAllowed(item.url, config, executionContext))
-    .slice(0, limit);
+    .filter((item): item is BrowserSearchHit => Boolean(item))
+    .filter((item) => isBrowserSearchResultAllowed(item.url, config, executionContext));
+  const ranked = rankBrowserSearchHits(query, allowed);
   return {
+    found: items.length > 0,
     query,
     engine: "firecrawl",
     finalUrl: `${firecrawl.baseUrl}/v2/search`,
-    results,
+    results: ranked.results.slice(0, limit),
     summary: asString(payloadData.summary) ?? asString(payload.summary),
+    ...(ranked.note ? { message: ranked.note } : {}),
   };
 }
 
@@ -2938,6 +3033,9 @@ async function fetchTextAllowlisted(
   };
 }
 
+/** Bing links "example.com https://example.com › page" to the same address as the headline that follows it. */
+const SEARCH_BREADCRUMB_TITLE = /^[a-z0-9.-]+\.[a-z]{2,}\s*https?:\/\//i;
+
 function parseSearchResults(
   html: string,
   limit: number,
@@ -2958,11 +3056,11 @@ function parseSearchResults(
     const title = stripHtml(decodeHtmlEntities(match[2] ?? ""))
       .replace(/\s+/g, " ")
       .trim();
-    if (!title) {
+    if (!title || SEARCH_BREADCRUMB_TITLE.test(title)) {
       continue;
     }
 
-    const snippet = extractSnippetNear(html, match.index, 420);
+    const snippet = extractSnippetNear(html, match.index, match[1]!, 420);
     out.push({
       title: title.slice(0, 240),
       url: resolvedUrl,
@@ -3046,7 +3144,11 @@ function filterLikelySearchResultCandidates(
 ): Array<{ href: string; title: string; snippet: string }> {
   return rawResults.filter((raw) => {
     const title = raw.title.replace(/\s+/g, " ").trim();
-    if (!title || SEARCH_PAGE_CHROME_TITLE_PATTERNS.some((pattern) => pattern.test(title))) {
+    if (
+      !title ||
+      SEARCH_BREADCRUMB_TITLE.test(title) ||
+      SEARCH_PAGE_CHROME_TITLE_PATTERNS.some((pattern) => pattern.test(title))
+    ) {
       return false;
     }
     const resolvedUrl = normalizeSearchResultUrl(raw.href, baseUrl);
@@ -3146,9 +3248,19 @@ function decodeBingRedirectUrl(value: string | null): string | undefined {
   return normalizeExternalResultTarget(value);
 }
 
-function extractSnippetNear(html: string, index: number, maxChars: number): string {
+function extractSnippetNear(html: string, index: number, href: string, maxChars: number): string {
   const window = html.slice(Math.max(0, index), Math.min(html.length, index + 900));
-  const stripped = stripHtml(decodeHtmlEntities(window)).replace(/\s+/g, " ").trim();
+  // Stop where the next result starts, or its name would be read as part of this one. Flat pages have no list items.
+  let end = window.length;
+  for (const tag of window.matchAll(/<\/(?:li|article)>|<a\b[^>]*?\bhref=["']([^"']+)["']/gi)) {
+    if (tag[1] !== href) {
+      end = tag.index;
+      break;
+    }
+  }
+  const stripped = stripHtml(decodeHtmlEntities(window.slice(0, end)))
+    .replace(/\s+/g, " ")
+    .trim();
   return stripped.slice(0, maxChars);
 }
 

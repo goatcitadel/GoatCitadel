@@ -20,6 +20,7 @@ export function ProviderOAuthSettings({
   const status = oauth.codexOAuthStatus,
     flow = oauth.codexOAuthFlow,
     plan = oauth.codexOAuthPlan;
+  const unreadable = !oauth.codexOAuthPending && status?.available === false;
   const locked = oauth.codexOAuthBusy || Boolean(oauth.mutation.uncertain);
   const stopped =
     plan && ["completed", "applied", "cancelled", "failed", "rolled_back", "rollback_failed"].includes(plan.status);
@@ -30,15 +31,22 @@ export function ProviderOAuthSettings({
         Provider profile: {configured ? "Configured" : "Not configured"}. Login:{" "}
         {oauth.codexOAuthPending
           ? "Pending activation"
-          : status
-            ? status.connected
-              ? "Connected"
-              : status.requiresReauth
-                ? "Reauthorization required"
-                : "Not connected"
-            : "Unavailable"}
+          : unreadable
+            ? "Could not be read"
+            : status
+              ? status.connected
+                ? "Connected"
+                : status.requiresReauth
+                  ? "Reauthorization required"
+                  : "Not connected"
+              : "Unavailable"}
         .
       </p>
+      {unreadable ? (
+        <p className="text-sm text-fg-secondary">
+          GoatCitadel could not read the ChatGPT sign-in from this computer's keychain. Refresh the status to try again.
+        </p>
+      ) : null}
       {!oauth.codexOAuthPending && status?.accountLabel ? (
         <p className="text-sm text-fg-secondary">Account: {status.accountLabel}</p>
       ) : null}

@@ -2,11 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { ConflictError, type LlmProviderOAuthStatus } from "@goatcitadel/contracts";
-import {
-  SecretStoreService,
-  SecretStoreUnavailableError,
-  isSecretStoreUnavailableLikeError,
-} from "./secret-store-service.js";
+import { SecretStoreService, SecretStoreUnavailableError } from "./secret-store-service.js";
 import { readBoundedResponseText } from "./bounded-response-reader.js";
 
 const OPENAI_CODEX_PROVIDER_ID = "openai-codex";
@@ -26,6 +22,10 @@ const OPENAI_CODEX_TOKEN_REQUEST_TIMEOUT_MS = 15_000;
 const OPENAI_CODEX_SCOPE = "openid profile email offline_access";
 const OPENAI_CODEX_AUTH_CLAIM = "https://api.openai.com/auth";
 const OPENAI_CODEX_PROFILE_CLAIM = "https://api.openai.com/profile";
+
+/** Says only that the read failed. What the keychain answered stays out of messages and logs. */
+export const CODEX_SIGN_IN_UNREADABLE =
+  "GoatCitadel could not read the ChatGPT sign-in from this computer's keychain. Try again in a moment.";
 
 export interface OpenAICodexOAuthStatus extends LlmProviderOAuthStatus {
   providerId: typeof OPENAI_CODEX_PROVIDER_ID;
@@ -118,6 +118,10 @@ export class OpenAICodexOAuthService {
   private readonly callbackConfig: OpenAICodexCallbackConfig;
   private callbackServer: Server | null = null;
   private callbackServerStart: Promise<void> | null = null;
+  /** Goes up with every write, so a read that overlapped one is not trusted. */
+  private credentialRevision = 0;
+  /** What the canonical record last showed. It never stands in for a credential: every model request reads that again. */
+  private lastStatus?: { status: OpenAICodexOAuthStatus; readAt: number };
 
   public constructor(
     private readonly secretStore: SecretStoreService,
@@ -134,13 +138,33 @@ export class OpenAICodexOAuthService {
     };
   }
 
+  /** A hint for synchronous tool discovery only. Never authorizes dispatch. */
+  public hasKnownConnection(): boolean {
+    return this.lastStatus?.status.connected ?? false;
+  }
+
+  /** For callers that accept a status up to `maxAgeMs` old. Unlike `getStatus` it seldom has to wait for the keychain. */
+  public getRecentStatus(maxAgeMs: number): OpenAICodexOAuthStatus {
+    const last = this.lastStatus;
+    // A failed read is often over at once, so it is never the answer to a later question.
+    const recent = last?.status.available && Date.now() - last.readAt < maxAgeMs;
+    return recent ? { ...last.status } : this.getStatus();
+  }
+
   public getStatus(credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT, sameAccountOnly = false): OpenAICodexOAuthStatus {
     const snapshot =
       credentialAccount === OPENAI_CODEX_OAUTH_ACCOUNT && !sameAccountOnly ? this.getPublicStatusSnapshot() : undefined;
     if (snapshot?.status) return { ...snapshot.status };
 
-    const available = this.isKeychainAvailable();
-    const credential = this.readCredential(credentialAccount);
+    let available = this.isKeychainAvailable();
+    let credential: OpenAICodexOAuthCredential | undefined;
+    try {
+      // This blocks the Gateway while it waits, so there is no second try here.
+      credential = this.readNow(credentialAccount);
+    } catch {
+      available = false;
+    }
+    if (credentialAccount === OPENAI_CODEX_OAUTH_ACCOUNT) this.remember(available, credential);
     const status = this.projectStatus(available, credential, sameAccountOnly);
     if (snapshot) snapshot.status = { ...status };
     return status;
@@ -171,19 +195,23 @@ export class OpenAICodexOAuthService {
   }
 
   private async readPublicStatus(): Promise<OpenAICodexOAuthStatus> {
-    const available = this.isKeychainAvailable();
+    let available = this.isKeychainAvailable();
     let credential: OpenAICodexOAuthCredential | undefined;
     if (available) {
       const started = performance.now();
       try {
-        credential = parseCredential(await this.secretStore.getSecretAsync(OPENAI_CODEX_OAUTH_ACCOUNT));
+        credential = await this.readForUse(OPENAI_CODEX_OAUTH_ACCOUNT);
       } catch {
-        // Keep the same disconnected projection as the synchronous status reader.
+        available = false;
       } finally {
         startupStatusScope.getStore()?.recordCredentialRead?.(performance.now() - started);
       }
     }
     return this.projectStatus(available, credential);
+  }
+
+  private remember(available: boolean, credential: OpenAICodexOAuthCredential | undefined): void {
+    this.lastStatus = { status: this.projectStatus(available, credential), readAt: Date.now() };
   }
 
   private projectStatus(
@@ -374,7 +402,7 @@ export class OpenAICodexOAuthService {
   }
 
   public async resolveAccessToken(credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT): Promise<string> {
-    const credential = this.readCredential(credentialAccount);
+    const credential = await this.readForUse(credentialAccount);
     if (!credential?.accessToken || !credential.refreshToken || credential.requiresReauth) {
       throw new Error("OpenAI Codex OAuth is not connected. Connect ChatGPT OAuth in Settings first.");
     }
@@ -394,7 +422,7 @@ export class OpenAICodexOAuthService {
     rejectedAccessToken: string,
     credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT,
   ): Promise<string> {
-    const credential = this.readCredential(credentialAccount);
+    const credential = await this.readForUse(credentialAccount);
     if (!credential?.accessToken || !credential.refreshToken || credential.requiresReauth) {
       throw new Error("OpenAI Codex OAuth is not connected. Connect ChatGPT OAuth in Settings first.");
     }
@@ -482,23 +510,66 @@ export class OpenAICodexOAuthService {
     }
   }
 
-  private readCredential(credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT): OpenAICodexOAuthCredential | undefined {
-    try {
-      return parseCredential(this.secretStore.getSecret(credentialAccount));
-    } catch (error) {
-      if (isSecretStoreUnavailableLikeError(error)) {
-        return undefined;
+  /**
+   * Reads without blocking the Gateway. A Windows profile that is in use can briefly answer with an error, nothing or
+   * half a record, so one such answer is checked again. A read that overlapped a sign-in, renewal or disconnect starts
+   * over: its token may already be spent.
+   */
+  private async readForUse(account: string): Promise<OpenAICodexOAuthCredential | undefined> {
+    const canonical = account === OPENAI_CODEX_OAUTH_ACCOUNT;
+    const last = canonical ? this.lastStatus?.status : undefined;
+    // After a sign-in or an unreadable answer, one read that finds nothing does not prove the record is gone.
+    const mustConfirmMissing = last !== undefined && (last.connected || !last.available);
+    for (let doubts = 0; doubts < 2; ) {
+      const revision = this.credentialRevision;
+      let raw: string | undefined;
+      try {
+        raw = await this.secretStore.getSecretAsync(account);
+      } catch {
+        doubts++;
+        continue;
       }
-      return undefined;
+      if (revision !== this.credentialRevision) continue;
+      const credential = parseCredential(raw);
+      if (credential || (raw === undefined && (doubts > 0 || !mustConfirmMissing))) {
+        if (canonical) this.remember(true, credential);
+        return credential;
+      }
+      doubts++;
     }
+    if (canonical) this.remember(false, undefined);
+    throw new SecretStoreUnavailableError(CODEX_SIGN_IN_UNREADABLE);
+  }
+
+  /** Blocks the Gateway while it waits for the keychain. */
+  private readNow(credentialAccount: string): OpenAICodexOAuthCredential | undefined {
+    return parseCredential(this.secretStore.getSecret(credentialAccount));
+  }
+
+  /**
+   * For the steps that must compare and write with nothing in between. It tries twice, because one failed read there
+   * would throw away a token that was just renewed.
+   */
+  private readCredential(credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT): OpenAICodexOAuthCredential | undefined {
+    for (let tries = 0; tries < 2; tries++) {
+      try {
+        return this.readNow(credentialAccount);
+      } catch {
+        continue;
+      }
+    }
+    return undefined;
   }
 
   private saveCredential(credential: OpenAICodexOAuthCredential, credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT): void {
     this.secretStore.setSecret(credentialAccount, JSON.stringify(credential));
+    this.credentialRevision++;
+    if (credentialAccount === OPENAI_CODEX_OAUTH_ACCOUNT) this.remember(true, credential);
   }
 
   private removeCredential(credentialAccount: string): void {
     this.secretStore.deleteSecret(credentialAccount);
+    this.credentialRevision++;
   }
 
   private projectPendingFlow(flowId: string, flow: PendingDeviceFlow): OpenAICodexDeviceStartResponse {

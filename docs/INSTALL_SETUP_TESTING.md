@@ -615,7 +615,7 @@ To recover later changes after a rollback, upgrade again to the version that cre
 
 ## Browser Automation Prerequisite
 
-Interactive Windows Setup can download **Chromium runtime for browser errands**. Silent installs skip this step. Browser Errands also requires a ChatGPT (Codex) connection even when Chat uses another provider.
+Interactive Windows Setup can download **Chromium runtime for browser errands**. Silent installs skip this step. Browser Errands also requires a ChatGPT (Codex) connection even when Chat uses another provider. An errand uses the Codex model that its chat is using, or GoatCitadel's default errand model when the chat uses another provider.
 
 For an installed Windows package with missing Chromium, sign in as the Windows user who will run the errands and connect to the internet. Run the same Playwright command that Setup uses in PowerShell. Replace the default install folder if you chose another location.
 

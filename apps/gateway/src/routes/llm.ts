@@ -288,12 +288,12 @@ export const llmRoutes: FastifyPluginAsync = async (fastify) => {
   );
 
   fastify.get("/api/v1/llm/providers", async (_request, reply) => {
-    return reply.send(projectLlmProviderSummariesPublicValue({ items: fastify.services.llm.listLlmProviders() }));
+    return reply.send(projectLlmProviderSummariesPublicValue({ items: await fastify.services.llm.listLlmProviders() }));
   });
 
   fastify.get("/api/v1/llm/providers/openai-codex/oauth/status", async (_request, reply) => {
     try {
-      return reply.send(fastify.services.llm.getOpenAICodexOAuthStatus());
+      return reply.send(await fastify.services.llm.getOpenAICodexOAuthStatus());
     } catch (error) {
       return reply.code(400).send({ error: (error as Error).message });
     }

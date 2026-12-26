@@ -3,6 +3,7 @@ import { computeEffectiveChatTurnRequestMaterialSha256 } from "@goatcitadel/cont
 import { expect, it, vi } from "vitest";
 import type { BrowserResearch, ChatToolRunRecord, ToolInvokeRequest } from "@goatcitadel/contracts";
 import { researchCheckpoints } from "./errand-checkpoint.js";
+import { RESEARCH_CONTINUATION } from "./errand-constants.js";
 
 it.each(["fresh", "legacy"])("retains %s ownership and consumes a scoped continuation once", async (kind) => {
   const request = { content: "research" };
@@ -81,6 +82,7 @@ it.each(["fresh", "legacy"])("retains %s ownership and consumes a scoped continu
   const expected = await store.continuation(key);
   expect(expected).toContain("Research only");
   expect(expected).not.toContain("In stock");
+  expect(expected?.startsWith(RESEARCH_CONTINUATION)).toBe(true);
   expect(await store.continuation({ ...key, actorId: "wrong" }, expected)).toBeUndefined();
   expect(await store.continuation({ ...key, sessionId: "other" }, expected)).toBeUndefined();
   expect(await store.continuation(key, "different sources")).toBeUndefined();

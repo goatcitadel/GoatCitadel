@@ -451,13 +451,15 @@ describe("route composition loop 15 delegates", () => {
     });
     expect(gateway.llmService.generateImage).toHaveBeenCalledTimes(1);
     expect(gateway.llmService.generateImage).toHaveBeenCalledWith({ prompt: "ship" }, attribution);
-    expect(deps.llm.getOpenAICodexOAuthStatus()).toEqual({ connected: true });
+    expect(await deps.llm.getOpenAICodexOAuthStatus()).toEqual({ connected: true });
     expect(await deps.llm.getLlmConfigWithDetails()).toMatchObject({
       activeProviderId: "openai",
       providerConfigs: [{ providerId: "openai" }],
     });
     expect(deps.llm.listLlmModels("openai")).toEqual([{ providerId: "openai", model: "gpt" }]);
-    expect(deps.llm.listLlmProviders()).toEqual([{ providerId: "openai" }]);
+    expect(await deps.llm.listLlmProviders()).toEqual([{ providerId: "openai" }]);
+    // Each of these reads the ChatGPT sign-in, which may take seconds on Windows, before it builds its answer.
+    expect(gateway.llmService.withPublicCodexStatusSnapshot).toHaveBeenCalledTimes(3);
     expect(deps.llm.pollOpenAICodexOAuthDeviceFlow("flow-1")).toEqual({ flowId: "flow-1", status: "pending" });
     expect(deps.llm.previewLlmModels({ providerId: "openai" })).toEqual({
       input: { providerId: "openai" },

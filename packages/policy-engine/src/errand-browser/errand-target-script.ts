@@ -238,6 +238,13 @@ export function buildDescribeNodeFunction(x: number, y: number): string {
     if (!hit || hit.ownerDocument !== document) return undefined;
     var target = hit.closest(INTERACTIVE) || hit;
     var offset = frameOffset(target);
+    // Reject a stale hit if the viewport moved during inspection. Check each
+    // shadow root from the resolved node outward, including closed roots.
+    var cx = ${coordinateLiteral(x)} - offset.x, cy = ${coordinateLiteral(y)} - offset.y;
+    for (var node = hit; node; node = root.host) {
+      var root = node.getRootNode();
+      if (root.elementFromPoint(cx, cy) !== node) return undefined;
+    }
     return describe(target, ${coordinateLiteral(x)}, ${coordinateLiteral(y)}, offset.x, offset.y, false);
   }`;
 }
