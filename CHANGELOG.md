@@ -80,6 +80,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Fixed
 
+- An approval that names no workspace, such as one another program asks for through `POST /api/v1/approvals`, now shows in an Inbox: its chat's workspace, or the default one. Before, it waited where nobody could see it.
 - Web requests no longer fail with "fetch failed" after the browser has been used, until the next restart, when GoatCitadel runs from source on Node 26.
 - A task's warning can be cleared in Work: open the task and choose **Dismiss warning**. Before, the Cockpit showed the warning with no way to remove it.
 - On Linux, the browser that GoatCitadel starts for browser errands and web pages no longer sometimes crashes while it is starting.

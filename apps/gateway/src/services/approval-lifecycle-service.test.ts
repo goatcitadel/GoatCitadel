@@ -37,7 +37,13 @@ import {
   ApprovalEffectsService,
   deriveApprovalResolutionEffectsResult,
 } from "./approval-resolution-effects-service.js";
-import { ConflictError, NotFoundError, ValidationError } from "@goatcitadel/contracts";
+import {
+  ConflictError,
+  DEVICE_ACCESS_APPROVAL_KIND,
+  NotFoundError,
+  SKILL_HUB_LIFECYCLE_APPROVAL_KIND,
+  ValidationError,
+} from "@goatcitadel/contracts";
 
 describe("approval lifecycle service", () => {
   it("durably withdraws sibling approvals on denial and rejects late or duplicate decisions", async () => {
@@ -1198,6 +1204,62 @@ describe("approval lifecycle service", () => {
     ).rejects.toThrow(/linkage is not exact/i);
     expect(host.storage.approvals.createDeterministicDetachedWithTtlDuration).not.toHaveBeenCalled();
     expect(host.storage.approvalEvents.append).not.toHaveBeenCalled();
+  });
+
+  // Without a workspace, no Inbox would list the approval.
+  it.each([
+    { given: "no linkage", linkage: undefined, saved: {} },
+    { given: "a linkage without one", linkage: { connectorId: "slack-1" }, saved: { connectorId: "slack-1" } },
+    { given: "a blank one", linkage: { sessionId: "session-1", workspaceId: " " }, saved: { sessionId: "session-1" } },
+  ])("saves an approval that comes with $given in the workspace its hooks run in", async ({ linkage, saved }) => {
+    const host = createApprovalHarness();
+    host.resolveApprovalHookWorkspaceId.mockReturnValue("workspace-of-the-chat");
+
+    await createApproval(host, {
+      kind: "shell.exec",
+      riskLevel: "danger",
+      payload: { sessionId: "session-1" },
+      preview: {},
+      linkage,
+    });
+
+    expect(host.storage.approvals.create).toHaveBeenCalledWith(
+      expect.objectContaining({ linkage: { ...saved, workspaceId: "workspace-of-the-chat" } }),
+    );
+  });
+
+  it.each([DEVICE_ACCESS_APPROVAL_KIND, "citadel_ward.a2a_outbound"])(
+    "keeps a %s approval without a workspace, because every Inbox lists it",
+    async (kind) => {
+      const host = createApprovalHarness();
+
+      await createApproval(host, {
+        kind,
+        riskLevel: "caution",
+        payload: {},
+        preview: {},
+        linkage: { actionType: kind },
+      });
+
+      expect(host.storage.approvals.create).toHaveBeenCalledWith(
+        expect.objectContaining({ linkage: { actionType: kind } }),
+      );
+    },
+  );
+
+  it("keeps the linkage of a Skill Hub approval exactly as given", async () => {
+    const host = createApprovalHarness();
+    const linkage = { sessionId: "session-1" };
+
+    await createApproval(host, {
+      kind: SKILL_HUB_LIFECYCLE_APPROVAL_KIND,
+      riskLevel: "caution",
+      payload: {},
+      preview: {},
+      linkage,
+    });
+
+    expect(host.storage.approvals.create).toHaveBeenCalledWith(expect.objectContaining({ linkage }));
   });
 
   it("creates approvals with explicit wait-run linkage and retained-stream metadata", async () => {
