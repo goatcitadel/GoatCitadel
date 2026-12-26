@@ -141,6 +141,14 @@ describe("native Citadel Overview", () => {
     await click("Edit Charter · Unsaved");
     expect(view!.root.findByType("textarea").props.value).toBe("Retained native draft");
   });
+  it("says that rules act and that the other saved settings do not", async () => {
+    await render();
+    await click("Gatehouse");
+    expect(text(view!.root)).toContain(
+      "Rules (Wards) are checked before an action runs, and one matching deny blocks it. The other settings here are saved with this Citadel and don't restrict anything yet.",
+    );
+    expect(text(view!.root)).not.toMatch(/\bGates\b|Sealed Chambers do not/u);
+  });
   it("renders rows as hairline-separated items, not bordered cards", async () => {
     await render();
     await click("Chambers");

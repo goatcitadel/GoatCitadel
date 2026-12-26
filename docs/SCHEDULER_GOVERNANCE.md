@@ -1,11 +1,11 @@
 # Scheduler Governance
 
-Last updated: 2026-10-11
+Last updated: 2026-12-25
 
 GoatCitadel's cron scheduler is a first-class, governed automation surface: recurring
 agent turns run under a restricted permission profile, model-created schedules are
-capped and recursion-blocked, failures land in a human review queue, and every run
-can emit a signed evidence envelope.
+capped and recursion-blocked, failures land in a review queue where a person retries or
+dismisses them, and every run can emit a signed evidence envelope.
 
 ## Surfaces
 
@@ -13,7 +13,7 @@ can emit a signed evidence envelope.
 | --- | --- |
 | Mission Control → Ops → Schedules | List jobs, create schedules, review queue, last-run status + evidence id |
 | `schedule.manage` tool | Model-callable create/list/cancel for `agent_turn` schedules |
-| REST (`/api/v1/cron/*`, dashboard timeline) | CRUD, manual run (`force`), run snapshots |
+| REST (`/api/v1/cron/*`, dashboard timeline) | CRUD, manual run (`force`), run snapshots, review queue retry and dismiss |
 
 ## Guardrails (always on)
 
@@ -56,10 +56,58 @@ fixed `America/Los_Angeles`) is re-zoned to the host zone on the next start. Eac
 job's due gate and dedup keys use the zone its persisted schedule names, so the gate
 matches the zone the Schedules route shows.
 
-## Review queue (`cronReviewQueueV1Enabled`)
+## Review queue (`cronReviewQueueV1Enabled`, on by default)
 
-When enabled, run warnings, watchdog findings, and manual/forced runs are recorded
-as review items with severity and resolution state, surfaced on the Schedules route.
+Runs that need a look land in one queue for all workspaces, on the Schedules page. An
+open item is added when:
+
+- a run fails;
+- nobody can say whether a run finished, for example because GoatCitadel stopped partway
+  or a channel never confirmed a message. The schedule is then on hold and starts no new
+  run until the item is retried or dismissed;
+- a scheduled agent turn ran with a permission profile that needs a look, or the watchdog
+  or update review found something.
+
+A schedule that keeps failing refreshes its open item of that kind instead of adding one
+per run, also when two runs end at the same moment. A run that reported something and then
+failed leaves both items. A cancelled run adds nothing. Every other finished run adds a
+resolved row, except clean watchdog and update review runs; the page keeps those and
+dismissed items under "Finished and dismissed".
+
+If an item can't be saved when a run ends, the run's own end stays saved, and the next check
+adds the item. The same check covers a last run from before GoatCitadel was started or
+updated. It looks only at schedules that are switched on, so a paused schedule's failure
+shows once the schedule is resumed.
+
+**Retry** runs the schedule again at once through the same path as **Run now**, with the
+same policy, approvals and evidence. It skips only the wait after a failure. The item says
+"Retrying" until that run has a saved end:
+
+- only a completed run resolves the item. A failed, cancelled, skipped or partly finished
+  run leaves it open and says so, and so does a run that found something new;
+- a run that waits for an approval keeps the item waiting, with a link to the run;
+- only that run's own saved end settles the retry. Something the run reports on the way is
+  kept with the item until then. When another Gateway on the same database looks before the
+  run is saved and calls the retry off, the run's end still corrects the item;
+- an item has one retry at a time. A second one is refused with a `409`, and so is a retry
+  of a schedule that was deleted, is paused, has ended, is already running, runs only once,
+  waits for an event, or belongs to a Citadel, workspace or Chat that is no longer active;
+- after a restart, GoatCitadel settles a retry from its run's saved end, and opens the item
+  again when that run never started;
+- when the run was started but its result can't be read, the answer is an error that says so,
+  and sending the same request again with its key never starts a second run.
+
+A retry starts the work over. For a run whose end is unknown, anything it already did can
+happen twice, so the page asks before it runs one again. Check first, and dismiss the item
+when the work was done. The terminal UI asks before every retry, and the API runs one at once.
+
+**Dismiss** closes an item you dealt with another way. It records who dismissed it and when,
+takes a schedule off hold, and deletes nothing.
+
+Both are operator-only: `POST /api/v1/cron/review-queue/:itemId/retry` and
+`POST /api/v1/cron/review-queue/:itemId/dismiss`. Each change is published as a
+`cron_review_item_*` event. The terminal UI can retry an item but not dismiss one, and the
+Classic layout only lists them.
 
 ## Signed run evidence (`cronEvidenceV1Enabled`)
 

@@ -3,6 +3,7 @@ import { logger } from "@goatcitadel/gateway-core";
 import { DEFAULT_CITADEL_ID } from "@goatcitadel/contracts";
 import { getStartupPhaseRecorder } from "../diagnostics/startup-phases.js";
 import type { RuntimeSettings } from "./gateway/runtime-settings.js";
+import { CapabilityPluginStore } from "./capability-plugin-store.js";
 import { createCitadelVaultKeys } from "./citadel-vault-keys.js";
 import { canKeepProtectedKeys } from "./protected-key-custody.js";
 import { fixedSealingKeys } from "./sealing-key.js";
@@ -161,7 +162,8 @@ export function composeRuntimeAdminRouteDependencies(
       Boolean(await settingsAuthService.getActiveAuthDeviceGrantById(settingsAuthDeps, grantId)),
   });
   const warnedOutsideRootPathFingerprints = new Set<string>();
-  const modelComparisonRepository = new ModelComparisonRunRepository(gateway.storage.gatewaySql);
+  const { gatewaySql, systemSettings } = gateway.storage;
+  const modelComparisonRepository = new ModelComparisonRunRepository(gatewaySql);
 
   return {
     authAdmin: {
@@ -293,7 +295,7 @@ export function composeRuntimeAdminRouteDependencies(
     }),
     daemon: {
       runningWork: new RunningWorkService(gateway.storage),
-      systemSettings: gateway.storage.systemSettings,
+      systemSettings,
     },
     devDiagnostics: {
       isDevDiagnosticsEnabled: () => gateway.devDiagnostics.isEnabled(),
@@ -358,6 +360,7 @@ export function composeRuntimeAdminRouteDependencies(
     hooks: createHooksRoutePort({
       hooksService: gateway.hooksService,
       normalizeWorkspaceId: (workspaceId) => gateway.normalizeWorkspaceId(workspaceId),
+      listPlugins: () => new CapabilityPluginStore(systemSettings).list(),
     }),
     localAi: createLocalAiRoutePort({
       createApproval: (input) => gateway.createApproval(input),

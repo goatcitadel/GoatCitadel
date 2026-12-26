@@ -192,8 +192,8 @@ export function CitadelCouncilRoutePage({
       />
       <p className="mc-next-citadel-footnote">
         <Users size={12} aria-hidden="true" />
-        Seating an agent references it; it never copies the agent. Per-seat grant ceilings are enforced by the policy
-        engine.
+        Seating an agent references it; it never copies the agent. A seat is a saved record and doesn&apos;t change what
+        the agent may do yet.
       </p>
     </NativePageFrame>
   );

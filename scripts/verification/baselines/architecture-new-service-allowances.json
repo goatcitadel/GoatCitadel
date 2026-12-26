@@ -3767,6 +3767,14 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/gateway/cron-review-queue.ts",
+      "planStep": "C0",
+      "reason": "Keeps the scheduler's review items: runs one again, settles it from that run's saved end, and records a dismissal.",
+      "evidence": "cron-review-queue.test.ts covers real runs, two retries at once, restarts, waiting runs, holds and dismissals.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 20
+    },
+    {
       "path": "apps/gateway/src/services/protected-key-custody.ts",
       "planStep": "C0",
       "reason": "One owner for the keys saved data depends on: strict reads, creation only when nothing depends on another key, and a confirmed write.",

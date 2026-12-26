@@ -132,10 +132,10 @@ export const COPY_RATCHETS = [
 export const ROOT_BUDGETS = {
   cockpit: { "glossary-terms": 0 },
   "native-routes": {
-    "internal-terms": 290,
+    "internal-terms": 288,
     "dead-end-pointer": 1,
     "aria-label-id": 10,
-    "glossary-terms": 1017,
+    "glossary-terms": 1016,
     "plural-template": 37,
   },
   "shared-components": { "internal-terms": 21, "aria-label-id": 11, "glossary-terms": 51, "plural-template": 2 },

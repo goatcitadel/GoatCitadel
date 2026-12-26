@@ -1158,7 +1158,7 @@ Expected:
 - A plugin runs no code. Install shows every piece and what it asks first; each piece still takes its own checks, and a skill is never usable before it is switched on.
 - After uninstall, the skill reads "Removed with Browser checks", the connector is gone, and the Playwright host is still allowed.
 - The hostile folder is refused in plain words, and nothing is installed.
-- Known limits hold: with the setting off, uninstalling a plugin whose skill is switched on takes the second pass; Prompt packs and Hooks show no "From Browser checks".
+- Known limits hold: with the setting off, uninstalling a plugin whose skill is switched on takes the second pass; Prompt packs show no "From <plugin>".
 
 Result:
 
@@ -1448,6 +1448,7 @@ Expected:
 
 - The active Citadel and revision-bound state remain consistent across routes and refresh.
 - Setup and activation do not claim accounts or Gates are connected without evidence.
+- Only Wards are described as restricting anything. Charter settings, Chambers, Council seats, Passages, Members and Integration grants read as saved records.
 - Blocked, empty, stale, and permission states give an actionable explanation.
 
 Result:
@@ -1611,12 +1612,15 @@ Steps:
 2. Create or inspect a safe recurring job.
 3. Disable/pause it.
 4. Check next-run time and timezone behavior.
+5. Let a schedule fail (for example a command that exits with an error), then use **Retry** on its review item, once before and once after fixing it, and **Dismiss** another item.
 
 Expected:
 
 - Scheduler posture is visible.
 - Risky recurring work remains governed.
 - Timezone and disabled state are clear.
+- Retry runs the schedule again. The item is resolved only when that run finishes well; a failed retry stays open and says why.
+- A dismissed item moves to "Finished and dismissed" and is not deleted.
 
 Result:
 
@@ -1977,12 +1981,15 @@ Steps:
 1. Open `/settings/hooks` in a disposable workspace and inspect the empty state.
 2. Register an observe-mode hook to a sandbox HTTPS endpoint with a test signing secret.
 3. Test the hook and inspect delivery history, status, and retry or redrive controls.
-4. Refresh, switch workspaces, and delete the test hook.
+4. Turn the hook off: its test is no longer offered. Turn it on again.
+5. Edit its label and leave the endpoint and secret empty, then test it again.
+6. Refresh, switch workspaces, and delete the test hook.
 
 Expected:
 
 - Trigger, mode, data scope, and delivery state match Gateway records.
 - Secret values and full payload text are not exposed in the UI.
+- An empty endpoint or secret keeps the saved one, and the editor shows neither.
 - Failed delivery and redrive states are explicit; deletion affects only the chosen workspace.
 
 Result:

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
+import { ConflictError, ValidationError } from "@goatcitadel/contracts";
+import { SecretStoreUnavailableError } from "../services/secret-store-service.js";
 import { hooksRoutes } from "./hooks.js";
 
 describe("hooks routes", () => {
@@ -132,15 +134,77 @@ describe("hooks routes", () => {
     expect(hooks.deleteWorkspaceHook).toHaveBeenCalledWith("workspace-1", "hook-1");
   });
 
-  it("returns validation failures and maps service errors to 400", async () => {
-    const hooks = createHooksService({
-      createWorkspaceHook: vi.fn(() => {
-        throw new Error("workspace missing");
-      }),
-      updateWorkspaceHook: vi.fn(() => {
-        throw new Error("hook missing");
-      }),
+  it("takes the hidden address back as unchanged on an edit, and only there", async () => {
+    const hooks = createHooksService();
+    app = buildApp(hooks);
+    const action = { type: "webhook", webhook: { url: "[REDACTED]", secret: "rotated-secret" } };
+
+    const edited = await app.inject({
+      method: "PATCH",
+      url: "/api/v1/workspaces/workspace-1/hooks/hook-1",
+      payload: { action },
     });
+    expect(edited.statusCode).toBe(200);
+    expect(edited.body).not.toContain("rotated-secret");
+    expect(hooks.updateWorkspaceHook).toHaveBeenCalledWith("workspace-1", "hook-1", { action });
+
+    for (const [method, url, payload] of [
+      [
+        "PATCH",
+        "/api/v1/workspaces/workspace-1/hooks/hook-1",
+        { action: { ...action, webhook: { url: "not-a-url" } } },
+      ],
+      [
+        "POST",
+        "/api/v1/workspaces/workspace-1/hooks",
+        { label: "New", trigger: "tool.call.after", mode: "observe", action },
+      ],
+    ] as const) {
+      await expect(app.inject({ method, url, payload })).resolves.toMatchObject({ statusCode: 400 });
+    }
+    expect(hooks.updateWorkspaceHook).toHaveBeenCalledOnce();
+    expect(hooks.createWorkspaceHook).not.toHaveBeenCalled();
+  });
+
+  it.each(["POST", "PATCH"] as const)(
+    "tells a refusal from a failure that may have come after the save (%s)",
+    async (method) => {
+      const save = vi.fn();
+      app = buildApp(createHooksService({ createWorkspaceHook: save, updateWorkspaceHook: save }));
+      const answerTo = async (error: Error) => {
+        save.mockRejectedValueOnce(error);
+        const answer = await app!.inject({
+          method,
+          url: `/api/v1/workspaces/workspace-1/hooks${method === "PATCH" ? "/hook-1" : ""}`,
+          payload: {
+            label: "Notify",
+            ...(method === "POST"
+              ? {
+                  trigger: "tool.call.before",
+                  mode: "observe",
+                  action: { type: "webhook", webhook: { url: "https://hooks.example.test/valid" } },
+                }
+              : {}),
+          },
+        });
+        const { code, error: reason } = answer.json();
+        return [answer.statusCode, reason, ...(code ? [code] : [])];
+      };
+
+      const missing = new ValidationError({ message: "Hook signing secret is required." });
+      expect(await answerTo(missing)).toEqual([400, "Hook signing secret is required."]);
+      const notAllowed = new ConflictError({ code: "STATE_CONFLICT", message: "Mutating hooks aren't allowed here." });
+      expect(await answerTo(notAllowed)).toEqual([400, "Mutating hooks aren't allowed here."]);
+      // The key store is asked before the save, and its code is how the page knows that.
+      const noKeyStore = new SecretStoreUnavailableError("The hook wasn't saved.");
+      expect(await answerTo(noKeyStore)).toEqual([503, "The hook wasn't saved.", "SECRET_STORE_UNAVAILABLE"]);
+      // The audit line is written once the hook is saved, so this must not read as "nothing happened".
+      expect(await answerTo(new Error("audit log is full"))).toEqual([500, "Internal server error"]);
+    },
+  );
+
+  it("returns validation failures", async () => {
+    const hooks = createHooksService();
     app = buildApp(hooks);
 
     await expect(
@@ -168,30 +232,13 @@ describe("hooks routes", () => {
     ).resolves.toMatchObject({ statusCode: 400 });
     await expect(
       app.inject({
-        method: "POST",
-        url: "/api/v1/workspaces/workspace-1/hooks",
-        payload: {
-          label: "Valid but missing workspace",
-          trigger: "tool.call.before",
-          mode: "observe",
-          action: { type: "webhook", webhook: { url: "https://hooks.example.test/valid" } },
-        },
-      }),
-    ).resolves.toMatchObject({ statusCode: 400 });
-    await expect(
-      app.inject({
         method: "PATCH",
         url: "/api/v1/workspaces/workspace-1/hooks/hook-1",
         payload: { label: "", timeoutMs: -1 },
       }),
     ).resolves.toMatchObject({ statusCode: 400 });
-    await expect(
-      app.inject({
-        method: "PATCH",
-        url: "/api/v1/workspaces/workspace-1/hooks/hook-1",
-        payload: { label: "Still missing" },
-      }),
-    ).resolves.toMatchObject({ statusCode: 400 });
+    expect(hooks.createWorkspaceHook).not.toHaveBeenCalled();
+    expect(hooks.updateWorkspaceHook).not.toHaveBeenCalled();
   });
 
   it("reports deleted:false for a repeat delete instead of an error", async () => {
