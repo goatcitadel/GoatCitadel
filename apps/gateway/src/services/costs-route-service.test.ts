@@ -88,7 +88,12 @@ describe("costs route service model-usage authority", () => {
         evidence: "Authorization: Bearer sk-test_abcdefghijklmnopqrstuvwxyz",
         actorId: "operator-test",
       }),
-    ).rejects.toBeInstanceOf(ValidationError);
+    ).rejects.toThrow(
+      new ValidationError({
+        field: "evidence",
+        message: "The note looks like it contains a key or password. Remove it, then save again.",
+      }),
+    );
     expect(modelUsageEvents.reconcileDispatchUnknown).not.toHaveBeenCalled();
   });
 

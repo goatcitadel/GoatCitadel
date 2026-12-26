@@ -1,5 +1,7 @@
 import type { AssistantReadinessAction, AssistantReadinessResponse } from "@goatcitadel/contracts";
+import { CALLS_TO_CHECK_HREF } from "../../data/use-unchecked-model-calls";
 import { Button } from "../../ui/Button";
+import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 const reasons: Record<string, string> = {
   memory_disabled: "Memory is turned off on this installation.",
   memory_administration_disabled: "Reviewed memory is turned off on this installation.",
@@ -13,8 +15,8 @@ const reasons: Record<string, string> = {
   background_budget_exhausted: "Learning is waiting for background allowance, which resets each day.",
   budget_exhausted: "The background learning budget is used up, or too small for this model.",
   budget_reserved: "Budget is held by unsettled background work.",
-  usage_unknown: "Usage needs reconciliation before more background inference.",
-  autonomy_disabled: "Background work is paused for this installation.",
+  usage_unknown: "Learning from this conversation is paused because the usage of some of its model calls is unknown.",
+  autonomy_disabled: "Automatic work is paused.",
   commitment_scheduling_disabled: "Follow-ups for accepted commitments are off.",
   accepted_commitments_only: "Only commitments you accept can request follow-up work.",
   explicit_schedule_required: "Work runs only after you create a schedule.",
@@ -27,6 +29,18 @@ const reasons: Record<string, string> = {
   readiness_unavailable: "Current learning readiness could not be read.",
   not_checked: "A prerequisite is off; background work has not been checked.",
 };
+/** Unknown usage can be settled, so the reason that names it leads there. */
+function CallsToCheckLink({ reason }: { reason: string }) {
+  if (reason !== "usage_unknown") return null;
+  return (
+    <>
+      {" "}
+      <NativeOwnerLink href={CALLS_TO_CHECK_HREF} scope={reason} className="underline">
+        Look for calls to check in System › Spend
+      </NativeOwnerLink>
+    </>
+  );
+}
 export function ChatAssistantReadiness({
   readiness,
   pending = false,
@@ -76,6 +90,7 @@ export function ChatAssistantReadiness({
           {item.reasons.map((reason) => (
             <p key={reason} className="text-sm text-fg-secondary">
               {reasons[reason] ?? "Check this feature's settings for its current requirements."}
+              <CallsToCheckLink reason={reason} />
             </p>
           ))}
           {item.scope === "installation" && item.nextAction?.kind === "review_change_plan" ? (
@@ -105,7 +120,10 @@ export function ChatAssistantReadiness({
               memory.
             </p>
             {learningReasons.map((reason) => (
-              <p key={reason}>{reasons[reason] ?? "Background learning is not ready."}</p>
+              <p key={reason}>
+                {reasons[reason] ?? "Background learning is not ready."}
+                <CallsToCheckLink reason={reason} />
+              </p>
             ))}
             {readiness.reviewedSkillUse ? (
               <p>

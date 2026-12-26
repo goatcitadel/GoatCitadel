@@ -5,6 +5,7 @@ import { encodeChatSessionListCursor } from "@goatcitadel/storage";
 import { sendRouteError } from "./_error-handler.js";
 import { markMutationCommitted, markMutationCommittedFromError } from "../plugins/idempotency.js";
 import { resolveAuthenticatedOperatorAdmissionContext } from "./session-control-request-context.js";
+import { readCompactionRecoveryOperator } from "./chat.compaction-breaker-actions.js";
 import {
   managedDownloadSchema,
   managedListQuerySchema,
@@ -616,7 +617,8 @@ export function registerChatSessionRoutes(fastify: FastifyInstance): void {
     if (!params.success) return reply.code(400).send({ error: params.error.flatten() });
     try {
       reply.header("cache-control", "private, no-store");
-      return reply.send(await fastify.services.chatSessions.getChatContextUsage(params.data.sessionId));
+      const operator = readCompactionRecoveryOperator(fastify, request);
+      return reply.send(await fastify.services.chatSessions.getChatContextUsage(params.data.sessionId, operator));
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }

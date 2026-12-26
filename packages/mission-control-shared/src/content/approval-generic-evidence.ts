@@ -44,6 +44,7 @@ const PURPOSE_SPECIFIC_KINDS = new Set([
   "browser.errand.action",
   "desktop.errand.action",
   "skill.lifecycle",
+  "chat_compaction_breaker_recovery",
   "citadel_ward.integration_action",
   "citadel_ward.a2a_outbound",
   "citadel_ward.a2a_push",

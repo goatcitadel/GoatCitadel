@@ -1,6 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
-import type { ChatCompactionBreakerActionService } from "../services/chat-compaction-breaker-action-service.js";
+import { hasOperatorControlPlaneAccess } from "../plugins/auth.js";
+import {
+  resolveCompactionRecoveryOperator,
+  type ChatCompactionRecoveryOperator,
+  type ChatCompactionRecoveryRoutes,
+} from "../services/chat-compaction-breaker-action-service.js";
 import { withRouteAccess } from "./route-access.js";
 
 const sessionParamsSchema = z.object({
@@ -39,7 +44,7 @@ const createApprovalRequestSchema = z
  */
 export async function registerChatCompactionBreakerActionRoutes(
   fastify: FastifyInstance,
-  service: ChatCompactionBreakerActionService = fastify.services.chatCompactionBreakerActions,
+  service: ChatCompactionRecoveryRoutes = fastify.services.chatCompactionBreakerActions,
 ): Promise<void> {
   const operatorOnly = withRouteAccess(fastify, "operator");
 
@@ -57,15 +62,15 @@ export async function registerChatCompactionBreakerActionRoutes(
           },
         });
       }
-      const actorId = resolveSpecificOperator(request, reply);
-      if (!actorId) {
+      const operator = requireRecoveryOperator(fastify, request, reply);
+      if (!operator) {
         return reply;
       }
       try {
         return reply.code(201).send(
           await service.requestApproval({
             sessionId: params.data.sessionId,
-            actorId,
+            ...operator,
             request: body.data,
           }),
         );
@@ -86,14 +91,14 @@ export async function registerChatCompactionBreakerActionRoutes(
         },
       });
     }
-    const actorId = resolveSpecificOperator(request, reply);
-    if (!actorId) {
+    const operator = requireRecoveryOperator(fastify, request, reply);
+    if (!operator) {
       return reply;
     }
     try {
       const action = await service.createAction({
         sessionId: params.data.sessionId,
-        actorId,
+        ...operator,
         request: body.data,
       });
       return reply.code(201).send({ action });
@@ -110,12 +115,12 @@ export async function registerChatCompactionBreakerActionRoutes(
       if (!params.success) {
         return reply.code(400).send({ error: params.error.flatten() });
       }
-      const actorId = resolveSpecificOperator(request, reply);
-      if (!actorId) {
+      const operator = requireRecoveryOperator(fastify, request, reply);
+      if (!operator) {
         return reply;
       }
       try {
-        return reply.send({ action: await service.inspectAction({ ...params.data, actorId }) });
+        return reply.send({ action: await service.inspectAction({ ...params.data, ...operator }) });
       } catch (error) {
         return sendServiceError(reply, error);
       }
@@ -130,12 +135,12 @@ export async function registerChatCompactionBreakerActionRoutes(
       if (!params.success) {
         return reply.code(400).send({ error: params.error.flatten() });
       }
-      const actorId = resolveSpecificOperator(request, reply);
-      if (!actorId) {
+      const operator = requireRecoveryOperator(fastify, request, reply);
+      if (!operator) {
         return reply;
       }
       try {
-        return reply.send(await service.repair({ ...params.data, actorId }));
+        return reply.send(await service.repair({ ...params.data, ...operator }));
       } catch (error) {
         return sendServiceError(reply, error);
       }
@@ -143,21 +148,30 @@ export async function registerChatCompactionBreakerActionRoutes(
   );
 }
 
-function resolveSpecificOperator(request: FastifyRequest, reply: FastifyReply): string | undefined {
-  if (
-    request.authActorSource !== "token" &&
-    request.authActorSource !== "basic" &&
-    request.authActorSource !== "loopback"
-  ) {
+/** The operator behind this request, if it may recover shortening. Source `none` counts only without sign-in. */
+export function readCompactionRecoveryOperator(
+  fastify: FastifyInstance,
+  request: FastifyRequest,
+): ChatCompactionRecoveryOperator | undefined {
+  return hasOperatorControlPlaneAccess(fastify, request.authActorSource)
+    ? resolveCompactionRecoveryOperator(request.authActorSource, request.authActorId)
+    : undefined;
+}
+
+function requireRecoveryOperator(
+  fastify: FastifyInstance,
+  request: FastifyRequest,
+  reply: FastifyReply,
+): ChatCompactionRecoveryOperator | undefined {
+  if (!hasOperatorControlPlaneAccess(fastify, request.authActorSource)) {
     void reply.code(403).send({ error: "An authenticated operator route is required" });
     return undefined;
   }
-  const actorId = request.authActorId?.trim();
-  if (!actorId || actorId === "auth:none") {
+  const operator = readCompactionRecoveryOperator(fastify, request);
+  if (!operator) {
     void reply.code(401).send({ error: "A specific authenticated operator identity is required" });
-    return undefined;
   }
-  return actorId;
+  return operator;
 }
 
 function sendServiceError(reply: FastifyReply, error: unknown) {

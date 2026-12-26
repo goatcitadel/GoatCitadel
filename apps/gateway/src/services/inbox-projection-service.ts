@@ -82,6 +82,17 @@ function changePlanApproval(
   return { title: bounded(title), summary: bounded(summary), ...(planId ? { planId } : {}) };
 }
 
+/** Another try at shortening a conversation reads as the question the Gateway wrote for it. */
+function shorteningApproval(
+  kind: string,
+  preview: Record<string, unknown>,
+): { title: string; summary: string } | undefined {
+  if (kind !== "chat_compaction_breaker_recovery") return undefined;
+  const { title, summary } = preview;
+  if (typeof title !== "string" || typeof summary !== "string") return undefined;
+  return { title: bounded(title), summary: bounded(summary) };
+}
+
 /** What the operator does to a skill for each runtime state a switch change can name. */
 const SKILL_STATE_VERBS: ReadonlyMap<string, string> = new Map([
   ["enabled", "Turn on"],
@@ -350,6 +361,7 @@ export class InboxProjectionService {
           const worded =
             skillLifecycleApproval(approval.kind, approval.preview) ??
             deviceAccessApproval(approval.kind, approval.preview) ??
+            shorteningApproval(approval.kind, approval.preview) ??
             citadelWardApproval(approval.kind, approval.preview);
           const target = approvalTargetSummary(approval.preview, approval.kind);
           return {

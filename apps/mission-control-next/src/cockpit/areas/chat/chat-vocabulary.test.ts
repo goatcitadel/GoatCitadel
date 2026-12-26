@@ -43,6 +43,7 @@ describe("chat vocabulary", () => {
     );
     expect(presentApprovalAction(undefined, "citadel_ward.a2a_outbound")).toBe("Citadel Ward: outbound A2A call");
     expect(presentApprovalAction(undefined, "citadel_ward.a2a_push")).toBe("Citadel Ward: A2A push delivery");
+    expect(presentApprovalAction(undefined, "chat_compaction_breaker_recovery")).toBe("Restart paused shortening");
   });
 
   it("presents friendly file types", () => {

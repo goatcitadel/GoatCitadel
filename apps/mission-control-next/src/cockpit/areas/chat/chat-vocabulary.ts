@@ -128,6 +128,7 @@ const actionKinds: Record<string, string> = {
   "citadel_ward.a2a_outbound": "Citadel Ward: outbound A2A call",
   "citadel_ward.a2a_push": "Citadel Ward: A2A push delivery",
   "video.generate.preapproval": "Follow-up videos",
+  chat_compaction_breaker_recovery: "Restart paused shortening",
 };
 
 /** Plain name for a known approval kind only, for callers that must not show a humanized raw kind. */

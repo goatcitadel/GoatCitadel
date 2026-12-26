@@ -341,7 +341,11 @@ export class ChatGoalRunService {
 
   private async requireReady(checkCommand: string | undefined): Promise<void> {
     const ready = await this.deps.readiness();
-    if (ready.paused) throw new ConflictError({ message: "Work without you is switched off, so a goal can't run." });
+    if (ready.paused) {
+      throw new ConflictError({
+        message: "Automatic work is paused, so a goal can't run. Turn it on in Settings › Safety.",
+      });
+    }
     if (!ready.savedTurns) throw new ConflictError({ message: GOAL_NEEDS_SAVED_TURNS });
     if (checkCommand && !ready.checks) throw new ConflictError({ message: SHELL_SETTING_OFF });
   }

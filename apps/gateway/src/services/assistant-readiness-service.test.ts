@@ -93,6 +93,19 @@ it("scheduled Chat being disabled offers its exact installation setup instead of
     },
   });
 });
+it("leads from paused automatic work to the switch that resumes it", async () => {
+  const f = fixture();
+  const base = await f.read();
+  f.deps.readSession = async () => ({ ...base, flags: { ...base.flags, autonomyV1Disabled: true } });
+  const { items } = await f.service.getAssistantReadiness("s", "A");
+  for (const id of ["skills", "follow_up", "scheduled_work"]) {
+    expect(items.find((item) => item.id === id)).toMatchObject({
+      state: "blocked",
+      reasons: ["autonomy_disabled"],
+      nextAction: { kind: "open_owner", href: "/settings/safety#automatic-work" },
+    });
+  }
+});
 it("distinguishes drafting readiness from actual reviewed-skill use and offers its exact setup", async () => {
   const f = fixture();
   f.deps.readLearningReadiness = async () => ({ ...learning(), skill: { state: "ready" }, canDraftSkill: true });

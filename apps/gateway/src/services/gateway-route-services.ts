@@ -30,7 +30,7 @@ import {
   type ChatArtifactRendersRoutePort,
   type ChatArtifactRendersRouteService,
 } from "./chat-artifact-renders-route-service.js";
-import type { ChatCompactionBreakerActionService } from "./chat-compaction-breaker-action-service.js";
+import type { ChatCompactionRecoveryRoutes } from "./chat-compaction-breaker-action-service.js";
 import {
   createChatDelegateRouteService,
   type ChatDelegateRoutePort,
@@ -343,7 +343,7 @@ export interface GatewayRouteServices {
   capabilities: CapabilitiesRouteService;
   chatArtifactRenders: ChatArtifactRendersRouteService;
   chatAttachments: ChatAttachmentsRouteService;
-  chatCompactionBreakerActions: ChatCompactionBreakerActionService;
+  chatCompactionBreakerActions: ChatCompactionRecoveryRoutes;
   chatDelegate: ChatDelegateRouteService;
   chatMessages: ChatMessagesRouteService;
   chatProjects: ChatProjectsRouteService;
@@ -456,7 +456,7 @@ export interface GatewayRouteServiceDependencies {
   capabilities: CapabilitiesRoutePort;
   chatArtifactRenders: ChatArtifactRendersRoutePort;
   chatAttachments: ChatAttachmentsRoutePort;
-  chatCompactionBreakerActions: ChatCompactionBreakerActionService;
+  chatCompactionBreakerActions: ChatCompactionRecoveryRoutes;
   chatDelegate: ChatDelegateRoutePort;
   chatMessages: ChatMessagesRoutePort;
   chatProjects: ChatProjectsRoutePort;

@@ -28,6 +28,53 @@ describe("chat compaction breaker action routes", () => {
     expect(createAction).not.toHaveBeenCalled();
   });
 
+  it("admits the one operator of a Gateway without sign-in to every step", async () => {
+    const operator = { actorId: "auth:none", noSignIn: true };
+    const action = actionRecord();
+    const service = {
+      requestApproval: vi.fn(async () => ({ approval: approvalRecord(), approvalBindingHash: "sha256:binding" })),
+      createAction: vi.fn(async () => action),
+      inspectAction: vi.fn(async () => action),
+      repair: vi.fn(async () => ({ action, breaker: {} as never })),
+    };
+    const app = await createApp({ actorId: "auth:none", source: "none", authMode: "none", service });
+    const base = "/api/v1/chat/sessions/session-1/compaction-breaker";
+    const { approvalId: _approvalId, ...approvalBody } = createBody();
+
+    const requested = await app.inject({ method: "POST", url: `${base}/approval-requests`, payload: approvalBody });
+    const created = await app.inject({ method: "POST", url: `${base}/actions`, payload: createBody() });
+    const read = await app.inject({ method: "GET", url: `${base}/actions/${action.actionId}` });
+    const repaired = await app.inject({ method: "POST", url: `${base}/actions/${action.actionId}/repair` });
+
+    expect([requested, created, read, repaired].map((response) => response.statusCode)).toEqual([201, 201, 200, 200]);
+    expect(service.requestApproval).toHaveBeenCalledWith({
+      sessionId: "session-1",
+      ...operator,
+      request: approvalBody,
+    });
+    expect(service.createAction).toHaveBeenCalledWith({ sessionId: "session-1", ...operator, request: createBody() });
+    const reference = { sessionId: "session-1", actionId: action.actionId, ...operator };
+    expect(service.inspectAction).toHaveBeenCalledWith(reference);
+    expect(service.repair).toHaveBeenCalledWith(reference);
+  });
+
+  it.each([
+    ["a caller without credentials while sign-in is on", "auth:none", "token", 403],
+    ["another caller without credentials", "approval-create:1234", "none", 401],
+    ["an anonymous caller", "anonymous", "none", 401],
+  ] as const)("refuses %s", async (_label, actorId, authMode, statusCode) => {
+    const requestApproval = vi.fn();
+    const app = await createApp({ actorId, source: "none", authMode, service: { requestApproval } });
+    const { approvalId: _approvalId, ...payload } = createBody();
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/chat/sessions/session-1/compaction-breaker/approval-requests",
+      payload,
+    });
+    expect(response.statusCode).toBe(statusCode);
+    expect(requestApproval).not.toHaveBeenCalled();
+  });
+
   it("uses only the server-stamped operator and requires explicit approval evidence", async () => {
     const action = actionRecord();
     const createAction = vi.fn(async () => action);
@@ -132,11 +179,14 @@ describe("chat compaction breaker action routes", () => {
 
 async function createApp(input: {
   actorId: string;
-  source: "token" | "basic" | "loopback";
+  source: "token" | "basic" | "loopback" | "none";
+  /** The Gateway's own sign-in mode. */
+  authMode?: "none" | "token";
   service: Partial<ChatCompactionBreakerActionService>;
 }) {
   const app = Fastify();
   apps.push(app);
+  app.decorate("gatewayConfig", { assistant: { auth: { mode: input.authMode ?? "token" } } } as never);
   app.decorate("requireOperatorAuth", async (request: Parameters<FastifyInstance["requireOperatorAuth"]>[0]) => {
     request.authActorId = input.actorId;
     request.authActorSource = input.source;

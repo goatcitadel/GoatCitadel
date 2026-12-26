@@ -154,6 +154,14 @@ describe("cockpit settings index", () => {
     }
   });
 
+  it.each(["automatic work", "pause", "stop goals", "autonomy", "undo recent changes", "revert"])(
+    "finds the automatic work switch by %s",
+    (term) => {
+      const hrefs = find(term, buildSettingsIndex({ discovery: true })).map((entry) => entry.href);
+      expect(hrefs).toContain("/settings/safety#automatic-work");
+    },
+  );
+
   it.each(["Claude Code CLI", "let it use GoatCitadel tools", "tool bridge"])(
     "finds the Claude Code CLI tools switch by %s on Models",
     (term) => {

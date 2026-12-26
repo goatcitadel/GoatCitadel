@@ -7,6 +7,7 @@ import { createRouteService, type RoutePort, type RouteService } from "./route-s
  */
 export const autonomyControlRouteMethods = [
   "getStatus",
+  "previewAutonomousChangesSince",
   "revertAutonomousChangesSince",
   "setKillSwitch",
 ] as const;
@@ -15,8 +16,6 @@ export type AutonomyControlRouteMethod = (typeof autonomyControlRouteMethods)[nu
 export type AutonomyControlRoutePort = RoutePort<AutonomyControlRouteMethod>;
 export type AutonomyControlRouteService = RouteService<AutonomyControlRouteMethod>;
 
-export function createAutonomyControlRouteService(
-  port: AutonomyControlRoutePort,
-): AutonomyControlRouteService {
+export function createAutonomyControlRouteService(port: AutonomyControlRoutePort): AutonomyControlRouteService {
   return createRouteService(port, autonomyControlRouteMethods);
 }

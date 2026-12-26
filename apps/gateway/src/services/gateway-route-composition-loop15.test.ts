@@ -324,6 +324,22 @@ describe("route composition loop 15 delegates", () => {
     await expect(toolsDeps.llm.getLlmConfigWithDetails()).rejects.toThrow(fence);
   });
 
+  it("reads the skills again once an undo changed a skill file", async () => {
+    const gateway = createGateway();
+    const { autonomyControl } = composeSystemRouteDependencies(gateway as never);
+    const undo = async (...results: unknown[]) => {
+      gateway.autonomyControlService.revertAutonomousChangesSince.mockResolvedValueOnce({ results } as never);
+      return await autonomyControl.revertAutonomousChangesSince("2026-12-24T00:00:00.000Z", {});
+    };
+
+    await undo({ kind: "curator_archive", status: "reverted" }, { kind: "skill_revision", status: "failed" });
+    expect(gateway.reloadSkills).not.toHaveBeenCalled();
+
+    const results = [{ kind: "skill_revision", status: "reverted" }];
+    await expect(undo(...results)).resolves.toEqual({ results });
+    expect(gateway.reloadSkills).toHaveBeenCalledTimes(1);
+  });
+
   it("wires system route dependencies to runtime services and settings helpers", async () => {
     const gateway = createGateway();
     const readSettings = gateway.settingsRuntime.getSettings;

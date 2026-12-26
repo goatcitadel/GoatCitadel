@@ -55,6 +55,15 @@ describe("restored feature defaults and persistence", () => {
       upgradeReview: [],
     });
   });
+  it.each([
+    { profile: {}, environment: { autonomyV1Disabled: true } },
+    { profile: { autonomyV1Disabled: true }, environment: {} },
+  ])("lets the operator resume automatic work that %j pauses, also after a restart", (sources) => {
+    const configured = configurationFeatureFlags(sources);
+    expect(resolveGatewayFeatureFlags({}, configured).autonomyV1Disabled).toBe(true);
+    const stored = updateFeaturePreferences(sources, {}, { autonomyV1Disabled: false });
+    expect(resolveGatewayFeatureFlags(stored, configured).autonomyV1Disabled).toBe(false);
+  });
   it.each([...defaultOn, ...defaultOff])(
     "preserves explicit %s across unrelated settings changes and supports revocation",
     (key) => {

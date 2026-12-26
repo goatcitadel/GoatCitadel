@@ -1,8 +1,28 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { NotFoundError, type ChatMessageRecord, type ChatTurnTraceRecord } from "@goatcitadel/contracts";
-import { buildChatCompactionStateKey, type Storage } from "@goatcitadel/storage";
-import { ChatContextUsageService } from "./chat-context-usage-service.js";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  NotFoundError,
+  type ApprovalRequest,
+  type ChatMessageRecord,
+  type ChatTurnTraceRecord,
+} from "@goatcitadel/contracts";
+import {
+  buildChatCompactionAttemptId,
+  buildChatCompactionStateKey,
+  createSqliteAsyncStorage,
+  type Storage,
+} from "@goatcitadel/storage";
+import { ChatCompactionBreakerActionService, hashActorId } from "./chat-compaction-breaker-action-service.js";
+import { createChatCompactionBreakerActionServiceForGateway } from "./chat-compaction-breaker-runtime-service.js";
+import {
+  ChatContextUsageService,
+  composeCompactionRecoveryRoutes,
+  composeContextUsageRoutes,
+} from "./chat-context-usage-service.js";
 import { COMPACTION_REQUEST_DIMENSION_HASH, buildCompactionRequest } from "./chat-compaction-request.js";
+import { removeTempDirectory } from "./migrated-snapshot.test-support.js";
 import {
   MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
   TempMigratedStorages,
@@ -11,10 +31,12 @@ import {
 
 const storages = new TempMigratedStorages();
 const open: Storage[] = [];
+const folders: string[] = [];
 beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
 afterEach(() => {
   for (const storage of open.splice(0)) storage.close();
   storages.cleanup();
+  folders.splice(0).forEach(removeTempDirectory);
 });
 
 type Usage = NonNullable<ChatTurnTraceRecord["completion"]>["firstProviderRequestUsage"];
@@ -68,7 +90,9 @@ function conversation(turns: number, usage: Record<number, Usage> = { [turns]: R
 }
 
 function harness(initial: ReturnType<typeof conversation>) {
-  const storage = storages.open({ transcriptsDir: "data/transcripts", auditDir: "data/audit" });
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-context-usage-"));
+  folders.push(folder);
+  const storage = storages.open({ transcriptsDir: folder, auditDir: folder });
   open.push(storage);
   storage.chatSessionMeta.ensure("session-1", undefined, "workspace-1");
   const current = { state: initial };
@@ -78,6 +102,54 @@ function harness(initial: ReturnType<typeof conversation>) {
     loadSessionState: async () => current.state,
   });
   return { storage, service, current };
+}
+
+const DIMENSION_HASH = REPORTED.compactionDimensionHash!;
+
+/** Two attempts in a row that produced no usable summary, which is what pauses shortening. */
+function pauseShortening(storage: Storage) {
+  const attempt = (turn: number, expectedBreakerRevision?: number) => {
+    const identity = { sessionId: "session-1", dimensionHash: DIMENSION_HASH, providerId: "openai", model: "gpt-5" };
+    const boundary = { branchHeadTurnId: `turn-${turn}`, observedTurnCount: turn };
+    const boundarySourceHash = `source-${turn}`;
+    return storage.chatConversationSummaries.recordCompactionNoProgress({
+      ...identity,
+      ...boundary,
+      attemptId: buildChatCompactionAttemptId({
+        ...identity,
+        ...boundary,
+        boundarySourceHash,
+        disposition: "no_progress",
+      }),
+      attemptedBoundarySourceHash: boundarySourceHash,
+      ...(expectedBreakerRevision === undefined ? {} : { expectedBreakerRevision }),
+    });
+  };
+  return attempt(12, attempt(11).revision);
+}
+
+/** The real recovery service on the same storage; only policy and approval are decided here. */
+function recoveryOn(
+  storage: Storage,
+  decision: { allowed: boolean; now: Date; approval?: "approved" | "denied"; asked?: ApprovalRequest[] },
+) {
+  return new ChatCompactionBreakerActionService({
+    repository: storage.chatConversationSummaries as never,
+    governance: {
+      authorize: async (input) => ({
+        decision: "allow",
+        decisionId: "decision-1",
+        approvalId: "approval-1",
+        approvalStatus: decision.approval ?? "approved",
+        approvalBindingHash: input.expectedApprovalBindingHash,
+      }),
+    },
+    audit: { append: async () => ({ committed: true, receiptId: "receipt-1" }) },
+    approvals: { create: vi.fn(), listForSession: async () => decision.asked ?? [] },
+    resolveSessionWorkspaceId: async () => "workspace-1",
+    isUseAuthorized: async () => decision.allowed,
+    now: () => decision.now,
+  });
 }
 
 describe("ChatContextUsageService", () => {
@@ -197,10 +269,178 @@ describe("ChatContextUsageService", () => {
     expect((await fresh.get("session-1")).compaction).toBe("nothing_to_compact");
   });
 
-  it("says when shortening is paused, and leaves its recovery to the approved action", async () => {
+  it("says why shortening is paused and what its recovery is bound to, and leaves it to the approved action", async () => {
     const { service, storage } = harness(conversation(14));
-    vi.spyOn(storage.chatConversationSummaries, "getCompactionBreaker").mockReturnValue({ status: "tripped" } as never);
-    expect((await service.get("session-1")).compaction).toBe("paused");
+    const { revision } = pauseShortening(storage);
+    expect(await service.get("session-1")).toMatchObject({
+      compaction: "paused",
+      pause: {
+        actionKind: "force",
+        lastOutcome: "no_progress",
+        dimensionHash: DIMENSION_HASH,
+        breakerRevision: revision,
+      },
+    });
     await expect(service.requestCompaction("session-1")).rejects.toThrow("paused");
+  });
+
+  it("asks for a repair when the saved record of earlier shortening is damaged", async () => {
+    const { service, storage } = harness(conversation(14));
+    vi.spyOn(storage.chatConversationSummaries, "getCompactionBreaker").mockReturnValue({
+      status: "blocked_corrupt",
+      lastOutcome: "unverified",
+      revision: 5,
+    } as never);
+    expect((await service.get("session-1")).pause).toMatchObject({ actionKind: "repair", breakerRevision: 5 });
+  });
+
+  it("shows an approved retry to the operator it waits for, until a message uses it or it runs out", async () => {
+    const { service, storage } = harness(conversation(14));
+    const { revision } = pauseShortening(storage);
+    const decision = { allowed: true, now: new Date("2026-12-25T12:00:00.000Z") };
+    const recovery = recoveryOn(storage, decision);
+    const { getChatContextUsage } = composeContextUsageRoutes({ contextUsage: service }, recovery);
+    const operator = { actorId: "auth:none", noSignIn: true } as const;
+    await recovery.createAction({
+      sessionId: "session-1",
+      ...operator,
+      request: {
+        dimensionHash: DIMENSION_HASH,
+        actionKind: "force",
+        expectedBreakerRevision: revision,
+        approvalId: "approval-1",
+        reason: "Try shortening again",
+        expiresInSeconds: 240,
+      },
+    });
+
+    const waiting = await getChatContextUsage("session-1", operator);
+    expect(waiting).toMatchObject({ compaction: "requested", retryUntil: "2026-12-25T12:04:00.000Z" });
+    expect(waiting.pause).toBeUndefined();
+    // Nobody else can use it, so nobody else is told that the next message will shorten anything.
+    for (const other of [undefined, { actorId: "token:operator-2" }]) {
+      expect(await getChatContextUsage("session-1", other)).toMatchObject({ compaction: "paused" });
+    }
+    decision.allowed = false;
+    expect(await getChatContextUsage("session-1", operator)).toMatchObject({ compaction: "paused" });
+    decision.allowed = true;
+    decision.now = new Date("2026-12-25T12:04:01.000Z");
+    expect(await getChatContextUsage("session-1", operator)).toMatchObject({ compaction: "paused" });
+  });
+
+  it("names the approval that was already asked for, while it can still start the retry", async () => {
+    const { service, storage } = harness(conversation(14));
+    const { revision } = pauseShortening(storage);
+    const operator = { actorId: "auth:none", noSignIn: true } as const;
+    const asked = (overrides: Partial<ApprovalRequest> = {}, payload: Record<string, unknown> = {}) =>
+      ({
+        approvalId: "approval-1",
+        kind: "chat_compaction_breaker_recovery",
+        status: "pending",
+        expiresAt: "2026-12-25T12:04:00.000Z",
+        ...overrides,
+        payload: {
+          sessionId: "session-1",
+          dimensionHash: DIMENSION_HASH,
+          actionKind: "force",
+          expectedBreakerRevision: revision,
+          actorHash: hashActorId(operator.actorId, true),
+          ...payload,
+        },
+      }) as unknown as ApprovalRequest;
+    const decision = { allowed: true, now: new Date("2026-12-25T12:00:00.000Z"), asked: [asked()] };
+    const { getChatContextUsage } = composeContextUsageRoutes({ contextUsage: service }, recoveryOn(storage, decision));
+    const named = async (reader: Parameters<typeof getChatContextUsage>[1] = operator) =>
+      (await getChatContextUsage("session-1", reader)).pause?.approvalId;
+
+    expect(await named()).toBe("approval-1");
+    decision.asked = [asked({ status: "approved" })];
+    expect(await named()).toBe("approval-1");
+    // It is bound to whoever asked for it.
+    expect(await named({ actorId: "token:operator-2" })).toBeUndefined();
+    expect((await getChatContextUsage("session-1")).pause).not.toHaveProperty("approvalId");
+
+    for (const useless of [
+      asked({ status: "rejected" }),
+      // Too little time is left for a try.
+      asked({ expiresAt: "2026-12-25T12:00:29.000Z" }),
+      asked({ expiresAt: undefined }),
+      asked({}, { expectedBreakerRevision: revision - 1 }),
+      asked({}, { dimensionHash: "b".repeat(64) }),
+      asked({}, { actionKind: "repair" }),
+    ]) {
+      decision.asked = [useless];
+      expect(await named()).toBeUndefined();
+    }
+  });
+
+  it("lets an approval given after a reload start the retry it was asked for", async () => {
+    const { service, storage } = harness(conversation(14));
+    const { revision } = pauseShortening(storage);
+    storage.sessions.upsert({
+      sessionId: "session-1",
+      sessionKey: "chat:session-1",
+      kind: "dm",
+      channel: "chat",
+      account: "operator",
+      timestamp: "2026-12-25T12:00:00.000Z",
+    });
+    const recovery = createChatCompactionBreakerActionServiceForGateway({
+      storage: createSqliteAsyncStorage(storage),
+      normalizeWorkspaceId: (workspaceId) => workspaceId ?? "default",
+      createApproval: async (input, authority) => storage.approvals.createWithTtlDuration(input, authority!.ttlMs),
+    });
+    const { getChatContextUsage } = composeContextUsageRoutes({ contextUsage: service }, recovery);
+    const operator = { sessionId: "session-1", actorId: "auth:none", noSignIn: true } as const;
+    const request = {
+      dimensionHash: DIMENSION_HASH,
+      actionKind: "force",
+      expectedBreakerRevision: revision,
+      reason: "Try shortening again",
+      expiresInSeconds: 300,
+    } as const;
+    const { approval } = await recovery.requestApproval({ ...operator, request });
+
+    // All that a page loaded now can know of it.
+    const { pause } = await getChatContextUsage("session-1", operator);
+    expect(pause).toMatchObject({ approvalId: approval.approvalId, breakerRevision: revision });
+    storage.approvals.resolve(approval.approvalId, { decision: "approve", resolvedBy: "operator" });
+    expect((await getChatContextUsage("session-1", operator)).pause).toMatchObject({ approvalId: approval.approvalId });
+    await recovery.createAction({ ...operator, request: { ...request, approvalId: approval.approvalId } });
+    expect(await getChatContextUsage("session-1", operator)).toMatchObject({
+      compaction: "requested",
+      retryUntil: approval.expiresAt,
+    });
+  });
+
+  it("saves an approved retry as a request too, for a next message that uses other tools", async () => {
+    const { service, storage } = harness(conversation(14));
+    const { revision } = pauseShortening(storage);
+    const requests = () =>
+      storage.chatConversationSummaries.listCompactionStates("session-1", COMPACTION_REQUEST_DIMENSION_HASH);
+    const decision = { allowed: true, now: new Date("2026-12-25T12:00:00.000Z"), approval: "denied" as const };
+    const recovery = recoveryOn(storage, decision);
+    const { createAction } = composeCompactionRecoveryRoutes({ contextUsage: service }, recovery);
+    const input = {
+      sessionId: "session-1",
+      actorId: "auth:none",
+      noSignIn: true,
+      request: {
+        dimensionHash: DIMENSION_HASH,
+        actionKind: "force",
+        expectedBreakerRevision: revision,
+        approvalId: "approval-1",
+        reason: "Try shortening again",
+      },
+    } as const;
+
+    expect(await createAction(input)).toMatchObject({ status: "rejected" });
+    expect(requests()).toEqual([]);
+
+    Object.assign(decision, { approval: "approved" });
+    expect(await createAction(input)).toMatchObject({ status: "pending" });
+    const [request] = requests();
+    expect(request).toMatchObject({ armed: true, observedTurnCount: 14 });
+    expect(request!.boundaryTurnIds[0]).toBe("turn-1");
   });
 });

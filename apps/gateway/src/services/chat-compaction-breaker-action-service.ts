@@ -7,6 +7,7 @@ import type {
   ChatCompactionBreakerActionCreateRequest,
   ChatCompactionBreakerActionRecord,
   ChatCompactionBreakerRepairResponse,
+  ChatContextCompactionPause,
 } from "@goatcitadel/contracts";
 import { ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
@@ -17,6 +18,42 @@ export const CHAT_COMPACTION_BREAKER_MAX_ACTION_TTL_SECONDS = 300;
 const MAX_RECOVERY_REASON_LENGTH = 512;
 
 export const CHAT_COMPACTION_BREAKER_APPROVAL_SCHEMA_VERSION = "chat_compaction_breaker_approval.v1" as const;
+
+const NO_SIGN_IN_ACTOR_ID = "auth:none";
+
+/** The approval in the owner's words; the exact action is the payload beside them. */
+const RECOVERY_APPROVAL_WORDS = {
+  force: {
+    title: "Try shortening this conversation again?",
+    summary: "Your next message shortens the older ones first. The model then reads a summary of them.",
+    impact: "Allows one try. No message is deleted, and you still see all of them.",
+  },
+  repair: {
+    title: "Set the damaged shortening record aside?",
+    summary: "GoatCitadel's record of earlier shortening in this conversation is damaged and can't be used.",
+    impact: "The record is kept but no longer used. No message is deleted. Another approval then allows the next try.",
+  },
+} as const;
+
+/** The operator a recovery is bound to. `noSignIn` marks the single operator of a Gateway without sign-in. */
+export interface ChatCompactionRecoveryOperator {
+  actorId: string;
+  noSignIn?: true;
+}
+
+/**
+ * Credentialed operators by their own id, or exactly the `none` / `auth:none` pair that the auth plugin mints only
+ * while the Gateway's own sign-in mode is none. Either half of that pair on its own is never an operator.
+ */
+export function resolveCompactionRecoveryOperator(
+  source: string | undefined,
+  id: string | undefined,
+): ChatCompactionRecoveryOperator | undefined {
+  const actorId = id?.trim();
+  if (source === "none") return actorId === NO_SIGN_IN_ACTOR_ID ? { actorId, noSignIn: true } : undefined;
+  const credentialed = source === "token" || source === "basic" || source === "loopback";
+  return credentialed && actorId && actorId !== NO_SIGN_IN_ACTOR_ID ? { actorId } : undefined;
+}
 
 type ActionRepository = Pick<
   AsyncStorage["chatConversationSummaries"],
@@ -69,6 +106,8 @@ export interface ChatCompactionBreakerAuditPort {
 
 export interface ChatCompactionBreakerApprovalPort {
   create(input: ApprovalCreateInput, authority?: { ttlMs: number }): Promise<ApprovalRequest>;
+  /** The recovery approvals of one conversation, newest first. */
+  listForSession(sessionId: string): Promise<ApprovalRequest[]>;
 }
 
 export interface ChatCompactionBreakerActionServiceDependencies {
@@ -82,6 +121,11 @@ export interface ChatCompactionBreakerActionServiceDependencies {
   createActionId?: () => string;
 }
 
+type RecoveryOfPause = ChatCompactionRecoveryOperator & {
+  sessionId: string;
+  pause: Pick<ChatContextCompactionPause, "actionKind" | "dimensionHash" | "breakerRevision">;
+};
+
 export class ChatCompactionBreakerActionService {
   private readonly now: () => Date;
   private readonly createActionId: () => string;
@@ -91,17 +135,17 @@ export class ChatCompactionBreakerActionService {
     this.createActionId = dependencies.createActionId ?? (() => randomUUID());
   }
 
-  public async createAction(input: {
-    sessionId: string;
-    actorId: string;
-    request: ChatCompactionBreakerActionCreateRequest;
-  }): Promise<ChatCompactionBreakerActionRecord> {
-    const actorHash = hashActorId(input.actorId);
+  public async createAction(
+    input: ChatCompactionRecoveryOperator & {
+      sessionId: string;
+      request: ChatCompactionBreakerActionCreateRequest;
+    },
+  ): Promise<ChatCompactionBreakerActionRecord> {
+    const actorHash = hashActorId(input.actorId, input.noSignIn);
     await this.requireRecoveryBreakerState(input.sessionId, input.request);
     const actionId = this.createActionId();
     const createdAt = this.now().toISOString();
-    const ttlSeconds = normalizeActionTtl(input.request.expiresInSeconds);
-    const expiresAt = new Date(Date.parse(createdAt) + ttlSeconds * 1_000).toISOString();
+    const expiresAt = await this.resolveActionExpiry(input.sessionId, input.request, createdAt);
     const reason = normalizeRecoveryReason(input.request.reason);
     const binding = {
       version: 1,
@@ -212,12 +256,13 @@ export class ChatCompactionBreakerActionService {
     });
   }
 
-  public async requestApproval(input: {
-    sessionId: string;
-    actorId: string;
-    request: ChatCompactionBreakerApprovalCreateRequest;
-  }): Promise<ChatCompactionBreakerApprovalCreateResponse> {
-    const actorHash = hashActorId(input.actorId);
+  public async requestApproval(
+    input: ChatCompactionRecoveryOperator & {
+      sessionId: string;
+      request: ChatCompactionBreakerApprovalCreateRequest;
+    },
+  ): Promise<ChatCompactionBreakerApprovalCreateResponse> {
+    const actorHash = hashActorId(input.actorId, input.noSignIn);
     await this.requireRecoveryBreakerState(input.sessionId, input.request);
     const workspaceId = await this.dependencies.resolveSessionWorkspaceId(input.sessionId);
     const reason = normalizeRecoveryReason(input.request.reason);
@@ -247,11 +292,10 @@ export class ChatCompactionBreakerActionService {
         riskLevel: "danger",
         payload,
         preview: {
-          title: `${input.request.actionKind === "force" ? "Force" : "Repair"} chat compaction breaker`,
+          ...RECOVERY_APPROVAL_WORDS[input.request.actionKind],
           ...payload,
           expiresInSeconds: ttlSeconds,
-          rollbackNote:
-            "Approval only authorizes one short-lived recovery action; no breaker mutation occurs until the bound action is created and consumed.",
+          rollbackNote: "There is nothing to undo: no message is changed or deleted.",
         },
         linkage: {
           sessionId: input.sessionId,
@@ -273,30 +317,26 @@ export class ChatCompactionBreakerActionService {
     return { approval, approvalBindingHash };
   }
 
-  public async inspectAction(input: {
-    sessionId: string;
-    actionId: string;
-    actorId: string;
-  }): Promise<ChatCompactionBreakerActionRecord> {
+  public async inspectAction(
+    input: ChatCompactionRecoveryOperator & { sessionId: string; actionId: string },
+  ): Promise<ChatCompactionBreakerActionRecord> {
     const action = await this.dependencies.repository.getCompactionBreakerAction(
       input.actionId,
       this.now().toISOString(),
     );
-    assertActorBoundAction(action, input.sessionId, hashActorId(input.actorId));
+    assertActorBoundAction(action, input.sessionId, hashActorId(input.actorId, input.noSignIn));
     return action;
   }
 
-  public async repair(input: {
-    sessionId: string;
-    actionId: string;
-    actorId: string;
-  }): Promise<ChatCompactionBreakerRepairResponse> {
+  public async repair(
+    input: ChatCompactionRecoveryOperator & { sessionId: string; actionId: string },
+  ): Promise<ChatCompactionBreakerRepairResponse> {
     const action = await this.inspectAction(input);
     if (action.actionKind !== "repair" || action.status !== "pending") {
       throw new ConflictError({ code: "STATE_CONFLICT", message: "A pending repair action is required" });
     }
     const consumedAt = this.now().toISOString();
-    if (!(await this.dependencies.isUseAuthorized({ action, observedAt: consumedAt }))) {
+    if (!(await this.mayUse(action, consumedAt))) {
       throw new ConflictError({
         code: "STATE_CONFLICT",
         message: "The pending repair action is no longer authorized by current policy and approval state",
@@ -311,27 +351,80 @@ export class ChatCompactionBreakerActionService {
     });
   }
 
+  /** The approved retry that still waits for this operator's next message, if policy and the approval still allow it. */
+  public async findUsableForceAction(
+    input: ChatCompactionRecoveryOperator & { sessionId: string; dimensionHash: string },
+  ): Promise<ChatCompactionBreakerActionRecord | undefined> {
+    const observedAt = this.now().toISOString();
+    const action = await this.dependencies.repository.findPendingCompactionBreakerForceAction({
+      sessionId: input.sessionId,
+      dimensionHash: input.dimensionHash,
+      actorHash: hashActorId(input.actorId, input.noSignIn),
+      observedAt,
+    });
+    return action && (await this.mayUse(action, observedAt)) ? action : undefined;
+  }
+
+  /** How far this operator's recovery has come: a retry that waits for the next message, or an approval for one. */
+  public async findRecovery(input: RecoveryOfPause): Promise<{ retryUntil?: string; approvalId?: string }> {
+    const { pause, ...operator } = input;
+    const retry =
+      pause.actionKind === "force"
+        ? await this.findUsableForceAction({ ...operator, dimensionHash: pause.dimensionHash })
+        : undefined;
+    if (retry) return { retryUntil: retry.expiresAt };
+    const approvalId = await this.findOpenApproval(input);
+    return approvalId ? { approvalId } : {};
+  }
+
+  /** The approval that was already asked for, pending or given, if it can still start exactly this recovery. */
+  private async findOpenApproval({ pause, ...input }: RecoveryOfPause): Promise<string | undefined> {
+    const actorHash = hashActorId(input.actorId, input.noSignIn);
+    const usableUntil = this.now().getTime() + CHAT_COMPACTION_BREAKER_MIN_ACTION_TTL_SECONDS * 1_000;
+    return (await this.listApprovals(input.sessionId)).find(
+      ({ status, expiresAt, payload }) =>
+        (status === "pending" || status === "approved") &&
+        Date.parse(expiresAt ?? "") >= usableUntil &&
+        payload.actorHash === actorHash &&
+        payload.actionKind === pause.actionKind &&
+        payload.dimensionHash === pause.dimensionHash &&
+        payload.expectedBreakerRevision === pause.breakerRevision,
+    )?.approvalId;
+  }
+
   /**
    * Called by canonical Chat preparation only after capability profile and
    * compaction dimension sealing. The returned reference is server-derived;
    * no client actor hash or force boolean crosses the route boundary.
    */
-  public async resolvePendingForceAction(input: {
-    sessionId: string;
-    sealedDimensionHash: string;
-    actorId: string;
-  }): Promise<{ actionId: string; actorHash: string } | undefined> {
-    const actorHash = hashActorId(input.actorId);
-    const observedAt = this.now().toISOString();
-    const action = await this.dependencies.repository.findPendingCompactionBreakerForceAction({
-      sessionId: input.sessionId,
-      dimensionHash: input.sealedDimensionHash,
-      actorHash,
-      observedAt,
-    });
-    return action && (await this.dependencies.isUseAuthorized({ action, observedAt }))
-      ? { actionId: action.actionId, actorHash }
-      : undefined;
+  public async resolvePendingForceAction(
+    input: ChatCompactionRecoveryOperator & { sessionId: string; sealedDimensionHash: string },
+  ): Promise<{ actionId: string; actorHash: string } | undefined> {
+    const { sealedDimensionHash: dimensionHash, ...operator } = input;
+    const action = await this.findUsableForceAction({ ...operator, dimensionHash });
+    return action ? { actionId: action.actionId, actorHash: action.actorHash } : undefined;
+  }
+
+  /** A recovery ends with its approval, which may have been given a while ago. A missing or old one is refused later. */
+  private async resolveActionExpiry(
+    sessionId: string,
+    request: ChatCompactionBreakerActionCreateRequest,
+    createdAt: string,
+  ): Promise<string> {
+    const startedAt = Date.parse(createdAt);
+    const asked = startedAt + normalizeActionTtl(request.expiresInSeconds) * 1_000;
+    const approvals = await this.listApprovals(sessionId);
+    const approval = approvals.find(({ approvalId }) => approvalId === request.approvalId);
+    const approvedUntil = Date.parse(approval?.expiresAt ?? "");
+    return new Date(approvedUntil > startedAt ? Math.min(asked, approvedUntil) : asked).toISOString();
+  }
+
+  private listApprovals(sessionId: string): Promise<ApprovalRequest[]> {
+    return this.dependencies.approvals.listForSession(sessionId);
+  }
+
+  private mayUse(action: ChatCompactionBreakerActionRecord, observedAt: string): Promise<boolean> {
+    return this.dependencies.isUseAuthorized({ action, observedAt });
   }
 
   private async requireRecoveryBreakerState(
@@ -366,9 +459,15 @@ export class ChatCompactionBreakerActionService {
   }
 }
 
-export function hashActorId(actorId: string): string {
+/** What the recovery routes need of the service. */
+export type ChatCompactionRecoveryRoutes = Pick<
+  ChatCompactionBreakerActionService,
+  "requestApproval" | "createAction" | "inspectAction" | "repair"
+>;
+
+export function hashActorId(actorId: string, noSignIn = false): string {
   const normalized = actorId.trim();
-  if (!normalized || normalized === "auth:none") {
+  if (!normalized || (normalized === NO_SIGN_IN_ACTOR_ID) !== noSignIn) {
     throw new ConflictError({ code: "STATE_CONFLICT", message: "A specific authenticated operator is required" });
   }
   return `sha256:${createHash("sha256").update(normalized).digest("hex")}`;

@@ -544,8 +544,11 @@ export class ModelUsageEventRepository {
     const finishedAt = requireCanonicalIso(now, "now");
     return this.db.transaction("immediate", () => {
       const current = this.findByEventIdForUpdate(identity.eventId);
-      if (!current || current.dispatchOwnerId !== identity.dispatchOwnerId ||
-          (current.source !== "llm_service" && current.source !== "embedding_runtime"))
+      if (
+        !current ||
+        current.dispatchOwnerId !== identity.dispatchOwnerId ||
+        (current.source !== "llm_service" && current.source !== "embedding_runtime")
+      )
         throw new Error("Model usage no-dispatch evidence has no matching owner.");
       if (isModelUsageProvenNotDispatched(current)) return current;
       const changed = this.db
@@ -744,7 +747,8 @@ export class ModelUsageEventRepository {
     const limit = Math.max(1, Math.min(200, Math.floor(query.limit ?? 50)));
     const cursor = parseCursor(query.cursor);
     const params = buildListParams(query, cursor, limit + 1);
-    const where = buildWhereClause();
+    const unreconciled = query.unreconciled === true;
+    const where = buildWhereClause({ unreconciled });
     const rows = this.db
       .prepare(
         `
@@ -759,7 +763,8 @@ export class ModelUsageEventRepository {
       .all<ModelUsageEventRow>(params);
     const hasNext = rows.length > limit;
     const items = rows.slice(0, limit).map(mapRow);
-    const summary = ModelUsageEventRepository.summarizeWhere(this.db, buildWhereClause({ includeCursor: false }), {
+    const summaryWhere = buildWhereClause({ includeCursor: false, unreconciled });
+    const summary = ModelUsageEventRepository.summarizeWhere(this.db, summaryWhere, {
       workspaceId: params.workspaceId,
       sessionId: params.sessionId,
       turnId: params.turnId,
@@ -776,26 +781,45 @@ export class ModelUsageEventRepository {
 
   /** Read-only attribution through exact canonical request/dispatch references.
    * UNION prevents counting the same network attempt through multiple owners. */
-  public static summarizeRemoteWorkerAssignment(db: DatabaseClient, registryWorkspaceId: string, assignmentId: string, assignmentGeneration: number): ModelUsageSummary {
+  public static summarizeRemoteWorkerAssignment(
+    db: DatabaseClient,
+    registryWorkspaceId: string,
+    assignmentId: string,
+    assignmentGeneration: number,
+  ): ModelUsageSummary {
     const key = normalizeRemoteWorkerRuntimeReadKey({ registryWorkspaceId, assignmentId });
-    if (!Number.isSafeInteger(assignmentGeneration) || assignmentGeneration < 1) throw new TypeError("Remote worker assignment generation is invalid.");
-    return ModelUsageEventRepository.summarizeWhere(db, ModelUsageEventRepository.remoteWorkerAssignmentPredicate(), { ...key, assignmentGeneration });
+    if (!Number.isSafeInteger(assignmentGeneration) || assignmentGeneration < 1)
+      throw new TypeError("Remote worker assignment generation is invalid.");
+    return ModelUsageEventRepository.summarizeWhere(db, ModelUsageEventRepository.remoteWorkerAssignmentPredicate(), {
+      ...key,
+      assignmentGeneration,
+    });
   }
 
   /** Internal parent read across every inference sequence and governed tool.
    * Include unresolved attempts so completion cannot hide uncertain spending. */
-  public listRemoteWorkerAssignment(registryWorkspaceId: string, assignmentId: string, assignmentGeneration: number): ModelUsageEventRecord[] {
+  public listRemoteWorkerAssignment(
+    registryWorkspaceId: string,
+    assignmentId: string,
+    assignmentGeneration: number,
+  ): ModelUsageEventRecord[] {
     const key = normalizeRemoteWorkerRuntimeReadKey({ registryWorkspaceId, assignmentId });
-    if (!Number.isSafeInteger(assignmentGeneration) || assignmentGeneration < 1) throw new TypeError("Remote worker assignment generation is invalid.");
-    const rows = this.db.prepare(`SELECT ${SELECT_COLUMNS} FROM model_usage_events
+    if (!Number.isSafeInteger(assignmentGeneration) || assignmentGeneration < 1)
+      throw new TypeError("Remote worker assignment generation is invalid.");
+    const rows = this.db
+      .prepare(
+        `SELECT ${SELECT_COLUMNS} FROM model_usage_events
       WHERE ${ModelUsageEventRepository.remoteWorkerAssignmentPredicate()}
-      ORDER BY started_at, event_id LIMIT 4097`).all<ModelUsageEventRow>({ ...key, assignmentGeneration });
+      ORDER BY started_at, event_id LIMIT 4097`,
+      )
+      .all<ModelUsageEventRow>({ ...key, assignmentGeneration });
     if (rows.length > 4096) throw new Error("Remote worker assignment usage exceeds the bounded parent read.");
     return rows.map(mapRow);
   }
 
   private static remoteWorkerAssignmentPredicate(): string {
-    const scope = "i.registry_workspace_id = @registryWorkspaceId AND i.assignment_id = @assignmentId AND i.assignment_generation = @assignmentGeneration";
+    const scope =
+      "i.registry_workspace_id = @registryWorkspaceId AND i.assignment_id = @assignmentId AND i.assignment_generation = @assignmentGeneration";
     return `event_id IN (
       SELECT u.event_id FROM remote_worker_inference_requests i
         JOIN model_usage_events u ON u.operation_id = i.operation_id AND u.dispatch_generation = i.dispatch_generation
@@ -1349,7 +1373,7 @@ function buildListParams(
   };
 }
 
-function buildWhereClause(options: { includeCursor?: boolean } = {}): string {
+function buildWhereClause(options: { includeCursor?: boolean; unreconciled?: boolean } = {}): string {
   const base = `
     (CAST(@workspaceId AS TEXT) IS NULL OR workspace_id = @workspaceId)
     AND (CAST(@sessionId AS TEXT) IS NULL OR session_id = @sessionId)
@@ -1360,6 +1384,7 @@ function buildWhereClause(options: { includeCursor?: boolean } = {}): string {
     AND (CAST(@from AS TEXT) IS NULL OR started_at >= @from)
     AND (CAST(@to AS TEXT) IS NULL OR started_at <= @to)
     AND (CAST(@availability AS TEXT) IS NULL OR availability = @availability)
+    ${options.unreconciled ? "AND transport_status = 'dispatch_unknown' AND dispatch_reconciled_at IS NULL" : ""}
   `;
   if (options.includeCursor === false) {
     return base;
