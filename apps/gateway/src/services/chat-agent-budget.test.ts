@@ -342,6 +342,17 @@ describe("chat-agent-budget", () => {
     }
   });
 
+  it("keeps the limits a reply started with when the setting changes while it runs", () => {
+    const replyLimits = { maxMinutes: 45, maxToolCalls: 5 };
+    const base = { mode: "chat", webMode: "auto", thinkingLevel: "standard", replyLimits } as const;
+    const chat = resolveChatExecutionBudget(base);
+    const coding = resolveChatExecutionBudget({ ...base, executionProfile: "sustained_local_coding" });
+    // An approved Settings change updates the running configuration in place.
+    Object.assign(replyLimits, { maxMinutes: null, maxToolCalls: null });
+    expect(chat.extension).toEqual({ maxMinutes: 45, maxToolCalls: 5 });
+    expect(coding.extension).toEqual({ maxMinutes: 45, maxToolCalls: 5 });
+  });
+
   it("gives coding on a local model the user's limits and keeps its windows as they are", () => {
     const coding = {
       mode: "chat",

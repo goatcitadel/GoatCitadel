@@ -5,11 +5,14 @@ import { composerSendBlock } from "./composer-send-block";
 /** The follow-up Continue sends. It is an ordinary user message, so the usual governance applies. */
 export const CONTINUE_MESSAGE = "Continue from where you stopped.";
 
+const CONTINUE_ENDING = `\n\n${CONTINUE_MESSAGE}`;
+
 /** The Gateway knows a coding run on a local model by the words of its request, so the follow-up repeats them. */
-export const continueMessage = ({ trace, userMessage }: ChatThreadTurnRecord): string =>
-  trace.routing?.codingRun
-    ? `${userMessage.content.replace(`\n\n${CONTINUE_MESSAGE}`, "")}\n\n${CONTINUE_MESSAGE}`
-    : CONTINUE_MESSAGE;
+export const continueMessage = ({ trace, userMessage }: ChatThreadTurnRecord): string => {
+  if (!trace.routing?.codingRun) return CONTINUE_MESSAGE;
+  const request = userMessage.content;
+  return request.endsWith(CONTINUE_ENDING) ? request : `${request}${CONTINUE_ENDING}`;
+};
 
 export type ContinueProps = Pick<
   MissionThreadedActiveSessionSurfaceProps,

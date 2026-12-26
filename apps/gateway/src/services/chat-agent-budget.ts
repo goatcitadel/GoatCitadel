@@ -403,8 +403,10 @@ function applyWorkingTurnExtension(
   budget: ChatExecutionBudget,
   input: ResolveChatExecutionBudgetInput,
 ): ChatExecutionBudget {
+  // A copy, because an approved Settings change updates the running configuration in place.
+  const extension: ChatReplyLimits = { ...input.replyLimits };
   // It goes on window after window wherever it runs, so the user's limits always hold.
-  if (budget.profile === "sustained_local_coding") return { ...budget, extension: input.replyLimits ?? {} };
+  if (budget.profile === "sustained_local_coding") return { ...budget, extension };
   if (
     input.singleWindow ||
     input.webMode === "quick" ||
@@ -419,7 +421,7 @@ function applyWorkingTurnExtension(
   return {
     ...budget,
     loopLimitBehavior: "checkpoint_continue",
-    extension: input.replyLimits ?? {},
+    extension,
     // A constrained local model keeps its small output limit; its context window is small too.
     ...(shouldUseConstrainedLocalAgentProfile(input.providerId, input.model)
       ? {}

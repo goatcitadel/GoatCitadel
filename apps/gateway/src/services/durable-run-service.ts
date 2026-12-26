@@ -5267,7 +5267,11 @@ export class DurableRunService {
           timeoutMs,
           run.runId,
           controller,
-          createChatTurnActivityCheck(run, (turnId) => this.ctx.storage.chatStreamEvents.getLatestSequence(turnId)),
+          createChatTurnActivityCheck(
+            run,
+            (turnId) => this.ctx.storage.chatStreamEvents.getLatestSequence(turnId),
+            (error, failedReads) => this.reportUnreadTurnActivity(run.runId, error, failedReads),
+          ),
         ),
       );
     } catch (error) {
@@ -5467,6 +5471,17 @@ export class DurableRunService {
     return (
       gateDecision.decision === "pause" || gateDecision.decision === "throttle" || gateDecision.decision === "stop"
     );
+  }
+
+  private reportUnreadTurnActivity(runId: string, error: unknown, failedReads: number): void {
+    try {
+      this.resolveLogger().warn(
+        { runId, failedReads, error: boundedRecoveryError(error) },
+        "chat turn activity could not be read",
+      );
+    } catch {
+      // Ignored on purpose: a hung turn still has to end when the log cannot be written.
+    }
   }
 
   private executeWithTimeout<T>(
