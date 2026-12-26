@@ -11,7 +11,10 @@ import {
 } from "@goatcitadel/mission-control-shared/api/cron";
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/settings";
 import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
+import { prepareReadyDialogFixture } from "../../../test/ready-dialog-fixture";
 import { SchedulerReviewQueue } from "./SchedulerReviewQueue";
+
+prepareReadyDialogFixture();
 
 const preferences = vi.hoisted(() => ({ showTechnicalDetails: false }));
 vi.mock("@goatcitadel/mission-control-shared/api/cron", () => ({
@@ -426,11 +429,67 @@ describe("retrying and dismissing", () => {
     const held = rowOf("Weekly backup")!.textContent;
     expect(held).toContain("Outcome unknown");
     expect(held).toContain("It isn't known whether this run finished.");
-    expect(held).toContain(
-      "The schedule is on hold until you retry or dismiss this. A retry starts over, so anything the run already did can happen twice.",
-    );
+    expect(held).toContain("The schedule is on hold until you retry or dismiss this.");
     expect(held).not.toContain("restart_after_inline_admission");
     expect(button("Retry Weekly backup")).toBeDefined();
+  });
+
+  describe("a run whose outcome isn't known", () => {
+    const backup = queued("backup", 1, { summary: { trigger: "run_unconfirmed" }, holdsSchedule: true });
+    const dialog = () => document.querySelector('[role="dialog"]');
+    const choose = async (name: string) => {
+      const target = [...dialog()!.querySelectorAll("button")].find((entry) => entry.textContent === name)!;
+      await act(async () => target.click());
+    };
+
+    it("is repeated only after a question that names the schedule and the risk", async () => {
+      await renderItems(queued("digest", 4), backup);
+      let finish!: () => void;
+      vi.mocked(retryCronReviewQueueItem).mockImplementation(async () => {
+        await new Promise<void>((resolve) => (finish = resolve));
+        return { ...backup, status: "resolved" };
+      });
+
+      await press("Retry Weekly backup");
+      expect(dialog()?.textContent).toContain("Run Weekly backup again?");
+      expect(dialog()!.textContent).toContain(
+        "It isn't known whether the earlier run finished. Running it again starts over, so anything it already did, such as sending a message, can happen twice.",
+      );
+      await choose("Cancel");
+      expect(dialog()).toBeNull();
+      expect(retryCronReviewQueueItem).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(document.activeElement).toBe(button("Retry Weekly backup")));
+
+      await press("Retry Weekly backup");
+      await choose("Run it again");
+      expect(retryCronReviewQueueItem).toHaveBeenCalledExactlyOnceWith("item-backup");
+      expect(dialog()).toBeNull();
+      await vi.waitFor(() => expect(document.activeElement).toBe(button("Retrying…")));
+      await act(async () => finish());
+    });
+
+    it.each([
+      ["its schedule is no longer on hold", { summary: { trigger: "run_unconfirmed" } }],
+      ["it is a retry's", { lastRetry: retryOf(backup, { settledAt: at(31), outcome: "unconfirmed" }) }],
+    ] as const)("still brings up the question when %s", async (_case, overrides) => {
+      await renderItems(queued("backup", 1, overrides));
+      await press("Retry Weekly backup");
+      expect(dialog()?.textContent).toContain("Run Weekly backup again?");
+      expect(retryCronReviewQueueItem).not.toHaveBeenCalled();
+    });
+
+    it("is never repeated once the queue says it can't be, and the keyboard stays in the list", async () => {
+      const { save } = await renderItems(queued("digest", 4), backup);
+      await press("Retry Weekly backup");
+      expect(dialog()).not.toBeNull();
+
+      // Someone else dismissed it meanwhile.
+      save({ ...backup, holdsSchedule: undefined, status: "ignored", dismissedAt: at(40), updatedAt: at(40) });
+      await act(async () => client.refetchQueries());
+      await vi.waitFor(() => expect(dialog()).toBeNull());
+      expect(retryCronReviewQueueItem).not.toHaveBeenCalled();
+      await vi.waitFor(() => expect(document.activeElement).toBe(rowOf("Nightly digest")));
+    });
   });
 
   it("shows why the Gateway refused, and what the queue says now", async () => {
@@ -452,6 +511,23 @@ describe("retrying and dismissing", () => {
     expect(rowOf("Nightly digest")!.textContent!.split("This schedule is paused.")).toHaveLength(2);
     // The button it was on is gone, so the keyboard keeps its place on the item.
     await vi.waitFor(() => expect(document.activeElement).toBe(rowOf("Nightly digest")));
+  });
+
+  it("does not ask for another try when the schedule may have run", async () => {
+    await renderItems(queued("digest", 4));
+    const reason = "The retry was started, but its result couldn't be read. Check this item before you retry it again.";
+    vi.mocked(retryCronReviewQueueItem).mockRejectedValueOnce(
+      new ApiRequestError("API error 503", {
+        kind: "http",
+        method: "POST",
+        path: "/api/v1/cron/review-queue/item-digest/retry",
+        status: 503,
+        body: { code: "EXTERNAL_SERVICE_FAILED", error: reason, details: { mutationCommitted: true } },
+      }),
+    );
+    await press("Retry Nightly digest");
+    await vi.waitFor(() => expect(announced()).toEqual([`Nightly digest: ${reason}`]));
+    expect(rowOf("Nightly digest")!.textContent).toContain(reason);
   });
 
   it("reads in the queue what happened when no answer came", async () => {

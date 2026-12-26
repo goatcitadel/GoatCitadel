@@ -56,6 +56,14 @@ class FakeDb {
     this.review.set(item.itemId, item);
     return item;
   }
+
+  public addOrRefresh(item: CronReviewItem): CronReviewItem {
+    return this.add(item);
+  }
+
+  public knowsEnd({ runId }: { runId: string }): boolean {
+    return this.list(Infinity).some((item) => item.runId === runId);
+  }
 }
 
 class FakeCronJobs {

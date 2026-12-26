@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "node:test";
-import { ValidationError, type HookActionConfig } from "@goatcitadel/contracts";
+import { ConflictError, ValidationError, type HookActionConfig } from "@goatcitadel/contracts";
 import { WorkspaceHookRepository } from "./workspace-hook-repo.js";
 import { createDatabase } from "./sqlite.js";
 import { TempSqliteFiles } from "./temp-sqlite.test-support.js";
@@ -176,6 +176,56 @@ describe("WorkspaceHookRepository", () => {
     assert.equal(repo.delete("workspace-1", "missing-hook"), false);
     assert.equal(repo.delete("workspace-1", updated.hookId), true);
     assert.throws(() => repo.update("workspace-1", updated.hookId, { label: "gone" }), /Unknown hook/);
+  });
+
+  it("changes an action only while the hook still has the one it was based on", () => {
+    const { repo } = createRepoWithDb();
+    const read = repo.create({
+      workspaceId: "workspace-1",
+      label: "Notify",
+      trigger: "tool.call.after",
+      mode: "observe",
+      action: webhook("https://example.test/first", "first"),
+    });
+    const save = (action: HookActionConfig, readAction?: HookActionConfig) =>
+      repo.update("workspace-1", read.hookId, { label: "Renamed", action }, undefined, readAction);
+
+    // Another edit of the same hook that leaves its action alone doesn't get in the way.
+    repo.update("workspace-1", read.hookId, { enabled: false });
+    const replaced = save(webhook("https://example.test/first", "second"), read.action);
+    assert.deepEqual(replaced.action, webhook("https://example.test/first", "second"));
+    assert.equal(replaced.enabled, false);
+
+    // This one still carries the first secret, which would come back with it.
+    assert.throws(
+      () => save(webhook("https://example.test/moved", "first"), read.action),
+      (error: unknown) => error instanceof ConflictError && /changed while you were editing/.test(error.message),
+    );
+    assert.deepEqual(repo.get("workspace-1", read.hookId), replaced);
+    assert.deepEqual(
+      save(webhook("https://example.test/moved", "third"), replaced.action).action,
+      webhook("https://example.test/moved", "third"),
+    );
+  });
+
+  it("writes the stored action only when an edit changes it", () => {
+    const { repo, db } = createRepoWithDb();
+    const { hookId } = repo.create({
+      workspaceId: "workspace-1",
+      label: "Notify",
+      trigger: "tool.call.after",
+      mode: "observe",
+      action: webhook("https://example.test/first", "first"),
+    });
+    // How an older version stored it: without the scope. A switch must not write back what it read before.
+    const older = JSON.stringify(webhook("https://example.test/first", "first"));
+    db.prepare("UPDATE workspace_hooks SET action_json = ? WHERE hook_id = ?").run(older, hookId);
+    const stored = () => db.prepare("SELECT action_json FROM workspace_hooks WHERE hook_id = ?").get(hookId);
+
+    assert.equal(repo.update("workspace-1", hookId, { enabled: false }).enabled, false);
+    assert.deepEqual({ ...(stored() as object) }, { action_json: older });
+    assert.equal(repo.update("workspace-1", hookId, { dataScope: "content" }).dataScope, "content");
+    assert.notDeepEqual({ ...(stored() as object) }, { action_json: older });
   });
 
   it("rejects malformed action JSON from persisted rows", () => {
