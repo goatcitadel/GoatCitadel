@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import {
   ConflictError,
   PolicyViolationError,
+  ServiceUnavailableError,
   isCronRunTerminalStatus,
   redactSecretText,
   type CronJobRecord,
   type CronReviewItem,
+  type CronReviewRetry,
   type CronReviewRetryOutcome,
   type CronRunDiff,
   type CronRunRecord,
@@ -28,6 +30,17 @@ const REPORTS_ITSELF: ReadonlySet<CronJobRecord["action"]> = new Set(["watchdog"
 type CronReviewFinding = Pick<CronReviewItem, "severity" | "summary" | "diff">;
 export type CronReviewEntry = CronReviewFinding & Pick<CronReviewItem, "jobId" | "runId" | "status">;
 
+/** The schedule may have run, so the request that asked for it must not be repeated. */
+class CronRetryResultUnreadableError extends ServiceUnavailableError {
+  readonly mutationCommitted = true;
+  constructor(cause: unknown) {
+    super("The retry was started, but its result couldn't be read. Check this item before you retry it again.", {
+      mutationCommitted: true,
+    });
+    this.cause = cause;
+  }
+}
+
 interface CronReviewQueueDeps extends Pick<
   CronAutomationServiceDeps,
   "isFeatureEnabled" | "publishRealtime" | "requireFeatureEnabled"
@@ -43,21 +56,21 @@ interface CronReviewQueueDeps extends Pick<
 export class CronReviewQueue {
   /** Runs being started for a retry in this process. A claimed item whose run is in neither here nor storage is stale. */
   private readonly starting = new Set<string>();
+  /** Each schedule's last run, once the queue is known to have dealt with its end. */
+  private readonly followedUp = new Map<string, string>();
 
   public constructor(private readonly deps: CronReviewQueueDeps) {}
 
   public async list(limit: number): Promise<CronReviewItem[]> {
-    const { requireFeatureEnabled, storage } = this.deps;
-    await requireFeatureEnabled(FLAG);
-    const items = await storage.cronReviews.list(Math.max(1, Math.min(1_000, Math.floor(limit))));
-    const jobs = new Map((await storage.cronJobs.list()).map((job) => [job.jobId, job]));
+    const { cronJobs, cronReviews } = await this.storageWhenOn();
+    const items = await cronReviews.list(Math.max(1, Math.min(1_000, Math.floor(limit))));
+    const jobs = new Map((await cronJobs.list()).map((job) => [job.jobId, job]));
     return await Promise.all(items.map((item) => this.present(item, jobs.get(item.jobId))));
   }
 
   public async getRunDiff(runId: string): Promise<CronRunDiff> {
-    const { requireFeatureEnabled, storage } = this.deps;
-    await requireFeatureEnabled(FLAG);
-    const diff = await storage.cronReviews.getRunDiff(runId);
+    const { cronReviews } = await this.storageWhenOn();
+    const diff = await cronReviews.getRunDiff(runId);
     if (!diff) throw new Error(`Cron run diff not found for run ${runId}`);
     return diff;
   }
@@ -82,25 +95,27 @@ export class CronReviewQueue {
       });
       if (!claimed) return await this.refuseChanged(itemId);
       await this.announce("cron_review_item_retried", claimed);
-      await this.releaseHold(item, "Retried from the review queue.", actorId);
       let refusal: unknown;
       try {
+        await this.releaseHold(item, "Retried from the review queue.", actorId);
         await this.deps.runNow(item.jobId, { runId, reason: "review_retry", ignoreBackoff: true });
       } catch (error) {
         refusal = error;
       }
-      const run = await cronRuns.get(runId);
-      if (!run) {
-        await cronReviews.replace(claimed, item);
-        // Where the schedule belongs is checked before a run is saved. It says nothing about who asked for the retry.
-        if (refusal instanceof PolicyViolationError) throw new ConflictError({ message: NO_SCOPE });
-        throw refusal ?? new ConflictError({ message: BUSY });
+      try {
+        const run = await cronRuns.get(runId);
+        // Its turn was refused. The run may still be tried again after a restart, and `runEnded` then has the last word.
+        if (run && refusal && !isCronRunTerminalStatus(run.status)) {
+          await this.settle(claimed, { outcome: "failed", message: describeError(refusal) });
+        }
+        if (run) return await this.read(itemId);
+      } catch (error) {
+        throw new CronRetryResultUnreadableError(error);
       }
-      // Its turn was refused. The run may still be tried again after a restart, and `runEnded` then has the last word.
-      if (refusal && !isCronRunTerminalStatus(run.status)) {
-        await this.settle(claimed, { outcome: "failed", message: describeError(refusal) });
-      }
-      return await this.read(itemId);
+      await cronReviews.replace(claimed, item);
+      // Where the schedule belongs is checked before a run is saved. It says nothing about who asked for the retry.
+      if (refusal instanceof PolicyViolationError) throw new ConflictError({ message: NO_SCOPE });
+      throw refusal ?? new ConflictError({ message: BUSY });
     } finally {
       this.starting.delete(runId);
     }
@@ -131,84 +146,110 @@ export class CronReviewQueue {
     await this.save({ ...entry, runId: job?.activeRunId ?? entry.runId });
   }
 
-  /**
-   * A finding joins the retry that caused it, or refreshes the open item of its kind: a schedule that keeps failing is
-   * one thing to look at, not one per run.
-   */
   private async save({ jobId, runId, status, severity, summary, diff }: CronReviewEntry): Promise<void> {
     const { cronReviews } = this.deps.storage;
-    const unsettled = (await cronReviews.listUnsettled()).filter((item) => item.jobId === jobId);
-    const retried = unsettled.find((item) => item.status === "retrying" && item.runId === runId);
     const now = new Date().toISOString();
-    if (status === "open") {
-      if (retried) return await this.settle(retried, { outcome: "flagged", finding: { severity, summary, diff } });
-      const same = unsettled.find((item) => item.status === "open" && item.diff?.type === diff?.type);
-      const refreshed =
-        same && (await cronReviews.replace(same, { ...same, runId, severity, summary, diff, updatedAt: now }));
-      if (refreshed) return await this.announce("cron_review_item_opened", refreshed);
-    } else if (retried) {
-      // Nothing found. The item is resolved when its run is saved as completed.
+    const finding = { severity, summary, diff };
+    const retried = (await cronReviews.listUnsettled()).find(
+      (item) => item.jobId === jobId && item.status === "retrying" && item.runId === runId,
+    );
+    if (retried) {
+      // The run goes on and may still fail, so only its saved end settles the item.
+      if (status !== "open") return;
+      const lastRetry = { ...(await this.retryOf(retried)), outcome: "flagged" as const };
+      await cronReviews.replace(retried, { ...retried, ...finding, lastRetry, updatedAt: now });
       return;
     }
-    const added = await cronReviews.add({
-      itemId: randomUUID(),
-      jobId,
-      runId,
-      severity,
-      status,
-      summary,
-      diff,
-      createdAt: now,
-      updatedAt: now,
-      ...(status === "resolved" ? { resolvedAt: now } : {}),
-    });
-    if (status === "open") await this.announce("cron_review_item_opened", added);
-  }
-
-  /** Called once a run's end is saved. Trouble here never changes how that run ended: `catchUp` finishes a retry. */
-  public async runEnded(run: CronRunRecord, summary: Record<string, unknown> = {}): Promise<void> {
-    const { isFeatureEnabled, storage } = this.deps;
-    try {
-      if (!(await isFeatureEnabled(FLAG))) return;
-      const { jobId, runId } = run;
-      const known = (await storage.cronReviews.listUnsettled()).find(
-        (item) => item.jobId === jobId && item.runId === runId,
-      );
-      const refusedRetry = known?.lastRetry?.runId === runId && known.lastRetry.outcome === "failed";
-      if (known?.status === "retrying" || (known && refusedRetry)) return await this.settle(known, endOf(run));
-      if (known) return;
-      const finding = findingOf(run);
-      if (finding) return await this.save({ jobId, runId, status: "open", ...finding });
-      if (run.status !== "completed") return;
-      if (REPORTS_ITSELF.has(run.action) && run.outcome?.result !== "skipped") return;
-      const type = summary.trigger === "force_run" ? "manual_run" : summary.trigger;
-      await this.save({ jobId, runId, severity: "low", status: "resolved", summary, diff: { type, changed: false } });
-    } catch (error) {
-      log.error("could not update the schedule review queue", { runId: run.runId, error: describeError(error) });
+    const item = { itemId: randomUUID(), jobId, runId, status, ...finding, createdAt: now, updatedAt: now };
+    if (status === "resolved") {
+      await cronReviews.add({ ...item, resolvedAt: now });
+      return;
     }
+    // A schedule that keeps failing is one thing to look at, not one per run.
+    await this.announce("cron_review_item_opened", await cronReviews.addOrRefresh(item));
   }
 
-  /** Follows up what nobody was there for: retries whose run ended or never began, and runs nobody can confirm. */
+  /** Called once a run's end is saved. Trouble here never changes how that run ended: `catchUp` follows it up. */
+  public async runEnded(run: CronRunRecord, summary: Record<string, unknown> = {}): Promise<void> {
+    await this.attempt("could not update the schedule review queue", { runId: run.runId }, async () => {
+      if (await this.deps.isFeatureEnabled(FLAG)) await this.saveEnd(run, summary);
+    });
+  }
+
+  private async saveEnd(run: CronRunRecord, summary: Record<string, unknown> = {}): Promise<void> {
+    const { jobId, runId } = run;
+    const unsettled = (await this.deps.storage.cronReviews.listUnsettled()).filter((item) => item.jobId === jobId);
+    const retried = unsettled.find((item) => awaits(item, runId));
+    if (retried) return await this.settle(retried, endOf(run));
+    const finding = findingOf(run);
+    // The item a run retried tells how it ended. What a run reported itself doesn't say that it then failed.
+    const listed = unsettled.some(
+      (item) =>
+        item.lastRetry?.runId === runId ||
+        (item.runId === runId && (!finding || item.diff?.type === finding.diff?.type)),
+    );
+    if (listed) return;
+    if (finding) return await this.save({ jobId, runId, status: "open", ...finding });
+    if (run.status !== "completed") return;
+    if (REPORTS_ITSELF.has(run.action) && run.outcome?.result !== "skipped") return;
+    const type = summary.trigger === "force_run" ? "manual_run" : summary.trigger;
+    await this.save({ jobId, runId, severity: "low", status: "resolved", summary, diff: { type, changed: false } });
+  }
+
+  /** Follows up what the queue missed, because GoatCitadel stopped just then or storage had trouble. */
   public async catchUp(): Promise<void> {
     const { isFeatureEnabled, storage } = this.deps;
-    try {
+    const problem = "could not follow up the schedule review queue";
+    await this.attempt(problem, {}, async () => {
       if (!(await isFeatureEnabled(FLAG))) return;
       const jobs = await storage.cronJobs.list();
       for (const item of await storage.cronReviews.listUnsettled()) {
         if (item.status !== "retrying" || this.starting.has(item.runId)) continue;
-        const run = await storage.cronRuns.get(item.runId);
-        if (!run) await this.settle(item, { outcome: "not_started" });
-        else if (isCronRunTerminalStatus(run.status)) await this.settle(item, endOf(run));
-        // A deleted schedule's run is never saved as ended.
-        else if (!jobs.some((job) => job.jobId === item.jobId)) await this.settle(item, { outcome: "unconfirmed" });
+        const deleted = !jobs.some((job) => job.jobId === item.jobId);
+        await this.attempt(problem, { itemId: item.itemId }, () => this.followUpRetry(item, deleted));
       }
-      for (const job of jobs) {
-        const run = job.activeRunId ? await storage.cronRuns.get(job.activeRunId) : undefined;
-        if (run && isUnconfirmed(run)) await this.runEnded(run);
-      }
-    } catch (error) {
-      log.error("could not follow up the schedule review queue", { error: describeError(error) });
+      for (const job of jobs) await this.attempt(problem, { jobId: job.jobId }, () => this.followUpSchedule(job));
+    });
+  }
+
+  private async followUpRetry(item: CronReviewItem, deleted: boolean): Promise<void> {
+    const run = await this.deps.storage.cronRuns.get(item.runId);
+    if (!run) await this.settle(item, { outcome: "not_started" });
+    else if (isCronRunTerminalStatus(run.status)) await this.settle(item, endOf(run));
+    // A deleted schedule's run is never saved as ended.
+    else if (deleted) await this.settle(item, { outcome: "unconfirmed" });
+  }
+
+  /** A run that nobody can confirm holds its schedule, so it stays listed. Otherwise the last run counts, once. */
+  private async followUpSchedule({ jobId, enabled, activeRunId, lastRunId }: CronJobRecord): Promise<void> {
+    const { cronReviews, cronRuns } = this.deps.storage;
+    const active = activeRunId ? await cronRuns.get(activeRunId) : undefined;
+    if (active && isUnconfirmed(active)) return await this.saveEnd(active);
+    // Whoever pauses a schedule knows about it.
+    if (!enabled || !lastRunId || this.followedUp.get(jobId) === lastRunId) return;
+    const last = await cronRuns.get(lastRunId);
+    if (last && !isCronRunTerminalStatus(last.status)) return;
+    if (last && findingOf(last)) {
+      const { runId, settledAt = last.updatedAt } = last;
+      if (!(await cronReviews.knowsEnd({ jobId, runId, settledAt }))) await this.saveEnd(last);
     }
+    this.followedUp.set(jobId, lastRunId);
+  }
+
+  /** Trouble with the queue must not reach the scheduler, or the next schedule. */
+  private async attempt(problem: string, about: Record<string, string>, work: () => Promise<void>): Promise<void> {
+    try {
+      await work();
+    } catch (error) {
+      log.error(problem, { ...about, error: describeError(error) });
+    }
+  }
+
+  /** Older versions marked an item as retrying and saved only the link between its runs. */
+  private async retryOf({ runId, lastRetry, updatedAt }: CronReviewItem): Promise<CronReviewRetry> {
+    if (lastRetry) return lastRetry;
+    const link = await this.deps.storage.cronReviews.getRunDiff(runId);
+    return { runId, previousRunId: link?.previousRunId ?? runId, startedAt: updatedAt };
   }
 
   /** Ends a retry. Only a completed one resolves the item. */
@@ -216,22 +257,18 @@ export class CronReviewQueue {
     item: CronReviewItem,
     end: { outcome: CronReviewRetryOutcome; message?: string; finding?: CronReviewFinding },
   ): Promise<void> {
-    const { cronReviews } = this.deps.storage;
-    // Older versions marked an item as retrying and saved only the link between its runs.
-    const retry = item.lastRetry ?? {
-      runId: item.runId,
-      previousRunId: (await cronReviews.getRunDiff(item.runId))?.previousRunId ?? item.runId,
-      startedAt: item.updatedAt,
-    };
+    const retry = await this.retryOf(item);
     const now = new Date().toISOString();
-    const { outcome, message, finding } = end;
+    const { message, finding } = end;
+    // The run finished, but had reported something on its way.
+    const outcome = end.outcome === "completed" && retry.outcome === "flagged" ? "flagged" : end.outcome;
     const started = outcome !== "not_started";
-    const settled = await cronReviews.replace(
+    const settled = await this.deps.storage.cronReviews.replace(
       item,
       {
         ...item,
         ...finding,
-        runId: started ? item.runId : retry.previousRunId,
+        runId: started ? retry.runId : retry.previousRunId,
         status: outcome === "completed" ? "resolved" : "open",
         lastRetry: { ...retry, settledAt: now, outcome, message },
         updatedAt: now,
@@ -254,10 +291,15 @@ export class CronReviewQueue {
     );
   }
 
-  private async requireOpen(itemId: string, orStatus?: CronReviewItem["status"]): Promise<CronReviewItem> {
+  private async storageWhenOn(): Promise<CronReviewQueueDeps["storage"]> {
     const { requireFeatureEnabled, storage } = this.deps;
     await requireFeatureEnabled(FLAG);
-    const item = await storage.cronReviews.get(itemId);
+    return storage;
+  }
+
+  private async requireOpen(itemId: string, orStatus?: CronReviewItem["status"]): Promise<CronReviewItem> {
+    const { cronReviews } = await this.storageWhenOn();
+    const item = await cronReviews.get(itemId);
     if (!item) throw new Error(`Cron review item not found: ${itemId}`);
     if (item.status !== "open" && item.status !== orStatus) {
       throw new ConflictError({ message: item.status === "retrying" ? RETRYING : SETTLED });
@@ -283,10 +325,12 @@ export class CronReviewQueue {
     if (item.status === "retrying" && item.lastRetry) {
       const run = await cronRuns.get(item.runId);
       const childDurableRunId = run?.childDurableRunId;
+      // What its work has reported so far isn't how the run ended.
+      const { outcome: _reported, ...lastRetry } = item.lastRetry;
       return {
         ...item,
         lastRetry: {
-          ...item.lastRetry,
+          ...lastRetry,
           ...(childDurableRunId ? { childDurableRunId } : {}),
           ...(run?.status === "waiting" ? { waiting: true } : {}),
         },
@@ -299,10 +343,20 @@ export class CronReviewQueue {
     return { ...item, ...(holdsSchedule ? { holdsSchedule } : {}), ...(retryBlocked ? { retryBlocked } : {}) };
   }
 
+  /** The change is saved by now. An event that can't be sent doesn't undo it. */
   private async announce(type: string, item: CronReviewItem): Promise<void> {
     const { itemId, jobId, runId, status } = item;
-    await this.deps.publishRealtime("system", "cron", { type, itemId, jobId, runId, status });
+    await this.attempt("could not announce a change in the schedule review queue", { type, itemId }, async () => {
+      await this.deps.publishRealtime("system", "cron", { type, itemId, jobId, runId, status });
+    });
   }
+}
+
+/** Whether an item's retry still needs this run's end: it goes on, or was called off before the run got its turn. */
+function awaits({ status, runId, lastRetry }: CronReviewItem, endedRunId: string): boolean {
+  if (status === "retrying") return runId === endedRunId;
+  const calledOff = lastRetry?.outcome === "failed" || lastRetry?.outcome === "not_started";
+  return calledOff && lastRetry.runId === endedRunId;
 }
 
 function whyNotNow(job: CronJobRecord | undefined, active: CronRunRecord | undefined): string | undefined {
