@@ -86,9 +86,9 @@ export function scoreComparison(run: ModelComparisonRun) {
   const judgments = ready.flatMap((testId) => latest.get(testId) ?? []);
   const models = run.candidates
     .map((candidate) => {
-      const results = run.results.filter(
-        (result) => result.candidateId === candidate.candidateId && ready.includes(result.testId),
-      );
+      const results = run.results.filter((result) => result.candidateId === candidate.candidateId);
+      // The time is compared on the prompts that were judged. The cost is for everything the model was asked.
+      const compared = results.filter((result) => ready.includes(result.testId) && isAnswered(result));
       const ratings = judgments.flatMap(
         ({ scores }) => scores.find((score) => score.candidateId === candidate.candidateId)?.quality ?? [],
       );
@@ -96,7 +96,7 @@ export function scoreComparison(run: ModelComparisonRun) {
         candidate,
         best: judgments.filter((judgment) => judgment.winnerCandidateId === candidate.candidateId).length,
         quality: average(ratings),
-        latencyMs: average(results.filter(isAnswered).flatMap((result) => result.latencyMs ?? [])),
+        latencyMs: average(compared.flatMap((result) => result.latencyMs ?? [])),
         costUsd: totalIfKnown(results.map((result) => result.costUsd)),
       };
     })

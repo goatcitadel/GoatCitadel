@@ -66,7 +66,7 @@ export function PromptPackComparison({
       ) : comparison.error ? (
         <>
           <Callout tone="error">{describeApiError(comparison.error).summary}</Callout>
-          <Button className="self-start" loading={comparison.reading} onClick={comparison.read}>
+          <Button className="self-start" loading={comparison.reading} onClick={() => void comparison.read()}>
             Try again
           </Button>
         </>
@@ -98,7 +98,7 @@ function OpenComparison({
   const { show, current } = comparison;
   const [open, setOpen] = useState<Open>({});
   const [named, setNamed] = useState(false);
-  const [busy, setBusy] = useState<"run" | "stop" | "delete">();
+  const [busy, setBusy] = useState<"run" | "stop" | "delete" | "check">();
   const [problem, setProblem] = useState<string>();
   const section = useRef<HTMLElement>(null);
   const { ready, next, finished } = judgingOf(run);
@@ -148,6 +148,15 @@ function OpenComparison({
     }
   };
   const start = () => void ask("run", runModelComparison);
+  // What is on the page stays there when reading it again fails, so the page has to say that it may be old.
+  const stale = comparison.error
+    ? `${describeApiError(comparison.error).summary} What you see here may be out of date.`
+    : undefined;
+  const check = async () => {
+    setBusy("check");
+    await comparison.read();
+    if (current()) setBusy(undefined);
+  };
   const remove = async () => {
     setBusy("delete");
     setProblem(undefined);
@@ -184,7 +193,12 @@ function OpenComparison({
         {waited && view !== "wait" ? title : ""}
       </p>
       {messages}
-      {problem ? <Callout tone="error">{problem}</Callout> : null}
+      {problem || stale ? <Callout tone="error">{[problem, stale].filter(Boolean).join(" ")}</Callout> : null}
+      {stale ? (
+        <Button className="self-start" loading={busy === "check"} loadingLabel="Checking…" onClick={() => void check()}>
+          Check again
+        </Button>
+      ) : null}
       {view === "new" ? (
         <div className="space-y-3">
           <p className="text-fg-secondary">
