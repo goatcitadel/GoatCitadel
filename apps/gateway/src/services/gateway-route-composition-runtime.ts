@@ -3,6 +3,7 @@ import { logger } from "@goatcitadel/gateway-core";
 import { DEFAULT_CITADEL_ID } from "@goatcitadel/contracts";
 import { getStartupPhaseRecorder } from "../diagnostics/startup-phases.js";
 import type { RuntimeSettings } from "./gateway/runtime-settings.js";
+import { CapabilityPluginStore } from "./capability-plugin-store.js";
 import { reportCapabilityScopeFault } from "./capability-scope-resolver.js";
 import { createCronRoutePort } from "./cron-route-service.js";
 import { createDashboardRoutePort } from "./dashboard-route-service.js";
@@ -360,6 +361,7 @@ export function composeRuntimeAdminRouteDependencies(
     hooks: createHooksRoutePort({
       hooksService: gateway.hooksService,
       normalizeWorkspaceId: (workspaceId) => gateway.normalizeWorkspaceId(workspaceId),
+      listPlugins: () => new CapabilityPluginStore(gateway.storage.systemSettings).list(),
     }),
     localAi: createLocalAiRoutePort({
       createApproval: (input) => gateway.createApproval(input),

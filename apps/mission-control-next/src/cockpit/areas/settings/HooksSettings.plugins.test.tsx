@@ -12,8 +12,8 @@ import { prepareReadyDialogFixture } from "../../../test/ready-dialog-fixture";
 
 prepareReadyDialogFixture();
 
-// Hooks carry no plugin mark yet, so Delete stays on a plugin's hook; GoatCitadel refuses it in its own words, and the
-// plugin it names is linked (D7, D10).
+// A plugin's hook has no Delete, unless GoatCitadel couldn't read the plugin records and left it unmarked. Then it
+// refuses the deletion in its own words, and the plugin it names is linked (D7, D10).
 
 const api = vi.hoisted(() => ({
   createWorkspaceHook: vi.fn(),
@@ -22,6 +22,7 @@ const api = vi.hoisted(() => ({
   fetchWorkspaceHooks: vi.fn(),
   redriveWorkspaceHookRun: vi.fn(),
   testWorkspaceHook: vi.fn(),
+  updateWorkspaceHook: vi.fn(),
 }));
 vi.mock("../../../features/native-routes/settings/sections/hooks-api", () => api);
 vi.mock("../../data/use-workspace-name", () => ({ useActiveWorkspaceLabel: () => "Research" }));

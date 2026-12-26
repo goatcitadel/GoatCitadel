@@ -92,9 +92,7 @@ export function CitadelWardsSettings({ citadelId }: { citadelId: string }) {
         ))}
       </ul>
       {!c.wards.items.length && !c.access.loading ? (
-        <p className="text-sm text-fg-muted">
-          No rules yet. This Citadel&apos;s default sharing and external-write settings apply; see Citadel overview.
-        </p>
+        <p className="text-sm text-fg-muted">No rules yet. Your usual permissions and approvals apply.</p>
       ) : null}
       <Dialog
         open={c.view === "new"}

@@ -17,6 +17,7 @@ import {
   type CronActionOption,
   formatScheduleNextRun,
   formatSchedulerReviewItem,
+  schedulerReviewsLeft,
 } from "./runtime-schedule-model";
 import type {
   RuntimePanelSetter,
@@ -120,7 +121,10 @@ export function RuntimeSchedulesPanel({
             density="compact"
             stats={[
               { label: "Jobs", value: String(data.timeline?.scheduler?.jobs?.length ?? 0) },
-              { label: "Review queue", value: String(data.timeline?.scheduler?.reviewQueue?.length ?? 0) },
+              {
+                label: "Review queue",
+                value: String(schedulerReviewsLeft(data.timeline?.scheduler?.reviewQueue).length),
+              },
             ]}
           >
             <NativeList
@@ -297,7 +301,7 @@ export function RuntimeSchedulesPanel({
           density="compact"
         >
           <NativeList
-            items={(data.timeline?.scheduler?.reviewQueue ?? []).map(formatSchedulerReviewItem)}
+            items={schedulerReviewsLeft(data.timeline?.scheduler?.reviewQueue).map(formatSchedulerReviewItem)}
             emptyLabel="No scheduler review items."
             density="compact"
             maxHeight="min(38vh, 22rem)"

@@ -11,6 +11,25 @@ import {
 import { Button } from "../../ui/Button";
 import { CITADEL_PAGE_LABELS } from "../../../app/route-model";
 
+function ReviewGroup({ label, items }: { label: string; items: string[] }) {
+  return (
+    <div>
+      <h5 className="font-medium">
+        {label} · {items.length}
+      </h5>
+      {items.length ? (
+        <ul className="max-h-48 space-y-1 overflow-y-auto break-words">
+          {items.map((item, index) => (
+            <li key={index}>{item}</li>
+          ))}
+        </ul>
+      ) : (
+        <p>None</p>
+      )}
+    </div>
+  );
+}
+
 export function CitadelAccessReview({
   snapshot,
   onAccept,
@@ -24,15 +43,26 @@ export function CitadelAccessReview({
         Refresh to retrieve the current rules. Your draft is retained.
       </p>
     );
+  const { charter, chambers, record } = snapshot.structure;
   const chamberName = (chamberId: string) =>
-    snapshot.structure.chambers.find((chamber) => chamber.chamberId === chamberId)?.name ?? "Another Chamber";
+    chambers.find((chamber) => chamber.chamberId === chamberId)?.name ?? "Another Chamber";
   const expires = (value: string | null | undefined) => (value ? formatAbsoluteTime(value) : "never");
-  const groups = [
-    { label: CITADEL_PAGE_LABELS["citadel-council"], items: snapshot.council.map((item) => item.agentId) },
+  const savedRecords = [
     {
-      label: CITADEL_PAGE_LABELS["citadel-wards"],
-      items: snapshot.wards.map((item) => `${item.name}: ${item.actionPattern} · ${presentWardEffect(item.effect)}`),
+      label: "Charter",
+      items: charter
+        ? [
+            `${charter.purpose} (risk setting: ${presentRiskPosture(charter.riskPosture)}; model policy: ${presentModelPolicy(charter.modelPolicyDefault)})`,
+          ]
+        : [],
     },
+    {
+      label: "Chambers",
+      items: chambers.map(
+        (item) => `${item.name} (${presentChamberSensitivity(item.sensitivity)}${item.sealed ? ", sealed" : ""})`,
+      ),
+    },
+    { label: CITADEL_PAGE_LABELS["citadel-council"], items: snapshot.council.map((item) => item.agentId) },
     {
       label: "Passages",
       items: snapshot.passages.map(
@@ -55,43 +85,24 @@ export function CitadelAccessReview({
       className="space-y-3 rounded-md border border-status-waiting/40 bg-sunken p-3 text-sm text-fg-secondary"
     >
       <h4 className="font-medium text-fg">Current access rules</h4>
-      <p role="status">The access rules changed since your review. Check the current rules below before retrying.</p>
-      <p>
-        {snapshot.structure.record?.name ?? snapshot.citadelId} ·{" "}
-        {snapshot.structure.record ? presentCitadelLifecycle(snapshot.structure.record.lifecycleStatus) : "No profile"}
+      <p role="status">
+        This Citadel&apos;s rules or saved records changed since your review. Check them below before retrying.
       </p>
-      <p>{snapshot.structure.charter?.purpose ?? "No Charter"}</p>
       <p>
-        Policy:{" "}
-        {snapshot.structure.charter
-          ? `${presentRiskPosture(snapshot.structure.charter.riskPosture)} · ${presentModelPolicy(snapshot.structure.charter.modelPolicyDefault)}`
-          : "Default settings"}
+        {record?.name ?? snapshot.citadelId} · {record ? presentCitadelLifecycle(record.lifecycleStatus) : "No profile"}
       </p>
+      <ReviewGroup
+        label={CITADEL_PAGE_LABELS["citadel-wards"]}
+        items={snapshot.wards.map((item) => `${item.name}: ${item.actionPattern} · ${presentWardEffect(item.effect)}`)}
+      />
       <details>
-        <summary className="cursor-pointer">Chambers and access rules</summary>
-        <p className="mt-2 break-words">
-          {snapshot.structure.chambers
-            .map(
-              (item) => `${item.name} (${presentChamberSensitivity(item.sensitivity)}${item.sealed ? ", sealed" : ""})`,
-            )
-            .join("; ") || "No Chambers"}
-        </p>
-        {groups.map(({ label, items }) => (
-          <div key={label} className="mt-3">
-            <h5 className="font-medium">
-              {label} · {items.length}
-            </h5>
-            {items.length ? (
-              <ul className="max-h-48 space-y-1 overflow-y-auto break-words">
-                {items.map((item, index) => (
-                  <li key={index}>{item}</li>
-                ))}
-              </ul>
-            ) : (
-              <p>None</p>
-            )}
-          </div>
-        ))}
+        <summary className="cursor-pointer">Saved records</summary>
+        <div className="mt-2 space-y-3">
+          <p>These are saved with this Citadel. They don&apos;t restrict anything yet.</p>
+          {savedRecords.map((group) => (
+            <ReviewGroup key={group.label} {...group} />
+          ))}
+        </div>
       </details>
       <TechnicalDetails>
         <p className="break-all font-mono text-xs">Version: {snapshot.revision}</p>
@@ -103,7 +114,7 @@ export function CitadelAccessReview({
           ))}
         </ul>
       </TechnicalDetails>
-      <Button disabled={snapshot.structure.record?.lifecycleStatus === "archived"} onClick={onAccept}>
+      <Button disabled={record?.lifecycleStatus === "archived"} onClick={onAccept}>
         Use current access review
       </Button>
     </section>

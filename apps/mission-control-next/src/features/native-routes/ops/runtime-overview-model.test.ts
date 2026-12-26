@@ -93,6 +93,25 @@ describe("runtime head metrics", () => {
     expect(ids).not.toContain("daemon-runtime");
   });
 
+  it("asks for a scheduler review only while an item still needs someone", () => {
+    const withQueue = (...statuses: string[]) =>
+      base({
+        timeline: {
+          scheduler: {
+            jobs: [],
+            reviewQueue: statuses.map((status, index) => ({ itemId: `review-${index}`, status })),
+          },
+        },
+      });
+    const attention = (data: Data) =>
+      buildNeedsAttentionItems(data, undefined, "ops" as never).find((item) => item.id === "scheduler-review");
+    const finished = withQueue("resolved", "ignored");
+    const mixed = withQueue("resolved", "open", "retrying", "ignored");
+    expect(attention(finished)).toBeUndefined();
+    expect(attention(mixed)).toMatchObject({ meta: "2 queued" });
+    expect(metric(buildOpsHeadMetrics("schedules", mixed, undefined), "Review queue")).toBe("2");
+  });
+
   it("raises a daemon attention item for warning or critical diagnostics on a running daemon", () => {
     const withDiagnostics = (severity: string) =>
       buildNeedsAttentionItems(

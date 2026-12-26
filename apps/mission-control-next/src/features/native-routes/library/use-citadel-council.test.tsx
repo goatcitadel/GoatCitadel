@@ -145,6 +145,15 @@ describe("shared Council lifetime and exact review", () => {
     await act(async () => control.confirm());
     expect(api.assignCitadelCouncilAgent).toHaveBeenCalledTimes(1);
   });
+  it("says that the Citadel changed, not its rules, when a member was added after the review", async () => {
+    await review();
+    const member = { memberId: "peer", citadelId: "one", subjectId: "peer", role: "viewer" as const };
+    owner = { ...owner, revision: "d".repeat(64), members: [{ ...member, createdAt: "now", updatedAt: "now" }] };
+    await act(async () => control.access.reload());
+    await act(async () => control.confirm());
+    expect(api.assignCitadelCouncilAgent).not.toHaveBeenCalled();
+    expect(control.notice).toBe("This Citadel changed since your review, so nothing was saved. Review it again.");
+  });
   it("suppresses a late confirmation notice after a new operator selection", async () => {
     api.fetchAgents.mockResolvedValue({ items: [agent, { ...agent, agentId: "different", name: "Other profile" }] });
     await act(async () => control.reloadAgents());

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { HookMode, HookTrigger } from "@goatcitadel/contracts";
 import { useHooksSettings } from "../../../features/native-routes/settings/sections/use-hooks-settings";
 import {
@@ -11,8 +11,12 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { UnsavedChangesDialog } from "../../ui/UnsavedChangesDialog";
 import { Field } from "../../ui/Field";
+import { restoreFocusAfterClose } from "../../ui/focus-return";
 import { cockpitInputClass } from "../../ui/input-class";
+import { cn } from "../../lib/cn";
 import { urlFieldError, useBlurValidation } from "./field-validation";
+import { HookActions } from "./HookActions";
+import { HookEditForm } from "./HookEditForm";
 import { HookRecordEvidence, HookRunEvidence } from "./HookEvidence";
 import { useActiveWorkspaceLabel } from "../../data/use-workspace-name";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
@@ -32,6 +36,29 @@ export function HooksSettings({ workspaceId }: { workspaceId: string }) {
   const fields = s.form;
   const labelCheck = useBlurValidation((value) => (value.trim() ? undefined : "Enter a hook label."));
   const urlCheck = useBlurValidation((value) => urlFieldError(value, { required: true, protocols: ["https:"] }));
+  const editButton = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (wasEditing.current && s.view === "hook") restoreFocusAfterClose(editButton.current, null);
+    wasEditing.current = s.view === "edit";
+  }, [s.view]);
+  const besideHook = (s.view === "hook" || s.view === "edit") && Boolean(s.selectedHook);
+  const answer = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    // Below the buttons it can start under the end of the screen.
+    if (besideHook) answer.current?.scrollIntoView?.({ block: "nearest" });
+  }, [besideHook, s.notice]);
+  // Shown next to the hook it is about while one is open, at the top of the page otherwise.
+  const outcome = s.notice ? (
+    <p
+      ref={answer}
+      role="status"
+      className={cn("scroll-mb-4 break-words text-sm", s.notice.tone === "error" && "text-status-failed")}
+    >
+      {s.notice.message}
+      <PluginRefusalLink pluginId={s.notice.pluginId} />
+    </p>
+  ) : null;
   return (
     <section id="hooks" aria-label="Governed hooks" className="space-y-4">
       <h3 className="text-md font-semibold text-fg">Governed hooks</h3>
@@ -57,12 +84,7 @@ export function HooksSettings({ workspaceId }: { workspaceId: string }) {
           {issue.label} unavailable. Refresh to check it again.
         </p>
       ))}
-      {s.notice ? (
-        <p role="status" className="break-words text-sm">
-          {s.notice.message}
-          <PluginRefusalLink pluginId={s.notice.pluginId} />
-        </p>
-      ) : null}
+      {besideHook ? null : outcome}
       {s.uncertainty ? (
         <p role="alert" className="text-sm text-status-waiting">
           {s.uncertainty}
@@ -217,6 +239,7 @@ export function HooksSettings({ workspaceId }: { workspaceId: string }) {
                     onClick={() => s.selectHook(hook.hookId)}
                   >
                     {hook.label} · {presentHookTrigger(hook.trigger)} · {hook.enabled ? "Enabled" : "Disabled"}
+                    {hook.fromPlugin ? ` · From ${hook.fromPlugin.name}` : ""}
                   </Button>
                 </li>
               ))}
@@ -231,25 +254,23 @@ export function HooksSettings({ workspaceId }: { workspaceId: string }) {
         <section aria-label="Selected hook" className="space-y-3 border-t border-line-subtle pt-4">
           <h4 className="break-words text-md font-semibold">{s.selectedHook.label}</h4>
           <HookRecordEvidence hook={s.selectedHook} workspaceLabel={workspaceLabel} />
-          <div className="flex flex-wrap gap-2">
-            <Button
-              disabled={s.mutation.locked || !s.selectedHook.enabled}
-              onClick={() => s.reviewHook("test", s.selectedHook!)}
-            >
-              Review real test delivery
-            </Button>
-            <Button
-              variant="danger"
-              disabled={s.mutation.locked}
-              onClick={() => s.reviewHook("delete", s.selectedHook!)}
-            >
-              Review hook deletion
-            </Button>
-          </div>
+          <HookActions owner={s} hook={s.selectedHook} editRef={editButton} />
+          {outcome}
           <p className="text-xs text-fg-muted">
             Only completed post-event observers can be redriven. Inline control hooks never run again.
           </p>
         </section>
+      ) : null}
+      {s.editForm && s.selectedHook ? (
+        <HookEditForm
+          hook={s.selectedHook}
+          form={s.editForm}
+          locked={s.mutation.locked}
+          outcome={outcome}
+          onChange={s.setEditForm}
+          onReview={s.reviewEdit}
+          onClose={() => s.openView("hook")}
+        />
       ) : null}
       {s.view === "hook" || s.view === "history" ? (
         <section aria-label="Hook delivery history" className="space-y-3 border-t border-line-subtle pt-4">
@@ -308,6 +329,7 @@ export function HooksSettings({ workspaceId }: { workspaceId: string }) {
           <Button
             variant={
               s.review &&
+              s.review.kind !== "edit" &&
               (s.review.kind === "delete" ||
                 (s.review.kind === "create" ? s.review.input.mode : s.review.hook.mode) !== "observe")
                 ? "danger"
@@ -316,7 +338,7 @@ export function HooksSettings({ workspaceId }: { workspaceId: string }) {
             disabled={s.mutation.locked}
             onClick={() => void s.confirmReview()}
           >
-            Apply reviewed hook action
+            {s.review?.kind === "edit" ? "Save changes" : "Apply reviewed hook action"}
           </Button>
           <Button disabled={s.mutation.pending} onClick={s.cancelReview}>
             Cancel hook action

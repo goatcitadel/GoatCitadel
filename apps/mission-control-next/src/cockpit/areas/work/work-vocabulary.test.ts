@@ -4,6 +4,7 @@ import {
   presentExportValidation,
   presentImportCompatibility,
   presentRecordedCancellation,
+  presentRunFailure,
 } from "./work-vocabulary";
 
 describe("Work run label maps", () => {
@@ -64,5 +65,29 @@ describe("recorded cancellations", () => {
     expect(presentRecordedCancellation("cancelled by")).toBeUndefined();
     expect(presentRecordedCancellation("Tool failed, cancelled by operator")).toBeUndefined();
     expect(presentRecordedCancellation("")).toBeUndefined();
+  });
+});
+
+describe("recorded command failures", () => {
+  it.each([
+    ["exitCode=3, timedOut=false)", "The command ended with exit code 3."],
+    [
+      "exitCode=1, timedOut=false) stderr: 3 links (of 9) broke",
+      "The command ended with exit code 1. It printed: 3 links (of 9) broke",
+    ],
+    [
+      "exitCode=null, timedOut=true) stderr: ...still busy",
+      "The command took too long and was stopped. It printed: ...still busy",
+    ],
+    ["exitCode=null, timedOut=false)", "The command was stopped before it ended."],
+    ["exitCode=null, timedOut=false, spawnError=ENOENT)", "The command wasn't found."],
+    ["exitCode=null, timedOut=false, spawnError=EACCES)", "The command couldn't start (EACCES)."],
+  ])("reads %s as plain words", (details, words) => {
+    expect(presentRunFailure(`no_agent cron job failed: nightly-links (${details}`)).toBe(words);
+  });
+
+  it("leaves any other failure as it was recorded", () => {
+    for (const text of ["The inbox was unavailable.", "no_agent cron job missing command: nightly-links"])
+      expect(presentRunFailure(text)).toBe(text);
   });
 });

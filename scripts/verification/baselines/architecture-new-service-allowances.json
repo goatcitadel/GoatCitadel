@@ -3765,6 +3765,14 @@
       "evidence": "chat-goal-run-progress.test.ts covers repeated commands, times, the operator's own turns and other branches.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/gateway/cron-review-queue.ts",
+      "planStep": "C0",
+      "reason": "Keeps the scheduler's review items: runs one again, settles it from that run's saved end, and records a dismissal.",
+      "evidence": "cron-review-queue.test.ts covers real runs, two retries at once, restarts, waiting runs, holds and dismissals.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 20
     }
   ]
 }

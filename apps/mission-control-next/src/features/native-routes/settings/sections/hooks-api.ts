@@ -1,4 +1,4 @@
-import type { HookCreateInput, HookRecord, HookRunRecord } from "@goatcitadel/contracts";
+import type { HookCreateInput, HookRecord, HookRunRecord, HookUpdateInput } from "@goatcitadel/contracts";
 import { request } from "@goatcitadel/mission-control-shared/api/client-core";
 
 const ID = /^[a-zA-Z0-9._:-]{1,256}$/u;
@@ -27,8 +27,19 @@ export async function fetchWorkspaceHookRuns(workspaceId: string, limit = 200): 
   return await request(`${workspacePath(workspaceId)}/runs?limit=${Math.max(1, Math.min(500, Math.floor(limit)))}`);
 }
 
-export async function createWorkspaceHook(workspaceId: string, input: Omit<HookCreateInput, "workspaceId">): Promise<HookRecord> {
+export async function createWorkspaceHook(
+  workspaceId: string,
+  input: Omit<HookCreateInput, "workspaceId">,
+): Promise<HookRecord> {
   return await request(workspacePath(workspaceId), { method: "POST", body: JSON.stringify(input) });
+}
+
+export async function updateWorkspaceHook(
+  workspaceId: string,
+  hookId: string,
+  input: HookUpdateInput,
+): Promise<HookRecord> {
+  return await request(hookPath(workspaceId, hookId), { method: "PATCH", body: JSON.stringify(input) });
 }
 
 export async function deleteWorkspaceHook(workspaceId: string, hookId: string): Promise<{ deleted: boolean }> {
@@ -41,5 +52,7 @@ export async function testWorkspaceHook(workspaceId: string, hookId: string): Pr
 
 export async function redriveWorkspaceHookRun(workspaceId: string, runId: string): Promise<HookRunRecord> {
   if (!ID.test(runId.trim())) throw new Error("Hook request requires a valid run id.");
-  return await request(`${workspacePath(workspaceId)}/runs/${encodeURIComponent(runId.trim())}/redrive`, { method: "POST" });
+  return await request(`${workspacePath(workspaceId)}/runs/${encodeURIComponent(runId.trim())}/redrive`, {
+    method: "POST",
+  });
 }
