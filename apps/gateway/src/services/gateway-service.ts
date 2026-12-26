@@ -9847,7 +9847,9 @@ export class GatewayService {
     return {
       ...input,
       workspaceId,
-      policyContext: resolved,
+      // The policy engine reads a missing choice as full web access, so a message's limit has to survive this lookup.
+      policyContext:
+        existing?.fullWebAccess === undefined ? resolved : { ...resolved, fullWebAccess: existing.fullWebAccess },
     };
   }
 
