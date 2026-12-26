@@ -162,7 +162,8 @@ export function composeRuntimeAdminRouteDependencies(
       Boolean(await settingsAuthService.getActiveAuthDeviceGrantById(settingsAuthDeps, grantId)),
   });
   const warnedOutsideRootPathFingerprints = new Set<string>();
-  const modelComparisonRepository = new ModelComparisonRunRepository(gateway.storage.gatewaySql);
+  const { gatewaySql, systemSettings } = gateway.storage;
+  const modelComparisonRepository = new ModelComparisonRunRepository(gatewaySql);
 
   return {
     authAdmin: {
@@ -294,7 +295,7 @@ export function composeRuntimeAdminRouteDependencies(
     }),
     daemon: {
       runningWork: new RunningWorkService(gateway.storage),
-      systemSettings: gateway.storage.systemSettings,
+      systemSettings,
     },
     devDiagnostics: {
       isDevDiagnosticsEnabled: () => gateway.devDiagnostics.isEnabled(),
@@ -359,7 +360,7 @@ export function composeRuntimeAdminRouteDependencies(
     hooks: createHooksRoutePort({
       hooksService: gateway.hooksService,
       normalizeWorkspaceId: (workspaceId) => gateway.normalizeWorkspaceId(workspaceId),
-      listPlugins: () => new CapabilityPluginStore(gateway.storage.systemSettings).list(),
+      listPlugins: () => new CapabilityPluginStore(systemSettings).list(),
     }),
     localAi: createLocalAiRoutePort({
       createApproval: (input) => gateway.createApproval(input),
