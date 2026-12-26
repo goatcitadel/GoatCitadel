@@ -1,10 +1,18 @@
-import type { ModelComparisonPromptResult, ModelComparisonRun, PromptPackRunRecord } from "@goatcitadel/contracts";
+import type {
+  ModelComparisonPromptResult,
+  ModelComparisonRun,
+  PromptPackExecutionStyle,
+  PromptPackRunRecord,
+} from "@goatcitadel/contracts";
 import { ConflictError } from "@goatcitadel/contracts";
 import { randomUUID } from "node:crypto";
 import type { ModelComparisonRoutePort } from "./model-comparison-route-service.js";
 import {
   buildModelComparisonAdvisory,
+  COMPARISON_RUN_LEASE_TTL_MS,
   computeRunLatencyMs,
+  isComparisonLeaseExpired,
+  readRunUsage,
   type ModelComparisonService,
 } from "./model-comparison-service.js";
 
@@ -13,7 +21,12 @@ export interface ModelComparisonRunStatePort {
   /** Compare-and-swap move to `running`; undefined when another writer changed the record first. */
   claimRun(
     comparisonId: string,
-    claim: { expectedStatus: ModelComparisonRun["status"]; expectedUpdatedAt: string; updatedAt: string; claimId: string },
+    claim: {
+      expectedStatus: ModelComparisonRun["status"];
+      expectedUpdatedAt: string;
+      updatedAt: string;
+      claimId: string;
+    },
   ): Promise<ModelComparisonRun | undefined>;
   /** Extends the execution lease; false once the record is no longer `running`. */
   renewRunLease(comparisonId: string, updatedAt: string, claimId: string): Promise<boolean>;
@@ -39,7 +52,7 @@ export interface ModelComparisonRunStatePort {
 export type ModelComparisonPromptPackRunner = (
   packId: string,
   testId: string,
-  input: { providerId: string; model: string; signal: AbortSignal },
+  input: { providerId: string; model: string; executionStyle?: PromptPackExecutionStyle; signal: AbortSignal },
 ) => Promise<PromptPackRunRecord>;
 
 export interface ModelComparisonExecutionServiceDependencies {
@@ -47,18 +60,15 @@ export interface ModelComparisonExecutionServiceDependencies {
   runPromptPackTest: ModelComparisonPromptPackRunner;
   onBackgroundError?: (comparisonId: string, error: unknown) => void;
   clock?: () => Date;
-  /** Lease TTL override for tests; defaults to {@link COMPARISON_RUN_LEASE_TTL_MS}. */
-  leaseTtlMs?: number;
 }
 
 const COMPARISON_CONCURRENCY = 2;
-/** A `running` record not renewed for this long is presumed orphaned by a dead process. */
-export const COMPARISON_RUN_LEASE_TTL_MS = 5 * 60_000;
 
 interface ComparisonWorkItem {
   result: ModelComparisonPromptResult;
   providerId: string;
   model: string;
+  executionStyle?: PromptPackExecutionStyle;
 }
 
 interface ActiveComparison {
@@ -113,12 +123,16 @@ export class ModelComparisonExecutionService {
     // The run may be owned by another process; its executor sees the cancel on
     // its next lease renewal and stops dispatching.
     const now = this.nowIso();
-    const cancelled = await this.writeTerminal(comparisonId, {
-      status: "cancelled",
-      updatedAt: now,
-      completedAt: now,
-      error: null,
-    }, { kind: "operator_cancel" });
+    const cancelled = await this.writeTerminal(
+      comparisonId,
+      {
+        status: "cancelled",
+        updatedAt: now,
+        completedAt: now,
+        error: null,
+      },
+      { kind: "operator_cancel" },
+    );
     if (cancelled) {
       entry?.controller.abort();
       await entry?.settled;
@@ -140,7 +154,7 @@ export class ModelComparisonExecutionService {
     if (run.status === "completed") {
       throw new ConflictError({ message: "Comparison already completed." });
     }
-    if (run.status === "running" && !this.isLeaseExpired(run)) {
+    if (run.status === "running" && !isComparisonLeaseExpired(run, this.now())) {
       throw new ConflictError({ message: "Comparison is already running." });
     }
     const claimed = await this.deps.repository.claimRun(comparisonId, {
@@ -161,18 +175,26 @@ export class ModelComparisonExecutionService {
       await this.executeComparison(run, controller, claimId);
     } catch (error) {
       const now = this.nowIso();
-      await this.writeTerminal(run.comparisonId, {
-        status: "failed",
-        updatedAt: now,
-        completedAt: now,
-        error: error instanceof Error ? error.message : String(error),
-      }, { kind: "execution", claimId }).catch((statusError: unknown) => this.reportBackgroundError(run.comparisonId, statusError));
+      await this.writeTerminal(
+        run.comparisonId,
+        {
+          status: "failed",
+          updatedAt: now,
+          completedAt: now,
+          error: error instanceof Error ? error.message : String(error),
+        },
+        { kind: "execution", claimId },
+      ).catch((statusError: unknown) => this.reportBackgroundError(run.comparisonId, statusError));
     } finally {
       stopLeaseRenewal();
     }
   }
 
-  private async executeComparison(run: ModelComparisonRun, controller: AbortController, claimId: string): Promise<void> {
+  private async executeComparison(
+    run: ModelComparisonRun,
+    controller: AbortController,
+    claimId: string,
+  ): Promise<void> {
     const signal = controller.signal;
     const queue = buildComparisonWorkItems(run);
     let failure: { error: unknown } | undefined;
@@ -201,18 +223,24 @@ export class ModelComparisonExecutionService {
     await this.finishComparison(run.comparisonId, signal.aborted, claimId);
   }
 
-  private async runWorkItem(run: ModelComparisonRun, item: ComparisonWorkItem, controller: AbortController, claimId: string): Promise<void> {
+  private async runWorkItem(
+    run: ModelComparisonRun,
+    item: ComparisonWorkItem,
+    controller: AbortController,
+    claimId: string,
+  ): Promise<void> {
     const signal = controller.signal;
     const pending: ModelComparisonPromptResult = { ...item.result, error: undefined };
-    if (!await this.writeResult(run.comparisonId, pending, controller, claimId) || signal.aborted) return;
+    if (!(await this.writeResult(run.comparisonId, pending, controller, claimId)) || signal.aborted) return;
     let next: ModelComparisonPromptResult;
     try {
       const promptRun = await this.deps.runPromptPackTest(run.packId, item.result.testId, {
         providerId: item.providerId,
         model: item.model,
+        executionStyle: item.executionStyle,
         signal,
       });
-      next = applyPromptPackRun(pending, promptRun);
+      next = applyPromptPackRun(pending, promptRun, this.nowIso());
     } catch (error) {
       if (signal.aborted) {
         return;
@@ -227,31 +255,36 @@ export class ModelComparisonExecutionService {
     // A terminal write that no longer applies (cancelled or finished elsewhere)
     // leaves the stored record untouched.
     if (aborted) {
-      await this.writeTerminal(comparisonId, { status: "cancelled", updatedAt: now, completedAt: now, error: null }, { kind: "execution", claimId });
+      await this.writeTerminal(
+        comparisonId,
+        { status: "cancelled", updatedAt: now, completedAt: now, error: null },
+        { kind: "execution", claimId },
+      );
       return;
     }
     const latest = await this.readRun(comparisonId);
     const failedCount = latest.results.filter(
       (result) => Boolean(result.error?.trim()) || !result.responseText?.trim(),
     ).length;
-    await this.writeTerminal(comparisonId, {
-      status: failedCount > 0 ? "failed" : "completed",
-      updatedAt: now,
-      completedAt: now,
-      error: failedCount > 0 ? `${failedCount} of ${latest.results.length} results failed.` : null,
-    }, { kind: "execution", claimId });
+    await this.writeTerminal(
+      comparisonId,
+      {
+        status: failedCount > 0 ? "failed" : "completed",
+        updatedAt: now,
+        completedAt: now,
+        error: failedCount > 0 ? `${failedCount} of ${latest.results.length} results failed.` : null,
+      },
+      { kind: "execution", claimId },
+    );
   }
 
   /** Periodic renewal (at least every TTL/3) so a long work item never lets the lease lapse. */
   private startLeaseRenewal(comparisonId: string, controller: AbortController, claimId: string): () => void {
-    const timer = setInterval(
-      () => {
-        void this.renewLease(comparisonId, controller, claimId).catch((error: unknown) =>
-          this.reportBackgroundError(comparisonId, error),
-        );
-      },
-      Math.max(1, Math.floor(this.leaseTtlMs() / 3)),
-    );
+    const timer = setInterval(() => {
+      void this.renewLease(comparisonId, controller, claimId).catch((error: unknown) =>
+        this.reportBackgroundError(comparisonId, error),
+      );
+    }, COMPARISON_RUN_LEASE_TTL_MS / 3);
     timer.unref?.();
     return () => clearInterval(timer);
   }
@@ -268,25 +301,24 @@ export class ModelComparisonExecutionService {
     return renewed;
   }
 
-  private isLeaseExpired(run: ModelComparisonRun): boolean {
-    const updatedAtMs = Date.parse(run.updatedAt);
-    return !Number.isFinite(updatedAtMs) || this.now().getTime() - updatedAtMs > this.leaseTtlMs();
-  }
-
-  private leaseTtlMs(): number {
-    const override = this.deps.leaseTtlMs;
-    return typeof override === "number" && override > 0 ? override : COMPARISON_RUN_LEASE_TTL_MS;
-  }
-
   private async readRun(comparisonId: string): Promise<ModelComparisonRun> {
     return await this.deps.repository.get(comparisonId);
   }
 
-  private async writeTerminal(comparisonId: string, update: TerminalUpdate, authority: TerminalAuthority): Promise<ModelComparisonRun | undefined> {
+  private async writeTerminal(
+    comparisonId: string,
+    update: TerminalUpdate,
+    authority: TerminalAuthority,
+  ): Promise<ModelComparisonRun | undefined> {
     return await this.deps.repository.finishRun(comparisonId, update, authority);
   }
 
-  private async writeResult(comparisonId: string, result: ModelComparisonPromptResult, controller: AbortController, claimId: string): Promise<boolean> {
+  private async writeResult(
+    comparisonId: string,
+    result: ModelComparisonPromptResult,
+    controller: AbortController,
+    claimId: string,
+  ): Promise<boolean> {
     const saved = await this.deps.repository.upsertResult(comparisonId, result, this.nowIso(), claimId);
     if (!saved) controller.abort();
     return Boolean(saved);
@@ -312,8 +344,9 @@ export function createModelComparisonRoutePort(
 ): ModelComparisonRoutePort {
   return {
     createComparison: (input) => comparisons.createComparison(input),
-    listComparisons: (limit) => comparisons.listComparisons(limit),
+    listComparisons: (limit, packId) => comparisons.listComparisons(limit, packId),
     getComparison: (comparisonId) => comparisons.getComparison(comparisonId),
+    deleteComparison: (comparisonId) => comparisons.deleteComparison(comparisonId),
     addJudgment: (comparisonId, input) => comparisons.addJudgment(comparisonId, input),
     startComparison: (comparisonId) => execution.startComparison(comparisonId),
     cancelComparison: (comparisonId) => execution.cancelComparison(comparisonId),
@@ -331,13 +364,15 @@ function buildComparisonWorkItems(run: ModelComparisonRun): ComparisonWorkItem[]
     if (!candidate || (result.responseText?.trim() && !result.error?.trim())) {
       return [];
     }
-    return [{ result, providerId: candidate.providerId, model: candidate.model }];
+    const { providerId, model, executionStyle } = candidate;
+    return [{ result, providerId, model, executionStyle }];
   });
 }
 
 function applyPromptPackRun(
   pending: ModelComparisonPromptResult,
   promptRun: PromptPackRunRecord,
+  now: string,
 ): ModelComparisonPromptResult {
   // Failed and approval-paused runs never expose partial text to blind judges.
   const responseText =
@@ -348,7 +383,9 @@ function applyPromptPackRun(
     ...pending,
     runId: promptRun.runId,
     responseText,
+    answeredAt: responseText ? now : undefined,
     latencyMs: computeRunLatencyMs(promptRun),
+    ...readRunUsage(promptRun),
     error: resolvePromptPackRunError(promptRun, responseText),
   };
 }

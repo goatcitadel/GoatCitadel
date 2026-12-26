@@ -24,6 +24,7 @@ const createComparisonSchema = z
 
 const listQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(200).default(50),
+  packId: z.string().trim().min(1).optional(),
 });
 
 const paramsSchema = z.object({
@@ -40,7 +41,7 @@ const scoreSchema = z.object({
 const judgmentSchema = z.object({
   testId: z.string().trim().min(1),
   winnerCandidateId: z.string().trim().min(1).optional(),
-  scores: z.array(scoreSchema).min(1).max(10),
+  scores: z.array(scoreSchema).max(10).default([]),
   notes: z.string().trim().max(4000).optional(),
   reviewerId: z.string().trim().min(1).optional(),
 });
@@ -51,7 +52,8 @@ export const modelComparisonRoutes: FastifyPluginAsync = async (fastify) => {
     if (!query.success) {
       return reply.code(400).send({ error: query.error.flatten() });
     }
-    return reply.send(await getModelComparisonService(fastify).listComparisons(query.data.limit));
+    const { limit, packId } = query.data;
+    return reply.send(await getModelComparisonService(fastify).listComparisons(limit, packId));
   });
 
   fastify.post("/api/v1/model-comparisons", async (request, reply) => {
@@ -75,6 +77,19 @@ export const modelComparisonRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.send(await getModelComparisonService(fastify).getComparison(params.data.comparisonId));
     } catch (error) {
       return reply.code(404).send({ error: (error as Error).message });
+    }
+  });
+
+  fastify.delete("/api/v1/model-comparisons/:comparisonId", async (request, reply) => {
+    const params = paramsSchema.safeParse(request.params);
+    if (!params.success) {
+      return reply.code(400).send({ error: params.error.flatten() });
+    }
+    try {
+      await getModelComparisonService(fastify).deleteComparison(params.data.comparisonId);
+      return reply.send({ deleted: true });
+    } catch (error) {
+      return sendRunControlError(reply, error, request.log);
     }
   });
 

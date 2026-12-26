@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import type {
   ModelComparisonCreateRequest,
   ModelComparisonAdvisoryNextAction,
@@ -6,15 +6,22 @@ import type {
   ModelComparisonJudgeRequest,
   ModelComparisonPromptResult,
   ModelComparisonRun,
+  PromptPackExecutionStyle,
   PromptPackRunRecord,
   PromptPackTestRecord,
 } from "@goatcitadel/contracts";
-import { ValidationError } from "@goatcitadel/contracts";
+import { ConflictError, ValidationError } from "@goatcitadel/contracts";
+
+/** A `running` record not renewed for this long is presumed orphaned by a dead process. */
+export const COMPARISON_RUN_LEASE_TTL_MS = 5 * 60_000;
+const DEFAULT_EXECUTION_STYLE: PromptPackExecutionStyle = "single_turn_harness";
 
 export interface ModelComparisonRepositoryPort {
   create(run: ModelComparisonRun): Promise<ModelComparisonRun>;
   get(comparisonId: string): Promise<ModelComparisonRun>;
-  list(limit?: number): Promise<ModelComparisonRun[]>;
+  list(limit?: number, packId?: string): Promise<ModelComparisonRun[]>;
+  /** False when there is no such run, or it is running and was renewed at or after `abandonedBefore`. */
+  delete(comparisonId: string, abandonedBefore: string): Promise<boolean>;
   addJudgment(comparisonId: string, judgment: ModelComparisonJudgment): Promise<ModelComparisonJudgment>;
 }
 
@@ -24,6 +31,8 @@ export interface ModelComparisonServiceDependencies {
   listPromptPackRunsByTest?: (testId: string, limit?: number) => Promise<PromptPackRunRecord[]>;
   clock?: () => Date;
   idFactory?: () => string;
+  /** A random whole number from 0 up to, but not including, `upperBound`. */
+  randomIndex?: (upperBound: number) => number;
 }
 
 export class ModelComparisonService {
@@ -33,15 +42,18 @@ export class ModelComparisonService {
     if (input.candidates.length < 2) {
       throw new ValidationError({ field: "candidates", message: "At least two model candidates are required." });
     }
-    const now = this.nowIso();
-    const comparisonId = this.deps.idFactory?.() ?? randomUUID();
+    const now = this.now().toISOString();
+    const comparisonId = this.newId();
     const selectedTests = await this.resolvePromptPackTests(input);
     const testIds = selectedTests.map((test) => test.testId);
-    const candidates = assignBlindLabels(input.candidates).map((candidate, index) => ({
+    // Mixed before anything is numbered: a letter in typing order would tell the judge which model it is.
+    const mixed = shuffle(input.candidates, this.deps.randomIndex ?? randomInt);
+    const candidates = assignBlindLabels(mixed).map((candidate, index) => ({
       candidateId: `${comparisonId}:candidate:${index + 1}`,
       providerId: candidate.providerId,
       model: candidate.model,
       blindLabel: candidate.blindLabel,
+      executionStyle: input.executionStyle ?? DEFAULT_EXECUTION_STYLE,
     }));
     const run: ModelComparisonRun = {
       comparisonId,
@@ -55,19 +67,29 @@ export class ModelComparisonService {
       createdAt: now,
       updatedAt: now,
     };
-    return this.withAdvisory(await this.deps.repository.create(run));
+    return this.present(await this.deps.repository.create(run));
   }
 
-  public async listComparisons(limit = 50): Promise<{ items: ModelComparisonRun[] }> {
-    return { items: (await this.deps.repository.list(limit)).map((run) => this.withAdvisory(run)) };
+  /** One pack's list says which answers are there, without their text: a pack can hold a lot of it. */
+  public async listComparisons(limit = 50, packId?: string): Promise<{ items: ModelComparisonRun[] }> {
+    const runs = (await this.deps.repository.list(limit, packId)).map((run) => this.present(run));
+    return { items: packId ? runs.map(withoutAnswerText) : runs };
   }
 
   public async getComparison(comparisonId: string): Promise<ModelComparisonRun> {
-    return this.withAdvisory(await this.deps.repository.get(comparisonId));
+    return this.present(await this.read(comparisonId));
+  }
+
+  public async deleteComparison(comparisonId: string): Promise<void> {
+    const abandonedBefore = new Date(this.now().getTime() - COMPARISON_RUN_LEASE_TTL_MS).toISOString();
+    if (await this.deps.repository.delete(comparisonId, abandonedBefore)) return;
+    // Nothing was deleted: either there is no such comparison, which this reports, or it is still running.
+    await this.read(comparisonId);
+    throw new ConflictError({ message: "Stop this comparison before you delete it." });
   }
 
   public async addJudgment(comparisonId: string, input: ModelComparisonJudgeRequest): Promise<ModelComparisonJudgment> {
-    const run = await this.deps.repository.get(comparisonId);
+    const run = await this.read(comparisonId);
     const candidateIds = new Set(run.candidates.map((candidate) => candidate.candidateId));
     if (!run.testIds.includes(input.testId)) {
       throw new ValidationError({ field: "testId", message: "Judgment testId is not part of the comparison." });
@@ -77,9 +99,6 @@ export class ModelComparisonService {
         field: "winnerCandidateId",
         message: "Winner candidate is not part of the comparison.",
       });
-    }
-    if (input.scores.length < 1) {
-      throw new ValidationError({ code: "FIELD_REQUIRED", field: "scores" });
     }
     const seenScoreCandidateIds = new Set<string>();
     for (const score of input.scores) {
@@ -92,13 +111,13 @@ export class ModelComparisonService {
       seenScoreCandidateIds.add(score.candidateId);
     }
     const judgment: ModelComparisonJudgment = {
-      judgmentId: this.deps.idFactory?.() ?? randomUUID(),
+      judgmentId: this.newId(),
       testId: input.testId,
       winnerCandidateId: input.winnerCandidateId,
       scores: input.scores,
       notes: input.notes?.trim() || undefined,
       reviewerId: input.reviewerId?.trim() || undefined,
-      createdAt: this.nowIso(),
+      createdAt: this.now().toISOString(),
     };
     return await this.deps.repository.addJudgment(comparisonId, judgment);
   }
@@ -149,7 +168,8 @@ export class ModelComparisonService {
               run.packId === packId &&
               run.testId === test.testId &&
               run.providerId === candidate.providerId &&
-              run.model === candidate.model,
+              run.model === candidate.model &&
+              (run.executionStyle ?? DEFAULT_EXECUTION_STYLE) === candidate.executionStyle,
           );
           return buildResultPlaceholder(comparisonId, test.testId, candidate.candidateId, linkedRun);
         });
@@ -158,13 +178,47 @@ export class ModelComparisonService {
     return resultGroups.flat();
   }
 
-  private nowIso(): string {
-    return (this.deps.clock?.() ?? new Date()).toISOString();
+  private async read(comparisonId: string): Promise<ModelComparisonRun> {
+    return await this.deps.repository.get(comparisonId);
   }
 
-  private withAdvisory(run: ModelComparisonRun): ModelComparisonRun {
-    return { ...run, advisory: buildModelComparisonAdvisory(run) };
+  private now(): Date {
+    return this.deps.clock?.() ?? new Date();
   }
+
+  private newId(): string {
+    return this.deps.idFactory?.() ?? randomUUID();
+  }
+
+  /** The stored run, except that one whose process is gone is not called running: nothing would ever finish it. */
+  private present(run: ModelComparisonRun): ModelComparisonRun {
+    const abandoned = run.status === "running" && isComparisonLeaseExpired(run, this.now());
+    const current: ModelComparisonRun = abandoned
+      ? { ...run, status: "failed", error: "GoatCitadel stopped before every answer was in." }
+      : run;
+    return { ...current, advisory: buildModelComparisonAdvisory(current) };
+  }
+}
+
+export function isComparisonLeaseExpired(run: Pick<ModelComparisonRun, "updatedAt">, now: Date): boolean {
+  const updatedAtMs = Date.parse(run.updatedAt);
+  return !Number.isFinite(updatedAtMs) || now.getTime() - updatedAtMs > COMPARISON_RUN_LEASE_TTL_MS;
+}
+
+function withoutAnswerText(run: ModelComparisonRun): ModelComparisonRun {
+  return {
+    ...run,
+    results: run.results.map(({ responseText, ...result }) => ({ ...result, answered: Boolean(responseText?.trim()) })),
+  };
+}
+
+function shuffle<T>(items: readonly T[], randomIndex: (upperBound: number) => number): T[] {
+  const mixed = [...items];
+  for (let index = mixed.length - 1; index > 0; index -= 1) {
+    const other = randomIndex(index + 1);
+    [mixed[index], mixed[other]] = [mixed[other]!, mixed[index]!];
+  }
+  return mixed;
 }
 
 function assignBlindLabels(
@@ -191,7 +245,23 @@ function buildResultPlaceholder(
     // Only completed runs publish text; unfinished or failed runs (including those paused for approval) may hold partial text; blind judges must not see it.
     responseText: isRunSettled(linkedRun) ? linkedRun?.responseText?.trim() || undefined : undefined,
     latencyMs: computeRunLatencyMs(linkedRun),
+    ...readRunUsage(linkedRun),
     error: linkedRun?.error ?? (linkedRun?.status === "failed" ? "Prompt-pack run failed." : undefined),
+  };
+}
+
+/**
+ * What one answer used, as its own turn recorded it. A subscription or a model on this computer sends no bill, and
+ * records 0: that is an unknown cost, not a free answer.
+ */
+export function readRunUsage(
+  run?: PromptPackRunRecord,
+): Pick<ModelComparisonPromptResult, "promptTokens" | "completionTokens" | "costUsd"> {
+  const usage = run?.trace?.completion?.usage;
+  return {
+    promptTokens: usage?.inputTokens,
+    completionTokens: usage?.outputTokens,
+    costUsd: usage?.costUsd || undefined,
   };
 }
 
@@ -222,7 +292,7 @@ export function buildModelComparisonAdvisory(run: ModelComparisonRun): ModelComp
     summary: `${run.candidates.length} candidate model${run.candidates.length === 1 ? "" : "s"} across ${
       run.testIds.length
     } prompt-pack test${run.testIds.length === 1 ? "" : "s"}; ${responseCount}/${run.results.length} responses are available for blind review.`,
-    executionStyle: "single_turn_harness",
+    executionStyle: run.candidates[0]?.executionStyle ?? DEFAULT_EXECUTION_STYLE,
     candidateCount: run.candidates.length,
     testCount: run.testIds.length,
     resultCount: run.results.length,

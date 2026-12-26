@@ -5,7 +5,7 @@ import { promptPackHref, type PromptPackPlace } from "./prompt-pack-address";
 
 export type PromptPackGo = (place: PromptPackPlace) => void;
 
-/** Moves between packs and prompts without leaving the page, so a run in progress stays in sight. */
+/** Moves between packs, prompts and comparisons without leaving the page, so a run in progress stays in sight. */
 export function PromptPackLink({
   place,
   go,
@@ -21,7 +21,7 @@ export function PromptPackLink({
   return (
     <a
       href={promptPackHref(place, search)}
-      data-prompt-pack-place={place.testId ?? place.packId ?? ""}
+      data-prompt-pack-place={place.comparisonId ?? place.testId ?? place.packId ?? ""}
       className={className ?? "w-fit text-accent underline-offset-2 hover:underline"}
       onClick={(event) => {
         if (isModifiedClick(event)) return;

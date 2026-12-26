@@ -37,8 +37,10 @@ function createRepo(): ModelComparisonRunRepository {
 async function claimCurrent(repo: ModelComparisonRunRepository, comparisonId = "cmp-1") {
   const current = await repo.get(comparisonId);
   return await repo.claimRun(comparisonId, {
-    expectedStatus: current.status, expectedUpdatedAt: current.updatedAt,
-    updatedAt: current.updatedAt, claimId: "test-owner",
+    expectedStatus: current.status,
+    expectedUpdatedAt: current.updatedAt,
+    updatedAt: current.updatedAt,
+    claimId: "test-owner",
   });
 }
 
@@ -109,13 +111,17 @@ describe("ModelComparisonRunRepository", () => {
       const repo = createRepo();
       await repo.create(sampleRun());
       const firstClaim = {
-        expectedStatus: "queued" as const, expectedUpdatedAt: sampleRun().updatedAt,
-        updatedAt: "2026-11-02T00:00:00.000Z", claimId: "owner-a",
+        expectedStatus: "queued" as const,
+        expectedUpdatedAt: sampleRun().updatedAt,
+        updatedAt: "2026-11-02T00:00:00.000Z",
+        claimId: "owner-a",
       };
       await repo.claimRun("cmp-1", firstClaim);
       const secondClaim = {
-        expectedStatus: "running" as const, expectedUpdatedAt: firstClaim.updatedAt,
-        updatedAt: "2026-11-02T00:06:00.000Z", claimId: "owner-b",
+        expectedStatus: "running" as const,
+        expectedUpdatedAt: firstClaim.updatedAt,
+        updatedAt: "2026-11-02T00:06:00.000Z",
+        claimId: "owner-b",
       };
       await repo.claimRun("cmp-1", secondClaim);
       const before = await repo.get("cmp-1");
@@ -126,7 +132,14 @@ describe("ModelComparisonRunRepository", () => {
         const result = { ...before.results[0]!, responseText: "stale owner's answer" };
         assert.equal(await repo.upsertResult("cmp-1", result, now, "owner-a"), undefined);
       } else {
-        assert.equal(await repo.finishRun("cmp-1", { status: "completed", updatedAt: now, completedAt: now, error: null }, { kind: "execution", claimId: "owner-a" }), undefined);
+        assert.equal(
+          await repo.finishRun(
+            "cmp-1",
+            { status: "completed", updatedAt: now, completedAt: now, error: null },
+            { kind: "execution", claimId: "owner-a" },
+          ),
+          undefined,
+        );
       }
       assert.deepEqual(await repo.get("cmp-1"), before);
       assert.equal(await repo.renewRunLease("cmp-1", now, "owner-b"), true);
@@ -143,6 +156,66 @@ describe("ModelComparisonRunRepository", () => {
     );
     assert.equal((await repo.get("cmp-1")).results[0]?.runId, "run-1");
     assert.equal((await repo.list(10))[0]?.comparisonId, "cmp-1");
+  });
+
+  it("lists one pack's runs, newest first", async () => {
+    const repo = createRepo();
+    await repo.create(sampleRun());
+    await repo.create({ ...sampleRun(), comparisonId: "cmp-other-pack", packId: "pack-2" });
+    await repo.create({ ...sampleRun(), comparisonId: "cmp-2", createdAt: "2026-06-06T12:00:00.000Z" });
+
+    const ids = async (packId?: string) => (await repo.list(10, packId)).map((run) => run.comparisonId);
+    assert.deepEqual(await ids("pack-1"), ["cmp-2", "cmp-1"]);
+    assert.deepEqual(await ids("pack-2"), ["cmp-other-pack"]);
+    assert.equal((await ids()).length, 3);
+    assert.deepEqual(
+      (await repo.list(1, "pack-1")).map((run) => run.comparisonId),
+      ["cmp-2"],
+    );
+  });
+
+  it("deletes a run with its judgments, but never a running one", async () => {
+    const repo = createRepo();
+    await repo.create(sampleRun());
+    await repo.create({ ...sampleRun(), comparisonId: "cmp-kept" });
+    const judgment = { testId: "test-1", scores: [], createdAt: "2026-06-05T12:01:00.000Z" };
+    await repo.addJudgment("cmp-1", { ...judgment, judgmentId: "judgment-1" });
+    await repo.addJudgment("cmp-kept", { ...judgment, judgmentId: "judgment-kept" });
+    await claimCurrent(repo);
+    const abandonedBefore = (await repo.get("cmp-1")).updatedAt;
+
+    assert.equal(await repo.delete("cmp-1", abandonedBefore), false);
+    assert.equal((await repo.get("cmp-1")).judgments.length, 1);
+
+    const now = "2026-06-05T12:02:00.000Z";
+    await repo.cancelRun("cmp-1", { updatedAt: now, completedAt: now });
+    assert.equal(await repo.delete("cmp-1", abandonedBefore), true);
+    await assert.rejects(() => repo.get("cmp-1"), /Model comparison cmp-1 not found/);
+    assert.equal(await repo.delete("cmp-1", abandonedBefore), false);
+    assert.equal((await repo.get("cmp-kept")).judgments[0]?.judgmentId, "judgment-kept");
+
+    // The same ID starts clean: nothing of the deleted run comes back with it.
+    assert.deepEqual((await repo.create(sampleRun())).judgments, []);
+  });
+
+  it("deletes a run whose process is gone, even though it still says running", async () => {
+    const repo = createRepo();
+    await repo.create(sampleRun());
+    await claimCurrent(repo);
+    assert.equal(await repo.delete("cmp-1", "2999-01-01T00:00:00.000Z"), true);
+  });
+
+  it("does not make a run look alive when one of its answers is judged", async () => {
+    const repo = createRepo();
+    await repo.create(sampleRun());
+    await claimCurrent(repo);
+    const { updatedAt } = await repo.get("cmp-1");
+    const judgedAt = "2999-01-01T00:00:00.000Z";
+    await repo.addJudgment("cmp-1", { judgmentId: "judgment-1", testId: "test-1", scores: [], createdAt: judgedAt });
+
+    const judged = await repo.get("cmp-1");
+    assert.equal(judged.judgments.length, 1);
+    assert.equal(judged.updatedAt, updatedAt);
   });
 
   it("persists judgments without changing stored result placeholders", async () => {
@@ -344,24 +417,32 @@ describe("ModelComparisonRunRepository", () => {
     const repo = createRepo();
     await repo.create(sampleRun());
     assert.equal(
-      await repo.finishRun("cmp-1", {
-        status: "completed",
-        updatedAt: "2026-10-15T00:00:00.000Z",
-        completedAt: "2026-10-15T00:00:00.000Z",
-        error: null,
-      }, { kind: "execution", claimId: "test-owner" }),
+      await repo.finishRun(
+        "cmp-1",
+        {
+          status: "completed",
+          updatedAt: "2026-10-15T00:00:00.000Z",
+          completedAt: "2026-10-15T00:00:00.000Z",
+          error: null,
+        },
+        { kind: "execution", claimId: "test-owner" },
+      ),
       undefined,
     );
     assert.equal((await repo.get("cmp-1")).status, "queued");
 
     await repo.updateStatus("cmp-1", { status: "running", updatedAt: "2026-10-15T00:00:00.000Z" });
     await claimCurrent(repo);
-    const finished = await repo.finishRun("cmp-1", {
-      status: "failed",
-      updatedAt: "2026-10-15T00:05:00.000Z",
-      completedAt: "2026-10-15T00:05:00.000Z",
-      error: "1 of 2 results failed.",
-    }, { kind: "execution", claimId: "test-owner" });
+    const finished = await repo.finishRun(
+      "cmp-1",
+      {
+        status: "failed",
+        updatedAt: "2026-10-15T00:05:00.000Z",
+        completedAt: "2026-10-15T00:05:00.000Z",
+        error: "1 of 2 results failed.",
+      },
+      { kind: "execution", claimId: "test-owner" },
+    );
     assert.equal(finished?.status, "failed");
     assert.equal(finished?.completedAt, "2026-10-15T00:05:00.000Z");
     assert.equal(finished?.error, "1 of 2 results failed.");
@@ -374,22 +455,30 @@ describe("ModelComparisonRunRepository", () => {
       completedAt: "2026-10-15T00:07:00.000Z",
     });
     assert.equal(
-      await repo.finishRun("cmp-1", {
-        status: "completed",
-        updatedAt: "2026-10-15T00:08:00.000Z",
-        completedAt: "2026-10-15T00:08:00.000Z",
-        error: null,
-      }, { kind: "execution", claimId: "test-owner" }),
+      await repo.finishRun(
+        "cmp-1",
+        {
+          status: "completed",
+          updatedAt: "2026-10-15T00:08:00.000Z",
+          completedAt: "2026-10-15T00:08:00.000Z",
+          error: null,
+        },
+        { kind: "execution", claimId: "test-owner" },
+      ),
       undefined,
     );
     assert.equal((await repo.get("cmp-1")).status, "cancelled");
     assert.equal(
-      await repo.finishRun("missing", {
-        status: "completed",
-        updatedAt: "2026-10-15T00:08:00.000Z",
-        completedAt: "2026-10-15T00:08:00.000Z",
-        error: null,
-      }, { kind: "execution", claimId: "test-owner" }),
+      await repo.finishRun(
+        "missing",
+        {
+          status: "completed",
+          updatedAt: "2026-10-15T00:08:00.000Z",
+          completedAt: "2026-10-15T00:08:00.000Z",
+          error: null,
+        },
+        { kind: "execution", claimId: "test-owner" },
+      ),
       undefined,
     );
   });
@@ -399,7 +488,15 @@ describe("ModelComparisonRunRepository", () => {
     await assert.rejects(() =>
       repo.updateStatus("missing", { status: "running", updatedAt: "2026-10-15T00:00:00.000Z" }),
     );
-    assert.equal(await repo.upsertResult("missing", { resultId: "x", testId: "t", candidateId: "c" }, "2026-10-15T00:00:00.000Z", "test-owner"), undefined);
+    assert.equal(
+      await repo.upsertResult(
+        "missing",
+        { resultId: "x", testId: "t", candidateId: "c" },
+        "2026-10-15T00:00:00.000Z",
+        "test-owner",
+      ),
+      undefined,
+    );
   });
 
   it("allows only explicit operator cancellation to settle without an execution token", async () => {
@@ -407,9 +504,21 @@ describe("ModelComparisonRunRepository", () => {
     await repo.create(sampleRun());
     await claimCurrent(repo);
     const before = await repo.get("cmp-1");
-    const terminal = { status: "completed" as const, updatedAt: "2026-11-02T00:00:00.000Z", completedAt: "2026-11-02T00:00:00.000Z", error: null };
+    const terminal = {
+      status: "completed" as const,
+      updatedAt: "2026-11-02T00:00:00.000Z",
+      completedAt: "2026-11-02T00:00:00.000Z",
+      error: null,
+    };
     assert.equal(await repo.finishRun("cmp-1", terminal, { kind: "operator_cancel" }), undefined);
-    assert.equal(await repo.finishRun("cmp-1", { ...terminal, status: "cancelled", completedAt: null }, { kind: "operator_cancel" }), undefined);
+    assert.equal(
+      await repo.finishRun(
+        "cmp-1",
+        { ...terminal, status: "cancelled", completedAt: null },
+        { kind: "operator_cancel" },
+      ),
+      undefined,
+    );
     assert.equal(await repo.finishRun("cmp-1", terminal, { kind: "execution", claimId: "" }), undefined);
     assert.deepEqual(await repo.get("cmp-1"), before);
     const cancelled = await repo.finishRun("cmp-1", { ...terminal, status: "cancelled" }, { kind: "operator_cancel" });

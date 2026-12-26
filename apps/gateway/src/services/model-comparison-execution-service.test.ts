@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
+  ModelComparisonCreateRequest,
   ModelComparisonPromptResult,
   ModelComparisonRun,
   PromptPackRunRecord,
@@ -12,9 +13,15 @@ import {
   type ModelComparisonExecutionServiceDependencies,
   type ModelComparisonRunStatePort,
 } from "./model-comparison-execution-service.js";
-import { ModelComparisonService, type ModelComparisonRepositoryPort } from "./model-comparison-service.js";
+import {
+  COMPARISON_RUN_LEASE_TTL_MS,
+  ModelComparisonService,
+  type ModelComparisonRepositoryPort,
+} from "./model-comparison-service.js";
 
 describe("ModelComparisonExecutionService", () => {
+  afterEach(() => vi.useRealTimers());
+
   function promptRun(overrides: Partial<PromptPackRunRecord>): PromptPackRunRecord {
     return {
       runId: "run",
@@ -33,7 +40,8 @@ describe("ModelComparisonExecutionService", () => {
 
   async function setup(
     runPromptPackTest: ModelComparisonExecutionServiceDependencies["runPromptPackTest"],
-    extra: Pick<ModelComparisonExecutionServiceDependencies, "onBackgroundError" | "leaseTtlMs"> = {},
+    extra: Pick<ModelComparisonExecutionServiceDependencies, "onBackgroundError"> = {},
+    request: Partial<ModelComparisonCreateRequest> = {},
   ) {
     const repository = new InMemoryModelComparisonRepository();
     const clock = () => new Date("2026-10-15T00:00:00.000Z");
@@ -54,6 +62,7 @@ describe("ModelComparisonExecutionService", () => {
         { providerId: "openai", model: "gpt-5" },
         { providerId: "anthropic", model: "claude" },
       ],
+      ...request,
     });
     return { service, executor, repository, created, createExecutor };
   }
@@ -81,6 +90,28 @@ describe("ModelComparisonExecutionService", () => {
     expect(done.advisory?.safetyNotes.join(" ")).not.toContain("does not start live provider execution");
   });
 
+  it("runs every answer the way the comparison asked for, and keeps what each one cost", async () => {
+    const styles: unknown[] = [];
+    const usage = { inputTokens: 12, outputTokens: 8, costUsd: 0.002 };
+    const { service, executor, created } = await setup(
+      async (_packId, testId, input) => {
+        styles.push(input.executionStyle);
+        const trace = { completion: { status: "complete", repaired: false, usage } } as PromptPackRunRecord["trace"];
+        return { ...promptRun({ testId, responseText: "ok" }), trace };
+      },
+      {},
+      { executionStyle: "agentic_surface" },
+    );
+    await executor.startComparison(created.comparisonId);
+    await executor.whenSettled(created.comparisonId);
+
+    expect(styles).toEqual(["agentic_surface", "agentic_surface", "agentic_surface", "agentic_surface"]);
+    const done = await service.getComparison(created.comparisonId);
+    for (const result of done.results) {
+      expect(result).toMatchObject({ promptTokens: 12, completionTokens: 8, costUsd: 0.002 });
+    }
+  });
+
   it("ends failed but keeps completed results when one candidate fails", async () => {
     const { service, executor, created } = await setup(async (_packId, testId, input) => {
       if (input.model === "claude") throw new Error("provider down");
@@ -93,6 +124,19 @@ describe("ModelComparisonExecutionService", () => {
     expect(done.error).toBe("2 of 4 results failed.");
     expect(done.results.filter((result) => result.responseText === "ok")).toHaveLength(2);
     expect(done.results.filter((result) => result.error === "provider down")).toHaveLength(2);
+  });
+
+  it("notes when an answer came in, so a judgment from before it can be told apart", async () => {
+    const { service, executor, created } = await setup(async (_packId, testId, input) => {
+      if (input.model === "claude") throw new Error("provider down");
+      return promptRun({ testId, responseText: "ok" });
+    });
+    await executor.startComparison(created.comparisonId);
+    await executor.whenSettled(created.comparisonId);
+    const { results } = await service.getComparison(created.comparisonId);
+    const noted = (error?: string) => results.filter((result) => result.error === error).map((item) => item.answeredAt);
+    expect(noted()).toEqual(["2026-10-15T00:00:00.000Z", "2026-10-15T00:00:00.000Z"]);
+    expect(noted("provider down")).toEqual([undefined, undefined]);
   });
 
   it("records a failed prompt-pack run as a result error and retries it on restart", async () => {
@@ -223,12 +267,17 @@ describe("ModelComparisonExecutionService", () => {
     let now = Date.parse("2026-10-15T00:00:00.000Z");
     let releaseOld!: () => void;
     let releaseNew!: () => void;
-    const oldGate = new Promise<void>((resolve) => { releaseOld = resolve; });
-    const newGate = new Promise<void>((resolve) => { releaseNew = resolve; });
+    const oldGate = new Promise<void>((resolve) => {
+      releaseOld = resolve;
+    });
+    const newGate = new Promise<void>((resolve) => {
+      releaseNew = resolve;
+    });
     const oldCalls: AbortSignal[] = [];
     let newCalls = 0;
     const old = new ModelComparisonExecutionService({
-      repository, clock: () => new Date(now),
+      repository,
+      clock: () => new Date(now),
       runPromptPackTest: async (_pack, testId, input) => {
         oldCalls.push(input.signal);
         await oldGate;
@@ -236,7 +285,8 @@ describe("ModelComparisonExecutionService", () => {
       },
     });
     const replacement = new ModelComparisonExecutionService({
-      repository, clock: () => new Date(now),
+      repository,
+      clock: () => new Date(now),
       runPromptPackTest: async (_pack, testId) => {
         newCalls += 1;
         await newGate;
@@ -273,16 +323,21 @@ describe("ModelComparisonExecutionService", () => {
     let oldCalls = 0;
     let newCalls = 0;
     let releaseNew!: () => void;
-    const gate = new Promise<void>((resolve) => { releaseNew = resolve; });
+    const gate = new Promise<void>((resolve) => {
+      releaseNew = resolve;
+    });
     const old = new ModelComparisonExecutionService({
-      repository, clock: () => new Date(now),
-      runPromptPackTest: (_pack, _test, input) => new Promise((_resolve, reject) => {
-        oldCalls += 1;
-        input.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-      }),
+      repository,
+      clock: () => new Date(now),
+      runPromptPackTest: (_pack, _test, input) =>
+        new Promise((_resolve, reject) => {
+          oldCalls += 1;
+          input.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+        }),
     });
     const replacement = new ModelComparisonExecutionService({
-      repository, clock: () => new Date(now),
+      repository,
+      clock: () => new Date(now),
       runPromptPackTest: async (_pack, testId) => {
         newCalls += 1;
         await gate;
@@ -339,6 +394,7 @@ describe("ModelComparisonExecutionService", () => {
   });
 
   it("stops dispatching and keeps cancelled when another process cancels the run", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const signals: AbortSignal[] = [];
     const { service, executor, repository, created } = await setup(
       (_packId, _testId, input) =>
@@ -346,8 +402,6 @@ describe("ModelComparisonExecutionService", () => {
           signals.push(input.signal);
           input.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
         }),
-      // Short lease so the periodic renewal notices the cancel while work is in flight.
-      { leaseTtlMs: 30 },
     );
     await executor.startComparison(created.comparisonId);
     await waitFor(() => signals.length === 2);
@@ -356,6 +410,9 @@ describe("ModelComparisonExecutionService", () => {
       updatedAt: "2026-10-15T00:00:00.500Z",
       completedAt: "2026-10-15T00:00:00.500Z",
     });
+    expect(signals.some((signal) => signal.aborted)).toBe(false);
+    // The next lease renewal notices the cancel while work is in flight.
+    await vi.advanceTimersByTimeAsync(COMPARISON_RUN_LEASE_TTL_MS / 3);
     await executor.whenSettled(created.comparisonId);
     expect(signals).toHaveLength(2);
     expect(signals.every((signal) => signal.aborted)).toBe(true);
@@ -524,6 +581,10 @@ class InMemoryModelComparisonRepository implements ModelComparisonRepositoryPort
     return Array.from(this.runs.values()).map(cloneRun);
   }
 
+  async delete(comparisonId: string): Promise<boolean> {
+    return this.runs.delete(comparisonId);
+  }
+
   async addJudgment(comparisonId: string, judgment: ModelComparisonRun["judgments"][number]) {
     const run = await this.get(comparisonId);
     run.judgments.push(judgment);
@@ -562,7 +623,12 @@ class InMemoryModelComparisonRepository implements ModelComparisonRepositoryPort
 
   async claimRun(
     comparisonId: string,
-    claim: { expectedStatus: ModelComparisonRun["status"]; expectedUpdatedAt: string; updatedAt: string; claimId: string },
+    claim: {
+      expectedStatus: ModelComparisonRun["status"];
+      expectedUpdatedAt: string;
+      updatedAt: string;
+      claimId: string;
+    },
   ): Promise<ModelComparisonRun | undefined> {
     const run = this.runs.get(comparisonId);
     if (!run || run.status !== claim.expectedStatus || run.updatedAt !== claim.expectedUpdatedAt) {
@@ -620,7 +686,10 @@ class InMemoryModelComparisonRepository implements ModelComparisonRepositoryPort
     return await this.get(comparisonId);
   }
 
-  async cancelRun(comparisonId: string, update: { updatedAt: string; completedAt: string }): Promise<ModelComparisonRun | undefined> {
+  async cancelRun(
+    comparisonId: string,
+    update: { updatedAt: string; completedAt: string },
+  ): Promise<ModelComparisonRun | undefined> {
     const run = this.runs.get(comparisonId);
     if (!run || run.status !== "running") return undefined;
     return await this.updateStatus(comparisonId, { ...update, status: "cancelled", error: null });
