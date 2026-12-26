@@ -3268,6 +3268,8 @@ export class ChatTurnAgentRunner {
         executionBudget.maxToolRunsPerTurn - toolRunCount,
         progressClock ? progressClock.maxToolCalls - toolRunsUsed() : Number.POSITIVE_INFINITY,
       );
+    // For the calls GoatCitadel starts by itself: they count towards the limits the user set as well.
+    const hasToolRunsLeft = (count = 1): boolean => remainingToolRuns() >= count && !reachedTurnCeiling(count);
     // Only past the first window: a turn that fits in one window behaves as it always did.
     const reachedContextCeiling = (): TurnCeiling | undefined => {
       if (!progressClock || (codingState ? codingState.windowIndex : earlierWindowToolRuns) === 0) return undefined;
@@ -3668,7 +3670,7 @@ export class ChatTurnAgentRunner {
       );
       if (promptLabShouldInspectFiles && promptLabPrefetchFilePaths.length > 0 && promptLabConcreteReadToolName) {
         for (const filePath of promptLabPrefetchFilePaths.slice(0, 6)) {
-          if (toolRunCount >= executionBudget.maxToolRunsPerTurn) {
+          if (!hasToolRunsLeft()) {
             break;
           }
           throwIfChatTurnCancelled(input);
@@ -3779,7 +3781,7 @@ export class ChatTurnAgentRunner {
           ) {
             const concreteReadPaths = selectPromptLabConcreteReadPathsFromSearchResult(syntheticRun.record.result);
             for (const filePath of concreteReadPaths) {
-              if (toolRunCount >= executionBudget.maxToolRunsPerTurn || approvalPayload) {
+              if (!hasToolRunsLeft() || approvalPayload) {
                 break;
               }
               throwIfChatTurnCancelled(input);
@@ -3897,7 +3899,7 @@ export class ChatTurnAgentRunner {
         promptLabShouldInspectFiles &&
         (promptLabFilePaths.length === 0 || promptLabTaskNeedsAdjacentRepoSearch(promptLabTaskForInspection)) &&
         canControllerSearchPromptLabFiles &&
-        toolRunCount < executionBudget.maxToolRunsPerTurn &&
+        hasToolRunsLeft() &&
         (repoGroundedInspectionAssist ||
           promptLabContract.repoGroundedAssist ||
           promptLabRepoInspectionAssist ||
@@ -3915,11 +3917,11 @@ export class ChatTurnAgentRunner {
             : [inferLocalSearchQueryFromPrompt("code.search_files", promptLabTaskForInspection) ?? "."];
         let promptLabSearchPathMissing = false;
         promptLabSearchLoop: for (const query of effectivePromptLabSearchQueries) {
-          if (toolRunCount >= executionBudget.maxToolRunsPerTurn) {
+          if (!hasToolRunsLeft()) {
             break;
           }
           for (const searchToolName of promptLabSearchToolNames) {
-            if (toolRunCount >= executionBudget.maxToolRunsPerTurn) {
+            if (!hasToolRunsLeft()) {
               break promptLabSearchLoop;
             }
             throwIfChatTurnCancelled(input);
@@ -3976,7 +3978,7 @@ export class ChatTurnAgentRunner {
                 repoGroundedInspectionAssist,
                 promptLabRepoInspectionAssist,
               }) &&
-              toolRunCount < executionBudget.maxToolRunsPerTurn
+              hasToolRunsLeft()
             ) {
               promptLabSearchPathMissing = true;
               const fallbackSearchArgs = buildPromptLabSearchArgs(searchToolName, ".", query);
@@ -4066,7 +4068,7 @@ export class ChatTurnAgentRunner {
                 effectiveSearchRun.record.result,
               );
               for (const filePath of concreteReadPaths) {
-                if (toolRunCount >= executionBudget.maxToolRunsPerTurn) {
+                if (!hasToolRunsLeft()) {
                   break;
                 }
                 throwIfChatTurnCancelled(input);
@@ -4184,7 +4186,7 @@ export class ChatTurnAgentRunner {
         !promptLabEvalIntegrityTurn &&
         promptLabContractRequiresWebTools(promptLabContract) &&
         canUseSearchTool &&
-        toolRunCount < executionBudget.maxToolRunsPerTurn &&
+        hasToolRunsLeft() &&
         isMissingPromptLabRequiredToolEvidence(promptLabContract, toolRuns)
       ) {
         const promptLabSearchQuery =
@@ -4272,7 +4274,7 @@ export class ChatTurnAgentRunner {
       input.webMode !== "off" &&
       canUseSearchTool &&
       !hasPersistedExecutedSearchEvidence &&
-      toolRunCount < executionBudget.maxToolRunsPerTurn
+      hasToolRunsLeft()
     ) {
       const quickWebText = resolveSeedText(input.content);
       const quickWebQuery = inferQueryFromPrompt(quickWebText) ?? deriveLiveDataQuery(quickWebText);
@@ -4477,7 +4479,7 @@ export class ChatTurnAgentRunner {
       canUseSearchTool &&
       !hasAmazonPlan &&
       !hasPersistedExecutedSearchEvidence &&
-      toolRunCount < executionBudget.maxToolRunsPerTurn;
+      hasToolRunsLeft();
     let liveDataQuery = "";
     if (controllerSeedGateOpen) {
       const derivedLiveDataQuery = deriveLiveDataQuery(liveDataQuerySourceContent);
@@ -4498,13 +4500,10 @@ export class ChatTurnAgentRunner {
       amazonLookup &&
       canUseNavigateTool &&
       !isUnsafeSeedQuery(liveDataQuery) &&
-      toolRunCount + 2 <= executionBudget.maxToolRunsPerTurn
+      hasToolRunsLeft(2)
     ) {
       const fallbackQuery = amazonFallbackSearchQuery(liveDataQuery);
-      const hasSearchFallback =
-        fallbackQuery !== "Amazon" &&
-        !isUnsafeSeedQuery(fallbackQuery) &&
-        toolRunCount + 3 <= executionBudget.maxToolRunsPerTurn;
+      const hasSearchFallback = fallbackQuery !== "Amazon" && !isUnsafeSeedQuery(fallbackQuery) && hasToolRunsLeft(3);
       const batch = await this.requestChatToolBatch(
         input,
         [
@@ -4641,7 +4640,7 @@ export class ChatTurnAgentRunner {
         if (
           (shouldProactivelyOpenGroundedNewsResult(liveDataQuerySourceContent) || localReviewRankingTurn) &&
           canUseNavigateTool &&
-          toolRunCount < executionBudget.maxToolRunsPerTurn
+          hasToolRunsLeft()
         ) {
           const promotedUrls = localReviewRankingTurn
             ? selectRecentBrowserResultUrls(liveDataQuerySourceContent, toolRuns, 0, 8)
@@ -4651,7 +4650,7 @@ export class ChatTurnAgentRunner {
                 (url): url is string => Boolean(url),
               );
           for (const promotedUrl of promotedUrls) {
-            if (toolRunCount >= executionBudget.maxToolRunsPerTurn) {
+            if (!hasToolRunsLeft()) {
               break;
             }
             ensureChatTurnBudgetRemaining(turnBudgetDeadline, input.webMode, effectiveTurnBudgetMs);
@@ -5497,7 +5496,7 @@ export class ChatTurnAgentRunner {
               completionOutcome.status === "complete" &&
               toolSchema.canonicalToModel.has(requestedArtifactTool) &&
               !toolRuns.some((run) => /^(?:documents|presentations)\.create$/u.test(run.toolName)) &&
-              toolRunCount < executionBudget.maxToolRunsPerTurn &&
+              hasToolRunsLeft() &&
               loop + 1 < executionBudget.maxToolLoops &&
               turnBudgetDeadline - Date.now() > executionBudget.minSynthesisReserveMs &&
               (await this.runCanonicalWrite(input, () => claimArtifactRetry(storage, input.sessionId, input.turnId)))

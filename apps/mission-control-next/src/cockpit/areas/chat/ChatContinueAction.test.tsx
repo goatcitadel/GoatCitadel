@@ -104,6 +104,15 @@ describe("ChatContinueAction click", () => {
     expect(p.onSend).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the same words where they are part of a coding request", () => {
+    const content = `Make parser.ts accept this input:\n\n${CONTINUE_MESSAGE}\n\nThen run tests.ps1.`;
+    const run = partial("user_limit");
+    const p = props();
+    render({ ...run, userMessage: { content }, trace: { ...run.trace, routing: { codingRun: {} } } } as never, true, p);
+    act(() => button()?.click());
+    expect(p.onDraftChange).toHaveBeenCalledWith(`${content}\n\n${CONTINUE_MESSAGE}`);
+  });
+
   it("leaves the message in the composer when sending became blocked", () => {
     const p = props();
     render(stopped(), true, p);

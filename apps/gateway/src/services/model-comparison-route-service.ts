@@ -5,6 +5,7 @@ export interface ModelComparisonRoutePort {
   createComparison: ModelComparisonService["createComparison"];
   listComparisons: ModelComparisonService["listComparisons"];
   getComparison: ModelComparisonService["getComparison"];
+  deleteComparison: ModelComparisonService["deleteComparison"];
   addJudgment: ModelComparisonService["addJudgment"];
   startComparison: ModelComparisonExecutionService["startComparison"];
   cancelComparison: ModelComparisonExecutionService["cancelComparison"];

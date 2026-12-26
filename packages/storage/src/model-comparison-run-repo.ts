@@ -84,14 +84,29 @@ export class ModelComparisonRunRepository {
     return await this.mapRun(row);
   }
 
-  public async list(limit = 100): Promise<ModelComparisonRun[]> {
+  public async list(limit = 100, packId?: string): Promise<ModelComparisonRun[]> {
     await this.ensureSchema();
+    const bounded = Math.max(1, Math.min(limit, 500));
     const rows = toRunRows(
-      await this.db.prepare(LIST_RUNS_SQL).all({
-        limit: Math.max(1, Math.min(limit, 500)),
-      }),
+      packId
+        ? await this.db.prepare(LIST_PACK_RUNS_SQL).all({ packId, limit: bounded })
+        : await this.db.prepare(LIST_RUNS_SQL).all({ limit: bounded }),
     );
     return await Promise.all(rows.map((row) => this.mapRun(row)));
+  }
+
+  /**
+   * Deletes a run and its judgments. False when there is none, or when it is running and was renewed at or after
+   * `abandonedBefore`: a run that is still alive has to be cancelled first.
+   */
+  public async delete(comparisonId: string, abandonedBefore: string): Promise<boolean> {
+    await this.ensureSchema();
+    return await this.db.runImmediateTransaction(async () => {
+      await this.lockClaimSlot(comparisonId);
+      const deleted = await this.db.prepare(DELETE_RUN_SQL).run({ comparisonId, abandonedBefore });
+      await this.removeOrphanedClaim(comparisonId);
+      return changedRows(deleted) === 1;
+    });
   }
 
   public async addJudgment(comparisonId: string, judgment: ModelComparisonJudgment): Promise<ModelComparisonJudgment> {
@@ -167,7 +182,7 @@ export class ModelComparisonRunRepository {
   public async renewRunLease(comparisonId: string, updatedAt: string, claimId: string): Promise<boolean> {
     await this.ensureSchema();
     return await this.db.runImmediateTransaction(async () => {
-      if (!await this.lockOwnedClaim(comparisonId, claimId)) return false;
+      if (!(await this.lockOwnedClaim(comparisonId, claimId))) return false;
       const result = await this.db.prepare(RENEW_RUN_LEASE_SQL).run({ comparisonId, updatedAt });
       return changedRows(result) === 1;
     });
@@ -186,7 +201,7 @@ export class ModelComparisonRunRepository {
     }
     if (authority?.kind !== "execution") return undefined;
     return await this.db.runImmediateTransaction(async () => {
-      if (!await this.lockOwnedClaim(comparisonId, authority.claimId)) return undefined;
+      if (!(await this.lockOwnedClaim(comparisonId, authority.claimId))) return undefined;
       return await this.finishLocked(comparisonId, update);
     });
   }
@@ -211,7 +226,7 @@ export class ModelComparisonRunRepository {
   ): Promise<ModelComparisonRun | undefined> {
     await this.ensureSchema();
     return await this.db.runImmediateTransaction(async () => {
-      if (!await this.lockOwnedClaim(comparisonId, claimId)) return undefined;
+      if (!(await this.lockOwnedClaim(comparisonId, claimId))) return undefined;
       const row = toRunRow(await this.db.prepare(GET_RUN_SQL).get(comparisonId));
       if (!row || row.status !== "running") return undefined;
       const results = safeJsonParse<ModelComparisonPromptResult[]>(row.results_json, []);
@@ -243,10 +258,14 @@ export class ModelComparisonRunRepository {
   private async removeOrphanedClaim(comparisonId: string): Promise<void> {
     // A claim-slot INSERT may have waited behind concurrent pack deletion.
     // Its SELECT snapshot can predate that commit, but its run CAS cannot.
-    await this.db.prepare(`
+    await this.db
+      .prepare(
+        `
       DELETE FROM model_comparison_execution_claims WHERE comparison_id = @comparisonId
         AND NOT EXISTS (SELECT 1 FROM model_comparison_runs WHERE comparison_id = @comparisonId)
-    `).run({ comparisonId });
+    `,
+      )
+      .run({ comparisonId });
   }
 
   private async finishLocked(
@@ -349,6 +368,14 @@ const GET_RUN_SQL = `SELECT * FROM model_comparison_runs WHERE comparison_id = ?
 const LIST_RUNS_SQL = `
   SELECT * FROM model_comparison_runs ORDER BY created_at DESC, comparison_id DESC LIMIT @limit
 `;
+const LIST_PACK_RUNS_SQL = `
+  SELECT * FROM model_comparison_runs WHERE pack_id = @packId
+  ORDER BY created_at DESC, comparison_id DESC LIMIT @limit
+`;
+const DELETE_RUN_SQL = `
+  DELETE FROM model_comparison_runs
+  WHERE comparison_id = @comparisonId AND (status <> 'running' OR updated_at < @abandonedBefore)
+`;
 const INSERT_JUDGMENT_SQL = `
   INSERT INTO model_comparison_judgments (
     judgment_id, comparison_id, test_id, winner_candidate_id,
@@ -362,8 +389,10 @@ const LIST_JUDGMENTS_SQL = `
   SELECT * FROM model_comparison_judgments
   WHERE comparison_id = ? ORDER BY created_at ASC, judgment_id ASC
 `;
+// While a run is running, its timestamp is the lease that shows its process is alive.
 const UPDATE_RUN_TIMESTAMP_SQL = `
-  UPDATE model_comparison_runs SET updated_at = @updatedAt WHERE comparison_id = @comparisonId
+  UPDATE model_comparison_runs SET updated_at = @updatedAt
+  WHERE comparison_id = @comparisonId AND status <> 'running'
 `;
 const UPDATE_RUN_STATUS_SQL = `
   UPDATE model_comparison_runs

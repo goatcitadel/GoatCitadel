@@ -13,7 +13,20 @@ import { modelName, type PromptPacksState } from "./prompt-pack-state";
 import { describeResult, RESULT_ORDER, RESULT_WORDS, summarizeResults } from "./prompt-pack-words";
 
 /** One pack: how it did, its prompts, then the less-used tools folded below them. */
-export function PromptPackDetail({ state, packId, go }: { state: PromptPacksState; packId: string; go: PromptPackGo }) {
+export function PromptPackDetail({
+  state,
+  workspaceId,
+  packId,
+  go,
+  cameFrom,
+}: {
+  state: PromptPacksState;
+  workspaceId: string;
+  packId: string;
+  go: PromptPackGo;
+  /** The comparison just left for this page, which opens where it is listed. */
+  cameFrom?: string;
+}) {
   const { headline, rest } = summarizeResults(state.testOutcomeSummary, state.tests.length);
   const model = state.selectedRunModel;
   const using = model?.providerId ? modelName(state, model.providerId, model.model) : null;
@@ -44,8 +57,12 @@ export function PromptPackDetail({ state, packId, go }: { state: PromptPacksStat
         <Fold title="Results over time" description="Average score, trends, and the latest comparison">
           <PromptPackResults state={state} packId={packId} />
         </Fold>
-        <Fold title="Compare models" description="Run chosen prompts on several models, or repeat old runs">
-          <PromptPackCompare state={state} />
+        <Fold
+          title="Compare models"
+          description="Run chosen prompts on several models, or repeat old runs"
+          linked={cameFrom}
+        >
+          <PromptPackCompare state={state} workspaceId={workspaceId} packId={packId} go={go} />
         </Fold>
         {state.retuneEnabled ? (
           <Fold title="Prompt tuning" description="Measure whether a changed prompt really does better">

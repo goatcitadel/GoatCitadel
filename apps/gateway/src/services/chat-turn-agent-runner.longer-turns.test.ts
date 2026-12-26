@@ -80,6 +80,7 @@ function harness(
     contextWindow?: number;
     callsPerStep?: number;
     toolName?: string;
+    tools?: string[];
     sameResult?: boolean;
     modelMs?: number;
     onAccess?: () => void;
@@ -103,7 +104,7 @@ function harness(
       : textCompletion("The coast, hills and river notes agree on the main points.");
   });
   let invoked = 0;
-  const invokeTool = vi.fn(async (): Promise<ToolInvokeResult> => {
+  const invokeTool = vi.fn(async (_request: { toolName: string }): Promise<ToolInvokeResult> => {
     invoked += 1;
     const finding = options.sameResult ? 1 : invoked;
     if (options.toolMs) vi.setSystemTime(Date.now() + options.toolMs);
@@ -136,7 +137,7 @@ function harness(
         get: async (stepId: string) => ({ stepId, runId: "run-1", role: "Researcher", childSessionId: SESSION_ID }),
       },
     } as never,
-    listToolCatalog: () => createToolCatalog(["memory.search", "memory.read"]),
+    listToolCatalog: () => createToolCatalog(options.tools ?? ["memory.search", "memory.read"]),
     createChatCompletion: createChatCompletion as never,
     invokeTool,
     readReplyLimits: () => options.limits,
@@ -211,6 +212,23 @@ describe("ordinary Chat turns keep working while they make progress", () => {
       failureClass: "tool_run_budget_exceeded",
       replyStop: "user_limit",
     });
+  });
+
+  it.each([
+    [1, ["browser.search"]],
+    [2, ["browser.search", "browser.navigate"]],
+  ])("counts the lookups GoatCitadel starts by itself towards a limit of %i", async (maxToolCalls, expected) => {
+    const content = "What's the latest news on the Lisbon metro?";
+    const { runner, invokeTool } = harness(Infinity, {
+      limits: { maxToolCalls },
+      tools: ["browser.search", "browser.navigate"],
+      toolResult: {
+        results: [{ title: "Lisbon metro news", url: "https://example.com/news/lisbon-metro", snippet: "New line." }],
+      },
+    });
+    const result = await runner.run(turnInput({ content, historyMessages: [{ role: "user", content }] }));
+    expect(invokeTool.mock.calls.map(([request]) => request.toolName)).toEqual(expected);
+    expect(result.turnTrace.failure).toMatchObject({ replyStop: "user_limit" });
   });
 
   it("works through a limit of one minute, then answers", async () => {

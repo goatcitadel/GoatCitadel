@@ -514,6 +514,15 @@ Reset with safe flags.",Action: run a two-model/two-test benchmark if configured
 Cancelled/incomplete legs remain visible.
 Replay runs are labeled as replay.
 Reset affects only intended data.",,,,,,,,,,
+LIB-PP-04,"Library: Communications, Files, Artifacts, Prompt Packs",Compare Models Without Their Names,,,"Open a pack, then Compare models. Enter two prompts and two models, and press Judge them myself.
+While the answers come in, leave the page and come back from Comparisons you judge.
+Read both answers to the first prompt, choose the better one, rate it, and save. Judge the second prompt.
+In the result, press Change on one prompt and cancel. Change it again and save.
+Delete the comparison.",Action: judge a two-prompt/two-model comparison to its result; change one choice; then delete it.,"While you judge, no model name, time or cost shows until you press See the names now.
+Leaving with an unsaved choice asks first.
+The result names each model beside its letter. A cost that was not recorded says so instead of $0.00.
+Cancel keeps the earlier choice; saving updates the result.
+Deleting asks once more and returns to the pack. The answers stay with the pack's prompts.",,,,,,,,,,
 LIB-CUR-01,"Library: Communications, Files, Artifacts, Prompt Packs",Skill Curator Experimental Surface,,,"Open /library/curator.
 Inspect proposals and health ranking.
 Try an archive/proposal path only if safe.","Action: inspect curator proposals; if testing action path, archive only a disposable test proposal/candidate.","Surface is experimental.

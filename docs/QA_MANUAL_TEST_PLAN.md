@@ -1398,6 +1398,26 @@ Expected:
 
 Result:
 
+### LIB-PP-04 Compare Models Without Their Names
+
+Steps:
+
+1. Open a pack, then **Compare models**. Enter two prompts and two models, and press **Judge them myself**.
+2. While the answers come in, leave the page and come back from **Comparisons you judge**.
+3. Read both answers to the first prompt, choose the better one, rate it, and save. Judge the second prompt.
+4. In the result, press **Change** on one prompt and cancel. Change it again and save.
+5. Delete the comparison.
+
+Expected:
+
+- While you judge, no model name, time or cost shows until you press **See the names now**.
+- Leaving with an unsaved choice asks first.
+- The result names each model beside its letter. A cost that was not recorded says so instead of $0.00.
+- Cancel keeps the earlier choice; saving updates the result.
+- Deleting asks once more and returns to the pack. The answers stay with the pack's prompts.
+
+Result:
+
 ### LIB-CUR-01 Skill Curator Experimental Surface
 
 Steps:

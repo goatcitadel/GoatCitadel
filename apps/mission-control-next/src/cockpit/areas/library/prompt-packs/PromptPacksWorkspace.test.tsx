@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { __resetSessionDraftsForTests } from "../../../../features/native-routes/library/session-drafts";
 import { CockpitNavigationProvider } from "../../../app/CockpitNavigationProvider";
@@ -10,6 +11,10 @@ import { api, assessments, OTHER_PACK, PACK, report, resetApi, tests } from "./p
 
 const refresh = vi.hoisted(() => ({ fallback: undefined as undefined | ((on: boolean) => void) }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", async () => (await import("./prompt-packs-fixture")).api);
+vi.mock(
+  "@goatcitadel/mission-control-shared/api/model-comparisons",
+  async () => (await import("./prompt-packs-fixture")).comparisons,
+);
 vi.mock("@goatcitadel/mission-control-shared/hooks/useProviderModelCatalog", async () => {
   const { catalog } = await import("./prompt-packs-fixture");
   return { useProviderModelCatalog: () => catalog };
@@ -94,11 +99,13 @@ async function open(path: string) {
   await act(async () => {
     window.history.replaceState(null, "", path);
     root.render(
-      <CockpitNavigationProvider>
-        <AreaTabsProvider label="Library sections" tabs={[]} current="agents" navigate={() => undefined}>
-          <LibraryPromptPacks workspaceId="workspace-a" />
-        </AreaTabsProvider>
-      </CockpitNavigationProvider>,
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <CockpitNavigationProvider>
+          <AreaTabsProvider label="Library sections" tabs={[]} current="agents" navigate={() => undefined}>
+            <LibraryPromptPacks workspaceId="workspace-a" />
+          </AreaTabsProvider>
+        </CockpitNavigationProvider>
+      </QueryClientProvider>,
     );
   });
 }
@@ -228,8 +235,8 @@ describe("a pack", () => {
     );
     await sees("2 of 7 done");
     expect(document.activeElement).toBe(button("Stop"));
-    expect(button("Compare models").disabled).toBe(true);
-    expect(button("Compare models").getAttribute("aria-busy")).toBeNull();
+    expect(button("Score them for me").disabled).toBe(true);
+    expect(button("Score them for me").getAttribute("aria-busy")).toBeNull();
     expect(text()).toContain("1 prompt left out, because something must be filled in first");
     expect(text()).not.toContain("bench-1");
     await press("Stop");
@@ -270,7 +277,7 @@ describe("a pack", () => {
     expect(container.querySelector("textarea")?.value).toBe("TEST-03, TEST-06");
     await type("Prompts", "TEST-01");
     await type("Models", "openai/gpt-5");
-    await press("Compare models");
+    await press("Score them for me");
     expect(api.runPromptPackBenchmark).toHaveBeenCalledWith(
       "pack-1",
       expect.objectContaining({ testCodes: ["TEST-01"] }),
@@ -381,7 +388,7 @@ describe("a pack", () => {
   });
 
   it.each([
-    ["Compare models", "fetchPromptPackBenchmark"],
+    ["Score them for me", "fetchPromptPackBenchmark"],
     ["Repeat old runs", "fetchPromptPackReplayRegressionStatus"],
   ] as const)("knows which pack %s was for, even when its status was never read", async (action, status) => {
     api.fetchPromptPacks.mockResolvedValue({ items: [PACK, OTHER_PACK] });

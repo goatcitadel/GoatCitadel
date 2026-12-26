@@ -1384,6 +1384,8 @@ export function usePromptPacksWorkbenchState(options: UsePromptPacksWorkbenchSta
     running,
     benchmarkActive,
     providerOptions,
+    /** Every provider set up here, also those whose models could not be listed. */
+    providerIds: runtimeProviderCatalog.map((provider) => provider.providerId),
     latestRunByTest,
     latestAssessmentByTest,
     selectedTest,
