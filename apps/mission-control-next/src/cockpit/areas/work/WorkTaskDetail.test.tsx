@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import type { TaskRecord } from "@goatcitadel/mission-control-shared/api/types";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,6 +12,7 @@ import {
   updateTask,
 } from "@goatcitadel/mission-control-shared/api/tasks";
 import { fetchAgents } from "@goatcitadel/mission-control-shared/api/operators-agents-files";
+import { queryKeys } from "../../data/query-keys";
 import { WorkTaskDetail } from "./WorkTaskDetail";
 import { __resetTaskMutationsForTests } from "../../../features/native-routes/ops/task-mutation-state";
 
@@ -287,9 +288,52 @@ describe("Work task detail", () => {
       expect(vi.mocked(fetchTask).mock.calls.length).toBeGreaterThan(reads);
     });
 
-    it("names each button by its warning and hands focus on when the pressed one goes away", async () => {
+    it("says nothing when the answer was lost but the task shows the warning was dismissed", async () => {
       const second = { ...warning, signalId: "signal-2", title: "Helper stopped replying" };
       vi.mocked(fetchTask).mockResolvedValue(task({ distressSignals: [warning, second] }));
+      vi.mocked(resolveTaskDistress).mockImplementation(async () => {
+        const saved = task({
+          revision: 3,
+          distressSignals: [{ ...warning, resolvedAt: "2026-09-29T02:00:00.000Z" }, second],
+        });
+        vi.mocked(fetchTask).mockResolvedValue(saved);
+        throw new Error("The connection was lost.");
+      });
+      await render();
+      await vi.waitFor(() => expect(dismiss()).toBeDefined());
+      await act(async () => dismiss()!.click());
+      await vi.waitFor(() => expect(container.textContent).not.toContain("Tool failed"));
+      await vi.waitFor(() => expect(dismiss()!.disabled).toBe(false));
+      expect(container.textContent).toContain("Helper stopped replying");
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+    });
+
+    it("moves focus to the page heading when the task can't be read again after a dismissal", async () => {
+      vi.mocked(fetchTask).mockResolvedValue(task({ distressSignals: [warning] }));
+      vi.mocked(resolveTaskDistress).mockImplementation(async () => {
+        vi.mocked(fetchTask).mockRejectedValue(new Error("Offline"));
+        return task({ revision: 3 });
+      });
+      // A slower list refresh, so the warnings are gone from the page before the dismissal settles.
+      const list = new QueryObserver(client, {
+        queryKey: queryKeys.workTasks("workspace-a"),
+        queryFn: () => new Promise<null>((resolve) => setTimeout(() => resolve(null), 100)),
+      });
+      const stopList = list.subscribe(() => undefined);
+      await vi.waitFor(() => expect(list.getCurrentResult().isSuccess).toBe(true));
+      await render();
+      await vi.waitFor(() => expect(dismiss()).toBeDefined());
+      dismiss()!.focus();
+      await act(async () => dismiss()!.click());
+      await vi.waitFor(() => expect(container.textContent).toContain("Task unavailable"));
+      await vi.waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
+      stopList();
+    });
+
+    it("names each button by its warning and hands focus to the one beside it when it goes away", async () => {
+      const second = { ...warning, signalId: "signal-2", title: "Helper stopped replying" };
+      const third = { ...warning, signalId: "signal-3", title: "Page did not load" };
+      vi.mocked(fetchTask).mockResolvedValue(task({ distressSignals: [warning, second, third] }));
       vi.mocked(resolveTaskDistress).mockImplementation(async (_taskId, signalId) => {
         const current = await vi.mocked(fetchTask)("task-a", "workspace-a");
         const saved = task({
@@ -309,10 +353,13 @@ describe("Work task detail", () => {
         named(title)!.focus();
         await act(async () => named(title)!.click());
       };
-      await press("Tool failed");
-      await vi.waitFor(() => expect(named("Tool failed")).toBeNull());
-      await vi.waitFor(() => expect(document.activeElement).toBe(named("Helper stopped replying")));
       await press("Helper stopped replying");
+      await vi.waitFor(() => expect(named("Helper stopped replying")).toBeNull());
+      await vi.waitFor(() => expect(document.activeElement).toBe(named("Page did not load")));
+      await press("Page did not load");
+      await vi.waitFor(() => expect(named("Page did not load")).toBeNull());
+      await vi.waitFor(() => expect(document.activeElement).toBe(named("Tool failed")));
+      await press("Tool failed");
       await vi.waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
     });
 
