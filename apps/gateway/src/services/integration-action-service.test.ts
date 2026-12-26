@@ -25,6 +25,7 @@ import {
   TempMigratedStorages,
   warmMigratedStorage,
 } from "./migrated-storage.test-support.js";
+import { fixedSealingKeys } from "./sealing-key.js";
 
 const storages = new TempMigratedStorages();
 beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
@@ -1858,7 +1859,7 @@ describe("integration-action-service", () => {
   });
 
   describe("citadel ward gate (Stage 1)", () => {
-    const WARD_VAULT = createCitadelWardRequestVault(async () => WARD_KEY);
+    const WARD_VAULT = createCitadelWardRequestVault(fixedSealingKeys(WARD_KEY));
     function wardHost(
       connection: IntegrationConnection,
       wards: Array<{ actionPattern: string; effect: string }>,
@@ -2070,7 +2071,7 @@ describe("integration-action-service", () => {
     it("stays blocked and opens no approval when the request cannot be sealed", async () => {
       const connection = guardedActivepiecesConnection();
       const createApproval = wardApprovalCreate();
-      for (const citadelWardRequests of [undefined, createCitadelWardRequestVault(async () => undefined)]) {
+      for (const citadelWardRequests of [undefined, createCitadelWardRequestVault(fixedSealingKeys(undefined))]) {
         const host = wardHost(connection, [{ actionPattern: "integration.*", effect: "require_approval" }], {
           createApproval,
           citadelWardRequests,
@@ -2082,7 +2083,7 @@ describe("integration-action-service", () => {
 
         expect(result.status).toBe("blocked");
         expect(result.blockedReason).toBe("citadel_ward_approval_required");
-        expect(result.message).toMatch(/could not be sealed.*approval loop is unavailable/);
+        expect(result.message).toMatch(/no approval could be opened, so the action is blocked.*could not be sealed/);
         expect(JSON.stringify(result)).not.toContain("secret-xyz");
       }
       expect(createApproval).not.toHaveBeenCalled();

@@ -21,6 +21,7 @@ export function composeMemoryKnowledgeRouteDependencies(
   | "improvement"
   | "knowledge"
   | "memory"
+  | "protectedKeys"
   | "skills"
 > {
   // Evidence Receipt data port: read-only lineage sources, all from storage repos.
@@ -30,11 +31,11 @@ export function composeMemoryKnowledgeRouteDependencies(
     listApprovalEffects: (approvalId) => gateway.storage.approvalEffects.listByApproval(approvalId),
     listSideEffectsForWorkspace: (workspaceId) => gateway.storage.externalSideEffectRuns.listByWorkspace(workspaceId),
   };
-  // The signing key is meant to live in the OS keychain, generated lazily on first receipt, but that
-  // waits for the operator's approval: the provider has no write-custody check (macOS puts the key
-  // on argv) and a lookup miss silently mints a replacement key. Until then building a receipt fails
-  // closed; verifying one never needs this provider.
-  const evidenceReceiptSigningKeys = new KeychainEvidenceReceiptSigningKeyProvider();
+  // Created in the OS key store on the first receipt. Verifying a receipt never needs this provider.
+  const evidenceReceiptSigningKeys = new KeychainEvidenceReceiptSigningKeyProvider(
+    gateway.secretStore,
+    gateway.storage.systemSettings,
+  );
   // C3 Compliance Export reuses the B1 receipt data port + signing key, adding only a range-listing
   // source. durable_runs has no time/workspace index, so we list recent runs (newest first) and the
   // service filters in-memory by range/workspace; see ComplianceExportService for the bound.
@@ -115,6 +116,7 @@ export function composeMemoryKnowledgeRouteDependencies(
       knowledgeMemoryWrite: (input) => knowledgeFacade.knowledgeMemoryWrite(input),
     },
     memory: gateway.memoryLifecycleService,
+    protectedKeys: { store: gateway.secretStore, storage: gateway.storage },
     skills: {
       bulkSetSkillState: (skillIds, state, note, expectedRevisionsBySkillId) =>
         gateway.bulkSetSkillState(skillIds, state, note, expectedRevisionsBySkillId),

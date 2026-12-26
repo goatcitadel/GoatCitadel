@@ -2,26 +2,15 @@
 import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ConfirmModal } from "@goatcitadel/mission-control-shared/components/ConfirmModal";
 import type { Sheet } from "../../ui/Sheet";
 import { LocalAiSettings } from "./LocalAiSettings";
 import { localAiFixture, localAiJob } from "../../../features/native-routes/settings/local-ai.test-support";
-import { __resetLocalAiRequestStateForTests } from "../../../features/native-routes/settings/local-ai-request-state";
 const api = vi.hoisted(() => ({
   fetchLocalAiReadiness: vi.fn(),
-  startLocalAiDownload: vi.fn(),
-  startLocalAiServe: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/local-ai", () => api);
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({ activeCitadelId: "fixture" }),
-}));
-let confirmation: ComponentProps<typeof ConfirmModal>;
-vi.mock("@goatcitadel/mission-control-shared/components/ConfirmModal", () => ({
-  ConfirmModal: (props: ComponentProps<typeof ConfirmModal>) => {
-    confirmation = props;
-    return null;
-  },
 }));
 vi.mock("../../ui/Sheet", () => ({
   Sheet: ({ open, title, children }: ComponentProps<typeof Sheet>) =>
@@ -36,14 +25,8 @@ async function click(label: string) {
 }
 beforeEach(() => {
   vi.resetAllMocks();
-  __resetLocalAiRequestStateForTests();
   owner = localAiFixture();
   api.fetchLocalAiReadiness.mockImplementation(async () => structuredClone(owner));
-  api.startLocalAiDownload.mockImplementation(async () => {
-    const job = localAiJob();
-    owner.downloads.push(job);
-    return job;
-  });
   container = document.createElement("div");
   root = createRoot(container);
 });
@@ -63,64 +46,45 @@ describe("native Local AI settings", () => {
   it("shows fit limitations and read-only hardware evidence without executing model work", async () => {
     await render();
     expect(container.textContent).toContain("GPU memory not measured");
-    expect(container.textContent).toContain("records approval intent only");
     expect(container.textContent).toContain("Windows, 64-bit");
     expect(container.textContent).not.toContain("win32");
     expect(container.textContent).not.toContain(owner.hardware.checkedAt);
     expect(container.querySelectorAll("pre")).toHaveLength(0);
-    expect(button("Request download approval").disabled).toBe(false);
     await click("Hardware details");
     expect(container.textContent).toContain("does not establish that the host has no GPU");
     expect(container.textContent).toContain("Version command detected");
-    expect(api.startLocalAiDownload).not.toHaveBeenCalled();
-    expect(api.startLocalAiServe).not.toHaveBeenCalled();
   });
-  it("reviews and cancels without writes, then records the exact intent and links retained approval", async () => {
+  it("offers no download or serve request, and no empty jobs list", async () => {
+    await render();
+    expect([...container.querySelectorAll("button")].filter((item) => /approval/i.test(item.textContent!))).toEqual([]);
+    expect(container.textContent).not.toMatch(/approval request/i);
+    expect(button("Jobs and endpoints")).toBeUndefined();
+    expect(button("Hardware details")).toBeDefined();
+  });
+  it("links a retained job to its approval in the Inbox", async () => {
+    owner.downloads = [localAiJob()];
     window.history.replaceState(
-      { retained: true },
+      {},
       "",
       "/settings/models?keep=yes&citadelId=fixture&workspaceId=requested&sessionId=carried&shell=cockpit&shellScope=visit#local-ai",
     );
     await render();
-    await click("Request download approval");
-    expect(confirmation.open).toBe(true);
-    expect(confirmation.message).toContain("does not download a model");
-    await act(async () => confirmation.onCancel());
-    expect(api.startLocalAiDownload).not.toHaveBeenCalled();
-    await click("Request download approval");
-    await act(async () => confirmation.onConfirm());
-    expect(api.startLocalAiDownload).toHaveBeenCalledExactlyOnceWith({
-      modelId: "fixture-model",
-      backend: "llama_cpp",
-      approvalMode: "request",
-    });
-    expect(container.textContent).toContain("No model download or server start was performed");
     await click("Jobs and endpoints");
-    expect(container.textContent).toContain("requires approval");
-    expect(container.textContent).toContain("They are not a run history");
     const link = [...container.querySelectorAll("a")].find((item) => item.textContent === "Review required approval")!;
-    expect(link).toBeDefined();
     const target = new URL(link.href);
     expect(target.pathname).toBe("/inbox");
     expect(target.searchParams.get("approvalId")).toBe("approval-1");
     expect(target.searchParams.get("workspaceId")).toBe("requested");
-    expect(target.searchParams.get("sessionId")).toBe("carried");
-    expect(target.searchParams.get("citadelId")).toBe("fixture");
     expect(target.searchParams.get("keep")).toBe("yes");
-    expect(target.searchParams.get("shell")).toBe("cockpit");
     expect(target.searchParams.has("shellScope")).toBe(false);
     expect(target.hash).toBe("#local-ai");
-    expect(window.history.state.retained).toBe(true);
-    expect(api.startLocalAiDownload).toHaveBeenCalledTimes(1);
-    expect(api.startLocalAiServe).not.toHaveBeenCalled();
   });
-  it("does not claim empty jobs or permit requests when readiness is malformed", async () => {
+  it("does not claim empty jobs when readiness is malformed", async () => {
     api.fetchLocalAiReadiness.mockResolvedValue({});
     await render();
     expect(container.textContent).toContain("Local AI readiness is incomplete");
     expect(container.textContent).not.toContain("No Local AI job endpoint");
-    expect(button("Jobs and endpoints").disabled).toBe(true);
-    expect(button("Request download approval")).toBeUndefined();
+    expect(button("Jobs and endpoints")).toBeUndefined();
   });
   it("keeps failure evidence and bounded retained records readable", async () => {
     owner.downloads = Array.from({ length: 45 }, (_, index) => ({
@@ -138,7 +102,7 @@ describe("native Local AI settings", () => {
     expect(container.textContent).toContain("Fixture failure");
     expect(container.textContent).not.toContain("job-44");
   });
-  it("keeps every returned model fit selectable in bounded pages without changing the selected request", async () => {
+  it("keeps every returned model fit selectable in bounded pages without changing the selection", async () => {
     const model = owner.catalog[0]!,
       recommendation = owner.recommendations[0]!;
     owner.catalog = Array.from({ length: 1000 }, (_, index) => ({
@@ -172,11 +136,6 @@ describe("native Local AI settings", () => {
     });
     expect(container.textContent).toContain("Model 999 reason 14");
     expect(container.textContent).toContain("9191");
-    await click("Request download approval");
-    expect(confirmation.message).toContain("model-999");
-    await act(async () => confirmation.onCancel());
-    expect(api.startLocalAiDownload).not.toHaveBeenCalled();
-    expect(api.startLocalAiServe).not.toHaveBeenCalled();
     await click("Previous model fits");
     expect(select.value).toBe(JSON.stringify(["model-999", "llama_cpp"]));
     expect(
@@ -217,8 +176,6 @@ describe("native Local AI settings", () => {
     await click("Previous Runtime detection");
     expect(panel.textContent).toContain("Records 921–960");
     expect(api.fetchLocalAiReadiness).toHaveBeenCalledOnce();
-    expect(api.startLocalAiDownload).not.toHaveBeenCalled();
-    expect(api.startLocalAiServe).not.toHaveBeenCalled();
   });
 
   it.each(["Downloads", "Serve jobs", "Registered endpoints"])(
@@ -291,8 +248,6 @@ describe("native Local AI settings", () => {
           expect(panel.textContent).toContain("endpoint-evidence-999");
         }
         expect(api.fetchLocalAiReadiness).toHaveBeenCalledOnce();
-        expect(api.startLocalAiDownload).not.toHaveBeenCalled();
-        expect(api.startLocalAiServe).not.toHaveBeenCalled();
         expect(window.history.state.retained).toBe("all-local-ai-evidence");
       } finally {
         window.history.replaceState(state, "", original);

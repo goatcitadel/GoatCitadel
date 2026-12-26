@@ -187,7 +187,7 @@ describe("composeRuntimeAdminRouteDependencies", () => {
     expect(() => resolveDevVerificationVaultKey(true, "not-a-key")).toThrow(/canonical base64-encoded 32-byte key/u);
   });
 
-  it("uses verifier Vault key precedence only while dev verification is enabled and returns defensive copies", () => {
+  it("uses verifier Vault key precedence only while dev verification is enabled and returns defensive copies", async () => {
     const expected = Buffer.alloc(32, 0x76);
     vi.stubEnv("GOATCITADEL_VERIFY_VAULT_KEY_BASE64", expected.toString("base64"));
     const gateway = createGateway();
@@ -196,25 +196,40 @@ describe("composeRuntimeAdminRouteDependencies", () => {
     (gateway as any).secretStore = { isAvailable: vi.fn(() => true), getSecret, setSecret };
     const deps = composeRuntimeAdminRouteDependencies(gateway as never) as any;
 
-    const first = deps.vaultKey("citadel-a") as Buffer;
+    const first = (await deps.citadelVault.keys("citadel-a").forProtecting()).key as Buffer;
     expect(first).toEqual(expected);
     first[0] = 0;
-    expect(deps.vaultKey("citadel-a")).toEqual(expected);
+    expect((await deps.citadelVault.keys("citadel-a").forOpening()).key).toEqual(expected);
+    expect(deps.citadelVault.availability).toBe("available");
     expect(getSecret).not.toHaveBeenCalled();
     expect(setSecret).not.toHaveBeenCalled();
   });
 
-  it("ignores the verifier Vault key when dev verification is disabled and keeps the Vault closed without touching the keychain", () => {
+  it("ignores the verifier Vault key when dev verification is disabled and uses the Citadel's own keychain entry", async () => {
     vi.stubEnv("GOATCITADEL_VERIFY_VAULT_KEY_BASE64", Buffer.alloc(32, 0x76).toString("base64"));
     const gateway = createGateway();
     gateway.devDiagnostics.isEnabled.mockReturnValue(false);
     const store = createSecretStore();
-    store.getSecret.mockReturnValue(Buffer.alloc(32, 0x55).toString("base64"));
+    store.lookupSecret.mockResolvedValue(Buffer.alloc(32, 0x55).toString("base64"));
     const deps = composeRuntimeAdminRouteDependencies(throughRealRoutePort({ ...gateway, secretStore: store })) as any;
 
-    expect(deps.vaultKey("citadel-a")).toBeUndefined();
-    expect(store.getSecret).not.toHaveBeenCalled();
+    expect((await deps.citadelVault.keys("citadel-a").forOpening()).key).toEqual(Buffer.alloc(32, 0x55));
+    expect(store.lookupSecret.mock.calls).toEqual([["citadel:citadel-a:vault_master_key"]]);
     expect(store.setSecret).not.toHaveBeenCalled();
+    expect(deps.citadelVault.availability).toBe("available");
+  });
+
+  it("reports the Vault unavailable where no key store can keep its key", async () => {
+    const gateway = createGateway();
+    gateway.devDiagnostics.isEnabled.mockReturnValue(false);
+    for (const limit of ["isAvailable", "isWriteCustodySafe"] as const) {
+      const store = createSecretStore();
+      store[limit].mockReturnValue(false);
+      const deps = composeRuntimeAdminRouteDependencies(
+        throughRealRoutePort({ ...gateway, secretStore: store }),
+      ) as any;
+      expect(deps.citadelVault.availability).toBe("unavailable");
+    }
   });
 
   it("wires runtime/admin route domains to the gateway facade and extracted route ports", async () => {
@@ -515,6 +530,7 @@ function createSecretStore() {
     isAvailable: vi.fn(() => true),
     isWriteCustodySafe: vi.fn(() => true),
     getSecret: vi.fn((_account: string): string | undefined => undefined),
+    lookupSecret: vi.fn(async (_account: string): Promise<string | undefined> => undefined),
     setSecret: vi.fn(),
     deleteSecret: vi.fn(),
     getProviderApiKey: vi.fn((_providerId: string): string | undefined => undefined),

@@ -69,9 +69,9 @@ export function deriveEcosystemProofLaneItems(): EcosystemProofLaneItem[] {
   return [
     {
       id: "voice",
-      label: "Voice Wake / Talk Mode",
+      label: "Talk",
       description:
-        "Select/install a local voice runtime and keep wake/talk proof before claiming voice parity beyond local runtime support.",
+        "Install a local voice runtime and check Talk on this computer before relying on it. There is no wake word.",
       meta: "First follow-on lane",
       actionLabel: "Runtime",
       route: { area: "settings", section: "runtime" },

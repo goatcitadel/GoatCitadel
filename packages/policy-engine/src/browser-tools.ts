@@ -2834,11 +2834,13 @@ async function extractHtmlSelectorText(
     const playwright = await loadPlaywright<PlaywrightModule>();
     const browser = await launchPlaywrightChromium(playwright, true);
     try {
-      const context = await browser.newContext();
+      // This is the site's own HTML, so nothing in it may run or call out. Offline alone still lets a frame through.
+      const context = await browser.newContext({ javaScriptEnabled: false, offline: true, serviceWorkers: "block" });
       const page = await context.newPage();
-      if (!page.setContent) {
-        throw new Error("Playwright page.setContent is unavailable.");
+      if (!context.route || !page.setContent) {
+        throw new Error("Playwright route or page.setContent is unavailable.");
       }
+      await context.route("**/*", (route) => route.abort("aborted"));
       throwIfBrowserExecutionAborted(signal);
       await page.setContent(html, { waitUntil: "domcontentloaded" });
       const text = await page.locator(selector).first().innerText({ timeout: 5_000 });
@@ -3208,6 +3210,8 @@ type PlaywrightModule = {
 };
 
 type PlaywrightContextOptions = {
+  javaScriptEnabled?: boolean;
+  offline?: boolean;
   serviceWorkers?: "block" | "allow";
   locale?: string;
   timezoneId?: string;

@@ -28,12 +28,13 @@ import {
   TempMigratedStorages,
   warmMigratedStorage,
 } from "./migrated-storage.test-support.js";
+import { fixedSealingKeys } from "./sealing-key.js";
 
 const storages = new TempMigratedStorages();
 beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
 afterEach(() => storages.cleanup());
 
-const WARD_VAULT = createCitadelWardRequestVault(async () => randomBytes(32).fill(7));
+const WARD_VAULT = createCitadelWardRequestVault(fixedSealingKeys(randomBytes(32).fill(7)));
 
 describe("A2ARouteService", () => {
   let storage: Storage | undefined;
@@ -1757,14 +1758,14 @@ describe("A2ARouteService", () => {
         networkAllowlist: ["127.0.0.1"],
         outboundPeers: [{ peerId: "peer-remote", agentCardUrl: harness.peer.agentCardUrl }],
         createApproval: unsealable,
-        citadelWardRequests: createCitadelWardRequestVault(async () => undefined),
+        citadelWardRequests: createCitadelWardRequestVault(fixedSealingKeys(undefined)),
       });
       addWard(keyless.storage, "require_approval");
       const response = await keyless.service.sendOutbound(secretInput, "operator-1", "2026-06-01T00:00:00.000Z");
 
       expect(response).toMatchObject({
         status: "blocked",
-        warnings: [expect.stringMatching(/could not be sealed.*approval loop is unavailable/)],
+        warnings: [expect.stringMatching(/no approval could be opened, so the call is blocked.*could not be sealed/)],
       });
       expect(response.approvalId).toBeUndefined();
       expect(unsealable).not.toHaveBeenCalled();

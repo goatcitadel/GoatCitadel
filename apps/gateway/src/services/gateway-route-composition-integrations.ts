@@ -57,11 +57,8 @@ import { ChannelSecretCustodyService } from "./channel-secret-custody-service.js
 import { createConnectionSecretReferenceResolver } from "./channel-secret-resolution.js";
 import { createWhatsAppSetupListener } from "./whatsapp-setup-listener.js";
 import * as connectorDiagnosticsHelpers from "./connector-diagnostics-helpers.js";
-import {
-  createExternalSideEffectReplayRecords,
-  sharedExternalSideEffectReplayKeyResolver,
-  sharedExternalSideEffectReplayKeyResolverOrThrow,
-} from "./external-side-effect-replay-record.js";
+import { createExternalSideEffectReplayRecords } from "./external-side-effect-replay-record.js";
+import { createSavedRequestKeys } from "./saved-request-keys.js";
 import { createCitadelWardRequestVault, type CitadelWardRequestVault } from "./citadel-ward-approval.js";
 import type { GatewayRouteCompositionPort, RouteDependencyDomain } from "./gateway-route-composition-port.js";
 import { readChatAttachmentContentForGateway } from "./gateway-route-composition-shared.js";
@@ -730,15 +727,6 @@ function reportGoogleSignInCleanupFailure(
 }
 
 /**
- * The replay key (shared by integration replay records and the Citadel Ward request vault) stays out
- * of the OS keychain until the operator approves minting it there. Its sealed-record guard counts
- * replay records but not sealed Ward approvals, so a lookup miss after a restart could replace the key
- * and strand pending Ward approvals. Until then nothing is sealed: replays cannot be rebuilt and
- * Ward-gated actions stay blocked, as before.
- */
-const HELD_REPLAY_KEY_STORE = undefined;
-
-/**
  * The single construction site for the integration-action host. Used by the route
  * composition above AND by the gateway's approved dry-run commit replay, so the two
  * callers can never drift apart on which gateway capabilities the action runtime sees.
@@ -758,7 +746,7 @@ export function buildIntegrationActionHostForGateway(gateway: GatewayRouteCompos
     mutationStore: gateway.mutationIdempotencyStore,
     sideEffectRunStore: storage.externalSideEffectRuns,
     replayRecords: createExternalSideEffectReplayRecords({
-      resolveKey: sharedExternalSideEffectReplayKeyResolver(HELD_REPLAY_KEY_STORE, storage.externalSideEffectRuns),
+      keys: createSavedRequestKeys(gateway.secretStore, storage),
       runs: storage.externalSideEffectRuns,
     }),
     createApproval: (input) => gateway.createApproval(input),
@@ -768,13 +756,10 @@ export function buildIntegrationActionHostForGateway(gateway: GatewayRouteCompos
 
 /**
  * The single construction site for the Citadel Ward request vault: it seals ward approval
- * requests under the same replay key custody (secret store + sealed-record guard) as the
+ * requests under the same key, with the same guard over everything it seals, as the
  * integration host's replay records, for the integration host, the A2A route service and
- * the approval executor alike. Its key resolver rethrows a key-store failure, so opening an
- * approved request retries a transient outage instead of failing the approval.
+ * the approval executor alike.
  */
 export function buildCitadelWardRequestVaultForGateway(gateway: GatewayRouteCompositionPort): CitadelWardRequestVault {
-  return createCitadelWardRequestVault(
-    sharedExternalSideEffectReplayKeyResolverOrThrow(HELD_REPLAY_KEY_STORE, gateway.storage.externalSideEffectRuns),
-  );
+  return createCitadelWardRequestVault(createSavedRequestKeys(gateway.secretStore, gateway.storage));
 }

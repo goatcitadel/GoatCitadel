@@ -2,6 +2,9 @@ import { describe, it, expect, vi } from "vitest";
 import type { CitadelVaultSecretRecord } from "@goatcitadel/contracts";
 import { generateVaultKey } from "@goatcitadel/contracts/citadel-vault-node";
 import { CitadelsRouteService, type CitadelsRoutePort } from "./citadels-route-service.js";
+import { fixedSealingKeys } from "./sealing-key.js";
+
+const audit = { append: vi.fn(async () => undefined) };
 
 function repoStub(overrides: Partial<CitadelsRoutePort>): CitadelsRoutePort {
   return overrides as CitadelsRoutePort;
@@ -57,7 +60,7 @@ describe("CitadelsRouteService.interpretSessionMessage", () => {
 });
 
 describe("CitadelsRouteService vault", () => {
-  it.each(["release_hold", "available", undefined] as const)(
+  it.each(["unavailable", "available", undefined] as const)(
     "reports %s availability without resolving a key or changing stored metadata",
     async (cryptoAvailability) => {
       const snapshot = {
@@ -66,14 +69,18 @@ describe("CitadelsRouteService vault", () => {
         items: [],
         keys: { kekVersion: null, scopes: [], legacySecretCount: 0 },
       };
-      const vaultKey = vi.fn();
+      const vaultKeys = vi.fn();
       const repo = repoStub({ getVaultSnapshot: vi.fn(async () => snapshot) });
-      const service = new CitadelsRouteService(repo, undefined, vaultKey, cryptoAvailability);
+      const service = new CitadelsRouteService(repo, undefined, {
+        keys: vaultKeys,
+        audit,
+        availability: cryptoAvailability,
+      });
 
       await expect(service.getVaultSnapshot("c1")).resolves.toEqual(
         cryptoAvailability ? { ...snapshot, keys: { ...snapshot.keys, cryptoAvailability } } : snapshot,
       );
-      expect(vaultKey).not.toHaveBeenCalled();
+      expect(vaultKeys).not.toHaveBeenCalled();
       expect(snapshot.keys).not.toHaveProperty("cryptoAvailability");
     },
   );
@@ -109,7 +116,7 @@ describe("CitadelsRouteService vault", () => {
         items: [{ secretId: "s1", secretName: "stripe", createdAt: "t", updatedAt: "t" }],
       })),
     });
-    const service = new CitadelsRouteService(repo, undefined, () => key);
+    const service = new CitadelsRouteService(repo, undefined, { keys: () => fixedSealingKeys(key), audit });
 
     const stored = await service.storeVaultSecret("c1", "stripe", "sk-live-SECRET-123", "a".repeat(64));
     expect(stored).toEqual({
@@ -132,7 +139,7 @@ describe("CitadelsRouteService vault", () => {
   });
 
   it("fails closed (unavailable) when no vault key is configured", async () => {
-    const service = new CitadelsRouteService(repoStub({}));
+    const service = new CitadelsRouteService(repoStub({ getVaultSecret: vi.fn(async () => ({ sealedValue: {} })) }));
     await expect(service.storeVaultSecret("c1", "k", "v", "a".repeat(64))).resolves.toEqual({
       ok: false,
       reason: "unavailable",
@@ -143,7 +150,7 @@ describe("CitadelsRouteService vault", () => {
   it("returns not_found when revealing a missing secret", async () => {
     const key = generateVaultKey();
     const repo = repoStub({ getVaultSecret: vi.fn(() => undefined) });
-    const service = new CitadelsRouteService(repo, undefined, () => key);
+    const service = new CitadelsRouteService(repo, undefined, { keys: () => fixedSealingKeys(key), audit });
     await expect(service.revealVaultSecret("c1", "nope")).resolves.toEqual({ ok: false, reason: "not_found" });
   });
 });

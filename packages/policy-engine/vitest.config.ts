@@ -4,6 +4,7 @@ import { resolveLocalTestMaxWorkers, restoredTestExclude } from "../../vitest.sh
 // Keep the real browser suites out of each other's launch windows, including when CI sets --maxWorkers.
 // Each file runs exactly once and all other suites retain the normal worker pool.
 const browserSuites = [
+  "src/browser-tools-fetched-page.test.ts",
   "src/errand-browser/computer-actions.test.ts",
   "src/errand-browser/errand-browser.test.ts",
   "src/errand-browser/errand-overlay.test.ts",

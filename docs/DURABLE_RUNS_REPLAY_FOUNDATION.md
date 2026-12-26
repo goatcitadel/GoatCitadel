@@ -10,7 +10,7 @@ The canonical current runtime posture lives in `docs/CANONICAL_RUNTIME_STATE_MOD
 - Cowork/orchestration now uses the durable workflow key `orchestration.plan.execute`, links each orchestration run to one durable run by default, and allocates one worktree per orchestration run by default.
 - Approval resume for orchestration is durable-worker owned: the approval endpoint records operator intent and requeues the linked durable run, while the durable workflow resumes the same orchestration/worktree context.
 - `assistant.durable.enabled`, `executionEnabled`, `chatAutoPromoteEnabled`, and `durableKernelV1Enabled` default to `true` in the shipped gateway runtime.
-- `replayOverridesV1Enabled` remains default-off for replay-with-overrides.
+- Replaying a run with changed inputs is not implemented. `replayOverridesV1Enabled` only gates saving a draft of the changes, and running one is refused.
 - The earlier rollout guidance that described durable defaults as off is retired and must not be reintroduced here.
 
 ## Scope

@@ -57,6 +57,7 @@ export * from "./citadels.js";
 export type * from "./citadel-access.js";
 export * from "./citadel-blueprints.js";
 export * from "./citadel-vault.js";
+export type * from "./protected-keys.js";
 export * from "./citadel-model-routing.js";
 export * from "./citadel-wards.js";
 export type * from "./dry-run-commits.js";

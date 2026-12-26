@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import {
   useCitadelVaultEditor,
-  VAULT_CRYPTO_HOLD_MESSAGE,
+  VAULT_UNAVAILABLE_MESSAGE,
 } from "../../../features/native-routes/library/use-citadel-vault-editor";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
@@ -22,10 +22,15 @@ export function CitadelVaultSettings({ citadelId }: { citadelId: string }) {
     [search, setSearch] = useState(""),
     [limit, setLimit] = useState(50);
   const filtered = editor.items.filter((item) => item.secretName.toLowerCase().includes(search.toLowerCase()));
-  const holdNotice = vault.cryptoHeld ? (
+  const unavailableNotice = vault.cryptoUnavailable ? (
     <Callout tone="warning" announce={false}>
-      {VAULT_CRYPTO_HOLD_MESSAGE}
+      {VAULT_UNAVAILABLE_MESSAGE}
     </Callout>
+  ) : null;
+  const errorNotice = vault.error ? (
+    <p role="alert" className="text-sm text-status-failed">
+      {vault.error}
+    </p>
   ) : null;
   const currentReview = editor.reviewRequired ? (
     <section aria-label="Current Vault review" className="space-y-2 rounded-md border border-status-waiting p-3">
@@ -62,14 +67,14 @@ export function CitadelVaultSettings({ citadelId }: { citadelId: string }) {
           Review stored secret names and update times for {vault.snapshot?.record?.name ?? "the selected Citadel"}.
         </p>
       </header>
-      {holdNotice}
+      {unavailableNotice}
       <div className="flex flex-wrap gap-2">
         <Button size="sm" disabled={vault.loading || editor.busy} onClick={() => void editor.refresh()}>
           Refresh Vault metadata
         </Button>
         <Button
           size="sm"
-          disabled={vault.cryptoHeld || !vault.snapshot || vault.locked || vault.loading}
+          disabled={vault.cryptoUnavailable || !vault.snapshot || vault.locked || vault.loading}
           onClick={editor.openForm}
         >
           Store secret{editor.secretDraft.isDirty ? " · Unsaved" : ""}
@@ -80,11 +85,7 @@ export function CitadelVaultSettings({ citadelId }: { citadelId: string }) {
           Loading Vault metadata…
         </p>
       ) : null}
-      {vault.error ? (
-        <p role="alert" className="text-sm text-status-failed">
-          {vault.error}
-        </p>
-      ) : null}
+      {!editor.formOpen ? errorNotice : null}
       {vault.snapshot?.record?.lifecycleStatus === "archived" ? (
         <p className="text-sm text-status-waiting">Restore this Citadel before changing its Vault.</p>
       ) : null}
@@ -143,13 +144,9 @@ export function CitadelVaultSettings({ citadelId }: { citadelId: string }) {
         title="Store a secret"
       >
         <div className="space-y-3">
-          {holdNotice}
+          {unavailableNotice}
           {currentReview}
-          {vault.error ? (
-            <p role="alert" className="text-sm text-status-failed">
-              {vault.error}
-            </p>
-          ) : null}
+          {errorNotice}
           <label htmlFor={`${id}-name`} className="block text-sm text-fg-secondary">
             Secret name
             <input
@@ -191,7 +188,7 @@ export function CitadelVaultSettings({ citadelId }: { citadelId: string }) {
       >
         {selectedSecret ? (
           <div className="space-y-3">
-            {holdNotice ?? (
+            {unavailableNotice ?? (
               <p className="text-sm text-fg-secondary">
                 Explicit reveals show the current value temporarily. It hides after 30 seconds, on refresh, or when this
                 inspection closes.
@@ -214,7 +211,9 @@ export function CitadelVaultSettings({ citadelId }: { citadelId: string }) {
             </TechnicalDetails>
             <div className="flex flex-wrap gap-2">
               <Button
-                disabled={vault.loading || (vault.cryptoHeld && editor.revealed[selectedSecret.secretId] === undefined)}
+                disabled={
+                  vault.loading || (vault.cryptoUnavailable && editor.revealed[selectedSecret.secretId] === undefined)
+                }
                 onClick={() =>
                   editor.revealed[selectedSecret.secretId] === undefined
                     ? void editor.reveal(selectedSecret.secretId)
@@ -246,8 +245,8 @@ export function CitadelVaultSettings({ citadelId }: { citadelId: string }) {
         open={editor.pendingStore !== null}
         title="Replace secret?"
         description={
-          vault.cryptoHeld
-            ? VAULT_CRYPTO_HOLD_MESSAGE
+          vault.cryptoUnavailable
+            ? VAULT_UNAVAILABLE_MESSAGE
             : `Replace "${editor.pendingStore?.draft.name.trim()}" with the value you entered? The previous value cannot be recovered.`
         }
         onOpenChange={(open) => {
@@ -257,7 +256,7 @@ export function CitadelVaultSettings({ citadelId }: { citadelId: string }) {
         <div className="flex flex-wrap gap-2">
           <Button
             variant="danger"
-            disabled={vault.cryptoHeld}
+            disabled={vault.cryptoUnavailable}
             loading={editor.busy}
             onClick={() => {
               if (editor.pendingStore) void editor.save(editor.pendingStore.draft, editor.pendingStore.revision);

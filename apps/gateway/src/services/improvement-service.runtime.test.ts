@@ -138,40 +138,20 @@ describe("ImprovementService runtime coverage", () => {
     expect(harness.storage.systemSettings.get<number>("improvement_tune_blocker_template_v1")).toBeUndefined();
   });
 
-  it("creates replay override drafts and exposes completed diff summaries against the storage schema", async () => {
+  it("refuses to run a replay with changed inputs instead of recording a made-up result", async () => {
     const harness = await createHarness();
-
     const draft = await harness.service.createReplayOverrideDraft("source-run-1", [
-      {
-        stepKey: "  route-step  ",
-        overrideKind: "policy_decision",
-        override: { nextRoute: "researcher" },
-      },
-      {
-        stepKey: "",
-        overrideKind: "prompt_patch",
-        override: { prompt: "ignored" },
-      },
+      { stepKey: "  route-step  ", overrideKind: "policy_decision", override: { nextRoute: "researcher" } },
+      { stepKey: "", overrideKind: "prompt_patch", override: { prompt: "ignored" } },
     ]);
-    const completed = await harness.service.executeReplayOverride("source-run-1", [
-      {
-        stepKey: "tool-step",
-        overrideKind: "tool_output",
-        override: { stdout: "deterministic fake output" },
-      },
-    ]);
-    const summary = await harness.service.getReplayDiffSummary(completed.replayRunId);
-
     expect(draft.status).toBe("draft");
     expect(draft.overrides.map((override) => override.stepKey)).toEqual(["route-step"]);
-    expect(completed.status).toBe("completed");
-    expect(summary.status).toBe("completed");
-    expect(summary.summary).toMatchObject({ errorChanged: false, costUsdDelta: 0 });
-    expect(
-      harness.published.some(
-        (event) => event.eventType === "system" && event.payload.type === "replay_override_completed",
-      ),
-    ).toBe(true);
+    await expect(
+      harness.service.executeReplayOverride("source-run-1", [
+        { stepKey: "tool-step", overrideKind: "tool_output", override: { stdout: "fake output" } },
+      ]),
+    ).rejects.toThrow("Replaying a run with changed inputs is not available");
+    await expect(harness.service.getReplayDiffSummary(draft.replayRunId)).rejects.toThrow(/has no result/);
     await expect(harness.service.getReplayDiffSummary("missing-replay")).rejects.toThrow(/not found/);
   });
 

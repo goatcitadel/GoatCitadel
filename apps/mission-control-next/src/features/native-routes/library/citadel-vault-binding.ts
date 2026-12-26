@@ -1,4 +1,4 @@
-import { canonicalJsonString, type CitadelVaultSnapshot } from "@goatcitadel/contracts";
+import { canonicalJsonString, type CitadelVaultSnapshot, type ProtectedKeyProblem } from "@goatcitadel/contracts";
 import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/client";
 
 /** Only public metadata is retained in review and admission state. */
@@ -88,6 +88,25 @@ export function vaultMutationMatches(before: CitadelVaultSnapshot, after: Citade
     ? saved.secretId === prior.secretId && saved.createdAt === prior.createdAt && saved.updatedAt !== prior.updatedAt
     : !before.items.some((item) => item.secretId === saved.secretId);
 }
+const KEY_PROBLEMS: readonly string[] = [
+  "missing",
+  "changed",
+  "damaged",
+  "unreadable",
+  "not_saved",
+] satisfies ProtectedKeyProblem[];
+/** The Gateway's reason for refusing to use the Vault key. It is checked before anything is written. */
+export function vaultKeyProblem(error: unknown): ProtectedKeyProblem | undefined {
+  if (!isApiRequestError(error) || error.status !== 503) return undefined;
+  const body = error.body as { code?: string; details?: { protectedKey?: string; problem?: string } } | undefined;
+  const problem = body?.details?.problem;
+  return body?.code === "PROTECTED_KEY_UNUSABLE" &&
+    body.details?.protectedKey === "citadel_vault" &&
+    problem !== undefined &&
+    KEY_PROBLEMS.includes(problem)
+    ? (problem as ProtectedKeyProblem)
+    : undefined;
+}
 export function isVaultPrewriteRejection(error: unknown, citadelId: string, change: VaultChange) {
   if (!isApiRequestError(error) || error.kind !== "http") return false;
   const path = `/api/v1/citadels/${encodeURIComponent(citadelId)}/vault-secrets`;
@@ -113,6 +132,7 @@ export function isVaultPrewriteRejection(error: unknown, citadelId: string, chan
       ["CITADEL_VAULT_REVISION_CONFLICT", "CITADEL_ARCHIVED"].includes(body.details?.reason ?? "")) ||
     (change.type === "store" &&
       error.status === 503 &&
-      body.error === "Vault is unavailable — the secret store could not provide a key.")
+      (body.error === "Vault is unavailable — the secret store could not provide a key." ||
+        vaultKeyProblem(error) !== undefined))
   );
 }

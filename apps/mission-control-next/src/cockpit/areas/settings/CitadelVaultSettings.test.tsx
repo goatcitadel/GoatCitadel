@@ -73,8 +73,8 @@ it("renders bounded public names and explicit native reveal inspection without f
   expect(text(renderer!.root)).toContain("hides after 30 seconds");
   expect(JSON.stringify(renderer!.toJSON())).not.toContain("mc-next-");
 });
-it("keeps metadata refresh and reviewed deletion available while store and reveal are held", async () => {
-  owner.keys.cryptoAvailability = "release_hold";
+it("keeps metadata refresh and reviewed deletion available where there is no key store", async () => {
+  owner.keys.cryptoAvailability = "unavailable";
   owner.items = [
     {
       secretId: "secret-held",
@@ -87,7 +87,7 @@ it("keeps metadata refresh and reviewed deletion available while store and revea
   ];
   await mount();
   const holdNotice = renderer!.root.findByProps({ "data-tone": "warning" });
-  expect(text(holdNotice)).toContain("Storing and revealing secrets are disabled in this release.");
+  expect(text(holdNotice)).toContain("This computer has no secure key store GoatCitadel can use");
   expect(holdNotice.props.role).toBeUndefined();
   expect(button("Store secret").props.disabled).toBe(true);
   expect(button("Refresh Vault metadata").props.disabled).toBe(false);
@@ -181,7 +181,7 @@ it("copies a revealed value and counts down visibly before hiding it at zero (ST
   try {
     await mount();
     expect(button("Store secret").props.disabled).toBe(false);
-    expect(text(renderer!.root)).not.toContain("disabled in this release");
+    expect(text(renderer!.root)).not.toContain("no secure key store");
     await act(async () => button("Inspect Token").props.onClick());
     await act(async () => button("Reveal secret").props.onClick());
     expect(text(renderer!.root)).toContain("synthetic-revealed");

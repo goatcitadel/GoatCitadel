@@ -1,23 +1,27 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { ExternalSideEffectRunRecord } from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
-import type { SecretStoreService } from "./secret-store-service.js";
+import type { ProtectedKeyCustodian } from "./protected-key-custody.js";
+import { ProtectedKeyError } from "./protected-key-error.js";
+import { sealingKeyId, type SealingKey } from "./sealing-key.js";
 
 const log = logger.child("external-side-effect-replay-record");
 
-const REPLAY_KEY_ACCOUNT = "external-side-effect-replay:master_key";
+/** The key store entry shared by sealed replay records and sealed Citadel Ward requests. */
+export const SAVED_REQUEST_KEY_ACCOUNT = "external-side-effect-replay:master_key";
 const AAD_PREFIX = "goatcitadel:external-side-effect-replay:v1";
-const KEY_BYTES = 32;
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
 export interface ExternalSideEffectReplayRecords {
+  /** False when no record was saved. The write it belongs to still goes ahead, without a later replay. */
   seal(input: { runId: string; payloadHash: string; payload: unknown }): Promise<boolean>;
+  /** Undefined when there is nothing usable to open. Throws `ProtectedKeyError` when a record exists but its key is the problem. */
   open(run: Pick<ExternalSideEffectRunRecord, "runId" | "payloadHash">): Promise<{ payload: unknown } | undefined>;
 }
 
 export interface ExternalSideEffectReplayRecordDeps {
-  resolveKey(): Buffer | undefined | Promise<Buffer | undefined>;
+  keys: ProtectedKeyCustodian<SealingKey>;
   runs: {
     attachReplayRecord(runId: string, json: string): boolean | Promise<boolean>;
     getReplayRecord(runId: string): string | undefined | Promise<string | undefined>;
@@ -28,134 +32,6 @@ function buildAad(runId: string, payloadHash: string): string {
   return `${AAD_PREFIX}\0${runId}\0${payloadHash}`;
 }
 
-type ReplayKeySecretStore = Pick<SecretStoreService, "isAvailable" | "getSecret" | "setSecret"> &
-  Partial<Pick<SecretStoreService, "isWriteCustodySafe">>;
-
-/** Reports whether any run still holds a sealed record that the stored key must keep opening. */
-export interface ReplayKeyGenerationGuard {
-  hasReplayRecords(): boolean | Promise<boolean>;
-}
-
-/**
- * One keychain lookup per call. A fresh key is generated and stored only when none
- * exists, the store can write without exposing the value (the macOS `security(1)`
- * adapter puts it on argv), AND the guard proves no sealed record exists yet. A
- * lookup miss while sealed records exist is treated as a transient keychain failure:
- * replacing the key would orphan every record, so this returns undefined instead.
- */
-export async function resolveExternalSideEffectReplayKey(
-  secretStore: ReplayKeySecretStore | undefined,
-  guard?: ReplayKeyGenerationGuard,
-): Promise<Buffer | undefined> {
-  try {
-    return await resolveReplayKeyOrThrow(secretStore, guard);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * The same lookup as `resolveExternalSideEffectReplayKey`, but a thrown secret-store or guard
- * failure propagates instead of reading as "no key", so a caller can tell a transient key-store
- * outage apart from a missing key.
- */
-async function resolveReplayKeyOrThrow(
-  secretStore: ReplayKeySecretStore | undefined,
-  guard?: ReplayKeyGenerationGuard,
-): Promise<Buffer | undefined> {
-  if (!secretStore || !secretStore.isAvailable()) {
-    return undefined;
-  }
-  let keyBase64 = secretStore.getSecret(REPLAY_KEY_ACCOUNT);
-  if (!keyBase64) {
-    if (secretStore.isWriteCustodySafe?.() === false) {
-      return undefined;
-    }
-    if (!guard || (await guard.hasReplayRecords())) {
-      log.warn(
-        "External side-effect replay key lookup missed while sealed records may exist; no replacement key generated",
-      );
-      return undefined;
-    }
-    keyBase64 = randomBytes(KEY_BYTES).toString("base64");
-    secretStore.setSecret(REPLAY_KEY_ACCOUNT, keyBase64);
-  }
-  const key = Buffer.from(keyBase64, "base64");
-  return key.length === KEY_BYTES ? key : undefined;
-}
-
-interface ReplayKeyResolvers {
-  /** Reports a thrown key-store or guard failure as undefined. */
-  swallowing: () => Promise<Buffer | undefined>;
-  /** Rethrows a key-store or guard failure; a missing key is still undefined. */
-  throwing: () => Promise<Buffer | undefined>;
-}
-
-/** Both resolver flavours over one memoized key, so neither can ever generate a second key. */
-function createReplayKeyResolvers(
-  secretStore: ReplayKeySecretStore | undefined,
-  guard?: ReplayKeyGenerationGuard,
-): ReplayKeyResolvers {
-  let resolved: Buffer | undefined;
-  const throwing = async () => {
-    if (!resolved) {
-      resolved = await resolveReplayKeyOrThrow(secretStore, guard);
-    }
-    return resolved;
-  };
-  const swallowing = async () => {
-    try {
-      return await throwing();
-    } catch {
-      return undefined;
-    }
-  };
-  return { swallowing, throwing };
-}
-
-/**
- * Memoizes the first successfully resolved key. Once a key has resolved, later calls
- * never touch the keychain again, so a transient lookup miss can never generate a
- * replacement key that would orphan every sealed record. Failed lookups retry.
- */
-export function createExternalSideEffectReplayKeyResolver(
-  secretStore: ReplayKeySecretStore | undefined,
-  guard?: ReplayKeyGenerationGuard,
-): () => Promise<Buffer | undefined> {
-  return createReplayKeyResolvers(secretStore, guard).swallowing;
-}
-
-const sharedResolvers = new WeakMap<object, ReplayKeyResolvers>();
-
-function sharedReplayKeyResolvers(secretStore: ReplayKeySecretStore, guard: ReplayKeyGenerationGuard) {
-  let resolvers = sharedResolvers.get(secretStore);
-  if (!resolvers) {
-    resolvers = createReplayKeyResolvers(secretStore, guard);
-    sharedResolvers.set(secretStore, resolvers);
-  }
-  return resolvers;
-}
-
-/** Process-wide memoized resolver per secret store, shared by every action host built on it. */
-export function sharedExternalSideEffectReplayKeyResolver(
-  secretStore: ReplayKeySecretStore | undefined,
-  guard: ReplayKeyGenerationGuard,
-): () => Promise<Buffer | undefined> {
-  return secretStore ? sharedReplayKeyResolvers(secretStore, guard).swallowing : async () => undefined;
-}
-
-/**
- * The shared resolver's throwing flavour: the same key account, guard and per-store memoized key,
- * but a thrown key-store or guard failure propagates. Only the Citadel Ward request vault uses
- * it, so an approved effect retries a transient outage instead of failing terminally.
- */
-export function sharedExternalSideEffectReplayKeyResolverOrThrow(
-  secretStore: ReplayKeySecretStore | undefined,
-  guard: ReplayKeyGenerationGuard,
-): () => Promise<Buffer | undefined> {
-  return secretStore ? sharedReplayKeyResolvers(secretStore, guard).throwing : async () => undefined;
-}
-
 /** The sealed form of a replay payload: AES-256-GCM over `{"payload": …}` JSON, base64 fields. */
 export interface ReplayEnvelope {
   v: 1;
@@ -163,6 +39,8 @@ export interface ReplayEnvelope {
   iv: string;
   ciphertext: string;
   tag: string;
+  /** Fingerprint of the sealing key, so a replaced key is told apart from a damaged record. */
+  keyId?: string;
 }
 
 /** Seals `payload` under `key`, bound to `aad`. Throws only on a malformed key. */
@@ -177,7 +55,16 @@ export function sealReplayEnvelope(key: Buffer, aad: string, payload: unknown): 
     iv: iv.toString("base64"),
     ciphertext: ciphertext.toString("base64"),
     tag: cipher.getAuthTag().toString("base64"),
+    keyId: sealingKeyId(key),
   };
+}
+
+/** Throws the "changed key" problem for an envelope that names a key other than `key`. */
+export function assertSealedUnderKey(key: SealingKey, envelope: unknown): void {
+  const keyId = (envelope as { keyId?: unknown } | null | undefined)?.keyId;
+  if (typeof keyId === "string" && keyId !== key.keyId) {
+    throw new ProtectedKeyError("saved_requests", "changed", SAVED_REQUEST_KEY_ACCOUNT);
+  }
 }
 
 /**
@@ -227,11 +114,11 @@ export function createExternalSideEffectReplayRecords(
   return {
     async seal(input) {
       try {
-        const key = await deps.resolveKey();
+        const key = await deps.keys.forProtecting();
         if (!key) {
           return false;
         }
-        const envelope = sealReplayEnvelope(key, buildAad(input.runId, input.payloadHash), input.payload);
+        const envelope = sealReplayEnvelope(key.key, buildAad(input.runId, input.payloadHash), input.payload);
         return await deps.runs.attachReplayRecord(input.runId, JSON.stringify(envelope));
       } catch (error) {
         log.warn("External side-effect replay record could not be sealed", {
@@ -243,16 +130,21 @@ export function createExternalSideEffectReplayRecords(
     },
     async open(run) {
       try {
-        const key = await deps.resolveKey();
-        if (!key) {
-          return undefined;
-        }
         const json = await deps.runs.getReplayRecord(run.runId);
         if (!json) {
           return undefined;
         }
-        return openReplayEnvelope(key, buildAad(run.runId, run.payloadHash), JSON.parse(json));
-      } catch {
+        const key = await deps.keys.forOpening();
+        if (!key) {
+          return undefined;
+        }
+        const envelope: unknown = JSON.parse(json);
+        assertSealedUnderKey(key, envelope);
+        return openReplayEnvelope(key.key, buildAad(run.runId, run.payloadHash), envelope);
+      } catch (error) {
+        if (error instanceof ProtectedKeyError) {
+          throw error;
+        }
         return undefined;
       }
     },

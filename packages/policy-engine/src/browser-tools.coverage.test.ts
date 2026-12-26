@@ -133,6 +133,7 @@ function createPlaywrightStub() {
     },
     grantPermissions: async () => undefined,
     newPage: async () => page,
+    route: async () => undefined,
     storageState: async () => ({
       cookies: cookies.map((cookie) => ({ ...cookie })),
       origins: Object.entries(localStorageByOrigin).map(([origin, entries]) => ({

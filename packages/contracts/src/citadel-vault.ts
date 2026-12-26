@@ -4,6 +4,8 @@ export interface SealedValue {
   iv: string; // base64
   ciphertext: string; // base64
   tag: string; // base64 (GCM auth tag)
+  /** Fingerprint of the Citadel key that sealed a v1 envelope, so a replaced key is recognised. */
+  masterKeyId?: string;
 }
 
 /** An envelope bound by associated data to its Citadel, scope, secret and data key. */
@@ -125,8 +127,11 @@ export type CitadelVaultStoredKeyMetadata = Pick<
   "kekVersion" | "kekRotatedAt" | "scopes" | "legacySecretCount" | "rotation"
 >;
 
-/** Gateway availability for storing and revealing secrets. Individual operations can still fail. */
-export type CitadelVaultCryptoAvailability = "release_hold" | "available";
+/**
+ * Whether this computer has a key store the Vault can use. `available` says nothing about one Citadel's key:
+ * storing or revealing can still be refused with a PROTECTED_KEY_UNUSABLE error.
+ */
+export type CitadelVaultCryptoAvailability = "unavailable" | "available";
 
 /** Reviews metadata and lifecycle only. No secret value or value-derived digest is returned. */
 export interface CitadelVaultSnapshot {
