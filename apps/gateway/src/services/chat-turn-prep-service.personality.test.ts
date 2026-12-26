@@ -446,6 +446,26 @@ describe("prepareAgentChatTurn route admission", () => {
     ).toEqual(forcedHistory);
   });
 
+  it("resolves an approved force action for the one operator of a Gateway without sign-in", async () => {
+    const harness = createHost("chat");
+    const resolveForce = vi.fn(async () => undefined);
+    harness.host.resolvePendingCompactionBreakerForceAction = resolveForce;
+
+    await prepareAgentChatTurn(harness.host, "session-1", {
+      content: "continue after review",
+      authActorId: "auth:none",
+      authActorSource: "none",
+    });
+
+    expect(resolveForce).toHaveBeenCalledOnce();
+    expect(resolveForce).toHaveBeenCalledWith({
+      sessionId: "session-1",
+      sealedDimensionHash: expect.any(String),
+      actorId: "auth:none",
+      noSignIn: true,
+    });
+  });
+
   it("does not resolve a force action from an untrusted client actor field", async () => {
     const harness = createHost("chat");
     const resolveForce = vi.fn(

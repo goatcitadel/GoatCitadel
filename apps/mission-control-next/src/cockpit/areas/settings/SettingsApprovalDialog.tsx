@@ -59,6 +59,7 @@ export function SettingsApprovalDialog({
   loadFailureActions,
   installationSetting = false,
   dangerReview = false,
+  opensItself = true,
   presentation = "dialog",
   installationPlanId,
   returnFocus,
@@ -100,6 +101,8 @@ export function SettingsApprovalDialog({
    * approval rule, filesystem access); dialogs that don't set it keep the one-click danger approval.
    */
   dangerReview?: boolean;
+  /** False where the same approval is shown a second time: only its button opens it there. */
+  opensItself?: boolean;
   /** Called after a decision with the approval's re-read status, so the owner can report a denial as a denial. */
   onResolved: (status: ApprovalRequest["status"] | undefined) => Promise<unknown> | void;
 }) {
@@ -163,11 +166,11 @@ export function SettingsApprovalDialog({
 
   // Opens once per approval, and again after each ask to reopen it (which clears it from `offered`).
   useEffect(() => {
-    if (presentation === "inline" || !pending || offered.has(approvalId)) return;
+    if (!opensItself || presentation === "inline" || !pending || offered.has(approvalId)) return;
     offered.add(approvalId);
     rememberOrigin();
     setOpen(true);
-  }, [approvalId, pending, presentation, reopenAsk]);
+  }, [approvalId, opensItself, pending, presentation, reopenAsk]);
 
   const settle = (text?: string) => {
     // A disabled decision button can send focus to the body or to its containing sheet.

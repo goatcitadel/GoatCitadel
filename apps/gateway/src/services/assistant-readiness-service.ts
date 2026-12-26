@@ -173,7 +173,11 @@ export class AssistantReadinessService {
         item.state = "blocked";
         item.scope = "installation";
         item.reasons = ["autonomy_disabled"];
-        item.nextAction = { kind: "open_owner", href: "/settings/advanced", label: "Review installation autonomy" };
+        item.nextAction = {
+          kind: "open_owner",
+          href: "/settings/safety#automatic-work",
+          label: "Open automatic work in Settings",
+        };
       }
     const matchMode = state.memoryMatchMode;
     const indexedRecallState: BackgroundLearningDestination =

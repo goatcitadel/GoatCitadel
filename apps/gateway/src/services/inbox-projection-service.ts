@@ -81,6 +81,17 @@ function changePlanApproval(
   return { title: bounded(title), summary: bounded(summary), ...(planId ? { planId } : {}) };
 }
 
+/** Another try at shortening a conversation reads as the question the Gateway wrote for it. */
+function shorteningApproval(
+  kind: string,
+  preview: Record<string, unknown>,
+): { title: string; summary: string } | undefined {
+  if (kind !== "chat_compaction_breaker_recovery") return undefined;
+  const { title, summary } = preview;
+  if (typeof title !== "string" || typeof summary !== "string") return undefined;
+  return { title: bounded(title), summary: bounded(summary) };
+}
+
 /** What the operator does to a skill for each runtime state a switch change can name. */
 const SKILL_STATE_VERBS: ReadonlyMap<string, string> = new Map([
   ["enabled", "Turn on"],
@@ -333,9 +344,10 @@ export class InboxProjectionService {
         partial: Boolean(page.nextCursor),
         items: page.items.map((approval): OperatorInboxItem => {
           const plan = changePlanApproval(approval.kind, approval.payload, approval.preview);
-          const installWide =
+          const worded =
             skillLifecycleApproval(approval.kind, approval.preview) ??
-            deviceAccessApproval(approval.kind, approval.preview);
+            deviceAccessApproval(approval.kind, approval.preview) ??
+            shorteningApproval(approval.kind, approval.preview);
           const target = approvalTargetSummary(approval.preview, approval.kind);
           return {
             id: `approval:${approval.approvalId}`,
@@ -343,10 +355,10 @@ export class InboxProjectionService {
             group: "needs_decision",
             title:
               plan?.title ??
-              installWide?.title ??
+              worded?.title ??
               `Review ${approvalKindWords(approval.linkage?.toolName ?? approval.kind)}`,
-            summary: plan?.summary ?? installWide?.summary ?? target.summary,
-            ...(!plan?.summary && !installWide?.summary && target.namesCommand
+            summary: plan?.summary ?? worded?.summary ?? target.summary,
+            ...(!plan?.summary && !worded?.summary && target.namesCommand
               ? { summaryNamesCommand: true as const }
               : {}),
             createdAt: approval.createdAt,

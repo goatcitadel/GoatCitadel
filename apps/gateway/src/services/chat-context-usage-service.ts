@@ -1,13 +1,17 @@
 import {
   ConflictError,
   NotFoundError,
-  type ChatContextCompactionAvailability,
   type ChatContextUsageResponse,
   type ChatTurnFirstProviderRequestUsageRecord,
   type ChatTurnTraceRecord,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { buildBranchTurnRecords, selectCompatibleCompactionState } from "./chat-compaction-branch.js";
+import type {
+  ChatCompactionBreakerActionService,
+  ChatCompactionRecoveryOperator,
+  ChatCompactionRecoveryRoutes,
+} from "./chat-compaction-breaker-action-service.js";
 import { COMPACTION_REQUEST_DIMENSION_HASH, buildCompactionRequest } from "./chat-compaction-request.js";
 import { buildSelectedPathTurnIds } from "./chat-thread-utils.js";
 import { buildAgenticStateCapsule, type ChatTurnSessionState } from "./chat-turn-prep-service.js";
@@ -20,10 +24,46 @@ export interface ChatContextUsageDependencies {
 }
 
 /** The chat-session routes the meter owns; kept here so route composition only spreads them. */
-export function composeContextUsageRoutes(owner: { readonly contextUsage: ChatContextUsageService }) {
+export function composeContextUsageRoutes(
+  owner: { readonly contextUsage: ChatContextUsageService },
+  recovery: Pick<ChatCompactionBreakerActionService, "findUsableForceAction">,
+) {
   return {
-    getChatContextUsage: async (sessionId: string) => await owner.contextUsage.get(sessionId),
+    getChatContextUsage: async (
+      sessionId: string,
+      operator?: ChatCompactionRecoveryOperator,
+    ): Promise<ChatContextUsageResponse> => {
+      const { pause, ...usage } = await owner.contextUsage.get(sessionId);
+      if (!pause) return usage;
+      const retry =
+        operator && pause.actionKind === "force"
+          ? await recovery.findUsableForceAction({ ...operator, sessionId, dimensionHash: pause.dimensionHash })
+          : undefined;
+      return retry ? { ...usage, compaction: "requested", retryUntil: retry.expiresAt } : { ...usage, pause };
+    },
     compactChatContext: async (sessionId: string) => await owner.contextUsage.requestCompaction(sessionId),
+  };
+}
+
+/**
+ * The recovery routes. An approved retry reaches only the model, tools and skills whose attempts paused shortening, and
+ * the next message may use others. Saving it as a request too shortens that message all the same.
+ */
+export function composeCompactionRecoveryRoutes(
+  owner: { readonly contextUsage: ChatContextUsageService },
+  recovery: ChatCompactionRecoveryRoutes,
+): ChatCompactionRecoveryRoutes {
+  return {
+    requestApproval: async (input) => await recovery.requestApproval(input),
+    createAction: async (input) => {
+      const action = await recovery.createAction(input);
+      if (action.actionKind === "force" && action.status === "pending") {
+        await owner.contextUsage.saveRequest(input.sessionId);
+      }
+      return action;
+    },
+    inspectAction: async (input) => await recovery.inspectAction(input),
+    repair: async (input) => await recovery.repair(input),
   };
 }
 
@@ -49,14 +89,25 @@ export class ChatContextUsageService {
     if (response.compaction !== "available" || !request) {
       throw new ConflictError({ message: "No older messages can be shortened right now." });
     }
-    await this.deps.storage.chatConversationSummaries.upsertCompactionState(request);
+    await this.save(request);
     return { ...response, compaction: "requested" };
+  }
+
+  /** Saves the request behind an approved retry, which is allowed although shortening is paused. */
+  public async saveRequest(sessionId: string): Promise<void> {
+    const { request } = await this.inspect(sessionId);
+    if (request) await this.save(request);
+  }
+
+  private async save(request: CompactionRequest): Promise<void> {
+    await this.deps.storage.chatConversationSummaries.upsertCompactionState(request);
   }
 
   private async inspect(
     sessionId: string,
   ): Promise<{ response: ChatContextUsageResponse; request?: CompactionRequest }> {
-    if (!(await this.deps.storage.chatSessionMeta.get(sessionId))) {
+    const { storage } = this.deps;
+    if (!(await storage.chatSessionMeta.get(sessionId))) {
       throw new NotFoundError({ entity: "Chat session", id: sessionId });
     }
     const state = await this.deps.loadSessionState(sessionId);
@@ -67,7 +118,7 @@ export class ChatContextUsageService {
       .at(-1);
     const measured = measuredTrace?.completion?.firstProviderRequestUsage;
     const contextWindowTokens = this.resolveContextWindow(measured, measuredTrace?.routing);
-    const { protectedTurnIds } = await buildAgenticStateCapsule(this.deps.storage, sessionId, state);
+    const { protectedTurnIds } = await buildAgenticStateCapsule(storage, sessionId, state);
     const request = buildCompactionRequest(state, sessionId, path, protectedTurnIds, measured?.effectiveInputTokens);
     return {
       response: {
@@ -79,9 +130,9 @@ export class ChatContextUsageService {
               providerReported: measured.source === "provider_reported",
             }
           : null,
-        compaction: request
+        ...(request
           ? await this.resolveAvailability(request, state, path, measured?.compactionDimensionHash)
-          : "nothing_to_compact",
+          : { compaction: "nothing_to_compact" }),
       },
       ...(request ? { request } : {}),
     };
@@ -93,11 +144,10 @@ export class ChatContextUsageService {
     routing: ChatTurnTraceRecord["routing"] | undefined,
   ): number | undefined {
     if (!measured?.providerId || !measured.model) return undefined;
-    const reported = this.deps.getModelContextWindow(measured.providerId, measured.model);
+    const { getModelContextWindow } = this.deps;
+    const reported = getModelContextWindow(measured.providerId, measured.model);
     if (reported || routing?.fallbackUsed || routing?.primaryProviderId !== measured.providerId) return reported;
-    return routing.primaryModel
-      ? this.deps.getModelContextWindow(measured.providerId, routing.primaryModel)
-      : undefined;
+    return routing.primaryModel ? getModelContextWindow(measured.providerId, routing.primaryModel) : undefined;
   }
 
   private async resolveAvailability(
@@ -105,7 +155,7 @@ export class ChatContextUsageService {
     state: ChatTurnSessionState,
     path: string[],
     dimensionHash: string | undefined,
-  ): Promise<ChatContextCompactionAvailability> {
+  ): Promise<Pick<ChatContextUsageResponse, "compaction" | "pause">> {
     const summaries = this.deps.storage.chatConversationSummaries;
     const { turnRecordsById } = buildBranchTurnRecords(state, request.sessionId, path);
     const asked = selectCompatibleCompactionState(
@@ -121,12 +171,22 @@ export class ChatContextUsageService {
         )
       : undefined;
     const covered = (count: number | undefined) => (count ?? 0) >= request.boundaryTurnIds.length;
-    if (covered(applied?.boundaryTurnIds.length)) return "nothing_to_compact";
+    if (covered(applied?.boundaryTurnIds.length)) return { compaction: "nothing_to_compact" };
     const breaker = dimensionHash ? await summaries.getCompactionBreaker(request.sessionId, dimensionHash) : undefined;
-    if (breaker?.status === "tripped" || breaker?.status === "blocked_corrupt") return "paused";
-    if (!covered(asked?.boundaryTurnIds.length)) return "available";
-    if (asked?.observedTurnCount === path.length) return "requested";
+    if (dimensionHash && (breaker?.status === "tripped" || breaker?.status === "blocked_corrupt")) {
+      return {
+        compaction: "paused",
+        pause: {
+          actionKind: breaker.status === "tripped" ? "force" : "repair",
+          lastOutcome: breaker.lastOutcome,
+          dimensionHash,
+          breakerRevision: breaker.revision,
+        },
+      };
+    }
+    if (!covered(asked?.boundaryTurnIds.length)) return { compaction: "available" };
+    if (asked?.observedTurnCount === path.length) return { compaction: "requested" };
     // Still armed after another message: nothing could be shortened then, so the operator may ask again.
-    return asked?.armed ? "available" : "nothing_to_compact";
+    return { compaction: asked?.armed ? "available" : "nothing_to_compact" };
   }
 }

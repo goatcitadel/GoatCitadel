@@ -1129,6 +1129,52 @@ describe("ModelUsageEventRepository", () => {
     );
   });
 
+  it("lists only the attempts whose outcome still has to be reconciled, however old they are", () => {
+    const storage = createStorage();
+    const open = (eventId: string, startedAt: string) =>
+      storage.modelUsageEvents.begin(
+        beginInput({
+          eventId,
+          idempotencyKey: `key-${eventId}`,
+          operationId: `operation-${eventId}`,
+          startedAt,
+          dispatchLeaseExpiresAt: "2000-01-01T00:00:00.000Z",
+        }),
+      );
+    open("older", "2026-05-01T00:00:00.000Z");
+    open("newer", "2026-07-12T00:00:00.000Z");
+    open("reconciled", "2026-07-13T00:00:00.000Z");
+    assert.equal(storage.modelUsageEvents.recoverExpiredIntents("2026-07-13T10:00:00.000Z"), 3);
+    storage.modelUsageEvents.begin(
+      beginInput({ eventId: "finished", idempotencyKey: "finished", operationId: "finished" }),
+    );
+    storage.modelUsageEvents.acceptTransport("finished", "gateway-owner-a", "2999-01-01T00:00:00.000Z");
+    storage.modelUsageEvents.finalizeAndProject("finished", zeroFinal());
+    storage.modelUsageEvents.reconcileDispatchUnknown("reconciled", {
+      reconciliation: "superseded_by_new_generation",
+      reconciledAt: "2026-07-13T11:00:00.000Z",
+      evidence: "A later attempt answered.",
+    });
+
+    const query = { workspaceId: "workspace-a", unreconciled: true, limit: 1 };
+    const first = storage.modelUsageEvents.list(query);
+    assert.deepEqual(
+      first.items.map((item) => item.eventId),
+      ["newer"],
+    );
+    // The count covers every page, not only the one returned.
+    assert.equal(first.summary.uncertainDispatchCount, 2);
+    assert.equal(first.summary.attemptCount, 0);
+    const second = storage.modelUsageEvents.list({ ...query, cursor: first.nextCursor });
+    assert.deepEqual(
+      second.items.map((item) => item.eventId),
+      ["older"],
+    );
+    assert.equal(second.nextCursor, undefined);
+    assert.equal(storage.modelUsageEvents.list({ workspaceId: "workspace-b", unreconciled: true }).items.length, 0);
+    assert.equal(storage.modelUsageEvents.list({ workspaceId: "workspace-a", unreconciled: false }).items.length, 4);
+  });
+
   it("projects reconciled dispatch uncertainty without inventing or hiding attempts", () => {
     const storage = createStorage();
     const cases = [

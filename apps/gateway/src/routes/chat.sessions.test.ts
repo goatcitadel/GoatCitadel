@@ -216,7 +216,7 @@ describe("chat session routes", () => {
     const usage = await app.inject({ method: "GET", url: "/api/v1/chat/sessions/sess-1/context-usage" });
     expect(usage.headers["cache-control"]).toBe("private, no-store");
     expect(usage.json()).toEqual({ sessionId: "sess-1", usage: null, compaction: "nothing_to_compact" });
-    expect(chatSessions.getChatContextUsage).toHaveBeenCalledWith("sess-1");
+    expect(chatSessions.getChatContextUsage).toHaveBeenCalledWith("sess-1", undefined);
     const compacted = await app.inject({ method: "POST", url: "/api/v1/chat/sessions/sess-1/compact" });
     expect(compacted.statusCode).toBe(200);
     expect(compacted.json()).toMatchObject({ compaction: "requested" });
@@ -798,6 +798,27 @@ describe("chat session routes", () => {
       details: { resourceKind: "chat_session", expectedRevision: 3, actualRevision: 4 },
     });
     expect(updateChatSession).toHaveBeenCalledWith("sess-1", { title: "stale title" }, 3);
+  });
+});
+
+describe("conversation size", () => {
+  it.each([
+    ["the owner of a Gateway without sign-in", "none", "auth:none", "none", { actorId: "auth:none", noSignIn: true }],
+    ["a signed-in operator", "token", "token:operator-1", "token", { actorId: "token:operator-1" }],
+    ["a caller without credentials while sign-in is on", "none", "auth:none", "token", undefined],
+  ] as const)("is read as %s", async (_label, source, actorId, authMode, operator) => {
+    const getChatContextUsage = vi.fn(async () => ({}));
+    const app = Fastify();
+    app.addHook("onRequest", async (request) => {
+      request.authActorId = actorId;
+      request.authActorSource = source;
+    });
+    app.decorate("gatewayConfig", { assistant: { auth: { mode: authMode } } } as never);
+    app.decorate("services", { chatSessions: { getChatContextUsage } } as never);
+    registerChatSessionRoutes(app);
+    await app.inject({ method: "GET", url: "/api/v1/chat/sessions/sess-1/context-usage" });
+    await app.close();
+    expect(getChatContextUsage).toHaveBeenCalledWith("sess-1", operator);
   });
 });
 

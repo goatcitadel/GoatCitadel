@@ -209,6 +209,8 @@ export interface ModelUsageEventListQuery {
   from?: string;
   to?: string;
   availability?: ModelUsageAvailability;
+  /** Only attempts with an unknown dispatch outcome that nobody has reconciled yet. */
+  unreconciled?: boolean;
   limit?: number;
   cursor?: string;
 }

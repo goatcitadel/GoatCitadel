@@ -8,6 +8,7 @@ import { useActiveWorkspaceLabel } from "../../data/use-workspace-name";
 import { useModelLabel } from "../../data/use-model-label";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
+import { describeRecordedOutcome } from "./model-call-outcomes";
 import { SystemOwnerLink } from "./SystemOwnerLink";
 import { Section } from "../../ui/Section";
 
@@ -51,7 +52,7 @@ export function SpendAttempts({ workspaceId, from, to }: { workspaceId: string; 
         <>
           <p className="text-sm text-fg-secondary">
             {plural(attempts.data.summary.attemptCount, "recorded call attempt")} ·{" "}
-            {plural(attempts.data.summary.uncertainDispatchCount, "dispatch outcome")} uncertain.{" "}
+            {attempts.data.summary.uncertainDispatchCount} with an unknown outcome.{" "}
             {attempts.data.nextCursor ? "Older attempts are not shown." : ""}
           </p>
           {attempts.data.items.length ? (
@@ -80,7 +81,9 @@ function AttemptRow({ record, workspaceId }: { record: ModelUsageEventRecord; wo
         <strong className="break-words text-fg">{modelLabel}</strong>
         <TimeText value={record.startedAt} />
       </div>
-      <p>{attemptCostLabel(record)}</p>
+      <p>
+        {record.transportStatus === "dispatch_unknown" ? describeRecordedOutcome(record) : attemptCostLabel(record)}
+      </p>
       <p>
         Input: {tokens(record.inputTokens)} · Output: {tokens(record.outputTokens)} · Cached input:{" "}
         {tokens(record.cachedInputTokens)} · Duration:{" "}
@@ -108,6 +111,12 @@ function AttemptRow({ record, workspaceId }: { record: ModelUsageEventRecord; wo
           <dd>{record.pricingSource}</dd>
           <dt>Transport</dt>
           <dd>{record.transportStatus}</dd>
+          {record.dispatchReconciliationEvidence ? (
+            <>
+              <dt>Outcome note</dt>
+              <dd>{record.dispatchReconciliationEvidence}</dd>
+            </>
+          ) : null}
           <dt>UTC start</dt>
           <dd>{record.startedAt}</dd>
         </dl>

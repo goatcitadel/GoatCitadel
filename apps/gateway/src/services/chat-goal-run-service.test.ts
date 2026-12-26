@@ -468,7 +468,7 @@ describe("ChatGoalRunService", () => {
 
   it("does nothing while unattended work is switched off", async () => {
     const s = setup({ readiness: async () => ({ savedTurns: true, checks: true, paused: true }) });
-    await expect(s.start()).rejects.toThrow(/switched off/u);
+    await expect(s.start()).rejects.toThrow("Turn it on in Settings › Safety.");
   });
 
   it("pauses instead of sending when saved chat turns are switched off", async () => {

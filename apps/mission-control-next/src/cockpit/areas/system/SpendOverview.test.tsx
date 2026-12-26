@@ -5,6 +5,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { SpendOverview } from "./SpendOverview";
 
+vi.mock("./SpendCallsToCheck", () => ({
+  SpendCallsToCheck: ({ workspaceId }: { workspaceId: string }) => (
+    <p data-calls-to-check={workspaceId}>
+      <input aria-label="Note" />
+    </p>
+  ),
+}));
+
 const api = vi.hoisted(() => ({ fetchCostSummary: vi.fn(), fetchSettings: vi.fn(), fetchModelUsageEvents: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/system", () => ({
   fetchCostSummary: api.fetchCostSummary,
@@ -96,6 +104,49 @@ describe("cockpit Spend", () => {
       client.clear();
       container.remove();
       window.history.replaceState(null, "", originalHref);
+    }
+  });
+
+  it("keeps the calls to check, and a note being written there, when the totals can't be refreshed", async () => {
+    api.fetchModelUsageEvents.mockResolvedValue({ items: [], summary: { attemptCount: 0, uncertainDispatchCount: 0 } });
+    api.fetchSettings.mockResolvedValue({ budgetMode: "balanced" });
+    api.fetchCostSummary.mockResolvedValue({
+      scope: "day",
+      from: "2026-09-27T00:00:00.000Z",
+      to: "2026-09-29T00:00:00.000Z",
+      items: [],
+    });
+    const container = document.createElement("div");
+    document.body.appendChild(container);
+    const root = createRoot(container);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <SpendOverview />
+          </QueryClientProvider>,
+        ),
+      );
+      await vi.waitFor(() => expect(container.textContent).toContain("Cost by day (UTC)"));
+      const calls = container.querySelector('[data-calls-to-check="default"]')!;
+      // Next to the sentence that says why the total is a minimum, before the chart.
+      const chart = [...container.querySelectorAll("h2")].find(
+        (heading) => heading.textContent === "Cost by day (UTC)",
+      )!;
+      expect(calls.compareDocumentPosition(chart) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const note = calls.querySelector("input")!;
+      note.value = "Half a note";
+
+      api.fetchCostSummary.mockRejectedValue(new Error("offline"));
+      await act(async () => void (await client.refetchQueries({ queryKey: ["system", "costs"] })));
+      await vi.waitFor(() => expect(container.textContent).toContain("Spend unavailable"));
+      expect(container.querySelector<HTMLInputElement>("[data-calls-to-check] input")).toBe(note);
+      expect(note.value).toBe("Half a note");
+    } finally {
+      act(() => root.unmount());
+      client.clear();
+      container.remove();
     }
   });
 

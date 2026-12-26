@@ -177,6 +177,19 @@ describe("costs routes", () => {
     });
   });
 
+  it("lists only the attempts that still have to be reconciled when asked to", async () => {
+    const listModelUsageEvents = vi.fn(async () => ({ items: [], summary: { attemptCount: 0 } }));
+    app = await createApp({ costs: { listModelUsageEvents } });
+    const url = "/api/v1/ops/workspaces/workspace-a/model-usage?unreconciled=";
+
+    expect((await app.inject({ method: "GET", url: `${url}true` })).statusCode).toBe(200);
+    expect(listModelUsageEvents).toHaveBeenLastCalledWith("workspace-a", { unreconciled: true });
+    expect((await app.inject({ method: "GET", url: `${url}false` })).statusCode).toBe(200);
+    expect(listModelUsageEvents).toHaveBeenLastCalledWith("workspace-a", { unreconciled: false });
+    expect((await app.inject({ method: "GET", url: `${url}maybe` })).statusCode).toBe(400);
+    expect(listModelUsageEvents).toHaveBeenCalledTimes(2);
+  });
+
   it("rejects alternate workspace scope in model-usage list queries", async () => {
     const services = { costs: { listModelUsageEvents: vi.fn() } };
     app = await createApp(services);

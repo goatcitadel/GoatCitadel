@@ -23,6 +23,9 @@ vi.mock("./SpendAttempts", () => ({
   SpendAttempts: ({ from }: { from: string }) => <p>Attempts from {from}</p>,
 }));
 vi.mock("./SpendObservedModels", () => ({ SpendObservedModels: () => null }));
+vi.mock("./SpendCallsToCheck", () => ({
+  SpendCallsToCheck: ({ workspaceId }: { workspaceId: string }) => <p>Calls to check in {workspaceId}</p>,
+}));
 
 const segment = (providerKey: string, label: string, costUsd: number) => ({
   providerKey,

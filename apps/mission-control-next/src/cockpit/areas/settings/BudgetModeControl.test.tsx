@@ -21,6 +21,13 @@ const api = vi.hoisted(() => ({
   fetchChangePlan: vi.fn(),
   fetchChangePlans: vi.fn(),
 }));
+const calls = vi.hoisted(() => ({ open: 0, fail: false }));
+vi.mock("@goatcitadel/mission-control-shared/api/model-call-checks", () => ({
+  fetchUncheckedModelCalls: async () => {
+    if (calls.fail) throw new Error("offline");
+    return { items: [], summary: { uncertainDispatchCount: calls.open } };
+  },
+}));
 // The in-place approval dialog reads its approval; these tests cover the save, so the read never settles.
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
   fetchApproval: () => new Promise(() => undefined),
@@ -44,6 +51,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/mutation-attempts", async (impo
   ),
 );
 beforeEach(resetSettingsAttempt);
+beforeEach(() => Object.assign(calls, { open: 0, fail: false }));
 afterEach(() => {
   __resetSettingsChangesForTests();
   __resetSessionDraftsForTests();
@@ -347,6 +355,27 @@ describe("automatic background budget in Safety", () => {
     expect(panel.textContent).toContain("$0.30 used · <$0.01 reserved for 1 pending call");
     expect(input().value).toBe("0.25");
     expect(button().disabled).toBe(true);
+  });
+
+  it.each([
+    [1, "1 model call in this workspace needs checking."],
+    [3, "3 model calls in this workspace need checking."],
+  ])("leads to the calls whose outcome is unknown (%i)", async (open, sentence) => {
+    calls.open = open;
+    const panel = await renderBudget();
+    await vi.waitFor(() => expect(panel.textContent).toContain(sentence));
+    expect(panel.textContent).toContain(
+      "Budget held for a call is released once you say it never reached the provider.",
+    );
+    const link = panel.querySelector<HTMLAnchorElement>('a[href$="#calls-to-check"]')!;
+    expect(link.textContent).toBe("Check calls in System › Spend");
+    expect(new URL(link.href).pathname).toBe("/system/spend");
+  });
+
+  it("does not mention calls to check when there are none", async () => {
+    const panel = await renderBudget();
+    expect(panel.textContent).not.toContain("checking");
+    expect(panel.querySelector('a[href$="#calls-to-check"]')).toBeNull();
   });
 
   it("leaves the cap unavailable when the Gateway omits it", async () => {
