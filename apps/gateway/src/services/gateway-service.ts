@@ -914,6 +914,7 @@ import { ChatSessionStatusService } from "./chat-session-status-service.js";
 import { loadCanonicalInboundChatResponse } from "./canonical-inbound-chat-response.js";
 import { ChatTimerService } from "./chat-timer-service.js";
 import { ChatGoalRunRuntime } from "./chat-goal-run-runtime.js";
+import { ChatWorkCoordinationService } from "./chat-work-coordination-service.js";
 import { readGoalUseLeftUsd } from "./chat-goal-run-use.js";
 import { createChatPlanLimitRetryService } from "./chat-plan-limit-retry-service.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
@@ -1526,7 +1527,12 @@ export class GatewayService {
       this.browserSessionRuntimeService,
       this.chatAutoActions,
     );
+    const chatWork = new ChatWorkCoordinationService({
+      claims: this.storage.chatWorkClaims,
+      registerBackgroundTask: (task) => this.registerBackgroundTask(task),
+    });
     this.policyEngine = new ToolPolicyEngine(config.toolPolicy, this.storage, undefined, {
+      ...chatWork.hooks(),
       matchesLocalMcpFixture: (request, serverId) => this.localMcpFixtureTest.matches(request, serverId),
       ...browserPolicyHooks,
       resolveExecutionRestriction: async (request, stage, approvalId) => {

@@ -410,6 +410,28 @@ Notes:
 - Compaction receives a bounded secret-free agentic state capsule. It preserves active parent tail, child/approval waits, capability/grant hashes, committed-result references, and citations; it does not promote child output into memory or treat stale grant authority as current.
 - The two-host remote-worker promotion remains a separate parity milestone. This Chat aggregate does not claim remote-worker runtime parity.
 
+### Chat Work in Progress
+
+Definition:
+Short-lived records of what the running Chat turns of a workspace search for and which files they change. Two chats can then share one search, and each can tell the operator what the other is doing. The records are not a lock, a queue or an approval, and nothing waits for permission from them.
+
+Authority:
+- Records: `chat_work_claims` (SQLite 299 / PostgreSQL 253) through `packages/storage/src/chat-work-claim-repo.ts`
+- Reporting, after a call is admitted and before its tool runs: `packages/policy-engine/src/tool-executor/chat-work-hooks.ts`
+- Sharing, notes and the read: `apps/gateway/src/services/chat-work-coordination-service.ts`
+- Read contract: `packages/contracts/src/chat-work-coordination.ts`, served at `GET /api/v1/chat/sessions/:sessionId/work-coordination`
+
+Notes:
+- Whether a record counts is read from its owners each time, so there is nothing to renew or expire. Its durable run must be running under a live lease, and its chat must be an active mission chat that the chat list shows. A turn that ended, was stopped, or waits for an approval or an answer stops counting at once. Archiving a chat also deletes its records in the same transaction, and unarchiving brings none back.
+- A search record names the lease it was made under. After another worker takes the turn over, the old worker can neither answer nor keep that search, and it can only remove its own record.
+- Shared search: a `browser.search` call through the official providers (Brave or Parallel), under a standing permission that no call uses up, joins an identical search that another chat in the workspace is running. Identical means the same query, mode, providers, result limit and freshness. The chat waits inside its own tool call, so its durable run, call identity, clock and limits stay as they are and the call gets exactly one result.
+- The wait ends with the other chat's answer when every provider that was asked answered. It also ends when that search fails, when the other chat stops counting (noticed within half a second), when the waiting turn is stopped, and after 15 seconds, the longest an official search can take. Without an answer the chat searches for itself; when several chats waited, one of them searches and the others wait for it. The permission and the provider hosts are checked again after any wait. An answer is handed over only while the waiting chat has a key for each provider that gave it; otherwise that chat searches for itself.
+- Answers pass between chats in the memory of one Gateway process and are never stored. A finished search is not reused by a later one, and two Gateways that share a PostgreSQL database each search for themselves.
+- Notices: `fs.write`, `fs.patch`, `fs.copy`, `fs.move` and `fs.delete` record a hash of each resolved path they change and the file's name. `browser.search` records a hash of the query's words. While two running chats have the same record, each chat's Cockpit transcript names the shared file, topic or search and links to the other chat. This never blocks, delays or changes a call and adds nothing to what the model reads. Only a shared answer says so, in its warnings: "This answer came from the same search in another chat."
+- The read returns the other chat's ID and title, the kind of overlap and the file's name, never a folder, query or result. The Cockpit asks every two seconds, and only while the newest reply is being made and has used a tool. Queries that look private or hold a secret are neither recorded nor shared.
+- Not covered: helper, side, scheduled, hidden and channel chats; `project.files.*` and `artifacts.create`; changes made by shell commands, Code Mode or git; and files inside a folder that is moved or deleted as a whole. The search with which Chat itself starts a web turn is recorded as a topic but never shared.
+- Trouble with these records is logged and never fails a call. A search that can't be checked within 300 milliseconds goes ahead on its own.
+
 ### Chat Tool Effect Truth
 
 Optional OpenCode CLI delegation remains a `shell.exec` invocation within the

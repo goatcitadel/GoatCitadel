@@ -22,6 +22,7 @@ export const chatSessionsRouteMethods = [
   "getChatGeneratedArtifact",
   "getChatApprovalMode",
   "getChatContextUsage",
+  "getChatWorkCoordination",
   "listManagedProjectFiles",
   "downloadManagedProjectFile",
   "restoreManagedProjectFile",

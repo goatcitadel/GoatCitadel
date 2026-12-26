@@ -12,6 +12,7 @@ const browserSuites = [
 // Prime Storage's validated schema for real on-disk fixtures before their existing
 // setup hooks. Each fixture retains its own database, audit and transcript directory.
 const sqliteSuites = [
+  "src/engine.chat-work.test.ts",
   "src/engine.code-mode-request.test.ts",
   "src/engine.matrix-grant-hosts.test.ts",
   "src/engine.ntfy-grant-hosts.test.ts",

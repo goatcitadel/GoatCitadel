@@ -2,6 +2,7 @@ import { composeBackgroundHelperRoutes } from "./chat-background-helpers-service
 import { composePlanLimitRetryRoutes } from "./chat-plan-limit-retry-service.js";
 import { composeChatArtifactRenderDependencies } from "./gateway-route-composition-artifact-renders.js";
 import { composeContextUsageRoutes } from "./chat-context-usage-service.js";
+import { composeWorkCoordinationRoutes } from "./chat-work-coordination-service.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { ChatAssistantSupportRouteService } from "./chat-assistant-support-route-service.js";
 import { createFollowThroughForGateway } from "./follow-through-composition.js";
@@ -348,6 +349,7 @@ export function composeChatRouteDependencies(
     },
     getChatSessionBinding: (sessionId) => chatSessionService.getChatSessionBinding(ChatSessionDependencies, sessionId),
     ...composeContextUsageRoutes(gateway.chatSessionStatusService),
+    ...composeWorkCoordinationRoutes(storage),
     getChatSessionStatus: async (sessionId) => {
       if (!(await gateway.isFeatureEnabled("chatSessionStatusV1Enabled"))) {
         throw new NotFoundError({ entity: "Chat session status", id: sessionId });

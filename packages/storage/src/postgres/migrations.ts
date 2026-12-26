@@ -7,6 +7,7 @@ import { POSTGRES_SCHEMA_CONVERGENCE_V229_SQL } from "./schema-convergence-v229.
 import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "../chat-approval-mode-schema.js";
 import { CHAT_BACKGROUND_HELPER_POSTGRES_SQL } from "../chat-background-helper-schema.js";
 import { CHAT_GOAL_RUN_POSTGRES_SQL } from "../chat-goal-run-schema.js";
+import { CHAT_WORK_CLAIM_POSTGRES_SQL } from "../chat-work-claim-schema.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
 import { MEMORY_CLAIMS_POSTGRES_SQL } from "../memory-claims-schema.js";
 import { MEMORY_RECALL_POSTGRES_SQL, MEMORY_RECALL_WORD_FORMS_POSTGRES_SQL } from "../memory-recall-schema.js";
@@ -15596,6 +15597,12 @@ ALTER TABLE governed_lifecycle_events
     name: "chat_goal_runs",
     sql: CHAT_GOAL_RUN_POSTGRES_SQL,
     integritySha256: "be8b1ccbf1f82d116ca4b7ca28f9c7c22a43819278dc6cb5b28f47753fc96f2f",
+  },
+  {
+    version: 253,
+    name: "chat_work_claims",
+    sql: CHAT_WORK_CLAIM_POSTGRES_SQL,
+    integritySha256: "d14e49e4d75e5047541ec643891649e4629661efc5a92e69066e162ffad0d319",
   },
 ];
 
