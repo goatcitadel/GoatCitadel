@@ -79,7 +79,7 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 927: first run says when the memory search model starts downloading and when it is in use (+1); not its progress.
 // 929: a chat's goal announces when it starts, pauses or finishes, and why a change to it was refused (+2). What it has
 // used is read on a timer and stays silent.
-export const LIVE_REGION_BUDGET = 929;
+export const LIVE_REGION_BUDGET = 928;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

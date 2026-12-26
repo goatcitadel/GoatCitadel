@@ -313,7 +313,7 @@ describe("voice contract helper edge cases", () => {
 
   it("summarizes ready runtime posture with selected model", () => {
     expect(buildVoiceOperatorGuidance(voiceStatus(), voiceRuntime()).postureSummary).toBe(
-      "Voice runtime is ready on base.en, talk is stopped, and wake is disabled.",
+      "Voice runtime is ready on base.en and Talk is stopped.",
     );
   });
 });

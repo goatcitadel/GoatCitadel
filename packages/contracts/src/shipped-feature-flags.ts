@@ -26,7 +26,8 @@ export const SHIPPED_FEATURE_SWITCHABILITY = {
   durableChatFanoutV1Enabled: true,
   chatAutomaticFanoutV1Enabled: true,
   channelVoiceReplyV1Enabled: true,
-  replayOverridesV1Enabled: true,
+  // Running a replay with changed inputs is not built, so Settings offers no switch for it.
+  replayOverridesV1Enabled: false,
   replayRegressionV1Enabled: true,
   promptRetuneCampaignV1Enabled: true,
   structuredReviewV2Enabled: true,

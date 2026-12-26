@@ -1128,38 +1128,6 @@ export class TuiApiClient {
     return this.request(`/api/v1/improvement/replay/runs/${encodeURIComponent(runId)}`, { method: "GET" });
   }
 
-  public async createReplayDraft(
-    runId: string,
-    overrides: Array<Record<string, unknown>>,
-  ): Promise<Record<string, unknown>> {
-    return this.request(
-      `/api/v1/replay/runs/${encodeURIComponent(runId)}/draft`,
-      {
-        method: "POST",
-        body: JSON.stringify({ overrides }),
-      },
-      true,
-    );
-  }
-
-  public async executeReplayOverride(
-    runId: string,
-    overrides: Array<Record<string, unknown>>,
-  ): Promise<Record<string, unknown>> {
-    return this.request(
-      `/api/v1/replay/runs/${encodeURIComponent(runId)}/execute`,
-      {
-        method: "POST",
-        body: JSON.stringify({ overrides }),
-      },
-      true,
-    );
-  }
-
-  public async getReplayDiff(replayRunId: string): Promise<Record<string, unknown>> {
-    return this.request(`/api/v1/replay/${encodeURIComponent(replayRunId)}/diff`, { method: "GET" });
-  }
-
   public async toolsCatalog(): Promise<{ items: ToolCatalogEntry[] }> {
     return this.request("/api/v1/tools/catalog", { method: "GET" });
   }

@@ -62,10 +62,10 @@ describe("voice operator helpers", () => {
     const runtime = createVoiceRuntime();
     const { talk } = createVoiceStatus({ talk: { state: "running", activeSessionId: "current" } });
     expect(buildVoiceOperatorGuidance({} as VoiceStatus, runtime).postureSummary).toBe(
-      "Voice runtime is ready on base.en, talk is stopped, and wake is disabled.",
+      "Voice runtime is ready on base.en and Talk is stopped.",
     );
     const guidance = buildVoiceOperatorGuidance({ talk } as VoiceStatus, runtime);
-    expect(guidance.postureSummary).toBe("Voice runtime is ready on base.en, talk is running, and wake is disabled.");
+    expect(guidance.postureSummary).toBe("Voice runtime is ready on base.en and Talk is running.");
     expect(guidance.recoveryActions[0]?.id).toBe("stop-talk-session");
   });
 
@@ -131,7 +131,7 @@ describe("voice operator helpers", () => {
     );
   });
 
-  it("adds talk and wake cleanup actions when operator state is still active", () => {
+  it("offers to stop a running Talk session, and never a wake listener that does not exist", () => {
     expect(
       buildVoiceRecoveryActions(
         createVoiceStatus({
@@ -147,7 +147,7 @@ describe("voice operator helpers", () => {
         }),
         createVoiceRuntime(),
       ).map((action) => action.id),
-    ).toEqual(["stop-talk-session", "stop-wake-listener"]);
+    ).toEqual(["stop-talk-session"]);
   });
 
   it("treats a partial voice status as inactive instead of crashing", () => {
@@ -213,9 +213,9 @@ describe("voice operator helpers", () => {
         "Managed voice runtime readiness is broken.",
         "No managed voice model is currently selected.",
         "Last runtime error: ffmpeg missing",
-        "Wake mode is enabled while the managed runtime is not ready.",
       ]),
     );
+    expect(JSON.stringify(guidance)).not.toMatch(/wake/i);
     expect(guidance.recommendedActions).toEqual(Array.from(new Set(guidance.recommendedActions)));
   });
 
@@ -248,21 +248,6 @@ describe("voice operator helpers", () => {
     ]);
   });
 
-  it("summarizes ready runtime posture with enabled wake state", () => {
-    const guidance = buildVoiceOperatorGuidance(
-      createVoiceStatus({
-        wake: {
-          enabled: true,
-          state: "running",
-        },
-      }),
-      createVoiceRuntime(),
-    );
-
-    expect(guidance.postureSummary).toContain("Voice runtime is ready on base.en");
-    expect(guidance.postureSummary).toContain("wake is running");
-  });
-
   it("summarizes a ready runtime that still needs model selection", () => {
     const guidance = buildVoiceOperatorGuidance(
       createVoiceStatus(),
@@ -272,7 +257,6 @@ describe("voice operator helpers", () => {
     );
 
     expect(guidance.postureSummary).toContain("model not selected");
-    expect(guidance.postureSummary).toContain("wake disabled");
   });
 
   it("keeps OpenAI Realtime voice readiness separate from local STT runtime readiness", () => {
