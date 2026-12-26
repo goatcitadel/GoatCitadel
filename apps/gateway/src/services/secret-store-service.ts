@@ -3,6 +3,7 @@ import { channel } from "node:diagnostics_channel";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { GoatError } from "@goatcitadel/contracts";
+import { withKeyCreationLock } from "./key-creation-lock.js";
 import { WINDOWS_CREDENTIAL_DELETE_SCRIPT } from "./windows-credential-delete.js";
 import {
   WINDOWS_CREDENTIAL_CUSTODY_READ_SCRIPT,
@@ -208,7 +209,8 @@ export class SecretStoreService {
 
   /**
    * Writes an entry that must not exist yet. Windows refuses an occupied entry inside the write itself; the
-   * other backends have no such write, so theirs is checked first and callers must read the entry back.
+   * other backends have no such write, so theirs is checked and written under a lock between processes. Callers
+   * must read the entry back.
    */
   public createSecret(account: string, secret: string): void {
     if (process.platform === "win32") {
@@ -217,8 +219,10 @@ export class SecretStoreService {
       this.setSecretForCustody(account, secret, custodyId);
       return;
     }
-    if (this.readCredential(account).found) throw new Error("The key store entry already exists.");
-    this.setSecret(account, secret);
+    withKeyCreationLock(() => {
+      if (this.readCredential(account).found) throw new Error("The key store entry already exists.");
+      this.setSecret(account, secret);
+    });
   }
 
   /** macOS and Linux. Like `lookupSecret`, it never reports a failed read as absence. */

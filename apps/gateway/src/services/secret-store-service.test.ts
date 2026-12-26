@@ -2,6 +2,7 @@ import { execFile, spawnSync, type ExecFileException } from "node:child_process"
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -26,14 +27,16 @@ const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
 const originalExecPath = Object.getOwnPropertyDescriptor(process, "execPath")!;
 const originalArch = Object.getOwnPropertyDescriptor(process, "arch")!;
 const originalDisableSecretStore = process.env.GOATCITADEL_DISABLE_SECRET_STORE;
+const homes: string[] = [];
 
 beforeEach(() => {
   delete process.env.GOATCITADEL_DISABLE_SECRET_STORE;
   resetCommandAvailabilityCache();
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllEnvs();
+  for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
   execFileMock.mockReset();
   spawnSyncMock.mockReset();
   Object.defineProperty(process, "execPath", originalExecPath);
@@ -47,6 +50,15 @@ afterEach(() => {
     process.env.GOATCITADEL_DISABLE_SECRET_STORE = originalDisableSecretStore;
   }
 });
+
+/** Points the user's home folder at an empty one, so a test never writes to the real one. */
+async function useOwnHome(): Promise<string> {
+  const home = await mkdtemp(join(tmpdir(), "goatcitadel-key-home-"));
+  homes.push(home);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  return home;
+}
 
 function enablePackagedNativeRead(): string {
   setPlatform("win32");
@@ -478,7 +490,8 @@ describe("SecretStoreService", () => {
     await expect(lookup(null, "stored\r\n")).resolves.toBe("stored");
   });
 
-  it("creates an entry only where there is none", () => {
+  it("creates an entry only where there is none", async () => {
+    await useOwnHome();
     setPlatform("linux");
     const service = new SecretStoreService();
     spawnSyncMock.mockReturnValue({ status: 0, stdout: "taken", stderr: "" } as never);
@@ -497,6 +510,34 @@ describe("SecretStoreService", () => {
       .mockReturnValueOnce({ status: 1, stdout: "", stderr: "occupied" } as never);
     expect(() => service.createSecret("citadel:c1:vault_master_key", "new-value")).toThrow(/custody/iu);
     expect(spawnSyncMock.mock.calls[2]![2]).toMatchObject({ input: "new-value" });
+  });
+
+  it("keeps other GoatCitadel processes out between finding no Linux entry and writing one", async () => {
+    const home = await useOwnHome();
+    setPlatform("linux");
+    const steps: string[] = [];
+    const anotherProcessIsKeptOut = () => {
+      const other = new DatabaseSync(join(home, ".goatcitadel", "key-creation-lock.sqlite"), { timeout: 0 });
+      try {
+        other.exec("BEGIN IMMEDIATE");
+        return false;
+      } catch (error) {
+        return (error as { errcode?: number }).errcode === 5;
+      } finally {
+        other.close();
+      }
+    };
+    spawnSyncMock.mockImplementation((_command, args) => {
+      const step = args?.[0] ?? "";
+      if (step === "lookup" || step === "store")
+        steps.push(`${step} ${anotherProcessIsKeptOut() ? "alone" : "shared"}`);
+      return { status: step === "lookup" ? 1 : 0, stdout: "", stderr: "" } as never;
+    });
+
+    new SecretStoreService().createSecret("citadel:c1:vault_master_key", "new-value");
+
+    expect(steps).toEqual(["lookup alone", "store alone"]);
+    expect(anotherProcessIsKeptOut()).toBe(false);
   });
 
   it("returns empty status instead of leaking keychain backend failures", () => {
