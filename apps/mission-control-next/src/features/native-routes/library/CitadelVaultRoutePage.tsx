@@ -7,7 +7,7 @@ import { DetailInspector } from "../../../components/DetailInspector";
 
 import { getRouteReleaseScope, routeKicker } from "@next/app/route-model";
 import type { NativeRoutePagesProps } from "../types";
-import { useCitadelVaultEditor, VAULT_CRYPTO_HOLD_MESSAGE } from "./use-citadel-vault-editor";
+import { useCitadelVaultEditor, VAULT_UNAVAILABLE_MESSAGE } from "./use-citadel-vault-editor";
 import { CitadelVaultReview } from "./CitadelVaultReview";
 import "./citadel-confirmation.css";
 
@@ -48,7 +48,9 @@ export function CitadelVaultRoutePage({
     remove,
     reveal,
   } = editor;
-  const holdNotice = vault.cryptoHeld ? <NoticeBanner tone="info" message={VAULT_CRYPTO_HOLD_MESSAGE} /> : null;
+  const unavailableNotice = vault.cryptoUnavailable ? (
+    <NoticeBanner tone="info" message={VAULT_UNAVAILABLE_MESSAGE} />
+  ) : null;
   const currentReview = reviewRequired ? (
     <CitadelVaultReview
       snapshot={vault.snapshot}
@@ -70,7 +72,7 @@ export function CitadelVaultRoutePage({
       error={!vault.snapshot && !reviewRequired ? vault.error : null}
       onRetry={() => void editor.refresh()}
     >
-      {holdNotice}
+      {unavailableNotice}
       {!formOpen ? currentReview : null}
       {vault.error && !formOpen ? <NoticeBanner tone="error" message={vault.error} /> : null}
       {vault.snapshot?.record?.lifecycleStatus === "archived" ? (
@@ -80,7 +82,7 @@ export function CitadelVaultRoutePage({
         <NativeButton disabled={vault.loading || busy} onClick={() => void editor.refresh()}>
           Refresh Vault metadata
         </NativeButton>
-        <NativeButton disabled={vault.cryptoHeld || busy || !vault.snapshot} onClick={editor.openForm}>
+        <NativeButton disabled={vault.cryptoUnavailable || busy || !vault.snapshot} onClick={editor.openForm}>
           Store secret{secretDraft.isDirty ? " · Unsaved" : ""}
         </NativeButton>
       </div>
@@ -115,7 +117,7 @@ export function CitadelVaultRoutePage({
           subtitle={secretDraft.isDirty ? "Unsaved changes" : undefined}
           onClose={closeDetails}
         >
-          {holdNotice}
+          {unavailableNotice}
           {currentReview}
           {vault.error ? <NoticeBanner tone="error" message={vault.error} /> : null}
           <label className="mc-next-mason-field" htmlFor={nameId}>
@@ -154,12 +156,12 @@ export function CitadelVaultRoutePage({
       <DetailInspector
         open={Boolean(selectedSecret)}
         title={selectedSecret?.secretName ?? "Secret"}
-        subtitle={vault.cryptoHeld ? undefined : "Vault value · hides after 30 seconds or closing"}
+        subtitle={vault.cryptoUnavailable ? undefined : "Vault value · hides after 30 seconds or closing"}
         onClose={closeDetails}
       >
         {selectedSecret ? (
           <>
-            {holdNotice}
+            {unavailableNotice}
             <dl className="mc-next-native-facts">
               {Object.entries(selectedSecret).map(([key, value]) => (
                 <div key={key}>
@@ -170,7 +172,7 @@ export function CitadelVaultRoutePage({
             </dl>
             <div className="mc-next-settings-button-row">
               <NativeButton
-                disabled={vault.cryptoHeld && revealed[selectedSecret.secretId] === undefined}
+                disabled={vault.cryptoUnavailable && revealed[selectedSecret.secretId] === undefined}
                 onClick={() =>
                   revealed[selectedSecret.secretId] === undefined
                     ? void reveal(selectedSecret.secretId)
@@ -227,11 +229,11 @@ export function CitadelVaultRoutePage({
         pending={busy}
         title="Replace secret?"
         message={
-          vault.cryptoHeld
-            ? VAULT_CRYPTO_HOLD_MESSAGE
+          vault.cryptoUnavailable
+            ? VAULT_UNAVAILABLE_MESSAGE
             : `Replace "${pendingStore?.draft.name.trim()}" with the value you entered? The previous value cannot be recovered.`
         }
-        confirmDisabled={vault.cryptoHeld}
+        confirmDisabled={vault.cryptoUnavailable}
         confirmLabel="Replace secret"
         onCancel={editor.cancelStore}
         onConfirm={() => {

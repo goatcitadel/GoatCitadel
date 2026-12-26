@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { classifyCockpitProofWrite } from "./cockpit-proof-writes.mjs";
 
-const HOLD_MESSAGE = "Storing and revealing secrets are disabled in this release.";
+const UNAVAILABLE_MESSAGE =
+  "This computer has no secure key store GoatCitadel can use, so secrets can't be stored or revealed here. Nothing is ever saved as plain text instead.";
 
-export function assertVaultReleaseHoldAgreement({ citadelId, before, owner, browserOperations }) {
+export function assertVaultUnavailableAgreement({ citadelId, before, owner, browserOperations }) {
   assert.equal(owner.citadelId, citadelId);
-  assert.equal(owner.keys?.cryptoAvailability, "release_hold");
-  assert.deepEqual(owner, before, "Refreshing and inspecting a held Vault must preserve its metadata.");
-  assert.deepEqual(browserOperations, [], "Inspecting a held Vault must not request a write or a reveal.");
+  assert.equal(owner.keys?.cryptoAvailability, "unavailable");
+  assert.deepEqual(owner, before, "Refreshing and inspecting an unavailable Vault must preserve its metadata.");
+  assert.deepEqual(browserOperations, [], "Inspecting an unavailable Vault must not request a write or a reveal.");
   assert.match(owner.revision, /^[a-f0-9]{64}$/u);
   assert.ok(
     owner.items.every((item) =>
@@ -19,7 +20,7 @@ export function assertVaultReleaseHoldAgreement({ citadelId, before, owner, brow
   );
 }
 
-/** Real metadata and refresh proof for a Gateway running with the release hold. */
+/** Real metadata and refresh proof for a Gateway whose OS key store is turned off. */
 export async function runCockpitCitadelVaultProof({ context, browser, stack, citadelId, viewports, deps }) {
   const {
     assertOk,
@@ -46,7 +47,7 @@ export async function runCockpitCitadelVaultProof({ context, browser, stack, cit
       {
         id: `ux-budgets.cockpit-citadel-vault.${variant}`,
         lane: "ux-budgets",
-        title: `Native Citadel Vault metadata during the release hold ${variant}`,
+        title: `Native Citadel Vault metadata without a key store ${variant}`,
         subsystem: "mission-control-ux",
       },
       async () => {
@@ -60,7 +61,7 @@ export async function runCockpitCitadelVaultProof({ context, browser, stack, cit
           const before = await read();
           assert.equal(before.citadelId, citadelId);
           assert.match(before.revision, /^[a-f0-9]{64}$/u);
-          assert.equal(before.keys?.cryptoAvailability, "release_hold");
+          assert.equal(before.keys?.cryptoAvailability, "unavailable");
           const theme = variant === "mobile" ? "light" : "dark";
           browserContext = await browser.newContext({ viewport, colorScheme: theme });
           await browserContext.addInitScript((value) => {
@@ -72,42 +73,40 @@ export async function runCockpitCitadelVaultProof({ context, browser, stack, cit
           page.on("request", (request) => {
             const pathname = new URL(request.url()).pathname;
             const method = request.method();
-            const reveal = method === "GET" && pathname.startsWith(`${vaultPath}/`) && pathname.endsWith("/reveal");
-            if (reveal || classifyCockpitProofWrite(method, pathname) === "owner") {
+            if (classifyCockpitProofWrite(method, pathname) === "owner")
               browserOperations.push(`${method} ${pathname}`);
-            }
           });
           await page.goto(buildVerificationUiUrl(stack.uiUrl, "/settings/citadel?shell=cockpit#citadel-vault"), {
             waitUntil: "domcontentloaded",
           });
           await page.waitForSelector('[data-cockpit-ready="true"]', { timeout: 30_000 });
           const panel = page.getByRole("region", { name: "Citadel Vault", exact: true });
-          await panel.getByText(HOLD_MESSAGE, { exact: true }).waitFor();
+          await panel.getByText(UNAVAILABLE_MESSAGE, { exact: true }).waitFor();
           const store = panel.getByRole("button", { name: "Store secret", exact: true });
           assert.equal(await store.isDisabled(), true);
           assert.equal(await page.getByRole("dialog", { name: "Store a secret", exact: true }).count(), 0);
           for (const item of before.items.slice(0, 50))
             await panel.getByRole("button", { name: `Inspect ${item.secretName}`, exact: true }).waitFor();
-          stage = "refresh held Vault metadata";
+          stage = "refresh Vault metadata";
           const responsePromise = page.waitForResponse(
             (response) => response.request().method() === "GET" && new URL(response.url()).pathname === vaultPath,
           );
           await panel.getByRole("button", { name: "Refresh Vault metadata", exact: true }).click();
           const response = await responsePromise;
           assert.equal(response.status(), 200);
-          assertVaultReleaseHoldAgreement({ citadelId, before, owner: await response.json(), browserOperations });
+          assertVaultUnavailableAgreement({ citadelId, before, owner: await response.json(), browserOperations });
           await panel
             .getByRole("button", { name: "Refresh Vault metadata", exact: true })
             .and(page.locator("button:enabled"))
             .waitFor();
           assert.equal(await store.isDisabled(), true);
-          await capture("held");
+          await capture("unavailable");
           const first = before.items[0];
           if (first) {
-            stage = "inspect stored metadata during the release hold";
+            stage = "inspect stored metadata without a key store";
             await panel.getByRole("button", { name: `Inspect ${first.secretName}`, exact: true }).click();
             const inspection = page.getByRole("dialog", { name: first.secretName, exact: true });
-            await inspection.getByText(HOLD_MESSAGE, { exact: true }).waitFor();
+            await inspection.getByText(UNAVAILABLE_MESSAGE, { exact: true }).waitFor();
             assert.equal(
               await inspection.getByRole("button", { name: "Reveal secret", exact: true }).isDisabled(),
               true,
@@ -116,18 +115,18 @@ export async function runCockpitCitadelVaultProof({ context, browser, stack, cit
             await page.keyboard.press("Escape");
             await inspection.waitFor({ state: "hidden" });
           }
-          assertVaultReleaseHoldAgreement({ citadelId, before, owner: await read(), browserOperations });
+          assertVaultUnavailableAgreement({ citadelId, before, owner: await read(), browserOperations });
           return {
             status: "passed",
             metrics: {
               metadataOwnerAgreement: true,
-              releaseHoldConfirmed: true,
+              unavailableConfirmed: true,
               browserStoreAttempts: 0,
               explicitRevealRequests: 0,
               inspectedStoredEntry: Boolean(first),
               blockingAxe: 0,
               limitation:
-                "The Gateway's release hold was active. This scenario verifies availability and metadata recovery.",
+                "The OS key store was turned off. This scenario verifies availability and metadata recovery, not storing or revealing.",
             },
             artifacts: emptyArtifacts({ screenshots }),
           };

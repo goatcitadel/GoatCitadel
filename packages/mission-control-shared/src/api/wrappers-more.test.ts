@@ -301,6 +301,9 @@ describe("additional shared API wrappers", () => {
     await expectCall(cron.retryCronReviewQueueItem("item/1"), "/api/v1/cron/review-queue/item%2F1/retry", {
       method: "POST",
     });
+    await expectCall(cron.dismissCronReviewQueueItem("item/1"), "/api/v1/cron/review-queue/item%2F1/dismiss", {
+      method: "POST",
+    });
     await expectCall(cron.fetchCronRunDiff("run/1"), "/api/v1/cron/runs/run%2F1/diff");
     await expectCall(cron.deleteCronJob("job/1", 10), "/api/v1/cron/jobs/job%2F1?expectedRevision=10", {
       method: "DELETE",

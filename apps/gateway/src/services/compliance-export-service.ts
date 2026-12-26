@@ -130,18 +130,11 @@ export class ComplianceExportService {
   private readonly data: ComplianceExportDataPort;
   private readonly signingKeys: EvidenceReceiptSigningKeyProvider;
   private readonly now: () => Date;
-  private readonly receiptService: EvidenceReceiptService;
 
   public constructor(deps: ComplianceExportServiceDeps) {
     this.data = deps.data;
     this.signingKeys = deps.signingKeys;
     this.now = deps.now ?? (() => new Date());
-    // Reuse the B1 service verbatim for per-run receipt building (same canonicalize/hash/sign).
-    this.receiptService = new EvidenceReceiptService({
-      data: deps.data,
-      signingKeys: deps.signingKeys,
-      now: this.now,
-    });
   }
 
   /**
@@ -163,11 +156,18 @@ export class ComplianceExportService {
     const truncated = matched.length > limit;
     const selected = truncated ? matched.slice(0, limit) : matched;
 
+    // One key for the whole bundle: it is read from the OS key store on every request for it.
+    const keyPair = await this.signingKeys.getSigningKeyPair();
+    // Reuse the B1 service verbatim for per-run receipt building (same canonicalize/hash/sign).
+    const receiptService = new EvidenceReceiptService({
+      data: this.data,
+      signingKeys: { getSigningKeyPair: () => keyPair },
+      now: this.now,
+    });
     const receipts = await Promise.all(
-      selected.map(async (run) => await this.receiptService.buildEvidenceReceipt(run.runId)),
+      selected.map(async (run) => await receiptService.buildEvidenceReceipt(run.runId)),
     );
 
-    const keyPair = this.signingKeys.getSigningKeyPair();
     const commitments = receipts.map(toReceiptCommitment);
     const bundleContentHash = computeBundleContentHash(commitments);
     const bundleSignature = signBundleContentHash(bundleContentHash, keyPair.privateKey);

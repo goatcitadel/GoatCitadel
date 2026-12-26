@@ -42,6 +42,9 @@ vi.mock("@goatcitadel/mission-control-shared/api/settings", async (original) => 
     automaticBackgroundUsdCap: 0.25,
   })),
 }));
+vi.mock("@goatcitadel/mission-control-shared/api/model-call-checks", () => ({
+  fetchUncheckedModelCalls: vi.fn(async () => ({ items: [], summary: { uncertainDispatchCount: 0 } })),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/chat", async (original) => ({
   ...(await original<object>()),
   fetchChatMessaging: vi.fn(async (workspaceId: string) => ({ workspaceId, channels: [] })),
@@ -89,6 +92,7 @@ vi.mock("./CapabilityScopesSettings", () => ({
 vi.mock("./McpServersSettings", () => ({ McpServersSettings: () => <OwnerProbe name="MCP owner" /> }));
 vi.mock("./WebSearchSettings", () => ({ WebSearchSettings: () => <OwnerProbe name="Web & Search owner" /> }));
 vi.mock("./ApprovalModeControl", () => ({ ApprovalModeControl: () => <OwnerProbe name="Approval owner" /> }));
+vi.mock("./ProtectedKeyIssues", () => ({ ProtectedKeyIssues: () => <OwnerProbe name="Protected keys owner" /> }));
 vi.mock("./FilesystemWriteRootsControl", () => ({
   FilesystemWriteRootsControl: () => <OwnerProbe name="Filesystem write roots owner" />,
 }));
@@ -402,6 +406,8 @@ describe("Settings section tabs", () => {
     ["Browser errands", "browser-errands", false],
     ["Desktop errands", "desktop-errands", true],
     ["Daily spending limit", "daily-spending-limit", true],
+    ["Chat reply limits", "chat-reply-limits", true],
+    ["Automatic work", "automatic-work", true],
     ["Automatic background budget", "automatic-background-budget", true],
   ])("opens the %s control from a search result", async (label, anchor, scrolls) => {
     const scrolled: string[] = [];

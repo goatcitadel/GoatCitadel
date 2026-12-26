@@ -3,6 +3,7 @@ import { flushSync } from "react-dom";
 import { parseBenchmarkTestCodes } from "@goatcitadel/mission-control-shared/pages/prompt-lab/prompt-lab-helpers";
 import type { AppRoute } from "../../../../app/route-model";
 import { useDraftLeave } from "../../../../features/native-routes/library/DraftLeaveDialog";
+import { sessionDraftSectionKey } from "../../../../features/native-routes/library/session-drafts";
 import { getDirtySectionKeys, withDraftLeaveDecision } from "../../../../features/native-routes/library/use-form-dirty";
 import { DEFAULT_BENCHMARK_TEST_CODES } from "../../../../features/prompt-packs/PromptPacksWorkbenchPage.helpers";
 import { usePromptPacksWorkbenchState } from "../../../../features/prompt-packs/usePromptPacksWorkbenchState";
@@ -16,7 +17,9 @@ import { UnsavedChangesDialog } from "../../../ui/UnsavedChangesDialog";
 import { PluginRefusalLink } from "../../capabilities/plugins/FromPluginLink";
 import { LIBRARY_SECTION_LABELS } from "../library-sections";
 import { ImportAction, PackActions, PromptActions } from "./PromptPackActions";
+import { PromptPackComparison } from "./PromptPackComparison";
 import { PromptPackDetail } from "./PromptPackDetail";
+import { JUDGMENT_DRAFT } from "./PromptPackJudgeForm";
 import { PromptPackLink } from "./PromptPackLink";
 import { PromptPackPrompt, usePromptTab } from "./PromptPackPrompt";
 import { PromptPackImport, PromptPacksList } from "./PromptPacksList";
@@ -31,6 +34,8 @@ export interface PromptPacksWorkspaceProps {
   navigate: (route: AppRoute) => void;
   packId?: string;
   testId?: string;
+  /** One of the pack's comparisons you judge. */
+  comparisonId?: string;
   /** One exact saved run. It alone is shown, never the latest in its place. */
   runId?: string;
   sessionId?: string;
@@ -39,12 +44,13 @@ export interface PromptPacksWorkspaceProps {
   moved?: boolean;
 }
 
-/** The address says which pack and prompt are open; one state serves them all, so a run stays in sight between them. */
+/** The address says what is open; one state serves every place, so a run stays in sight between them. */
 export function PromptPacksWorkspace({
   workspaceId,
   navigate,
   packId,
   testId,
+  comparisonId,
   runId,
   sessionId,
   scoring,
@@ -56,6 +62,7 @@ export function PromptPacksWorkspace({
   const [importing, setImporting] = useState(false);
   const importButton = useRef<HTMLButtonElement>(null);
   const onPrompt = Boolean(testId || runId);
+  const comparing = packId && !onPrompt ? comparisonId : undefined;
   const state = usePromptPacksWorkbenchState({
     variant: "library",
     navigate,
@@ -65,25 +72,32 @@ export function PromptPacksWorkspace({
     workspaceId,
     reviewOpen: onPrompt,
   });
-  const keepMessage = useFollowAddress(state, { packId, testId, runId });
-  const page = useMovedFocus(moved, packId, testId);
+  const keepMessage = useFollowAddress(state, { packId, testId, runId, comparisonId: comparing });
+  const page = useMovedFocus(moved, packId, comparing ?? testId);
+  // Kept only for the way back to the pack.
+  const [cameFrom, setCameFrom] = useState(comparing);
+  if ((comparing && comparing !== cameFrom) || (cameFrom && (!packId || onPrompt))) setCameFrom(comparing);
 
   const pack = state.packs.find((item) => item.packId === packId);
   const loaded = Boolean(pack) && state.selectedPackId === packId && state.report?.packId === packId;
   useUsualPrompts(state, loaded ? packId : undefined);
   const test = runId || state.selectedTestId === testId ? state.selectedTest : null;
 
-  // Only the open review is asked about. Text kept elsewhere on this page stays kept, and is asked about on leaving it.
+  // Only the open review or choice is asked about. Text kept elsewhere on this page stays kept, and is asked about on
+  // leaving it.
   const go = (place: PromptPackPlace) =>
     leave.request(
       () => withDraftLeaveDecision(getDirtySectionKeys(), () => route.navigate(promptPackHref(place, route.search))),
-      onPrompt ? [state.reviewDraftKey] : [],
+      onPrompt
+        ? [state.reviewDraftKey]
+        : getDirtySectionKeys().filter((key) => sessionDraftSectionKey(key).startsWith(JUDGMENT_DRAFT)),
     );
-  const parentPlace: PromptPackPlace = onPrompt ? { packId } : {};
+  const inPack = onPrompt || comparing;
+  const parentPlace: PromptPackPlace = inPack ? { packId } : {};
   const parent: AreaTab | undefined = packId
     ? {
         id: "up",
-        label: onPrompt ? (pack?.name ?? "the pack") : "all packs",
+        label: inPack ? (pack?.name ?? "the pack") : "all packs",
         href: promptPackHref(parentPlace, route.search),
       }
     : undefined;
@@ -93,6 +107,17 @@ export function PromptPacksWorkspace({
       <div ref={page} tabIndex={-1} className={`${AREA_PAGE} outline-none`}>
         {packId && onPrompt && loaded && test ? (
           <OpenPrompt key={`${test.testId}:${runId ?? ""}`} state={state} runId={runId} scoring={scoring} go={go} />
+        ) : packId && comparing && loaded ? (
+          <PromptPackComparison
+            key={comparing}
+            state={state}
+            workspaceId={workspaceId}
+            packId={packId}
+            comparisonId={comparing}
+            go={go}
+            page={page}
+            messages={<Messages state={state} />}
+          />
         ) : (
           <>
             <AreaHeader
@@ -105,7 +130,7 @@ export function PromptPacksWorkspace({
                     open={importing}
                     onToggle={() => setImporting((open) => !open)}
                   />
-                ) : loaded && !onPrompt ? (
+                ) : loaded && !inPack ? (
                   <PackActions state={state} packId={packId} />
                 ) : null
               }
@@ -152,7 +177,7 @@ export function PromptPacksWorkspace({
                 <Loading />
               )
             ) : !onPrompt ? (
-              <PromptPackDetail state={state} packId={packId} go={go} />
+              <PromptPackDetail state={state} workspaceId={workspaceId} packId={packId} go={go} cameFrom={cameFrom} />
             ) : state.tests.some((item) => item.testId === testId) ? (
               <Loading />
             ) : (
@@ -248,20 +273,23 @@ function Messages({ state }: { state: PromptPacksState }) {
 }
 
 /** Opens in the state what the address names, however the operator got there (a link, Back or Forward). */
-function useFollowAddress(state: PromptPacksState, { packId, testId, runId }: PromptPackPlace & { runId?: string }) {
+function useFollowAddress(
+  state: PromptPacksState,
+  { packId, testId, runId, comparisonId }: PromptPackPlace & { runId?: string },
+) {
   const { clearMessages } = state;
-  const shown = useRef(`${packId}:${testId}`);
+  const place = `${packId}:${testId}:${comparisonId}`;
+  const shown = useRef(place);
   /** A pack just imported: what the import said is shown on its page. */
   const keepMessage = useRef<string>(undefined);
   useEffect(() => {
     // What an action said belongs to the page it was said on.
-    const place = `${packId}:${testId}`;
     if (shown.current === place) return;
     shown.current = place;
     const keep = Boolean(packId) && keepMessage.current === packId;
     keepMessage.current = undefined;
     if (!keep) clearMessages();
-  }, [clearMessages, packId, testId]);
+  }, [clearMessages, packId, place]);
   useEffect(() => {
     if (state.initialLoading || !packId || state.selectedPackId === packId) return;
     if (!state.packs.some((item) => item.packId === packId)) return;
@@ -289,23 +317,23 @@ function useUsualPrompts({ tests, setBenchmarkTestCodes }: PromptPacksState, loa
 }
 
 /** After a move inside the page, focus goes to the row the operator came from, or to the top of what opened. */
-function useMovedFocus(moved: boolean, packId?: string, testId?: string) {
+function useMovedFocus(moved: boolean, packId?: string, recordId?: string) {
   const page = useRef<HTMLDivElement>(null);
   const opened = useRef(moved);
   useEffect(() => {
     if (opened.current) page.current?.focus({ preventScroll: true });
   }, []);
-  const last = useRef({ packId, testId });
+  const last = useRef({ packId, recordId });
   useEffect(() => {
     const from = last.current;
-    if (from.packId === packId && from.testId === testId) return;
-    last.current = { packId, testId };
-    const place = from.testId ?? from.packId;
+    if (from.packId === packId && from.recordId === recordId) return;
+    last.current = { packId, recordId };
+    const place = from.recordId ?? from.packId;
     const row = place
       ? page.current?.querySelector<HTMLElement>(`[data-prompt-pack-place="${CSS.escape(place)}"]`)
       : null;
     (row ?? page.current)?.scrollIntoView?.({ block: row ? "center" : "start" });
     (row ?? page.current)?.focus({ preventScroll: true });
-  }, [packId, testId]);
+  }, [packId, recordId]);
   return page;
 }

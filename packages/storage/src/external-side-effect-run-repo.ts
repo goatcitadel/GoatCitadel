@@ -7,6 +7,7 @@ import type {
 } from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
 import { safeJsonParse } from "./safe-json.js";
+import { sealedUnderKeyPattern } from "./sealed-key-pattern.js";
 
 interface ExternalSideEffectRunRow {
   run_id: string;
@@ -63,6 +64,7 @@ export class ExternalSideEffectRunRepository {
   private readonly attachReplayRecordStmt;
   private readonly getReplayRecordStmt;
   private readonly hasReplayRecordsStmt;
+  private readonly discardReplayRecordsStmt;
 
   public constructor(private readonly db: DatabaseClient) {
     const databaseNowInstant = db.dialect === "postgres" ? "statement_timestamp()" : "julianday('now')";
@@ -184,7 +186,10 @@ export class ExternalSideEffectRunRepository {
     `);
     this.getReplayRecordStmt = db.prepare("SELECT replay_record_json FROM external_side_effect_runs WHERE run_id = ?");
     this.hasReplayRecordsStmt = db.prepare(
-      "SELECT run_id FROM external_side_effect_runs WHERE replay_record_json IS NOT NULL LIMIT 1",
+      "SELECT run_id FROM external_side_effect_runs WHERE replay_record_json IS NOT NULL AND replay_record_json NOT LIKE ? LIMIT 1",
+    );
+    this.discardReplayRecordsStmt = db.prepare(
+      "UPDATE external_side_effect_runs SET replay_record_json = NULL WHERE replay_record_json IS NOT NULL AND replay_record_json NOT LIKE ?",
     );
     this.markFailureStmt = db.prepare(`
       UPDATE external_side_effect_runs
@@ -330,10 +335,16 @@ export class ExternalSideEffectRunRepository {
    * operation and immutable payload identity; a shared key alone proves nothing.
    */
   public findByIdempotencyKey(idempotencyKey: string): ExternalSideEffectRunRecord[] {
-    const rows = toExternalSideEffectRunRows(this.db.prepare(`
+    const rows = toExternalSideEffectRunRows(
+      this.db
+        .prepare(
+          `
       SELECT * FROM external_side_effect_runs WHERE idempotency_key = ?
       ORDER BY run_id ASC LIMIT 2
-    `).all(idempotencyKey));
+    `,
+        )
+        .all(idempotencyKey),
+    );
     return rows.map(mapExternalSideEffectRunRow);
   }
   public listByWorkspace(workspaceId = "default", limit = 200): ExternalSideEffectRunRecord[] {
@@ -439,9 +450,17 @@ export class ExternalSideEffectRunRepository {
     return typeof row?.replay_record_json === "string" ? row.replay_record_json : undefined;
   }
 
-  /** True while any run still holds a sealed replay record (records are cleared on completion). */
-  public hasReplayRecords(): boolean {
-    return this.hasReplayRecordsStmt.get() !== undefined;
+  /**
+   * True while any run still holds a sealed replay record (records are cleared on completion). With
+   * `exceptKeyId`, only records sealed under a different key, or naming none, count.
+   */
+  public hasReplayRecords(exceptKeyId?: string): boolean {
+    return this.hasReplayRecordsStmt.get(sealedUnderKeyPattern(exceptKeyId)) !== undefined;
+  }
+
+  /** Drops the sealed records `hasReplayRecords` counts. The runs stay; only their replay is given up. */
+  public discardReplayRecords(exceptKeyId?: string): number {
+    return Number(this.discardReplayRecordsStmt.run(sealedUnderKeyPattern(exceptKeyId)).changes);
   }
 
   public markFailure(

@@ -19,6 +19,7 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { Section } from "../../ui/Section";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { SpendAttempts } from "./SpendAttempts";
+import { SpendCallsToCheck } from "./SpendCallsToCheck";
 import { formatUtcDay, SpendDailyChart } from "./SpendDailyChart";
 import { SpendObservedModels } from "./SpendObservedModels";
 import { filterCostSummary, providerDayRows, readSpendFilters, type SpendWindow } from "./spend-details-model";
@@ -157,6 +158,8 @@ export function SpendDetails() {
               ]}
             />
           </Section>
+
+          <SpendCallsToCheck key={workspaceId} workspaceId={workspaceId} />
 
           <Section title="By day (UTC)" description="Cost in USD per UTC day. “At least” marks a lower bound.">
             <SpendDailyChart summary={filtered} />

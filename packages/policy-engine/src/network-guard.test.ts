@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import os from "node:os";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertHostAllowed,
   assertHostAllowedInDangerProfile,
@@ -7,6 +8,7 @@ import {
   evaluateDangerousHostBypass,
   evaluateHostEgress,
   isHostAllowed,
+  refuseRequestsToOwnPort,
   type DnsLookupFunction,
 } from "./sandbox/network-guard.js";
 
@@ -15,6 +17,92 @@ const OPENAI_HOST = `api${HOST_DOT}openai${HOST_DOT}com`;
 const OPENAI_CHAT_URL = new URL("/v1/chat/completions", `https://${OPENAI_HOST}`).toString();
 const EXAMPLE_WILDCARD = `*${HOST_DOT}example${HOST_DOT}com`;
 const LOCALHOST_HOST = new URL("http://localhost").hostname;
+
+describe("the Gateway's own address", () => {
+  const allowlist = ["127.0.0.1", "localhost", "[::1]", "*"];
+  const releases: Array<() => void> = [];
+  const own = (port: number) => releases.push(refuseRequestsToOwnPort(port));
+  afterEach(() => {
+    for (const release of releases.splice(0)) release();
+    vi.restoreAllMocks();
+  });
+
+  it("is refused whatever the allowlist says", () => {
+    own(8787);
+    for (const target of [
+      "http://127.0.0.1:8787/api/v1/citadels",
+      "http://localhost:8787/",
+      "http://LOCALHOST:8787/",
+      "http://127.1:8787/",
+      "http://[::1]:8787/",
+      "http://localhost.:8787/",
+      "[::1]:8787/health",
+      "ws://127.0.0.1:8787/events",
+      "localhost:8787",
+    ]) {
+      expect(evaluateHostEgress(target, [...allowlist, "127.0.0.1:8787"]), target).toMatchObject({
+        allowed: false,
+        approvalState: "blocked",
+      });
+    }
+    expect(() => assertHostAllowed("http://127.0.0.1:8787/x?token=abc", allowlist)).toThrow(
+      "Requests to GoatCitadel's own address are blocked: http://127.0.0.1:8787",
+    );
+  });
+
+  it("leaves other local services and other computers reachable", () => {
+    own(8787);
+    expect(isHostAllowed("http://127.0.0.1:11434/v1/models", allowlist)).toBe(true);
+    expect(isHostAllowed("http://localhost/", allowlist)).toBe(true);
+    expect(isHostAllowed("https://example.com:8787/", allowlist)).toBe(true);
+    vi.spyOn(os, "networkInterfaces").mockReturnValue({});
+    expect(isHostAllowed("http://192.168.0.10:8787/", ["192.168.0.10:8787"])).toBe(true);
+  });
+
+  it("includes this computer's network addresses", () => {
+    own(8787);
+    vi.spyOn(os, "networkInterfaces").mockReturnValue({
+      Ethernet: [{ address: "192.168.0.10" } as os.NetworkInterfaceInfo],
+    });
+    expect(isHostAllowed("http://192.168.0.10:8787/", ["192.168.0.10:8787"])).toBe(false);
+    expect(isHostAllowed("http://192.168.0.10:3002/", ["192.168.0.10:3002"])).toBe(true);
+  });
+
+  it("is refused when a name resolves to it", () => {
+    own(8787);
+    const address = "93.184.216.34";
+    vi.spyOn(os, "networkInterfaces").mockReturnValue({ Ethernet: [{ address } as os.NetworkInterfaceInfo] });
+    const refusal = (url: string) => {
+      const done = vi.fn();
+      const lookup = createGuardedDnsLookup(url, ["home.example.com"], (_host, _options, found) =>
+        found(null, address, 4),
+      );
+      lookup("home.example.com", {}, done);
+      return done.mock.calls[0]![0];
+    };
+    expect(refusal("https://home.example.com:8787/")).toBeInstanceOf(Error);
+    expect(refusal("https://home.example.com/")).toBeNull();
+  });
+
+  it("knows the port a scheme implies", () => {
+    own(80);
+    own(443);
+    expect(isHostAllowed("http://localhost/", allowlist)).toBe(false);
+    expect(isHostAllowed("https://localhost/", allowlist)).toBe(false);
+    expect(isHostAllowed("https://localhost:80/", allowlist)).toBe(false);
+    expect(isHostAllowed("http://localhost:8080/", allowlist)).toBe(true);
+  });
+
+  it("is reachable again only when every listener on that port has gone", () => {
+    const first = refuseRequestsToOwnPort(8787);
+    const second = refuseRequestsToOwnPort(8787);
+    first();
+    first();
+    expect(isHostAllowed("http://127.0.0.1:8787/", allowlist)).toBe(false);
+    second();
+    expect(isHostAllowed("http://127.0.0.1:8787/", allowlist)).toBe(true);
+  });
+});
 
 describe("isHostAllowed", () => {
   it("matches exact host", () => {

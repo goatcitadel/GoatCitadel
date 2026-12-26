@@ -3,6 +3,7 @@ import type { SealedValue } from "./citadel-vault.js";
 
 const ALGORITHM = "aes-256-gcm";
 const IV_LENGTH = 12; // 96-bit IV recommended for GCM
+const TAG_LENGTH = 16; // a shorter tag would be easier to forge
 const KEY_LENGTH = 32; // 256-bit key
 
 export function generateVaultKey(): Buffer {
@@ -103,7 +104,7 @@ function openBytes(sealed: SealedValue, key: Buffer, aad?: Buffer): Buffer {
   const ciphertext = Buffer.from(sealed.ciphertext, "base64");
   const tag = Buffer.from(sealed.tag, "base64");
 
-  const decipher = createDecipheriv(ALGORITHM, key, iv);
+  const decipher = createDecipheriv(ALGORITHM, key, iv, { authTagLength: TAG_LENGTH });
   if (aad) decipher.setAAD(aad);
   decipher.setAuthTag(tag);
 

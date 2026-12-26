@@ -177,7 +177,7 @@ These screenshots use the same October 2026 demo as the Chat example. Some label
 
 A **Citadel** groups work that shares rules and a memory boundary. For example, a small business could have a **Studio** Citadel, a **Marketing** workspace, and a **Newsletter launch** project. Switching the sidebar selection changes what you see. The Gateway checks what each request can access.
 
-In **Settings › Citadel**, define a charter, choose agents for the Council, and set rules called Wards. A Blueprint lets you move the configuration without carrying over secrets or live grants. The experimental Vault cannot store or reveal secrets in production. See the [Citadel operating model](./docs/CITADELS_OPERATING_MODEL.md).
+In **Settings › Citadel**, define a charter, choose agents for the Council, and set rules called Wards. A Blueprint lets you move the configuration without carrying over secrets or live grants. The experimental Vault seals secrets with a key in your computer's own key store. Keep a backup of that key store, because GoatCitadel's backups don't include the key. See the [Citadel operating model](./docs/CITADELS_OPERATING_MODEL.md).
 
 ### Access and approvals
 

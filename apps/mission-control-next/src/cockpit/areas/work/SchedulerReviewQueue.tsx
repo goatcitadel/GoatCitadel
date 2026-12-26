@@ -1,127 +1,160 @@
-import { useQuery } from "@tanstack/react-query";
-import { fetchCronReviewQueue } from "@goatcitadel/mission-control-shared/api/cron";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  dismissCronReviewQueueItem,
+  fetchCronReviewQueue,
+  retryCronReviewQueueItem,
+} from "@goatcitadel/mission-control-shared/api/cron";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
+import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { fetchSettings } from "@goatcitadel/mission-control-shared/api/settings";
-import type { CronReviewItem, DurableRunStatus } from "@goatcitadel/contracts";
-import { presentRunStatus } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
+import type { CronReviewItem } from "@goatcitadel/contracts";
 import { queryKeys } from "../../data/query-keys";
+import { cn } from "../../lib/cn";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
+import { DisclosureSummary } from "../../ui/DisclosureSummary";
+import { restoreFocusAfterClose } from "../../ui/focus-return";
 import { FeatureOffNotice, listedFeatureFlag } from "../settings/FeatureOffNotice";
-import { StatusBadge } from "../../ui/StatusBadge";
-import { TechnicalDetails } from "../../ui/TechnicalDetails";
-import { TimeText } from "../../ui/TimeText";
-import {
-  REVIEW_CHILD_STATE_FALLBACK,
-  REVIEW_SEVERITY_LABELS,
-  SCHEDULER_REVIEW_STATUSES,
-  presentFrom,
-  reviewProfileLabel,
-  reviewTriggerLabel,
-} from "./work-vocabulary";
+import { SchedulerReviewItem, needsReview, reviewOutcome, type ReviewAction } from "./SchedulerReviewItem";
+
+const QUEUE_LIMIT = 200;
+const LIST_POLL_MS = 60_000;
+/** Nothing reports that a run began to wait, so a retry under way is looked at more often. */
+const RETRY_POLL_MS = 5_000;
+// Under the schedules topic, so cron realtime signals refresh it with the schedule list.
+const QUEUE_KEY = [...queryKeys.schedules(), "review-queue"];
+
+type ReviewQueue = { items: CronReviewItem[] };
 
 // The Gateway answers 409 when the review queue is switched off (or cannot be listed); that is not an empty queue.
 const statusOf = (error: unknown) =>
   error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
 
-function summaryString(summary: Record<string, unknown>, ...keys: string[]): string | undefined {
-  for (const key of keys) {
-    const value = summary[key];
-    if (typeof value === "string" && value.trim()) return value.trim();
-  }
-  return undefined;
+/** The queue names what stands in the way of a retry. The guard against repeated requests answers 409 too. */
+function describeRefusal(error: unknown): string {
+  const { category, summary } = describeApiError(error);
+  const reason = isApiRequestError(error) ? (error.body as { error?: unknown } | undefined)?.error : undefined;
+  const named = category === "conflict" && typeof reason === "string" && !reason.includes("Idempotency-Key");
+  return named ? reason : summary;
 }
 
-/**
- * One flagged run in plain words. Trigger and profile posture are open strings from the scheduler: each known value
- * has a label, an unknown one reads as Other and its raw value goes to technical details with the job, run and
- * turn ids.
- */
-function ReviewItem({ item, scheduleName }: { item: CronReviewItem; scheduleName?: string }) {
-  const summary = item.summary ?? {};
-  const trigger = summaryString(summary, "trigger");
-  const childRunId = summaryString(summary, "childDurableRunId", "durableRunId");
-  const childStatus = summaryString(summary, "childDurableStatus");
-  const childTurnId = summaryString(summary, "childTurnId", "turnId");
-  const posture = summaryString(summary, "profilePosture");
-  const warning = summaryString(summary, "warning", "profileWarning");
-  const childLabel = childStatus
-    ? ((presentRunStatus(childStatus as DurableRunStatus) as ReturnType<typeof presentRunStatus> | undefined)?.label ??
-      REVIEW_CHILD_STATE_FALLBACK)
-    : "Accepted";
-  return (
-    <li className="grid min-w-0 gap-1 py-3 text-sm wrap-anywhere">
-      <strong className="text-fg">
-        {scheduleName ?? "A scheduled job"}
-        {trigger ? ` · ${reviewTriggerLabel(trigger)}` : ""}
-      </strong>
-      <span className="flex flex-wrap items-center gap-2 text-fg-secondary">
-        {REVIEW_SEVERITY_LABELS[item.severity] ?? "Unknown"} severity ·{" "}
-        <TimeText value={item.updatedAt} prefix="Updated" />
-        <StatusBadge status={presentFrom(SCHEDULER_REVIEW_STATUSES, item.status)} />
-      </span>
-      {childRunId ? <p className="text-fg-secondary">Child run: {childLabel}.</p> : null}
-      {posture ? <p className="text-fg-secondary">Profile: {reviewProfileLabel(posture)}.</p> : null}
-      {warning ? <p className="whitespace-pre-line text-fg-secondary">{warning}</p> : null}
-      <TechnicalDetails>
-        <ul className="grid gap-1 font-mono text-xs">
-          <li>Job: {item.jobId}</li>
-          <li>Scheduler run: {item.runId}</li>
-          {childRunId ? <li>Child run: {childRunId}</li> : null}
-          {childTurnId ? <li>Child turn: {childTurnId}</li> : null}
-          {trigger ? <li>Trigger: {trigger}</li> : null}
-          {posture ? <li>Profile: {posture}</li> : null}
-          {childStatus ? <li>Child state: {childStatus}</li> : null}
-        </ul>
-      </TechnicalDetails>
-    </li>
-  );
-}
-
-/** Runs the scheduler flagged for follow-up. Read-only: the retry owner is not offered here, as in Classic. */
+/** Runs the scheduler flagged for follow-up, to retry or dismiss. Finished ones stay behind a disclosure. */
 export function SchedulerReviewQueue({
   scheduleName,
 }: {
   /** Names a job from the already-loaded schedule list; the queue spans every workspace. */
   scheduleName?: (jobId: string) => string | undefined;
 } = {}) {
+  const client = useQueryClient();
+  const section = useRef<HTMLElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  /** The row the keyboard is in, so it keeps its place when that row's buttons, or the row itself, go away. */
+  const place = useRef<{ row: Element; index: number } | null>(null);
+  const [acting, setActing] = useState<Readonly<Record<string, ReviewAction>>>({});
+  const [handled, setHandled] = useState<{ item: CronReviewItem; problem?: string } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
   // The Gateway refuses the queue (409) while `cronReviewQueueV1Enabled` is off, so read the flag first and only
   // request the queue when it is on. Classic never hits this: its timeline is gated server-side.
   const settings = useQuery({ queryKey: ["work", "schedules-settings"], queryFn: () => fetchSettings() });
   const enabled = settings.data?.features.cronReviewQueueV1Enabled === true && !settings.isError;
-  // Under the schedules topic, so cron realtime signals refresh it with the schedule list.
-  const queue = useQuery({
-    queryKey: [...queryKeys.schedules(), "review-queue"],
-    queryFn: () => fetchCronReviewQueue(200),
+  const queue = useQuery<ReviewQueue>({
+    queryKey: QUEUE_KEY,
+    queryFn: () => fetchCronReviewQueue(QUEUE_LIMIT),
     enabled,
+    refetchInterval: (query) =>
+      query.state.data?.items.some((item) => item.status === "retrying") ? RETRY_POLL_MS : LIST_POLL_MS,
   });
   // A disabled query keeps its cached data and error, so everything shown below the callouts follows `enabled`.
   const items = enabled ? (queue.data?.items ?? []) : [];
+  const isOpen = (item: CronReviewItem) => needsReview(item) || Boolean(acting[item.itemId]);
+  // The Gateway lists the latest change first. In that order a retried item would jump away from under the pointer.
+  const open = items.filter(isOpen).sort((one, other) => other.createdAt.localeCompare(one.createdAt));
+  const finished = items.filter((item) => !isOpen(item));
+
+  useEffect(() => {
+    const left = place.current;
+    if (!left || (document.activeElement && document.activeElement !== document.body)) return;
+    place.current = null;
+    const rows = list.current?.children ?? [];
+    const target = left.row.isConnected
+      ? left.row
+      : (rows[left.index] ?? rows[rows.length - 1] ?? section.current?.querySelector("summary") ?? null);
+    restoreFocusAfterClose(target as HTMLElement | null, section.current);
+  });
+
   // Refresh re-reads the flag owner first; a cached `true` may be stale, and the queue is only requested
   // when the fresh snapshot still reports it on, so a just-disabled flag never produces the 409.
   const refresh = async () => {
+    setRefreshing(true);
     const fresh = await settings.refetch();
     // A failed refetch keeps the cached data, so a stale `true` must not request the queue.
     if (fresh.isSuccess && fresh.data?.features.cronReviewQueueV1Enabled === true) await queue.refetch();
+    setRefreshing(false);
   };
+
+  const act = async (item: CronReviewItem, action: ReviewAction) => {
+    const { itemId } = item;
+    setHandled(null);
+    setActing((current) => ({ ...current, [itemId]: action }));
+    let answer = item;
+    let problem: string | undefined;
+    try {
+      answer = await (action === "retry" ? retryCronReviewQueueItem(itemId) : dismissCronReviewQueueItem(itemId));
+      client.setQueryData<ReviewQueue>(
+        QUEUE_KEY,
+        (data) => data && { ...data, items: data.items.map((entry) => (entry.itemId === itemId ? answer : entry)) },
+      );
+    } catch (error) {
+      problem = describeRefusal(error);
+      // Without an answer only the queue can tell what became of the item.
+      await client.invalidateQueries({ queryKey: QUEUE_KEY });
+    }
+    setActing(({ [itemId]: _done, ...rest }) => rest);
+    setHandled({ item: answer, problem });
+    void client.invalidateQueries({ queryKey: queryKeys.schedules() });
+  };
+
+  const nameOf = (item: CronReviewItem) => scheduleName?.(item.jobId);
+  const latest = handled && (items.find(({ itemId }) => itemId === handled.item.itemId) ?? handled.item);
+  // An item that has changed since says itself what became of it.
+  const unchanged = latest?.updatedAt === handled?.item.updatedAt || (latest && !reviewOutcome(latest));
+  const problem = unchanged ? handled?.problem : undefined;
   return (
-    <section aria-label="Scheduler review" className="grid min-w-0 gap-3 border-t border-line-subtle pt-4">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <h2 className="text-base font-semibold text-fg">Scheduler review</h2>
-          <p className="text-sm text-fg-secondary">
-            Scheduled runs flagged for follow-up, across all workspaces. Retrying is not offered here.
-          </p>
+    <section
+      ref={section}
+      aria-label="Scheduler review"
+      className="grid min-w-0 gap-3 border-t border-line-subtle pt-4"
+    >
+      <div>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-fg">Scheduler review</h2>
+            <p className="text-sm text-fg-secondary">
+              Scheduled runs that need a look, across all workspaces. Retry runs the schedule again now. Dismiss an item
+              you dealt with another way.
+            </p>
+          </div>
+          {enabled ? (
+            <Button size="sm" loading={refreshing} loadingLabel="Refreshing…" onClick={() => void refresh()}>
+              Refresh
+            </Button>
+          ) : null}
         </div>
-        {enabled ? (
-          <Button size="sm" disabled={settings.isFetching || queue.isFetching} onClick={() => void refresh()}>
-            Refresh
-          </Button>
-        ) : null}
+        {/* An item that is still listed shows this itself, next to the button that was used. */}
+        <p
+          role="status"
+          className={cn(
+            "text-sm font-medium wrap-anywhere text-fg",
+            open.some((item) => item.itemId === latest?.itemId) ? "sr-only" : "mt-2 empty:mt-0",
+          )}
+        >
+          {latest ? `${nameOf(latest) ?? "A scheduled job"}: ${problem ?? reviewOutcome(latest)}` : null}
+        </p>
       </div>
-      {settings.isPending ? (
+      {settings.isPending || (enabled && queue.isPending) ? (
         <p role="status" className="text-sm text-fg-muted">
-          Checking scheduler review availability…
+          {settings.isPending ? "Checking scheduler review availability…" : "Reading the review queue…"}
         </p>
       ) : null}
       {settings.isError ? (
@@ -133,11 +166,6 @@ export function SchedulerReviewQueue({
         <FeatureOffNotice flag="cronReviewQueueV1Enabled" tone="warning">
           Scheduler review is turned off on this installation, so no review items can be shown.
         </FeatureOffNotice>
-      ) : null}
-      {enabled && queue.isPending ? (
-        <p role="status" className="text-sm text-fg-muted">
-          Reading the review queue…
-        </p>
       ) : null}
       {enabled && queue.isError && listedFeatureFlag(queue.error) === "cronReviewQueueV1Enabled" ? (
         <FeatureOffNotice flag="cronReviewQueueV1Enabled" tone="warning">
@@ -151,15 +179,44 @@ export function SchedulerReviewQueue({
             : describeApiError(queue.error).summary}
         </Callout>
       ) : null}
-      {enabled && queue.isSuccess && !items.length ? (
-        <p className="text-sm text-fg-muted">No scheduler review items.</p>
+      {enabled && queue.isSuccess && !open.length ? (
+        <p className="text-sm text-fg-muted">No scheduler review items need attention.</p>
       ) : null}
-      {items.length ? (
-        <ul className="grid min-w-0 divide-y divide-line-subtle">
-          {items.map((item) => (
-            <ReviewItem key={item.itemId} item={item} scheduleName={scheduleName?.(item.jobId)} />
+      {open.length ? (
+        <ul
+          ref={list}
+          className="grid min-w-0 divide-y divide-line-subtle"
+          onFocus={({ target }) => {
+            const row = target.closest("li")!;
+            place.current = { row, index: [...(list.current?.children ?? [])].indexOf(row) };
+          }}
+          onBlur={() => {
+            place.current = null;
+          }}
+        >
+          {open.map((item) => (
+            <SchedulerReviewItem
+              key={item.itemId}
+              item={item}
+              scheduleName={nameOf(item)}
+              problem={item.itemId === latest?.itemId ? problem : undefined}
+              acting={acting[item.itemId]}
+              onAct={(action) => void act(item, action)}
+            />
           ))}
         </ul>
+      ) : null}
+      {finished.length ? (
+        <details className="min-w-0 border-t border-line-subtle pt-3">
+          <DisclosureSummary className="cursor-pointer text-sm font-medium text-fg-secondary">
+            Finished and dismissed ({items.length < QUEUE_LIMIT ? finished.length : `latest ${finished.length}`})
+          </DisclosureSummary>
+          <ul className="grid min-w-0 divide-y divide-line-subtle">
+            {finished.map((item) => (
+              <SchedulerReviewItem key={item.itemId} item={item} scheduleName={nameOf(item)} />
+            ))}
+          </ul>
+        </details>
       ) : null}
     </section>
   );

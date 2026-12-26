@@ -49,6 +49,7 @@ import {
   computeCitadelWardIntegrationTargetFingerprint,
   type CitadelWardApprovalRef,
   type CitadelWardRequestVault,
+  sealCitadelWardRequest,
 } from "./citadel-ward-approval.js";
 import {
   DRY_RUN_APPROVAL_TTL_MS,
@@ -780,7 +781,7 @@ async function openIntegrationWardApproval(
       `A Citadel Ward requires approval for ${ward.action}, but no approval loop is available on this host, so the action is blocked.`,
     );
   }
-  const payload = await host.citadelWardRequests?.seal(CITADEL_WARD_INTEGRATION_ACTION_APPROVAL_KIND, {
+  const sealed = await sealCitadelWardRequest(host.citadelWardRequests, CITADEL_WARD_INTEGRATION_ACTION_APPROVAL_KIND, {
     wardAction: ward.action,
     citadelId: ward.citadelId,
     workspaceId: connection.workspaceId,
@@ -795,16 +796,16 @@ async function openIntegrationWardApproval(
       targetFingerprint: computeCitadelWardIntegrationTargetFingerprint(connection, action.actionId),
     },
   });
-  if (!payload) {
+  if ("problem" in sealed) {
     return refusal(
-      `A Citadel Ward requires approval for ${ward.action}, but the request could not be sealed for the approval record, so the approval loop is unavailable and the action is blocked.`,
+      `A Citadel Ward requires approval for ${ward.action}, but no approval could be opened, so the action is blocked. ${sealed.problem}`,
     );
   }
   try {
     const approval = await createApproval({
       kind: CITADEL_WARD_INTEGRATION_ACTION_APPROVAL_KIND,
       riskLevel: "caution",
-      payload: { ...payload },
+      payload: { ...sealed.payload },
       preview: {
         title: `${action.label} — Citadel Ward approval`,
         route: ward.action,

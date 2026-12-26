@@ -1,5 +1,6 @@
 import { env } from "../../env.js";
 import path from "node:path";
+import { ConflictError, ServiceUnavailableError } from "@goatcitadel/contracts";
 import type {
   ChannelSendInput,
   ChatAttachmentRecord,
@@ -15,6 +16,7 @@ import { hasGatewayErrandEgress, launchErrandBrowser } from "@goatcitadel/policy
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../../config.js";
 import type { ChatAttachmentUploadInput } from "../chat-attachment-service.js";
+import { CODEX_SIGN_IN_UNREADABLE } from "../openai-codex-oauth-service.js";
 import { createUtilityModelUsageAttribution } from "../utility-model-usage-attribution.js";
 import { researchCheckpoints } from "./errand-checkpoint.js";
 import { BrowserErrandService, type BrowserErrandServiceDeps } from "./browser-errand-service.js";
@@ -35,14 +37,23 @@ import { createErrandWebSearch } from "./errand-web-search.js";
 export const BROWSER_ERRAND_UTILITY_KIND = "browser_errand";
 
 /** Check before approval and again on execution without changing the approved request. */
-export function checkProvider(
+export async function checkProvider(
   request: ToolInvokeRequest,
-  provider: { getOpenAICodexOAuthStatus(): { connected: boolean } },
-): ToolInvokeRequest {
-  if (request.toolName === "browser.errand" && !provider.getOpenAICodexOAuthStatus().connected) {
-    throw new Error(
-      "Browser Errands requires a ChatGPT connection. Connect ChatGPT (Codex) in Settings > Models before starting an errand.",
-    );
+  provider: {
+    getOpenAICodexOAuthStatus(): { connected: boolean; available?: boolean };
+    withPublicCodexStatusSnapshot<T>(read: () => T | Promise<T>): Promise<T>;
+  },
+): Promise<ToolInvokeRequest> {
+  if (request.toolName !== "browser.errand") return request;
+  const status = await provider.withPublicCodexStatusSnapshot(() => provider.getOpenAICodexOAuthStatus());
+  if (status.available === false) {
+    throw new ServiceUnavailableError(CODEX_SIGN_IN_UNREADABLE);
+  }
+  if (!status.connected) {
+    throw new ConflictError({
+      message:
+        "Browser Errands requires a ChatGPT connection. Connect ChatGPT (Codex) in Settings > Models before starting an errand.",
+    });
   }
   return request;
 }

@@ -147,7 +147,7 @@ export interface EvidenceReceiptDataPort {
  */
 export interface EvidenceReceiptSigningKeyProvider {
   /** Returns a stable Ed25519 keypair, generating + persisting one on first use. */
-  getSigningKeyPair(): EvidenceReceiptKeyPair;
+  getSigningKeyPair(): EvidenceReceiptKeyPair | Promise<EvidenceReceiptKeyPair>;
 }
 
 export interface EvidenceReceiptKeyPair {
@@ -180,7 +180,7 @@ export class EvidenceReceiptService {
       throw new Error("runId is required to build an evidence receipt");
     }
     const manifest = await this.assembleManifest(trimmedRunId);
-    return signManifest(manifest, this.signingKeys.getSigningKeyPair());
+    return signManifest(manifest, await this.signingKeys.getSigningKeyPair());
   }
 
   /**

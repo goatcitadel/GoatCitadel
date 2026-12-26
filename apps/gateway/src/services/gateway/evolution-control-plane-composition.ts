@@ -199,7 +199,8 @@ export function composeEvolutionControlPlane(
         if (providerId !== "openai-codex") {
           return { connected: false };
         }
-        return gateway.llmService.getOpenAICodexOAuthStatus();
+        const llm = gateway.llmService;
+        return llm.withPublicCodexStatusSnapshot(() => llm.getOpenAICodexOAuthStatus());
       },
       discardTemporarySecret: (planId, providerId) => owners.discardTemporaryProviderSecret(planId, providerId),
       discardTemporaryOAuthCredential: (planId, providerId) =>

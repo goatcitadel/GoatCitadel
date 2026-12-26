@@ -63,6 +63,9 @@ function textReply(text: string): ChatCompletionResponse {
 const click = (about = "Click it", extra: Record<string, unknown> = {}) =>
   toolReply("computer", { actions: [{ type: "click", x: 5, y: 6, button: "left" }], about_to: about, ...extra });
 
+const lastToolResult = (request: ChatCompletionRequest | undefined) =>
+  JSON.stringify(request?.messages.filter((message) => message.role === "tool").at(-1)?.content);
+
 type BeforeAction = (action: ComputerAction, index: number) => Promise<ErrandActionDecision>;
 
 function makeDeps(replies: ChatCompletionResponse[], overrides: Partial<ErrandLoopDeps> = {}) {
@@ -181,8 +184,6 @@ describe("desktop errand surface", () => {
     const outcome = await runErrandLoop(deps, { goal: "send" });
     expect(outcome.status).toBe("done");
     expect(requests[0]?.messages[0]?.content).toContain("640x360");
-    const lastToolResult = (request: ChatCompletionRequest | undefined) =>
-      JSON.stringify(request?.messages.filter((message) => message.role === "tool").at(-1)?.content);
     expect(lastToolResult(requests[1])).toContain("outside the 640x360 screen");
     expect(lastToolResult(requests[2])).toContain("Send exactly one desktop action per call.");
     expect(requests[0]?.tools?.[0]).toMatchObject({
@@ -557,6 +558,344 @@ describe("runErrandLoop", () => {
     expect(requests.at(-1)?.tools).toBeUndefined();
   });
 
+  it.each([
+    ["https://store.example/products/box", true],
+    ["https://store.example/product/714495/night-city-retail-booster-box", true],
+    ["https://store.example/product/714495/night-city-retail-booster-box?Language=English", true],
+    ["https://store.example/product/714495/night-city-retail-booster-box?Language=English&token=x", false],
+    ["https://store.example/product/714495/night-city-retail-booster-box?variant=44&Language=English", true],
+    ["https://store.example/account/product/714495/night-city-retail-booster-box", false],
+    ["https://store.example/product/714495/night-city-retail-booster-box?token=secret", false],
+    ["https://store.example/cyberpunk-tcg-welcome-to-night-city-booster-box", true],
+    ["https://store.example/another-item-entirely", false],
+    ["https://store.example/account/products/box", false],
+    ["https://store.example/products/box?token=secret", false],
+    ["https://store.example/cart/items/box", false],
+  ] as const)("checks read-only direct listing evidence on %s", async (url, allowed) => {
+    const finding = {
+      subject: "Cyberpunk TCG: Welcome to Night City – Booster Box",
+      fact: "In stock",
+      price: null,
+      seller: null,
+      stock: null,
+    };
+    const verifyPage = vi.fn(async () => true);
+    const { deps, browser, ran, requests } = makeDeps(
+      [
+        toolReply("web_search", { query: "booster box" }),
+        toolReply("computer", { actions: [{ type: "navigate", url }] }),
+        toolReply("computer", { findings: [finding], actions: [{ type: "screenshot" }] }),
+        textReply("Done"),
+      ],
+      { searchWeb: async () => ({ results: [] }), verifyPage },
+    );
+    browser.currentUrl.mockImplementation(() => (ran.length ? url : "about:blank"));
+    const result = await runErrandLoop(deps, { goal: "compare prices", scope: "read_only" });
+    expect(verifyPage).toHaveBeenCalledTimes(allowed ? 1 : 0);
+    expect(result.research?.findings).toHaveLength(allowed ? 1 : 0);
+    expect(JSON.stringify(requests.at(-1))).toContain(allowed ? "Verified finding" : "No new verified finding");
+  });
+
+  it.each([true, false])(
+    "requires fresh navigation for a resumed listing (revision advanced: %s)",
+    async (advanced) => {
+      const url = "https://store.example/products/box";
+      const verifyPage = vi.fn(async () => true);
+      const { deps, browser, ran } = makeDeps(
+        [
+          toolReply("computer", { actions: [{ type: "navigate", url }] }),
+          toolReply("computer", {
+            actions: [{ type: "screenshot" }],
+            findings: [{ subject: "Booster box", fact: "In stock" }],
+          }),
+          textReply("Done"),
+        ],
+        { verifyPage },
+      );
+      browser.currentUrl.mockReturnValue(url);
+      const result = await runErrandLoop(
+        { ...deps, observationRevision: () => (advanced && ran.length ? 2 : 1) },
+        { goal: "compare prices", scope: "read_only" },
+      );
+      expect(result.research?.findings).toHaveLength(advanced ? 1 : 0);
+    },
+  );
+  it.each([false, true])(
+    "recaptures once when navigation races the screenshot (continued changes: %s)",
+    async (unstable) => {
+      const url = "https://store.example/products/box";
+      const verifyPage = vi.fn(async () => true);
+      const { deps, browser, ran, requests } = makeDeps(
+        [
+          toolReply("computer", { actions: [{ type: "navigate", url }] }),
+          toolReply("computer", {
+            actions: [{ type: "screenshot" }],
+            findings: [{ subject: "Retail Box", fact: "In stock" }],
+          }),
+          textReply("Done"),
+        ],
+        { verifyPage },
+      );
+      let revision = 0;
+      browser.currentUrl.mockImplementation(() => (ran.length ? url : "about:blank"));
+      browser.captureForModel.mockImplementation(async () => {
+        if (ran.length === 1 && (unstable || revision === 0)) revision++;
+        return PNG;
+      });
+      const outcome = await runErrandLoop(
+        { ...deps, observationRevision: () => revision },
+        { goal: "compare prices", scope: "read_only" },
+      );
+      expect(revision).toBe(unstable ? 2 : 1);
+      expect(verifyPage).toHaveBeenCalledTimes(unstable ? 0 : 1);
+      expect(outcome.research?.findings).toHaveLength(unstable ? 0 : 1);
+      expect(lastToolResult(requests.at(-1))).toContain(
+        unstable ? "Take a fresh screenshot of the current page." : "Verified finding added",
+      );
+    },
+  );
+  it.each([
+    ["?Language=English", true],
+    ["?token=private", false],
+    ["-other?Language=English", false],
+  ] as const)("checks a late catalog URL change %s after a fresh screenshot", async (suffix, allowed) => {
+    const url = "https://store.example/product/714495/retail-box";
+    const verifyPage = vi.fn(async () => true);
+    const { deps, browser, ran } = makeDeps(
+      [
+        toolReply("computer", { actions: [{ type: "navigate", url }] }),
+        toolReply("computer", { actions: [{ type: "screenshot" }] }),
+        toolReply("computer", {
+          actions: [{ type: "screenshot" }],
+          findings: [{ subject: "Retail Box", fact: "In stock" }],
+        }),
+        textReply("Done"),
+      ],
+      { verifyPage },
+    );
+    let updated = false;
+    browser.currentUrl.mockImplementation(() => (!ran.length ? "about:blank" : updated ? url + suffix : url));
+    browser.captureForModel.mockImplementation(async () => {
+      if (ran.length) updated = true;
+      return PNG;
+    });
+    const result = await runErrandLoop(
+      { ...deps, observationRevision: () => (updated ? 2 : 1) },
+      { goal: "compare prices", scope: "read_only" },
+    );
+    expect(result.research?.findings).toHaveLength(allowed ? 1 : 0);
+    if (allowed) expect(verifyPage).toHaveBeenCalledWith(url + suffix, expect.anything());
+    else expect(verifyPage).not.toHaveBeenCalled();
+  });
+  it("does not accept a finding from an inherited window", async () => {
+    const verifyPage = vi.fn(async () => true);
+    const { deps, browser } = makeDeps(
+      [
+        toolReply("computer", {
+          findings: [{ subject: "Booster box", fact: "In stock" }],
+          actions: [{ type: "screenshot" }],
+        }),
+        textReply("Done"),
+      ],
+      { verifyPage },
+    );
+    browser.currentUrl.mockReturnValue("https://store.example/products/box");
+    const result = await runErrandLoop(deps, { goal: "compare prices", scope: "read_only" });
+    expect(verifyPage).not.toHaveBeenCalled();
+    expect(result.research?.findings).toEqual([]);
+  });
+
+  it.each([
+    ["a read-only errand opened it", "read_only", "navigate", {}, 1],
+    ["the errand may also act", "act_with_approval", "navigate", {}, 0],
+    ["it came up by itself", "read_only", "wait", {}, 0],
+    ["opening it failed", "read_only", "navigate", { error: "The page did not load." }, 0],
+    ["the rest of that step was refused", "read_only", "navigate", { halted: true }, 0],
+  ] as const)("weighs a product page that no search found: %s", async (_, scope, type, outcome, saved) => {
+    const url = "https://store.example/products/box";
+    const { deps, browser, requests } = makeDeps(
+      [
+        toolReply("computer", { actions: [type === "wait" ? { type } : { type, url }] }),
+        toolReply("computer", {
+          actions: [{ type: "screenshot" }],
+          findings: [{ subject: "Retail Box", fact: "In stock" }],
+        }),
+        textReply("Done"),
+      ],
+      { verifyPage: async () => true },
+    );
+    let opened = false;
+    browser.currentUrl.mockImplementation(() => (opened ? url : "https://store.example/"));
+    browser.runActions.mockImplementationOnce(async () => {
+      opened = true;
+      return { ran: 1, halted: false, ...outcome };
+    });
+    const result = await runErrandLoop(deps, { goal: "compare prices", scope });
+    expect(result.research?.findings).toHaveLength(saved);
+    expect(lastToolResult(requests.at(-1))).toContain(
+      saved ? "Verified finding added" : "Open a public product page or an exact search result.",
+    );
+  });
+
+  it("wants a page opened again after the operator had the browser", async () => {
+    const url = "https://store.example/products/box";
+    const open = toolReply("computer", { actions: [{ type: "navigate", url }] });
+    const report = toolReply("computer", {
+      actions: [{ type: "screenshot" }],
+      findings: [{ subject: "Retail Box", fact: "In stock" }],
+    });
+    const { deps, browser, ran, requests } = makeDeps(
+      [open, toolReply("hand_over", { reason: "operator" }), report, open, report, textReply("Done")],
+      { verifyPage: async () => true },
+    );
+    browser.currentUrl.mockImplementation(() => (ran.length ? url : "about:blank"));
+    const result = await runErrandLoop(
+      { ...deps, observationRevision: () => ran.filter((action) => action.type === "navigate").length },
+      { goal: "compare prices", scope: "read_only" },
+    );
+    expect(deps.waitForHandBack).toHaveBeenCalledExactlyOnceWith("operator");
+    expect(lastToolResult(requests[3])).toContain("Open a public product page or an exact search result.");
+    expect(lastToolResult(requests[5])).toContain("Verified finding added");
+    expect(result.research?.findings).toHaveLength(1);
+  });
+
+  it.each(["address", "content"] as const)(
+    "saves nothing when the page's %s changes during the check",
+    async (what) => {
+      const url = "https://store.example/products/box";
+      let changed = false;
+      const { deps, browser, ran, requests } = makeDeps(
+        [
+          toolReply("computer", { actions: [{ type: "navigate", url }] }),
+          toolReply("computer", {
+            actions: [{ type: "screenshot" }],
+            findings: [{ subject: "Retail Box", fact: "In stock" }],
+          }),
+          textReply("Done"),
+        ],
+        {
+          verifyPage: async () => {
+            changed = true;
+            return true;
+          },
+        },
+      );
+      browser.currentUrl.mockImplementation(() =>
+        !ran.length ? "about:blank" : changed && what === "address" ? url + "-2" : url,
+      );
+      const result = await runErrandLoop(
+        { ...deps, observationRevision: () => (changed && what === "content" ? 2 : 1) },
+        { goal: "compare prices", scope: "read_only" },
+      );
+      expect(changed).toBe(true);
+      expect(result.research?.findings).toEqual([]);
+      expect(lastToolResult(requests.at(-1))).toContain(
+        "The page changed. Take a fresh screenshot before recording findings.",
+      );
+    },
+  );
+
+  it("lists the saved price with unknown shipping and marks a store-wide rate as not confirmed", async () => {
+    const url = "https://store.example/products/desk-lamp";
+    const heading = "Example Desk Lamp, Black";
+    const { deps, browser, ran } = makeDeps(
+      [
+        toolReply("computer", { actions: [{ type: "navigate", url }] }),
+        toolReply("computer", {
+          findings: [{ subject: heading, fact: "Black" }],
+          actions: [{ type: "screenshot" }],
+        }),
+        textReply(
+          [
+            "[Black desk lamp](" + url + ")",
+            "",
+            "| Seller | Item | Shipping | Total |",
+            "|---|---|---|---|",
+            "| Store | $104.75 | $9.74 advertised | $114.49 |",
+            "",
+            "Free shipping for qualifying orders. It stays under $120.",
+          ].join("\n"),
+        ),
+      ],
+      { verifyPage: async () => ({ heading, displayPrice: "$104.75" }) },
+    );
+    browser.currentUrl.mockImplementation(() => (ran.length ? url : "about:blank"));
+    const outcome = await runErrandLoop(deps, {
+      goal: "Compare lamp prices, shipping and delivered totals up to $120",
+      scope: "read_only",
+    });
+    expect(outcome.status).toBe("done");
+    expect(outcome.summary).toBe(outcome.answer);
+    expect(outcome.answer).toBe(
+      [
+        "[Black desk lamp](" + url + ")",
+        "",
+        "| Seller | Item | Shipping | Total |",
+        "|---|---|---|---|",
+        "| Store | $104.75 | $9.74 (not confirmed) advertised | $114.49 (not confirmed) |",
+        "",
+        "Free shipping (not confirmed) for qualifying orders. It stays under $120.",
+        "",
+        "Listing costs",
+        "- Example Desk Lamp, Black · store.example: item $104.75, shipping unknown.",
+        "",
+        "The pages showed these amounts when they were checked. Other prices and shipping costs in this answer are not confirmed. Tax, delivered totals and costs not listed here are unknown.",
+      ].join("\n"),
+    );
+    const system = vi.mocked(deps.callModel).mock.calls[0]![0].messages[0]!.content;
+    expect(system).toContain("GoatCitadel adds a section called Listing costs");
+  });
+
+  it("checks the closing words of an unfinished comparison too, in any language", async () => {
+    const url = "https://store.example/products/desk-lamp";
+    const offer = { subject: "Example Desk Lamp", fact: "In stock", seller: "Store", currency: "USD", price: 24.99 };
+    let finishing = false;
+    const { deps, browser, ran } = makeDeps(
+      [
+        toolReply("computer", { actions: [{ type: "navigate", url }] }),
+        toolReply("computer", { findings: [offer], actions: [{ type: "screenshot" }] }),
+        textReply("Store: 24,99 $. Rival: 19,95 $."),
+      ],
+      {
+        verifyPage: async () => ({ currency: "$" }),
+        finishRequested: () => finishing,
+        onResearch: async (_, changed) => {
+          if (changed) finishing = true;
+        },
+      },
+    );
+    browser.currentUrl.mockImplementation(() => (ran.length ? url : "about:blank"));
+    const outcome = await runErrandLoop(deps, { goal: "Finde die Lampe", scope: "read_only" });
+    expect(outcome).toMatchObject({ status: "stopped", research: { partial: true } });
+    expect(outcome.summary).toBe(
+      [
+        "Finished at your request.",
+        "",
+        "Store: 24,99 $. Rival: 19,95 $ (not confirmed).",
+        "",
+        "Page findings",
+        "Example Desk Lamp · Store · In stock · store.example",
+        "",
+        "Listing costs",
+        "- Example Desk Lamp · Store (store.example): item $24.99, shipping unknown.",
+        "",
+        "The pages showed these amounts when they were checked. Other prices and shipping costs in this answer are not confirmed. Tax, delivered totals and costs not listed here are unknown.",
+      ].join("\n"),
+    );
+  });
+
+  it("adds no list of costs to an answer about something else or to an errand that never got going", async () => {
+    const answered = makeDeps([textReply("The tower opened in 1889 and cost about $1.5 million.")]);
+    expect((await runErrandLoop(answered.deps, { goal: "Research the history of the tower" })).answer).toBe(
+      "The tower opened in 1889 and cost about $1.5 million.",
+    );
+    const offline = makeDeps([]);
+    offline.deps.callModel = async () => {
+      throw new Error("offline");
+    };
+    expect((await runErrandLoop(offline.deps, { goal: "Compare lamp prices from sellers" })).summary).toBe("offline");
+  });
+
   it("keeps the step-60 price on provider failure, without a second visit or another action", async () => {
     const url = "https://store.example/box";
     const finding = {
@@ -595,12 +934,31 @@ describe("runErrandLoop", () => {
       steps: 60,
       research: { partial: true, stepLimit: 75, best: { subtotal: 99 } },
     });
-    expect(outcome.summary).toContain("subtotal 99.00");
+    expect(outcome.summary).toContain(
+      "- Beta box · Store (store.example): item USD 89.00, shipping USD 10.00. Subtotal USD 99.00.",
+    );
     expect(outcome.summary).not.toContain("$2");
     expect(saved).toHaveBeenCalledWith(
       expect.objectContaining({ best: expect.objectContaining({ subtotal: 99 }) }),
       true,
     );
+  });
+
+  it("collapses equivalent parallel and repeated queries without claiming fresh evidence", async () => {
+    const searchWeb = vi.fn(async () => ({
+      results: [{ title: "Box", url: "https://shop.example/box", snippet: "" }],
+    }));
+    const { deps, requests } = makeDeps(
+      [
+        toolReply("web_search", { query: "Booster box", secondQuery: "booster   BOX" }, "first"),
+        toolReply("web_search", { query: "BOOSTER box" }, "repeat"),
+        textReply("ok"),
+      ],
+      { parallelSearch: true, searchWeb },
+    );
+    await runErrandLoop(deps, { goal: "find booster prices" });
+    expect(searchWeb).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(requests[2]?.messages.at(-1))).toContain("Move on");
   });
 
   it("batches at most two independent searches and orders the merged leads deterministically", async () => {
@@ -661,7 +1019,10 @@ describe("runErrandLoop", () => {
     const searchWeb = vi.fn(async () => ({
       results: [{ title: "Box", url: "https://example.org/box?id=" + ++count, snippet: "$99" }],
     }));
-    const { deps } = makeDeps([toolReply("web_search", { query: "box" })], { searchWeb });
+    const { deps } = makeDeps(
+      Array.from({ length: 75 }, (_, i) => toolReply("web_search", { query: "box " + i }, "search_" + i)),
+      { searchWeb },
+    );
     const outcome = await runErrandLoop(deps, { goal: "compare" });
     expect(outcome).toMatchObject({ status: "step_limit", steps: 75, modelRequests: 76 });
     expect(searchWeb).toHaveBeenCalledTimes(75);
@@ -1238,6 +1599,29 @@ describe("runErrandLoop", () => {
     // The page did not change, so the search answer carries no new screenshot.
     expect(toolResult).not.toContain("input_image");
     expect(browser.captureForModel).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells the model when the search's results may be off topic", async () => {
+    const note = "None of these results clearly matches the search words.";
+    const hit = (name: string) => ({ title: name, url: "https://portal.example/" + name, snippet: "" });
+    const searchWeb = vi.fn(async (query: string) =>
+      query === "clear" ? { results: [hit("clear")] } : { results: [hit(query)], note },
+    );
+    const { deps, requests } = makeDeps(
+      [
+        toolReply("web_search", { query: "one" }, "call_1"),
+        toolReply("web_search", { query: "two", secondQuery: "three" }, "call_2"),
+        toolReply("web_search", { query: "four", secondQuery: "clear" }, "call_3"),
+        textReply("ok"),
+      ],
+      { searchWeb, parallelSearch: true },
+    );
+    await runErrandLoop(deps, { goal: "Find a brass desk lamp" });
+    const reply = (index: number) => JSON.stringify(requests[index]!.messages.at(-1));
+    expect(reply(1)).toContain(note);
+    expect(reply(2)).toContain(note);
+    expect(reply(3)).toContain("portal.example/four");
+    expect(reply(3)).not.toContain(note);
   });
 
   it("tells the model to search in the browser when web_search fails or finds nothing", async () => {

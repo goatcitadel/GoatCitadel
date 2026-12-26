@@ -7,6 +7,7 @@ import {
   type EvidenceReceiptDataPort,
   type EvidenceReceipt,
 } from "../services/evidence-receipt-service.js";
+import { ProtectedKeyError } from "../services/protected-key-error.js";
 import { InMemoryEvidenceReceiptSigningKeyProvider } from "../services/evidence-receipt-signing-key.js";
 
 const FIXED_NOW = "2026-06-18T12:00:00.000Z";
@@ -58,6 +59,22 @@ async function makeApp(service: {
 }
 
 describe("evidence-receipts routes", () => {
+  it("answers a missing signing key with its code, problem and plain message", async () => {
+    app = await makeApp({
+      buildEvidenceReceipt: () => {
+        throw new ProtectedKeyError("evidence_signing", "missing", "entry-name");
+      },
+      verifyEvidenceReceipt: () => ({ valid: true, reasons: [] }),
+    });
+    const response = await app.inject({ method: "POST", url: "/api/v1/runs/run-1/evidence-receipt" });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({
+      code: "PROTECTED_KEY_UNUSABLE",
+      error: expect.stringContaining("The key that signs run receipts is missing"),
+      details: { protectedKey: "evidence_signing", problem: "missing", keyStoreEntry: "entry-name" },
+    });
+  });
+
   let app: FastifyInstance | null = null;
 
   afterEach(async () => {

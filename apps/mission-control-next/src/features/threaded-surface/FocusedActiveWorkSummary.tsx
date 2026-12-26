@@ -189,12 +189,21 @@ export function deriveFocusedActiveWorkState({
         ? "Your request is queued"
         : "Working on your request",
     detail: coding
-      ? `${coding.nextAction} · Latest test: ${coding.latestTest ? (coding.latestTest.evidenceLabel ?? (coding.latestTest.passed ? "passed" : "failed")) : "not run"} · ${Math.max(0, Math.ceil((coding.activeLimitMs - coding.activeUsedMs) / 60_000))} active min remaining.`
+      ? `${coding.nextAction} · Latest test: ${coding.latestTest ? (coding.latestTest.evidenceLabel ?? (coding.latestTest.passed ? "passed" : "failed")) : "not run"} · ${describeCodingMinutes(coding)}.`
       : "I’ll keep the result here when it’s ready.",
     turnId: turn.turnId,
     canRetry: false,
     canStop: streamStatus === "streaming" || ["queued", "running", "waiting_for_tool"].includes(turn.trace.status),
   };
+}
+
+function describeCodingMinutes({
+  activeLimitMs,
+  activeUsedMs,
+}: NonNullable<ChatThreadTurnRecord["trace"]["routing"]["codingRun"]>): string {
+  return activeLimitMs
+    ? `${Math.max(0, Math.ceil((activeLimitMs - activeUsedMs) / 60_000))} active min remaining`
+    : `${Math.floor(activeUsedMs / 60_000)} active min so far`;
 }
 
 function streamErrorState(turn: ChatThreadTurnRecord | null): FocusedActiveWorkState {

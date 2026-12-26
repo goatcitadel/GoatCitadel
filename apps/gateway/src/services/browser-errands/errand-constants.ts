@@ -13,5 +13,7 @@ export const ERRAND_MAX_ACTIVE_MS = 20 * 60_000;
 export const ERRAND_APPROVAL_TTL_MS = 10 * 60_000;
 /** How long a PC-started errand's approval waits in the window and Chat before it also goes to the phone and a channel. */
 export const ERRAND_ESCALATE_AFTER_MS = 30_000;
+/** Opens the message GoatCitadel sends in the user's name when they continue a research. It holds none of their words. */
+export const RESEARCH_CONTINUATION = "Continue the public web research from browser errand ";
 export const ERRAND_DEFAULT_PROVIDER_ID = "openai-codex";
 export const ERRAND_DEFAULT_MODEL = "gpt-6.1-sol";

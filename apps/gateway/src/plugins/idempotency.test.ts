@@ -868,17 +868,25 @@ describe("idempotencyHeaderPlugin", () => {
     },
   );
 
-  it("disables caching of explicitly revealed Vault values", async () => {
+  it("keeps an explicitly revealed Vault value out of caches and the idempotency record", async () => {
     const built = await buildApp((fastify) => {
-      fastify.get("/api/v1/citadels/:citadelId/vault-secrets/:secretId/reveal", async () => ({
+      fastify.post("/api/v1/citadels/:citadelId/vault-secrets/:secretId/reveal", async () => ({
         value: "synthetic-reveal",
       }));
     });
+    const writes = (["claim", "markCompleted", "markFailed"] as const).map((name) => vi.spyOn(built.store, name));
     try {
-      const response = await built.app.inject({ method: "GET", url: "/api/v1/citadels/one/vault-secrets/one/reveal" });
+      const response = await built.app.inject({
+        method: "POST",
+        url: "/api/v1/citadels/one/vault-secrets/one/reveal",
+        headers: { "Idempotency-Key": "vault-reveal-1" },
+      });
       expect(response.statusCode).toBe(200);
       expect(response.headers["cache-control"]).toBe("no-store");
       expect(response.headers.pragma).toBe("no-cache");
+      expect(writes[0]).toHaveBeenCalledOnce();
+      expect(writes[1]).toHaveBeenCalledOnce();
+      expect(JSON.stringify(writes.map((write) => write.mock.calls))).not.toContain("synthetic-reveal");
     } finally {
       await built.app.close();
     }

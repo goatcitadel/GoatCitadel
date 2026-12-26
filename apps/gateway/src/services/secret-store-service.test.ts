@@ -2,6 +2,7 @@ import { execFile, spawnSync, type ExecFileException } from "node:child_process"
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -26,14 +27,16 @@ const originalPlatform = Object.getOwnPropertyDescriptor(process, "platform");
 const originalExecPath = Object.getOwnPropertyDescriptor(process, "execPath")!;
 const originalArch = Object.getOwnPropertyDescriptor(process, "arch")!;
 const originalDisableSecretStore = process.env.GOATCITADEL_DISABLE_SECRET_STORE;
+const homes: string[] = [];
 
 beforeEach(() => {
   delete process.env.GOATCITADEL_DISABLE_SECRET_STORE;
   resetCommandAvailabilityCache();
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllEnvs();
+  for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
   execFileMock.mockReset();
   spawnSyncMock.mockReset();
   Object.defineProperty(process, "execPath", originalExecPath);
@@ -47,6 +50,15 @@ afterEach(() => {
     process.env.GOATCITADEL_DISABLE_SECRET_STORE = originalDisableSecretStore;
   }
 });
+
+/** Points the user's home folder at an empty one, so a test never writes to the real one. */
+async function useOwnHome(): Promise<string> {
+  const home = await mkdtemp(join(tmpdir(), "goatcitadel-key-home-"));
+  homes.push(home);
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  return home;
+}
 
 function enablePackagedNativeRead(): string {
   setPlatform("win32");
@@ -431,6 +443,101 @@ describe("SecretStoreService", () => {
         XDG_RUNTIME_DIR: "/run/user/1000",
       });
     }
+  });
+
+  it("tells a confirmed miss from a failed lookup on every backend", async () => {
+    const found = { status: 0, stdout: "", stderr: "" };
+    const cases = [
+      {
+        platform: "linux",
+        miss: { status: 1, stdout: "", stderr: "" },
+        failure: { status: 1, stdout: "", stderr: "no bus" },
+      },
+      {
+        platform: "darwin",
+        miss: { status: 44, stdout: "", stderr: "" },
+        failure: { status: 36, stdout: "", stderr: "locked" },
+      },
+    ] as const;
+    for (const { platform, miss, failure } of cases) {
+      setPlatform(platform);
+      const service = new SecretStoreService();
+      const lookup = (result: object) => {
+        spawnSyncMock.mockReset();
+        spawnSyncMock.mockImplementation((command) => (command === "which" ? found : { ...found, ...result }) as never);
+        return service.lookupSecret("citadel:c1:vault_master_key");
+      };
+      await expect(lookup(miss)).resolves.toBeUndefined();
+      await expect(lookup(failure)).rejects.toThrow();
+      await expect(lookup({ status: 0, stdout: "" })).rejects.toThrow(/no value/u);
+      await expect(lookup({ status: 0, stdout: "stored" })).resolves.toBe("stored");
+    }
+
+    setPlatform("win32");
+    spawnSyncMock.mockReset();
+    spawnSyncMock.mockReturnValue(found as never);
+    const service = new SecretStoreService();
+    const lookup = (error: { code: number } | null, stdout: string) => {
+      execFileMock.mockImplementationOnce((...args: unknown[]) => {
+        (args.at(-1) as KeychainReadCallback)(error as ExecFileException | null, stdout, "");
+        return {} as never;
+      });
+      return service.lookupSecret("citadel:c1:vault_master_key");
+    };
+    await expect(lookup({ code: 3 }, "")).resolves.toBeUndefined();
+    await expect(lookup({ code: 1 }, "")).rejects.toThrow("Windows credential read failed.");
+    await expect(lookup(null, "\r\n")).rejects.toThrow(/no value/u);
+    await expect(lookup(null, "stored\r\n")).resolves.toBe("stored");
+  });
+
+  it("creates an entry only where there is none", async () => {
+    await useOwnHome();
+    setPlatform("linux");
+    const service = new SecretStoreService();
+    spawnSyncMock.mockReturnValue({ status: 0, stdout: "taken", stderr: "" } as never);
+    expect(() => service.createSecret("citadel:c1:vault_master_key", "new-value")).toThrow(/already exists/u);
+    // A lookup that failed is no proof that the entry is free.
+    spawnSyncMock.mockReturnValue({ status: 1, stdout: "", stderr: "Cannot autolaunch D-Bus" } as never);
+    expect(() => service.createSecret("citadel:c1:vault_master_key", "new-value")).toThrow(/lookup failed/u);
+    expect(spawnSyncMock.mock.calls.some(([, args]) => args?.includes("store"))).toBe(false);
+
+    setPlatform("win32");
+    spawnSyncMock.mockReset();
+    const custodyId = "a".repeat(64);
+    spawnSyncMock
+      .mockReturnValueOnce({ status: 0 } as never)
+      .mockReturnValueOnce({ status: 0, stdout: custodyId, stderr: "" } as never)
+      .mockReturnValueOnce({ status: 1, stdout: "", stderr: "occupied" } as never);
+    expect(() => service.createSecret("citadel:c1:vault_master_key", "new-value")).toThrow(/custody/iu);
+    expect(spawnSyncMock.mock.calls[2]![2]).toMatchObject({ input: "new-value" });
+  });
+
+  it("keeps other GoatCitadel processes out between finding no Linux entry and writing one", async () => {
+    const home = await useOwnHome();
+    setPlatform("linux");
+    const steps: string[] = [];
+    const anotherProcessIsKeptOut = () => {
+      const other = new DatabaseSync(join(home, ".goatcitadel", "key-creation-lock.sqlite"), { timeout: 0 });
+      try {
+        other.exec("BEGIN IMMEDIATE");
+        return false;
+      } catch (error) {
+        return (error as { errcode?: number }).errcode === 5;
+      } finally {
+        other.close();
+      }
+    };
+    spawnSyncMock.mockImplementation((_command, args) => {
+      const step = args?.[0] ?? "";
+      if (step === "lookup" || step === "store")
+        steps.push(`${step} ${anotherProcessIsKeptOut() ? "alone" : "shared"}`);
+      return { status: step === "lookup" ? 1 : 0, stdout: "", stderr: "" } as never;
+    });
+
+    new SecretStoreService().createSecret("citadel:c1:vault_master_key", "new-value");
+
+    expect(steps).toEqual(["lookup alone", "store alone"]);
+    expect(anotherProcessIsKeptOut()).toBe(false);
   });
 
   it("returns empty status instead of leaking keychain backend failures", () => {

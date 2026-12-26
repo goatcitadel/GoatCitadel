@@ -837,6 +837,7 @@ export {
   fetchCronRunDiff,
   createCronJob,
   deleteCronJob,
+  dismissCronReviewQueueItem,
   pauseCronJob,
   retryCronReviewQueueItem,
   runCronJobNow,

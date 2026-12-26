@@ -195,9 +195,9 @@ export const ROUTE_RELEASE_SCOPE: readonly RouteReleaseScope[] = [
     area: "library",
     section: "citadel-vault",
     status: "experimental",
-    releaseAction: "Inspect Vault metadata and review removal of existing secrets where allowed.",
-    verification: "verify:surface:regression hold check, verify:auth:matrix",
-    note: "Storing and revealing secrets are disabled in this release while the Vault key is held. A separate development fixture can exercise sealed storage.",
+    releaseAction: "Store, reveal and remove secrets sealed with a key in this computer's key store.",
+    verification: "verify:surface:regression availability check, verify:auth:matrix",
+    note: "Unavailable where there is no usable key store. Saved secrets can't be opened without their key, and GoatCitadel backups don't include it.",
   },
   {
     area: "ops",

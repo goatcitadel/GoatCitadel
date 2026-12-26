@@ -1,6 +1,7 @@
+import { isHostAllowed } from "@goatcitadel/policy-engine";
 import Fastify from "fastify";
 import { expect, it } from "vitest";
-import { registerGatewayHostGuard } from "./gateway-host-guard.js";
+import { refuseRequestsToThisGateway, registerGatewayHostGuard } from "./gateway-host-guard.js";
 
 it("matches equivalent IPv6 spellings without admitting unspecified or unrelated hosts", async () => {
   const app = Fastify();
@@ -41,4 +42,19 @@ it("admits only configured authorities before auth, including on wildcard binds"
   } finally {
     await app.close();
   }
+});
+
+it("keeps tools away from the address it listens on, for as long as it listens", async () => {
+  const app = Fastify();
+  refuseRequestsToThisGateway(app);
+  const url = await app.listen({ host: "127.0.0.1", port: 0 });
+  const allowlist = ["127.0.0.1", "localhost"];
+  try {
+    expect(isHostAllowed(`${url}/api`, allowlist)).toBe(false);
+    expect(isHostAllowed(url.replace("127.0.0.1", "localhost"), allowlist)).toBe(false);
+    expect(isHostAllowed("http://127.0.0.1:1/", allowlist)).toBe(true);
+  } finally {
+    await app.close();
+  }
+  expect(isHostAllowed(url, allowlist)).toBe(true);
 });

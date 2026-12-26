@@ -14,6 +14,7 @@ import {
 import { COMPUTER_SCREEN, type ErrandTargetInfo } from "./computer-actions.js";
 import { dispatchComputerAction, pointOf } from "./computer-dispatch.js";
 import { createErrandOverlay, ErrandOverlayError } from "./errand-overlay.js";
+import { readPublicPassages, type PublicPassage } from "./errand-passage-script.js";
 import type { ErrandSurfaceSession } from "./errand-surface.js";
 import { describeFocusedOverCdp, describePointOverCdp } from "./errand-target-cdp.js";
 
@@ -52,7 +53,7 @@ export interface ErrandBrowserLaunchOptions {
 export interface ErrandBrowserSession extends ErrandSurfaceSession {
   currentUrl(): string;
   /** Check a short public observation against visible text. Never return the page text to the model. */
-  checkPublicPassage?(fact: string, matches: (text: string) => boolean): Promise<boolean>;
+  checkPublicPassage?(fact: string, matches: (passage: PublicPassage) => boolean): Promise<boolean>;
   /** Changes when the active page or any document in it navigates. */
   navigationRevision(): number;
   /**
@@ -597,29 +598,7 @@ async function createErrandBrowser(
       try {
         return await overlay.withOverlayHidden(async (visible) => {
           if (page !== visible) return false;
-          const passages = await page.getByText(fact, { exact: false }).evaluateAll((elements) => {
-            const candidates: string[] = [];
-            for (const item of elements.slice(0, 6)) {
-              const box = item.getBoundingClientRect();
-              if (
-                !box.width ||
-                !box.height ||
-                box.top >= innerHeight ||
-                box.bottom <= 0 ||
-                box.left >= innerWidth ||
-                box.right <= 0
-              )
-                continue;
-              let el: HTMLElement | null = item instanceof HTMLElement ? item : null;
-              for (let i = 0; i < 5 && el && el !== document.body; i++, el = el.parentElement) {
-                if (el.querySelector("input[type=password],textarea,[contenteditable=true]")) break;
-                const text = el.innerText;
-                if (!text || text.length > 450) break;
-                candidates.push(text);
-              }
-            }
-            return candidates;
-          });
+          const passages = await page.getByText(fact, { exact: false }).evaluateAll(readPublicPassages);
           return page === activePage && revision === navigationRevision && passages.some(matches);
         });
       } catch (error) {

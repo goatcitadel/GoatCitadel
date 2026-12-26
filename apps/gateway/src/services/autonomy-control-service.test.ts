@@ -3,7 +3,7 @@ import path from "node:path";
 import fs from "node:fs/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Storage } from "@goatcitadel/storage";
-import type { AutonomyAuditRestoreRef } from "@goatcitadel/contracts";
+import { ConflictError, type AutonomyAuditRestoreRef } from "@goatcitadel/contracts";
 import {
   AutonomyControlService,
   type AutonomyControlServiceDeps,
@@ -207,6 +207,82 @@ describe("AutonomyControlService", () => {
       });
       expect(failed).toBeUndefined();
       expect(diagnostics.some((d) => d.event === "autonomy_audit_append_failed")).toBe(true);
+    });
+  });
+
+  describe("previewAutonomousChangesSince", () => {
+    const since = "2026-06-21T00:00:00.000Z";
+    const skillFile = (skillId: string, existed: boolean) =>
+      ref("skill_revision", {
+        snapshotRef: { refId: skillId, metadata: { snapshot: { skillId, existed, priorSkillMarkdown: "PRIOR TEXT" } } },
+      });
+
+    it("lists what a revert would undo, without undoing it or giving out the saved state", async () => {
+      const { service, storage, handlers } = await createService();
+      const append = (targetKey: string, restoreRef: AutonomyAuditRestoreRef, occurredAt: string) =>
+        storage.autonomyAudit.append({ kind: restoreRef.kind, targetKey, restoreRef }, occurredAt).auditId;
+      append("before", skillFile("before", true), "2026-06-20T00:00:00.000Z");
+      const rewritten = append("rewritten", skillFile("rewritten", true), "2026-06-22T00:00:00.000Z");
+      const written = append("written", skillFile("written", false), "2026-06-22T01:00:00.000Z");
+      const idle = append("idle", ref("curator_archive", { skillId: "idle" }), "2026-06-22T02:00:00.000Z");
+
+      const expected = {
+        since,
+        changes: [
+          { auditId: idle, kind: "curator_archive", targetKey: "idle", occurredAt: "2026-06-22T02:00:00.000Z" },
+          {
+            auditId: written,
+            kind: "skill_revision",
+            targetKey: "written",
+            occurredAt: "2026-06-22T01:00:00.000Z",
+            removesTarget: true,
+          },
+          {
+            auditId: rewritten,
+            kind: "skill_revision",
+            targetKey: "rewritten",
+            occurredAt: "2026-06-22T00:00:00.000Z",
+          },
+        ],
+      };
+      expect(await service.previewAutonomousChangesSince(since)).toEqual(expected);
+      expect(await service.previewAutonomousChangesSince(since)).toEqual(expected);
+      expect(handlers.restoreSkillRevision).not.toHaveBeenCalled();
+      expect(handlers.restoreCuratorArchive).not.toHaveBeenCalled();
+    });
+
+    it("undoes exactly what was shown, or nothing when the list has changed since", async () => {
+      const { service, storage, handlers } = await createService();
+      const archive = (skillId: string, occurredAt: string) =>
+        storage.autonomyAudit.append(
+          { kind: "curator_archive", targetKey: skillId, restoreRef: ref("curator_archive", { skillId }) },
+          occurredAt,
+        );
+      archive("shown", "2026-06-22T00:00:00.000Z");
+      const shown = (await service.previewAutonomousChangesSince(since)).changes.map((change) => change.auditId);
+      archive("later", "2026-06-22T01:00:00.000Z");
+
+      await expect(service.revertAutonomousChangesSince(since, { expectedAuditIds: shown })).rejects.toBeInstanceOf(
+        ConflictError,
+      );
+      expect(handlers.restoreCuratorArchive).not.toHaveBeenCalled();
+      expect(storage.autonomyAudit.listUnrevertedSince(since)).toHaveLength(2);
+
+      const current = (await service.previewAutonomousChangesSince(since)).changes.map((change) => change.auditId);
+      const summary = await service.revertAutonomousChangesSince(since, { expectedAuditIds: current });
+      expect(summary).toMatchObject({ considered: 2, reverted: 2 });
+    });
+
+    it("reads a time with an offset as the same moment as its UTC form", async () => {
+      const { service, storage, handlers } = await createService();
+      storage.autonomyAudit.append(
+        { kind: "curator_archive", targetKey: "idle", restoreRef: ref("curator_archive", { skillId: "idle" }) },
+        "2026-06-22T00:30:00.000Z",
+      );
+      const offset = "2026-06-22T02:00:00+02:00";
+      expect((await service.previewAutonomousChangesSince(offset)).changes).toHaveLength(1);
+      expect((await service.revertAutonomousChangesSince(offset)).reverted).toBe(1);
+      expect(handlers.restoreCuratorArchive).toHaveBeenCalledExactlyOnceWith("idle");
     });
   });
 

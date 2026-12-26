@@ -447,6 +447,8 @@ export interface RuntimeSettingsResponse {
   shellCommandsHost?: { allowedByPolicyFile: boolean; blockedByToolRules: boolean; windows: boolean };
   /** The operator's daily spending limit; `null` means there is none. */
   dailyUsdLimit?: number | null;
+  /** The operator's limits for one Chat reply; `null` where there is none. */
+  chatReplyLimits?: import("@goatcitadel/contracts").ChatReplyLimits;
   dailySpending?: import("@goatcitadel/contracts").DailySpendingStatus;
   automaticBackgroundUsdCap?: number;
   automaticBackground?: import("@goatcitadel/contracts").AutomaticBackgroundSettings;

@@ -88,6 +88,14 @@ describe("isInstallWideApproval", () => {
     expect(isInstallWideApproval({ kind: DEVICE_ACCESS_APPROVAL_KIND, linkage })).toBe(false);
   });
 
+  it.each(["citadel_ward.integration_action", "citadel_ward.a2a_outbound"])(
+    "counts a %s approval only when its linkage names no workspace",
+    (kind) => {
+      expect(isInstallWideApproval({ kind, linkage: { ...waitRunLinkage, actionType: kind } })).toBe(true);
+      expect(isInstallWideApproval({ kind, linkage: { ...waitRunLinkage, workspaceId: "workspace-a" } })).toBe(false);
+    },
+  );
+
   it.each(["fs.write", "tool.invoke", "skill.lifecycle", "skill_hub.lifecycle"])(
     "does not count a %s approval whose linkage names no workspace",
     (kind) => {

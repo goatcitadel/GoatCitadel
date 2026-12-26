@@ -5,6 +5,12 @@ use one reviewed access snapshot. `CitadelRepository.mutateAccess` compares its
 revision, applies one command, and returns its own complete acknowledgement inside
 the same transaction. A stale command writes nothing.
 
+Of these five, only Wards decide what may run. Council seats, Passages, members
+and integration grants are saved records: nothing outside these routes reads
+them, so they grant and restrict nothing yet. The same is true of the Charter's
+risk posture and model policy, and of a Chamber's sensitivity and sealing. The
+access review therefore lists Wards as rules and the rest under "Saved records".
+
 `GET /api/v1/citadels/:citadelId/access` returns a `CitadelAccessSnapshot` with the
 Citadel identity, opaque `revision`, structure snapshot, and five nonsecret lists.
 The structure includes the current profile/lifecycle, Charter, and Chambers.

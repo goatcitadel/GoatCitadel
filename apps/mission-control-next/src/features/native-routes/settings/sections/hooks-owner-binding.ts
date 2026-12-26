@@ -4,11 +4,15 @@ import {
   HOOK_TRIGGER_VALUES,
   SECRET_REDACTION_MARKER,
   type HookCreateInput,
+  type HookFailPolicy,
   type HookMode,
   type HookRecord,
   type HookRunRecord,
   type HookTrigger,
+  type HookUpdateInput,
 } from "@goatcitadel/contracts";
+import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
+import { formatDuration } from "@goatcitadel/mission-control-shared/content/format";
 
 export { HOOK_TRIGGER_VALUES };
 export const HOOK_OWNER_LIMIT = 500;
@@ -19,10 +23,18 @@ export type HookPublicForm = { label: string; trigger: HookTrigger; mode: HookMo
 export type HookPrivateForm = { url: string; secret: string };
 export type HookForm = HookPublicForm & HookPrivateForm;
 export const EMPTY_HOOK_FORM: HookPublicForm = { label: "", trigger: "tool.call.after", mode: "observe" };
+/** What an edit can change. The saved endpoint and secret are never shown; an empty field keeps them. */
+export type HookEditForm = HookPrivateForm & {
+  label: string;
+  failPolicy: HookFailPolicy;
+  priority: string;
+  timeoutSeconds: string;
+};
 export const hooksEqual = (a: unknown, b: unknown) => canonicalJsonString(a) === canonicalJsonString(b);
 export type HookReview = { current: () => boolean; title: string; description: string } & (
   | { kind: "create"; form: HookForm; input: Omit<HookCreateInput, "workspaceId"> }
   | { kind: "test" | "delete"; hook: HookRecord }
+  | { kind: "edit"; hook: HookRecord; input: HookUpdateInput }
   | { kind: "redrive"; hook: HookRecord; run: HookRunRecord }
 );
 export function hookCreateInput(form: HookForm): Omit<HookCreateInput, "workspaceId"> {
@@ -44,6 +56,86 @@ export function hookCreateInput(form: HookForm): Omit<HookCreateInput, "workspac
     dataScope: "metadata",
     action: { type: "webhook", webhook: { url: form.url.trim(), secret: form.secret } },
   };
+}
+export function hookEditForm(hook: HookRecord): HookEditForm {
+  return {
+    label: hook.label,
+    failPolicy: hook.failPolicy,
+    priority: String(hook.priority),
+    timeoutSeconds: String(hook.timeoutMs / 1_000),
+    url: "",
+    secret: "",
+  };
+}
+/** What is wrong with each field of an edit. The number ranges are the ones the Gateway would otherwise cut a value to. */
+export function hookEditErrors(form: HookEditForm): Partial<Record<keyof HookEditForm, string>> {
+  const priority = form.priority.trim() ? Number(form.priority) : NaN;
+  const timeoutMs = form.timeoutSeconds.trim() ? Number(form.timeoutSeconds) * 1_000 : NaN;
+  const url = endpointError(form.url.trim());
+  return {
+    ...(form.label.trim() ? {} : { label: "Enter a hook label." }),
+    ...(Number.isInteger(priority) && Math.abs(priority) <= 10_000
+      ? {}
+      : { priority: "Enter a whole number from -10,000 to 10,000." }),
+    ...(timeoutMs >= 250 && timeoutMs <= 60_000 ? {} : { timeoutSeconds: "Enter 0.25 to 60 seconds." }),
+    ...(url ? { url } : {}),
+  };
+}
+function endpointError(text: string): string | undefined {
+  if (!text) return undefined;
+  const url = URL.canParse(text) ? new URL(text) : undefined;
+  if (url?.protocol !== "https:") return "Enter a full URL that starts with https://.";
+  return url.username || url.password ? "Use an address without a user name or password in it." : undefined;
+}
+/** Only what the edit changed since `hook` was opened, so a change made elsewhere to another setting is kept. */
+export function hookUpdateInput(hook: HookRecord, form: HookEditForm): HookUpdateInput {
+  const problem = Object.values(hookEditErrors(form))[0];
+  if (problem) throw new Error(problem);
+  const label = form.label.trim(),
+    url = form.url.trim(),
+    secret = form.secret.trim();
+  const priority = Number(form.priority),
+    timeoutMs = Math.round(Number(form.timeoutSeconds) * 1_000);
+  const input: HookUpdateInput = {
+    ...(label === hook.label ? {} : { label }),
+    ...(form.failPolicy === hook.failPolicy ? {} : { failPolicy: form.failPolicy }),
+    ...(priority === hook.priority ? {} : { priority }),
+    ...(timeoutMs === hook.timeoutMs ? {} : { timeoutMs }),
+    ...(url || secret
+      ? {
+          action: {
+            type: "webhook",
+            webhook: { url: url || SECRET_REDACTION_MARKER, ...(secret ? { secret } : {}) },
+          },
+        }
+      : {}),
+  };
+  if (!Object.keys(input).length) throw new Error("Nothing has changed, so there is nothing to save.");
+  return input;
+}
+export function describeHookUpdate(hook: HookRecord, input: HookUpdateInput): string {
+  const webhook = input.action?.type === "webhook" ? input.action.webhook : undefined;
+  return [
+    input.label === undefined ? "" : `The label becomes ${input.label}.`,
+    input.failPolicy === undefined
+      ? ""
+      : `If the hook fails, the event ${input.failPolicy === "closed" ? "stops" : "continues"}.`,
+    input.priority === undefined ? "" : `The priority goes from ${hook.priority} to ${input.priority}.`,
+    input.timeoutMs === undefined
+      ? ""
+      : `The timeout goes from ${formatDuration(hook.timeoutMs)} to ${formatDuration(input.timeoutMs)}.`,
+    !webhook || webhook.url === SECRET_REDACTION_MARKER ? "" : `Events go to ${webhook.url} instead.`,
+    webhook?.secret ? "The signing secret is replaced. The old one can't be brought back." : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+/** The Gateway answered that it made no change, so nothing is in doubt. A repeated attempt's answer doesn't say that. */
+export function hookChangeRefused(error: unknown): boolean {
+  if (!isApiRequestError(error) || error.kind !== "http" || !error.status) return false;
+  if (error.status < 400 || error.status >= 500 || error.status === 408 || error.status === 429) return false;
+  const reason = (error.body as { error?: unknown } | undefined)?.error;
+  return !(typeof reason === "string" && reason.includes("Idempotency-Key"));
 }
 export function scopedHookRecords<T extends HookRecord | HookRunRecord>(items: T[], workspaceId: string): T[] {
   if (!Array.isArray(items) || items.some((item) => item.workspaceId !== workspaceId))
@@ -98,6 +190,20 @@ export function assertHookCreated(
     saved.action.webhook.url !== SECRET_REDACTION_MARKER
   )
     throw new Error("The Gateway did not confirm the reviewed public hook configuration and secret custody reference.");
+}
+/** Holds for the Gateway's answer and for the record read back after it. */
+export function assertHookUpdated(saved: HookRecord, hook: HookRecord, input: HookUpdateInput) {
+  const { action, ...fields } = input;
+  const webhook = saved.action.type === "webhook" ? saved.action.webhook : undefined;
+  if (
+    saved.hookId !== hook.hookId ||
+    saved.workspaceId !== hook.workspaceId ||
+    saved.trigger !== hook.trigger ||
+    saved.mode !== hook.mode ||
+    Object.entries(fields).some(([name, value]) => saved[name as keyof HookRecord] !== value) ||
+    (action && (!webhook?.secretRef || webhook.secret !== undefined || webhook.url !== SECRET_REDACTION_MARKER))
+  )
+    throw new Error("GoatCitadel did not confirm the change to this hook.");
 }
 export function assertHookRun(
   saved: HookRunRecord,

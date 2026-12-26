@@ -263,6 +263,9 @@ function createMemorySecretStore(): SecretStoreService {
       secrets.set(account, secret);
     },
     getSecret: (account: string) => secrets.get(account),
+    async getSecretAsync(this: SecretStoreService, account: string): Promise<string | undefined> {
+      return this.getSecret(account);
+    },
     deleteSecret: (account: string) => {
       secrets.delete(account);
     },

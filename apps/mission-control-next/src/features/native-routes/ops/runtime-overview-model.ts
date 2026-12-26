@@ -7,6 +7,7 @@ import { describeRuntimeService } from "@goatcitadel/mission-control-shared/cont
 import type { NativePageMetric } from "../NativeRoutePageLayout";
 import type { ChipTone } from "../primitives";
 import { capitalize, formatDateTime, formatLoadAverage } from "./runtime-formatters";
+import { schedulerReviewsLeft } from "./runtime-schedule-model";
 import { formatAvailabilityCount, formatCostMetric, readCurrentDayCostCompleteness } from "./runtime-spend-model";
 
 export type OpsRuntimeData = NonNullable<ReturnType<typeof useOpsRuntimeSnapshot>["data"]>;
@@ -66,7 +67,7 @@ export function buildNeedsAttentionItems(
   const daemonRunning = daemonRuntimeUnavailable ? null : (data.daemon?.running ?? data.health?.daemonStatus?.running);
   const latestBackup = data.health?.backups?.latest;
   const latestBackupVerified = latestBackup?.verified === true && latestBackup?.contractVerified === true;
-  const schedulerReviewCount = data.timeline?.scheduler?.reviewQueue?.length ?? 0;
+  const schedulerReviewCount = schedulerReviewsLeft(data.timeline?.scheduler?.reviewQueue).length;
   const unknownSpendEvents = data.cost?.usageAvailability?.unknownEvents ?? 0;
   const unknownCostEvents = data.cost?.usageAvailability?.metricAvailability?.costUsd?.unknownAttemptCount ?? 0;
   const failedRuntimeEvents = (data.timeline?.events?.items ?? []).filter((item) =>
@@ -225,7 +226,7 @@ export function buildOpsHeadMetrics(
     case "schedules":
       return [
         { label: "Jobs", value: String(data.timeline?.scheduler?.jobs?.length ?? 0) },
-        { label: "Review queue", value: String(data.timeline?.scheduler?.reviewQueue?.length ?? 0) },
+        { label: "Review queue", value: String(schedulerReviewsLeft(data.timeline?.scheduler?.reviewQueue).length) },
         pendingMetric,
       ];
     case "improvement":

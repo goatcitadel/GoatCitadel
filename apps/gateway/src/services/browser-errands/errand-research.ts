@@ -39,8 +39,39 @@ export function startingBudget(goal: string): number {
   return ERRAND_INITIAL_STEPS;
 }
 
+// Preserve quoted phrases, case-sensitive paths, operators and exclusions.
+export function errandQueryKey(query: string): string {
+  const trimmed = query.trim();
+  return /^[\p{L}\d\s]+$/u.test(trimmed) && !/\b(?:AND|OR|NOT)\b/.test(trimmed)
+    ? trimmed.toLowerCase().replace(/\s+/g, " ")
+    : trimmed;
+}
+
 /** A listing is a lead once. Opening it for verification is separate progress, also just once. */
 export class ErrandResearch {
+  private readonly recent = new Map<string, { expires: number; response: ErrandWebSearchResponse }>();
+
+  // Reuse only already-disclosed links within this run. The notebook still
+  // checks novelty, and a search result never substitutes for page evidence.
+  async search(
+    query: string,
+    signal: AbortSignal,
+    invoke: (query: string, signal: AbortSignal) => Promise<ErrandWebSearchResponse>,
+  ) {
+    signal.throwIfAborted();
+    const key = errandQueryKey(query);
+    const cached = this.recent.get(key);
+    if (cached && cached.expires > Date.now()) return cached.response;
+    this.recent.delete(key);
+    this.searches++;
+    const response = await invoke(query, signal);
+    if (response.results.length) {
+      if (this.recent.size >= 16) this.recent.delete(this.recent.keys().next().value!);
+      this.recent.set(key, { expires: Date.now() + 120_000, response });
+    }
+    return response;
+  }
+
   private readonly seen = new Set<string>();
   private readonly opened = new Set<string>();
   private lastDiscovery = 0;
@@ -63,7 +94,7 @@ export class ErrandResearch {
       searches: this.searches,
       findings: this.notebook.findings,
       best: this.notebook.best,
-      reason: this.reason,
+      reason: this.notebook.diagnostic(this.reason),
     };
   }
   hasLead(raw: string) {

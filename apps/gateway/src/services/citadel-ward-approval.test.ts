@@ -10,13 +10,17 @@ import {
   citadelWardReplayIdempotencyKey,
   citadelWardUrlOrigin,
   computeCitadelWardPayloadHash,
+  CitadelWardRequestVaultUnavailableError,
   createCitadelWardRequestVault,
   isCitadelWardApprovalKind,
   openCitadelWardApprovalRequest,
   readCitadelWardApprovalPayload,
   sealCitadelWardApprovalPayload,
+  sealCitadelWardRequest,
   type CitadelWardSealedApprovalPayload,
 } from "./citadel-ward-approval.js";
+import { ProtectedKeyError } from "./protected-key-error.js";
+import { fixedSealingKeys } from "./sealing-key.js";
 
 const KEY = randomBytes(32);
 const INTEGRATION = CITADEL_WARD_INTEGRATION_ACTION_APPROVAL_KIND;
@@ -72,17 +76,33 @@ describe("citadel ward approval contract", () => {
     expect(readCitadelWardApprovalPayload(CITADEL_WARD_A2A_PUSH_APPROVAL_KIND, sealed)).toBeUndefined();
   });
 
-  it("the vault fails closed without a key or when key resolution throws", async () => {
-    const vault = createCitadelWardRequestVault(async () => KEY);
+  it("the vault fails closed without a key or when the key cannot be used", async () => {
+    const vault = createCitadelWardRequestVault(fixedSealingKeys(KEY));
     const sealed = (await vault.seal(INTEGRATION, SECRET_INPUT)) as CitadelWardSealedApprovalPayload;
     expect(await vault.open(INTEGRATION, sealed)).toEqual(SECRET_INPUT.request);
-    const keyless = createCitadelWardRequestVault(async () => undefined);
+    const keyless = createCitadelWardRequestVault(fixedSealingKeys(undefined));
     expect(await keyless.seal(INTEGRATION, SECRET_INPUT)).toBeUndefined();
     expect(await keyless.open(INTEGRATION, sealed)).toBeUndefined();
-    const throwing = createCitadelWardRequestVault(() => {
-      throw new Error("keychain unavailable");
+    const failing = (problem: "missing" | "unreadable") => {
+      const fail = async () => {
+        throw new ProtectedKeyError("saved_requests", problem, "entry");
+      };
+      return createCitadelWardRequestVault({ forProtecting: fail, forOpening: fail, inspect: fail });
+    };
+    await expect(failing("missing").open(INTEGRATION, sealed)).rejects.toBeInstanceOf(ProtectedKeyError);
+    await expect(failing("unreadable").open(INTEGRATION, sealed)).rejects.toBeInstanceOf(
+      CitadelWardRequestVaultUnavailableError,
+    );
+    const replaced = createCitadelWardRequestVault(fixedSealingKeys(randomBytes(32)));
+    await expect(replaced.open(INTEGRATION, sealed)).rejects.toMatchObject({ problem: "changed" });
+
+    expect(await sealCitadelWardRequest(vault, INTEGRATION, SECRET_INPUT)).toHaveProperty("payload");
+    expect(await sealCitadelWardRequest(failing("missing"), INTEGRATION, SECRET_INPUT)).toEqual({
+      problem: expect.stringMatching(/key for saved action requests is missing/u),
     });
-    expect(await throwing.seal(INTEGRATION, SECRET_INPUT)).toBeUndefined();
+    expect(await sealCitadelWardRequest(undefined, INTEGRATION, SECRET_INPUT)).toEqual({
+      problem: expect.stringMatching(/could not be sealed/u),
+    });
   });
 
   it("replay key is namespaced by approval id", () => {

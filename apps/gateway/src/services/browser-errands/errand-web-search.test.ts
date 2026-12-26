@@ -37,6 +37,20 @@ describe("errand web search", () => {
     expect(invokeTool.mock.calls[0]![0]).not.toHaveProperty("turnId");
   });
 
+  it("keeps weak results in the engine's order and passes on what the search said about them", async () => {
+    const results = [
+      { title: "Popular today", url: "https://portal.example/news", snippet: "" },
+      { title: "Free games", url: "https://portal.example/games", snippet: "" },
+    ];
+    const message = "None of these results clearly matches the search words.";
+    const search = createErrandWebSearch(async () => executed({ engine: "bing", results, message }));
+
+    await expect(
+      search({ query: "brass desk lamp", sessionId: "s", signal: new AbortController().signal }),
+    ).resolves.toEqual({ engine: "bing", results, note: message });
+    expect(readErrandSearchResults({ results: [], message })).toEqual({ results: [] });
+  });
+
   it("reports a blocked or approval-held search as a failure", async () => {
     const blocked = createErrandWebSearch(async () => ({
       outcome: "blocked",

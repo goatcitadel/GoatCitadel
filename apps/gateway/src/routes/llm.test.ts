@@ -1004,7 +1004,7 @@ describe("llm routes", () => {
   });
 
   it("exposes OpenAI Codex OAuth status, start, poll, and disconnect routes", async () => {
-    const getOpenAICodexOAuthStatus = vi.fn(() => ({
+    const getOpenAICodexOAuthStatus = vi.fn(async () => ({
       providerId: "openai-codex",
       available: true,
       connected: false,

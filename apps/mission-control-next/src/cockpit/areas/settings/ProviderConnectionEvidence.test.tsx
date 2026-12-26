@@ -103,6 +103,22 @@ describe("cockpit provider connection details", () => {
     );
   });
 
+  it("says that the ChatGPT login could not be read instead of calling it not connected", async () => {
+    api.fetchOpenAICodexOAuthStatus.mockResolvedValue({
+      providerId: "openai-codex",
+      available: false,
+      connected: false,
+    });
+    await render({ provider: { ...provider, providerId: "openai-codex", label: "OpenAI Codex" } });
+    await open();
+    expect(container.textContent).toContain("Credential: ChatGPT login could not be read");
+    expect(container.textContent).not.toContain("not connected");
+    expect(container.textContent).toContain(
+      "The readiness checklist needs the credential status, which could not be read.",
+    );
+    expect(container.querySelector('[aria-label="OpenAI Codex readiness checklist"]')).toBeNull();
+  });
+
   it("uses the ChatGPT login status for OpenAI Codex instead of a key", async () => {
     await render({ provider: { ...provider, providerId: "openai-codex", label: "OpenAI Codex" } });
     await open();

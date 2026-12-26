@@ -62,6 +62,7 @@ import {
   CITADEL_WARD_A2A_OUTBOUND_APPROVAL_KIND,
   type CitadelWardApprovalRef,
   type CitadelWardRequestVault,
+  sealCitadelWardRequest,
 } from "./citadel-ward-approval.js";
 import { DRY_RUN_APPROVAL_TTL_MS } from "./integration-dry-run-gate.js";
 import { readBoundedResponseJson } from "./bounded-response-reader.js";
@@ -648,21 +649,21 @@ export class A2ARouteService {
         warning: `A Citadel Ward requires approval for ${wardAction} (citadel ${citadelId}), but no approval loop is available on this host, so the call is blocked.`,
       };
     }
-    const payload = await citadelWardRequests?.seal(CITADEL_WARD_A2A_OUTBOUND_APPROVAL_KIND, {
+    const sealed = await sealCitadelWardRequest(citadelWardRequests, CITADEL_WARD_A2A_OUTBOUND_APPROVAL_KIND, {
       wardAction,
       citadelId,
       request: { outbound: input, actorId },
     });
-    if (!payload) {
+    if ("problem" in sealed) {
       return {
-        warning: `A Citadel Ward requires approval for ${wardAction} (citadel ${citadelId}), but the request could not be sealed for the approval record, so the approval loop is unavailable and the call is blocked.`,
+        warning: `A Citadel Ward requires approval for ${wardAction} (citadel ${citadelId}), but no approval could be opened, so the call is blocked. ${sealed.problem}`,
       };
     }
     try {
       const approval = await createApproval({
         kind: CITADEL_WARD_A2A_OUTBOUND_APPROVAL_KIND,
         riskLevel: "caution",
-        payload: { ...payload },
+        payload: { ...sealed.payload },
         preview: {
           title: `A2A ${input.method} to ${input.peerId} — Citadel Ward approval`,
           route: wardAction,

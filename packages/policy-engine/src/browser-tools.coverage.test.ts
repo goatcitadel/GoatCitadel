@@ -133,6 +133,7 @@ function createPlaywrightStub() {
     },
     grantPermissions: async () => undefined,
     newPage: async () => page,
+    route: async () => undefined,
     storageState: async () => ({
       cookies: cookies.map((cookie) => ({ ...cookie })),
       origins: Object.entries(localStorageByOrigin).map(([origin, entries]) => ({
@@ -803,7 +804,7 @@ describe("browser tools coverage sweep", () => {
           return [
             {
               href: "https://www.bing.com/ck/a?!&u=a1aHR0cHM6Ly93d3cuYmJjLmNvbS9uZXdzL2xpdmUvY2pkOXk0azU1ODN0",
-              title: "BBC result",
+              title: "Kristi Noem: latest updates",
               snippet: "BBC snippet",
             },
           ];
@@ -819,7 +820,7 @@ describe("browser tools coverage sweep", () => {
     expect(response.fallbackUsed).toBe(false);
     expect(response.results).toEqual([
       {
-        title: "BBC result",
+        title: "Kristi Noem: latest updates",
         url: "https://www.bbc.com/news/live/cjd9y4k5583t",
         snippet: "BBC snippet",
       },
@@ -1517,7 +1518,7 @@ describe("browser tools coverage sweep", () => {
     expect(String(result.text)).toContain("Selector text");
   });
 
-  it("normalizes empty Firecrawl search payloads as empty result sets", async () => {
+  it("normalizes empty Firecrawl search payloads as empty result sets when there is no backup search", async () => {
     const config = createConfig(tempRoot);
     globalThis.fetch = vi.fn(
       async () =>
@@ -1529,7 +1530,12 @@ describe("browser tools coverage sweep", () => {
 
     const result = await executeBrowserTool(
       "browser.search",
-      { query: "coverage", backend: "firecrawl", firecrawlBaseUrl: "http://127.0.0.1:3002" },
+      {
+        query: "coverage",
+        backend: "firecrawl",
+        firecrawlBaseUrl: "http://127.0.0.1:3002",
+        firecrawlFallbackToNative: false,
+      },
       config,
     );
 

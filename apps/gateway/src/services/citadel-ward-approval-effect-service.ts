@@ -27,6 +27,7 @@ import {
 import { buildIntegrationWardAction, resolveWardEffectForExternalAction } from "./citadel-ward-gate.js";
 import type { CommunicationsApprovalEffectSettlement } from "./communications-approval-effect-service.js";
 import { getIntegrationOperatorActions } from "./integration-action-registry.js";
+import { ProtectedKeyError } from "./protected-key-error.js";
 import { invokeIntegrationConnectionAction, type IntegrationActionHost } from "./integration-action-service.js";
 
 /**
@@ -150,8 +151,8 @@ export class CitadelWardApprovalEffectService {
 
   /**
    * The plaintext push request, or the opened sealed request. An envelope that does not open
-   * (no vault, a missing or rotated key, a tampered envelope) is terminal: nothing is executed.
-   * A key store that throws raises `CitadelWardRequestVaultUnavailableError`, which is not a
+   * (no vault, a missing or replaced key, a tampered envelope) is terminal: nothing is executed.
+   * A key store that cannot be read raises `CitadelWardRequestVaultUnavailableError`, which is not a
    * refusal, so the effect defers and retries.
    */
   private async openRequest(
@@ -161,7 +162,13 @@ export class CitadelWardApprovalEffectService {
     if ("request" in payload) {
       return payload.request;
     }
-    const opened = await this.deps.requestVault()?.open(approval.kind, payload);
+    let opened: Record<string, unknown> | undefined;
+    try {
+      opened = await this.deps.requestVault()?.open(approval.kind, payload);
+    } catch (error) {
+      if (!(error instanceof ProtectedKeyError)) throw error;
+      throw new CitadelWardApprovalEffectError("invalid_payload", `Nothing was executed. ${error.message}`);
+    }
     if (!opened) {
       throw new CitadelWardApprovalEffectError(
         "invalid_payload",

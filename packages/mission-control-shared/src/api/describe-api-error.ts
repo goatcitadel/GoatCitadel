@@ -23,11 +23,8 @@ const DEFAULT_FALLBACK = "Something went wrong. Try again.";
 export function describeEvidenceReceiptError(error: unknown): string {
   if (isApiRequestError(error) && error.status === 503) {
     const message = readBodyMessage(error.body);
-    // These public Gateway messages distinguish missing signing custody from other 503s.
-    if (
-      message?.startsWith("OS keychain is unavailable, so the Evidence Receipt signing key") ||
-      message?.startsWith("Evidence Receipt signing has no key store on this host yet")
-    ) {
+    // This public Gateway message distinguishes missing signing custody from other 503s.
+    if (message?.startsWith("OS keychain is unavailable, so the Evidence Receipt signing key")) {
       return "This host cannot build a signed receipt because its OS keychain is unavailable. Existing receipts can still be verified offline.";
     }
   }
@@ -46,6 +43,10 @@ export function describeApiError(error: unknown, fallback = DEFAULT_FALLBACK): A
     }
     if (readBodyCode(error.body) === "SECRET_STORE_UNAVAILABLE") {
       return { summary: secretStoreSummary(error.body), technical, retryable: false };
+    }
+    const bodyMessage = readBodyMessage(error.body);
+    if (bodyMessage && readBodyCode(error.body) === "PROTECTED_KEY_UNUSABLE") {
+      return { summary: bodyMessage, technical };
     }
     if (error.status === 401) {
       return { summary: summaryForStatus(401, undefined), technical, category: "authentication", retryable: false };
@@ -70,7 +71,7 @@ export function describeApiError(error: unknown, fallback = DEFAULT_FALLBACK): A
       };
     }
     return {
-      summary: summaryForStatus(error.status, readBodyMessage(error.body)),
+      summary: summaryForStatus(error.status, bodyMessage),
       technical,
       ...(error.status === 409 ? { category: "conflict" as const, retryable: true } : {}),
       ...(error.status !== undefined && error.status >= 500 ? { category: "transient" as const, retryable: true } : {}),
