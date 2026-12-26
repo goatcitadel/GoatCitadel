@@ -59,7 +59,7 @@ export function useComparison(workspaceId: string, packId: string, comparisonId:
     gone,
     error,
     reading: isFetching,
-    read: () => void refetch(),
+    read: refetch,
     /** False once this page is closed, or someone else signed in. */
     current: access.current,
     /** Shows what a request answered. A read that began before it would bring back what was there earlier. */

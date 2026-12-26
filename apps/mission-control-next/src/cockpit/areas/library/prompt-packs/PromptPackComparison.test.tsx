@@ -374,6 +374,22 @@ describe("while the answers come in", () => {
     await vi.waitFor(() => expect(heading()).toBe("Which answer is better?"), { timeout: 8_000 });
   }, 15_000);
 
+  it("says when it can't check for more, keeps what is here, and checks again when asked", async () => {
+    const run = withoutAnswers(comparison({ status: "running" }), "t0:cB", "t1:cB", "t3:cB");
+    comparisons.fetchModelComparison.mockResolvedValueOnce(run).mockRejectedValue(new Error("The app is restarting."));
+    await open(COMPARISON);
+    await vi.waitFor(() => expect(heading()).toBe("Getting the answers"));
+    const alert = () => container.querySelector('[role="alert"]')?.textContent;
+    await vi.waitFor(() => expect(alert()).toContain("What you see here may be out of date."), { timeout: 8_000 });
+    expect(alert()).toContain("The app is restarting.");
+    expect(text()).toContain("3 of 6 answers in.");
+
+    comparisons.fetchModelComparison.mockResolvedValue(comparison());
+    await press("Check again");
+    await vi.waitFor(() => expect(heading()).toBe("Which answer is better?"));
+    expect(alert()).toBeUndefined();
+  }, 15_000);
+
   it("keeps the prompt you are on when more answers come in", async () => {
     comparisons.fetchModelComparison
       .mockResolvedValueOnce(withoutAnswers(comparison({ status: "running" }), "t0:cB"))

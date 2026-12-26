@@ -113,6 +113,13 @@ describe("the result", () => {
     expect(winner).toBeUndefined();
   });
 
+  it("counts what an answer cost even when its prompt can't be judged", () => {
+    const judgments = [judgment("t0", "cA"), judgment("t3", "cA")];
+    const [first] = scoreComparison(withoutAnswers(comparison({ status: "failed", judgments }), "t1:cB")).models;
+    expect(first).toMatchObject({ best: 2, candidate: { candidateId: "cA" } });
+    expect(first?.costUsd).toBeCloseTo(0.06);
+  });
+
   it("does not add up a cost when one of the answers has none", () => {
     const run = comparison();
     const results = run.results.map((item) => (item.resultId === "t1:cA" ? { ...item, costUsd: undefined } : item));
