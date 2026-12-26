@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CronJobRecord, CronReviewItem, DurableRunStatus } from "@goatcitadel/contracts";
-import { Storage } from "@goatcitadel/storage";
+import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { createCronRoutePort } from "../cron-route-service.js";
 import { buildCronChatAdmissionIdentity } from "../scheduled-chat-authority.js";
 import { CronAutomationService, type CronAutomationServiceDeps } from "./cron-automation-service.js";
@@ -21,6 +21,10 @@ beforeAll(() => {
     auditDir: path.join(root, "audit"),
   });
 }, 120_000);
+// All tests share one storage: trouble that one of them makes must not reach the next.
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 afterAll(() => {
   storage.close();
   fs.rmSync(root, { recursive: true, force: true });
@@ -30,7 +34,7 @@ afterAll(() => {
 function startGateway(handlers: Partial<CronAutomationServiceDeps["runHandlers"]> = {}, reviewQueue = true) {
   const publishRealtime = vi.fn(async () => undefined);
   const service = new CronAutomationService({
-    storage: storage as unknown as CronAutomationServiceDeps["storage"],
+    storage: createSqliteAsyncStorage(storage),
     specOwner: createTestCronSpecOwner(storage.cronJobs),
     publishRealtime,
     requireFeatureEnabled: async () => {},
@@ -107,6 +111,25 @@ async function failedSchedule(extra: Partial<CronJobRecord> = {}) {
   const gateway = startGateway({ task });
   await expect(gateway.service.runCronJobNow(jobId)).rejects.toThrow("The inbox was unavailable.");
   return { ...gateway, jobId, task, item: await gateway.theItemOf(jobId) };
+}
+
+/** Failed runs that never reached the queue. */
+async function failuresNobodySaw(count: number) {
+  const jobId = seedSchedule("task");
+  const { service } = startGateway(
+    {
+      task: async () => {
+        throw new Error("No inbox.");
+      },
+    },
+    false,
+  );
+  for (let run = 0; run < count; run += 1) {
+    await expect(service.runCronJobNow(jobId, { force: true })).rejects.toThrow("No inbox.");
+  }
+  const runs = storage.cronRuns.listByJob(jobId);
+  expect(runs.map((run) => run.status)).toEqual(Array.from({ length: count }, () => "failed"));
+  return { jobId, runs };
 }
 
 /** Starts a run and abandons it halfway, as a stopped process does. Answers the run's id. */
@@ -327,10 +350,63 @@ describe("retrying a review item", () => {
     const refused = vi.spyOn(storage.cronRuns, "beginAdmission").mockImplementationOnce(() => {
       throw new Error("The Gateway is shutting down.");
     });
-    await expect(service.reviews.retry(item.itemId)).rejects.toThrow("The Gateway is shutting down.");
+    const refusal: unknown = await service.reviews.retry(item.itemId).catch((error: unknown) => error);
     refused.mockRestore();
+    expect(refusal).toMatchObject({ message: "The Gateway is shutting down." });
+    // Nothing ran, so the same request may be sent again.
+    expect(refusal).not.toHaveProperty("mutationCommitted");
     expect(await theItemOf(jobId)).toEqual(item);
     await expect(service.reviews.retry("missing")).rejects.toThrow("Cron review item not found: missing");
+  });
+
+  it("puts the item back when the schedule can't be taken off hold", async () => {
+    const jobId = seedSchedule("task");
+    await cutOffRun(jobId, (service) => service.runCronJobNow(jobId));
+    const { service, theItemOf } = startGateway();
+    await service.recoverPendingAgentTurnCronRuns();
+    const item = await theItemOf(jobId);
+    const stuck = vi.spyOn(storage.cronRuns, "recordReconciliation").mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    await expect(service.reviews.retry(item.itemId)).rejects.toThrow("database is locked");
+    stuck.mockRestore();
+    expect(await theItemOf(jobId)).toEqual(item);
+  });
+
+  it.each(["cronRuns", "cronReviews"] as const)(
+    "says that the schedule did run when what came of it can't be read (%s)",
+    async (repository) => {
+      const { service, theItemOf, jobId, task, item } = await failedSchedule();
+      const run = service.runCronJobNow.bind(service);
+      vi.spyOn(service, "runCronJobNow").mockImplementationOnce(async (...input) => {
+        const result = await run(...input);
+        vi.spyOn(storage[repository], "get").mockImplementationOnce(() => {
+          throw new Error("database is locked");
+        });
+        return result;
+      });
+      await expect(service.reviews.retry(item.itemId)).rejects.toMatchObject({
+        httpStatus: 503,
+        mutationCommitted: true,
+        details: { mutationCommitted: true },
+        message: "The retry was started, but its result couldn't be read. Check this item before you retry it again.",
+      });
+      expect(await theItemOf(jobId)).toMatchObject({ status: "resolved", lastRetry: { outcome: "completed" } });
+      expect(task).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("does what was asked when nobody can be told about it", async () => {
+    const { service, publishRealtime, item } = await failedSchedule();
+    const other = await failedSchedule();
+    for (const gateway of [{ publishRealtime }, other]) {
+      gateway.publishRealtime.mockImplementation(async (...event: unknown[]) => {
+        if ((event[2] as { type: string }).type.startsWith("cron_review_item_")) throw new Error("No listeners.");
+        return undefined;
+      });
+    }
+    expect((await service.reviews.retry(item.itemId)).status).toBe("resolved");
+    expect((await other.service.reviews.dismiss(other.item.itemId)).status).toBe("ignored");
   });
 
   it("says that the schedule's Citadel is gone, not that the person lacks permission", async () => {
@@ -476,6 +552,34 @@ describe("a Gateway that stops during a retry", () => {
     expect(storage.cronRuns.get(heldRunId)).toMatchObject({ status: "failed", reconciledBy: OWNER });
   });
 
+  it("follows a run to its end that another Gateway had given up on before it began", async () => {
+    const { service, theItemOf, jobId, item } = await failedSchedule();
+    const other = startGateway();
+    const begin = storage.cronRuns.beginAdmission.bind(storage.cronRuns);
+    const states: string[] = [];
+    const admission = vi.spyOn(storage.cronRuns, "beginAdmission").mockImplementationOnce((async (
+      ...input: Parameters<typeof begin>
+    ) => {
+      // The first Gateway's storage is busy with this very call.
+      await other.service.reviews.catchUp();
+      const { status, lastRetry } = await other.theItemOf(jobId);
+      states.push(`${status} ${lastRetry?.outcome}`);
+      return begin(...input);
+    }) as never);
+    const retried = await service.reviews.retry(item.itemId, OWNER);
+    admission.mockRestore();
+
+    expect(states).toEqual(["open not_started"]);
+    expect(retried).toMatchObject({
+      status: "resolved",
+      runId: retried.lastRetry?.runId,
+      lastRetry: { previousRunId: item.runId, startedBy: OWNER, outcome: "completed" },
+    });
+    expect(retried.runId).not.toBe(item.runId);
+    expect(await theItemOf(jobId)).toEqual(retried);
+    expect(await service.reviews.getRunDiff(retried.runId)).toMatchObject({ previousRunId: item.runId });
+  });
+
   it("settles an item whose run ended just before the process did", async () => {
     const { service, theItemOf, jobId, item } = await failedSchedule();
     const lost = vi.spyOn(storage.cronReviews, "listUnsettled").mockImplementationOnce(() => {
@@ -572,6 +676,61 @@ describe("what runs leave in the queue", () => {
     expect(latest.runId).not.toBe(item.runId);
   });
 
+  it("keeps one item when two of a schedule's runs fail at once", async () => {
+    const { jobId, runs } = await failuresNobodySaw(2);
+    const { service, theItemOf } = startGateway();
+    await Promise.all(runs.map((run) => service.reviews.runEnded(run)));
+    expect((await theItemOf(jobId)).summary).toMatchObject({ trigger: "run_failed", message: "No inbox." });
+  });
+
+  it("adds a failure it couldn't save, as soon as it can", async () => {
+    const jobId = seedSchedule("task");
+    const { service, itemsOf, theItemOf } = startGateway({
+      task: async () => {
+        throw new Error("No inbox.");
+      },
+    });
+    const locked = vi.spyOn(storage.cronReviews, "listUnsettled").mockImplementation(() => {
+      throw new Error("database is locked");
+    });
+    await expect(service.runCronJobNow(jobId)).rejects.toThrow("No inbox.");
+    await service.runDueTaskCronJobs();
+    locked.mockRestore();
+    expect(await itemsOf(jobId)).toEqual([]);
+
+    await service.runDueTaskCronJobs();
+    const added = await theItemOf(jobId);
+    expect(added).toMatchObject({ status: "open", runId: storage.cronJobs.get(jobId)!.lastRunId });
+    await service.runDueTaskCronJobs();
+    expect(await theItemOf(jobId)).toEqual(added);
+  });
+
+  it("adds a failure after a restart when the process stopped before it was saved, and only once", async () => {
+    const { jobId, runs } = await failuresNobodySaw(1);
+    const paused = await failuresNobodySaw(1);
+    storage.cronJobs.updateSpecWithRevision(paused.jobId, { enabled: false }, 1);
+    const restart = async () => {
+      const gateway = startGateway();
+      await gateway.service.recoverPendingAgentTurnCronRuns();
+      return gateway;
+    };
+    const { theItemOf, itemsOf } = await restart();
+    const item = await theItemOf(jobId);
+    expect(item).toMatchObject({ status: "open", runId: runs[0]!.runId, summary: { message: "No inbox." } });
+    // Whoever pauses a schedule knows about it.
+    expect(await itemsOf(paused.jobId)).toEqual([]);
+
+    // Neither a person's answer nor a retry under way makes it a new failure.
+    const { service } = await restart();
+    await cutOffRun(jobId, (gateway) => gateway.reviews.retry(item.itemId));
+    await service.runDueTaskCronJobs();
+    expect(await theItemOf(jobId)).toMatchObject({ itemId: item.itemId, lastRetry: { previousRunId: item.runId } });
+    await service.recoverPendingAgentTurnCronRuns();
+    expect((await service.reviews.dismiss(item.itemId)).status).toBe("ignored");
+    await restart();
+    expect(await theItemOf(jobId)).toMatchObject({ itemId: item.itemId, status: "ignored" });
+  });
+
   it("announces a finding once it is saved, so a page that reads the queue then shows it", async () => {
     const jobId = seedSchedule("task");
     const { service, publishRealtime } = startGateway({
@@ -644,6 +803,73 @@ describe("what runs leave in the queue", () => {
     // A healthy check leaves no row of its own.
     await service.runCronJobNow(jobId);
     expect((await theItemOf(jobId)).itemId).toBe(item.itemId);
+  });
+
+  it("has the run's end decide about a retry, whatever its work reported before", async () => {
+    const jobId = seedSchedule("update_review");
+    const failures = [undefined, "The report couldn't be written.", undefined];
+    const seen: CronReviewItem[] = [];
+    const gateway: ReturnType<typeof startGateway> = startGateway({
+      updateReview: async () => {
+        const outdatedDependencyCount = failures.length;
+        await gateway.service.recordCronReviewItem({
+          jobId,
+          runId: "own-run-id",
+          severity: "medium",
+          status: "open",
+          summary: { trigger: "manual_run", outdatedDependencyCount },
+          diff: { type: "update_review_daily", changed: true },
+        });
+        seen.push(await theItemOf(jobId));
+        const failure = failures.shift();
+        if (failure) throw new Error(failure);
+      },
+    });
+    const { service, theItemOf } = gateway;
+    await service.runCronJobNow(jobId);
+    const { itemId } = await theItemOf(jobId);
+
+    // It found something and then failed: both are kept, on the item that was retried.
+    expect(await service.reviews.retry(itemId)).toMatchObject({
+      itemId,
+      status: "open",
+      summary: { outdatedDependencyCount: 2 },
+      lastRetry: { outcome: "failed", message: "The report couldn't be written." },
+    });
+    expect(await service.reviews.retry(itemId)).toMatchObject({
+      itemId,
+      status: "open",
+      summary: { outdatedDependencyCount: 1 },
+      lastRetry: { outcome: "flagged" },
+    });
+    // While a run goes on, its item says so, and not how it ended.
+    expect(seen.map((item) => [item.status, item.lastRetry?.outcome])).toEqual([
+      ["open", undefined],
+      ["retrying", undefined],
+      ["retrying", undefined],
+    ]);
+  });
+
+  it("lists the failure of a run as well when that run had reported something else", async () => {
+    const jobId = seedSchedule("update_review");
+    const gateway: ReturnType<typeof startGateway> = startGateway({
+      updateReview: async () => {
+        await gateway.service.recordCronReviewItem({
+          jobId,
+          runId: "own-run-id",
+          severity: "medium",
+          status: "open",
+          summary: { trigger: "manual_run", outdatedDependencyCount: 3 },
+          diff: { type: "update_review_daily", changed: true },
+        });
+        throw new Error("The report couldn't be written.");
+      },
+    });
+    const { service, itemsOf } = gateway;
+    await expect(service.runCronJobNow(jobId)).rejects.toThrow("The report couldn't be written.");
+    const items = await itemsOf(jobId);
+    expect(items.map((item) => item.diff?.type).sort()).toEqual(["run_failed", "update_review_daily"]);
+    expect(new Set(items.map((item) => item.runId)).size).toBe(1);
   });
 
   it("follows the update review, which reports under a run id of its own", async () => {

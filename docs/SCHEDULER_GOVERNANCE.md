@@ -69,9 +69,15 @@ open item is added when:
   or update review found something.
 
 A schedule that keeps failing refreshes its open item of that kind instead of adding one
-per run. A cancelled run adds nothing. Every other finished run adds a resolved row, except
-clean watchdog and update review runs; the page keeps those and dismissed items under
-"Finished and dismissed".
+per run, also when two runs end at the same moment. A run that reported something and then
+failed leaves both items. A cancelled run adds nothing. Every other finished run adds a
+resolved row, except clean watchdog and update review runs; the page keeps those and
+dismissed items under "Finished and dismissed".
+
+If an item can't be saved when a run ends, the run's own end stays saved, and the next check
+adds the item. The same check covers a last run from before GoatCitadel was started or
+updated. It looks only at schedules that are switched on, so a paused schedule's failure
+shows once the schedule is resumed.
 
 **Retry** runs the schedule again at once through the same path as **Run now**, with the
 same policy, approvals and evidence. It skips only the wait after a failure. The item says
@@ -80,14 +86,20 @@ same policy, approvals and evidence. It skips only the wait after a failure. The
 - only a completed run resolves the item. A failed, cancelled, skipped or partly finished
   run leaves it open and says so, and so does a run that found something new;
 - a run that waits for an approval keeps the item waiting, with a link to the run;
+- only that run's own saved end settles the retry. Something the run reports on the way is
+  kept with the item until then. When another Gateway on the same database looks before the
+  run is saved and calls the retry off, the run's end still corrects the item;
 - an item has one retry at a time. A second one is refused with a `409`, and so is a retry
   of a schedule that was deleted, is paused, has ended, is already running, runs only once,
   waits for an event, or belongs to a Citadel, workspace or Chat that is no longer active;
 - after a restart, GoatCitadel settles a retry from its run's saved end, and opens the item
-  again when that run never started.
+  again when that run never started;
+- when the run was started but its result can't be read, the answer is an error that says so,
+  and sending the same request again with its key never starts a second run.
 
 A retry starts the work over. For a run whose end is unknown, anything it already did can
-happen twice, so check first and dismiss the item when the work was done.
+happen twice, so the page asks before it runs one again. Check first, and dismiss the item
+when the work was done. The terminal UI asks before every retry, and the API runs one at once.
 
 **Dismiss** closes an item you dealt with another way. It records who dismissed it and when,
 takes a schedule off hold, and deletes nothing.

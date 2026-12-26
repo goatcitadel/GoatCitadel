@@ -59,7 +59,9 @@ const button = (name: string) => {
   return found;
 };
 const field = <T extends HTMLElement = HTMLInputElement>(label: string): T => {
-  const found = [...container.querySelectorAll("label")].find((item) => item.textContent?.replace("*", "") === label);
+  const found = [...container.querySelectorAll("label")].find(
+    (item) => item.textContent?.replaceAll("*", "") === label,
+  );
   const control = found && document.getElementById(found.htmlFor);
   if (!control) throw new Error(`Missing the field ${label}`);
   return control as T;
@@ -169,6 +171,29 @@ it("brings the answer into view, since it appears below the buttons, and marks a
   const answer = [...container.querySelectorAll('[role="status"]')].find((item) => item.textContent === missing);
   expect(answer?.classList.contains("text-status-failed")).toBe(true);
   expect(button("Turn on Observer").disabled).toBe(false);
+});
+
+it.each([
+  ["the key store didn't take the secret, which comes before the save", 503, "SECRET_STORE_UNAVAILABLE", false],
+  ["the Gateway failed, maybe after the save", 500, undefined, true],
+])("knows what is left in doubt when %s", async (_case, status, code, inDoubt) => {
+  await open();
+  api.updateWorkspaceHook.mockRejectedValueOnce(
+    new ApiRequestError("API error", {
+      kind: "http",
+      method: "PATCH",
+      path: "/api/v1/workspaces/fixture/hooks/hook",
+      status,
+      body: { error: "Not saved.", code },
+    }),
+  );
+  await press("Edit Observer");
+  await type("New signing secret", "rotated-secret");
+  await press("Review changes");
+  await press("Save changes");
+
+  expect(container.textContent?.includes("The hook action outcome is uncertain.")).toBe(inDoubt);
+  expect(button("Review changes").disabled).toBe(inDoubt);
 });
 
 it("offers a plugin's hook only the switch, and says why with a link to the plugin", async () => {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { DatabaseClient } from "./db.js";
 import type {
   HookActionConfig,
@@ -10,7 +11,7 @@ import type {
   HookTrigger,
   HookUpdateInput,
 } from "@goatcitadel/contracts";
-import { ValidationError, deriveHookPhase } from "@goatcitadel/contracts";
+import { ConflictError, ValidationError, deriveHookPhase } from "@goatcitadel/contracts";
 import { safeJsonParse } from "./safe-json.js";
 
 interface HookRow {
@@ -91,15 +92,16 @@ export class WorkspaceHookRepository {
     this.updateStmt = db.prepare(`
       UPDATE workspace_hooks
       SET
-        label = @label,
-        enabled = @enabled,
-        priority = @priority,
-        timeout_ms = @timeoutMs,
-        fail_policy = @failPolicy,
-        action_json = @actionJson,
+        label = COALESCE(@label, label),
+        enabled = COALESCE(@enabled, enabled),
+        priority = COALESCE(@priority, priority),
+        timeout_ms = COALESCE(@timeoutMs, timeout_ms),
+        fail_policy = COALESCE(@failPolicy, fail_policy),
+        action_json = CASE WHEN @writeAction = 1 THEN @actionJson ELSE action_json END,
         updated_at = @updatedAt
       WHERE workspace_id = @workspaceId
         AND hook_id = @hookId
+        AND (@writeAction = 0 OR action_json = @readActionJson)
     `);
     this.deleteStmt = db.prepare(`
       DELETE FROM workspace_hooks
@@ -130,11 +132,15 @@ export class WorkspaceHookRepository {
   }
 
   public get(workspaceId: string, hookId: string): HookRecord {
+    return mapHookRow(this.requireRow(workspaceId, hookId));
+  }
+
+  private requireRow(workspaceId: string, hookId: string): HookRow {
     const row = toHookRow(this.getStmt.get({ workspaceId, hookId }));
     if (!row) {
       throw new ValidationError({ message: `Unknown hook ${hookId}` });
     }
-    return mapHookRow(row);
+    return row;
   }
 
   public create(input: HookCreateInput, now = new Date().toISOString()): HookRecord {
@@ -156,24 +162,35 @@ export class WorkspaceHookRepository {
     return this.get(input.workspaceId, hookId);
   }
 
+  /**
+   * Writes only what `input` gives, so two edits of different things at once both count. `readAction` is the saved action
+   * that a new one is based on, because it takes over the saved address or secret. When the hook has another one by now,
+   * nothing is saved: the old secret would come back with the new action.
+   */
   public update(
     workspaceId: string,
     hookId: string,
     input: HookUpdateInput,
     now = new Date().toISOString(),
+    readAction?: HookActionConfig,
   ): HookRecord {
-    const current = this.get(workspaceId, hookId);
-    this.updateStmt.run({
+    const row = this.requireRow(workspaceId, hookId);
+    const current = mapHookRow(row);
+    if (readAction && !isDeepStrictEqual(readAction, current.action)) throw hookChanged();
+    const { changes } = this.updateStmt.run({
       workspaceId,
       hookId,
-      label: input.label !== undefined ? normalizeLabel(input.label) : current.label,
-      enabled: input.enabled !== undefined ? (input.enabled ? 1 : 0) : current.enabled ? 1 : 0,
-      priority: input.priority !== undefined ? normalizePriority(input.priority) : current.priority,
-      timeoutMs: input.timeoutMs !== undefined ? normalizeTimeoutMs(input.timeoutMs) : current.timeoutMs,
-      failPolicy: input.failPolicy !== undefined ? normalizeFailPolicy(input.failPolicy) : current.failPolicy,
-      actionJson: serializeAction(input.action !== undefined ? input.action : current.action, input.dataScope ?? current.dataScope),
+      label: input.label === undefined ? null : normalizeLabel(input.label),
+      enabled: input.enabled === undefined ? null : input.enabled ? 1 : 0,
+      priority: input.priority === undefined ? null : normalizePriority(input.priority),
+      timeoutMs: input.timeoutMs === undefined ? null : normalizeTimeoutMs(input.timeoutMs),
+      failPolicy: input.failPolicy === undefined ? null : normalizeFailPolicy(input.failPolicy),
+      writeAction: input.action !== undefined || input.dataScope !== undefined ? 1 : 0,
+      actionJson: serializeAction(input.action ?? current.action, input.dataScope ?? current.dataScope),
+      readActionJson: row.action_json,
       updatedAt: now,
     });
+    if (changes === 0) throw hookChanged();
     return this.get(workspaceId, hookId);
   }
 
@@ -181,6 +198,12 @@ export class WorkspaceHookRepository {
     const result = this.deleteStmt.run({ workspaceId, hookId });
     return Number(result.changes ?? 0) > 0;
   }
+}
+
+function hookChanged(): ConflictError {
+  return new ConflictError({
+    message: "This hook changed while you were editing it, so nothing was saved. Check it, then save again.",
+  });
 }
 
 function mapHookRow(row: HookRow): HookRecord {
@@ -216,7 +239,12 @@ function parseHookConfiguration(raw: string): { action: HookActionConfig; dataSc
   if (action.type === "managed_package" && isRecord(action.managedPackage)) {
     const packageId = action.managedPackage.packageId;
     const manifestHash = action.managedPackage.manifestHash;
-    if (typeof packageId !== "string" || !packageId.trim() || typeof manifestHash !== "string" || !manifestHash.trim()) {
+    if (
+      typeof packageId !== "string" ||
+      !packageId.trim() ||
+      typeof manifestHash !== "string" ||
+      !manifestHash.trim()
+    ) {
       return undefined;
     }
     return { action: { type: "managed_package", managedPackage: { packageId, manifestHash } }, dataScope };
@@ -231,8 +259,12 @@ function parseHookConfiguration(raw: string): { action: HookActionConfig; dataSc
     typeof url !== "string" ||
     (secret !== undefined && typeof secret !== "string") ||
     (secretRef !== undefined && typeof secretRef !== "string")
-  ) return undefined;
-  return { action: { type: "webhook", webhook: { url, ...(secret ? { secret } : {}), ...(secretRef ? { secretRef } : {}) } }, dataScope };
+  )
+    return undefined;
+  return {
+    action: { type: "webhook", webhook: { url, ...(secret ? { secret } : {}), ...(secretRef ? { secretRef } : {}) } },
+    dataScope,
+  };
 }
 
 function normalizeLabel(value: string): string {
@@ -288,7 +320,10 @@ function normalizeAction(value: HookActionConfig): HookActionConfig {
 }
 
 function serializeAction(value: HookActionConfig, dataScope?: HookDataScope): string {
-  return JSON.stringify({ action: normalizeAction(value), dataScope: dataScope === "content" ? "content" : "metadata" });
+  return JSON.stringify({
+    action: normalizeAction(value),
+    dataScope: dataScope === "content" ? "content" : "metadata",
+  });
 }
 
 function clampLimit(value: number): number {
