@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act, useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ReviewRunRecord } from "@goatcitadel/contracts";
+import { setGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { createDraftStorageKey } from "@goatcitadel/threaded-surface-core";
 import { ProjectReviewPage } from "./ProjectReviewPage";
 import {
@@ -251,6 +252,23 @@ describe("handling a finding", () => {
     messageBox.dataset.session = "session-1";
     page.container().append(messageBox);
     await vi.waitFor(() => expect(document.activeElement).toBe(messageBox));
+  });
+
+  it("does nothing in the name of someone else who signs in while the conversation is opened", async () => {
+    onTestFinished(() => setGatewayCallerScope(""));
+    clientApi.createChatSession.mockImplementationOnce(async (input) => {
+      queueMicrotask(() => setGatewayCallerScope("someone-else"));
+      return { ...input, sessionId: "session-1" };
+    });
+    saveReview({ ...base, findings: [reviewFinding()] });
+    await open();
+    await page.sees("A refund can be sent twice");
+    await page.press("Fix it");
+    await vi.waitFor(() => expect(page.button("Fix it").disabled).toBe(false));
+
+    expect(Object.keys(window.localStorage).filter((key) => key.includes("chat.draft"))).toEqual([]);
+    expect(reviewApi.changeProjectReviewFinding).not.toHaveBeenCalled();
+    expect(window.location.pathname).toBe("/chat/projects/project-1/reviews/review-1");
   });
 
   it("goes on with the same conversation when the fix could not be noted the first time", async () => {

@@ -1,4 +1,5 @@
 import type { ReviewFindingRecord } from "@goatcitadel/contracts";
+import { getGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { gatewayLocalStorage } from "@goatcitadel/mission-control-shared/api/gateway-transport";
 import { restoreFocusAfterClose } from "../../../ui/focus-return";
 import { describePlace } from "./review-text";
@@ -22,16 +23,25 @@ export function describeFixRequest(finding: ReviewFindingRecord): string {
 
 export function fixConversationTitle({ title }: ReviewFindingRecord): string {
   const full = `Fix: ${title}`;
-  return full.length > MAX_TITLE_CHARS ? `${full.slice(0, MAX_TITLE_CHARS - 1)}…` : full;
+  if (full.length <= MAX_TITLE_CHARS) return full;
+  // The cut can fall inside a character that is stored as two.
+  return `${full.slice(0, MAX_TITLE_CHARS - 1).replace(/[\uD800-\uDBFF]$/u, "")}…`;
 }
 
 /**
- * Saves a text as what was typed but not sent yet in a conversation, so that Chat opens with it. Words that are already
- * saved there stay, and it returns false.
+ * Saves a text as what was typed but not sent yet in a conversation, so that Chat opens with it. Returns false when it
+ * saved nothing: words that are already there stay, and nothing is left for anyone but the `caller` who asked for it.
  */
-export async function putInMessageBox(workspaceId: string, sessionId: string, text: string): Promise<boolean> {
+export async function putInMessageBox(
+  workspaceId: string,
+  sessionId: string,
+  text: string,
+  caller = getGatewayCallerScope(),
+): Promise<boolean> {
   // Only Chat needs its core, so the project page doesn't load it before the person asks for a fix.
   const { createDraftStorageKey } = await import("@goatcitadel/threaded-surface-core");
+  // Chat keeps the text for whoever is signed in when it is saved, and that can be someone else by now.
+  if (getGatewayCallerScope() !== caller) return false;
   const key = createDraftStorageKey(workspaceId, sessionId);
   if (gatewayLocalStorage().getItem(key)?.trim()) return false;
   gatewayLocalStorage().setItem(key, text);

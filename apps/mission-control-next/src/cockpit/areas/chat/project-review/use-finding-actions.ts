@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { ReviewFindingAction, ReviewFindingRecord, ReviewRunRecord } from "@goatcitadel/contracts";
+import { getGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { createChatSession } from "@goatcitadel/mission-control-shared/api/client";
 import { changeProjectReviewFinding } from "@goatcitadel/mission-control-shared/api/project-code-reviews";
 import { useCockpitRoute } from "../../../app/use-cockpit-route";
@@ -43,9 +44,12 @@ export function useFindingActions(
   const { mutate, isPending, variables, error } = useMutation({
     mutationFn: async (step: FindingStep) => {
       if (step.kind !== "fix") return await save(step);
+      const caller = getGatewayCallerScope();
       const sessionId = (conversation.current ??= finding.fixSessionId ?? (await openConversation(project, finding)));
       const request = describeFixRequest(finding);
-      const saved = await putInMessageBox(project.workspaceId, sessionId, request);
+      const saved = await putInMessageBox(project.workspaceId, sessionId, request, caller);
+      // What follows would be done in the name of whoever has signed in since.
+      if (getGatewayCallerScope() !== caller) return;
       if (finding.status === "open") await save({ kind: "request-fix", sessionId });
       if (!current()) return;
       navigate(conversationHref(project, sessionId));
