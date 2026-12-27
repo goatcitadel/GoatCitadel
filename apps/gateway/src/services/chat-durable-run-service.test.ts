@@ -65,6 +65,19 @@ describe("chat-durable-run-service", () => {
     expect("selectionSource" in routing).toBe(expected !== undefined);
   });
 
+  it.each([false, true, undefined])("keeps the message's web access choice on its turn (%s)", async (fullWebAccess) => {
+    const create = vi.fn(async (_input: { fullWebAccess?: boolean }) => ({}) as ChatTurnTraceRecord);
+    const get = vi.fn(async () => {
+      throw new NotFoundError("missing");
+    });
+    await persistInitialChatTurnTrace(
+      { chatTurnTraces: { get, create } as never },
+      createPreparedTurn(),
+      createSendRequest({ fullWebAccess }),
+    );
+    expect(create.mock.calls[0]![0].fullWebAccess).toBe(fullWebAccess);
+  });
+
   it("reads terminal output only from the immutable prepared assistant message and preserves exact text", async () => {
     const prepared = createPreparedTurn();
     const trace = createTrace({ status: "completed", assistantMessageId: "assistant-1" });

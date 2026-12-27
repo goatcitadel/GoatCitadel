@@ -5,7 +5,7 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { UnsavedChangesDialog } from "../../ui/UnsavedChangesDialog";
-import { IntegrationConnectionEditor } from "./IntegrationConnectionEditor";
+import { IntegrationConnectionEditor, IntegrationNotice } from "./IntegrationConnectionEditor";
 import { IntegrationConnectionDetails } from "./IntegrationConnectionDetails";
 import { IntegrationCatalogEvidence } from "./IntegrationCatalogEvidence";
 import { IntegrationMeetSettings } from "./IntegrationMeetSettings";
@@ -37,7 +37,7 @@ export function IntegrationManagementSettings({
   /** Called once the request was acted on, or found to name nothing that can be added. */
   onCreateRequestHandled?: () => void;
 }) {
-  const s = useIntegrationSettings(workspaceId);
+  const s = useIntegrationSettings(workspaceId, { startEnabled: false });
   const available = Boolean(
     s.data && !s.data.issues.some((issue) => ["Integration catalog", "Integration connections"].includes(issue.label)),
   );
@@ -82,11 +82,7 @@ export function IntegrationManagementSettings({
           {issue.label}: {issue.message}
         </p>
       ))}
-      {s.notice ? (
-        <p role="status" className="break-words text-sm text-fg-secondary">
-          {s.notice.message}
-        </p>
-      ) : null}
+      <IntegrationNotice owner={s} />
       {[s.connectionMutation, s.createMutation]
         .filter((attempt) => attempt.phase === "uncertain")
         .map((attempt, index) => (

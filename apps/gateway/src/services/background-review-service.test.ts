@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { ChatCompletionRequest, ChatCompletionResponse } from "@goatcitadel/contracts";
+import { startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
+import { estimateAutomaticDispatchUsd } from "./automatic-background-budget.js";
 import {
   BackgroundReviewService,
   buildBackgroundReviewMemoryEvidenceFingerprints,
@@ -10,6 +12,8 @@ import {
 } from "./background-review-service.js";
 import { draftMarkdown } from "./learned-skill.test-support.js";
 import { fitLearningTurn } from "./learning-turn-text.js";
+import type { LlmDispatchGuardInput } from "./llm-dispatch-guard.js";
+import { resolveModelPricingLineage } from "./llm-pricing.js";
 
 function modelResponse(content: string): ChatCompletionResponse {
   return { choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }] };
@@ -79,6 +83,59 @@ describe("BackgroundReviewService evidence-only contract", () => {
     expect(priced?.reservedCostUsd).toBeGreaterThan(0);
     expect(priced?.pricingCatalogHash).toMatch(/^[a-f0-9]{64}$/u);
   });
+  it("reserves room to think on a Claude model that thinks without being asked", () => {
+    const reserved = (model: string) =>
+      estimateBackgroundReviewReservation({
+        stage: "memory",
+        userText: "",
+        assistantText: "",
+        providerId: "anthropic",
+        model,
+        dailyCostCeilingUsd: 1,
+      })!.reservedCostUsd;
+    // Both cost the same per token; Opus 5 may use 1,024 more in each of the four calls a review can take.
+    expect(reserved("claude-opus-5") - reserved("claude-opus-4-8")).toBeCloseTo((4 * 1_024 * 25) / 1_000_000, 7);
+  });
+  it.each(["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-6", "claude-opus-5", "claude-opus-4-8"])(
+    "checks the daily allowance for what the largest review's calls to %s hold",
+    async (model) => {
+      const route = { providerId: "anthropic", model };
+      const api = await startFakeAnthropicApi("{}");
+      try {
+        const service = new BackgroundReviewService({
+          createChatCompletion: (request, attribution) => api.llm.chatCompletions(request, attribution),
+          resolveModelRoute: async () => ({ ...route, apiStyle: "anthropic-messages" }),
+        });
+        const largest = "\u4e00".repeat(20_000);
+        await service.extractTurnMemoryFacts(largest, "");
+        await service.suggestTurnSkill(largest, "");
+        const held = api.requests.map((body) =>
+          estimateAutomaticDispatchUsd({
+            route: {
+              providerId: route.providerId,
+              modelId: model,
+              credential: { usagePool: "standard" },
+              pricing: resolveModelPricingLineage(route.providerId, model),
+            },
+            effectiveOutputTokenCap: body.max_tokens,
+            requestInputBytes: Buffer.byteLength(JSON.stringify(body)),
+          } as LlmDispatchGuardInput),
+        );
+        expect(held).toHaveLength(2);
+        const { allowanceUsd } = estimateBackgroundReviewReservation({
+          stage: "memory",
+          userText: "",
+          assistantText: "",
+          ...route,
+          dailyCostCeilingUsd: 1,
+        })!;
+        expect(allowanceUsd).toBeGreaterThanOrEqual(Math.max(...held));
+        expect(allowanceUsd).toBeLessThan(Math.max(...held) * 1.1);
+      } finally {
+        await api.close();
+      }
+    },
+  );
   it("skips_all_model_calls_when_no_learning_destination_is_ready", async () => {
     const createChatCompletion = vi.fn(async () => modelResponse(factsPayload([])));
     const service = new BackgroundReviewService({

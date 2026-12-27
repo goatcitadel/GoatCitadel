@@ -4,6 +4,8 @@ const SUBJECTS: Readonly<Record<string, string>> = {
   "memory.search": "Memory searches",
   "memory.read": "Memory reads",
   "docs.search": "Document searches",
+  "obsidian.search": "Obsidian note searches",
+  "obsidian.read": "Obsidian note reads",
   "fs.read": "File reads in trusted folders",
   "gmail.read": "Gmail reads with the same Google sign-in",
   "calendar.list": "Calendar reads with the same Google sign-in",

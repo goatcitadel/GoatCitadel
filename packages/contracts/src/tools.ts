@@ -32,6 +32,7 @@ const CAUTION_MUTATING_TOOL_NAMES = new Set([
   "artifacts.create",
   "documents.create",
   "presentations.create",
+  "obsidian.append",
 ]);
 
 export function isKnownMutatingToolName(toolName: string): boolean {

@@ -533,6 +533,19 @@ describe("buildCapabilityConnectors", () => {
     expect(item.description).toBe(catalogEntry("automation.gmail").description);
   });
 
+  it("lists Obsidian without a sign-in or a key, since its vault is a folder", () => {
+    const withVault = connection("productivity.obsidian", { config: { vaultPath: "/Notes" } });
+    const [entry, saved] = [{}, { connections: [withVault] }].map((overrides) =>
+      only(
+        buildCapabilityConnectors(input({ integrationCatalog: [catalogEntry("productivity.obsidian")], ...overrides })),
+      ),
+    );
+
+    expect(entry).toMatchObject({ name: "Obsidian", kind: "built_in", auth: "none", state: "available" });
+    expect(entry!.networkHosts).toEqual([]);
+    expect(saved).toMatchObject({ auth: "none", state: "connected", reason: "ready", chat: { available: true } });
+  });
+
   it("gives channels the channel kind and the messaging category", () => {
     const item = only(buildCapabilityConnectors(input({ integrationCatalog: [catalogEntry("channel.discord")] })));
 
@@ -1079,6 +1092,17 @@ describe("buildCapabilityConnectors", () => {
         reason: "ready",
         build: () =>
           input({ integrationCatalog: [catalogEntry("channel.slack")], connections: [connection("channel.slack")] }),
+      },
+      {
+        condition: "Obsidian connection without a vault folder",
+        expected: "needs_sign_in / not_connected",
+        state: "needs_sign_in",
+        reason: "not_connected",
+        build: () =>
+          input({
+            integrationCatalog: [catalogEntry("productivity.obsidian")],
+            connections: [connection("productivity.obsidian")],
+          }),
       },
       {
         condition: "Google connection that needs a new sign-in",

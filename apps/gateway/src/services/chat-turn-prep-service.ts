@@ -138,6 +138,11 @@ import {
 } from "./chat-turn-capability-profile-service.js";
 import type { ChatCompactionDimension } from "./chat-message-history-service.js";
 import {
+  resolveCompactionRecoveryOperator,
+  type ChatCompactionPendingRetry,
+  type ChatCompactionRecoveryOperator,
+} from "./chat-compaction-breaker-action-service.js";
+import {
   type ResolveChatRoutedContextSourcesInput,
   type ResolvedChatRoutedContextSources,
 } from "./chat-routed-context-service.js";
@@ -290,11 +295,9 @@ export interface ChatTurnPrepHost {
    * the actor from authenticated Gateway context and must never accept a
    * client-provided actor hash or force boolean.
    */
-  resolvePendingCompactionBreakerForceAction?(input: {
-    sessionId: string;
-    sealedDimensionHash: string;
-    actorId: string;
-  }): Promise<{ actionId: string; actorHash: string } | undefined>;
+  resolvePendingCompactionBreakerForceAction?(
+    input: ChatCompactionRecoveryOperator & { sessionId: string; sealedDimensionHash: string },
+  ): Promise<ChatCompactionPendingRetry | undefined>;
   createChatCompletion(
     request: ChatCompletionRequest,
     attribution?: ModelUsageAttributionContext,
@@ -1497,19 +1500,20 @@ export async function prepareAgentChatTurn(
     });
   }
 
-  const recoveryActorId = resolveCompactionRecoveryActor(input);
-  const pendingForceAction =
-    !options?.skipProviderPreparation && !systemHeartbeatPosture && recoveryActorId
+  const recoveryOperator = resolveCompactionRecoveryOperator(input.authActorSource, input.authActorId);
+  const pendingRetry =
+    !options?.skipProviderPreparation && !systemHeartbeatPosture && recoveryOperator
       ? await host.resolvePendingCompactionBreakerForceAction?.({
           sessionId,
           sealedDimensionHash: sealedCompactionDimension.dimensionHash,
-          actorId: recoveryActorId,
+          ...recoveryOperator,
         })
       : undefined;
-  if (pendingForceAction) {
+  if (pendingRetry) {
     compactionDimension = {
       ...sealedCompactionDimension,
-      forceAction: pendingForceAction,
+      operatorRetry: true,
+      ...(pendingRetry === "for_other_tools" ? {} : { forceAction: pendingRetry }),
     };
     // All capability, routed-context, and goal preflight work has completed.
     // This final canonical build is the only call allowed to atomically settle
@@ -1665,14 +1669,6 @@ async function prepCanonicalWrite<T>(
     await assertPrepTurnAdmission(host, admission);
     return result;
   });
-}
-
-function resolveCompactionRecoveryActor(input: ChatSendMessageRequest): string | undefined {
-  if (input.authActorSource !== "token" && input.authActorSource !== "basic" && input.authActorSource !== "loopback") {
-    return undefined;
-  }
-  const actorId = input.authActorId?.trim();
-  return actorId && actorId !== "auth:none" ? actorId : undefined;
 }
 
 function assertRoutedContextRouteDecisionMatchesFrozenRoute(

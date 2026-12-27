@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { fetchCostSummary } from "@goatcitadel/mission-control-shared/api/system";
 import {
@@ -9,6 +9,7 @@ import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { queryKeys } from "../../data/query-keys";
+import { uncheckedModelCallsKey } from "../../data/use-unchecked-model-calls";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { PageRefresh } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
@@ -19,6 +20,7 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { Section } from "../../ui/Section";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { SpendAttempts } from "./SpendAttempts";
+import { SpendCallsToCheck } from "./SpendCallsToCheck";
 import { formatUtcDay, SpendDailyChart } from "./SpendDailyChart";
 import { SpendObservedModels } from "./SpendObservedModels";
 import { filterCostSummary, providerDayRows, readSpendFilters, type SpendWindow } from "./spend-details-model";
@@ -43,6 +45,11 @@ export function SpendDetails() {
     queryFn: () => fetchCostSummary("day"),
     refetchInterval: 60_000,
   });
+  const client = useQueryClient();
+  const refresh = () => {
+    void costs.refetch();
+    void client.invalidateQueries({ queryKey: uncheckedModelCallsKey(workspaceId) });
+  };
   const setFilter = (key: "window" | "provider", value: string | null) => {
     const params = new URLSearchParams(location.search);
     if (value === null) params.delete(key);
@@ -67,7 +74,7 @@ export function SpendDetails() {
       <AreaHeader
         title="Spend details"
         description="Cost and token records by day and provider."
-        actions={<PageRefresh live={!costs.isError} busy={costs.isFetching} onRefresh={() => void costs.refetch()} />}
+        actions={<PageRefresh live={!costs.isError} busy={costs.isFetching} onRefresh={refresh} />}
       />
       {costs.isLoading ? <p className="text-sm text-fg-muted">Loading usage and cost…</p> : null}
       {costs.isError && summary ? (
@@ -157,6 +164,8 @@ export function SpendDetails() {
               ]}
             />
           </Section>
+
+          <SpendCallsToCheck key={workspaceId} workspaceId={workspaceId} />
 
           <Section title="By day (UTC)" description="Cost in USD per UTC day. “At least” marks a lower bound.">
             <SpendDailyChart summary={filtered} />

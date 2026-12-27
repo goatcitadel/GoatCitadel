@@ -1,6 +1,7 @@
 import {
-  projectManagedFileToolArgs,
-  projectManagedFileToolResult,
+  isObsidianTool,
+  projectToolArgsForEvidence,
+  projectToolResultForEvidence,
   redactStructuredSecrets,
   nativeGoogleAction,
 } from "@goatcitadel/contracts";
@@ -158,13 +159,14 @@ export function deriveToolCapabilityPolicy(
       family === "mcp" ||
       category === "comms" ||
       toolName === "docs.ingest",
-    readsFilesystem: family === "filesystem_read" || toolName === "docs.ingest",
-    mutatesFilesystem,
+    readsFilesystem: family === "filesystem_read" || toolName === "docs.ingest" || isObsidianTool(toolName),
+    mutatesFilesystem: mutatesFilesystem || toolName === "obsidian.append",
     mutatesRemoteState,
     resolvesSecrets,
     executesProcess,
     controlsBrowser: isBrowserControl,
     invokesMcp: toolName === "mcp.invoke",
+    // Adding to a note is left out: after untrusted content the engine asks each time instead of refusing.
     blocksUntrustedEscalation:
       mutatesFilesystem ||
       mutatesRemoteState ||
@@ -179,10 +181,11 @@ export function isUntrustedToolEscalation(
   trustLevel: ToolExecutionTrustLevel,
   capabilityPolicy: ToolCapabilityPolicy,
 ): boolean {
-  return (
-    (trustLevel === "untrusted_external" || trustLevel === "mixed_untrusted") &&
-    capabilityPolicy.blocksUntrustedEscalation
-  );
+  return isUntrustedToolSource(trustLevel) && capabilityPolicy.blocksUntrustedEscalation;
+}
+
+export function isUntrustedToolSource(trustLevel: ToolExecutionTrustLevel): boolean {
+  return trustLevel === "untrusted_external" || trustLevel === "mixed_untrusted";
 }
 
 export function collectLeakDetections(value: unknown): string[] {
@@ -216,7 +219,7 @@ export function buildInternalToolCall(
   return {
     version: "v1",
     toolName: request.toolName,
-    args: sanitizeForModel(projectManagedFileToolArgs(request.toolName, request.args)),
+    args: sanitizeForModel(projectToolArgsForEvidence(request.toolName, request.args)),
     agentId: request.agentId,
     sessionId: request.sessionId,
     workspaceId: request.workspaceId,
@@ -252,7 +255,7 @@ export function buildInternalToolResult(input: {
     toolName: input.toolName,
     outcome: input.outcome,
     errorKind: input.errorKind,
-    result: input.result ? sanitizeForModel(projectManagedFileToolResult(input.toolName, input.result)) : undefined,
+    result: input.result ? sanitizeForModel(projectToolResultForEvidence(input.toolName, input.result)) : undefined,
     leakDetections: [...(input.leakDetections ?? [])],
     egressDecisions: input.egressDecisions,
     completedAt: input.completedAt,

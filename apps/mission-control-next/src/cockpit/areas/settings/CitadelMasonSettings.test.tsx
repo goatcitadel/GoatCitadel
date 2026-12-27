@@ -16,6 +16,7 @@ import { resetMasonAttemptsForTests } from "../../../features/native-routes/libr
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetSessionViewStateForTests } from "../../../hooks/use-session-view-state";
 import { __resetCitadelStructureAttemptsForTests } from "../../../features/native-routes/library/citadel-structure-state";
+import { __resetCitadelAccessAttemptsForTests } from "../../../features/native-routes/library/citadel-access-state";
 const api = vi.hoisted(() => ({
   createMasonSession: vi.fn(),
   getMasonSession: vi.fn(),
@@ -27,6 +28,8 @@ const api = vi.hoisted(() => ({
   reviewMasonBlueprint: vi.fn(),
   getCitadelStructureSnapshot: vi.fn(),
   stageMasonBlueprint: vi.fn(),
+  getCitadelAccessSnapshot: vi.fn(),
+  addCitadelWard: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => api);
 vi.mock("../../ui/Dialog", () => ({
@@ -82,6 +85,7 @@ beforeEach(async () => {
   __resetSessionDraftsForTests();
   __resetSessionViewStateForTests();
   __resetCitadelStructureAttemptsForTests();
+  __resetCitadelAccessAttemptsForTests();
   owner = masonSession();
   structure = masonStructure();
   api.getMasonSetupQuestions.mockResolvedValue(["Purpose?"]);
@@ -160,6 +164,64 @@ describe("native Mason", () => {
     await click("Stage reviewed Blueprint");
     expect(api.stageMasonBlueprint).toHaveBeenCalledExactlyOnceWith("one", masonBlueprint, "a".repeat(64));
     expect(container.textContent).toContain("Blueprint staged and confirmed");
+  });
+  it("says that answers restrict nothing by themselves", async () => {
+    await click("Start setup");
+    expect(container.querySelector("fieldset")?.textContent).toContain(
+      "These answers describe the Citadel. They don't restrict anything by themselves; rules (Wards) do.",
+    );
+  });
+  it("offers the rule that enforces a local-only model policy once the Blueprint is staged", async () => {
+    const charter = { ...masonBlueprint.charter, modelPolicyDefault: "local_only" as const };
+    api.draftMasonBlueprint.mockResolvedValue({ ...masonBlueprint, charter });
+    api.draftBlueprintFromMasonSession.mockImplementation(async () => {
+      owner = { ...owner, status: "drafted" };
+      return { ...masonBlueprint, charter };
+    });
+    api.stageMasonBlueprint.mockImplementation(async () => {
+      const staged = stagedMasonStructure(structure);
+      structure = { ...staged, charter: { ...staged.charter!, ...charter } };
+      return { citadel: structuredClone(structure), review: masonSummary };
+    });
+    api.getCitadelAccessSnapshot.mockImplementation(async () => ({
+      citadelId: "one",
+      revision: "d".repeat(64),
+      structure: structuredClone(structure),
+      wards: [],
+      council: [],
+      passages: [],
+      members: [],
+      integrations: [],
+    }));
+    await click("Start setup");
+    await field("Kind", "team");
+    await field("Purpose", "Run the team");
+    await click("Review answers");
+    await click("Save reviewed answers");
+    await click("Draft & review Blueprint");
+    await click("Review staging");
+    expect(container.querySelector('[role="dialog"]')!.textContent).toContain(
+      "The model policy alone doesn't keep chats on this computer. You can add a rule for that after staging.",
+    );
+    expect(api.getCitadelAccessSnapshot).not.toHaveBeenCalled();
+    await click("Stage reviewed Blueprint");
+    expect(container.textContent).toContain("Blueprint staged and confirmed. No accounts were connected.");
+    expect(container.textContent).toContain("The model policy says local models only, but no rule enforces it.");
+    expect(button("Keep chats on this computer").disabled).toBe(false);
+    expect(api.addCitadelWard).not.toHaveBeenCalled();
+  });
+  it("offers no rule after staging another model policy", async () => {
+    await click("Start setup");
+    await field("Kind", "team");
+    await field("Purpose", "Run the team");
+    await click("Review answers");
+    await click("Save reviewed answers");
+    await click("Draft & review Blueprint");
+    await click("Review staging");
+    expect(container.querySelector('[role="dialog"]')!.textContent).not.toContain("model policy");
+    await click("Stage reviewed Blueprint");
+    expect(container.textContent).toContain("Blueprint staged and confirmed");
+    expect(api.getCitadelAccessSnapshot).not.toHaveBeenCalled();
   });
   it("dismissing answer review during the fresh read cancels admission with zero writes", async () => {
     await click("Start setup");

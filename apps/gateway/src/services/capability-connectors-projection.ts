@@ -17,6 +17,7 @@ import {
 } from "@goatcitadel/contracts";
 import { isListedIntegration } from "./capability-connectors-integrations.js";
 import { isMoneyMovingCatalogServer, mcpServerLabelKey as labelKey } from "./mcp-money-moving.js";
+import { holdsVault, OBSIDIAN_CATALOG_ID } from "./obsidian-connection.js";
 
 /** Templates that are internal to GoatCitadel or duplicate a built-in tool, so they are not apps to list. */
 export const EXCLUDED_CONNECTOR_TEMPLATE_IDS: ReadonlySet<string> = new Set([
@@ -326,7 +327,8 @@ function connectionVerdict(connection: IntegrationConnection, google: GoogleWork
   if (connection.status === "error") {
     return { state: "broken", reason: "error" };
   }
-  if (connection.status === "disconnected") {
+  const hasNoVault = connection.catalogId === OBSIDIAN_CATALOG_ID && !holdsVault(connection);
+  if (connection.status === "disconnected" || hasNoVault) {
     return { state: "needs_sign_in", reason: "not_connected" };
   }
   return { state: "connected", reason: "ready" };
@@ -374,6 +376,10 @@ function mcpAuth(authType: McpServerRecord["authType"]): CapabilityConnectorAuth
 function integrationAuth(entry: IntegrationCatalogEntry): CapabilityConnectorAuth {
   if (entry.catalogId === GOOGLE_WORKSPACE_CATALOG_ID) {
     return "google";
+  }
+  // Its vault is a folder on this computer.
+  if (entry.catalogId === OBSIDIAN_CATALOG_ID) {
+    return "none";
   }
   // Channels connect with a bot token or webhook secret; IMAP/SMTP and webhooks keep a saved secret too.
   return entry.kind === "channel" ? "bot_token" : "api_key";

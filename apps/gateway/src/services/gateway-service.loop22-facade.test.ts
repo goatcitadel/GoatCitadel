@@ -65,7 +65,7 @@ function createRouteDependencyHarness() {
     guidanceService: { name: "guidance" },
     improvementService: { name: "improvement" },
     mediaVoiceService: { name: "media-voice" },
-    obsidianVaultService: { name: "obsidian" },
+    obsidianTools: { vault: { name: "obsidian" } },
     promptPackService: { name: "prompt-pack" },
     realtimeEventService: { name: "realtime-event" },
     researchService: { name: "research" },
@@ -172,6 +172,7 @@ function createDeferredInitHarness(overrides: Record<string, unknown> = {}) {
     mediaVoiceService: { close: vi.fn(async () => undefined), resumeInterruptedMediaJobs: vi.fn() },
     meshService: { init: vi.fn() },
     npuSidecar: { close: vi.fn(async () => undefined), init: vi.fn(async () => undefined) },
+    obsidianTools: { vault: { carryOverApiSettings: vi.fn(async () => undefined) } },
     promptPackService: { resumeInterruptedBenchmarkRuns: vi.fn() },
     readFeatureFlags: vi.fn(() => ({ durableKernelV1Enabled: true })),
     recoverInterruptedSecureConfigurationsOnBoot: vi.fn(async () => undefined),
@@ -268,6 +269,7 @@ describe("GatewayService loop 22 deferred lifecycle", () => {
     expect(gateway.drainDueChannelDeliveries).toHaveBeenCalled();
     expect(gateway.discordRuntimeService.sync).toHaveBeenCalled();
     expect(gateway.improvementService.markInterruptedDecisionReplayRuns).toHaveBeenCalled();
+    expect(gateway.obsidianTools.vault.carryOverApiSettings).toHaveBeenCalled();
     expect(gateway.cronConfigGenerationOwner.reconcileStartupGeneration).toHaveBeenCalled();
     expect(gateway.improvementService.ensureWeeklyImprovementCronJob).toHaveBeenCalled();
     expect(gateway.ensurePrivateBetaBackupCronJob).toHaveBeenCalled();

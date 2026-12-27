@@ -240,6 +240,46 @@ describe("chat branch persistent compaction breaker", () => {
     }
   });
 
+  it("shortens the message an approved retry waits for with other tools too, and the ones after it", async () => {
+    const fixture = createFixture();
+    try {
+      const tripped = tripBreaker(fixture.repo, "session-1", DIMENSION_A);
+      const state = createState(turnIds(14), usage("turn-14", 500), "detail ".repeat(20));
+      const shortened = async (tools: string, retry: Pick<ChatCompactionDimension, "operatorRetry"> = {}) =>
+        (await build(fixture.repo, state, turnIds(14), { ...DIMENSION_A, dimensionHash: tools, ...retry }))[0]!.role ===
+        "system";
+
+      expect(await shortened("other-tools")).toBe(false);
+      expect(await shortened("other-tools", { operatorRetry: true })).toBe(true);
+      // From then on it counts as "Compact now", and nothing waits any more.
+      expect(await shortened("third-tools")).toBe(true);
+      expect(fixture.repo.listCompactionStates("session-1", COMPACTION_REQUEST_DIMENSION_HASH)).toMatchObject([
+        { armed: false, observedTurnCount: 14 },
+      ]);
+      expect(fixture.repo.getCompactionBreaker("session-1", DIMENSION_A.dimensionHash)).toEqual(tripped);
+    } finally {
+      fixture.db.close();
+    }
+  });
+
+  it("asks for nothing more after an approved retry that didn't help", async () => {
+    const fixture = createFixture();
+    try {
+      const tripped = tripBreaker(fixture.repo, "session-1", DIMENSION_A);
+      const { actionId, actorHash } = createForceAction(fixture.repo, tripped.revision);
+      const blank = createState(turnIds(14), usage("turn-14", 500), " ".repeat(800));
+      for (const [messageId, record] of blank.messagesById) {
+        blank.messagesById.set(messageId, { ...record, content: " ".repeat(800) });
+      }
+      const retry = { operatorRetry: true as const, forceAction: { actionId, actorHash } };
+      expect(await build(fixture.repo, blank, turnIds(14), { ...DIMENSION_A, ...retry })).toHaveLength(28);
+      expect(fixture.repo.getCompactionBreakerAction(actionId).status).toBe("rejected");
+      expect(fixture.repo.listCompactionStates("session-1", COMPACTION_REQUEST_DIMENSION_HASH)).toEqual([]);
+    } finally {
+      fixture.db.close();
+    }
+  });
+
   it("fails closed on a mismatched action actor and leaves the one-shot action pending", async () => {
     const fixture = createFixture();
     try {

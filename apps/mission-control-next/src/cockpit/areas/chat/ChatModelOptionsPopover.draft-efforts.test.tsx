@@ -91,6 +91,26 @@ const done = () =>
   act(async () => [...document.body.querySelectorAll("button")].find((node) => node.textContent === "Done")!.click());
 const effortValues = () => [...select("Effort").options].map((option) => option.value);
 
+it("names a provider that cannot be chosen once, with the reason", async () => {
+  const stub = props().providerOptions[0]!;
+  await openWith(
+    props({
+      providerOptions: [
+        stub,
+        {
+          ...stub,
+          providerId: "blocked",
+          label: "Blocked",
+          disabled: true,
+          availabilityLabel: "Blocked · setup required",
+        },
+      ],
+    }),
+  );
+  const names = [...select("Provider").options].map((option) => option.textContent);
+  expect(names).toEqual(["Choose", "Stub", "Blocked · setup required"]);
+});
+
 describe("the model popover's effort choices follow the model that is held, not the one in use", () => {
   it("offers the held model's own levels once a different model is picked", async () => {
     await openWith(props());

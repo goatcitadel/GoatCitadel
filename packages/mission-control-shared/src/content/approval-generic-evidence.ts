@@ -26,12 +26,13 @@ export interface ApprovalEvidenceModel {
   supporting: string[];
 }
 
-/** The text of a file change or web post, which shows even when it is one line. */
+/** The text of a file change, a web post or an addition to a note, which shows even when it is one line. */
 const CONTENT_OPERATION_LABELS: Readonly<Record<string, string>> = {
   newContent: "New content",
   textToReplace: "Text to replace",
   replacementText: "Replacement text",
   requestBody: "Request body",
+  textToAdd: "Text to add",
 };
 
 const PURPOSE_SPECIFIC_KINDS = new Set([
@@ -44,6 +45,7 @@ const PURPOSE_SPECIFIC_KINDS = new Set([
   "browser.errand.action",
   "desktop.errand.action",
   "skill.lifecycle",
+  "chat_compaction_breaker_recovery",
   "citadel_ward.integration_action",
   "citadel_ward.a2a_outbound",
   "citadel_ward.a2a_push",
@@ -304,7 +306,8 @@ function collectApprovalEvidence(
             collector.seenBlocks,
             CONTENT_OPERATION_LABELS[key],
             value,
-            collector.exact,
+            // Classic approves from its short list in one click, so what goes into a note is never cut there.
+            collector.exact || key === "textToAdd",
             true,
           );
         } else if (record.reviewKind === "mcp.operation" && key === "requestArguments") {

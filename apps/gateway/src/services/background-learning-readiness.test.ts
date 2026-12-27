@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD } from "./automatic-background-budget.js";
 import { estimateBackgroundReviewReservation } from "./background-review-service.js";
 import {
   BackgroundLearningReadinessRuntime,
@@ -144,6 +145,8 @@ const CHATGPT_55 = { providerId: "openai-codex", model: "gpt-5.5" };
 const CLAUDE = { providerId: "claude-code", model: "claude-sonnet-5-5" };
 const CLAUDE_CLI = { providerId: "claude-code-cli", model: "claude-opus-5-5" };
 const chat = { workspaceId: "A", sessionId: "s" };
+/** The automatic allowance a new installation starts with, all of it left. */
+const DEFAULT_ALLOWANCE = { limitUsd: DEFAULT_AUTOMATIC_BACKGROUND_DAILY_USD, spentUsd: 0 };
 
 it.each([
   ["a free local model", LOCAL],
@@ -165,6 +168,16 @@ it.each([
   const usedUp = await runtime({ model, allowance: { limitUsd: 0.25, spentUsd: 0.25 } }).resolve(chat);
   expect(usedUp.budget).toEqual({ state: "blocked", reasonCode: "background_budget_exhausted" });
   expect(learningCanWait(usedUp)).toBe(true);
+});
+it.each([
+  ["claude-haiku-5-5", { state: "ready" }],
+  ["claude-sonnet-5-6", { state: "ready" }],
+  ["claude-opus-5-6", { state: "ready" }],
+  ["claude-opus-5", { state: "ready" }],
+  ["claude-fable-5-2", { state: "blocked", reasonCode: "budget_exhausted" }],
+])("fits a review by %s on the Anthropic API to the default daily allowance", async (model, budget) => {
+  const api = { model: { providerId: "anthropic", model }, allowance: DEFAULT_ALLOWANCE };
+  expect((await runtime(api).resolve(chat)).budget).toEqual(budget);
 });
 it("is ready only when the largest review would also pass the allowance check", async () => {
   const largest = ["memory", "skill"].map((stage) => {

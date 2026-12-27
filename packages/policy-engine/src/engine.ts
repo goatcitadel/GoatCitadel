@@ -50,9 +50,10 @@ import {
   isOutsideRootWriteTool,
   isManagedProjectFileTool,
   isGoogleWorkspaceReadTool,
+  isObsidianTool,
   nativeGoogleAction,
-  projectManagedFileToolArgs,
-  projectManagedFileToolResult,
+  projectToolArgsForEvidence,
+  projectToolResultForEvidence,
   redactStructuredSecrets,
   redactSecretText,
   resolveWebSearchEngineCandidates,
@@ -93,6 +94,7 @@ import {
   resolveOfficialSearchProviders,
 } from "./research-search-official-providers.js";
 import {
+  BROWSER_ERRAND_TOOL_NAME,
   CODE_MODE_REQUEST_TOOL_NAME,
   createDefaultToolRegistry,
   type ToolDefinition,
@@ -165,6 +167,7 @@ import {
   buildToolAuditRecord,
   deriveToolCapabilityPolicy,
   isUntrustedToolEscalation,
+  isUntrustedToolSource,
   resolveToolTrustLevel,
   sanitizeForModel,
 } from "./tool-security.js";
@@ -504,6 +507,9 @@ export class ToolExecutionAlreadyClaimedError extends Error {}
 const APPROVAL_DECISION_TTL_MS = 24 * 60 * 60_000;
 /** Age limit for a pending action stored without its own expiry. */
 const DEFAULT_APPROVAL_TTL_MS = 15 * 60_000;
+
+const LIMITED_WEB_ACCESS_ERRAND_REASON =
+  "A browser errand can open any website, and this message has limited web access. Send it again with full web access to run the errand.";
 
 /**
  * The reason code added next to `tool_group_off` when only a plugin's hold keeps the tool's group off, not the
@@ -2120,7 +2126,28 @@ export class ToolPolicyEngine {
     // Bypass mode, an ordinary allow grant or an approved Code Mode run never clears the ask for these commands.
     const ownerShellRequiresApproval =
       ownerShellAllowed && isShellCommandTool(request.toolName) && !rememberedShellGrant;
-    if (codeModeRequestRequiresApproval || fixtureAllowed || nativeGoogleReviewRequired || ownerShellRequiresApproval) {
+    // Notes are private, and a note can carry instructions into later chats. So another agent asks for every use, and
+    // adding asks each time once this chat has read text from elsewhere, whatever mode or grant is on.
+    const obsidianReviewReason = !isObsidianTool(request.toolName)
+      ? undefined
+      : isRemoteA2APeer
+        ? {
+            code: "obsidian_remote_agent_requires_approval",
+            text: "another agent needs your approval to use your notes",
+          }
+        : request.toolName === "obsidian.append" && isUntrustedToolSource(resolveToolTrustLevel(request))
+          ? {
+              code: "obsidian_append_requires_approval",
+              text: "adding to a note needs your approval after reading text from elsewhere",
+            }
+          : undefined;
+    if (
+      codeModeRequestRequiresApproval ||
+      fixtureAllowed ||
+      nativeGoogleReviewRequired ||
+      ownerShellRequiresApproval ||
+      obsidianReviewReason
+    ) {
       requiresApproval = true;
     }
     const scheduledGoogleRead =
@@ -2158,6 +2185,10 @@ export class ToolPolicyEngine {
     if (ownerShellRequiresApproval) {
       accessReason.reasonCodes.push("owner_chat_shell_requires_approval");
       accessReason.policyReason = "running a shell command needs the operator's approval";
+    }
+    if (obsidianReviewReason) {
+      accessReason.reasonCodes.push(obsidianReviewReason.code);
+      accessReason.policyReason = obsidianReviewReason.text;
     }
     if (goalCheckAllowed) {
       accessReason.reasonCodes.push("goal_check_command");
@@ -2759,6 +2790,10 @@ export class ToolPolicyEngine {
         }
         if (request.toolName === "browser.interact") {
           parseBrowserInteractionSteps(request.args ?? {});
+        }
+        // An errand names no site up front, so a message's limit cannot be checked against the allowlist.
+        if (request.toolName === BROWSER_ERRAND_TOOL_NAME && request.policyContext?.fullWebAccess === false) {
+          return LIMITED_WEB_ACCESS_ERRAND_REASON;
         }
       }
     } catch (error) {
@@ -3502,9 +3537,9 @@ export class ToolPolicyEngine {
     evaluation?: AccessEvaluation,
   ): Promise<Record<string, unknown>> {
     const now = new Date().toISOString();
-    const sanitizedArgs = sanitizeForModel(projectManagedFileToolArgs(request.toolName, request.args));
+    const sanitizedArgs = sanitizeForModel(projectToolArgsForEvidence(request.toolName, request.args));
     const sanitizedResult = result
-      ? boundAuditResultStrings(sanitizeForModel(projectManagedFileToolResult(request.toolName, result)))
+      ? boundAuditResultStrings(sanitizeForModel(projectToolResultForEvidence(request.toolName, result)))
       : undefined;
     await this.storage.db
       .prepare(
@@ -3873,6 +3908,7 @@ function executorReportsConcreteExternalSideEffectBoundary(toolName: string): bo
     toolName === "webhook.send" ||
     toolName === "calendar.create_event" ||
     toolName === "calendar.respond_event" ||
+    toolName === "obsidian.append" ||
     /\.(send|react|unsend)$/u.test(toolName)
   );
 }
@@ -3887,6 +3923,7 @@ const CAUTION_MUTATING_TOOL_NAMES = new Set([
   "artifacts.create",
   "documents.create",
   "presentations.create",
+  "obsidian.append",
 ]);
 
 const BARE_HOST_PORT_PATTERN = /^(?:[^\s/?#:@[\]]+|\[[0-9a-f:.]+\]):\d+(?:[/?#]|$)/iu;

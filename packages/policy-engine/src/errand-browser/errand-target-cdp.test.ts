@@ -44,6 +44,7 @@ function fakeContext(failing: string[], answers: Record<string, unknown>): { con
 }
 
 const COMMON = {
+  "Page.getLayoutMetrics": { cssVisualViewport: { pageX: 0, pageY: 0 } },
   "Page.getFrameTree": { frameTree: { frame: { id: "main", securityOrigin: "http://a" } } },
   "Page.createIsolatedWorld": { executionContextId: 7 },
 };
@@ -64,6 +65,7 @@ describe("errand target inspection across frames", () => {
   };
   const pointIn = async (frameId: string) => {
     const { context, page } = fakeContext([], {
+      ...COMMON,
       "Page.getFrameTree": { frameTree: tree },
       "Page.createIsolatedWorld": { executionContextId: 7 },
       "DOM.getNodeForLocation": { backendNodeId: 3, frameId },

@@ -1,4 +1,4 @@
-import { gitSafetyArgs, gitSafetyArgsSync } from "@goatcitadel/orchestration";
+import { gitSafety, gitSafetySync } from "@goatcitadel/orchestration";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -184,44 +184,28 @@ function deriveWorktreeState(
  * as the original verification `runGit`; the `gitDir`/`workTree` form addresses a separate Git directory.
  */
 export function runCodeModeGit(args: string[], options: CodeModeGitRunOptions): string {
-  return execFileSync(
-    "git",
-    [
-      ...resolveGitLocationArgs(options),
-      ...gitSafetyArgsSync(resolveGitLocationArgs(options), buildSanitizedGitEnvironment()),
-      ...CODE_MODE_GIT_HARDENING_ARGS,
-      ...args,
-    ],
-    {
-      encoding: "utf8",
-      windowsHide: true,
-      maxBuffer: options.maxBuffer ?? MAX_GIT_CAPTURE_BYTES,
-      timeout: options.timeoutMs,
-      killSignal: "SIGKILL",
-      env: buildSanitizedGitEnvironment(),
-    },
-  );
+  const safety = gitSafetySync(resolveGitLocationArgs(options), buildSanitizedGitEnvironment());
+  return execFileSync("git", safety.args([...CODE_MODE_GIT_HARDENING_ARGS, ...args]), {
+    encoding: "utf8",
+    windowsHide: true,
+    maxBuffer: options.maxBuffer ?? MAX_GIT_CAPTURE_BYTES,
+    timeout: options.timeoutMs,
+    killSignal: "SIGKILL",
+    env: safety.env,
+  });
 }
 
 /** Same hardened invocation as {@link runCodeModeGit}, returning raw stdout bytes for callers that must not decode. */
 export function runCodeModeGitBuffer(args: string[], options: CodeModeGitRunOptions): Buffer {
-  return execFileSync(
-    "git",
-    [
-      ...resolveGitLocationArgs(options),
-      ...gitSafetyArgsSync(resolveGitLocationArgs(options), buildSanitizedGitEnvironment()),
-      ...CODE_MODE_GIT_HARDENING_ARGS,
-      ...args,
-    ],
-    {
-      encoding: "buffer",
-      windowsHide: true,
-      maxBuffer: options.maxBuffer ?? MAX_GIT_CAPTURE_BYTES,
-      timeout: options.timeoutMs,
-      killSignal: "SIGKILL",
-      env: buildSanitizedGitEnvironment(),
-    },
-  );
+  const safety = gitSafetySync(resolveGitLocationArgs(options), buildSanitizedGitEnvironment());
+  return execFileSync("git", safety.args([...CODE_MODE_GIT_HARDENING_ARGS, ...args]), {
+    encoding: "buffer",
+    windowsHide: true,
+    maxBuffer: options.maxBuffer ?? MAX_GIT_CAPTURE_BYTES,
+    timeout: options.timeoutMs,
+    killSignal: "SIGKILL",
+    env: safety.env,
+  });
 }
 
 /**
@@ -235,23 +219,18 @@ export async function runCodeModeGitAsync(args: string[], options: CodeModeGitRu
 
 /** Asynchronous {@link runCodeModeGitBuffer}; see {@link runCodeModeGitAsync}. */
 export async function runCodeModeGitBufferAsync(args: string[], options: CodeModeGitRunOptions): Promise<Buffer> {
-  const argv = [
-    ...resolveGitLocationArgs(options),
-    ...(await gitSafetyArgs(resolveGitLocationArgs(options), buildSanitizedGitEnvironment())),
-    ...CODE_MODE_GIT_HARDENING_ARGS,
-    ...args,
-  ];
+  const safety = await gitSafety(resolveGitLocationArgs(options), buildSanitizedGitEnvironment());
   return await new Promise<Buffer>((resolve, reject) => {
     const child = execFile(
       "git",
-      argv,
+      safety.args([...CODE_MODE_GIT_HARDENING_ARGS, ...args]),
       {
         encoding: "buffer",
         windowsHide: true,
         maxBuffer: options.maxBuffer ?? MAX_GIT_CAPTURE_BYTES,
         timeout: options.timeoutMs,
         killSignal: "SIGKILL",
-        env: buildSanitizedGitEnvironment(),
+        env: safety.env,
       },
       (error, stdout) => {
         if (error) {

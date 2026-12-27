@@ -706,6 +706,21 @@ describe("chat command runtime dispatch", () => {
     );
   });
 
+  it.each([
+    "/research local news",
+    "/run research local news",
+    "/delegate QA,Ops :: verify the release",
+    "/pipeline build :: ship the release",
+    "/goal Finish the release --max-iterations 1",
+    "/subgoal Finish the release --max-iterations 1",
+  ])("keeps the message box's web access for %s", async (commandText) => {
+    const deps = createDeps();
+    await parseChatCommand(deps, "session-1", commandText, { fullWebAccess: false });
+    const started = [...vi.mocked(deps.runChatResearch).mock.calls, ...vi.mocked(deps.runChatDelegation).mock.calls];
+    expect(started).toHaveLength(1);
+    expect(started[0]![1]).toHaveProperty("fullWebAccess", false);
+  });
+
   it("runs /research in deep mode only when the session web mode is deep", async () => {
     const deps = createDeps();
 

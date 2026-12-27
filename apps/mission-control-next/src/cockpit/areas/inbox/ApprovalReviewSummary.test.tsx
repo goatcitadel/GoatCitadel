@@ -79,6 +79,33 @@ it("shows a mail send approval's exact recipients, open message text and intent-
   expect(message.querySelector("pre")?.textContent).toBe("Exact\n  body.");
 });
 
+it("shows the note and the text to be added before the one-click decision", () => {
+  const record: ApprovalRequest = {
+    approvalId: "n",
+    kind: "obsidian.append",
+    status: "pending",
+    riskLevel: "caution",
+    explanationStatus: "not_requested",
+    payload: {},
+    preview: {
+      reviewKind: "content.operation",
+      toolName: "obsidian.append",
+      path: "Projects/Garden.md",
+      summary: "Add this text to the end of the note “Projects/Garden” in your Obsidian vault.",
+      textToAdd: "Plant the tulips on Monday.",
+    },
+    linkage: { workspaceId: "ws-1", toolName: "obsidian.append" },
+    createdAt: "2026-01-01",
+  };
+  const host = document.createElement("div");
+  host.innerHTML = markup(<ApprovalReviewSummary approval={record} workspaceId="ws-1" />);
+  expect(host.textContent).toContain("Action: Add to note");
+  expect(host.textContent).toContain("Path: Projects/Garden.md");
+  const text = [...host.querySelectorAll("details")].find((item) => item.textContent?.startsWith("Text to add"));
+  expect(text?.hasAttribute("open")).toBe(true);
+  expect(text?.querySelector("pre")?.textContent).toBe("Plant the tulips on Monday.");
+});
+
 it("labels a memory review target once, keeps the exact title, and shows Gateway-written summaries without generated labels", () => {
   const record: ApprovalRequest = {
     approvalId: "m",

@@ -1,4 +1,5 @@
 import type { LlmProviderConfig } from "@goatcitadel/contracts";
+import { signInProblemLabel } from "@goatcitadel/mission-control-shared/content/provider-readiness";
 import { NativeDisclosureCard } from "../../NativeRoutePageLayout";
 import { NativeMetricGrid } from "../../primitives";
 import {
@@ -82,7 +83,7 @@ export function ProviderConnectionDiagnostics({
           ? (codexOAuthStatus?.accountLabel ?? "OAuth connected")
           : codexOAuthStatus?.requiresReauth
             ? "OAuth requires reauth"
-            : "OAuth not connected"
+            : (signInProblemLabel(codexOAuthStatus?.problem) ?? "OAuth not connected")
       : selectedProviderIsLocal && !(secretState.data?.hasSecret || selectedProvider.hasApiKey)
         ? "Local endpoint, no key required"
         : selectedProviderIsGoogleAdc
@@ -98,6 +99,8 @@ export function ProviderConnectionDiagnostics({
         providerLabel: selectedProvider.label,
         credentialReady: selectedProviderCredentialReady,
         credentialMeta: selectedProviderCredentialMeta,
+        credentialProblem:
+          selectedProviderIsCodexOAuth && !codexOAuthPending ? codexOAuthStatus?.problem?.message : undefined,
         localEndpoint: selectedProviderIsLocal,
         modelCount: availableModels.length,
         modelProbeState: selectedProvider.modelProbeState,
@@ -142,7 +145,7 @@ export function ProviderConnectionDiagnostics({
                   ? "Connected"
                   : codexOAuthStatus?.requiresReauth
                     ? "Reauth"
-                    : "Missing"
+                    : (signInProblemLabel(codexOAuthStatus?.problem) ?? "Missing")
               : selectedProviderIsGoogleAdc
                 ? selectedProvider.hasApiKey
                   ? "Configured"

@@ -2,11 +2,8 @@ import { useMemo } from "react";
 import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import type { AgenticRunTreeResponse } from "@goatcitadel/mission-control-shared/api/agentic";
 import type { ChatThreadNotice } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadPrimitives";
-import {
-  formatWorkProviderModelSummary,
-  type ThreadedGatewayStatusSummary,
-  type WorkTrustDescriptor,
-} from "./work-trust";
+import { formatWorkProviderModelSummary } from "./work-provider-summary";
+import type { ThreadedGatewayStatusSummary, WorkTrustDescriptor } from "./work-trust";
 import {
   formatRoutingTargetSummary,
   formatFallbackSummary,

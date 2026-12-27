@@ -9,6 +9,7 @@ import {
   combineUsabilityPrimaryAndIntegrityErrors,
   completeUsabilityFinalIntegrity,
 } from "./lib/scenarios/usability-final-integrity.mjs";
+import { describeFailedScenarios } from "./lib/failed-tests.mjs";
 import { assertNamedScenarioProofs } from "./lib/scenario-artifact-evidence.mjs";
 import {
   runArchitectureMetricsLane,
@@ -543,6 +544,7 @@ async function runLockedVerification(lane, options) {
   console.log(`Status: ${manifest.status}`);
   if (manifest.status === "failed") {
     process.exitCode = 1;
+    for (const line of await describeFailedScenarios(context.artifactRoot, manifest.scenarios)) console.log(line);
   }
 }
 

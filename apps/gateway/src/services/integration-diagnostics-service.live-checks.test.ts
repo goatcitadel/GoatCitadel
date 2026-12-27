@@ -397,6 +397,19 @@ describe("integration diagnostics live-check routing", () => {
 
     expect(webhookProbeMock).toHaveBeenCalledWith(expect.objectContaining({ channelKey: "slack" }));
   });
+
+  it("opens the vault folder of an Obsidian connection", async () => {
+    const connection: IntegrationConnection = {
+      ...createConnection("obsidian", { vaultPath: "Notes" }),
+      catalogId: "productivity.obsidian",
+      kind: "productivity",
+    };
+    await expect(
+      runIntegrationConnectionLiveChecks(createPort(), connection, { includeSandboxSend: false }),
+    ).resolves.toEqual({
+      checks: [{ key: "vault_folder", status: "fail", message: expect.stringContaining("Enter the full path") }],
+    });
+  });
 });
 
 function createPort(): IntegrationDiagnosticsPort {

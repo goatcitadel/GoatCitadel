@@ -24,7 +24,8 @@ import {
 } from "./errand-approval-gate.js";
 import type { BrowserResearch } from "@goatcitadel/contracts";
 import type { researchCheckpoints, ResearchKey } from "./errand-checkpoint.js";
-import { supportsObservation } from "./errand-notebook.js";
+import { launchWithRetry } from "./errand-launch.js";
+import { createPageVerifier } from "./errand-notebook.js";
 import {
   runErrandLoop,
   type ErrandLoopDeps,
@@ -114,7 +115,7 @@ type GateDeps = Pick<ErrandApprovalGateDeps, "approvals" | "storage" | "attachme
 
 export interface BrowserErrandServiceDeps {
   readAvailability(): Promise<"available" | "disabled" | "remote_hardened">;
-  /** Reads where a turn came from and who sent it, for the owner rule. */
+  /** Reads where a turn came from and who sent it, for the owner rule, and which model it answers with. */
   origin: ErrandOriginDeps;
   launchBrowser(signal: AbortSignal): Promise<ErrandBrowserSession>;
   hasGatewayEgress(browser: ErrandBrowserSession): boolean;
@@ -441,13 +442,17 @@ export class BrowserErrandService {
     }
     // Chat on the PC, or the operator's own account in one of their channels; anyone else, or an origin that can't be
     // read, is refused.
-    const origin = await resolveOwnedErrandOrigin(this.deps.origin, request.sessionId, turnId).catch(() => undefined);
+    const turnReaders = this.deps.origin;
+    const origin = await resolveOwnedErrandOrigin(turnReaders, request.sessionId, turnId).catch(() => undefined);
     if (!origin) {
       throw new Error(BROWSER_ERRAND_OWNER_ONLY_MESSAGE);
     }
     if (!goal) {
       throw new Error(BROWSER_ERRAND_NO_GOAL_MESSAGE);
     }
+    // Read once, before the browser opens: neither the tool's arguments nor a later change of the chat's model may
+    // switch which model receives the screenshots.
+    const codexModel = await turnReaders.turnCodexModel(request.sessionId, turnId);
     if (this.disposed) {
       throw new Error(BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE);
     }
@@ -480,7 +485,7 @@ export class BrowserErrandService {
     // Claimed before any await, so a second call in the same tick is refused.
     this.active = errand;
     this.remember(errand.view);
-    const work = this.runClaimed(errand, request, { goal, turnId, toolRunId });
+    const work = this.runClaimed(errand, request, { goal, turnId, toolRunId, codexModel });
     errand.settled = work.then(
       () => undefined,
       () => undefined,
@@ -491,9 +496,8 @@ export class BrowserErrandService {
   private async runClaimed(
     errand: ActiveErrand,
     request: ToolInvokeRequest,
-    ids: { goal: string; turnId: string; toolRunId: string },
+    ids: { goal: string; turnId: string; toolRunId: string; codexModel?: string },
   ): Promise<BrowserErrandToolResult> {
-    const { goal, turnId, toolRunId } = ids;
     const onTurnAbort = (): void =>
       void this.stop(errand.view.errandId, ERRAND_STOPPED_ACTOR_ID).catch(() => undefined);
     request.signal?.addEventListener("abort", onTurnAbort, { once: true });
@@ -502,7 +506,7 @@ export class BrowserErrandService {
         errand.controller.abort();
       }
       const browser = await this.acquireBrowser(errand.controller.signal);
-      return await this.runWithBrowser(errand, browser, { request, goal, turnId, toolRunId });
+      return await this.runWithBrowser(errand, browser, { request, ...ids });
     } catch (error) {
       this.finishView(errand, "failed", error instanceof Error ? error.message : String(error));
       throw error;
@@ -558,18 +562,11 @@ export class BrowserErrandService {
     this.browser = undefined;
     let launched: ErrandBrowserSession;
     try {
-      launched = await this.deps.launchBrowser(signal);
+      launched = await launchWithRetry(() => this.deps.launchBrowser(signal), signal);
     } catch (error) {
-      if (error instanceof ErrandBrowserLaunchError) {
-        throw new Error(
-          error.code === "profile_locked"
-            ? BROWSER_ERRAND_PROFILE_LOCKED_MESSAGE
-            : error.code === "chrome_missing"
-              ? BROWSER_ERRAND_CHROME_MISSING_MESSAGE
-              : BROWSER_ERRAND_LAUNCH_FAILED_MESSAGE,
-          { cause: error },
-        );
-      }
+      const code = error instanceof ErrandBrowserLaunchError ? error.code : undefined;
+      if (code === "profile_locked") throw new Error(BROWSER_ERRAND_PROFILE_LOCKED_MESSAGE, { cause: error });
+      if (code === "chrome_missing") throw new Error(BROWSER_ERRAND_CHROME_MISSING_MESSAGE, { cause: error });
       throw new Error(BROWSER_ERRAND_LAUNCH_FAILED_MESSAGE, { cause: error });
     }
     if (this.disposed) {
@@ -590,7 +587,7 @@ export class BrowserErrandService {
   private async runWithBrowser(
     errand: ActiveErrand,
     browser: ErrandBrowserSession,
-    ids: { request: ToolInvokeRequest; goal: string; turnId: string; toolRunId: string },
+    ids: { request: ToolInvokeRequest; goal: string; turnId: string; toolRunId: string; codexModel?: string },
   ): Promise<BrowserErrandToolResult> {
     const { request, turnId, toolRunId } = ids;
     const signal = errand.controller.signal;
@@ -633,6 +630,7 @@ export class BrowserErrandService {
     let saveFailed = false;
     let interrupted: InterruptedBrowserAction | undefined;
     const loopDeps: ErrandLoopDeps = {
+      codexModel: ids.codexModel,
       onInterruptedBrowserAction: (stage) => {
         interrupted = stage;
       },
@@ -640,25 +638,18 @@ export class BrowserErrandService {
       parallelSearch: process.env.GOATCITADEL_ERRAND_PARALLEL_SEARCH === "1",
       finishRequested: () => !!errand.finishing,
       observationRevision: () => browser.navigationRevision(),
-      ...(errand.origin.kind === "pc" && browser.checkPublicPassage
-        ? {
-            verifyPage: async (url, observation) => {
-              if (
-                errand.stopping ||
-                errand.finishing ||
-                errand.takeovers !== errand.takeoversAtCapture ||
-                errand.view.state !== "running" ||
-                url !== browser.currentUrl()
-              )
-                return false;
+      verifyPage:
+        errand.origin.kind === "pc"
+          ? createPageVerifier(browser, () => {
               this.assertGatewayEgress(browser);
-              const matched = await browser.checkPublicPassage!(observation.fact, (text) =>
-                supportsObservation(text, observation),
+              return (
+                !errand.stopping &&
+                !errand.finishing &&
+                errand.takeovers === errand.takeoversAtCapture &&
+                errand.view.state === "running"
               );
-              return matched && errand.view.state === "running" && errand.takeovers === errand.takeoversAtCapture;
-            },
-          }
-        : {}),
+            })
+          : undefined,
       onResearch: async (research, changed) => {
         if (changed && this.checkpoints && !saveFailed) {
           try {

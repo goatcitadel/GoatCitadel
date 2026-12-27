@@ -153,7 +153,8 @@ export const TOOL_GROUPS: readonly ToolGroupDefinition[] = [
   {
     id: "documents",
     label: "Documents",
-    description: "Index and search your documents, and create documents, slides and artifacts.",
+    description:
+      "Index and search your documents, create documents, slides and artifacts, and use the notes in your Obsidian vault.",
     switchable: true,
     toolNames: [
       "docs.ingest",
@@ -167,6 +168,9 @@ export const TOOL_GROUPS: readonly ToolGroupDefinition[] = [
       "documents.create",
       "presentations.create",
       "document.propose_patch",
+      "obsidian.search",
+      "obsidian.read",
+      "obsidian.append",
     ],
   },
   {

@@ -160,6 +160,27 @@ describe("chat misc routes", () => {
     );
   });
 
+  it.each([false, true, undefined])("passes on the web access of a command and a research run: %s", async (choice) => {
+    const parseChatCommand = vi.fn(async (..._args: unknown[]) => ({ ok: true, command: "/research", args: [] }));
+    const runChatResearch = vi.fn(async (..._args: unknown[]) => ({ runId: "research-run-1" }));
+    const server = createApp({ parseChatCommand, runChatResearch });
+    const session = "/api/v1/chat/sessions/session-1";
+    const post = async (path: string, payload: object) =>
+      (
+        await server.inject({
+          method: "POST",
+          url: `${session}/${path}`,
+          payload: { ...payload, fullWebAccess: choice },
+        })
+      ).statusCode;
+
+    expect(await post("commands/parse", { commandText: "/research local news" })).toBe(200);
+    expect(await post("research/run", { query: "local news" })).toBe(200);
+    for (const received of [parseChatCommand.mock.calls[0]![2], runChatResearch.mock.calls[0]![1]]) {
+      expect((received as { fullWebAccess?: boolean }).fullWebAccess).toBe(choice);
+    }
+  });
+
   it("checks that caller policy ids belong to the session and rejects foreign ones", async () => {
     const parseChatCommand = vi.fn();
     const runChatResearch = vi.fn();

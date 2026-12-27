@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  FIRECRAWL_SEARCH_PAUSE_MS,
   FIRECRAWL_UNREACHABLE_COOLDOWN_MS,
   FirecrawlUnavailableError,
   firecrawlTrackedEndpointCountForTests,
   isFirecrawlConnectFailure,
   isFirecrawlCoolingDown,
+  isFirecrawlSearchPaused,
   recordFirecrawlConnectFailure,
+  recordFirecrawlSearch,
   recordFirecrawlSuccess,
   resetFirecrawlReachabilityForTests,
 } from "./firecrawl-reachability.js";
@@ -15,6 +18,36 @@ const LOCAL = "http://127.0.0.1:3002";
 describe("firecrawl reachability cooldown", () => {
   afterEach(() => {
     resetFirecrawlReachabilityForTests();
+  });
+
+  it("pauses a chat's searches after two misses in a row and asks again once the pause has run out", () => {
+    const later = FIRECRAWL_SEARCH_PAUSE_MS + 5;
+    recordFirecrawlSearch("one", "missed", 0);
+    recordFirecrawlSearch("one", "found", 1);
+    recordFirecrawlSearch("one", "missed", 2);
+    expect(isFirecrawlSearchPaused("one", 3)).toBe(false);
+    recordFirecrawlSearch("one", "missed", 4);
+    expect(isFirecrawlSearchPaused("one", 5)).toBe(true);
+    expect(isFirecrawlSearchPaused("two", 5)).toBe(false);
+    expect(isFirecrawlCoolingDown("one", 5)).toBe(false);
+    expect(isFirecrawlSearchPaused("one", later)).toBe(false);
+    recordFirecrawlSearch("one", "missed", later);
+    expect(isFirecrawlSearchPaused("one", later + 1)).toBe(false);
+  });
+
+  it("forgets the oldest chat's miss instead of remembering every chat", () => {
+    recordFirecrawlSearch("first", "missed", 0);
+    for (let chat = 0; chat < 100; chat += 1) recordFirecrawlSearch(`chat-${chat}`, "missed", 1);
+    recordFirecrawlSearch("chat-99", "missed", 2);
+    recordFirecrawlSearch("first", "missed", 2);
+    expect(isFirecrawlSearchPaused("chat-99", 3)).toBe(true);
+    expect(isFirecrawlSearchPaused("first", 3)).toBe(false);
+  });
+
+  it("does not count misses that lie further apart than the pause", () => {
+    recordFirecrawlSearch("one", "missed", 0);
+    recordFirecrawlSearch("one", "missed", FIRECRAWL_SEARCH_PAUSE_MS + 1);
+    expect(isFirecrawlSearchPaused("one", FIRECRAWL_SEARCH_PAUSE_MS + 2)).toBe(false);
   });
 
   it("cools down for five minutes after a connect failure", () => {

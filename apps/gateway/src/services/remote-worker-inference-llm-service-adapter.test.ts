@@ -14,7 +14,7 @@ import {
 } from "./remote-worker-inference-llm-service-adapter.js";
 import type { RemoteWorkerInferenceDispatchRequest } from "./remote-worker-inference-llm-adapter.js";
 import { createGovernedChatCompletion, type GovernedLlmCompletionHost } from "./governed-llm-completion-service.js";
-import type { ModelUsageAttributionContext } from "@goatcitadel/contracts";
+import type { LlmProviderConfig, ModelUsageAttributionContext } from "@goatcitadel/contracts";
 import { readRemoteWorkerModelToolCalls } from "./remote-worker-model-tool-calls.js";
 
 // Keep provider fixtures explicit; real transport tests use the pinned implementation.
@@ -28,7 +28,25 @@ afterEach(() => {
   for (const close of cleanup.splice(0)) close();
 });
 
-async function fixture(maxRequests = 2) {
+type FixtureProvider = Pick<LlmProviderConfig, "providerId" | "baseUrl" | "apiStyle" | "defaultModel">;
+
+const OPENAI: FixtureProvider = {
+  providerId: "openai",
+  baseUrl: "https://api.openai.com/v1",
+  apiStyle: "openai-responses",
+  defaultModel: "gpt-5.4",
+};
+
+function anthropic(model: string): FixtureProvider {
+  return {
+    providerId: "anthropic",
+    baseUrl: "https://api.anthropic.com/v1",
+    apiStyle: "anthropic-messages",
+    defaultModel: model,
+  };
+}
+
+async function fixture(maxRequests = 2, provider = OPENAI) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-worker-llm-"));
   const storage = new Storage({
     dbPath: path.join(root, "state.db"),
@@ -41,18 +59,9 @@ async function fixture(maxRequests = 2) {
   });
   const llm = new LlmService(
     {
-      activeProviderId: "openai",
-      activeModel: "gpt-5.4",
-      providers: [
-        {
-          providerId: "openai",
-          label: "Fixture",
-          baseUrl: "https://api.openai.com/v1",
-          apiStyle: "openai-responses",
-          defaultModel: "gpt-5.4",
-          apiKey: "fixture-not-a-real-key",
-        },
-      ],
+      activeProviderId: provider.providerId,
+      activeModel: provider.defaultModel,
+      providers: [{ ...provider, label: "Fixture", apiKey: "fixture-not-a-real-key" }],
     },
     {},
     {
@@ -65,7 +74,7 @@ async function fixture(maxRequests = 2) {
       ),
     },
   );
-  const resolution = await llm.resolveDispatchRoute("openai", "gpt-5.4");
+  const resolution = await llm.resolveDispatchRoute(provider.providerId, provider.defaultModel);
   const f = workerBudgetFixture(storage.db, "llm-adapter");
   f.budget.createGrant({ ...f.grant, maxRequests, maxCostMicrousd: 50_000_000 }, "fixture-operator");
   const route = {
@@ -153,36 +162,100 @@ function response(usage = true): Response {
   );
 }
 
+function claudeResponse(model: string): Response {
+  return Response.json({
+    id: "fixture-message",
+    model,
+    stop_reason: "end_turn",
+    content: [{ type: "text", text: "4" }],
+    usage: { input_tokens: 10, output_tokens: 1 },
+  });
+}
+
 describe("remote worker existing provider integration", () => {
-  it.each([20, 21])("enforces the combined reasoning/output ceiling before HTTP (attempt=%s)", async attemptCap => {
-    const h = await fixture();
-    const fetch = vi.fn(async () => response());
+  it.each([
+    { model: "claude-sonnet-5-5", thinking: { type: "between_tools" } },
+    { model: "claude-haiku-4-5", temperature: 0 },
+  ])("runs on $model without thinking, with a temperature only if it takes one", async ({ model, ...options }) => {
+    const h = await fixture(2, anthropic(model));
+    const fetch = vi.fn(async (_input: unknown, _init?: RequestInit) => claudeResponse(model));
     vi.stubGlobal("fetch", fetch);
-    let completionFailure: unknown;
-    const complete: NonNullable<RemoteWorkerLlmServiceAdapterDependencies["complete"]> = (request, attribution, guard) => {
-      expect(request.max_tokens).toBe(20);
-      return h.llm.chatCompletionsWithDispatchGuard({ ...request, max_tokens: attemptCap }, attribution, guard)
-        .catch(error => { completionFailure = error; throw error; });
-    };
-    const adapter = new RemoteWorkerInferenceLlmServiceAdapter({ ...h.dependencies, complete });
-    const result = await adapter.dispatch({ ...h.request, effectiveOutputTokenCap: 100, reasoningTokenCeiling: 20 })
-      .catch(error => { throw completionFailure ?? error; });
-    expect(result.terminalState).toBe(attemptCap === 20 ? "completed" : "failed");
-    expect(fetch).toHaveBeenCalledTimes(attemptCap === 20 ? 1 : 0);
-    expect(h.attempts()).toHaveLength(1);
-    if (attemptCap > 20) expect(h.attempts()[0]).toMatchObject({ dispatchReconciliation: "confirmed_not_dispatched" });
-  }, 60_000);
+    const result = await h.adapter.dispatch(h.request);
+    expect(result).toMatchObject({ terminalState: "completed", chunks: ["4"], transportAttempts: 1 });
+    const { temperature, thinking, output_config, max_tokens } = JSON.parse(String(fetch.mock.calls[0]?.[1]?.body));
+    expect({ temperature, thinking, output_config, max_tokens }).toEqual({ ...options, max_tokens: 100 });
+  });
+
+  it("stops Claude Opus 5.5, which always thinks, before HTTP although the cap has room for that", async () => {
+    const h = await fixture(2, anthropic("claude-opus-5-5"));
+    const fetch = vi.fn(async () => claudeResponse("claude-opus-5-5"));
+    vi.stubGlobal("fetch", fetch);
+    // The effort has to stop this call, not the size of the fixture's reservation.
+    const budgets = { ...h.dependencies.budgets, authorizeAttempt: async () => {} };
+    const adapter = new RemoteWorkerInferenceLlmServiceAdapter({ ...h.dependencies, budgets });
+    const result = await adapter.dispatch({ ...h.request, effectiveOutputTokenCap: 5_000 });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(result).toMatchObject({ terminalState: "failed", transportAttempts: 0, chunks: [] });
+    expect(h.attempts()).toMatchObject([
+      { dispatchedReasoningEffort: "medium", dispatchReconciliation: "confirmed_not_dispatched" },
+    ]);
+  });
+
+  it.each([20, 21])(
+    "enforces the combined reasoning/output ceiling before HTTP (attempt=%s)",
+    async (attemptCap) => {
+      const h = await fixture();
+      const fetch = vi.fn(async () => response());
+      vi.stubGlobal("fetch", fetch);
+      let completionFailure: unknown;
+      const complete: NonNullable<RemoteWorkerLlmServiceAdapterDependencies["complete"]> = (
+        request,
+        attribution,
+        guard,
+      ) => {
+        expect(request.max_tokens).toBe(20);
+        return h.llm
+          .chatCompletionsWithDispatchGuard({ ...request, max_tokens: attemptCap }, attribution, guard)
+          .catch((error) => {
+            completionFailure = error;
+            throw error;
+          });
+      };
+      const adapter = new RemoteWorkerInferenceLlmServiceAdapter({ ...h.dependencies, complete });
+      const result = await adapter
+        .dispatch({ ...h.request, effectiveOutputTokenCap: 100, reasoningTokenCeiling: 20 })
+        .catch((error) => {
+          throw completionFailure ?? error;
+        });
+      expect(result.terminalState).toBe(attemptCap === 20 ? "completed" : "failed");
+      expect(fetch).toHaveBeenCalledTimes(attemptCap === 20 ? 1 : 0);
+      expect(h.attempts()).toHaveLength(1);
+      if (attemptCap > 20)
+        expect(h.attempts()[0]).toMatchObject({ dispatchReconciliation: "confirmed_not_dispatched" });
+    },
+    60_000,
+  );
 
   it("retains complete provider tool calls under the same dispatch and spending owners", async () => {
     const h = await fixture();
     const argumentsJson = ' {"path":"note.txt"} ';
-    const body = await response().json() as Record<string, unknown>;
+    const body = (await response().json()) as Record<string, unknown>;
     body.output = [{ type: "function_call", id: "fc-1", call_id: "call-1", name: "fs_read", arguments: argumentsJson }];
     const fetch = vi.fn(async (_input: unknown, _init?: RequestInit) => Response.json(body));
     vi.stubGlobal("fetch", fetch);
-    const result = await h.adapter.dispatch({ ...h.request, tools: [{ type: "function", function: { name: "fs_read", parameters: { type: "object", properties: { path: { type: "string" } } } } }] });
+    const result = await h.adapter.dispatch({
+      ...h.request,
+      tools: [
+        {
+          type: "function",
+          function: { name: "fs_read", parameters: { type: "object", properties: { path: { type: "string" } } } },
+        },
+      ],
+    });
     expect(result).toMatchObject({
-      terminalState: "completed", chunks: [], transportAttempts: 1,
+      terminalState: "completed",
+      chunks: [],
+      transportAttempts: 1,
       toolCalls: [{ callId: "call-1", modelToolName: "fs_read", argumentsJson }],
     });
     expect(h.attempts()).toHaveLength(1);
@@ -199,8 +272,15 @@ describe("remote worker existing provider integration", () => {
     expect(() => readRemoteWorkerModelToolCalls(choice, [])).toThrow(/unadmitted/);
     expect(() => readRemoteWorkerModelToolCalls({ ...choice, finish_reason: "length" }, tools)).toThrow(/incomplete/);
     expect(() => readRemoteWorkerModelToolCalls({ ...choice, message: { tool_calls: [] } }, tools)).toThrow(/missing/);
-    expect(() => readRemoteWorkerModelToolCalls({ ...choice, message: { tool_calls: [{ ...call, id: undefined }] } }, tools)).toThrow(/identity/);
-    expect(() => readRemoteWorkerModelToolCalls({ ...choice, message: { tool_calls: [{ ...call, function: { ...call.function, arguments: "{" } }] } }, tools)).toThrow(/incomplete JSON/);
+    expect(() =>
+      readRemoteWorkerModelToolCalls({ ...choice, message: { tool_calls: [{ ...call, id: undefined }] } }, tools),
+    ).toThrow(/identity/);
+    expect(() =>
+      readRemoteWorkerModelToolCalls(
+        { ...choice, message: { tool_calls: [{ ...call, function: { ...call.function, arguments: "{" } }] } },
+        tools,
+      ),
+    ).toThrow(/incomplete JSON/);
   });
 
   it("prevents multipart image requests from escaping a workflow dispatch guard", async () => {

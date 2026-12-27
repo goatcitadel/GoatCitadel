@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { getCitadelStructureSnapshot } from "@goatcitadel/mission-control-shared/api/citadels";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
-import { hasCitadelRecord } from "../../features/native-routes/settings/directory-lifecycle-binding";
+import { hasCitadelRecord } from "../../features/native-routes/settings/citadel-record";
 import { recordView } from "./record-view";
 
 /** The active Citadel read with its state kept distinct from its name: still loading, failed or unavailable, or read. */

@@ -36,6 +36,7 @@ export function useMasonStaging(citadelId: string, candidate: MasonReview | null
     generation: number;
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null),
+    [staged, setStaged] = useState<CitadelStructureSnapshot | null>(null),
     [checking, setChecking] = useState(false);
   const attempt = useSyncExternalStore(
     subscribeCitadelStructureAttempts,
@@ -47,6 +48,7 @@ export function useMasonStaging(citadelId: string, candidate: MasonReview | null
     owner.mounted = true;
     setReview(null);
     setNotice(null);
+    setStaged(null);
     setChecking(false);
     return () => {
       owner.mounted = false;
@@ -64,6 +66,7 @@ export function useMasonStaging(citadelId: string, candidate: MasonReview | null
       captured = structuredClone(candidate);
     setChecking(true);
     setNotice(null);
+    setStaged(null);
     setReview(null);
     try {
       const target = await getCitadelStructureSnapshot(citadelId);
@@ -112,7 +115,8 @@ export function useMasonStaging(citadelId: string, candidate: MasonReview | null
       setAttempt({ phase: "idle" });
       if (currentAt(captured.generation)) {
         setReview(null);
-        setNotice("Blueprint staged and confirmed. No accounts were connected and no Gates were opened.");
+        setStaged(after);
+        setNotice("Blueprint staged and confirmed. No accounts were connected.");
       }
       return true;
     } catch (error) {
@@ -132,5 +136,5 @@ export function useMasonStaging(citadelId: string, candidate: MasonReview | null
       if (!dispatched) setAttempt({ phase: "idle" });
     }
   }
-  return { review, notice, checking, attempt, locked: attempt.phase !== "idle", prepare, cancel, confirm };
+  return { review, notice, staged, checking, attempt, locked: attempt.phase !== "idle", prepare, cancel, confirm };
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { findProviderTemplate, type ChangePlanRecord } from "@goatcitadel/contracts";
+import { codexSignInProblem } from "./openai-codex-sign-in-problem.js";
 import { ProviderConnectionChangePlanAdapter } from "./provider-connection-change-plan-adapter.js";
 
 const context = {
@@ -75,10 +76,25 @@ describe("ProviderConnectionChangePlanAdapter", () => {
     expect(prepared.status).toBe("awaiting_input");
     expect(prepared.requiredAction?.kind).toBe("secure_input");
     expect(JSON.stringify(prepared)).not.toMatch(/api.?key|credentialValue|password/iu);
-    expect(prepared.requiredAction).toMatchObject({ fields: [{ description: expect.stringContaining("OS keychain") }] });
-    const envPrepared = await adapter.prepare(context, { kind: "provider_connection", providerId: "openai",
-      credentialAction: "replace_api_key", credentialStorage: "env", credentialEnvVar: "VERIFICATION_API_KEY" });
-    expect(envPrepared.requiredAction).toMatchObject({ fields: [{ description: expect.stringContaining("plaintext in this installation's environment file (VERIFICATION_API_KEY)") }] });
+    expect(prepared.requiredAction).toMatchObject({
+      fields: [{ description: expect.stringContaining("OS keychain") }],
+    });
+    const envPrepared = await adapter.prepare(context, {
+      kind: "provider_connection",
+      providerId: "openai",
+      credentialAction: "replace_api_key",
+      credentialStorage: "env",
+      credentialEnvVar: "VERIFICATION_API_KEY",
+    });
+    expect(envPrepared.requiredAction).toMatchObject({
+      fields: [
+        {
+          description: expect.stringContaining(
+            "plaintext in this installation's environment file (VERIFICATION_API_KEY)",
+          ),
+        },
+      ],
+    });
     expect(JSON.stringify(envPrepared.requiredAction)).not.toContain("OS keychain");
   });
 
@@ -169,8 +185,20 @@ describe("ProviderConnectionChangePlanAdapter", () => {
   it("confirms a new secret-free profile before asking the dedicated credential owner", async () => {
     let settings = { ...runtimeSettings(), llm: { providers: [] } } as any;
     const updateSettings = vi.fn(async () => {
-      settings = { ...runtimeSettings(), revision: 6, llm: { providers: [{ ...runtimeSettings().llm.providers[0],
-        baseUrl: "https://api.openai.com/v1", apiStyle: "openai-responses", defaultModel: "gpt-5" }] } };
+      settings = {
+        ...runtimeSettings(),
+        revision: 6,
+        llm: {
+          providers: [
+            {
+              ...runtimeSettings().llm.providers[0],
+              baseUrl: "https://api.openai.com/v1",
+              apiStyle: "openai-responses",
+              defaultModel: "gpt-5",
+            },
+          ],
+        },
+      };
       return settings;
     });
     const adapter = new ProviderConnectionChangePlanAdapter({
@@ -607,7 +635,11 @@ describe("ProviderConnectionChangePlanAdapter", () => {
     ).rejects.toThrow(/dedicated OAuth lifecycle/u);
   });
 
-  it("fails closed when OAuth removal cannot be proven from the OAuth owner", async () => {
+  it.each([
+    { connected: true },
+    { connected: false, problem: codexSignInProblem("unreadable") },
+    { connected: false, problem: codexSignInProblem("unusable") },
+  ])("fails closed when OAuth removal cannot be proven from the OAuth owner: %j", async (status) => {
     const adapter = new ProviderConnectionChangePlanAdapter({
       getSettings: vi.fn(async () => runtimeSettings("ready")),
       updateSettings: vi.fn(),
@@ -615,7 +647,7 @@ describe("ProviderConnectionChangePlanAdapter", () => {
       promoteTemporarySecret: vi.fn(),
       removeProviderApiKey: vi.fn(),
       getProviderApiKeyStatus: vi.fn(() => ({ hasSecret: false, source: "none" })),
-      getProviderOAuthCredentialStatus: vi.fn(() => ({ connected: true })),
+      getProviderOAuthCredentialStatus: vi.fn(() => status),
       discardTemporarySecret: vi.fn(),
       verifyProvider: vi.fn(),
     });
@@ -670,7 +702,9 @@ describe("ProviderConnectionChangePlanAdapter", () => {
         discardTemporarySecret: vi.fn(),
         verifyProvider: vi.fn(async () => ({ evidenceRefs: ["provider-catalog:claude-code-cli:live"] })),
         ...(refreshed
-          ? { refreshLocalLoginReadiness: vi.fn(async () => ({ source: "metadata", liveVerified: true, ...refreshed })) }
+          ? {
+              refreshLocalLoginReadiness: vi.fn(async () => ({ source: "metadata", liveVerified: true, ...refreshed })),
+            }
           : {}),
         ...overrides,
       } as any);
@@ -706,9 +740,13 @@ describe("ProviderConnectionChangePlanAdapter", () => {
 
     it("stops with plain guidance when the re-checked login is signed out", async () => {
       const verifyProvider = vi.fn();
-      const outcome = await cliAdapter("missing", { status: "missing", reasonCode: "claude_cli_logged_out" }, {
-        verifyProvider,
-      }).apply(context, plan);
+      const outcome = await cliAdapter(
+        "missing",
+        { status: "missing", reasonCode: "claude_cli_logged_out" },
+        {
+          verifyProvider,
+        },
+      ).apply(context, plan);
       expect(outcome.status).toBe("manual_required");
       expect(outcome.result?.summary).toContain("sign in with /login");
       expect(outcome.result?.failureCode).toBe("provider_local_login_not_ready");
@@ -723,20 +761,29 @@ describe("ProviderConnectionChangePlanAdapter", () => {
         liveVerified: true,
         reasonCode: "claude_cli_logged_in",
       }));
-      const outcome = await cliAdapter("missing", { status: "ready", reasonCode: "claude_cli_logged_in" }, {
-        verifyProvider,
-        refreshLocalLoginReadiness,
-      }).apply(context, plan);
+      const outcome = await cliAdapter(
+        "missing",
+        { status: "ready", reasonCode: "claude_cli_logged_in" },
+        {
+          verifyProvider,
+          refreshLocalLoginReadiness,
+        },
+      ).apply(context, plan);
       expect(refreshLocalLoginReadiness).toHaveBeenCalledWith("claude-code-cli");
       expect(verifyProvider).toHaveBeenCalledWith("claude-code-cli");
       expect(outcome).toMatchObject({
         status: "verifying",
-        evidenceRefs: ["provider:claude-code-cli:local_login:claude_cli_logged_in", "provider-catalog:claude-code-cli:live"],
+        evidenceRefs: [
+          "provider:claude-code-cli:local_login:claude_cli_logged_in",
+          "provider-catalog:claude-code-cli:live",
+        ],
       });
     });
 
     it("fails closed when no local login readiness owner is wired", async () => {
-      await expect(cliAdapter("ready", undefined).apply(context, plan)).rejects.toThrow(/readiness owner is unavailable/u);
+      await expect(cliAdapter("ready", undefined).apply(context, plan)).rejects.toThrow(
+        /readiness owner is unavailable/u,
+      );
     });
 
     it("adds a missing CLI provider from its profile, then checks the login", async () => {
@@ -783,7 +830,9 @@ describe("ProviderConnectionChangePlanAdapter", () => {
       } as ChangePlanRecord);
       expect(updateSettings).toHaveBeenCalledWith({
         expectedRevision: 5,
-        llm: { upsertProvider: expect.objectContaining({ providerId: "claude-code-cli", apiStyle: "claude-code-cli" }) },
+        llm: {
+          upsertProvider: expect.objectContaining({ providerId: "claude-code-cli", apiStyle: "claude-code-cli" }),
+        },
       });
       expect(outcome.status).toBe("manual_required");
       expect(outcome.result?.summary).toContain("sign in with /login");

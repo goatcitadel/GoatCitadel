@@ -1,5 +1,5 @@
-import { SHIPPED_FEATURE_FLAGS } from "@goatcitadel/contracts";
-import type { FastifyPluginAsync } from "fastify";
+import { SHIPPED_FEATURE_FLAGS, type CronReviewItem } from "@goatcitadel/contracts";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { readSkillRemovalCleanup } from "./skill-removal-cleanup-health.js";
 import { z } from "zod";
 import { settingsFeaturesPatchSchema } from "./settings-features-patch-schema.js";
@@ -668,21 +668,42 @@ export const dashboardRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.post("/api/v1/cron/review-queue/:itemId/retry", async (request, reply) => {
+  const handleCronReviewItem = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+    handle: (itemId: string, actorId: string) => Promise<CronReviewItem>,
+  ) => {
     const parsed = cronReviewParamsSchema.safeParse(request.params);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     try {
-      return reply.send(
-        projectPublicSecretValue(await fastify.services.cron.retryCronReviewQueueItem(parsed.data.itemId)),
-      );
+      const actorId = request.authActorId?.trim() || `ip:${request.ip ?? "unknown"}`;
+      const item = await handle(parsed.data.itemId, actorId);
+      await markMutationCommitted(request);
+      return reply.send(projectPublicSecretValue(item));
     } catch (error) {
+      await markMutationCommittedFromError(request, error);
+      if (request.mutationCommitted || isGoatError(error)) {
+        return sendRouteError(reply, error, request.log);
+      }
       const message = (error as Error).message;
       const notFound = message.toLowerCase().includes("not found");
       return reply.code(notFound ? 404 : 409).send({ error: message });
     }
-  });
+  };
+
+  fastify.post("/api/v1/cron/review-queue/:itemId/retry", (request, reply) =>
+    handleCronReviewItem(request, reply, (itemId, actorId) =>
+      fastify.services.cron.retryCronReviewQueueItem(itemId, actorId),
+    ),
+  );
+
+  fastify.post("/api/v1/cron/review-queue/:itemId/dismiss", (request, reply) =>
+    handleCronReviewItem(request, reply, (itemId, actorId) =>
+      fastify.services.cron.dismissCronReviewQueueItem(itemId, actorId),
+    ),
+  );
 
   fastify.get("/api/v1/cron/runs/:runId", async (request, reply) => {
     const parsed = cronRunParamsSchema.safeParse(request.params);

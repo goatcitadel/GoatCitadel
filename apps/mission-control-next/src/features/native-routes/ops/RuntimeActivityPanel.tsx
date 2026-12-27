@@ -7,6 +7,7 @@ import {
   sourceFailed,
 } from "./runtime-overview-model";
 import { toneForActivityEvent, formatActivityAge } from "./runtime-formatters";
+import { schedulerReviewsLeft } from "./runtime-schedule-model";
 import { presentEventClass, presentEventType } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { EmptyState, NativeMetricGrid as MetricGrid, ThreePartChip } from "../primitives";
 import { NativeCard, NativeDisclosureCard, NativeGrid } from "../NativeRoutePageLayout";
@@ -137,7 +138,7 @@ export function RuntimeActivityPanel({
             },
             {
               label: "Scheduler queue",
-              value: String(data.timeline?.scheduler?.reviewQueue?.length ?? 0),
+              value: String(schedulerReviewsLeft(data.timeline?.scheduler?.reviewQueue).length),
               meta: "Items waiting on schedule/review",
             },
             {

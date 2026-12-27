@@ -46,6 +46,20 @@ function readDesignAdvisories(tool: ChatToolRunRecord): DesignAdvisory[] {
 const failedRequestError = (tool: ChatToolRunRecord): string =>
   isFailedCodeModeRequest(tool) ? failureReason(tool) : "";
 
+/** How the policy engine marks what a tool itself said went wrong. */
+const TOOL_ERROR_LABEL = "execution error: ";
+
+/**
+ * The note tools' own sentences are written for the person who reads them, so a folder such as D:\Notes or a note called
+ * “Offline kit” in one must not make it look like technical text.
+ */
+function toolErrorText({ toolName, status, error }: ChatToolRunRecord): string {
+  if (!error) return "";
+  const isOwnWording = toolName.startsWith("obsidian.") && (status === "failed" || error.startsWith(TOOL_ERROR_LABEL));
+  if (!isOwnWording) return presentErrorText(error).summary;
+  return error.startsWith(TOOL_ERROR_LABEL) ? error.slice(TOOL_ERROR_LABEL.length) : error;
+}
+
 function toolRunSummaryText(tool: ChatToolRunRecord): string {
   const requestError = failedRequestError(tool);
   return (
@@ -54,7 +68,7 @@ function toolRunSummaryText(tool: ChatToolRunRecord): string {
     // A failed Code Mode request reads as its card says it; the recorded error stays under technical details.
     (requestError ? failureLine(requestError) : "") ||
     getChatToolRunDiagnostics(tool).summary ||
-    (tool.error ? presentErrorText(tool.error).summary : "")
+    toolErrorText(tool)
   );
 }
 

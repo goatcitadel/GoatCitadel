@@ -42,6 +42,7 @@ export interface UseChatOutboundSessionConfig {
   selectedSessionId: string | null;
   selectedSession: ChatSessionRecord | null;
   prefs: ChatSessionPrefsRecord | null;
+  /** Absent until the person uses the web access switch. */
   fullWebAccess?: boolean;
   selectedProviderId?: string;
   selectedModel?: string;

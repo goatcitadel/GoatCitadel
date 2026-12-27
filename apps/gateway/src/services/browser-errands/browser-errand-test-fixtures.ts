@@ -120,6 +120,7 @@ export function missionOrigin(overrides: Partial<ErrandOriginDeps> = {}): Errand
     sessionChannel: async () => "mission",
     binding: async () => undefined,
     turnSender: async () => undefined,
+    turnCodexModel: async () => undefined,
     connection: async () => undefined,
     readDiscordPairings: async () => [],
     ...overrides,

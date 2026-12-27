@@ -32,6 +32,8 @@ import {
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../config.js";
 import { LlmService } from "./llm-service.js";
+import { preferredEffort } from "./llm-preferred-effort.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import {
   isImplicitPerCallCliDistiller,
   MEMORY_DISTILLER_NOT_NEEDED_REASON,
@@ -446,7 +448,8 @@ export class MemoryContextService {
               providerId,
               model,
               response_format: { type: "json_object" },
-              temperature: 0.1,
+              ...preferredTemperature(0.1),
+              ...preferredEffort("low"),
               max_tokens: Math.max(300, Math.min(1400, maxContextTokens)),
               signal: boundedSignal,
               messages: [

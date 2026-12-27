@@ -324,6 +324,20 @@ describe("route composition loop 15 delegates", () => {
     await expect(toolsDeps.llm.getLlmConfigWithDetails()).rejects.toThrow(fence);
   });
 
+  it("gives an undo the way to load the skills again", async () => {
+    const gateway = createGateway();
+    const { autonomyControl } = composeSystemRouteDependencies(gateway as never);
+    await autonomyControl.revertAutonomousChangesSince("2026-12-24T00:00:00.000Z", { limit: 2 });
+    const [since, options] = gateway.autonomyControlService.revertAutonomousChangesSince.mock.calls[0] as never as [
+      string,
+      { limit: number; reloadSkills: () => Promise<unknown> },
+    ];
+    expect([since, options.limit]).toEqual(["2026-12-24T00:00:00.000Z", 2]);
+    expect(gateway.reloadSkills).not.toHaveBeenCalled();
+    await options.reloadSkills();
+    expect(gateway.reloadSkills).toHaveBeenCalledTimes(1);
+  });
+
   it("wires system route dependencies to runtime services and settings helpers", async () => {
     const gateway = createGateway();
     const readSettings = gateway.settingsRuntime.getSettings;
@@ -451,13 +465,15 @@ describe("route composition loop 15 delegates", () => {
     });
     expect(gateway.llmService.generateImage).toHaveBeenCalledTimes(1);
     expect(gateway.llmService.generateImage).toHaveBeenCalledWith({ prompt: "ship" }, attribution);
-    expect(deps.llm.getOpenAICodexOAuthStatus()).toEqual({ connected: true });
+    expect(await deps.llm.getOpenAICodexOAuthStatus()).toEqual({ connected: true });
     expect(await deps.llm.getLlmConfigWithDetails()).toMatchObject({
       activeProviderId: "openai",
       providerConfigs: [{ providerId: "openai" }],
     });
     expect(deps.llm.listLlmModels("openai")).toEqual([{ providerId: "openai", model: "gpt" }]);
-    expect(deps.llm.listLlmProviders()).toEqual([{ providerId: "openai" }]);
+    expect(await deps.llm.listLlmProviders()).toEqual([{ providerId: "openai" }]);
+    // Each of these reads the ChatGPT sign-in, which may take seconds on Windows, before it builds its answer.
+    expect(gateway.llmService.withPublicCodexStatusSnapshot).toHaveBeenCalledTimes(3);
     expect(deps.llm.pollOpenAICodexOAuthDeviceFlow("flow-1")).toEqual({ flowId: "flow-1", status: "pending" });
     expect(deps.llm.previewLlmModels({ providerId: "openai" })).toEqual({
       input: { providerId: "openai" },

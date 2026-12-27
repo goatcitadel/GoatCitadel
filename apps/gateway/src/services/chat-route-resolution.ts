@@ -229,6 +229,10 @@ function describeUnavailableModel(
 }
 
 function describeMissingProviderAuth(provider: RuntimeProvider): string {
+  if (provider.oauthStatus?.problem) return provider.oauthStatus.problem.message;
+  if (provider.authMode === "codex-oauth") {
+    return `${provider.label} is not connected yet. Connect ChatGPT in Settings > Models before using it.`;
+  }
   return provider.authMode === "claude-code-cli-login"
     ? describeClaudeCodeCliLoginGuidance(provider.authReadiness?.reasonCode)
     : `${provider.label} is not configured yet. Add an API key before using it.`;

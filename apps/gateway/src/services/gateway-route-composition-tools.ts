@@ -99,7 +99,8 @@ export function composeToolsMcpRouteDependencies(
         costLedger: storage.costLedger,
         generate: (input, attribution) => llmService.generateImage(input, attribution),
       }),
-      getOpenAICodexOAuthStatus: () => llmService.getOpenAICodexOAuthStatus(),
+      getOpenAICodexOAuthStatus: () =>
+        llmService.withPublicCodexStatusSnapshot(() => llmService.getOpenAICodexOAuthStatus()),
       getLlmConfigWithDetails: () =>
         llmService.withPublicCodexStatusSnapshot(() => ({
           revision: gateway.readSettingsRevision(),
@@ -107,7 +108,9 @@ export function composeToolsMcpRouteDependencies(
           providerConfigs: llmService.exportConfigFile().providers,
         })),
       getProviderAdvice: async (input) => {
-        const providers = await llmService.listProvidersWithProbedReadiness();
+        const providers = await llmService.withPublicCodexStatusSnapshot(() =>
+          llmService.listProvidersWithProbedReadiness(),
+        );
         const latestMeasurements = new Map(
           await Promise.all(
             providers.map(
@@ -128,7 +131,8 @@ export function composeToolsMcpRouteDependencies(
       listLlmEvalProofRuns: (limit) => llmRuntimeTruth.listEvalProofRuns(limit),
       listLlmLocalEngines: () => llmRuntimeTruth.listLocalEngines(),
       listLlmModels: (providerId) => llmService.listModelsWithSource(providerId),
-      listLlmProviders: () => llmService.listProviders({ warmProbedReadiness: true }),
+      listLlmProviders: () =>
+        llmService.withPublicCodexStatusSnapshot(() => llmService.listProviders({ warmProbedReadiness: true })),
       listLlmRuntimeMeasurements: (query) => llmRuntimeTruth.listMeasurements(query),
       pollOpenAICodexOAuthDeviceFlow: (flowId) => llmService.pollOpenAICodexOAuthDeviceFlow(flowId),
       previewLlmModels: (input) => llmService.previewModels(input),

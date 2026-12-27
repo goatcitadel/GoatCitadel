@@ -75,6 +75,7 @@ import { runtimeLifecycleHookDispatcher } from "./runtime-lifecycle-hook-dispatc
 import { StreamIdleTimeoutError, resolveStreamIdleTimeoutMs, withStreamIdleWatchdog } from "./stream-idle-watchdog.js";
 import { readRetryAfterMs } from "./provider-retry-after.js";
 import { isChatVisibleAnswerCap, sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
+import { readPreferredEffort } from "./llm-preferred-effort.js";
 
 /**
  * Chat's max_tokens is a visible-answer budget; an Anthropic Messages request's also holds
@@ -87,7 +88,8 @@ function sizeChatAttemptForAnthropicThinking<T extends ChatCompletionRequest>(
   request: T,
   defaultTarget: { providerId: string; model: string },
 ): T {
-  if (request.max_tokens === undefined) return request;
+  // A call with a preferred effort gets its room in the adapter, which callers can also reach without this service.
+  if (request.max_tokens === undefined || readPreferredEffort(request)) return request;
   const llmService = host.llmService;
   const providerId = request.providerId ?? defaultTarget.providerId;
   const model = request.model ?? defaultTarget.model;
@@ -120,6 +122,12 @@ function resolvePrimaryCompletionModel(
 }
 
 export type { LlmCompletionHost } from "./llm-completion-host.js";
+
+async function readCompletionRuntime(host: Pick<LlmCompletionHost, "llmService">) {
+  const llm = host.llmService;
+  const read = () => llm.getRuntimeConfig({ includeKeychainForActiveProvider: true, useCache: true });
+  return llm.withPublicCodexStatusSnapshot ? llm.withPublicCodexStatusSnapshot(read) : read();
+}
 
 // A regional restriction, policy refusal or unknown 403 must not be routed around.
 function backupAccountFailure(error: Error): string | undefined {
@@ -307,10 +315,7 @@ export async function createChatCompletion(
   });
 
   const llmService = host.llmService;
-  const runtime = llmService.getRuntimeConfig({
-    includeKeychainForActiveProvider: true,
-    useCache: true,
-  });
+  const runtime = await readCompletionRuntime(host);
   const primaryProviderId = hookableRequest.providerId ?? runtime.activeProviderId;
   const primaryModel = resolvePrimaryCompletionModel(hookableRequest.model, primaryProviderId, runtime);
   const primaryApiStyle = llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
@@ -875,10 +880,7 @@ export async function* createChatCompletionStream(
     },
   });
 
-  const runtime = host.llmService.getRuntimeConfig({
-    includeKeychainForActiveProvider: true,
-    useCache: true,
-  });
+  const runtime = await readCompletionRuntime(host);
   assertRequiredRuntimeTarget(request, withContext);
   const primaryProviderId = withContext.providerId ?? runtime.activeProviderId;
   const primaryProvider = runtime.providers.find((item) => item.providerId === primaryProviderId);

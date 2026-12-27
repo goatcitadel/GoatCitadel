@@ -697,6 +697,64 @@ describe("MediaVoiceService", () => {
     }
   });
 
+  it.each([
+    ["deny", "A Citadel Ward denies chat with OpenAI, so live voice can't start."],
+    [
+      "route_local",
+      "A Citadel Ward requires chats to stay on a local model, so live voice can't start. It sends audio to OpenAI.",
+    ],
+  ] as const)("starts no live voice session for a chat whose Citadel has a %s rule", async (effect, message) => {
+    const deps = createDeps();
+    const service = new MediaVoiceService({
+      ...deps,
+      storage: { ...deps.storage, ...createWardStorage(effect) } as never,
+      resolveOpenAIApiKey: () => "test-key",
+    });
+    const originalFetch = globalThis.fetch;
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ value: "ek_test", expires_at: 1_783_468_800 })));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    try {
+      for (const scope of [
+        { sessionId: "session-ops" },
+        // A new chat has no session yet, so the request names its workspace.
+        { workspaceId: "workspace-ops" },
+        // The session's own workspace wins over the one the caller names.
+        { sessionId: "session-ops", workspaceId: "workspace-other" },
+      ]) {
+        await expect(service.createRealtimeVoiceClientSecret({ surface: "chat", ...scope })).rejects.toMatchObject({
+          message,
+          statusCode: 400,
+        });
+      }
+      expect(fetchMock).not.toHaveBeenCalled();
+      await expect(
+        service.createRealtimeVoiceClientSecret({ surface: "chat", workspaceId: "workspace-other" }),
+      ).resolves.toMatchObject({ status: "ready" });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("starts live voice when the chat's Citadel only has rules for other providers", async () => {
+    const deps = createDeps();
+    const service = new MediaVoiceService({
+      ...deps,
+      storage: { ...deps.storage, ...createWardStorage("deny", "model.chat.moonshot") } as never,
+      resolveOpenAIApiKey: () => "test-key",
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(
+      async () => new Response(JSON.stringify({ value: "ek_test", expires_at: 1_783_468_800 })),
+    ) as unknown as typeof fetch;
+    try {
+      await expect(
+        service.createRealtimeVoiceClientSecret({ surface: "chat", sessionId: "session-ops" }),
+      ).resolves.toMatchObject({ status: "ready" });
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   it("reports missing_api_key when neither Providers nor OPENAI_API_KEY has a key", async () => {
     const service = new MediaVoiceService({ ...createDeps(), resolveOpenAIApiKey: () => undefined });
     const env = {
@@ -796,6 +854,27 @@ function createDeps(
     recordDevDiagnostic: overrides.recordDevDiagnostic ?? vi.fn(),
     readChatAttachmentContent: vi.fn(),
     getChatAttachment: overrides.getChatAttachment ?? vi.fn(),
+  };
+}
+
+/** "session-ops" is a chat in "workspace-ops", whose Citadel has this one rule. Other workspaces have none. */
+function createWardStorage(effect: "deny" | "route_local", actionPattern = "model.chat.*") {
+  return {
+    workspaces: {
+      find: vi.fn(async (workspaceId: string) =>
+        workspaceId === "workspace-ops" ? { citadelId: "citadel-ops" } : undefined,
+      ),
+    },
+    citadels: {
+      listWards: vi.fn(async (citadelId: string) =>
+        citadelId === "citadel-ops" ? [{ name: "Rule", actionPattern, effect }] : [],
+      ),
+    },
+    chatSessionMeta: {
+      get: vi.fn(async (sessionId: string) =>
+        sessionId === "session-ops" ? { workspaceId: "workspace-ops" } : undefined,
+      ),
+    },
   };
 }
 

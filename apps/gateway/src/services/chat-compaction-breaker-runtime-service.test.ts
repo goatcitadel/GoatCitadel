@@ -67,6 +67,56 @@ describe("Gateway chat compaction breaker runtime adapter", () => {
     }
   });
 
+  it("binds a recovery to the one operator of a Gateway without sign-in, and to nobody else", async () => {
+    const fixture = createFixture();
+    try {
+      const breaker = tripBreaker(fixture.repo);
+      const operator = { sessionId: "session-1", actorId: "auth:none", noSignIn: true as const };
+      const approvalResponse = await fixture.service.requestApproval({
+        ...operator,
+        request: requestFor(breaker.revision),
+      });
+      fixture.approval = {
+        ...approvalResponse.approval,
+        status: "approved",
+        resolvedAt: NOW.toISOString(),
+        resolvedBy: "auth:none",
+      };
+      const action = await fixture.service.createAction({
+        ...operator,
+        request: { ...requestFor(breaker.revision), approvalId: fixture.approval.approvalId },
+      });
+      expect(action.status).toBe("pending");
+      await expect(
+        fixture.service.resolvePendingForceAction({ ...operator, sealedDimensionHash: "dimension-a" }),
+      ).resolves.toEqual({ actionId: action.actionId, actorHash: action.actorHash });
+
+      // Neither half of the pair is an operator on its own, and a credentialed operator is somebody else.
+      for (const stranger of [
+        { actorId: "auth:none" },
+        { actorId: "anonymous", noSignIn: true as const },
+        { actorId: "", noSignIn: true as const },
+      ]) {
+        await expect(
+          fixture.service.requestApproval({
+            sessionId: "session-1",
+            ...stranger,
+            request: requestFor(breaker.revision),
+          }),
+        ).rejects.toThrow("A specific authenticated operator is required");
+      }
+      await expect(
+        fixture.service.resolvePendingForceAction({
+          sessionId: "session-1",
+          sealedDimensionHash: "dimension-a",
+          actorId: "token:operator-1",
+        }),
+      ).resolves.toBeUndefined();
+    } finally {
+      fixture.db.close();
+    }
+  });
+
   it("lets a deny Ward win over an otherwise exact approved recovery", async () => {
     const fixture = createFixture([
       { name: "block breaker recovery", actionPattern: "chat.compaction_breaker.*", effect: "deny" },
@@ -290,6 +340,8 @@ function createFixture(wards: CitadelWard[] = []) {
         }
         return fixture.approval;
       },
+      listByKindAndPayloadString: (kind: string, key: string, value: string) =>
+        [fixture.approval].filter((approval) => approval?.kind === kind && approval.payload[key] === value),
     },
     audit: { append: auditAppend },
     chatConversationSummaries: repo,

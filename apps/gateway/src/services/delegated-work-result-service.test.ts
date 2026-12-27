@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { createFixtureRepository, fixtureGit, PlantedGitCommands } from "../test/planted-git-commands.js";
 import {
   buildDelegatedFilesystemScopeControl,
   DelegatedWorkResultService,
@@ -21,8 +22,62 @@ afterEach(() => storages.cleanup());
 
 const roots: string[] = [];
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
+
+/** A running step in a real Git project, whose agent may change files in `src` only. */
+function openGitDelegation() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gc-result-git-")));
+  roots.push(root);
+  const project = createFixtureRepository(path.join(root, "project"), {
+    "src/fix.txt": "one\n",
+    "docs/plan.txt": "plan\n",
+  });
+  const storage = storages.open({ transcriptsDir: root, auditDir: root });
+  vi.spyOn(storage.audit, "append").mockResolvedValue();
+  const startedAt = new Date().toISOString();
+  storage.chatDelegationRuns.create({
+    runId: "delegation-git",
+    sessionId: "parent-session",
+    taskId: "task-git",
+    objective: "Fix the text",
+    roles: ["Coder"],
+    mode: "sequential",
+    status: "running",
+    startedAt,
+  });
+  storage.chatDelegationSteps.create({
+    stepId: "step-git",
+    runId: "delegation-git",
+    role: "Coder",
+    index: 0,
+    status: "running",
+    childSessionId: "child-session",
+    startedAt,
+    scopeControl: buildDelegatedFilesystemScopeControl({
+      rootPath: project,
+      approvedPaths: ["src"],
+      dispatchGeneration: "dispatch-git",
+    }),
+  });
+  const service = new DelegatedWorkResultService({
+    storage: createSqliteAsyncStorage(storage),
+    writeJailRoots: [root],
+    isEnabled: () => true,
+    createApproval: vi.fn(async (input) => storage.approvals.create(input)),
+  });
+  const submit = async () => {
+    await service.execute({
+      toolName: "submit_work_result",
+      args: { disposition: "completed", summary: "Fixed.", changedFiles: ["src/fix.txt"], evidenceRefs: [] },
+      agentId: "coder",
+      sessionId: "child-session",
+    });
+    return storage.chatDelegationSteps.get("step-git").workResult;
+  };
+  return { root, project, storage, submit };
+}
 
 describe("delegated filesystem scope expansion", () => {
   it("normalizes a narrow path while preserving the current scope hash authority", () => {
@@ -339,6 +394,80 @@ describe("delegated filesystem scope expansion", () => {
     ]);
     storage.close();
   });
+
+  it("quarantines work in a submodule and runs no command that the project's Git settings name", async () => {
+    const { root, project, storage, submit } = openGitDelegation();
+    const commands = new PlantedGitCommands(root);
+    const library = commands.plantSubmodule(project);
+    commands.plant(project, "project", "src/fix.txt");
+    fs.writeFileSync(path.join(project, "src", "fix.txt"), "two\n");
+
+    expect(await submit()).toMatchObject({ disposition: "completed", changedFiles: ["src/fix.txt"] });
+    // Git leaves this out of the project's own status, but the agent wrote it outside the approved scope.
+    fs.writeFileSync(path.join(library, "note.txt"), "changed by the agent\n");
+    expect(await submit()).toMatchObject({ disposition: "blocked", changedFiles: ["library", "src/fix.txt"] });
+
+    expect(commands.ran()).toEqual([]);
+    storage.close();
+  }, 60_000);
+
+  it("blocks a result when Git refuses the project, instead of finding no change", async () => {
+    const { project, storage, submit } = openGitDelegation();
+    fs.writeFileSync(path.join(project, "docs", "plan.txt"), "changed by the agent\n");
+    // A filter without a name can't be switched off, so GoatCitadel doesn't let Git read the files.
+    fs.appendFileSync(path.join(project, ".git", "config"), '[filter ""]\n\tclean = cat\n');
+
+    expect(await submit()).toMatchObject({
+      disposition: "blocked",
+      summary: expect.stringContaining("couldn't read this project's changes with Git"),
+      changedFiles: ["src/fix.txt"],
+    });
+    storage.close();
+  }, 60_000);
+
+  it.each(["in a folder without a repository", "on a computer without Git"])(
+    "takes the agent's word %s",
+    async (place) => {
+      const { root, project, storage, submit } = openGitDelegation();
+      if (place === "on a computer without Git") vi.stubEnv("PATH", root);
+      else fs.rmSync(path.join(project, ".git"), { recursive: true, force: true });
+
+      expect(await submit()).toMatchObject({ disposition: "completed", changedFiles: ["src/fix.txt"] });
+      storage.close();
+    },
+    60_000,
+  );
+
+  it("knows a file by its whole name, and notices one that was moved out of another folder", async () => {
+    const { project, storage, submit } = openGitDelegation();
+    fs.writeFileSync(path.join(project, "src", "my notes é.txt"), "new\n");
+    expect(await submit()).toMatchObject({
+      disposition: "completed",
+      changedFiles: ["src/fix.txt", "src/my notes é.txt"],
+    });
+
+    fixtureGit(project, "mv", "docs/plan.txt", "src/plan.txt");
+    expect(await submit()).toMatchObject({
+      disposition: "blocked",
+      summary: expect.stringContaining("docs/plan.txt"),
+    });
+    storage.close();
+  }, 60_000);
+
+  it("records nothing for a step that is stopped while Git reads the project", async () => {
+    const { storage, submit } = openGitDelegation();
+    const readStep = storage.chatDelegationSteps.get.bind(storage.chatDelegationSteps);
+    vi.spyOn(storage.chatDelegationSteps, "get").mockImplementationOnce((stepId) => {
+      const step = readStep(stepId);
+      storage.chatDelegationSteps.patch(stepId, { status: "cancelled" });
+      return step;
+    });
+
+    await expect(submit()).rejects.toThrow("inactive or superseded step");
+
+    expect(readStep("step-git").workResult).toBeUndefined();
+    storage.close();
+  }, 60_000);
 
   it("applies only a scope-hash-bound approved effect and retains approval lineage", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-scope-"));

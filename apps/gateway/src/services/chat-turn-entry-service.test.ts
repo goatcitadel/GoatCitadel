@@ -1257,6 +1257,69 @@ describe("agentSendChatMessage", () => {
     expect(result.assistantMessage?.content).toBe("dispatched:chat_thread_turn_edited");
   });
 
+  describe.each([
+    [
+      "retry",
+      async (host: ChatTurnEntryHost, sent: { fullWebAccess?: boolean }) => {
+        await retryChatTurn(host, "session-1", "turn-original", sent);
+      },
+    ],
+    [
+      "streamed retry",
+      async (host: ChatTurnEntryHost, sent: { fullWebAccess?: boolean }) => {
+        await collectChunks(retryChatTurnStream(host, "session-1", "turn-original", sent));
+      },
+    ],
+    [
+      "edit",
+      async (host: ChatTurnEntryHost, sent: { fullWebAccess?: boolean }) => {
+        await editChatTurn(host, "session-1", "turn-original", { content: "edited prompt", ...sent });
+      },
+    ],
+    [
+      "streamed edit",
+      async (host: ChatTurnEntryHost, sent: { fullWebAccess?: boolean }) => {
+        await collectChunks(
+          editChatTurnStream(host, "session-1", "turn-original", { content: "edited prompt", ...sent }),
+        );
+      },
+    ],
+  ] as const)("the web access of a message on a %s", (_name, runAgain) => {
+    const webAccessAfter = async (
+      turn: Partial<ChatTurnTraceRecord>,
+      sent: { fullWebAccess?: boolean },
+      savedRequest?: Record<string, unknown>,
+    ) => {
+      const host = createHost({});
+      const { userMessage } = await host.requireChatTurnContext("session-1", "turn-original");
+      host.requireChatTurnContext = vi.fn(async () => ({ trace: createTrace(turn), userMessage }));
+      host.storage.durableRuns.getRunsByIds = vi.fn(
+        async (ids: Array<string | undefined>) =>
+          new Map(savedRequest && ids[0] ? [[ids[0], { payload: { request: savedRequest } }]] : []),
+      ) as never;
+      await runAgain(host, sent);
+      const admitted = vi.mocked(host.sessionControlRuntimeOwner.admitOperatorChatTurn).mock.calls[0]![0].request;
+      const prepared = vi.mocked(host.prepareAgentChatTurn).mock.calls[0]![1];
+      expect(admitted.fullWebAccess).toBe(prepared.fullWebAccess);
+      return prepared.fullWebAccess;
+    };
+
+    it("stays as it was sent unless the person changes it", async () => {
+      expect(await webAccessAfter({ fullWebAccess: false }, {})).toBe(false);
+      expect(await webAccessAfter({ fullWebAccess: true }, {})).toBe(true);
+      expect(await webAccessAfter({ fullWebAccess: false }, { fullWebAccess: true })).toBe(true);
+      expect(await webAccessAfter({ fullWebAccess: true }, { fullWebAccess: false })).toBe(false);
+      expect(await webAccessAfter({}, {})).toBeUndefined();
+    });
+
+    it("is read from the saved request when the turn itself does not say", async () => {
+      const olderTurn = { durable: { runId: "run-original" } };
+      expect(await webAccessAfter(olderTurn, {}, { fullWebAccess: false })).toBe(false);
+      expect(await webAccessAfter(olderTurn, {}, {})).toBeUndefined();
+      expect(await webAccessAfter(olderTurn, {})).toBeUndefined();
+    });
+  });
+
   it("asks whether a retry is still wanted only once it holds the conversation, and stops when it is not", async () => {
     const host = createHost({});
     const assertStillWanted = vi.fn(async () => {

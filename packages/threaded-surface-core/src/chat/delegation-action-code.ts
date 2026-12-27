@@ -21,6 +21,7 @@ import {
   createSeedDelegationSteps,
   resolveDelegationMode,
   resolveDelegationRoute,
+  resolveTaskWebAccess,
   buildDelegationGraph,
 } from "./useChatDelegationPolicyActions";
 import {
@@ -71,7 +72,6 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     selectedProviderId,
     selectedModel,
     surfaceMode,
-    fullWebAccess,
     streamEnabled,
     codeModeNeedsProjectBinding,
     lastLocalPrefMutationAtRef,
@@ -212,6 +212,7 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
         ...(policyRunId ? { policyRunId } : {}),
         ...(policyTaskId ? { policyTaskId } : {}),
         surface: surfaceMode,
+        fullWebAccess: resolveTaskWebAccess(owner.input, query),
       });
       pushLocalNotice(`Research summary:\n${summary.summary}\n\nSources: ${summary.sources.length}`, "success");
       setError(null);
@@ -484,7 +485,7 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
       surfaceMode,
       providerId: route.providerId,
       model: route.model,
-      ...(fullWebAccess ? { fullWebAccess: true } : {}),
+      fullWebAccess: resolveTaskWebAccess(owner.input, objective),
       ...(policyRunId ? { policyRunId } : {}),
       ...(policyTaskId ? { policyTaskId } : {}),
       ...(graph.steps?.length ? { steps: graph.steps } : {}),

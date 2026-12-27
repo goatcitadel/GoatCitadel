@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { GOOGLE_WORKSPACE_CATALOG_ID } from "@goatcitadel/contracts";
 import type { IntegrationSettingsOwner } from "../../../features/native-routes/settings/sections/use-integration-settings";
 import { GoogleWorkspaceSignIn } from "../../../features/native-routes/settings/GoogleWorkspaceSignIn";
@@ -22,11 +23,18 @@ export function IntegrationConnectionDetails({ owner: s }: { owner: IntegrationS
   const connection = s.selectedConnection;
   const { activeCitadelId } = useUiPreferences();
   const workspaceName = useWorkspaceNameLookup(activeCitadelId, Boolean(connection?.workspaceId));
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    // After a new connection is saved, the form that had the keyboard is gone.
+    if (document.activeElement === document.body) heading.current?.focus();
+  }, []);
   if (!connection) return <p role="status">Choose a saved connection.</p>;
   const blocked = s.connectionMutation.locked || s.review.required;
   return (
     <section aria-label="Integration connection details" className="space-y-4 border-t border-line-subtle pt-4">
-      <h3 className="break-words font-semibold">{connection.label}</h3>
+      <h3 ref={heading} tabIndex={-1} className="break-words font-semibold focus:outline-none">
+        {connection.label}
+      </h3>
       <p className="text-sm text-fg-secondary">
         {connection.enabled ? "Enabled" : "Disabled"} · Saved status:{" "}
         {SAVED_CONNECTION_STATUS_LABELS[connection.status] ?? "Unknown"}

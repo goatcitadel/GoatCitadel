@@ -192,7 +192,8 @@ export class SkillTestModel {
   /** As much thinking as a new chat asks for, and as long an answer as the model can give. */
   private roomFor(providerId: string, model: string): Pick<ChatCompletionRequest, "reasoning" | "max_tokens"> {
     const { llm } = this;
-    const effort = resolveChatReasoningEffort(llm.getRuntimeConfig().defaultThinkingLevel ?? NEW_CHAT.thinkingLevel);
+    const { defaultThinkingLevel } = llm.getRuntimeConfig({ view: "model_defaults" });
+    const effort = resolveChatReasoningEffort(defaultThinkingLevel ?? NEW_CHAT.thinkingLevel);
     const longest = llm.getModelOutputTokenLimit(providerId, model);
     const window = llm.getModelContextWindow(providerId, model);
     // Some models list all they can hold as their output, which would leave no room for the question.
