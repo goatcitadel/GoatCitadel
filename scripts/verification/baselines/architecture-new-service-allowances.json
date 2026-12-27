@@ -3767,6 +3767,86 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/chat-finished-work-check.ts",
+      "planStep": "C0",
+      "reason": "Runs \"Check finished work\" for one reply: whether to compare it, whether to go on, and what stays recorded.",
+      "evidence": "chat-finished-work-check.test.ts and chat-turn-agent-runner.finished-work.test.ts cover gaps, limits, stops, failures, waits and restarts.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-finished-work-commands.ts",
+      "planStep": "C0",
+      "reason": "Reads which checks a recorded command ran, whether its exit code counts, and whether it changed files.",
+      "evidence": "chat-finished-work-commands.test.ts covers shells, wrappers, package scripts and unknown commands.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-finished-work-comparison.ts",
+      "planStep": "C0",
+      "reason": "Builds the one call without tools that compares a reply with its request, and reads its answer.",
+      "evidence": "chat-finished-work-comparison.test.ts covers small windows, unreadable answers and text that a model adds.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-finished-work-eligibility.ts",
+      "planStep": "C0",
+      "reason": "Decides which replies are compared, from the turn, its message and its chat.",
+      "evidence": "chat-finished-work-eligibility.test.ts covers every kind of reply that is left alone.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 4
+    },
+    {
+      "path": "apps/gateway/src/services/chat-finished-work-recovery.ts",
+      "planStep": "C0",
+      "reason": "Claims the single try of an interrupted reply to write its answer from recorded results.",
+      "evidence": "chat-finished-work-recovery.test.ts covers the claim with real SQLite and each unsafe case.",
+      "maxHostCallbacks": 3,
+      "maxDependencyMemberAccesses": 6
+    },
+    {
+      "path": "apps/gateway/src/services/chat-finished-work-request.ts",
+      "planStep": "C0",
+      "reason": "Reads what a request asks for from its words: the kind of task, checks and files.",
+      "evidence": "chat-finished-work-request.test.ts covers the word tests.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-finished-work-results.ts",
+      "planStep": "C0",
+      "reason": "Reads what each recorded tool result shows: its outcome, checks, file changes and opened sources.",
+      "evidence": "chat-finished-work-results.test.ts covers real result shapes of the tools.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-finished-work-rounds.ts",
+      "planStep": "C0",
+      "reason": "Decides which of a reply's answers stay, tells new results from repeated ones, and words what is still to do.",
+      "evidence": "chat-finished-work-rounds.test.ts covers rewritten, added and cut-off answers and repeated work.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-finished-work-screen.ts",
+      "planStep": "C0",
+      "reason": "Keeps a finished answer on screen while it is compared and while newer text streams below it.",
+      "evidence": "chat-finished-work-screen.test.ts covers answers that streamed, came at once, followed a wait or other text.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
+      "path": "apps/gateway/src/services/chat-finished-work-verdict.ts",
+      "planStep": "C0",
+      "reason": "Applies the Gateway's own rules to a comparison, so a model can't invent what shows a thing.",
+      "evidence": "chat-finished-work-verdict.test.ts covers lying and malformed comparisons, old checks, files and sources.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 0
+    },
+    {
       "path": "apps/gateway/src/services/gateway/cron-review-queue.ts",
       "planStep": "C0",
       "reason": "Keeps the scheduler's review items: runs one again, settles it from that run's saved end, and records a dismissal.",

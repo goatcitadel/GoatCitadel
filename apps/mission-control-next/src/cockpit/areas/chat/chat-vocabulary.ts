@@ -83,11 +83,19 @@ const sourceTypes: Record<NonNullable<ChatCitationRecord["sourceType"]>, string>
 export const presentSourceType = (value: ChatCitationRecord["sourceType"]) => (value && sourceTypes[value]) || "Source";
 
 /**
- * The badge on a turn that is still streaming. Once the answer has streamed, Review answer's extra model call runs
- * before the turn completes, so the badge says so instead of "Responding".
+ * What a turn that is still streaming does once its answer has streamed: Review answer's extra model call, or the
+ * comparison of finished work with the request and the work that follows from it. Undefined while it just responds,
+ * also to a message that came in during that comparison.
  */
-export const liveTurnStatusLabel = (trace: Pick<ChatTurnTraceRecord, "reflection">): string =>
-  trace.reflection?.answerReview?.outcome === "running" ? "Reviewing the answer" : "Responding";
+export const liveTurnStep = ({
+  reflection,
+  routing,
+}: Pick<ChatTurnTraceRecord, "reflection" | "routing">): string | undefined => {
+  if (reflection?.answerReview?.outcome === "running") return "Reviewing the answer";
+  const { phase, comparison } = routing?.finishedWork ?? {};
+  if (phase === "checking") return "Checking the work";
+  return phase === "continuing" && comparison === "made" ? "Finishing what's missing" : undefined;
+};
 
 const exactFileTypes: Record<string, string> = {
   "application/pdf": "PDF",

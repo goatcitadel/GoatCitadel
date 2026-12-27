@@ -1440,6 +1440,35 @@ describe("streamPreparedAgentChatTurn", () => {
     expect(host.storage.chatTurnTraces.get("turn-1").reasoning).toBe("Reasoning about the answer.");
   });
 
+  it("starts the shown text again when the reply goes on after an answer", async () => {
+    const host = createHost();
+    const identity = { sessionId: "session-1", turnId: "turn-1", messageId: "assistant-1" };
+    host.turnRuntime.runStream = vi.fn(async function* () {
+      yield { type: "delta", ...identity, delta: "I fixed it." };
+      yield { type: "message_start", ...identity, branchKind: "append" };
+      yield { type: "message_done", ...identity, content: "I fixed it.\n\nThe tests pass." };
+    }) as never;
+
+    const chunks: ChatStreamChunkDraft[] = [];
+    for await (const chunk of streamPreparedAgentChatTurn(
+      host,
+      "session-1",
+      { content: "hello", mode: "chat" },
+      createPreparedTurn(),
+      "chat_thread_turn_appended",
+      undefined,
+      { skipMessageStart: true },
+    )) {
+      chunks.push(chunk);
+    }
+
+    const shown = chunks.flatMap((chunk) =>
+      chunk.type === "delta" ? [chunk.delta] : chunk.type === "message_start" ? ["(starts again)"] : [],
+    );
+    // No text followed, so the whole answer is streamed at the end, like that of a reply without any.
+    expect(shown).toEqual(["I fixed it.", "(starts again)", "I fixed it.\n\nThe tests pass."]);
+  });
+
   it("forwards retained tool-activity evidence through the durable stream sink exactly once", async () => {
     const host = createHost();
     host.turnRuntime.runStream = vi.fn(async function* () {

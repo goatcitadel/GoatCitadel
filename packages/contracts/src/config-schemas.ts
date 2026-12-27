@@ -893,6 +893,7 @@ export const AssistantConfigInputSchema = z
         // Thinking display: gates the gateway emitting `thinking_delta`
         // stream chunks. Absent/false (default) ⇒ byte-identical to today.
         chatThinkingStreamV1Enabled: z.boolean().optional(),
+        chatFinishedWorkCheckV1Enabled: z.boolean().optional(),
         // On-demand estimates in session.status. Absent/false keeps the normal hot path unchanged.
         chatContextBudgetVisibilityV1Enabled: z.boolean().optional(),
         chatAsyncClarificationV1Enabled: z.boolean().optional(),

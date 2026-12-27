@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
+import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { InspectorProvider, useInspector } from "../../app/inspector";
 import { TurnReceipt } from "./ChatTurnReceipt";
 
@@ -78,6 +79,48 @@ describe("TurnReceipt", () => {
     expect(container.textContent).toContain("Reviewed: 2 issues, noted in the answer");
     await act(async () => root.render(<TurnReceipt turn={turn} />));
     expect(container.textContent).not.toContain("Review");
+  });
+
+  it.each([
+    ["not_done", "Replied"],
+    ["unconfirmed", "Replied"],
+    ["waiting", "Replied"],
+    ["shown", "Done"],
+    ["in_reply", "Done"],
+  ])("says Done only when everything asked for is there: %s", async (state, label) => {
+    const things = [{ text: "Run the tests", state, toolRunIds: [] }];
+    const finishedWork = { phase: "finished", comparison: "made", things };
+    const compared = (status: string) =>
+      ({ ...turn, trace: { ...turn.trace, status, routing: { finishedWork } } }) as unknown as ChatThreadTurnRecord;
+    const show = async (status: string) =>
+      await act(async () => root.render(<TurnReceipt turn={compared(status)} onInspectTurn={vi.fn()} />));
+    await show("completed");
+    expect(container.querySelector("button")?.textContent).toMatch(new RegExp(`^What ran ${label} · model-a`, "u"));
+    expect(container.querySelector("button .text-status-done") !== null).toBe(label === "Done");
+    // A reply that was cut short says that, as it always did.
+    await show("partial");
+    expect(container.querySelector("button")?.textContent).toMatch(/^What ran Partial/u);
+  });
+
+  it.each([
+    ["cancelled", "ContinueCancelled · model-a"],
+    ["completed", "Done · model-a"],
+  ])("offers Continue before the receipt only for a reply you stopped: %s", async (status, text) => {
+    const ended = { ...turn, assistantMessage: { content: "Half of it." }, trace: { ...turn.trace, status } };
+    const actions = {
+      draft: "",
+      canSend: true,
+      selectedSessionId: "session-1",
+    } as MissionThreadedActiveSessionSurfaceProps;
+    const show = async (continueActions?: MissionThreadedActiveSessionSurfaceProps) =>
+      await act(async () =>
+        root.render(<TurnReceipt turn={ended as ChatThreadTurnRecord} continueActions={continueActions} />),
+      );
+    await show(actions);
+    await vi.waitFor(() => expect(container.textContent).toMatch(new RegExp(`^${text}`, "u")));
+    // Where no message can be sent from here, the receipt gets no actions.
+    await show();
+    expect(container.textContent).not.toContain("Continue");
   });
 
   it("is plain text when nothing can open the inspector", async () => {

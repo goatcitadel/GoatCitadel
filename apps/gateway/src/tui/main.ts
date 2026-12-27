@@ -604,6 +604,13 @@ async function viewChat(client: TuiApiClient): Promise<void> {
       }
       continue;
     }
+    if (type === "message_start") {
+      if (renderedAny) {
+        console.log(renderBox("Reply", ["The reply goes on. Its text starts again below."], "info"));
+        renderedAny = false;
+      }
+      continue;
+    }
     if (type === "message_done") {
       const full = toText(event.content);
       if (!renderedAny && full) {

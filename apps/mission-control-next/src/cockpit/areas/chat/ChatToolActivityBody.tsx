@@ -13,6 +13,7 @@ import { projectChatToolEffectTruth } from "@goatcitadel/mission-control-shared/
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { ChatToolRunSummary } from "./ChatToolRunSummary";
 import { ChatToolApprovalLine } from "./ChatToolApprovalLine";
+import { asked, nameThings } from "./chat-finished-work";
 import { groupToolRunRetries } from "./chat-tool-run-groups";
 import { isAwaitingApprovedReceipt, toolRunTarget, type ToolRunTarget } from "./chat-tool-run-summary";
 import { toolRunDuration, toolRunLineChanges } from "./chat-tool-run-change-stats";
@@ -119,16 +120,32 @@ function EarlierTries({ tries }: { tries: ChatToolRunRecord[] }) {
   );
 }
 
-export function ChatToolActivityBody({
-  turn,
-  showTechnicalDetails,
-  live,
-}: {
+/** What a finished reply went back to work for, while it does. */
+function StillToDo({ turn }: { turn: ChatThreadTurnRecord }) {
+  const record = turn.trace?.routing?.finishedWork;
+  const isFinishing = record?.phase === "continuing" && record.comparison === "made";
+  const things = isFinishing ? record.things.filter((thing) => thing.open && asked(thing)) : [];
+  if (!things.length) return null;
+  return <p className="mt-1 text-sm text-fg-secondary wrap-anywhere">Still to do: {nameThings(things)}</p>;
+}
+
+type ChatToolActivityProps = {
   turn: ChatThreadTurnRecord;
   showTechnicalDetails: boolean;
   /** The turn is still running, so an approved call's receipt may not be recorded yet. */
   live: boolean;
-}) {
+};
+
+export function ChatToolActivityBody(props: ChatToolActivityProps) {
+  return (
+    <>
+      {props.live ? <StillToDo turn={props.turn} /> : null}
+      <ToolActivityList {...props} />
+    </>
+  );
+}
+
+function ToolActivityList({ turn, showTechnicalDetails, live }: ChatToolActivityProps) {
   return (
     <ul className="mt-1 divide-y divide-line-subtle">
       {groupToolRunRetries(turn.toolRuns).map(({ key, run: tool, earlier }) => {

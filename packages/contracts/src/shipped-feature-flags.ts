@@ -53,6 +53,7 @@ export const SHIPPED_FEATURE_SWITCHABILITY = {
   evolutionControlPlaneV1Enabled: false,
   improvementLocalObservationV1Enabled: true,
   chatThinkingStreamV1Enabled: true,
+  chatFinishedWorkCheckV1Enabled: true,
   codeModeV1Enabled: true,
   codeModeHostSandboxEnabled: true,
   browserErrandsEnabled: true,

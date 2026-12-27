@@ -1,11 +1,19 @@
+import { lazy } from "react";
 import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
-import { presentChatTurnStatus } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
+import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { formatDuration, plural } from "@goatcitadel/mission-control-shared/content/format";
 import { formatAnswerReviewLabel } from "@goatcitadel/mission-control-shared/components/chat/chat-display-helpers";
 import { useModelLabel } from "../../data/use-model-label";
 import { ChevronRight, CircleCheck } from "lucide-react";
+import { DeferredChatLeaf } from "./DeferredChatLeaves";
+import { finishedWorkOf, isUnsettled, presentReply } from "./chat-finished-work";
 import { recordedCostLabel } from "./recorded-cost";
 import { recordedTurnTime } from "./chat-turn-timing";
+
+const ChatContinueAction = lazy(async () => ({ default: (await import("./ChatContinueAction")).ChatContinueAction }));
+const ChatFinishedWorkLine = lazy(async () => ({
+  default: (await import("./ChatFinishedWorkLine")).ChatFinishedWorkLine,
+}));
 
 const RECEIPT_CLASS =
   "mt-2 flex min-h-9 w-full items-center gap-2 border-b border-line-subtle py-1 text-left text-xs text-fg-secondary max-sm:min-h-11";
@@ -18,22 +26,55 @@ function timeLabel(turn: ChatThreadTurnRecord): string | null {
   return modelMs ? `${formatDuration(modelMs)} model time` : null;
 }
 
+type TurnReceiptProps = {
+  turn: ChatThreadTurnRecord;
+  onInspectTurn?: (turnId: string) => void;
+};
+
+/** The receipt under an ended answer, Continue for one you stopped, and one line for what isn't settled, if anything. */
+export function TurnReceipt({
+  continueActions,
+  ...receipt
+}: TurnReceiptProps & {
+  /** Set on the latest reply when it was stopped or left something open, where a message can be sent from here. */
+  continueActions?: MissionThreadedActiveSessionSurfaceProps;
+}) {
+  const { turn } = receipt;
+  return (
+    <>
+      {continueActions && turn.trace.status === "cancelled" ? (
+        <DeferredChatLeaf
+          label="Continue"
+          identity={turn.turnId}
+          fallback={
+            <p aria-busy="true" className="mt-2 text-xs text-fg-muted">
+              Loading continuation controls…
+            </p>
+          }
+        >
+          <ChatContinueAction turn={turn} isLatest actions={continueActions} />
+        </DeferredChatLeaf>
+      ) : null}
+      <ReceiptSummary {...receipt} />
+      {finishedWorkOf(turn)?.things.some(isUnsettled) ? (
+        <DeferredChatLeaf label="What you asked for" identity={turn.turnId} loadingVisible={false}>
+          <ChatFinishedWorkLine turn={turn} continueActions={continueActions} />
+        </DeferredChatLeaf>
+      ) : null}
+    </>
+  );
+}
+
 /**
  * The compact model, tools, sources, latency and cost receipt under a completed answer. It opens the Message tab of
  * the Chat inspector for this turn, so there is one message-details view; without that handler it is plain text.
  */
-export function TurnReceipt({
-  turn,
-  onInspectTurn,
-}: {
-  turn: ChatThreadTurnRecord;
-  onInspectTurn?: (turnId: string) => void;
-}) {
+function ReceiptSummary({ turn, onInspectTurn }: TurnReceiptProps) {
   const usage = turn.trace.completion?.usage;
   const providerId = turn.trace.routing?.effectiveProviderId;
   const modelId = turn.trace.routing?.effectiveModel ?? turn.trace.model;
   const modelLabel = useModelLabel(providerId, modelId, Boolean(modelId));
-  const status = presentChatTurnStatus(turn.trace.status);
+  const status = presentReply(turn);
   const review = formatAnswerReviewLabel(turn.trace);
   const details = [
     modelId ? modelLabel : null,

@@ -11,6 +11,8 @@ export interface ChatTurnControl {
   artifactRetryIssued?: boolean;
   delegationProposal?: import("./chat-confirmed-delegation-service.js").ConfirmedDelegationProposal;
   toolClosure?: { outcome: ApprovalResolutionOutcome; approvalId?: string; actorId: string; closedAt: string };
+  /** A restart cut the reply off after its tools. It writes its answer from their recorded results, in one try. */
+  answersFromResults?: { claimedAt: string };
 }
 
 export const CHAT_TURN_CONTROL_KEY = "chatTurnControlV1";
@@ -190,12 +192,26 @@ export class ChatTurnToolUseClosedError extends ConflictError {
   }
 }
 
+/** What a model call needs. Closing tool use ends the whole reply, so it ends its model calls too. */
+export async function assertChatTurnNotClosed(
+  storage: ControlStorage,
+  sessionId: string,
+  turnId: string,
+): Promise<ChatTurnControl> {
+  const control = await readChatTurnControl(storage, sessionId, turnId);
+  if (control.toolClosure) throw new ChatTurnToolUseClosedError(control.toolClosure);
+  return control;
+}
+
 export async function assertChatTurnToolUseOpen(
   storage: ControlStorage,
   sessionId: string,
   turnId?: string,
 ): Promise<void> {
   if (!turnId) return; // Non-Chat tool routes have their own authority.
-  const control = await readChatTurnControl(storage, sessionId, turnId);
-  if (control.toolClosure) throw new ChatTurnToolUseClosedError(control.toolClosure);
+  const control = await assertChatTurnNotClosed(storage, sessionId, turnId);
+  if (control.answersFromResults)
+    throw new ConflictError({
+      message: "After a restart, this reply only writes its answer from the recorded results. No tool can run in it.",
+    });
 }

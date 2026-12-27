@@ -173,6 +173,8 @@ export interface RuntimeSettings {
     autonomyV1Disabled?: boolean;
     /** Streams thinking_delta chunks for providers that report reasoning. */
     chatThinkingStreamV1Enabled?: boolean;
+    /** Compares a finished Chat task with the request and with what the tools returned. */
+    chatFinishedWorkCheckV1Enabled?: boolean;
     /** On-demand context estimates in session.status. Absent/false disables enrichment. */
     chatContextBudgetVisibilityV1Enabled?: boolean;
     chatAsyncClarificationV1Enabled?: boolean;

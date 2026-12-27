@@ -72,6 +72,7 @@ import { OWN_DELIVERY, type OwnDeliveryOption } from "./comms-service.js";
 import type { ChatProactiveService } from "./chat-proactive-service.js";
 import * as chatTurnDispatchService from "./chat-turn-dispatch-service.js";
 import { isGoalStepRun } from "./chat-goal-run-messages.js";
+import { claimAnswerFromResults } from "./chat-finished-work-recovery.js";
 import { readChatTurnControl } from "./chat-turn-control.js";
 import { hasConfirmedDelegationWaitingEvidence } from "./chat-confirmed-delegation-service.js";
 import { hasDurableFanoutWaitingEvidence } from "./chat-fanout-wait-evidence.js";
@@ -131,8 +132,11 @@ type DurableExecutionStorage = chatTurnDispatchService.ChatTurnDispatchHost["sto
     | "audit"
     | "chatMessages"
     | "chatDelegationRuns"
+    | "chatExecutionPlacements"
     | "chatSessionBranchState"
+    | "chatSessionMeta"
     | "chatSessionPrefs"
+    | "chatSideChats"
     | "chatStreamEvents"
     | "chatTurnCapabilityProfiles"
     | "chatTurnRecovery"
@@ -313,6 +317,8 @@ type DurableWorkflowRecoverability = {
   reason?: string;
   /** Canonical output or tool evidence prevents replay; unrelated authority errors omit this hint. */
   interrupted?: true;
+  /** Lets the takeover of a dead worker, and nothing else, lift this refusal once by saving it as the run's metadata. */
+  resumeOnceWith?: Record<string, unknown>;
 };
 
 export interface DurableWorkflowExecutionContext {
@@ -3637,6 +3643,7 @@ async function isDurableChatTurnRecoverable(
       recoverable: false,
       reason: "Durable Chat output was emitted before interruption and cannot be safely replayed.",
       interrupted: true,
+      ...(await claimAnswerFromResults(host, run, payload, trace)),
     };
   }
   if (!trace) {
@@ -3675,6 +3682,7 @@ async function isDurableChatTurnRecoverable(
       recoverable: false,
       reason: "Durable chat run was interrupted after tool execution began and cannot be safely replayed.",
       interrupted: true,
+      ...(await claimAnswerFromResults(host, run, payload, trace)),
     };
   }
   return { recoverable: true };

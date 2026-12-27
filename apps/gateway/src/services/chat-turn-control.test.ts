@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { SCHEDULED_TURN_PERMISSION_PROFILE_ID } from "@goatcitadel/contracts";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
+  assertChatTurnNotClosed,
   assertChatTurnToolUseOpen,
   claimArtifactRetry,
   closeChatTurnToolUse,
@@ -113,6 +114,20 @@ describe("durable turn consent", () => {
     expect((await h.storage.durableRuns.getRun(runId)).metadata?.unrelated).toBe("preserve");
     h.reopen();
     expect(await claimArtifactRetry(h.storage, sessionId, turnId)).toBe(false);
+  });
+  it("lets no tool run in a reply that only writes its answer after a restart", async () => {
+    const h = fixture();
+    const { sessionId, turnId, runId } = h.parent;
+    await expect(assertChatTurnToolUseOpen(h.storage, sessionId, turnId)).resolves.toBeUndefined();
+    const answersFromResults = { claimedAt: "2026-12-26T00:00:00.000Z" };
+    h.db.durableRuns.updateRun({ runId, status: "running", metadata: { chatTurnControlV1: { answersFromResults } } });
+    h.reopen();
+    expect(await readChatTurnControl(h.storage, sessionId, turnId)).toEqual({ answersFromResults });
+    await expect(assertChatTurnToolUseOpen(h.storage, sessionId, turnId)).rejects.toThrow("recorded results");
+    // The model may still be asked, until the reply itself is closed.
+    await expect(assertChatTurnNotClosed(h.storage, sessionId, turnId)).resolves.toEqual({ answersFromResults });
+    await closeChatTurnToolUse(h.storage, sessionId, turnId, denial);
+    await expect(assertChatTurnNotClosed(h.storage, sessionId, turnId)).rejects.toThrow("You denied");
   });
   it("rolls back retry and denial together when the enclosing lifecycle commit fails", async () => {
     const h = fixture();
