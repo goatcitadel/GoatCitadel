@@ -186,8 +186,11 @@ describe("cockpit budget preference", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
       await vi.waitFor(() => expect(container.textContent).toContain("Budget settings changed"));
+      // The newer saved value reaches the draft one render after the notice about the refused save.
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("The saved setting changed after this draft began"),
+      );
       expect(api.patchSettings).not.toHaveBeenCalled();
-      expect(container.textContent).toContain("The saved setting changed after this draft began");
     } finally {
       act(() => root.unmount());
       client.clear();
