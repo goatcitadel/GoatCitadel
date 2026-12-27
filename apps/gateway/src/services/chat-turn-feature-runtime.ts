@@ -8,7 +8,7 @@ import type {
   ChatTurnAgentRunnerDeps,
   ResolvedChatTurnToolSchema,
 } from "./chat-turn-agent-runner.js";
-import { assertChatTurnToolUseOpen } from "./chat-turn-control.js";
+import { assertChatTurnNotClosed, assertChatTurnToolUseOpen } from "./chat-turn-control.js";
 import { bindChatFeatureDispatchCheck } from "./chat-feature-dispatch-authority.js";
 import {
   createMcpRequesterAdmissionTurnContext,
@@ -137,7 +137,7 @@ export async function assertFeatureTurnExternalDispatch(
     | "parentDelegationStepId"
   >,
 ): Promise<void> {
-  await assertChatTurnToolUseOpen(host.storage, input.sessionId, input.turnId);
+  await assertChatTurnNotClosed(host.storage, input.sessionId, input.turnId);
   await runFeatureCanonicalWrite(input, () => undefined);
   if (input.featureAdmission) {
     if (!host.assertFeatureReferencesCurrent) throw new Error("Admitted feature revalidation is unavailable.");

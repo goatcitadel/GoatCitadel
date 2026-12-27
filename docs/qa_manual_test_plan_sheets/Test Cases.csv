@@ -319,6 +319,25 @@ Restart gateway.
 Inspect Chat, Ops -> Sessions, Ops -> Diagnostics, and run detail.",Prompt in Chat: Start a durable QA task that takes at least three checkpoints and waits between steps. Restart the gateway after checkpoint one.,"Run recovers, waits, retries, dead-letters, or fails with clear state.
 No orphaned ""running"" fiction remains.
 Recovery evidence is inspectable.",,,,,,,,,,
+COWORK-06,Chat Agentic Work,Check Finished Work,"Check finished work is on in Settings > Advanced > Features, and the chat may use file and shell or test tools in a small project.",,"Ask an ordinary short question, then for a task with several parts.
+Watch the status while the answer is there but the reply hasn't ended, and send another message at that moment.
+Ask for a task with a part that fails, and for one with a part that no tool can show.
+Let the further work need an approval. Reload the page while it waits, then refuse it.
+Ask for something GoatCitadel has to ask back about.
+Open Chat details > Message from a reply with a line under it, and follow a Shown by link with the keyboard.
+Press Continue beside that line.
+Stop one checked reply while it is Checking the work, and another while it is Finishing what's missing.
+Restart the Gateway while a checked reply writes its answer after its last tool, before any of the answer shows.
+Turn the switch off and repeat the task.","Prompt in Chat: Fix the bug in src/price.ts, run the tests, and add a line to CHANGELOG.md.","The short question makes no extra model call. A checked reply makes one, and one more after each round of further work.
+The finished answer stays on screen, with any newer text below it, also while the further work waits. After a reload it is still there.
+The message sent meanwhile is answered in the same reply.
+Nothing shows under a reply when every part is confirmed. Otherwise one line names what isn't finished, isn't confirmed or waits for your answer, and the receipt reads Replied instead of Done. No card calls the reply incomplete.
+A refused part is not tried again. A reply that asks you something ends with its question and offers no Continue.
+Chat details lists each part with the result that shows it, or the reason.
+Continue names what is missing in your own words, and the reply to it is compared too.
+Stop keeps the whole first answer.
+After the restart, the answer is written from the recorded results and no tool runs again.
+With the switch off there is no status, line, section or extra call.",,,,,,,,,,
 CODE-01,Chat-Hosted Code Capability,Code Workbench Basics,,,"Open /chat.
 Bind a safe test source/workspace.
 Inspect file tree.
@@ -408,13 +427,23 @@ Inspect import history.",Action: validate/install a known test skill bundle with
 Bad bundle fails with specific errors.
 Scripts remain review-only/non-callable unless separately governed.
 Import history is durable.",,,,,,,,,,
-LIB-SK-03,"Library: Agents, Skills, Capabilities",Skill Evaluation And Activation,,,"Preview a skill evaluation.
-Run evaluation.
-Create proposal from evaluation if supported.
-Change skill state.
-Inspect activation policy.","Action: choose a harmless skill, run evaluation preview, run evaluation, then create a proposal from the result if the UI offers it.","Evaluation output links to skill identity.
-Proposal lifecycle is clear.
-State changes respect policy and approval boundaries.",,,,,,,,,,
+LIB-SK-03,"Library: Agents, Skills, Capabilities",Test A Skill And Change Its State,,,"In Capabilities, Skills (/capabilities/skills), open a skill that is on and go to Test this skill.
+Press Add a test twice: write one test the skill should pass, and one that must mention something it never leads to.
+Press Run the tests. Reload the page before they are done, then open the skill again.
+Open The answer under each result. On the failed test, press Fix it in Chat.
+Go back, press Run the tests again and press Stop before they are done.
+Press Suggest tests. Add one suggestion, edit another before adding it, and dismiss a third.
+Edit a test that has a result, and look at that result.
+Switch the skill off, look at Test this skill, and switch the skill on again.
+Open the same skill in Classic (/library/skills?shell=classic).","Action: choose a harmless skill that writes text. Each test is one model call, and so is Suggest tests.","The section says that tests run without GoatCitadel's tools, so nothing is opened, changed or sent, and that a model with a web search of its own may still search.
+Each result reads Passed, or Missing with what was left out, and names the model, its time and its cost. A cost that isn't known reads cost unknown, never $0.00.
+The run goes on during the reload. A stopped run keeps the answers that came in and says how many tests were not done.
+Fix it in Chat opens a new chat with a message that names the skill, the request and what was missing. Nothing is sent until you send it.
+A suggestion is saved only when you add it.
+The older result says that the test was changed after it.
+While the skill is off, its tests can be written but not run, and the section says to switch it on first.
+Switching the skill off and on respects policy and approval boundaries.
+Classic links to the skill in the Cockpit and offers no evaluation of its own.",,,,,,,,,,
 LIB-CAP-01,"Library: Agents, Skills, Capabilities",Capability Browser,,,"Open /library/capabilities.
 Compare inspectable and callable catalog concepts in the UI.
 Inspect degraded, inactive, proposed, and active entries where available.",Action: open capability browser and inspect one active callable entry plus one proposed/inactive/degraded entry; no prompt needed.,"Inactive candidates/proposals are inspectable but not callable.

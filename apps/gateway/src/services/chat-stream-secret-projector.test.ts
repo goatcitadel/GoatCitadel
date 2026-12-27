@@ -339,6 +339,62 @@ describe("ChatStreamSecretProjector", () => {
     ).toMatchObject({ content: "Authorization: [REDACTED]" });
   });
 
+  it.each([false, true])("starts a new text when the shown text starts again (suppressed before: %s)", (resumed) => {
+    const projector = new ChatStreamSecretProjector();
+    projector.beginTurn("turn-1", { suppressTextUntilTerminal: resumed });
+    projector.projectAll(deltaChunk("Use Authorization: Bearer hun"));
+
+    const emitted = [
+      { type: "message_start", sessionId: "session-1", turnId: "turn-1", messageId: "message-1", branchKind: "append" },
+      deltaChunk("All tests"),
+      deltaChunk(" pass now."),
+      {
+        type: "message_done",
+        sessionId: "session-1",
+        turnId: "turn-1",
+        messageId: "message-1",
+        content: "All tests pass now.",
+      },
+    ].flatMap((chunk) => projector.projectAll(chunk as ChatStreamChunkDraft));
+
+    expect(joinDeltas(emitted)).toBe("All tests pass now.");
+    expect(JSON.stringify(emitted)).not.toContain("hun");
+  });
+
+  it("shows the last words of an answer while it is compared, and not a second time at its end", () => {
+    const projector = new ChatStreamSecretProjector();
+    const content = "The total is right. Use Bearer hunter2";
+
+    expect(joinDeltas(projector.projectAll(deltaChunk(content)))).toBe("The total is right. Use ");
+    expect(joinDeltas(projector.projectAll(traceUpdate("continuing")))).toBe("");
+    const checking = projector.projectAll(traceUpdate("checking"));
+    expect(checking).toEqual([
+      expect.objectContaining({
+        type: "delta",
+        messageId: "message-1",
+        delta: redactSecretText("Bearer hunter2").value,
+      }),
+      expect.objectContaining({ type: "trace_update" }),
+    ]);
+    expect(JSON.stringify(checking)).not.toContain("hunter2");
+    const done = projector.projectAll({
+      type: "message_done",
+      sessionId: "session-1",
+      turnId: "turn-1",
+      messageId: "message-1",
+      content,
+    } satisfies ChatStreamChunkDraft);
+    expect(done).toEqual([expect.objectContaining({ type: "message_done" })]);
+  });
+
+  it("keeps suppressed text hidden while the answer is compared", () => {
+    const projector = new ChatStreamSecretProjector();
+    projector.beginTurn("turn-1", { suppressTextUntilTerminal: true });
+    projector.projectAll(deltaChunk("r hunter2 and more"));
+
+    expect(projector.projectAll(traceUpdate("checking"))).toEqual([expect.objectContaining({ type: "trace_update" })]);
+  });
+
   it("flushes the final safe thinking token before the terminal message", () => {
     const projector = new ChatStreamSecretProjector();
 
@@ -478,6 +534,15 @@ describe("ChatStreamSecretProjector", () => {
 
 function joinDeltas(chunks: ChatStreamChunkDraft[]): string {
   return chunks.map((chunk) => (chunk.type === "delta" ? chunk.delta : "")).join("");
+}
+
+function traceUpdate(phase: "checking" | "continuing"): ChatStreamChunkDraft {
+  return {
+    type: "trace_update",
+    sessionId: "session-1",
+    turnId: "turn-1",
+    trace: { turnId: "turn-1", assistantMessageId: "message-1", routing: { finishedWork: { phase, things: [] } } },
+  } as unknown as ChatStreamChunkDraft;
 }
 
 function deltaChunk(delta: string): ChatStreamChunkDraft {

@@ -32,6 +32,15 @@ const partial = (replyStop?: string) =>
     assistantMessage: { content: "What I found" },
   }) as unknown as ChatThreadTurnRecord;
 
+const compared = (status: string, things: object[], phase = "finished") =>
+  ({
+    turnId: "t1",
+    userMessage: { content: "Fix the price code and run the tests." },
+    trace: { status, routing: { finishedWork: { phase, comparison: "made", things } } },
+    assistantMessage: { content: "What I did" },
+  }) as unknown as ChatThreadTurnRecord;
+const OPEN = { text: "Run the tests.", state: "unconfirmed", toolRunIds: [], open: true };
+
 function props(over: Record<string, unknown> = {}) {
   return {
     draft: "",
@@ -62,7 +71,19 @@ describe("ChatContinueAction visibility", () => {
     render(partial(replyStop), true, props());
     expect(button()?.textContent).toBe("Continue");
   });
+  it("shows on a finished reply that something asked for can still be done for", () => {
+    render(compared("completed", [OPEN]), true, props());
+    expect(button()?.textContent).toBe("Continue");
+  });
   it.each([
+    ["a finished reply with nothing open", compared("completed", [{ ...OPEN, open: undefined }]), true, {}],
+    ["a finished reply that only says too much", compared("completed", [{ ...OPEN, claim: true }]), true, {}],
+    [
+      "a finished reply that asks something first",
+      compared("completed", [{ ...OPEN, state: "waiting", open: undefined }]),
+      true,
+      {},
+    ],
     ["a partial turn that failed on its own", partial(), true, {}],
     ["an older turn", stopped(), false, {}],
     ["a completed turn", stopped("completed"), true, {}],
@@ -111,6 +132,35 @@ describe("ChatContinueAction click", () => {
     render({ ...run, userMessage: { content }, trace: { ...run.trace, routing: { codingRun: {} } } } as never, true, p);
     act(() => button()?.click());
     expect(p.onDraftChange).toHaveBeenCalledWith(`${content}\n\n${CONTINUE_MESSAGE}`);
+  });
+
+  it.each([
+    ["one missing thing", [OPEN], "Finish what is missing: Run the tests"],
+    [
+      "several, and neither what is shown nor what the reply only says",
+      [
+        { text: "Fix the price code", state: "shown", toolRunIds: ["a"] },
+        OPEN,
+        { ...OPEN, text: "Update the docs", state: "not_done" },
+        { ...OPEN, text: "All tests pass", claim: true },
+      ],
+      "Finish what is missing:\n\n- Run the tests\n- Update the docs",
+    ],
+  ])("asks for exactly %s", (_name, things, message) => {
+    const p = props();
+    const turn = compared("completed", things);
+    render(turn, true, p);
+    act(() => button()?.click());
+    expect(p.onDraftChange).toHaveBeenCalledWith(message);
+    render(turn, true, { ...p, draft: message });
+    expect(p.onSend).toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on where a reply was stopped, whatever was still to do then", () => {
+    const p = props();
+    render(compared("cancelled", [OPEN], "continuing"), true, p);
+    act(() => button()?.click());
+    expect(p.onDraftChange).toHaveBeenCalledWith(CONTINUE_MESSAGE);
   });
 
   it("leaves the message in the composer when sending became blocked", () => {

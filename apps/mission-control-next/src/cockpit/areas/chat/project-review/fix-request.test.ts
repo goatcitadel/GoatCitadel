@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { createDraftStorageKey } from "@goatcitadel/threaded-surface-core";
 import { describeFixRequest, fixConversationTitle, openMessageBox, putInMessageBox } from "./fix-request";
 import { reviewFinding } from "./review.test-support";
@@ -39,6 +40,13 @@ describe("fixConversationTitle", () => {
     expect(long).toHaveLength(120);
     expect(long.endsWith("x…")).toBe(true);
   });
+
+  it("never cuts a character in half", () => {
+    for (const before of [113, 114, 115]) {
+      const title = fixConversationTitle(reviewFinding({ title: `${"x".repeat(before)}\u{1f410}xxxxxx` }));
+      expect(() => encodeURIComponent(title)).not.toThrow();
+    }
+  });
 });
 
 describe("putInMessageBox", () => {
@@ -48,6 +56,16 @@ describe("putInMessageBox", () => {
     await putInMessageBox("workspace-a", "session-1", "Fix this");
 
     expect(window.localStorage.getItem(createDraftStorageKey("workspace-a", "session-1"))).toBe("Fix this");
+  });
+
+  it("leaves nothing for someone else who has signed in meanwhile", async () => {
+    setGatewayCallerScope("");
+    const saving = putInMessageBox("workspace-a", "session-1", "Fix this");
+    setGatewayCallerScope("someone-else");
+
+    expect(await saving).toBe(false);
+    setGatewayCallerScope("");
+    expect(Object.values({ ...window.localStorage })).not.toContain("Fix this");
   });
 
   it("leaves alone what the person has typed there", async () => {

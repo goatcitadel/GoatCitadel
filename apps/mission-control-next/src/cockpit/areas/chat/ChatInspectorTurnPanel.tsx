@@ -1,6 +1,6 @@
+import { useId } from "react";
 import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import { chatToolDisplayName } from "@goatcitadel/mission-control-shared/components/chat/chat-tool-display-name";
-import { presentChatTurnStatus } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { formatDuration } from "@goatcitadel/mission-control-shared/content/format";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { StatusBadge } from "../../ui/StatusBadge";
@@ -12,6 +12,8 @@ import {
   ModelTechnicalDetails,
   SourcesPanel,
 } from "./chat-inspector-evidence";
+import { ChatFinishedWorkDetails } from "./ChatFinishedWorkDetails";
+import { presentReply } from "./chat-finished-work";
 import { presentToolRunStatus } from "./chat-vocabulary";
 import { recordedCostLabel, subscriptionCostLabel } from "./recorded-cost";
 import { useProviderAuthMode } from "../../data/use-model-label";
@@ -38,6 +40,8 @@ export function ChatInspectorTurnPanel({
   workspaceId?: string;
   onOpenArtifact?: (artifactId: string) => void;
 }) {
+  const resultIds = useId();
+  const resultId = (toolRunId: string) => `${resultIds}${toolRunId}`;
   const usage = selectedTurn?.trace.completion?.usage;
   const hasRecordedTokenUsage =
     (usage?.inputTokens ?? 0) > 0 || (usage?.outputTokens ?? 0) > 0 || (usage?.cachedInputTokens ?? 0) > 0;
@@ -49,7 +53,15 @@ export function ChatInspectorTurnPanel({
   return (
     <div className="space-y-3">
       <h3 className="font-medium text-fg">What ran</h3>
-      <StatusBadge status={presentChatTurnStatus(selectedTurn.trace.status)} />
+      <StatusBadge status={presentReply(selectedTurn)} />
+      {selectedTurn.trace.routing?.turnControl?.answersFromResults ? (
+        <p className="text-sm text-fg-secondary">
+          GoatCitadel restarted during this reply.
+          {selectedTurn.trace.completion?.status === "complete"
+            ? " Its answer was written from the results recorded before that."
+            : null}
+        </p>
+      ) : null}
       <dl>
         <ModelDetailRow
           providerId={selectedTurn.trace.routing?.effectiveProviderId}
@@ -84,10 +96,19 @@ export function ChatInspectorTurnPanel({
           <RecordedErrorDetails error={selectedTurn.trace.failure.message} />
         </div>
       ) : null}
+      <ChatFinishedWorkDetails
+        turn={selectedTurn}
+        onShowResult={(toolRunId) => document.getElementById(resultId(toolRunId))?.focus()}
+      />
       {selectedTurn.toolRuns.length ? (
         <ol className="space-y-1">
           {selectedTurn.toolRuns.map((tool) => (
-            <li key={tool.toolRunId} className="flex justify-between gap-2 text-sm">
+            <li
+              key={tool.toolRunId}
+              id={resultId(tool.toolRunId)}
+              tabIndex={-1}
+              className="flex justify-between gap-2 rounded-sm text-sm focus:bg-sunken focus:outline-2 focus:outline-offset-2 focus:outline-accent"
+            >
               <span>{chatToolDisplayName(tool)}</span>
               <span className="text-fg-muted">{presentToolRunStatus(tool).label}</span>
             </li>

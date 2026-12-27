@@ -435,6 +435,14 @@ export const SHIPPED_FEATURE_CONTROLS = {
     slug: "chat-thinking-stream",
     switchable: true,
   },
+  chatFinishedWorkCheckV1Enabled: {
+    label: "Check finished work",
+    description:
+      "When on, a Chat reply that used tools for a coding or research task is compared with what you asked for and with what the tools returned. GoatCitadel goes on with what is missing and tells you what isn't finished or confirmed. This uses one more model call per checked reply, and one more after each round of further work. It also lets a reply that a restart cut off after its tools write its answer from their results.",
+    usedIn: "Chat",
+    slug: "check-finished-work",
+    switchable: true,
+  },
   codeModeV1Enabled: {
     legacyDefaultCouldBeOff: true,
     label: "Code Mode",

@@ -1400,6 +1400,36 @@ describe("tui main loop28 entry coverage", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it("says where the text of a reply starts again", async () => {
+    vi.spyOn(console, "clear").mockImplementation(() => undefined);
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const writeSpy = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+    state.selectQueue = ["chat", "open", "session-existing", "quick", "exit"];
+    state.inputQueue = ["", "Quick hello", ""];
+    state.loadResolvedProfile.mockResolvedValue({
+      profileName: "ops",
+      filePath: "profile.json",
+      profile: { gatewayBaseUrl: "http://127.0.0.1:8787", pollIntervalsMs: { activity: 10 } },
+      auth: { mode: "none" },
+    });
+    state.client.streamChatMessage = vi.fn(async function* () {
+      yield { type: "message_start" };
+      yield { type: "delta", delta: "First answer." };
+      yield { type: "message_start" };
+      yield { type: "message_done", content: "First answer and the rest." };
+      yield { type: "done" };
+    });
+    process.argv = ["node", "main.ts"];
+
+    await import("./main.js");
+    await waitFor(() => state.liveStop.mock.calls.length === 1);
+
+    const notes = logSpy.mock.calls.filter(([line]) => String(line).includes("Its text starts again below."));
+    expect(notes).toHaveLength(1);
+    expect(writeSpy).toHaveBeenCalledWith("First answer.");
+    expect(writeSpy).toHaveBeenCalledWith("First answer and the rest.");
+  });
+
   it("opens the Code workspace inspector without mutating workbench state", async () => {
     vi.spyOn(console, "clear").mockImplementation(() => undefined);
     vi.spyOn(console, "log").mockImplementation(() => undefined);

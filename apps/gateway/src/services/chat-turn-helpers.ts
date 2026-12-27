@@ -48,13 +48,25 @@ export async function patchChatTurnTraceIfStatus(
   if (!expectedStatuses.includes(current.status)) {
     throwChatTurnCompletionOwnershipError(turnId, current.status);
   }
+  const completion = withoutSavedAnswer(input, current);
   const patched = repository.patchIfStatus
-    ? await repository.patchIfStatus(turnId, expectedStatuses, input)
-    : await repository.patch(turnId, input);
+    ? await repository.patchIfStatus(turnId, expectedStatuses, completion)
+    : await repository.patch(turnId, completion);
   if (patched) {
     return patched;
   }
   throwChatTurnCompletionOwnershipError(turnId, (await repository.get(turnId)).status);
+}
+
+/** The record of a finished reply's work holds the final text only until the message with it is saved. */
+function withoutSavedAnswer(
+  input: Parameters<Storage["chatTurnTraces"]["patch"]>[1],
+  current: ChatTurnTraceRecord,
+): Parameters<Storage["chatTurnTraces"]["patch"]>[1] {
+  const routing = input.routing ?? current.routing;
+  if (!input.assistantMessageId || !routing?.finishedWork?.earlier) return input;
+  const { earlier: _saved, ...finishedWork } = routing.finishedWork;
+  return { ...input, routing: { ...routing, finishedWork } };
 }
 
 export async function tryPatchChatTurnTraceIfStatus(

@@ -1670,7 +1670,7 @@ export class LlmService {
     }
     let usage: ModelUsageAttemptHandle | undefined;
     try {
-      usage = await reservation?.accept();
+      usage = await reservation?.accept(signal);
     } catch (cause) {
       dispatchAbort.abort();
       await reservation?.markDispatchUnknown();

@@ -176,6 +176,8 @@ export interface FeatureFlagsConfig {
   runtimeRepairSweepV1Enabled?: boolean;
   /** Streams reasoning chunks for providers that expose them. */
   chatThinkingStreamV1Enabled?: boolean;
+  /** Compares a finished Chat task with the request and with what the tools returned. */
+  chatFinishedWorkCheckV1Enabled?: boolean;
   /** On-demand, read-only context estimates in session.status. */
   chatContextBudgetVisibilityV1Enabled?: boolean;
   chatAsyncClarificationV1Enabled?: boolean;
@@ -960,6 +962,7 @@ function applyEnvironmentOverrides(assistant: AssistantConfig, featureEnvironmen
     ],
     ["autonomyV1Disabled", process.env.GOATCITADEL_FEATURE_AUTONOMY_V1_DISABLED],
     ["chatThinkingStreamV1Enabled", process.env.GOATCITADEL_FEATURE_CHAT_THINKING_STREAM_V1_ENABLED],
+    ["chatFinishedWorkCheckV1Enabled", process.env.GOATCITADEL_FEATURE_CHAT_FINISHED_WORK_CHECK_V1_ENABLED],
     ["chatContextBudgetVisibilityV1Enabled", process.env.GOATCITADEL_FEATURE_CHAT_CONTEXT_BUDGET_VISIBILITY_V1_ENABLED],
     ["chatAsyncClarificationV1Enabled", process.env.GOATCITADEL_FEATURE_CHAT_ASYNC_CLARIFICATION_V1_ENABLED],
     ["unifiedComposerPaletteV1Enabled", process.env.GOATCITADEL_FEATURE_UNIFIED_COMPOSER_PALETTE_V1_ENABLED],

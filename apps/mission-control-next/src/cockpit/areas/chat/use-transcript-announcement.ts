@@ -8,19 +8,22 @@ import { useEffect, useRef, useState } from "react";
 export function useTranscriptAnnouncement(
   sessionId: string | null,
   hasActiveStream: boolean,
-  reviewOutcome: string | undefined,
+  liveStep: string | undefined,
   status: string | undefined,
   decisionWaiting: boolean,
 ) {
-  const lifecycle = useRef({ session: sessionId, running: false, reviewing: false });
+  const lifecycle = useRef<{ session: string | null; running: boolean; step?: string }>({
+    session: sessionId,
+    running: false,
+  });
   const [announcement, setAnnouncement] = useState("");
-  // Review answer's call runs after the answer has streamed; announce it once, when it starts.
-  const reviewing = hasActiveStream && reviewOutcome === "running";
+  // What follows once the answer has streamed is announced once, when it starts.
+  const step = hasActiveStream ? liveStep : undefined;
   useEffect(() => {
     const previous = lifecycle.current;
     if (previous.session !== sessionId) setAnnouncement("");
     else if (hasActiveStream && !previous.running) setAnnouncement("Response started.");
-    else if (reviewing && !previous.reviewing) setAnnouncement("Reviewing the answer.");
+    else if (step && step !== previous.step) setAnnouncement(`${step}.`);
     else if (!hasActiveStream && previous.running)
       setAnnouncement(
         status === "cancelled"
@@ -31,8 +34,8 @@ export function useTranscriptAnnouncement(
               ? "Response ended. A decision is waiting for you."
               : "Response ended.",
       );
-    lifecycle.current = { session: sessionId, running: hasActiveStream, reviewing };
-  }, [sessionId, hasActiveStream, status, decisionWaiting, reviewing]);
+    lifecycle.current = { session: sessionId, running: hasActiveStream, step };
+  }, [sessionId, hasActiveStream, status, decisionWaiting, step]);
   return announcement;
 }
 

@@ -1,12 +1,6 @@
 import type { SkillStateBulkMutationOutcome, SkillActivationPolicyMutationOutcome } from "./skills.js";
 import type {
   SkillActivationPolicy,
-  SkillEvaluationListResponse,
-  SkillEvaluationPreviewRequest,
-  SkillEvaluationPreviewResponse,
-  SkillEvaluationProposalResponse,
-  SkillEvaluationRunRequest,
-  SkillEvaluationRunResponse,
   SkillImportHistoryRecord,
   SkillImportSourceType,
   SkillImportValidationResult,
@@ -61,43 +55,6 @@ export async function validateSkillImport(input: {
 export async function fetchSkillImportHistory(limit = 100): Promise<{ items: SkillImportHistoryRecord[] }> {
   const boundedLimit = Math.max(1, Math.min(limit, 300));
   return request<{ items: SkillImportHistoryRecord[] }>(`/api/v1/skills/import/history?limit=${boundedLimit}`);
-}
-
-export async function previewSkillEvaluation(
-  skillId: string,
-  input: SkillEvaluationPreviewRequest = {},
-): Promise<SkillEvaluationPreviewResponse> {
-  return request<SkillEvaluationPreviewResponse>("/api/v1/skills/by-id/evaluations/preview", {
-    method: "POST",
-    body: JSON.stringify({ ...input, skillId }),
-  });
-}
-
-export async function runSkillEvaluation(
-  skillId: string,
-  input: SkillEvaluationRunRequest = {},
-): Promise<SkillEvaluationRunResponse> {
-  return request<SkillEvaluationRunResponse>("/api/v1/skills/by-id/evaluations/run", {
-    method: "POST",
-    body: JSON.stringify({ ...input, skillId }),
-  });
-}
-
-export async function fetchSkillEvaluations(skillId: string): Promise<SkillEvaluationListResponse> {
-  return request<SkillEvaluationListResponse>(
-    `/api/v1/skills/by-id/evaluations?${new URLSearchParams({ skillId }).toString()}`,
-  );
-}
-
-export async function fetchSkillEvaluationRun(runId: string): Promise<SkillEvaluationPreviewResponse["run"]> {
-  return request<SkillEvaluationPreviewResponse["run"]>(`/api/v1/skills/evaluations/${encodeURIComponent(runId)}`);
-}
-
-export async function createSkillEvaluationProposal(runId: string): Promise<SkillEvaluationProposalResponse> {
-  return request<SkillEvaluationProposalResponse>(`/api/v1/skills/evaluations/${encodeURIComponent(runId)}/proposal`, {
-    method: "POST",
-    body: JSON.stringify({}),
-  });
 }
 
 export async function bulkUpdateSkillState(input: {

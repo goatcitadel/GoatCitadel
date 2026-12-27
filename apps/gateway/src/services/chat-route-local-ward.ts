@@ -31,14 +31,14 @@ import type { ResolvedChatRouteDescriptor } from "./chat-route-resolution.js";
  * re-checked before every model dispatch that carries Chat content
  * (`createModelChatWardDispatchGuard`): turns, their tool loops, repairs and
  * fallbacks, delegation workers, assembly calls, and utility calls with a
- * session or turn lineage.
+ * session or turn lineage or the ward actions of a Chat route.
  *
  * Live voice is checked once, before it starts (`readLiveVoiceWardRefusal`).
  *
  * Embedding calls honor `route_local` by staying on word match for that
  * workspace (`memory-embeddings-runtime.ts`). Not ward-gated: utility calls
- * without a session or turn lineage (memory maintenance is one), image and
- * video generation, and `model.tool.<toolName>` actions (there is no single
+ * without any of these (memory maintenance is one), image and video
+ * generation, and `model.tool.<toolName>` actions (there is no single
  * model-backed tool boundary to gate yet).
  */
 
@@ -169,14 +169,15 @@ const CHAT_CONTENT_CALL_KINDS: ReadonlySet<ModelUsageCallKind> = new Set([
 /**
  * Whether a dispatch carries Chat content and is therefore ward-gated. Utility
  * calls (plan drafts, memory distillation, compaction, titles, classifiers)
- * count when they carry a session or turn lineage; utility calls without one,
- * embeddings, and image and video generation do not.
+ * count when they carry a session or turn lineage, or the ward actions of the
+ * Chat route they took although they belong to no chat (a skill's tests);
+ * other utility calls, embeddings, and image and video generation do not.
  */
 function isWardGatedDispatch(attribution: ModelUsageAttributionContext): boolean {
-  const callKind = attribution.callKind;
+  const { callKind, sessionId, turnId, wardActions } = attribution;
   if (!callKind) return false;
   if (CHAT_CONTENT_CALL_KINDS.has(callKind)) return true;
-  return callKind === "utility" && Boolean(attribution.sessionId?.trim() || attribution.turnId?.trim());
+  return callKind === "utility" && Boolean(sessionId?.trim() || turnId?.trim() || wardActions?.length);
 }
 
 /**

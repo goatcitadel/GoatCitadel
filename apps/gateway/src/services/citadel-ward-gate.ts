@@ -24,12 +24,13 @@ import { DEFAULT_CITADEL_ID, evaluateWards } from "@goatcitadel/contracts";
  * it closed. Every model dispatch that carries Chat content re-checks the same
  * ward (`createModelChatWardDispatchGuard`): turns and their tool loops,
  * repairs and fallbacks, delegation workers, assembly calls, and utility calls
- * with a session or turn lineage. Live voice is checked before it starts.
- * Utility calls without that lineage (memory maintenance is one), image and
- * video generation and `model.tool.*` actions are not ward-gated; the other
- * effects pass through for model routing. Remote memory embeddings chosen in
- * Settings keep a workspace with any non-allow ward on its model actions on
- * word match (`memory-embeddings-runtime.ts`); other embeddings are not gated.
+ * with a session or turn lineage or the actions of a Chat route (a skill's
+ * tests). Live voice is checked before it starts. Other utility calls (memory
+ * maintenance is one), image and video generation and `model.tool.*` actions
+ * are not ward-gated; the other effects pass through for model routing. Remote
+ * memory embeddings chosen in Settings keep a workspace with any non-allow ward
+ * on its model actions on word match (`memory-embeddings-runtime.ts`); other
+ * embeddings are not gated.
  */
 export interface CitadelWardGateStorage {
   workspaces?: {

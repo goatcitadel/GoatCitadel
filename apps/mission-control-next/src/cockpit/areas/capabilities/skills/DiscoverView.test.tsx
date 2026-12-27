@@ -25,6 +25,10 @@ const api = vi.hoisted(() => ({
   setCapabilitySkillState: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/capability-skills", () => api);
+vi.mock(
+  "@goatcitadel/mission-control-shared/api/capability-skill-tests",
+  async () => (await import("./tests/skill-tests-fixture")).api,
+);
 vi.mock("@goatcitadel/mission-control-shared/api/settings", async (original) => ({
   ...(await original<object>()),
   fetchSettings: vi.fn(async () => ({ revision: 1 })),
@@ -880,7 +884,7 @@ describe("a skill's panel opened from Discover", () => {
     const panel = await openPanel(ITEM_ADDRESS);
 
     expect(panel.textContent).toContain("Takes effect in new chats.");
-    expect(panel.querySelector('[role="status"]')).toBeNull();
+    expect([...panel.querySelectorAll('[role="status"]')].map((line) => line.textContent).join("")).toBe("");
     act(() =>
       setSkillSwitch("extra:github-cli", {
         phase: "failed",

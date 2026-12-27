@@ -31,6 +31,7 @@ const EXPECTED_PATCH_TOGGLEABLE: Record<keyof FeatureFlagsConfig, true> = {
   orchestrationFinalStreamingV1Disabled: true,
   autonomyV1Disabled: true,
   chatThinkingStreamV1Enabled: true,
+  chatFinishedWorkCheckV1Enabled: true,
   chatContextBudgetVisibilityV1Enabled: true,
   chatAsyncClarificationV1Enabled: true,
   unifiedComposerPaletteV1Enabled: true,

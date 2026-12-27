@@ -226,10 +226,14 @@ describe("model.chat ward dispatch backstop", () => {
     },
   );
 
-  it("gates a utility call that carries session or turn lineage and passes one without it", async () => {
+  it("gates a utility call that carries session or turn lineage or a Chat route's rules, and passes any other", async () => {
     const deps = wardDeps("route_local");
     const guard = createModelChatWardDispatchGuard(deps as never);
-    for (const lineage of [{ sessionId: "session-1" }, { turnId: "turn-1", workspaceId: "workspace-ops" }]) {
+    for (const lineage of [
+      { sessionId: "session-1" },
+      { turnId: "turn-1", workspaceId: "workspace-ops" },
+      { workspaceId: "workspace-ops", wardActions: ["model.chat.moonshot"] },
+    ]) {
       await expect(
         guard({
           attribution: { callKind: "utility", utilityKind: "chat_execution_plan_draft", ...lineage },

@@ -48,6 +48,7 @@ const moduleLoaders = {
   "runtime-lifecycle": () => import("./runtime-lifecycle.js"),
   session: () => import("./session.js"),
   "skill-evaluation": () => import("./skill-evaluation.js"),
+  "skill-tests": () => import("./skill-tests.js"),
   skills: () => import("./skills.js"),
   tasks: () => import("./tasks.js"),
   "tool-catalog": () => import("./tool-catalog.js"),

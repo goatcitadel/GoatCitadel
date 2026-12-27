@@ -11,7 +11,6 @@ import {
 import { NativeMessageRenderer as AssistantMessageRenderer } from "./NativeMessageRenderer";
 import { getWorkflowSkillCaptureDisplay } from "@goatcitadel/mission-control-shared/components/chat/workflow-skill-capture-display";
 import { ActorTimestamp } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadReadingPrimitives";
-import { presentChatTurnStatus } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { formatBytes } from "@goatcitadel/mission-control-shared/content/format";
 import { presentAttachmentType } from "./chat-vocabulary";
 import { describeChannelMessageSource, type ChannelConversationContext } from "./channel-conversation";
@@ -41,7 +40,6 @@ import { DeferredGeneratedMedia, getGeneratedMedia } from "./DeferredChatMedia";
 import { turnReadsDraft, type TurnActions } from "./use-turn-actions";
 import { useTurnSkillCapture } from "./use-turn-skill-capture";
 
-const ChatContinueAction = lazy(async () => ({ default: (await import("./ChatContinueAction")).ChatContinueAction }));
 const PlanLimitCard = lazy(async () => ({ default: (await import("./ChatPlanLimitCard")).ChatPlanLimitCard }));
 const FailureCard = lazy(async () => ({ default: (await import("./ChatTurnFailureCard")).ChatTurnFailure }));
 const ChatTurnThinking = lazy(async () => ({ default: (await import("./ChatTurnAnnotations")).ChatTurnThinking }));
@@ -84,8 +82,8 @@ export const Turn = memo(function Turn({
    */
   capabilitySuggestions: ChatCapabilityUpgradeSuggestion[];
   /**
-   * The live session surface, passed only to a latest turn that ended early: Continue follows the composer's draft and
-   * send state, so that one turn re-renders as the draft changes.
+   * The live session surface, passed only to a latest turn that ended early or left something open: Continue follows
+   * the composer's draft and send state, so that one turn re-renders as the draft changes.
    */
   continueActions?: MissionThreadedActiveSessionSurfaceProps;
   /** Set in a channel conversation, so each message can say where it came from. Callers keep it stable. */
@@ -99,7 +97,13 @@ export const Turn = memo(function Turn({
   /** Opens the composer's model choice, offered when a plan's limit stopped the answer. Callers keep it stable. */
   onChooseModel?: () => void;
 }) {
-  const assistantText = previewText ?? turn.assistantMessage?.content ?? "";
+  // Until the message with the final text is there, the record shows all of the answer and only it. Newer text can
+  // stream below it.
+  const { earlier, phase } = turn.trace.routing?.finishedWork ?? {};
+  const final = turn.assistantMessage?.content;
+  const shown = (previewText ?? final) || "";
+  const keepsAnswer = earlier && !final && (phase !== "continuing" || shown.length < earlier.answer.length);
+  const assistantText = keepsAnswer ? earlier.answer : shown;
   const generatedMedia = getGeneratedMedia(turn.generatedArtifacts);
 
   const failed = turn.trace.status === "failed";
@@ -115,6 +119,7 @@ export const Turn = memo(function Turn({
   // own desk question, so no turn offers them. The session says so before the Messaging overview has loaded.
   const inChannel = useInChannelConversation() || channel !== undefined;
   const resendable = !fromChannel && !inChannel;
+  const continuation = resendable ? continueActions : undefined;
   const eligibleForSkill = !actions.historicalReadOnly && !fromChannel && !streaming && turnReadsDraft(turn);
   const skillCapture = useTurnSkillCapture(turn, actions, eligibleForSkill);
   const source = channel ? describeChannelMessageSource(channel, turn.userMessage.sourceAuthority) : null;
@@ -199,27 +204,17 @@ export const Turn = memo(function Turn({
               Stopped — partial answer
             </p>
           ) : null}
-          {/* Continue sends a message, which a channel conversation would deliver or post to the channel. */}
-          {continueActions && isLatest && stopped && assistantText && !streaming && resendable ? (
-            <DeferredChatLeaf
-              label="Continue"
-              identity={turn.turnId}
-              fallback={
-                <p aria-busy="true" className="mt-2 text-xs text-fg-muted">
-                  Loading continuation controls…
-                </p>
-              }
-            >
-              <ChatContinueAction turn={turn} isLatest={isLatest} actions={continueActions} />
-            </DeferredChatLeaf>
-          ) : null}
           {turn.assistantMessage && !streaming && !live ? (
             <DeferredChatLeaf
               label="Message details"
               identity={turn.turnId}
-              fallback={<p className="mt-2 text-xs text-fg-muted">{presentChatTurnStatus(turn.trace.status).label}</p>}
+              fallback={
+                <p className="mt-2 text-xs text-fg-muted">
+                  {turn.trace.routing?.finishedWork ? "Replied" : progress.label}
+                </p>
+              }
             >
-              <TurnReceipt turn={turn} onInspectTurn={onInspectTurn} />
+              <TurnReceipt turn={turn} onInspectTurn={onInspectTurn} continueActions={continuation} />
             </DeferredChatLeaf>
           ) : null}
         </div>

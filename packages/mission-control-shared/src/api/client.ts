@@ -910,9 +910,6 @@ export {
 } from "./settings.js";
 export {
   bulkUpdateSkillState,
-  createSkillEvaluationProposal,
-  fetchSkillEvaluationRun,
-  fetchSkillEvaluations,
   fetchSkillActivationPolicies,
   fetchSkillImportHistory,
   fetchSkillLookup,
@@ -920,9 +917,7 @@ export {
   fetchSkillSources,
   installSkillImport,
   patchSkillActivationPolicies,
-  previewSkillEvaluation,
   reloadSkills,
-  runSkillEvaluation,
   updateSkillState,
   validateSkillImport,
 } from "./skills.js";

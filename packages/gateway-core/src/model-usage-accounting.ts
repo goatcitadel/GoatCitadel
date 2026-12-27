@@ -14,6 +14,9 @@ import type {
   ModelUsageTransportRetryReason,
 } from "@goatcitadel/contracts";
 import type { DeepAsyncRepository, ModelUsageEventRepository } from "@goatcitadel/storage";
+import { logger } from "./logger.js";
+
+const log = logger.child("model-usage-accounting");
 
 type AsyncModelUsageEventRepository = DeepAsyncRepository<ModelUsageEventRepository>;
 
@@ -146,6 +149,7 @@ export class ModelUsageAttemptHandle {
   private terminal?: ModelUsageEventRecord;
   private settlementFailure?: ModelUsageSettlementError;
   private nextLeaseRenewalAtMs: number;
+  private leaseTimer?: NodeJS.Timeout;
 
   public constructor(
     private readonly repository: AsyncModelUsageEventRepository,
@@ -155,13 +159,50 @@ export class ModelUsageAttemptHandle {
     private readonly acceptedLeaseMs: number,
     private readonly zeroCostProvider: boolean,
     private readonly contextResolutionHash?: string,
+    openRequest?: AbortSignal,
   ) {
-    this.nextLeaseRenewalAtMs = Date.now() + Math.max(1_000, Math.floor(acceptedLeaseMs / 3));
+    this.nextLeaseRenewalAtMs = Date.now() + leaseRenewalMs(acceptedLeaseMs);
+    if (openRequest) this.keepLease(openRequest);
   }
 
   /** Keep a long-running stream protected from stale-owner recovery. */
   public async renewLease(nowMs = Date.now()): Promise<void> {
     if (nowMs < this.nextLeaseRenewalAtMs || this.terminal) return;
+    await this.extendLease(nowMs);
+  }
+
+  /**
+   * An answer that comes in one piece, or late, gives its reader nothing to renew the lease on,
+   * and it may take longer than the lease. So the lease renews itself until the request is
+   * settled or aborted.
+   */
+  private keepLease(openRequest: AbortSignal): void {
+    const renew = async (): Promise<void> => {
+      if (openRequest.aborted) {
+        this.stopLeaseRenewal();
+        return;
+      }
+      try {
+        await this.extendLease(Date.now());
+      } catch (error) {
+        // Settling the request in the meantime also refuses the renewal; that is no fault.
+        if (!this.leaseTimer) return;
+        log.warn("model usage lease renewal failed; the next one tries again", {
+          eventId: this.eventId,
+          error: error instanceof Error ? error.cause : error,
+        });
+      }
+    };
+    this.leaseTimer = setInterval(() => void renew(), leaseRenewalMs(this.acceptedLeaseMs));
+    this.leaseTimer.unref();
+  }
+
+  private stopLeaseRenewal(): void {
+    clearInterval(this.leaseTimer);
+    this.leaseTimer = undefined;
+  }
+
+  private async extendLease(nowMs: number): Promise<void> {
     try {
       await this.repository.renewTransportLease(
         this.eventId,
@@ -171,7 +212,7 @@ export class ModelUsageAttemptHandle {
     } catch (cause) {
       throw new ModelUsageDispatchPersistenceError(this.eventId, "renew_accepted_lease", cause);
     }
-    this.nextLeaseRenewalAtMs = nowMs + Math.max(1_000, Math.floor(this.acceptedLeaseMs / 3));
+    this.nextLeaseRenewalAtMs = nowMs + leaseRenewalMs(this.acceptedLeaseMs);
   }
 
   public observe(usage: unknown): void {
@@ -210,6 +251,7 @@ export class ModelUsageAttemptHandle {
   private async finish(outcome: ModelUsageSettlementOutcome, error?: unknown): Promise<ModelUsageEventRecord> {
     if (this.terminal) return this.terminal;
     if (this.settlementFailure) throw this.settlementFailure;
+    this.stopLeaseRenewal();
     const finishedAt = new Date().toISOString();
     const hasUsage = hasAnyUsage(this.observation);
     const costKnown = this.observation.costUsd !== undefined;
@@ -257,8 +299,11 @@ export class ModelUsageDispatchReservation {
     private readonly contextResolutionHash?: string,
   ) {}
 
-  /** Mark the request as a real transport attempt after fetch returned a promise. */
-  public async accept(): Promise<ModelUsageAttemptHandle> {
+  /**
+   * Mark the request as a real transport attempt after fetch returned a promise. With the
+   * request's signal, the lease renews itself until the attempt is settled or the signal aborts.
+   */
+  public async accept(openRequest?: AbortSignal): Promise<ModelUsageAttemptHandle> {
     if (this.settled) throw new Error("Model usage dispatch reservation is already settled");
     await this.repository.acceptTransport(
       this.eventId,
@@ -274,6 +319,7 @@ export class ModelUsageDispatchReservation {
       this.acceptedLeaseMs,
       this.zeroCostProvider,
       this.contextResolutionHash,
+      openRequest,
     );
   }
 
@@ -431,6 +477,11 @@ export class ModelUsageAccountingService {
       attribution.contextResolutionHash,
     );
   }
+}
+
+/** A third of the lease, so that two renewals may fail before it is over. */
+function leaseRenewalMs(leaseMs: number): number {
+  return Math.max(1_000, Math.floor(leaseMs / 3));
 }
 
 interface NormalizedAttribution {

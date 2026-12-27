@@ -250,6 +250,21 @@ describe("loadGatewayConfig", () => {
     expect(config.assistant.features.chatExplicitContextV1Enabled).toBe(true);
   });
 
+  it("checks finished work unless it is switched off", async () => {
+    const envKey = "GOATCITADEL_FEATURE_CHAT_FINISHED_WORK_CHECK_V1_ENABLED";
+    const isOn = async () => {
+      const { rootDir } = await createConfigFixture();
+      return (await loadGatewayConfig(rootDir)).assistant.features.chatFinishedWorkCheckV1Enabled;
+    };
+    expect(await isOn()).toBe(true);
+    process.env[envKey] = "false";
+    try {
+      expect(await isOn()).toBe(false);
+    } finally {
+      delete process.env[envKey];
+    }
+  });
+
   it("defaults Firecrawl and Docker digest posture to shipped fail-closed values", async () => {
     const { rootDir } = await createConfigFixture();
 

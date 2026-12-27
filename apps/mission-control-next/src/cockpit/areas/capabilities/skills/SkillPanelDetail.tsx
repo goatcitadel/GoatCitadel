@@ -11,6 +11,7 @@ import { CapabilityPolicyEvidence, CapabilitySourceEvidence } from "../../librar
 import { SkillInstructions } from "./SkillInstructions";
 import { SKILL_SCAN_FINDING_COPY } from "./skill-check-copy";
 import { presentSkillReview, presentSkillSource } from "./skill-source";
+import { SkillTests } from "./tests/SkillTests";
 
 type DetailQuery = UseQueryResult<CapabilitySkillDetail>;
 
@@ -127,9 +128,9 @@ function ScanFindings({ findings }: { findings: readonly SkillScanFinding[] }) {
 }
 
 /**
- * The parts of the panel that come from the skill's own details: its instructions, where it came from, and the
- * collapsed Technical details. Where it came from is worded from the list until the details arrive, so it never waits
- * on them; the details only name the host an import came from.
+ * The parts of the panel that come from the skill's own details: its instructions with the person's own tests of them,
+ * where it came from, and the collapsed Technical details. Where it came from is worded from the list until the details
+ * arrive, so it never waits on them; the details only name the host an import came from.
  */
 export function SkillPanelDetail({ item, query }: { item: CapabilitySkillItem; query: DetailQuery }) {
   const detail = recordView(query).record;
@@ -140,6 +141,7 @@ export function SkillPanelDetail({ item, query }: { item: CapabilitySkillItem; q
       <Section title="Instructions" headingLevel={3}>
         <Instructions query={query} />
       </Section>
+      <SkillTests item={item} />
       <Section title="Where it came from" headingLevel={3}>
         <p className="text-sm text-fg-secondary">{review ? `${source} · ${review}` : source}</p>
       </Section>

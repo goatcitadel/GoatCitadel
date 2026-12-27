@@ -650,6 +650,7 @@ export interface RuntimeSettingsResponse {
     orchestrationFinalStreamingV1Disabled?: boolean;
     autonomyV1Disabled?: boolean;
     chatThinkingStreamV1Enabled?: boolean;
+    chatFinishedWorkCheckV1Enabled?: boolean;
     chatContextBudgetVisibilityV1Enabled?: boolean;
     chatAsyncClarificationV1Enabled?: boolean;
     unifiedComposerPaletteV1Enabled?: boolean;
