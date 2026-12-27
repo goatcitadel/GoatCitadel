@@ -1,7 +1,10 @@
 import { createHash } from "node:crypto";
 import {
+  ConflictError,
   ValidationError,
+  WORK_PASSPORT_BACK_UP_FACTS,
   WORK_PASSPORT_DOMAINS,
+  WORK_PASSPORT_SENSITIVE_DOMAINS,
   assertWorkPassportBaseline,
   type OperatorProfileRecord,
   type WorkPassportActionPosture,
@@ -20,14 +23,6 @@ import {
   WORK_PASSPORT_ROLE_SOURCE as ROLE_SOURCE,
   WORK_PASSPORT_SOURCE_PREFIX as SOURCE_PREFIX,
 } from "./work-passport-facts.js";
-
-const SENSITIVE_DOMAINS = new Set<WorkPassportDomain>([
-  "finance",
-  "healthcare",
-  "human_resources",
-  "legal",
-  "security",
-]);
 
 interface DomainRule {
   domain: WorkPassportDomain;
@@ -221,6 +216,12 @@ export class WorkPassportService {
       primaryDomains,
     };
     assertWorkPassportBaseline(candidate);
+    if (input.expectedBaseline && !sameEntries(await this.getBaseline(input.workspaceId), input.expectedBaseline)) {
+      throw new ConflictError({
+        code: "WRITE_CONFLICT",
+        message: "Your work was changed somewhere else, so nothing was saved.",
+      });
+    }
     const result = await this.operatorProfiles.replaceOperatorManagedFacts(input.workspaceId, {
       sourceRefPrefix: SOURCE_PREFIX,
       facts: [
@@ -247,7 +248,7 @@ export class WorkPassportService {
     const baseline = await this.getBaseline(workspaceId);
     const taskSignals = classifyDomains(content);
     const boundary = classifyBoundary(baseline, taskSignals);
-    const sensitive = taskSignals.some((signal) => SENSITIVE_DOMAINS.has(signal.domain));
+    const sensitive = taskSignals.some((signal) => WORK_PASSPORT_SENSITIVE_DOMAINS.has(signal.domain));
     const externalAction = EXTERNAL_ACTION_PATTERN.test(content);
     const consequentialDecision = DECISION_PATTERN.test(content);
     const consequence: WorkPassportConsequence =
@@ -284,6 +285,15 @@ export class WorkPassportService {
       operatorCorrectionAllowed: true,
     };
   }
+}
+
+type SavedEntries = Pick<WorkPassportBaseline, "roleLabel" | "primaryDomains">;
+
+/** The description and the fields only: the revision is the whole profile's, which other facts change too. */
+function sameEntries(one: SavedEntries, other: SavedEntries): boolean {
+  const entries = ({ roleLabel, primaryDomains }: SavedEntries) =>
+    JSON.stringify([roleLabel?.trim() ?? "", [...primaryDomains].sort()]);
+  return entries(one) === entries(other);
 }
 
 function baselineFromProfile(profile: OperatorProfileRecord): WorkPassportBaseline {
@@ -361,7 +371,7 @@ function collectEvidence(
 ): string[] {
   const requirements = new Set<string>(reviewRequirements);
   if (boundary === "cross_domain" || boundary === "mixed") {
-    requirements.add("Back up important facts with a source or evidence the reader can check.");
+    requirements.add(WORK_PASSPORT_BACK_UP_FACTS);
   }
   for (const signal of taskSignals) {
     if (signal.domain === "research" || signal.domain === "legal" || signal.domain === "healthcare") {

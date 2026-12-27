@@ -10,6 +10,8 @@ import {
 } from "./chat-turn-prep-service.js";
 import { routeWithModelRouter } from "./model-router-decision-service.js";
 import type { BaseAgentPromptToolset } from "./base-agent-system-prompt.js";
+import { OperatorProfileService } from "./operator-profile-service.js";
+import { WORK_PASSPORT_DOMAIN_SOURCE_PREFIX, WORK_PASSPORT_ROLE_SOURCE } from "./work-passport-facts.js";
 
 function withCapabilityCatalog(host: ChatTurnPrepHost, catalog: BaseAgentPromptToolset): () => BaseAgentPromptToolset {
   const fn = vi.fn(() => catalog);
@@ -144,7 +146,11 @@ function createHost(
     }),
     createChatCompletion: vi.fn(async () => ({ id: "completion-1", message: { role: "assistant", content: "" } })),
     isFeatureEnabled: vi.fn((flag: string) => disabledFlags.includes(flag)),
-    composeFrozenOperatorProfileDigest: vi.fn(() => operatorProfileDigest),
+    composeFrozenOperatorProfileDigest: vi.fn(() =>
+      operatorProfileDigest
+        ? { instruction: operatorProfileDigest, sources: [], holdsRecallEvidence: true }
+        : undefined,
+    ),
   } as unknown as ChatTurnPrepHost;
   return {
     host,
@@ -814,6 +820,44 @@ describe("prepareAgentChatTurn personality overlay", () => {
     // The base prompt surfaces the digest under its `## Memory` section.
     expect(cowork.readGuidance()).toContain("## Memory");
     expect(cowork.readGuidance()).toContain("Prefers metric units.");
+  });
+
+  it.each([
+    { saved: "only Your work", others: [], evidence: false },
+    {
+      saved: "Your work and something learned in an earlier chat",
+      others: [{ kind: "preference" as const, content: "Prefers metric units.", confidence: 0.9 }],
+      evidence: true,
+    },
+  ])("with $saved, counts prepared evidence about earlier chats as $evidence", async ({ others, evidence }) => {
+    const facts = [
+      { kind: "fact" as const, content: "Runs an online shop", confidence: 1, sourceRef: WORK_PASSPORT_ROLE_SOURCE },
+      {
+        kind: "fact" as const,
+        content: "sales",
+        confidence: 1,
+        sourceRef: `${WORK_PASSPORT_DOMAIN_SOURCE_PREFIX}sales`,
+      },
+      ...others,
+    ];
+    const profiles = new OperatorProfileService({
+      storage: {
+        workspaces: { find: async () => undefined },
+        operatorProfiles: { getByWorkspace: async () => ({ summary: "", revision: 2, facts }) },
+      } as never,
+      isFeatureEnabled: () => false,
+    });
+    const harness = createHost("chat");
+    vi.mocked(harness.host.getSession).mockResolvedValue({ sessionId: "session-1", kind: "dm" } as never);
+    harness.host.composeFrozenOperatorProfileDigest = (workspaceId, options) =>
+      profiles.composeFrozenProfileContext(workspaceId, options);
+
+    const prepared = await prepareAgentChatTurn(harness.host, "session-1", {
+      content: "What did we decide about the supplier last week?",
+    });
+
+    expect(harness.readGuidance()).toContain("What they do: Runs an online shop");
+    expect(prepared.hasPreparedRecallEvidence).toBe(evidence);
   });
 
   it.each(["group", "thread", undefined] as const)(

@@ -9,10 +9,14 @@ import { formatBytes } from "@goatcitadel/mission-control-shared/content/format"
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { Button } from "../../ui/Button";
 import { saveLibraryDownload } from "../library/library-download";
-import { readToolOutput, type ToolOutputPart } from "./chat-tool-output";
+import { hasHiddenValues, readToolOutput, type ToolOutputPart } from "./chat-tool-output";
 
-/** As much as the page can show without becoming slow. The saved file always has everything. */
+/** As much as the page can show without becoming slow. The saved file always has the whole text. */
 export const SHOWN_CHARACTERS = 200_000;
+
+/** Of a command that writes very much, only the beginning and the end are stored. */
+const isWithoutMiddle = ({ result }: ChatToolRunRecord) =>
+  result?.stdoutTruncated === true || result?.stderrTruncated === true;
 
 /** What a tool returned, when it was too long to keep in the conversation. It is read when it is opened. */
 export function ChatToolOutput({ tool }: { tool: ChatToolRunRecord }) {
@@ -32,7 +36,7 @@ function StoredOutput({
 }) {
   const [opened, setOpened] = useState(false);
   const workspaceId = useUiPreferences().activeWorkspaceId ?? "default";
-  const { data, error, isFetching, refetch } = useQuery({
+  const { data, error, errorUpdateCount, isFetching, refetch } = useQuery({
     queryKey: ["chat", "tool-output", workspaceId, artifactId],
     queryFn: () => fetchChatToolArtifact(artifactId, workspaceId),
     enabled: opened,
@@ -40,40 +44,40 @@ function StoredOutput({
     staleTime: Infinity,
     retry: false,
   });
+  const withoutMiddle = isWithoutMiddle(tool);
+  // Trying again clears the error while it reads, so a read that has failed before keeps this view (and the button,
+  // with its focus) until it answers.
+  const failed = Boolean(error) || (isFetching && errorUpdateCount > 0);
   return (
-    <details className="w-full" onToggle={(event) => event.currentTarget.open && setOpened(true)}>
-      <summary className="cursor-pointer text-accent max-sm:min-h-11 max-sm:content-center">
-        See the full output
-        {byteLength === undefined ? null : <span className="text-fg-muted"> {formatBytes(byteLength)}</span>}
-      </summary>
-      {data ? (
-        <OutputText tool={tool} content={data.content} hiddenValues={data.publicProjection?.redactionCount ?? 0} />
-      ) : error ? (
-        <div className="space-y-2">
-          <p role="alert">{describeApiError(error).summary}</p>
-          <Button size="sm" loading={isFetching} onClick={() => void refetch()}>
-            Try again
-          </Button>
-        </div>
-      ) : opened ? (
-        <p aria-busy="true">Reading the output…</p>
-      ) : null}
-    </details>
+    <div className="w-full">
+      {withoutMiddle ? <p>The middle of this output was too long to keep.</p> : null}
+      <details onToggle={(event) => event.currentTarget.open && setOpened(true)}>
+        <summary className="cursor-pointer text-accent max-sm:min-h-11 max-sm:content-center">
+          {withoutMiddle ? "See the output" : "See the full output"}
+          {byteLength === undefined ? null : <span className="text-fg-muted"> {formatBytes(byteLength)}</span>}
+        </summary>
+        {data ? (
+          <OutputText tool={tool} content={data.content} />
+        ) : failed ? (
+          <div className="space-y-2">
+            <p role="alert">This output can't be read right now.{error ? ` ${describeApiError(error).summary}` : ""}</p>
+            <Button size="sm" loading={isFetching} loadingLabel="Trying…" onClick={() => void refetch()}>
+              Try again
+            </Button>
+          </div>
+        ) : opened ? (
+          <p aria-busy="true">Reading the output…</p>
+        ) : null}
+      </details>
+    </div>
   );
 }
 
-function OutputText({
-  tool,
-  content,
-  hiddenValues,
-}: {
-  tool: ChatToolRunRecord;
-  content: string;
-  hiddenValues: number;
-}) {
+function OutputText({ tool, content }: { tool: ChatToolRunRecord; content: string }) {
   const [problem, setProblem] = useState<string>();
-  const parts = useMemo(() => readToolOutput(content), [content]);
+  const parts = useMemo(() => readToolOutput(tool.toolName, content), [tool.toolName, content]);
   const shown = useMemo(() => beginning(parts, SHOWN_CHARACTERS), [parts]);
+  const hidden = useMemo(() => hasHiddenValues(parts), [parts]);
   if (!parts.some(({ text }) => text)) return <p>There was no output.</p>;
   const save = () => {
     const whole = parts.map(({ label, text }) => (label ? `${label}\n${text}` : text)).join("\n\n");
@@ -88,7 +92,7 @@ function OutputText({
     <div className="space-y-2">
       <div
         role="region"
-        aria-label={`${chatToolDisplayName(tool)}, full output`}
+        aria-label={`${chatToolDisplayName(tool)}, ${isWithoutMiddle(tool) ? "output" : "full output"}`}
         tabIndex={0}
         className="max-h-96 min-w-0 max-w-full overflow-auto rounded-md bg-sunken p-2 text-fg"
       >
@@ -100,13 +104,7 @@ function OutputText({
         ))}
       </div>
       {shown === parts ? null : <p>Only the beginning is shown here. The saved file has all of it.</p>}
-      {hiddenValues ? (
-        <p>
-          {hiddenValues === 1
-            ? "1 value that looks like a secret is hidden."
-            : `${hiddenValues} values that look like secrets are hidden.`}
-        </p>
-      ) : null}
+      {hidden ? <p>Values that look like secrets are hidden.</p> : null}
       {problem ? <p role="alert">{problem}</p> : null}
       <Button size="sm" onClick={save}>
         Save as a file

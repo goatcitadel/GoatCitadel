@@ -721,7 +721,8 @@ Expected:
 - Recall strategy/provenance is visible where applicable.
 - Tool use is neither hidden nor overclaimed.
 - Memory is not silently promoted from temporary context.
-- A tool result too long to keep in the conversation offers **See the full output**. It opens in place, names what was hidden because it looked like a secret, and can be saved as a file.
+- A tool result too long to keep in the conversation offers **See the full output**. It opens in place, shows the text as it was stored, says so when values that look like secrets are hidden in it, and can be saved as a file.
+- When a command wrote so much that the middle of its output wasn't kept, the row says so, and the link reads **See the output**.
 
 Result:
 
@@ -1656,6 +1657,7 @@ Expected:
 - Surface is experimental.
 - No copy implies autonomous release magic.
 - The suggestion leaves the Inbox, names the day it comes back, and System › Improvement shows the same day. It is not rejected.
+- A suggestion that was kept or discarded in another window meanwhile can't be put off: the Inbox says that it changed, and the decision stays.
 - A version that was never checked offers **Check this version** before it can be kept.
 
 Result:
@@ -1867,15 +1869,18 @@ Steps:
 
 1. Open `/settings/general#your-work`.
 2. Describe what you do, choose one field such as Sales, and save.
-3. In Chat, ask something clearly outside that field, such as a contract or a diagnosis question.
-4. Open Chat details › Message for the reply.
+3. In Chat, ask something clearly outside that field, such as "What does this contract clause mean?", and open Chat details › Message for the reply.
+4. Ask for advice outside that field, such as "Should I sign this contract?", and open that reply's details.
 5. Ask something inside the field and open that reply's details.
-6. Switch workspace and open Your work again.
+6. Open Your work in two windows. Save a change in the first, then another one in the second.
+7. Switch workspace and open Your work again.
 
 Expected:
 
-- The first reply's details show **Your fields** with the field it was outside of and a link back to the setting. A legal, medical, financial, HR or security question also says someone who knows the field should check it.
-- The second reply shows no such section.
+- The first reply's details show **Your fields** with the field it was outside of and a link back to the setting.
+- The second reply's details also say to have someone who works in legal check the reply before you act on it. They say this only when the message asks for a decision, advice or an action in finance, healthcare, human resources, legal or security, and that field isn't one of yours.
+- The third reply shows no such section.
+- The second window says that Your work was changed somewhere else, and replaces that change only when you press Save again.
 - Text that looks like a password or key is refused and nothing is saved.
 - Each workspace has its own description and fields.
 

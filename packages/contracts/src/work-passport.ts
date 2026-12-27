@@ -27,6 +27,19 @@ export const WORK_PASSPORT_DOMAINS = [
 ] as const;
 
 export type WorkPassportDomain = (typeof WORK_PASSPORT_DOMAINS)[number];
+
+/** Where acting on a wrong answer can do serious harm: consequential work there asks for someone who knows the field. */
+export const WORK_PASSPORT_SENSITIVE_DOMAINS: ReadonlySet<WorkPassportDomain> = new Set([
+  "finance",
+  "healthcare",
+  "human_resources",
+  "legal",
+  "security",
+]);
+
+/** Asked of the model when a message leaves the person's fields. A reply's record has exactly this text, or none. */
+export const WORK_PASSPORT_BACK_UP_FACTS = "Back up important facts with a source or evidence the reader can check.";
+
 export type WorkPassportSignalStrength = "low" | "medium" | "high";
 export type WorkPassportBoundary =
   | "baseline_not_configured"
@@ -77,6 +90,8 @@ export interface WorkPassportBaselineUpdateInput {
   workspaceId: string;
   roleLabel?: string;
   primaryDomains: WorkPassportDomain[];
+  /** What the caller last read as saved. When something else is saved by now, nothing is replaced (409). */
+  expectedBaseline?: Pick<WorkPassportBaseline, "roleLabel" | "primaryDomains">;
 }
 
 export interface WorkPassportBaselineResponse {

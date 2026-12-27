@@ -39,8 +39,9 @@ export function InboxImprovementProposalDetail({
   const scopeRef = useRef(activeWorkspaceId ?? "default");
   scopeRef.current = activeWorkspaceId ?? "default";
   const locked = useRef(false);
+  const choices = useRef<HTMLDivElement>(null);
   const queryClient = useQueryClient();
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<ImprovementProposalAction | null>(null);
   const [completed, setCompleted] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [notice, setNotice] = useState("");
@@ -75,7 +76,7 @@ export function InboxImprovementProposalDetail({
     )
       return;
     locked.current = true;
-    setPending(true);
+    setPending(action);
     setError("");
     setNotice("");
     let mutationAttempted = false;
@@ -93,10 +94,17 @@ export function InboxImprovementProposalDetail({
       }
       mutationAttempted = true;
       const saved = await runProposalAction(action, reviewed);
-      // A check only makes the decision possible; the others answer the proposal.
-      if (action !== "validate") setCompleted(true);
-      setNotice(saved);
-      rereadSuperseded();
+      setNotice(saved.notice);
+      if (action === "validate") {
+        // A check only makes the decision possible, so the proposal stays. Its button goes away, and the keyboard's
+        // place with it: that moves to right before the choices, where a second press can't decide by accident.
+        if (choices.current?.contains(document.activeElement)) choices.current.focus();
+        queryClient.setQueryData(queryKey, saved.review);
+        void queryClient.invalidateQueries({ queryKey, exact: true });
+      } else {
+        setCompleted(true);
+        rereadSuperseded();
+      }
       void queryClient.invalidateQueries({ queryKey: queryKeys.inbox(workspaceId) });
     } catch (cause) {
       if (mutationAttempted && classifyOperationFailure(cause) === "refused") {
@@ -110,9 +118,16 @@ export function InboxImprovementProposalDetail({
       } else setError(`Could not check the current proposal. ${describeApiError(cause).summary}`);
     } finally {
       locked.current = false;
-      setPending(false);
+      setPending(null);
     }
   }
+
+  // The pressed button stays reachable while it is busy; the others wait.
+  const press = (action: ImprovementProposalAction, reviewed: CuratorReviewItem) => ({
+    loading: pending === action,
+    disabled: pending ? pending !== action : checking,
+    onClick: () => void run(action, reviewed),
+  });
 
   return (
     <section aria-label="Current improvement proposal" className="space-y-3 border-t border-line-subtle pt-3 text-sm">
@@ -120,7 +135,7 @@ export function InboxImprovementProposalDetail({
         <h3 className="font-semibold text-fg">Current improvement proposal</h3>
         <Button
           size="sm"
-          disabled={query.isFetching || pending || !item.source.proposalId}
+          disabled={query.isFetching || Boolean(pending) || !item.source.proposalId}
           onClick={() => {
             setError("");
             void query.refetch();
@@ -191,16 +206,17 @@ export function InboxImprovementProposalDetail({
             </p>
           ) : null}
           {!completed && !uncertain && !scopeChanged ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div
+              ref={choices}
+              role="group"
+              aria-label="Your decision"
+              tabIndex={-1}
+              className="flex flex-wrap items-center gap-2 outline-none"
+            >
               {canDecideImprovementProposal(item, current, workspaceId, "validate") && needsProposalCheck(current) ? (
                 <>
                   <p className="w-full">This version hasn&apos;t been checked yet. Check it before you decide.</p>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={pending || checking}
-                    onClick={() => void run("validate", current)}
-                  >
+                  <Button size="sm" variant="primary" {...press("validate", current)}>
                     Check this version
                   </Button>
                 </>
@@ -211,8 +227,7 @@ export function InboxImprovementProposalDetail({
                     key={decision}
                     size="sm"
                     variant={decision === "reject" ? "secondary" : "primary"}
-                    disabled={pending || checking}
-                    onClick={() => void run(decision, current)}
+                    {...press(decision, current)}
                   >
                     {decision === "approve" ? "Keep proposal" : "Discard proposal"}
                   </Button>
@@ -224,12 +239,7 @@ export function InboxImprovementProposalDetail({
                 ),
               )}
               {canDecideImprovementProposal(item, current, workspaceId, "snooze") ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={pending || checking}
-                  onClick={() => void run("snooze", current)}
-                >
+                <Button size="sm" variant="ghost" {...press("snooze", current)}>
                   Remind me in a week
                 </Button>
               ) : null}

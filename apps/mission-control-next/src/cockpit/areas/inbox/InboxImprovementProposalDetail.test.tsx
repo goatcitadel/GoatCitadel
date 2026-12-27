@@ -59,6 +59,11 @@ const review = {
   actionStatuses: { validate: "ready", approve: "ready", reject: "ready", snooze: "ready" },
   disabledReasons: {},
 } as unknown as CuratorReviewItem;
+const unchecked = {
+  ...review,
+  actionStatuses: { ...review.actionStatuses, approve: "blocked" },
+  disabledReasons: { approve: "Candidate must pass validation before approval." },
+} as CuratorReviewItem;
 const projection = { workspaceId: "workspace-a", items: [item] } as OperatorInboxResponse;
 
 let root: Root;
@@ -110,7 +115,11 @@ beforeEach(() => {
     .mockImplementation(async (_id: string, input: { snoozeUntil: string }) => ({
       action: "snooze",
       status: "snoozed",
-      review: { ...review, candidate: { ...review.candidate, suppressionUntil: input.snoozeUntil } },
+      review: {
+        ...review,
+        reminderAt: input.snoozeUntil,
+        candidate: { ...review.candidate, suppressionUntil: input.snoozeUntil },
+      },
     }));
   api.validateImprovementCandidate.mockReset().mockResolvedValue({ action: "validate", status: "validated", review });
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -280,8 +289,13 @@ describe("Inbox improvement proposal review", () => {
     await act(async () => button("Remind me in a week").click());
     await settle();
     expect(api.snoozeImprovementCandidate).toHaveBeenCalledTimes(1);
-    const [candidateId, input] = api.snoozeImprovementCandidate.mock.calls[0] as [string, { snoozeUntil: string }];
+    const [candidateId, input] = api.snoozeImprovementCandidate.mock.calls[0] as [
+      string,
+      { snoozeUntil: string; reviewPrecondition: unknown },
+    ];
     expect(candidateId).toBe("candidate-a");
+    // Without it, the Gateway couldn't tell that somebody decided meanwhile.
+    expect(input.reviewPrecondition).toEqual(review.reviewPrecondition);
     const week = 7 * 24 * 60 * 60 * 1000;
     expect(Date.parse(input.snoozeUntil)).toBeGreaterThanOrEqual(before + week);
     expect(Date.parse(input.snoozeUntil)).toBeLessThan(before + week + 60_000);
@@ -291,8 +305,18 @@ describe("Inbox improvement proposal review", () => {
     expect(api.rejectImprovementCandidate).not.toHaveBeenCalled();
   });
 
-  it("doesn't promise a date the answer doesn't confirm", async () => {
-    api.snoozeImprovementCandidate.mockResolvedValue({ action: "snooze", status: "snoozed", review });
+  it.each([
+    ["has no date", () => ({})],
+    [
+      "has the date, but of a proposal that was decided",
+      (suppressionUntil: string) => ({ status: "approved", suppressionUntil }),
+    ],
+  ])("doesn't promise that it comes back when the answer %s", async (_answer, candidate) => {
+    api.snoozeImprovementCandidate.mockImplementation(async (_id: string, input: { snoozeUntil: string }) => ({
+      action: "snooze",
+      status: "snoozed",
+      review: { ...review, candidate: { ...review.candidate, ...candidate(input.snoozeUntil) } },
+    }));
     await render();
     await act(async () => button("Remind me in a week").click());
     await settle();
@@ -300,12 +324,75 @@ describe("Inbox improvement proposal review", () => {
     expect(container.textContent).toContain("Open Improvement to check");
   });
 
+  it.each(["Keep proposal", "Discard proposal", "Remind me in a week"])(
+    "keeps the keyboard's place on %s while it is saved, and offers it again when it is refused",
+    async (label) => {
+      let refuse!: (reason: unknown) => void;
+      for (const action of [
+        api.approveImprovementCandidate,
+        api.rejectImprovementCandidate,
+        api.snoozeImprovementCandidate,
+      ])
+        action.mockImplementation(() => new Promise((_resolve, reject) => (refuse = reject)));
+      await render();
+      const all = ["Keep proposal", "Discard proposal", "Remind me in a week"].map(button);
+      const pressed = button(label);
+      pressed.focus();
+      await act(async () => pressed.click());
+      await settle();
+      expect(pressed.getAttribute("aria-busy")).toBe("true");
+      // A button that is really disabled loses the focus in a browser.
+      expect(all.filter((entry) => !entry.disabled)).toEqual([pressed]);
+      await act(async () =>
+        refuse(new ApiRequestError("API error 409", { kind: "http", method: "POST", path: "/x", status: 409 })),
+      );
+      await settle();
+      expect(document.activeElement).toBe(pressed);
+      expect(pressed.hasAttribute("aria-busy")).toBe(false);
+      expect(all.some((entry) => entry.disabled)).toBe(false);
+    },
+  );
+
+  it("leads the keyboard from the check to the decision, without pressing it", async () => {
+    api.fetchCuratorReviewItem.mockResolvedValue(unchecked);
+    let answer!: (value: unknown) => void;
+    api.validateImprovementCandidate.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await render();
+    const check = button("Check this version");
+    check.focus();
+    await act(async () => check.click());
+    await settle();
+    expect(check.getAttribute("aria-busy")).toBe("true");
+    expect(check.disabled).toBe(false);
+
+    api.fetchCuratorReviewItem.mockResolvedValue(review);
+    await act(async () => answer({ action: "validate", status: "validated", review }));
+    // Before anything is read again, and after it.
+    for (const wait of [async () => undefined, settle]) {
+      await wait();
+      const place = document.activeElement!;
+      expect(place.tagName).not.toBe("BUTTON");
+      expect(place.querySelector("button")).toBe(button("Keep proposal"));
+    }
+    expect(button("Keep proposal").disabled).toBe(false);
+  });
+
+  it("leaves the keyboard where it is when somebody went on during the check", async () => {
+    api.fetchCuratorReviewItem.mockResolvedValue(unchecked);
+    let answer!: (value: unknown) => void;
+    api.validateImprovementCandidate.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    await render();
+    await act(async () => button("Check this version").click());
+    await settle();
+    const link = container.querySelector("a")!;
+    link.focus();
+    await act(async () => answer({ action: "validate", status: "validated", review }));
+    await settle();
+    expect(document.activeElement).toBe(link);
+  });
+
   it("checks a version that has no check yet, and then offers the decision", async () => {
-    api.fetchCuratorReviewItem.mockResolvedValue({
-      ...review,
-      actionStatuses: { ...review.actionStatuses, approve: "blocked" },
-      disabledReasons: { approve: "Candidate must pass validation before approval." },
-    });
+    api.fetchCuratorReviewItem.mockResolvedValue(unchecked);
     await render();
     expect(container.textContent).toContain("This version hasn't been checked yet.");
     expect(container.textContent).not.toContain("must pass validation");

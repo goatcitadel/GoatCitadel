@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { ChatToolRunRecord } from "@goatcitadel/contracts";
+import { redactStructuredSecrets, type ChatToolRunRecord } from "@goatcitadel/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatToolOutput, SHOWN_CHARACTERS } from "./ChatToolOutput";
 
@@ -28,12 +28,12 @@ afterEach(() => {
 
 const STORED = { artifactId: "output-1", storedAsArtifact: true, originalByteLength: 217_088 };
 
-const command = (result: Record<string, unknown>) =>
+const call = (result: Record<string, unknown>, toolName: string) =>
   ({
     toolRunId: "run-1",
     turnId: "turn-1",
     sessionId: "chat-1",
-    toolName: "shell.exec",
+    toolName,
     status: "executed",
     startedAt: "2026-12-26T08:00:00.000Z",
     result,
@@ -45,11 +45,18 @@ const answer = (content: string, redactionCount = 0) => ({
   ...(redactionCount ? { publicProjection: { contentRedacted: true, redactionCount } } : {}),
 });
 
-const render = (result: Record<string, unknown> = STORED) =>
+/** A record as the Gateway sends it: what looks like a secret is hidden when it is stored, and again when it is read. */
+function storedAndRead(record: Record<string, unknown>) {
+  const stored = redactStructuredSecrets(record);
+  const read = redactStructuredSecrets(stored.value);
+  return answer(JSON.stringify(read.value, null, 2), read.redactionCount);
+}
+
+const render = (result: Record<string, unknown> = STORED, toolName = "shell.exec") =>
   act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <ChatToolOutput tool={command(result)} />
+        <ChatToolOutput tool={call(result, toolName)} />
       </QueryClientProvider>,
     ),
   );
@@ -115,16 +122,68 @@ describe("a tool's full output", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
-  it("says when something that looks like a secret is left out", async () => {
-    api.read.mockResolvedValue(answer("key: [REDACTED]", 1));
+  it("keeps the button, and the keyboard's place on it, while it tries again", async () => {
+    let answerNow: (value: unknown) => void = () => undefined;
+    api.read.mockRejectedValueOnce(new Error("The app is restarting."));
+    api.read.mockReturnValueOnce(new Promise((resolve) => (answerNow = resolve)));
     await render();
     await open();
-    await vi.waitFor(() => expect(text()).toContain("1 value that looks like a secret is hidden."));
+    await vi.waitFor(() => expect(button("Try again")).toBeDefined());
+    const again = button("Try again")!;
+    again.focus();
+    await act(async () => again.click());
+    await vi.waitFor(() => expect(container.querySelector("[aria-busy]")).toBe(again));
+    expect(document.activeElement).toBe(again);
 
-    api.read.mockResolvedValue(answer("keys: [REDACTED]", 3));
-    await render({ ...STORED, artifactId: "output-2" });
+    await act(async () => answerNow(answer("the page's text")));
+    await vi.waitFor(() => expect(area()?.textContent).toBe("the page's text"));
+  });
+
+  const HIDDEN = "Values that look like secrets are hidden.";
+  const key = (character: string) => `sk-${character.repeat(24)}`;
+
+  it("says that values are hidden when the text has some, and never how many", async () => {
+    api.read.mockResolvedValue(storedAndRead({ command: "npm run keys", stdout: `${key("a")}\n${key("b")}\n` }));
+    await render();
     await open();
-    await vi.waitFor(() => expect(text()).toContain("3 values that look like secrets are hidden."));
+    await vi.waitFor(() => expect(area()?.textContent).toBe("[REDACTED]\n[REDACTED]\n"));
+    expect(text()).toContain(HIDDEN);
+    expect(text()).not.toMatch(/\d+ values?/u);
+  });
+
+  it("says nothing about hidden values when only the command itself had one", async () => {
+    const command = `curl -H "Authorization: Bearer ${key("a")}" https://shop.example/orders`;
+    api.read.mockResolvedValue(storedAndRead({ command, argv: ["-H", command], stdout: "12 orders" }));
+    await render();
+    await open();
+    await vi.waitFor(() => expect(area()?.textContent).toBe("12 orders"));
+    expect(text()).not.toContain("hidden");
+  });
+
+  it("shows and saves an answer from the web exactly as it was stored, also when it is JSON", async () => {
+    const page = '{"id": 1234567890123456789, "next": null, "errors": [], "stdout": "compiling", "result": "FAILED"}';
+    api.read.mockResolvedValue(answer(page));
+    await render(STORED, "http.get");
+    await open();
+    await vi.waitFor(() => expect(area()?.textContent).toBe(page));
+
+    await act(async () => button("Save as a file")!.click());
+    const [, file] = api.save.mock.calls[0] as [string, Blob];
+    expect(await file.text()).toBe(page);
+  });
+
+  it("says when the middle of a command's output was too long to keep, before it is opened", async () => {
+    api.read.mockResolvedValue(
+      answer(JSON.stringify({ stdout: "first\n…[shell output truncated: 9 bytes omitted]…\nlast" })),
+    );
+    for (const cut of [{ stdoutTruncated: true }, { stderrTruncated: true }]) {
+      await render({ ...STORED, ...cut });
+      expect(container.querySelector("summary")?.textContent).toBe("See the output 212 KB");
+      expect(text()).toContain("The middle of this output was too long to keep.");
+    }
+    await open();
+    await vi.waitFor(() => expect(area()?.getAttribute("aria-label")).toBe("Run command, output"));
+    expect(text()).not.toContain("full output");
   });
 
   it("shows the beginning of a very long output, says so, and saves all of it", async () => {

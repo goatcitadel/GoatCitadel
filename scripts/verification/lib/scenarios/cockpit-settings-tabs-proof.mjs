@@ -113,8 +113,11 @@ export async function runCockpitSettingsTabsProof({ context, browser, stack, cit
         assert.equal(await appearance.isSelected(), true);
         if (variant === "mobile") await personality.click();
         else {
-          await page.getByRole("tab", { name: "Appearance", exact: true }).focus(); await page.keyboard.press("ArrowRight");
-          await waitForSettingsTabFocus(page, page.getByRole("tab", { name: "Personalities · Experimental", exact: true }));
+          await page.getByRole("tab", { name: "Appearance", exact: true }).focus();
+          for (const name of ["Your work", "Personalities · Experimental"]) {
+            await page.keyboard.press("ArrowRight");
+            await waitForSettingsTabFocus(page, page.getByRole("tab", { name, exact: true }));
+          }
           assert.equal(await appearance.isSelected(), true, "Focus movement implicitly activated a section.");
           await page.keyboard.press("Enter");
         }

@@ -146,8 +146,8 @@ export const improvementRoutes: FastifyPluginAsync = async (fastify) => {
     bodyValue: unknown,
     reply: FastifyReply,
     handler: (candidateId: string, body: ImprovementCandidateReviewInput) => unknown,
-    bodySchema: z.ZodType<ImprovementCandidateReviewInput> = candidateLifecycleBodySchema,
-    request?: FastifyRequest,
+    bodySchema: z.ZodType<ImprovementCandidateReviewInput>,
+    request: FastifyRequest,
   ) => {
     const params = candidateParamsSchema.safeParse(paramsValue);
     const body = bodySchema.safeParse(bodyValue ?? {});
@@ -162,7 +162,7 @@ export const improvementRoutes: FastifyPluginAsync = async (fastify) => {
     try {
       return Promise.resolve(handler(params.data.candidateId, body.data))
         .then(async (result) => {
-          if (request) await markMutationCommitted(request);
+          await markMutationCommitted(request);
           return reply.send(result);
         })
         .catch((error) => replyWithImprovementMutationError(reply, error, request));
@@ -325,8 +325,13 @@ export const improvementRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.post("/api/v1/improvement/candidates/:candidateId/validate", async (request, reply) =>
-    handleCandidateLifecycleAction(request.params, request.body, reply, (candidateId, body) =>
-      improvement.validateImprovementCandidate(candidateId, body),
+    handleCandidateLifecycleAction(
+      request.params,
+      request.body,
+      reply,
+      (candidateId, body) => improvement.validateImprovementCandidate(candidateId, body),
+      candidateLifecycleBodySchema,
+      request,
     ),
   );
 
@@ -353,8 +358,13 @@ export const improvementRoutes: FastifyPluginAsync = async (fastify) => {
   );
 
   fastify.post("/api/v1/improvement/candidates/:candidateId/snooze", async (request, reply) =>
-    handleCandidateLifecycleAction(request.params, request.body, reply, (candidateId, body) =>
-      improvement.snoozeImprovementCandidate(candidateId, body),
+    handleCandidateLifecycleAction(
+      request.params,
+      request.body,
+      reply,
+      (candidateId, body) => improvement.snoozeImprovementCandidate(candidateId, body),
+      candidateReviewBodySchema,
+      request,
     ),
   );
 

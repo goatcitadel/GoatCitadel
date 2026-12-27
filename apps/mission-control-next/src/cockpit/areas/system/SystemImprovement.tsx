@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { ImprovementWatchEvidence } from "./ImprovementWatchEvidence";
 import { useQuery } from "@tanstack/react-query";
-import { type CuratorReviewItem, improvementReminderAt } from "@goatcitadel/contracts";
+import type { CuratorReviewItem } from "@goatcitadel/contracts";
 import {
   fetchCuratorReviewItems,
   fetchImprovementReplayRun,
@@ -189,7 +189,7 @@ function Suggestion({ item, workspaceId }: { item: CuratorReviewItem; workspaceI
   const ready = item.actionStatuses.activate === "ready";
   // Skill revisions are refused for Change Plans; they go through a governed Code Mode proposal instead.
   const needsCodeMode = item.candidate.kind === "skill_revision";
-  const reminderAt = improvementReminderAt(item.candidate);
+  const reminderAt = item.reminderAt;
   const copy = () => {
     try {
       void navigator.clipboard

@@ -411,6 +411,11 @@ export interface ImprovementCandidateRecord {
   updatedByActorType?: ImprovementActorType;
 }
 
+/** Nobody has kept, discarded or replaced the suggestion yet. The Inbox lists only these, and only these can be put off. */
+export function isOpenImprovementCandidate(candidate: Pick<ImprovementCandidateRecord, "status">): boolean {
+  return ["proposed", "evaluating", "ready_for_approval", "approval_pending"].includes(candidate.status);
+}
+
 /**
  * When a suggestion someone put off comes back to the Inbox; undefined once that date has come. A decided suggestion has
  * no reminder: its date only holds back a new suggestion like it.
@@ -419,8 +424,7 @@ export function improvementReminderAt(
   candidate: Pick<ImprovementCandidateRecord, "status" | "suppressionUntil">,
   now = Date.now(),
 ): string | undefined {
-  if (!candidate.suppressionUntil || candidate.status === "rejected" || candidate.status === "superseded")
-    return undefined;
+  if (!candidate.suppressionUntil || !isOpenImprovementCandidate(candidate)) return undefined;
   return Date.parse(candidate.suppressionUntil) > now ? candidate.suppressionUntil : undefined;
 }
 
@@ -525,8 +529,10 @@ export type ImprovementCandidateLifecycleAction = "validate" | "approve" | "reje
 
 export interface CuratorReviewItem {
   candidate: ImprovementCandidateRecord;
-  /** Present only when this owner can atomically bind approve/reject to the reviewed state. */
+  /** Present only when this owner can atomically bind approve/reject/snooze to the reviewed state. */
   reviewPrecondition?: ImprovementCandidateReviewPrecondition;
+  /** When the Inbox shows a suggestion that was put off again. Absent when it isn't waiting for a date. */
+  reminderAt?: string;
   currentRevision?: ImprovementCandidateRevisionRecord;
   latestEvaluation?: ImprovementEvaluationRecord;
   latestActivation?: ImprovementActivationRecord;
@@ -571,7 +577,7 @@ export interface ImprovementCandidateReviewInput extends ImprovementCandidateLif
 export interface ImprovementCandidateDecisionReceipt {
   candidateId: string;
   workspaceId: string;
-  status: "approved" | "rejected";
+  status: "approved" | "rejected" | "snoozed" | "validated";
   currentRevisionId: string | null;
   changeHash: string | null;
 }

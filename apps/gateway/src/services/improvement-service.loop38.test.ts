@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLocalAsyncStorage, Storage } from "@goatcitadel/storage";
-import type { ImprovementCandidateReviewPrecondition } from "@goatcitadel/contracts";
+import type { ImprovementCandidateReviewInput, ImprovementCandidateReviewPrecondition } from "@goatcitadel/contracts";
 import {
   ImprovementService,
   type ImprovementServiceCallbacks,
@@ -18,7 +18,8 @@ interface Harness {
 }
 
 const harnesses: Harness[] = [];
-const inDays = (days: number) => new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+const DAY_MS = 24 * 60 * 60 * 1000;
+const inDays = (days: number) => new Date(Date.now() + days * DAY_MS).toISOString();
 
 afterEach(() => {
   for (const harness of harnesses.splice(0)) {
@@ -73,14 +74,16 @@ describe("ImprovementService loop38 curator lifecycle behavior", () => {
     ).toBe(true);
   });
 
-  it("puts a suggestion off without deciding it, for two weeks when no date is given", async () => {
+  it("puts a suggestion off without deciding it, for a week when no date is given", async () => {
     const harness = await createHarness();
     const candidate = await createRoutingCandidate(harness.service, "snooze");
 
+    const before = Date.now();
     const snoozed = await harness.service.snoozeImprovementCandidate(candidate.candidateId, {
       actorId: "operator-snooze",
       reason: "wait for next benchmark",
     });
+    const after = Date.now();
     const detail = await harness.service.getImprovementCandidateDetail(candidate.candidateId);
 
     expect(snoozed).toMatchObject({
@@ -91,7 +94,10 @@ describe("ImprovementService loop38 curator lifecycle behavior", () => {
     expect(detail.candidate.status).toBe(candidate.status);
     expect(detail.candidate.status).toBe("ready_for_approval");
     expect(snoozed.review.actionStatuses).toMatchObject({ approve: "ready", reject: "ready" });
-    expect(Date.parse(detail.candidate.suppressionUntil ?? "")).toBeGreaterThan(Date.now());
+    const comesBack = Date.parse(detail.candidate.suppressionUntil ?? "");
+    expect(comesBack).toBeGreaterThanOrEqual(before + 7 * DAY_MS);
+    expect(comesBack).toBeLessThanOrEqual(after + 7 * DAY_MS);
+    expect(snoozed.review.reminderAt).toBe(detail.candidate.suppressionUntil);
     expect(
       (await harness.service.listImprovementSignals(20)).some(
         (signal) =>
@@ -111,16 +117,51 @@ describe("ImprovementService loop38 curator lifecycle behavior", () => {
 
     expect(kept.review.candidate.status).toBe("approved");
     expect(kept.review.candidate.suppressionUntil).toBeUndefined();
+    expect(kept.review.reminderAt).toBeUndefined();
   });
 
-  it("leaves a discarded suggestion discarded when it is put off", async () => {
+  it.each([
+    ["kept", "approved"],
+    ["discarded", "rejected"],
+  ] as const)("doesn't put off a suggestion that somebody %s meanwhile", async (decision, status) => {
     const harness = await createHarness();
-    const candidate = await createRoutingCandidate(harness.service, "discarded");
-    await harness.service.rejectImprovementCandidate(candidate.candidateId, { actorId: "operator" });
+    const candidate = await createRoutingCandidate(harness.service, decision);
+    const decided =
+      decision === "kept"
+        ? await harness.service.approveImprovementCandidate(candidate.candidateId, { actorId: "operator" })
+        : await harness.service.rejectImprovementCandidate(candidate.candidateId, { actorId: "operator" });
 
-    const snoozed = await harness.service.snoozeImprovementCandidate(candidate.candidateId, { snoozeUntil: inDays(7) });
+    expect(decided.review.actionStatuses.snooze).toBe("blocked");
+    await expect(
+      harness.service.snoozeImprovementCandidate(candidate.candidateId, { snoozeUntil: inDays(7) }),
+    ).rejects.toMatchObject({ code: "WRITE_CONFLICT" });
 
-    expect(snoozed.review.candidate.status).toBe("rejected");
+    const saved = await harness.service.getImprovementCandidateDetail(candidate.candidateId);
+    expect(saved.candidate).toMatchObject({ status, suppressionUntil: undefined });
+    expect(await signalsOf(harness, "candidate_snoozed")).toEqual([]);
+  });
+
+  it("records each time a suggestion is put off, until when and why", async () => {
+    const harness = await createHarness();
+    const candidate = await createRoutingCandidate(harness.service, "again-and-again");
+    const [monday, tuesday] = [inDays(3), inDays(4)];
+
+    const putOff = [
+      { snoozeUntil: monday, reason: "first look" },
+      { snoozeUntil: tuesday, reason: "not ready" },
+      // Back to a date that was already chosen once.
+      { snoozeUntil: monday, reason: "earlier after all" },
+    ];
+    for (const input of putOff) await harness.service.snoozeImprovementCandidate(candidate.candidateId, input);
+
+    const records = (await signalsOf(harness, "candidate_snoozed")).map(({ metadata }) => ({
+      snoozeUntil: metadata.snoozeUntil,
+      reason: metadata.reason,
+    }));
+    expect(records).toHaveLength(3);
+    expect(records).toEqual(expect.arrayContaining(putOff));
+    const deliveries = harness.published.filter(({ channel }) => channel === "improvement_candidate_snoozed");
+    expect(new Set(deliveries.map(({ payload }) => payload.signalId)).size).toBe(3);
   });
 
   it("adds what it finds after the date to the same suggestion", async () => {
@@ -146,7 +187,11 @@ describe("ImprovementService loop38 curator lifecycle behavior", () => {
 });
 
 describe("ImprovementService reviewed decision bindings", () => {
-  it.each(["approve", "reject"] as const)("binds %s to the owner-authored workspace and revision", async (action) => {
+  it.each([
+    ["approve", "approved"],
+    ["reject", "rejected"],
+    ["snooze", "snoozed"],
+  ] as const)("binds %s to the owner-authored workspace and revision", async (action, status) => {
     const harness = await createHarness();
     const candidate = await createRoutingCandidate(harness.service, `bound-${action}`);
     const review = await harness.service.getCuratorReviewItem(candidate.candidateId);
@@ -156,22 +201,21 @@ describe("ImprovementService reviewed decision bindings", () => {
       expectedRevisionId: review.currentRevision?.revisionId,
       expectedChangeHash: review.currentRevision?.changeHash,
     });
-    const result =
-      action === "approve"
-        ? await harness.service.approveImprovementCandidate(candidate.candidateId, {
-            reviewPrecondition: review.reviewPrecondition,
-          })
-        : await harness.service.rejectImprovementCandidate(candidate.candidateId, {
-            reviewPrecondition: review.reviewPrecondition,
-          });
-    expect(result.status).toBe(action === "approve" ? "approved" : "rejected");
+    const result = await decide(harness.service, action, candidate.candidateId, {
+      reviewPrecondition: review.reviewPrecondition,
+    });
+    expect(result.status).toBe(status);
     expect(result.review.currentRevision?.changeHash).toBe(review.currentRevision?.changeHash);
     expect(result.mutationApplied).toBe(false);
   });
 
-  it.each(["approve", "reject"] as const)(
+  it.each([
+    ["approve", "candidate_approved"],
+    ["reject", "candidate_rejected"],
+    ["snooze", "candidate_snoozed"],
+  ] as const)(
     "refuses stale or foreign %s review bindings without changing the candidate",
-    async (action) => {
+    async (action, signalKind) => {
       const harness = await createHarness();
       const candidate = await createRoutingCandidate(harness.service, `stale-${action}`);
       const review = await harness.service.getCuratorReviewItem(candidate.candidateId);
@@ -184,18 +228,12 @@ describe("ImprovementService reviewed decision bindings", () => {
       ];
       for (const mismatch of changed) {
         const input = { reviewPrecondition: { ...binding, ...mismatch } };
-        await expect(
-          action === "approve"
-            ? harness.service.approveImprovementCandidate(candidate.candidateId, input)
-            : harness.service.rejectImprovementCandidate(candidate.candidateId, input),
-        ).rejects.toMatchObject({ code: "WRITE_CONFLICT" });
+        await expect(decide(harness.service, action, candidate.candidateId, input)).rejects.toMatchObject({
+          code: "WRITE_CONFLICT",
+        });
         expect((await harness.service.getCuratorReviewItem(candidate.candidateId)).candidate).toEqual(review.candidate);
       }
-      expect(
-        (await harness.service.listImprovementSignals(100)).filter(
-          (signal) => signal.signalKind === (action === "approve" ? "candidate_approved" : "candidate_rejected"),
-        ),
-      ).toHaveLength(0);
+      expect(await signalsOf(harness, signalKind)).toHaveLength(0);
     },
   );
 
@@ -255,45 +293,96 @@ describe("ImprovementService reviewed decision bindings", () => {
   });
 
   it.each([
-    ["approve", "review"],
-    ["approve", "audit"],
-    ["reject", "review"],
-    ["reject", "audit"],
-  ] as const)("preserves the committed %s decision when %s delivery fails", async (action, failurePoint) => {
-    const harness = await createHarness();
-    const candidate = await createRoutingCandidate(harness.service, `committed-${action}-${failurePoint}`);
-    const review = await harness.service.getCuratorReviewItem(candidate.candidateId);
-    const cause = new Error(`${failurePoint} unavailable`);
-    if (failurePoint === "review") {
-      vi.spyOn(harness.service, "getCuratorReviewItem").mockRejectedValueOnce(cause);
-    } else {
-      vi.spyOn(harness.published, "push").mockImplementationOnce(() => {
-        throw cause;
+    ["approve", "review", "approved", "approved"],
+    ["approve", "audit", "approved", "approved"],
+    ["reject", "review", "rejected", "rejected"],
+    ["reject", "audit", "rejected", "rejected"],
+    ["snooze", "review", "snoozed", "ready_for_approval"],
+    ["snooze", "audit", "snoozed", "ready_for_approval"],
+    ["validate", "review", "validated", "ready_for_approval"],
+    ["validate", "audit", "validated", "ready_for_approval"],
+  ] as const)(
+    "preserves the committed %s decision when %s delivery fails",
+    async (action, failurePoint, status, after) => {
+      const harness = await createHarness();
+      const candidate = await createRoutingCandidate(harness.service, `committed-${action}-${failurePoint}`);
+      if (action === "validate") {
+        // Without its check, so there is one to save.
+        const { db } = harness.storage;
+        db.prepare("DELETE FROM improvement_evaluations WHERE candidate_id = ?").run(candidate.candidateId);
+        db.prepare("UPDATE improvement_candidates SET status = 'proposed' WHERE candidate_id = ?").run(
+          candidate.candidateId,
+        );
+      }
+      const review = await harness.service.getCuratorReviewItem(candidate.candidateId);
+      const cause = new Error(`${failurePoint} unavailable`);
+      if (failurePoint === "review") {
+        vi.spyOn(harness.service, "getCuratorReviewItem").mockRejectedValueOnce(cause);
+      } else {
+        vi.spyOn(harness.published, "push").mockImplementationOnce(() => {
+          throw cause;
+        });
+      }
+      const snoozeUntil = inDays(7);
+      await expect(
+        decide(harness.service, action, candidate.candidateId, {
+          reviewPrecondition: review.reviewPrecondition,
+          snoozeUntil,
+        }),
+      ).rejects.toMatchObject({
+        name: "ImprovementCandidateDecisionPostCommitError",
+        mutationCommitted: true,
+        cause,
+        canonicalResult: {
+          candidateId: candidate.candidateId,
+          workspaceId: candidate.workspaceId,
+          status,
+          currentRevisionId: review.currentRevision?.revisionId,
+          changeHash: review.currentRevision?.changeHash,
+        },
       });
-    }
-    const input = { reviewPrecondition: review.reviewPrecondition };
-    const status = action === "approve" ? "approved" : "rejected";
-    await expect(
-      action === "approve"
-        ? harness.service.approveImprovementCandidate(candidate.candidateId, input)
-        : harness.service.rejectImprovementCandidate(candidate.candidateId, input),
-    ).rejects.toMatchObject({
-      name: "ImprovementCandidateDecisionPostCommitError",
-      mutationCommitted: true,
-      cause,
-      canonicalResult: {
-        candidateId: candidate.candidateId,
-        workspaceId: candidate.workspaceId,
-        status,
-        currentRevisionId: review.currentRevision?.revisionId,
-        changeHash: review.currentRevision?.changeHash,
-      },
+      const saved = await harness.service.getImprovementCandidateDetail(candidate.candidateId);
+      expect(saved.candidate.status).toBe(after);
+      expect(saved.candidate.suppressionUntil).toBe(action === "snooze" ? snoozeUntil : undefined);
+      expect(saved.latestEvaluation?.status).toBe("passed");
+      expect(saved.currentRevision).toEqual(review.currentRevision);
+    },
+  );
+
+  it("puts off a suggestion that waits for an approval, which makes it undecided again", async () => {
+    const harness = await createHarness();
+    const candidate = await createRoutingCandidate(harness.service, "waiting-request");
+    harness.storage.db
+      .prepare("UPDATE improvement_candidates SET status = 'approval_pending' WHERE candidate_id = ?")
+      .run(candidate.candidateId);
+    const review = await harness.service.getCuratorReviewItem(candidate.candidateId);
+    expect(review.reviewPrecondition?.expectedStatus).toBe("approval_pending");
+
+    const snoozeUntil = inDays(7);
+    const result = await harness.service.snoozeImprovementCandidate(candidate.candidateId, {
+      reviewPrecondition: review.reviewPrecondition,
+      snoozeUntil,
     });
-    const saved = await harness.service.getImprovementCandidateDetail(candidate.candidateId);
-    expect(saved.candidate.status).toBe(status);
-    expect(saved.currentRevision).toEqual(review.currentRevision);
+
+    expect(result.review.candidate).toMatchObject({ status: "ready_for_approval", suppressionUntil: snoozeUntil });
   });
 });
+
+function decide(
+  service: ImprovementService,
+  action: "approve" | "reject" | "snooze" | "validate",
+  candidateId: string,
+  input: ImprovementCandidateReviewInput,
+) {
+  if (action === "approve") return service.approveImprovementCandidate(candidateId, input);
+  if (action === "reject") return service.rejectImprovementCandidate(candidateId, input);
+  if (action === "snooze") return service.snoozeImprovementCandidate(candidateId, input);
+  return service.validateImprovementCandidate(candidateId, input);
+}
+
+async function signalsOf(harness: Harness, signalKind: string) {
+  return (await harness.service.listImprovementSignals(100)).filter((signal) => signal.signalKind === signalKind);
+}
 
 async function createHarness(): Promise<Harness> {
   const rootDir = fsSync.mkdtempSync(path.join(os.tmpdir(), "gc-improvement-loop38-"));

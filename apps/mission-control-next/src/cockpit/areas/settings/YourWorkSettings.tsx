@@ -3,11 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { WORK_PASSPORT_DOMAINS, type WorkPassportBaseline, type WorkPassportDomain } from "@goatcitadel/contracts";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
+import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import {
   fetchWorkPassportBaseline,
   updateWorkPassportBaseline,
 } from "@goatcitadel/mission-control-shared/api/work-passport";
-import { humanizeToken } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
@@ -16,6 +16,7 @@ import { cockpitInputClass } from "../../ui/input-class";
 import { Section } from "../../ui/Section";
 import { FeatureOffLink } from "./FeatureOffLink";
 import { useFeatureSwitchOn } from "./feature-switches";
+import { WORK_FIELDS } from "./work-fields";
 
 interface YourWork {
   role: string;
@@ -34,6 +35,8 @@ const fromSaved = (saved: WorkPassportBaseline): YourWork => ({
   role: saved.roleLabel ?? "",
   fields: inOrder(saved.primaryDomains),
 });
+/** The saved entries themselves: the version they come with is the whole profile's, and Chat changes that one too. */
+const revisionOf = (saved: WorkPassportBaseline) => JSON.stringify(fromSaved(saved));
 
 /** What the person does and the fields they know well, which this workspace's chats are told and compared with. */
 export function YourWorkSettings({ workspaceId }: { workspaceId: string }) {
@@ -41,15 +44,31 @@ export function YourWorkSettings({ workspaceId }: { workspaceId: string }) {
   const queryKey = ["settings", "your-work", workspaceId];
   const query = useQuery({ queryKey, queryFn: () => fetchWorkPassportBaseline(workspaceId) });
   const comparing = useFeatureSwitchOn("chatWorkPassportV1Enabled");
-  const saving = useMutation({
-    mutationFn: ({ role, fields }: YourWork) =>
-      updateWorkPassportBaseline({ workspaceId, roleLabel: role.trim() || undefined, primaryDomains: fields }),
-  });
   const saved = query.data?.baseline;
+  // Trying again clears the error while it reads, so a read that has failed before keeps this view (and the button,
+  // with its focus) until it answers.
+  const failed = query.isError || (query.isFetching && query.errorUpdateCount > 0);
+  /** Answers with what is saved now, or with null when somebody else's entries are in the way. */
+  const saving = useMutation({
+    mutationFn: async ({ role, fields }: YourWork) => {
+      try {
+        return await updateWorkPassportBaseline({
+          workspaceId,
+          roleLabel: role.trim() || undefined,
+          primaryDomains: fields,
+          expectedBaseline: saved && { roleLabel: saved.roleLabel, primaryDomains: saved.primaryDomains },
+        });
+      } catch (error) {
+        // Reading those entries brings up the notice that asks before they are replaced.
+        if (isApiRequestError(error) && error.status === 409 && (await query.refetch()).isSuccess) return null;
+        throw error;
+      }
+    },
+  });
   const draft = useSessionDraft<YourWork>(
     `your-work:${getGatewayApiBaseUrl()}:${workspaceId}`,
     saved ? fromSaved(saved) : NOTHING_SAVED,
-    saved?.revision,
+    saved && revisionOf(saved),
     { label: "Your work", available: Boolean(saved), onSave: () => save() },
   );
   const { role, fields } = draft.value;
@@ -60,8 +79,9 @@ export function YourWorkSettings({ workspaceId }: { workspaceId: string }) {
     // A read that started before this save must not put the old entries back.
     await queryClient.cancelQueries({ queryKey });
     const response = await saving.mutateAsync(submitted);
+    if (!response) return false;
     queryClient.setQueryData(queryKey, response);
-    return draft.acceptSaved(fromSaved(response.baseline), response.baseline.revision, submitted);
+    return draft.acceptSaved(fromSaved(response.baseline), revisionOf(response.baseline), submitted);
   }
   const edit = (change: Partial<YourWork>) => {
     saving.reset();
@@ -79,14 +99,16 @@ export function YourWorkSettings({ workspaceId }: { workspaceId: string }) {
         title="Your work"
         description="Helps GoatCitadel see when a request is outside your usual field, and be more careful there. Each workspace keeps its own."
       >
-        {query.isPending ? (
+        {!saved && !failed ? (
           <p aria-busy="true" className="text-sm text-fg-muted">
             Loading your work…
           </p>
         ) : !saved ? (
           <div className="space-y-2">
-            <Callout tone="error">{describeApiError(query.error).summary}</Callout>
-            <Button size="sm" loading={query.isFetching} onClick={() => void query.refetch()}>
+            <Callout tone="error">
+              Your work can't be read right now.{query.error ? ` ${describeApiError(query.error).summary}` : ""}
+            </Callout>
+            <Button size="sm" loading={query.isFetching} loadingLabel="Trying…" onClick={() => void query.refetch()}>
               Try again
             </Button>
           </div>
@@ -134,7 +156,7 @@ export function YourWorkSettings({ workspaceId }: { workspaceId: string }) {
                         disabled={!checked && fields.length >= MAX_FIELDS}
                         onChange={(event) => choose(field, event.target.checked)}
                       />
-                      {humanizeToken(field)}
+                      {WORK_FIELDS[field]}
                     </label>
                   );
                 })}
@@ -172,11 +194,7 @@ export function YourWorkSettings({ workspaceId }: { workspaceId: string }) {
                 </Button>
               ) : null}
               <p role="status" className="text-sm text-fg-secondary">
-                {draft.isDirty
-                  ? "Unsaved changes"
-                  : saving.isSuccess
-                    ? "Saved. It applies from your next message."
-                    : null}
+                {draft.isDirty ? "Unsaved changes" : saving.data ? "Saved. It applies from your next message." : null}
               </p>
             </div>
           </div>

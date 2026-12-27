@@ -13,6 +13,7 @@ import {
   DEVICE_ACCESS_APPROVAL_KIND,
   improvementReminderAt,
   isInstallWideApproval,
+  isOpenImprovementCandidate,
 } from "@goatcitadel/contracts";
 import { codeRunSummary, shellCommandSummary } from "./inbox-preview-text.js";
 import { redactUrlForError } from "@goatcitadel/policy-engine";
@@ -571,9 +572,7 @@ export class InboxProjectionService {
     await collect("improvement_proposals", ["proposals"], async () => {
       const response = await this.deps.improvement.listCuratorReviewItems({ workspaceId, limit: SOURCE_LIMIT });
       const active = response.items.filter(
-        (item) =>
-          ["proposed", "evaluating", "ready_for_approval", "approval_pending"].includes(item.candidate.status) &&
-          !improvementReminderAt(item.candidate),
+        (item) => isOpenImprovementCandidate(item.candidate) && !improvementReminderAt(item.candidate),
       );
       return {
         partial: response.items.length === SOURCE_LIMIT,

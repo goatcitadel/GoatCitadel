@@ -806,7 +806,7 @@ import { ContinuationGateService } from "./continuation-gate-service.js";
 import { EvidenceEnvelopeService } from "./evidence-envelope-service.js";
 import { RuntimeDecisionRecorder } from "./runtime-decision-recorder.js";
 import { MemoryWriteGateService } from "./memory-write-gate-service.js";
-import { OperatorProfileService } from "./operator-profile-service.js";
+import { OperatorProfileService, type FrozenOperatorProfile } from "./operator-profile-service.js";
 import { WorkPassportService } from "./work-passport-service.js";
 import { AutonomyControlService } from "./autonomy-control-service.js";
 import {
@@ -10901,11 +10901,11 @@ export class GatewayService {
   public async composeFrozenOperatorProfileDigest(
     workspaceId: string,
     options?: { includeLearnings?: boolean },
-  ): Promise<string | undefined> {
+  ): Promise<FrozenOperatorProfile | undefined> {
     try {
       const normalizedWorkspaceId = this.normalizeWorkspaceId(workspaceId);
       await this.operatorProfileService.ensureOperatorProfile(normalizedWorkspaceId);
-      return await this.operatorProfileService.composeFrozenProfileDigest(normalizedWorkspaceId, options);
+      return await this.operatorProfileService.composeFrozenProfileContext(normalizedWorkspaceId, options);
     } catch {
       return undefined;
     }

@@ -2,7 +2,11 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { assertWorkPassportRecord } from "@goatcitadel/contracts";
+import {
+  assertWorkPassportRecord,
+  type WorkPassportBaselineUpdateInput,
+  type WorkPassportDomain,
+} from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { OperatorProfileService } from "./operator-profile-service.js";
 import { WorkPassportService } from "./work-passport-service.js";
@@ -131,6 +135,46 @@ describe("WorkPassportService", () => {
       roleLabel: "Engineer",
       primaryDomains: ["engineering"],
     });
+  });
+
+  it("replaces only what the caller read as saved, not what somebody saved after that", async () => {
+    const { service, workspaceId } = await createHarness();
+    await service.updateBaseline({ workspaceId, roleLabel: "Engineer", primaryDomains: ["engineering", "design"] });
+    await service.updateBaseline({ workspaceId, roleLabel: "Engineer", primaryDomains: ["legal"] });
+
+    const late = { workspaceId, roleLabel: "Engineer", primaryDomains: ["engineering", "design", "sales"] as const };
+    const save = (expectedBaseline: WorkPassportBaselineUpdateInput["expectedBaseline"]) =>
+      service.updateBaseline({ ...late, primaryDomains: [...late.primaryDomains], expectedBaseline });
+    for (const seen of [
+      { roleLabel: "Engineer", primaryDomains: ["engineering", "design"] as WorkPassportDomain[] },
+      { roleLabel: "Designer", primaryDomains: ["legal"] as WorkPassportDomain[] },
+      { primaryDomains: ["legal"] as WorkPassportDomain[] },
+      { roleLabel: "Engineer", primaryDomains: [] },
+    ])
+      await expect(save(seen)).rejects.toMatchObject({ code: "WRITE_CONFLICT", httpStatus: 409 });
+    expect(await service.getBaseline(workspaceId)).toMatchObject({ roleLabel: "Engineer", primaryDomains: ["legal"] });
+
+    await save({ roleLabel: "Engineer", primaryDomains: ["legal"] });
+    // The order of the fields means nothing.
+    await save({ roleLabel: "Engineer", primaryDomains: ["sales", "design", "engineering"] });
+    expect((await service.getBaseline(workspaceId)).primaryDomains).toEqual(["engineering", "design", "sales"]);
+  });
+
+  it("doesn't take a profile that Chat made meanwhile for a change of these entries", async () => {
+    const { service, workspaceId, operatorProfiles } = await createHarness();
+    expect((await service.getBaseline(workspaceId)).revision).toBeUndefined();
+    await operatorProfiles.recordOperatorProfileFacts(workspaceId, {
+      authority: "operator",
+      facts: [{ kind: "fact", content: "Lives in Lisbon.", confidence: 1, sourceRef: "manual" }],
+    });
+
+    await service.updateBaseline({
+      workspaceId,
+      roleLabel: "Runs an online shop",
+      primaryDomains: [],
+      expectedBaseline: { primaryDomains: [] },
+    });
+    expect(await service.getBaseline(workspaceId)).toMatchObject({ roleLabel: "Runs an online shop" });
   });
 
   it("tells the model what the person does and which fields they know well, in words", async () => {

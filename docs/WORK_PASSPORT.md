@@ -27,7 +27,7 @@ The app doesn't use the name "Work Passport"; it speaks of "your work" and "your
 1. **Settings › General › Your work** has a short description of what you do (up to 120 characters) and up to eight of the sixteen fields. Each workspace keeps its own. A change applies from the next message.
 2. When you send a message, the Gateway checks it on this computer and records the result with the reply.
 3. When the message is outside your fields, or partly outside, the model is asked to back up important facts with a source or evidence you can check, and to say what it isn't sure of.
-4. That reply's details (Chat details › Message) then show **Your fields**: which fields the message was outside of, whether someone who knows the field should check the reply before you act on it, and a link to change your fields.
+4. That reply's details (Chat details › Message) then show **Your fields**: which fields the message was outside of, what the model was asked to do about it, and a link to change your fields. When the message asks for a decision, advice or an action, and it is outside your fields in finance, healthcare, human resources, legal or security, they also say to have someone who works in that field check the reply before you act on it.
 
 Nothing shows on a reply when the message was inside your fields, or when you chose none. Without a chosen field there is nothing to compare with, and GoatCitadel must not claim that a message crossed a boundary.
 
@@ -113,6 +113,8 @@ Response:
 
 An empty role and domain list clears the baseline. Domains outside the finite taxonomy fail validation. A description that looks like a password or key is refused, and nothing is saved.
 
+`expectedBaseline` is optional: the `roleLabel` and `primaryDomains` that the caller last read as saved. When something else is saved by now, the answer is 409 and nothing is replaced. The revision isn't compared, because it belongs to the whole operator profile and other facts change it too.
+
 ### Read what was recorded with one reply
 
 `GET /api/v1/chat/sessions/<session-id>/turns/<turn-id>/work-passport?workspaceId=<id>`
@@ -158,6 +160,7 @@ The role label is optional, bounded, secret-checked, and workspace-scoped. Task 
 - No baseline: `baseline_not_configured`; do not claim crossover.
 - Multiple signals spanning the baseline: `mixed`.
 - Baseline update failure: keep what was saved before, keep what was typed, and show an error.
+- Baseline changed somewhere else since it was read: nothing is saved, what was typed stays, and Settings asks before it replaces the newer entries.
 - Baseline update success: the next message is compared with the new fields. Earlier replies keep their record.
 - The record of a reply can't be read: the rest of its details still show, without the fields.
 - Persisted malformed passport: capability-profile verification fails closed.

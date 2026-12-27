@@ -94,6 +94,7 @@ describe("Your work", () => {
       workspaceId: "shop",
       roleLabel: "Runs a small online shop",
       primaryDomains: ["design", "sales"],
+      expectedBaseline: { roleLabel: "Runs an online shop", primaryDomains: ["sales"] },
     });
     await vi.waitFor(() => expect(container.textContent).toContain("Saved. It applies from your next message."));
     expect(role().value).toBe("Runs a small online shop");
@@ -114,7 +115,9 @@ describe("Your work", () => {
     await press(box("Sales"));
     expect(container.textContent).toContain("Without a field, GoatCitadel has nothing to compare your messages with.");
     await press(button("Save")!);
-    expect(api.save).toHaveBeenCalledWith({ workspaceId: "shop", roleLabel: undefined, primaryDomains: [] });
+    expect(api.save).toHaveBeenCalledWith(
+      expect.objectContaining({ workspaceId: "shop", roleLabel: undefined, primaryDomains: [] }),
+    );
   });
 
   it("takes up to eight fields, and says why the rest can't be chosen", async () => {
@@ -148,6 +151,21 @@ describe("Your work", () => {
     expect(button("Save")).toBeUndefined();
     await press(button("Try again")!);
     await vi.waitFor(() => expect(role().value).toBe("Runs an online shop"));
+  });
+
+  it("keeps the button, and the keyboard's place on it, while it tries again", async () => {
+    let answer!: (value: unknown) => void;
+    api.read.mockRejectedValueOnce(new Error("Request failed"));
+    api.read.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    await render();
+    await vi.waitFor(() => expect(button("Try again")).toBeTruthy());
+    const again = button("Try again")!;
+    again.focus();
+    await press(again);
+    await vi.waitFor(() => expect(container.querySelector("[aria-busy]")).toBe(again));
+    expect(document.activeElement).toBe(again);
+    await act(async () => answer(saved(["sales"])));
+    await vi.waitFor(() => expect(chosen()).toEqual(["Sales"]));
   });
 
   it("keeps the edits and shows why when saving is refused", async () => {
@@ -198,5 +216,69 @@ describe("Your work", () => {
     await press(button("Show what's saved now")!);
     expect(chosen()).toEqual(["Legal"]);
     expect(container.textContent).not.toContain("somewhere else");
+  });
+
+  it("says nothing about a change when only the version it was saved under is a new one", async () => {
+    // The first message in Chat gives a workspace its profile, and with it a version. Nobody saved anything here.
+    api.read.mockResolvedValue({ workspaceId: "shop", baseline: { configured: false, primaryDomains: [] } });
+    await shown();
+    await type("Runs an online shop");
+    api.read.mockResolvedValue(saved([], undefined, 1));
+    await act(async () => {
+      await client.invalidateQueries();
+      // The page hears about a read a moment after it ended.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(api.read).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain("somewhere else");
+    expect(role().value).toBe("Runs an online shop");
+  });
+
+  it("finds out about a change it hasn't seen when it saves, and asks before replacing it", async () => {
+    api.save.mockRejectedValueOnce(
+      new ApiRequestError("API error 409", {
+        kind: "http",
+        method: "PUT",
+        path: "/api/v1/work-passport/baseline",
+        status: 409,
+        body: { error: "Your work was changed somewhere else, so nothing was saved.", code: "WRITE_CONFLICT" },
+        bodyText: "",
+      }),
+    );
+    await shown();
+    await press(box("Design"));
+    api.read.mockResolvedValue(saved(["legal"], "Runs a law firm", 9));
+    const key = getDirtySectionKeys().find((item) => item.includes("your-work"))!;
+    // Leaving the page with "Save" stays here too: there is something to decide now.
+    await act(async () => expect(await getDirtySectionActions(key)!.onSave!()).toBe(false));
+
+    await vi.waitFor(() => expect(container.textContent).toContain("Your work was changed somewhere else"));
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    expect(container.textContent).not.toContain("Saved.");
+    expect(chosen()).toEqual(["Design", "Sales"]);
+    await press(button("Save")!);
+    expect(api.save).toHaveBeenLastCalledWith({
+      workspaceId: "shop",
+      roleLabel: "Runs an online shop",
+      primaryDomains: ["design", "sales"],
+      expectedBaseline: { roleLabel: "Runs a law firm", primaryDomains: ["legal"] },
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("Saved. It applies from your next message."));
+    expect(container.textContent).not.toContain("somewhere else");
+  });
+
+  it("doesn't call it saved when what somebody else saved is kept instead", async () => {
+    api.save.mockRejectedValueOnce(
+      new ApiRequestError("API error 409", { kind: "http", method: "PUT", path: "/x", status: 409 }),
+    );
+    await shown();
+    await press(box("Design"));
+    api.read.mockResolvedValue(saved(["legal"], "Runs a law firm", 9));
+    await press(button("Save")!);
+    await vi.waitFor(() => expect(button("Show what's saved now")).toBeTruthy());
+    await press(button("Show what's saved now")!);
+    expect(role().value).toBe("Runs a law firm");
+    expect(chosen()).toEqual(["Legal"]);
+    expect(container.textContent).not.toContain("Saved.");
   });
 });

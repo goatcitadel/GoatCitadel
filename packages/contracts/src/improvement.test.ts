@@ -6,7 +6,7 @@ const later = "2027-01-02T12:00:00.000Z";
 
 describe("when a suggestion someone put off comes back", () => {
   it("is the date they chose, while the suggestion is still open", () => {
-    for (const status of ["proposed", "evaluating", "ready_for_approval", "approval_pending", "approved"] as const)
+    for (const status of ["proposed", "evaluating", "ready_for_approval", "approval_pending"] as const)
       expect(improvementReminderAt({ status, suppressionUntil: later }, now)).toBe(later);
   });
 
@@ -19,7 +19,7 @@ describe("when a suggestion someone put off comes back", () => {
   });
 
   it("doesn't exist for a decided suggestion: that date only holds back a new one like it", () => {
-    for (const status of ["rejected", "superseded"] as const)
+    for (const status of ["approved", "rejected", "superseded"] as const)
       expect(improvementReminderAt({ status, suppressionUntil: later }, now)).toBeUndefined();
   });
 });

@@ -1,54 +1,76 @@
 import { describe, expect, it } from "vitest";
-import { readToolOutput } from "./chat-tool-output";
+import { hasHiddenValues, readToolOutput } from "./chat-tool-output";
 
-const text = (value: unknown) => readToolOutput(JSON.stringify(value))[0]?.text;
-
-describe("a tool's stored output, as text to read", () => {
-  it("shows what a command wrote, and its errors apart from that", () => {
+describe("a tool's stored output", () => {
+  it("of a command is what the command wrote, and its errors apart from that", () => {
     const record = { command: "npm test", exitCode: 1, stdout: "12 passed\n1 failed\n", stderr: "price.test.ts\n" };
-    expect(readToolOutput(JSON.stringify(record))).toEqual([
-      { text: "12 passed\n1 failed\n" },
-      { label: "Errors and warnings", text: "price.test.ts\n" },
-    ]);
+    for (const tool of ["shell.exec", "shell.background_output", "tests.run", "lint.run", "build.run"]) {
+      expect(readToolOutput(tool, JSON.stringify(record))).toEqual([
+        { text: "12 passed\n1 failed\n" },
+        { label: "Errors and warnings", text: "price.test.ts\n" },
+      ]);
+    }
   });
 
-  it("shows only what is there when a command wrote to one of the two", () => {
-    expect(readToolOutput(JSON.stringify({ stdout: "done", stderr: "" }))).toEqual([{ text: "done" }]);
-    expect(readToolOutput(JSON.stringify({ stdout: "", stderr: "no such file" }))).toEqual([
+  it("has only what is there when a command wrote to one of the two", () => {
+    expect(readToolOutput("shell.exec", JSON.stringify({ stdout: "done", stderr: "" }))).toEqual([{ text: "done" }]);
+    expect(readToolOutput("shell.exec", JSON.stringify({ stdout: "", stderr: "no such file" }))).toEqual([
       { label: "Errors and warnings", text: "no such file" },
     ]);
   });
 
-  it("leaves a page or a file as it is", () => {
-    for (const content of ["# Notes\n\n- one", "<p>Hello</p>", "{ not a record", "42", '"quoted"', ""]) {
-      expect(readToolOutput(content)).toEqual([{ text: content }]);
+  it("of a file that was read is the file's own text, whatever it looks like", () => {
+    for (const text of ["# Notes\n\n- one\n", '{\n  "stdout": "a file, not a command"\n}\n', '"quoted"\n']) {
+      const record = { path: "D:\\work\\notes.md", bytes: 12, content: text, sha256: "ab" };
+      for (const tool of ["fs.read", "file.read_range"]) {
+        expect(readToolOutput(tool, JSON.stringify(record, null, 2))).toEqual([{ text }]);
+      }
     }
   });
 
-  it("writes any other record line by line, with longer text in a block of its own", () => {
-    expect(text({ path: "a.md", content: "one\ntwo", size: 7, draft: false, author: null })).toBe(
-      ["path: a.md", "content:", "  one", "  two", "size: 7", "draft: false", "author: none"].join("\n"),
-    );
-    expect(
-      text({ results: [{ title: "Tide", url: "https://a.example" }, { title: "Reef" }], tags: [], more: {} }),
-    ).toBe(
-      ["results:", "  - title: Tide", "    url: https://a.example", "  - title: Reef", "tags: none", "more: none"].join(
-        "\n",
-      ),
-    );
-    expect(text(["one", "two\nlines"])).toBe(["- one", "- two", "  lines"].join("\n"));
+  it("of a diff is the diff, unless its end was cut off, which only the stored record says", () => {
+    const diffSnippet = "diff --git a/a.ts b/a.ts\n-old\n+new\n";
+    const whole = JSON.stringify({ staged: false, diffSnippet, truncated: false, cwd: "D:\\work" });
+    const cut = JSON.stringify({ staged: false, diffSnippet, truncated: true, cwd: "D:\\work" });
+    expect(readToolOutput("git.diff", whole)).toEqual([{ text: diffSnippet }]);
+    expect(readToolOutput("git.diff", cut)).toEqual([{ text: cut }]);
   });
 
-  it("keeps everything that is nested deeply, on one line", () => {
-    const nest = (levels: number): unknown => (levels ? { in: nest(levels - 1) } : { last: [1, "two"] });
-    const lines = text(nest(10))!.split("\n");
-    expect(lines).toHaveLength(8);
-    expect(lines.at(-1)?.trim()).toBe('in: {"in":{"in":{"last":[1,"two"]}}}');
+  it("of a file or a diff without such a text is the record as it was stored", () => {
+    for (const content of ['{"path": "a.png", "content": "", "binary": true}', '{"content": 7}', "not a record"]) {
+      for (const tool of ["fs.read", "file.read_range", "git.diff"]) {
+        expect(readToolOutput(tool, content)).toEqual([{ text: content }]);
+      }
+    }
   });
 
-  it("copes with a record nested without end", () => {
+  it("of anything else is the text as it was stored, whatever it looks like", () => {
+    for (const content of [
+      "# Notes\n\n- one",
+      "<p>Hello</p>",
+      "{ not a record",
+      "42",
+      '"quoted"',
+      "",
+      '{"id": 1234567890123456789, "price": 1.10, "next": null, "tags": [], "more": {}}',
+      '[{"id": 1}, {"id": 2}]',
+      '{"stdout": "compiling", "result": "FAILED"}',
+    ]) {
+      expect(readToolOutput("http.get", content)).toEqual([{ text: content }]);
+    }
+  });
+
+  it("of a command that stored no such record is the text as it was stored", () => {
     const deep = `${'{"a":'.repeat(20_000)}1${"}".repeat(20_000)}`;
-    expect(readToolOutput(deep)[0]?.text).toContain("a:");
-    expect(readToolOutput(deep)).toHaveLength(1);
+    for (const content of ["done", "{ not a record", "null", "42", '{"pid": 7}', deep]) {
+      expect(readToolOutput("shell.exec", content)).toEqual([{ text: content }]);
+    }
+  });
+
+  it("has hidden values when one of the marks is in the text", () => {
+    for (const text of ["key: [REDACTED]", "a [REDACTED_ENV:NPM_TOKEN] b", "https://a.example/?key=%5BREDACTED%5D"]) {
+      expect(hasHiddenValues([{ text: "12 passed" }, { label: "Errors and warnings", text }])).toBe(true);
+    }
+    expect(hasHiddenValues([{ text: "nothing was redacted here" }, { text: "" }])).toBe(false);
   });
 });

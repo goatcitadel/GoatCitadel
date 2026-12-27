@@ -39,7 +39,7 @@ import {
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { createOperatorProfileId } from "@goatcitadel/storage";
 import { MemoryWriteGateService } from "./memory-write-gate-service.js";
-import { describeWorkPassportFacts } from "./work-passport-facts.js";
+import { describeWorkPassportFacts, WORK_PASSPORT_SOURCE_PREFIX } from "./work-passport-facts.js";
 
 type OperatorProfileStorage = Pick<Storage, "operatorProfiles" | "workspaces">;
 
@@ -79,10 +79,17 @@ export interface ReplaceOperatorProfileFactsInput {
   facts: OperatorProfileFact[];
 }
 
+/** The digest a chat starts with, and whether it may support an answer about an earlier chat. */
+export interface FrozenOperatorProfile extends StandingMemoryContext {
+  /** False when it holds only Your work: what people write about their own work says nothing about earlier chats. */
+  holdsRecallEvidence: boolean;
+}
+
 interface CachedDigest {
   revision: string;
   digest: string;
   sources: StandingMemoryContext["sources"];
+  holdsRecallEvidence: boolean;
 }
 
 export class OperatorProfileService {
@@ -155,7 +162,7 @@ export class OperatorProfileService {
   public async composeFrozenProfileContext(
     workspaceId: string,
     options: { includeLearnings?: boolean } = {},
-  ): Promise<StandingMemoryContext | undefined> {
+  ): Promise<FrozenOperatorProfile | undefined> {
     const normalizedWorkspaceId = normalizeWorkspaceId(workspaceId);
     const storedProfile = await this.readProfile(normalizedWorkspaceId);
     const learnings = (
@@ -199,17 +206,18 @@ export class OperatorProfileService {
 
     const cached = this.digestCache.get(normalizedWorkspaceId);
     if (cached && cached.revision === revision) {
-      return cached.digest
-        ? { instruction: cached.digest, sources: cached.sources.map((source) => ({ ...source })) }
-        : undefined;
+      return frozenProfileFrom(cached);
     }
 
     const digest = renderFrozenProfileDigest(profile, this.gate);
     const sources = learnings
       .filter((record) => digest.includes(`[memory_learning:${record.learningId} sha256:${record.sourceHash}]`))
       .map((record) => ({ learningId: record.learningId, sourceHash: record.sourceHash! }));
-    this.digestCache.set(normalizedWorkspaceId, { revision, digest, sources });
-    return digest ? { instruction: digest, sources: sources.map((source) => ({ ...source })) } : undefined;
+    const besidesYourWork = profile.facts.filter((fact) => !fact.sourceRef?.startsWith(WORK_PASSPORT_SOURCE_PREFIX));
+    const holdsRecallEvidence = Boolean(renderFrozenProfileDigest({ ...profile, facts: besidesYourWork }, this.gate));
+    const composed: CachedDigest = { revision, digest, sources, holdsRecallEvidence };
+    this.digestCache.set(normalizedWorkspaceId, composed);
+    return frozenProfileFrom(composed);
   }
 
   /**
@@ -451,6 +459,12 @@ const FACT_KIND_LABELS: Record<OperatorProfileFact["kind"], string> = {
 };
 
 const FACT_KIND_ORDER: OperatorProfileFact["kind"][] = ["preference", "goal", "constraint", "fact"];
+
+function frozenProfileFrom({ digest, sources, holdsRecallEvidence }: CachedDigest): FrozenOperatorProfile | undefined {
+  return digest
+    ? { instruction: digest, sources: sources.map((source) => ({ ...source })), holdsRecallEvidence }
+    : undefined;
+}
 
 /**
  * Render the frozen USER.md-style digest. Bounded length, secrets stripped, facts

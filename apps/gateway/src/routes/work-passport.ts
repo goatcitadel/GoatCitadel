@@ -8,10 +8,14 @@ const querySchema = z.object({
   workspaceId: z.string().trim().min(1).max(200),
 });
 
-const updateSchema = z.object({
-  workspaceId: z.string().trim().min(1).max(200),
+const entriesSchema = z.object({
   roleLabel: z.string().trim().max(120).optional(),
   primaryDomains: z.array(z.enum(WORK_PASSPORT_DOMAINS)).max(8),
+});
+
+const updateSchema = entriesSchema.extend({
+  workspaceId: z.string().trim().min(1).max(200),
+  expectedBaseline: entriesSchema.optional(),
 });
 
 export const workPassportRoutes: FastifyPluginAsync = async (fastify, _opts) => {

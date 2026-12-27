@@ -39,7 +39,10 @@ function recorded(
     boundary,
     consequence: "moderate",
     review: { posture, reason: "Outside the baseline.", requirements: ["Have it reviewed."] },
-    evidenceRequirements: ["Check key facts."],
+    evidenceRequirements: [
+      "Check key facts.",
+      "Back up important facts with a source or evidence the reader can check.",
+    ],
     actionPosture: "ready_for_review",
     limitations: ["Local signals."],
     operatorCorrectionAllowed: true,
@@ -87,11 +90,33 @@ describe("a reply outside someone's usual fields", () => {
     );
   });
 
-  it("asks for a person who knows the field when the model was told one is needed", async () => {
-    await show(recorded("cross_domain", ["healthcare"], "domain_expert_required"));
+  it.each<[string, WorkPassportDomain[], string]>([
+    ["healthcare", ["healthcare"], "someone who works in healthcare"],
+    [
+      "finance and legal",
+      ["finance", "legal", "marketing"],
+      "someone who works in finance and someone who works in legal",
+    ],
+  ])("asks for a person from each field where a wrong answer can do harm: %s", async (_fields, asked, people) => {
+    await show(recorded("cross_domain", asked, "domain_expert_required"));
+
+    expect(container.querySelector("p")?.textContent).toContain(
+      `. ${ASKED} Have ${people} check the reply before you act on it.`,
+    );
+  });
+
+  it("asks for nobody when the field that needs care is the person's own", async () => {
+    const record = recorded("mixed", ["marketing", "finance"], "domain_expert_required");
+    await show({ ...record, baseline: { configured: true, primaryDomains: ["finance"] } });
+
+    expect(container.querySelector("p")?.textContent).toBe(`Partly outside your usual fields: marketing. ${ASKED}`);
+  });
+
+  it("doesn't say that the model was asked for sources when that wasn't recorded with the reply", async () => {
+    await show({ ...recorded("cross_domain", ["marketing"]), evidenceRequirements: ["Check key facts."] });
 
     expect(container.querySelector("p")?.textContent).toBe(
-      `Outside your usual fields: healthcare. ${ASKED} Have someone who knows this field check the reply before you act on it.`,
+      "Outside your usual fields: marketing. The model was asked to say what it isn't sure of.",
     );
   });
 

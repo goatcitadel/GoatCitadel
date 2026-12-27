@@ -1,64 +1,52 @@
+import { toolGroupForTool } from "@goatcitadel/contracts";
+
 export interface ToolOutputPart {
   label?: string;
   text: string;
 }
 
-/** What is nested deeper than this is kept on one line, so the text doesn't drift off to the right. */
-const MAX_DEPTH = 8;
-
 /**
- * What a tool returned, as text to read. Most tools store a record: of a command it shows what the command wrote, of
- * anything else every field on its own line. A page or a file is shown as it is.
+ * What a tool returned, exactly as it was stored. Commands, file reads and diffs store a record around their text, so
+ * of those it is that text, as it is. That goes by the tool and not by how the text looks, because a web page or a file
+ * can look like such a record.
  */
-export function readToolOutput(content: string): ToolOutputPart[] {
-  const record = parseRecord(content);
-  if (record === undefined) return [{ text: content }];
-  const { stdout, stderr } = record as Partial<Record<string, unknown>>;
-  if (typeof stdout === "string" || typeof stderr === "string") {
+export function readToolOutput(toolName: string, content: string): ToolOutputPart[] {
+  return textsOf(toolName, content) ?? [{ text: content }];
+}
+
+function textsOf(toolName: string, content: string): ToolOutputPart[] | undefined {
+  if (toolGroupForTool(toolName)?.id === "shell_and_code") {
+    const { stdout, stderr } = parseRecord(content);
+    if (typeof stdout !== "string" && typeof stderr !== "string") return undefined;
     return [
       ...(typeof stdout === "string" && stdout ? [{ text: stdout }] : []),
       ...(typeof stderr === "string" && stderr ? [{ label: "Errors and warnings", text: stderr }] : []),
     ];
   }
-  return [{ text: written(record, 0).trimStart() }];
+  if (toolName === "fs.read" || toolName === "file.read_range") {
+    const { content: text } = parseRecord(content);
+    return typeof text === "string" && text ? [{ text }] : undefined;
+  }
+  if (toolName === "git.diff") {
+    // A diff that was cut off stays inside its record, because only the record says so.
+    const { diffSnippet, truncated } = parseRecord(content);
+    return typeof diffSnippet === "string" && diffSnippet && truncated === false ? [{ text: diffSnippet }] : undefined;
+  }
+  return undefined;
 }
 
-function parseRecord(content: string): object | undefined {
-  if (!/^\s*[[{]/u.test(content)) return undefined;
+function parseRecord(content: string): Partial<Record<string, unknown>> {
   try {
     const parsed: unknown = JSON.parse(content);
-    return typeof parsed === "object" && parsed !== null ? parsed : undefined;
+    return typeof parsed === "object" && parsed !== null ? parsed : {};
   } catch {
     // Not a record after all: it is shown as the text it is.
-    return undefined;
+    return {};
   }
 }
 
-function onOneLine(value: object): string {
-  try {
-    return JSON.stringify(value);
-  } catch {
-    // Nested so deeply that it can't be written out. Nothing a person could read is lost.
-    return "…";
-  }
-}
+/** The mark that stands for a hidden value, also with a name in it ("[REDACTED_ENV:NAME]") or inside a web address. */
+const HIDDEN_VALUE = /(?:\[|%5B)REDACTED/u;
 
-/** One value: on its own line or lines when it has parts (starting with a line break), else in place. */
-function written(value: unknown, depth: number): string {
-  const lineStart = `\n${"  ".repeat(depth)}`;
-  if (typeof value === "string") {
-    return value.includes("\n") ? `${lineStart}${value.replaceAll("\n", lineStart)}` : value;
-  }
-  if (typeof value !== "object" || value === null) return value === null ? "none" : String(value);
-  if (Object.keys(value).length === 0) return "none";
-  if (depth >= MAX_DEPTH) return onOneLine(value);
-  if (Array.isArray(value)) {
-    return value.map((item) => `${lineStart}- ${written(item, depth + 1).trimStart()}`).join("");
-  }
-  return Object.entries(value)
-    .map(([name, item]) => {
-      const text = written(item, depth + 1);
-      return `${lineStart}${name}:${text.startsWith("\n") ? "" : " "}${text}`;
-    })
-    .join("");
-}
+/** Whether any of it is hidden. How much can't be told: the marks say nothing about what they stand for. */
+export const hasHiddenValues = (parts: readonly ToolOutputPart[]) => parts.some(({ text }) => HIDDEN_VALUE.test(text));

@@ -85,11 +85,18 @@ export async function readCurrentReview(
     : null;
 }
 
+function savedNotice(action: ImprovementProposalAction, saved: CuratorReviewItem, snoozeUntil: string): string {
+  if (action === "approve") return "Proposal kept. It is not active yet; turning it on is a separate step.";
+  if (action === "reject") return "Proposal discarded.";
+  if (action === "snooze") return `You'll see it here again on ${formatDate(snoozeUntil)}.`;
+  return needsProposalCheck(saved) ? "Checked, but this version didn't pass." : "Checked. You can decide now.";
+}
+
 /** Runs one action on the reviewed version and says what was saved. An answer about anything else is an error. */
 export async function runProposalAction(
   action: ImprovementProposalAction,
   reviewed: CuratorReviewItem,
-): Promise<string> {
+): Promise<{ notice: string; review: CuratorReviewItem }> {
   const { candidateId, workspaceId, currentRevisionId } = reviewed.candidate;
   const binding = { reviewPrecondition: reviewed.reviewPrecondition };
   const snoozeUntil = new Date(Date.now() + REMIND_AFTER_MS).toISOString();
@@ -99,7 +106,7 @@ export async function runProposalAction(
       : action === "reject"
         ? await rejectImprovementCandidate(candidateId, binding)
         : action === "snooze"
-          ? await snoozeImprovementCandidate(candidateId, { snoozeUntil })
+          ? await snoozeImprovementCandidate(candidateId, { ...binding, snoozeUntil })
           : await validateImprovementCandidate(candidateId, {});
   const saved = result.review.candidate;
   if (
@@ -110,11 +117,8 @@ export async function runProposalAction(
     saved.currentRevisionId !== currentRevisionId ||
     result.review.currentRevision?.changeHash !== reviewed.currentRevision?.changeHash ||
     ((action === "approve" || action === "reject") && saved.status !== result.status) ||
-    (action === "snooze" && Date.parse(saved.suppressionUntil ?? "") !== Date.parse(snoozeUntil))
+    (action === "snooze" && Date.parse(result.review.reminderAt ?? "") !== Date.parse(snoozeUntil))
   )
     throw new Error("The saved result did not match the reviewed proposal.");
-  if (action === "approve") return "Proposal kept. It is not active yet; turning it on is a separate step.";
-  if (action === "reject") return "Proposal discarded.";
-  if (action === "snooze") return `You'll see it here again on ${formatDate(snoozeUntil)}.`;
-  return needsProposalCheck(result.review) ? "Checked, but this version didn't pass." : "Checked. You can decide now.";
+  return { notice: savedNotice(action, result.review, snoozeUntil), review: result.review };
 }
