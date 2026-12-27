@@ -1,6 +1,10 @@
 import { __resetSessionDraftsForTests } from "./session-drafts";
 import { __resetCitadelStructureAttemptsForTests } from "./citadel-structure-state";
-import { __resetWorkspaceAttemptsForTests, setWorkspaceAttempt, workspaceAttemptLocked } from "../settings/workspace-editor-state";
+import {
+  __resetWorkspaceAttemptsForTests,
+  setWorkspaceAttempt,
+  workspaceAttemptLocked,
+} from "../settings/workspace-editor-state";
 import { ConfirmModal } from "@goatcitadel/mission-control-shared/components/ConfirmModal";
 import { act, create as createRenderer, type ReactTestRenderer } from "react-test-renderer";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -11,10 +15,26 @@ import { CitadelOverviewRoutePage } from "./CitadelOverviewRoutePage";
 import type { NativeRoutePagesProps } from "../types";
 
 const mounted: ReactTestRenderer[] = [];
-function create(...args: Parameters<typeof createRenderer>) { const renderer = createRenderer(...args); mounted.push(renderer); return renderer; }
-afterEach(async () => { await act(async () => { for (const renderer of mounted.splice(0)) renderer.unmount(); }); });
-function lifecycleModal(renderer: ReactTestRenderer) { return renderer.root.findAllByType(ConfirmModal).find(modal => /^(Archive|Restore) Citadel/.test(modal.props.title))!; }
-function structureModal(renderer: ReactTestRenderer) { return renderer.root.findAllByType(ConfirmModal).find(modal => /^(Save this Charter|Apply this Citadel template)/.test(modal.props.title))!; }
+function create(...args: Parameters<typeof createRenderer>) {
+  const renderer = createRenderer(...args);
+  mounted.push(renderer);
+  return renderer;
+}
+afterEach(async () => {
+  await act(async () => {
+    for (const renderer of mounted.splice(0)) renderer.unmount();
+  });
+});
+function lifecycleModal(renderer: ReactTestRenderer) {
+  return renderer.root
+    .findAllByType(ConfirmModal)
+    .find((modal) => /^(Archive|Restore) Citadel/.test(modal.props.title))!;
+}
+function structureModal(renderer: ReactTestRenderer) {
+  return renderer.root
+    .findAllByType(ConfirmModal)
+    .find((modal) => /^(Save this Charter|Apply this Citadel template)/.test(modal.props.title))!;
+}
 
 const apiMocks = vi.hoisted(() => ({
   archiveCitadel: vi.fn(),
@@ -157,10 +177,15 @@ const TEMPLATES = [
 ];
 let directoryRecord: typeof CITADEL.record & { archivedAt?: string };
 let structureOwner: CitadelStructureSnapshot;
-const revisionConflict = { status: 409, body: { code: "WRITE_CONFLICT", details: { reason: "CITADEL_RECORD_REVISION_CONFLICT" } } };
+const revisionConflict = {
+  status: 409,
+  body: { code: "WRITE_CONFLICT", details: { reason: "CITADEL_RECORD_REVISION_CONFLICT" } },
+};
 function deferred<T>() {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((yes) => { resolve = yes; });
+  const promise = new Promise<T>((yes) => {
+    resolve = yes;
+  });
   return { promise, resolve };
 }
 
@@ -176,33 +201,68 @@ describe("CitadelOverviewRoutePage", () => {
       (error: unknown) => typeof error === "object" && error !== null && "status" in error,
     );
     apiMocks.listCitadelTemplates.mockResolvedValue(TEMPLATES);
-    apiMocks.getCitadelStructureSnapshot.mockImplementation(async () => ({ ...structureOwner, record: directoryRecord }));
+    apiMocks.getCitadelStructureSnapshot.mockImplementation(async () => ({
+      ...structureOwner,
+      record: directoryRecord,
+    }));
     apiMocks.listCitadels.mockImplementation(async () => ({ items: [directoryRecord] }));
     apiMocks.createCitadelFromTemplate.mockImplementation(async (_citadelId: string, templateId: string) => {
-      const template = TEMPLATES.find(item => item.id === templateId)!;
-      structureOwner = { ...structureOwner, revision: "4".repeat(64), charter: { ...CITADEL.charter, ...template, citadelId: "default", kind: template.kind as CitadelCharter["kind"], defaultChamberId: undefined, updatedAt: "t2" },
-        chambers: [...structureOwner.chambers, ...template.chambers.map((chamber, index) => ({ ...CITADEL.chambers[0]!, chamberId: `template-${index}`, name: chamber.name, sensitivity: "private" as const, sealed: false }))] };
+      const template = TEMPLATES.find((item) => item.id === templateId)!;
+      structureOwner = {
+        ...structureOwner,
+        revision: "4".repeat(64),
+        charter: {
+          ...CITADEL.charter,
+          ...template,
+          citadelId: "default",
+          kind: template.kind as CitadelCharter["kind"],
+          defaultChamberId: undefined,
+          updatedAt: "t2",
+        },
+        chambers: [
+          ...structureOwner.chambers,
+          ...template.chambers.map((chamber, index) => ({
+            ...CITADEL.chambers[0]!,
+            chamberId: `template-${index}`,
+            name: chamber.name,
+            sensitivity: "private" as const,
+            sealed: false,
+          })),
+        ],
+      };
       return { ...structureOwner, record: directoryRecord };
     });
-    apiMocks.upsertCitadelCharter.mockImplementation(async (_citadelId: string, input: { expectedRevision: string } & Partial<CitadelCharter>) => {
-      const { expectedRevision: _revision, ...fields } = input;
-      structureOwner = { ...structureOwner, revision: "4".repeat(64), charter: { ...structureOwner.charter!, ...fields, updatedAt: "t2" } };
-      return { ...structureOwner, record: directoryRecord };
-    });
-    apiMocks.archiveCitadel.mockImplementation(async () => (directoryRecord = {
-      ...directoryRecord,
-      revision: "b".repeat(64),
-      lifecycleStatus: "archived",
-      archivedAt: "2026-09-30T01:00:00.000Z",
-      updatedAt: "2026-09-30T01:00:00.000Z",
-    }));
-    apiMocks.restoreCitadel.mockImplementation(async () => (directoryRecord = {
-      ...directoryRecord,
-      revision: "c".repeat(64),
-      lifecycleStatus: "active",
-      archivedAt: undefined,
-      updatedAt: "2026-09-30T02:00:00.000Z",
-    }));
+    apiMocks.upsertCitadelCharter.mockImplementation(
+      async (_citadelId: string, input: { expectedRevision: string } & Partial<CitadelCharter>) => {
+        const { expectedRevision: _revision, ...fields } = input;
+        structureOwner = {
+          ...structureOwner,
+          revision: "4".repeat(64),
+          charter: { ...structureOwner.charter!, ...fields, updatedAt: "t2" },
+        };
+        return { ...structureOwner, record: directoryRecord };
+      },
+    );
+    apiMocks.archiveCitadel.mockImplementation(
+      async () =>
+        (directoryRecord = {
+          ...directoryRecord,
+          revision: "b".repeat(64),
+          lifecycleStatus: "archived",
+          archivedAt: "2026-09-30T01:00:00.000Z",
+          updatedAt: "2026-09-30T01:00:00.000Z",
+        }),
+    );
+    apiMocks.restoreCitadel.mockImplementation(
+      async () =>
+        (directoryRecord = {
+          ...directoryRecord,
+          revision: "c".repeat(64),
+          lifecycleStatus: "active",
+          archivedAt: undefined,
+          updatedAt: "2026-09-30T02:00:00.000Z",
+        }),
+    );
   });
 
   it("renders the Citadel header while loading", () => {
@@ -221,13 +281,35 @@ describe("CitadelOverviewRoutePage", () => {
     });
     const tree = treeString(renderer!);
     expect(tree).toContain("Run the company");
-    await act(async () => { buttonContaining(renderer!, "Chambers").props.onClick(); });
+    await act(async () => {
+      buttonContaining(renderer!, "Chambers").props.onClick();
+    });
     expect(treeString(renderer!)).toContain("Finance");
     expect(treeString(renderer!)).toContain("sealed");
-    await act(async () => { buttonContaining(renderer!, "Gatehouse").props.onClick(); });
+    await act(async () => {
+      buttonContaining(renderer!, "Gatehouse").props.onClick();
+    });
     // Gatehouse enums are humanized for operators (was raw "approval_required").
     expect(treeString(renderer!)).toContain("Approval required");
     expect(tree).not.toContain("approval_required");
+  });
+
+  it("claims a restriction only for Wards, not for Gates, sealed Chambers or the saved defaults", async () => {
+    apiMocks.getCitadel.mockResolvedValue(CITADEL);
+    apiMocks.getCitadelGatehouse.mockResolvedValue(GATEHOUSE);
+    let renderer: ReactTestRenderer | null = null;
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      buttonContaining(renderer!, "Chambers").props.onClick();
+    });
+    expect(treeString(renderer!)).toContain("don't restrict anything yet");
+    expect(treeString(renderer!)).not.toMatch(/stay restricted|never widen|\bGates\b/u);
+    await act(async () => {
+      buttonContaining(renderer!, "Gatehouse").props.onClick();
+    });
+    expect(treeString(renderer!)).not.toContain("every Chamber inherits");
   });
 
   it("saves Charter purpose and explicitly archives then restores the Citadel", async () => {
@@ -237,7 +319,9 @@ describe("CitadelOverviewRoutePage", () => {
     await act(async () => {
       renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
     });
-    await act(async () => { buttonContaining(renderer!, "Edit Charter").props.onClick(); });
+    await act(async () => {
+      buttonContaining(renderer!, "Edit Charter").props.onClick();
+    });
 
     await act(async () => {
       renderer!.root.findByType("textarea").props.onChange({
@@ -249,7 +333,9 @@ describe("CitadelOverviewRoutePage", () => {
       await Promise.resolve();
     });
     expect(apiMocks.upsertCitadelCharter).not.toHaveBeenCalled();
-    await act(async () => { await structureModal(renderer!).props.onConfirm(); });
+    await act(async () => {
+      await structureModal(renderer!).props.onConfirm();
+    });
     expect(apiMocks.upsertCitadelCharter).toHaveBeenCalledWith(
       "default",
       expect.objectContaining({
@@ -260,14 +346,18 @@ describe("CitadelOverviewRoutePage", () => {
       }),
     );
     expect(treeString(renderer!)).toContain("Citadel Charter saved");
-    await act(async () => { buttonContaining(renderer!, "Edit Charter").props.onClick(); });
+    await act(async () => {
+      buttonContaining(renderer!, "Edit Charter").props.onClick();
+    });
 
     await act(async () => {
       buttonContaining(renderer!, "Archive Citadel").props.onClick();
       await Promise.resolve();
     });
     expect(apiMocks.archiveCitadel).not.toHaveBeenCalled();
-    await act(async () => { lifecycleModal(renderer!).props.onConfirm(); });
+    await act(async () => {
+      lifecycleModal(renderer!).props.onConfirm();
+    });
     expect(apiMocks.archiveCitadel).toHaveBeenCalledWith("default", CITADEL.record.revision);
     expect(treeString(renderer!)).toContain("Acme archived");
     expect(buttonContaining(renderer!, "Restore Citadel")).toBeDefined();
@@ -277,7 +367,9 @@ describe("CitadelOverviewRoutePage", () => {
       await Promise.resolve();
     });
     expect(apiMocks.restoreCitadel).not.toHaveBeenCalled();
-    await act(async () => { lifecycleModal(renderer!).props.onConfirm(); });
+    await act(async () => {
+      lifecycleModal(renderer!).props.onConfirm();
+    });
     expect(apiMocks.restoreCitadel).toHaveBeenCalledWith("default", "b".repeat(64));
     expect(treeString(renderer!)).toContain("Acme restored");
   });
@@ -286,23 +378,42 @@ describe("CitadelOverviewRoutePage", () => {
     apiMocks.getCitadel.mockResolvedValue(CITADEL);
     apiMocks.getCitadelGatehouse.mockResolvedValue(GATEHOUSE);
     let renderer: ReactTestRenderer | null = null;
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { buttonContaining(renderer!, "Edit Charter").props.onClick(); });
-    await act(async () => { renderer!.root.findByType("textarea").props.onChange({ target: { value: "Unsaved Charter purpose" } }); });
-    await act(async () => { buttonContaining(renderer!, "Archive Citadel").props.onClick(); });
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      buttonContaining(renderer!, "Edit Charter").props.onClick();
+    });
+    await act(async () => {
+      renderer!.root.findByType("textarea").props.onChange({ target: { value: "Unsaved Charter purpose" } });
+    });
+    await act(async () => {
+      buttonContaining(renderer!, "Archive Citadel").props.onClick();
+    });
     expect(lifecycleModal(renderer!).props.message).toContain("Acme");
     const winner = { ...CITADEL, record: { ...CITADEL.record, name: "Peer Citadel", revision: "d".repeat(64) } };
-    apiMocks.archiveCitadel.mockImplementationOnce(async () => { directoryRecord = winner.record; throw revisionConflict; });
-    await act(async () => { await lifecycleModal(renderer!).props.onConfirm(); });
+    apiMocks.archiveCitadel.mockImplementationOnce(async () => {
+      directoryRecord = winner.record;
+      throw revisionConflict;
+    });
+    await act(async () => {
+      await lifecycleModal(renderer!).props.onConfirm();
+    });
     expect(apiMocks.archiveCitadel).toHaveBeenCalledExactlyOnceWith("default", CITADEL.record.revision);
     expect(lifecycleModal(renderer!).props.open).toBe(false);
     expect(renderer!.root.findByType("textarea").props.value).toBe("Unsaved Charter purpose");
     expect(treeString(renderer!)).toContain("Refresh and review its current revision");
-    await act(async () => { buttonContaining(renderer!, "Archive Citadel").props.onClick(); });
+    await act(async () => {
+      buttonContaining(renderer!, "Archive Citadel").props.onClick();
+    });
     expect(lifecycleModal(renderer!).props.message).toContain("Peer Citadel");
-    await act(async () => { await lifecycleModal(renderer!).props.onConfirm(); });
+    await act(async () => {
+      await lifecycleModal(renderer!).props.onConfirm();
+    });
     expect(apiMocks.archiveCitadel).toHaveBeenNthCalledWith(2, "default", winner.record.revision);
-    await act(async () => { renderer!.unmount(); });
+    await act(async () => {
+      renderer!.unmount();
+    });
   });
 
   it("refreshes a rejected restore without retrying it automatically", async () => {
@@ -311,91 +422,177 @@ describe("CitadelOverviewRoutePage", () => {
     apiMocks.getCitadel.mockResolvedValue(archived);
     apiMocks.getCitadelGatehouse.mockResolvedValue(GATEHOUSE);
     let renderer: ReactTestRenderer | null = null;
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { buttonContaining(renderer!, "Edit Charter").props.onClick(); });
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      buttonContaining(renderer!, "Edit Charter").props.onClick();
+    });
     const winner = { ...archived, record: { ...archived.record, revision: "e".repeat(64) } };
-    apiMocks.restoreCitadel.mockImplementationOnce(async () => { directoryRecord = winner.record; throw revisionConflict; });
-    await act(async () => { await buttonContaining(renderer!, "Restore Citadel").props.onClick(); });
-    await act(async () => { lifecycleModal(renderer!).props.onConfirm(); });
+    apiMocks.restoreCitadel.mockImplementationOnce(async () => {
+      directoryRecord = winner.record;
+      throw revisionConflict;
+    });
+    await act(async () => {
+      await buttonContaining(renderer!, "Restore Citadel").props.onClick();
+    });
+    await act(async () => {
+      lifecycleModal(renderer!).props.onConfirm();
+    });
     expect(apiMocks.restoreCitadel).toHaveBeenCalledExactlyOnceWith("default", archived.record.revision);
     expect(treeString(renderer!)).toContain("Refresh and review its current revision");
-    await act(async () => { await buttonContaining(renderer!, "Restore Citadel").props.onClick(); });
-    await act(async () => { lifecycleModal(renderer!).props.onConfirm(); });
+    await act(async () => {
+      await buttonContaining(renderer!, "Restore Citadel").props.onClick();
+    });
+    await act(async () => {
+      lifecycleModal(renderer!).props.onConfirm();
+    });
     expect(apiMocks.restoreCitadel).toHaveBeenNthCalledWith(2, "default", winner.record.revision);
-    await act(async () => { renderer!.unmount(); });
+    await act(async () => {
+      renderer!.unmount();
+    });
   });
 
-  it.each(["saving", "uncertain"] as const)("honors the shared Citadel metadata %s lock after mounting", async (phase) => {
-    setWorkspaceAttempt("citadel:default:edit", { phase, message: "Profile change awaiting its owner." });
-    let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { buttonContaining(renderer, "Edit Charter").props.onClick(); });
-    expect(buttonContaining(renderer, "Archive Citadel").props.disabled).toBe(true);
-    await act(async () => { buttonContaining(renderer, "Archive Citadel").props.onClick(); });
-    expect(lifecycleModal(renderer).props.open).toBe(false);
-    expect(apiMocks.archiveCitadel).not.toHaveBeenCalled();
-    expect(treeString(renderer)).toContain("Profile change awaiting its owner");
-    await act(async () => { renderer.unmount(); });
-  });
+  it.each(["saving", "uncertain"] as const)(
+    "honors the shared Citadel metadata %s lock after mounting",
+    async (phase) => {
+      setWorkspaceAttempt("citadel:default:edit", { phase, message: "Profile change awaiting its owner." });
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+      });
+      await act(async () => {
+        buttonContaining(renderer, "Edit Charter").props.onClick();
+      });
+      expect(buttonContaining(renderer, "Archive Citadel").props.disabled).toBe(true);
+      await act(async () => {
+        buttonContaining(renderer, "Archive Citadel").props.onClick();
+      });
+      expect(lifecycleModal(renderer).props.open).toBe(false);
+      expect(apiMocks.archiveCitadel).not.toHaveBeenCalled();
+      expect(treeString(renderer)).toContain("Profile change awaiting its owner");
+      await act(async () => {
+        renderer.unmount();
+      });
+    },
+  );
 
   it("retains an unconfirmed lifecycle lock across remount while preserving the Charter draft", async () => {
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { buttonContaining(renderer, "Edit Charter").props.onClick(); });
-    await act(async () => { renderer.root.findByType("textarea").props.onChange({ target: { value: "Retain Charter input" } }); });
-    await act(async () => { buttonContaining(renderer, "Archive Citadel").props.onClick(); });
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      buttonContaining(renderer, "Edit Charter").props.onClick();
+    });
+    await act(async () => {
+      renderer.root.findByType("textarea").props.onChange({ target: { value: "Retain Charter input" } });
+    });
+    await act(async () => {
+      buttonContaining(renderer, "Archive Citadel").props.onClick();
+    });
     expect(lifecycleModal(renderer).props.message).toContain(CITADEL.record.revision);
     expect(lifecycleModal(renderer).props.message).toContain("Charter draft are retained");
     apiMocks.archiveCitadel.mockRejectedValueOnce(new Error("Response lost"));
-    await act(async () => { lifecycleModal(renderer).props.onConfirm(); });
+    await act(async () => {
+      lifecycleModal(renderer).props.onConfirm();
+    });
     expect(workspaceAttemptLocked("citadel:default:edit")).toBe(true);
-    await act(async () => { renderer.unmount(); });
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { buttonContaining(renderer, "Edit Charter").props.onClick(); });
+    await act(async () => {
+      renderer.unmount();
+    });
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      buttonContaining(renderer, "Edit Charter").props.onClick();
+    });
     expect(renderer.root.findByType("textarea").props.value).toBe("Retain Charter input");
     expect(buttonContaining(renderer, "Archive Citadel").props.disabled).toBe(true);
     expect(apiMocks.archiveCitadel).toHaveBeenCalledTimes(1);
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 
   it("cancels an overview lifecycle preflight after leaving and returning to its Citadel", async () => {
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { buttonContaining(renderer, "Edit Charter").props.onClick(); });
-    await act(async () => { buttonContaining(renderer, "Archive Citadel").props.onClick(); });
-    const read = deferred<{ items: typeof CITADEL.record[] }>();
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      buttonContaining(renderer, "Edit Charter").props.onClick();
+    });
+    await act(async () => {
+      buttonContaining(renderer, "Archive Citadel").props.onClick();
+    });
+    const read = deferred<{ items: (typeof CITADEL.record)[] }>();
     apiMocks.listCitadels.mockReturnValueOnce(read.promise);
-    await act(async () => { lifecycleModal(renderer).props.onConfirm(); });
-    await act(async () => { renderer.update(<CitadelOverviewRoutePage {...makeProps()} activeCitadelId="other" />); });
-    await act(async () => { renderer.update(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { read.resolve({ items: [CITADEL.record] }); });
+    await act(async () => {
+      lifecycleModal(renderer).props.onConfirm();
+    });
+    await act(async () => {
+      renderer.update(<CitadelOverviewRoutePage {...makeProps()} activeCitadelId="other" />);
+    });
+    await act(async () => {
+      renderer.update(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      read.resolve({ items: [CITADEL.record] });
+    });
     expect(apiMocks.archiveCitadel).not.toHaveBeenCalled();
     expect(lifecycleModal(renderer).props.open).toBe(false);
     expect(workspaceAttemptLocked("citadel:default:edit")).toBe(false);
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 
   it("withholds a late lifecycle refresh after a Citadel round trip", async () => {
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { buttonContaining(renderer, "Edit Charter").props.onClick(); });
-    await act(async () => { buttonContaining(renderer, "Archive Citadel").props.onClick(); });
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      buttonContaining(renderer, "Edit Charter").props.onClick();
+    });
+    await act(async () => {
+      buttonContaining(renderer, "Archive Citadel").props.onClick();
+    });
     const read = deferred<typeof CITADEL>();
     apiMocks.getCitadelStructureSnapshot.mockReturnValueOnce(read.promise);
-    await act(async () => { lifecycleModal(renderer).props.onConfirm(); });
+    await act(async () => {
+      lifecycleModal(renderer).props.onConfirm();
+    });
     expect(directoryRecord.lifecycleStatus).toBe("archived");
-    await act(async () => { renderer.update(<CitadelOverviewRoutePage {...makeProps()} activeCitadelId="other" />); });
-    apiMocks.getCitadelStructureSnapshot.mockResolvedValueOnce({ ...CITADEL, record: directoryRecord,
-      charter: { ...CITADEL.charter, purpose: "Current Charter after reload" } });
-    await act(async () => { renderer.update(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { read.resolve({ ...CITADEL, charter: { ...CITADEL.charter, purpose: "Stale lifecycle projection" } }); });
+    await act(async () => {
+      renderer.update(<CitadelOverviewRoutePage {...makeProps()} activeCitadelId="other" />);
+    });
+    apiMocks.getCitadelStructureSnapshot.mockResolvedValueOnce({
+      ...CITADEL,
+      record: directoryRecord,
+      charter: { ...CITADEL.charter, purpose: "Current Charter after reload" },
+    });
+    await act(async () => {
+      renderer.update(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      read.resolve({ ...CITADEL, charter: { ...CITADEL.charter, purpose: "Stale lifecycle projection" } });
+    });
     expect(treeString(renderer)).toContain("Current Charter after reload");
     expect(treeString(renderer)).not.toContain("Stale lifecycle projection");
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 
   it("shows the staged setup state without fetching detail when the active Citadel has no Charter", async () => {
-    apiMocks.getCitadelStructureSnapshot.mockResolvedValue({ citadelId: "default", revision: "0".repeat(64), charter: null, chambers: [] });
+    apiMocks.getCitadelStructureSnapshot.mockResolvedValue({
+      citadelId: "default",
+      revision: "0".repeat(64),
+      charter: null,
+      chambers: [],
+    });
     apiMocks.listCitadels.mockResolvedValueOnce({
       items: [{ citadelId: "default", name: "Acme", slug: "default", kind: "company", hasCharter: false }],
     });
@@ -412,7 +609,12 @@ describe("CitadelOverviewRoutePage", () => {
   });
 
   it("routes to the Mason when the workspace is not a Citadel yet (404)", async () => {
-    apiMocks.getCitadelStructureSnapshot.mockResolvedValue({ citadelId: "default", revision: "0".repeat(64), charter: null, chambers: [] });
+    apiMocks.getCitadelStructureSnapshot.mockResolvedValue({
+      citadelId: "default",
+      revision: "0".repeat(64),
+      charter: null,
+      chambers: [],
+    });
     apiMocks.getCitadel.mockRejectedValue({ status: 404 });
     apiMocks.getCitadelGatehouse.mockRejectedValue({ status: 404 });
     const navigate = vi.fn();
@@ -434,53 +636,118 @@ describe("CitadelOverviewRoutePage", () => {
   it("preserves a stale Charter draft and only retries with an explicitly reviewed structure", async () => {
     apiMocks.getCitadelGatehouse.mockResolvedValue(GATEHOUSE);
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { buttonContaining(renderer, "Edit Charter").props.onClick(); });
-    await act(async () => { renderer.root.findByType("textarea").props.onChange({ target: { value: "My retained draft" } }); });
-    const winner = { ...CITADEL, revision: "8".repeat(64), charter: { ...CITADEL.charter, purpose: "Peer purpose" }, chambers: [] };
-    apiMocks.upsertCitadelCharter.mockImplementationOnce(async () => { structureOwner = winner; throw { status: 409, body: { code: "WRITE_CONFLICT", details: { reason: "CITADEL_STRUCTURE_REVISION_CONFLICT" } } }; });
-    await act(async () => { await buttonContaining(renderer, "Save charter").props.onClick(); });
-    await act(async () => { await structureModal(renderer).props.onConfirm(); });
-    expect(apiMocks.upsertCitadelCharter).toHaveBeenCalledExactlyOnceWith("default", expect.objectContaining({ purpose: "My retained draft", expectedRevision: CITADEL.revision }));
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      buttonContaining(renderer, "Edit Charter").props.onClick();
+    });
+    await act(async () => {
+      renderer.root.findByType("textarea").props.onChange({ target: { value: "My retained draft" } });
+    });
+    const winner = {
+      ...CITADEL,
+      revision: "8".repeat(64),
+      charter: { ...CITADEL.charter, purpose: "Peer purpose" },
+      chambers: [],
+    };
+    apiMocks.upsertCitadelCharter.mockImplementationOnce(async () => {
+      structureOwner = winner;
+      throw {
+        status: 409,
+        body: { code: "WRITE_CONFLICT", details: { reason: "CITADEL_STRUCTURE_REVISION_CONFLICT" } },
+      };
+    });
+    await act(async () => {
+      await buttonContaining(renderer, "Save charter").props.onClick();
+    });
+    await act(async () => {
+      await structureModal(renderer).props.onConfirm();
+    });
+    expect(apiMocks.upsertCitadelCharter).toHaveBeenCalledExactlyOnceWith(
+      "default",
+      expect.objectContaining({ purpose: "My retained draft", expectedRevision: CITADEL.revision }),
+    );
     expect(renderer.root.findByType("textarea").props.value).toBe("My retained draft");
     expect(treeString(renderer)).toContain("Peer purpose");
     expect(buttonContaining(renderer, "Save charter").props.disabled).toBe(true);
-    await act(async () => { buttonContaining(renderer, "Apply draft to current Charter").props.onClick(); });
+    await act(async () => {
+      buttonContaining(renderer, "Apply draft to current Charter").props.onClick();
+    });
     expect(apiMocks.upsertCitadelCharter).toHaveBeenCalledTimes(1);
-    await act(async () => { await buttonContaining(renderer, "Save charter").props.onClick(); });
-    await act(async () => { await structureModal(renderer).props.onConfirm(); });
-    expect(apiMocks.upsertCitadelCharter).toHaveBeenNthCalledWith(2, "default", expect.objectContaining({ purpose: "My retained draft", expectedRevision: winner.revision }));
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      await buttonContaining(renderer, "Save charter").props.onClick();
+    });
+    await act(async () => {
+      await structureModal(renderer).props.onConfirm();
+    });
+    expect(apiMocks.upsertCitadelCharter).toHaveBeenNthCalledWith(
+      2,
+      "default",
+      expect.objectContaining({ purpose: "My retained draft", expectedRevision: winner.revision }),
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 
   it("refreshes changed template contents without applying them automatically", async () => {
     const empty = { citadelId: "default", revision: "0".repeat(64), charter: null, chambers: [] };
     structureOwner = empty;
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    apiMocks.listCitadelTemplates.mockResolvedValueOnce(TEMPLATES.map((template) => ({ ...template, revision: "9".repeat(64) })));
-    await act(async () => { await buttonContaining(renderer, "Use template").props.onClick(); });
-    await act(async () => { await structureModal(renderer).props.onConfirm(); });
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    apiMocks.listCitadelTemplates.mockResolvedValueOnce(
+      TEMPLATES.map((template) => ({ ...template, revision: "9".repeat(64) })),
+    );
+    await act(async () => {
+      await buttonContaining(renderer, "Use template").props.onClick();
+    });
+    await act(async () => {
+      await structureModal(renderer).props.onConfirm();
+    });
     expect(apiMocks.createCitadelFromTemplate).not.toHaveBeenCalled();
     expect(treeString(renderer)).toContain("The template changed");
-    apiMocks.listCitadelTemplates.mockResolvedValue(TEMPLATES.map((template) => ({ ...template, revision: "9".repeat(64) })));
-    await act(async () => { await buttonContaining(renderer, "Use template").props.onClick(); });
-    await act(async () => { await structureModal(renderer).props.onConfirm(); });
-    expect(apiMocks.createCitadelFromTemplate).toHaveBeenCalledExactlyOnceWith("default", TEMPLATES[0]!.id, empty.revision, "9".repeat(64));
-    await act(async () => { renderer.unmount(); });
+    apiMocks.listCitadelTemplates.mockResolvedValue(
+      TEMPLATES.map((template) => ({ ...template, revision: "9".repeat(64) })),
+    );
+    await act(async () => {
+      await buttonContaining(renderer, "Use template").props.onClick();
+    });
+    await act(async () => {
+      await structureModal(renderer).props.onConfirm();
+    });
+    expect(apiMocks.createCitadelFromTemplate).toHaveBeenCalledExactlyOnceWith(
+      "default",
+      TEMPLATES[0]!.id,
+      empty.revision,
+      "9".repeat(64),
+    );
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 
   it("keeps a committed setup when its Gatehouse follow-up fails", async () => {
     structureOwner = { citadelId: "default", revision: "0".repeat(64), charter: null, chambers: [] };
     apiMocks.getCitadelGatehouse.mockRejectedValue(new Error("Summary offline"));
     let renderer!: ReactTestRenderer;
-    await act(async () => { renderer = create(<CitadelOverviewRoutePage {...makeProps()} />); });
-    await act(async () => { await buttonContaining(renderer, "Use template").props.onClick(); });
-    await act(async () => { await structureModal(renderer).props.onConfirm(); });
+    await act(async () => {
+      renderer = create(<CitadelOverviewRoutePage {...makeProps()} />);
+    });
+    await act(async () => {
+      await buttonContaining(renderer, "Use template").props.onClick();
+    });
+    await act(async () => {
+      await structureModal(renderer).props.onConfirm();
+    });
     expect(treeString(renderer)).toContain(TEMPLATES[0]!.purpose);
     expect(treeString(renderer)).toContain("Charter loaded. Gatehouse summary unavailable");
     expect(apiMocks.createCitadelFromTemplate).toHaveBeenCalledTimes(1);
-    await act(async () => { renderer.unmount(); });
+    await act(async () => {
+      renderer.unmount();
+    });
   });
 
   it("creates the active Citadel from the Personal default template", async () => {
@@ -496,9 +763,16 @@ describe("CitadelOverviewRoutePage", () => {
       buttonContaining(renderer!, "Use template").props.onClick();
     });
     expect(apiMocks.createCitadelFromTemplate).not.toHaveBeenCalled();
-    await act(async () => { await structureModal(renderer!).props.onConfirm(); });
+    await act(async () => {
+      await structureModal(renderer!).props.onConfirm();
+    });
 
-    expect(apiMocks.createCitadelFromTemplate).toHaveBeenCalledWith("default", "personal-chief-of-staff", "0".repeat(64), "2".repeat(64));
+    expect(apiMocks.createCitadelFromTemplate).toHaveBeenCalledWith(
+      "default",
+      "personal-chief-of-staff",
+      "0".repeat(64),
+      "2".repeat(64),
+    );
     expect(treeString(renderer!)).toContain(TEMPLATES[0]!.purpose);
   });
 });

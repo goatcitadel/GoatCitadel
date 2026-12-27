@@ -48,7 +48,9 @@ vi.mock("@goatcitadel/mission-control-shared/api/cron", () => ({
   pauseCronJob: vi.fn(),
   runCronJobNow: vi.fn(),
   startCronJob: vi.fn(),
+  dismissCronReviewQueueItem: vi.fn(),
   fetchCronReviewQueue: vi.fn(),
+  retryCronReviewQueueItem: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/settings", () => ({ fetchSettings: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/follow-through", () => ({
@@ -785,7 +787,7 @@ describe("retained schedule creation input", () => {
 });
 
 describe("scheduler review and run evidence", () => {
-  it("lists scheduler review items read-only, without offering a retry", async () => {
+  it("names each scheduler review item, and its buttons, after its schedule", async () => {
     vi.mocked(fetchCronReviewQueue).mockResolvedValue({
       items: [
         {
@@ -811,8 +813,10 @@ describe("scheduler review and run evidence", () => {
     expect(queue.textContent).toContain("High severity");
     expect(queue.textContent).not.toContain("job-a");
     expect(queue.textContent).not.toContain("run-12345678");
-    expect(queue.textContent).toContain("Retrying is not offered here");
-    expect([...queue.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Retry");
+    expect([...queue.querySelectorAll("li button")].map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Retry Daily review",
+      "Dismiss Daily review",
+    ]);
     expect(fetchCronReviewQueue).toHaveBeenCalledWith(200);
   });
 

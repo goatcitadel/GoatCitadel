@@ -82,6 +82,28 @@ afterEach(() => {
   client.clear();
 });
 
+it("tells the setting about its approval even when a live update shows it before the answer arrives", async () => {
+  const onResolved = await open("caution", false);
+  let answer!: (value: unknown) => void;
+  api.resolveApproval.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+  await act(async () => button("Approve once")!.click());
+  await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledTimes(1));
+
+  // The approved change is still being applied when the live update makes this page read the approval again.
+  const decided = { ...approval("caution"), status: "approved" };
+  api.fetchApproval.mockResolvedValue(decided);
+  await act(async () => {
+    await client.invalidateQueries({ queryKey: ["approvals", "record"] });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+  expect(onResolved).not.toHaveBeenCalled();
+
+  await act(async () => answer({ approval: decided, effects: [] }));
+  await vi.waitFor(() => expect(onResolved).toHaveBeenCalledWith("approved"));
+  expect(onResolved).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(labels()).toEqual([]));
+});
+
 describe("a dialog that keeps the two-step review for danger", () => {
   it("shows the review button for a danger approval and decides nothing until the second click", async () => {
     const onResolved = await open("danger", true);

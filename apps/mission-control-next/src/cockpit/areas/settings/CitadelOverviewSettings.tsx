@@ -39,7 +39,7 @@ export function CitadelOverviewSettings({ citadelId }: { citadelId: string }) {
         <div>
           <h3 className="text-md font-semibold text-fg">{CITADEL_PAGE_LABELS["citadel-overview"]}</h3>
           <p className="mt-1 text-sm text-fg-secondary">
-            Review this Citadel&apos;s purpose (Charter), areas (Chambers) and default access settings (Gatehouse).
+            Review this Citadel&apos;s purpose (Charter), areas (Chambers) and saved access settings (Gatehouse).
           </p>
           <p className="mt-1 break-all text-xs text-fg-muted">Citadel: {citadelId}</p>
         </div>
@@ -167,8 +167,8 @@ export function CitadelOverviewSettings({ citadelId }: { citadelId: string }) {
               )
             ) : null}
             <p className="text-xs text-fg-muted">
-              Rules (Wards) and Gates are checked with deny-wins: one matching deny blocks the action. Sealed Chambers
-              do not widen access.
+              Rules (Wards) are checked before an action runs, and one matching deny blocks it. The other settings here
+              are saved with this Citadel and don&apos;t restrict anything yet.
             </p>
             <details className="border-t border-line-subtle pt-3 text-sm text-fg-secondary">
               <summary className="cursor-pointer">Default templates for reference</summary>

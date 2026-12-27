@@ -76,6 +76,39 @@ describe("autonomy control routes", () => {
     expect(response.json()).toMatchObject({ reverted: 2, considered: 2 });
   });
 
+  it("previews what a revert would undo", async () => {
+    const preview = { since: "2026-06-22T00:00:00.000Z", changes: [] };
+    const previewAutonomousChangesSince = vi.fn(async () => preview);
+    const instance = await buildApp({ previewAutonomousChangesSince });
+    const url = "/api/v1/admin/autonomy/revert-preview";
+
+    const response = await instance.inject({ method: "GET", url: `${url}?since=2026-06-22T00%3A00%3A00.000Z` });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual(preview);
+    expect(previewAutonomousChangesSince).toHaveBeenCalledExactlyOnceWith("2026-06-22T00:00:00.000Z");
+
+    expect((await instance.inject({ method: "GET", url })).statusCode).toBe(400);
+    expect((await instance.inject({ method: "GET", url: `${url}?since=yesterday` })).statusCode).toBe(400);
+    expect(previewAutonomousChangesSince).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a revert when the changes are no longer the ones that were shown", async () => {
+    const revertAutonomousChangesSince = vi.fn(async () => {
+      throw new ConflictError({ message: "The automatic changes are no longer the ones that were shown." });
+    });
+    const instance = await buildApp({ revertAutonomousChangesSince });
+
+    const response = await instance.inject({
+      method: "POST",
+      url: "/api/v1/admin/autonomy/revert",
+      payload: { since: "2026-06-22T00:00:00.000Z", expectedAuditIds: ["aa_1"] },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(revertAutonomousChangesSince).toHaveBeenCalledWith("2026-06-22T00:00:00.000Z", {
+      expectedAuditIds: ["aa_1"],
+    });
+  });
+
   it("rejects a revert with a missing/invalid since timestamp", async () => {
     const revertAutonomousChangesSince = vi.fn();
     const instance = await buildApp({ revertAutonomousChangesSince });

@@ -56,6 +56,11 @@ describe("cockpit prompt packs", () => {
     expect(workspace.props).toMatchObject({ packId: "pack-1", testId: "test-2" });
   });
 
+  it("opens the comparison named beside its pack", async () => {
+    await open("/library/prompt-packs?shell=cockpit&view=pack%3Apack-1&comparison=cmp-1");
+    expect(workspace.props).toMatchObject({ packId: "pack-1", comparisonId: "cmp-1" });
+  });
+
   it("ignores a blank pack focus, as the Classic parser does", async () => {
     await open("/library/prompt-packs?shell=cockpit&view=pack%3A%20");
     expect(workspace.props?.packId).toBeUndefined();
@@ -101,6 +106,7 @@ it.each([
   "?view=pack%3Apack-1&runId=r&sessionId=",
   "?view=pack%3Apack-1&view=pack%3Aother",
   "?view=pack%3Apack-1&testId=a&testId=b",
+  "?view=pack%3Apack-1&comparison=a&comparison=b",
   "?view=pack%3Apack-1&runId=" + "x".repeat(257),
   "?view=pack%3Apack-1&runId=r&sessionId=" + "x".repeat(257),
 ])("shows an explicit native outcome for incomplete/conflicting focus %s", async (query) => {

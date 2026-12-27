@@ -9,11 +9,12 @@ import {
 export const CHANGED_APPROVAL_RECORD =
   "This approval changed or is no longer in the current pending queue. Refresh it before deciding.";
 
-/** Advisory explanations can arrive during a decision on an exact, structured tool preview. */
+/** Advisory explanations can arrive during a decision on an exact, structured preview. */
 export function approvalReviewRecord(approval: ApprovalRequest) {
   if (
     !(approval.kind.startsWith("mcp.") && approval.preview?.reviewKind === "mcp.operation") &&
-    !(approval.preview?.reviewKind === "knowledge.operation" && approval.preview.toolName === approval.kind)
+    !(approval.preview?.reviewKind === "knowledge.operation" && approval.preview.toolName === approval.kind) &&
+    approval.kind !== "chat_compaction_breaker_recovery"
   )
     return approval;
   const { explanation: _explanation, explanationStatus: _status, explanationError: _error, ...review } = approval;

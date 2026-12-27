@@ -11,7 +11,7 @@ import {
   type ProjectChangesState,
   type ReviewOmissionReason,
 } from "@goatcitadel/contracts";
-import { gitSafetyArgs } from "@goatcitadel/orchestration";
+import { gitSafety, type GitSafety } from "@goatcitadel/orchestration";
 import {
   assertExistingPathRealpathAllowed,
   isWithinAnyRoot,
@@ -101,12 +101,12 @@ export async function readProjectChanges({ folder, allowedRoots }: ProjectFolder
 
 /** Reads each changed file as the hunks of a Git patch, or says why it can't be read. */
 export async function* readChangedFiles(changes: ReadableChanges): AsyncGenerator<ChangeReading> {
-  const guards = await gitSafetyArgs(["-C", changes.repositoryFolder], gitEnvironment()).catch((error: unknown) => {
+  const safety = await gitSafety(["-C", changes.repositoryFolder], gitEnvironment()).catch((error: unknown) => {
     throw describeGitFailure(error);
   });
   for (let start = 0; start < changes.files.length; start += READS_AT_ONCE) {
     const batch = changes.files.slice(start, start + READS_AT_ONCE);
-    yield* await Promise.all(batch.map((file) => readChangedFile(changes, guards, file)));
+    yield* await Promise.all(batch.map((file) => readChangedFile(changes, safety, file)));
   }
 }
 
@@ -132,7 +132,7 @@ export async function readFilesSavedSince(
 
 async function readChangedFile(
   changes: ReadableChanges,
-  guards: string[],
+  safety: GitSafety,
   file: ChangedProjectFile,
 ): Promise<ChangeReading> {
   if (file.omitted) return { file, omitted: file.omitted };
@@ -145,7 +145,7 @@ async function readChangedFile(
     if (file.untracked && stat && stat.size > MAX_FILE_BYTES) return { file, omitted: "too_large" };
     const bytes = file.untracked
       ? await readNewFile(changes.folder, file.path)
-      : await readTrackedPatch(changes, guards, file.repoPath);
+      : await readTrackedPatch(changes, safety, file.repoPath);
     if (bytes.includes(0) || !isUtf8(bytes)) return { file, omitted: "binary" };
     // When a file took the place of a folder, its name also selects the folder's files, whatever they are called.
     if (!file.untracked && filesIn(bytes.toString("utf8")) > 1) return { file, omitted: "unreadable" };
@@ -176,13 +176,10 @@ function patchOfNewFile(text: string): string {
   return `@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}\n`).join("")}`;
 }
 
-async function readTrackedPatch(changes: ReadableChanges, guards: string[], repoPath: string): Promise<Buffer> {
+async function readTrackedPatch(changes: ReadableChanges, safety: GitSafety, repoPath: string): Promise<Buffer> {
   const { stdout } = await run(
     "git",
-    [
-      "-C",
-      changes.repositoryFolder,
-      ...guards,
+    safety.args([
       "--no-optional-locks",
       "--literal-pathspecs",
       "diff",
@@ -190,16 +187,12 @@ async function readTrackedPatch(changes: ReadableChanges, guards: string[], repo
       "--unified=10",
       "--no-renames",
       "--no-color",
-      "--no-ext-diff",
-      "--no-textconv",
       "--no-relative",
-      "--submodule=short",
-      "--ignore-submodules=dirty",
       changes.headSha,
       "--",
       repoPath,
-    ],
-    { ...gitOptions(), encoding: "buffer", maxBuffer: MAX_FILE_BYTES },
+    ]),
+    { ...gitOptions(), env: safety.env, encoding: "buffer", maxBuffer: MAX_FILE_BYTES },
   );
   return stdout;
 }
@@ -258,7 +251,6 @@ async function readStatus(worktreePath: string, prefix: string) {
       repoScopePath: prefix || ".",
       env: gitEnvironment(),
       relativePath: (repoPath) => (prefix ? repoPath.slice(prefix.length + 1) : repoPath),
-      ignoreSubmodules: "dirty",
     });
   } catch (error) {
     const cause = error instanceof Error ? error.cause : undefined;
@@ -268,10 +260,14 @@ async function readStatus(worktreePath: string, prefix: string) {
 }
 
 async function isCommitted(repositoryFolder: string, object: string): Promise<boolean> {
-  return await run("git", ["-C", repositoryFolder, "rev-parse", "--verify", "--quiet", object], gitOptions()).then(
-    () => true,
-    () => false,
-  );
+  try {
+    const safety = await gitSafety(["-C", repositoryFolder], gitEnvironment());
+    await run("git", safety.args(["rev-parse", "--verify", "--quiet", object]), { ...gitOptions(), env: safety.env });
+    return true;
+  } catch {
+    // Git names no such object, which is the fallback answer for one that can't be looked up too.
+    return false;
+  }
 }
 
 /** No `cwd`: Windows looks for git.exe in the folder it starts a program in, and a project's folder can hold one. */
@@ -282,8 +278,7 @@ function gitOptions() {
 function gitEnvironment(): Record<string, string> {
   return buildScrubbedSpawnEnv(process.env, {
     dropKeys: GIT_REPOSITORY_ENV_KEYS,
-    // A missing object is never fetched: the repository chooses the transport, and a transport can be a command.
-    extraEnv: { GIT_ALLOW_PROTOCOL: "none", GIT_NO_LAZY_FETCH: "1", GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
+    extraEnv: { GIT_TERMINAL_PROMPT: "0", LC_ALL: "C" },
   });
 }
 

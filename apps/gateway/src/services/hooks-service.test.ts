@@ -1,5 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ConflictError,
   deriveHookPhase,
   NotFoundError,
   ValidationError,
@@ -1176,6 +1178,28 @@ describe("HooksService", () => {
     expect(JSON.stringify(disabled)).not.toContain("must-not-remain");
   });
 
+  it("saves nothing when the key store doesn't take the signing secret, and says so", async () => {
+    const { service, hooks, workspaceId } = createHarness({
+      storeWebhookSecret: () => {
+        throw new Error("powershell failed: exit code 1");
+      },
+      resolveWebhookSecret: () => "",
+    });
+    await expect(
+      service.createWorkspaceHook({
+        workspaceId,
+        label: "Notify",
+        trigger: "tool.call.after",
+        mode: "observe",
+        action: { type: "webhook", webhook: { url: "https://hooks.example.test/new", secret: "new-signing-secret" } },
+      }),
+    ).rejects.toMatchObject({
+      code: "SECRET_STORE_UNAVAILABLE",
+      message: "The key store didn't answer, so the hook wasn't saved.",
+    });
+    expect(hooks.size).toBe(0);
+  });
+
   it("keeps custody intact when the secret store is transiently unavailable", async () => {
     const auditEvents: Array<Record<string, unknown>> = [];
     const { service, workspaceId, hooks } = createHarness({
@@ -1378,6 +1402,242 @@ describe("HooksService", () => {
     findPluginOwningHook.mockClear();
     await expect(service.deleteWorkspaceHook(workspaceId, "never-existed")).resolves.toBe(false);
     expect(findPluginOwningHook).not.toHaveBeenCalled();
+  });
+
+  it("always lets a hook be turned off, even when its workspace no longer allows its mode", async () => {
+    const workspacePrefs = { hooks: { allowMutatingHooks: true } };
+    const { service, workspaceId, hooks } = createHarness({ workspacePrefs });
+    const hook = await service.createWorkspaceHook({
+      workspaceId,
+      label: "Rewrites prompts",
+      trigger: "llm.model.select.before",
+      mode: "mutate",
+      action: { type: "webhook", webhook: { url: "https://hooks.example.test/mutate", secret: "signing-secret" } },
+    });
+    workspacePrefs.hooks.allowMutatingHooks = false;
+
+    await expect(service.updateWorkspaceHook(workspaceId, hook.hookId, { enabled: false })).resolves.toMatchObject({
+      enabled: false,
+    });
+    for (const input of [{ enabled: true }, { enabled: false, label: "Renamed" }]) {
+      await expect(service.updateWorkspaceHook(workspaceId, hook.hookId, input)).rejects.toThrow(/not allowed/i);
+    }
+    expect(hooks.get(hook.hookId)).toMatchObject({ enabled: false, label: "Rewrites prompts" });
+  });
+
+  it("turns a hook on only while its signing secret can be read", async () => {
+    const secrets = new Map<string, string>();
+    let stored = 0;
+    let outage: Error | undefined;
+    const { service, workspaceId, hooks } = createHarness({
+      storeWebhookSecret: (value) => {
+        const reference = `keychain:goatcitadel:hook:${(stored += 1)}`;
+        secrets.set(reference, value);
+        return reference;
+      },
+      resolveWebhookSecret: (reference) => {
+        if (outage) throw outage;
+        const value = secrets.get(reference);
+        if (!value) throw new ValidationError({ message: "Hook signing secret is unavailable from secure storage." });
+        return value;
+      },
+    });
+    const create = async (label: string) =>
+      await service.createWorkspaceHook({
+        workspaceId,
+        label,
+        trigger: "tool.call.after",
+        mode: "observe",
+        enabled: false,
+        action: { type: "webhook", webhook: { url: "https://hooks.example.test/events", secret: "signing-secret" } },
+      });
+
+    const healthy = await create("Healthy");
+    await expect(service.updateWorkspaceHook(workspaceId, healthy.hookId, { enabled: true })).resolves.toMatchObject({
+      enabled: true,
+    });
+
+    // The key store being out for a moment says nothing about the secret, so it doesn't hold the switch back.
+    const locked = await create("Locked store");
+    outage = new Error("The key store is locked.");
+    await expect(service.updateWorkspaceHook(workspaceId, locked.hookId, { enabled: true })).resolves.toMatchObject({
+      enabled: true,
+    });
+    outage = undefined;
+
+    const gone = await create("Secret gone");
+    if (gone.action.type !== "webhook") throw new Error("expected a webhook");
+    secrets.delete(gone.action.webhook.secretRef!);
+    const bare = await create("No secret");
+    hooks.set(bare.hookId, {
+      ...bare,
+      action: { type: "webhook", webhook: { url: "https://hooks.example.test/events" } },
+    });
+    for (const hook of [gone, bare]) {
+      await expect(service.updateWorkspaceHook(workspaceId, hook.hookId, { enabled: true })).rejects.toMatchObject({
+        name: "ValidationError",
+        message: "This hook's signing secret is missing, so it can't be turned on. Give it a new one first.",
+      });
+      expect(hooks.get(hook.hookId)).toMatchObject({ enabled: false });
+      // A new secret in the same edit is enough.
+      await expect(
+        service.updateWorkspaceHookFromPublicProjection(workspaceId, hook.hookId, {
+          enabled: true,
+          action: { type: "webhook", webhook: { url: "[REDACTED]", secret: "replacement" } },
+        }),
+      ).resolves.toMatchObject({ enabled: true });
+    }
+  });
+
+  it("keeps the saved endpoint and signing secret a public edit leaves out, and checks a new endpoint like a new hook", async () => {
+    const secrets = new Map<string, string>();
+    const { service, workspaceId } = createHarness({
+      getHookNetworkAllowlist: () => ["hooks.example.test"],
+      storeWebhookSecret: (value) => {
+        const reference = `keychain:goatcitadel:hook:${secrets.size + 1}`;
+        secrets.set(reference, value);
+        return reference;
+      },
+      resolveWebhookSecret: (reference) => secrets.get(reference)!,
+    });
+    const created = await service.createWorkspaceHook({
+      workspaceId,
+      label: "Notify",
+      trigger: "tool.call.after",
+      mode: "observe",
+      action: { type: "webhook", webhook: { url: "https://hooks.example.test/first", secret: "first-secret" } },
+    });
+    const first = { url: "https://hooks.example.test/first", secretRef: "keychain:goatcitadel:hook:1" };
+    expect(created.action).toEqual({ type: "webhook", webhook: first });
+    const edit = async (webhook: { url: string; secret?: string }) =>
+      (
+        await service.updateWorkspaceHookFromPublicProjection(workspaceId, created.hookId, {
+          action: { type: "webhook", webhook },
+        })
+      ).action;
+
+    // Only the endpoint: the saved secret stays.
+    await expect(edit({ url: "https://hooks.example.test/second" })).resolves.toEqual({
+      type: "webhook",
+      webhook: { url: "https://hooks.example.test/second", secretRef: first.secretRef },
+    });
+    // Only the secret: the address the public record hides stays.
+    await expect(edit({ url: "[REDACTED]", secret: "second-secret" })).resolves.toEqual({
+      type: "webhook",
+      webhook: { url: "https://hooks.example.test/second", secretRef: "keychain:goatcitadel:hook:2" },
+    });
+    expect(secrets.get("keychain:goatcitadel:hook:2")).toBe("second-secret");
+
+    await expect(edit({ url: "https://other.example.test/hook" })).rejects.toThrow(/not yet allowlisted/i);
+    await expect(edit({ url: "http://hooks.example.test/plain" })).rejects.toThrow(/https/i);
+    expect((await service.listWorkspaceHooks(workspaceId))[0]?.action).toEqual({
+      type: "webhook",
+      webhook: { url: "https://hooks.example.test/second", secretRef: "keychain:goatcitadel:hook:2" },
+    });
+  });
+
+  it("never brings back a signing secret that was replaced while an edit was being checked", async () => {
+    const secrets: string[] = [];
+    let meanwhile: (() => Promise<unknown>) | undefined;
+    const { service, workspaceId } = createHarness({
+      getHookNetworkAllowlist: () => ["hooks.example.test"],
+      storeWebhookSecret: (value) => `keychain:goatcitadel:hook:${secrets.push(value)}`,
+      resolveWebhookSecret: (reference) => secrets[Number(reference.split(":").at(-1)) - 1]!,
+      // Every edit asks this between reading the hook and saving it.
+      findPluginOwningHook: async () => {
+        const work = meanwhile;
+        meanwhile = undefined;
+        await work?.();
+        return undefined;
+      },
+    });
+    const { hookId } = await service.createWorkspaceHook({
+      workspaceId,
+      label: "Notify",
+      trigger: "tool.call.after",
+      mode: "observe",
+      action: { type: "webhook", webhook: { url: "https://hooks.example.test/first", secret: "first-secret" } },
+    });
+    const edit = (webhook: { url: string; secret?: string }) =>
+      service.updateWorkspaceHookFromPublicProjection(workspaceId, hookId, { action: { type: "webhook", webhook } });
+    const saved = async () => (await service.listWorkspaceHooks(workspaceId))[0]!;
+
+    meanwhile = () => edit({ url: "[REDACTED]", secret: "second-secret" });
+    await expect(edit({ url: "https://hooks.example.test/moved" })).rejects.toMatchObject({ code: "STATE_CONFLICT" });
+    const second = { url: "https://hooks.example.test/first", secretRef: "keychain:goatcitadel:hook:2" };
+    expect((await saved()).action).toEqual({ type: "webhook", webhook: second });
+
+    // The same edit works on what is saved now, and one that leaves the address and secret alone is not in its way.
+    meanwhile = () => service.updateWorkspaceHook(workspaceId, hookId, { enabled: false });
+    await edit({ url: "https://hooks.example.test/moved" });
+    expect(await saved()).toMatchObject({
+      enabled: false,
+      action: { type: "webhook", webhook: { ...second, url: "https://hooks.example.test/moved" } },
+    });
+  });
+
+  it("leaves a hook alone that got a new signing secret while its old one was being moved or was missing", async () => {
+    const replaced = { type: "webhook" as const, webhook: { url: "https://hooks.example.test/new", secretRef: "new" } };
+    let replace = () => {};
+    const { service, workspaceId, hooks } = createHarness({
+      storeWebhookSecret: () => {
+        replace();
+        return "moved";
+      },
+      resolveWebhookSecret: (reference) => {
+        if (reference === "new") return "new-secret";
+        replace();
+        throw new ValidationError({ message: "Hook signing secret is unavailable from secure storage." });
+      },
+    });
+    const { hookId, action, ...hook } = await service.createWorkspaceHook({
+      workspaceId,
+      label: "Notify",
+      trigger: "tool.call.after",
+      mode: "observe",
+      action: { type: "webhook", webhook: { url: "https://hooks.example.test/old", secret: "old-secret" } },
+    });
+    replace = () => hooks.set(hookId, { hookId, ...hook, action: replaced });
+
+    // A secret from before the key store existed is moved there as soon as the hook is read.
+    const legacy = { type: "webhook" as const, webhook: { url: "https://hooks.example.test/old", secret: "old" } };
+    hooks.set(hookId, { hookId, ...hook, action: legacy });
+    expect(await service.listWorkspaceHooks(workspaceId)).toEqual([{ hookId, ...hook, action: replaced }]);
+
+    // A test asks the key store first, and turns a hook off whose secret is gone.
+    hooks.set(hookId, { hookId, ...hook, action });
+    expect(await service.testWorkspaceHook(workspaceId, hookId)).toMatchObject({ hookId });
+    expect(hooks.get(hookId)).toMatchObject({ enabled: true, action: replaced });
+  });
+
+  it("says that a hook was saved when only its audit line could not be written", async () => {
+    const auditAppend = vi.fn(async () => {});
+    const { service, hooks, workspaceId } = createHarness({
+      auditAppend,
+      storeWebhookSecret: () => "keychain:goatcitadel:hook:1",
+      resolveWebhookSecret: () => "signing-secret",
+    });
+    const full = new Error("audit log is full");
+    auditAppend.mockRejectedValue(full);
+
+    const action = {
+      type: "webhook" as const,
+      webhook: { url: "https://hooks.example.test/in", secret: "signing-secret" },
+    };
+    const create = {
+      workspaceId,
+      label: "Notify",
+      trigger: "tool.call.after" as const,
+      mode: "observe" as const,
+      action,
+    };
+    await expect(service.createWorkspaceHook(create)).rejects.toMatchObject({ mutationCommitted: true, cause: full });
+    const [hook] = [...hooks.values()];
+    expect(hook).toMatchObject({ label: "Notify", enabled: true });
+
+    const edit = service.updateWorkspaceHook(workspaceId, hook!.hookId, { label: "Tell me" });
+    await expect(edit).rejects.toMatchObject({ mutationCommitted: true, cause: full });
+    expect(hooks.get(hook!.hookId)).toMatchObject({ label: "Tell me" });
   });
 
   it("deletes idempotently and reports false for an unknown hook", async () => {
@@ -1594,10 +1854,19 @@ function createHarness(input?: {
         hooks.set(hookId, record);
         return record;
       },
-      update: (id: string, hookId: string, input: Partial<HookCreateInput>) => {
+      update: (
+        id: string,
+        hookId: string,
+        input: Partial<HookCreateInput>,
+        _now?: string,
+        readAction?: HookRecord["action"],
+      ) => {
         const current = hooks.get(hookId);
         if (!current || current.workspaceId !== id) {
           throw new Error(`Unknown hook ${hookId}`);
+        }
+        if (readAction && !isDeepStrictEqual(readAction, current.action)) {
+          throw new ConflictError({ message: "This hook changed while you were editing it." });
         }
         const next: HookRecord = {
           ...current,

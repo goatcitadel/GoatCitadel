@@ -514,6 +514,11 @@ export interface HookRecord {
   /** Omitted only by compatibility callers; persisted records always project metadata by default. */
   dataScope?: HookDataScope;
   action: HookActionConfig;
+  /**
+   * The plugin that added this hook, so it only turns on and off here. The Gateway's public answers set it from the
+   * plugin records and it is never saved with the hook; it is absent when those records couldn't be read.
+   */
+  fromPlugin?: { pluginId: string; name: string };
   createdAt: string;
   updatedAt: string;
 }

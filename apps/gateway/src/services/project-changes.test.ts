@@ -279,6 +279,7 @@ describe("a project folder is not trusted", () => {
       expect(() => git(unpacked, "--version")).toThrow();
 
       expect(await stateOf(unpacked)).toBe("not_git");
+      expect(pathsOf(await changesIn(project))).toEqual(["a.txt", "git.exe"]);
       expect((await readAll(changes)).get("a.txt")).toContain("-first\n+changed\n");
     },
   );
@@ -308,6 +309,25 @@ describe("a project folder is not trusted", () => {
     expect(read.get("b.txt")).toContain("+new\n");
     expect(fs.existsSync(marker())).toBe(false);
     // The repository does define commands that Git would run.
+    git(project, "status");
+    expect(fs.existsSync(marker())).toBe(true);
+  });
+
+  it("does not read a repository that hides a filter behind an empty name", async () => {
+    createRepository(project, { "a.txt": "first\n", ".gitattributes": "*.txt filter=\n" });
+    // The same length as before, so that Git has to read the file, through the filter, to see the difference.
+    writeFiles(project, { "a.txt": "FIRST\n" });
+    fs.appendFileSync(
+      path.join(project, ".git", "config"),
+      `[filter ""]\n\tclean = "echo ran >> '${marker()}'; cat"\n\trequired = true\n`,
+    );
+
+    await expect(changesIn(project)).rejects.toMatchObject({
+      httpStatus: 422,
+      message: expect.stringContaining("Git couldn't read this folder"),
+    });
+    expect(fs.existsSync(marker())).toBe(false);
+    // Git itself does run it.
     git(project, "status");
     expect(fs.existsSync(marker())).toBe(true);
   });

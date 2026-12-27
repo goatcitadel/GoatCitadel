@@ -99,6 +99,13 @@ export async function retryCronReviewQueueItem(itemId: string): Promise<CronRevi
   });
 }
 
+export async function dismissCronReviewQueueItem(itemId: string): Promise<CronReviewItem> {
+  return request<CronReviewItem>(`/api/v1/cron/review-queue/${encodeURIComponent(itemId)}/dismiss`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
 export async function fetchCronRunDiff(runId: string): Promise<CronRunDiff> {
   return request<CronRunDiff>(`/api/v1/cron/runs/${encodeURIComponent(runId)}/diff`);
 }

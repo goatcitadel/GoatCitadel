@@ -139,7 +139,7 @@ export function useCitadelAccessReview(citadelId: string) {
             key,
             snapshot: fresh,
             loading: false,
-            error: "Access rules changed. Review the current rules, then explicitly retry your change.",
+            error: "This Citadel changed since your review, so nothing was saved.",
             reviewRequired: true,
           });
           return null;

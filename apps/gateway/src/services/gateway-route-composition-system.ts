@@ -64,8 +64,12 @@ export function composeSystemRouteDependencies(
     },
     autonomyControl: {
       getStatus: (recentLimit) => autonomyControlService.getStatus(recentLimit),
+      previewAutonomousChangesSince: (sinceIso) => autonomyControlService.previewAutonomousChangesSince(sinceIso),
       revertAutonomousChangesSince: (sinceIso, opts) =>
-        autonomyControlService.revertAutonomousChangesSince(sinceIso, opts),
+        autonomyControlService.revertAutonomousChangesSince(sinceIso, {
+          ...opts,
+          reloadSkills: () => gateway.reloadSkills(),
+        }),
       setKillSwitch: (disabled, expectedRevision) => autonomyControlService.setKillSwitch(disabled, expectedRevision),
     },
     costs: createCostsRoutePort({

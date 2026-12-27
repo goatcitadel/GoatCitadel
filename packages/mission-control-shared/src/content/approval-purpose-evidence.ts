@@ -1,4 +1,5 @@
 import { DEVICE_ACCESS_APPROVAL_KIND, type ApprovalRequest } from "@goatcitadel/contracts";
+import { chatShorteningApprovalEvidence } from "./chat-shortening-approval-evidence.js";
 import { deviceAccessApprovalEvidence } from "./device-access-approval-evidence.js";
 import { externalSourceKnowledgeApprovalEvidence } from "./external-source-approval-evidence.js";
 import { communicationsMailSendApprovalEvidence } from "./communications-approval-evidence.js";
@@ -20,6 +21,7 @@ export function buildApprovalRequestReviewEvidenceModel(approval: ApprovalReques
   if (approval.kind === "external_source.knowledge_snapshot") return externalSourceKnowledgeApprovalEvidence(approval);
   if (approval.kind === "communications.mail.send") return communicationsMailSendApprovalEvidence(approval);
   if (approval.kind === DEVICE_ACCESS_APPROVAL_KIND) return deviceAccessApprovalEvidence(approval);
+  if (approval.kind === "chat_compaction_breaker_recovery") return chatShorteningApprovalEvidence(approval);
   if (approval.kind === "change.request") return changeRequestApprovalEvidence(approval);
   // No generic fallback: a title in the preview must never stand in for the code.
   if (approval.kind === "code_mode.request") return codeModeRequestApprovalEvidence(approval);

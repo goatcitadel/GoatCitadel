@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ChatMessageRecord } from "@goatcitadel/contracts";
 import { buildChatCompactionStateKey, type ChatCompactionStateUpsertInput } from "@goatcitadel/storage";
 import { buildBranchTurnRecords, collectCompactableTurnIds, hashBranchTurnSource } from "./chat-compaction-branch.js";
 import type { ChatTurnSessionState } from "./chat-turn-prep-service.js";
@@ -23,7 +24,26 @@ export function buildCompactionRequest(
   const { turnRecordsById } = buildBranchTurnRecords(state, sessionId, branchTurnIds);
   const boundaryTurnIds = collectCompactableTurnIds(branchTurnIds, turnRecordsById, protectedTurnIds);
   if (boundaryTurnIds.length === 0) return undefined;
-  const boundarySourceHash = hashBranchTurnSource(boundaryTurnIds, turnRecordsById);
+  return requestCompactionOf(boundaryTurnIds, {
+    sessionId,
+    turnRecordsById,
+    observedTurnCount: branchTurnIds.length,
+    inputTokens,
+  });
+}
+
+/** The request for exactly these older turns. */
+export function requestCompactionOf(
+  boundaryTurnIds: string[],
+  branch: {
+    sessionId: string;
+    turnRecordsById: Map<string, ChatMessageRecord[]>;
+    observedTurnCount: number;
+    inputTokens: number;
+  },
+): ChatCompactionStateUpsertInput {
+  const { sessionId, observedTurnCount, inputTokens } = branch;
+  const boundarySourceHash = hashBranchTurnSource(boundaryTurnIds, branch.turnRecordsById);
   return {
     stateKey: buildChatCompactionStateKey(
       sessionId,
@@ -37,7 +57,7 @@ export function buildCompactionRequest(
     boundarySourceHash,
     baselineInputTokens: inputTokens,
     lastObservedInputTokens: inputTokens,
-    observedTurnCount: branchTurnIds.length,
+    observedTurnCount,
     armed: true,
   };
 }

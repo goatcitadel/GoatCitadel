@@ -3,9 +3,11 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetSettingsChangesForTests } from "../../../features/native-routes/settings/use-settings-change";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
+import { createCockpitQueryClient } from "../../data/query-client";
 import { ApprovalModeControl } from "./ApprovalModeControl";
 import { BrowserErrandsControl } from "./BrowserErrandsControl";
 import { BudgetModeControl } from "./BudgetModeControl";
@@ -42,6 +44,9 @@ vi.mock("@goatcitadel/mission-control-shared/api/client-core", async (importOrig
     await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/client-core")>(),
   ),
 );
+vi.mock("@goatcitadel/mission-control-shared/api/model-call-checks", () => ({
+  fetchUncheckedModelCallCount: async () => 0,
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/mutation-attempts", async (importOriginal) =>
   (await import("./settings-attempt.test-support")).withSettingsAttemptRead(
     await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/mutation-attempts")>(),
@@ -65,11 +70,10 @@ function settingsAt(revision: number, overrides: Partial<Server> = {}): Server {
     ...overrides,
   };
 }
-async function mount(ui: React.ReactNode) {
+async function mount(ui: React.ReactNode, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   const container = document.createElement("div");
   document.body.appendChild(container);
   const root = createRoot(container);
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   roots.push(root);
   clients.push(client);
   await act(async () =>
@@ -89,6 +93,12 @@ const FourControls = () => (
     <ClaudeCliWarmContinuationControl />
   </>
 );
+
+/** The governed switches. "Automatic work", on the same page, saves by itself and not through these settings. */
+const governedSwitches = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].filter(
+    (entry) => entry.getAttribute("aria-label") !== "Automatic work",
+  );
 
 beforeEach(() => {
   resetSettingsAttempt();
@@ -169,7 +179,7 @@ describe("one shared settings read for the governed controls (U-GL-050)", () => 
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(container.textContent).toContain("Unsaved preference draft");
-    const switches = () => [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+    const switches = () => governedSwitches(container);
     expect(switches()[0]?.getAttribute("aria-checked")).toBe("false");
     const readsBefore = api.fetchSettings.mock.calls.length;
     await act(async () => {
@@ -192,7 +202,7 @@ describe("one shared settings read for the governed controls (U-GL-050)", () => 
     server = settingsAt(2, { features: { ...server.features, claudeCliToolBridgeEnabled: true } });
     const { container, client } = await mount(<FourControls />);
     await vi.waitFor(() => expect(container.textContent).toContain("Current: Balanced"));
-    const switches = () => [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+    const switches = () => governedSwitches(container);
     await act(async () => {
       const select = container.querySelector("select")!;
       select.value = "saver";
@@ -232,7 +242,7 @@ describe("one shared settings read for the governed controls (U-GL-050)", () => 
     server = settingsAt(2, { features: { ...server.features, claudeCliToolBridgeEnabled: true } });
     const { container } = await mount(<FourControls />);
     await vi.waitFor(() => expect(container.textContent).toContain("Current: Balanced"));
-    const switches = () => [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+    const switches = () => governedSwitches(container);
     // Hold the re-read that follows the first save.
     api.fetchSettings.mockImplementationOnce(async () => structuredClone(server));
     let release: (value: Server) => void = () => undefined;
@@ -246,6 +256,45 @@ describe("one shared settings read for the governed controls (U-GL-050)", () => 
     const locked = switches().map((entry) => entry.disabled || entry.getAttribute("aria-disabled") === "true");
     expect(locked).toEqual([true, false, false]);
     await act(async () => release(structuredClone(server)));
+  });
+
+  it("keeps the settings on screen while an approved change is being applied", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
+    const seen: string[] = [];
+    let probe: ReturnType<typeof useGovernedSettingsQuery> | undefined;
+    function Probe() {
+      probe = useGovernedSettingsQuery();
+      seen.push(`${probe.status} ${probe.data?.revision ?? "none"}`);
+      return null;
+    }
+    await mount(<Probe />, createCockpitQueryClient());
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(seen.at(-1)).toBe("success 2");
+
+    // The Gateway refuses reads for a moment while it applies a change.
+    const applying = new ApiRequestError("API error 409", {
+      kind: "http",
+      method: "GET",
+      path: "/api/v1/settings",
+      status: 409,
+      body: { error: "Settings are temporarily unavailable.", code: "STATE_CONFLICT" },
+    });
+    api.fetchSettings.mockRejectedValueOnce(applying).mockRejectedValueOnce(applying);
+    server = settingsAt(3);
+    await act(async () => {
+      void probe!.refetch();
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(seen.at(-1)).toBe("success 3");
+    expect(seen.filter((state) => state.startsWith("error"))).toEqual([]);
+
+    // One that stays refused is reported, so it can be tried again.
+    api.fetchSettings.mockRejectedValue(applying);
+    await act(async () => {
+      void probe!.refetch();
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(seen.at(-1)).toBe("error 3");
   });
 
   it("a read made to confirm a save is never joined to an older in-flight shared read", async () => {

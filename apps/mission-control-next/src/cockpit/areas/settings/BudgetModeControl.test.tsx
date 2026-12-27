@@ -21,6 +21,13 @@ const api = vi.hoisted(() => ({
   fetchChangePlan: vi.fn(),
   fetchChangePlans: vi.fn(),
 }));
+const calls = vi.hoisted(() => ({ open: 0, fail: false }));
+vi.mock("@goatcitadel/mission-control-shared/api/model-call-checks", () => ({
+  fetchUncheckedModelCallCount: async () => {
+    if (calls.fail) throw new Error("offline");
+    return calls.open;
+  },
+}));
 // The in-place approval dialog reads its approval; these tests cover the save, so the read never settles.
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({
   fetchApproval: () => new Promise(() => undefined),
@@ -44,6 +51,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/mutation-attempts", async (impo
   ),
 );
 beforeEach(resetSettingsAttempt);
+beforeEach(() => Object.assign(calls, { open: 0, fail: false }));
 afterEach(() => {
   __resetSettingsChangesForTests();
   __resetSessionDraftsForTests();
@@ -349,6 +357,48 @@ describe("automatic background budget in Safety", () => {
     expect(button().disabled).toBe(true);
   });
 
+  it.each([
+    [1, "1 model call in this workspace needs checking."],
+    [3, "3 model calls in this workspace need checking."],
+  ])("leads to the calls whose outcome is unknown (%i)", async (open, sentence) => {
+    calls.open = open;
+    const panel = await renderBudget();
+    await vi.waitFor(() => expect(panel.textContent).toContain(sentence));
+    expect(panel.textContent).toContain(
+      "Budget held for a call is released once you say it never reached the provider.",
+    );
+    const link = panel.querySelector<HTMLAnchorElement>('a[href$="#calls-to-check"]')!;
+    expect(link.textContent).toBe("Check calls in System › Spend");
+    expect(new URL(link.href).pathname).toBe("/system/spend");
+  });
+
+  it("does not mention calls to check when there are none", async () => {
+    const panel = await renderBudget();
+    expect(panel.textContent).not.toContain("checking");
+    expect(panel.querySelector('a[href$="#calls-to-check"]')).toBeNull();
+  });
+
+  it("never passes off a failed read as no calls to check", async () => {
+    calls.fail = true;
+    const panel = await renderBudget();
+    const failure = "GoatCitadel couldn't read whether model calls in this workspace need checking.";
+    await vi.waitFor(() => expect(panel.textContent).toContain(failure));
+    const again = [...panel.querySelectorAll("button")].find((element) => element.textContent === "Try again")!;
+    Object.assign(calls, { fail: false, open: 2 });
+    again.focus();
+    await act(async () => again.click());
+    await vi.waitFor(() => expect(panel.textContent).toContain("2 model calls in this workspace need checking."));
+    expect(panel.textContent).not.toContain(failure);
+    // The button left with the failure.
+    expect(document.activeElement?.id).toBe("automatic-background-budget");
+
+    // An older count says nothing about now.
+    calls.fail = true;
+    await act(async () => void (await client.refetchQueries({ queryKey: ["system", "unchecked-model-calls"] })));
+    await vi.waitFor(() => expect(panel.textContent).toContain(failure));
+    expect(panel.textContent).not.toContain("2 model calls in this workspace need checking.");
+  });
+
   it("leaves the cap unavailable when the Gateway omits it", async () => {
     const panel = await renderBudget({ revision: 2, budgetMode: "balanced" });
     expect(panel.textContent).toContain("spending limit is unavailable");
@@ -547,5 +597,112 @@ describe("daily spending limit in Safety", () => {
       "#daily-spending-limit",
     );
     expect(input().disabled).toBe(true);
+  });
+});
+
+describe("Chat reply limits in Safety", () => {
+  const baseline = {
+    revision: 2,
+    budgetMode: "balanced",
+    dailyUsdLimit: null,
+    chatReplyLimits: { maxMinutes: null as number | null, maxToolCalls: null as number | null },
+  };
+  let container: HTMLDivElement;
+  let root: ReturnType<typeof createRoot>;
+  let client: QueryClient;
+
+  beforeEach(() => {
+    window.history.replaceState(null, "", "/settings/safety?shell=cockpit#chat-reply-limits");
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    client.clear();
+    container.remove();
+  });
+
+  async function renderLimits(settings: object) {
+    api.fetchSettings.mockResolvedValue(settings);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <CockpitNavigationProvider>
+            <BudgetModeControl />
+          </CockpitNavigationProvider>
+        </QueryClientProvider>,
+      );
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("Current: Balanced"));
+    return container.querySelector<HTMLElement>("#chat-reply-limits")!;
+  }
+  const inputs = () => [...container.querySelectorAll<HTMLInputElement>("#chat-reply-limits input")];
+  const save = () =>
+    [...container.querySelectorAll<HTMLButtonElement>("#chat-reply-limits button")].find(
+      (item) => item.textContent === "Save limits",
+    )!;
+  async function edit(index: number, typed: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(inputs()[index], typed);
+      inputs()[index]!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }
+
+  it("is empty when no limit is set", async () => {
+    await renderLimits(baseline);
+    expect(inputs().map((input) => input.value)).toEqual(["", ""]);
+    expect(save().disabled).toBe(true);
+  });
+
+  it.each([
+    ["one limit", {}, ["45", ""], { maxMinutes: 45, maxToolCalls: null }],
+    ["both limits", {}, ["100000", " 7 "], { maxMinutes: 100_000, maxToolCalls: 7 }],
+    ["no limit again", { maxMinutes: 30, maxToolCalls: 80 }, ["", ""], { maxMinutes: null, maxToolCalls: null }],
+  ])("saves %s", async (_name, before, typed, chatReplyLimits) => {
+    const settings = { ...baseline, chatReplyLimits: { ...baseline.chatReplyLimits, ...before } };
+    const panel = await renderLimits(settings);
+    await edit(0, typed[0]!);
+    await edit(1, typed[1]!);
+    const updated = { ...settings, revision: 3, chatReplyLimits };
+    api.patchSettings.mockImplementation(async () => {
+      api.fetchSettings.mockResolvedValue(updated);
+      return updated;
+    });
+    await act(async () => save().click());
+    expect(api.patchSettings).toHaveBeenCalledExactlyOnceWith({ expectedRevision: 2, chatReplyLimits });
+    await vi.waitFor(() => expect(panel.textContent).toContain("Chat reply limits saved"));
+  });
+
+  it.each(["0", "-1", "1.5", "ten", "1,000", "0x10", "1e3", "99999999999999999999"])(
+    "never reads %j as a limit or as no limit",
+    async (typed) => {
+      const panel = await renderLimits({ ...baseline, chatReplyLimits: { maxMinutes: 30, maxToolCalls: null } });
+      await edit(1, typed);
+      expect(panel.textContent).toContain("Enter a whole number of 1 or more, or leave it empty.");
+      expect(save().disabled).toBe(true);
+    },
+  );
+
+  it("keeps the approval pending and links back here", async () => {
+    const panel = await renderLimits(baseline);
+    const plan = {
+      ...awaitingLlamaApproval(llamaPlanFixture()),
+      revision: 1,
+      origin: { workspaceId: "default", surface: "settings" },
+      request: {
+        kind: "runtime_configuration",
+        change: { operation: "chat_reply_limits", maxMinutes: null, maxToolCalls: 9 },
+      },
+      target: { ownerId: "runtime_settings", resourceId: "chat_reply_limits", expectedRevision: 2 },
+    };
+    api.patchSettings.mockResolvedValue({ ...baseline, changePlanReceipt: plan });
+    api.fetchChangePlan.mockResolvedValue(plan);
+    await edit(1, "9");
+    await act(async () => save().click());
+    await vi.waitFor(() => expect(panel.querySelector('a[href^="/inbox?"]')).not.toBeNull());
+    expect(new URL(panel.querySelector<HTMLAnchorElement>('a[href^="/inbox?"]')!.href).hash).toBe("#chat-reply-limits");
+    expect(inputs().every((input) => input.disabled)).toBe(true);
   });
 });

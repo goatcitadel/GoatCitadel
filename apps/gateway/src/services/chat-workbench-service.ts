@@ -1,4 +1,4 @@
-import { gitSafetyArgs, gitSafetyArgsSync } from "@goatcitadel/orchestration";
+import { gitSafety, gitSafetySync } from "@goatcitadel/orchestration";
 import fs from "node:fs/promises";
 import fsSync from "node:fs";
 import path from "node:path";
@@ -1806,11 +1806,12 @@ function buildWorkbenchChildEnv(
 }
 
 function runGit(cwd: string, args: string[]): string {
-  return execFileSync("git", ["-C", cwd, ...gitSafetyArgsSync(["-C", cwd], buildWorkbenchChildEnv()), ...args], {
+  const safety = gitSafetySync(["-C", cwd], buildWorkbenchChildEnv());
+  return execFileSync("git", safety.args(args), {
     encoding: "utf8",
     windowsHide: true,
     maxBuffer: 8 * 1024 * 1024,
-    env: buildWorkbenchChildEnv(),
+    env: safety.env,
   });
 }
 
@@ -1818,16 +1819,13 @@ function runGitWithInput(cwd: string, args: string[], input: string): WorkbenchC
   const stdout = createCappedOutputCapture(COMMAND_OUTPUT_CAPTURE_BYTES);
   const stderr = createCappedOutputCapture(COMMAND_OUTPUT_CAPTURE_BYTES);
   try {
-    const output = execFileSync(
-      "git",
-      ["-C", cwd, ...gitSafetyArgsSync(["-C", cwd], buildWorkbenchChildEnv()), ...args],
-      {
-        input,
-        windowsHide: true,
-        maxBuffer: COMMAND_OUTPUT_CAPTURE_BYTES,
-        env: buildWorkbenchChildEnv({ GIT_TERMINAL_PROMPT: "0" }),
-      },
-    );
+    const safety = gitSafetySync(["-C", cwd], buildWorkbenchChildEnv({ GIT_TERMINAL_PROMPT: "0" }));
+    const output = execFileSync("git", safety.args(args), {
+      input,
+      windowsHide: true,
+      maxBuffer: COMMAND_OUTPUT_CAPTURE_BYTES,
+      env: safety.env,
+    });
     stdout.append(output);
     return {
       exitCode: 0,
@@ -2021,10 +2019,15 @@ async function executeWorkbenchCommand(
   options: WorkbenchCommandExecutionOptions,
 ): Promise<WorkbenchCommandExecutionResult> {
   let executable: ReturnType<typeof resolveExecutableCommand>;
+  let env: NodeJS.ProcessEnv = buildWorkbenchChildEnv(
+    { CI: process.env.CI ?? "1", GIT_TERMINAL_PROMPT: "0" },
+    options.spawnEnvPassthrough,
+  );
   try {
     if (/^git(?:\.exe)?$/i.test(command)) {
-      const env = buildWorkbenchChildEnv({ GIT_TERMINAL_PROMPT: "0" }, options.spawnEnvPassthrough);
-      args = [...(await gitSafetyArgs(["-C", options.cwd], env)), ...args];
+      const safety = await gitSafety(["-C", options.cwd], env);
+      args = safety.args(args);
+      env = safety.env;
     }
     executable = resolveExecutableCommand(command, args);
   } catch (error) {
@@ -2049,7 +2052,7 @@ async function executeWorkbenchCommand(
     let forcedSettleHandle: NodeJS.Timeout | undefined;
     const child = spawn(executable.file, executable.args, {
       cwd: options.cwd,
-      env: buildWorkbenchChildEnv({ CI: process.env.CI ?? "1", GIT_TERMINAL_PROMPT: "0" }, options.spawnEnvPassthrough),
+      env,
       windowsHide: true,
       shell: false,
     });

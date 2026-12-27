@@ -1,4 +1,5 @@
 /* eslint-disable no-console, max-lines -- TUI CLI entrypoint intentionally writes operator output to stdout. */
+import "../program-lookup-guard.js";
 import process from "node:process";
 import { MEMORY_FORGET_MAX_ITEM_IDS, type ChatCapabilityUpgradeSuggestion } from "@goatcitadel/contracts";
 import { confirm, input, password, select } from "@inquirer/prompts";
