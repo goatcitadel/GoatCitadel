@@ -611,6 +611,7 @@ export function useChatMultimodalControls(input: ChatMultimodalInput) {
         if (!isStartCurrent()) return;
         attempt.operation = createRealtimeVoiceOperation({
           sessionId: selectedSessionId,
+          workspaceId: currentInputRef.current.workspaceId ?? currentInputRef.current.selectedSession?.workspaceId,
           isStartCurrent,
           isAuthorityCurrent: () => getTranscriptAuthority() === transcriptAuthority,
           setState: (state) => {

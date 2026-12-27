@@ -182,6 +182,7 @@ function installWindow() {
 
 function Harness(props: {
   deferVoiceReadiness?: boolean;
+  workspaceId?: string;
   draft?: string;
   providerOptions?: (typeof openaiProvider)[];
   selectedProviderId?: string | null;
@@ -203,6 +204,7 @@ function Harness(props: {
   const errorsRef = React.useRef<Array<{ value: string | null; source?: string }>>([]);
   const noticesRef = React.useRef<Array<{ message: string; tone?: string }>>([]);
   const controls = useChatMultimodalControls({
+    workspaceId: props.workspaceId,
     deferVoiceReadiness: props.deferVoiceReadiness,
     providerOptions: (props.providerOptions ?? [openaiProvider, googleProvider]) as never,
     selectedProviderId: props.selectedProviderId === undefined ? "openai" : (props.selectedProviderId ?? undefined),
@@ -275,8 +277,13 @@ describe("useChatMultimodalControls", () => {
   });
   // Spoken replies load the tag reader on demand; load it first so each reply is read inside act().
   beforeAll(async () => {
-    await import("@goatcitadel/contracts/voice-reply-tags");
-  });
+    // The first click on live voice loads these too, and on a busy computer that took longer than a test may.
+    await Promise.all([
+      import("@goatcitadel/contracts/voice-reply-tags"),
+      import("./multimodal-realtime-voice.js"),
+      import("./live-voice-consult.js"),
+    ]);
+  }, 60_000);
 
   beforeEach(() => {
     latest = null;
@@ -854,6 +861,28 @@ describe("useChatMultimodalControls", () => {
     expect(browser.audioTrack.stop).toHaveBeenCalled();
     expect(browser.audioElement.remove).toHaveBeenCalled();
     expect(apiMocks.stopRealtimeVoiceSession).toHaveBeenCalledWith("voice-session-1");
+    expect(latest!.controls.liveVoiceActive).toBe(false);
+  });
+
+  it("names the workspace of a new chat, and opens no microphone when live voice is refused there", async () => {
+    const browser = installRealtimeBrowserMocks();
+    apiMocks.createRealtimeVoiceClientSecret.mockRejectedValueOnce(
+      new Error("A Citadel Ward denies chat with OpenAI."),
+    );
+    await act(async () => {
+      create(<Harness workspaceId="workspace-ops" selectedSessionId={null} activeThreadSessionId={null} />);
+      await flushAsyncEffects();
+    });
+    await act(async () => {
+      await latest!.controls.handleToggleLiveVoice();
+    });
+
+    expect(apiMocks.createRealtimeVoiceClientSecret).toHaveBeenCalledWith({
+      surface: "chat",
+      workspaceId: "workspace-ops",
+    });
+    expect(latest!.snapshot().errors.at(-1)?.value).toBe("A Citadel Ward denies chat with OpenAI.");
+    expect(browser.getUserMedia).not.toHaveBeenCalled();
     expect(latest!.controls.liveVoiceActive).toBe(false);
   });
 

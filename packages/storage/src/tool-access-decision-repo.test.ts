@@ -77,6 +77,18 @@ describe("ToolAccessDecisionRepository", () => {
       db.close();
     }
   });
+  it("counts adding to a note as a write, and looking in notes as none", () => {
+    const { repo, db } = createRepoWithDb();
+    try {
+      recordDecision(repo, { toolName: "obsidian.search", riskLevel: "safe" });
+      recordDecision(repo, { toolName: "obsidian.read", riskLevel: "safe" });
+      assert.equal(repo.countWritesInLastHour("agent-1", "session-1"), 0);
+      recordDecision(repo, { toolName: "obsidian.append" });
+      assert.equal(repo.countWritesInLastHour("agent-1", "session-1"), 1);
+    } finally {
+      db.close();
+    }
+  });
   it("records decisions and counts calls across every grant scope", () => {
     const { repo, db } = createRepoWithDb();
     insertSessionMeta(db, "session-1", "workspace-1");

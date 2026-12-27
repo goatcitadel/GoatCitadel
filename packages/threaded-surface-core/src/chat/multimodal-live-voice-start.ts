@@ -63,6 +63,8 @@ function parseRealtimeEvent(raw: MessageEvent["data"]): { type?: unknown } | nul
 /** First-use browser work only; the hook retains cancellation and resource custody. */
 export async function startBrowserRealtimeVoice(input: {
   sessionId: string | null;
+  /** The chat's workspace, whose rules decide whether live voice may start. A new chat has no session to tell. */
+  workspaceId?: string;
   abortIfCanceled: () => void;
   setLiveVoiceState: (state: LiveVoiceUiState) => void;
   onVoiceSessionCreated: (sessionId: string) => void;
@@ -75,6 +77,7 @@ export async function startBrowserRealtimeVoice(input: {
   const token = await createRealtimeVoiceClientSecret({
     surface: "chat",
     sessionId: input.sessionId ?? undefined,
+    workspaceId: input.workspaceId,
   });
   input.onVoiceSessionCreated(token.voiceSessionId);
   input.abortIfCanceled();

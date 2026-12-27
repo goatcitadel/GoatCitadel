@@ -47,7 +47,7 @@ import type { MediaVoiceService } from "./media-voice-service.js";
 import type { MemoryLifecycleService } from "./memory-lifecycle-service.js";
 import type { MutationIdempotencyStore } from "./mutation-idempotency-store.js";
 import type { NpuSidecarService } from "./npu-sidecar-service.js";
-import type { ObsidianVaultService } from "./obsidian-vault-service.js";
+import type { ObsidianTools } from "./obsidian-tools.js";
 import type { OperatorSummaryCache } from "./gateway/operator-summary-cache.js";
 import type { PersonalityCatalogService } from "./channel-personalities.js";
 import type { PromptPackService } from "./prompt-pack-service.js";
@@ -147,7 +147,7 @@ export interface GatewayRouteCompositionPort {
   readonly meshService: MeshService;
   readonly mutationIdempotencyStore: MutationIdempotencyStore;
   readonly npuSidecar: NpuSidecarService;
-  readonly obsidianVaultService: ObsidianVaultService;
+  readonly obsidianTools: Pick<ObsidianTools, "vault">;
   readonly onboardingStateHost: onboardingStateService.OnboardingStateHost;
   readonly operatorSummaryCache: OperatorSummaryCache;
   readonly personalityCatalogService: PersonalityCatalogService;
@@ -322,7 +322,7 @@ export type GatewayRouteCompositionPrivateDependencies = Pick<
   | "improvementService"
   | "autonomyControlService"
   | "mediaVoiceService"
-  | "obsidianVaultService"
+  | "obsidianTools"
   | "onboardingStateHost"
   | "promptPackService"
   | "realtimeEventService"
@@ -371,7 +371,7 @@ export function createGatewayRouteCompositionPort(
     improvementService: privateDependencies.improvementService,
     autonomyControlService: privateDependencies.autonomyControlService,
     mediaVoiceService: privateDependencies.mediaVoiceService,
-    obsidianVaultService: privateDependencies.obsidianVaultService,
+    obsidianTools: privateDependencies.obsidianTools,
     onboardingStateHost: privateDependencies.onboardingStateHost,
     promptPackService: privateDependencies.promptPackService,
     realtimeEventService: privateDependencies.realtimeEventService,

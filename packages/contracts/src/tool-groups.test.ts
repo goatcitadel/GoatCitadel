@@ -33,12 +33,17 @@ describe("tool group map contract", () => {
         seen.set(toolName, group.id);
       }
     }
-    expect(seen.size).toBe(138);
+    expect(seen.size).toBe(141);
   });
 
   it("puts every native Google action in Email and calendar", () => {
     for (const name of ["calendar.respond_event", ...NATIVE_GOOGLE_ACTIONS.map((action) => action.name)])
       expect(toolGroupForTool(name)?.id).toBe("email_and_calendar");
+  });
+
+  it("puts Obsidian notes with your documents", () => {
+    for (const name of ["obsidian.search", "obsidian.read", "obsidian.append"])
+      expect(toolGroupForTool(name)?.id).toBe("documents");
   });
 
   it("keeps mcp.invoke and the session tools in Core", () => {

@@ -9,6 +9,7 @@ import type { VoiceTalkTurnOutcome } from "./voice-talk-loop.js";
 
 type RealtimeVoiceInput = {
   sessionId: string | null;
+  workspaceId?: string;
   isStartCurrent: () => boolean;
   isAuthorityCurrent: () => boolean;
   setState: (state: LiveVoiceUiState) => void;
@@ -69,6 +70,7 @@ export function createRealtimeVoiceOperation(input: RealtimeVoiceInput) {
     try {
       await startBrowserRealtimeVoice({
         sessionId: input.sessionId,
+        workspaceId: input.workspaceId,
         abortIfCanceled,
         setLiveVoiceState: (state) => {
           if (!stopped && input.isAuthorityCurrent()) input.setState(state);

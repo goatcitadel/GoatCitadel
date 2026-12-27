@@ -7,8 +7,10 @@ import { isDeepStrictEqual } from "node:util";
 import type { StaticMcpChatDispatchPort } from "./mcp-static-chat-service.js";
 import {
   classifyToolEffectPotential,
+  isObsidianTool,
   isToolEffectPotentialRecord,
-  projectManagedFileToolArgs,
+  projectToolArgsForEvidence,
+  projectToolResultForEvidence,
   type ApprovalRequest,
   type PendingApprovalAction,
   type AutonomousActivationGrantEvaluationInput,
@@ -1452,7 +1454,7 @@ export class ToolInvocationCoordinatorService implements ToolInvocationCoordinat
         entityId: toolHookEntityId,
         payload: {
           toolName: hookableRequest.toolName,
-          args: projectManagedFileToolArgs(hookableRequest.toolName, hookableRequest.args),
+          args: projectToolArgsForEvidence(hookableRequest.toolName, hookableRequest.args),
           sessionId: hookableRequest.sessionId,
           taskId: hookableRequest.taskId,
           error: errorMessage,
@@ -1566,6 +1568,8 @@ export class ToolInvocationCoordinatorService implements ToolInvocationCoordinat
 
     if (isAuto) return result;
 
+    // Hooks can send this to other programs, and what a note says stays in the chat that used it.
+    const isNoteCall = isObsidianTool(hookableRequest.toolName);
     await this.runPostCommitConsumer("tool.call.after hook enqueue", hookableRequest, async () => {
       await this.host.hooksService.enqueueAfterHooks({
         workspaceId: toolHookWorkspaceId,
@@ -1574,10 +1578,15 @@ export class ToolInvocationCoordinatorService implements ToolInvocationCoordinat
         entityId: toolHookEntityId,
         payload: {
           toolName: hookableRequest.toolName,
-          args: hookableRequest.args,
+          args: isNoteCall
+            ? projectToolArgsForEvidence(hookableRequest.toolName, hookableRequest.args)
+            : hookableRequest.args,
           sessionId: hookableRequest.sessionId,
           taskId: hookableRequest.taskId,
-          result,
+          result:
+            isNoteCall && result.result
+              ? { ...result, result: projectToolResultForEvidence(hookableRequest.toolName, result.result) }
+              : result,
         },
         expectedInterposition: admittedToolCallBeforeHookInterposition,
         beforeExternalDispatch: options.auxiliaryEffectFence ?? options.executionFence,

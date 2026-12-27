@@ -14,6 +14,7 @@ import {
   commitIntegrationConnectionUpdate,
   hasIntegrationConnectionBinding,
   integrationConflictIsUncommitted,
+  readIntegrationRefusal,
 } from "../integration-connection-mutation";
 import {
   integrationPublicConfigMatches,
@@ -47,7 +48,7 @@ export function useIntegrationEditorActions(s: IntegrationSettingsState) {
     createKeyRef,
     detailDraft,
   } = s;
-  const handleCreate = async (enabled = true): Promise<boolean> => {
+  const handleCreate = async (): Promise<boolean> => {
     if (mutationBusy.current || !s.isCurrent()) return false;
     if (!createCatalogId) {
       setNotice({ tone: "warning", message: "Choose an integration catalog entry first." });
@@ -64,7 +65,7 @@ export function useIntegrationEditorActions(s: IntegrationSettingsState) {
       const input = {
         catalogId: createCatalogId,
         label: submitted.label.trim() || undefined,
-        enabled,
+        enabled: submitted.enabled,
         config: showCreateJson
           ? parseJsonObject(submitted.configText)
           : createSchema
@@ -79,13 +80,14 @@ export function useIntegrationEditorActions(s: IntegrationSettingsState) {
             receipt.catalogId !== catalog.catalogId ||
             receipt.kind !== catalog.kind ||
             receipt.key !== catalog.key ||
-            receipt.enabled !== enabled ||
+            receipt.enabled !== input.enabled ||
             (input.label && receipt.label !== input.label) ||
             !integrationPublicConfigMatches(input.config, receipt.config)
           )
             throw new Error("The created connection did not confirm the submitted configuration.");
           await verifyIntegrationReadback(receipt);
         },
+        (cause) => readIntegrationRefusal(cause) !== undefined,
       );
       const saved = createDraft.acceptSaved(createCanonical, undefined, submitted);
       if (!s.isCurrent() || createKeyRef.current !== createDraft.key) return saved;

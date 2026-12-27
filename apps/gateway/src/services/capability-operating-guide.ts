@@ -28,6 +28,16 @@ export const CAPABILITY_GUIDE_SECTIONS: ReadonlyArray<CapabilityGuideSection & {
       "Allowed folders, write policy, formats, and approvals still apply. An artifact is complete only when tool evidence confirms its creation.",
   },
   {
+    id: "notes",
+    title: "Notes in Obsidian",
+    // Not "vault": GoatCitadel's own Vault keeps secrets.
+    terms: ["note", "notes", "obsidian", "journal", "diary"],
+    workflow:
+      "Find notes with `obsidian.search`, read the ones that matter with `obsidian.read`, and name them in the answer. Add text with `obsidian.append` when asked to.",
+    limitations:
+      "These tools need a connected Obsidian vault, which the operator can set up under [Capabilities › Connectors](/capabilities/connectors/advanced?shell=cockpit&addIntegration=productivity.obsidian#integration-connections). The connection says which folders may be used and whether adding is allowed. GoatCitadel reads Markdown notes and adds text at their end; it does not change what they already say, sync them, or run Obsidian plugins.",
+  },
+  {
     id: "code",
     title: "Projects and code",
     terms: ["code", "coding", "script", "run", "debug", "repository", "test"],

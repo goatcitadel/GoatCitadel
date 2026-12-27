@@ -13,6 +13,7 @@ import {
   withBasePromptPolicyScope,
 } from "./base-prompt-policy-scope.js";
 import { GatewayService } from "./gateway-service.js";
+import { ObsidianTools } from "./obsidian-tools.js";
 
 const SCOPE = { sessionId: "session-1", workspaceId: "workspace-1", mode: "chat" } as const;
 const TOOL_NAMES = [
@@ -73,6 +74,13 @@ function createGateway(
       workspaces: { find: counters.findWorkspace },
       permissionProfiles: { resolveContext: counters.resolveContext },
     },
+    obsidianTools: new ObsidianTools(
+      {
+        systemSettings: { get: async () => undefined },
+        integrationConnections: { list: async () => [] },
+      } as never,
+      { scopes: () => ({}) as never, isAllowed: async () => true },
+    ),
   });
   return { gateway, counters, inspectAccess };
 }
@@ -179,6 +187,18 @@ describe("resolveBasePromptCapabilityCatalog policy scope", () => {
       approvalRequiredToolNames: ["shell.exec"],
     });
     expect(pick(catalog)).toEqual(pick(perTool));
+  });
+
+  it("never names a note tool while no vault is connected, not even as one that policy denies", async () => {
+    const { gateway } = createGateway({ ...profile, deny: ["obsidian.append"] });
+    const listCatalog = async () =>
+      ["fs.read", "obsidian.search", "obsidian.append"].map((toolName) => ({ kind: "tool", toolName }));
+    Object.assign(gateway, { workspaceTurnSkills: { listCatalog } });
+    await expect(gateway.resolveBasePromptCapabilityCatalog(SCOPE)).resolves.toMatchObject({
+      toolNames: ["fs.read"],
+      policyDeniedToolNames: [],
+    });
+    await expect(gateway.resolveBasePromptCapabilityCatalog()).resolves.toMatchObject({ toolNames: ["fs.read"] });
   });
 
   it("lists the workspace's own learned skills and marks them as the operator's", async () => {

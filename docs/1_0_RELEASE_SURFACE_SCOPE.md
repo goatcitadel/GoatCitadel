@@ -95,7 +95,7 @@ The Classic route model and release registry own the compatibility table. [Class
 | `/library/artifacts` | `ship` | Reopen artifacts and expose linked run/source/decision provenance. |
 | `/library/prompt-packs` | `ship` | Author, export, benchmark, review prompt packs, and compare models by judging their answers without the models' names. |
 | `/library/curator` | `experimental` | Skill-health proposals only; not release automation. |
-| `/library/citadel` | `ship` | Stage a Citadel with the Mason and review the drafted Blueprint before connecting accounts or opening Gates. |
+| `/library/citadel` | `ship` | Answer the Mason's questions, review the drafted Blueprint, then stage the Citadel. |
 | `/library/citadel-overview` | `ship` | Inspect how the active workspace is governed as a Citadel — Charter, Chambers, and Gatehouse posture. |
 | `/library/citadel-wards` | `ship` | List, add, and test Gatehouse Wards (deny-wins) for the active Citadel. |
 | `/library/citadel-council` | `ship` | Inspect the agents seated in the Citadel by reference to the agents catalog. |

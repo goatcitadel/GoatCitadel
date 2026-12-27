@@ -5,6 +5,8 @@ import {
   type CapabilityConnectorsResponse,
   type CapabilityConnectorItem,
   googleWorkspaceCapabilitiesForTool,
+  isObsidianTool,
+  type ObsidianToolName,
   type CapabilityExplanationItem,
   type CapabilityExplanationCoverage,
   type CapabilityExplanationResponse,
@@ -34,6 +36,8 @@ export interface CapabilityExplanationHost {
   getCodeModeReadiness(): Promise<CodeModeReadiness>;
   getTurnProfile?(turnId: string): Promise<ChatTurnCapabilityProfileRecord | undefined>;
   getSearchBackend?(): Promise<{ backend: "native" | "firecrawl"; fallbackToNative: boolean }>;
+  /** Why Chat can't use a note tool in this workspace now, in words for the operator; undefined when it can. */
+  explainNoteToolBlock?(toolName: ObsidianToolName, workspaceId: string): Promise<string | undefined>;
   now?: () => string;
 }
 
@@ -292,7 +296,7 @@ export class CapabilityExplanationService {
         reason:
           connector.state === "sign_in_expired"
             ? "Sign-in has expired."
-            : connector.state === "needs_sign_in"
+            : connector.state === "needs_sign_in" && connector.reason !== "not_connected"
               ? "Sign-in is required."
               : connector.state === "turned_off"
                 ? "This connection is turned off."
@@ -376,7 +380,18 @@ export class CapabilityExplanationService {
         reason: "This helper runs only inside an approved Code Mode script; it cannot be called directly in Chat.",
         nextStep: "Check governed Code Mode availability for the task.",
       };
-    if (profile && !profile.selection.tools.some((tool) => tool.canonicalName === entry.toolName))
+    let noteBlock: string | undefined;
+    if (isObsidianTool(entry.toolName)) {
+      try {
+        noteBlock = await this.host.explainNoteToolBlock?.(entry.toolName, workspaceId);
+      } catch {
+        issues.push("Couldn't check the Obsidian connection.");
+        return item;
+      }
+    }
+    // A turn never holds a note tool that can't be used, so its frozen selection doesn't say what is missing.
+    const frozenProfile = noteBlock ? undefined : profile;
+    if (frozenProfile && !frozenProfile.selection.tools.some((tool) => tool.canonicalName === entry.toolName))
       return {
         ...item,
         state: "blocked",
@@ -386,7 +401,7 @@ export class CapabilityExplanationService {
       };
     let access: Pick<ToolAccessEvaluateResponse, "allowed" | "requiresApproval" | "reasonCodes">;
     const frozen = profile?.governance?.policyDecisions.find((decision) => decision.toolName === entry.toolName);
-    if (profile && !frozen?.allowed)
+    if (frozenProfile && !frozen?.allowed)
       return {
         ...item,
         state: "blocked",
@@ -432,6 +447,16 @@ export class CapabilityExplanationService {
         nextStep:
           "Ask the operator to review the applicable policy and capability settings. Do not work around the restriction.",
       };
+    if (noteBlock) {
+      item.evidence.push("connectors");
+      return {
+        ...item,
+        state: "setup_needed",
+        reason: noteBlock,
+        nextStep:
+          "The operator can change this in [Capabilities › Connectors](/capabilities/connectors?shell=cockpit).",
+      };
+    }
     if (!profile && TURN_GATED_TOOLS.has(entry.toolName))
       return {
         ...item,
@@ -494,13 +519,13 @@ export class CapabilityExplanationService {
     let search = entry.toolName === "browser.search";
     if (search) {
       try {
-        if (!this.host.getSearchBackend)
+        const backend = await this.host.getSearchBackend?.();
+        if (!backend)
           return {
             ...item,
             reason:
               "Search policy permits a representative call, but the selected backend's prerequisites are unknown. Optional provider keys are not required for every search.",
           };
-        const backend = await this.host.getSearchBackend();
         // Native engines and Firecrawl's native fallback do not require optional search-provider credentials.
         search = backend.backend === "firecrawl" && !backend.fallbackToNative;
       } catch {

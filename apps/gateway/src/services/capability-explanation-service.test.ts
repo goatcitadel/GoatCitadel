@@ -177,6 +177,90 @@ describe("capability explanations", () => {
     },
   );
 
+  it("asks for a sign-in only where one is missing, not for a connection that isn't set up yet", async () => {
+    const reasonFor = async (reason: CapabilityConnectorItem["reason"]) => {
+      const { service, request, connector } = fixture();
+      connector.state = "needs_sign_in";
+      connector.reason = reason;
+      const { capabilities } = await service.explain(request);
+      return capabilities.find((item) => item.kind === "connector")?.reason;
+    };
+    await expect(reasonFor("sign_in_needed")).resolves.toBe("Sign-in is required.");
+    await expect(reasonFor("not_connected")).resolves.toBe("This service needs connection or installation setup.");
+  });
+
+  describe("the note tools", () => {
+    const NO_VAULT = "No Obsidian vault is set up. Add one under Capabilities › Connectors.";
+
+    function noteFixture(explainNoteToolBlock: () => Promise<string | undefined>) {
+      const { host, entries, request } = fixture();
+      entries.push({
+        ...entries[0]!,
+        capabilityId: "tool:obsidian.search",
+        title: "obsidian.search",
+        toolName: "obsidian.search",
+        summary: "Search the notes in the user's Obsidian vault",
+      });
+      request.args = { query: "obsidian.search", limit: 1 };
+      request.turnId = "turn";
+      // A turn is never offered a note tool it can't use, so its frozen selection doesn't name one.
+      host.getTurnProfile.mockResolvedValue({
+        identity: { turnId: "turn", sessionId: "session", workspaceId: "workspace" },
+        selection: { toolAutonomy: "safe_auto", tools: [{ canonicalName: "fs.read" }] },
+        governance: { policyDecisions: [{ toolName: "fs.read", allowed: true }] },
+      } as ChatTurnCapabilityProfileRecord);
+      const explain = vi.fn(explainNoteToolBlock);
+      const service = new CapabilityExplanationService({ ...host, explainNoteToolBlock: explain });
+      const explainNotes = async () => {
+        const result = await service.explain(request);
+        return { ...result.capabilities[0]!, issues: result.issues };
+      };
+      return { host, explain, explainNotes };
+    }
+
+    it("say what is missing and where to set it up", async () => {
+      const { explain, explainNotes } = noteFixture(async () => NO_VAULT);
+      await expect(explainNotes()).resolves.toMatchObject({
+        toolName: "obsidian.search",
+        state: "setup_needed",
+        reason: NO_VAULT,
+        nextStep: expect.stringContaining("(/capabilities/connectors?shell=cockpit)"),
+        issues: [],
+      });
+      expect(explain).toHaveBeenCalledWith("obsidian.search", "workspace");
+    });
+
+    it("leave a policy denial as the answer, whatever is missing", async () => {
+      const { host, explainNotes } = noteFixture(async () => NO_VAULT);
+      host.inspectToolAccess.mockResolvedValue({
+        allowed: false,
+        requiresApproval: false,
+        reasonCodes: ["policy_deny"],
+      });
+      await expect(explainNotes()).resolves.toMatchObject({
+        state: "blocked",
+        reason: expect.stringMatching(/policy/iu),
+      });
+    });
+
+    it("don't claim anything when the connection can't be checked, and are like other tools once it works", async () => {
+      const unknown = noteFixture(async () => {
+        throw new Error("database is locked");
+      });
+      await expect(unknown.explainNotes()).resolves.toMatchObject({
+        state: "unknown",
+        issues: ["Couldn't check the Obsidian connection."],
+      });
+      const working = noteFixture(async () => undefined);
+      await expect(working.explainNotes()).resolves.toMatchObject({
+        state: "blocked",
+        reason: "This tool is outside the current turn's frozen capability selection.",
+      });
+      working.host.getTurnProfile.mockResolvedValue(undefined);
+      await expect(working.explainNotes()).resolves.toMatchObject({ state: "ready" });
+    });
+  });
+
   it("keeps policy denials authoritative even when sign-in is missing", async () => {
     const { service, request, connector, host } = fixture();
     connector.state = "needs_sign_in";

@@ -7,6 +7,7 @@ import {
   resolveIntegrationCatalogRuntimeAvailability,
 } from "./integration-catalog.js";
 import { resolveMailProvider } from "./communications-dashboard-service.js";
+import { readObsidianSettings } from "./obsidian-connection.js";
 
 describe("integration-catalog", () => {
   it("offers an IMAP/SMTP mail setup that sends through SMTP and keeps its password an env reference", () => {
@@ -378,6 +379,24 @@ describe("integration-catalog", () => {
       secretRef: true,
       placeholder: "NOTION_INTEGRATION_TOKEN",
     });
+  });
+
+  it("asks an Obsidian connection for its vault, the folders it may use and whether it may add", () => {
+    expect(requireCatalogEntry("productivity.obsidian")).toMatchObject({
+      description: "Search, read and add to the notes in your Obsidian vault from Chat.",
+      maturity: "beta",
+      authMethods: ["local"],
+      capabilities: ["vault"],
+    });
+    const fields = getIntegrationFormSchema("productivity.obsidian")?.fields ?? [];
+    // The label and the on switch are the page's own fields.
+    expect(fields.map(({ key, type, required }) => [key, type, required ?? false])).toEqual([
+      ["vaultPath", "text", true],
+      ["allowedFolders", "textarea", false],
+      ["allowAdding", "boolean", false],
+    ]);
+    const untouched = Object.fromEntries(fields.map(({ key, defaultValue }) => [key, defaultValue]));
+    expect(readObsidianSettings(untouched)).toEqual({ vaultPath: "", folders: [], mayAdd: true });
   });
 
   it("advertises GitHub issue and pull request reads plus two governed writes behind a token form", () => {

@@ -1,15 +1,16 @@
 import { hasExternalResearchIntent, hasPublicAmazonLookupIntent, hasResearchListIntent } from "./live-data-detect.js";
+import { hasNotesIntent, namesNotesPlace, refersToOwnNotes } from "./notes-intent-detect.js";
 
 /*
  * The runner may search the web before the model's first step. Those searches leave the machine without anyone
- * choosing the words, so they must not carry what the operator asked about their own email, calendar, memory, files
- * or repository. These checks only withhold that automatic search: the model keeps its web tools and can still
+ * choosing the words, so they must not carry what the operator asked about their own email, calendar, notes, memory,
+ * files or repository. These checks only withhold that automatic search: the model keeps its web tools and can still
  * search on its own.
  */
 
 /** "my unread email", "our shared reports folder": something of the operator's, at most three words after the owner. */
 const OWNED_DATA_REGEX =
-  /\b(?:my|our)\s+(?:[\w'-]+\s+){0,3}(?:e-?mails?|gmail|mail|inbox(?:es)?|mailbox(?:es)?|messages?|chats?|calendars?|schedules?|agendas?|meetings?|appointments?|events?|tasks?|to-?dos?|to-?do\s+list|reminders?|contacts?|notes?|memor(?:y|ies)|goals?|files?|folders?|director(?:y|ies)|documents?|docs?|drive|downloads?|desktop|projects?|workspaces?|repos?|repositor(?:y|ies)|codebase|branch(?:es)?|commits?|pull\s+requests?|prs?|accounts?|invoices?|receipts?|orders?)\b/i;
+  /\b(?:my|our)\s+(?:[\w'-]+\s+){0,3}(?:e-?mails?|gmail|mail|inbox(?:es)?|mailbox(?:es)?|messages?|chats?|calendars?|schedules?|agendas?|meetings?|appointments?|events?|tasks?|to-?dos?|to-?do\s+list|reminders?|contacts?|notes?|memor(?:y|ies)|goals?|files?|folders?|director(?:y|ies)|documents?|docs?|drive|downloads?|desktop|projects?|workspaces?|repos?|repositor(?:y|ies)|codebase|branch(?:es)?|commits?|pull\s+requests?|prs?|accounts?|invoices?|receipts?|orders?|journals?|diar(?:y|ies)|vaults?)\b/i;
 
 /** Wording that points at the operator's own data without "my". */
 const UNOWNED_PRIVATE_DATA_REGEXES: readonly RegExp[] = [
@@ -35,6 +36,12 @@ const UNOWNED_PRIVATE_DATA_REGEXES: readonly RegExp[] = [
 const PASTED_TEXT_REGEX =
   /\b(?:this|these|the\s+following|the\s+attached|attached)\s+(?:e-?mails?|messages?|threads?|notes?|documents?|files?|transcripts?|letters?)\b/i;
 
+/** 'Add "check the weather" to my note': words in quotes to write down, not to look up. They are private too. */
+const QUOTED_NOTE_TEXT_REGEX =
+  /\b((?:add|append|jot|log|note|paste|put|save|write)\s+(?:down\s+)?(?:the\s+\w+\s+)?)(?:"[^"]*"|\u201c[^\u201c\u201d]*\u201d|['\u2018](?:[^'\n]|'(?=\w)){0,500}'(?!\w))/gi;
+/** The colon or dash after "Add to my note". What follows is the note's text, however public its words look. */
+const NOTE_TEXT_START_REGEX = /:(?=\s)|(?<=\S)[^\S\n\r]+[-\u2013\u2014](?=\s)/g;
+
 /** "Remind me to call Dana", "draft a reply to Bob"; not "email me the news" or "remind me what Python is". */
 const PERSONAL_ACTION_REGEX =
   /\bremind\s+me\s+(?:to|about|that|at|on|in|today|tonight|tomorrow|later)\b|\b(?:draft|write|send|compose)\s+(?:(?:a|an|the|my)\s+)?(?:[\w'-]+\s+){0,2}(?:reply|response|message|note|e-?mail|text)\s+(?:back\s+)?to\b|^(?:please\s+|also\s+)?(?:reply|respond)\s+to\b/i;
@@ -56,6 +63,7 @@ const EXPLICIT_WEB_SUBJECT_REGEX =
   /\b(?:search|look|browse)\s+(?:online|(?:on\s+)?(?:the\s+)?(?:web|internet))\s+(?:for|about|on)\s+\w{2,}/i;
 
 const SENTENCE_BOUNDARY_REGEX = /(?<=[.!?])\s+/;
+const REQUEST_BOUNDARY_REGEX = /(?<=[.!?])\s+|\bthen\s+/i;
 const LIST_MARKER_REGEX = /^(?:[-*+•]|\d{1,3}[.)])\s+/;
 /** A plain line that starts a request of its own, so it ends a private list written above it. */
 const NEW_REQUEST_REGEX =
@@ -95,7 +103,8 @@ function isPrivateClause(clause: string): boolean {
     OWNED_DATA_REGEX.test(clause) ||
     PASTED_TEXT_REGEX.test(clause) ||
     PERSONAL_ACTION_REGEX.test(clause) ||
-    UNOWNED_PRIVATE_DATA_REGEXES.some((regex) => regex.test(clause))
+    UNOWNED_PRIVATE_DATA_REGEXES.some((regex) => regex.test(clause)) ||
+    (refersToOwnNotes(clause) && !EXPLICIT_WEB_SUBJECT_REGEX.test(clause))
   ) {
     return true;
   }
@@ -116,8 +125,8 @@ interface RequestLine {
 }
 
 function splitRequest(content: string): RequestLine[] {
-  return content
-    .replace(/\u2019/g, "'")
+  const typed = content.replace(/\u2019/g, "'");
+  return (hasNotesIntent(typed) ? typed.replace(QUOTED_NOTE_TEXT_REGEX, "$1") : typed)
     .replace(/[^\S\n\r]+/g, " ")
     .split(/[\n\r]+/)
     .map((line) => line.trim())
@@ -134,14 +143,34 @@ function splitRequest(content: string): RequestLine[] {
     });
 }
 
+function lastSentence(text: string): string {
+  return text
+    .split(/[\n\r]+/)
+    .at(-1)!
+    .split(SENTENCE_BOUNDARY_REGEX)
+    .at(-1)!;
+}
+
+/** The request up to "Add to my note:". */
+function upToNoteText(content: string): string {
+  const text = content.replace(/\u2019/g, "'");
+  let start = 0;
+  for (const { index } of text.matchAll(NOTE_TEXT_START_REGEX)) {
+    if (refersToOwnNotes(lastSentence(text.slice(start, index)))) return text.slice(0, index);
+    start = index + 1;
+  }
+  return text;
+}
+
 /** Whether the line below belongs to this one: "Check my inbox for messages about:" and then a list. */
 function opensPrivateList(line: RequestLine, next: RequestLine | undefined): boolean {
   const lastClause = line.sentences.at(-1)?.at(-1);
-  if (!next || !lastClause || !isPrivateClause(lastClause)) {
+  const aboutOwnNotes = refersToOwnNotes(lastSentence(line.text));
+  if (!next || !lastClause || !(aboutOwnNotes || isPrivateClause(lastClause))) {
     return false;
   }
   const unfinished = !line.listItem && next.listItem && !/[.!?]$/.test(line.text);
-  return line.text.endsWith(":") || (unfinished && PRIVATE_SOURCE_FILTER_REGEX.test(lastClause));
+  return line.text.endsWith(":") || (unfinished && (aboutOwnNotes || PRIVATE_SOURCE_FILTER_REGEX.test(lastClause)));
 }
 
 /** The public clauses of one sentence. "The latest Node.js and Python versions" is public only when read together. */
@@ -170,13 +199,20 @@ function selectPublicClauses(clauses: string[]): string[] {
 }
 
 /**
- * Whether any part of the request is about the operator's own email, calendar, memory, files or repository, or
+ * Whether any part of the request is about the operator's own email, calendar, notes, memory, files or repository, or
  * carries inbound trigger data.
  */
 export function hasPrivateDataReference(content: string): boolean {
   return (
     TRIGGER_DATA_REGEX.test(content) ||
-    splitRequest(content).some((line) => line.sentences.flat().some(isPrivateClause))
+    splitRequest(content).some(
+      ({ text, sentences }) =>
+        sentences.flat().some(isPrivateClause) ||
+        // A list can stand between "add" and "to Obsidian", so that place is looked for in the whole request.
+        text
+          .split(REQUEST_BOUNDARY_REGEX)
+          .some((request) => namesNotesPlace(request) && !EXPLICIT_WEB_SUBJECT_REGEX.test(request)),
+    )
   );
 }
 
@@ -191,7 +227,7 @@ export function resolveAutomaticSearchText(content: string): string | undefined 
     return ownerText.trim() ? ownerText : undefined;
   }
   const publicClauses: string[] = [];
-  const lines = splitRequest(ownerText);
+  const lines = splitRequest(upToNoteText(ownerText));
   let insidePrivateList = false;
   for (const [index, line] of lines.entries()) {
     insidePrivateList &&= line.listItem || !NEW_REQUEST_REGEX.test(line.text);

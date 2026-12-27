@@ -106,6 +106,17 @@ export class CapabilityScopeResolver {
     );
   }
 
+  /** Integrations only, for the same reason: a fault reading skills or MCP servers never hides a connection. */
+  public async resolveIntegrations(citadelId: string, workspaceId: string): Promise<EffectiveCapabilitySet> {
+    return await this.resolveWith(
+      citadelId,
+      workspaceId,
+      { disabled: ALL_CAPABILITIES.integrations, fault: NO_CAPABILITIES.integrations },
+      async () => await this.deps.listAllIntegrationIds(),
+      (connectionIds, citadel, workspace) => this.forType("integration", connectionIds, citadel, workspace),
+    );
+  }
+
   /** Reads both scopes' assignments with the registry ids. The kill switch yields `disabled`; any fault yields
    *  `fault` (fail closed). */
   private async resolveWith<Ids, Result>(
@@ -123,9 +134,10 @@ export class CapabilityScopeResolver {
       if ((this.deps.isDisabled ?? readKillSwitch)()) {
         return outcomes.disabled;
       }
+      const { listAssignmentsForScope } = this.deps;
       const [citadel, workspace, ids] = await Promise.all([
-        this.deps.listAssignmentsForScope("citadel", citadelId || DEFAULT_CITADEL_ID),
-        this.deps.listAssignmentsForScope("workspace", workspaceId),
+        listAssignmentsForScope("citadel", citadelId || DEFAULT_CITADEL_ID),
+        listAssignmentsForScope("workspace", workspaceId),
         listIds(),
       ]);
       return project(ids, citadel, workspace);

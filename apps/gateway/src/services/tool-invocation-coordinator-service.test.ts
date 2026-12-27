@@ -828,6 +828,54 @@ describe("ToolInvocationCoordinatorService", () => {
     );
   });
 
+  it("tells hooks which note a call used, not what the note or the added text says", async () => {
+    const enqueueAfterHooks = vi.fn();
+    const invoke = vi.fn(
+      async (): Promise<ToolInvokeResult> => ({
+        outcome: "executed",
+        policyReason: "allowed",
+        auditEventId: "audit-note",
+        result: { note: "Garden.md", text: "The beans go in on Monday.", truncated: false },
+      }),
+    );
+    const coordinator = new ToolInvocationCoordinatorService(
+      createHost({
+        hooksService: { runInlineHooks: vi.fn(async () => ({ runs: [] })), enqueueAfterHooks },
+        policyEngine: {
+          invoke,
+          evaluateAccess: vi.fn(() => ({ allowed: true, requiresApproval: false, reasonCodes: [] })),
+        },
+      }),
+    );
+    const payloadFor = (trigger: string) =>
+      enqueueAfterHooks.mock.calls.map(([input]) => input).find((input) => input.trigger === trigger)?.payload;
+
+    const read = createToolRequest({ toolName: "obsidian.read", args: { note: "Garden.md" } });
+    const result = await coordinator.invokeTool(read);
+    expect(result.result).toMatchObject({ text: "The beans go in on Monday." });
+    expect(payloadFor("tool.call.after")).toMatchObject({
+      args: { note: "Garden.md" },
+      result: { outcome: "executed", result: { note: "Garden.md", truncated: false } },
+    });
+
+    invoke.mockRejectedValueOnce(new Error("boom"));
+    const add = createToolRequest({
+      toolName: "obsidian.append",
+      args: { note: "Garden.md", text: "Water the beans." },
+    });
+    await expect(coordinator.invokeTool(add)).rejects.toThrow("boom");
+    expect(payloadFor("tool.call.error")).toMatchObject({ args: { note: "Garden.md" } });
+    expect(JSON.stringify(enqueueAfterHooks.mock.calls)).not.toMatch(/beans/iu);
+
+    enqueueAfterHooks.mockClear();
+    const other = createToolRequest({ toolName: "project.files.write", args: { path: "a.md", content: "All of it" } });
+    await coordinator.invokeTool(other);
+    expect(payloadFor("tool.call.after")).toMatchObject({
+      args: other.args,
+      result: { result: { text: "The beans go in on Monday." } },
+    });
+  });
+
   it("returns committed tool truth when post-commit projections and hooks fail", async () => {
     const policyInvoke = vi.fn(
       async (): Promise<ToolInvokeResult> => ({

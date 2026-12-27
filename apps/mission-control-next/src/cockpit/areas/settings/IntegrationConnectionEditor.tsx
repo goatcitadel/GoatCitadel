@@ -1,13 +1,27 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { MAX_CONNECTION_LABEL_CHARS } from "../../../features/native-routes/settings/integration-connection-mutation";
 import type { IntegrationSettingsOwner } from "../../../features/native-routes/settings/sections/use-integration-settings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { IntegrationFormFields, integrationInputClass } from "./IntegrationFormFields";
 import { COMPANION_DEVICE_NOTE, integrationOptionLabel, needsCompanionDevice } from "./integration-catalog-order";
 
+/** What happened last. An open form shows its own errors, beside the buttons that were pressed. */
+export function IntegrationNotice({ owner: s, inForm = false }: { owner: IntegrationSettingsOwner; inForm?: boolean }) {
+  const belongsInForm = s.notice?.tone === "error" && (s.panel === "create" || s.panel === "edit");
+  if (!s.notice || belongsInForm !== inForm) return null;
+  return (
+    <p
+      role={inForm ? "alert" : "status"}
+      className={`break-words text-sm ${inForm ? "text-status-failed" : "text-fg-secondary"}`}
+    >
+      {s.notice.message}
+    </p>
+  );
+}
+
 export function IntegrationConnectionEditor({ owner: s }: { owner: IntegrationSettingsOwner }) {
   const creating = s.panel === "create";
-  const [enabled, setEnabled] = useState(false);
   const [review, setReview] = useState<string | null>(null);
   const signature = JSON.stringify([
     s.activeWorkspaceId,
@@ -18,7 +32,6 @@ export function IntegrationConnectionEditor({ owner: s }: { owner: IntegrationSe
     s.detailDraft.value,
     s.showCreateJson,
     s.showDetailJson,
-    enabled,
   ]);
   const blocked =
     s.saving ||
@@ -26,6 +39,13 @@ export function IntegrationConnectionEditor({ owner: s }: { owner: IntegrationSe
       ? s.createMutation.locked || !s.createCatalogId
       : s.connectionMutation.locked || s.detailDraft.hasRemoteChanges || s.review.required || !s.selectedConnection);
   const json = creating ? s.showCreateJson : s.showDetailJson;
+  const reviewButton = useRef<HTMLButtonElement>(null);
+  const wasSaving = useRef(false);
+  useEffect(() => {
+    // Saving switches this button off, so the review dialog can't hand focus back to it when it closes.
+    if (wasSaving.current && !s.saving && document.activeElement === document.body) reviewButton.current?.focus();
+    wasSaving.current = s.saving;
+  }, [s.saving]);
   return (
     <section
       aria-label={creating ? "New integration connection" : "Edit integration connection"}
@@ -76,6 +96,7 @@ export function IntegrationConnectionEditor({ owner: s }: { owner: IntegrationSe
         Connection label
         <input
           className={integrationInputClass}
+          maxLength={MAX_CONNECTION_LABEL_CHARS}
           value={creating ? s.createLabel : s.detailForm.label}
           disabled={s.saving}
           onChange={(e) =>
@@ -89,10 +110,10 @@ export function IntegrationConnectionEditor({ owner: s }: { owner: IntegrationSe
         <input
           type="checkbox"
           disabled={s.saving}
-          checked={creating ? enabled : s.detailForm.enabled}
+          checked={creating ? s.createEnabled : s.detailForm.enabled}
           onChange={(e) =>
             creating
-              ? setEnabled(e.target.checked)
+              ? s.setCreateEnabled(e.target.checked)
               : s.setDetailForm((current) => ({ ...current, enabled: e.target.checked }))
           }
         />
@@ -144,11 +165,12 @@ export function IntegrationConnectionEditor({ owner: s }: { owner: IntegrationSe
         Configuration belongs to this GoatCitadel installation. Redacted saved credentials are preserved by GoatCitadel;
         they are never shown in the review.
       </p>
+      <IntegrationNotice owner={s} inForm />
       <div className="flex flex-wrap gap-2">
         <Button disabled={s.saving} onClick={creating ? s.toggleCreateJson : s.toggleDetailJson}>
           {json ? "Use guided fields" : "Inspect public configuration"}
         </Button>
-        <Button variant="primary" disabled={Boolean(blocked)} onClick={() => setReview(signature)}>
+        <Button ref={reviewButton} variant="primary" disabled={Boolean(blocked)} onClick={() => setReview(signature)}>
           {creating ? "Review new connection" : "Review connection changes"}
         </Button>
         <Button onClick={s.closePanel}>Close editor</Button>
@@ -163,7 +185,7 @@ export function IntegrationConnectionEditor({ owner: s }: { owner: IntegrationSe
       >
         <p className="break-words text-sm">
           {creating ? s.createLabel || s.selectedCatalog?.label : s.detailForm.label} ·{" "}
-          {creating ? (enabled ? "Enabled" : "Disabled") : s.detailForm.enabled ? "Enabled" : "Disabled"}
+          {(creating ? s.createEnabled : s.detailForm.enabled) ? "Enabled" : "Disabled"}
         </p>
         <p className="mt-2 break-all text-xs text-fg-muted">
           {creating
@@ -177,7 +199,7 @@ export function IntegrationConnectionEditor({ owner: s }: { owner: IntegrationSe
             disabled={Boolean(blocked) || review !== signature}
             onClick={() => {
               setReview(null);
-              void (creating ? s.handleCreate(enabled) : s.handleSave());
+              void (creating ? s.handleCreate() : s.handleSave());
             }}
           >
             Apply reviewed connection

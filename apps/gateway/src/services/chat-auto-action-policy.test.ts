@@ -79,6 +79,11 @@ describe("Chat Auto action classification", () => {
     expect(classifyChatAutoAction(action("fs.patch"))).toBe("edit");
     expect(classifyChatAutoAction(action("channel.send"))).toBe("review");
   });
+
+  it.each(["obsidian.search", "obsidian.read", "obsidian.append"])(
+    "asks before %s, because notes are outside the project",
+    (toolName) => expect(classifyChatAutoAction(action(toolName))).toBe("review"),
+  );
 });
 
 const sessionId = "auto-test-session";

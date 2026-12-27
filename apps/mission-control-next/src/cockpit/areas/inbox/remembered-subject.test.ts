@@ -4,6 +4,8 @@ import { rememberedGrantSubject, rememberedSubject } from "./remembered-subject"
 it.each([
   ["memory.read", {}, "Memory reads"],
   ["docs.search", {}, "Document searches"],
+  ["obsidian.search", {}, "Obsidian note searches"],
+  ["obsidian.read", {}, "Obsidian note reads"],
   ["fs.read", {}, "File reads in trusted folders"],
   ["browser.navigate", { hosts: ["a.example"] }, "Opening pages on a.example"],
   ["browser.extract", { hosts: ["a.example"] }, "Reading pages on a.example"],

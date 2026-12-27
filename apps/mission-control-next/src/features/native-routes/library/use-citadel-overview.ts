@@ -162,13 +162,32 @@ export function useCitadelOverview(citadelId: string, navigationKey = "") {
     };
   }, [installation]);
 
+  const isCurrentRead = (read: number) =>
+    live.current.mounted &&
+    live.current.key === key &&
+    live.current.read === read &&
+    getGatewayApiBaseUrl() === installation;
+  /** Reads the Gatehouse summary beside the structure on screen. A later reload() replaces its answer. */
+  async function readGatehouse() {
+    const read = live.current.read;
+    const isCurrent = () => isCurrentRead(read);
+    try {
+      const gatehouse = await getCitadelGatehouse(citadelId);
+      if (!isCurrent()) return;
+      if (gatehouse?.citadelId !== citadelId) throw new Error("The Gatehouse owner returned a different Citadel.");
+      setState((value) => ({ ...value, gatehouse }));
+    } catch (error) {
+      if (!isCurrent()) return;
+      setState((value) => ({ ...value, gatehouse: null }));
+      setNotice({
+        tone: "warning",
+        message: `Charter loaded. Gatehouse summary unavailable: ${getErrorMessage(error)}`,
+      });
+    }
+  }
   async function reload() {
     const read = ++live.current.read;
-    const isCurrent = () =>
-      live.current.mounted &&
-      live.current.key === key &&
-      live.current.read === read &&
-      getGatewayApiBaseUrl() === installation;
+    const isCurrent = () => isCurrentRead(read);
     setState((value) =>
       value.key === key
         ? { ...value, loading: true, error: null }
@@ -180,19 +199,7 @@ export function useCitadelOverview(citadelId: string, navigationKey = "") {
       if (!hasOverviewStructure(snapshot, citadelId))
         throw new Error("The structure owner returned a different or unavailable Citadel.");
       setState({ key, loading: false, error: null, snapshot, gatehouse: null });
-      if (!snapshot.charter) return;
-      try {
-        const gatehouse = await getCitadelGatehouse(citadelId);
-        if (!isCurrent()) return;
-        if (gatehouse?.citadelId !== citadelId) throw new Error("The Gatehouse owner returned a different Citadel.");
-        setState((value) => ({ ...value, gatehouse }));
-      } catch (error) {
-        if (isCurrent())
-          setNotice({
-            tone: "warning",
-            message: `Charter loaded. Gatehouse summary unavailable: ${getErrorMessage(error)}`,
-          });
-      }
+      if (snapshot.charter) await readGatehouse();
     } catch (error) {
       if (isCurrent())
         setState({ key, loading: false, error: getErrorMessage(error), snapshot: null, gatehouse: null });
@@ -403,6 +410,7 @@ export function useCitadelOverview(citadelId: string, navigationKey = "") {
     confirm,
     changePurpose,
     reload,
+    refreshGatehouse: () => void withFreshReads(readGatehouse),
     lifecycle,
     lifecycleTarget,
     lifecycleLocked,

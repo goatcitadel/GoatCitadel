@@ -118,6 +118,39 @@ it("keeps the integration lock when the read fails, with fixed copy", async () =
   expect(attempt.message).not.toContain("gateway-internal-detail");
 });
 
+const refusal = {
+  status: 400,
+  method: "PATCH",
+  path: "/api/v1/integrations/connections/connection-1",
+  body: { code: "FIELD_INVALID", error: "GoatCitadel can't find that folder." },
+};
+it("says why the Gateway refused a connection, and lets it be corrected and saved again", async () => {
+  api.updateIntegrationConnection.mockRejectedValue(refusal);
+  const result = await commitIntegrationConnectionUpdate({
+    reviewed,
+    input: { expectedRevision: reviewed.revision, enabled: true },
+    isCurrent: () => true,
+  });
+  expect(result).toEqual({ status: "cancelled", message: "GoatCitadel can't find that folder." });
+  expect(readIntegrationAttempt("connection-1").phase).toBe("idle");
+});
+
+it.each([
+  ["the read after the save", { ...refusal, method: "GET" }],
+  ["another connection", { ...refusal, path: "/api/v1/integrations/connections/connection-2" }],
+  ["a change that was stored", { ...refusal, body: { ...refusal.body, mutationCommitted: true } }],
+  ["something other than what was typed", { ...refusal, body: { error: "Bad request" } }],
+])("keeps the integration lock when a 400 is about %s", async (_name, error) => {
+  api.updateIntegrationConnection.mockRejectedValue(error);
+  const result = await commitIntegrationConnectionUpdate({
+    reviewed,
+    input: { expectedRevision: reviewed.revision, enabled: true },
+    isCurrent: () => true,
+  });
+  expect(result.status).toBe("uncertain");
+  expect(readIntegrationAttempt("connection-1").phase).toBe("uncertain");
+});
+
 it("offers no check for a lost write it could not identify", async () => {
   api.updateIntegrationConnection.mockRejectedValue(new Error("response lost"));
   await commitIntegrationConnectionUpdate({

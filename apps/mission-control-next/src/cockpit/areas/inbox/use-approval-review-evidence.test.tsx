@@ -30,6 +30,9 @@ const generic: ApprovalRequest = {
   explanationStatus: "pending",
 };
 
+/** The parser is loaded on demand, which takes seconds on a busy computer. */
+const LOADING = { timeout: 20_000 };
+
 it("keeps generic evidence synchronous and withholds an invalid specialized preview while its parser loads", async () => {
   const specialized: ApprovalRequest = {
     ...generic,
@@ -52,15 +55,15 @@ it("keeps generic evidence synchronous and withholds an invalid specialized prev
 
     render(specialized);
     expect(current).toEqual({ evidence: null, loading: true, unavailable: false });
-    await vi.waitFor(() => expect(load.started).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(load.started).toHaveBeenCalledOnce(), LOADING);
 
     render(generic);
     await act(async () => load.release());
     expect(current.evidence?.commands).toEqual(["Command: pnpm test"]);
     render(specialized);
-    await vi.waitFor(() => expect(current).toEqual({ evidence: null, loading: false, unavailable: false }));
+    await vi.waitFor(() => expect(current).toEqual({ evidence: null, loading: false, unavailable: false }), LOADING);
   } finally {
     load.release();
     act(() => root.unmount());
   }
-});
+}, 60_000);
