@@ -11,7 +11,12 @@ describe("feature switches", () => {
     expect(FEATURE_SWITCHES.map((entry) => entry.flag)).toEqual(
       SHIPPED_FEATURE_FLAGS.filter((flag) => SHIPPED_FEATURE_CONTROLS[flag].switchable),
     );
-    expect(FEATURE_SWITCHES).toHaveLength(57);
+    expect(FEATURE_SWITCHES).toHaveLength(58);
+    const check = FEATURE_SWITCHES.find((entry) => entry.label === "Check finished work");
+    expect(check?.description).toContain("one more model call per checked reply");
+    expect(featureSwitchHref("chatFinishedWorkCheckV1Enabled")).toBe(
+      "/settings/advanced#feature-switch-check-finished-work",
+    );
     expect(isFeatureSwitchFlag("replayOverridesV1Enabled")).toBe(false);
     const establishedLabels = [
       "Memory administration",

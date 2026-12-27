@@ -23,6 +23,7 @@ import {
   buildToolEffectEvidence,
   isDurableRunTerminal,
   NotFoundError,
+  redactSecretText,
   redactStructuredSecrets,
   TOOL_EFFECT_CLASSIFICATION_VERSION,
 } from "@goatcitadel/contracts";
@@ -38,6 +39,7 @@ import type {
   TranscriptEvent,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import { joinUnfinishedAnswer } from "./chat-finished-work-rounds.js";
 import { buildChatTurnRealtimeOptions } from "./chat-turn-realtime.js";
 
 export const INTERRUPTED_BY_RESTART_MESSAGE =
@@ -258,8 +260,8 @@ async function reconcileActiveInterruptedTrace(
         options.failure
           ? "chat.turn.output_preserved_after_execution_failure"
           : recoveredSource.final
-          ? "chat.turn.final_source_restored_after_restart"
-          : "chat.turn.partial_prefix_preserved_after_restart",
+            ? "chat.turn.final_source_restored_after_restart"
+            : "chat.turn.partial_prefix_preserved_after_restart",
         {
           previousStatus: trace.status,
           assistantMessageId: recoveredSource.messageId,
@@ -288,9 +290,15 @@ async function reconcileActiveInterruptedTrace(
       finishedAt: now,
     });
     result.interruptedTurnIds.push(trace.turnId);
-    await announceInterruptedTurn(deps, trace.sessionId, trace.turnId, options.failure ? "chat.turn.execution_failed" : "chat.turn.interrupted_by_restart", {
-      previousStatus: trace.status,
-    });
+    await announceInterruptedTurn(
+      deps,
+      trace.sessionId,
+      trace.turnId,
+      options.failure ? "chat.turn.execution_failed" : "chat.turn.interrupted_by_restart",
+      {
+        previousStatus: trace.status,
+      },
+    );
   } catch (error) {
     recordInterruptionRecoveryFailure(deps, trace, error, "interrupted trace fallback");
   }
@@ -458,6 +466,7 @@ async function resolveRecoveredAssistantSource(
   let prefixTruncated = false;
   let sourceIncomplete = false;
   let latestDeltaTimestamp: string | undefined;
+  const { earlier, things } = trace.routing.finishedWork ?? {};
   let afterSequence = 0;
   let expectedSequence: number | undefined;
   while (true) {
@@ -477,6 +486,15 @@ async function resolveRecoveredAssistantSource(
       const type = typeof payload.type === "string" ? payload.type : event.chunkType;
       if (type === "message_start" && typeof payload.messageId === "string") {
         messageId = payload.messageId;
+        // The shown text starts again here.
+        completedPrefix = "";
+        prefixTruncated = false;
+        continue;
+      }
+      if (earlier && type === "trace_update" && isWorkCompared(payload)) {
+        // The record holds the answer up to here, and newer text streams below it.
+        completedPrefix = "";
+        prefixTruncated = false;
         continue;
       }
       if (type === "delta" && typeof payload.delta === "string" && payload.delta.length > 0) {
@@ -518,6 +536,12 @@ async function resolveRecoveredAssistantSource(
     const appended = appendRecoveredPrefix(completedPrefix, snapshot.tail);
     completedPrefix = appended.content;
     prefixTruncated = appended.truncated;
+  }
+  if (earlier) {
+    const answer = joinUnfinishedAnswer(redactSecretText(earlier.answer).value, completedPrefix.trimStart(), things);
+    const joined = appendRecoveredPrefix("", answer);
+    completedPrefix = joined.content;
+    prefixTruncated ||= joined.truncated;
   }
 
   if (messageId && finalContent?.trim()) {
@@ -623,7 +647,10 @@ async function persistRecoveredAssistantSource(
     await storage.chatTurnTraces.patch(trace.turnId, {
       assistantMessageId: source.messageId,
       status: source.final ? "completed" : interruptedStatus,
-      failure: source.final || interruptedStatus === "cancelled" ? undefined : failure ?? buildInterruptedByRestartFailure(true),
+      failure:
+        source.final || interruptedStatus === "cancelled"
+          ? undefined
+          : (failure ?? buildInterruptedByRestartFailure(true)),
       completion: {
         status: source.final ? "complete" : "interrupted",
         repaired: source.final ? Boolean(source.repaired) : false,
@@ -659,6 +686,12 @@ function boundRecoveredContent(value: string): string {
     throw new Error("Recovered assistant prefix exceeded its UTF-8 byte cap.");
   }
   return bounded;
+}
+
+/** "Check finished work" saves the shown answer in the trace before it tells this. */
+function isWorkCompared(payload: Record<string, unknown>): boolean {
+  const trace = payload.trace as Partial<ChatTurnTraceRecord> | undefined;
+  return trace?.routing?.finishedWork?.phase === "checking";
 }
 
 function appendRecoveredPrefix(current: string, delta: string): { content: string; truncated: boolean } {

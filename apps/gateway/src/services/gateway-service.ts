@@ -2144,6 +2144,7 @@ export class GatewayService {
       safeWriteFallbackDir: path.resolve(config.rootDir, config.assistant.workspaceDir, "goatcitadel_out"),
       workspaceFileRootDir: path.resolve(config.rootDir, config.assistant.workspaceDir),
       chatThinkingStreamV1Enabled: async () => await this.isFeatureEnabled("chatThinkingStreamV1Enabled"),
+      chatFinishedWorkCheckV1Enabled: async () => await this.isFeatureEnabled("chatFinishedWorkCheckV1Enabled"),
       attachedContextToolsV1Enabled: async () => await this.isFeatureEnabled("attachedContextToolsV1Enabled"),
       boundedToolExposureV1Enabled: async () => await this.isFeatureEnabled("boundedToolExposureV1Enabled"),
       getCodeModeReadiness: async () => await this.capabilitySystemService.getCodeModeReadiness(),

@@ -1872,6 +1872,42 @@ export interface ChatToolLoopGuardEventRecord {
   createdAt: string;
 }
 
+/**
+ * A finished reply compared with the request and with what the tools returned ("Check finished work").
+ * It says what recorded results show. It does not prove that the work is correct, and it never changes the status of
+ * the reply: something that is not done or not confirmed is said only here.
+ */
+export interface ChatFinishedWorkRecord {
+  phase: "checking" | "continuing" | "finished";
+  /**
+   * `unavailable`: the model's comparison failed or could not be read, or the person asked for more after it. Only the
+   * server's own findings are listed then.
+   */
+  comparison?: "made" | "unavailable";
+  things: ChatFinishedWorkThingRecord[];
+  /**
+   * The complete answer so far, as it was shown, which nothing later may lose, and how many results there were when it
+   * was given. Once the reply is `finished` it is the final text, and it is here only until the message with it is saved.
+   */
+  earlier?: { answer: string; comparedResults: number };
+}
+
+export interface ChatFinishedWorkThingRecord {
+  text: string;
+  /**
+   * `in_reply`: the reply's own text is what was asked for. `not_done`: a recorded result shows that it failed or was
+   * stopped. `waiting`: the reply asks the person something first.
+   */
+  state: "shown" | "in_reply" | "unconfirmed" | "not_done" | "waiting";
+  /** The recorded results that show this state. */
+  toolRunIds: string[];
+  reason?: string;
+  /** The person's own words ask for it, and another try is possible and safe: the reply or Continue can go on with it. */
+  open?: boolean;
+  /** A statement of the reply that no result supports, not something that was asked for. */
+  claim?: boolean;
+}
+
 export interface ChatTurnTraceRecord {
   turnId: string;
   sessionId: string;
@@ -1920,6 +1956,8 @@ export interface ChatTurnTraceRecord {
         actorId: string;
         closedAt: string;
       };
+      /** A restart cut the reply off after its tools, so its answer was written from their recorded results. */
+      answersFromResults?: { claimedAt: string };
     };
     executionProfile?: ChatTurnExecutionProfile;
     codingRun?: {
@@ -1935,6 +1973,8 @@ export interface ChatTurnTraceRecord {
       latestFailure?: string;
       unmetCriteria?: string[];
     };
+    /** Absent on replies that were not compared, such as every reply from before the feature. */
+    finishedWork?: ChatFinishedWorkRecord;
     promptContextBudget?: ChatPromptContextBudgetReceipt;
     routedContext?: import("./routed-context.js").ChatRoutedContextBindingReceipt;
     usedVisionFallback?: boolean;

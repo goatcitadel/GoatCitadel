@@ -2505,6 +2505,11 @@ export async function* streamPreparedAgentChatTurn(
       ) {
         yield chunk;
       }
+      if (chunk.type === "message_start") {
+        // The shown text starts again, so nothing of it is on screen until the next delta.
+        hasStreamedDelta = false;
+        yield chunk;
+      }
       if (chunk.type === "delta") {
         hasStreamedDelta = true;
         yield {

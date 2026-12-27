@@ -13,6 +13,10 @@ export default defineConfig({
         replacement: path.resolve(configDir, "../../packages/contracts/src/approval-target.ts"),
       },
       {
+        find: "@goatcitadel/contracts/chat-continue-message",
+        replacement: path.resolve(configDir, "../../packages/contracts/src/chat-continue-message.ts"),
+      },
+      {
         find: "@goatcitadel/contracts/startup-reads",
         replacement: path.resolve(configDir, "../../packages/contracts/src/gateway-startup-reads.ts"),
       },

@@ -4551,8 +4551,10 @@ export class DurableRunService {
           continue;
         }
         const recoverability = await this.deps.workflowRegistry.isWorkflowRecoverable(run);
-        const reclaimLimitReason = recoverability.recoverable ? await this.leaseReclaimLimitReason(run) : undefined;
-        if (!recoverability.recoverable || reclaimLimitReason) {
+        const { resumeOnceWith } = recoverability;
+        const mayResume = recoverability.recoverable || resumeOnceWith !== undefined;
+        const reclaimLimitReason = mayResume ? await this.leaseReclaimLimitReason(run) : undefined;
+        if (!mayResume || reclaimLimitReason) {
           const reason = reclaimLimitReason ?? recoverability.reason ?? "Run could not be recovered after restart.";
           await this.transitionRunToPendingFinalization(run, reason, recoveryObservedAt, { kind: "expired" });
           continue;
@@ -4561,7 +4563,8 @@ export class DurableRunService {
         let reclaimed!: DurableRunRecord;
         await storage.runImmediateTransaction(async () => {
           const current = await this.lockExpiredExecutionLeaseForRecovery(run);
-          if (!current) {
+          // A single try was allowed for the run as it was read. A later pass decides again about a changed one.
+          if (!current || (resumeOnceWith && current.version !== run.version)) {
             return;
           }
           await this.recordDurableTimelineEvent(current.runId, "run_lease_expired", {
@@ -4571,6 +4574,7 @@ export class DurableRunService {
           reclaimed = await storage.durableRuns.updateRun({
             runId: current.runId,
             status: "queued",
+            ...(resumeOnceWith ? { metadata: resumeOnceWith } : {}),
             clearFinishedAt: true,
             clearLease: true,
             clearLastError: true,
@@ -4616,10 +4620,10 @@ export class DurableRunService {
           continue;
         }
         const recoverability = await this.deps.workflowRegistry.isWorkflowRecoverable(observed);
-        const reclaimLimitReason = recoverability.recoverable
-          ? await this.leaseReclaimLimitReason(observed)
-          : undefined;
-        if (!recoverability.recoverable || reclaimLimitReason) {
+        const { resumeOnceWith } = recoverability;
+        const mayResume = recoverability.recoverable || resumeOnceWith !== undefined;
+        const reclaimLimitReason = mayResume ? await this.leaseReclaimLimitReason(observed) : undefined;
+        if (!mayResume || reclaimLimitReason) {
           await this.transitionRunToPendingFinalization(
             observed,
             reclaimLimitReason ??
@@ -4640,6 +4644,7 @@ export class DurableRunService {
           if (!current || !this.isConfirmedExitedLocalProcessOwner(current.leaseOwnerId)) {
             return;
           }
+          if (resumeOnceWith && current.version !== observed.version) return;
           await this.recordDurableTimelineEvent(current.runId, "run_incomplete_worker_exit", {
             leaseOwnerId: current.leaseOwnerId,
             leaseHeartbeatAt: current.leaseHeartbeatAt,
@@ -4649,6 +4654,7 @@ export class DurableRunService {
           const reclaimed = await this.ctx.storage.durableRuns.updateRun({
             runId: current.runId,
             status: "queued",
+            ...(resumeOnceWith ? { metadata: resumeOnceWith } : {}),
             clearFinishedAt: true,
             clearLease: true,
             clearLastError: true,

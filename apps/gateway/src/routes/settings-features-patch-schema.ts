@@ -66,6 +66,7 @@ export const settingsFeaturesPatchSchema = z.object({
   runtimeRepairSweepV1Enabled: z.boolean().optional(),
   chatTurnInterruptionRecoveryV1Disabled: z.boolean().optional(),
   chatThinkingStreamV1Enabled: z.boolean().optional(),
+  chatFinishedWorkCheckV1Enabled: z.boolean().optional(),
   chatContextBudgetVisibilityV1Enabled: z.boolean().optional(),
   chatAsyncClarificationV1Enabled: z.boolean().optional(),
   unifiedComposerPaletteV1Enabled: z.boolean().optional(),

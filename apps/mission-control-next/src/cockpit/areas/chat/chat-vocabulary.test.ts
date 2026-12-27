@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
 import {
+  liveTurnStep,
   presentApprovalAction,
   presentDelegationRunStatus,
   presentAttachmentType,
@@ -8,6 +9,25 @@ import {
   presentFileType,
   presentToolRunStatus,
 } from "./chat-vocabulary";
+
+describe("what a reply still does after its answer", () => {
+  const reviewing = { attempted: false, attemptCount: 0, answerReview: { outcome: "running" } } as never;
+  const compared = (phase: "checking" | "continuing" | "finished", comparison?: "made" | "unavailable") =>
+    ({ finishedWork: { phase, comparison, things: [] } }) as never;
+
+  it("tells the comparison, the further work and Review answer apart", () => {
+    expect(liveTurnStep({ routing: compared("checking") })).toBe("Checking the work");
+    expect(liveTurnStep({ routing: compared("continuing", "made") })).toBe("Finishing what's missing");
+    expect(liveTurnStep({ reflection: reviewing, routing: compared("finished") })).toBe("Reviewing the answer");
+  });
+
+  it("says nothing for a reply that is only responding", () => {
+    expect(liveTurnStep({ routing: {} as never })).toBeUndefined();
+    expect(liveTurnStep({ routing: compared("finished", "made") })).toBeUndefined();
+    // It answers a message that came in while the work was compared.
+    expect(liveTurnStep({ routing: compared("continuing", "unavailable") })).toBeUndefined();
+  });
+});
 
 describe("chat vocabulary", () => {
   it("shows one tool status everywhere: executed is Done, never Executed", () => {

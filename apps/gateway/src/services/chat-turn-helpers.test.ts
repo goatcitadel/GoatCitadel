@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ChatCitationRecord } from "@goatcitadel/contracts";
+import type { ChatCitationRecord, ChatTurnTraceRecord } from "@goatcitadel/contracts";
 import {
   buildDelegationFailureGuidance,
   buildEmptyAssistantTurnFallbackText,
@@ -10,6 +10,7 @@ import {
   isChatTurnCancelledError,
   isImageMimeType,
   mergeExecutionPlanStepStatuses,
+  patchChatTurnTraceIfStatus,
   readDurableCancellation,
   renderExecutionPlanAsMarkdown,
   splitIntoChunks,
@@ -35,6 +36,41 @@ describe("chat-turn-helpers", () => {
     const controller = new AbortController();
     controller.abort(cancellation);
     expect(readDurableCancellation(controller.signal, cancellation)).toBe(cancellation);
+  });
+
+  describe("the final text that a finished reply's record holds", () => {
+    const finishedWork = { phase: "finished" as const, comparison: "made" as const, things: [] };
+    const routing = { effectiveModel: "glm-5", finishedWork };
+    const holding = {
+      ...routing,
+      finishedWork: { ...finishedWork, earlier: { answer: "I fixed it.", comparedResults: 1 } },
+    };
+    type Patch = Parameters<typeof patchChatTurnTraceIfStatus>[3];
+    async function complete(input: Patch) {
+      let trace = { turnId: "turn-1", status: "completed", routing: holding } as unknown as ChatTurnTraceRecord;
+      const save = async (patch: Patch) => (trace = { ...trace, ...patch } as ChatTurnTraceRecord);
+      const traces = {
+        get: async () => trace,
+        patch: async (_turnId: string, patch: Patch) => await save(patch),
+        patchIfStatus: async (_turnId: string, _expected: unknown, patch: Patch) => await save(patch),
+      };
+      await patchChatTurnTraceIfStatus(traces, "turn-1", ["completed"], input);
+      return trace;
+    }
+
+    it("goes when the message with that text is saved, and nothing else does", async () => {
+      const saved = { assistantMessageId: "assistant-1", status: "completed" as const };
+      expect(await complete(saved)).toMatchObject({ ...saved, turnId: "turn-1" });
+      expect((await complete(saved)).routing).toEqual(routing);
+      expect((await complete({ ...saved, routing: { ...holding, effectiveModel: "glm-6" } })).routing).toEqual({
+        ...routing,
+        effectiveModel: "glm-6",
+      });
+    });
+
+    it("stays when no message is saved", async () => {
+      expect((await complete({ status: "completed" })).routing).toEqual(holding);
+    });
   });
 
   it("chunks text with a defensive minimum chunk size", () => {

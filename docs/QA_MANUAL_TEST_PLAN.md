@@ -882,6 +882,40 @@ Expected:
 
 Result:
 
+### COWORK-06 Check Finished Work
+
+Setup: **Check finished work** is on in Settings › Advanced › Features, and the chat may use file and shell or test tools in a small project.
+
+Steps:
+
+1. Ask an ordinary short question. Then ask for a task with several parts, such as "Fix the bug in `src/price.ts`, run the tests, and add a line to `CHANGELOG.md`".
+2. Watch the reply's status while the answer is there but the reply hasn't ended. Send another message at that moment, such as "Also rename the helper".
+3. Ask for a task with a part that fails, such as tests that can't pass, and for one with a part that no tool can show.
+4. Let the further work need an approval. Reload the page while it waits, then refuse it.
+5. Ask for something GoatCitadel has to ask back about, such as "Fix the bug in the date parser" where there are two.
+6. When a line under the reply names something, open Chat details › Message. Follow a "Shown by" link with the keyboard.
+7. Press **Continue** beside that line.
+8. Stop one checked reply while its status is "Checking the work", and another while it is "Finishing what's missing".
+9. Restart the Gateway while a checked reply writes its answer after its last tool, before any of the answer shows.
+10. Turn the switch off and repeat the task.
+
+Expected:
+
+- The short question makes no extra model call. A checked reply makes one, and one more after each round of further work (System › Spend).
+- The status reads "Checking the work", and "Finishing what's missing" when the reply goes on. The finished answer stays on screen, with any newer text below it, also while the further work waits for you. After a reload it is still there.
+- The message sent meanwhile is answered in the same reply.
+- The final answer says everything the first one said. A newer complete answer replaces it; anything else stands behind it.
+- Nothing shows under a reply when every part is confirmed, or when the comparison failed and GoatCitadel's own checks found nothing. Otherwise one line names what isn't finished, isn't confirmed or waits for your answer, and the receipt above it reads "Replied" instead of "Done". No card calls the reply incomplete, also when a part failed.
+- A refused part is not tried again; a reply that your refusal ended before it had an answer says that itself and isn't compared.
+- A reply that asks you something ends with its question, and offers no **Continue**.
+- "What you asked for" lists each part with the result that shows it, or the reason. A link moves the focus to that result in the same panel. When the comparison failed, a line says so and the answer is unchanged.
+- **Continue** sends a message that names what is missing in your own words, and the reply to it is compared too. It isn't offered for something a rule or you stopped.
+- Stop ends the reply at once, with the whole first answer kept.
+- After the restart, the answer is written from the recorded results, no tool runs again, and the details say so. A reply with text already shown after its last tool stays interrupted, as before.
+- With the switch off there is no status, line, section or extra call.
+
+Result:
+
 ## Chat-Hosted Code Capability
 
 ### CODE-01 Code Capability Basics

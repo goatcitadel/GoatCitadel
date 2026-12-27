@@ -60,13 +60,21 @@ export class ChatStreamSecretProjector {
    * preserves its final token without weakening split-secret containment. The
    * assistant tail before message_done is taken from that chunk's projected
    * content, so it never streams text the terminal content does not carry.
+   * A complete answer that stays on screen while it is compared with its request
+   * gets its tail right away.
    */
   public projectAll(chunk: ProjectableChatStreamChunk): ProjectableChatStreamChunk[] {
     if (chunk.type === "delta" || chunk.type === "thinking_delta") {
       return [this.projectTextChunk(chunk)];
     }
+    if (chunk.type === "message_start") {
+      this.startNewText(chunk.turnId);
+    }
 
     const projected = projectChatStreamChunkForPublic(chunk);
+    if (chunk.type === "trace_update" && chunk.trace.routing.finishedWork?.phase === "checking") {
+      return [...this.releaseAnswerTail(chunk.turnId, chunk.trace.assistantMessageId), projected];
+    }
     const pendingText =
       (chunk.type === "message_done" || chunk.type === "done" || chunk.type === "error") &&
       typeof chunk.turnId === "string"
@@ -106,6 +114,21 @@ export class ChatStreamSecretProjector {
         this.textStates.delete(key);
       }
     }
+  }
+
+  /** The shown text begins anew, so nothing from before can join with what follows, not even after a restart. */
+  private startNewText(turnId: string): void {
+    this.suppressTextTurns.delete(turnId);
+    this.textStates.delete(`${turnId}\u0000delta`);
+  }
+
+  private releaseAnswerTail(turnId: string, messageId: string | undefined): ChatStreamChunkDraft[] {
+    const state = this.textStates.get(`${turnId}\u0000delta`);
+    const delta = state && !state.suppressed ? redactSecretText(state.pending).value : "";
+    if (!state || !delta) return [];
+    state.pending = "";
+    recordReleasedText(state, delta);
+    return [{ type: "delta", sessionId: state.sessionId, turnId, ...(messageId ? { messageId } : {}), delta }];
   }
 
   private projectTextChunk<T extends ChatStreamChunk | ChatStreamChunkDraft>(chunk: T): T {
@@ -160,9 +183,7 @@ export class ChatStreamSecretProjector {
       }
     }
     if (state.type === "delta" && delta) {
-      state.releasedLength += delta.length;
-      // UTF-16 code units hash identically whether fed in pieces or whole, even across a split surrogate pair.
-      state.releasedDigest.update(delta, "utf16le");
+      recordReleasedText(state, delta);
     }
     this.textStates.set(key, state);
     return { ...chunk, delta } as T;
@@ -211,6 +232,12 @@ export class ChatStreamSecretProjector {
     }
     return chunks;
   }
+}
+
+function recordReleasedText(state: StreamTextProjectionState, delta: string): void {
+  state.releasedLength += delta.length;
+  // UTF-16 code units hash identically whether fed in pieces or whole, even across a split surrogate pair.
+  state.releasedDigest.update(delta, "utf16le");
 }
 
 function readAssistantTerminalRemainder(state: StreamTextProjectionState, terminalContent: string): string {

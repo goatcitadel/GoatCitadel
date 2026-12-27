@@ -313,6 +313,97 @@ describe("reconcileInterruptedChatTurns", () => {
     expect(storage.transcriptOutbox.listPending(10)).toHaveLength(1);
   });
 
+  describe("a reply that went on after an answer", () => {
+    const answer = "I fixed the rounding and wrote the changelog.";
+    const seedFurtherWork = (
+      storage: Storage,
+      status: "running" | "cancelled",
+      further: string[],
+      earlier: string | undefined = answer,
+    ) => {
+      seedSession(storage);
+      storage.chatMessages.upsert(userMessage());
+      const finishedWork = {
+        phase: "continuing",
+        things: [],
+        earlier: { answer: earlier, comparedResults: 2 },
+      } as const;
+      const routing = earlier ? { finishedWork } : {};
+      storage.chatTurnTraces.create(activeTrace({ status, assistantMessageId: "msg-assistant", routing }));
+      const start = { type: "message_start", messageId: "msg-assistant" };
+      const told = (phase: string) => ({ type: "trace_update", trace: { routing: { finishedWork: { phase } } } });
+      const goesOn = earlier ? [told("checking"), told("continuing"), { type: "delta", delta: "\n\n" }] : [start];
+      // Every tool brings another update of the same trace.
+      const deltas = further.flatMap((delta) => [{ type: "delta", delta }, told("continuing")]);
+      [start, { type: "delta", delta: "What the screen showed first." }, ...goesOn, ...deltas].forEach((chunk, index) =>
+        appendStreamChunk(storage, index + 1, chunk),
+      );
+    };
+
+    it.each([
+      ["wrote nothing more", [], answer],
+      ["wrote more", ["Now I run ", "the tests."], `${answer}\n\nNow I run the tests.`],
+      ["wrote it again with more", [answer, " All tests pass."], `${answer} All tests pass.`],
+      ["had only just shown it again", [answer], answer],
+      ["wrote more below it, shown again", [answer, "\n\nNow I run"], `${answer}\n\nNow I run`],
+    ])("keeps the answer when it is stopped and %s", async (_name, further, expected) => {
+      const storage = createStorage();
+      seedFurtherWork(storage, "cancelled", further);
+      await preserveCancelledChatTurnOutput(buildDeps(storage).storage, "session-a", "turn-active");
+      expect(storage.chatMessages.get("msg-assistant")?.content).toBe(expected);
+      expect(storage.chatTurnTraces.get("turn-active").status).toBe("cancelled");
+    });
+
+    it.each([
+      ["a stop", "cancelled", 0.5],
+      ["a stop", "cancelled", 0.8],
+      ["a restart", "running", 0.5],
+      ["a restart", "running", 0.8],
+    ] as const)(
+      "keeps all of the answer when %s (%s) comes after %f of writing it again",
+      async (_name, status, part) => {
+        const report = [
+          "I found three problems in src/price.ts.",
+          "Every line was rounded on its own, so larger orders lost half cents.",
+          "The discount was taken off after the tax.",
+          "An empty cart gave a negative total.",
+          "All three are fixed, and the changelog names them.",
+        ].join(" ");
+        const storage = createStorage();
+        seedFurtherWork(storage, status, [report.slice(0, report.length * part)], report);
+        if (status === "running") await reconcileInterruptedChatTurns(buildDeps(storage));
+        else await preserveCancelledChatTurnOutput(buildDeps(storage).storage, "session-a", "turn-active");
+        expect(storage.chatMessages.get("msg-assistant")?.content).toBe(report);
+      },
+    );
+
+    it("keeps the answer when a restart interrupts it", async () => {
+      const storage = createStorage();
+      seedFurtherWork(storage, "running", ["Now I run"]);
+      const result = await reconcileInterruptedChatTurns(buildDeps(storage));
+      expect(result.preservedPartialTurnIds).toEqual(["turn-active"]);
+      expect(storage.chatMessages.get("msg-assistant")?.content).toBe(`${answer}\n\nNow I run`);
+      expect(storage.chatTurnTraces.get("turn-active")).toMatchObject({
+        status: "partial",
+        failure: { failureClass: "interrupted_by_restart" },
+      });
+    });
+
+    it("hides a secret in that answer like in any other recovered text", async () => {
+      const storage = createStorage();
+      seedFurtherWork(storage, "cancelled", [], "Send Authorization: Bearer hunter2");
+      await preserveCancelledChatTurnOutput(buildDeps(storage).storage, "session-a", "turn-active");
+      expect(storage.chatMessages.get("msg-assistant")?.content).toBe("Send Authorization: [REDACTED]");
+    });
+
+    it("keeps what was shown last when the text started again without one", async () => {
+      const storage = createStorage();
+      seedFurtherWork(storage, "cancelled", ["All tests pass."], "");
+      await preserveCancelledChatTurnOutput(buildDeps(storage).storage, "session-a", "turn-active");
+      expect(storage.chatMessages.get("msg-assistant")?.content).toBe("All tests pass.");
+    });
+  });
+
   it.each([false, true])(
     "keeps a stopped turn visible without overriding another selection (%s)",
     async (changedSelection) => {
@@ -437,22 +528,47 @@ describe("reconcileInterruptedChatTurns", () => {
     });
   });
 
-  it.each([false, true])("retains a known durable execution failure without inventing a restart (prefix %s)", async (withPrefix) => {
-    const storage = createStorage();
-    seedSession(storage);
-    const run = storage.durableRuns.createRun({ workflowKey: "chat.turn.execute", status: "running" });
-    storage.durableRuns.updateRun({ runId: run.runId, status: "failed", clearLease: true });
-    storage.chatMessages.upsert(userMessage());
-    storage.chatTurnTraces.create(activeTrace({ assistantMessageId: "msg-assistant", durable: { runId: run.runId, status: "running" } }));
-    if (withPrefix) appendStreamChunk(storage, 1, { type: "delta", sessionId: "session-a", turnId: "turn-active", messageId: "msg-assistant", delta: "retained prefix" }, run.runId);
-    const failure = { failureClass: "unknown" as const, message: "Explicit context access revalidation is unavailable.", retryable: false };
-    const deps = buildDeps(storage);
-    await reconcileInterruptedDurableChatTurn(deps, { runId: run.runId, turnId: "turn-active", failure });
-    expect(storage.chatTurnTraces.get("turn-active")).toMatchObject({ status: "failed", failure, completion: { status: "interrupted" } });
-    expect(JSON.stringify(deps.publishRealtime.mock.calls)).not.toContain("after_restart");
-    expect(JSON.stringify(deps.publishRealtime.mock.calls)).not.toContain("interrupted_by_restart");
-    if (withPrefix) expect(storage.chatMessages.get("msg-assistant")?.content).toBe("retained prefix");
-  });
+  it.each([false, true])(
+    "retains a known durable execution failure without inventing a restart (prefix %s)",
+    async (withPrefix) => {
+      const storage = createStorage();
+      seedSession(storage);
+      const run = storage.durableRuns.createRun({ workflowKey: "chat.turn.execute", status: "running" });
+      storage.durableRuns.updateRun({ runId: run.runId, status: "failed", clearLease: true });
+      storage.chatMessages.upsert(userMessage());
+      storage.chatTurnTraces.create(
+        activeTrace({ assistantMessageId: "msg-assistant", durable: { runId: run.runId, status: "running" } }),
+      );
+      if (withPrefix)
+        appendStreamChunk(
+          storage,
+          1,
+          {
+            type: "delta",
+            sessionId: "session-a",
+            turnId: "turn-active",
+            messageId: "msg-assistant",
+            delta: "retained prefix",
+          },
+          run.runId,
+        );
+      const failure = {
+        failureClass: "unknown" as const,
+        message: "Explicit context access revalidation is unavailable.",
+        retryable: false,
+      };
+      const deps = buildDeps(storage);
+      await reconcileInterruptedDurableChatTurn(deps, { runId: run.runId, turnId: "turn-active", failure });
+      expect(storage.chatTurnTraces.get("turn-active")).toMatchObject({
+        status: "failed",
+        failure,
+        completion: { status: "interrupted" },
+      });
+      expect(JSON.stringify(deps.publishRealtime.mock.calls)).not.toContain("after_restart");
+      expect(JSON.stringify(deps.publishRealtime.mock.calls)).not.toContain("interrupted_by_restart");
+      if (withPrefix) expect(storage.chatMessages.get("msg-assistant")?.content).toBe("retained prefix");
+    },
+  );
 
   it("bounds a recovered prefix on complete UTF-8 code points", async () => {
     const storage = createStorage();

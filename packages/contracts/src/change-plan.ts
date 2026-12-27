@@ -201,6 +201,7 @@ export const CHANGE_PLAN_RUNTIME_FEATURE_FLAGS = [
   "runtimeRepairSweepV1Enabled",
   "chatTurnInterruptionRecoveryV1Disabled",
   "chatThinkingStreamV1Enabled",
+  "chatFinishedWorkCheckV1Enabled",
   "chatContextBudgetVisibilityV1Enabled",
   "chatAsyncClarificationV1Enabled",
   "unifiedComposerPaletteV1Enabled",

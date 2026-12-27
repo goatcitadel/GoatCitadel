@@ -24,6 +24,8 @@ import { useOptionalStableHandler } from "../../../features/threaded-surface/use
 import { useScrollToBottom } from "@goatcitadel/mission-control-shared/components/chat/useScrollToBottom";
 import { ChatTranscriptNavigation } from "./ChatTranscriptNavigation";
 import { DeferredChatHelpers } from "./DeferredChatLeaves";
+import { mayContinue } from "./chat-turn-presentation";
+import { liveTurnStep } from "./chat-vocabulary";
 import { useTranscriptCanvas } from "./canvas/DeferredCanvas";
 import "../../../features/threaded-surface/styles/code-highlight.css";
 import "../../styles/chat-display.css";
@@ -64,7 +66,7 @@ export function ChatTranscript({
   const announcement = useTranscriptAnnouncement(
     props.selectedSessionId,
     props.hasActiveStream,
-    latestTurn?.trace.reflection?.answerReview?.outcome,
+    latestTurn && liveTurnStep(latestTurn.trace),
     latestTurn?.trace.status,
     Boolean(
       props.pendingApproval || (props.pendingUserInput && !isBackgroundChatUserInputPrompt(props.pendingUserInput)),
@@ -294,9 +296,8 @@ export function ChatTranscript({
       ? visibleTurns.slice(props.followOutput ? -100 : 0, props.followOutput ? undefined : 100)
       : visibleTurns;
   const fallbackOffset = props.followOutput ? visibleTurns.length - fallbackTurns.length : 0;
-  // Only a latest turn that ended early can offer Continue, which follows the live draft and send state.
-  const latestStatus = latestTurn?.trace.status;
-  const continueTurnId = latestStatus === "cancelled" || latestStatus === "partial" ? latestTurn?.turnId : undefined;
+  // Continue follows the live draft and send state, so only a turn that can offer it gets them.
+  const continueTurnId = latestTurn && mayContinue(latestTurn) ? latestTurn.turnId : undefined;
   const { historicalReadOnly: readOnly, onRefreshThread } = props;
   const renderHelpers = (turn: ChatThreadTurnRecord) => (
     <DeferredChatHelpers key={turn.turnId} {...{ turn, notices: systemNotices, readOnly, onRefreshThread }} />
