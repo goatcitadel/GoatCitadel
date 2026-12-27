@@ -1,7 +1,7 @@
 import { lazy } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ChatApprovalModeState, ChatSessionRecord } from "@goatcitadel/contracts";
-import { chatApprovalModeQueryKey } from "@goatcitadel/mission-control-shared/api/chat-managed-files";
+import { chatApprovalModeQueryKey } from "@goatcitadel/mission-control-shared/api/chat-approval-mode-key";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { DeferredChatLeaf } from "./DeferredChatLeaves";
 

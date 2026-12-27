@@ -7,7 +7,7 @@ import { useEventStreamStatus } from "@goatcitadel/mission-control-shared/hooks/
 import { useProviderModelCatalog } from "@goatcitadel/mission-control-shared/hooks/useProviderModelCatalog";
 import type { MissionThreadedControllerHostProps } from "../../MissionThreadedControllerHost.types";
 import { resolveChatComposerDisposition } from "../chat-page-pure-helpers";
-import { type PendingAttachmentDocumentMode } from "../mission-threaded-controller-helpers";
+import type { PendingAttachmentDocumentMode } from "../mission-threaded-controller-helpers";
 import type { MissionControlActiveSessionSurfaceProps } from "../MissionControlActiveSessionSurface";
 import { createChatComposerActionProps } from "./createChatComposerActionProps";
 import { createChatComposerContextProps } from "./createChatComposerContextProps";

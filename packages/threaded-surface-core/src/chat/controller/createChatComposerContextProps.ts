@@ -1,6 +1,6 @@
 import type { ChatAttachmentRecord } from "@goatcitadel/contracts";
 import type { ComposerPaletteItem } from "../composer-palette";
-import { type PendingAttachmentDocumentMode } from "../mission-threaded-controller-helpers";
+import type { PendingAttachmentDocumentMode } from "../mission-threaded-controller-helpers";
 import type { MissionControlActiveSessionSurfaceProps } from "../MissionControlActiveSessionSurface";
 import { useChatCapabilityProfileInspection } from "../useChatCapabilityProfileInspection";
 import { useChatComposerPaletteActions } from "../useChatComposerPaletteActions";

@@ -5,7 +5,7 @@ import type {
 } from "@goatcitadel/contracts";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import type { MissionThreadedControllerHostProps } from "../../MissionThreadedControllerHost.types";
-import { type PendingAttachmentDocumentMode } from "../mission-threaded-controller-helpers";
+import type { PendingAttachmentDocumentMode } from "../mission-threaded-controller-helpers";
 import { useChatChangePlanState } from "../useChatChangePlanState";
 import { useChatComposerPaletteActions } from "../useChatComposerPaletteActions";
 import { useChatExportActions } from "../useChatExportActions";

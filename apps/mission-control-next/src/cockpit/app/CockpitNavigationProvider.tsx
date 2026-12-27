@@ -11,7 +11,7 @@ import {
 import { canonicalJsonString } from "@goatcitadel/contracts";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { useShellHandoff } from "../../app/use-shell-handoff";
+import { useReviewedHandoff } from "../../app/use-reviewed-handoff";
 import { hasDirtySections, useBeforeUnloadGuard } from "../../features/native-routes/library/use-form-dirty";
 import { ShellSwitchFeedback } from "./use-cockpit-shell-switch";
 import { CockpitNavigationContext, type CockpitNavigationOwner } from "./cockpit-navigation-context";
@@ -49,7 +49,7 @@ export function CockpitNavigationProvider({ children }: { children: ReactNode })
       mounted.current = false;
     };
   }, []);
-  const handoff = useShellHandoff([identity, history]);
+  const handoff = useReviewedHandoff([identity, history]);
   useBeforeUnloadGuard();
   // Reviewed transitions that are still running already decided the drafts, kept ones included.
   const running = useRef(0);

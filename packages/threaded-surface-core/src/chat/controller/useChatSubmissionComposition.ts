@@ -17,7 +17,7 @@ import { abortActiveChatStream } from "../useChatOutboundExecution";
 import { useChatProviderRoutingController } from "../useChatProviderRoutingController";
 import { useChatRoutePreflight } from "../useChatRoutePreflight";
 import { useChatSurfaceOrchestration } from "../useChatSurfaceOrchestration";
-import { formatWorkProviderModelSummary } from "../work-trust";
+import { formatWorkProviderModelSummary } from "../work-provider-summary";
 import { useChatCommandExecution } from "./useChatCommandExecution";
 import { useChatControllerCoordination } from "./useChatControllerCoordination";
 import { useChatNoticesAndPresetRefresh } from "./useChatNoticesAndPresetRefresh";

@@ -15,7 +15,8 @@ import type {
 } from "./MissionControlActiveSessionSurface";
 import type { ChatVisualStreamMode } from "./chat-streaming-preview";
 import type { OutboundContextBlock } from "./useChatSurfaceOrchestration";
-import { formatWorkProviderModelSummary, type WorkTrustDescriptor } from "./work-trust";
+import { formatWorkProviderModelSummary } from "./work-provider-summary";
+import type { WorkTrustDescriptor } from "./work-trust";
 import { presentChatTurnStatus } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 
 export const VISUAL_STREAM_MODE_PREF_KEY = "goatcitadel.chat.visual_stream_mode.v1";
@@ -32,7 +33,7 @@ export function readVisualStreamModeFromStorage(): ChatVisualStreamMode {
   }
 }
 
-export { formatSelectionSourceSummary } from "./work-trust";
+export { formatSelectionSourceSummary } from "./work-provider-summary";
 
 function truncateContextBlock(value: string): string {
   if (value.length <= SELECTED_CONTEXT_MAX_CHARS) {
