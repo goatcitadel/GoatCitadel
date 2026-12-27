@@ -34,6 +34,7 @@ const talkCreateSchema = z.object({
 const realtimeClientSecretSchema = z.object({
   surface: z.enum(["chat", "google-meet"]),
   sessionId: z.string().min(1).optional(),
+  workspaceId: z.string().min(1).optional(),
   meetingSessionId: z.string().min(1).optional(),
   model: z.string().trim().min(1).max(128).optional(),
   voice: z.string().trim().min(1).max(64).optional(),

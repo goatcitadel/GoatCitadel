@@ -2,7 +2,7 @@
 import { StrictMode, type ReactNode } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CitadelStructureSnapshot } from "@goatcitadel/contracts";
+import type { CitadelAccessSnapshot, CitadelStructureSnapshot, CitadelWardInput } from "@goatcitadel/contracts";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetCitadelStructureAttemptsForTests } from "../../../features/native-routes/library/citadel-structure-state";
 import { __resetWorkspaceAttemptsForTests } from "../../../features/native-routes/settings/workspace-editor-state";
@@ -38,7 +38,7 @@ vi.mock("../../ui/Dialog", () => ({
       </div>
     ) : null,
 }));
-let owner: CitadelStructureSnapshot, view: ReactTestRenderer | undefined;
+let owner: CitadelStructureSnapshot, access: CitadelAccessSnapshot, view: ReactTestRenderer | undefined;
 const text = (node: ReactTestInstance | string): string =>
   typeof node === "string" ? node : node.children.map(text).join("");
 const button = (label: string) => view!.root.findAllByType("button").find((node) => text(node) === label)!;
@@ -57,6 +57,29 @@ async function render() {
     if (view) view.update(tree);
     else view = create(tree);
   });
+}
+/** A Citadel whose model policy is "Local models only", without rules. */
+function setLocalOnlyCitadel() {
+  owner = { ...owner, charter: { ...owner.charter!, modelPolicyDefault: "local_only" } };
+  access = { ...accessReviewSnapshot(), structure: structuredClone(owner), wards: [] };
+  api.getCitadelAccessSnapshot.mockImplementation(async () => structuredClone(access));
+  api.getCitadelGatehouse.mockImplementation(async () => ({
+    citadelId: "one",
+    wardCount: access.wards.length,
+    sealedChamberCount: 1,
+    riskPosture: "balanced",
+    modelPolicyDefault: "local_only",
+    sharingDefault: "private",
+    externalWritesDefault: "approval_required",
+  }));
+  api.addCitadelWard.mockImplementation(async (_id: string, ward: CitadelWardInput) => {
+    const { name, actionPattern, effect } = ward;
+    changeRules([{ ...accessReviewSnapshot().wards[0]!, wardId: "local", name, actionPattern, effect }]);
+    return structuredClone(access);
+  });
+}
+function changeRules(wards: CitadelAccessSnapshot["wards"]) {
+  access = { ...access, wards, revision: `${access.revision.slice(1)}e` };
 }
 async function input(value: string) {
   await act(async () => view!.root.findByType("textarea").props.onChange({ target: { value } }));
@@ -168,6 +191,34 @@ describe("native Citadel Overview", () => {
     expect(text(view!.root)).toContain("The model policy says local models only, but no rule enforces it.");
     expect(button("Keep chats on this computer").props.disabled).not.toBe(true);
     expect(api.addCitadelWard).not.toHaveBeenCalled();
+  });
+  it("counts the rule it just added in the Gatehouse view beside it", async () => {
+    setLocalOnlyCitadel();
+    await render();
+    await click("Gatehouse");
+    expect(text(view!.root)).toContain("Rules · Wards0");
+    await click("Keep chats on this computer");
+    expect(text(view!.root)).toContain("A rule keeps chats in this Citadel on models on this computer.");
+    expect(text(view!.root)).toContain("Rules · Wards1");
+  });
+  it("shows no count when it can't be read again after the rule was added", async () => {
+    setLocalOnlyCitadel();
+    await render();
+    await click("Gatehouse");
+    api.getCitadelGatehouse.mockRejectedValueOnce(new Error("Connection lost"));
+    await click("Keep chats on this computer");
+    expect(text(view!.root)).toContain("Gatehouse summary unavailable: Connection lost");
+    expect(text(view!.root)).not.toContain("Rules · Wards0");
+  });
+  it("reads the rules again with Refresh Overview", async () => {
+    setLocalOnlyCitadel();
+    changeRules([{ ...accessReviewSnapshot().wards[0]!, actionPattern: "model.*", effect: "route_local" }]);
+    await render();
+    expect(text(view!.root)).toContain("A rule keeps chats in this Citadel on models on this computer.");
+    changeRules([]);
+    await click("Refresh Overview");
+    expect(text(view!.root)).not.toContain("A rule keeps chats in this Citadel");
+    expect(text(view!.root)).toContain("no rule enforces it");
   });
   it("says in a template review that its settings restrict nothing yet", async () => {
     owner = { ...owner, charter: null };

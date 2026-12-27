@@ -13,6 +13,9 @@ const LOCAL_CHATS_RULE = {
   effect: "route_local",
 } as const satisfies CitadelWard;
 
+/** What the rule doesn't reach. Said beside every promise about where chats run. */
+const NOT_COVERED = "Making images and videos isn't covered, and neither is memory maintenance on a cloud model.";
+
 /** Stands for any chat model. A rule that names one provider doesn't match it. */
 const ANY_CHAT_MODEL = "model.chat.(any)";
 
@@ -24,26 +27,39 @@ function ruleForEveryChat(wards: CitadelWard[]) {
   );
 }
 
-/** A Citadel's "Local models only" is a saved wish. This says whether a rule enforces it, and offers the rule if not. */
-export function CitadelLocalModelsRule({ citadelId }: { citadelId: string }) {
+/**
+ * A Citadel's "Local models only" is a saved wish. This says whether a rule enforces it, and offers the rule if not.
+ * `onRulesChanged` runs when the button brought newer rules than the ones the page was opened with.
+ */
+export function CitadelLocalModelsRule(props: { citadelId: string; onRulesChanged?: () => void }) {
+  const { citadelId, onRulesChanged } = props;
   const access = useCitadelAccessReview(citadelId);
-  const enforced = useRef<HTMLParagraphElement>(null);
-  const [added, setAdded] = useState(false);
-  const { snapshot } = access;
+  const { snapshot, error, reviewRequired } = access;
+  const [pressed, setPressed] = useState(false);
+  const inPlaceOfButton = useRef<HTMLParagraphElement>(null);
+  const shownRevision = useRef<string>(undefined);
   const structure = snapshot?.structure;
+  const revision = snapshot?.revision;
   const rule = snapshot ? ruleForEveryChat(snapshot.wards) : null;
+  const unconfirmed = access.attempt.phase === "uncertain";
+  const unread = Boolean(error) && !unconfirmed && (!snapshot || !reviewRequired);
   useEffect(() => {
-    if (added) enforced.current?.focus();
-  }, [added]);
+    // The pressed button took focus with it when it went.
+    if (pressed && document.activeElement === document.body) inPlaceOfButton.current?.focus();
+  }, [pressed, rule, unconfirmed]);
+  useEffect(() => {
+    if (!revision || revision === shownRevision.current) return;
+    shownRevision.current = revision;
+    if (pressed) onRulesChanged?.();
+  }, [revision, pressed, onRulesChanged]);
 
   async function addRule() {
     if (!snapshot) return;
-    const saved = await access.run(
+    await access.run(
       snapshot.revision,
       () => addCitadelWard(citadelId, { ...LOCAL_CHATS_RULE, expectedRevision: snapshot.revision }),
       { change: { type: "add_ward", ward: LOCAL_CHATS_RULE } },
     );
-    if (saved) setAdded(true);
   }
 
   const link = (
@@ -51,35 +67,45 @@ export function CitadelLocalModelsRule({ citadelId }: { citadelId: string }) {
       Open {CITADEL_PAGE_LABELS["citadel-wards"]}
     </NativeOwnerLink>
   );
-  if (!snapshot && !access.error) return null;
+  if (!snapshot && !error && !pressed) return null;
   if (structure && structure.charter?.modelPolicyDefault !== "local_only") return null;
   if (structure?.record?.lifecycleStatus === "archived" || rule === "deny") return null;
   if (rule === "route_local")
     return (
-      <p ref={enforced} tabIndex={-1} className="text-sm text-fg-secondary">
-        A rule keeps chats in this Citadel on models on this computer. {link}
+      <p ref={inPlaceOfButton} tabIndex={-1} className="text-sm text-fg-secondary">
+        A rule keeps chats in this Citadel on models on this computer. {NOT_COVERED} {link}
       </p>
     );
-  const checkAgain = !snapshot ? () => void access.reload() : access.reviewRequired ? access.acceptReview : null;
+  const known = snapshot && !access.loading && !unread && !unconfirmed;
+  const checkAgain = !snapshot || unread ? access.reload : reviewRequired ? access.acceptReview : null;
+  const problem = unread
+    ? `Couldn't check this Citadel's rules${snapshot ? ", so nothing was saved" : ""}. ${error}`
+    : (error ?? (reviewRequired ? "This Citadel changed since your review, so nothing was saved." : null));
   return (
     <div role="group" aria-label="Local models" className="space-y-2 text-sm text-fg-secondary">
       <p>
-        The model policy says local models only, but no rule enforces it. With a rule, every chat in this Citadel uses a
-        model on this computer, or stops with a message when there is none. Making images isn&apos;t covered.
+        {known
+          ? `The model policy says local models only, but no rule enforces it. With a rule, every chat in this Citadel uses a model on this computer, or stops with a message. ${NOT_COVERED}`
+          : "The model policy says local models only. It isn't known whether a rule enforces it."}
       </p>
-      {access.error ? (
+      {problem ? (
         <p role="alert" className="break-words text-status-waiting">
-          {snapshot ? access.error : `Couldn't check this Citadel's rules. ${access.error}`}
+          {problem}
         </p>
       ) : null}
-      {access.attempt.phase === "uncertain" ? (
-        link
+      {unconfirmed ? (
+        <p ref={inPlaceOfButton} tabIndex={-1}>
+          {link}
+        </p>
       ) : (
         <Button
           size="sm"
           loading={access.busy || access.loading}
           loadingLabel={access.busy ? "Adding the rule…" : "Checking the rules…"}
-          onClick={checkAgain ?? (() => void addRule())}
+          onClick={() => {
+            setPressed(true);
+            void (checkAgain ?? addRule)();
+          }}
         >
           {checkAgain ? "Check again" : LOCAL_CHATS_RULE.name}
         </Button>

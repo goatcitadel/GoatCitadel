@@ -72,11 +72,11 @@ describe("generateBlueprintReviewSummary", () => {
     expect(summary.lines.some((line) => /nothing is connected or activated yet/i.test(line))).toBe(true);
   });
 
-  it("says that only rules restrict, and that the other settings are saved records", () => {
+  it("says what restricts a Citadel, and that the other settings are saved records", () => {
     const { lines } = generateBlueprintReviewSummary(exportCitadelBlueprint(sampleCitadel(), { name: "Co-Founder" }));
 
     expect(lines).toContain(
-      "Nothing is connected or activated yet. Only rules (Wards) restrict what can run in a Citadel. The risk setting, model policy and Chamber labels are saved with it and don't restrict anything yet.",
+      "Nothing is connected or activated yet. Rules (Wards) and the Citadel's selection of skills and MCP servers restrict what can run in it. The risk setting, model policy and Chamber labels are saved with it and don't restrict anything yet.",
     );
     expect(lines.join(" ")).not.toContain("Gates");
   });

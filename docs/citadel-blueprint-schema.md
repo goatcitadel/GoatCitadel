@@ -73,7 +73,7 @@ POST /api/v1/citadels/:citadelId/from-blueprint  → validates, then upserts the
 
 Import **validates before applying**: an invalid or secret-bearing Blueprint is
 rejected with `400` and no changes are made. Nothing is connected or activated by
-import — integrations and high-risk Gates are always opened separately by the human.
+import. You connect accounts and add rules (Wards) yourself afterwards.
 
 ## Export
 

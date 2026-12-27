@@ -15,7 +15,20 @@ A Charter with the model policy `local_only` is such a record. While no Ward enf
 it, the Cockpit's Citadel overview says so and offers one click to add the Ward
 `model.chat.*` with the effect `route_local`; Citadel setup does the same after
 staging. That Ward keeps every chat in the Citadel's workspaces on a model on this
-computer, or stops it with a message when there is none. Making images isn't covered.
+computer, or stops it with a message. A chat set to a cloud model moves to the first
+local provider whose server has listed its default model since the Gateway started, or
+else to the first local provider in the list, whose server may not be running.
+
+Live voice sends the microphone's sound from the browser straight to OpenAI, so the
+Gateway checks the Wards for `model.chat.openai` before it starts a session, and
+refuses it on `deny` and `route_local`. A session that is already running when the
+Ward is added goes on until it is stopped. Google Meet voice belongs to no workspace,
+so the Personal Citadel's Wards apply to it.
+
+That Ward doesn't cover making images and videos, or workspace memory maintenance on a
+cloud model. It also doesn't stop a chat from being placed on a remote worker
+(`chatRemotePlacementV1Enabled`, off by default): that chat runs on another computer,
+and its model calls, which go back through the Gateway, follow the Ward.
 
 `GET /api/v1/citadels/:citadelId/access` returns a `CitadelAccessSnapshot` with the
 Citadel identity, opaque `revision`, structure snapshot, and five nonsecret lists.

@@ -103,7 +103,7 @@ export function CitadelMasonRoutePage({
         <div className="mc-next-mason-progress-copy">
           <span>Draft only · nothing activates yet</span>
           <strong>Blueprint progress</strong>
-          <p>These checkpoints summarize captured answers. They do not activate the Citadel or open any Gate.</p>
+          <p>These checkpoints summarize captured answers. They do not activate the Citadel.</p>
         </div>
         <ol>
           {masonStages.map((stage, index) => (
@@ -311,7 +311,7 @@ export function CitadelMasonRoutePage({
                   <p>
                     Replace the Charter and add {stage.review.candidate.blueprint.chambers.length} Chambers in{" "}
                     {stage.review.target.record?.name}. Existing Chambers are retained, and the default Chamber is
-                    cleared. No accounts are connected and no Gates are opened.
+                    cleared. No accounts are connected.
                   </p>
                   <p>Current purpose: {stage.review.target.charter?.purpose ?? "No Charter yet"}</p>
                   <p>Reviewed purpose: {stage.review.candidate.blueprint.charter.purpose}</p>

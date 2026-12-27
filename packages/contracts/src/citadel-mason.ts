@@ -37,8 +37,9 @@ export interface BlueprintReviewSummary {
 
 /**
  * Produce the Mason's human-readable review of a drafted Blueprint (spec §10.4 output,
- * §6.1 step 5). Always says that staging connects nothing, and that only Wards restrict:
- * nothing reads the risk posture, model policy, Chamber sensitivity or sealing yet.
+ * §6.1 step 5). Always says that staging connects nothing, and what restricts a Citadel:
+ * its Wards and capability selections. Nothing reads the risk posture, model policy,
+ * Chamber sensitivity or sealing yet.
  */
 export function generateBlueprintReviewSummary(blueprint: CitadelBlueprint): BlueprintReviewSummary {
   const chambers = blueprint.chambers ?? [];
@@ -51,7 +52,7 @@ export function generateBlueprintReviewSummary(blueprint: CitadelBlueprint): Blu
     `Purpose: ${blueprint.charter.purpose}`,
     `Chambers: ${chambers.length} (${sealed.length} sealed)`,
     ...boundaries.map((boundary) => `Boundary: ${boundary}`),
-    "Nothing is connected or activated yet. Only rules (Wards) restrict what can run in a Citadel. The risk setting, model policy and Chamber labels are saved with it and don't restrict anything yet.",
+    "Nothing is connected or activated yet. Rules (Wards) and the Citadel's selection of skills and MCP servers restrict what can run in it. The risk setting, model policy and Chamber labels are saved with it and don't restrict anything yet.",
     ...riskNotes.map((note) => `Risk note: ${note}`),
   ];
 

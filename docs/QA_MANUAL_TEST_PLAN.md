@@ -1448,8 +1448,8 @@ Expected:
 
 - The active Citadel and revision-bound state remain consistent across routes and refresh.
 - Setup and staging do not claim that accounts are connected.
-- A Citadel whose model policy says local models only says whether a rule enforces it. After the rule is added, a chat there uses a local model or stops with a message.
-- Only Wards are described as restricting anything. Charter settings, Chambers, Council seats, Passages, Members and Integration grants read as saved records.
+- A Citadel whose model policy says local models only says whether a rule enforces it. After the rule is added, a chat there uses a local model or stops with a message, and live voice is refused before the microphone opens.
+- Wards and the Citadel's selection of skills and MCP servers are described as restricting what can run. Charter settings, Chambers, Council seats, Passages, Members and Integration grants read as saved records.
 - Blocked, empty, stale, and permission states give an actionable explanation.
 
 Result:
