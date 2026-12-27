@@ -36,6 +36,8 @@ export function SpendCallsToCheck({ workspaceId }: { workspaceId: string }) {
   // What was pressed leaves the page with its call, so focus moves to the result, which is how it is read out.
   useEffect(() => resultLine.current?.focus(), [result]);
   const items = calls.data?.pages.flatMap((part) => part.items) ?? [];
+  // The save receipt stays visible while the list refreshes. Only a completed read can confirm there are no more calls.
+  const allCallsChecked = calls.isSuccess && !calls.isFetching && !calls.hasNextPage && items.length === 0;
   const parts = calls.data?.pages.length;
   // The button that asked for older calls can leave the page with the last of them, so focus moves to the first one.
   useEffect(() => {
@@ -79,9 +81,7 @@ export function SpendCallsToCheck({ workspaceId }: { workspaceId: string }) {
       {result ? (
         <p ref={resultLine} tabIndex={-1} className="text-sm text-fg">
           {result.text}
-          {calls.isSuccess && !calls.isFetching && !calls.hasNextPage && items.length === 0
-            ? " Nothing else needs checking."
-            : ""}
+          {allCallsChecked ? " Nothing else needs checking." : ""}
         </p>
       ) : null}
       {calls.isError && !calls.isFetchNextPageError && calls.error !== olderError ? (
