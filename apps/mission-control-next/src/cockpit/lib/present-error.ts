@@ -21,8 +21,8 @@ const RUN_STATE_SUMMARIES = new Set([
   "Checkpoint refresh failed.",
 ]);
 
-/** A bare "Error:" / "ERROR" label in front of a sentence adds nothing an operator needs. */
-const ERROR_LABEL = /^error\s*:?\s+(?=\S)/iu;
+/** A bare "Error:", "ERROR" or "execution error:" label in front of a sentence adds nothing an operator needs. */
+const ERROR_LABEL = /^(?:execution error:|error\s*:?)\s+(?=\S)/iu;
 
 /*
  * Text that isn't operator copy: addresses, URLs, file paths, stack frames ("at fn (file:12"), error class names
@@ -45,7 +45,7 @@ const TECHNICAL_TEXT = new RegExp(
 
 /**
  * Presents a server-recorded error (run.lastError, step.error) for operators. Known messages are worded by the shared
- * chat error copy; plain sentences pass through (first line only, without a bare "Error:" label); anything else
+ * chat error copy; plain sentences pass through (first line only, without a bare error label); anything else
  * becomes a neutral line, with the raw text kept as detail for TechnicalDetails.
  */
 export function presentErrorText(raw: string | null | undefined): PresentedError {

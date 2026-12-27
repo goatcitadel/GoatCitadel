@@ -1,4 +1,4 @@
-import { redactStructuredSecrets } from "@goatcitadel/contracts";
+import { redactStructuredSecrets, showHiddenCharacters } from "@goatcitadel/contracts";
 
 /** Longer content is not something a reviewer can check on a card, so its size is named rather than showing part of it. */
 const MAX_CONTENT_PREVIEW_BYTES = 16_384;
@@ -56,6 +56,26 @@ export function fileAndWebApprovalPreview(
       `Replace one passage in ${args.path}${args.newText ? "" : " with nothing"}.`,
       { textToReplace: args.oldText, replacementText: args.newText },
     );
+  }
+  if (toolName === "obsidian.append" && isPath(args.note) && typeof args.text === "string") {
+    const text = redact(args.text);
+    const path = showHiddenCharacters(args.note);
+    const textToAdd = showHiddenCharacters(text);
+    const note = path.replace(/\.md$/iu, "");
+    const summary =
+      args.createsNote === true
+        ? `Make the note “${note}” in your Obsidian vault with this text.`
+        : `Add this text to the end of the note “${note}” in your Obsidian vault.`;
+    const hasCodes = path !== args.note || textToAdd !== text;
+    return {
+      reviewKind: "content.operation",
+      path,
+      // Whole at any length, because one click approves it.
+      textToAdd,
+      summary: hasCodes
+        ? `${summary} Characters that can't be seen are shown by their codes, such as [U+200B].`
+        : summary,
+    };
   }
   if (toolName === "fs.move" && isPath(args.from) && isPath(args.to)) {
     return withContent({ fromPath: args.from, path: args.to }, `Move ${args.from} to ${args.to}.`, {});

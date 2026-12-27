@@ -1,6 +1,7 @@
 import { useId } from "react";
 import type { CitadelBlueprint } from "@goatcitadel/contracts";
 import {
+  CITADEL_SAVED_SETTINGS_NOTE,
   presentChamberSensitivity,
   presentCitadelKind,
   presentModelPolicy,
@@ -252,6 +253,7 @@ function BlueprintSummary({ blueprint }: { blueprint: CitadelBlueprint }) {
         {presentCitadelKind(blueprint.charter?.kind)} · {presentRiskPosture(blueprint.charter?.riskPosture)} ·{" "}
         {presentModelPolicy(blueprint.charter?.modelPolicyDefault)}
       </p>
+      <p>{CITADEL_SAVED_SETTINGS_NOTE}</p>
       <p>{blueprint.chambers?.length ?? 0} Chambers will be added.</p>
       <ul className="space-y-1">
         {blueprint.chambers?.slice(0, 20).map((chamber, index) => (

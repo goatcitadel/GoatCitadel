@@ -824,6 +824,13 @@ export function createMockStorage(): unknown {
         toolRuns.set(input.toolRunId, input);
         return input;
       },
+      get(toolRunId: string): ChatToolRunRecord {
+        const run = toolRuns.get(toolRunId);
+        if (!run) {
+          throw new Error(`tool run ${toolRunId} missing`);
+        }
+        return run;
+      },
       patch(toolRunId: string, patch: Partial<ChatToolRunRecord>): ChatToolRunRecord {
         const current = toolRuns.get(toolRunId);
         if (!current) {

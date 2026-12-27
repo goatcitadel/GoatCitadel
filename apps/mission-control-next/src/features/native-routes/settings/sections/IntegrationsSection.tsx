@@ -35,6 +35,7 @@ import { formatDateTime } from "../helpers/input-format";
 import { hasSessionDraft } from "../../library/session-drafts";
 import { DetailInspector } from "../../../../components/DetailInspector";
 import { FocusedDetail } from "../../shared/FocusedDetail";
+import { MAX_CONNECTION_LABEL_CHARS } from "../integration-connection-mutation";
 import { IntegrationConnectionReview } from "./IntegrationConnectionReview";
 import { IntegrationLockNotice } from "./IntegrationLockNotice";
 import { MEET_OWNER_LIMIT } from "./integration-meet-binding";
@@ -173,6 +174,7 @@ export function IntegrationsSection({ activeWorkspaceId, navigate }: SettingsSec
                   <SettingsField label="Label">
                     <input
                       className="mc-next-settings-input"
+                      maxLength={MAX_CONNECTION_LABEL_CHARS}
                       value={createLabel}
                       onChange={(event) => setCreateLabel(event.target.value)}
                       placeholder="Optional connection label"
@@ -272,6 +274,7 @@ export function IntegrationsSection({ activeWorkspaceId, navigate }: SettingsSec
                   <SettingsField label="Label">
                     <input
                       className="mc-next-settings-input"
+                      maxLength={MAX_CONNECTION_LABEL_CHARS}
                       value={detailForm.label}
                       onChange={(event) => setDetailForm((current) => ({ ...current, label: event.target.value }))}
                     />

@@ -25,6 +25,7 @@ import {
   coerceRetryAfterMs,
   isChangePlanRequest,
   isNativeGoogleTool,
+  isObsidianTool,
   isOpenCodeJsonInvocation,
   parseCapabilityExplanationArgs,
   parseOpenCodeRunOutput,
@@ -325,6 +326,11 @@ export interface ToolExecutorRuntimeHooks extends ChatWorkHooks {
    */
   runBrowserErrand?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   runDesktopErrand?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
+  /** Gateway-owned access to the connected Obsidian vault. Absent means its note tools are unavailable in this runtime. */
+  runObsidianTool?: (
+    request: ToolInvokeRequest,
+    beforeExternalSideEffect?: () => void | Promise<void>,
+  ) => Promise<Record<string, unknown>>;
   /** Gateway-owned canonical status projection used by the model-safe `session.status` tool. */
   getChatSessionStatus?: (sessionId: string) => Promise<ChatSessionStatusModelProjection>;
   previewChatReminder?: (request: ToolInvokeRequest) => Promise<import("@goatcitadel/contracts").ChatReminderPreview>;
@@ -515,6 +521,10 @@ export async function executeTool(
   if (request.toolName === DESKTOP_ERRAND_TOOL_NAME) {
     if (!runtimeHooks.runDesktopErrand) throw new Error("Desktop errands require the Gateway's native host.");
     return finalizeToolResult(await runtimeHooks.runDesktopErrand(request));
+  }
+  if (isObsidianTool(request.toolName)) {
+    if (!runtimeHooks.runObsidianTool) throw new Error("Obsidian notes are not available here.");
+    return finalizeToolResult(await runtimeHooks.runObsidianTool(request, runtimeHooks.beforeExternalSideEffect));
   }
   if (isBrowserToolName(request.toolName)) {
     const { shareOfficialSearch } = runtimeHooks;

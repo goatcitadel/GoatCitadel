@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
+import { createRoot } from "react-dom/client";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IntegrationConnection } from "@goatcitadel/contracts";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { IntegrationManagementSettings } from "./IntegrationManagementSettings";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { __resetFormDirtyRegistryForTests } from "../../../features/native-routes/library/use-form-dirty";
@@ -57,6 +59,14 @@ const saved: IntegrationConnection = {
   createdAt: "2026-09-30T00:00:00Z",
   updatedAt: "2026-09-30T00:00:00Z",
 };
+const PROBLEM = "GoatCitadel can't find that folder. Check the path.";
+const refused = new ApiRequestError(PROBLEM, {
+  kind: "http",
+  method: "POST",
+  path: "/api/v1/integrations/connections",
+  status: 400,
+  body: { code: "FIELD_INVALID", error: PROBLEM },
+});
 let view: ReactTestRenderer;
 const text = (node: ReactTestInstance | string): string =>
   typeof node === "string" ? node : node.children.map(text).join("");
@@ -72,6 +82,18 @@ const field = (label: string) =>
 const change = async (label: string, value: string) => {
   await act(async () => field(label).props.onChange({ target: { value } }));
 };
+const enabledBox = () => view.root.findByProps({ type: "checkbox" });
+const tick = async (checked: boolean) => {
+  await act(async () => enabledBox().props.onChange({ target: { checked } }));
+};
+const GMAIL = { catalogId: "automation.gmail", kind: "automation", key: "gmail", label: "Gmail", operatorActions: [] };
+const offerGmailToo = () =>
+  api.fetchIntegrationCatalog.mockResolvedValue({
+    items: [
+      { catalogId: saved.catalogId, kind: saved.kind, key: saved.key, label: "Fixture", operatorActions: [] },
+      GMAIL,
+    ],
+  });
 beforeEach(() => {
   vi.resetAllMocks();
   prefs.showTechnicalDetails = false;
@@ -148,6 +170,124 @@ describe("native integration management", () => {
     expect(text(view.root)).toContain("Connection Reviewed fixture created.");
     expect(text(view.root)).toContain("Saved status: Set up, not checked");
     expect(text(view.root)).toContain("Not checked yet");
+  });
+  it("says beside the form why a connection was refused, and lets it be corrected and sent again", async () => {
+    api.createIntegrationConnection.mockRejectedValueOnce(refused);
+    await act(async () => {
+      view = create(<IntegrationManagementSettings workspaceId="default" />);
+    });
+    await click("Add integration connection");
+    await change("Connection label", saved.label);
+    await click("Review new connection");
+    await click("Apply reviewed connection");
+    const form = view.root.findByProps({ "aria-label": "New integration connection" });
+    expect(form.findAllByProps({ role: "alert" }).map(text)).toEqual([PROBLEM]);
+    expect(text(view.root).split(PROBLEM)).toHaveLength(2);
+    expect(text(view.root)).not.toContain("uncertain");
+    expect(field("Connection label").props.value).toBe(saved.label);
+    await click("Review new connection");
+    await click("Apply reviewed connection");
+    expect(api.createIntegrationConnection).toHaveBeenCalledTimes(2);
+    expect(text(view.root)).toContain("Connection Reviewed fixture created.");
+    expect(text(view.root)).not.toContain(PROBLEM);
+  });
+  it("takes no label that is longer than the Gateway accepts", async () => {
+    await act(async () => {
+      view = create(<IntegrationManagementSettings workspaceId="default" />);
+    });
+    await click("Add integration connection");
+    expect(field("Connection label").props.maxLength).toBe(120);
+  });
+  it.each([
+    { leave: "closing the form", enabled: false, next: () => click("Close editor") },
+    { leave: "closing the form", enabled: true, next: () => click("Close editor") },
+    { leave: "choosing another one", enabled: false, next: () => change("Integration catalog", GMAIL.catalogId) },
+  ])("saves the box as it is ($enabled) and says so when saved by $leave", async ({ enabled, next }) => {
+    offerGmailToo();
+    api.createIntegrationConnection.mockResolvedValue({ ...saved, enabled });
+    api.fetchIntegrationConnection.mockResolvedValue({ ...saved, enabled });
+    await act(async () => {
+      view = create(<IntegrationManagementSettings workspaceId="default" />);
+    });
+    await click("Add integration connection");
+    await change("Connection label", saved.label);
+    expect(enabledBox().props.checked).toBe(false);
+    if (enabled) await tick(true);
+    await next();
+    await click("Save and continue");
+    expect(api.createIntegrationConnection).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ label: saved.label, enabled }),
+    );
+    expect(text(view.root)).toContain("Connection Reviewed fixture created.");
+  });
+  it("keeps the ticked box in a draft, and starts the next connection off again", async () => {
+    await act(async () => {
+      view = create(<IntegrationManagementSettings workspaceId="default" />);
+    });
+    await click("Add integration connection");
+    await tick(true);
+    await click("Close editor");
+    await click("Keep draft and close");
+    await click("Add integration connection");
+    expect(enabledBox().props.checked).toBe(true);
+    await click("Close editor");
+    await click("Discard changes");
+    await click("Add integration connection");
+    expect(enabledBox().props.checked).toBe(false);
+  });
+  it("leaves an old problem behind when another connection is chosen or the form is closed", async () => {
+    offerGmailToo();
+    await act(async () => {
+      view = create(<IntegrationManagementSettings workspaceId="default" />);
+    });
+    await click("Add integration connection");
+    const leave = [() => change("Integration catalog", "automation.gmail"), () => click("Close editor")];
+    for (const next of leave) {
+      api.createIntegrationConnection.mockRejectedValueOnce(refused);
+      await click("Review new connection");
+      await click("Apply reviewed connection");
+      expect(text(view.root)).toContain(PROBLEM);
+      await next();
+      expect(text(view.root)).not.toContain(PROBLEM);
+    }
+    await click("Add integration connection");
+    expect(text(view.root)).not.toContain(PROBLEM);
+  });
+  it("keeps the problem in sight for someone who decides not to close the form", async () => {
+    api.createIntegrationConnection.mockRejectedValueOnce(refused);
+    await act(async () => {
+      view = create(<IntegrationManagementSettings workspaceId="default" />);
+    });
+    await click("Add integration connection");
+    await change("Connection label", "My notes");
+    await click("Review new connection");
+    await click("Apply reviewed connection");
+    await click("Close editor");
+    expect(text(view.root)).toContain(PROBLEM);
+    await click("Cancel");
+    expect(text(view.root)).toContain(PROBLEM);
+    await click("Close editor");
+    await click("Keep draft and close");
+    expect(text(view.root)).not.toContain(PROBLEM);
+  });
+  it.each([
+    { outcome: "refused", problem: PROBLEM, focused: "Review new connection" },
+    { outcome: "saved", problem: undefined, focused: "Reviewed fixture" },
+  ])("keeps the keyboard in place after a $outcome connection", async ({ problem, focused }) => {
+    if (problem) api.createIntegrationConnection.mockRejectedValueOnce(refused);
+    const page = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(page);
+    await act(async () => root.render(<IntegrationManagementSettings workspaceId="default" />));
+    for (const name of ["Add integration connection", "Review new connection", "Apply reviewed connection"]) {
+      const target = [...page.querySelectorAll("button")].find((node) => node.textContent === name)!;
+      target.focus();
+      await act(async () => target.click());
+    }
+    expect(page.textContent).toContain(problem ?? "Connection Reviewed fixture created.");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement?.textContent).toBe(focused);
+    await act(async () => root.unmount());
+    page.remove();
   });
   it("offers no plugin trust view", async () => {
     await act(async () => {

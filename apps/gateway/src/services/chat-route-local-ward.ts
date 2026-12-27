@@ -33,11 +33,13 @@ import type { ResolvedChatRouteDescriptor } from "./chat-route-resolution.js";
  * fallbacks, delegation workers, assembly calls, and utility calls with a
  * session or turn lineage.
  *
+ * Live voice is checked once, before it starts (`readLiveVoiceWardRefusal`).
+ *
  * Embedding calls honor `route_local` by staying on word match for that
  * workspace (`memory-embeddings-runtime.ts`). Not ward-gated: utility calls
- * without a session or turn lineage, image-generation calls, and
- * `model.tool.<toolName>` actions (there is no single model-backed tool
- * boundary to gate yet).
+ * without a session or turn lineage (memory maintenance is one), image and
+ * video generation, and `model.tool.<toolName>` actions (there is no single
+ * model-backed tool boundary to gate yet).
  */
 
 type LlmRuntimeConfig = ReturnType<LlmService["getRuntimeConfig"]>;
@@ -48,6 +50,9 @@ type RouteLocalProviderShape = Pick<LlmProviderSummary | LlmProviderConfig, "pro
 export const ROUTE_LOCAL_UNAVAILABLE_MESSAGE =
   "A Citadel Ward requires this chat to stay on a local model, and no local model route is available.";
 export const MODEL_CHAT_WARD_DENY_MESSAGE = "A Citadel Ward denies chat with this model provider.";
+const LIVE_VOICE_DENY_MESSAGE = "A Citadel Ward denies chat with OpenAI, so live voice can't start.";
+const LIVE_VOICE_ROUTE_LOCAL_MESSAGE =
+  "A Citadel Ward requires chats to stay on a local model, so live voice can't start. It sends audio to OpenAI.";
 
 const BLOCKING_WARD_REASON_CODES: ReadonlySet<RoutingWardReasonCode> = new Set([
   "citadel_ward_route_local_unavailable",
@@ -117,14 +122,17 @@ export function selectRouteLocalProvider<TProvider extends RouteLocalProviderSha
   getModelAvailability?(providerId: string, model: string): ModelAvailability;
   isProviderDenied?(providerId: string): boolean;
 }): { provider: TProvider; model: string } | undefined {
+  let unverified: { provider: TProvider; model: string } | undefined;
   for (const provider of input.providers) {
     const model = provider.defaultModel?.trim();
     if (!model || !isRouteLocalProvider(provider) || input.isProviderDenied?.(provider.providerId)) continue;
     const availability = input.getModelAvailability?.(provider.providerId, model);
+    if (availability === "available" || availability === "stale_available") return { provider, model };
     if (availability === "unavailable" || availability === "stale_unavailable") continue;
-    return { provider, model };
+    // Its server has listed no models yet, so it may not be running.
+    unverified ??= { provider, model };
   }
-  return undefined;
+  return unverified;
 }
 
 /** Fails a turn closed when its route descriptor carries a blocking ward code. */
@@ -162,7 +170,7 @@ const CHAT_CONTENT_CALL_KINDS: ReadonlySet<ModelUsageCallKind> = new Set([
  * Whether a dispatch carries Chat content and is therefore ward-gated. Utility
  * calls (plan drafts, memory distillation, compaction, titles, classifiers)
  * count when they carry a session or turn lineage; utility calls without one,
- * embeddings and image generation do not.
+ * embeddings, and image and video generation do not.
  */
 function isWardGatedDispatch(attribution: ModelUsageAttributionContext): boolean {
   const callKind = attribution.callKind;
@@ -202,6 +210,22 @@ export function createModelChatWardDispatchGuard(deps: RouteLocalWardDependencie
       throw rejectWardDispatch("citadel_ward_route_local_unavailable", ward.citadelId, ROUTE_LOCAL_UNAVAILABLE_MESSAGE);
     }
   };
+}
+
+/**
+ * Why the `model.chat.openai` ward stops live voice from starting, or undefined when it may start. The browser streams
+ * to OpenAI itself, so no dispatch guard sees what is said: only the start can be refused.
+ */
+export async function readLiveVoiceWardRefusal(
+  storage: RouteLocalWardDependencies["storage"],
+  scope: Pick<ModelUsageAttributionContext, "sessionId" | "workspaceId">,
+): Promise<string | undefined> {
+  const wardStorage = buildModelChatWardStorage(storage);
+  if (!wardStorage) return undefined;
+  const workspaceId = await resolveDispatchWorkspaceId({ storage }, scope);
+  const { effect } = await resolveModelChatWard(wardStorage, workspaceId, [buildModelChatWardAction("openai")]);
+  if (effect === "deny") return LIVE_VOICE_DENY_MESSAGE;
+  return effect === "route_local" ? LIVE_VOICE_ROUTE_LOCAL_MESSAGE : undefined;
 }
 
 /** Drops fallback targets the dispatch ward would refuse, so a local primary

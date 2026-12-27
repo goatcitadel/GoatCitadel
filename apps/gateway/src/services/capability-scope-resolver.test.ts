@@ -144,6 +144,25 @@ describe("CapabilityScopeResolver", () => {
     expect([...(r.integrations as Set<string>)]).toEqual([]);
     expect([...(r.mcpServers as Set<string>)]).toEqual([]);
   });
+
+  it("resolves integrations alone, whatever a read of skills or MCP servers does", async () => {
+    const resolver = (choices: CapabilityScopeAssignment[]) =>
+      new CapabilityScopeResolver({
+        listAssignmentsForScope: (kind) => choices.filter((choice) => choice.scopeKind === kind),
+        listAllSkillIds: () => {
+          throw new Error("boom");
+        },
+        listAllIntegrationIds: () => ["i1", "i2"],
+        listAllMcpServerIds: () => {
+          throw new Error("boom");
+        },
+        isDisabled: () => false,
+      });
+    await expect(resolver([]).resolveIntegrations("personal", "default")).resolves.toBe("ALL");
+    await expect(
+      resolver([row("workspace", "integration", "i1", true)]).resolveIntegrations("personal", "default"),
+    ).resolves.toEqual(new Set(["i1"]));
+  });
 });
 
 describe("reportCapabilityScopeFault", () => {

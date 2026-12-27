@@ -3,6 +3,9 @@ import { canonicalJsonString, type IntegrationConnection } from "@goatcitadel/co
 import { isApiRequestError, updateIntegrationConnection } from "@goatcitadel/mission-control-shared/api/client";
 import { dispatchTrackedMutation, settleTrackedAttempt, type TrackedAttempt } from "./mutation-attempt-tracking";
 
+/** The longest label the Gateway accepts. */
+export const MAX_CONNECTION_LABEL_CHARS = 120;
+
 type UpdateInput = Parameters<typeof updateIntegrationConnection>[1];
 /** `transport` identifies a lost write (key, method, route; never its body) so its outcome can be read. */
 interface Attempt {
@@ -154,6 +157,20 @@ export function integrationConflictIsUncommitted(error: unknown, connectionId: s
   );
 }
 
+/**
+ * What is wrong with a new connection, or with a change to `connectionId`, that the Gateway would not store. It answers
+ * 400 only before it stores anything, so the form can be corrected and sent again. Undefined for any other error.
+ */
+export function readIntegrationRefusal(error: unknown, connectionId?: string): string | undefined {
+  const [method, path] = connectionId
+    ? ["PATCH", `/api/v1/integrations/connections/${encodeURIComponent(connectionId)}`]
+    : ["POST", "/api/v1/integrations/connections"];
+  if (!isApiRequestError(error) || error.status !== 400 || error.method !== method || error.path !== path) return;
+  const { code, error: problem, mutationCommitted } = (error.body ?? {}) as Record<string, unknown>;
+  const isRefusal = (code === "FIELD_INVALID" || code === "FIELD_REQUIRED") && mutationCommitted !== true;
+  return isRefusal && typeof problem === "string" ? problem : undefined;
+}
+
 export type IntegrationUpdateResult =
   | { status: "saved"; connection: IntegrationConnection }
   | { status: "cancelled" | "conflict" | "uncertain" | "locked"; message: string };
@@ -201,6 +218,11 @@ export async function commitIntegrationConnectionUpdate({
         status: "conflict",
         message: "The connection changed or was deleted. Review its current saved state before retrying.",
       };
+    }
+    const refusal = readIntegrationRefusal(error, id);
+    if (refusal) {
+      setAttempt(id, IDLE);
+      return { status: "cancelled", message: refusal };
     }
     const message =
       "The connection change outcome is unconfirmed. Refresh and inspect the saved connection. Repeating its update is locked for this app session." +

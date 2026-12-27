@@ -230,6 +230,27 @@ Notes:
 - The engine reads the live config, so a save applies to the next call. Core, `mcp.invoke` and unknown ids in a hand-edited list are ignored, and a value that isn't a list switches nothing off.
 - An installed plugin can also hold a group off, as its own deny-wins hold, without writing this switch (see Plugins).
 
+### Obsidian vault connection
+
+Definition:
+The one Obsidian vault Chat may use: a folder on the computer the Gateway runs on, the folders in it that may be used, and whether notes may be added to.
+
+Authority:
+- State owner: the integration connection with catalog id `productivity.obsidian` (`apps/gateway/src/services/obsidian-connection.ts`). Its config holds `vaultPath`, `allowedFolders` (one per line; none means the whole vault) and `allowAdding`.
+- Mutation: the connection's form under Capabilities › Connectors, or `PATCH /api/v1/integrations/obsidian/config`, which changes the same connection. Both refuse a vault folder that is missing, is a file, can't be read or holds neither notes nor an `.obsidian` folder, and a listed folder that is missing, hidden or outside the vault. A second connection can't hold another vault.
+- Older settings: `obsidian_integration_v1`, which only the API could write, moves into the connection once, when the Gateway starts, and is then marked with `movedToConnection`. Its folder list moves with it, so settings that named no folder stay limited to `GoatCitadel`.
+- Files: `obsidian-vault-files.ts` checks paths, reads and adds; `obsidian-vault-search.ts` searches.
+- Tools: `obsidian.search`, `obsidian.read` and `obsidian.append` (`obsidian-tools.ts`), in the Documents tool group. The policy engine runs them through the Gateway's `runObsidianTool` hook.
+
+Notes:
+- The model is offered these tools only while the connection is on, holds a vault and is not hidden from the workspace. `obsidian.append` also needs `allowAdding`. Being offered a tool grants nothing: deny rules, tool-group switches, permission profiles, Citadel Wards and approvals still decide each call.
+- Which note and what text a call means is settled before anyone reviews it, so what the approval shows is what runs. It shows the whole text, however long, with characters that nobody could see as codes, such as `[U+200B]`, and a password or key as `[REDACTED]`; the note gets the text as it was asked for. An approval message sent to a messaging app names the note but never quotes the text, so it has no Approve button. If another vault folder was set since, nothing is read or added; if the note to add to was renamed, moved or deleted, nothing is added. Chat says why.
+- Every path is checked by its real path. A link or junction that leads out of the vault or out of the listed folders is refused, folders whose name starts with a dot are left out, and only `.md` files are opened.
+- Adding opens the note in append mode, keeps its line breaks and leaves one blank line before the new text. Writes run one at a time. Each is claimed in the mutation idempotency store under its tool run, so the same call never adds twice. The external side-effect ledger doesn't record how a note write ended, so one whose outcome is unknown isn't listed for manual review: Chat says that it can't tell, names the note to check, refuses the same call from then on and asks before every later addition in that chat.
+- Search reads the notes themselves each time, without an index. Every word has to match, and `notSearched` says what it couldn't look at.
+- Results are untrusted content. Adding to a note asks each time, whatever approval mode or grant is on, once text from elsewhere can have reached the chat: an earlier reply or this one used a tool that can bring it in (a web page, a mail, a file or another note) or a model that searches the web itself, a helper agent worked for the chat, a file or source is attached, a message came in through a channel, or replies were copied from another chat. A helper agent's own additions always ask, and so do those in a chat too long to look through. Web and browser results carry no trust label, so `readCallSources` (`tool-call-sources.ts`) goes by what the chat's records hold, for replies that run on a remote worker too. It can't tell where text that the operator pastes came from, and it doesn't look at memory from other chats, guidance, installed skills or the spec file of an orchestration phase. Every use by a remote A2A agent asks too, and so does an addition by anyone else in the chat such an agent's request opened.
+- Audit records, access decisions and operator hooks name the note, never its text or the words searched for. The chat and its approvals keep both.
+
 ### Skill State
 
 Definition:

@@ -287,14 +287,15 @@ export function composeIntegrationChannelRouteDependencies(
       integrationChannel.updateIntegrationConnection(connectionId, input, onCommitted),
   });
   const obsidian = createObsidianRoutePort({
-    appendObsidianNote: (relativePath, markdownBlock) =>
-      gateway.obsidianVaultService.appendToNote(relativePath, markdownBlock),
-    captureObsidianInboxEntry: (input) => gateway.obsidianVaultService.captureInboxEntry(input),
-    getObsidianIntegrationStatus: () => gateway.obsidianVaultService.getStatus(),
-    readObsidianNote: (relativePath) => gateway.obsidianVaultService.readNote(relativePath),
-    searchObsidianNotes: (query, limit) => gateway.obsidianVaultService.searchNotes(query, limit),
+    appendObsidianNote: (relativePath, markdownBlock, beforeWrite) =>
+      gateway.obsidianTools.vault.appendToNote(relativePath, markdownBlock, beforeWrite),
+    captureObsidianInboxEntry: (input, beforeWrite) =>
+      gateway.obsidianTools.vault.captureInboxEntry(input, beforeWrite),
+    getObsidianIntegrationStatus: () => gateway.obsidianTools.vault.getStatus(),
+    readObsidianNote: (relativePath) => gateway.obsidianTools.vault.readNote(relativePath),
+    searchObsidianNotes: (query, limit) => gateway.obsidianTools.vault.searchNotes(query, limit),
     testObsidianIntegration: async () => {
-      const status = await gateway.obsidianVaultService.testConnection();
+      const status = await gateway.obsidianTools.vault.testConnection();
       await gateway.publishRealtime("system", "integrations", {
         type: "obsidian_test_completed",
         enabled: status.enabled,
@@ -305,7 +306,7 @@ export function composeIntegrationChannelRouteDependencies(
       return status;
     },
     updateObsidianIntegrationConfig: async (input) => {
-      const updated = await gateway.obsidianVaultService.updateConfig(input);
+      const updated = await gateway.obsidianTools.vault.updateConfig(input);
       await gateway.publishRealtime("system", "integrations", {
         type: "obsidian_config_updated",
         enabled: updated.enabled,

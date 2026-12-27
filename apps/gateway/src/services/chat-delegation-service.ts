@@ -149,6 +149,7 @@ export const READ_ONLY_EXPLORER_DENIED_TOOLS = [
   "artifacts.*",
   "documents.*",
   "presentations.*",
+  "obsidian.*",
   "channel.*",
   "webhook.*",
   "gmail.*",

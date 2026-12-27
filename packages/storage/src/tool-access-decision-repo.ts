@@ -76,6 +76,7 @@ const CAUTION_MUTATING_TOOL_SQL_NAMES = [
   "documents.create",
   "presentations.create",
   "calendar.create_event",
+  "obsidian.append",
 ];
 
 const CAUTION_MUTATING_TOOL_SQL_LIST = CAUTION_MUTATING_TOOL_SQL_NAMES.map((name) => `'${name}'`).join(", ");
@@ -253,7 +254,9 @@ export class ToolAccessDecisionRepository {
   }
 
   public get(decisionId: string): ToolAccessDecisionRecord | undefined {
-    const row = this.db.prepare("SELECT * FROM tool_access_decisions WHERE decision_id = @decisionId").get<ToolAccessDecisionRow>({ decisionId });
+    const row = this.db
+      .prepare("SELECT * FROM tool_access_decisions WHERE decision_id = @decisionId")
+      .get<ToolAccessDecisionRow>({ decisionId });
     return row ? mapToolAccessDecisionRow(row) : undefined;
   }
 
@@ -377,19 +380,40 @@ export class ToolAccessDecisionRepository {
 
   /** Only the canonical already-admitted decision may be excluded by the
    * runtime. Check the same time, scope and tool/write predicates as the count. */
-  private excludedCount(input: { scope: ToolGrantScope; agentId: string; sessionId: string; workspaceId?: string;
-    taskId?: string; excludeDecisionId?: string }, since: string, toolName?: string): number {
+  private excludedCount(
+    input: {
+      scope: ToolGrantScope;
+      agentId: string;
+      sessionId: string;
+      workspaceId?: string;
+      taskId?: string;
+      excludeDecisionId?: string;
+    },
+    since: string,
+    toolName?: string,
+  ): number {
     if (!input.excludeDecisionId) return 0;
-    const scope = input.scope === "global" ? undefined : input.scope === "agent" ? ["agent_id", input.agentId] :
-      input.scope === "workspace" ? ["workspace_id", input.workspaceId] : input.scope === "task" ? ["task_id", input.taskId] :
-        ["session_id", input.sessionId];
+    const scope =
+      input.scope === "global"
+        ? undefined
+        : input.scope === "agent"
+          ? ["agent_id", input.agentId]
+          : input.scope === "workspace"
+            ? ["workspace_id", input.workspaceId]
+            : input.scope === "task"
+              ? ["task_id", input.taskId]
+              : ["session_id", input.sessionId];
     const params: Record<string, string> = { decisionId: input.excludeDecisionId, since };
     if (scope) params.scopeRef = scope[1] ?? "";
     if (toolName) params.toolName = toolName;
-    const row = this.db.prepare(`SELECT COUNT(*) AS count FROM tool_access_decisions
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM tool_access_decisions
       WHERE decision_id = @decisionId AND counts_toward_limits = 1 AND timestamp >= @since
       ${scope ? `AND ${scope[0]} = @scopeRef` : ""}
-      AND ${toolName ? "(tool_name = @toolName OR policy_tool_name = @toolName)" : writeDecisionPredicate()}`).get<{ count: number }>(params);
+      AND ${toolName ? "(tool_name = @toolName OR policy_tool_name = @toolName)" : writeDecisionPredicate()}`,
+      )
+      .get<{ count: number }>(params);
     return Number(row?.count ?? 0);
   }
 
@@ -398,9 +422,12 @@ export class ToolAccessDecisionRepository {
    * PostgreSQL needs the same shared transaction lock across connections. Only
    * grant evaluations with hourly constraints enter this accounting boundary. */
   private lockHourlyAccounting(): void {
-    if (this.db.dialect === "postgres") this.db.prepare(
-      "SELECT pg_advisory_xact_lock(hashtextextended('goatcitadel:tool-policy-hourly-accounting:v1', 910)) AS locked",
-    ).get();
+    if (this.db.dialect === "postgres")
+      this.db
+        .prepare(
+          "SELECT pg_advisory_xact_lock(hashtextextended('goatcitadel:tool-policy-hourly-accounting:v1', 910)) AS locked",
+        )
+        .get();
   }
 }
 
