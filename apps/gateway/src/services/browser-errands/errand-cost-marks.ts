@@ -18,11 +18,73 @@ const SHIPPING = "(?:shipping|delivery|postage)";
 const FREE_FIRST = `free (?:[\\p{L}\\d][\\p{L}\\d-]* )?${SHIPPING}`;
 /** "Free shipping", "ships free" or "Shipping: Free". */
 export const FREE_SHIPPING = new RegExp(
-  `\\b(?:${FREE_FIRST}|(?:ships?|delivered) (?:for )?free` +
-    `|${SHIPPING}(?: (?:costs?|charges?|fees?|is|are))?[\\s:=*_(–—-]+` +
+  `(?<![\\p{L}\\d-])(?:${FREE_FIRST}|(?:ships?|delivered) (?:for )?free` +
+    `|${SHIPPING}(?: (?:costs?|charges?|fees?|is|are))?[\\s:=(–—-]+` +
     `(?:${FREE_FIRST}|free(?: of charge)?|included))\\b(?! returns)`,
   "giu",
 );
+
+const ENTITIES: Record<string, string> = { nbsp: " ", dollar: "$", euro: "€", pound: "£" };
+/** Tags, emphasis, escapes, entities, invisible characters and extra spaces. */
+const HIDDEN =
+  /<\/?[a-z][^<>\n]{0,1000}>|\p{Cf}|[*_]|~~|\\(?=[!-/:-@[-_{-~])|[^\S\u00a0\u202f]{2,}|[^\S \u00a0\u202f]|&(?:#x[\da-f]{1,6}|#\d{1,7}|[a-z]{2,8});/giu;
+
+/** What Chat shows in place of such a piece of Markdown or HTML. */
+function shownInstead(piece: string): string {
+  if (/^(?:\s|<\/?(?:br|p|div|li|t[dhr]|h\d)\b)/i.test(piece)) return " ";
+  if (!piece.startsWith("&")) return "";
+  const point = Number(piece.slice(1, -1).replace(/^#x/i, "0x").replace(/^#/, ""));
+  return ENTITIES[piece.slice(1, -1).toLowerCase()] ?? (point <= 0x10ffff ? String.fromCodePoint(point) : piece);
+}
+
+/** A line as Chat shows it, and where a place in it stands in the original. */
+export function asShown(line: string): { text: string; placeOf: (position: number) => number } {
+  const pieces = [...line.matchAll(HIDDEN)].map(({ 0: piece, index }) => ({
+    index,
+    hidden: piece.length - shownInstead(piece).length,
+  }));
+  return {
+    text: line.replace(HIDDEN, shownInstead),
+    placeOf: (position) => pieces.reduce((at, { index, hidden }) => (index < at ? at + hidden : at), position),
+  };
+}
+
+const FENCE = /^(`{3,}(?!.*`)|~{3,})\s*([^\s`]*)/;
+/** Only a Markdown parser knows where a fence in a list, a quote or a tag ends. */
+const UNCLEAR_FENCE = /`{3}|~{3}|^\s*</;
+const closesFence = (line: string, fence: string) => {
+  const run = line.replace(/^ {0,3}/, "").trimEnd();
+  return run.startsWith(fence) && !run.replaceAll(fence[0]!, "");
+};
+
+/** Which lines Chat surely shows as code, and the fence that is still open at the end. */
+export function readCode(lines: readonly string[]): { isCode: readonly boolean[]; open: string } {
+  const isCode = lines.map(() => false);
+  let block: { fence: string; language: string; from: number } | undefined;
+  let unclear = false;
+  const end = (to: number) => {
+    if (!block) return;
+    const { from, language } = block;
+    // Chat shows a plain block of sentences as text, and "openui" as controls.
+    const asCode = /^(?:text|txt|plain|plaintext)?$/i.test(language)
+      ? /[{}<>=\\|`]/.test(lines.slice(from + 1, to).join("\n"))
+      : language.toLowerCase() !== "openui";
+    if (asCode) isCode.fill(true, from, to + 1);
+    block = undefined;
+  };
+  for (const [index, line] of lines.entries()) {
+    if (block) {
+      if (closesFence(line, block.fence)) end(index);
+      continue;
+    }
+    const [, fence, language = ""] = (!unclear && FENCE.exec(line)) || [];
+    if (fence) block = { fence, language, from: index };
+    else unclear ||= UNCLEAR_FENCE.test(line);
+  }
+  const open = block?.fence ?? "";
+  end(lines.length);
+  return { isCode, open };
+}
 
 export const hostOf = (row: SavedCosts) => row.source.replace(/^www\./i, "");
 export const subtotalOf = (row: SavedCosts) =>
@@ -40,12 +102,12 @@ const SAVED: Record<Kind, (row: SavedCosts) => (number | undefined)[]> = {
 
 const COST_WORDS = `(?:\\p{L}+ ){0,2}(?:prices?|costs?|${SHIPPING}|fees?|(?:sub[- ]?)?totals?)`;
 /** A column or row title that says its cells are costs. */
-const COST_LABEL = new RegExp(`^[\\s*]*${COST_WORDS}(?![\\p{L}\\d])`, "iu");
+const COST_LABEL = new RegExp(`^\\s*${COST_WORDS}(?![\\p{L}\\d])`, "iu");
 /** A cell can hold a bare number or a single word because its column says what it means. */
-const BARE_CELL = /^[\s*]*(\d(?:[\d.,]*\d)?|free|included)(?=[\s*]*$)/gi;
+const BARE_CELL = /^\s*(\d(?:[\d.,]*\d)?|free|included)(?=\s*$)/gi;
 /** A label does the same for a bare number in a line: "Price: 21.00". */
 const LABELLED = new RegExp(
-  `(?<![\\p{L}\\d])${COST_WORDS}(?: ?\\([^()]{0,20}\\))?[\\s*_]*[:=][\\s*_]*(\\d(?:[\\d.,]*\\d)?)(?=[\\s*_)]*(?:$|[,;]|\\.(?:\\s|$)))`,
+  `(?<![\\p{L}\\d])${COST_WORDS}(?: ?\\([^()]{0,20}\\))?\\s*[:=]\\s*(\\d(?:[\\d.,]*\\d)?)(?=[\\s)]*(?:$|[,;]|\\.(?:\\s|$)))`,
   "giu",
 );
 const TAX = "(?:tax(?:es)?|vat)";
@@ -75,7 +137,8 @@ const ALREADY_SAID =
 /** Words that keep "free shipping" from being a promise, as in "no free shipping" or "once shipping is included". */
 const DENIED =
   /\b(?:no|not|cannot|without|never|none|if|whether|unless|\p{L}+n['’]t)\b(?:(?!\b(?:and|but)\b)[^.;:,|]){0,40}$|\b(?:once|when|after)\s+$/iu;
-const LITERAL = /`[^`]*`|\]\([^()\s]*\)|https?:\/\/[^\s<>)|]+/g;
+/** Inline code ends at as many backticks as it began with. */
+const LITERAL = /(?<![`\\])(`+)(?!`).*?(?<!`)\1(?!`)|\]\([^()\s]*\)|https?:\/\/[^\s<>)|]+/g;
 /** Words between two amounts that make them one statement, such as a range. */
 const JOINED = /^\s*(?:[-–—/+]|to|and|or|plus|(?:(?:on|for) (?:all )?orders )?(?:over|above|from|of))\s*$/i;
 
@@ -155,10 +218,10 @@ function unconfirmedParts(
   });
 }
 
-function mark(text: string, parts: readonly Part[]): string {
+function mark(line: string, ends: readonly number[]): string {
   let from = 0;
-  const marked = parts.map(({ end }) => text.slice(from, (from = end)) + MARK);
-  return marked.join("") + text.slice(from);
+  const marked = ends.map((end) => line.slice(from, (from = end)) + MARK);
+  return marked.join("") + line.slice(from);
 }
 
 /** The saved rows a text speaks of: those of a seller it names, narrowed to a product it names. */
@@ -185,7 +248,8 @@ const DIFFERENCE = /^\s*(?:less|cheaper|lower|more|higher|extra)\b/i;
 function pricesIn(text: string, known: ReadonlySet<number>): number[] {
   const amounts = readAmounts(text);
   const isPrice = (start: number, index: number) =>
-    amountRole(text, amounts, index) === "price" || /\bfrom\s*$/i.test(text.slice(Math.max(0, start - 6), start));
+    ["price", "limited"].includes(amountRole(text, amounts, index)) ||
+    /\bfrom\s*$/i.test(text.slice(Math.max(0, start - 6), start));
   return amounts
     .filter(({ start, end }, index) => !DIFFERENCE.test(text.slice(end)) && isPrice(start, index))
     .map(({ value }) => value)
@@ -193,6 +257,8 @@ function pricesIn(text: string, known: ReadonlySet<number>): number[] {
 }
 
 const TABLE_RULE = /^\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)*\|?$/;
+/** A cell may hold a "|" of its own behind a backslash. */
+const CELL_END = /(?<!\\)\|/;
 const HEADING = /^\s*(?:#{1,6}\s|(?:\*\*|__)[^*_]+(?:\*\*|__):?\s*$)/;
 const VERSUS = "(?:vs\\.?|versus|against|than|compared (?:to|with))\\s";
 const CLAUSE_END = new RegExp(
@@ -219,26 +285,27 @@ function markTableRow(
   rows: readonly SavedCosts[],
   known: ReadonlySet<number>,
 ): string {
-  const row = line.split("|");
-  const rowLabel = row.find((cell) => cell.trim()) ?? "";
+  const row = line.split(CELL_END).map((cell) => ({ cell, ...asShown(cell) }));
+  const rowLabel = row.find(({ text }) => text.trim())?.text ?? "";
   const cells = row.map((cell, index) => {
     const title = header[index] ?? "";
-    const column = [title, cell === rowLabel ? "" : rowLabel].find((words) => COST_LABEL.test(words)) ?? "";
-    return { cell, title, column };
+    const column = [title, cell.text === rowLabel ? "" : rowLabel].find((words) => COST_LABEL.test(words)) ?? "";
+    return { ...cell, title, column };
   });
-  const prices = cells.flatMap(({ cell, column }) => {
-    if (!column) return pricesIn(cell, known);
-    return labelKind(column) === "any" ? [...readNumbers(cell)] : [];
+  const prices = cells.flatMap(({ text, column }) => {
+    if (!column) return pricesIn(text, known);
+    return labelKind(column) === "any" ? [...readNumbers(text)] : [];
   });
-  const named = rowsNamed(line, rows, rows);
+  const named = rowsNamed(asShown(line).text, rows, rows);
   const inRow = named.length ? named : prices.length ? rowsPriced(prices, rows) : rows;
   return cells
-    .map(({ cell, title, column }) => {
+    .map(({ cell, text, placeOf, title, column }) => {
       const inColumn = rowsNamed(title, rows, rows);
       const scope = inColumn.length ? inColumn : inRow;
+      const parts = unconfirmedParts(text, () => scope, known, column);
       return mark(
         cell,
-        unconfirmedParts(cell, () => scope, known, column),
+        parts.map(({ end }) => placeOf(end)),
       );
     })
     .join("|");
@@ -250,22 +317,23 @@ export function markUnconfirmed(
   rows: readonly SavedCosts[],
   known: ReadonlySet<number>,
 ): string[] {
-  let fenced = false;
+  const { isCode } = readCode(lines);
   let header: string[] | undefined;
   // What names no listing belongs to the one named before it, as in a list under a seller's name.
   let scope = rows;
   let here = rows;
   return lines.map((line, index) => {
-    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced;
-    if (fenced) return line;
+    if (isCode[index]) return line;
     if (!line.includes("|")) header = undefined;
-    else if (TABLE_RULE.test((lines[index + 1] ?? "").trim())) header = line.split("|");
+    else if (TABLE_RULE.test((lines[index + 1] ?? "").trim()))
+      header = line.split(CELL_END).map((cell) => asShown(cell).text);
     else if (header) return markTableRow(line, header, rows, known);
     if (HEADING.test(line)) scope = rows;
     if (HEADING.test(line) || !line.trim()) here = scope;
     if (!line.trim()) return line;
+    const { text, placeOf } = asShown(line);
     let end = 0;
-    const clauses = clausesOf(line, rows).map((clause) => {
+    const clauses = clausesOf(text, rows).map((clause) => {
       const named = rowsNamed(clause, scope, rows);
       const prices = pricesIn(clause, known);
       end += clause.length;
@@ -276,6 +344,9 @@ export function markUnconfirmed(
       return { end, rows: here };
     });
     const rowsAt = (position: number) => clauses.find((clause) => position < clause.end)?.rows ?? here;
-    return mark(line, unconfirmedParts(line, rowsAt, known));
+    return mark(
+      line,
+      unconfirmedParts(text, rowsAt, known).map((part) => placeOf(part.end)),
+    );
   });
 }

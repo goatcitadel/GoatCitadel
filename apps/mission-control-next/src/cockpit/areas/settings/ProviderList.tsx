@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { signInProblemLabel } from "@goatcitadel/mission-control-shared/content/provider-readiness";
 import type { ProviderModelCatalogOption } from "@goatcitadel/mission-control-shared/hooks/useProviderModelCatalog";
 
 /** The provider page's one selection: every saved provider, one row each, picked with a radio. */
@@ -50,7 +51,9 @@ export function ProviderList({
                       {item.label}
                     </span>
                     <span id={`${rowId}-state`} className="block text-xs text-fg-muted">
-                      {item.hasApiKey ? "Credential configured" : "No credential reported"}
+                      {item.hasApiKey
+                        ? "Credential configured"
+                        : (signInProblemLabel(item.oauthStatus?.problem) ?? "No credential reported")}
                       {item.providerId === activeProviderId ? " · Default provider" : ""}
                     </span>
                   </span>

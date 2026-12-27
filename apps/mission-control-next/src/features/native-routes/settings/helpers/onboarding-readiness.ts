@@ -9,7 +9,9 @@ export function deriveSetupCenterItems(onboarding: OnboardingState): Array<{
   state: SettingsWizardStepState;
 }> {
   const checklistById = new Map((onboarding.checklist ?? []).map((item) => [item.id, item]));
-  const providersWithKeys = (onboarding.settings?.llm?.providers ?? []).filter((provider) => provider.hasApiKey).length;
+  const llm = onboarding.settings?.llm;
+  const providersWithKeys = (llm?.providers ?? []).filter((provider) => provider.hasApiKey).length;
+  const activeProvider = llm?.providers?.find((provider) => provider.providerId === llm.activeProviderId);
   const authMode = onboarding.settings?.auth?.mode ?? "none";
   return [
     {
@@ -19,7 +21,8 @@ export function deriveSetupCenterItems(onboarding: OnboardingState): Array<{
           ? `${providersWithKeys} provider credential source available. Active model: ${
               onboarding.settings?.llm?.activeModel || "unset"
             }.`
-          : "No provider credentials required for demo/local paths; add one before cloud sends.",
+          : (activeProvider?.oauthStatus?.problem?.message ??
+            "No provider credentials required for demo/local paths; add one before cloud sends."),
       state: wizardStateForChecklist(checklistById.get("llm")?.status),
     },
     {
@@ -183,7 +186,10 @@ export function describeProviderReadinessFailure(onboarding: OnboardingState): s
     return `Provider ${activeProvider.label} is selected, but no model is active.`;
   }
   if (!activeProvider.hasApiKey && !isLikelyLocalProviderBaseUrl(activeProvider.baseUrl)) {
-    return `Provider ${activeProvider.label} needs an API key or a reachable local endpoint before smoke checks can run.`;
+    return (
+      activeProvider.oauthStatus?.problem?.message ??
+      `Provider ${activeProvider.label} needs an API key or a reachable local endpoint before smoke checks can run.`
+    );
   }
   return `Provider ${activeProvider.label} needs a model smoke check before release claims.`;
 }

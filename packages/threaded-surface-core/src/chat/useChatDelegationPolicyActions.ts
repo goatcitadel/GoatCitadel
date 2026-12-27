@@ -150,6 +150,19 @@ export function resolveDelegationRoute(
   };
 }
 
+/**
+ * The web access for helpers and research: what the person chose with the switch. Until they use it, a task that repeats
+ * the latest message keeps the web access that message was sent with.
+ */
+export function resolveTaskWebAccess(
+  { fullWebAccess, thread }: Pick<UseChatDelegationPolicyActionsInput, "fullWebAccess" | "thread">,
+  task: string,
+): boolean | undefined {
+  const latest = thread?.turns.at(-1);
+  const words = latest?.userMessage.content.trim();
+  return fullWebAccess ?? (words && task.trim().endsWith(words) ? latest?.trace.fullWebAccess : undefined);
+}
+
 export function resolveSelectedTurn(
   thread: ChatThreadResponse | null,
   selectedTurnId: string | null,
@@ -206,6 +219,7 @@ export interface UseChatDelegationPolicyActionsInput {
   selectedProviderId?: string;
   selectedModel?: string;
   surfaceMode: ChatMode;
+  /** Absent until the person uses the web access switch. */
   fullWebAccess?: boolean;
   sending: boolean;
   streamEnabled: boolean;
@@ -232,7 +246,6 @@ export function useChatDelegationPolicyActions(input: UseChatDelegationPolicyAct
     selectedProviderId,
     selectedModel,
     surfaceMode,
-    fullWebAccess,
     sending,
     codeModeNeedsProjectBinding,
     setError,
@@ -634,7 +647,7 @@ export function useChatDelegationPolicyActions(input: UseChatDelegationPolicyAct
       mode,
       surfaceMode,
       ...route,
-      ...(fullWebAccess ? { fullWebAccess: true } : {}),
+      fullWebAccess: resolveTaskWebAccess(input, objective),
       ...(policyRunId ? { policyRunId } : {}),
       ...(activeDelegationRun?.taskId ? { policyTaskId: activeDelegationRun.taskId } : {}),
     };

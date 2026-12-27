@@ -43,7 +43,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/settings", async (original) => 
   })),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/model-call-checks", () => ({
-  fetchUncheckedModelCalls: vi.fn(async () => ({ items: [], summary: { uncertainDispatchCount: 0 } })),
+  fetchUncheckedModelCallCount: vi.fn(async () => 0),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/chat", async (original) => ({
   ...(await original<object>()),

@@ -180,6 +180,8 @@ type Prefs = {
 interface HarnessOptions {
   messages?: Array<{ role: string; content: string }>;
   commitments?: AgentCommitmentRecord[];
+  /** The web access that the messages behind the commitments were sent with, by their durable run. */
+  sentWebAccess?: Record<string, boolean | undefined>;
   tasks?: TaskRecord[];
   prefs?: Partial<Prefs>;
   autonomyDisabled?: boolean;
@@ -294,6 +296,9 @@ function createHarness(options: HarnessOptions = {}) {
         listBySessionIds: () => new Map([[sessionId, prefs]]),
         touch: vi.fn(),
       },
+      durableRuns: {
+        getRun: async (runId: string) => ({ payload: { request: { fullWebAccess: options.sentWebAccess?.[runId] } } }),
+      },
       chatSessionPrefs: { ensure: () => ({ mode: "chat" }) },
       chatSessionMeta: { ensure: () => ({ workspaceId: "default" }) },
       chatMessages: { list: () => options.messages ?? [] },
@@ -359,6 +364,23 @@ describe("ChatProactiveService de-novo origination (P1-F5)", () => {
     const result = await callPlan(service, "s1", "de_novo");
     expect(createChatCompletion).toHaveBeenCalledTimes(1);
     expect(result.actions).toEqual([{ kind: "tool", toolName: "browser.search", args: { query: "x" } }]);
+  });
+
+  it("looks nothing up for a follow-up whose message had limited web access", async () => {
+    const sentWebAccess = { limited: false, full: true, unchosen: undefined };
+    const { service, createChatCompletion } = createHarness({
+      messages: [{ role: "assistant", content: "Earlier context." }],
+      commitments: Object.keys(sentWebAccess).map((durableRunId) =>
+        commitment({
+          suggestedText: `Ask about the ${durableRunId} one.`,
+          creatorReceipt: { durableRunId } as AgentCommitmentRecord["creatorReceipt"],
+        }),
+      ),
+      sentWebAccess,
+    });
+    await callPlan(service, "s1", "de_novo");
+    const prompt = createChatCompletion.mock.calls[0]?.[0].messages[1]?.content as string;
+    expect(prompt.match(/Ask about the \w+ one/g)).toEqual(["Ask about the full one", "Ask about the unchosen one"]);
   });
 
   it("de_novo plans nothing and makes no model call when the background model resolver skips", async () => {

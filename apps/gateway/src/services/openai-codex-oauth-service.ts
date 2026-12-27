@@ -1,9 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { ConflictError, type LlmProviderOAuthStatus } from "@goatcitadel/contracts";
+import { ConflictError, type LlmProviderOAuthProblem, type LlmProviderOAuthStatus } from "@goatcitadel/contracts";
 import { SecretStoreService, SecretStoreUnavailableError } from "./secret-store-service.js";
 import { readBoundedResponseText } from "./bounded-response-reader.js";
+import { codexSignInProblem } from "./openai-codex-sign-in-problem.js";
 
 const OPENAI_CODEX_PROVIDER_ID = "openai-codex";
 const OPENAI_AUTH_BASE_URL = "https://auth.openai.com";
@@ -23,12 +24,9 @@ const OPENAI_CODEX_SCOPE = "openid profile email offline_access";
 const OPENAI_CODEX_AUTH_CLAIM = "https://api.openai.com/auth";
 const OPENAI_CODEX_PROFILE_CLAIM = "https://api.openai.com/profile";
 
-/** Says only that the read failed. What the keychain answered stays out of messages and logs. */
-export const CODEX_SIGN_IN_UNREADABLE =
-  "GoatCitadel could not read the ChatGPT sign-in from this computer's keychain. Try again in a moment.";
-
 export interface OpenAICodexOAuthStatus extends LlmProviderOAuthStatus {
   providerId: typeof OPENAI_CODEX_PROVIDER_ID;
+  /** Whether this computer has a keychain. `problem` says whether reading it worked. */
   available: boolean;
 }
 
@@ -106,6 +104,15 @@ interface OpenAICodexOAuthCredential {
   requiresReauth?: boolean;
 }
 
+/** One answer of the keychain. A "damaged" record is there, but holds no complete sign-in. */
+type KeychainAnswer = OpenAICodexOAuthCredential | "nothing" | "damaged" | "failed";
+
+/** What the answers add up to. Without a problem and without a credential, nobody has signed in. */
+interface SignInReading {
+  credential?: OpenAICodexOAuthCredential;
+  problem?: LlmProviderOAuthProblem["kind"];
+}
+
 interface OAuthTokenPayload {
   access_token?: unknown;
   refresh_token?: unknown;
@@ -120,8 +127,11 @@ export class OpenAICodexOAuthService {
   private callbackServerStart: Promise<void> | null = null;
   /** Goes up with every write, so a read that overlapped one is not trusted. */
   private credentialRevision = 0;
-  /** What the canonical record last showed. It never stands in for a credential: every model request reads that again. */
-  private lastStatus?: { status: OpenAICodexOAuthStatus; readAt: number };
+  /**
+   * What the canonical record last showed, with the blocking answer that still has to be confirmed. It never stands in
+   * for a credential: every model request reads that again.
+   */
+  private lastStatus?: { status: OpenAICodexOAuthStatus; readAt: number; doubt?: KeychainAnswer };
 
   public constructor(
     private readonly secretStore: SecretStoreService,
@@ -147,7 +157,8 @@ export class OpenAICodexOAuthService {
   public getRecentStatus(maxAgeMs: number): OpenAICodexOAuthStatus {
     const last = this.lastStatus;
     // A failed read is often over at once, so it is never the answer to a later question.
-    const recent = last?.status.available && Date.now() - last.readAt < maxAgeMs;
+    const recent =
+      last?.status.available && last.status.problem?.kind !== "unreadable" && Date.now() - last.readAt < maxAgeMs;
     return recent ? { ...last.status } : this.getStatus();
   }
 
@@ -156,16 +167,7 @@ export class OpenAICodexOAuthService {
       credentialAccount === OPENAI_CODEX_OAUTH_ACCOUNT && !sameAccountOnly ? this.getPublicStatusSnapshot() : undefined;
     if (snapshot?.status) return { ...snapshot.status };
 
-    let available = this.isKeychainAvailable();
-    let credential: OpenAICodexOAuthCredential | undefined;
-    try {
-      // This blocks the Gateway while it waits, so there is no second try here.
-      credential = this.readNow(credentialAccount);
-    } catch {
-      available = false;
-    }
-    if (credentialAccount === OPENAI_CODEX_OAUTH_ACCOUNT) this.remember(available, credential);
-    const status = this.projectStatus(available, credential, sameAccountOnly);
+    const status = this.projectStatus(this.readForStatus(credentialAccount), sameAccountOnly);
     if (snapshot) snapshot.status = { ...status };
     return status;
   }
@@ -195,41 +197,31 @@ export class OpenAICodexOAuthService {
   }
 
   private async readPublicStatus(): Promise<OpenAICodexOAuthStatus> {
-    let available = this.isKeychainAvailable();
-    let credential: OpenAICodexOAuthCredential | undefined;
-    if (available) {
-      const started = performance.now();
-      try {
-        credential = await this.readForUse(OPENAI_CODEX_OAUTH_ACCOUNT);
-      } catch {
-        available = false;
-      } finally {
-        startupStatusScope.getStore()?.recordCredentialRead?.(performance.now() - started);
-      }
+    const started = performance.now();
+    const reading = await this.readForUse(OPENAI_CODEX_OAUTH_ACCOUNT);
+    if (reading.problem !== "no_keychain") {
+      startupStatusScope.getStore()?.recordCredentialRead?.(performance.now() - started);
     }
-    return this.projectStatus(available, credential);
+    return this.projectStatus(reading);
   }
 
-  private remember(available: boolean, credential: OpenAICodexOAuthCredential | undefined): void {
-    this.lastStatus = { status: this.projectStatus(available, credential), readAt: Date.now() };
+  /** Keeps what a read of the canonical record showed, and hands the reading on. */
+  private remember(account: string, reading: SignInReading, doubt?: KeychainAnswer): SignInReading {
+    if (account === OPENAI_CODEX_OAUTH_ACCOUNT) {
+      this.lastStatus = { status: this.projectStatus(reading), readAt: Date.now(), doubt };
+    }
+    return reading;
   }
 
-  private projectStatus(
-    available: boolean,
-    credential: OpenAICodexOAuthCredential | undefined,
-    sameAccountOnly = false,
-  ): OpenAICodexOAuthStatus {
+  private projectStatus({ credential, problem }: SignInReading, sameAccountOnly = false): OpenAICodexOAuthStatus {
     return {
       providerId: OPENAI_CODEX_PROVIDER_ID,
-      available,
-      connected: Boolean(
-        credential?.accessToken &&
-        !credential.requiresReauth &&
-        (!sameAccountOnly || this.isSameAccount(credential.accessToken)),
-      ),
+      available: problem !== "no_keychain",
+      connected: Boolean(credential && !problem && (!sameAccountOnly || this.isSameAccount(credential.accessToken))),
       accountLabel: credential?.accountLabel,
       expiresAt: credential?.expiresAt ? new Date(credential.expiresAt).toISOString() : undefined,
-      requiresReauth: credential?.requiresReauth,
+      requiresReauth: problem === "unusable" || undefined,
+      problem: problem && codexSignInProblem(problem),
     };
   }
 
@@ -357,7 +349,7 @@ export class OpenAICodexOAuthService {
   }
 
   private isSameAccount(accessToken: string): boolean {
-    const activeToken = this.readCredential(OPENAI_CODEX_OAUTH_ACCOUNT)?.accessToken;
+    const activeToken = this.readCredential(OPENAI_CODEX_OAUTH_ACCOUNT).credential?.accessToken;
     const active = activeToken && codexAccountIdentity(activeToken);
     const staged = codexAccountIdentity(accessToken);
     if (!active || !staged || active.accountId !== staged.accountId) return false;
@@ -372,8 +364,8 @@ export class OpenAICodexOAuthService {
     if (sourceAccount === OPENAI_CODEX_OAUTH_ACCOUNT) {
       throw new ConflictError({ message: "OAuth promotion requires a temporary credential owner." });
     }
-    const credential = this.readCredential(sourceAccount);
-    if (!credential?.accessToken || !credential.refreshToken || credential.requiresReauth) {
+    const { credential, problem } = this.readCredential(sourceAccount);
+    if (!credential || problem) {
       throw new Error("The temporary OpenAI Codex OAuth credential is unavailable or requires reauthorization.");
     }
     if (sameAccountOnly && !this.isSameAccount(credential.accessToken)) {
@@ -402,10 +394,7 @@ export class OpenAICodexOAuthService {
   }
 
   public async resolveAccessToken(credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT): Promise<string> {
-    const credential = await this.readForUse(credentialAccount);
-    if (!credential?.accessToken || !credential.refreshToken || credential.requiresReauth) {
-      throw new Error("OpenAI Codex OAuth is not connected. Connect ChatGPT OAuth in Settings first.");
-    }
+    const credential = requireSignIn(await this.readForUse(credentialAccount));
     if (!credential.expiresAt || credential.expiresAt > Date.now() + OPENAI_CODEX_REFRESH_SKEW_MS) {
       return credential.accessToken;
     }
@@ -422,10 +411,7 @@ export class OpenAICodexOAuthService {
     rejectedAccessToken: string,
     credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT,
   ): Promise<string> {
-    const credential = await this.readForUse(credentialAccount);
-    if (!credential?.accessToken || !credential.refreshToken || credential.requiresReauth) {
-      throw new Error("OpenAI Codex OAuth is not connected. Connect ChatGPT OAuth in Settings first.");
-    }
+    const credential = requireSignIn(await this.readForUse(credentialAccount));
     if (credential.accessToken !== rejectedAccessToken) {
       return credential.accessToken;
     }
@@ -476,23 +462,19 @@ export class OpenAICodexOAuthService {
           credentialAccount,
         );
       }
-      throw new Error("OpenAI Codex OAuth token refresh failed. Reconnect ChatGPT OAuth in Settings.", {
+      throw new Error(`OpenAI Codex OAuth token refresh failed. ${codexSignInProblem("unusable").message}`, {
         cause: error,
       });
     }
     if (!this.isStillStoredCredential(credential, credentialAccount)) {
-      const current = this.readCredential(credentialAccount);
-      if (!current?.accessToken || !current.refreshToken || current.requiresReauth) {
-        throw new Error("OpenAI Codex OAuth is not connected. Connect ChatGPT OAuth in Settings first.");
-      }
-      return current.accessToken;
+      return requireSignIn(this.readCredential(credentialAccount)).accessToken;
     }
     this.saveCredential(refreshed, credentialAccount);
     return refreshed.accessToken;
   }
 
   private isStillStoredCredential(credential: OpenAICodexOAuthCredential, credentialAccount: string): boolean {
-    const current = this.readCredential(credentialAccount);
+    const { credential: current } = this.readCredential(credentialAccount);
     return (
       current?.accessToken === credential.accessToken &&
       current.refreshToken === credential.refreshToken &&
@@ -511,65 +493,75 @@ export class OpenAICodexOAuthService {
   }
 
   /**
-   * Reads without blocking the Gateway. A Windows profile that is in use can briefly answer with an error, nothing or
-   * half a record, so one such answer is checked again. A read that overlapped a sign-in, renewal or disconnect starts
-   * over: its token may already be spent.
+   * Reads without blocking the Gateway, and asks twice when the first answer is doubtful. A read that overlapped a
+   * sign-in, renewal or disconnect starts over: its token may already be spent.
    */
-  private async readForUse(account: string): Promise<OpenAICodexOAuthCredential | undefined> {
-    const canonical = account === OPENAI_CODEX_OAUTH_ACCOUNT;
-    const last = canonical ? this.lastStatus?.status : undefined;
-    // After a sign-in or an unreadable answer, one read that finds nothing does not prove the record is gone.
-    const mustConfirmMissing = last !== undefined && (last.connected || !last.available);
-    for (let doubts = 0; doubts < 2; ) {
+  private async readForUse(account: string): Promise<SignInReading> {
+    if (!this.isKeychainAvailable()) return this.remember(account, { problem: "no_keychain" });
+    let doubt: KeychainAnswer | undefined;
+    for (let tries = 0; tries < 2; ) {
       const revision = this.credentialRevision;
-      let raw: string | undefined;
+      let answer: KeychainAnswer;
       try {
-        raw = await this.secretStore.getSecretAsync(account);
+        answer = parseCredential(await this.secretStore.getSecretAsync(account));
       } catch {
-        doubts++;
-        continue;
+        answer = "failed";
       }
       if (revision !== this.credentialRevision) continue;
-      const credential = parseCredential(raw);
-      if (credential || (raw === undefined && (doubts > 0 || !mustConfirmMissing))) {
-        if (canonical) this.remember(true, credential);
-        return credential;
-      }
-      doubts++;
+      const reading = judgeAnswer(answer, doubt, this.expectsRecord(account));
+      if (reading) return this.remember(account, reading);
+      doubt = answer;
+      tries++;
     }
-    if (canonical) this.remember(false, undefined);
-    throw new SecretStoreUnavailableError(CODEX_SIGN_IN_UNREADABLE);
+    return this.remember(account, { problem: "unreadable" });
+  }
+
+  /** Asks only once, because the Gateway waits for it: a doubtful answer is confirmed by the next question. */
+  private readForStatus(account: string): SignInReading {
+    if (!this.isKeychainAvailable()) return this.remember(account, { problem: "no_keychain" });
+    const answer = this.readNow(account);
+    const doubt = account === OPENAI_CODEX_OAUTH_ACCOUNT ? this.lastStatus?.doubt : undefined;
+    const reading = judgeAnswer(answer, doubt, this.expectsRecord(account));
+    return reading ? this.remember(account, reading) : this.remember(account, { problem: "unreadable" }, answer);
+  }
+
+  /** Whether the last read leaves reason to believe that a sign-in is stored, so that "nothing" needs proof. */
+  private expectsRecord(account: string): boolean {
+    const last = account === OPENAI_CODEX_OAUTH_ACCOUNT ? this.lastStatus?.status : undefined;
+    return Boolean(last?.connected || last?.problem);
   }
 
   /** Blocks the Gateway while it waits for the keychain. */
-  private readNow(credentialAccount: string): OpenAICodexOAuthCredential | undefined {
-    return parseCredential(this.secretStore.getSecret(credentialAccount));
+  private readNow(credentialAccount: string): KeychainAnswer {
+    try {
+      return parseCredential(this.secretStore.getSecret(credentialAccount));
+    } catch {
+      return "failed";
+    }
   }
 
   /**
-   * For the steps that must compare and write with nothing in between. It tries twice, because one failed read there
-   * would throw away a token that was just renewed.
+   * For the steps that must compare and write with nothing in between. It asks twice, because one doubtful answer
+   * there would throw away a token that was just renewed.
    */
-  private readCredential(credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT): OpenAICodexOAuthCredential | undefined {
-    for (let tries = 0; tries < 2; tries++) {
-      try {
-        return this.readNow(credentialAccount);
-      } catch {
-        continue;
-      }
-    }
-    return undefined;
+  private readCredential(credentialAccount: string): SignInReading {
+    const first = this.readNow(credentialAccount);
+    return (
+      judgeAnswer(first, undefined, true) ??
+      judgeAnswer(this.readNow(credentialAccount), first, true) ?? { problem: "unreadable" }
+    );
   }
 
   private saveCredential(credential: OpenAICodexOAuthCredential, credentialAccount = OPENAI_CODEX_OAUTH_ACCOUNT): void {
     this.secretStore.setSecret(credentialAccount, JSON.stringify(credential));
     this.credentialRevision++;
-    if (credentialAccount === OPENAI_CODEX_OAUTH_ACCOUNT) this.remember(true, credential);
+    this.remember(credentialAccount, readingOf(credential));
   }
 
   private removeCredential(credentialAccount: string): void {
     this.secretStore.deleteSecret(credentialAccount);
     this.credentialRevision++;
+    this.remember(credentialAccount, {});
   }
 
   private projectPendingFlow(flowId: string, flow: PendingDeviceFlow): OpenAICodexDeviceStartResponse {
@@ -847,10 +839,37 @@ function resolveNextPollDelayMs(intervalMs: number, deadlineMs: number): number 
   return Math.min(Math.max(intervalMs, OPENAI_CODEX_OAUTH_MIN_INTERVAL_MS), remainingMs);
 }
 
-function parseCredential(raw: string | undefined): OpenAICodexOAuthCredential | undefined {
-  if (!raw) return undefined;
+function parseCredential(raw: string | undefined): KeychainAnswer {
+  if (raw === undefined) return "nothing";
   const parsed = parseJsonObject(raw);
-  return isOpenAICodexOAuthCredential(parsed) ? parsed : undefined;
+  return isOpenAICodexOAuthCredential(parsed) ? parsed : "damaged";
+}
+
+function readingOf(credential: OpenAICodexOAuthCredential): SignInReading {
+  return credential.requiresReauth ? { credential, problem: "unusable" } : { credential };
+}
+
+/**
+ * What an answer proves, given the doubtful one before it. A Windows profile that is in use can briefly answer with an
+ * error, nothing or half a record, so only the same answer twice in a row counts, or "nothing" at once where no record
+ * is expected. Undefined asks for one more read.
+ */
+function judgeAnswer(
+  answer: KeychainAnswer,
+  doubt: KeychainAnswer | undefined,
+  recordExpected: boolean,
+): SignInReading | undefined {
+  if (typeof answer === "object") return readingOf(answer);
+  if (answer === "nothing" && (doubt ? doubt === "nothing" : !recordExpected)) return {};
+  return answer === "damaged" && doubt === "damaged" ? { problem: "unusable" } : undefined;
+}
+
+/** The sign-in for a model request, or the reason why there is none to use. */
+function requireSignIn({ credential, problem }: SignInReading): OpenAICodexOAuthCredential {
+  if (credential && !problem) return credential;
+  if (!problem) throw new Error("OpenAI Codex OAuth is not connected. Connect ChatGPT OAuth in Settings first.");
+  const { message } = codexSignInProblem(problem);
+  throw problem === "unusable" ? new Error(message) : new SecretStoreUnavailableError(message);
 }
 
 function parseJsonObject(text: string): Record<string, unknown> | null {
@@ -889,7 +908,7 @@ function isOpenAICodexOAuthCredential(value: unknown): value is OpenAICodexOAuth
     return false;
   }
   const candidate = value as OpenAICodexOAuthCredential;
-  return typeof candidate.accessToken === "string" && typeof candidate.refreshToken === "string";
+  return [candidate.accessToken, candidate.refreshToken].every((token) => typeof token === "string" && token !== "");
 }
 
 function resolveCodexAccessTokenExpiry(accessToken: string): number | undefined {

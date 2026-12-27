@@ -637,6 +637,28 @@ describe("useChatOutboundExecution", () => {
     },
   );
 
+  it.each([undefined, false, true])(
+    "resumes a message with its own web access until the person uses the switch: %s",
+    async (choice) => {
+      await act(async () => {
+        create(<Harness fullWebAccess={choice} />);
+      });
+      // A turn that resumes after a capability was enabled comes without captured settings.
+      await act(async () => {
+        await latest!.execute({
+          id: "queue-resumed",
+          action: "retry",
+          targetTurnId: "turn-1",
+          content: "",
+          attachments: [],
+          createdAt: "2026-05-03T12:45:00.000Z",
+        });
+      });
+      expect(retryChatTurnMock).toHaveBeenCalledTimes(1);
+      expect(retryChatTurnMock.mock.calls[0]?.[2].fullWebAccess).toBe(choice);
+    },
+  );
+
   it("carries an explicit model-council opt-in through non-stream send, retry, and edit requests", async () => {
     await act(async () => {
       create(<Harness />);

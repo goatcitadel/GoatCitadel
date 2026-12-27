@@ -1,4 +1,7 @@
-/** A short piece of visible page text around a quoted fact. */
+/**
+ * A short piece of visible page text around a quoted fact. In it, U+2063 stands between digits of two elements, which
+ * would otherwise read as one number.
+ */
 export interface PublicPassage {
   text: string;
   /** The page's one product heading, where nothing suggests that the text belongs to something else. */
@@ -7,6 +10,8 @@ export interface PublicPassage {
   context: string;
   /** The single current price beside that heading. */
   displayPrice?: string;
+  /** Its line with the lines above and below. Words in them can show that it is not the plain price of one item. */
+  priceLines?: string;
   /** What the page shows as the price of its main product. It can contradict a finding, never support one. */
   shownPrices: string[];
 }
@@ -50,6 +55,7 @@ export function readPublicPassages(elements: Element[]): PublicPassage[] {
     let gap = "";
     let at = -1;
     let last: Element | undefined;
+    let lastNode: Element | undefined;
     // The options of a select are lines of their own, although it stands in a line of text.
     const blockOf = (node: Element): Element =>
       node === root || node.matches("select") || !/^(?:inline|contents)/.test(getComputedStyle(node).display)
@@ -61,11 +67,14 @@ export function readPublicPassages(elements: Element[]): PublicPassage[] {
         const sameRow = block.matches("td,th") && last.matches("td,th") && block.parentElement === last.parentElement;
         gap = sameRow ? "\t" : block.closest("p") === last.closest("p") ? "\n" : "\n\n";
       }
+      // "$24" with a small raised "99" is not "$2499".
+      if (!gap && node !== lastNode && /\d$/.test(text) && /^\d/.test(words)) gap = "\u2063";
       if (text) text += gap;
       if (at < 0 && inner?.contains(node)) at = text.length;
       text += words;
       gap = "";
       last = block;
+      lastNode = node;
     };
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, (node) => {
       if (!(node instanceof Element)) return NodeFilter.FILTER_ACCEPT;
@@ -79,7 +88,7 @@ export function readPublicPassages(elements: Element[]): PublicPassage[] {
     // The surroundings of `inner` are enough. A long page has far more after it.
     while ((at < 0 || text.length < at + 900) && walker.nextNode()) {
       const node = walker.currentNode;
-      if (node instanceof HTMLBRElement) gap = gap.replace(" ", "") + "\n";
+      if (node instanceof HTMLBRElement) gap = gap.replaceAll(" ", "") + "\n";
       else if (node instanceof HTMLSelectElement) add(node, node.innerText);
       if (!(node instanceof Text)) continue;
       const style = getComputedStyle(node.parentElement!);
@@ -201,7 +210,8 @@ export function readPublicPassages(elements: Element[]): PublicPassage[] {
       return;
     // Labels and ranges can sit outside a nested amount wrapper.
     const region = split?.options ?? section;
-    const line = region instanceof HTMLElement ? region.innerText.replace(/\s+/g, " ") : "";
+    if (!(region instanceof HTMLElement)) return;
+    const line = region.innerText.replace(/\s+/g, " ");
     const at = line.indexOf(value);
     if (at < 0 || at !== line.lastIndexOf(value)) return;
     const before = line.slice(Math.max(0, at - 45), at).trim();
@@ -213,7 +223,22 @@ export function readPublicPassages(elements: Element[]): PublicPassage[] {
       /^(?:[-–—]|to\s*[$£€\d]|\/|per\b|shipping\b|fees?\b|tax\b|monthly\b|each month\b|installments?\b)/i.test(after)
     )
       return;
-    return value;
+    const { text, at: start } = shownText(region, price);
+    const own = shownText(price).text;
+    if (!text.startsWith(own, start)) return;
+    const above = text.slice(0, start).split("\n");
+    const below = text.slice(start + own.length).split("\n");
+    const [left, right] = [above.pop()!, below.shift()!];
+    const label = above.filter((words) => words.trim()).at(-1) ?? "";
+    const next = below.find((words) => words.trim()) ?? "";
+    // The product's name is no label, whatever its last word is.
+    const name = heading.innerText.trim().split("\n").at(-1)!.trim();
+    const lines = [
+      label.trim() === name ? "" : label.slice(-80),
+      left.slice(-80) + own + right.slice(0, 80),
+      next.slice(0, 80),
+    ];
+    return { displayPrice: value, priceLines: lines.join("\n") };
   };
   const titles = [...document.querySelectorAll("h1")].filter((node) => node.checkVisibility(visible));
   const mainTitle = titles.length === 1 ? titles[0]! : undefined;
@@ -309,9 +334,9 @@ export function readPublicPassages(elements: Element[]): PublicPassage[] {
     }
     // Preserve qualifiers split across inline elements even when
     // the exact match is the inner badge alone.
-    const displayPrice = title && heading?.contains(item) && section ? headingPrice(section, heading) : undefined;
+    const price = title && heading?.contains(item) && section ? headingPrice(section, heading) : undefined;
     const shownPrices = boundary === mainCard ? mainPrices : [];
-    for (const text of local) candidates.push({ text, heading: title, context, displayPrice, shownPrices });
+    for (const text of local) candidates.push({ text, heading: title, context, ...price, shownPrices });
   }
   return candidates;
 }

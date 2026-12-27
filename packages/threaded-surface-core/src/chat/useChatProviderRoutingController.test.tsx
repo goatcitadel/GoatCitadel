@@ -104,6 +104,52 @@ describe("useChatProviderRoutingController", () => {
     expect(loadModelsForProvider).toHaveBeenCalledWith("openai");
   });
 
+  it.each([
+    ["no_keychain", "No keychain on this computer"],
+    ["unreadable", "Sign-in could not be read"],
+    ["unusable", "Sign-in can no longer be used"],
+    [undefined, undefined],
+  ] as const)("says why ChatGPT cannot be chosen, and never asks for an API key: %s", async (kind, state) => {
+    const problem = kind && { kind, message: "What the Gateway says about this sign-in." };
+    await act(async () => {
+      create(
+        <Harness
+          draft=""
+          catalog={
+            [
+              {
+                providerId: "openai-codex",
+                label: "OpenAI Codex",
+                authMode: "codex-oauth",
+                oauthStatus: { connected: false, problem },
+                hasApiKey: false,
+                models: ["gpt-6-sol"],
+              },
+            ] as never
+          }
+          prefs={{ sessionId: "session-1", providerId: "openai-codex", model: "gpt-6-sol" }}
+        />,
+      );
+    });
+    expect(latest!.providerOptions[0]).toMatchObject({
+      disabled: true,
+      availabilityLabel: `OpenAI Codex · ${state ?? "setup required"}`,
+      availabilityHint:
+        problem?.message ?? "OpenAI Codex is not connected yet. Connect ChatGPT in Settings > Models before using it.",
+    });
+    expect(latest!.runtimeSummary).toBe(state ?? "Provider setup required");
+  });
+
+  it("asks for an API key only from a provider that uses one", async () => {
+    await act(async () => {
+      create(<Harness draft="" />);
+    });
+    expect(latest!.providerOptions.find((provider) => provider.providerId === "google")).toMatchObject({
+      availabilityLabel: "Google · setup required",
+      availabilityHint: "Google is not configured yet. Add an API key before using it.",
+    });
+  });
+
   it("does not reintroduce retired OAuth selections into a live model picker", async () => {
     await act(async () => {
       create(

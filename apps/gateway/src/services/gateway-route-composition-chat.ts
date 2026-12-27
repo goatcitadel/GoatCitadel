@@ -1,7 +1,7 @@
 import { composeBackgroundHelperRoutes } from "./chat-background-helpers-service.js";
 import { composePlanLimitRetryRoutes } from "./chat-plan-limit-retry-service.js";
 import { composeChatArtifactRenderDependencies } from "./gateway-route-composition-artifact-renders.js";
-import { composeCompactionRecoveryRoutes, composeContextUsageRoutes } from "./chat-context-usage-service.js";
+import { composeContextUsageRoutes } from "./chat-context-usage-service.js";
 import { composeWorkCoordinationRoutes } from "./chat-work-coordination-service.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { ChatAssistantSupportRouteService } from "./chat-assistant-support-route-service.js";
@@ -758,10 +758,7 @@ export function composeChatRouteDependencies(
     agents,
     chatArtifactRenders,
     chatAttachments,
-    chatCompactionBreakerActions: composeCompactionRecoveryRoutes(
-      chatSessionStatusService,
-      chatCompactionBreakerActionService,
-    ),
+    chatCompactionBreakerActions: chatCompactionBreakerActionService,
     chatDelegate,
     chatMessages,
     // HX-411 controller-protocol owner. Sourced from the same storage-keyed

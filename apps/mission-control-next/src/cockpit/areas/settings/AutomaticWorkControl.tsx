@@ -79,7 +79,20 @@ export function AutomaticWorkControl({ settings }: { settings: UseQueryResult<Ru
           </Button>
         </div>
       ) : null}
-      {failure && saving === undefined && failure.paused !== paused ? (
+      {failure && saving === undefined && settings.data && settings.isError ? (
+        // Neither the save nor the read after it got an answer, so what is saved now is unknown.
+        <div className="mt-2 space-y-2">
+          <GovernedSettingNoticeLine
+            notice={{
+              tone: "failed",
+              message: `GoatCitadel couldn't confirm whether automatic work is ${failure.paused ? "paused" : "on again"}. ${failure.reason}`,
+            }}
+          />
+          <Button size="sm" loading={settings.isFetching} onClick={() => void readAgain()}>
+            Check again
+          </Button>
+        </div>
+      ) : failure && saving === undefined && failure.paused !== paused ? (
         <GovernedSettingNoticeLine
           className="mt-2"
           notice={{

@@ -3,12 +3,12 @@ import type { ApprovalRequest, ChatCompactionAttemptOutcome, ChatContextCompacti
 import { fetchApproval } from "@goatcitadel/mission-control-shared/api/approvals";
 import {
   COMPACTION_RECOVERY_MIN_SECONDS,
-  COMPACTION_RECOVERY_SECONDS,
   repairCompactionRecord,
   requestCompactionRecoveryApproval,
   startCompactionRecovery,
 } from "@goatcitadel/mission-control-shared/api/chat-compaction-recovery";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
+import { approvalExpiredUnresolved } from "../inbox/approval-settlement";
 import { SettingsApprovalDialog } from "../settings/SettingsApprovalDialog";
 
 const CHECK_MS = 2_000;
@@ -58,6 +58,8 @@ interface WaitingApproval {
 // show the approval that was asked for, so none of them asks for a second one.
 const waitingApprovals = new Map<string, WaitingApproval>();
 const waitingListeners = new Set<() => void>();
+// The approvals this page went on with, so that one it could not use isn't tried again by itself.
+const takenUp = new Set<string>();
 
 function subscribeWaiting(listener: () => void) {
   waitingListeners.add(listener);
@@ -70,37 +72,59 @@ function setWaiting(sessionId: string, waiting: WaitingApproval | undefined) {
   for (const listener of waitingListeners) listener();
 }
 
-/** Asks for the approval, waits for the decision, and starts what was approved. */
+/** True once for an approval that was asked for before this page was loaded, or in another window: go on with it. */
+export function takeUpApproval({ approvalId }: ChatContextCompactionPause): boolean {
+  if (!approvalId || takenUp.has(approvalId)) return false;
+  takenUp.add(approvalId);
+  return true;
+}
+
+/** Asks for the approval, or goes on with the one already asked for, waits for the decision, and starts the try. */
 async function startApproved(sessionId: string, pause: ChatContextCompactionPause) {
-  const { approval } = await requestCompactionRecoveryApproval(sessionId, pause);
-  const decided = await waitForDecision(sessionId, approval);
-  if (decided.status === "pending") throw new Error(RAN_OUT);
+  const approval = pause.approvalId
+    ? await fetchApproval(pause.approvalId)
+    : (await requestCompactionRecoveryApproval(sessionId, pause)).approval;
+  takenUp.add(approval.approvalId);
+  const decided = approval.status === "pending" ? await waitForDecision(sessionId, approval) : approval;
+  if (decided.status === "pending" || approvalExpiredUnresolved(decided)) throw new Error(RAN_OUT);
   if (decided.status !== "approved") throw new Error("The new try was denied, so shortening stays paused.");
-  // The Gateway checks the approval again when the message is sent, so the try may not outlast it. Both times are the
-  // Gateway's own; this computer's clock may differ.
-  const left = Math.floor((Date.parse(decided.expiresAt ?? "") - Date.parse(decided.resolvedAt ?? "")) / 1_000);
-  if (!(left >= COMPACTION_RECOVERY_MIN_SECONDS)) throw new Error(RAN_OUT);
-  const action = await startCompactionRecovery(sessionId, pause, {
-    approvalId: decided.approvalId,
-    expiresInSeconds: Math.min(left, COMPACTION_RECOVERY_SECONDS),
-  });
+  // The try ends with its approval, so one that was approved in the last moments is over before a message is written.
+  if (!(lifetime(decided, decided.resolvedAt) >= COMPACTION_RECOVERY_MIN_SECONDS * 1_000)) throw new Error(RAN_OUT);
+  const action = await startCompactionRecovery(sessionId, pause, decided.approvalId);
   if (action.status !== "pending") throw new Error("GoatCitadel refused the new try, so shortening stays paused.");
   return action;
 }
 
-/** Another try at paused shortening: it starts by itself once the approval it needs is given. */
-export async function retryShortening(sessionId: string, pause: ChatContextCompactionPause): Promise<void> {
+/**
+ * Another try at paused shortening: it starts by itself once the approval it needs is given. Returns until when it waits
+ * for a message.
+ */
+export async function retryShortening(sessionId: string, pause: ChatContextCompactionPause): Promise<string> {
   const action = await startApproved(sessionId, pause);
   if (pause.actionKind === "force") {
     startedTries.set(sessionId, pause);
-    return;
+    return action.expiresAt;
   }
   const { breaker } = await repairCompactionRecord(sessionId, action.actionId);
-  await retryShortening(sessionId, { ...pause, actionKind: "force", breakerRevision: breaker.revision });
+  return await retryShortening(sessionId, {
+    ...pause,
+    actionKind: "force",
+    breakerRevision: breaker.revision,
+    approvalId: undefined,
+  });
 }
 
-/** It can also be decided in Inbox or on another device, so the record is read until it is decided or out of time. */
+/** How long an approval lasts from one of its own times on. All are the Gateway's; this computer's clock may differ. */
+function lifetime(approval: ApprovalRequest, from: string | undefined): number {
+  return Date.parse(approval.expiresAt ?? "") - Date.parse(from ?? "");
+}
+
+/**
+ * It can also be decided in Inbox or on another device, so the record is read until it is decided. The Gateway decides an
+ * approval that ran out too. Should it not get to that, the wait ends after the approval's own time.
+ */
 async function waitForDecision(sessionId: string, asked: ApprovalRequest): Promise<ApprovalRequest> {
+  const waitingSince = performance.now();
   let lookNow = () => {};
   setWaiting(sessionId, { approval: asked, lookNow: () => lookNow() });
   try {
@@ -115,7 +139,8 @@ async function waitForDecision(sessionId: string, asked: ApprovalRequest): Promi
       const record = await fetchApproval(asked.approvalId, { workspaceId: asked.linkage?.workspaceId }).catch(
         () => asked,
       );
-      if (record.status !== "pending" || !(Date.parse(record.expiresAt ?? "") > Date.now())) return record;
+      const inTime = performance.now() - waitingSince < lifetime(asked, asked.createdAt);
+      if (record.status !== "pending" || !inTime) return record;
     }
   } finally {
     setWaiting(sessionId, undefined);
@@ -151,4 +176,5 @@ export function useShorteningApproval(sessionId: string | undefined, askedHere: 
 export function __resetShorteningTriesForTests() {
   startedTries.clear();
   waitingApprovals.clear();
+  takenUp.clear();
 }

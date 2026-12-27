@@ -79,7 +79,8 @@ export interface OutboundRequestPrefsSnapshot {
   readonly thinkingLevel: ChatSessionPrefsRecord["thinkingLevel"];
   readonly speedMode: NonNullable<ChatSessionPrefsRecord["speedMode"]>;
   readonly subagentPolicy: NonNullable<ChatSessionPrefsRecord["subagentPolicy"]>;
-  readonly fullWebAccess: boolean;
+  /** Absent on a retry or an edit when nobody used the switch. The message then keeps the web access it was sent with. */
+  readonly fullWebAccess?: boolean;
 }
 
 export interface OutboundContextBlock {
@@ -127,7 +128,7 @@ export function useChatSurfaceOrchestration(input: {
   setError: (value: string | null) => void;
   onOutboundContextConsumed?: () => void;
   consumeModelCouncilArming?: () => ChatModelCouncilRequest | undefined;
-  captureOutboundRequestPrefs: () => OutboundRequestPrefsSnapshot;
+  captureOutboundRequestPrefs: (action: OutboundQueueItem["action"]) => OutboundRequestPrefsSnapshot;
   /**
    * HX-407 C3: freezes the current explicit external-source selection into the
    * queue item on send. Absent (pre-C4 or degraded surface) means no refs.
@@ -176,7 +177,7 @@ export function useChatSurfaceOrchestration(input: {
 
   const bindRequestPrefs = useCallback(
     (item: OutboundQueueItem): OutboundQueueItem =>
-      item.requestPrefs ? item : { ...item, requestPrefs: captureOutboundRequestPrefsRef.current() },
+      item.requestPrefs ? item : { ...item, requestPrefs: captureOutboundRequestPrefsRef.current(item.action) },
     [],
   );
   const setQueuedOutbound = useCallback<Dispatch<SetStateAction<OutboundQueueItem[]>>>(
@@ -195,7 +196,7 @@ export function useChatSurfaceOrchestration(input: {
     if (!draftContent) {
       return;
     }
-    const requestPrefs = input.captureOutboundRequestPrefs();
+    const requestPrefs = input.captureOutboundRequestPrefs(action);
     if (requestPrefs.expectedChatApprovalModeRevision === null) {
       input.pushLocalNoticeRef.current?.("Check the Chat approval mode before sending.", "warning");
       return;
@@ -246,7 +247,7 @@ export function useChatSurfaceOrchestration(input: {
 
   const handleRetryTurn = useCallback(
     async (turnId: string) => {
-      const requestPrefs = input.captureOutboundRequestPrefs();
+      const requestPrefs = input.captureOutboundRequestPrefs("retry");
       if (requestPrefs.approvalModeIntent === "auto") {
         input.pushLocalNoticeRef.current?.("To try this request again in Auto mode, send a new message.", "warning");
         return;

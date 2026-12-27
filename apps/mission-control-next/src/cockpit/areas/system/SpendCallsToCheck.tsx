@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import type { ModelUsageEventListResponse, ModelUsageEventRecord } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
@@ -29,16 +29,37 @@ export function SpendCallsToCheck({ workspaceId }: { workspaceId: string }) {
   const calls = useUncheckedModelCalls(workspaceId);
   const [result, setResult] = useState<{ text: string }>();
   const resultLine = useRef<HTMLParagraphElement>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const olderFrom = useRef<number>(undefined);
+  /** Why older calls are missing. The query forgets which read failed as soon as it reads the list again. */
+  const [olderError, setOlderError] = useState<Error | null>(null);
   // What was pressed leaves the page with its call, so focus moves to the result, which is how it is read out.
   useEffect(() => resultLine.current?.focus(), [result]);
-  const items = calls.data?.items ?? [];
+  const items = calls.data?.pages.flatMap((part) => part.items) ?? [];
+  const parts = calls.data?.pages.length;
+  // The button that asked for older calls can leave the page with the last of them, so focus moves to the first one.
+  useEffect(() => {
+    if (olderFrom.current === undefined) return;
+    list.current?.children[olderFrom.current]?.querySelector("button")?.focus();
+    olderFrom.current = undefined;
+  }, [parts]);
   if (!items.length && !result && !calls.isError) return null;
 
+  const showOlder = async () => {
+    olderFrom.current = items.length;
+    setOlderError(null);
+    const older = await calls.fetchNextPage();
+    if (older.isFetchNextPageError) setOlderError(older.error);
+  };
   const settled = (eventId: string, text: string) => {
     const key = uncheckedModelCallsKey(workspaceId);
-    client.setQueryData<ModelUsageEventListResponse>(
+    const without = (part: ModelUsageEventListResponse) => ({
+      ...part,
+      items: part.items.filter((item) => item.eventId !== eventId),
+    });
+    client.setQueryData<InfiniteData<ModelUsageEventListResponse>>(
       key,
-      (data) => data && { ...data, items: data.items.filter((item) => item.eventId !== eventId) },
+      (data) => data && { ...data, pages: data.pages.map(without) },
     );
     setResult({ text });
     // The recent calls, the totals and the background budget all count this call.
@@ -61,7 +82,7 @@ export function SpendCallsToCheck({ workspaceId }: { workspaceId: string }) {
           {items.length ? "" : " Nothing else needs checking."}
         </p>
       ) : null}
-      {calls.isError ? (
+      {calls.isError && !calls.isFetchNextPageError && calls.error !== olderError ? (
         <div className="space-y-2 text-sm text-fg-secondary">
           <p>GoatCitadel couldn't read which calls need checking. {describeApiError(calls.error).summary}</p>
           <Button
@@ -76,14 +97,34 @@ export function SpendCallsToCheck({ workspaceId }: { workspaceId: string }) {
         </div>
       ) : null}
       {items.length ? (
-        <ol className="divide-y divide-line-subtle">
+        <ol ref={list} className="divide-y divide-line-subtle">
           {items.map((call) => (
             <CallToCheck key={call.eventId} call={call} workspaceId={workspaceId} onSettled={settled} />
           ))}
         </ol>
       ) : null}
-      {calls.data?.nextCursor ? <p className="text-sm text-fg-muted">Older calls appear once these are done.</p> : null}
+      {calls.hasNextPage ? (
+        <OlderCalls error={olderError} loading={calls.isFetchingNextPage} onShow={() => void showOlder()} />
+      ) : null}
     </Section>
+  );
+}
+
+function OlderCalls({ error, loading, onShow }: { error: Error | null; loading: boolean; onShow: () => void }) {
+  const problem = useRef<HTMLParagraphElement>(null);
+  // Focus on the reason is how it is read out. The button to try again comes right after it.
+  useEffect(() => problem.current?.focus(), [error]);
+  return (
+    <div className="space-y-2 text-sm text-fg-secondary">
+      {error ? (
+        <p ref={problem} tabIndex={-1}>
+          GoatCitadel couldn't read the older calls. {describeApiError(error).summary}
+        </p>
+      ) : null}
+      <Button size="sm" loading={loading} onClick={onShow}>
+        Show older calls
+      </Button>
+    </div>
   );
 }
 
@@ -94,7 +135,8 @@ interface CallProps {
 }
 
 function CallToCheck({ call, workspaceId, onSettled }: CallProps) {
-  const [answering, setAnswering] = useState(false);
+  /** Undefined until the form was opened once. From then on it stays, so closing it doesn't lose what was filled in. */
+  const [answering, setAnswering] = useState<boolean>();
   const formId = useId();
   const model = useModelLabel(
     call.effectiveProviderId ?? call.requestedProviderId,
@@ -111,6 +153,7 @@ function CallToCheck({ call, workspaceId, onSettled }: CallProps) {
         <SystemOwnerLink
           href={`/chat?sessionId=${encodeURIComponent(call.sessionId)}&workspaceId=${encodeURIComponent(workspaceId)}`}
           scope={[workspaceId, call.eventId]}
+          className="-mx-1 mt-1 inline-flex min-h-8 items-center px-1 text-sm font-medium max-sm:min-h-11"
         >
           Open conversation
         </SystemOwnerLink>
@@ -119,20 +162,36 @@ function CallToCheck({ call, workspaceId, onSettled }: CallProps) {
         size="sm"
         className="mt-1 justify-self-start"
         aria-label={`Say what happened: ${model}, ${formatAbsoluteTime(call.startedAt)}`}
-        aria-expanded={answering}
+        aria-expanded={answering === true}
         aria-controls={answering ? formId : undefined}
         onClick={() => setAnswering(!answering)}
       >
         Say what happened
       </Button>
-      {answering ? (
-        <AnswerForm id={formId} call={call} model={model} workspaceId={workspaceId} onSettled={onSettled} />
-      ) : null}
+      {answering === undefined ? null : (
+        <div id={formId} hidden={!answering}>
+          <AnswerForm
+            call={call}
+            model={model}
+            workspaceId={workspaceId}
+            onSettled={onSettled}
+            onProblem={() => setAnswering(true)}
+          />
+        </div>
+      )}
     </li>
   );
 }
 
-function AnswerForm({ id, call, model, workspaceId, onSettled }: CallProps & { id: string; model: string }) {
+/** `onProblem` shows the form again when it was closed while its answer was being saved, which failed. */
+function AnswerForm({
+  call,
+  model,
+  workspaceId,
+  onSettled,
+  onProblem,
+}: CallProps & { model: string; onProblem: () => void }) {
+  const id = useId();
   const [answer, setAnswer] = useState<CallOutcome>();
   const [note, setNote] = useState("");
   const problem = useRef<HTMLParagraphElement>(null);
@@ -147,6 +206,8 @@ function AnswerForm({ id, call, model, workspaceId, onSettled }: CallProps & { i
           call.eventId,
           `The call to ${model} was already settled somewhere else, so your answer wasn't saved.`,
         );
+      } else {
+        onProblem();
       }
     },
   });
@@ -158,7 +219,7 @@ function AnswerForm({ id, call, model, workspaceId, onSettled }: CallProps & { i
     if (answer && note.trim() && !save.isPending) save.mutate(answer);
   };
   return (
-    <form id={id} className="mt-2 grid max-w-2xl gap-3" onSubmit={submit}>
+    <form className="mt-2 grid max-w-2xl gap-3" onSubmit={submit}>
       <fieldset disabled={save.isPending} className="min-w-0">
         <legend className="pb-1 font-medium text-fg">What happened to this call?</legend>
         {CALL_OUTCOMES.map((outcome) => (

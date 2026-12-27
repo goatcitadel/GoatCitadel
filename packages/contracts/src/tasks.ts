@@ -11,6 +11,8 @@ export interface TaskProactiveContext {
   durableRunId?: string;
   approvalId?: string;
   nextWakeAt?: string;
+  /** False when the message that the task continues was sent with limited web access. */
+  fullWebAccess?: boolean;
   stopReason?: import("./proactive.js").ProactiveStopReason;
   externalReferenceRoots?: import("./proactive.js").ProactiveReferenceRootRecord[];
 }

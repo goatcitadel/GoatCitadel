@@ -46,7 +46,7 @@ type Input = {
     | "acknowledgedRoutePreflightHashes"
     | "operatorPromptSettersRef"
   >;
-  oneShotContext: Pick<ReturnType<typeof useChatOneShotContext>, "fullWebAccess">;
+  oneShotContext: Pick<ReturnType<typeof useChatOneShotContext>, "webAccessChoice">;
   sending: boolean;
   streamPreferences: Pick<ReturnType<typeof useChatStreamPreferences>, "streamEnabled" | "visualStreamMode">;
   setUiError: ReturnType<typeof useChatScopedErrors>["setUiError"];
@@ -117,7 +117,7 @@ export function useChatOutboundComposition({
     selectedProviderId: submission.providerRouting.selectedProviderId,
     selectedModel: submission.providerRouting.selectedModel,
     surfaceMode: submission.executionSurfaceMode,
-    fullWebAccess: oneShotContext.fullWebAccess,
+    fullWebAccess: oneShotContext.webAccessChoice,
     sending,
     streamEnabled: streamPreferences.streamEnabled,
     codeModeNeedsProjectBinding: false,
@@ -159,7 +159,7 @@ export function useChatOutboundComposition({
       selectedSessionId: selection.selectedSessionId,
       selectedSession: session.threadController.selectedSession,
       prefs: session.sessionData.prefs,
-      fullWebAccess: oneShotContext.fullWebAccess,
+      fullWebAccess: oneShotContext.webAccessChoice,
       selectedProviderId: submission.providerRouting.selectedProviderId,
       selectedModel: submission.providerRouting.selectedModel,
     },

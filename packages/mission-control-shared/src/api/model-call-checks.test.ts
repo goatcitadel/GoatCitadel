@@ -1,14 +1,24 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { fetchUncheckedModelCalls, recordModelCallOutcome } from "./model-call-checks";
+import { fetchUncheckedModelCallCount, fetchUncheckedModelCalls, recordModelCallOutcome } from "./model-call-checks";
 
 const request = vi.hoisted(() => vi.fn());
 vi.mock("./client-core.js", () => ({ request }));
 
 beforeEach(() => request.mockReset().mockResolvedValue({ items: [] }));
 
-it("reads every call of a workspace that still needs checking, without a start or end date", async () => {
+const path = "/api/v1/ops/workspaces/workspace%2Fa/model-usage?unreconciled=true";
+
+it("reads the calls of a workspace that still need checking part by part, without a start or end date", async () => {
   await fetchUncheckedModelCalls("workspace/a");
-  expect(request).toHaveBeenCalledWith("/api/v1/ops/workspaces/workspace%2Fa/model-usage?unreconciled=true&limit=200");
+  expect(request).toHaveBeenLastCalledWith(`${path}&limit=50`);
+  await fetchUncheckedModelCalls("workspace/a", "older+than/this");
+  expect(request).toHaveBeenLastCalledWith(`${path}&limit=50&cursor=older%2Bthan%2Fthis`);
+});
+
+it("counts all of them with the smallest read", async () => {
+  request.mockResolvedValue({ items: [{}], summary: { uncertainDispatchCount: 73 } });
+  expect(await fetchUncheckedModelCallCount("workspace/a")).toBe(73);
+  expect(request).toHaveBeenCalledExactlyOnceWith(`${path}&limit=1`);
 });
 
 it("records what became of one call, with the note", async () => {

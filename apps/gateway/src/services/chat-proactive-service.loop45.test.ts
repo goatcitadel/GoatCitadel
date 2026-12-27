@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@goatcitadel/storage", async () => ({
-  resolveHourInTimeZone: (await vi.importActual<typeof import("@goatcitadel/storage")>("@goatcitadel/storage")).resolveHourInTimeZone,
+  resolveHourInTimeZone: (await vi.importActual<typeof import("@goatcitadel/storage")>("@goatcitadel/storage"))
+    .resolveHourInTimeZone,
   DEFAULT_SESSION_AUTONOMY_PREFS: {
     proactiveMode: "off",
     maxActionsPerHour: 0,
@@ -137,6 +138,20 @@ describe("ChatProactiveService loop45 coverage", () => {
       confidence: 0.42,
       actions: [{ kind: "note", note: "Consider running /delegate for structured multi-role output." }],
     });
+  });
+
+  it.each([
+    ["limited", [false], 0],
+    ["full", [true], 1],
+    ["no choice of", [undefined], 1],
+    ["limited, then retried with full", [true, false], 1],
+  ])("plans no web search from a message with limited web access: %s web access", async (_name, choices, searches) => {
+    const { service, state } = createHarness({
+      messages: [{ role: "user", messageId: "message-1", content: "What is the latest weather?" }],
+      turns: choices.map((fullWebAccess) => ({ userMessageId: "message-1", fullWebAccess })),
+    });
+    const { actions } = await callPlan(service, state.session.sessionId);
+    expect(actions.filter((action) => action.toolName === "browser.search")).toHaveLength(searches);
   });
 
   it("finishes durable ticks for policy-off, running-turn, idle, and planner-no-action exits", async () => {
@@ -316,7 +331,9 @@ function callExecuteTool(service: ChatProactiveService, action: ProactiveActionR
 function createHarness(
   options: {
     prefs?: Partial<Prefs>;
-    messages?: Array<{ role: string; content: string }>;
+    messages?: Array<{ role: string; content: string; messageId?: string }>;
+    /** Newest first: the store answers with a message's newest turn. */
+    turns?: Array<{ userMessageId: string; fullWebAccess?: boolean }>;
     mode?: "chat" | "cowork" | "code";
     idleSeconds?: () => number;
     hasRunningTurn?: () => boolean;
@@ -368,7 +385,14 @@ function createHarness(
     prepare: (sql: string) => createStatement(sql, state),
     runImmediateTransaction: async <T>(callback: () => T | Promise<T>): Promise<Awaited<T>> => await callback(),
   };
-  const storage = { ...createStorage(state), db: database };
+  const storage = {
+    ...createStorage(state),
+    db: database,
+    chatTurnTraces: {
+      findByUserMessageId: async (_sessionId: string, userMessageId: string) =>
+        options.turns?.find((turn) => turn.userMessageId === userMessageId),
+    },
+  };
   const publishRealtime = vi.fn(async () => undefined);
   const invokeTool = vi.fn();
   const callbacks: ChatProactiveServiceCallbacks = {
