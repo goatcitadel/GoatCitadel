@@ -9,9 +9,9 @@ import type {
 } from "@goatcitadel/contracts";
 import { request } from "./client-core.js";
 
-/** The longest time the Gateway gives a recovery approval, and the action made from it. */
-export const COMPACTION_RECOVERY_SECONDS = 300;
-/** The shortest one it accepts. */
+/** The longest time the Gateway gives a recovery approval. The action made from it ends with it at the latest. */
+const COMPACTION_RECOVERY_SECONDS = 300;
+/** The shortest time it accepts for either. */
 export const COMPACTION_RECOVERY_MIN_SECONDS = 30;
 
 // The approval is bound to its reason, so the action made from it has to carry the same words.
@@ -22,20 +22,20 @@ const REASONS: Record<ChatContextCompactionPause["actionKind"], string> = {
 
 const path = (sessionId: string) => `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/compaction-breaker`;
 
-function boundTo(pause: ChatContextCompactionPause, expiresInSeconds: number) {
+function boundTo(pause: ChatContextCompactionPause) {
   return {
     dimensionHash: pause.dimensionHash,
     actionKind: pause.actionKind,
     expectedBreakerRevision: pause.breakerRevision,
     reason: REASONS[pause.actionKind],
-    expiresInSeconds,
+    expiresInSeconds: COMPACTION_RECOVERY_SECONDS,
   } satisfies ChatCompactionBreakerApprovalCreateRequest;
 }
 
 export function requestCompactionRecoveryApproval(sessionId: string, pause: ChatContextCompactionPause) {
   return request<ChatCompactionBreakerApprovalCreateResponse>(`${path(sessionId)}/approval-requests`, {
     method: "POST",
-    body: JSON.stringify(boundTo(pause, COMPACTION_RECOVERY_SECONDS)),
+    body: JSON.stringify(boundTo(pause)),
   });
 }
 
@@ -43,12 +43,9 @@ export function requestCompactionRecoveryApproval(sessionId: string, pause: Chat
 export async function startCompactionRecovery(
   sessionId: string,
   pause: ChatContextCompactionPause,
-  approved: { approvalId: string; expiresInSeconds: number },
+  approvalId: string,
 ): Promise<ChatCompactionBreakerActionRecord> {
-  const body = {
-    ...boundTo(pause, approved.expiresInSeconds),
-    approvalId: approved.approvalId,
-  } satisfies ChatCompactionBreakerActionCreateRequest;
+  const body = { ...boundTo(pause), approvalId } satisfies ChatCompactionBreakerActionCreateRequest;
   const { action } = await request<ChatCompactionBreakerActionCreateResponse>(`${path(sessionId)}/actions`, {
     method: "POST",
     body: JSON.stringify(body),

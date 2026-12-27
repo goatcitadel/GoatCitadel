@@ -1736,6 +1736,8 @@ export interface ChatContextCompactionPause {
   lastOutcome: ChatCompactionAttemptOutcome;
   dimensionHash: string;
   breakerRevision: number;
+  /** An approval this operator already asked for, pending or given, that can still start exactly this recovery. */
+  approvalId?: string;
 }
 
 /** How much of the model's context window the conversation filled when it was last sent. */

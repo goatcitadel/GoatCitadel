@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import type { ApprovalRequest, ChatContextCompactionPause, ChatContextUsageResponse } from "@goatcitadel/contracts";
+import {
+  APPROVAL_EXPIRY_ACTOR_ID,
+  type ApprovalRequest,
+  type ChatContextCompactionPause,
+  type ChatContextUsageResponse,
+} from "@goatcitadel/contracts";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -22,7 +27,6 @@ const fetchApproval = vi.hoisted(() => vi.fn());
 vi.mock("@goatcitadel/mission-control-shared/api/chat", () => chat);
 vi.mock("@goatcitadel/mission-control-shared/api/chat-compaction-recovery", () => ({
   ...recovery,
-  COMPACTION_RECOVERY_SECONDS: 300,
   COMPACTION_RECOVERY_MIN_SECONDS: 30,
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", () => ({ fetchApproval }));
@@ -46,8 +50,8 @@ vi.mock("../inbox/ApprovalDecisionBar", () => ({
 const minutes = (count: number) => new Date(Date.now() + count * 60_000).toISOString();
 let approvals: Map<string, ApprovalRequest>;
 /** The Gateway's record of a decision, made in the dialog or anywhere else. */
-function decide(approvalId: string, status: ApprovalRequest["status"]) {
-  approvals.set(approvalId, { ...approvals.get(approvalId)!, status, resolvedAt: minutes(0) });
+function decide(approvalId: string, status: ApprovalRequest["status"], resolvedBy = "operator") {
+  approvals.set(approvalId, { ...approvals.get(approvalId)!, status, resolvedBy, resolvedAt: minutes(0) });
 }
 function askFor(approvalId: string, title: string) {
   const approval = {
@@ -100,7 +104,9 @@ beforeEach(() => {
   recovery.requestCompactionRecoveryApproval
     .mockReset()
     .mockImplementation(async () => askFor("approval-1", "Try shortening this conversation again?"));
-  recovery.startCompactionRecovery.mockReset().mockResolvedValue({ actionId: "action-1", status: "pending" });
+  recovery.startCompactionRecovery
+    .mockReset()
+    .mockImplementation(async () => ({ actionId: "action-1", status: "pending", expiresAt: minutes(5) }));
   recovery.repairCompactionRecord.mockReset();
   fetchApproval.mockReset().mockImplementation(async (approvalId: string) => approvals.get(approvalId));
   container = document.createElement("div");
@@ -138,6 +144,11 @@ async function press(target: string | HTMLElement) {
   await act(async () => element.click());
   await settle();
 }
+/** Waits until the page has read a waiting approval once more. */
+const nextCheck = async () => {
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 2_300))));
+  await settle();
+};
 const closeDialog = () => press(dialog()!.querySelector<HTMLElement>('[aria-label="Close dialog"]')!);
 
 describe("a conversation whose shortening is paused", () => {
@@ -164,11 +175,7 @@ describe("a conversation whose shortening is paused", () => {
     chat.fetchChatContextUsage.mockResolvedValue(usage({ compaction: "requested", retryUntil }));
     await press("Approve once");
     expect(dialog()).toBeNull();
-    const [sessionId, pause, approved] = recovery.startCompactionRecovery.mock.calls[0]!;
-    expect([sessionId, pause, approved.approvalId]).toEqual(["s1", tripped(), "approval-1"]);
-    // The approval has to be valid when the message is sent, so the try never outlasts it.
-    expect(approved.expiresInSeconds).toBeGreaterThan(290);
-    expect(approved.expiresInSeconds).toBeLessThanOrEqual(300);
+    expect(recovery.startCompactionRecovery).toHaveBeenCalledExactlyOnceWith("s1", tripped(), "approval-1");
     expect(button("Try shortening again")).toBeUndefined();
     const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
       Date.parse(retryUntil),
@@ -182,11 +189,12 @@ describe("a conversation whose shortening is paused", () => {
     container.tabIndex = -1;
     await render();
     await press("Try shortening again");
-    let answer: (response: ChatContextUsageResponse) => void = () => {};
-    chat.fetchChatContextUsage.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    let start: (action: object) => void = () => {};
+    recovery.startCompactionRecovery.mockReturnValue(new Promise((resolve) => (start = resolve)));
+    chat.fetchChatContextUsage.mockResolvedValue(usage({ compaction: "requested", retryUntil: minutes(5) }));
     await press("Approve once");
     container.focus();
-    answer(usage({ compaction: "requested", retryUntil: minutes(5) }));
+    start({ actionId: "action-1", status: "pending", expiresAt: minutes(5) });
     await settle();
     expect(document.activeElement?.textContent).toMatch(/^Your next message shortens/);
   });
@@ -217,7 +225,7 @@ describe("a conversation whose shortening is paused", () => {
     expect(recovery.startCompactionRecovery).toHaveBeenLastCalledWith(
       "s1",
       expect.objectContaining({ actionKind: "force", breakerRevision: 8 }),
-      expect.objectContaining({ approvalId: "force-1" }),
+      "force-1",
     );
     expect(container.textContent).toContain("Your next message shortens the older ones first.");
   });
@@ -237,25 +245,62 @@ describe("a conversation whose shortening is paused", () => {
     await render();
     await press("Try shortening again");
     expect(dialog()).not.toBeNull();
-    approvals.set("approval-1", { ...approvals.get("approval-1")!, expiresAt: minutes(-1) });
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 2_300))));
-    await settle();
+    decide("approval-1", "rejected", APPROVAL_EXPIRY_ACTOR_ID);
+    await nextCheck();
     expect(dialog()).toBeNull();
     expect(recovery.startCompactionRecovery).not.toHaveBeenCalled();
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("The approval ran out");
     expect(button("Try shortening again")).toBeDefined();
   });
 
+  it("stops waiting after the approval's own time, even if nobody marks it as over", async () => {
+    const asked = askFor("approval-1", "Try shortening this conversation again?");
+    asked.approval.expiresAt = new Date(Date.parse(asked.approval.createdAt) + 1_000).toISOString();
+    recovery.requestCompactionRecoveryApproval.mockResolvedValue(asked);
+    await render();
+    await press("Try shortening again");
+    await nextCheck();
+    expect(dialog()).toBeNull();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("The approval ran out");
+  });
+
+  it("goes by the Gateway's clock where this computer's is wrong", async () => {
+    const asked = askFor("approval-1", "Try shortening this conversation again?");
+    Object.assign(asked.approval, { createdAt: minutes(-60), expiresAt: minutes(-55) });
+    recovery.requestCompactionRecoveryApproval.mockResolvedValue(asked);
+    await render();
+    await press("Try shortening again");
+    await nextCheck();
+    expect(dialog()).not.toBeNull();
+    approvals.set("approval-1", { ...asked.approval, status: "approved", resolvedAt: minutes(-59) });
+    await nextCheck();
+    expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
+  }, 15_000);
+
   it("runs the try when it was approved somewhere else, such as Inbox", async () => {
     await render();
     await press("Try shortening again");
     chat.fetchChatContextUsage.mockResolvedValue(usage({ compaction: "requested", retryUntil: minutes(5) }));
     decide("approval-1", "approved");
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 2_300))));
-    await settle();
+    await nextCheck();
     expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
     expect(container.textContent).toContain("Your next message shortens the older ones first.");
   });
+
+  // The second one is a conversation that got another answer while the approval was waiting.
+  it.each(["t1", "t2"])(
+    "shows the try that was started, also when the state can't be read again (%s)",
+    async (turnId) => {
+      await render();
+      await press("Try shortening again");
+      await render(undefined, active({ turnId }));
+      chat.fetchChatContextUsage.mockRejectedValue(new Error("offline"));
+      await press("Approve once");
+      expect(container.textContent).toContain("Your next message shortens the older ones first.");
+      expect(container.textContent).toContain("GoatCitadel couldn't read this again, so it may be out of date.");
+      expect(container.textContent).not.toContain("ran out");
+    },
+  );
 
   it("says so when the Gateway refuses the approved try", async () => {
     recovery.startCompactionRecovery.mockResolvedValue({
@@ -341,6 +386,64 @@ describe("a try that waits for its approval", () => {
     await approveWith("Review approval");
     expect(document.activeElement?.textContent).toMatch(/^Your next message shortens/);
   });
+
+  describe("and was asked for before the page was loaded", () => {
+    const requested = () => usage({ compaction: "requested", retryUntil: minutes(5) });
+    beforeEach(() => {
+      askFor("approval-0", "Try shortening this conversation again?");
+      chat.fetchChatContextUsage.mockResolvedValue(usage({ pause: tripped({ approvalId: "approval-0" }) }));
+    });
+    afterEach(() => expect(recovery.requestCompactionRecoveryApproval).not.toHaveBeenCalled());
+
+    it("goes on with that approval once, and doesn't open it unasked", async () => {
+      await render(Both);
+      expect(dialog()).toBeNull();
+      expect(buttons("Waiting for approval…")).toHaveLength(2);
+      await press(buttons("Review approval")[0]!);
+      chat.fetchChatContextUsage.mockResolvedValue(requested());
+      await press("Approve once");
+      expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
+      expect(recovery.startCompactionRecovery.mock.calls[0]![2]).toBe("approval-0");
+      expect(container.textContent).toContain("Your next message shortens the older ones first.");
+    });
+
+    it("starts the try when it was approved in the meantime", async () => {
+      decide("approval-0", "approved");
+      recovery.startCompactionRecovery.mockImplementation(async () => {
+        chat.fetchChatContextUsage.mockResolvedValue(requested());
+        return { actionId: "action-1", status: "pending", expiresAt: minutes(5) };
+      });
+      await render(Both);
+      expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
+      expect(container.textContent).toContain("Your next message shortens the older ones first.");
+    });
+
+    it("does not try by itself again after GoatCitadel refused it", async () => {
+      decide("approval-0", "approved");
+      recovery.startCompactionRecovery.mockResolvedValue({ actionId: "action-1", status: "rejected" });
+      await render(Both);
+      expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("GoatCitadel refused the new try");
+      expect(buttons("Try shortening again")).toHaveLength(2);
+    });
+
+    it("says nothing is wrong when another window started the try first", async () => {
+      decide("approval-0", "approved");
+      recovery.startCompactionRecovery.mockImplementation(async () => {
+        chat.fetchChatContextUsage.mockResolvedValue(requested());
+        throw new Error("A pending compaction breaker action already exists");
+      });
+      await render();
+      expect(container.querySelector('[role="alert"]')).toBeNull();
+      expect(container.textContent).toContain("Your next message shortens the older ones first.");
+    });
+
+    it("leaves a conversation that can only be read alone", async () => {
+      decide("approval-0", "approved");
+      await render(ChatContextUsagePanel, active({ historicalReadOnly: true }));
+      expect(recovery.startCompactionRecovery).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe("what became of an approved try", () => {
@@ -379,13 +482,30 @@ describe("what became of an approved try", () => {
     expect(container.textContent).not.toContain("The try you approved");
   });
 
-  it("looks again when its time is over, and says that no message used it", async () => {
-    await approveTry(new Date(Date.now() - 1_000).toISOString());
-    expect(container.textContent).toContain("Your next message shortens the older ones first.");
-    chat.fetchChatContextUsage.mockResolvedValue(usage({ pause: tripped() }));
-    await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5_200))));
-    await settle();
-    expect(container.textContent).toContain("The approved try ran out before a message used it.");
-    expect(button("Try shortening again")).toBeDefined();
-  }, 15_000);
+  describe("whose time is over", () => {
+    beforeEach(() => void vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] }));
+    afterEach(() => void vi.useRealTimers());
+    const wait = async (seconds: number) => {
+      await act(async () => void vi.advanceTimersByTime(seconds * 1_000));
+      await settle();
+    };
+
+    // The second one is a computer whose clock is an hour behind the Gateway's.
+    it.each([-1, 60])("keeps looking until it knows that no message used it (%i minutes left here)", async (left) => {
+      await approveTry(minutes(left));
+      chat.fetchChatContextUsage
+        .mockRejectedValueOnce(new Error("offline"))
+        .mockResolvedValue(usage({ pause: tripped() }));
+      await wait(31);
+      expect(container.textContent).toContain("Your next message shortens the older ones first.");
+      expect(container.textContent).toContain("so it may be out of date.");
+      await wait(31);
+      expect(container.textContent).toContain("The approved try ran out before a message used it.");
+      expect(container.textContent).not.toContain("out of date");
+      expect(button("Try shortening again")).toBeDefined();
+      chat.fetchChatContextUsage.mockClear();
+      await wait(120);
+      expect(chat.fetchChatContextUsage).not.toHaveBeenCalled();
+    });
+  });
 });

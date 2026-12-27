@@ -7,7 +7,7 @@ import { formatClockTime } from "@goatcitadel/mission-control-shared/content/for
 import { Button } from "../../ui/Button";
 import { PROGRESS_BAR_CLASS } from "../../ui/progress-bar";
 import { useChatContextUsageQuery, type ChatContextUsageProps } from "./chat-context-usage-query";
-import { describePause, retryShortening, useShorteningApproval } from "./ChatShorteningRetry";
+import { describePause, retryShortening, takeUpApproval, useShorteningApproval } from "./ChatShorteningRetry";
 import { contextPercent, describeContextUsage } from "./context-usage-words";
 
 const NOTHING_TEXT = "There is nothing more to shorten right now.";
@@ -21,38 +21,53 @@ function describeShortening(usage: ChatContextUsageResponse | undefined): string
     : "Older messages will be shortened from the next message on.";
 }
 
+interface CompactRequest {
+  /** The query of the conversation and turn it was asked for, which may no longer be the ones on screen. */
+  asked: ReturnType<typeof useChatContextUsageQuery>["queryKey"];
+  paused?: ChatContextCompactionPause;
+  /** Nobody pressed anything here: it goes on with an approval that was asked for earlier or elsewhere. */
+  goesOn?: true;
+}
+
 function useContextUsage(props: ChatContextUsageProps) {
   const client = useQueryClient();
   const { usage, queryKey } = useChatContextUsageQuery(props);
   const pause = usage.data?.pause;
-  // Nothing else tells this page that the time for an approved try is over.
-  const { refetch, dataUpdatedAt } = usage;
-  const retryUntil = usage.data?.retryUntil;
-  useEffect(() => {
-    if (!retryUntil) return;
-    const timer = window.setTimeout(() => void refetch(), Math.max(5_000, Date.parse(retryUntil) - Date.now() + 1_000));
-    return () => window.clearTimeout(timer);
-  }, [retryUntil, dataUpdatedAt, refetch]);
+  const canCompact = props.active?.historicalReadOnly !== true;
   // The conversation can be shown in two places at once, and what was pressed in one is under way in both.
   const mutationKey = queryKey.slice(0, 3);
   const compacting = useIsMutating({ mutationKey, exact: true }) > 0;
   const compact = useMutation({
     mutationKey,
-    // The answer belongs to the conversation and turn it was asked for, which may no longer be the ones on screen.
-    mutationFn: async ({ asked, paused }: { asked: typeof queryKey; paused?: ChatContextCompactionPause }) =>
-      paused ? await retryShortening(asked[2]!, paused) : await compactChatContext(asked[2]!),
-    onSuccess: (response, { asked }) =>
-      response ? client.setQueryData(asked, response) : client.invalidateQueries({ queryKey: asked.slice(0, 3) }),
+    mutationFn: async ({ asked, paused }: CompactRequest) =>
+      paused ? { retryUntil: await retryShortening(asked[2]!, paused) } : await compactChatContext(asked[2]!),
+    onSuccess: (response, { asked }) => {
+      if ("sessionId" in response) return void client.setQueryData(asked, response);
+      // Shown at once, and also if the conversation went on meanwhile: a started try must not look like the pause it
+      // came from until the state is read again.
+      const conversation = { queryKey: asked.slice(0, 3) };
+      client.setQueriesData<ChatContextUsageResponse>(
+        conversation,
+        (known) => known && { ...known, ...response, compaction: "requested", pause: undefined },
+      );
+      return client.invalidateQueries(conversation);
+    },
     onError: (_error, { asked }) => client.invalidateQueries({ queryKey: asked.slice(0, 3) }),
   });
-  const approval = useShorteningApproval(queryKey[2], compact.isPending);
+  useEffect(() => {
+    if (pause && canCompact && !compacting && takeUpApproval(pause))
+      compact.mutate({ asked: queryKey, paused: pause, goesOn: true });
+  });
+  const approval = useShorteningApproval(queryKey[2], compact.isPending && !compact.variables.goesOn);
+  // Another window may have done what failed here, and then nothing is wrong.
+  const failed = compact.isError && usage.data?.compaction !== "requested";
   return {
     usage,
     pause,
     compact: () => compact.mutate({ asked: queryKey, paused: pause }),
     compacting,
-    compactError: compact.isError && compact.variables.asked[3] === queryKey[3] ? compact.error : undefined,
-    canCompact: props.active?.historicalReadOnly !== true,
+    compactError: failed && compact.variables.asked[3] === queryKey[3] ? compact.error : undefined,
+    canCompact,
     approval,
   };
 }
@@ -60,7 +75,7 @@ function useContextUsage(props: ChatContextUsageProps) {
 // The place whose buttons, or whose approval, were used last.
 let usedPlace: string | undefined;
 
-/** `lead` starts the line that says what was asked for or why it is paused. */
+/** `lead` starts the line that says what was asked for or why it is paused, and whether that is still certain. */
 function CompactControl({ context, lead }: { context: ReturnType<typeof useContextUsage>; lead?: string }) {
   const { usage, pause, compact, compacting, compactError, canCompact, approval } = context;
   const place = useId();
@@ -74,7 +89,8 @@ function CompactControl({ context, lead }: { context: ReturnType<typeof useConte
     element.focus({ preventScroll: true });
   };
   const offered = canCompact && (usage.data?.compaction === "available" || pause !== undefined);
-  const text = [lead, describeShortening(usage.data)].filter(Boolean).join(" ");
+  const stale = usage.data && usage.isError && "GoatCitadel couldn't read this again, so it may be out of date.";
+  const text = [lead, describeShortening(usage.data), stale].filter(Boolean).join(" ");
   return (
     <>
       {text ? (

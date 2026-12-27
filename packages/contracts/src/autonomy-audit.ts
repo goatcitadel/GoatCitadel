@@ -121,6 +121,8 @@ export interface AutonomyRevertSummary {
   skipped: number;
   failed: number;
   results: AutonomyRevertEntryResult[];
+  /** Skill files were put back, but loading them again failed: chats still use the versions from before the undo. */
+  skillsNotReloaded?: true;
 }
 
 /** Master kill-switch + recent-audit view returned by {@link AutonomyControlService.getStatus}. */

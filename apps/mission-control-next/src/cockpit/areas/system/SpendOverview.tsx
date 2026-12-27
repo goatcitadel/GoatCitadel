@@ -1,6 +1,6 @@
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchCostSummary } from "@goatcitadel/mission-control-shared/api/system";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@goatcitadel/mission-control-shared/content/cost-summary";
 import { formatAbsoluteTime, plural } from "@goatcitadel/mission-control-shared/content/format";
 import { queryKeys } from "../../data/query-keys";
+import { uncheckedModelCallsKey } from "../../data/use-unchecked-model-calls";
 import { useGovernedSettingsQuery } from "../settings/governed-settings-query";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
@@ -38,6 +39,11 @@ export function SpendOverview() {
     queryFn: () => fetchCostSummary("day"),
     refetchInterval: 60_000,
   });
+  const client = useQueryClient();
+  const refresh = () => {
+    void costs.refetch();
+    void client.invalidateQueries({ queryKey: uncheckedModelCallsKey(activeWorkspaceId ?? "default") });
+  };
   const settings = useGovernedSettingsQuery();
   const summary = costs.data;
   const projection = summary ? projectUsageCostSummary(summary) : null;
@@ -54,7 +60,7 @@ export function SpendOverview() {
       <AreaHeader
         title="Spend"
         description="Usage and known cost for the latest seven days."
-        actions={<PageRefresh live={!costs.isError} busy={costs.isFetching} onRefresh={() => void costs.refetch()} />}
+        actions={<PageRefresh live={!costs.isError} busy={costs.isFetching} onRefresh={refresh} />}
       >
         {summary ? <p className="mt-1 text-xs text-fg-muted">Grouped by day (UTC) · {period} · currency USD</p> : null}
       </AreaHeader>
