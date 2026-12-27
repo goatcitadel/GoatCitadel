@@ -10,22 +10,10 @@ import type {
 import { getGatewayAccessRevision, getGatewayCallerScopeRevision } from "./access-scope.js";
 import { buildGatewayUrl, getGatewayApiBaseUrl, readGatewayAuthHeaders, request } from "./client-core.js";
 
+export { chatApprovalModeQueryKey } from "./chat-approval-mode-key.js";
+
 function sessionPath(sessionId: string): string {
   return `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}`;
-}
-
-export function chatApprovalModeQueryKey(workspaceId: string, sessionId: string, projectId: string) {
-  return [
-    "chat-approval-mode",
-    JSON.stringify([
-      getGatewayApiBaseUrl(),
-      getGatewayAccessRevision(),
-      getGatewayCallerScopeRevision(),
-      workspaceId,
-      sessionId,
-      projectId,
-    ]),
-  ] as const;
 }
 
 export function fetchChatApprovalMode(sessionId: string, signal?: AbortSignal): Promise<ChatApprovalModeState> {

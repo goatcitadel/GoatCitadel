@@ -1,4 +1,4 @@
-import { validNavigationId } from "@goatcitadel/mission-control-shared/api/channel-plan-handoff";
+import { validNavigationId } from "@goatcitadel/mission-control-shared/api/channel-plan-navigation";
 import type {
   AppRoute,
   PrimaryArea,
