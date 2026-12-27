@@ -585,6 +585,63 @@ describe("what the server finds without the model", () => {
     ]);
   });
 
+  it("knows a note that text was added to, so nothing is added twice", () => {
+    const request = "Research tulips with sources and save the result to Ideas.md in my vault.";
+    const asked = compared([thing("Save the result to Ideas.md", { shownBy: ["r2"] })]);
+    const added = (id: string, note = "Projects/Ideas.md", more: Partial<ChatToolRunRecord> = {}) =>
+      run(id, "obsidian.append", { note, text: `Tulips ${id}` }, { note, title: "Ideas", created: false }, more);
+    expect(judge([page("a"), added("b")], asked, request, "research")).toEqual({
+      things: [{ text: "Save the result to Ideas.md", state: "shown", toolRunIds: ["b"] }],
+      stillToDo: [],
+    });
+    expect(judge([page("a"), added("b", "Garden.md")], asked, request, "research").things[0]).toMatchObject({
+      state: "unconfirmed",
+      reason: "No recorded result wrote Ideas.md.",
+    });
+    // Nobody can tell whether this one is in the note, so it is never tried again.
+    const unknown = added("b", "Projects/Ideas.md", {
+      status: "failed",
+      error: "GoatCitadel can't tell whether the text was added.",
+      effectOutcomeKind: "uncertain",
+    });
+    expect(judge([page("a"), { ...unknown, result: undefined }], asked, request, "research")).toMatchObject({
+      things: [{ state: "unconfirmed", toolRunIds: ["b"] }],
+      stillToDo: [],
+    });
+    // Nothing was added at first, and then the text was, in other words.
+    const failed = added("b", "Projects/Ideas.md", {
+      status: "failed",
+      error: "Nothing was added.",
+      effectOutcomeKind: "none",
+    });
+    const repaired = compared([thing("Save the result to Ideas.md", { shownBy: ["r3"], failedIn: ["r2"] })]);
+    expect(judge([page("a"), failed, added("c")], repaired, request, "research").things[0]).toMatchObject({
+      state: "shown",
+      toolRunIds: ["c"],
+    });
+  });
+
+  it("doesn't take words in the reply for text in a note", () => {
+    const request = "Research tulips with sources and add a short summary to my Garden note.";
+    const inReply = (text: string) =>
+      judge([page("a")], compared([thing(text, { inReply: true })]), request, "research").things[0]!.state;
+    for (const intoNote of [
+      "Add a short summary to my Garden note",
+      "Write a comparison into the Garden note",
+      "Write the list in my notes",
+      "Create an overview in Obsidian",
+    ]) {
+      expect(inReply(intoNote)).toBe("unconfirmed");
+    }
+    for (const forTheReply of [
+      "Write a summary of my notes",
+      "Write a short note about tulips",
+      "Create an overview",
+    ]) {
+      expect(inReply(forTheReply)).toBe("in_reply");
+    }
+  });
+
   it("does not ask for a file that is only sent", () => {
     const request = "Fix the bug in src/price.ts and email summary.md to Anna.";
     const mail = run("b", "gmail.send", { to: "anna@a.example" }, {}, { status: "failed", error: "No access" });

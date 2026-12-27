@@ -114,6 +114,17 @@ describe("how a recorded result ended", () => {
       expect(read(run(local, {}, undefined, evidence("dispatch_may_have_occurred"))).outcome).toBe("failed");
     }
   });
+
+  it("calls an addition to a note uncertain only when the text may already be in it", () => {
+    const failed = (effectOutcomeKind: "none" | "uncertain") =>
+      run("obsidian.append", { note: "Projects/Ideas.md", text: "Tulips" }, undefined, {
+        status: "failed",
+        error: "It didn't work.",
+        effectOutcomeKind,
+      });
+    expect(read(failed("uncertain")).outcome).toBe("uncertain");
+    expect(read(failed("none")).outcome).toBe("failed");
+  });
 });
 
 describe("checks", () => {
@@ -175,6 +186,7 @@ describe("changes", () => {
     [run("fs.move", { from: "a.md", to: "b.ts" }, {}), "files"],
     [run("git.branch.switch", {}, {}), "files"],
     [run("documents.create", { title: "Report" }, { path: "report.docx" }), "documents"],
+    [run("obsidian.append", { note: "Ideas", text: "Tulips" }, { note: "Ideas.md", created: true }), "documents"],
     [run("code_mode.request", {}, { ok: true }), "maybe"],
     [run("mcp.drive.create_file", { title: "pricing.csv" }, { output: { id: "1" } }), "maybe"],
     [run("mcp.drive.read_file", { id: "1" }, { output: { text: "x" } }), "none"],
@@ -199,6 +211,8 @@ describe("changes", () => {
     expect(looks(run("mcp.invoke", {}, {}))).toBe(false);
     expect(looks(run("mcp.drive.create_file", {}, {}))).toBe(false);
     expect(looks(run("mcp.drive.list_files", {}, {}))).toBe(true);
+    expect(looks(run("obsidian.read", {}, { text: "x" }))).toBe(true);
+    expect(looks(run("obsidian.append", {}, {}))).toBe(false);
   });
 
   it("marks a command that nothing here knows", () => {
@@ -220,6 +234,9 @@ describe("opened sources", () => {
     [run("http.get", { url: "https://a.example" }, { status: 200, bodySnippet: "Release notes" }), true],
     [run("fs.read", { path: "docs/a.md" }, { path: "docs/a.md", content: "Text" }), true],
     [run("docs.search", { query: "x" }, { items: [{ text: "A passage" }] }), true],
+    [run("obsidian.read", { note: "Ideas.md" }, { note: "Ideas.md", text: "Tulips" }), true],
+    [run("obsidian.read", { note: "Ideas.md" }, { note: "Ideas.md", text: "" }), false],
+    [run("obsidian.search", { query: "tulips" }, { results: [{ note: "Ideas.md", excerpt: "Tulips" }] }), false],
     [helpers("completed", FOUND), true],
     [helpers("partial", { status: "failed" }, FOUND), true],
     [helpers("completed", { status: "completed", output: "" }), false],

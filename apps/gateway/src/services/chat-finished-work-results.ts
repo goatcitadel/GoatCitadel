@@ -48,14 +48,14 @@ const FILE_TOOLS: ReadonlySet<string> = new Set([
   "project.files.save",
   "project.files.delete",
 ]);
-const CREATES_DOCUMENTS = /^(?:documents|presentations|artifacts|image|video)\./u;
+const CREATES_DOCUMENTS = /^(?:(?:documents|presentations|artifacts|image|video)\.|obsidian\.append$)/u;
 /** Work done elsewhere, whose own steps are not recorded in this reply. A connector's tools are `mcp.<server>.<tool>`. */
 const WORKS_ELSEWHERE = /^(?:agent\.fanout|code_mode\.request|mcp\..+)$/u;
 const LOOKUP_NAME =
   /\.(?:read|read_\w+|get|get_\w+|list|list_\w+|search|search_\w+|find|stat|status|diff|history|query|grep|navigate|extract|extract_text|screenshot|free_busy|background_output|research)$/u;
-/** Tools whose failed call may still have changed something outside this computer. */
+/** Tools whose failed call may still have changed something outside the workspace. */
 const ACTS_OUTSIDE =
-  /^(?:gmail|calendar|channel|webhook|smtp|discord|slack|telegram|whatsapp|line|mattermost|nextcloud-talk|google-chat|teams|zalo|schedule|notify|mcp|mesh|plugin|extension|a2a|integration|connector)[.:]|^(?:http\.post|browser\.interact|browser\.errand|desktop\.errand)$/u;
+  /^(?:gmail|calendar|channel|webhook|smtp|discord|slack|telegram|whatsapp|line|mattermost|nextcloud-talk|google-chat|teams|zalo|schedule|notify|mcp|mesh|plugin|extension|a2a|integration|connector)[.:]|^(?:http\.post|browser\.interact|browser\.errand|desktop\.errand|obsidian\.append)$/u;
 const OPENS_SOURCES: ReadonlySet<string> = new Set([
   "browser.navigate",
   "browser.extract",
@@ -68,6 +68,7 @@ const OPENS_SOURCES: ReadonlySet<string> = new Set([
   "gmail.read",
   "gmail.get_message",
   "gmail.get_thread",
+  "obsidian.read",
 ]);
 /** These bring back passages or findings instead of one page, under a list. */
 const BRINGS_FINDINGS: Readonly<Record<string, readonly string[]>> = {

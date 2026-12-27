@@ -163,6 +163,9 @@ const MAKES_SOMETHING =
   /^\s*(?:please\s+)?(?:add|write|create|make(?!\s+sure)|generate|build|produce|prepare|draft)\b/iu;
 const TEXT_FOR_THE_REPLY =
   /\b(?:summary|explanation|report|comparison|list|table|overview|recommendations?|answer|description|notes?|outline|plan|review|findings|conclusions?|reasons?)\b/iu;
+/** Text for a note someone keeps is done only once the note holds it. */
+const PUTS_INTO_NOTES =
+  /\b(?:to|in|into) (?:(?:my|our|the|this|that) (?:[\w'’-]+ ){0,4}(?:notes?|vault|journal|diary)\b|(?:my |the )?obsidian\b|\[\[)/iu;
 const NAMES_A_FILE =
   /[\w-]\.(?:md|txt|pdf|docx|pptx|csv|xlsx|json|ya?ml|toml|html|css|tsx?|jsx?|mjs|cjs|py|rs|go|java|cs|sh|ps1|sql)\b/iu;
 
@@ -170,7 +173,8 @@ const NAMES_A_FILE =
 export function asksForChange(thing: string): boolean {
   if (CHANGES_SOMETHING.test(thing)) return true;
   if (!MAKES_SOMETHING.test(thing)) return false;
-  return !TEXT_FOR_THE_REPLY.test(thing) || NAMES_A_FILE.test(thing.replace(LIBRARY_NAME, "$1"));
+  if (!TEXT_FOR_THE_REPLY.test(thing) || PUTS_INTO_NOTES.test(thing)) return true;
+  return NAMES_A_FILE.test(thing.replace(LIBRARY_NAME, "$1"));
 }
 
 const SMALL_WORDS: ReadonlySet<string> = new Set(

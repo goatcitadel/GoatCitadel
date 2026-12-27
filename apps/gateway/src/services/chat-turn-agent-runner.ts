@@ -5418,7 +5418,7 @@ export class ChatTurnAgentRunner {
             // With a backup admitted only the answer tells its route, and the tools it asks for read that route.
             if (fallbackAuthorization) {
               const { effectiveProviderId, effectiveModel } = routingState;
-              await this.recordEstablishedEffectiveRoute(input, effectiveProviderId, effectiveModel);
+              if (effectiveProviderId) await this.mergeStoredRouting(input, { effectiveProviderId, effectiveModel });
             }
           }
 

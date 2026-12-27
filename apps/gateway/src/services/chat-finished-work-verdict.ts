@@ -223,7 +223,7 @@ function workedLater(result: WorkResult, results: readonly WorkResult[]): boolea
   const placeOf = ({ run }: WorkResult): string => {
     const { args = {}, toolName } = run;
     const command = toolName === "shell.background_output" ? run.result?.command : args.command;
-    const place = isSameCall ? undefined : (args.path ?? args.url ?? command);
+    const place = isSameCall ? undefined : (args.path ?? args.url ?? args.note ?? command);
     return JSON.stringify(place ?? [toolName, args]);
   };
   return results.slice(results.indexOf(result) + 1).some((later) => {
@@ -349,7 +349,8 @@ function writesFile({ run, changes }: WorkResult, name: string): boolean {
   // Work done elsewhere only reports what it made; its own steps are not recorded here.
   if (changes === "maybe" && !run.toolName.startsWith("shell."))
     return includesName(JSON.stringify([args, result]), name);
-  const places = [args.path, args.to, args.command, args.filename, args.fileName, result.path, result.filename];
+  const { path, filename, note } = result;
+  const places = [args.path, args.to, args.command, args.filename, args.fileName, args.note, path, filename, note];
   const text = places.filter((place) => typeof place === "string").join("\n");
   const extension = name.slice(name.lastIndexOf("."));
   return includesName(text, name) || (MAKES_ITS_OWN_FILE_NAME.test(run.toolName) && includesName(text, extension));
