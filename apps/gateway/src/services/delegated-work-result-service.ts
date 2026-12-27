@@ -340,8 +340,17 @@ export class DelegatedWorkResultService {
     if (result.disposition === "blocked") {
       return authoritativeResult;
     }
-    const actualChangedFiles = await listGitChangedFiles(scope.rootPath);
     const claimedChangedFiles = result.changedFiles.map(normalizeWorkspaceRelativePath);
+    const actualChangedFiles = await listGitChangedFiles(scope.rootPath);
+    if (!actualChangedFiles) {
+      return {
+        ...authoritativeResult,
+        disposition: "blocked",
+        summary:
+          "GoatCitadel couldn't read this project's changes with Git, so nobody can say whether the agent stayed in its approved scope. Run git status in the project, and look in its Git settings for a filter with an unusual name.",
+        changedFiles: claimedChangedFiles,
+      };
+    }
     const changedFiles = [...new Set([...actualChangedFiles, ...claimedChangedFiles])].sort();
     const outOfScope = changedFiles.filter((file) => !isWithinApprovedScope(file, scope.approvedPaths));
     if (outOfScope.length < 1) {
@@ -696,23 +705,36 @@ function isWithinApprovedScope(relativePath: string, approvedPaths: string[]): b
   });
 }
 
-async function listGitChangedFiles(rootPath: string): Promise<string[]> {
+/**
+ * The files that Git sees as changed. None in a folder without a repository, or on a computer without Git. Undefined
+ * when a repository can't be read: the agent may have caused that, so it must not pass for "nothing changed".
+ */
+async function listGitChangedFiles(rootPath: string): Promise<string[] | undefined> {
   try {
     const safety = await gitSafety(["-C", rootPath], process.env);
-    const { stdout } = await execFileAsync("git", safety.args(["status", "--porcelain=v1", "--untracked-files=all"]), {
+    // Without renames, a file that was moved is listed in both places.
+    const command = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"];
+    const { stdout } = await execFileAsync("git", safety.args(command), {
       env: safety.env,
       windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024,
     });
     const files = stdout
-      .split(/\r?\n/)
+      .split("\0")
       .filter(Boolean)
-      .map((line) => line.slice(3).trim())
-      .map((file) => (file.includes(" -> ") ? file.split(" -> ").at(-1)! : file));
+      .map((record) => record.slice(3));
     const submodules = await listSubmodulesWithChanges(safety);
     return [...new Set([...files, ...submodules].map(normalizeWorkspaceRelativePath))].sort();
-  } catch {
-    return [];
+  } catch (error) {
+    const isGitMissing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    return isGitMissing || !isInRepository(rootPath) ? [] : undefined;
   }
+}
+
+/** Also true for a repository that Git refuses to read. */
+function isInRepository(folder: string): boolean {
+  const parent = path.dirname(folder);
+  return fs.existsSync(path.join(folder, ".git")) || (parent !== folder && isInRepository(parent));
 }
 
 async function readGitDiffHash(rootPath: string): Promise<string> {
