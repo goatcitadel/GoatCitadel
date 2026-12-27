@@ -1,5 +1,6 @@
 /* eslint-disable no-console */
-// IMPORTANT: boot-tracker must be the first import so its heartbeat is
+import "./program-lookup-guard.js";
+// IMPORTANT: boot-tracker must be the next import so its heartbeat is
 // registered before the rest of the import graph executes. See
 // boot-tracker.ts for context on the Windows boot-hang investigation.
 import { endBootTracking, setBootCheckpoint } from "./boot-tracker.js";

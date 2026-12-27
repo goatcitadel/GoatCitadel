@@ -12,6 +12,7 @@ import {
   type EngineeringLearningRecord,
   type EngineeringLearningStatus,
 } from "@goatcitadel/contracts";
+import { gitEnvWithoutFetching } from "@goatcitadel/orchestration";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { resolveCanonicalEngineeringProposal } from "./engineering-learning-canonical-source.js";
 
@@ -243,19 +244,25 @@ export class EngineeringLearningService {
       throw new Error("Stale engineering learnings must be updated or replaced before activation.");
     }
     const targetLearningIds = [...new Set((input.targetLearningIds ?? []).map((item) => item.trim()).filter(Boolean))];
-    const reviewedTargets = await Promise.all(targetLearningIds.map(async (targetId) => {
-      const target = await this.get(targetId);
-      if (target.workspaceId !== learning.workspaceId || target.learningId === learningId) throw new Error("Engineering learning targets must be distinct records in the same workspace.");
-      return target;
-    }));
-    if (["replace", "consolidate"].includes(input.action) && !reviewedTargets.length) throw new Error("Replacement and consolidation require reviewed learning targets.");
+    const reviewedTargets = await Promise.all(
+      targetLearningIds.map(async (targetId) => {
+        const target = await this.get(targetId);
+        if (target.workspaceId !== learning.workspaceId || target.learningId === learningId)
+          throw new Error("Engineering learning targets must be distinct records in the same workspace.");
+        return target;
+      }),
+    );
+    if (["replace", "consolidate"].includes(input.action) && !reviewedTargets.length)
+      throw new Error("Replacement and consolidation require reviewed learning targets.");
     const updates = input.updates ? sanitizeLearningUpdates(input.updates) : undefined;
     const payload = {
       schemaVersion: "engineering-learning.lifecycle.v1",
       learningId,
       action: input.action,
       expectedProvenanceHash: learning.provenanceHash,
-      expectedTargetProvenance: Object.fromEntries(reviewedTargets.map(target => [target.learningId, target.provenanceHash])),
+      expectedTargetProvenance: Object.fromEntries(
+        reviewedTargets.map((target) => [target.learningId, target.provenanceHash]),
+      ),
       targetLearningIds,
       updates,
     };
@@ -276,8 +283,14 @@ export class EngineeringLearningService {
         learningId,
         learningTitle: learning.title,
         scopeSummary: `Workspace: ${learning.workspaceId}`,
-        targetSummary: reviewedTargets.map(target => `${target.title} (${target.status})`).join(", ") || "No other learning is targeted.",
-        changeSummary: updates ? Object.entries(updates).map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(", ") : value}`).join("\n") : `Requested lifecycle action: ${input.action}`,
+        targetSummary:
+          reviewedTargets.map((target) => `${target.title} (${target.status})`).join(", ") ||
+          "No other learning is targeted.",
+        changeSummary: updates
+          ? Object.entries(updates)
+              .map(([key, value]) => `${key}: ${Array.isArray(value) ? value.join(", ") : value}`)
+              .join("\n")
+          : `Requested lifecycle action: ${input.action}`,
         status: learning.status,
         targetLearningIds,
         evidence: learning.verificationEvidence,
@@ -322,7 +335,12 @@ export class EngineeringLearningService {
       const expectedTargets = isRecord(payload.expectedTargetProvenance) ? payload.expectedTargetProvenance : {};
       for (const targetId of targets) {
         const target = await this.get(targetId);
-        if (target.workspaceId !== current.workspaceId || target.learningId === current.learningId || target.provenanceHash !== expectedTargets[targetId]) throw new Error("A reviewed Engineering target changed after the approval request.");
+        if (
+          target.workspaceId !== current.workspaceId ||
+          target.learningId === current.learningId ||
+          target.provenanceHash !== expectedTargets[targetId]
+        )
+          throw new Error("A reviewed Engineering target changed after the approval request.");
       }
     }
     const status: EngineeringLearningStatus =
@@ -560,7 +578,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isReachableCommit(root: string, commit: string): boolean {
   try {
-    execFileSync("git", ["cat-file", "-e", `${commit}^{commit}`], { cwd: root, stdio: "ignore" });
+    execFileSync("git", ["cat-file", "-e", `${commit}^{commit}`], {
+      cwd: root,
+      env: gitEnvWithoutFetching(process.env),
+      stdio: "ignore",
+      windowsHide: true,
+    });
     return true;
   } catch {
     return false;

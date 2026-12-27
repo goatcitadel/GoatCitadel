@@ -1,3 +1,4 @@
+import "./program-lookup-guard.js";
 import path from "node:path";
 import { repoHasConfigMarker } from "./config-files.js";
 import { syncUnifiedConfig } from "./config-sync-lib.js";
@@ -13,9 +14,7 @@ async function main() {
   lines.push(
     `materialized examples: ${result.materializedExamples.length > 0 ? result.materializedExamples.join(", ") : "none"}`,
   );
-  lines.push(
-    `synced sections: ${result.syncedSections.length > 0 ? result.syncedSections.join(", ") : "none"}`,
-  );
+  lines.push(`synced sections: ${result.syncedSections.length > 0 ? result.syncedSections.join(", ") : "none"}`);
 
   console.log(lines.join("\n"));
 }
@@ -26,11 +25,7 @@ function detectRootDir(): string {
     return path.resolve(envRoot);
   }
 
-  const candidates = [
-    process.cwd(),
-    path.resolve(process.cwd(), ".."),
-    path.resolve(process.cwd(), "../.."),
-  ];
+  const candidates = [process.cwd(), path.resolve(process.cwd(), ".."), path.resolve(process.cwd(), "../..")];
 
   for (const candidate of candidates) {
     if (repoHasConfigMarker(candidate)) {

@@ -1,3 +1,4 @@
+import "./program-lookup-guard.js";
 import { parseConnectedWorkerStartup } from "./worker-runtime-config.js";
 import { runWorkerProcess, WorkerProcessRecoveryRequiredError } from "./worker-process-runtime.js";
 import { acquireWorkerStateOwnership } from "./worker-state-ownership.js";
@@ -34,13 +35,27 @@ async function main(): Promise<void> {
   const publishReport = (report: Readonly<Record<string, unknown>>) =>
     writeWorkerProcessReport(config.reportFile, report);
   try {
-    if (process.env[CONNECTED_WORKER_ENV.hostControl] === WORKER_HOST_CONTROL_PROTOCOL) startWindowsWorkerStateWriterGate();
+    if (process.env[CONNECTED_WORKER_ENV.hostControl] === WORKER_HOST_CONTROL_PROTOCOL)
+      startWindowsWorkerStateWriterGate();
     release = await acquireWorkerStateOwnership(config.stateDir);
-    const meshCapabilities = config.meshRegistry ? await loadWorkerMeshToolRegistry(config.meshRegistry, {
-      workspaceId: config.ticket.executionWorkspaceId, nodeId: config.ticket.nodeId,
-    }, shutdown.signal) : new WorkerMeshCapabilityRuntime([]);
+    const meshCapabilities = config.meshRegistry
+      ? await loadWorkerMeshToolRegistry(
+          config.meshRegistry,
+          {
+            workspaceId: config.ticket.executionWorkspaceId,
+            nodeId: config.ticket.nodeId,
+          },
+          shutdown.signal,
+        )
+      : new WorkerMeshCapabilityRuntime([]);
     const nativeRuntime = protectedKeys ? createWindowsInstalledNativeRuntime(protectedKeys) : undefined;
-    await runWorkerProcess(config, { signal: shutdown.signal, publishReport, protectedKeys, meshCapabilities, nativeRuntime });
+    await runWorkerProcess(config, {
+      signal: shutdown.signal,
+      publishReport,
+      protectedKeys,
+      meshCapabilities,
+      nativeRuntime,
+    });
   } catch (error) {
     exitCode = 1;
     process.stderr.write("Connected worker stopped. Inspect its report and retained state ownership.\n");

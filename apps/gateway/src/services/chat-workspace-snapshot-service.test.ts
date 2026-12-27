@@ -1,4 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createFixtureRepository, PlantedGitCommands } from "../test/planted-git-commands.js";
 import type { WorkspacePathBridgeSessionBinding } from "./workspace-path-bridge-integration.js";
 import { ChatWorkspaceSnapshotService } from "./chat-workspace-snapshot-service.js";
 
@@ -15,12 +19,18 @@ const binding = (): WorkspacePathBridgeSessionBinding => ({
   gitIdentity: { required: true, expectedIdentitySha256: HASH },
 });
 
-function harness() {
+const roots: string[] = [];
+afterEach(() => {
+  for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+});
+
+/** With `project` the service reads that folder with Git itself. */
+function harness(project?: string) {
   const resolveSessionBinding = vi.fn(async () => binding());
   const verifyWorkspacePath = vi.fn(async () => ({
     status: "verified" as const,
     snapshotId: "path-proof-1",
-    canonicalCwd: "C:/workspace/projects/app",
+    canonicalCwd: project ?? "C:/workspace/projects/app",
     snapshotFingerprintSha256: "b".repeat(64),
     gitIdentitySha256: HASH,
   }));
@@ -36,10 +46,17 @@ function harness() {
   const service = new ChatWorkspaceSnapshotService({
     resolveSessionBinding,
     verifyWorkspacePath,
-    runGit,
+    ...(project ? {} : { runGit }),
     now: () => new Date("2026-08-12T12:00:00.000Z"),
   });
   return { service, resolveSessionBinding, verifyWorkspacePath, runGit };
+}
+
+function createProject(): { project: string; commands: PlantedGitCommands } {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gc-workspace-snapshot-")));
+  roots.push(root);
+  const project = createFixtureRepository(path.join(root, "project"), { "index.txt": "one\n" });
+  return { project, commands: new PlantedGitCommands(root) };
 }
 
 const request = { capture: true as const, requestId: "snapshot-request-1" };
@@ -77,6 +94,29 @@ describe("ChatWorkspaceSnapshotService", () => {
       expect.objectContaining({ phase: "pre_execute" }),
     );
   });
+
+  it("counts a project's changes without running a command that its or a submodule's Git settings name", async () => {
+    const { project, commands } = createProject();
+    commands.plantSubmodule(project, { newerCommit: true });
+    commands.plant(project, "project", "index.txt");
+    fs.writeFileSync(path.join(project, "index.txt"), "two\n");
+    fs.writeFileSync(path.join(project, "new.md"), "new\n");
+
+    const result = await harness(project).service.capture(captureInput());
+
+    expect(result.git).toMatchObject({ branch: "main", trackedChangeCount: 2, untrackedChangeCount: 1, dirty: true });
+    expect(commands.ran()).toEqual([]);
+  }, 60_000);
+
+  it("fetches nothing for a partial clone, whose remote can be a command", async () => {
+    const { project, commands } = createProject();
+    commands.plantFetch(project, "HEAD^{tree}");
+
+    const result = await harness(project).service.capture(captureInput());
+
+    expect(result).toMatchObject({ status: "unavailable", reasonCode: "git_summary_failed" });
+    expect(commands.ran()).toEqual([]);
+  }, 60_000);
 
   it("returns the exact cached record for repeated preflight/send resolution", async () => {
     const { service, runGit } = harness();
