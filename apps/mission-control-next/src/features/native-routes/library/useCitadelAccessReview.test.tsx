@@ -76,6 +76,27 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 describe("shared Citadel access admission", () => {
+  it("settles a confirmed write without calling back into an unmounted review", async () => {
+    const before = owner;
+    const saved = changed();
+    const reply = deferred<CitadelAccessSnapshot>();
+    const write = vi.fn(() => reply.promise);
+    const onConfirmed = vi.fn();
+    let pending!: Promise<CitadelAccessSnapshot | null>;
+    await act(async () => {
+      pending = control.run(before.revision, write, { change, onConfirmed });
+    });
+    expect(write).toHaveBeenCalledOnce();
+    await act(async () => root.render(<p>Closed</p>));
+    owner = saved;
+    await act(async () => {
+      reply.resolve(saved);
+      expect(await pending).toBeNull();
+    });
+    expect(accessAttempt(JSON.stringify(["http://one", "one"])).phase).toBe("idle");
+    expect(onConfirmed).not.toHaveBeenCalled();
+  });
+
   it("confirms a committed access change while an older access read is still pending", async () => {
     const before = owner;
     const after = changed();

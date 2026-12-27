@@ -257,7 +257,7 @@ export const approvalsRoutes: FastifyPluginAsync = async (fastify) => {
       const projected = projectApprovalPublicResponse(approval);
       if (!companion) {
         const targetLabel = approvalTargetLine(projected.kind, projected.preview) ?? null;
-        return reply.send({ ...projected, targetLabel });
+        return reply.send({ ...projected, targetLabel, observedAt: new Date().toISOString() });
       }
       // Only the paired phone gets an errand's plain line and spotlight screenshot.
       const errandPhoneView = await buildErrandPhoneApprovalView(

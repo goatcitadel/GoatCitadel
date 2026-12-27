@@ -43,7 +43,7 @@ export function SpendCallsToCheck({ workspaceId }: { workspaceId: string }) {
     list.current?.children[olderFrom.current]?.querySelector("button")?.focus();
     olderFrom.current = undefined;
   }, [parts]);
-  if (!items.length && !result && !calls.isError) return null;
+  if (!items.length && !result && !calls.isError && !calls.hasNextPage) return null;
 
   const showOlder = async () => {
     olderFrom.current = items.length;
@@ -79,7 +79,9 @@ export function SpendCallsToCheck({ workspaceId }: { workspaceId: string }) {
       {result ? (
         <p ref={resultLine} tabIndex={-1} className="text-sm text-fg">
           {result.text}
-          {items.length ? "" : " Nothing else needs checking."}
+          {calls.isSuccess && !calls.isFetching && !calls.hasNextPage && items.length === 0
+            ? " Nothing else needs checking."
+            : ""}
         </p>
       ) : null}
       {calls.isError && !calls.isFetchNextPageError && calls.error !== olderError ? (

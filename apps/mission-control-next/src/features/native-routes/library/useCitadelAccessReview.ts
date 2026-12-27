@@ -158,8 +158,8 @@ export function useCitadelAccessReview(citadelId: string) {
         if (!sameBlueprintValue(saved, confirmed))
           throw new Error("The saved access rules could not be independently confirmed.");
         setAccessAttempt(key, { phase: "idle" });
-        options.onConfirmed?.(saved);
         if (!current()) return null;
+        options.onConfirmed?.(saved);
         setState({ key, snapshot: saved, loading: false, error: null, reviewRequired: false });
         return saved;
       } catch (error) {

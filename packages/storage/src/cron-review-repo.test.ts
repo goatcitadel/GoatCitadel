@@ -98,6 +98,7 @@ describe("CronReviewRepository", () => {
       };
       const retried = reviews.replace(first, { ...first, lastRetry });
       assert.ok(retried);
+      assert.equal(reviews.replace(first, { ...first, severity: "high" }), undefined);
 
       const latest = failed("second", 2, {
         severity: "high",
@@ -106,6 +107,7 @@ describe("CronReviewRepository", () => {
       const { runId, severity, summary, updatedAt } = latest;
       const refreshed = reviews.addOrRefresh(latest);
       assert.deepEqual(refreshed, { ...retried, runId, severity, summary, updatedAt });
+      assert.deepEqual(reviews.addOrRefresh(failed("delayed", 1)), refreshed);
 
       reviews.addOrRefresh(failed("other-kind", 3, { diff: { type: "watchdog" } }));
       reviews.addOrRefresh(failed("other-schedule", 4, { jobId: "weekly-report" }));

@@ -206,6 +206,15 @@ describe("model calls that may not have reached the provider", () => {
       expect(row(1).contains(document.activeElement)).toBe(true);
     });
 
+    it("still offers older unchecked calls after the only loaded call is settled", async () => {
+      await render();
+      await answer(0, "It never reached the provider", "Nothing on the usage page.");
+      await press(button("Save answer"));
+      expect(container.textContent).not.toContain("Nothing else needs checking.");
+      await press(button("Show older calls"));
+      expect(rows()).toContain("Large · Acme");
+    });
+
     it("says so when the older ones can't be read, and keeps the newer ones", async () => {
       await render();
       api.fetchUncheckedModelCalls.mockRejectedValueOnce(refused(500, "broken"));

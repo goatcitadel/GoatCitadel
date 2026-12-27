@@ -158,9 +158,15 @@ it("brings Refresh back after a failed read while live updates are on, and hides
   await act(async () => void (await client.refetchQueries()));
   await vi.waitFor(() => expect(button(" Refresh")).toBeDefined());
   client.setQueryData(["system", "unchecked-model-calls", "ws-1"], {});
+  const attempts = ["system", "spend-attempts", "ws-1", "from", "to"];
+  const otherAttempts = ["system", "spend-attempts", "ws-2", "from", "to"];
+  client.setQueryData(attempts, {});
+  client.setQueryData(otherAttempts, {});
   await act(async () => button(" Refresh").click());
   await vi.waitFor(() => expect(button(" Refresh")).toBeUndefined());
   expect(client.getQueryState(["system", "unchecked-model-calls", "ws-1"])?.isInvalidated).toBe(true);
+  expect(client.getQueryState(attempts)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(otherAttempts)?.isInvalidated).toBe(false);
 });
 
 it("says a narrower view needs daily records when the summary has none", async () => {

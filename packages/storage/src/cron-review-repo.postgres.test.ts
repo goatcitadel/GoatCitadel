@@ -82,8 +82,17 @@ test(
         false,
       ]);
 
+      const edits = await Promise.all([
+        a.cronReviews.replace(open, { ...open, summary: { message: "First edit" } }),
+        b.cronReviews.replace(open, { ...open, summary: { message: "Second edit" } }),
+      ]);
+      assert.equal(edits.filter(Boolean).length, 1);
+      const edited = edits.find(Boolean);
+      assert.ok(edited);
+      assert.deepEqual(await b.cronReviews.addOrRefresh(item("delayed", 0, { diff: open.diff })), edited);
+
       const claim = (worker: typeof a, runId: string) =>
-        worker.cronReviews.replace(open, { ...open, status: "retrying", runId, updatedAt: at(4) });
+        worker.cronReviews.replace(edited, { ...edited, status: "retrying", runId, updatedAt: at(4) });
       const claims = await Promise.all([claim(a, "run-first"), claim(b, "run-second")]);
       const [claimed] = claims.filter((row) => row !== undefined);
       assert.ok(claimed);
