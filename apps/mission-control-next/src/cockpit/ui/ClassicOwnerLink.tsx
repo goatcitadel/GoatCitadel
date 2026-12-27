@@ -1,5 +1,5 @@
 import { type MouseEvent, type ReactNode } from "react";
-import { useShellHandoff } from "../../app/use-shell-handoff";
+import { useReviewedHandoff } from "../../app/use-reviewed-handoff";
 import { buildClassicOwnerUrl } from "../../app/classic-owner-url";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { UnsavedChangesDialog } from "./UnsavedChangesDialog";
@@ -26,7 +26,7 @@ export function ClassicOwnerLink({
 }) {
   const installation = getGatewayApiBaseUrl();
   const ownerHref = buildClassicOwnerUrl(href);
-  const handoff = useShellHandoff([installation, scope, ownerHref]);
+  const handoff = useReviewedHandoff([installation, scope, ownerHref]);
   const opening = handoff.opening;
 
   function request(event: MouseEvent<HTMLAnchorElement>) {
