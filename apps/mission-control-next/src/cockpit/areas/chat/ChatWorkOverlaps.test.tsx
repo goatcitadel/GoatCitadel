@@ -17,7 +17,9 @@ const file = (label?: string, sessionId = "other"): ChatWorkOverlap => ({
   sessionId,
   title: "Release notes",
 });
-const turn = (sessionId = "chat 1", toolRuns = [{}]) => ({ toolRuns, trace: { sessionId } }) as ChatThreadTurnRecord;
+/** A running reply. A page that only follows it, because it was sent elsewhere, hears nothing of its tool runs. */
+const turn = (sessionId = "chat 1", toolRuns: ChatThreadTurnRecord["toolRuns"] = []) =>
+  ({ toolRuns, trace: { sessionId } }) as ChatThreadTurnRecord;
 
 let root: Root;
 let container: HTMLDivElement;
@@ -104,11 +106,7 @@ describe("work that other chats do at the same time", () => {
     ]);
   });
 
-  it("asks nothing until the reply uses a tool, then keeps up until the reply is done", async () => {
-    await show(turn("chat 1", []));
-    await tick(10_000);
-    expect(read).not.toHaveBeenCalled();
-
+  it("keeps up while the reply is made, and asks nothing once it is done", async () => {
     await show(turn());
     await tick(50);
     expect(notes()).toEqual([]);

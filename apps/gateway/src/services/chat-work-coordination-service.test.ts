@@ -10,9 +10,12 @@ import { ChatWorkCoordinationService, composeWorkCoordinationRoutes } from "./ch
 
 type Search = ShareableOfficialSearch["search"];
 type Claims = AsyncStorage["chatWorkClaims"];
+type AttemptStatus = NonNullable<ResearchSearchResponse["providerAttempts"]>[number]["status"];
 
 const AT = "2026-12-25T10:00:00.000Z";
 const SEARCH: Search = { query: "release date", mode: "quick", providers: ["brave"], maxResults: 5 };
+/** Far more than any step takes, so that a slow computer changes nothing. A test about a limit sets its own. */
+const NO_HURRY = { shareWaitMs: 600_000, recordLimitMs: 600_000 };
 let storage: AsyncStorage;
 let directory: string;
 
@@ -25,18 +28,26 @@ beforeAll(async () => {
       auditDir: path.join(directory, "audit"),
     }),
   );
-});
+}, 120_000);
 afterAll(async () => {
   await storage?.close();
   if (directory) await fs.rm(directory, { recursive: true, force: true });
 });
 
-function answer(title = "Out on Friday", status: "succeeded" | "upstream_error" = "succeeded"): ResearchSearchResponse {
-  const attempt = { provider: "brave" as const, startedAt: AT, completedAt: AT, latencyMs: 1, resultCount: 1 };
+/** What Brave gave, and what came of Parallel when the search named it too. */
+function answer(
+  title = "Out on Friday",
+  status: AttemptStatus = "succeeded",
+  parallel?: AttemptStatus,
+): ResearchSearchResponse {
+  const attempt = { startedAt: AT, completedAt: AT, latencyMs: 1, resultCount: 1 };
   return {
     query: SEARCH.query,
     generatedAt: AT,
-    providerAttempts: [{ ...attempt, status }],
+    providerAttempts: [
+      { ...attempt, provider: "brave", status },
+      ...(parallel ? [{ ...attempt, provider: "parallel" as const, status: parallel, resultCount: 0 }] : []),
+    ],
     accounting: {
       scope: "response_local",
       persistence: "not_persisted",
@@ -51,6 +62,8 @@ function answer(title = "Out on Friday", status: "succeeded" | "upstream_error" 
   };
 }
 
+const soon = <T>(check: () => T | Promise<T>) => vi.waitFor(check, { timeout: 60_000 });
+
 /** A provider the test answers by hand. */
 function provider() {
   const { promise, resolve, reject } = Promise.withResolvers<ResearchSearchResponse>();
@@ -58,7 +71,7 @@ function provider() {
   return { run, resolve, reject };
 }
 
-describe("chats that work on the same things", () => {
+describe("chats that work on the same things", { timeout: 120_000 }, () => {
   let pending: Set<Promise<void>>;
   let service: ChatWorkCoordinationService;
   let routes: ReturnType<typeof composeWorkCoordinationRoutes>;
@@ -69,8 +82,13 @@ describe("chats that work on the same things", () => {
   const settled = async () => {
     while (pending.size > 0) await Promise.all(pending);
   };
-  const build = (claims = storage.chatWorkClaims, shareWaitMs?: number) =>
-    new ChatWorkCoordinationService({ claims, registerBackgroundTask, shareWaitMs });
+  const build = (chatWorkClaims = storage.chatWorkClaims, limits: Partial<typeof NO_HURRY> = {}) =>
+    new ChatWorkCoordinationService({
+      storage: { chatWorkClaims, chatSessionProjects: storage.chatSessionProjects },
+      registerBackgroundTask,
+      ...NO_HURRY,
+      ...limits,
+    });
   /** The real records with some steps changed. */
   const changed = (steps: Partial<Claims>) =>
     new Proxy(storage.chatWorkClaims, { get: (target, name: keyof Claims) => steps[name] ?? target[name] });
@@ -105,18 +123,22 @@ describe("chats that work on the same things", () => {
     await lease(runId);
     return { toolName: "browser.search", args: {}, agentId: "assistant", sessionId, runId, workspaceId };
   }
+  const newProject = async () => {
+    const name = `Project ${randomUUID()}`;
+    return (await storage.chatProjects.create({ workspaceId: "default", name, workspacePath: name })).projectId;
+  };
   const lease = (runId: string) =>
     storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
       runId,
       workerId: `worker-${randomUUID()}`,
-      leaseDurationMs: 60_000,
+      leaseDurationMs: 600_000,
     });
   const archive = (sessionId: string) =>
     storage.chatSessionMeta.patch(sessionId, { lifecycleStatus: "archived", archivedAt: AT }, new Date().toISOString());
   const items = async (sessionId: string) => (await routes.getChatWorkCoordination(sessionId)).items;
   /** What the chat list shows of this chat's wait, once it has started. */
   const waiting = (sessionId: string) =>
-    vi.waitFor(async () => expect(await items(sessionId)).toMatchObject([{ kind: "search_wait" }]));
+    soon(async () => expect(await items(sessionId)).toMatchObject([{ kind: "search_wait" }]));
 
   function search(
     request: ToolInvokeRequest,
@@ -143,7 +165,7 @@ describe("chats that work on the same things", () => {
       const brave = provider();
       const unused = vi.fn(async () => answer("Asked again"));
       const mine = search(first, brave.run);
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const theirs = [search(second, unused), search(third, unused, { search: { query: " release date " } })];
       await waiting(second.sessionId);
       await waiting(third.sessionId);
@@ -168,7 +190,7 @@ describe("chats that work on the same things", () => {
       const [first, second] = [await chat(), await chat()];
       const brave = provider();
       const mine = search(first, brave.run);
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const theirs = search(second, vi.fn());
       await waiting(second.sessionId);
       brave.resolve(answer());
@@ -187,7 +209,7 @@ describe("chats that work on the same things", () => {
       const [first, second] = [await chat(), await chat()];
       const brave = provider();
       const mine = search(first, brave.run);
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const own = vi.fn(async () => answer("Own"));
       expect((await search(second, own, { search: change })).results[0]?.title).toBe("Own");
       brave.resolve(answer());
@@ -204,26 +226,40 @@ describe("chats that work on the same things", () => {
       const chats = [await chat(), await chat(), await chat()] as const;
       const [failing, next] = [provider(), provider()];
       const mine = search(chats[0], failing.run);
-      await vi.waitFor(() => expect(failing.run).toHaveBeenCalledOnce());
+      await soon(() => expect(failing.run).toHaveBeenCalledOnce());
       const others = [search(chats[1], next.run), search(chats[2], next.run)];
       await waiting(chats[1].sessionId);
       await waiting(chats[2].sessionId);
       failing.reject(new Error("provider down"));
       await expect(mine).rejects.toThrow("provider down");
-      await vi.waitFor(() => expect(next.run).toHaveBeenCalledOnce());
+      await soon(() => expect(next.run).toHaveBeenCalledOnce());
       next.resolve(answer("Second try"));
       expect((await Promise.all(others)).map(({ results }) => results[0]?.title)).toEqual(["Second try", "Second try"]);
       expect(next.run).toHaveBeenCalledOnce();
     });
 
+    it("hands over an answer when the only other provider has no key", async () => {
+      const [first, second] = [await chat(), await chat()];
+      const brave = provider();
+      const mine = search(first, brave.run);
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
+      const own = vi.fn(async () => answer("Own"));
+      const theirs = search(second, own);
+      await waiting(second.sessionId);
+      brave.resolve(answer("Shared", "succeeded", "unavailable"));
+      await mine;
+      expect((await theirs).results[0]?.title).toBe("Shared");
+      expect(own).not.toHaveBeenCalled();
+    });
+
     it.each<[string, ResearchSearchResponse]>([
-      ["a provider failed", answer("Partly", "upstream_error")],
+      ["a provider failed", answer("Partly", "succeeded", "upstream_error")],
       ["nothing was found", { ...answer(), results: [] }],
     ])("does not hand over an answer when %s", async (_label, poor) => {
       const [first, second] = [await chat(), await chat()];
       const brave = provider();
       const mine = search(first, brave.run);
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const own = vi.fn(async () => answer("Own"));
       const theirs = search(second, own);
       await waiting(second.sessionId);
@@ -245,7 +281,7 @@ describe("chats that work on the same things", () => {
         const [first, second] = [await chat(), await chat()];
         const brave = provider();
         const mine = search(first, brave.run);
-        await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+        await soon(() => expect(brave.run).toHaveBeenCalledOnce());
         const own = vi.fn(async () => answer("Own"));
         const theirs = search(second, own);
         await waiting(second.sessionId);
@@ -268,7 +304,7 @@ describe("chats that work on the same things", () => {
       const [first, second] = [await chat(), await chat()];
       const brave = provider();
       const mine = search(first, brave.run);
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const own = vi.fn(async () => answer("Own"));
       const theirs = search(second, own, options(first));
       await waiting(second.sessionId);
@@ -298,11 +334,11 @@ describe("chats that work on the same things", () => {
       const brave = provider();
       const own = vi.fn(async () => answer("Own"));
       const mine = search(first, brave.run, { from });
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const theirs = search(second, own, { from });
       await waiting(second.sessionId);
       brave.resolve(answer("Shared"));
-      await vi.waitFor(() => expect(seen).toContain("answered"), { timeout: 5_000 });
+      await soon(() => expect(seen).toContain("answered"));
       arrives.resolve();
       expect((await theirs).results[0]?.title).toBe("Shared");
       expect(own).not.toHaveBeenCalled();
@@ -339,7 +375,7 @@ describe("chats that work on the same things", () => {
         const [first, second] = [await chat(), await chat()];
         const brave = provider();
         const mine = search(first, brave.run);
-        await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+        await soon(() => expect(brave.run).toHaveBeenCalledOnce());
         const own = vi.fn(async () => answer("Own"));
         const theirs = search(second, own, {
           allowed: async () => {
@@ -363,7 +399,7 @@ describe("chats that work on the same things", () => {
       const [first, second] = [await chat(), await chat()];
       const brave = provider();
       const mine = search(first, brave.run);
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const stop = new AbortController();
       const own = vi.fn(async () => answer("Own"));
       const theirs = search({ ...second, signal: stop.signal }, own);
@@ -380,10 +416,10 @@ describe("chats that work on the same things", () => {
 
     it("searches for itself when the other chat takes too long", async () => {
       const [first, second] = [await chat(), await chat()];
-      const from = build(undefined, 200);
+      const from = build(undefined, { shareWaitMs: 200 });
       const brave = provider();
       const mine = search(first, brave.run, { from });
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const own = vi.fn(async () => answer("Own"));
       expect((await search(second, own, { from })).results[0]?.title).toBe("Own");
       brave.resolve(answer());
@@ -394,7 +430,7 @@ describe("chats that work on the same things", () => {
       const [first, second] = [await chat(), await chat()];
       const brave = provider();
       const mine = search(first, brave.run);
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const own = vi.fn(async () => answer("Own"));
       expect((await search(second, own, { from: build() })).results[0]?.title).toBe("Own");
       await settled();
@@ -424,6 +460,62 @@ describe("chats that work on the same things", () => {
       ]);
       expect(await items(second.sessionId)).toEqual([
         { kind: "file", label: "notes.md", sessionId: first.sessionId, title: "Release notes" },
+      ]);
+    });
+
+    it("tells both chats when they save the same file of their project", async () => {
+      const [first, second, elsewhere, onDisk] = [
+        await chat("Plan"),
+        await chat("Review"),
+        await chat(),
+        await chat(),
+      ] as const;
+      const [project, other] = [await newProject(), await newProject()];
+      await storage.chatSessionProjects.assign(first.sessionId, project);
+      await storage.chatSessionProjects.assign(second.sessionId, project);
+      await storage.chatSessionProjects.assign(elsewhere.sessionId, other);
+      const { noteFileChange, noteProjectFileChange } = service.hooks();
+      noteProjectFileChange(first, "reports/Plan.md");
+      // The names of these files ignore case on every system.
+      noteProjectFileChange(second, "Reports/plan.md");
+      noteProjectFileChange(elsewhere, "reports/Plan.md");
+      noteFileChange(onDisk, ["reports/Plan.md"]);
+      await settled();
+      expect(await items(first.sessionId)).toEqual([
+        { kind: "file", label: "Plan.md", sessionId: second.sessionId, title: "Review" },
+      ]);
+      expect(await items(second.sessionId)).toEqual([
+        { kind: "file", label: "plan.md", sessionId: first.sessionId, title: "Plan" },
+      ]);
+      expect(await items(elsewhere.sessionId)).toEqual([]);
+      expect(await items(onDisk.sessionId)).toEqual([]);
+    });
+
+    it("notes no project file for a chat without a project, or under a name that no such file can have", async () => {
+      const [first, second, outside, alsoOutside] = [await chat(), await chat(), await chat(), await chat()] as const;
+      const project = await newProject();
+      await storage.chatSessionProjects.assign(first.sessionId, project);
+      await storage.chatSessionProjects.assign(second.sessionId, project);
+      const { noteProjectFileChange } = service.hooks();
+      for (const request of [first, second]) noteProjectFileChange(request, "../notes.md");
+      for (const request of [outside, alsoOutside]) noteProjectFileChange(request, "notes.md");
+      await settled();
+      for (const request of [first, second, outside, alsoOutside]) expect(await claimsOf(request)).toEqual([]);
+    });
+
+    it("hides a secret in the other chat's title, as the chat list does", async () => {
+      const [first, second] = [
+        await chat("Use DATABASE_PASSWORD=synthetic-secret-value to update notes.md"),
+        await chat(),
+      ];
+      for (const request of [first, second]) service.hooks().noteFileChange(request, [file("secret-title.md")]);
+      await settled();
+      const [notice] = await items(second.sessionId);
+      expect(notice?.title).toContain("[REDACTED]");
+      expect(notice?.title).not.toContain("synthetic-secret-value");
+      // A chat without a title has none here either.
+      expect(await items(first.sessionId)).toEqual([
+        { kind: "file", label: "secret-title.md", sessionId: second.sessionId },
       ]);
     });
 
@@ -482,7 +574,7 @@ describe("chats that work on the same things", () => {
       noteWebSearch(first, SEARCH.query);
       noteWebSearch(second, SEARCH.query);
       const mine = search(first, brave.run);
-      await vi.waitFor(() => expect(brave.run).toHaveBeenCalledOnce());
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
       const theirs = search(second, vi.fn());
       await waiting(second.sessionId);
       expect(await items(second.sessionId)).toHaveLength(1);
@@ -530,11 +622,11 @@ describe("chats that work on the same things", () => {
             return storage.chatWorkClaims.claimSearch(input);
           },
         }),
+        { recordLimitMs: undefined },
       );
-      const started = performance.now();
+      // The answer is here although the record is still being made.
       const own = await search(request, async () => answer("Own"), { from: slow });
       expect(own.results[0]?.title).toBe("Own");
-      expect(performance.now() - started).toBeLessThan(2_000);
       held.resolve();
       await settled();
       expect(await claimsOf(request)).toEqual([]);

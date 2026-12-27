@@ -7,7 +7,7 @@ import { createSqliteAsyncStorage, Storage, type AsyncStorage } from "@goatcitad
 import type { ToolGrantCreateInput, ToolInvokeRequest, ToolPolicyConfig } from "@goatcitadel/contracts";
 import { ToolPolicyEngine } from "./engine.js";
 import { OFFICIAL_SEARCH_CREDENTIAL_ENV_ALIASES } from "./research-search-official-providers.js";
-import type { ChatWorkHooks, ShareableOfficialSearch } from "./tool-executor/chat-work-hooks.js";
+import { noteChatWork, type ChatWorkHooks, type ShareableOfficialSearch } from "./tool-executor/chat-work-hooks.js";
 
 const BRAVE = "api.search.brave.com";
 const PARALLEL = "api.parallel.ai";
@@ -25,7 +25,7 @@ beforeAll(async () => {
       auditDir: path.join(directory, "audit"),
     }),
   );
-});
+}, 120_000);
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -41,7 +41,19 @@ function config(files = directory): ToolPolicyConfig {
     tools: {
       profile: "minimal",
       approvalMode: "bypass",
-      allow: ["browser.search", "fs.write", "fs.patch", "fs.copy", "fs.move", "fs.delete", "fs.read"],
+      allow: [
+        "browser.search",
+        "fs.write",
+        "fs.patch",
+        "fs.copy",
+        "fs.move",
+        "fs.delete",
+        "fs.read",
+        "documents.create",
+        "presentations.create",
+        "artifacts.create",
+        "project.files.save",
+      ],
       deny: [],
     },
     agents: {},
@@ -55,7 +67,7 @@ function config(files = directory): ToolPolicyConfig {
   };
 }
 
-describe("searches that chats may share", () => {
+describe("searches that chats may share", { timeout: 60_000 }, () => {
   let fetchMock: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     fetchMock = vi.fn(async () =>
@@ -160,6 +172,20 @@ describe("searches that chats may share", () => {
     expect(checks).toEqual([true, false, false]);
   });
 
+  it("needs no key for a provider that gave nothing to the answer", async () => {
+    const { engine, request, share } = await fixture({ constraints: { allowedHosts: [BRAVE, PARALLEL] } });
+    let allowed: boolean | undefined;
+    share.mockImplementationOnce(async ({ run, hasKeysFor }) => {
+      const answer = await run();
+      // Research turns to both. Parallel has no key, so it is never asked.
+      expect(answer.providerAttempts?.map(({ status }) => status)).toEqual(["succeeded", "unavailable"]);
+      allowed = await hasKeysFor(answer);
+      return answer;
+    });
+    await engine.invoke(request({ ...SEARCH, mode: "research", providers: ["brave", "parallel"] }));
+    expect(allowed).toBe(true);
+  });
+
   it.each([
     ["a permission for one use", { grantType: "one_time", usesRemaining: 1 }],
     ["a permission with a limit per hour", { constraints: { allowedHosts: [BRAVE], maxCallsPerHour: 5 } }],
@@ -228,7 +254,7 @@ describe("searches that chats may share", () => {
   });
 });
 
-describe("files that chats change", () => {
+describe("files that chats change", { timeout: 60_000 }, () => {
   async function fixture(root = path.join(directory, `files-${++sequence}`)) {
     await fs.mkdir(root, { recursive: true });
     const notes: string[][] = [];
@@ -261,6 +287,98 @@ describe("files that chats change", () => {
       [file("b.md")],
       [file("b.md"), file("c.md")],
       [file("c.md")],
+    ]);
+  });
+
+  it("names the document, presentation or file a call makes, with the ending the tool adds", async () => {
+    const { root, notes, call } = await fixture();
+    const file = (name: string) => path.join(root, name);
+    const made = [
+      await call("documents.create", { path: file("report"), format: "docx", title: "Report", body: "One." }),
+      await call("presentations.create", { path: file("deck"), title: "Deck", slides: [{ title: "One" }] }),
+      await call("artifacts.create", { path: file("plan.md"), content: "one" }),
+    ];
+    const files = [file("report.docx"), file("deck.pptx"), file("plan.md")];
+    expect(made.map(({ result }) => result?.path)).toEqual(files);
+    expect(notes).toEqual(files.map((name) => [name]));
+  });
+
+  // Straight to the hook: the tool itself would open a browser.
+  it("names the picture a browser tool is told to save, and nothing when it picks a name of its own", () => {
+    const notes: string[][] = [];
+    const file = (name: string) => path.join(directory, name);
+    const url = "https://example.com/";
+    for (const [toolName, args] of [
+      ["browser.screenshot", { url, outputPath: file("shot.png"), path: file("unused.png") }],
+      ["browser.interact", { url, steps: [{ action: "wait" }], path: file("after.png") }],
+      ["browser.screenshot", { url }],
+    ] as const) {
+      noteChatWork({ toolName, args, agentId: "assistant", sessionId: "chat" }, config().sandbox, {
+        noteFileChange: (_request, paths) => {
+          notes.push(paths);
+        },
+      });
+    }
+    expect(notes).toEqual([[file("shot.png")], [file("after.png")]]);
+  });
+
+  it("never names a folder that a call moves, copies, deletes or writes to", async () => {
+    const { root, notes, call } = await fixture();
+    const [folder, moved, copy] = ["acme", "acme-old", "acme-copy"].map((name) => path.join(root, name)) as [
+      string,
+      string,
+      string,
+    ];
+    await fs.mkdir(folder);
+    await fs.writeFile(path.join(folder, "a.md"), "one");
+    const outcomes = [
+      await call("fs.write", { path: folder, content: "one" }),
+      await call("fs.copy", { from: folder, to: copy }),
+      await call("fs.move", { from: folder, to: moved }),
+      // The folder is gone by now, so nothing says whether the name was a file's.
+      await call("fs.move", { from: folder, to: copy }),
+      await call("fs.delete", { path: moved, recursive: true }),
+      await call("fs.delete", { path: moved, recursive: true }),
+    ].map(({ outcome }) => outcome === "executed");
+    expect(outcomes).toEqual([false, false, true, false, true, false]);
+    expect(notes).toEqual([]);
+  });
+
+  it("names a managed file by its name in the project when a call saves or deletes it", async () => {
+    const names: string[] = [];
+    const notes: string[][] = [];
+    const engine = new ToolPolicyEngine(config(), storage, undefined, {
+      noteFileChange: (_request, paths) => {
+        notes.push(paths);
+      },
+      noteProjectFileChange: (_request, name) => {
+        names.push(name);
+      },
+      resolveExecutionRestriction: async () => ({
+        kind: "execute_managed_file",
+        reason: "The Gateway saves it.",
+        execute: async () => ({ kind: "managed_project_file" }),
+      }),
+    });
+    const saved = await engine.invoke({
+      toolName: "project.files.save",
+      args: { path: "reports/plan.md", expectedRevision: null, text: "one" },
+      agentId: "assistant",
+      sessionId: "chat",
+      workspaceId: "default",
+    });
+    expect(saved.outcome).toBe("executed");
+    expect(names).toEqual(["reports/plan.md"]);
+    // It lives in GoatCitadel's own storage, so it is no path on this computer.
+    expect(notes).toEqual([]);
+
+    const noteProjectFileChange = vi.fn<NonNullable<ChatWorkHooks["noteProjectFileChange"]>>();
+    const request = { args: { path: "old.md", expectedRevision: "1" }, agentId: "assistant", sessionId: "chat" };
+    for (const toolName of ["project.files.delete", "project.files.read", "project.files.list"]) {
+      noteChatWork({ ...request, toolName }, config().sandbox, { noteProjectFileChange });
+    }
+    expect(noteProjectFileChange.mock.calls.map(([{ toolName }, name]) => [toolName, name])).toEqual([
+      ["project.files.delete", "old.md"],
     ]);
   });
 

@@ -1528,7 +1528,7 @@ export class GatewayService {
       this.chatAutoActions,
     );
     const chatWork = new ChatWorkCoordinationService({
-      claims: this.storage.chatWorkClaims,
+      storage: this.storage,
       registerBackgroundTask: (task) => this.registerBackgroundTask(task),
     });
     this.policyEngine = new ToolPolicyEngine(config.toolPolicy, this.storage, undefined, {

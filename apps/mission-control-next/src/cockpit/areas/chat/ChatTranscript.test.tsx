@@ -1830,15 +1830,13 @@ it("says when only the start of a sent text attachment was read", async () => {
 });
 
 it("tells which other chats work on the same thing while this one is at work", async () => {
+  // It has no tool runs here: this page may only follow a reply that was sent elsewhere.
   const live = turn("live", true);
-  const toolRuns = [
-    { toolRunId: "write", turnId: "live", sessionId: "session-1", toolName: "fs.write", status: "started" } as never,
-  ];
   const render = (status: ChatThreadTurnRecord["trace"]["status"]) =>
     act(async () =>
       renderWithProviders(
         <InspectorProvider>
-          <ChatTranscript props={sessionProps([{ ...live, toolRuns, trace: { ...live.trace, status } }])} />
+          <ChatTranscript props={sessionProps([{ ...live, trace: { ...live.trace, status } }])} />
         </InspectorProvider>,
       ),
     );

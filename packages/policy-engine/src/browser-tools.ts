@@ -298,7 +298,7 @@ async function executeBrowserSearch(
           assertStillAllowed: async () => assertOfficialSearchProviderHostsAllowed(providers, config, executionContext),
           hasKeysFor: ({ providerAttempts = [] }) =>
             hasOfficialSearchCredentials(
-              providerAttempts.map(({ provider }) => provider),
+              providerAttempts.filter(({ status }) => status === "succeeded").map(({ provider }) => provider),
               { resolveCredential },
             ),
         })
