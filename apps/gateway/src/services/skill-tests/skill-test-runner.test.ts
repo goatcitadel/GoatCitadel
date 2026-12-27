@@ -523,6 +523,26 @@ describe("a run that ends early", () => {
     expect(read.results.map(({ outcome }) => outcome)).toEqual(["passed", "passed"]);
   });
 
+  it("goes on when only the mark before a call could be saved", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval", "clearInterval", "Date"] });
+    const late = held<string>();
+    const { read } = await oneByOne(async () => {
+      const answered = bench.models.state.answer;
+      bench.models.state.answer = (asked) => (asked.request === LIST[0] ? late.promise : answered(asked));
+      const write = vi.spyOn(bench.settings, "compareAndSet").mockRejectedValue(new Error("the storage is away"));
+      await vi.advanceTimersByTimeAsync(25_000);
+      write.mockRestore();
+      // The second test starts once the first is answered, and its mark is the first one saved in 25 seconds.
+      setTimeout(async () => {
+        await vi.waitFor(() => expect(bench.models.asked).toHaveLength(3));
+        await vi.advanceTimersByTimeAsync(10_000);
+        late.release("Issue numbers: 12.");
+      });
+    });
+    expect(read.run?.status).toBe("finished");
+    expect(read.results.map(({ outcome }) => outcome)).toEqual(["passed", "passed"]);
+  });
+
   it("stays alive for as long as its model takes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval", "clearInterval", "Date"] });
     await bench.save([...SUMMARIZE]);

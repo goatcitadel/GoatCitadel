@@ -42,6 +42,8 @@ interface RunJob {
   tests: Map<string, AbortController>;
   /** Ends the whole run. */
   stop: AbortController;
+  /** Turns of the renewal timer: the current one, and the latest in which the run was saved as alive. */
+  mark: { turn: number; savedAt: number };
 }
 
 /** Runs tests in the background. The record says how far they are, so a reload or a second tab sees the same. */
@@ -74,7 +76,7 @@ export class SkillTestRunner {
     const stop = new AbortController();
     if (this.closed) stop.abort(cancelled(SHUTTING_DOWN));
     const tests = new Map(claimed.run?.testIds.map((id) => [id, new AbortController()]));
-    const job = { target, choice, runId, tests, stop };
+    const job = { target, choice, runId, tests, stop, mark: { turn: 0, savedAt: 0 } };
     const ended = this.work(job).finally(() => this.active.delete(runId));
     this.active.set(runId, { job, ended });
     return claimed;
@@ -134,18 +136,16 @@ export class SkillTestRunner {
   }
 
   private async work(job: RunJob): Promise<void> {
-    const { target, runId, tests, stop } = job;
-    let turn = 0;
-    let savedAt = 0;
+    const { target, runId, tests, stop, mark } = job;
     const renewal = setInterval(() => {
-      const now = (turn += 1);
+      mark.turn += 1;
       // The record no longer says that this run is alive, so another process may start the same tests.
-      if ((now - savedAt) * RENEW_EVERY_MS >= ALIVE_FOR_MS) return stop.abort(cancelled("The run couldn't be saved."));
-      this.renew(job)
-        .then((saved) => {
-          if (saved) savedAt = Math.max(savedAt, now);
-        })
-        .catch((error: unknown) => log.error("a skill test run's renewal broke", { ...target, runId, error }));
+      if ((mark.turn - mark.savedAt) * RENEW_EVERY_MS >= ALIVE_FOR_MS) {
+        return stop.abort(cancelled("The run couldn't be saved."));
+      }
+      this.renew(job).catch((error: unknown) =>
+        log.error("a skill test run's renewal broke", { ...target, runId, error }),
+      );
     }, RENEW_EVERY_MS);
     renewal.unref();
     await Promise.all([...tests].map(([testId, { signal }]) => this.runTest(job, testId, signal)));
@@ -158,15 +158,19 @@ export class SkillTestRunner {
     }
   }
 
-  /**
-   * Marks the run as alive, and notices what was stopped or removed where this runner doesn't hear of it. True once the
-   * mark is saved.
-   */
-  private async renew({ target, runId, stop }: RunJob): Promise<boolean> {
-    let saved = false;
+  /** Saves that the run is alive, so that no other process takes it over. Gives back the record as it is now. */
+  private async keepAlive({ target, runId, mark }: RunJob): Promise<SkillTestRecord> {
+    const { turn } = mark;
+    const record = await this.store.change(target, (latest) => markedAlive(latest, runId));
+    mark.savedAt = Math.max(mark.savedAt, turn);
+    return record;
+  }
+
+  /** Marks the run as alive, and notices what was stopped or removed where this runner doesn't hear of it. */
+  private async renew(job: RunJob): Promise<void> {
+    const { target, runId, stop } = job;
     try {
-      const record = await this.store.change(target, (latest) => markedAlive(latest, runId));
-      saved = true;
+      const record = await this.keepAlive(job);
       if (!isGoingOn(record, runId)) stop.abort(cancelled(RUN_STOPPED));
       this.dropRemoved(record);
       await findSkill(this.skills, target);
@@ -174,17 +178,17 @@ export class SkillTestRunner {
       if (error instanceof NotFoundError) stop.abort(cancelled(SKILL_GONE));
       else log.warn("a skill test run couldn't be marked as alive", { ...target, runId, error });
     }
-    return saved;
   }
 
   /** Never rejects. A failure that isn't about this one test ends the whole run. */
-  private async runTest({ target, choice, runId, stop }: RunJob, testId: string, removed: AbortSignal): Promise<void> {
+  private async runTest(job: RunJob, testId: string, removed: AbortSignal): Promise<void> {
+    const { target, choice, runId, stop } = job;
     const { store, gate } = this;
     const signal = AbortSignal.any([stop.signal, removed]);
     try {
       await gate.run(signal, async () => {
-        // The mark may have run out, as after a sleep. Moved on here, no other process can take the run over.
-        const record = await store.change(target, (latest) => markedAlive(latest, runId));
+        // The mark may have run out, as after a sleep.
+        const record = await this.keepAlive(job);
         if (!isGoingOn(record, runId)) return stop.abort(cancelled(RUN_STOPPED));
         const test = record.tests.find((entry) => entry.testId === testId);
         if (!test) return;
