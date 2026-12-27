@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { type SessionMetadataConflictDraft } from "../useChatSessionControls";
+import type { SessionMetadataConflictDraft } from "../useChatSessionControls";
 import { useChatThreadController } from "../useChatThreadController";
 import { useChatMetadataDraftState } from "./useChatMetadataDraftState";
 
