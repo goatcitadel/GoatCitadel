@@ -100,3 +100,19 @@ test("says which failed checks named no test, and passes every line through the 
     await fs.rm(artifactRoot, { recursive: true, force: true });
   }
 });
+
+test("hides a secret from the environment before it shortens a long name", async (t) => {
+  const password = "correct horse battery st";
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "goat-failed-tests-"));
+  process.env.ZZ_FAILED_TESTS_PASSWORD = password;
+  t.after(async () => {
+    delete process.env.ZZ_FAILED_TESTS_PASSWORD;
+    await fs.rm(root, { recursive: true, force: true });
+  });
+  // The name is cut inside the password, so a redactor that only sees the start would not know it.
+  const start = `src/a.test.ts > ${"x".repeat(262)}`;
+  await fs.writeFile(path.join(root, "a.log"), ` FAIL  ${start}${password} and more\n`);
+  const [, line] = await describeFailedScenarios(root, [{ id: "a", status: "failed", artifacts: { logs: ["a.log"] } }]);
+  assert.ok(!line.includes("correct"), line);
+  assert.ok(line.length < 320, String(line.length));
+});

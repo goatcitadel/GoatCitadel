@@ -24,7 +24,8 @@ export async function describeFailedScenarios(artifactRoot, scenarios, { redact 
       continue;
     }
     lines.push(`Failed: ${scenario.id}`);
-    for (const name of failed.slice(0, MAX_NAMED_TESTS)) lines.push(`  ${await redact(name)}`);
+    // Shortened last: the redactor only knows a secret that it sees whole.
+    for (const name of failed.slice(0, MAX_NAMED_TESTS)) lines.push(`  ${shorten(await redact(name))}`);
     if (failed.length > MAX_NAMED_TESTS) {
       lines.push(`  … and ${failed.length - MAX_NAMED_TESTS} more in ${logs.join(", ")}`);
     }
@@ -37,9 +38,13 @@ export function listFailedTests(output) {
   const lines = stripVTControlCharacters(output).split(/\r?\n/u);
   const names = lines.flatMap((line, index) => {
     const name = readVitestFailure(line, lines[index + 1] ?? "") ?? readNodeFailure(line, lines, index);
-    return name ? [name.length > MAX_NAME_LENGTH ? `${name.slice(0, MAX_NAME_LENGTH)}…` : name] : [];
+    return name ? [name] : [];
   });
   return [...new Set(names)];
+}
+
+function shorten(name) {
+  return name.length > MAX_NAME_LENGTH ? `${name.slice(0, MAX_NAME_LENGTH)}…` : name;
 }
 
 function readVitestFailure(line, nextLine) {
