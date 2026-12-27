@@ -159,7 +159,11 @@ function BackgroundBudget({ settings }: { settings: UseQueryResult<RuntimeSettin
           ) : stats.reason ? (
             <p>{reasons[stats.reason] ?? "Background work needs attention."}</p>
           ) : null}
-          <NativeOwnerLink href="/settings/models" scope="automatic-background-budget">
+          <NativeOwnerLink
+            href="/settings/models"
+            scope="automatic-background-budget"
+            className="inline-flex items-center max-sm:min-h-11"
+          >
             Open model settings
           </NativeOwnerLink>
         </div>

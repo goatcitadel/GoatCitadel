@@ -60,8 +60,7 @@ type ActionRepository = Pick<
   | "getCompactionBreaker"
   | "createCompactionBreakerAction"
   | "getCompactionBreakerAction"
-  | "findPendingCompactionBreakerForceAction"
-  | "listPendingForceActionDimensions"
+  | "listPendingForceActions"
   | "consumeCompactionBreakerRepairAction"
 >;
 
@@ -360,17 +359,23 @@ export class ChatCompactionBreakerActionService {
   }
 
   /** The approved retry that still waits for this operator's next message, if policy and the approval still allow it. */
-  public async findUsableForceAction(
+  private async findUsableForceAction(
     input: ChatCompactionRecoveryOperator & { sessionId: string; dimensionHash: string },
+    includeOtherDimensions = false,
   ): Promise<ChatCompactionBreakerActionRecord | undefined> {
     const observedAt = this.now().toISOString();
-    const action = await this.dependencies.repository.findPendingCompactionBreakerForceAction({
+    const actions = await this.dependencies.repository.listPendingForceActions({
       sessionId: input.sessionId,
-      dimensionHash: input.dimensionHash,
+      dimensionHash: includeOtherDimensions ? undefined : input.dimensionHash,
       actorHash: hashActorId(input.actorId, input.noSignIn),
       observedAt,
     });
-    return action && (await this.mayUse(action, observedAt)) ? action : undefined;
+    const exact = actions.find((action) => action.dimensionHash === input.dimensionHash);
+    if (exact && (await this.mayUse(exact, observedAt))) return exact;
+    for (const action of actions) {
+      if (action !== exact && (await this.mayUse(action, observedAt))) return action;
+    }
+    return undefined;
   }
 
   /** How far this operator's recovery has come: a retry that waits for the next message, or an approval for one. */
@@ -409,16 +414,11 @@ export class ChatCompactionBreakerActionService {
     input: ChatCompactionRecoveryOperator & { sessionId: string; sealedDimensionHash: string },
   ): Promise<ChatCompactionPendingRetry | undefined> {
     const { sealedDimensionHash, ...operator } = input;
-    const waiting = await this.dependencies.repository.listPendingForceActionDimensions(input.sessionId);
-    const others = waiting.filter((dimensionHash) => dimensionHash !== sealedDimensionHash);
-    if (others.length < waiting.length) {
-      const action = await this.findUsableForceAction({ ...operator, dimensionHash: sealedDimensionHash });
-      if (action) return { actionId: action.actionId, actorHash: action.actorHash };
-    }
-    for (const dimensionHash of others) {
-      if (await this.findUsableForceAction({ ...operator, dimensionHash })) return "for_other_tools";
-    }
-    return undefined;
+    const action = await this.findUsableForceAction({ ...operator, dimensionHash: sealedDimensionHash }, true);
+    if (!action) return undefined;
+    return action.dimensionHash === sealedDimensionHash
+      ? { actionId: action.actionId, actorHash: action.actorHash }
+      : "for_other_tools";
   }
 
   /** A recovery ends with its approval, which may have been given a while ago. A missing or old one is refused later. */

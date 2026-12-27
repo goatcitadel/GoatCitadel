@@ -491,6 +491,7 @@ export class ChatConversationSummaryRepository {
       SELECT dimension_hash
       FROM chat_compaction_breaker_actions
       WHERE session_id = @sessionId
+        AND actor_hash = @actorHash
         AND action_kind = 'force'
         AND status = 'pending'
       ORDER BY created_at DESC
@@ -821,11 +822,24 @@ export class ChatConversationSummaryRepository {
     });
   }
 
-  /** The dimensions (model, tools and skills) with a force action that is still marked as waiting; it may have run out. */
-  public listPendingForceActionDimensions(sessionId: string): string[] {
+  /** Apply the same expiry and breaker revision checks for a single dimension and a whole conversation. */
+  public listPendingForceActions(input: {
+    sessionId: string;
+    actorHash: string;
+    observedAt: string;
+    dimensionHash?: string;
+  }): ChatCompactionBreakerActionRecord[] {
+    const { sessionId, actorHash, dimensionHash } = input;
     assertBoundedString("sessionId", sessionId, MAX_ID_LENGTH);
-    const rows = this.listPendingForceDimensionsStmt.all({ sessionId }) as { dimension_hash: string }[];
-    return rows.map((row) => row.dimension_hash);
+    assertBoundedString("actorHash", actorHash, MAX_HASH_LENGTH);
+    const rows =
+      dimensionHash === undefined
+        ? (this.listPendingForceDimensionsStmt.all({ sessionId, actorHash }) as { dimension_hash: string }[])
+        : [{ dimension_hash: dimensionHash }];
+    return rows.flatMap((row) => {
+      const action = this.findPendingCompactionBreakerForceAction({ ...input, dimensionHash: row.dimension_hash });
+      return action ? [action] : [];
+    });
   }
 
   public findPendingCompactionBreakerForceAction(input: {

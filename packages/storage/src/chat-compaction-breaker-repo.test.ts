@@ -803,13 +803,25 @@ describe("ChatConversationSummaryRepository compaction breaker", () => {
           actionKind,
           expectedBreakerRevision: tripBreaker(repo, sessionId, dimensionHash).revision,
         });
-      assert.deepEqual(repo.listPendingForceActionDimensions("sess-1"), []);
+      const pending = (actorHash = "sha256:operator-hash", dimensionHash?: string) =>
+        repo
+          .listPendingForceActions({
+            sessionId: "sess-1",
+            actorHash,
+            observedAt: new Date().toISOString(),
+            dimensionHash,
+          })
+          .map((action) => action.dimensionHash)
+          .sort();
+      assert.deepEqual(pending(), []);
       const old = waitFor("sess-1", "dim-old");
       waitFor("sess-1", "dim-a");
       waitFor("sess-1", "dim-b");
       waitFor("sess-2", "dim-elsewhere");
       assert.equal(repo.getCompactionBreakerAction(old.actionId, old.expiresAt).status, "expired");
-      assert.deepEqual(repo.listPendingForceActionDimensions("sess-1").sort(), ["dim-a", "dim-b"]);
+      assert.deepEqual(pending(), ["dim-a", "dim-b"]);
+      assert.deepEqual(pending("sha256:other"), []);
+      assert.deepEqual(pending(undefined, "dim-b"), ["dim-b"]);
     } finally {
       db.close();
     }

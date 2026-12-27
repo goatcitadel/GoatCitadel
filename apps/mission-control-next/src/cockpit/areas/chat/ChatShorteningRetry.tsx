@@ -115,8 +115,8 @@ export async function retryShortening(sessionId: string, pause: ChatContextCompa
 }
 
 /** How long an approval lasts from one of its own times on. All are the Gateway's; this computer's clock may differ. */
-function lifetime({ expiresAt }: ApprovalRequest, from: string | undefined): number {
-  return Date.parse(expiresAt ?? "") - Date.parse(from ?? "");
+function lifetime(approval: ApprovalRequest, from: string | undefined): number {
+  return Date.parse(approval.expiresAt ?? "") - Date.parse(from ?? "");
 }
 
 /**
