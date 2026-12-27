@@ -135,6 +135,22 @@ describe("inbox approval guard", () => {
     ).toBe(false);
   });
 
+  it("accepts an explanation that arrives while another try at shortening a chat is decided, but no other try", () => {
+    const retry: ApprovalRequest = {
+      ...reviewed,
+      kind: "chat_compaction_breaker_recovery",
+      preview: {
+        schemaVersion: "chat_compaction_breaker_approval.v1",
+        actionKind: "force",
+        expectedBreakerRevision: 3,
+      },
+    };
+    const explained: ApprovalRequest = { ...retry, explanationStatus: "failed", explanationError: "No answer" };
+    expect(canResolveInboxApproval(item, retry, explained, "workspace-a")).toBe(true);
+    const other = { ...explained, preview: { ...retry.preview, expectedBreakerRevision: 4 } };
+    expect(canResolveInboxApproval(item, retry, other, "workspace-a")).toBe(false);
+  });
+
   it("blocks specialized requests and unavailable expiry evidence", () => {
     for (const kind of ["remote_worker.native_runtime", "code_mode.run"]) {
       const record = { ...reviewed, kind };

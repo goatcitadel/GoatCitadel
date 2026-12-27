@@ -1,6 +1,12 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { SECRET_REDACTION_MARKER, type HookRecord, type HookRunRecord } from "@goatcitadel/contracts";
+import {
+  SECRET_REDACTION_MARKER,
+  type HookRecord,
+  type HookRunRecord,
+  type HookUpdateInput,
+} from "@goatcitadel/contracts";
+import { ApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { useHooksSettings } from "./use-hooks-settings";
 import { __resetSessionDraftsForTests } from "../../library/session-drafts";
 import { __resetIntegrationConnectionMutationsForTests } from "../integration-connection-mutation";
@@ -11,6 +17,7 @@ const api = vi.hoisted(() => ({
   fetchWorkspaceHooks: vi.fn(),
   redriveWorkspaceHookRun: vi.fn(),
   testWorkspaceHook: vi.fn(),
+  updateWorkspaceHook: vi.fn(),
 }));
 vi.mock("./hooks-api", () => api);
 vi.mock("@goatcitadel/mission-control-shared/api/client-core", () => ({
@@ -56,6 +63,26 @@ const run: HookRunRecord = {
   createdAt: stamp,
   updatedAt: stamp,
 };
+/** What the Gateway answers after an edit: the address stays hidden, and a new secret becomes a new reference. */
+function saved(current: HookRecord, { action, ...fields }: HookUpdateInput): HookRecord {
+  const rotated = action?.type === "webhook" && action.webhook.secret;
+  return {
+    ...current,
+    ...fields,
+    ...(rotated
+      ? { action: { type: "webhook", webhook: { url: SECRET_REDACTION_MARKER, secretRef: "keychain:rotated" } } }
+      : {}),
+    updatedAt: "2026-09-30T12:05:00.000Z",
+  };
+}
+const refusal = (status: number, error: string) =>
+  new ApiRequestError(`API error ${status}`, {
+    kind: "http",
+    method: "PATCH",
+    path: "/api/v1/workspaces/one/hooks/hook",
+    status,
+    body: { error },
+  });
 let root: ReactTestRenderer, s: ReturnType<typeof useHooksSettings>, hooks: HookRecord[], runs: HookRunRecord[];
 function Harness({ workspaceId = "one" }) {
   s = useHooksSettings(workspaceId);
@@ -107,6 +134,10 @@ beforeEach(() => {
   api.testWorkspaceHook.mockImplementation(async () => {
     runs = [run];
     return structuredClone(run);
+  });
+  api.updateWorkspaceHook.mockImplementation(async (_workspaceId: string, hookId: string, input: HookUpdateInput) => {
+    hooks = hooks.map((item) => (item.hookId === hookId ? saved(item, input) : item));
+    return structuredClone(hooks.find((item) => item.hookId === hookId)!);
   });
   api.redriveWorkspaceHookRun.mockImplementation(async () => {
     const receipt: HookRunRecord = {
@@ -278,6 +309,215 @@ describe("shared reviewed hook lifecycle", () => {
     expect(api.redriveWorkspaceHookRun).toHaveBeenCalledExactlyOnceWith("one", "run");
     expect(s.notice?.message).toContain("queued, attempt 0");
     expect(s.notice?.message).toContain("does not prove delivery");
+  });
+  it("turns a hook off and on at once, then lists the record it read back", async () => {
+    hooks = [{ ...hook, fromPlugin: { pluginId: "meeting-tools", name: "Meeting tools" } }];
+    await mount();
+    await act(async () => s.selectHook("hook"));
+    api.fetchWorkspaceHooks.mockClear();
+    api.fetchWorkspaceHookRuns.mockClear();
+    let done!: Promise<boolean>;
+    const answer = deferred<void>();
+    api.updateWorkspaceHook.mockImplementationOnce(async (_workspaceId: string, _hookId: string, input) => {
+      await answer.promise;
+      hooks = [saved(hooks[0]!, input)];
+      return structuredClone(hooks[0]!);
+    });
+    await act(async () => {
+      done = s.switchHook(s.selectedHook!);
+    });
+    expect(s.review).toBeNull();
+    expect(s.switching).toBe("hook");
+    // A second press while the first is saving sends nothing.
+    await act(async () => {
+      await expect(s.switchHook(s.selectedHook!)).resolves.toBe(false);
+    });
+    await act(async () => {
+      answer.resolve();
+      await expect(done).resolves.toBe(true);
+    });
+    expect(api.updateWorkspaceHook).toHaveBeenCalledExactlyOnceWith("one", "hook", { enabled: false });
+    expect(s.selectedHook).toMatchObject({ enabled: false, fromPlugin: { name: "Meeting tools" } });
+    expect(s.notice).toMatchObject({ tone: "success" });
+    expect(s.notice?.message).toContain("Observer is turned off");
+    expect(s.switching).toBeNull();
+    expect(s.mutation.locked).toBe(false);
+    // One read back, and no reload of the page around it.
+    expect(api.fetchWorkspaceHooks).toHaveBeenCalledOnce();
+    expect(api.fetchWorkspaceHookRuns).not.toHaveBeenCalled();
+    await act(async () => {
+      await s.switchHook(s.selectedHook!);
+    });
+    expect(api.updateWorkspaceHook).toHaveBeenLastCalledWith("one", "hook", { enabled: true });
+    expect(s.selectedHook?.enabled).toBe(true);
+    expect(s.notice?.message).toContain("Observer is turned on");
+  });
+  it("says why a hook was not turned on and stays usable, but locks when the answer is lost or contradicted", async () => {
+    hooks = [{ ...hook, enabled: false }];
+    await mount();
+    await act(async () => s.selectHook("hook"));
+    api.updateWorkspaceHook.mockRejectedValueOnce(
+      refusal(400, "This hook's signing secret is missing, so it can't be turned on. Give it a new one first."),
+    );
+    await act(async () => {
+      await expect(s.switchHook(s.selectedHook!)).resolves.toBe(false);
+    });
+    expect(s.notice).toMatchObject({ tone: "error" });
+    expect(s.notice?.message).toContain("signing secret is missing");
+    expect(s.mutation.locked).toBe(false);
+    expect(s.selectedHook?.enabled).toBe(false);
+
+    // The Gateway says it saved the change, but the list it then sends still has the hook off.
+    api.updateWorkspaceHook.mockResolvedValueOnce({ ...hook, enabled: true });
+    await act(async () => {
+      await s.switchHook(s.selectedHook!);
+    });
+    expect(s.mutation.phase).toBe("uncertain");
+    expect(s.notice?.tone).toBe("error");
+  });
+  it.each([
+    ["a dropped connection", new Error("Response lost")],
+    [
+      "an attempt the Gateway may already have carried out",
+      refusal(409, "Request already in progress for this Idempotency-Key"),
+    ],
+    ["a server failure", refusal(500, "Internal error")],
+  ])("keeps the page locked after %s", async (_name, error) => {
+    hooks = [hook];
+    await mount();
+    await act(async () => s.selectHook("hook"));
+    api.updateWorkspaceHook.mockRejectedValueOnce(error);
+    await act(async () => {
+      await s.switchHook(s.selectedHook!);
+    });
+    expect(s.mutation.phase).toBe("uncertain");
+  });
+  it("reviews an edit in plain words, then sends only what changed", async () => {
+    hooks = [hook];
+    await mount();
+    await act(async () => s.selectHook("hook"));
+    await act(async () => s.openEdit());
+    expect(s.view).toBe("edit");
+    expect(s.editForm).toEqual({
+      label: "Observer",
+      failPolicy: "open",
+      priority: "100",
+      timeoutSeconds: "5",
+      url: "",
+      secret: "",
+    });
+    await act(async () => s.reviewEdit());
+    expect(s.review).toBeNull();
+    expect(s.notice?.message).toContain("Nothing has changed");
+    await act(async () =>
+      s.setEditForm({
+        ...s.editForm!,
+        label: " Renamed ",
+        priority: "-5",
+        timeoutSeconds: "0.25",
+        secret: "rotated-secret",
+      }),
+    );
+    await act(async () => s.reviewEdit());
+    expect(s.review?.title).toBe("Save changes to Observer?");
+    for (const line of ["Renamed", "from 100 to -5", "from 5 s to 250 ms", "signing secret is replaced"])
+      expect(s.review?.description).toContain(line);
+    expect(s.review?.description).not.toContain("rotated-secret");
+    expect(api.updateWorkspaceHook).not.toHaveBeenCalled();
+    await act(async () => {
+      await Promise.all([s.confirmReview(), s.confirmReview()]);
+    });
+    expect(api.updateWorkspaceHook).toHaveBeenCalledExactlyOnceWith("one", "hook", {
+      label: "Renamed",
+      priority: -5,
+      timeoutMs: 250,
+      action: { type: "webhook", webhook: { url: SECRET_REDACTION_MARKER, secret: "rotated-secret" } },
+    });
+    expect(s.view).toBe("hook");
+    expect(s.editForm).toBeNull();
+    expect(s.selectedHook).toMatchObject({ label: "Renamed", priority: -5, timeoutMs: 250 });
+    expect(s.notice?.message).toBe("Changes to Renamed saved.");
+    // Only a new address: the saved secret isn't named, so the Gateway keeps it.
+    await act(async () => s.openEdit());
+    await act(async () => s.setEditForm({ ...s.editForm!, url: "https://new.example.com/path" }));
+    await act(async () => s.reviewEdit());
+    expect(s.review?.description).toContain("https://new.example.com/path");
+    await act(async () => {
+      await s.confirmReview();
+    });
+    expect(api.updateWorkspaceHook).toHaveBeenLastCalledWith("one", "hook", {
+      action: { type: "webhook", webhook: { url: "https://new.example.com/path" } },
+    });
+  });
+  it.each([
+    ["label", "  ", /label/i],
+    ["priority", "1.5", /whole number/i],
+    ["priority", "10001", /whole number/i],
+    ["timeoutSeconds", "0.1", /0\.25 to 60/],
+    ["timeoutSeconds", "", /0\.25 to 60/],
+    ["url", "http://plain.example.com", /https/i],
+    ["url", "https://user:pass@example.com", /user name or password/i],
+  ] as const)("refuses an edit whose %s is %j before the Gateway sees it", async (field, value, reason) => {
+    hooks = [hook];
+    await mount();
+    await act(async () => s.selectHook("hook"));
+    await act(async () => s.openEdit());
+    await act(async () => s.setEditForm({ ...s.editForm!, [field]: value }));
+    await act(async () => s.reviewEdit());
+    expect(s.review).toBeNull();
+    expect(s.notice?.message).toMatch(reason);
+    expect(s.editForm?.[field]).toBe(value);
+  });
+  it("keeps the typed changes when the Gateway refuses them or the hook changed meanwhile", async () => {
+    hooks = [hook];
+    await mount();
+    await act(async () => s.selectHook("hook"));
+    await act(async () => s.openEdit());
+    await act(async () => s.setEditForm({ ...s.editForm!, url: "https://other.example.com/x" }));
+    await act(async () => s.reviewEdit());
+    api.updateWorkspaceHook.mockRejectedValueOnce(refusal(400, "Hook host other.example.com is not yet allowlisted."));
+    await act(async () => {
+      await s.confirmReview();
+    });
+    expect(s.notice).toMatchObject({ tone: "error", message: "Hook host other.example.com is not yet allowlisted." });
+    expect(s.view).toBe("edit");
+    expect(s.editForm?.url).toBe("https://other.example.com/x");
+    expect(s.mutation.locked).toBe(false);
+
+    // Someone else changed the priority: the first try stops, the next one only carries this edit.
+    await act(async () => s.reviewEdit());
+    hooks = [{ ...hook, priority: 7 }];
+    await act(async () => {
+      await s.confirmReview();
+    });
+    expect(s.notice?.message).toContain("The hook changed");
+    expect(api.updateWorkspaceHook).toHaveBeenCalledOnce();
+    await act(async () => s.reload());
+    await act(async () => s.reviewEdit());
+    await act(async () => {
+      await s.confirmReview();
+    });
+    expect(api.updateWorkspaceHook).toHaveBeenLastCalledWith("one", "hook", {
+      action: { type: "webhook", webhook: { url: "https://other.example.com/x" } },
+    });
+    expect(s.selectedHook?.priority).toBe(7);
+  });
+  it("asks before typed changes are dropped, and offers no edit of a plugin's hook", async () => {
+    hooks = [hook, { ...hook, hookId: "added", fromPlugin: { pluginId: "meeting-tools", name: "Meeting tools" } }];
+    await mount();
+    await act(async () => s.selectHook("hook"));
+    await act(async () => s.openEdit());
+    await act(async () => s.setEditForm({ ...s.editForm!, secret: "typed" }));
+    await act(async () => s.selectHook("added"));
+    expect(s.leave.dialogProps.open).toBe(true);
+    expect(s.view).toBe("edit");
+    await act(async () => s.leave.dialogProps.onDiscard!());
+    expect(s.view).toBe("hook");
+    expect(s.selectedHook?.hookId).toBe("added");
+    expect(s.editForm).toBeNull();
+    await act(async () => s.openEdit());
+    expect(s.view).toBe("hook");
+    expect(s.editForm).toBeNull();
   });
   it("withholds stale delete then verifies exact record absence without claiming secret destruction", async () => {
     hooks = [hook];

@@ -426,6 +426,7 @@ async function exerciseRoutes(app: FastifyInstance, chat: ChatSeed): Promise<Exe
   await requestNotServerError(app, "POST", `/api/v1/cron/jobs/${encodeURIComponent(cronJobId)}/start`, {});
   await requestNotServerError(app, "GET", "/api/v1/cron/review-queue?limit=25");
   await requestNotServerError(app, "POST", "/api/v1/cron/review-queue/missing-item/retry", {});
+  await requestNotServerError(app, "POST", "/api/v1/cron/review-queue/missing-item/dismiss", {});
   await requestNotServerError(app, "GET", "/api/v1/cron/runs/missing-run/diff");
   await requestNotServerError(app, "DELETE", `/api/v1/cron/jobs/${encodeURIComponent(cronJobId)}`);
 

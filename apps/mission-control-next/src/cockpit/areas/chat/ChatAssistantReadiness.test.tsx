@@ -64,6 +64,59 @@ it.each([
   });
   expect(JSON.stringify(tree.toJSON())).toContain(message);
 });
+it.each([
+  ["in the details", []],
+  [
+    "where the feature needs attention",
+    [{ id: "skill_drafts", label: "Skill drafts", scope: "session", state: "blocked", reasons: ["usage_unknown"] }],
+  ],
+])("links the unknown usage of a conversation to the calls that can be checked, %s", async (_place, items) => {
+  const readiness = {
+    items,
+    learning: {
+      canExtractMemory: false,
+      canDraftSkill: false,
+      provider: { state: "ready" },
+      budget: { state: "blocked", reasonCode: "usage_unknown" },
+    },
+    indexedRecall: { state: "disabled" },
+  } as unknown as AssistantReadinessResponse;
+  await act(async () => {
+    tree = create(<ChatAssistantReadiness readiness={readiness} onAction={vi.fn()} onRefresh={vi.fn()} />);
+  });
+  const links = tree.root.findAllByType("a");
+  // Once in the details, and once for each feature that waits for it.
+  expect(links).toHaveLength(1 + items.length);
+  for (const link of links) {
+    expect(link.props.href).toContain("/system/spend");
+    expect(link.props.href).toContain("#calls-to-check");
+    expect(link.children).toEqual(["Look for calls to check in System › Spend"]);
+  }
+  expect(JSON.stringify(tree.toJSON())).toContain(
+    "Learning from this conversation is paused because the usage of some of its model calls is unknown.",
+  );
+});
+it("uses the same words for paused automatic work as the switch it leads to", async () => {
+  const nextAction = { kind: "open_owner", label: "Open automatic work in Settings", href: "/settings/safety" };
+  const readiness = {
+    items: [
+      {
+        id: "follow_ups",
+        label: "Follow-ups",
+        scope: "installation",
+        state: "disabled",
+        reasons: ["autonomy_disabled"],
+        nextAction,
+      },
+    ],
+    learning: { canExtractMemory: true, canDraftSkill: true, provider: { state: "ready" }, budget: { state: "ready" } },
+    indexedRecall: { state: "disabled" },
+  } as unknown as AssistantReadinessResponse;
+  await act(async () => {
+    tree = create(<ChatAssistantReadiness readiness={readiness} onAction={vi.fn()} onRefresh={vi.fn()} />);
+  });
+  expect(JSON.stringify(tree.toJSON())).toContain("Automatic work is paused.");
+});
 it("keeps unavailable distinct from disabled and offers a retry without showing fake readiness", async () => {
   await act(async () => {
     tree = create(

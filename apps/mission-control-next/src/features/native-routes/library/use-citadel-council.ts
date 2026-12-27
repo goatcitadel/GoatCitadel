@@ -135,7 +135,7 @@ export function useCitadelCouncil(citadelId: string) {
     if (!value || !current(value.generation) || !access.ready) return;
     if (!sameBlueprintValue(value.before, access.snapshot)) {
       invalidate();
-      setNotice("Access rules changed. Review the current owner before changing this Council seat.");
+      setNotice("This Citadel changed since your review, so nothing was saved. Review it again.");
       return;
     }
     const saved = await access.run(

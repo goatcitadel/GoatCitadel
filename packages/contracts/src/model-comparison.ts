@@ -1,10 +1,15 @@
+import type { PromptPackExecutionStyle } from "./prompt-pack.js";
+
 export type ModelComparisonStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export interface ModelComparisonCandidate {
   candidateId: string;
   providerId: string;
   model: string;
+  /** "A", "B" and so on, given out in a random order. */
   blindLabel: string;
+  /** How this candidate's answers are made. Comparisons from before this was kept ran in one turn. */
+  executionStyle?: PromptPackExecutionStyle;
 }
 
 export interface ModelComparisonPromptResult {
@@ -13,6 +18,10 @@ export interface ModelComparisonPromptResult {
   candidateId: string;
   runId?: string;
   responseText?: string;
+  /** Whether there is an answer. Only a pack's list sets it, in place of the text. */
+  answered?: boolean;
+  /** When the answer came in, if it was run for this comparison. A judgment from before then never saw it. */
+  answeredAt?: string;
   latencyMs?: number;
   promptTokens?: number;
   completionTokens?: number;
@@ -45,7 +54,7 @@ export interface ModelComparisonAdvisorySummary {
   posture: "advisory_only";
   label: string;
   summary: string;
-  executionStyle: "single_turn_harness";
+  executionStyle: PromptPackExecutionStyle;
   candidateCount: number;
   testCount: number;
   resultCount: number;
@@ -81,7 +90,7 @@ export interface ModelComparisonCreateRequest {
     providerId: string;
     model: string;
   }>;
-  executionStyle?: "single_turn_harness" | "agentic_surface";
+  executionStyle?: PromptPackExecutionStyle;
 }
 
 export interface ModelComparisonJudgeRequest {

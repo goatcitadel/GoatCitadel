@@ -9,9 +9,7 @@ describe("FocusedActiveWorkSummary", () => {
     turn.trace.status = "running";
     turn.trace.failure = undefined;
     turn.trace.routing.codingRun = {
-      activeLimitMs: 5_400_000,
       activeUsedMs: 600_000,
-      toolRunLimit: 120,
       toolRunsUsed: 8,
       windowIndex: 1,
       nextAction: "Rerun tests after the patch.",
@@ -20,14 +18,27 @@ describe("FocusedActiveWorkSummary", () => {
     const state = deriveFocusedActiveWorkState({ turn, streamStatus: "streaming" });
     expect(state).toMatchObject({ kind: "running", canStop: true });
     expect(state?.detail).toContain("Rerun tests after the patch.");
-    expect(state?.detail).toContain("Latest test: failed");
+    expect(state?.detail).toContain("Latest test: failed · 10 active min so far.");
+    const limited = structuredClone(turn);
+    limited.trace.routing.codingRun!.activeLimitMs = 2_700_000;
+    expect(deriveFocusedActiveWorkState({ turn: limited, streamStatus: "streaming" })?.detail).toContain(
+      "35 active min remaining.",
+    );
     turn.trace.routing.codingRun.latestTest = { passed: true, evidenceLabel: "27/27 tests passed" };
     expect(deriveFocusedActiveWorkState({ turn, streamStatus: "streaming" })?.detail).toContain("27/27 tests passed");
     let renderer!: ReactTestRenderer;
     act(() => {
-      renderer = create(<FocusedActiveWorkSummary state={state} onFocusComposer={vi.fn()}
-        onFocusPendingInput={vi.fn()} onOpenActivity={vi.fn()} onOpenApprovals={vi.fn()}
-        onRetry={vi.fn()} onStop={vi.fn()} />);
+      renderer = create(
+        <FocusedActiveWorkSummary
+          state={state}
+          onFocusComposer={vi.fn()}
+          onFocusPendingInput={vi.fn()}
+          onOpenActivity={vi.fn()}
+          onOpenApprovals={vi.fn()}
+          onRetry={vi.fn()}
+          onStop={vi.fn()}
+        />,
+      );
     });
     expect(buttonLabels(renderer)).toContain("Stop");
     act(() => renderer.unmount());
@@ -134,7 +145,8 @@ describe("FocusedActiveWorkSummary", () => {
 
   it("does not blame the project folder for a missing stored tool artifact", () => {
     const turn = failedFolderTurn();
-    turn.trace.failure!.message = "ENOENT: no such file or directory, open 'C:\\personal-ai\\workspace\\tool-artifacts\\10\\output.json'";
+    turn.trace.failure!.message =
+      "ENOENT: no such file or directory, open 'C:\\personal-ai\\workspace\\tool-artifacts\\10\\output.json'";
     const state = deriveFocusedActiveWorkState({ turn, streamStatus: "idle" });
     expect(state).toMatchObject({ kind: "failure", title: "I couldn’t read the saved tool output" });
     expect(state?.detail).not.toContain("project folder");
@@ -143,12 +155,18 @@ describe("FocusedActiveWorkSummary", () => {
   it("keeps a scoped artifact-reader failure out of folder recovery", () => {
     const turn = failedFolderTurn();
     turn.toolRuns.push({
-      toolRunId: "read-artifact", turnId: turn.turnId, sessionId: "session-1",
-      toolName: "tool_artifact.read", status: "failed", args: {},
-      error: "Stored tool output could not be read.", startedAt: "2026-10-11T12:00:00.000Z",
+      toolRunId: "read-artifact",
+      turnId: turn.turnId,
+      sessionId: "session-1",
+      toolName: "tool_artifact.read",
+      status: "failed",
+      args: {},
+      error: "Stored tool output could not be read.",
+      startedAt: "2026-10-11T12:00:00.000Z",
     });
     expect(deriveFocusedActiveWorkState({ turn, streamStatus: "idle" })).toMatchObject({
-      kind: "failure", title: "I couldn’t read the saved tool output",
+      kind: "failure",
+      title: "I couldn’t read the saved tool output",
     });
   });
 

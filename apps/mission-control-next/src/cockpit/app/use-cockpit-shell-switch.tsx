@@ -1,13 +1,13 @@
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { buildClassicOwnerUrl } from "../../app/classic-owner-url";
 import { useUnsettledChatContextMutation } from "@goatcitadel/mission-control-shared/state/scoped-operation-attempts";
-import { CHAT_CONTEXT_HANDOFF_WARNING, useShellHandoff } from "../../app/use-shell-handoff";
+import { CHAT_CONTEXT_HANDOFF_WARNING, useReviewedHandoff } from "../../app/use-reviewed-handoff";
 import { buildShellSwitchUrl } from "../../shell-preference";
 import { Callout } from "../ui/Callout";
 import { UnsavedChangesDialog } from "../ui/UnsavedChangesDialog";
 export function useCockpitShellSwitch(sessionId?: string | null) {
   const { activeWorkspaceId, activeCitadelId } = useUiPreferences();
-  const owner = useShellHandoff([activeCitadelId, activeWorkspaceId, sessionId]);
+  const owner = useReviewedHandoff([activeCitadelId, activeWorkspaceId, sessionId]);
   return {
     /** An explicit layout choice: Classic becomes the saved default. */
     request: () => owner.request("classic", { sessionId }),
@@ -27,7 +27,7 @@ export function ShellSwitchFeedback({
   owner,
   floating = false,
 }: {
-  owner: ReturnType<typeof useShellHandoff>;
+  owner: ReturnType<typeof useReviewedHandoff>;
   floating?: boolean;
 }) {
   const status =

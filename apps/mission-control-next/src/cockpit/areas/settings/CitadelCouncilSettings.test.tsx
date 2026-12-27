@@ -69,6 +69,10 @@ afterEach(async () => {
   container.remove();
 });
 describe("native Council review", () => {
+  it("says a seat doesn't change what an agent may do", () => {
+    expect(container.textContent).toContain("doesn't change what the agent may do yet");
+    expect(container.textContent).not.toContain("grant ceilings");
+  });
   it("shows exact scope/revision and changes membership only after an explicit confirmation", async () => {
     await click("Review Council seat");
     const dialog = container.querySelector('[role="dialog"][aria-label="Seat this agent?"]')!;

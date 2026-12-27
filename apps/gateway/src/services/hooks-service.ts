@@ -18,11 +18,14 @@ import {
   type HookWebhookResponse,
   NotFoundError,
   ValidationError,
+  isGoatError,
+  redactSecretText,
   type RealtimeEvent,
 } from "@goatcitadel/contracts";
+import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { readBoundedResponseText } from "./bounded-response-reader.js";
-import { isSecretStoreUnavailableLikeError } from "./secret-store-service.js";
+import { SecretStoreUnavailableError, isSecretStoreUnavailableLikeError } from "./secret-store-service.js";
 import type { RuntimeSettings } from "./gateway/runtime-settings.js";
 import { preserveHookSecretsForPublicUpdate } from "./hooks-public-projection.js";
 import { assertNotPluginOwned, switchesOnlyOnOrOff, type PluginPass } from "./plugin-owned-refusal.js";
@@ -32,6 +35,8 @@ import {
   TOOL_EFFECT_INTERPOSITION_TRIGGERS,
   type ToolCallBeforeHookInterpositionBinding,
 } from "./tool-runtime-interposition.js";
+
+const log = logger.child("hooks");
 
 const DEFAULT_HOOK_DELIVERY_RETRY_POLICY = {
   maxAttempts: 3,
@@ -211,13 +216,13 @@ export class HooksService {
       action,
       workspaceId,
     });
-    void (await this.ctx.storage.audit.append("hooks", {
+    await this.appendSavedHookAudit({
       event: "hook.create",
       hookId: created.hookId,
       workspaceId,
       trigger: created.trigger,
       mode: created.mode,
-    }));
+    });
     await this.publishRealtimeSafely("system", "hooks", {
       type: "hook_created",
       hookId: created.hookId,
@@ -228,34 +233,45 @@ export class HooksService {
     return created;
   }
 
-  /** A hook a plugin added only switches on or off, unless the plugin service passes its own `pluginPass`. */
+  /**
+   * A hook a plugin added only switches on or off, unless the plugin service passes its own `pluginPass`. Turning a hook
+   * off always works, whatever its workspace allows by now. `read` is the record that `input` took anything over from.
+   */
   public async updateWorkspaceHook(
     workspaceId: string,
     hookId: string,
     input: HookUpdateInput,
     pluginPass?: PluginPass,
+    read?: HookRecord,
   ): Promise<HookRecord> {
     const normalizedWorkspaceId = this.ctx.normalizeWorkspaceId(workspaceId);
     const storage = this.ctx.storage;
-    const current = await storage.workspaceHooks.get(normalizedWorkspaceId, hookId);
-    if (!switchesOnlyOnOrOff(input)) await assertNotPluginOwned(this.deps.findPluginOwningHook, hookId, pluginPass);
-    const nextMode = current.mode;
-    await this.assertModeAllowed(normalizedWorkspaceId, nextMode);
-    this.assertTriggerModeSupported(current.trigger, nextMode);
-    this.assertDataScopeAllowed(input.dataScope ?? current.dataScope);
+    const current = read ?? (await storage.workspaceHooks.get(normalizedWorkspaceId, hookId));
+    const onlySwitches = switchesOnlyOnOrOff(input);
+    if (!onlySwitches) await assertNotPluginOwned(this.deps.findPluginOwningHook, hookId, pluginPass);
+    if (!onlySwitches || input.enabled !== false) {
+      await this.assertModeAllowed(normalizedWorkspaceId, current.mode);
+      this.assertTriggerModeSupported(current.trigger, current.mode);
+      this.assertDataScopeAllowed(input.dataScope ?? current.dataScope);
+    }
     const action = input.action ? this.prepareActionForPersistence(input.action) : undefined;
-    const updated = await storage.workspaceHooks.update(normalizedWorkspaceId, hookId, {
-      ...input,
-      ...(action ? { action } : {}),
-    });
-    void (await storage.audit.append("hooks", {
+    if (input.enabled === true && !current.enabled && !action) await this.assertSigningSecretPresent(current);
+    const updated = await storage.workspaceHooks.update(
+      normalizedWorkspaceId,
+      hookId,
+      { ...input, ...(action ? { action } : {}) },
+      undefined,
+      // Refused when the hook got another address or secret since: an edit must not bring the old one back.
+      action && current.action,
+    );
+    await this.appendSavedHookAudit({
       event: "hook.update",
       hookId: updated.hookId,
       workspaceId: normalizedWorkspaceId,
       trigger: updated.trigger,
       mode: updated.mode,
       enabled: updated.enabled,
-    }));
+    });
     await this.publishRealtimeSafely("system", "hooks", {
       type: "hook_updated",
       hookId: updated.hookId,
@@ -278,6 +294,8 @@ export class HooksService {
       normalizedWorkspaceId,
       hookId,
       preserveHookSecretsForPublicUpdate(current, input),
+      undefined,
+      current,
     );
   }
 
@@ -1093,12 +1111,13 @@ export class HooksService {
       return record;
     }
     try {
-      const migrated = await this.ctx.storage.workspaceHooks.update(record.workspaceId, record.hookId, {
-        action: {
-          type: "webhook",
-          webhook: { url, secretRef: this.deps.storeWebhookSecret(secret) },
-        },
-      });
+      const migrated = await this.ctx.storage.workspaceHooks.update(
+        record.workspaceId,
+        record.hookId,
+        { action: { type: "webhook", webhook: { url, secretRef: this.deps.storeWebhookSecret(secret) } } },
+        undefined,
+        record.action,
+      );
       await this.appendHookAuditSafely({
         event: "hook.secret_migrated",
         hookId: migrated.hookId,
@@ -1121,6 +1140,7 @@ export class HooksService {
     }
   }
 
+  /** Answers the hook as it is saved now when somebody gave it another address or secret first. */
   private async disableUncustodiedWebhook(record: HookRecord, reason: string): Promise<HookRecord> {
     const safeAction = {
       type: "webhook" as const,
@@ -1129,14 +1149,18 @@ export class HooksService {
     let disabled: HookRecord;
     let persisted = true;
     try {
-      disabled = await this.ctx.storage.workspaceHooks.update(record.workspaceId, record.hookId, {
-        enabled: false,
-        action: safeAction,
-      });
-    } catch {
+      disabled = await this.ctx.storage.workspaceHooks.update(
+        record.workspaceId,
+        record.hookId,
+        { enabled: false, action: safeAction },
+        undefined,
+        record.action,
+      );
+    } catch (error) {
       // Do not let a storage failure turn into a plaintext-secret dispatch.
       disabled = { ...record, enabled: false, action: safeAction };
       persisted = false;
+      if (error instanceof ConflictError) disabled = await this.readHookOr(disabled);
     }
     // Audit and realtime announce the durable state change once. When the
     // update itself failed, the next read will retry the disable and announce
@@ -1157,6 +1181,25 @@ export class HooksService {
       });
     }
     return disabled;
+  }
+
+  private async readHookOr(fallback: HookRecord): Promise<HookRecord> {
+    try {
+      return await this.ctx.storage.workspaceHooks.get(fallback.workspaceId, fallback.hookId);
+    } catch {
+      // Deleted since, or storage can't tell.
+      return fallback;
+    }
+  }
+
+  /** The hook is saved by now, so an audit outage must not read as a change that didn't happen and can be sent again. */
+  private async appendSavedHookAudit(entry: Record<string, unknown>): Promise<void> {
+    try {
+      await this.ctx.storage.audit.append("hooks", entry);
+    } catch (cause) {
+      const error = new Error("The hook was saved, but its audit line couldn't be written.", { cause });
+      throw Object.assign(error, { mutationCommitted: true });
+    }
   }
 
   /** Custody bookkeeping is triggered by reads; an audit outage must not make those reads throw. */
@@ -1204,6 +1247,30 @@ export class HooksService {
     });
   }
 
+  /**
+   * A webhook hook turns on only with a signing secret to use: without one, the next read of the hooks would turn it off
+   * again. A key store that can't be reached says nothing about the secret, so it refuses nothing.
+   */
+  private async assertSigningSecretPresent(record: HookRecord): Promise<void> {
+    if (record.action.type !== "webhook") return;
+    const { secret, secretRef } = record.action.webhook;
+    if (secret?.trim()) return;
+    if (secretRef) {
+      try {
+        this.deps.resolveWebhookSecret?.(secretRef);
+        return;
+      } catch (error) {
+        if (!(error instanceof ValidationError)) return;
+      }
+    }
+    const fromPlugin = await this.deps.findPluginOwningHook?.(record.hookId);
+    throw new ValidationError({
+      message: `This hook's signing secret is missing, so it can't be turned on. ${
+        fromPlugin ? "Uninstall its plugin and install it again to set a new one." : "Give it a new one first."
+      }`,
+    });
+  }
+
   private assertTriggerModeSupported(trigger: HookTrigger, mode: HookMode): void {
     const definition = HOOK_EVENT_REGISTRY[trigger];
     if (!definition) throw new ValidationError({ message: `Unknown hook trigger ${trigger}.` });
@@ -1244,16 +1311,17 @@ export class HooksService {
     if (!secret && !secretRef) {
       throw new ValidationError({ message: "Hook signing secret is required." });
     }
-    if (secret && this.deps.storeWebhookSecret) {
+    const { storeWebhookSecret, resolveWebhookSecret } = this.deps;
+    if (secret && storeWebhookSecret) {
       return {
         type: "webhook",
-        webhook: { url: action.webhook.url, secretRef: this.deps.storeWebhookSecret(secret) },
+        webhook: { url: action.webhook.url, secretRef: askKeyStore(() => storeWebhookSecret(secret)) },
       };
     }
-    if (secretRef && this.deps.resolveWebhookSecret) {
+    if (secretRef && resolveWebhookSecret) {
       // Callers cannot smuggle a dangling or cross-feature keychain locator
       // into a hook record. The custody adapter accepts only its opaque prefix.
-      this.deps.resolveWebhookSecret(secretRef);
+      askKeyStore(() => resolveWebhookSecret(secretRef));
     }
     return {
       type: "webhook",
@@ -1284,6 +1352,21 @@ export class HooksService {
         message: error instanceof Error ? error.message : "Webhook destination is not allowed.",
       });
     }
+  }
+}
+
+/**
+ * Asks the key store before a hook is saved. Its own failure says that nothing was saved: left as it came, it would look
+ * like an error from after the save.
+ */
+function askKeyStore<T>(work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    if (isGoatError(error)) throw error;
+    const reason = redactSecretText(error instanceof Error ? error.message : String(error)).value;
+    log.warn("the key store failed before a hook was saved", { error: reason });
+    throw new SecretStoreUnavailableError("The key store didn't answer, so the hook wasn't saved.");
   }
 }
 

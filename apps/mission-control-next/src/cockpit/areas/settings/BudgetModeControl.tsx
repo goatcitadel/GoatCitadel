@@ -6,6 +6,7 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { AutomaticBackgroundBudgetControl } from "./AutomaticBackgroundBudgetControl";
 import { DailySpendingLimitControl } from "./DailySpendingLimitControl";
+import { ChatReplyLimitsControl } from "./ChatReplyLimitsControl";
 import { useGovernedSettingsQuery } from "./governed-settings-query";
 import { useGovernedRuntimeSetting } from "./use-governed-runtime-setting";
 import {
@@ -39,6 +40,7 @@ export function BudgetModeControl() {
     <>
       <BudgetPreference query={query} />
       <DailySpendingLimitControl settings={query} />
+      <ChatReplyLimitsControl settings={query} />
       <AutomaticBackgroundBudgetControl settings={query} />
     </>
   );

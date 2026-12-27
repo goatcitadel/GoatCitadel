@@ -287,7 +287,6 @@ export class EventIngestService {
   }
 }
 
-const MAX_CANONICAL_USAGE_EVENT_IDS = 128;
 const MAX_CANONICAL_USAGE_ID_LENGTH = 512;
 const MAX_CANONICAL_USAGE_OWNER_LENGTH = 512;
 
@@ -318,10 +317,11 @@ async function validateCanonicalUsageReferences(
       field: "usage.canonicalUsageOwner",
     });
   }
-  if (ids.length === 0 || ids.length > MAX_CANONICAL_USAGE_EVENT_IDS) {
+  // No upper count: each id must be a different recorded call of this very turn, so the turn's own calls bound the list.
+  if (ids.length === 0) {
     throw new ValidationError({
       field: "usage.canonicalUsageEventIds",
-      message: `canonical usage event ids must contain 1-${MAX_CANONICAL_USAGE_EVENT_IDS} entries`,
+      message: "canonical usage event ids must contain at least one entry",
     });
   }
 

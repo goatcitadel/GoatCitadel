@@ -10,11 +10,8 @@ import { NativeButton, NoticeBanner } from "../primitives";
 
 import { DetailInspector } from "../../../components/DetailInspector";
 
-
 import { routeKicker } from "@next/app/route-model";
 import type { NativeRoutePagesProps } from "../types";
-
-
 
 /**
  * The Gatehouse Wards editor (spec §20.3 / §11.3). Wards are evaluated deny-wins:
@@ -33,8 +30,29 @@ export function CitadelWardsRoutePage({
   const effectId = useId();
   const probeId = useId();
   const control = useCitadelWards(activeCitadelId);
-  const { access, wards, view, setView, draftError, probeError, leave, wardDraft, draft, setDraft, probe, setProbe, probeResult, selectedWard, setSelectedWardId, pendingDeleteWard, setPendingDeleteWard, deleteWard, evaluate } = control;
-  const busy = access.busy, deleteBusy = access.busy;
+  const {
+    access,
+    wards,
+    view,
+    setView,
+    draftError,
+    probeError,
+    leave,
+    wardDraft,
+    draft,
+    setDraft,
+    probe,
+    setProbe,
+    probeResult,
+    selectedWard,
+    setSelectedWardId,
+    pendingDeleteWard,
+    setPendingDeleteWard,
+    deleteWard,
+    evaluate,
+  } = control;
+  const busy = access.busy,
+    deleteBusy = access.busy;
 
   return (
     <NativePageFrame
@@ -46,12 +64,22 @@ export function CitadelWardsRoutePage({
       loading={wards.loading && !wards.items.length && !access.reviewRequired}
       error={!access.snapshot && !access.reviewRequired ? wards.error : null}
     >
-      {access.error && view !== "new" && (!access.reviewRequired || !access.snapshot) ? <NoticeBanner tone="error" message={access.error} /> : null}
-      {access.reviewRequired && view !== "new" ? <CitadelAccessReview snapshot={access.snapshot} onAccept={access.acceptReview} /> : null}
-      {access.snapshot?.structure.record?.lifecycleStatus === "archived" ? <NoticeBanner tone="warning" message="Restore this Citadel before changing access rules." /> : null}
+      {access.error && view !== "new" && (!access.reviewRequired || !access.snapshot) ? (
+        <NoticeBanner tone="error" message={access.error} />
+      ) : null}
+      {access.reviewRequired && view !== "new" ? (
+        <CitadelAccessReview snapshot={access.snapshot} onAccept={access.acceptReview} />
+      ) : null}
+      {access.snapshot?.structure.record?.lifecycleStatus === "archived" ? (
+        <NoticeBanner tone="warning" message="Restore this Citadel before changing access rules." />
+      ) : null}
       <div className="mc-next-settings-button-row">
-        <NativeButton onClick={() => leave.request(() => setView("new"), [wardDraft.key])}>Add Ward{wardDraft.isDirty ? " · Unsaved" : ""}</NativeButton>
-        <NativeButton variant="outline" onClick={() => leave.request(() => setView("test"), [wardDraft.key])}>Test an action</NativeButton>
+        <NativeButton onClick={() => leave.request(() => setView("new"), [wardDraft.key])}>
+          Add Ward{wardDraft.isDirty ? " · Unsaved" : ""}
+        </NativeButton>
+        <NativeButton variant="outline" onClick={() => leave.request(() => setView("test"), [wardDraft.key])}>
+          Test an action
+        </NativeButton>
       </div>
       <NativeGrid className="mc-next-calm-directory">
         <NativeCard
@@ -68,7 +96,12 @@ export function CitadelWardsRoutePage({
                   type="button"
                   className={selectedWard?.wardId === ward.wardId ? "active" : undefined}
                   aria-pressed={selectedWard?.wardId === ward.wardId}
-                  onClick={() => leave.request(() => { setSelectedWardId(ward.wardId); setView("rule"); }, [wardDraft.key])}
+                  onClick={() =>
+                    leave.request(() => {
+                      setSelectedWardId(ward.wardId);
+                      setView("rule");
+                    }, [wardDraft.key])
+                  }
                 >
                   <span>
                     <strong>{ward.name}</strong>
@@ -79,7 +112,7 @@ export function CitadelWardsRoutePage({
               ))}
             </div>
           ) : (
-            <p className="mc-next-ward-empty">No Wards yet — the Gatehouse default posture applies.</p>
+            <p className="mc-next-ward-empty">No Wards yet. Your usual permissions and approvals apply.</p>
           )}
           {selectedWard ? (
             <DetailInspector open={view === "rule"} title={selectedWard.name} onClose={() => setView(null)}>
@@ -98,7 +131,13 @@ export function CitadelWardsRoutePage({
                   <dd>{WARD_EFFECT_META[selectedWard.effect].label}</dd>
                 </div>
               </dl>
-              <NativeButton variant="destructive" disabled={!access.ready} onClick={() => { if (access.snapshot) setPendingDeleteWard({ ward: selectedWard, revision: access.snapshot.revision }); }}>
+              <NativeButton
+                variant="destructive"
+                disabled={!access.ready}
+                onClick={() => {
+                  if (access.snapshot) setPendingDeleteWard({ ward: selectedWard, revision: access.snapshot.revision });
+                }}
+              >
                 <Trash2 size={16} />
                 Delete Ward
               </NativeButton>
@@ -107,9 +146,23 @@ export function CitadelWardsRoutePage({
         </NativeCard>
 
         <div className="mc-next-native-stack mc-next-citadel-ward-tools">
-          <DetailInspector open={view === "new"} title="Add a Ward" onClose={() => leave.request(() => setView(null), [wardDraft.key])}>
-            {access.error && (!access.reviewRequired || !access.snapshot) ? <NoticeBanner tone="error" message={access.error} /> : null}
-            {wardDraft.hasRemoteChanges || access.reviewRequired ? <CitadelAccessReview snapshot={access.snapshot} onAccept={() => { wardDraft.rebaseToCurrent(); access.acceptReview(); }} /> : null}
+          <DetailInspector
+            open={view === "new"}
+            title="Add a Ward"
+            onClose={() => leave.request(() => setView(null), [wardDraft.key])}
+          >
+            {access.error && (!access.reviewRequired || !access.snapshot) ? (
+              <NoticeBanner tone="error" message={access.error} />
+            ) : null}
+            {wardDraft.hasRemoteChanges || access.reviewRequired ? (
+              <CitadelAccessReview
+                snapshot={access.snapshot}
+                onAccept={() => {
+                  wardDraft.rebaseToCurrent();
+                  access.acceptReview();
+                }}
+              />
+            ) : null}
             {draftError ? <NoticeBanner tone="error" message={draftError} /> : null}
             <label className="mc-next-mason-field" htmlFor={nameId}>
               <span>Name</span>
@@ -151,7 +204,13 @@ export function CitadelWardsRoutePage({
             </fieldset>
             <NativeButton
               variant="default"
-              disabled={busy || !access.ready || wardDraft.hasRemoteChanges || draft.name.trim().length === 0 || draft.actionPattern.trim().length === 0}
+              disabled={
+                busy ||
+                !access.ready ||
+                wardDraft.hasRemoteChanges ||
+                draft.name.trim().length === 0 ||
+                draft.actionPattern.trim().length === 0
+              }
               onClick={control.requestAddWard}
             >
               <ShieldAlert size={16} />
@@ -159,7 +218,11 @@ export function CitadelWardsRoutePage({
             </NativeButton>
           </DetailInspector>
 
-          <DetailInspector open={view === "test"} title="Test an action" onClose={() => leave.request(() => setView(null), [wardDraft.key])}>
+          <DetailInspector
+            open={view === "test"}
+            title="Test an action"
+            onClose={() => leave.request(() => setView(null), [wardDraft.key])}
+          >
             <label className="mc-next-mason-field" htmlFor={probeId}>
               <span>Action</span>
               <input
@@ -170,7 +233,11 @@ export function CitadelWardsRoutePage({
                 onChange={(event) => setProbe(event.target.value)}
               />
             </label>
-            <NativeButton variant="default" disabled={control.probeBusy || probe.trim().length === 0} onClick={() => void evaluate()}>
+            <NativeButton
+              variant="default"
+              disabled={control.probeBusy || probe.trim().length === 0}
+              onClick={() => void evaluate()}
+            >
               <Sparkles size={16} />
               Evaluate
             </NativeButton>
@@ -190,8 +257,11 @@ export function CitadelWardsRoutePage({
         title="Add this Ward?"
         message={`${control.pendingAddWard?.input.name} will govern ${control.pendingAddWard?.input.actionPattern} with ${control.pendingAddWard ? WARD_EFFECT_META[control.pendingAddWard.input.effect].label : "the reviewed effect"}. Deny-wins policy remains authoritative.`}
         confirmLabel={busy ? "Adding…" : "Confirm add Ward"}
-        pending={busy} cancelDisabled={busy} disableDismiss={busy}
-        onCancel={control.cancelAddReview} onConfirm={() => void control.addWard()}
+        pending={busy}
+        cancelDisabled={busy}
+        disableDismiss={busy}
+        onCancel={control.cancelAddReview}
+        onConfirm={() => void control.addWard()}
       />
       <ConfirmModal
         className="mc-next-citadel-confirmation"

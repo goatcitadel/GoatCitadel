@@ -86,6 +86,21 @@ export interface AutonomyAuditSummary {
   recent: AutonomyAuditEntry[];
 }
 
+/** One change a revert would undo. The saved state it goes back to stays in the Gateway. */
+export interface AutonomyRevertPreviewEntry extends Pick<
+  AutonomyAuditEntry,
+  "auditId" | "kind" | "targetKey" | "occurredAt"
+> {
+  /** The change created its target, so undoing it deletes the target. */
+  removesTarget?: true;
+}
+
+/** What {@link AutonomyControlService.revertAutonomousChangesSince} would undo now, newest first. */
+export interface AutonomyRevertPreview {
+  since: string;
+  changes: AutonomyRevertPreviewEntry[];
+}
+
 /** Outcome of reverting a single audit entry. */
 export interface AutonomyRevertEntryResult {
   auditId: string;
@@ -106,6 +121,8 @@ export interface AutonomyRevertSummary {
   skipped: number;
   failed: number;
   results: AutonomyRevertEntryResult[];
+  /** Skill files were put back, but loading them again failed: chats still use the versions from before the undo. */
+  skillsNotReloaded?: true;
 }
 
 /** Master kill-switch + recent-audit view returned by {@link AutonomyControlService.getStatus}. */

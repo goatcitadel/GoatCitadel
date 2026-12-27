@@ -1,5 +1,6 @@
 import { useContext } from "react";
 import { CockpitNavigationContext } from "../../../app/cockpit-navigation-context";
+import { cn } from "../../../lib/cn";
 import { NativeOwnerLink } from "../../../ui/NativeOwnerLink";
 import { pluginItemHref } from "./plugin-links";
 
@@ -24,7 +25,7 @@ export function FromPluginLink({
 /** The link that goes with a sentence about a plugin, such as GoatCitadel's refusal of a change to one of its pieces. */
 export function OpenInPluginsLink({ pluginId, className }: { pluginId: string; className?: string }) {
   return (
-    <NativeOwnerLink scope={pluginId} href={pluginItemHref(pluginId)} className={className}>
+    <NativeOwnerLink scope={pluginId} href={pluginItemHref(pluginId)} className={cn("underline", className)}>
       Open in Plugins
     </NativeOwnerLink>
   );

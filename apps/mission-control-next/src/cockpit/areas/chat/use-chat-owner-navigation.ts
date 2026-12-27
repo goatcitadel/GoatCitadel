@@ -1,4 +1,4 @@
-import { preserveChannelPlanReviewHref } from "@goatcitadel/mission-control-shared/api/channel-plan-handoff";
+import { preserveChannelPlanReviewHref } from "@goatcitadel/mission-control-shared/api/channel-plan-navigation";
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 import { canonicalJsonString, type ChatMode } from "@goatcitadel/contracts";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";

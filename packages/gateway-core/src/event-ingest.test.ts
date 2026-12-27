@@ -1500,6 +1500,23 @@ describe("EventIngestService canonical usage references", () => {
     }
   }, 15_000);
 
+  it("saves a reply that made more than 128 model calls", async () => {
+    const storage = createCanonicalStorage("many-calls");
+    try {
+      const usageEventIds = Array.from({ length: 200 }, (_, index) => `usage-event-${index + 1}`);
+      const payload = canonicalPayload({ usageEventIds });
+      for (const eventId of usageEventIds) seedCanonicalUsage(storage, payload, { eventId });
+      await new EventIngestService(asAsyncStorage(storage)).ingest({
+        endpoint: "/api/v1/gateway/events",
+        idempotencyKey: "canonical-many-calls",
+        payload,
+      });
+      expect(storage.chatMessages.get(payload.eventId)).toBeDefined();
+    } finally {
+      storage.close();
+    }
+  }, 30_000);
+
   it.each([
     "missing",
     "foreign-workspace",

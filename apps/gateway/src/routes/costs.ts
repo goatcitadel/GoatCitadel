@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { ValidationError } from "@goatcitadel/contracts";
 import { sendRouteError } from "./_error-handler.js";
+import { queryBoolean } from "./query-boolean.js";
 import { withRouteAccess } from "./route-access.js";
 
 const summaryQuery = z.object({
@@ -23,6 +24,7 @@ const modelUsageListQuery = z
     from: z.string().datetime().optional(),
     to: z.string().datetime().optional(),
     availability: z.enum(["tracked", "unknown"]).optional(),
+    unreconciled: queryBoolean.optional(),
     limit: z.coerce.number().int().min(1).max(200).optional(),
     cursor: z.string().min(1).max(1_024).optional(),
   })
