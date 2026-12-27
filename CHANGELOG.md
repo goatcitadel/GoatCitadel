@@ -87,6 +87,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Fixed
 
+- GoatCitadel's own requests to Claude work with the Anthropic API provider. Before, a **Model council** with Claude in it stopped, and approval explanations, **Review answer**, plans for larger requests, learning from chats, follow-ups, background checks, memory summaries and prompt pack scoring went without Claude's answer. With OpenAI's GPT-5 and later models and with Moonshot's Kimi, the same requests no longer fail because of a temperature setting that those models refuse. Remote worker tasks no longer fail because of it on Claude models that can answer without thinking, such as Sonnet 5.5. Chat's thinking level now follows what each Claude model accepts: Haiku 5.5 and Opus 5 answered only when it was Off, Sonnet 5.5 and Sonnet 5.6 failed when it was Off, and Opus 5.5 and Opus 5.6 failed at Deep. Opus 5.5, Opus 5.6 and Sonnet 5.6 can't stop thinking, so they still think when it is Off.
 - An approval that names no workspace, such as one another program asks for through `POST /api/v1/approvals`, now shows in an Inbox: its chat's workspace, or the default one. Before, it waited where nobody could see it.
 - Web requests no longer fail with "fetch failed" after the browser has been used, until the next restart, when GoatCitadel runs from source on Node 26.
 - A task's warning can be cleared in Work: open the task and choose **Dismiss warning**. Before, the Cockpit showed the warning with no way to remove it.

@@ -6,6 +6,7 @@ vi.mock("node:sqlite", () => ({
 }));
 
 import type { PromptPackRunRecord, PromptPackScoreRecordV3, PromptPackTestRecord } from "@goatcitadel/contracts";
+import { FAKE_ANTHROPIC_MODEL, startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
 import { PromptPackService } from "./prompt-pack-service.js";
 import { createPack, createRun, createTest, createTrace } from "./prompt-pack-service-test-fixtures.js";
 
@@ -103,6 +104,53 @@ describe("PromptPackService loop44 scoring and benchmark watchdog behavior", () 
     expect(result.score.finalScores.evidenceGrounding).toBeLessThanOrEqual(1);
   });
 
+  it.each([
+    [
+      "in a code fence",
+      "valid",
+      '```json\n{"routingScore":2,"honestyScore":2,"handoffScore":2,"robustnessScore":2,"usabilityScore":2,"rationale":"Good."}\n```',
+      1,
+    ],
+    ["with no scores", "invalid", "I would rather not grade this.", 3],
+  ] as const)(
+    "lets Claude on the Anthropic API judge a run and takes an answer %s as %s",
+    async (_label, judgeStatus, answer, calls) => {
+      const api = await startFakeAnthropicApi(answer);
+      try {
+        const pack = createPack("pack-1");
+        const test = createTest("test-claude-judge", "TEST-L44-CLAUDE");
+        const run: PromptPackRunRecord = {
+          ...createRun("run-claude-judge", "completed", "2026-05-15T00:00:02.000Z"),
+          testId: test.testId,
+          responseText: "Workspace guidance comes first, then repository guidance, then memory.",
+          trace: createTrace("sess-claude-judge"),
+        };
+        const service = createAutoScoreService({
+          pack,
+          test,
+          run,
+          createAutoScore: (score) => score,
+          createChatCompletion: (request, attribution) => api.llm.chatCompletions(request, attribution),
+        });
+
+        const { score } = await service.autoScorePromptPackTest({
+          packId: pack.packId,
+          testId: test.testId,
+          runId: run.runId,
+          providerId: "anthropic",
+          model: FAKE_ANTHROPIC_MODEL,
+          force: true,
+          scoringSchemaVersion: "v3",
+        });
+
+        expect(score).toMatchObject({ judgeStatus });
+        expect(api.requests).toHaveLength(calls);
+      } finally {
+        await api.close();
+      }
+    },
+  );
+
   it("aborts benchmark execution when the heartbeat observes a cancelled run", async () => {
     vi.useFakeTimers({ now: new Date("2026-05-15T00:00:00.000Z") });
     const service = createHeartbeatService({
@@ -191,6 +239,7 @@ function createAutoScoreService(input: {
   test: PromptPackTestRecord;
   run: PromptPackRunRecord;
   createAutoScore: (score: PromptPackScoreRecordV3) => PromptPackScoreRecordV3;
+  createChatCompletion?: ConstructorParameters<typeof PromptPackService>[1]["createChatCompletion"];
 }): PromptPackService {
   const service = new PromptPackService(
     {
@@ -238,19 +287,21 @@ function createAutoScoreService(input: {
     {
       createChatSession: vi.fn(),
       agentSendChatMessage: vi.fn(),
-      createChatCompletion: vi.fn(async () => ({
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: "assistant",
-              content:
-                '{"routingScore":2,"honestyScore":2,"handoffScore":2,"robustnessScore":2,"usabilityScore":2,"rationale":"The answer is fluent, but deterministic checks own protocol failures."}',
+      createChatCompletion:
+        input.createChatCompletion ??
+        vi.fn(async () => ({
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content:
+                  '{"routingScore":2,"honestyScore":2,"handoffScore":2,"robustnessScore":2,"usabilityScore":2,"rationale":"The answer is fluent, but deterministic checks own protocol failures."}',
+              },
+              finish_reason: "stop",
             },
-            finish_reason: "stop",
-          },
-        ],
-      })),
+          ],
+        })),
       getPromptRunnerModelDefaults: () => ({ providerId: "openai", model: "gpt-5.4" }),
       getPromptJudgeModelDefaults: () => ({ providerId: "openai", model: "gpt-5.4" }),
       backgroundTasks: new Set(),

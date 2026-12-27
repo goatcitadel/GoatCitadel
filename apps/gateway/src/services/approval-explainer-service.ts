@@ -9,6 +9,8 @@ import {
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { ApprovalExplainerConfig } from "../config.js";
 import { LlmService } from "./llm-service.js";
+import { preferredEffort } from "./llm-preferred-effort.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
 import { runBoundedUtilityModelCall } from "./utility-model-call.js";
@@ -99,11 +101,12 @@ export class ApprovalExplainerService {
               promptPayload,
           },
         ],
+        ...preferredEffort("low"),
         max_tokens: 350,
       };
 
       if (apiStyle !== "openai-codex-responses") {
-        request.temperature = 0.2;
+        Object.assign(request, preferredTemperature(0.2));
         request.response_format = { type: "json_object" };
       }
 

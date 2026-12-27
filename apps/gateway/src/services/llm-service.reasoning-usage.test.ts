@@ -3,10 +3,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { LlmConfigFile } from "@goatcitadel/contracts";
+import type { ChatCompletionRequest, LlmConfigFile } from "@goatcitadel/contracts";
 import { ModelUsageAccountingService } from "@goatcitadel/gateway-core";
 import { Storage } from "@goatcitadel/storage";
 import { createNoopSecretStore } from "../test/llm-fixtures.js";
+import { preferredEffort } from "./llm-preferred-effort.js";
 import { LlmService } from "./llm-service.js";
 
 // Keep provider fixtures explicit; real transport tests use the pinned implementation.
@@ -125,7 +126,88 @@ describe("LlmService reasoning attribution persistence", () => {
     expect(records[0]?.credentialConfigFingerprint).toMatch(/^[a-f0-9]{64}$/u);
     expect(JSON.stringify(records[0])).not.toContain("secret-api-key");
   });
+
+  it("records the effort Claude is sent, also when Off or no effort was asked for", async () => {
+    const storage = createStorage();
+    let payload: { output_config?: { effort?: string } } = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string | URL | Request, init?: RequestInit) => {
+        payload = JSON.parse(String(init?.body));
+        return Response.json({ id: "msg-1", model: "claude", content: [{ type: "text", text: "answer" }] });
+      }) as typeof fetch,
+    );
+    const ask = async (model: string, options: Partial<ChatCompletionRequest>) => {
+      const id = randomUUID();
+      const response = await createClaude(model, storage).chatCompletions(
+        { messages: [{ role: "user", content: "hello" }], ...options },
+        { operationId: id, dispatchGeneration: id, workspaceId: id },
+      );
+      const [event] = storage.modelUsageEvents.list({ workspaceId: id }).items;
+      return {
+        sent: payload.output_config?.effort,
+        recorded: [event?.dispatchedReasoningEffort, event?.reasoningDisposition, event?.reasoningReasonCode],
+        receipt: response.routing?.reasoning,
+      };
+    };
+
+    expect(await ask("claude-opus-5-6", { reasoning: { effort: "none" } })).toMatchObject({
+      sent: "medium",
+      recorded: ["medium", "provider_default", "model_cannot_turn_reasoning_off"],
+      receipt: {
+        requested: "none",
+        actual: "medium",
+        providerEffort: "medium",
+        disposition: "provider_default",
+        reasonCode: "model_cannot_turn_reasoning_off",
+      },
+    });
+    expect(await ask("claude-sonnet-5-5", { reasoning: { effort: "none" } })).toMatchObject({
+      sent: undefined,
+      recorded: ["none", "honored", "requested_reasoning_supported"],
+      receipt: { requested: "none", actual: "none", providerEffort: "none", disposition: "honored" },
+    });
+    const notAsked = ["provider_default", "no_explicit_reasoning_request"];
+    expect(await ask("claude-sonnet-5-5", preferredEffort("low"))).toEqual({
+      sent: "low",
+      recorded: ["low", ...notAsked],
+    });
+    expect(await ask("claude-sonnet-5-5", {})).toEqual({ sent: "high", recorded: ["high", ...notAsked] });
+    expect(await ask("claude-opus-4-8", {})).toEqual({ recorded: [undefined, ...notAsked] });
+  });
 });
+
+function createStorage(): Storage {
+  const root = mkdtempSync(join(tmpdir(), "goatcitadel-reasoning-usage-"));
+  roots.push(root);
+  const storage = new Storage({
+    dbPath: join(root, "storage.db"),
+    transcriptsDir: join(root, "transcripts"),
+    auditDir: join(root, "audit"),
+  });
+  storages.push(storage);
+  return storage;
+}
+
+function createClaude(model: string, storage: Storage): LlmService {
+  const provider: LlmConfigFile["providers"][number] = {
+    providerId: "anthropic",
+    label: "Anthropic",
+    baseUrl: "https://api.anthropic.com/v1",
+    apiStyle: "anthropic-messages",
+    defaultModel: model,
+    apiKeyEnv: "ANTHROPIC_API_KEY",
+  };
+  return new LlmService(
+    { activeProviderId: "anthropic", activeModel: model, providers: [provider] },
+    { ANTHROPIC_API_KEY: "test-key" },
+    {
+      secretStore: createNoopSecretStore(),
+      modelUsageAccounting: new ModelUsageAccountingService(storage.modelUsageEvents, `reasoning-${randomUUID()}`),
+      enforceNetworkAllowlist: false,
+    },
+  );
+}
 
 function fireworksConfig(): LlmConfigFile {
   return {

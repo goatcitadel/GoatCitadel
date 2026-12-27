@@ -5,7 +5,9 @@ import type {
   ChatCompletionResponse,
   ModelUsageAttributionContext,
 } from "@goatcitadel/contracts";
+import { anthropicModelRejectsSamplingControls } from "./anthropic-reasoning-budget.js";
 import { keepFollowUpInstructionsInPlace } from "./llm-follow-up-instructions.js";
+import { withoutPreferredTemperature } from "./llm-preferred-temperature.js";
 import type {
   LlmProviderAdapter,
   LlmProviderAdapterHost,
@@ -56,7 +58,7 @@ export const bedrockProviderAdapter: LlmProviderAdapter = {
     adapterHost: LlmProviderAdapterHost,
     attribution: ModelUsageAttributionContext = {},
   ): Promise<ChatCompletionResponse> {
-    const payload = buildBedrockConversePayload(request);
+    const payload = buildBedrockConversePayload(withoutRefusedTemperature(request, model));
     const target = await buildBedrockRequestTarget(resolved, model, "converse", payload, adapterHost);
     const dispatched = await adapterHost.postJsonRequest({
       resolved,
@@ -100,7 +102,7 @@ export const bedrockProviderAdapter: LlmProviderAdapter = {
     adapterHost: LlmProviderAdapterHost,
     attribution: ModelUsageAttributionContext = {},
   ): AsyncGenerator<Record<string, unknown>> {
-    const payload = buildBedrockConversePayload(request);
+    const payload = buildBedrockConversePayload(withoutRefusedTemperature(request, model));
     const target = await buildBedrockRequestTarget(resolved, model, "converse-stream", payload, adapterHost);
     const dispatched = await adapterHost.postJsonRequest({
       resolved,
@@ -360,6 +362,11 @@ function parseBedrockSigV4Credentials(apiKey: string | undefined): BedrockSigV4C
     secretAccessKey,
     ...(isNonEmptyString(sessionToken) ? { sessionToken } : {}),
   };
+}
+
+/** Claude models follow the same sampling rules on Bedrock as on Anthropic's own API. */
+function withoutRefusedTemperature(request: ChatCompletionRequest, model: string): ChatCompletionRequest {
+  return anthropicModelRejectsSamplingControls(model) ? withoutPreferredTemperature(request) : request;
 }
 
 export function buildBedrockConversePayload(request: ChatCompletionRequest): Record<string, unknown> {

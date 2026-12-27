@@ -1,5 +1,5 @@
 import type { ChatGeneratedArtifactRecord, ChatMode, ChatSessionRecord } from "@goatcitadel/contracts";
-import { type AgenticRunTreeResponse } from "@goatcitadel/mission-control-shared/api/agentic";
+import type { AgenticRunTreeResponse } from "@goatcitadel/mission-control-shared/api/agentic";
 import { fetchChatSessionGoal } from "@goatcitadel/mission-control-shared/api/client";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useEventStreamStatus } from "@goatcitadel/mission-control-shared/hooks/useEventStreamStatus";

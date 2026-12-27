@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  anthropicModelRejectsSamplingControls,
   assertAnthropicThinkingFitsMaxTokens,
   isChatVisibleAnswerCap,
   markChatVisibleAnswerCap,
@@ -104,7 +105,18 @@ describe("Anthropic reasoning budgets", () => {
   });
 
   it("fails closed when GoatCitadel cannot preserve the requested provider effort", () => {
-    expect(resolveAnthropicEffort({ effort: "xhigh", model: "claude-opus-4-8" })).toBe("xhigh");
+    for (const model of [
+      "claude-opus-4-8",
+      "claude-opus-5",
+      "claude-opus-5-6",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+    ]) {
+      expect(resolveAnthropicEffort({ effort: "xhigh", model })).toBe("xhigh");
+    }
+    for (const model of ["claude-opus-4-6", "claude-mythos-preview"]) {
+      expect(() => resolveAnthropicEffort({ effort: "xhigh", model })).toThrow(/does not support xhigh/i);
+    }
     expect(() => resolveAnthropicEffort({ effort: "xhigh", model: "claude-sonnet-4-6" })).toThrow(
       /does not support xhigh/i,
     );
@@ -114,5 +126,61 @@ describe("Anthropic reasoning budgets", () => {
     expect(() => resolveAnthropicEffort({ effort: "none", model: "claude-fable-5" })).toThrow(
       /cannot honor an explicit reasoning-off/i,
     );
+  });
+});
+
+// Anthropic's "Thinking types by model" and sampling rules, API version 2023-06-01.
+describe("Claude model rules", () => {
+  // A 900-token cap shows the default effort: no thinking 900, medium 4,996, high 9,092.
+  it.each([
+    ["claude-3-5-sonnet-20241022", "manual", 900, false],
+    ["claude-sonnet-4-20250514", "manual", 900, false],
+    ["claude-opus-4-1-20250805", "manual", 900, false],
+    ["claude-haiku-4-5-20251001", "manual", 900, false],
+    ["claude-opus-4-5", "manual", 900, false],
+    ["claude-sonnet-4-6", "adaptive_opt_in", 900, false],
+    ["claude-opus-4-6", "adaptive_opt_in", 900, false],
+    ["claude-opus-4-7", "adaptive_opt_in", 900, true],
+    ["claude-opus-4-8", "adaptive_opt_in", 900, true],
+    ["claude-sonnet-5", "adaptive_default_disable_supported", 9_092, true],
+    ["claude-opus-5", "adaptive_default_disable_supported", 9_092, true],
+    ["claude-haiku-5-5", "adaptive_default_disable_supported", 4_996, true],
+    ["claude-sonnet-5-5", "adaptive_default_between_tools", 9_092, true],
+    ["claude-sonnet-5-6", "adaptive_always_on", 4_996, true],
+    ["claude-opus-5-5", "adaptive_always_on", 4_996, true],
+    ["claude-opus-5-6", "adaptive_always_on", 4_996, true],
+    ["claude-fable-5", "adaptive_always_on", 9_092, true],
+    ["claude-fable-5-2", "adaptive_always_on", 9_092, true],
+    ["claude-mythos-5-2", "adaptive_always_on", 9_092, true],
+    ["claude-mythos-preview", "adaptive_always_on", 9_092, true],
+    ["a-model-that-is-not-claude", "manual", 900, false],
+  ])("%s", (model, thinkingMode, capFor900Tokens, refusesSampling) => {
+    expect(resolveAnthropicThinkingMode(model)).toBe(thinkingMode);
+    expect(sizeChatOutputCapForAnthropicThinking({ maxTokens: 900, model })).toBe(capFor900Tokens);
+    expect(anthropicModelRejectsSamplingControls(model)).toBe(refusesSampling);
+  });
+
+  it("keeps room for thinking in Chat's cap when it is off on a model that can't stop", () => {
+    const capWhenOff = (model: string) =>
+      sizeChatOutputCapForAnthropicThinking({ maxTokens: 4_096, effort: "none", model, visibleAnswerCap: true });
+    expect(capWhenOff("claude-opus-5-5")).toBe(8_192);
+    expect(capWhenOff("claude-sonnet-5-5")).toBe(4_096);
+  });
+
+  it.each([
+    ["claude-opus-5-6", "anthropic/claude-opus-5.6"],
+    ["claude-opus-5-6", "us.anthropic.claude-opus-5-6"],
+    ["claude-opus-5-6", "arn:aws:bedrock:us-east-1:111122223333:inference-profile/us.anthropic.claude-opus-5-6"],
+    ["claude-sonnet-5-5", " Claude-Sonnet-5-5 "],
+    ["claude-haiku-5-5", "claude-haiku-5-5-20261001"],
+    ["claude-opus-4-6", "anthropic.claude-opus-4-6-v1"],
+    ["claude-opus-4-5", "global.anthropic.claude-opus-4-5-20251101-v1:0"],
+    ["claude-opus-4-5", "claude-opus-4-5@20251101"],
+  ])("reads %s from %s", (model, otherForm) => {
+    expect(resolveAnthropicThinkingMode(otherForm)).toBe(resolveAnthropicThinkingMode(model));
+    expect(sizeChatOutputCapForAnthropicThinking({ maxTokens: 900, model: otherForm })).toBe(
+      sizeChatOutputCapForAnthropicThinking({ maxTokens: 900, model }),
+    );
+    expect(anthropicModelRejectsSamplingControls(otherForm)).toBe(anthropicModelRejectsSamplingControls(model));
   });
 });

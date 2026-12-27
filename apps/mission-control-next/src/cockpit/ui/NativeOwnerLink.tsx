@@ -1,7 +1,7 @@
 import { useContext, type AnchorHTMLAttributes } from "react";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { useShellHandoff } from "../../app/use-shell-handoff";
+import { useReviewedHandoff } from "../../app/use-reviewed-handoff";
 import { CockpitNavigationContext } from "../app/cockpit-navigation-context";
 import { cockpitHref, commitCockpitNavigation } from "../app/cockpit-history";
 import { ShellSwitchFeedback } from "../app/use-cockpit-shell-switch";
@@ -35,7 +35,7 @@ export function NativeOwnerLink({
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
   const navigation = useContext(CockpitNavigationContext);
   const destination = cockpitHref(href);
-  const handoff = useShellHandoff([getGatewayApiBaseUrl(), activeCitadelId, activeWorkspaceId, scope, destination]);
+  const handoff = useReviewedHandoff([getGatewayApiBaseUrl(), activeCitadelId, activeWorkspaceId, scope, destination]);
   if (!destination) return null;
   return (
     <>

@@ -18,6 +18,8 @@ import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
 import { claudeCliUserMessage } from "./claude-code-cli-output.js";
 import { CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT } from "./llm-completion-helpers.js";
 import { createChatCompletion, createChatCompletionStream, type LlmCompletionHost } from "./llm-completion-service.js";
+import { preferredEffort } from "./llm-preferred-effort.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import {
   createGovernedChatCompletion,
   createGovernedChatCompletionStream,
@@ -28,6 +30,7 @@ import {
   LlmDispatchGuardRejectedError,
   type LlmDispatchGuardInput,
 } from "./llm-dispatch-guard.js";
+import { FAKE_ANTHROPIC_MODEL, startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
 
 vi.mock("node:sqlite", () => ({
   DatabaseSync: class DatabaseSync {},
@@ -1378,6 +1381,47 @@ describe("createChatCompletion", () => {
     expect(attributions.every((item) => item.reasoningReasonCode === "requested_reasoning_preserved")).toBe(true);
     expect(attributions.every((item) => item.workspaceId === "workspace-trusted")).toBe(true);
     expect(attributions.every((item) => item.sessionId === "session-1")).toBe(true);
+  });
+
+  it("lets Claude refuse only a temperature that GoatCitadel did not pick itself", async () => {
+    const claude = await startFakeAnthropicApi("ok");
+    try {
+      const host = {
+        ...createCompletionHost({ fallbacks: [], completion: async () => ({}) }),
+        llmService: claude.llm,
+      } as LlmCompletionHost;
+      const request = { ...createRequest(), providerId: "anthropic", model: FAKE_ANTHROPIC_MODEL, max_tokens: 500 };
+
+      await createChatCompletion(host, { ...request, ...preferredTemperature(0.1) });
+      expect(claude.requests).toHaveLength(1);
+
+      await expect(createChatCompletion(host, { ...request, temperature: 0.1 })).rejects.toThrow(
+        "does not support explicit temperature",
+      );
+      expect(claude.requests).toHaveLength(1);
+    } finally {
+      await claude.close();
+    }
+  });
+
+  it("adds the room to think only once when GoatCitadel prefers an effort", async () => {
+    const claude = await startFakeAnthropicApi("ok");
+    try {
+      const host = {
+        ...createCompletionHost({ fallbacks: [], completion: async () => ({}) }),
+        llmService: claude.llm,
+      } as LlmCompletionHost;
+      await createChatCompletion(host, {
+        ...createRequest(),
+        providerId: "anthropic",
+        model: FAKE_ANTHROPIC_MODEL,
+        ...preferredEffort("low"),
+        max_tokens: 1_200,
+      });
+      expect(claude.requests).toMatchObject([{ max_tokens: 2_224, output_config: { effort: "low" } }]);
+    } finally {
+      await claude.close();
+    }
   });
 
   it("sizes a Chat answer cap above the thinking budget for an Anthropic Messages target", async () => {

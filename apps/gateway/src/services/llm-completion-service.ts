@@ -75,6 +75,7 @@ import { runtimeLifecycleHookDispatcher } from "./runtime-lifecycle-hook-dispatc
 import { StreamIdleTimeoutError, resolveStreamIdleTimeoutMs, withStreamIdleWatchdog } from "./stream-idle-watchdog.js";
 import { readRetryAfterMs } from "./provider-retry-after.js";
 import { isChatVisibleAnswerCap, sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
+import { readPreferredEffort } from "./llm-preferred-effort.js";
 
 /**
  * Chat's max_tokens is a visible-answer budget; an Anthropic Messages request's also holds
@@ -87,7 +88,8 @@ function sizeChatAttemptForAnthropicThinking<T extends ChatCompletionRequest>(
   request: T,
   defaultTarget: { providerId: string; model: string },
 ): T {
-  if (request.max_tokens === undefined) return request;
+  // A call with a preferred effort gets its room in the adapter, which callers can also reach without this service.
+  if (request.max_tokens === undefined || readPreferredEffort(request)) return request;
   const llmService = host.llmService;
   const providerId = request.providerId ?? defaultTarget.providerId;
   const model = request.model ?? defaultTarget.model;
