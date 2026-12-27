@@ -161,8 +161,7 @@ export function ChatModelOptionsPopover({
           ) : null}
           {props.providerOptions.map((provider) => (
             <option key={provider.providerId} value={provider.providerId} disabled={provider.disabled}>
-              {provider.label}
-              {provider.availabilityLabel ? ` · ${provider.availabilityLabel}` : ""}
+              {provider.availabilityLabel ?? provider.label}
             </option>
           ))}
         </select>

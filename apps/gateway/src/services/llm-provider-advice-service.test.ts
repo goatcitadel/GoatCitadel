@@ -67,6 +67,25 @@ describe("buildLlmProviderAdvice", () => {
     expect(advice.warnings.join(" ")).toContain("no provider settings or keys were changed");
   });
 
+  it("says what is wrong with a ChatGPT sign-in instead of calling its credential missing", () => {
+    const message = "The sign-in could not be read. Try again.";
+    const advice = buildLlmProviderAdvice({}, [
+      {
+        providerId: "openai-codex",
+        label: "OpenAI Codex",
+        baseUrl: "https://chatgpt.com/backend-api/codex",
+        apiStyle: "openai-codex-responses",
+        defaultModel: "gpt-5.4",
+        authMode: "codex-oauth",
+        hasApiKey: false,
+        apiKeySource: "none",
+        oauthStatus: { connected: false, problem: { kind: "unreadable", message } },
+      },
+    ]);
+
+    expect(advice.candidates[0]?.riskNotes[0]).toBe(message);
+  });
+
   it("can filter to configured providers only", () => {
     const advice = buildLlmProviderAdvice(
       {

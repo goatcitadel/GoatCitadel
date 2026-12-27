@@ -12,6 +12,7 @@ import {
   BROWSER_ERRAND_BUSY_MESSAGE,
   BROWSER_ERRAND_DISABLED_MESSAGE,
   BROWSER_ERRAND_OWNER_ONLY_MESSAGE,
+  BROWSER_ERRAND_LAUNCH_FAILED_MESSAGE,
   BROWSER_ERRAND_PROFILE_LOCKED_MESSAGE,
   BROWSER_ERRAND_REMOTE_HARDENED_MESSAGE,
   BROWSER_ERRAND_SHUTTING_DOWN_MESSAGE,
@@ -30,8 +31,11 @@ import {
   type FakeBrowser,
 } from "./browser-errand-test-fixtures.js";
 
-function computerReply(actions: ComputerAction[]): ChatCompletionResponse {
-  const args = JSON.stringify({ actions, about_to: "Wait for the page" });
+function computerReply(
+  actions: ComputerAction[],
+  findings?: { subject: string; fact: string }[],
+): ChatCompletionResponse {
+  const args = JSON.stringify({ actions, findings, about_to: "Wait for the page" });
   return {
     choices: [
       {
@@ -47,6 +51,124 @@ function computerReply(actions: ComputerAction[]): ChatCompletionResponse {
 }
 
 describe("BrowserErrandService", () => {
+  it.each(["In stock", "In stock · Confirmed at checkout"])(
+    "keeps the browser's qualifier check when saving stock for a verified product (%s)",
+    async (message) => {
+      const url = "https://shop.example/products/box";
+      const subject = "Night City Retail Booster Box";
+      const callModel = vi
+        .fn()
+        .mockResolvedValueOnce(computerReply([{ type: "navigate", url }]))
+        .mockResolvedValueOnce(
+          computerReply(
+            [{ type: "screenshot" }],
+            [
+              { subject, fact: "Retail Booster Box" },
+              { subject, fact: "In stock" },
+            ],
+          ),
+        )
+        .mockResolvedValueOnce({ choices: [{ index: 0, message: { role: "assistant", content: "Done" } }] });
+      const { service, browser } = buildService(vi.fn, { callModel, runLoop: undefined });
+      let current = "about:blank";
+      browser.currentUrl = () => current;
+      browser.runActions = async () => {
+        current = url;
+        return { ran: 1, halted: false };
+      };
+      browser.checkPublicPassage = async (fact, matches) =>
+        matches(
+          fact === "In stock"
+            ? { text: "In stock", heading: subject, context: message, shownPrices: [] }
+            : { text: subject, heading: subject, context: subject, shownPrices: [] },
+        );
+      try {
+        const result = await service.run(errandRequest({ args: { goal: "compare stock", scope: "read_only" } }));
+        expect(result.outcome).toBe("done");
+        const saved = service.getStatus("tool-run-1")?.research?.findings;
+        expect(saved).toContainEqual(expect.objectContaining({ subject, fact: "Retail Booster Box" }));
+        if (message === "In stock") {
+          expect(saved).toContainEqual(expect.objectContaining({ subject, stock: "available" }));
+        } else {
+          expect(saved).toHaveLength(1);
+          expect(JSON.stringify(callModel.mock.calls[2])).toContain("complete stock message");
+        }
+      } finally {
+        await service.dispose();
+      }
+    },
+  );
+
+  it.each([
+    ["gpt-6.3-astra", "gpt-6.3-astra"],
+    [undefined, "gpt-6.1-sol"],
+  ])(
+    "uses the originating turn's own Codex model for every browser call, else the default (%s)",
+    async (chosen, expected) => {
+      const turnCodexModel = vi.fn(async () => chosen);
+      const callModel = vi
+        .fn()
+        .mockResolvedValueOnce(computerReply([{ type: "screenshot" }]))
+        .mockResolvedValueOnce({ choices: [{ index: 0, message: { role: "assistant", content: "Done" } }] });
+      const origin = missionOrigin({ turnCodexModel });
+      const { service } = buildService(vi.fn, { origin, callModel, runLoop: undefined });
+      try {
+        await expect(service.run(errandRequest())).resolves.toMatchObject({ outcome: "done" });
+        expect(turnCodexModel).toHaveBeenCalledExactlyOnceWith("session-1", "turn-1");
+        expect(callModel).toHaveBeenCalledTimes(2);
+        for (const [request] of callModel.mock.calls) {
+          expect(request).toMatchObject({ providerId: "openai-codex", model: expected });
+        }
+      } finally {
+        await service.dispose();
+      }
+    },
+  );
+
+  it("refuses a turn of another session before opening the errand browser, and stays free for the next errand", async () => {
+    const turnCodexModel = vi
+      .fn(async () => undefined)
+      .mockRejectedValueOnce(new Error("The browser errand turn does not belong to this session."));
+    const { service, launchBrowser } = buildService(vi.fn, { origin: missionOrigin({ turnCodexModel }) });
+    try {
+      await expect(service.run(errandRequest())).rejects.toThrow(/turn does not belong/);
+      expect(launchBrowser).not.toHaveBeenCalled();
+      await expect(service.run(errandRequest({ toolRunId: "tool-run-2" }))).resolves.toMatchObject({ outcome: "done" });
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  it("saves the browser's displayed item price on the verified identity without inferring the seller or shipping", async () => {
+    const url = "https://shop.example/products/box";
+    const subject = "Night City Retail Booster Box";
+    const callModel = vi
+      .fn()
+      .mockResolvedValueOnce(computerReply([{ type: "navigate", url }]))
+      .mockResolvedValueOnce(computerReply([{ type: "screenshot" }], [{ subject, fact: "Booster Box" }]))
+      .mockResolvedValueOnce({ choices: [{ index: 0, message: { role: "assistant", content: "Done" } }] });
+    const { service, browser } = buildService(vi.fn, { callModel, runLoop: undefined });
+    let current = "about:blank";
+    browser.currentUrl = () => current;
+    browser.runActions = async () => {
+      current = url;
+      return { ran: 1, halted: false };
+    };
+    browser.checkPublicPassage = async (_, matches) =>
+      matches({ text: subject, heading: subject, context: subject, displayPrice: "$99.99", shownPrices: [] });
+    try {
+      const result = await service.run(errandRequest({ args: { goal: "compare prices", scope: "read_only" } }));
+      expect(result.outcome).toBe("done");
+      const finding = service.getStatus("tool-run-1")?.research?.findings[0];
+      expect(finding).toMatchObject({ subject, fact: "Booster Box", price: 99.99, currency: "$" });
+      expect(finding?.shipping).toBeUndefined();
+      expect(finding?.seller).toBeUndefined();
+      expect(finding?.subtotal).toBeUndefined();
+    } finally {
+      await service.dispose();
+    }
+  });
+
   it("keeps the final status when Take over arrives before the overlay listener is removed", async () => {
     const { service, browser } = buildService(vi.fn, { runLoop: async () => outcome("done") });
     const register = browser.overlay.onEvent;
@@ -355,11 +477,14 @@ describe("BrowserErrandService", () => {
       let originDuringRun: unknown;
       const built = buildService(vi.fn, {
         origin: telegramOrigin(OWNER),
-        runLoop: async () => {
+        runLoop: async (deps) => {
           originDuringRun = built.service.getActiveOrigin();
+          // Only an errand started on the PC saves findings from pages.
+          expect(deps.verifyPage).toBeUndefined();
           return outcome("done", { answer: "Found one." });
         },
       });
+      built.browser.checkPublicPassage = async () => true;
       await expect(built.service.run(errandRequest())).resolves.toMatchObject({ outcome: "done" });
       expect(originDuringRun).toEqual({
         kind: "channel",
@@ -462,6 +587,105 @@ describe("BrowserErrandService", () => {
     // The next errand relaunches instead of reusing the closed window.
     await service.run(errandRequest({ toolRunId: "tool-run-2" }));
     expect(launchBrowser).toHaveBeenCalledTimes(2);
+    await service.dispose();
+  });
+
+  it.each([
+    ["runs", true],
+    ["is taken over", false],
+    ["was handed back and has no new screenshot yet", false],
+    ["is finishing", false],
+    ["is stopping", false],
+    ["lost its network protection", BROWSER_ERRAND_UNVERIFIED_EGRESS_MESSAGE],
+  ] as const)("confirms page details only while the errand has the page: it %s", async (moment, expected) => {
+    const url = "https://shop.example/products/lamp";
+    const subject = "Example Desk Lamp";
+    const text = subject + ", solid brass";
+    let verified = true;
+    let confirmed: unknown;
+    const { service, browser } = buildService(vi.fn, {
+      hasGatewayEgress: () => verified,
+      runLoop: async (deps) => {
+        await deps.browser.captureForModel();
+        const { errandId } = service.getStatus("tool-run-1")!;
+        if (moment === "is taken over" || moment.startsWith("was handed back"))
+          browser.fireOverlay({ type: "take_over" });
+        if (moment.startsWith("was handed back")) browser.fireOverlay({ type: "hand_back" });
+        if (moment === "is finishing") {
+          await deps.onResearch!({ version: 1, searches: 0, findings: [], partial: false } as never, false);
+          expect(service.finish(errandId)).toBe(true);
+        }
+        if (moment === "is stopping") void service.stop(errandId, "operator");
+        verified = moment !== "lost its network protection";
+        confirmed = await deps.verifyPage!(url, { subject, fact: "solid brass" }).then(
+          Boolean,
+          (error: Error) => error.message,
+        );
+        return outcome("done");
+      },
+    });
+    browser.currentUrl = () => url;
+    browser.checkPublicPassage = async (_, matches) =>
+      matches({ text, heading: subject, context: text, shownPrices: [] });
+    await service.run(errandRequest()).catch(() => undefined);
+    expect(confirmed).toBe(expected);
+    await service.dispose();
+  });
+
+  it("retries a transient startup failure before the first step only", async () => {
+    const launchBrowser = vi
+      .fn()
+      .mockRejectedValueOnce(new ErrandBrowserLaunchError("launch_failed", "Timeout 30000ms exceeded"))
+      .mockResolvedValueOnce(fakeBrowser(vi.fn));
+    const runLoop = vi.fn(async () => outcome("done"));
+    const { service } = buildService(vi.fn, { launchBrowser, runLoop });
+    await service.run(errandRequest());
+    expect(launchBrowser).toHaveBeenCalledTimes(2);
+    expect(runLoop).toHaveBeenCalledTimes(1);
+    await service.dispose();
+  });
+  it.each([
+    ["profile_locked", "timeout", 1],
+    ["chrome_missing", "timeout", 1],
+    ["launch_failed", "timeout", 2],
+    ["launch_failed", "spawn EACCES", 1],
+  ] as const)("bounds startup attempts for %s (%s)", async (code, message, count) => {
+    const launchBrowser = vi.fn().mockRejectedValue(new ErrandBrowserLaunchError(code, message + " private detail"));
+    const { service } = buildService(vi.fn, { launchBrowser });
+    await expect(service.run(errandRequest())).rejects.toThrow(/^(?!.*private detail)/);
+    expect(launchBrowser).toHaveBeenCalledTimes(count);
+    await service.dispose();
+  });
+
+  it.each(["Stop is pressed", "GoatCitadel shuts down"])(
+    "does not start Chrome a second time when %s after a failed start",
+    async (event) => {
+      const launchBrowser = vi
+        .fn()
+        .mockRejectedValue(new ErrandBrowserLaunchError("launch_failed", "Timeout 30000ms exceeded"));
+      const { service } = buildService(vi.fn, { launchBrowser });
+      const refused = expect(service.run(errandRequest())).rejects.toThrow(BROWSER_ERRAND_LAUNCH_FAILED_MESSAGE);
+      await vi.waitFor(() => expect(launchBrowser).toHaveBeenCalledOnce());
+      if (event === "Stop is pressed") await service.stop(service.getStatus("tool-run-1")!.errandId, "operator");
+      else await service.dispose();
+      await refused;
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect(launchBrowser).toHaveBeenCalledOnce();
+      await service.dispose();
+    },
+  );
+
+  it("reports an errand whose turn was cancelled before it began as stopped", async () => {
+    const callModel = vi
+      .fn()
+      .mockResolvedValue({ choices: [{ index: 0, message: { role: "assistant", content: "Done" } }] });
+    const { service } = buildService(vi.fn, { callModel, runLoop: undefined });
+    await service.run(errandRequest());
+    callModel.mockClear();
+    const cancelled = errandRequest({ toolRunId: "tool-run-2", signal: AbortSignal.abort() });
+    await expect(service.run(cancelled)).resolves.toMatchObject({ outcome: "stopped" });
+    expect(service.getStatus("tool-run-2")).toMatchObject({ state: "finished", outcome: "stopped" });
+    expect(callModel).not.toHaveBeenCalled();
     await service.dispose();
   });
 

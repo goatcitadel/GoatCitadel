@@ -36,25 +36,34 @@ function runExhaustedFirecrawlBackups(run: ChatToolRunRecord): boolean {
   );
 }
 
+/** Why the backup ran, the most serious cause first. Older Gateways give none and only fell back on an outage. */
+const CAUSES = [
+  ["paused", "Firecrawl was paused for 2 minutes after two searches without results."],
+  ["no_results", "Firecrawl found no results."],
+] as const;
+const UNAVAILABLE = "Firecrawl was unavailable.";
+
 export function summarizeFirecrawlSearchFallback(runs: readonly ChatToolRunRecord[]): string | undefined {
-  let usedBackup = false;
+  const causes = new Set<unknown>();
   const engines = new Set<string>();
   for (const value of runs.flatMap(executedSearchResults)) {
     if (!value || typeof value !== "object") continue;
     const result = value as Record<string, unknown>;
     if (result.requestedBackend !== "firecrawl" || result.backend !== "native" || result.fallbackUsed !== true)
       continue;
-    usedBackup = true;
+    causes.add(result.fallbackCause);
     if (isWebSearchNativeEngine(result.engine)) engines.add(ENGINE_LABELS[result.engine]);
   }
-  if (!usedBackup) {
+  if (!causes.size) {
     return runs.some(runExhaustedFirecrawlBackups)
-      ? "Firecrawl was unavailable. The backup search engines couldn’t complete the search."
+      ? `${UNAVAILABLE} The backup search engines couldn’t complete the search.`
       : undefined;
   }
-  if (engines.size === 0) return "Firecrawl was unavailable. Used backup web search.";
+  const outage = [...causes].some((cause) => !CAUSES.some(([known]) => known === cause));
+  const why = outage ? UNAVAILABLE : CAUSES.find(([known]) => causes.has(known))![1];
+  if (engines.size === 0) return `${why} Used backup web search.`;
   const names = new Intl.ListFormat("en-US").format(engines);
-  return `Firecrawl was unavailable. Used ${names} for web search.`;
+  return `${why} Used ${names} for web search.`;
 }
 
 export function ChatFirecrawlFallbackNotice({ runs }: { runs: readonly ChatToolRunRecord[] }) {

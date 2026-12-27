@@ -111,7 +111,7 @@ function buildRiskNotes(
 ): string[] {
   const notes: string[] = [];
   if (!provider.hasApiKey && provider.authMode !== undefined) {
-    notes.push("Required provider credential is not configured.");
+    notes.push(provider.oauthStatus?.problem?.message ?? "Required provider credential is not configured.");
   }
   if (estimatedCostUsd === undefined) {
     notes.push("No local pricing estimate is available for this provider/model.");

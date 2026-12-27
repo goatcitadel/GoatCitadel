@@ -44,6 +44,7 @@ function deps(overrides: Partial<ErrandOriginDeps> = {}): ErrandOriginDeps {
     sessionChannel: async () => "telegram",
     binding: async () => binding(),
     turnSender: async () => ({ actorId: OWNER, sourceAuthority: "external_channel" }),
+    turnCodexModel: async () => undefined,
     connection: async () => ({
       key: "telegram",
       config: {
@@ -188,10 +189,15 @@ describe("createErrandOriginDeps", () => {
   function storageWith(
     messages: Record<string, { sessionId: string; role: string; actorId: string; sourceAuthority: string }>,
   ) {
-    const traces: Record<string, { sessionId: string; userMessageId: string }> = {
-      "turn-1": { sessionId: "session-1", userMessageId: "msg-1" },
-      "turn-other": { sessionId: "session-2", userMessageId: "msg-1" },
-      "turn-2": { sessionId: "session-1", userMessageId: "msg-2" },
+    const codex = { effectiveProviderId: "openai-codex", effectiveModel: " gpt-6.3-astra " };
+    const traces: Record<string, { sessionId: string; userMessageId: string; routing?: Record<string, string> }> = {
+      "turn-1": { sessionId: "session-1", userMessageId: "msg-1", routing: codex },
+      "turn-other": { sessionId: "session-2", userMessageId: "msg-1", routing: codex },
+      "turn-2": {
+        sessionId: "session-1",
+        userMessageId: "msg-2",
+        routing: { effectiveProviderId: "anthropic", effectiveModel: "claude-opus-5-6" },
+      },
       "turn-missing": { sessionId: "session-1", userMessageId: "msg-gone" },
     };
     return {
@@ -230,5 +236,13 @@ describe("createErrandOriginDeps", () => {
       config: { ownerActorIds: [OWNER] },
     });
     await expect(readers.readDiscordPairings()).resolves.toHaveLength(1);
+  });
+
+  it("gives an errand the chat's own model only when that is a ChatGPT model, and refuses a turn of another session", async () => {
+    const readers = createErrandOriginDeps({ storage: storageWith({}), readDiscordPairings: async () => [] });
+    await expect(readers.turnCodexModel("session-1", "turn-1")).resolves.toBe("gpt-6.3-astra");
+    await expect(readers.turnCodexModel("session-1", "turn-2")).resolves.toBeUndefined();
+    await expect(readers.turnCodexModel("session-1", "turn-missing")).resolves.toBeUndefined();
+    await expect(readers.turnCodexModel("session-1", "turn-other")).rejects.toThrow(/does not belong to this session/);
   });
 });

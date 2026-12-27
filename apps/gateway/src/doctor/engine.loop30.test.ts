@@ -8,6 +8,7 @@ const tempRoots: string[] = [];
 
 afterEach(async () => {
   delete process.env.GOATCITADEL_ROOT_DIR;
+  vi.unstubAllEnvs();
   await Promise.all(tempRoots.splice(0).map((root) => fs.rm(root, { recursive: true, force: true })));
 });
 
@@ -129,6 +130,23 @@ describe("doctor engine loop30 internals", () => {
 
     process.env.GOATCITADEL_ROOT_DIR = ` ${rootDir} `;
     expect(__doctorEngineInternals.resolveDoctorRootDir()).toBe(path.resolve(rootDir));
+  });
+
+  it.each([
+    ["the first install", "", "Frozen install failed: "],
+    ["the install after an outdated lockfile", "ERR_PNPM_OUTDATED_LOCKFILE ", "Install retry failed: "],
+  ])("keeps our program lookup setting out of %s", (_name, complaint, failure) => {
+    vi.stubEnv("NoDefaultCurrentDirectoryInExePath", "goatcitadel");
+    // Stands in for pnpm: it fails with the setting that it got.
+    const report = `process.stderr.write('${complaint}' + (process.env.NoDefaultCurrentDirectoryInExePath ?? 'unset')); process.exit(1)`;
+
+    const result = __doctorEngineInternals.installDoctorWorkspaceTooling("unused", {
+      command: process.execPath,
+      prefix: ["-e", report, "--"],
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.changes.at(-1)).toBe(`${failure}${complaint}unset`);
   });
 });
 

@@ -1,4 +1,5 @@
 import type { ChangePlanRecord } from "@goatcitadel/contracts";
+import { signInProblemLabel } from "@goatcitadel/mission-control-shared/content/provider-readiness";
 import type { useProviderOAuthFlow } from "../../../features/native-routes/settings/sections/use-provider-oauth-flow";
 import type { useProviderCodexSetup } from "../../../features/native-routes/settings/sections/use-provider-codex-setup";
 import { Button } from "../../ui/Button";
@@ -20,6 +21,7 @@ export function ProviderOAuthSettings({
   const status = oauth.codexOAuthStatus,
     flow = oauth.codexOAuthFlow,
     plan = oauth.codexOAuthPlan;
+  const problem = oauth.codexOAuthPending ? undefined : status?.problem;
   const locked = oauth.codexOAuthBusy || Boolean(oauth.mutation.uncertain);
   const stopped =
     plan && ["completed", "applied", "cancelled", "failed", "rolled_back", "rollback_failed"].includes(plan.status);
@@ -35,10 +37,11 @@ export function ProviderOAuthSettings({
               ? "Connected"
               : status.requiresReauth
                 ? "Reauthorization required"
-                : "Not connected"
+                : (signInProblemLabel(problem) ?? "Not connected")
             : "Unavailable"}
         .
       </p>
+      {problem ? <p className="text-sm text-fg-secondary">{problem.message}</p> : null}
       {!oauth.codexOAuthPending && status?.accountLabel ? (
         <p className="text-sm text-fg-secondary">Account: {status.accountLabel}</p>
       ) : null}

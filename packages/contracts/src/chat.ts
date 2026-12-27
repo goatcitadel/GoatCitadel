@@ -1896,6 +1896,8 @@ export interface ChatTurnTraceRecord {
   thinkingLevel: ChatThinkingLevel;
   speedMode?: ChatSpeedMode;
   subagentPolicy?: ChatSubagentPolicy;
+  /** The web access the message was sent with: false is limited. Absent when nobody chose, which works as full. */
+  fullWebAccess?: boolean;
   effectiveToolAutonomy?: "safe_auto" | "manual";
   startedAt: string;
   finishedAt?: string;

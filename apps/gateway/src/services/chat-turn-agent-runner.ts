@@ -243,6 +243,12 @@ import {
   WEB_TOOL_NAMES,
 } from "./chat-tool-families.js";
 import {
+  chatListingFindings,
+  knownAmountText,
+  listingCostAnswer,
+  LISTING_COST_INSTRUCTION,
+} from "./browser-errands/errand-costs.js";
+import {
   buildCodeModeRequestTurnShape,
   explainCodeModeSignIn,
   isRestrictedAutonomousPermissionProfile,
@@ -2497,6 +2503,7 @@ export class ChatTurnAgentRunner {
           thinkingLevel: input.thinkingLevel,
           speedMode: input.speedMode ?? "standard",
           subagentPolicy: input.subagentPolicy ?? "ask_when_useful",
+          fullWebAccess: input.fullWebAccess,
           effectiveToolAutonomy: input.toolAutonomy,
           capabilitySnapshotId: input.capabilityProfile?.catalog.snapshotId,
           capabilityProfileId: input.capabilityProfile?.profileId,
@@ -2769,6 +2776,9 @@ export class ChatTurnAgentRunner {
       .flatMap(projectApprovedChatToolBatchResults);
     const persistedUnsettledToolRuns = allPersistedToolRuns.filter((run) => !isSettledToolRunContinuationEvidence(run));
     const toolRuns: ChatToolRunRecord[] = [...persistedSettledToolRuns];
+    const listingFindings = () =>
+      input.mode === "chat" && !delegatedResultContract ? chatListingFindings(toolRuns, input.content) : undefined;
+    let listingCostsExplained = false;
     await this.refreshDiscoveredToolSchema(input, toolSchema, persistedSettledToolRuns);
     const sustainedCoding = executionProfile === "sustained_local_coding";
     const uncertainCodingMutations = sustainedCoding
@@ -4877,6 +4887,10 @@ export class ChatTurnAgentRunner {
           throwIfChatTurnCancelled(input);
           // Steers the operator sent since the previous model call, including while tools ran.
           conversationMessages.push(...(await drainDeliveredSteers()));
+          if (!listingCostsExplained && listingFindings()) {
+            listingCostsExplained = true;
+            conversationMessages.push({ role: "system", content: LISTING_COST_INSTRUCTION });
+          }
           const optionalInput = await collectOptionalInput();
           if (optionalInput.prompt?.promptId !== visibleOptionalPromptId) {
             visibleOptionalPromptId = optionalInput.prompt?.promptId;
@@ -5058,7 +5072,9 @@ export class ChatTurnAgentRunner {
           const thinkingStreamEnabled = (await this.deps.chatThinkingStreamV1Enabled?.()) === true;
           // Keep the model free to refine an empty search, but hold its prose
           // until we know whether it ran another lookup or finished the turn.
-          const priorChatSearchMiss = freshChatRecall && hasOnlyEmptyPriorChatSearches(toolRuns);
+          // An answer about listings is checked as a whole, since an amount can
+          // span two chunks, so none of it streams.
+          const holdProse = (freshChatRecall && hasOnlyEmptyPriorChatSearches(toolRuns)) || !!listingFindings();
           let streamedThinking = false;
           let completion: ChatCompletionResponse;
           let completedFirstProviderRequest = false;
@@ -5119,7 +5135,7 @@ export class ChatTurnAgentRunner {
                       };
                     }
                   }
-                  if (streamed.delta && !streamed.sawToolCall && !readOnlyExplorerScopeRoot && !priorChatSearchMiss) {
+                  if (streamed.delta && !streamed.sawToolCall && !readOnlyExplorerScopeRoot && !holdProse) {
                     streamYieldedVisibleChunk = true;
                     yield {
                       type: "delta",
@@ -5146,12 +5162,7 @@ export class ChatTurnAgentRunner {
                     delta: heldThinking,
                   };
                 }
-                if (
-                  heldStream.delta &&
-                  aggregate.toolCalls.size === 0 &&
-                  !readOnlyExplorerScopeRoot &&
-                  !priorChatSearchMiss
-                ) {
+                if (heldStream.delta && aggregate.toolCalls.size === 0 && !readOnlyExplorerScopeRoot && !holdProse) {
                   streamYieldedVisibleChunk = true;
                   yield {
                     type: "delta",
@@ -5283,6 +5294,11 @@ export class ChatTurnAgentRunner {
               ...routingState,
               ...completionRouting,
             };
+            // With a backup admitted only the answer tells its route, and the tools it asks for read that route.
+            if (fallbackAuthorization) {
+              const { effectiveProviderId, effectiveModel } = routingState;
+              await this.recordEstablishedEffectiveRoute(input, effectiveProviderId, effectiveModel);
+            }
           }
 
           const choice = completion.choices?.[0];
@@ -7433,6 +7449,11 @@ export class ChatTurnAgentRunner {
           "retry_narrower",
         );
       }
+    }
+    const listingRows = finalStatus === "completed" || finalStatus === "partial" ? listingFindings() : undefined;
+    if (listingRows) {
+      const known = knownAmountText([...conversationMessages, { role: "user", content: input.content }], toolRuns);
+      assistantContent = listingCostAnswer(assistantContent, listingRows, known);
     }
     if (finalStatus === "completed" && !delegatedResultContract && googleReadApprovalSummaries.size > 0) {
       assistantContent = reconcileGoogleReadApprovalReply(assistantContent, googleReadApprovalSummaries);

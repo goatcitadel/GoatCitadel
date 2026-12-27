@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { codexSignInProblem } from "./openai-codex-sign-in-problem.js";
 import { verifyProviderConnection, verifyTemporaryProviderCredential } from "./provider-readiness-service.js";
 
 describe("provider connection evidence", () => {
@@ -19,6 +20,11 @@ describe("provider connection evidence", () => {
     const deps = fixture({ authReadiness: { status: "blocked" } });
     await expect(verifyProviderConnection(deps as never, "provider")).rejects.toThrow("not connected");
     expect(deps.listModelsWithSource).not.toHaveBeenCalled();
+  });
+  it("says what is wrong with a ChatGPT sign-in that cannot be used", async () => {
+    const problem = codexSignInProblem("unreadable");
+    const deps = fixture({ hasApiKey: false, authMode: "codex-oauth", oauthStatus: { connected: false, problem } });
+    await expect(verifyProviderConnection(deps as never, "provider")).rejects.toThrow(problem.message);
   });
   it("requires a live catalog for OAuth and API providers", async () => {
     await expect(verifyProviderConnection(fixture({}, "configured") as never, "provider")).rejects.toThrow(

@@ -4,6 +4,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { DETERMINISTIC_LLM_MODEL, startDeterministicLlmStub } from "./deterministic-llm-stub.mjs";
 import { openAdvancedProviderProfiles, selectFixtureProviderSettings } from "./cockpit-provider-connection-proof.mjs";
 
+/** The page's words for a sign-in it cannot use. A host without a keychain, such as a CI runner, is normal here. */
+const signInProblemLabels = { no_keychain: "No keychain on this computer", unreadable: "Sign-in could not be read" };
 const providerAt = (config, providerId) =>
   config.providerConfigs?.find((provider) => provider.providerId === providerId);
 /** Keep a scheduled browser wait observed if its preceding UI action fails first. */
@@ -419,7 +421,7 @@ export async function runCockpitProviderManagementProof({ context, browser, stac
           await oauth.getByRole("button", { name: "Refresh OAuth status", exact: true }).click();
           await oauth
             .getByText(
-              `Login: ${oauthStatus.connected ? "Connected" : oauthStatus.requiresReauth ? "Reauthorization required" : "Not connected"}`,
+              `Login: ${oauthStatus.connected ? "Connected" : oauthStatus.requiresReauth ? "Reauthorization required" : (signInProblemLabels[oauthStatus.problem?.kind] ?? "Not connected")}`,
               { exact: false },
             )
             .waitFor();

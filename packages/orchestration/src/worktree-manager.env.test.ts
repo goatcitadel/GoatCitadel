@@ -111,3 +111,43 @@ describe("WorktreeManager child environment", () => {
     expect(git(decoyRoot, "worktree", "list", "--porcelain")).not.toContain("pinned");
   }, 30_000);
 });
+
+describe("WorktreeManager.create in a project whose settings differ for a worktree", () => {
+  async function createFixture(settingsForWorktrees: (marker: string) => string) {
+    const root = await createRoot();
+    const repoRoot = path.join(root, "repo");
+    await initRepository(repoRoot, "Settings for worktrees");
+    await fs.writeFile(path.join(repoRoot, ".gitattributes"), "note.txt filter=late\n");
+    await fs.writeFile(path.join(repoRoot, "note.txt"), "original\n");
+    git(repoRoot, "add", ".");
+    git(repoRoot, "commit", "-m", "track filter fixture");
+    const marker = path.join(root, "filter-ran.txt");
+    await fs.writeFile(
+      path.join(repoRoot, ".git", "worktrees.cfg"),
+      settingsForWorktrees(marker.replaceAll("\\", "/")),
+    );
+    git(repoRoot, "config", "includeIf.gitdir:**/worktrees/**.path", "worktrees.cfg");
+    const worktreesRoot = path.join(root, "worktrees");
+    return { repoRoot, worktreesRoot, marker, manager: new WorktreeManager({ repoRoot, worktreesRoot }) };
+  }
+
+  it("runs no filter that the settings name only there", async () => {
+    const { manager, marker } = await createFixture(
+      (path) => `[filter "late"]\n\tsmudge = "sh -c 'echo ran > \\"${path}\\"; cat'"\n`,
+    );
+
+    const worktreePath = await manager.create("conditional");
+
+    expect((await fs.readFile(path.join(worktreePath, "note.txt"), "utf8")).trim()).toBe("original");
+    await expect(fs.access(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  }, 60_000);
+
+  it("leaves no worktree behind when the settings there can't be made safe", async () => {
+    const { manager, repoRoot, worktreesRoot } = await createFixture(() => `[filter "two words"]\n\tsmudge = cat\n`);
+
+    await expect(manager.create("refused")).rejects.toThrow("Unsupported Git filter name");
+
+    await expect(fs.access(path.join(worktreesRoot, "refused"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect(git(repoRoot, "worktree", "list", "--porcelain")).not.toContain("refused");
+  }, 60_000);
+});

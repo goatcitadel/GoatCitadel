@@ -8,7 +8,7 @@ export const ERRAND_TARGET_WORLD = "goatcitadel-errand-inspect";
 const TARGET_SCRIPT_BODY = String.raw`
   var MAX_TEXT = 120;
   var ONE_TIME_CODE = /otp|one.?time|verification code|2fa|mfa/i;
-  var INTERACTIVE = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="textbox"],[role="combobox"],[role="menuitem"],[role="tab"],[role="switch"],[role="option"],[contenteditable=""],[contenteditable="true"],[tabindex]';
+  var CONTROL = 'a[href],button,input,select,textarea,summary,label,[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="textbox"],[role="combobox"],[role="menuitem"],[role="tab"],[role="switch"],[role="option"],[contenteditable=""],[contenteditable="true"]';
   function clean(value) {
     return String(value == null ? "" : value).replace(/\s+/g, " ").trim().slice(0, MAX_TEXT);
   }
@@ -26,6 +26,17 @@ const TARGET_SCRIPT_BODY = String.raw`
     }
     return clean(parts.join(" "));
   }
+  /** The text in an element, with what the page puts into a component's slots. */
+  function shownText(el) {
+    var parts = [el.innerText];
+    el.querySelectorAll("slot").forEach(function (slot) {
+      if (!slot.assignedNodes().length) return;
+      slot.assignedNodes({ flatten: true }).forEach(function (node) {
+        parts.push(node.nodeType === 1 ? shownText(node) : node.textContent);
+      });
+    });
+    return clean(parts.join(" ")) || el.textContent;
+  }
   function visibleText(el) {
     var tag = el.tagName.toLowerCase();
     var type = (el.getAttribute("type") || "").toLowerCase();
@@ -37,7 +48,7 @@ const TARGET_SCRIPT_BODY = String.raw`
     if (tag === "input" || tag === "textarea" || tag === "select") {
       return clean(labelText(el) || el.getAttribute("placeholder") || el.getAttribute("title") || el.getAttribute("name"));
     }
-    return clean(el.innerText || el.textContent || el.getAttribute("title") || el.getAttribute("alt"));
+    return clean(shownText(el) || el.getAttribute("title") || el.getAttribute("alt"));
   }
   function implicitRole(el) {
     var explicit = clean(el.getAttribute("role"));
@@ -56,6 +67,27 @@ const TARGET_SCRIPT_BODY = String.raw`
       return "textbox";
     }
     return "generic";
+  }
+  /** A button or link without words of its own can be named on the component that holds it. */
+  function nameOf(el) {
+    var name = visibleText(el);
+    var host = /^(button|link|menuitem)$/i.test(implicitRole(el)) ? el.getRootNode().host : null;
+    for (; host && !/[\p{L}\p{N}]/u.test(name); host = host.getRootNode().host) {
+      name = clean(host.getAttribute("aria-label") || host.getAttribute("title")) || name;
+    }
+    return name;
+  }
+  /**
+   * The control a click on this element reaches, the way the page is shown: from a slotted element to its slot, and
+   * from a shadow root to its component. A focusable area counts only in the element's own root: around a component it
+   * is mostly the page itself, whose text would hide the component's words.
+   */
+  function controlAt(hit) {
+    var home = hit.getRootNode();
+    for (var el = hit; el; el = el.assignedSlot || el.parentElement || el.getRootNode().host) {
+      if (el.matches(CONTROL) || (el.hasAttribute("tabindex") && el.getRootNode() === home)) return el;
+    }
+    return hit;
   }
   function submitTextFor(el) {
     var form = el.form || (el.closest ? el.closest("form") : null);
@@ -139,7 +171,7 @@ const TARGET_SCRIPT_BODY = String.raw`
       y: y === undefined ? Math.round(top + rect.height / 2) : y,
       tagName: tag,
       role: implicitRole(el),
-      text: visibleText(el),
+      text: nameOf(el),
       isPasswordLike: type === "password" || (autocomplete !== undefined && autocomplete.indexOf("password") !== -1),
       isOneTimeCode: (autocomplete !== undefined && autocomplete.split(/\s+/).indexOf("one-time-code") !== -1) || ONE_TIME_CODE.test(identity),
       isOpaque: opaque || (isFrame(el) && !frameDocument(el)),
@@ -160,6 +192,15 @@ const TARGET_SCRIPT_BODY = String.raw`
       info.formLooksLikeSearch = formLooksLikeSearch(form);
     }
     if (el.isContentEditable) info.isContentEditable = true;
+    return info;
+  }
+  function describeAt(hit, x, y, ox, oy, opaque) {
+    var target = controlAt(hit);
+    var info = describe(target, x, y, ox, oy, opaque);
+    if (target.getRootNode() === hit.getRootNode()) return info;
+    // The control's own text leaves out what a component inside it says.
+    var words = visibleText(hit);
+    if (info.text.indexOf(words) < 0) info.text = clean(words + " " + info.text);
     return info;
   }
 `;
@@ -194,8 +235,7 @@ export function buildDescribePointExpression(x: number, y: number): string {
       }
       break;
     }
-    var target = hit.closest(INTERACTIVE) || hit;
-    return describe(target, ${coordinateLiteral(x)}, ${coordinateLiteral(y)}, ox, oy, opaque);
+    return describeAt(hit, ${coordinateLiteral(x)}, ${coordinateLiteral(y)}, ox, oy, opaque);
   })()`;
 }
 
@@ -236,8 +276,16 @@ export function buildDescribeNodeFunction(x: number, y: number): string {
     var hit = this;
     if (hit.nodeType !== 1) hit = hit.parentElement || (hit.parentNode && hit.parentNode.host) || null;
     if (!hit || hit.ownerDocument !== document) return undefined;
-    var target = hit.closest(INTERACTIVE) || hit;
-    var offset = frameOffset(target);
-    return describe(target, ${coordinateLiteral(x)}, ${coordinateLiteral(y)}, offset.x, offset.y, false);
+    // CDP can answer with a ::before or ::after. The page's own hit test answers with the element it belongs to.
+    while (hit.parentElement && !Array.from(hit.parentElement.children).includes(hit)) hit = hit.parentElement;
+    var offset = frameOffset(hit);
+    // Reject a stale hit if the viewport moved during inspection. Check each
+    // shadow root from the resolved node outward, including closed roots.
+    var cx = ${coordinateLiteral(x)} - offset.x, cy = ${coordinateLiteral(y)} - offset.y;
+    for (var node = hit; node; node = root.host) {
+      var root = node.getRootNode();
+      if (root.elementFromPoint(cx, cy) !== node) return undefined;
+    }
+    return describeAt(hit, ${coordinateLiteral(x)}, ${coordinateLiteral(y)}, offset.x, offset.y, false);
   }`;
 }

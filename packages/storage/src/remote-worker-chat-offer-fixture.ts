@@ -114,13 +114,19 @@ function capabilityProfileDraft(input: {
           : sha256("connected-worker-permission"),
       },
       policyDecisions: tools.map((tool) => ({
-        toolName: tool.canonicalName, allowed: true, requiresApproval: true, reasonCodes: [],
+        toolName: tool.canonicalName,
+        allowed: true,
+        requiresApproval: true,
+        reasonCodes: [],
       })),
       authReadiness: [
         { kind: "provider", ref: "provider-a", status: "ready", reasonCodes: [] },
         { kind: "channel", ref: "chat", status: "ready", reasonCodes: [] },
-        ...tools.map((tool) => ({ kind: "tool" as const, ref: tool.canonicalName,
-          status: "ready" as const, reasonCodes: [],
+        ...tools.map((tool) => ({
+          kind: "tool" as const,
+          ref: tool.canonicalName,
+          status: "ready" as const,
+          reasonCodes: [],
         })),
       ],
       approval: {
@@ -144,6 +150,7 @@ function capabilityProfileDraft(input: {
 interface ChatOfferFixtureOptions {
   catalogSnapshotId?: string;
   freezeContextPhase?: "request" | "durable";
+  fullWebAccess?: boolean;
   skipContext?: boolean;
   genericChat?: boolean;
   subagentPolicy?: ChatSubagentPolicy;
@@ -209,8 +216,11 @@ export function prepareChatOfferFixture(
   const parentInput = { executionWorkspaceId: "default", durableRunId, taskId, sessionId, turnId } as const;
   const parentContext = buildRemoteWorkerAssignmentParentContext(parentInput);
   const parentContextSha256 = remoteWorkerAssignmentParentContextSha256(parentInput);
-  const durableRequest = { ...(options.genericChat ? {} : { policyTaskId: taskId }),
-    content: "Execute the connected-worker assignment." } as const;
+  const durableRequest = {
+    ...(options.genericChat ? {} : { policyTaskId: taskId }),
+    ...(options.fullWebAccess === undefined ? {} : { fullWebAccess: options.fullWebAccess }),
+    content: "Execute the connected-worker assignment.",
+  } as const;
   const admissionMaterialSha256 = sha256(canonicalJsonString({ version: 2, request: durableRequest }));
   const mutationAdmissions = new SessionMutationAdmissionRepository(db);
   const profileAdmission = mutationAdmissions.admit({
@@ -282,10 +292,12 @@ export function prepareChatOfferFixture(
     now,
     payload: durablePayload,
     metadata: {
-      ...(options.genericChat ? {} : {
-        remoteWorkerAssignmentParentContext: parentContext,
-        remoteWorkerAssignmentParentContextSha256: parentContextSha256,
-      }),
+      ...(options.genericChat
+        ? {}
+        : {
+            remoteWorkerAssignmentParentContext: parentContext,
+            remoteWorkerAssignmentParentContextSha256: parentContextSha256,
+          }),
       ...(execution
         ? {
             remoteWorkerChatContextSha256: sealRemoteWorkerChatContextForTurn(
@@ -405,11 +417,18 @@ export function seedAssignmentOffer(
 export function verifyChatOfferScheduling(db: DatabaseClient): void {
   const { assignmentId, durableRunId, offerInput } = seedAssignmentOffer(db, true);
   const handoffAssignments = new RemoteWorkerAssignmentRepository(db);
-  const handoffScope = { executionWorkspaceId: offerInput.executionWorkspaceId, sessionId: offerInput.sessionId,
-    turnId: offerInput.turnId, durableRunId };
+  const handoffScope = {
+    executionWorkspaceId: offerInput.executionWorkspaceId,
+    sessionId: offerInput.sessionId,
+    turnId: offerInput.turnId,
+    durableRunId,
+  };
   assert.equal(handoffAssignments.findTaskBoundChatAssignment(handoffScope)?.assignment.assignmentId, assignmentId);
   for (const key of Object.keys(handoffScope) as (keyof typeof handoffScope)[])
-    assert.equal(handoffAssignments.findTaskBoundChatAssignment({ ...handoffScope, [key]: "another-owner" }), undefined);
+    assert.equal(
+      handoffAssignments.findTaskBoundChatAssignment({ ...handoffScope, [key]: "another-owner" }),
+      undefined,
+    );
   const contexts = new RemoteWorkerChatContextRepository(db);
   const context = contexts.findForRun(durableRunId)!;
   assert.deepEqual(context.messages, CONNECTED_WORKER_CONTEXT_MESSAGES);

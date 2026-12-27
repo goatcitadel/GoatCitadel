@@ -47,6 +47,7 @@ import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { resolveAnthropicEffort, resolveAnthropicMaxTokensForVisibleOutput } from "./anthropic-reasoning-budget.js";
 import { trackBackgroundTask } from "./background-scheduler.js";
 import { resolveChatReasoningEffort } from "./chat-reasoning-controls.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 
 interface StructuredInvocationInput {
   participant: AssemblyParticipantModel;
@@ -215,7 +216,7 @@ export class ProviderAdapterRegistry implements ProviderAdapter {
       {
         providerId: input.participant.providerId,
         model: input.participant.model,
-        temperature: 0.3,
+        ...preferredTemperature(0.3),
         max_tokens: 1_200,
         timeoutMs: input.budgetSlice?.latencyMs ?? 25_000,
         response_format: { type: "json_object" },
@@ -1904,7 +1905,7 @@ class ModelCouncilExecutor {
               content: MODEL_COUNCIL_PARTICIPANT_INSTRUCTION,
             },
           ],
-          temperature: 0.2,
+          ...preferredTemperature(0.2),
           max_tokens: MODEL_COUNCIL_PARTICIPANT_MAX_TOKENS,
           timeoutMs: 45_000,
           signal: input.signal,
@@ -2327,7 +2328,7 @@ export function buildModelCouncilSynthesisThinkingOptions(
     // posture only when the operator explicitly disables reasoning; for every
     // enabled effort, let the canonical LLM owner apply provider defaults and
     // compatibility validation.
-    ...(effort === "none" && !isAnthropic ? { temperature: 0.1 } : {}),
+    ...(effort === "none" && !isAnthropic ? preferredTemperature(0.1) : {}),
     // Anthropic adaptive thinking has no wire-level budget_tokens field, but
     // max_tokens still caps thinking plus the visible answer. Preserve the
     // governed local effort allowance for both manual and adaptive modes so

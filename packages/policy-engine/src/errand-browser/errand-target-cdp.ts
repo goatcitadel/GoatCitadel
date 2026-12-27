@@ -81,9 +81,12 @@ export async function describePointOverCdp(
   const result = await withInspectorWorld(context, page, options, async (world) => {
     try {
       await world.session.send("DOM.enable");
+      // DOM.getNodeForLocation takes document coordinates. The screenshot,
+      // mouse dispatch and elementFromPoint all use viewport coordinates.
+      const { cssVisualViewport } = await world.session.send("Page.getLayoutMetrics");
       const { backendNodeId, frameId } = await world.session.send("DOM.getNodeForLocation", {
-        x,
-        y,
+        x: Math.round(x + cssVisualViewport.pageX),
+        y: Math.round(y + cssVisualViewport.pageY),
         includeUserAgentShadowDOM: false,
         // Hit-test like a real click: pointer-events:none layers (GoatCitadel's own overlay, or a page's decoy laid
         // over a button) are passed through, so the element described is the one the click would reach.

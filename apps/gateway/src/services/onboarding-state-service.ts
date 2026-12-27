@@ -104,6 +104,7 @@ export function getOnboardingState(runtime: OnboardingStateHost): OnboardingStat
   const budgetMode = runtime.config.budgets.mode;
   const networkAllowlist = runtime.config.toolPolicy.sandbox.networkAllowlist;
   const activeProvider = llm.providers.find((provider) => provider.providerId === llm.activeProviderId);
+  const signInProblem = activeProvider?.oauthStatus?.problem?.message;
   const authReady = isAuthConfiguredForMode(auth);
   const llmReady = Boolean(
     activeProvider &&
@@ -131,7 +132,7 @@ export function getOnboardingState(runtime: OnboardingStateHost): OnboardingStat
       status: llmReady ? "complete" : "needs_input",
       detail: llmReady
         ? `Provider ${llm.activeProviderId} with model ${llm.activeModel} is ready.`
-        : "Select an active provider/model and configure an API key (or use a local endpoint).",
+        : (signInProblem ?? "Select an active provider/model and configure an API key (or use a local endpoint)."),
     },
     {
       id: "runtime",
@@ -160,6 +161,10 @@ export function getOnboardingState(runtime: OnboardingStateHost): OnboardingStat
     apiKeySource: provider.apiKeySource,
     hasKeychainSecret: provider.hasKeychainSecret,
     apiKeyRef: provider.apiKeyRef,
+    oauthStatus: provider.oauthStatus && {
+      connected: provider.oauthStatus.connected,
+      problem: provider.oauthStatus.problem,
+    },
   }));
   const afterProviderProjection = Date.now();
 
@@ -170,6 +175,7 @@ export function getOnboardingState(runtime: OnboardingStateHost): OnboardingStat
     checklist,
     firstRunChecklist: buildFirstRunChecklist({
       providerReady: llmReady,
+      signInProblem,
       runtimeReady,
       activeProviderLabel: activeProvider?.label ?? llm.activeProviderId,
       activeModel: llm.activeModel,
@@ -178,6 +184,7 @@ export function getOnboardingState(runtime: OnboardingStateHost): OnboardingStat
     setupReadiness: buildSetupReadiness(runtime, {
       auth,
       providerReady: llmReady,
+      signInProblem,
       runtimeReady,
       firstRunComplete: Boolean(runtime.onboardingMarker.completedAt),
       activeProviderLabel: activeProvider?.label ?? llm.activeProviderId,
@@ -256,6 +263,7 @@ function buildSetupReadiness(
   input: {
     auth: AuthRuntimeSettings;
     providerReady: boolean;
+    signInProblem: string | undefined;
     runtimeReady: boolean;
     firstRunComplete: boolean;
     activeProviderLabel: string;
@@ -280,7 +288,8 @@ function buildSetupReadiness(
         : "not ready",
       detail: input.providerReady
         ? "Active provider, model, and credential/local endpoint posture are sufficient for a first send."
-        : "Configure a provider key, OAuth credential, or local endpoint before public readiness claims.",
+        : (input.signInProblem ??
+          "Configure a provider key, OAuth credential, or local endpoint before public readiness claims."),
       proofRefs: [{ kind: "route", label: "Providers", ref: "/settings/providers" }],
     },
     {
@@ -522,6 +531,7 @@ function splitCsvEnv(value: string | undefined): string[] {
 
 function buildFirstRunChecklist(input: {
   providerReady: boolean;
+  signInProblem: string | undefined;
   runtimeReady: boolean;
   localRuntimeReady: boolean;
   activeProviderLabel: string;
@@ -529,7 +539,7 @@ function buildFirstRunChecklist(input: {
 }): OnboardingFirstRunChecklistItem[] {
   const providerDetail = input.providerReady
     ? `${input.activeProviderLabel || "Provider"} is ready with ${input.activeModel || "the selected model"}.`
-    : "Configure a provider key or local OpenAI-compatible runtime before cloud-backed sends.";
+    : (input.signInProblem ?? "Configure a provider key or local OpenAI-compatible runtime before cloud-backed sends.");
   const setupStatus = input.providerReady || input.localRuntimeReady ? "complete" : "needs_input";
   const taskStatus = input.runtimeReady ? "needs_input" : "optional";
   return [
