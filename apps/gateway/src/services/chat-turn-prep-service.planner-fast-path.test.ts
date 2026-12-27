@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ChatSessionPrefsRecord } from "@goatcitadel/contracts";
 import { buildOrchestrationPlan } from "../orchestration/router.js";
 import type { OrchestrationRouterInput, ProviderCapabilityRecord } from "../orchestration/types.js";
+import { FAKE_ANTHROPIC_MODEL, startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
 import {
   generatePreparedExecutionPlanDraft,
   type ChatTurnPrepHost,
@@ -121,6 +122,52 @@ describe("generatePreparedExecutionPlanDraft planner fast path", () => {
     expect(request.providerId).toBe("anthropic");
     expect(request.model).toBe("claude-opus-4-8");
   });
+});
+
+describe("generatePreparedExecutionPlanDraft with Claude on the Anthropic API", () => {
+  const PLAN = JSON.stringify({
+    summary: "Compare the prices first.",
+    steps: [{ objective: "Read each competitor's pricing page." }],
+  });
+
+  it.each([
+    ["in a code fence", `\`\`\`json\n${PLAN}\n\`\`\``],
+    ["after a sentence", `Here is the plan:\n\n${PLAN}`],
+  ])("uses a plan that comes back %s", async (_label, answer) => {
+    const { draft, requests } = await draftWithClaude(answer);
+    expect(draft).toMatchObject({ source: "planner_with_template_fallback", summary: "Compare the prices first." });
+    expect(draft.steps[0]).toMatchObject({ objective: "Read each competitor's pricing page." });
+    expect(requests).toHaveLength(1);
+  });
+
+  it("keeps the template when the answer holds no plan", async () => {
+    const { draft, requests } = await draftWithClaude("I would start with the prices.");
+    expect(draft.source).toBe("workflow_template");
+    expect(requests).toHaveLength(1);
+  });
+
+  async function draftWithClaude(answer: string) {
+    const api = await startFakeAnthropicApi(answer);
+    try {
+      const fixture = buildFixture({
+        content: MULTI_STEP_ASK,
+        prefs: { providerId: "anthropic", model: FAKE_ANTHROPIC_MODEL },
+      });
+      fixture.createChatCompletion.mockImplementation((...args: Parameters<typeof api.llm.chatCompletions>) =>
+        api.llm.chatCompletions(...args),
+      );
+      const draft = await generatePreparedExecutionPlanDraft(
+        fixture.host,
+        fixture.prepared,
+        fixture.routerInput,
+        fixture.templatePlan,
+        false,
+      );
+      return { draft, requests: api.requests };
+    } finally {
+      await api.close();
+    }
+  }
 });
 
 describe("generatePreparedExecutionPlanDraft planner fan-out", () => {

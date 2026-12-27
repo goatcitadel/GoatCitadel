@@ -18,17 +18,24 @@ import { attachRetryAfter } from "./provider-retry-after.js";
 import { streamSsePayloads } from "./provider-sse-frames.js";
 import { extractProviderOwnedOutputCapErrorText, parseProviderOutputCapEvidence } from "./llm-output-cap-recovery.js";
 import {
+  anthropicModelRejectsSamplingControls,
   assertAnthropicThinkingFitsMaxTokens,
   resolveAnthropicEffort,
   resolveAnthropicMaxTokensForVisibleOutput,
+  resolveAnthropicOutputTokenCap,
+  resolveAnthropicRequestEffort,
   resolveAnthropicThinkingMode,
   resolveAnthropicThinkingBudgetTokens,
 } from "./anthropic-reasoning-budget.js";
+import { readPreferredEffort } from "./llm-preferred-effort.js";
+import { withoutPreferredTemperature } from "./llm-preferred-temperature.js";
 
 const MAX_ANTHROPIC_ERROR_BODY_BYTES = 64 * 1024;
 const ANTHROPIC_ERROR_BODY_TIMEOUT_MS = 5000;
 const MAX_ANTHROPIC_SSE_BYTES = 16 * 1024 * 1024;
 const MAX_ANTHROPIC_SSE_EVENTS = 64 * 1024;
+const JSON_OBJECT_INSTRUCTION =
+  "Your answer must be exactly one JSON object, with nothing before or after it and no code fence.";
 
 export const anthropicProviderAdapter: LlmProviderAdapter = {
   apiStyle: "anthropic-messages",
@@ -40,7 +47,8 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
     adapterHost: LlmProviderAdapterHost,
     attribution: ModelUsageAttributionContext = {},
   ): Promise<ChatCompletionResponse> {
-    const payload = buildAnthropicMessagesPayload(request, model);
+    const requestedOutputTokenCap = resolveAnthropicOutputTokenCap(request, model);
+    const payload = buildAnthropicMessagesPayload({ ...request, max_tokens: requestedOutputTokenCap }, model);
     const minimumEffectiveOutputTokenCap = resolveAnthropicMinimumEffectiveOutputTokenCap(payload);
     const target = adapterHost.buildRequestTarget(resolved, "messages", `${resolved.provider.baseUrl}/messages`);
     const timeoutMs = resolveChatCompletionTimeoutMs(request.timeoutMs, 60000);
@@ -56,7 +64,7 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
       timeoutMs,
       signal: request.signal,
       outputCapRecovery: {
-        requestedOutputTokenCap: request.max_tokens,
+        requestedOutputTokenCap,
         minimumEffectiveOutputTokenCap,
         retriesRemaining: 1,
       },
@@ -128,7 +136,8 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
     adapterHost: LlmProviderAdapterHost,
     attribution: ModelUsageAttributionContext = {},
   ): AsyncGenerator<Record<string, unknown>> {
-    const payload = buildAnthropicMessagesPayload(request, model);
+    const requestedOutputTokenCap = resolveAnthropicOutputTokenCap(request, model);
+    const payload = buildAnthropicMessagesPayload({ ...request, max_tokens: requestedOutputTokenCap }, model);
     const minimumEffectiveOutputTokenCap = resolveAnthropicMinimumEffectiveOutputTokenCap(payload);
     payload.stream = true;
 
@@ -146,7 +155,7 @@ export const anthropicProviderAdapter: LlmProviderAdapter = {
       timeoutMs,
       signal: request.signal,
       outputCapRecovery: {
-        requestedOutputTokenCap: request.max_tokens,
+        requestedOutputTokenCap,
         minimumEffectiveOutputTokenCap,
         retriesRemaining: 1,
       },
@@ -513,27 +522,6 @@ function resolveChatCompletionTimeoutMs(value: number | undefined, fallbackMs: n
   return Math.max(1, Math.floor(value));
 }
 
-/**
- * Newer Anthropic models (Opus 4.7+, Sonnet 5, Fable 5, Mythos 5) reject sampling controls
- * (temperature/top_p/top_k) with a 400 — they use always-on adaptive sampling.
- * Detect them so the adapter omits those parameters instead of forwarding values
- * that would fail the request. Older models without enabled thinking still
- * accept sampling controls; enabled thinking applies the stricter request-level
- * compatibility rule below.
- */
-export function anthropicModelRejectsSamplingControls(model: string): boolean {
-  const normalized = model.trim().toLowerCase();
-  if (!normalized) return false;
-  if (normalized.includes("fable") || normalized.includes("mythos")) return true;
-  if (/claude-sonnet-5(?:$|[.-])/u.test(normalized)) return true;
-  const opusMinor = normalized.match(/claude-opus-4-(\d+)/);
-  if (opusMinor) {
-    const minor = Number.parseInt(opusMinor[1] ?? "", 10);
-    if (Number.isFinite(minor) && minor >= 7) return true;
-  }
-  return false;
-}
-
 export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, model: string): Record<string, unknown> {
   const anthropicTools = mapAnthropicTools(request.tools);
   // Thinking is bound to the tool list it was written under. A closing pass that sends no tools must leave it out.
@@ -547,14 +535,12 @@ export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, mo
   // is enforced upstream where the base prompt is assembled, not here.
   const { system, messages } = applyAnthropicCacheBreakpoints(built.system, built.messages, anthropicTools ?? []);
   const thinkingMode = resolveAnthropicThinkingMode(model);
-  const reasoningEffort =
-    request.reasoning?.effort ??
-    (thinkingMode === "adaptive_default_disable_supported" || thinkingMode === "adaptive_always_on"
-      ? "high"
-      : undefined);
+  const reasoningEffort = resolveAnthropicRequestEffort(request.reasoning?.effort, model, readPreferredEffort(request));
   const thinkingEnabled = Boolean(reasoningEffort && reasoningEffort !== "none");
   const anthropicEffort = reasoningEffort ? resolveAnthropicEffort({ effort: reasoningEffort, model }) : undefined;
-  assertAnthropicSamplingCompatibility({ request, model, thinkingEnabled });
+  const refusesTemperature = thinkingEnabled || anthropicModelRejectsSamplingControls(model);
+  const sampling = refusesTemperature ? withoutPreferredTemperature(request) : request;
+  assertAnthropicSamplingCompatibility({ request: sampling, model, thinkingEnabled });
   // Adaptive Messages requests omit budget_tokens on the wire, but Anthropic's
   // max_tokens remains a shared cap for hidden thinking and visible output.
   // Keep the same governed local allowance for every enabled mode so direct
@@ -576,11 +562,14 @@ export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, mo
     model,
     messages,
   };
-  if (system !== undefined) {
+  if (request.response_format?.type === "json_object") {
+    // Without a schema the Messages API has no JSON format. Last and unmarked, so the cached prefix stays as it is.
+    payload.system = [...toSystemBlocks(system ?? ""), { type: "text", text: JSON_OBJECT_INSTRUCTION }];
+  } else if (system !== undefined) {
     payload.system = system;
   }
   if (!anthropicModelRejectsSamplingControls(model)) {
-    if (request.temperature !== undefined) payload.temperature = request.temperature;
+    if (sampling.temperature !== undefined) payload.temperature = sampling.temperature;
     if (request.top_p !== undefined) payload.top_p = request.top_p;
   }
   payload.max_tokens = maxTokens;
@@ -588,8 +577,10 @@ export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, mo
   if (anthropicTools !== undefined) payload.tools = anthropicTools;
   const anthropicToolChoice = mapAnthropicToolChoice(request.tool_choice);
   if (anthropicToolChoice !== undefined) {
+    // Claude Sonnet 5.5 refuses a forced tool even with its thinking off.
+    const refusesForcedTool = thinkingEnabled || thinkingMode === "adaptive_default_between_tools";
     payload.tool_choice =
-      thinkingEnabled && isAnthropicForcedToolChoice(anthropicToolChoice) ? { type: "auto" } : anthropicToolChoice;
+      refusesForcedTool && isAnthropicForcedToolChoice(anthropicToolChoice) ? { type: "auto" } : anthropicToolChoice;
   }
   if (request.parallel_tool_calls === false && anthropicToolChoice?.type !== "none") {
     const currentToolChoice = payload.tool_choice as Record<string, unknown> | undefined;
@@ -607,7 +598,8 @@ export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, mo
   }
   const format = mapAnthropicResponseFormat(request.response_format);
   if (format) payload.output_config = { format };
-  if (request.metadata !== undefined) payload.metadata = request.metadata;
+  // The only metadata the Messages API takes; GoatCitadel's own labels would be refused as unknown fields.
+  if (typeof request.metadata?.user_id === "string") payload.metadata = { user_id: request.metadata.user_id };
   if (anthropicEffort) {
     if (thinkingMode !== "manual") {
       payload.output_config = {
@@ -625,6 +617,8 @@ export function buildAnthropicMessagesPayload(request: ChatCompletionRequest, mo
     }
   } else if (reasoningEffort === "none" && thinkingMode === "adaptive_default_disable_supported") {
     payload.thinking = { type: "disabled" };
+  } else if (reasoningEffort === "none" && thinkingMode === "adaptive_default_between_tools") {
+    payload.thinking = { type: "between_tools" };
   }
   return payload;
 }
@@ -725,7 +719,7 @@ function mapAnthropicToolChoice(toolChoice: ChatCompletionRequest["tool_choice"]
 function mapAnthropicResponseFormat(
   format: ChatCompletionRequest["response_format"],
 ): Record<string, unknown> | undefined {
-  if (format === undefined || format.type === "text") return undefined;
+  if (format === undefined || format.type === "text" || format.type === "json_object") return undefined;
   if (format.type === "json_schema") {
     const schema = isRecord(format.json_schema) ? format.json_schema.schema : format.schema;
     if (isRecord(schema)) return { type: "json_schema", schema };

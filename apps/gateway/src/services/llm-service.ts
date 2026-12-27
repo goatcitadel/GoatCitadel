@@ -98,6 +98,8 @@ import {
   type GoogleCloudCredentialSource,
   type GoogleCloudCredentialType,
 } from "./google-cloud-auth-service.js";
+import { withSentAnthropicEffort } from "./anthropic-reasoning-budget.js";
+import { withoutTemperatureProviderRefuses } from "./llm-preferred-temperature.js";
 import { resolveLlmReasoningProfile, resolveReasoningCapability } from "./llm-reasoning-profile.js";
 import { anthropicProviderAdapter } from "./llm-provider-anthropic.js";
 import { bedrockProviderAdapter } from "./llm-provider-bedrock.js";
@@ -1399,12 +1401,16 @@ export class LlmService {
     model: string,
     attribution: ModelUsageAttributionContext,
   ): ReturnType<typeof resolveLlmReasoningProfile> {
-    return resolveLlmReasoningProfile({
+    const profile = resolveLlmReasoningProfile({
       request,
       providerId: provider.providerId,
       ...this.dispatchReasoningSources(provider, model),
       attribution,
     });
+    if (resolveProviderExecutionApiStyle(provider, model) === "anthropic-messages") {
+      return withSentAnthropicEffort(profile, model);
+    }
+    return { ...profile, request: withoutTemperatureProviderRefuses(profile.request, provider.providerId, model) };
   }
 
   /** The efforts dispatch would honor for this exact model, resolved in dispatch's own order. */
@@ -6408,7 +6414,7 @@ function modelRequiresReasoningContentForToolCalls(model: string): boolean {
 
 // Matches claude-sonnet-4, claude-opus-4-8, claude-sonnet-5-5, claude-fable-5-1 and later families.
 function isClaudeFourthGenerationOrLater(model: string): boolean {
-  const match = /claude-(?:sonnet|opus|haiku|fable)-(\d+)/.exec(model);
+  const match = /claude-(?:sonnet|opus|haiku|fable|mythos)-(\d+)/.exec(model);
   return Boolean(match && Number(match[1]) >= 4);
 }
 
