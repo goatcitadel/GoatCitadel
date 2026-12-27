@@ -489,6 +489,17 @@ describe("when costs are listed", () => {
     expect(chatListingFindings([run("Finde sie", { outcome: "stopped", research: research([lamp]) })], "Ja")).toEqual([
       saved,
     ]);
+    // An errand that the person finished early: the prices it saved count without a seller, and an answer that it gave
+    // the section itself counts without a price.
+    const early = "Finished at your request.\n\nStore A asks about $20 (not confirmed).\n\nListing costs\n\nNone.";
+    expect(
+      chatListingFindings([run(shopping, { outcome: "stopped", research: research([displayed]) })], "")?.map(
+        (row) => row.price,
+      ),
+    ).toEqual([24.99]);
+    expect(
+      chatListingFindings([run(shopping, { outcome: "stopped", summary: early, research: research([]) })], ""),
+    ).toEqual([]);
     // A later errand's look at the same listing replaces the earlier one.
     const again = { ...lamp, price: 21 };
     expect(
@@ -509,6 +520,8 @@ describe("when costs are listed", () => {
       [run(shopping, { outcome: "done" })],
       [run(shopping, { outcome: "done", research: { version: 2, findings: [lamp] } })],
       [run(shopping, { outcome: "failed", research: research([]) })],
+      [run(shopping, { outcome: "stopped", summary: "The errand was stopped.", research: research([]) })],
+      [run("Read about it", { outcome: "stopped", research: research([displayed]) })],
       [run(shopping, { outcome: "done", research: research([lamp]) }, "approval_required")],
       // Another tool may return anything, even something shaped like an errand's findings.
       [{ ...run(shopping, { outcome: "done", research: research([lamp]) }), toolName: "mcp.invoke" }],

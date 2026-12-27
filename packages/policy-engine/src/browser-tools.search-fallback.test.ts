@@ -29,7 +29,7 @@ const games = { href: "https://portal.example/games", title: "Free games", snipp
 const asHit = ({ href, ...hit }: typeof lamp) => ({ ...hit, url: href });
 
 type Hit = typeof lamp;
-const engineOf = (url: string) => (url.includes("bing.com") ? "bing" : "duckduckgo");
+const engineOf = (url: string) => (new URL(url).hostname === "www.bing.com" ? "bing" : "duckduckgo");
 const visits: string[] = [];
 
 /** The results page of each built-in engine, as the browser would read it. */
