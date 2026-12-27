@@ -91,6 +91,18 @@ test(
       assert.ok(edited);
       assert.deepEqual(await b.cronReviews.addOrRefresh(item("delayed", 0, { diff: open.diff })), edited);
 
+      await a.db.exec(`
+        INSERT INTO cron_runs (run_id, job_id, admission_key, execution_generation, trigger_kind, job_revision,
+          action, action_snapshot_json, scheduled_for, status, phase, created_at, updated_at, settled_at)
+        VALUES ('run-late-retry', 'schedule-late', 'retry', 1, 'force_run', 1, 'run_prompt', '{}',
+          '${at(1)}', 'failed', 'settlement', '${at(1)}', '${at(8)}', '${at(2)}')
+      `);
+      const retry = await a.cronReviews.add(item("late-retry", 8, { jobId: "schedule-late" }));
+      const next = item("next", 3, { jobId: "schedule-late" });
+      assert.equal(await b.cronReviews.knowsEnd({ jobId: next.jobId, runId: next.runId, settledAt: at(3) }), false);
+      assert.equal((await b.cronReviews.addOrRefresh(next)).runId, next.runId);
+      assert.equal((await a.cronReviews.addOrRefresh(retry)).runId, next.runId);
+
       const claim = (worker: typeof a, runId: string) =>
         worker.cronReviews.replace(edited, { ...edited, status: "retrying", runId, updatedAt: at(4) });
       const claims = await Promise.all([claim(a, "run-first"), claim(b, "run-second")]);

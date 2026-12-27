@@ -146,11 +146,9 @@ export class CronReviewQueue {
     await this.save({ ...entry, runId: job?.activeRunId ?? entry.runId });
   }
 
-  private async save(
-    { jobId, runId, status, severity, summary, diff }: CronReviewEntry,
-    recordedAt = new Date().toISOString(),
-  ): Promise<void> {
+  private async save({ jobId, runId, status, severity, summary, diff }: CronReviewEntry): Promise<void> {
     const { cronReviews } = this.deps.storage;
+    const now = new Date().toISOString();
     const finding = { severity, summary, diff };
     const retried = (await cronReviews.listUnsettled()).find(
       (item) => item.jobId === jobId && item.status === "retrying" && item.runId === runId,
@@ -159,20 +157,12 @@ export class CronReviewQueue {
       // The run goes on and may still fail, so only its saved end settles the item.
       if (status !== "open") return;
       const lastRetry = { ...(await this.retryOf(retried)), outcome: "flagged" as const };
-      await cronReviews.replace(retried, { ...retried, ...finding, lastRetry, updatedAt: recordedAt });
+      await cronReviews.replace(retried, { ...retried, ...finding, lastRetry, updatedAt: now });
       return;
     }
-    const item = {
-      itemId: randomUUID(),
-      jobId,
-      runId,
-      status,
-      ...finding,
-      createdAt: recordedAt,
-      updatedAt: recordedAt,
-    };
+    const item = { itemId: randomUUID(), jobId, runId, status, ...finding, createdAt: now, updatedAt: now };
     if (status === "resolved") {
-      await cronReviews.add({ ...item, resolvedAt: recordedAt });
+      await cronReviews.add({ ...item, resolvedAt: now });
       return;
     }
     // A schedule that keeps failing is one thing to look at, not one per run.
@@ -199,15 +189,11 @@ export class CronReviewQueue {
         (item.runId === runId && (!finding || item.diff?.type === finding.diff?.type)),
     );
     if (listed) return;
-    const recordedAt = run.settledAt ?? run.updatedAt;
-    if (finding) return await this.save({ jobId, runId, status: "open", ...finding }, recordedAt);
+    if (finding) return await this.save({ jobId, runId, status: "open", ...finding });
     if (run.status !== "completed") return;
     if (REPORTS_ITSELF.has(run.action) && run.outcome?.result !== "skipped") return;
     const type = summary.trigger === "force_run" ? "manual_run" : summary.trigger;
-    await this.save(
-      { jobId, runId, severity: "low", status: "resolved", summary, diff: { type, changed: false } },
-      recordedAt,
-    );
+    await this.save({ jobId, runId, severity: "low", status: "resolved", summary, diff: { type, changed: false } });
   }
 
   /** Follows up what the queue missed, because GoatCitadel stopped just then or storage had trouble. */

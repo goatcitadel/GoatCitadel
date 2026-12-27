@@ -35,6 +35,7 @@ export class CronReviewRepository {
   private readonly listStmt;
   private readonly listUnsettledStmt;
   private readonly knowsEndStmt;
+  private readonly runTimeStmt;
   private readonly insertStmt;
   private readonly replaceStmt;
   private readonly insertDiffStmt;
@@ -55,10 +56,15 @@ export class CronReviewRepository {
       ORDER BY updated_at DESC, item_id
     `);
     this.knowsEndStmt = db.prepare(`
-      SELECT 1 AS known FROM cron_review_items
-      WHERE job_id = @jobId
-        AND (updated_at >= @settledAt OR (run_id = @runId AND status NOT IN ('open', 'retrying')))
+      SELECT 1 AS known FROM cron_review_items AS item
+      LEFT JOIN cron_runs AS run ON run.run_id = item.run_id AND run.job_id = item.job_id
+      WHERE item.job_id = @jobId
+        AND (COALESCE(run.settled_at, run.updated_at, item.updated_at) >= @settledAt
+          OR (item.run_id = @runId AND item.status NOT IN ('open', 'retrying')))
       LIMIT 1
+    `);
+    this.runTimeStmt = db.prepare(`
+      SELECT COALESCE(settled_at, updated_at) AS recorded_at FROM cron_runs WHERE run_id = @runId AND job_id = @jobId
     `);
     this.insertStmt = db.prepare(`
       INSERT INTO cron_review_items (
@@ -128,14 +134,20 @@ export class CronReviewRepository {
       const same = this.listUnsettled().find(
         ({ status, jobId, diff }) => status === "open" && jobId === item.jobId && diff?.type === item.diff?.type,
       );
-      if (same && Date.parse(item.updatedAt) < Date.parse(same.updatedAt)) return same;
+      if (same && this.runTime(item) < this.runTime(same)) return same;
       const { runId, severity, summary, diff, updatedAt } = item;
       const refreshed = same && this.replace(same, { ...same, runId, severity, summary, diff, updatedAt });
       return refreshed ?? this.add(item);
     });
   }
 
-  /** Whether the queue has dealt with a run's end: its schedule's items changed since, or a person settled its item. */
+  /** Review edits can change updatedAt independently of the run that the item represents. */
+  private runTime({ runId, jobId, updatedAt }: CronReviewItem): number {
+    const run = this.runTimeStmt.get<{ recorded_at: string }>({ runId, jobId });
+    return Date.parse(run?.recorded_at ?? updatedAt);
+  }
+
+  /** Whether the queue already represents this run or a later outcome for its schedule. */
   public knowsEnd(run: { jobId: string; runId: string; settledAt: string }): boolean {
     const { jobId, runId, settledAt } = run;
     return this.knowsEndStmt.get({ jobId, runId, settledAt }) !== undefined;

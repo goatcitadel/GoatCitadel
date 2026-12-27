@@ -144,6 +144,25 @@ describe("CronReviewRepository", () => {
     }
   });
 
+  it("orders a late retry receipt by the run's settlement instead of the review edit time", () => {
+    const { db, reviews } = createRepo();
+    try {
+      db.exec(`
+        INSERT INTO cron_runs (run_id, job_id, admission_key, execution_generation, trigger_kind, job_revision,
+          action, action_snapshot_json, scheduled_for, status, phase, created_at, updated_at, settled_at)
+        VALUES ('run-retry', 'nightly-digest', 'retry', 1, 'force_run', 1, 'run_prompt', '{}',
+          '${at(1)}', 'failed', 'settlement', '${at(1)}', '${at(8)}', '${at(2)}')
+      `);
+      const retry = reviews.add(item("retry", 8, { diff: { type: "run_failed" } }));
+      const next = item("next", 3, { diff: { type: "run_failed" } });
+      assert.equal(reviews.knowsEnd({ jobId: next.jobId, runId: next.runId, settledAt: at(3) }), false);
+      assert.equal(reviews.addOrRefresh(next).runId, next.runId);
+      assert.equal(reviews.addOrRefresh(retry).runId, next.runId);
+    } finally {
+      db.close();
+    }
+  });
+
   it("changes an item only while it is still as the caller read it, so one of two retries wins", () => {
     const { db, reviews } = createRepo();
     try {
