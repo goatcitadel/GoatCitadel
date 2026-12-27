@@ -10,7 +10,7 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 
 const WRITE_ATTEMPTS = 20;
 
-export interface SavedSkillTestResult extends Omit<SkillTestResult, "changedSince"> {
+export interface SavedSkillTestResult extends Omit<SkillTestResult, "changedSince" | "skillUnchecked"> {
   /** What was tested, so that a later change shows. */
   tested: { request: string; mustMention: string[]; treeSha256?: string };
 }

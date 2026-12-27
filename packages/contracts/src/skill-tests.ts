@@ -43,6 +43,8 @@ export interface SkillTestResult {
   costUsd?: number;
   /** What was changed after this result: it describes the older version. */
   changedSince?: Array<"test" | "skill">;
+  /** The skill's files can't be compared with the ones that were tested, so a change wouldn't show. */
+  skillUnchecked?: true;
 }
 
 /** `interrupted`: GoatCitadel stopped before every test had run. */

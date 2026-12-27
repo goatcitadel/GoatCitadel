@@ -147,6 +147,13 @@ export async function createSkillShelf() {
     });
   };
 
+  /** The list has the skill, but no longer says which files it has. */
+  const loseFiles = (name: string) => {
+    const skill = shelf.get(`bundled:${name}`)!;
+    const lifecycle = { ...skill.item.lifecycle!, provenance: { source: "bundled" as const } };
+    shelf.set(skill.item.skillId, { ...skill, item: { ...skill.item, lifecycle } });
+  };
+
   const setCallable = (name: string, usable: boolean, skillState: SkillListItem["state"]) => {
     const skill = shelf.get(`bundled:${name}`)!;
     shelf.set(skill.item.skillId, {
@@ -163,6 +170,7 @@ export async function createSkillShelf() {
   return {
     state,
     write,
+    loseFiles,
     switchOff: (name: string) => setCallable(name, false, "disabled"),
     switchOn: (name: string) => setCallable(name, true, "enabled"),
     pause: (name: string) => setCallable(name, true, "sleep"),

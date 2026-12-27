@@ -53,7 +53,9 @@ function holdSave(refused?: Error) {
 
 it("says what tests do, and offers a first one instead of a run", async () => {
   await page.open();
-  expect(page.text()).toContain("Tests run without GoatCitadel's tools, so nothing is opened, changed or sent.");
+  expect(page.text()).toContain(
+    "Tests run without GoatCitadel's tools. A model with a web search of its own may still search.",
+  );
   expect(page.text()).toContain("A model with a web search of its own may still search.");
   expect(page.names()).toEqual(["Add a test", "Suggest tests"]);
 });
