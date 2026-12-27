@@ -171,6 +171,27 @@ describe("voice routes", () => {
     });
   });
 
+  it("hands on the workspace of a voice chat that has no session yet, and the reason for a refusal", async () => {
+    const createRealtimeVoiceClientSecret = vi.fn(async () => {
+      throw new OpenAIRealtimeVoiceError("A Citadel Ward denies chat with OpenAI, so live voice can't start.", 400);
+    });
+    app = Fastify();
+    app.decorate("services", {
+      voice: { createRealtimeVoiceClientSecret },
+    } as never);
+    await app.register(voiceRoutes);
+
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/v1/voice/realtime/client-secret",
+      payload: { surface: "chat", workspaceId: "workspace-1" },
+    });
+
+    expect(createRealtimeVoiceClientSecret).toHaveBeenCalledWith({ surface: "chat", workspaceId: "workspace-1" });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toEqual({ error: "A Citadel Ward denies chat with OpenAI, so live voice can't start." });
+  });
+
   it("validates Realtime voice client-secret requests and maps missing API keys", async () => {
     const createRealtimeVoiceClientSecret = vi.fn(async () => {
       throw new OpenAIRealtimeVoiceError("OpenAI Realtime voice requires OPENAI_API_KEY.", 400);

@@ -21,7 +21,7 @@ Voice in 1.0 is speech to text with the managed whisper.cpp runtime, spoken repl
 3. Ask Talk for something that needs an approval. Talk says the request needs your approval in Chat and pauses until you decide.
 4. Switch conversations while Talk is on. Talk stops.
 5. Chat › Speak replies: a typed message's reply is read aloud. Turn it off and confirm the next reply is silent.
-6. Chat › Live voice (needs `OPENAI_API_KEY` on the Gateway): ask something beyond small talk. A Chat turn appears with your request and the answer is spoken. Ask for something that needs an approval and confirm live voice reports the wait and, after you decide, the outcome. Stop live voice and confirm nothing more is spoken.
+6. Chat › Live voice (needs `OPENAI_API_KEY` on the Gateway): ask something beyond small talk. A Chat turn appears with your request and the answer is spoken. Ask for something that needs an approval and confirm live voice reports the wait and, after you decide, the outcome. Stop live voice and confirm nothing more is spoken. Then add the Citadel rule **Keep chats on this computer** and start live voice again: Chat says that a Citadel Ward requires chats to stay on a local model, and the microphone doesn't open.
 7. Messaging: send a voice note to a connected channel that supports audio. The reply comes back as audio in the chosen voice as well as text when the connection's spoken-reply setting allows it.
 8. Settings › Advanced › Features: turn Hands-free talk off. Talk falls back to a push-to-talk status only and opens no microphone.
 

@@ -153,10 +153,9 @@ export const ROUTE_RELEASE_SCOPE: readonly RouteReleaseScope[] = [
     area: "library",
     section: "citadel",
     status: "ship",
-    releaseAction:
-      "Stage a Citadel with the Mason and review the drafted Blueprint before connecting accounts or opening Gates.",
+    releaseAction: "Answer the Mason's questions, review the drafted Blueprint, then stage the Citadel.",
     verification: "verify:surface:regression",
-    note: "The Mason and Citadel staging are release-bearing for drafting and review; staging never activates connections or opens Gates on its own.",
+    note: "The Mason and Citadel staging are release-bearing for drafting and review; staging connects nothing and restricts nothing by itself.",
   },
   {
     area: "library",

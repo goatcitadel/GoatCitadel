@@ -1438,7 +1438,7 @@ Result:
 
 Steps:
 
-1. Open `/library/citadel` and review the Mason setup and Blueprint before activation.
+1. Open `/library/citadel` and review the Mason setup and Blueprint before staging. Answer "Prefer local AI for sensitive work", stage it, and add the rule the page offers.
 2. Open `/library/citadel-overview`; inspect Charter, Chambers, Gatehouse, and default Citadels.
 3. Open `/library/citadel-wards` and test a harmless action against a Ward.
 4. Inspect `/library/citadel-council`, `/library/citadel-blueprint`, and `/library/citadel-vault`.
@@ -1447,8 +1447,9 @@ Steps:
 Expected:
 
 - The active Citadel and revision-bound state remain consistent across routes and refresh.
-- Setup and activation do not claim accounts or Gates are connected without evidence.
-- Only Wards are described as restricting anything. Charter settings, Chambers, Council seats, Passages, Members and Integration grants read as saved records.
+- Setup and staging do not claim that accounts are connected.
+- A Citadel whose model policy says local models only says whether a rule enforces it. After the rule is added, a chat there uses a local model or stops with a message, and live voice is refused before the microphone opens.
+- Wards and the Citadel's selection of skills and MCP servers are described as restricting what can run. Charter settings, Chambers, Council seats, Passages, Members and Integration grants read as saved records.
 - Blocked, empty, stale, and permission states give an actionable explanation.
 
 Result:

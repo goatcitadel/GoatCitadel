@@ -70,6 +70,25 @@ describe("chat-route-local-ward", () => {
     ).toBeUndefined();
   });
 
+  it("selectRouteLocalProvider prefers a local model that its server has listed", () => {
+    const providers = [
+      provider("llamacpp", "http://localhost:8080", "qwen"),
+      provider("ollama", "http://127.0.0.1:11434", "llama3.2"),
+    ];
+    for (const listed of ["available", "stale_available"] as const) {
+      expect(
+        selectRouteLocalProvider({
+          providers,
+          getModelAvailability: (providerId) => (providerId === "ollama" ? listed : "unverified"),
+        }),
+      ).toMatchObject({ provider: { providerId: "ollama" }, model: "llama3.2" });
+    }
+    expect(selectRouteLocalProvider({ providers, getModelAvailability: () => "unverified" })).toMatchObject({
+      provider: { providerId: "llamacpp" },
+      model: "qwen",
+    });
+  });
+
   it("assertChatRouteWardAdmitsTurn throws only for blocking ward codes", () => {
     expect(() => assertChatRouteWardAdmitsTurn({ wardReasonCode: "citadel_ward_route_local" })).not.toThrow();
     expect(() => assertChatRouteWardAdmitsTurn({})).not.toThrow();

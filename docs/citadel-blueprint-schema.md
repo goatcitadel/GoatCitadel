@@ -45,6 +45,10 @@ This document describes the **v1** schema as implemented in
 | `charter.modelPolicyDefault` (`CitadelModelPolicy`) | `local_only`, `hybrid_guarded`, `approved_cloud`, `hosted_team` |
 | `chambers[].sensitivity` (`ChamberSensitivity`) | `public`, `internal`, `private`, `sensitive`, `restricted`, `secret` |
 
+`riskPosture`, `modelPolicyDefault`, `sensitivity` and `sealed` describe a Citadel. Nothing reads them to
+decide what may run, so `local_only` alone doesn't keep Chat on local models; a Ward does (see
+[Citadel access rules](CITADEL_ACCESS_REVISIONS.md)).
+
 ## Validation rules (`validateCitadelBlueprint`)
 
 A Blueprint is rejected (`{ ok: false, errors: [...] }`) when:
@@ -69,7 +73,7 @@ POST /api/v1/citadels/:citadelId/from-blueprint  → validates, then upserts the
 
 Import **validates before applying**: an invalid or secret-bearing Blueprint is
 rejected with `400` and no changes are made. Nothing is connected or activated by
-import — integrations and high-risk Gates are always opened separately by the human.
+import. You connect accounts and add rules (Wards) yourself afterwards.
 
 ## Export
 

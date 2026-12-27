@@ -49,6 +49,7 @@ import {
   normalizeRealtimeModel,
   normalizeRealtimeVoice,
 } from "./openai-realtime-voice-service.js";
+import { readLiveVoiceWardRefusal, type RouteLocalWardDependencies } from "./chat-route-local-ward.js";
 import { buildVoiceControlStartFailure } from "./voice-control-guard.js";
 import { VoiceTalkStopRefusedError } from "./media-voice-talk-errors.js";
 import { trackBackgroundTask } from "./background-scheduler.js";
@@ -122,7 +123,7 @@ interface DevDiagnosticInput {
 
 export interface MediaVoiceDeps {
   readonly gatewaySql: AsyncGatewaySqlRepository;
-  readonly storage: Pick<AsyncStorage, "systemSettings" | "chatAttachments">;
+  readonly storage: Pick<AsyncStorage, "systemSettings" | "chatAttachments"> & RouteLocalWardDependencies["storage"];
   readonly backgroundTasks: Set<Promise<unknown>>;
   readonly runBackgroundWork?: <T>(label: string, work: (signal: AbortSignal) => Promise<T>) => Promise<T | undefined>;
   readonly isClosing: () => boolean;
@@ -1118,6 +1119,9 @@ export class MediaVoiceService {
       await systemSettings.set(VOICE_REALTIME_STATUS_SETTING_KEY, status);
       throw new OpenAIRealtimeVoiceError(OPENAI_REALTIME_MISSING_KEY_MESSAGE, 400);
     }
+    const wardRefusal = await readLiveVoiceWardRefusal(this.deps.storage, input);
+    // Not a 403: Chat replaces the words of a 403 with its own sentence about permissions.
+    if (wardRefusal) throw new OpenAIRealtimeVoiceError(wardRefusal, 400);
     const spendingStop = await this.deps.readDailySpendingStop?.();
     if (spendingStop) throw new OpenAIRealtimeVoiceError(spendingStop, 429);
 

@@ -17,6 +17,9 @@ export function MasonAnswerFields({
   return (
     <fieldset disabled={disabled} className="space-y-3">
       <legend className="text-sm font-medium text-fg">Structured answers</legend>
+      <p className="text-sm text-fg-secondary">
+        These answers describe the Citadel. They don&apos;t restrict anything by themselves; rules (Wards) do.
+      </p>
       <label htmlFor={`${id}-kind`} className="block text-sm text-fg-secondary">
         Kind
         <select
@@ -73,7 +76,9 @@ export function MasonAnswerFields({
           value={value.riskPosture ?? ""}
           onChange={(event) => onChange("riskPosture", event.target.value as MasonAnswers["riskPosture"])}
         >
-          <option value="" disabled>Use the chosen kind's default</option>
+          <option value="" disabled>
+            Use the chosen kind's default
+          </option>
           {MASON_POSTURES.map((posture) => (
             <option key={posture} value={posture}>
               {posture.replaceAll("_", " ")}
