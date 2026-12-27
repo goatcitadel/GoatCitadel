@@ -11,6 +11,7 @@ import { ChatTranscript } from "./ChatTranscript";
 
 vi.mock("./ChatLearnedFactNotice", () => ({ ChatLearnedFactNotices: () => null }));
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
+vi.mock("./ChatWorkOverlaps", () => ({ ChatWorkOverlaps: () => null }));
 vi.mock("./NativeMessageRenderer", () => ({
   NativeMessageRenderer: ({ content }: { content: string }) => <span>{content}</span>,
 }));
