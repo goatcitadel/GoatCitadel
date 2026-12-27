@@ -6,6 +6,7 @@ import {
   askedCheckIn,
   askedChecks,
   asksForChange,
+  asksToTakeAway,
   finishedWorkTask,
   onlyRulesOut,
   originIn,
@@ -278,6 +279,22 @@ describe("whether a listed thing comes from the request", () => {
     expect(sharedWords(answer, `${answer} I also added a line to the changelog.`)).toBe(1);
     expect(sharedWords(answer, "I also added a line to the changelog.")).toBeLessThan(0.5);
     expect(sharedWords("", answer)).toBe(0);
+  });
+});
+
+describe("whether the request itself wants a file gone", () => {
+  it.each([
+    ["Write it to draft.md, then rename to final.md.", "draft.md", true],
+    ["Write it to draft.md, then rename it to final.md.", "draft.md", true],
+    ["Export the prices to prices.csv, make report.pdf from it and delete the csv afterwards.", "prices.csv", true],
+    ["Save notes to notes.txt, create report.pdf, then delete the temporary file.", "notes.txt", true],
+    ["Write draft.md, then remove the draft", "draft.md", true],
+    ["Write a.md and b.md, then move both to docs.", "a.md", true],
+    ["Save it to summary.md. Remove the dead code.", "summary.md", false],
+    ["Save it to summary.md. Don't delete the file.", "summary.md", false],
+    ["Save it to summary.md.", "summary.md", false],
+  ])("%s", (request, name, wanted) => {
+    expect(asksToTakeAway(request, name)).toBe(wanted);
   });
 });
 

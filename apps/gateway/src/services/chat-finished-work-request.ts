@@ -328,13 +328,21 @@ export function requestedFiles(request: string): string[] {
   return [...new Set([...written, ...named])];
 }
 
-const TAKES_AWAY = /\b(?:move|rename|delete|remove|archive)((?:\s+(?!(?:and|then)\b)[^\s,;]+){1,4})/giu;
-const MEANS_THE_FILE = /^\s+(?:it|them)\b|\b(?:the|this|that|these|those) files?\b/iu;
+const TAKES_AWAY = /\b(?:move|rename|delete|remove|archive)((?:\s+(?!(?:and|then)\b)[^\s,;]+){1,6})/giu;
+const MEANS_THE_FILE = /^\s+(?:it|them|both|this|that|to|as)\b|\bfiles?\b/iu;
 
 /** "Write it to draft.md, then rename the file": the request itself wants this file gone in the end. */
 export function asksToTakeAway(request: string, name: string): boolean {
+  // "the draft" is draft.md, and "the csv" is prices.csv.
+  const shortNames = name.toLowerCase().split(".");
   return [...request.replace(RULED_OUT, "").matchAll(TAKES_AWAY)].some(
-    ([, object = ""]) => MEANS_THE_FILE.test(object) || object.toLowerCase().includes(name.toLowerCase()),
+    ([, object = ""]) =>
+      MEANS_THE_FILE.test(object) ||
+      object.toLowerCase().includes(name.toLowerCase()) ||
+      object
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}_-]+/u)
+        .some((word) => shortNames.includes(word)),
   );
 }
 

@@ -608,6 +608,35 @@ describe("what the server finds without the model", () => {
     ]) {
       expect(after(stays).state).toBe("shown");
     }
+    const steps = (...runs: ChatToolRunRecord[]) =>
+      judge([page("a"), ...runs], asked, request, "research").things[0]!.state;
+    // Only the first draft of it was cleaned up.
+    expect(
+      steps(
+        edit("b", "tmp/summary.md"),
+        command("c", "cp tmp/summary.md docs/summary.md"),
+        command("d", "rm tmp/summary.md"),
+      ),
+    ).toBe("shown");
+    expect(
+      steps(edit("b", "tmp/summary.md"), command("c", "cp tmp/summary.md docs/"), command("d", "rm tmp/summary.md")),
+    ).toBe("shown");
+    expect(
+      steps(
+        edit("b", "tmp/summary.md"),
+        run("c", "fs.copy", { from: "tmp/summary.md", to: "docs" }),
+        run("d", "fs.delete", { path: "tmp/summary.md" }),
+      ),
+    ).toBe("shown");
+    expect(steps(edit("b", "docs/summary.md"), command("c", "rm old/summary.md"))).toBe("shown");
+    // The same place, written in another way.
+    expect(steps(edit("b", "./docs/summary.md"), command("c", 'cmd /c del "C:\\shop\\docs\\summary.md"'))).toBe(
+      "unconfirmed",
+    );
+    // What ran after it may have made the file again.
+    expect(
+      steps(edit("b", "docs/summary.md"), command("c", "rm docs/summary.md"), command("d", "python make_report.py")),
+    ).toBe("shown");
     // The request itself wants it gone in the end.
     expect(after(move("docs/archive.md"), `${request} Then rename it to archive.md.`).state).toBe("shown");
     expect(after(move("docs/archive.md"), `${request} Then move the file to archive.md.`).state).toBe("shown");

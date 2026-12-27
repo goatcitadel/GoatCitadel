@@ -106,6 +106,10 @@ const FILE_CHANGING: ReadonlySet<string> = new Set([
 ]);
 const DELETES: ReadonlySet<string> = new Set([...words("rm del erase unlink remove-item"), "git rm"]);
 const MOVES: ReadonlySet<string> = new Set([...words("mv move ren rename move-item rename-item"), "git mv"]);
+/** With any other option, such as `--cached` or `-WhatIf`, the file may stay where it is. */
+const TAKES_AWAY_ALL_THE_SAME =
+  /^(?:--|-[rfivd]+|--(?:force|recursive|verbose)|-(?:force|recurse|confirm:.*)|\/[a-z])$/iu;
+const COPIES = /(?:^|[\s"'`;|&(])(?:cp|copy|xcopy|robocopy|rsync|copy-item)(?:\.exe)?\s/iu;
 const PACKAGE_CHANGES: ReadonlySet<string> = new Set(
   words("install i ci add remove uninstall rm update up upgrade dedupe prune link import patch-commit"),
 );
@@ -159,6 +163,11 @@ export function coversEarlierCheck(later: readonly string[], earlier: readonly s
     reachesAll(isFile) &&
     later.every((entry) => isPlace(entry) || isFile(entry) || earlier.includes(entry))
   );
+}
+
+/** Whether a command makes a second one of a file. */
+export function copiesFiles(command: string): boolean {
+  return COPIES.test(command);
 }
 
 export function baseName(file: string): string {
@@ -223,7 +232,15 @@ function readScript(text: string, shell: Shell): CommandReading {
     changes: largestChange(readings.map((reading) => reading.changes)),
     changesAfterCheck: lastCheck >= 0 && readings.slice(lastCheck + 1).some((reading) => reading.changes === "files"),
     takesAway: readings.flatMap(({ takesAway = [] }, index) =>
-      takesAway.filter(({ from }) => !parts.slice(index + 1).some((later) => later.text.includes(baseName(from)))),
+      takesAway.filter(({ from }) => {
+        const isNamed = ({ text: part }: ScriptPart) => part.includes(baseName(from));
+        const mayMakeAgain = ({ changes, checks }: SimpleReading) => changes === "maybe" || checks?.includes("build");
+        return !(
+          parts.slice(0, index).some((earlier) => isNamed(earlier) && copiesFiles(earlier.text)) ||
+          parts.slice(index + 1).some(isNamed) ||
+          readings.slice(index + 1).some(mayMakeAgain)
+        );
+      }),
     ),
     onlyLooks: readings.every((reading) => reading.onlyLooks),
     printsFile: readings.some((reading) => reading.printsFile),
@@ -358,13 +375,22 @@ function readSimple(command: readonly string[]): SimpleReading {
   return LEAVES_FILES_ALONE.has(program) || LEAVES_FILES_ALONE.has(head) ? { ...LOOKS, onlyLooks: false } : UNREADABLE;
 }
 
-/** What a command deletes, moves or renames. `/q` is an option of cmd, and `-ErrorAction` has a value. */
+/** What a command certainly deletes, moves or renames. */
 function readTakenFiles(command: string, args: readonly string[]): TakenFile[] {
-  const names = args.filter(
-    (arg, index) => !/^(?:-.*|\/[a-z])$/iu.test(arg) && !/^-(?:ea|erroraction)$/iu.test(args[index - 1] ?? ""),
-  );
+  const names: string[] = [];
+  let target: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index]!;
+    if (/^-(?:ea|erroraction)$/iu.test(arg)) index += 1;
+    else if (/^-(?:destination|newname)$/iu.test(arg)) target = args[(index += 1)];
+    else if (/^-(?:path|literalpath)$/iu.test(arg) || TAKES_AWAY_ALL_THE_SAME.test(arg)) continue;
+    else if (arg.startsWith("-")) return [];
+    else names.push(arg);
+  }
   if (DELETES.has(command)) return names.map((from) => ({ from }));
-  return MOVES.has(command) ? names.slice(0, -1).map((from) => ({ from, to: names.at(-1)! })) : [];
+  if (!MOVES.has(command)) return [];
+  const to = target ?? names.pop();
+  return to ? names.map((from) => ({ from, to })) : [];
 }
 
 function printsAFile(program: string, action: string | undefined, args: readonly string[]): boolean {
