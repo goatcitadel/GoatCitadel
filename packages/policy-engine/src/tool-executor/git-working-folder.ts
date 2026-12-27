@@ -102,7 +102,7 @@ export async function assertGitRepositoryAllowed(
 /**
  * Keeps git from running commands the repository itself defines: hooks, the file-system monitor, content filters, and
  * the transport it would use to fetch a missing object (GIT_ALLOW_PROTOCOL overrides the repository's own protocol
- * settings, and covers a git too old for GIT_NO_LAZY_FETCH). Tools that run without an approval need them, because the model chooses the folder. Mirrors `gitSafetyArgs`
+ * settings, and covers a git too old for GIT_NO_LAZY_FETCH). Tools that run without an approval need them, because the model chooses the folder. Mirrors `gitSafety`
  * in @goatcitadel/orchestration, which this package does not depend on.
  */
 export async function gitCommandGuards(

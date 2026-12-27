@@ -35,7 +35,9 @@ import {
   buildModelCouncilSynthesisThinkingOptions,
   type ExecuteChatModelCouncilInput,
 } from "./assembly-service.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import { buildAnthropicMessagesPayload } from "./llm-provider-anthropic.js";
+import { startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -44,7 +46,7 @@ afterEach(() => {
 describe("model council synthesis thinking controls", () => {
   it("retains deterministic sampling only when reasoning is explicitly off", () => {
     expect(buildModelCouncilSynthesisThinkingOptions("openai", "openai-responses", "gpt-5.4", "off")).toEqual({
-      temperature: 0.1,
+      ...preferredTemperature(0.1),
       max_tokens: 1_600,
       reasoning: { effort: "none" },
     });
@@ -85,6 +87,9 @@ describe("model council synthesis thinking controls", () => {
     expect(() =>
       buildModelCouncilSynthesisThinkingOptions("anthropic", "anthropic-messages", "claude-sonnet-4-6", "deep"),
     ).toThrow(/does not support xhigh/i);
+    expect(
+      buildModelCouncilSynthesisThinkingOptions("anthropic", "anthropic-messages", "claude-opus-5-5", "off"),
+    ).toEqual({ max_tokens: 1_600, reasoning: { effort: "none" } });
     expect(() =>
       buildModelCouncilSynthesisThinkingOptions("anthropic", "anthropic-messages", "claude-fable-5", "off"),
     ).toThrow(/cannot honor an explicit reasoning-off/i);
@@ -1227,6 +1232,7 @@ describe("AssemblyService", () => {
       { role: "system" as const, content: routedContextSnapshot.contextText },
       { role: "user" as const, content: "Compare the two approaches." },
     ];
+    const claude = await startFakeAnthropicApi("Advisory dissent.");
     const createChatCompletion = vi.fn(async (request: ChatCompletionRequest): Promise<ChatCompletionResponse> => {
       const stage = request.metadata?.stage;
       const content =
@@ -1234,7 +1240,7 @@ describe("AssemblyService", () => {
           ? "Canonical council answer with the minority risk preserved."
           : request.providerId === "openai"
             ? "Primary analysis."
-            : "Advisory dissent.";
+            : (await claude.llm.chatCompletions(request)).choices?.[0]?.message?.content;
       return {
         model: request.model,
         choices: [{ index: 0, message: { role: "assistant", content } }],
@@ -1331,7 +1337,9 @@ describe("AssemblyService", () => {
       expect(councilPayloads.every((payload) => !("responseText" in payload) && !("answer" in payload))).toBe(true);
       expect(result.evidence.dissentFingerprints).toHaveLength(1);
       expect(result.modelUsageEventIds).toHaveLength(3);
+      expect(claude.requests).toHaveLength(1);
     } finally {
+      await claude.close();
       await fs.rm(rootDir, { recursive: true, force: true });
     }
   });

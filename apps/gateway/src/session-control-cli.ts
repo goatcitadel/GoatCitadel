@@ -1,3 +1,4 @@
+import "./program-lookup-guard.js";
 import { randomBytes as nodeRandomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import os from "node:os";

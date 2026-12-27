@@ -8,6 +8,8 @@ import type {
   TraceMemoryCandidateType,
 } from "@goatcitadel/contracts";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
+import { preferredEffort } from "./llm-preferred-effort.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { createHash, randomUUID } from "node:crypto";
 import type { ConsolidationSourceExclusion } from "@goatcitadel/storage";
@@ -334,7 +336,8 @@ export class MemoryConsolidationService {
           { role: "system", content: CONSOLIDATION_SYSTEM_PROMPT },
           { role: "user", content: digest },
         ],
-        temperature: 0,
+        ...preferredTemperature(0),
+        ...preferredEffort("low"),
         max_tokens: 900,
       },
       createUtilityModelUsageAttribution({

@@ -1,9 +1,11 @@
+import "./program-lookup-guard.js";
 import fs from "node:fs/promises";
 import net from "node:net";
 import path from "node:path";
 import process from "node:process";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { inheritedSpawnEnv } from "@goatcitadel/contracts/spawn-env";
 import { loadLocalEnvFile } from "./env-file.js";
 import {
   createTerminalReporter,
@@ -420,7 +422,7 @@ function ensureGatewayProjectReferencesBuilt(currentSignature: string): boolean 
     reason: decision.reason,
   });
   const env = {
-    ...process.env,
+    ...inheritedSpawnEnv(),
     NODE_NO_WARNINGS: "1",
   };
   // stdio: inherit so the user sees tsc progress directly. Previously

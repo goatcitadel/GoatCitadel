@@ -1,46 +1,11 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import fs from "node:fs/promises";
 import { promisify } from "node:util";
 import path from "node:path";
 import { GIT_REPOSITORY_ENV_KEYS, buildScrubbedSpawnEnv } from "@goatcitadel/contracts";
+import { gitSafety, listSubmodulesWithChanges } from "./git-safety.js";
 
 const execFileAsync = promisify(execFile);
-
-// Discover driver names without running a checkout, diff or filter. A filter
-// can have any subsection name, so disabling just LFS is insufficient.
-function gitDriverOverrides(keys: string): string[] {
-  const args = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"];
-  const drivers = new Set<string>();
-  for (const key of keys.split("\0")) {
-    const driver = /^filter\.(.*)\.(clean|smudge|process|required)$/is.exec(key)?.[1];
-    if (!driver) continue;
-    if (!/^[a-zA-Z0-9_.-]+$/.test(driver)) throw new Error("Unsupported Git filter name");
-    drivers.add(driver);
-  }
-  for (const driver of drivers) {
-    for (const suffix of ["process=", "clean=", "smudge=", "required=false"]) {
-      args.push("-c", "filter." + driver + "." + suffix);
-    }
-  }
-  return args;
-}
-
-const configKeys = ["config", "--includes", "--null", "--name-only", "--list"];
-
-export async function gitSafetyArgs(location: string[], env: NodeJS.ProcessEnv): Promise<string[]> {
-  const { stdout } = await execFileAsync("git", [...location, ...configKeys], {
-    env,
-    windowsHide: true,
-    timeout: 10000,
-  });
-  return gitDriverOverrides(stdout);
-}
-
-export function gitSafetyArgsSync(location: string[], env: NodeJS.ProcessEnv): string[] {
-  return gitDriverOverrides(
-    execFileSync("git", [...location, ...configKeys], { env, windowsHide: true, timeout: 10000, encoding: "utf8" }),
-  );
-}
 
 // Git transport plumbing whose name matches the secret-key scrub but whose value is not a credential:
 // an agent socket path that same-user processes can already reach. Git LFS smudge over SSH needs it.
@@ -94,27 +59,30 @@ export class WorktreeManager {
     });
   }
 
+  private async runGit(folder: string, command: readonly string[]): Promise<void> {
+    const safety = await gitSafety(["-C", folder], this.gitEnv());
+    await execFileAsync("git", safety.args(command), { env: safety.env, windowsHide: true });
+  }
+
   public async create(worktreeId: string, baseRef = "HEAD"): Promise<string> {
     const worktreesRoot = path.resolve(this.options.worktreesRoot);
     const worktreePath = path.resolve(worktreesRoot, worktreeId);
     if (!isStrictlyInside(worktreesRoot, worktreePath)) {
       throw new Error(`Worktree id resolves outside worktrees root: ${worktreeId}`);
     }
-    await execFileAsync(
-      "git",
-      [
-        ...(await gitSafetyArgs(["-C", this.options.repoRoot], this.gitEnv())),
-        "worktree",
-        "add",
-        "--detach",
-        worktreePath,
-        baseRef,
-      ],
-      {
-        cwd: this.options.repoRoot,
-        env: this.gitEnv(),
-      },
-    );
+    await this.runGit(this.options.repoRoot, ["worktree", "add", "--no-checkout", "--detach", worktreePath, baseRef]);
+    try {
+      // `git worktree add` would check the files out itself, but settings that count only in the new worktree
+      // (`includeIf`) can name a filter as well, so they have to be read there first.
+      await this.runGit(worktreePath, ["reset", "--hard"]);
+    } catch (error) {
+      await this.remove(worktreePath).catch((cleanupError: unknown) => {
+        throw new Error(`An unfinished worktree couldn't be removed: ${describeGitFailure(cleanupError)}`, {
+          cause: error,
+        });
+      });
+      throw error;
+    }
     return worktreePath;
   }
 
@@ -129,20 +97,7 @@ export class WorktreeManager {
     // GIT_DIR set to the worktree's own `.git` file, read again after git has
     // validated it, so a writer that swaps the file in between points git at a
     // git dir whose config or hooks run commands.
-    await execFileAsync(
-      "git",
-      [
-        ...(await gitSafetyArgs(["-C", this.options.repoRoot], this.gitEnv())),
-        "worktree",
-        "remove",
-        "--force",
-        resolvedPath,
-      ],
-      {
-        cwd: this.options.repoRoot,
-        env: this.gitEnv(),
-      },
-    );
+    await this.runGit(this.options.repoRoot, ["worktree", "remove", "--force", resolvedPath]);
   }
 
   /**
@@ -153,7 +108,8 @@ export class WorktreeManager {
    * Agents can write inside a worktree, including its `.git` file, which could
    * point git at a directory whose config runs commands. Git therefore reads the
    * worktree through its registration under the repository's own git dir, never
-   * through that file, and with the fsmonitor hook off.
+   * through that file. `gitSafety` keeps the commands that the settings of the
+   * repository or a submodule name from running.
    */
   public async listChanges(worktreePath: string): Promise<WorktreeChanges> {
     const resolvedPath = path.resolve(worktreePath);
@@ -161,26 +117,16 @@ export class WorktreeManager {
     if (registration.status !== "found") {
       return registration;
     }
-    const adminDir = registration.adminDir;
     try {
+      const safety = await gitSafety(["--git-dir", registration.adminDir, "--work-tree", resolvedPath], this.gitEnv());
       const { stdout } = await execFileAsync(
         "git",
-        [
-          "--git-dir",
-          adminDir,
-          "--work-tree",
-          resolvedPath,
-          "-c",
-          "core.fsmonitor=false",
-          "status",
-          "--porcelain",
-          "-z",
-          "--untracked-files=all",
-          "--ignored=matching",
-        ],
-        { cwd: this.options.repoRoot, env: this.gitEnv(), maxBuffer: 16 * 1024 * 1024 },
+        safety.args(["status", "--porcelain", "-z", "--untracked-files=all", "--ignored=matching"]),
+        { env: safety.env, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
       );
-      return { status: "read", changedPaths: parsePorcelainPaths(stdout) };
+      // Work in a submodule would be lost with the worktree too.
+      const submodules = await listSubmodulesWithChanges(safety);
+      return { status: "read", changedPaths: [...new Set([...parsePorcelainPaths(stdout), ...submodules])] };
     } catch (error) {
       return { status: "unreadable", error: describeGitFailure(error) };
     }
@@ -246,14 +192,7 @@ export class WorktreeManager {
     // Reclaim stale `.git/worktrees/<id>` administrative entries left behind
     // when a worktree directory was removed outside of `git worktree remove`
     // (e.g. a filesystem-level cleanup fallback).
-    await execFileAsync(
-      "git",
-      [...(await gitSafetyArgs(["-C", this.options.repoRoot], this.gitEnv())), "worktree", "prune"],
-      {
-        cwd: this.options.repoRoot,
-        env: this.gitEnv(),
-      },
-    );
+    await this.runGit(this.options.repoRoot, ["worktree", "prune"]);
   }
 }
 

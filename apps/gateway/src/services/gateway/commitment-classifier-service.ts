@@ -12,6 +12,8 @@ import { COMMITMENT_CONFIDENCE_THRESHOLD } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { createUtilityModelUsageAttribution } from "../utility-model-usage-attribution.js";
 import { runBoundedUtilityModelCall } from "../utility-model-call.js";
+import { preferredEffort } from "../llm-preferred-effort.js";
+import { preferredTemperature } from "../llm-preferred-temperature.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 
 /**
@@ -106,11 +108,12 @@ export class CommitmentClassifierService {
         { role: "system", content: buildSystemPrompt() },
         { role: "user", content: buildUserPrompt(transcript, nowIso) },
       ],
+      ...preferredEffort("low"),
       max_tokens: 500,
       signal: input.signal,
     };
     if (apiStyle !== "openai-codex-responses") {
-      request.temperature = 0.1;
+      Object.assign(request, preferredTemperature(0.1));
       request.response_format = { type: "json_object" };
     }
 

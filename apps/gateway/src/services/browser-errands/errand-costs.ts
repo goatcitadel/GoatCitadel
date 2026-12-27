@@ -145,9 +145,14 @@ export function chatListingFindings(runs: readonly ChatToolRunRecord[], request:
     const research = run.result?.research as Partial<BrowserResearch> | undefined;
     if (research?.version !== 1 || !Array.isArray(research.findings)) return [];
     const goal = typeof run.args?.goal === "string" ? run.args.goal : "";
-    const looked = ["done", "step_limit", "time_limit"].includes(String(run.result?.outcome));
+    const rows = readRows(research.findings);
+    // One that was finished early counts too, if it saved a price or gave its own answer the section.
+    const looked =
+      rows.length > 0 ||
+      ["done", "step_limit", "time_limit"].includes(String(run.result?.outcome)) ||
+      String(run.result?.summary).split("\n").includes(TITLE);
     const listed = hasSavedOffer(research.findings) || (looked && [goal, request].some(needsListingCosts));
-    return listed ? [readRows(research.findings)] : [];
+    return listed ? [rows] : [];
   });
   if (!found.length) return undefined;
   return found.flatMap((rows, index) => {

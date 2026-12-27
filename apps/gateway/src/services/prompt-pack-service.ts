@@ -97,6 +97,7 @@ import type { GatewayRuntimeConfig } from "../config.js";
 import type { RuntimeSettings } from "./gateway/runtime-settings.js";
 import { trackBackgroundTask } from "./background-scheduler.js";
 import { parseLooseJsonRecord } from "./json-record-parser.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import { parsePromptJudgeScoreRecord } from "./prompt-pack-judge-score-parser.js";
 import {
   buildPromptPackPromptInputWithDeps,
@@ -3295,7 +3296,7 @@ export class PromptPackService {
                 ]
               : []),
           ],
-          temperature: resolvePromptPackJudgeTemperature(providerId, model),
+          ...preferredTemperature(resolvePromptPackJudgeTemperature(providerId, model)),
           max_tokens: 500,
           service_tier: resolvePromptPackJudgeServiceTier(providerId),
           response_format: useJsonResponseFormat

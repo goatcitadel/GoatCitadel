@@ -5,6 +5,7 @@ import path from "node:path";
 import process from "node:process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { inheritedSpawnEnv } from "@goatcitadel/contracts/spawn-env";
 import { syncUnifiedConfig } from "../config-sync-lib.js";
 import { repoHasConfigMarker } from "../config-files.js";
 import { describeMalformedCronRow, isPlainRecord, isValidCronRow } from "../services/cron-row-validation.js";
@@ -1622,6 +1623,7 @@ function installDoctorWorkspaceTooling(
     "Why: build, doctor, and package verification commands depend on local tools like tsc, tsx, and vitest.",
   ];
   const frozen = spawnSync(runner.command, [...runner.prefix, "--dir", rootDir, "install", "--frozen-lockfile"], {
+    env: inheritedSpawnEnv(),
     encoding: "utf8",
     stdio: "pipe",
   });
@@ -1636,6 +1638,7 @@ function installDoctorWorkspaceTooling(
       "Retrying with `pnpm install --no-frozen-lockfile` so GoatCitadel can refresh lock metadata and restore tooling.",
     );
     const relaxed = spawnSync(runner.command, [...runner.prefix, "--dir", rootDir, "install", "--no-frozen-lockfile"], {
+      env: inheritedSpawnEnv(),
       encoding: "utf8",
       stdio: "pipe",
     });
@@ -1877,6 +1880,7 @@ export const __doctorEngineInternals = {
   commandLooksLikeRepoRoot,
   cryptoRandomHex,
   inspectManagedWorkspaceTooling,
+  installDoctorWorkspaceTooling,
   isLoopbackHost,
   isPathInsideRoot,
   normalizeBaseUrl,

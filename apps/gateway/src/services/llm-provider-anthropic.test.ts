@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatCompletionRequest } from "@goatcitadel/contracts";
 import type { LlmProviderAdapterHost, LlmProviderResolution } from "./llm-provider-adapter.js";
+import { anthropicModelRejectsSamplingControls } from "./anthropic-reasoning-budget.js";
 import {
-  anthropicModelRejectsSamplingControls,
   anthropicProviderAdapter,
   buildAnthropicMessagesPayload,
   normalizeAnthropicUsage,
@@ -106,7 +106,7 @@ describe("anthropicProviderAdapter", () => {
         type: "json_schema",
         json_schema: { name: "answer", strict: true, schema: { type: "object", additionalProperties: false } },
       },
-      metadata: { route: "anthropic-test" },
+      metadata: { user_id: "user-1" },
       top_p: 0.95,
       max_tokens: 9_000,
       stop: ["STOP"],
@@ -131,7 +131,7 @@ describe("anthropicProviderAdapter", () => {
       max_tokens: 9_000,
       top_p: 0.95,
       stop_sequences: ["STOP"],
-      metadata: { route: "anthropic-test" },
+      metadata: { user_id: "user-1" },
       output_config: { format: { type: "json_schema", schema: { type: "object", additionalProperties: false } } },
       tool_choice: { type: "auto" },
       thinking: { type: "enabled", budget_tokens: 8192 },
@@ -642,18 +642,6 @@ describe("anthropicProviderAdapter", () => {
     );
     expect(payload.tools).toHaveLength(1);
     expect(payload.tool_choice).toEqual({ type: "none" });
-  });
-
-  it("rejects an unsupported JSON object format before dispatch", () => {
-    expect(() =>
-      buildAnthropicMessagesPayload(
-        {
-          messages: [{ role: "user", content: "hello" }],
-          response_format: { type: "json_object" },
-        },
-        "claude-test",
-      ),
-    ).toThrow("requires a valid json_schema");
   });
 
   it("reserves breakpoint slots for caller-controlled blocks and tools", () => {
