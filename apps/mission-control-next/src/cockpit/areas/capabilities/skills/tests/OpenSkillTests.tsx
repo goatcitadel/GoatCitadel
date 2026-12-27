@@ -55,7 +55,7 @@ export function OpenSkillTests({
   const place = JSON.stringify([identity, item.skillId]);
   const [kept, keep] = useKeptState(`skill-tests:${place}`, NOTHING_KEPT);
   const [said, setSaid] = useState("");
-  const { busy, problem, attempt, clear } = useAttempt();
+  const { busy, problem, attempt, clear } = useAttempt(place);
   const suggestions = useTestSuggestions({ target, place, chosen: kept.chosen, onNews: setSaid });
   const block = runBlock(item, useFeatureSwitchOn("chatSkillInstructionsV1Enabled"));
   const waiting = waitingTests(tests);
@@ -91,6 +91,7 @@ export function OpenSkillTests({
     return (
       <SkillTestRow
         key={testId}
+        place={`${place}:${testId}`}
         skillName={item.name}
         test={test}
         result={tests.results.find((result) => result.testId === testId)}
@@ -161,6 +162,7 @@ export function OpenSkillTests({
         {suggestions.suggested ? (
           <SkillTestSuggestions
             suggested={suggestions.suggested}
+            place={place}
             draftKey={(request) => draftKey(`suggestion:${request}`)}
             onAdd={add}
             onChange={suggestions.change}

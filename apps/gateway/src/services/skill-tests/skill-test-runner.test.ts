@@ -198,6 +198,36 @@ describe("a test without an answer", () => {
       reason: "GoatCitadel couldn't record what this call cost, so it stopped. Try again.",
     });
   });
+
+  it("asks no further model either while that result is still being saved", async () => {
+    await bench.save(["First", "x"], ["Second", "x"], ["Third", "x"]);
+    const first = held();
+    const second = held<string>();
+    bench.models.state.answer = ({ request }) =>
+      request === "Second"
+        ? second.promise
+        : first.promise.then(() => {
+            throw Object.assign(new Error("settlement failed"), { name: "ModelUsageSettlementError" });
+          });
+    await bench.service.run(target);
+    await vi.waitFor(() => expect(bench.models.inFlight.now).toBe(2));
+
+    const saving = held();
+    const { compareAndSet } = bench.settings;
+    const write = vi.spyOn(bench.settings, "compareAndSet").mockImplementationOnce(async (...row) => {
+      await saving.promise;
+      return await compareAndSet(...row);
+    });
+    first.release();
+    await vi.waitFor(() => expect(write).toHaveBeenCalled());
+    // The place of the second call is free now. The third test waits for one.
+    second.release("x");
+    await vi.waitFor(() => expect(bench.models.inFlight.now).toBe(0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    saving.release();
+    expect((await bench.ended()).run?.status).toBe("interrupted");
+    expect(bench.models.asked.map(({ request }) => request)).toEqual(["First", "Second"]);
+  });
 });
 
 describe("a run that is refused", () => {
@@ -447,6 +477,33 @@ describe("a run that ends early", () => {
     const again = await bench.ended(target, restarted);
     expect(again.run?.status).toBe("finished");
     expect(again.results[0]?.outcome).toBe("passed");
+  });
+
+  it("ends its calls when it can't say any more that it is alive", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval", "clearInterval", "Date"] });
+    await bench.save([...SUMMARIZE]);
+    holdAnswer(SUMMARIZE[0]);
+    await bench.service.run(target);
+    await vi.waitFor(() => expect(bench.models.inFlight.now).toBe(1));
+    const write = vi.spyOn(bench.settings, "compareAndSet");
+    const failFor = async (seconds: number) => {
+      write.mockRejectedValue(new Error("the storage is away"));
+      await vi.advanceTimersByTimeAsync(seconds * 1_000);
+      write.mockRestore();
+    };
+    // Once is not enough to end them: the next mark is saved in time.
+    await failFor(10);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(bench.models.inFlight.now).toBe(1);
+    expect((await bench.restart().read(target)).run?.status).toBe("running");
+
+    vi.spyOn(bench.settings, "compareAndSet").mockRejectedValue(new Error("the storage is away"));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(bench.models.inFlight.now).toBe(1);
+    // From now on another GoatCitadel may start the same tests.
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.waitFor(() => expect(bench.models.inFlight.now).toBe(0));
+    expect((await bench.restart().read(target)).run?.status).toBe("interrupted");
   });
 
   it("stays alive for as long as its model takes", async () => {

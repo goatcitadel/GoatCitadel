@@ -213,7 +213,7 @@ function createService([providerId, apiStyle, baseUrl, defaultModel]: Provider):
       secretStore: {
         isAvailable: () => signedIn,
         getProviderApiKey: () => undefined,
-        getSecret: () => (signedIn ? oauth : undefined),
+        getSecretAsync: async () => (signedIn ? oauth : undefined),
         status: () => ({ providerId, hasSecret: false, source: "none" }),
       } as unknown as SecretStoreService,
     },

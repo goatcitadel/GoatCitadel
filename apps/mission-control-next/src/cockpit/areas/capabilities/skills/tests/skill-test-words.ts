@@ -52,7 +52,7 @@ export function joinItems(items: readonly string[]): string {
 /** Enough of a request to tell it from the others in a button's name. */
 export function shortened(request: string, longest = LONGEST_NAME): string {
   const text = oneLine(request);
-  return text.length > longest ? `${text.slice(0, longest - 1)}…` : text;
+  return text.length > longest ? `${cut(text, longest - 1)}…` : text;
 }
 
 export function conversationTitle(skillName: string): string {
@@ -84,8 +84,12 @@ export function describeFixRequest(
 function fitting(text: string, room: number, what: string): string {
   if (text.length <= room) return text;
   const note = `…\n\n(${what} goes on, but it is too long for this message.)`;
-  // The cut can fall inside a character that is stored as two.
-  return text.slice(0, Math.max(0, room - note.length)).replace(/[\uD800-\uDBFF]$/u, "") + note;
+  return cut(text, Math.max(0, room - note.length)) + note;
+}
+
+/** The first `length` places of the text, or one fewer where that would leave half a character. */
+function cut(text: string, length: number): string {
+  return text.slice(0, length).replace(/[\uD800-\uDBFF]$/u, "");
 }
 
 function oneLine(text: string): string {

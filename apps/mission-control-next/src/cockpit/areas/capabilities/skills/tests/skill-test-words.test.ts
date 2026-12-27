@@ -184,3 +184,12 @@ it("shortens a request to its first words for a button's name", () => {
   expect(shortened(`${"word ".repeat(30)}end`)).toHaveLength(60);
   expect(shortened(`${"word ".repeat(30)}end`).endsWith("…")).toBe(true);
 });
+
+it("never cuts a character of a name or a title in half", () => {
+  for (const before of [57, 58, 59]) {
+    expect(() => encodeURIComponent(shortened(`${"x".repeat(before)}\u{1f410}xxx`))).not.toThrow();
+  }
+  for (const before of [99, 100, 101]) {
+    expect(() => encodeURIComponent(conversationTitle(`${"x".repeat(before)}\u{1f410}xxx`))).not.toThrow();
+  }
+});

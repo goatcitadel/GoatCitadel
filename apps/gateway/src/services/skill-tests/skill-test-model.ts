@@ -77,6 +77,8 @@ export interface ChosenModel {
   contextWindow?: number;
   /** Why this isn't the model that was asked for. */
   note?: string;
+  /** The Citadel rules that this choice went by. The call is held to them again each time a request leaves. */
+  wardActions?: readonly string[];
 }
 
 export interface ModelQuestion {
@@ -122,8 +124,8 @@ export class SkillTestModel {
     const { effectiveProviderId: providerId, effectiveModel: model, blockedReason } = route;
     if (blockedReason || !providerId || !model) throw refusal(blockedReason ?? NO_MODEL);
     // The route judges a provider's own address. This also sees a proxy between it and this computer.
-    const governed = { callKind: "chat_initial" as const, workspaceId, wardActions: routeWardActionsFor(route) };
-    if (!(await llm.admitsDispatchWard(governed, providerId))) {
+    const wardActions = routeWardActionsFor(route);
+    if (!(await llm.admitsDispatchWard({ callKind: "chat_initial", workspaceId, wardActions }, providerId))) {
       const staysLocal = route.wardReasonCode === "citadel_ward_route_local";
       throw refusal(staysLocal ? ROUTE_LOCAL_UNAVAILABLE_MESSAGE : MODEL_CHAT_WARD_DENY_MESSAGE);
     }
@@ -134,11 +136,12 @@ export class SkillTestModel {
       model,
       contextWindow: llm.getModelContextWindow(providerId, model),
       ...(route.normalizationReason ? { note: route.normalizationReason } : {}),
+      wardActions,
     };
   }
 
   /** One call without tools. Rejects only when it is stopped: any other failure comes back in plain words. */
-  public async ask({ providerId, model }: ChosenModel, question: ModelQuestion): Promise<ModelAnswer> {
+  public async ask({ providerId, model, wardActions }: ChosenModel, question: ModelQuestion): Promise<ModelAnswer> {
     const { workspaceId, operationId, utilityKind, messages, signal } = question;
     const startedAt = performance.now();
     const took = () => Math.round(performance.now() - startedAt);
@@ -160,7 +163,7 @@ export class SkillTestModel {
           utilityKind,
           requestedProviderId: providerId,
           requestedModelId: model,
-          lineage: { workspaceId },
+          lineage: { workspaceId, wardActions },
         }),
       );
       for await (const piece of pieces) absorbCompletionStreamChunk(answer, piece);

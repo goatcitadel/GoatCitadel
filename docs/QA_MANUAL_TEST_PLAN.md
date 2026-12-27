@@ -1162,7 +1162,7 @@ Steps:
 
 Expected:
 
-- The section says that tests run without tools, so nothing is opened, changed or sent.
+- The section says that tests run without GoatCitadel's tools, so nothing is opened, changed or sent, and that a model with a web search of its own may still search.
 - Each result reads Passed, or Missing with what was left out, and names the model, its time and its cost. A cost that isn't known reads "cost unknown", never $0.00.
 - The run goes on during the reload. A stopped run keeps the answers that came in and says how many tests were not done.
 - Fix it in Chat opens a new chat with a message that names the skill, the request and what was missing. Nothing is sent until you send it.

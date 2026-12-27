@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { NotFoundError } from "@goatcitadel/contracts";
 import { createSkillTestBench, held, refusalOf, target } from "./skill-test.test-support.js";
 
@@ -94,6 +94,16 @@ describe("a skill's saved tests", () => {
     expect(bench.settings.rows.size).toBe(0);
   });
 
+  it("don't take a password that GoatCitadel itself uses, even when it looks like any other word", async () => {
+    vi.stubEnv("ACME_API_KEY", "seven-garden-lanterns");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const test = { request: "Log in with seven-garden-lanterns", mustMention: ["a"] };
+    expect(await refusalOf(bench.service.save({ ...target, expectedVersion: 0, tests: [test] }))).toContain(
+      "This looks like it contains a key or password.",
+    );
+    expect(bench.settings.rows.size).toBe(0);
+  });
+
   it("may name a bearer token without holding one", async () => {
     await bench.save(["How do I send a Bearer token?", "bearer authentication"]);
     expect((await bench.service.read(target)).tests).toMatchObject([
@@ -181,6 +191,14 @@ describe("the results of a skill's tests", () => {
     expect((await bench.ended()).results[0]).not.toHaveProperty("changedSince");
 
     await bench.shelf.write("reports", `${REPORTS}\nName the issue numbers too.\n`);
+    expect((await bench.service.read(target)).results).toMatchObject([{ changedSince: ["skill"] }]);
+  });
+
+  it("say that the skill was changed when its files are no longer the ones that were checked", async () => {
+    await bench.save(["One", "breaking changes"]);
+    await bench.service.run(target);
+    await bench.ended();
+    await bench.shelf.write("reports", `${REPORTS}\nName the issue numbers too.\n`, { approve: false });
     expect((await bench.service.read(target)).results).toMatchObject([{ changedSince: ["skill"] }]);
   });
 

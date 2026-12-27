@@ -33,9 +33,28 @@ const MENTION = "A good answer must mention";
 const EDIT_A = `Edit: ${TESTS[0].request}`;
 const EDIT_B = `Edit: ${TESTS[1].request}`;
 
+/** Holds the next save until it is released, and then refuses it if there is a reason. */
+function holdSave(refused?: Error) {
+  const save = api.saveSkillTests.getMockImplementation()!;
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  api.saveSkillTests.mockImplementationOnce(async (request) => {
+    await released;
+    if (refused) throw refused;
+    return await save(request);
+  });
+  return async () => {
+    release();
+    await page.settle();
+  };
+}
+
 it("says what tests do, and offers a first one instead of a run", async () => {
   await page.open();
-  expect(page.text()).toContain("Tests run without tools, so nothing is opened, changed or sent.");
+  expect(page.text()).toContain("Tests run without GoatCitadel's tools, so nothing is opened, changed or sent.");
+  expect(page.text()).toContain("A model with a web search of its own may still search.");
   expect(page.names()).toEqual(["Add a test", "Suggest tests"]);
 });
 
@@ -100,6 +119,40 @@ describe("adding a test", () => {
     expect(page.field(ASK).value).toBe("Half a thought");
     // Opening the panel must not take the keyboard to the form by itself.
     expect(document.activeElement).toBe(document.body);
+  });
+
+  it("still waits for its save when the panel is shown larger meanwhile", async () => {
+    const release = holdSave();
+    await page.open();
+    await page.press("Add a test");
+    await page.fill(ASK, "Summarize");
+    await page.fill(MENTION, "dates");
+    await page.press("Add");
+    await page.reopen();
+    // What could be typed here now would go once the first text is saved.
+    expect(page.field(ASK)).toMatchObject({ value: "Summarize", readOnly: true });
+    expect(page.names()).toContain("Saving…");
+    await release();
+    expect(page.rows()).toHaveLength(1);
+    expect(page.container.querySelector("textarea")).toBeNull();
+    expect(hasDirtySections()).toBe(false);
+  });
+
+  it("says why it couldn't be saved, also when the panel was closed meanwhile", async () => {
+    const release = holdSave(refusal("This looks like it contains a key or password."));
+    await page.open();
+    await page.press("Add a test");
+    await page.fill(ASK, "Use this key");
+    await page.fill(MENTION, "ok");
+    await page.press("Add");
+    await page.close();
+    await release();
+    await page.open();
+    expect(page.alerts()).toEqual(["This looks like it contains a key or password."]);
+    expect(page.field(ASK)).toMatchObject({ value: "Use this key", readOnly: false });
+    // It was read. By the next time it may be long fixed.
+    await page.reopen();
+    expect(page.alerts()).toEqual([]);
   });
 });
 
@@ -177,6 +230,21 @@ describe("changing a test", () => {
     expect(theirs.now.tests).toEqual([TESTS[1]]);
     expect(page.rows()).toHaveLength(1);
     expect(document.activeElement).toBe(page.button(EDIT_B));
+  });
+
+  it("still waits for a removal when the panel is shown larger meanwhile", async () => {
+    const release = holdSave();
+    await page.open();
+    await page.press(EDIT_A);
+    await page.press("Remove this test");
+    await page.press("Yes, remove it");
+    await page.reopen();
+    expect(page.field(ASK)).toMatchObject({ readOnly: true });
+    // Not the buttons of a form that can be saved: that would bring the test back.
+    expect(page.names().slice(0, 2)).toEqual(["Removing…", "Cancel"]);
+    await release();
+    expect(page.rows()).toHaveLength(1);
+    expect(page.container.querySelector("textarea")).toBeNull();
   });
 
   it("leaves a test in place when it can't be removed, and says why", async () => {

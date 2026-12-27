@@ -12,7 +12,7 @@ import { useKeptFocus } from "./use-kept-focus";
 import { useSkillTests } from "./use-skill-tests";
 
 const INTRO =
-  "Write what you'd ask and what a good answer must mention. The model then follows this skill, and GoatCitadel checks each answer. Tests run without tools, so nothing is opened, changed or sent.";
+  "Write what you'd ask and what a good answer must mention. The model then follows this skill, and GoatCitadel checks each answer. Tests run without GoatCitadel's tools, so nothing is opened, changed or sent. A model with a web search of its own may still search.";
 
 /** A person's own tests for a skill: what they'd ask, what a good answer must mention, and how the model did. */
 export function SkillTests({ item }: { item: CapabilitySkillItem }) {

@@ -70,22 +70,24 @@ export const capabilitySkillTestRoutes: FastifyPluginAsync = async (fastify) => 
     if (!body.success) return reply.code(400).send({ error: body.error.flatten() });
     try {
       markNoStore(reply);
-      const stopped = await requireTests(fastify).stop(body.data);
-      await markMutationCommitted(request);
-      return await reply.send(stopped);
+      return await reply.send(await requireTests(fastify).stop(body.data, () => markMutationCommitted(request)));
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }
   });
 
-  /** Saves nothing. The model call ends when the page that asked goes away. */
+  /**
+   * Saves nothing, but the call can cost something: once a model was asked, the same request never asks again. The
+   * call ends when the page that wanted it goes away.
+   */
   fastify.post(`${TESTS_URL}/suggest`, change, async (request, reply) => {
     const body = modelChoiceSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: body.error.flatten() });
     const abandoned = requestAbandoned(reply);
+    const onAsk = () => markMutationCommitted(request);
     try {
       markNoStore(reply);
-      return await reply.send(await requireTests(fastify).suggest(body.data, abandoned));
+      return await reply.send(await requireTests(fastify).suggest(body.data, abandoned, onAsk));
     } catch (error) {
       if (abandoned.aborted) return reply.code(499).send();
       return sendRouteError(reply, error, request.log);

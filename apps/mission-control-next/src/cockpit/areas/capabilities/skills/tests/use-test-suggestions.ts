@@ -1,11 +1,10 @@
-import { useEffect } from "react";
 import type { SkillTestTarget } from "@goatcitadel/contracts";
 import { suggestSkillTests } from "@goatcitadel/mission-control-shared/api/capability-skill-tests";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import type { ChosenModel } from "./SkillTestModelField";
 import type { SuggestedTests } from "./SkillTestSuggestions";
-import { useKeptState } from "./use-kept-state";
+import { useKeptState, usePassingProblem } from "./use-kept-state";
 
 interface Kept {
   /** Ends the going request, and with it the model's work. */
@@ -30,11 +29,7 @@ export function useTestSuggestions({
   onNews: (words: string) => void;
 }) {
   const [{ asked, suggested, problem }, keep] = useKeptState(`skill-test-suggestions:${place}`, NOTHING_KEPT);
-  // A reason is for the person who is here now. When the panel is opened again it may be long fixed.
-  useEffect(() => {
-    if (!problem) return undefined;
-    return () => keep((now) => (now.problem === problem ? { problem: undefined } : {}));
-  }, [keep, problem]);
+  usePassingProblem(problem, keep);
   const ask = async () => {
     const asking = new AbortController();
     keep(() => ({ asked: asking, problem: undefined }));

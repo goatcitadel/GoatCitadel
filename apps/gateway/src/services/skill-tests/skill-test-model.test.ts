@@ -144,7 +144,42 @@ describe("one call to it", () => {
       workspaceId: "workspace",
       requestedProviderId: "cloud",
       requestedModelId: "cloud-large",
+      wardActions: ["model.chat.cloud"],
     });
+  });
+
+  it("keeps the rules that chose its model, so that they hold for every request", async () => {
+    const { ask, asked, state } = desk();
+    state.wards = [ward("model.chat.cloud", "route_local")];
+    await ask();
+    expect(asked[0]!.attribution).toMatchObject({
+      requestedProviderId: "ollama",
+      wardActions: ["model.chat.cloud", "model.chat.ollama"],
+    });
+  });
+
+  it("isn't sent again when a rule has come to block its provider meanwhile", async () => {
+    const models = createModelDesk();
+    const server = await startFakeOpenAiCompatibleServer(() => {
+      models.state.wards = [ward("model.chat.fake-openai", "deny")];
+      return { status: 400, body: { error: { message: "Range of max_tokens should be [1, 2048]" } } };
+    });
+    onTestFinished(() => server.close());
+    const llm = createOpenAiCompatibleLlmService(server.baseUrl);
+    llm.setDispatchWardGuard(models.guard);
+    // With a known size the service asks once more for a shorter answer.
+    vi.spyOn(llm, "getModelContextWindow").mockReturnValue(200_000);
+    vi.spyOn(llm, "getModelOutputTokenLimit").mockReturnValue(64_000);
+    const service = models.createModel(llm);
+    const answer = await service.ask(await service.choose("workspace", {}), {
+      workspaceId: "workspace",
+      operationId: "skill-test:run-1:test-1",
+      utilityKind: "skill_test",
+      messages,
+      signal: new AbortController().signal,
+    });
+    expect(answer).toMatchObject({ failure: "A Citadel Ward denies chat with this model provider." });
+    expect(server.requests).toHaveLength(1);
   });
 
   it("thinks as much as a new chat, when the model can", async () => {

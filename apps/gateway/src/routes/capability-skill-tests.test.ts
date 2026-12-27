@@ -13,10 +13,24 @@ const TEST = { request: "List the fixes", mustMention: ["issue numbers"] };
 let bench: Awaited<ReturnType<typeof createSkillTestBench>>;
 let app: FastifyInstance;
 
+/** What is noted about each change by its key: the same request is only ever run again while it is "open". */
+const noted = new Map<string, "done" | "open">();
+const mutationStore = {
+  claim: async () => ({ outcome: "claimed", record: {} }),
+  markCompleted: async ({ idempotencyKey }: { idempotencyKey: string }) => void noted.set(idempotencyKey, "done"),
+  markFailed: async ({ idempotencyKey }: { idempotencyKey: string }) => void noted.set(idempotencyKey, "open"),
+};
+/** Comes after the answer. */
+const noteOf = (key: string) =>
+  vi.waitFor(() => {
+    expect(noted.has(key)).toBe(true);
+    return noted.get(key);
+  });
+
 async function build(services: object) {
   const server = Fastify();
   await server.register(rateLimit, { global: false });
-  await server.register(idempotencyHeaderPlugin);
+  await server.register(idempotencyHeaderPlugin, { mutationStore: mutationStore as never });
   server.decorate("services", services as never);
   server.decorate("requireOperatorAuth", (async (request: FastifyRequest, reply: FastifyReply) => {
     if (request.headers["x-visitor"]) await reply.code(403).send({ error: "Operator only" });
@@ -26,6 +40,7 @@ async function build(services: object) {
 }
 
 beforeEach(async () => {
+  noted.clear();
   bench = await createSkillTestBench();
   app = await build({ capabilitySkillTests: bench.service });
 });
@@ -58,6 +73,27 @@ describe("the routes for a skill's tests", () => {
     const stopped = await send("POST", `${TESTS}/stop`, { ...target, runId });
     expect(stopped.statusCode).toBe(200);
     expect(stopped.json().run.status).toBe("stopped");
+  });
+
+  it("count a run as stopped even though its skill has gone", async () => {
+    await send("PUT", TESTS, { ...target, expectedVersion: 0, tests: [TEST] });
+    bench.models.state.answer = () => held().promise;
+    const { runId } = (await send("POST", `${TESTS}/run`, target)).json().run;
+    bench.shelf.uninstall("reports");
+    expect((await send("POST", `${TESTS}/stop`, { ...target, runId })).statusCode).toBe(404);
+    expect(await noteOf(`write-${writes}`)).toBe("done");
+  });
+
+  it("never ask a model twice for the same request, whatever it answered", async () => {
+    bench.models.state.answer = () => "Sorry, I have no ideas.";
+    expect((await send("POST", `${TESTS}/suggest`, target)).statusCode).toBe(400);
+    expect(await noteOf(`write-${writes}`)).toBe("done");
+
+    // Nothing was asked here, so the same request may come again.
+    bench.models.state.spendingStop = "Today's spending limit is reached.";
+    expect((await send("POST", `${TESTS}/suggest`, target)).statusCode).toBe(400);
+    expect(await noteOf(`write-${writes}`)).toBe("open");
+    expect(bench.models.asked).toHaveLength(1);
   });
 
   it("suggest tests", async () => {
@@ -135,6 +171,7 @@ describe("the routes for a skill's tests", () => {
     page.abort();
     await expect(pending).rejects.toThrow();
     await vi.waitFor(() => expect(bench.models.inFlight.now).toBe(0));
+    expect(await noteOf("leaving")).toBe("done");
   });
 
   it("say so when skills can't be tested", async () => {
