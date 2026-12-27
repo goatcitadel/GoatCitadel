@@ -91,6 +91,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Fixed
 
+- GoatCitadel's own requests to Claude work with the Anthropic API provider. Before, a **Model council** with Claude in it stopped, and approval explanations, **Review answer**, plans for larger requests, learning from chats, follow-ups, background checks, memory summaries and prompt pack scoring went without Claude's answer. With OpenAI's GPT-5 and later models and with Moonshot's Kimi, the same requests no longer fail because of a temperature setting that those models refuse. Remote worker tasks no longer fail because of it on Claude models that can answer without thinking, such as Sonnet 5.5. Chat's thinking level now follows what each Claude model accepts: Haiku 5.5 and Opus 5 answered only when it was Off, Sonnet 5.5 and Sonnet 5.6 failed when it was Off, and Opus 5.5 and Opus 5.6 failed at Deep. Opus 5.5, Opus 5.6 and Sonnet 5.6 can't stop thinking, so they still think when it is Off.
 - An approval that names no workspace, such as one another program asks for through `POST /api/v1/approvals`, now shows in an Inbox: its chat's workspace, or the default one. Before, it waited where nobody could see it.
 - Web requests no longer fail with "fetch failed" after the browser has been used, until the next restart, when GoatCitadel runs from source on Node 26.
 - A task's warning can be cleared in Work: open the task and choose **Dismiss warning**. Before, the Cockpit showed the warning with no way to remove it.
@@ -124,6 +125,7 @@ All notable changes to GoatCitadel are documented in this file.
 - On Windows, an `npm` or `pnpm` argument that contains a double quote is refused. `npm.cmd` and `pnpm.cmd` pass their arguments through `cmd.exe` again, and pnpm can relaunch itself through `cmd.exe` when a project pins another pnpm version. There, a quote inside an argument could end the quoted text and let `&` or `|` start another command. A Chat workbench run with such an argument fails and shows the reason. An approved `shell.exec`, `shell.exec_background`, `tests.run`, `lint.run` or `build.run` that is refused before its process starts, this way or any other, is now recorded as never started; before, its approval recorded a local change.
 - Reading an HTML email (`gmail.get_message`) takes time in proportion to its size. Before, the time grew with the cube of the length: a crafted 8 KB message held the Gateway for 6 seconds.
 - Outbound channel messages, Basic credential checks and capability-profile URL checks no longer slow down quadratically on long runs of spaces, `=` or `:`.
+- When GoatCitadel reads a project or makes a worktree of it, it no longer runs programs from the project's folder or commands named in the Git settings of the project or its submodules. On Windows, a command now needs `.\` in front of a program in its working folder; uncommitted edits inside a submodule no longer show as changes of the project; and files that a partial clone hasn't fetched yet have to be fetched with Git first.
 
 ## [0.1.0-rc.1] - 2026-07-04
 

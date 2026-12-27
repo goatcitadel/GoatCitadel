@@ -1,6 +1,15 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { GIT_REPOSITORY_ENV_KEYS, SECRET_ENV_KEY_PATTERN, buildScrubbedSpawnEnv, windowsCommandProcessor } from "./spawn-env.js";
+import {
+  GIT_REPOSITORY_ENV_KEYS,
+  SECRET_ENV_KEY_PATTERN,
+  buildScrubbedSpawnEnv,
+  inheritedSpawnEnv,
+  stopProgramLookupInWorkingFolder,
+  windowsCommandProcessor,
+} from "./spawn-env.js";
+
+const LOOKUP_KEY = "NoDefaultCurrentDirectoryInExePath";
 
 describe("SECRET_ENV_KEY_PATTERN", () => {
   it("matches secret-shaped key names case-insensitively", () => {
@@ -156,5 +165,59 @@ describe("buildScrubbedSpawnEnv", () => {
       { dropPattern: /BLOCKED/g },
     );
     expect(env).toEqual({ KEPT: "d" });
+  });
+});
+
+describe("stopProgramLookupInWorkingFolder", () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+
+  afterEach(() => {
+    Object.defineProperty(process, "platform", platform);
+    vi.unstubAllEnvs();
+  });
+
+  function settingAfterCallOn(value: NodeJS.Platform, before?: string): string | undefined {
+    Object.defineProperty(process, "platform", { ...platform, value });
+    vi.stubEnv(LOOKUP_KEY, before);
+    stopProgramLookupInWorkingFolder();
+    return process.env[LOOKUP_KEY];
+  }
+
+  it("sets our own value on Windows", () => {
+    expect(settingAfterCallOn("win32")).toBe("goatcitadel");
+  });
+
+  it.each(["1", "", "goatcitadel"])("keeps the value %j that is already there", (before) => {
+    expect(settingAfterCallOn("win32", before)).toBe(before);
+  });
+
+  it.each(["linux", "darwin"] as const)("sets nothing on %s", (value) => {
+    expect(settingAfterCallOn(value)).toBeUndefined();
+  });
+});
+
+describe.each([
+  ["buildScrubbedSpawnEnv", buildScrubbedSpawnEnv],
+  ["inheritedSpawnEnv", inheritedSpawnEnv],
+])("the program lookup setting in %s", (_name, build) => {
+  it("is dropped when it is ours, however its name is written", () => {
+    expect(build({ [LOOKUP_KEY]: "goatcitadel", PATH: "/usr/bin" })).toEqual({ PATH: "/usr/bin" });
+    expect(build({ [LOOKUP_KEY.toUpperCase()]: "goatcitadel" })).toEqual({});
+  });
+
+  it.each(["1", "", "GoatCitadel"])("is kept when the person set it to %j", (value) => {
+    expect(build({ [LOOKUP_KEY]: value })).toEqual({ [LOOKUP_KEY]: value });
+  });
+
+  it("leaves another variable with the same value alone", () => {
+    expect(build({ USERNAME: "goatcitadel" })).toEqual({ USERNAME: "goatcitadel" });
+  });
+});
+
+describe("inheritedSpawnEnv", () => {
+  it("passes everything else on and leaves the given environment as it is", () => {
+    const base = { [LOOKUP_KEY]: "goatcitadel", FAKE_API_KEY: "kept", PATH: "/usr/bin" };
+    expect(inheritedSpawnEnv(base)).toEqual({ FAKE_API_KEY: "kept", PATH: "/usr/bin" });
+    expect(base[LOOKUP_KEY]).toBe("goatcitadel");
   });
 });

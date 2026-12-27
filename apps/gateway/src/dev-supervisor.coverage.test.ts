@@ -130,6 +130,7 @@ describe("dev supervisor coverage", () => {
     delete process.env.GOATCITADEL_AUTH_TOKEN;
     delete process.env.GOATCITADEL_ALLOW_UNAUTH_NETWORK;
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
 
@@ -162,6 +163,7 @@ describe("dev supervisor coverage", () => {
   });
 
   it("does not repeat the reference build for an unchanged health-timeout restart", async () => {
+    vi.stubEnv("NoDefaultCurrentDirectoryInExePath", "goatcitadel");
     process.env.GOATCITADEL_GATEWAY_HEALTH_TIMEOUT_MS = "1";
     process.env.GOATCITADEL_GATEWAY_RESTART_BASE_BACKOFF_MS = "1";
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -202,6 +204,9 @@ describe("dev supervisor coverage", () => {
     });
     expect(spawnMock).toHaveBeenCalled();
     expect(referenceBuildCalls).toHaveLength(1);
+    const { env } = referenceBuildCalls[0]![2] as { env: NodeJS.ProcessEnv };
+    expect(env.NODE_NO_WARNINGS).toBe("1");
+    expect(Object.keys(env).join()).not.toMatch(/NoDefaultCurrentDirectoryInExePath/i);
     expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining("[gateway-supervisor] fatal"));
   });
 

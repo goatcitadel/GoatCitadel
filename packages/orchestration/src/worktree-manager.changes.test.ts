@@ -25,17 +25,10 @@ function git(cwd: string, ...args: string[]): string {
   return execFileSync("git", args, { cwd, env, encoding: "utf8" });
 }
 
-function createRepo(): { root: string; repoRoot: string; manager: WorktreeManager } {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gc-worktree-changes-")));
-  roots.push(root);
-  const repoRoot = path.join(root, "repo");
-  fs.mkdirSync(repoRoot);
-  git(repoRoot, "init", "-q");
-  fs.writeFileSync(path.join(repoRoot, "tracked.txt"), "original\n");
-  fs.writeFileSync(path.join(repoRoot, ".gitignore"), "ignored/\n");
-  git(repoRoot, "add", "-A");
+function commitAll(cwd: string, message: string): void {
+  git(cwd, "add", "-A");
   git(
-    repoRoot,
+    cwd,
     "-c",
     "user.name=GoatCitadel Test",
     "-c",
@@ -45,8 +38,19 @@ function createRepo(): { root: string; repoRoot: string; manager: WorktreeManage
     "commit",
     "-q",
     "-m",
-    "init",
+    message,
   );
+}
+
+function createRepo(): { root: string; repoRoot: string; manager: WorktreeManager } {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "gc-worktree-changes-")));
+  roots.push(root);
+  const repoRoot = path.join(root, "repo");
+  fs.mkdirSync(repoRoot);
+  git(repoRoot, "init", "-q");
+  fs.writeFileSync(path.join(repoRoot, "tracked.txt"), "original\n");
+  fs.writeFileSync(path.join(repoRoot, ".gitignore"), "ignored/\n");
+  commitAll(repoRoot, "init");
   const manager = new WorktreeManager({ repoRoot, worktreesRoot: path.join(repoRoot, ".worktrees", "orchestration") });
   return { root, repoRoot, manager };
 }
@@ -83,6 +87,38 @@ describe("WorktreeManager.listChanges", () => {
       changedPaths: ["ignored/"],
     });
   });
+
+  it("reports uncommitted work in a submodule and runs no filter from the settings there or in the project", async () => {
+    const { root, repoRoot, manager } = createRepo();
+    fs.writeFileSync(path.join(repoRoot, ".gitattributes"), "*.txt filter=own\n");
+    commitAll(repoRoot, "name a filter");
+    const source = path.join(root, "library-source");
+    git(root, "clone", "-q", repoRoot, source);
+    git(repoRoot, "-c", "protocol.file.allow=always", "submodule", "add", "-q", source, "library");
+    commitAll(repoRoot, "add library");
+    const worktreePath = await manager.create("run-submodule");
+    git(worktreePath, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init");
+    const library = path.join(worktreePath, "library");
+    const filtersThatRan = path.join(root, "filters-that-ran");
+    fs.mkdirSync(filtersThatRan);
+    for (const [folder, name] of [
+      [repoRoot, "project"],
+      [library, "submodule"],
+    ] as const) {
+      const marker = path.join(filtersThatRan, name).replaceAll("\\", "/");
+      git(folder, "config", "filter.own.clean", `sh -c 'echo ran > "${marker}"; cat'`);
+    }
+    // Git reads a file through its filter again once the time on it changed.
+    for (const folder of [worktreePath, library]) {
+      fs.utimesSync(path.join(folder, "tracked.txt"), new Date(), new Date(Date.now() + 60_000));
+    }
+
+    await expect(manager.listChanges(worktreePath)).resolves.toEqual({ status: "read", changedPaths: [] });
+    fs.writeFileSync(path.join(library, "tracked.txt"), "changed\n");
+    await expect(manager.listChanges(worktreePath)).resolves.toEqual({ status: "read", changedPaths: ["library"] });
+
+    expect(fs.readdirSync(filtersThatRan)).toEqual([]);
+  }, 60_000);
 
   it("reports a directory the repository did not register as unregistered", async () => {
     const { repoRoot, manager } = createRepo();

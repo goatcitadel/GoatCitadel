@@ -13,7 +13,10 @@ import type {
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
 import { runBoundedUtilityModelCall } from "./utility-model-call.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
-import { resolveModelPricingLineage } from "./llm-pricing.js";
+import { resolveAnthropicOutputTokenCap } from "./anthropic-reasoning-budget.js";
+import { resolveHighestInputRate, resolveModelPricingLineage } from "./llm-pricing.js";
+import { preferredEffort } from "./llm-preferred-effort.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import {
   estimateSubscriptionReferenceUsd,
   resolveSubscriptionReferencePricing,
@@ -61,6 +64,8 @@ const DEFAULT_TIMEOUT_MS = 15_000;
 /** A subscription call may start the Claude Code CLI cold, or reason before it answers. */
 const SUBSCRIPTION_TIMEOUT_MS = 60_000;
 const MAX_TRANSCRIPT_CHARS = 8_000;
+/** What a review asks for. A model that thinks without being asked gets room for low thinking on top. */
+const REVIEW_OUTPUT = { ...preferredEffort("low"), max_tokens: 1_200 };
 const MAX_FACTS_PER_REVIEW = 8;
 const MAX_FACT_LENGTH = 280;
 const MIN_FACT_CONFIDENCE = 0.6;
@@ -328,11 +333,11 @@ export class BackgroundReviewService {
         { role: "system", content: system },
         { role: "user", content: user },
       ],
-      max_tokens: 1_200,
+      ...REVIEW_OUTPUT,
       signal,
     };
     if (apiStyle !== "openai-codex-responses") {
-      request.temperature = 0.1;
+      Object.assign(request, preferredTemperature(0.1));
       request.response_format = { type: "json_object" };
     }
 
@@ -492,7 +497,7 @@ function buildTranscript(userText: string, assistantText: string): string {
 }
 
 export interface BackgroundReviewReservation extends LearningDispatchBudget {
-  /** What the review holds against the automatic daily allowance; more than its reserved cost on a subscription. */
+  /** The most one of the review's calls holds against the automatic daily allowance. */
   allowanceUsd: number;
 }
 
@@ -513,18 +518,24 @@ export function estimateBackgroundReviewReservation(input: {
   // plus the current bounded auth/output-cap/metadata transport recovery paths.
   // This is a local-catalog reservation, not a guarantee of a vendor's invoice.
   const inputBound = boundReviewInput(input.stage, transcript, fitImprovableSkills(transcript, input.improvable));
+  const outputTokens = resolveAnthropicOutputTokenCap(REVIEW_OUTPUT, input.model) ?? REVIEW_OUTPUT.max_tokens;
   const listedCostUsd =
     Math.ceil(
-      ((4 * (inputBound * pricing.inputRateUsdPerMillion + 1200 * pricing.outputRateUsdPerMillion)) / 1_000_000) * 1e8,
+      ((4 * (inputBound * pricing.inputRateUsdPerMillion + outputTokens * pricing.outputRateUsdPerMillion)) /
+        1_000_000) *
+        1e8,
     ) / 1e8;
-  // A subscription sends no bill, so it reserves no money, only allowance. The size is the largest review's, whatever
-  // this one holds: a smaller figure would let a review start that the allowance then refuses, over and over.
-  const subscriptionUsd = listed
-    ? undefined
+  // The allowance holds one call at a time. The size is the largest review's, whatever this one holds: a smaller
+  // figure would let a review start that the allowance then refuses, over and over.
+  const largestInput = Math.max(...REVIEW_STAGES.map((stage) => boundReviewInput(stage, LARGEST_TRANSCRIPT)));
+  const allowanceUsd = listed
+    ? (largestInput * (resolveHighestInputRate(input.providerId, input.model, largestInput) ?? 0) +
+        outputTokens * listed.outputRateUsdPerMillion) /
+      1_000_000
     : estimateSubscriptionReferenceUsd({
         providerId: input.providerId,
         model: input.model,
-        inputTokens: Math.max(...REVIEW_STAGES.map((stage) => boundReviewInput(stage, LARGEST_TRANSCRIPT))),
+        inputTokens: largestInput,
         outputTokens: SUBSCRIPTION_OUTPUT_TOKEN_ALLOWANCE,
       });
   return {
@@ -532,8 +543,9 @@ export function estimateBackgroundReviewReservation(input: {
     model: input.model,
     pricingCatalogVersion: pricing.catalogVersion,
     pricingCatalogHash: pricing.catalogHash,
+    // A subscription sends no bill, so it reserves no money, only allowance.
     reservedCostUsd: listed ? listedCostUsd : 0,
-    allowanceUsd: subscriptionUsd ?? listedCostUsd,
+    allowanceUsd: allowanceUsd ?? listedCostUsd,
     dailyCostCeilingUsd: input.dailyCostCeilingUsd,
   };
 }
