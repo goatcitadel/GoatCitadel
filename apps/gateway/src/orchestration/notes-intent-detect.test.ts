@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { hasNotesIntent } from "./notes-intent-detect.js";
 import { hasPrivateDataReference, resolveAutomaticSearchText } from "./private-data-detect.js";
 
+/** Far above the time a slow computer needs, and far below what a pattern that starts over at each word would take. */
+const QUICK_MS = 5_000;
+
 describe("notes detection", () => {
   it.each([
     "What did I write about the garden?",
@@ -79,7 +82,7 @@ describe("notes detection", () => {
     const startedAt = performance.now();
     expect(hasNotesIntent(content)).toBe(false);
     expect(hasPrivateDataReference(content)).toBe(false);
-    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    expect(performance.now() - startedAt).toBeLessThan(QUICK_MS);
   });
 
   it.each([
@@ -89,6 +92,6 @@ describe("notes detection", () => {
   ])("finds the text for a note quickly in a long message", (content) => {
     const startedAt = performance.now();
     expect(resolveAutomaticSearchText(content)).toBeUndefined();
-    expect(performance.now() - startedAt).toBeLessThan(1_000);
+    expect(performance.now() - startedAt).toBeLessThan(QUICK_MS);
   });
 });

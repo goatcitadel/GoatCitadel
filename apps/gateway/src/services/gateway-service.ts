@@ -3697,7 +3697,7 @@ export class GatewayService {
       improvementService: this.improvementService,
       autonomyControlService: this.autonomyControlService,
       mediaVoiceService: this.mediaVoiceService,
-      obsidianVaultService: this.obsidianTools.vault,
+      obsidianTools: this.obsidianTools,
       onboardingStateHost: this.buildOnboardingStateHost(),
       promptPackService: this.promptPackService,
       realtimeEventService: this.realtimeEventService,
