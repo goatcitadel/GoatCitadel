@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EventStreamCodec } from "@smithy/eventstream-codec";
 import type { ChatCompletionRequest } from "@goatcitadel/contracts";
+import { buildModelCouncilSynthesisThinkingOptions } from "./assembly-service.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import type { LlmProviderAdapterHost, LlmProviderResolution } from "./llm-provider-adapter.js";
 import {
   adaptBedrockConverseResponse,
@@ -395,6 +397,39 @@ describe("bedrockProviderAdapter.chatCompletions", () => {
     expect(headers.Authorization).toBe("Bearer bedrock-key");
     expect(headers).not.toHaveProperty("x-amz-date");
     expect(headers).not.toHaveProperty("authorization");
+  });
+
+  it.each([
+    ["a plain call", false],
+    ["a streamed call", true],
+  ])("leaves a temperature GoatCitadel only prefers out where Claude refuses one, in %s", async (_label, streamed) => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => converseJson(simpleConverseResponse));
+    const sentConfig = async (model: string, sampling: Pick<ChatCompletionRequest, "temperature">) => {
+      const request = { ...simpleRequest, max_tokens: 350, ...sampling };
+      if (streamed) {
+        const chunks = bedrockProviderAdapter.chatCompletionsStream(request, bedrockResolution(), model, createHost());
+        for await (const _chunk of chunks) {
+          // Only the request matters here.
+        }
+      } else {
+        await bedrockProviderAdapter.chatCompletions(request, bedrockResolution(), model, createHost());
+      }
+      return JSON.parse(String(fetchMock.mock.lastCall?.[1]?.body)).inferenceConfig;
+    };
+
+    for (const model of ["us.anthropic.claude-opus-5-6", "anthropic.claude-opus-4-8"]) {
+      expect(await sentConfig(model, preferredTemperature(0.1))).toEqual({ maxTokens: 350 });
+      expect(await sentConfig(model, { temperature: 0.1 })).toEqual({ maxTokens: 350, temperature: 0.1 });
+    }
+    for (const model of ["anthropic.claude-haiku-4-5-20251001-v1:0", "amazon.nova-pro-v1:0"]) {
+      expect(await sentConfig(model, preferredTemperature(0.1))).toEqual({ maxTokens: 350, temperature: 0.1 });
+    }
+
+    const model = "us.anthropic.claude-opus-4-8";
+    const councilAnswer = buildModelCouncilSynthesisThinkingOptions("bedrock", "bedrock-messages", model, "off");
+    expect(await sentConfig(model, councilAnswer)).toEqual({ maxTokens: 1_600 });
   });
 
   it("requires credentials in bearer mode", async () => {

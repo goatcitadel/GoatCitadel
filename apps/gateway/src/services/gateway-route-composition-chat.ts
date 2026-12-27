@@ -148,7 +148,7 @@ export function composeChatRouteDependencies(
       return destinationRelPath;
     },
     getChatSessionModelDefaults: () => {
-      const runtime = gateway.llmService.getRuntimeConfig();
+      const runtime = gateway.llmService.getRuntimeConfig({ view: "model_defaults" });
       return {
         providerId: runtime.activeProviderId || undefined,
         model: runtime.activeModel || undefined,

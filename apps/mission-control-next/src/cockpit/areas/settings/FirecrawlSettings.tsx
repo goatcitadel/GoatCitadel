@@ -310,7 +310,7 @@ export function FirecrawlSettings({
               disabled={governed.locked}
               onChange={(event) => edit({ fallbackToNative: event.target.checked })}
             />
-            Fall back to native search when Firecrawl fails or is not allowlisted
+            Fall back to native search when Firecrawl fails, finds nothing or is not allowlisted
           </label>
           <Field label="Timeout (seconds)" help="Between 1 and 120 seconds.">
             {(props) => (

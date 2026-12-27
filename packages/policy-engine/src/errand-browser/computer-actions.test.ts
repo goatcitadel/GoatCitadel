@@ -82,6 +82,38 @@ const FRAME_CLOSED_PAGE = `<html><body style="margin:0">
 <iframe id="f" src="/innerclosed" style="position:absolute;left:20px;top:400px;width:300px;height:100px;border:0"></iframe>
 </body></html>`;
 
+const COMPONENTS_PAGE = `<html><head><style>
+body { margin: 0 }
+body > * { position: absolute; left: 20px }
+</style><script>
+function define(name, html, mode) {
+  customElements.define(name, class extends HTMLElement {
+    constructor() { super(); this.attachShadow({ mode: mode || "open" }).innerHTML = html; }
+  });
+}
+var svg = '<svg style="display:block;width:30px;height:30px"><rect width="30" height="30"/></svg>';
+define("x-icon", '<style>:host{display:inline-block}</style>' + svg);
+define("x-closed-icon", '<style>:host{display:inline-block}</style>' + svg, "closed");
+define("x-button", '<button style="width:200px;height:40px;padding:0;text-align:left"><slot></slot></button>');
+define("x-wrapped", '<x-button><b><slot></slot></b></x-button>');
+define("x-item", '<div role="menuitem" style="width:200px;height:40px"></div>');
+define("x-words", '<div style="width:100px;height:30px"></div>');
+</script></head><body>
+<button style="top:20px;width:200px;height:40px;padding:0;text-align:left"><x-icon></x-icon> Send</button>
+<button style="top:80px;width:200px;height:40px;padding:0;text-align:left"><x-closed-icon></x-closed-icon> Send</button>
+<x-button id="order" style="top:140px">Place order</x-button>
+<x-button style="top:200px"><x-icon></x-icon> Send</x-button>
+<x-button aria-label="Send" style="top:260px"><x-icon></x-icon></x-button>
+<x-wrapped style="top:460px">Place order</x-wrapped>
+<x-item title="Send" style="top:520px"></x-item>
+<a href="#lamp" style="top:320px;display:block"><x-words id="buy"></x-words>Example Lamp</a>
+<main tabindex="-1" style="top:400px"><x-words id="post"></x-words>Welcome back</main>
+<script>
+document.getElementById("buy").shadowRoot.querySelector("div").textContent = "Buy now";
+document.getElementById("post").shadowRoot.querySelector("div").textContent = "Post";
+</script>
+</body></html>`;
+
 const INNER_PAGE = `<html><body style="margin:0"><input id="ipw" type="password" style="width:200px;height:30px;margin:0"></body></html>`;
 
 const FRAME_PAGE = `<html><body style="margin:0">
@@ -240,6 +272,7 @@ describe("errand browser computer actions", () => {
       else if (route.startsWith("/closed")) res.end(CLOSED_PAGE);
       else if (route.startsWith("/shadow")) res.end(SHADOW_PAGE);
       else if (route.startsWith("/decoy")) res.end(DECOY_PAGE);
+      else if (route.startsWith("/components")) res.end(COMPONENTS_PAGE);
       else if (route.startsWith("/forms")) res.end(FORMS_PAGE);
       else if (route.startsWith("/inner")) res.end(INNER_PAGE);
       else if (route.startsWith("/frame")) res.end(FRAME_PAGE);
@@ -290,6 +323,75 @@ describe("errand browser computer actions", () => {
     }
     return browser;
   }
+
+  it("distinguishes a scrolled product link from its adjacent cart button", async () => {
+    const browser = await launch();
+    const page = browser.page();
+    await page.setContent(`<body style="margin:0;width:5000px;height:5000px">
+      <div style="position:absolute;left:2020px;top:2100px;display:flex;width:400px">
+        <a href="#product" style="display:inline-block;width:200px;height:40px">Retail Booster Box</a>
+        <button style="width:150px;height:40px">Add to cart</button>
+      </div></body>`);
+    await page.evaluate(() => window.scrollTo(2000, 2000));
+    expect(await browser.describeTarget(40, 118)).toMatchObject({
+      role: "link",
+      text: "Retail Booster Box",
+      isOpaque: false,
+    });
+    expect(await browser.describeTarget(260, 118)).toMatchObject({
+      role: "button",
+      text: "Add to cart",
+      isOpaque: false,
+    });
+    await browser.runActions([{ type: "click", x: 40, y: 118, button: "left" }], async () => "proceed");
+    await page.waitForURL("**/#product", { timeout: 5000 });
+  }, 60_000);
+
+  it("describeTarget reads what CSS draws as part of its element", async () => {
+    const browser = await launch();
+    await browser.page().setContent(`<style>
+      .card a::after { content: ""; position: absolute; inset: 0 }
+      i::before { content: "+"; display: block; width: 30px; height: 30px }
+    </style><body style="margin:0">
+      <div class="card" style="position:relative;width:300px;height:200px"><a href="#lamp">Example Lamp</a></div>
+      <button style="width:200px;height:40px;padding:0;text-align:left"><i style="display:inline-block"></i> Add to cart</button>
+    </body>`);
+    expect(await browser.describeTarget(250, 150)).toMatchObject({
+      role: "link",
+      text: "Example Lamp",
+      isOpaque: false,
+    });
+    expect(await browser.describeTarget(15, 220)).toMatchObject({
+      role: "button",
+      text: "Add to cart",
+      isOpaque: false,
+    });
+  }, 60_000);
+
+  it("describeTarget finds the button and its label across a component's shadow root", async () => {
+    const browser = await launch("components");
+    const button = (text: string) => ({ role: "button", text, isOpaque: false });
+    // An icon component inside a button.
+    expect(await browser.describeTarget(35, 40)).toMatchObject(button("Send"));
+    expect(await browser.describeTarget(35, 100)).toMatchObject(button("Send"));
+    // A component's own button, beside the label the page gives it, and on an icon the page puts into it.
+    expect(await browser.describeTarget(200, 160)).toMatchObject(button("Place order"));
+    expect(await browser.describeTarget(35, 220)).toMatchObject(button("Send"));
+    expect(await browser.describeTarget(200, 480)).toMatchObject(button("Place order"));
+    // The page names the component, not the button in it.
+    expect(await browser.describeTarget(200, 280)).toMatchObject(button("Send"));
+    expect(await browser.describeTarget(200, 540)).toMatchObject({ role: "menuitem", text: "Send" });
+    await browser.page().evaluate(() => {
+      document.getElementById("order")!.shadowRoot!.querySelector("button")!.focus();
+    });
+    expect(await browser.describeFocused()).toMatchObject(button("Place order"));
+  }, 60_000);
+
+  it("describeTarget keeps the words of a component inside a link or a focusable page area", async () => {
+    const browser = await launch("components");
+    expect(await browser.describeTarget(35, 335)).toMatchObject({ role: "link", text: "Buy now Example Lamp" });
+    expect(await browser.describeTarget(35, 415)).toMatchObject({ role: "generic", text: "Post" });
+  }, 60_000);
 
   it("maps keys", async () => {
     const browser = await launch();

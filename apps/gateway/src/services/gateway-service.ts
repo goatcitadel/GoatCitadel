@@ -1585,8 +1585,8 @@ export class GatewayService {
       // services populate. Same contract as scheduleManage: policy/approval/
       // audit fire first in `engine.invoke`.
       subagentFanout: (request) => this.subagentFanout.execute(request),
-      runBrowserErrand: (request) =>
-        this.browserErrandService.run(browserErrands.checkProvider(request, this.llmService)),
+      runBrowserErrand: async (request) =>
+        this.browserErrandService.run(await browserErrands.checkProvider(request, this.llmService)),
       runDesktopErrand: (request) => this.desktopErrandService.run(request),
       getChatSessionStatus: (sessionId) => this.chatSessionStatusService.getModelProjection(sessionId),
       previewChatReminder: async (request) => {
@@ -4955,7 +4955,7 @@ export class GatewayService {
       copyChatSessionStoredFile: async (storageRelPath, copyId) =>
         await this.copyChatSessionStoredFile(storageRelPath, copyId),
       getChatSessionModelDefaults: () => {
-        const runtime = this.llmService.getRuntimeConfig();
+        const runtime = this.llmService.getRuntimeConfig({ view: "model_defaults" });
         return {
           providerId: runtime.activeProviderId || undefined,
           model: runtime.activeModel || undefined,
@@ -5284,10 +5284,7 @@ export class GatewayService {
       return prefs;
     }
 
-    const runtime = this.llmService.getRuntimeConfig({
-      includeKeychainForActiveProvider: true,
-      useCache: true,
-    });
+    const runtime = this.llmService.getRuntimeConfig({ view: "model_defaults" });
     const provider = runtime.providers.find((item) => item.providerId === prefs.providerId);
     if (!provider) {
       return prefs;
@@ -7119,40 +7116,12 @@ export class GatewayService {
 
   public async runChatResearch(
     sessionId: string,
-    input: {
-      query: string;
-      mode: "quick" | "deep";
-      providerId?: string;
-      model?: string;
-      policyRunId?: string;
-      policyTaskId?: string;
-      operatorId?: string;
-      authActorId?: string;
-      authActorSource?: ToolPolicyActorContext["authActorSource"];
-      permissionProfileId?: string;
-      localOperatorOverrideId?: string;
-      surface?: PermissionSurface;
-    },
+    input: Omit<Parameters<ResearchService["run"]>[0], "sessionId" | "workspaceId">,
   ): Promise<ResearchSummaryRecord> {
     await this.getSession(sessionId);
     await this.ensureChatSessionRuntimeGrants(sessionId);
     const workspaceId = (await this.storage.chatSessionMeta.get(sessionId))?.workspaceId ?? DEFAULT_WORKSPACE_ID;
-    return this.researchService.run({
-      sessionId,
-      query: input.query,
-      mode: input.mode,
-      providerId: input.providerId,
-      model: input.model,
-      workspaceId,
-      policyRunId: input.policyRunId,
-      policyTaskId: input.policyTaskId,
-      operatorId: input.operatorId,
-      authActorId: input.authActorId,
-      authActorSource: input.authActorSource,
-      permissionProfileId: input.permissionProfileId,
-      localOperatorOverrideId: input.localOperatorOverrideId,
-      surface: input.surface,
-    });
+    return this.researchService.run({ ...input, sessionId, workspaceId });
   }
 
   public async runChatDelegation(
@@ -9176,7 +9145,8 @@ export class GatewayService {
     request: ToolInvokeRequest,
     options?: ToolInvocationRuntimeOptions,
   ): Promise<ToolInvokeResult> {
-    return this.toolInvocationCoordinator.invokeTool(browserErrands.checkProvider(request, this.llmService), options);
+    if (request.toolName === "browser.errand") await browserErrands.checkProvider(request, this.llmService);
+    return this.toolInvocationCoordinator.invokeTool(request, options);
   }
 
   private remoteWorkerExecutionOwnersCache?: ReturnType<typeof createRemoteWorkerExecutionOwners>;
@@ -9520,7 +9490,7 @@ export class GatewayService {
       .filter(
         (tool) => tool.toolName !== "canvas.show" || this.config.assistant.features.canvasWidgetsV1Enabled !== false,
       )
-      .filter((tool) => tool.toolName !== "image.generate" || Boolean(this.selectChatImageProvider()))
+      .filter((tool) => tool.toolName !== "image.generate" || Boolean(this.selectChatImageProvider("catalog")))
       .filter(
         (tool) =>
           tool.toolName !== "video.generate" ||
@@ -9630,12 +9600,12 @@ export class GatewayService {
     return { ...status };
   }
 
-  private selectChatImageProvider(): string | undefined {
+  private selectChatImageProvider(mode: "catalog" | "execute" = "execute"): string | undefined {
     if (this.config.assistant.features.chatImageGenerationToolV1Enabled === false) return undefined;
-    const { activeProviderId, providers } = this.llmService.getRuntimeConfig({
-      includeKnownKeychainPresence: true,
-      useCache: true,
-    });
+    const { activeProviderId, providers } =
+      mode === "catalog"
+        ? this.llmService.getRuntimeConfig({ view: "tool_catalog" })
+        : this.llmService.getRuntimeConfig({ includeKnownKeychainPresence: true, useCache: true });
     return selectChatImageProvider(true, providers, activeProviderId);
   }
 
@@ -9856,7 +9826,9 @@ export class GatewayService {
     return {
       ...input,
       workspaceId,
-      policyContext: resolved,
+      // The policy engine reads a missing choice as full web access, so a message's limit has to survive this lookup.
+      policyContext:
+        existing?.fullWebAccess === undefined ? resolved : { ...resolved, fullWebAccess: existing.fullWebAccess },
     };
   }
 

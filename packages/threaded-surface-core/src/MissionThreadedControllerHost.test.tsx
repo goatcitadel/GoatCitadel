@@ -1206,6 +1206,67 @@ describe("MissionThreadedControllerHost", () => {
     expect(latestSurfaceInput?.activeSessionSurfaceProps?.pinnedGoal).toBeUndefined();
   });
 
+  it("leaves a retried or edited message's web access alone until the person uses the switch", async () => {
+    await renderHost();
+    await selectDefaultSession();
+    const captured = () =>
+      ["send", "retry", "edit"].map(
+        (action) =>
+          (useChatSurfaceOrchestrationMock.mock.calls.at(-1)?.[0] as any).captureOutboundRequestPrefs(action)
+            .fullWebAccess,
+      );
+    const forHelpersAndResumedTurns = () => [
+      (useChatContextActionsMock.mock.calls.at(-1)?.[0] as any).fullWebAccess,
+      (useChatOutboundExecutionMock.mock.calls.at(-1)?.[0] as any).sessionConfig.fullWebAccess,
+    ];
+    expect(latestSurfaceInput?.activeSessionSurfaceProps?.fullWebAccess).toBe(true);
+    expect(captured()).toEqual([true, undefined, undefined]);
+    expect(forHelpersAndResumedTurns()).toEqual([undefined, undefined]);
+    for (const choice of [false, true]) {
+      await act(async () => latestSurfaceInput?.activeSessionSurfaceProps?.onFullWebAccessChange(choice));
+      expect(captured()).toEqual([choice, choice, choice]);
+      expect(forHelpersAndResumedTurns()).toEqual([choice, choice]);
+    }
+  });
+
+  it("sends a command with the web access the person chose", async () => {
+    await renderHost();
+    await selectDefaultSession();
+    parseChatCommandMock.mockResolvedValue({ ok: true, command: "/research", message: "Done." });
+    for (const choice of [false, true]) {
+      await act(async () => latestSurfaceInput?.activeSessionSurfaceProps?.onFullWebAccessChange(choice));
+      const { operations } = useChatOutboundExecutionMock.mock.calls.at(-1)?.[0] as any;
+      await act(async () => operations.handleCommandExecution("session-1", "/research local news"));
+      expect(parseChatCommandMock).toHaveBeenLastCalledWith("session-1", "/research local news", {
+        surface: "chat",
+        fullWebAccess: choice,
+      });
+    }
+  });
+
+  it("restores a queued retry or edit without a web access choice, but no new message without one", () => {
+    const { fullWebAccess: _unused, ...requestPrefs } = outboundRequestPrefs;
+    const item = {
+      id: "queue-1",
+      sessionId: "session-1",
+      content: "Changed text",
+      attachments: [],
+      createdAt: "2026-05-01T00:00:00.000Z",
+      requestPrefs,
+    };
+    const restored = (candidate: object) =>
+      parseHydratedOutboundQueue(JSON.stringify([{ ...item, ...candidate }]), {
+        workspaceId: "workspace-1",
+        sessionId: "session-1",
+      });
+    expect(restored({ action: "edit", targetTurnId: "turn-1" })[0]?.requestPrefs).toEqual(requestPrefs);
+    expect(restored({ action: "retry", targetTurnId: "turn-1", content: "" })).toHaveLength(1);
+    expect(restored({ action: "send" })).toEqual([]);
+    expect(
+      restored({ action: "edit", targetTurnId: "turn-1", requestPrefs: { ...requestPrefs, fullWebAccess: null } }),
+    ).toEqual([]);
+  });
+
   it.each([true, false])("forwards organization write result %s through the production dock", async (saved) => {
     const handleSaveOrganization = vi.fn(async () => saved);
     useChatSessionControlsMock.mockReturnValue({ ...useChatSessionControlsMock(), handleSaveOrganization });

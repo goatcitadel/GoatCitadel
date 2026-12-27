@@ -13,6 +13,34 @@ const CONNECT_ERROR_CODES = new Set([
 // baseUrl (trailing slashes trimmed) -> epoch ms until which Firecrawl is skipped.
 const cooldownUntil = new Map<string, number>();
 
+/** How long one chat's searches skip Firecrawl after it repeatedly missed what the built-in engines found. */
+export const FIRECRAWL_SEARCH_PAUSE_MS = 120_000;
+
+// Search scope (a digest of the endpoint and chat) -> its last miss. Two misses within the pause length start the pause.
+// A miss says less than a failed connection, so it never holds back page reads or another chat's searches.
+const missedSearches = new Map<string, { until: number; paused: boolean }>();
+
+export function isFirecrawlSearchPaused(key: string, now: number = Date.now()): boolean {
+  const miss = missedSearches.get(key);
+  return miss !== undefined && miss.paused && now < miss.until;
+}
+
+export function recordFirecrawlSearch(key: string, outcome: "found" | "missed", now: number = Date.now()): void {
+  const previous = missedSearches.get(key);
+  missedSearches.delete(key);
+  if (outcome === "found") {
+    return;
+  }
+  const oldest = missedSearches.keys().next();
+  if (missedSearches.size >= MAX_TRACKED_FIRECRAWL_ENDPOINTS && !oldest.done) {
+    missedSearches.delete(oldest.value);
+  }
+  missedSearches.set(key, {
+    until: now + FIRECRAWL_SEARCH_PAUSE_MS,
+    paused: previous !== undefined && now < previous.until,
+  });
+}
+
 export class FirecrawlUnavailableError extends Error {
   constructor(baseUrl: string) {
     super(
@@ -124,4 +152,5 @@ export function firecrawlTrackedEndpointCountForTests(): number {
 
 export function resetFirecrawlReachabilityForTests(): void {
   cooldownUntil.clear();
+  missedSearches.clear();
 }

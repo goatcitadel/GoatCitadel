@@ -94,6 +94,7 @@ import {
   resolveOfficialSearchProviders,
 } from "./research-search-official-providers.js";
 import {
+  BROWSER_ERRAND_TOOL_NAME,
   CODE_MODE_REQUEST_TOOL_NAME,
   createDefaultToolRegistry,
   type ToolDefinition,
@@ -506,6 +507,9 @@ export class ToolExecutionAlreadyClaimedError extends Error {}
 const APPROVAL_DECISION_TTL_MS = 24 * 60 * 60_000;
 /** Age limit for a pending action stored without its own expiry. */
 const DEFAULT_APPROVAL_TTL_MS = 15 * 60_000;
+
+const LIMITED_WEB_ACCESS_ERRAND_REASON =
+  "A browser errand can open any website, and this message has limited web access. Send it again with full web access to run the errand.";
 
 /**
  * The reason code added next to `tool_group_off` when only a plugin's hold keeps the tool's group off, not the
@@ -2786,6 +2790,10 @@ export class ToolPolicyEngine {
         }
         if (request.toolName === "browser.interact") {
           parseBrowserInteractionSteps(request.args ?? {});
+        }
+        // An errand names no site up front, so a message's limit cannot be checked against the allowlist.
+        if (request.toolName === BROWSER_ERRAND_TOOL_NAME && request.policyContext?.fullWebAccess === false) {
+          return LIMITED_WEB_ACCESS_ERRAND_REASON;
         }
       }
     } catch (error) {

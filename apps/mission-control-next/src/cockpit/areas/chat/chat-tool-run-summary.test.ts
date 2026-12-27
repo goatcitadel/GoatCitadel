@@ -60,6 +60,22 @@ describe("summarizeFirecrawlSearchFallback", () => {
     );
   });
 
+  it.each([
+    [["no_results"], "Firecrawl found no results. Used DuckDuckGo for web search."],
+    [
+      ["no_results", "paused"],
+      "Firecrawl was paused for 2 minutes after two searches without results. Used DuckDuckGo for web search.",
+    ],
+    [["paused", "unavailable"], "Firecrawl was unavailable. Used DuckDuckGo for web search."],
+    [["something else"], "Firecrawl was unavailable. Used DuckDuckGo for web search."],
+  ])("says why the backup was used (%j)", (causes, expected) => {
+    const searches = causes.map((fallbackCause) => ({
+      ...run("browser.search"),
+      result: { ...firecrawlFailed, engine: "duckduckgo", fallbackCause },
+    }));
+    expect(summarizeFirecrawlSearchFallback(searches)).toBe(expected);
+  });
+
   it("omits the notice when the search did not run or never fell back from Firecrawl", () => {
     expect(
       summarizeFirecrawlSearchFallback([

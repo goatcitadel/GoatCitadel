@@ -1260,5 +1260,8 @@ function createCodexSecretStore(): SecretStoreService {
     ...createNoopSecretStore(),
     isAvailable: () => true,
     getSecret: (account: string) => (account === "provider:openai-codex:oauth" ? oauth : undefined),
+    async getSecretAsync(this: SecretStoreService, account: string): Promise<string | undefined> {
+      return this.getSecret(account);
+    },
   } as unknown as SecretStoreService;
 }

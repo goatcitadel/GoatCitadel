@@ -61,6 +61,34 @@ describe("onboarding-state-service", () => {
     );
   });
 
+  it("says what is wrong with a ChatGPT sign-in instead of asking for an API key", () => {
+    const host = createHost();
+    const problem = { kind: "unreadable" as const, message: "The sign-in could not be read. Try again." };
+    vi.mocked(host.llmService.getRuntimeConfig).mockReturnValue({
+      activeProviderId: "openai-codex",
+      activeModel: "gpt-5.4",
+      providers: [
+        {
+          providerId: "openai-codex",
+          label: "OpenAI Codex",
+          baseUrl: "https://chatgpt.com/backend-api/codex",
+          apiStyle: "openai-codex-responses",
+          defaultModel: "gpt-5.4",
+          hasApiKey: false,
+          apiKeySource: "none",
+          oauthStatus: { connected: false, accountLabel: "account name", problem },
+        },
+      ],
+    });
+
+    const state = getOnboardingState(host);
+
+    expect(state.checklist.find((item) => item.id === "llm")?.detail).toBe(problem.message);
+    expect(state.firstRunChecklist?.[0]?.detail).toBe(problem.message);
+    expect(state.setupReadiness?.items.find((item) => item.id === "provider")?.detail).toBe(problem.message);
+    expect(state.settings.llm.providers[0]?.oauthStatus).toEqual({ connected: false, problem });
+  });
+
   it("projects remote profile setup blockers without probing heavyweight provider state", () => {
     const oldGatewayUrl = process.env.GOATCITADEL_GATEWAY_URL;
     const oldOrigins = process.env.GOATCITADEL_ALLOWED_ORIGINS;

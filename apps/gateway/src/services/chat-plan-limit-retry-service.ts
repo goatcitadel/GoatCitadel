@@ -320,7 +320,7 @@ function toRecord(entry: Entry): ChatPlanLimitRetryRecord {
   return { sessionId, turnId, retryAt, createdAt, status };
 }
 
-/** The stopped answer's own settings. Full web access is not among them: it is given per message, never carried over. */
+/** The stopped answer's own settings. Its web access is not among them: a retry reads that from the turn it repeats. */
 function retryInput(trace: ChatTurnTraceRecord, entry: Entry): Partial<ChatSendMessageRequest> {
   return {
     providerId: trace.routing.effectiveProviderId ?? trace.routing.primaryProviderId,

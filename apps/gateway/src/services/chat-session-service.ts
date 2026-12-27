@@ -454,6 +454,7 @@ export async function forkChatSessionFromTurn(
         thinkingLevel: trace.thinkingLevel,
         speedMode: trace.speedMode,
         subagentPolicy: trace.subagentPolicy,
+        fullWebAccess: trace.fullWebAccess,
         effectiveToolAutonomy: trace.effectiveToolAutonomy,
         routing: importedRouting,
         retrieval: trace.retrieval,

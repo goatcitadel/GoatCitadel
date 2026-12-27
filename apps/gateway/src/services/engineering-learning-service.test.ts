@@ -2,6 +2,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
+import { createFixtureRepository, fixtureGit, PlantedGitCommands } from "../test/planted-git-commands.js";
 import { EngineeringLearningService } from "./engineering-learning-service.js";
 import {
   MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
@@ -96,6 +98,43 @@ describe("engineering learning lifecycle", () => {
     expect(stale.status).toBe("stale");
     expect(stale.staleReasons).toContain("source_changed:fix.ts");
   });
+
+  it("looks for a recorded commit without fetching, because a project can name a command as its remote", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learning-"));
+    const storage = storages.open({ transcriptsDir: root, auditDir: root });
+    cleanups.push(
+      () => storage.close(),
+      () => fs.rmSync(root, { recursive: true, force: true, maxRetries: 3 }),
+    );
+    const project = createFixtureRepository(path.join(root, "project"), { "fix.ts": "before\n" });
+    const commands = new PlantedGitCommands(root);
+    const commitSha = fixtureGit(project, "rev-parse", "HEAD");
+    const service = new EngineeringLearningService({
+      storage: createSqliteAsyncStorage(storage),
+      rootDir: root,
+      isEnabled: () => true,
+      createApproval: async () => ({ approvalId: "approval-1" }) as never,
+      resolveSourceRoot: async () => project,
+    });
+    const record = await service.propose({
+      workspaceId: "default",
+      source: { runId: "code-run-commit", commitSha },
+      disposition: "completed",
+      changedFiles: ["fix.ts"],
+      verificationEvidence: ["test:pass"],
+      title: "Commit freshness",
+      problem: "The commit can disappear.",
+      rootCause: "History can be rewritten.",
+      resolution: "Look for the commit.",
+      prevention: "Recheck the commit on read.",
+    });
+    expect((await service.get(record.learningId)).status).toBe("proposed");
+
+    commands.plantFetch(project, "HEAD");
+
+    expect((await service.get(record.learningId)).staleReasons).toEqual(["source_commit_unreachable"]);
+    expect(commands.ran()).toEqual([]);
+  }, 60_000);
 
   it("rejects an activation approval when source evidence becomes stale before apply", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learning-"));

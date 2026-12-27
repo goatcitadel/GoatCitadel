@@ -39,6 +39,7 @@ export interface ProviderModelCatalogOption {
   apiStyle: RuntimeSettingsResponse["llm"]["providers"][number]["apiStyle"];
   resolvedApiStyle?: RuntimeSettingsResponse["llm"]["providers"][number]["resolvedApiStyle"];
   authMode?: RuntimeSettingsResponse["llm"]["providers"][number]["authMode"];
+  oauthStatus?: RuntimeSettingsResponse["llm"]["providers"][number]["oauthStatus"];
   googleCloud?: RuntimeSettingsResponse["llm"]["providers"][number]["googleCloud"];
   authReadiness?: RuntimeSettingsResponse["llm"]["providers"][number]["authReadiness"];
   apiKeyRef?: string;
@@ -138,6 +139,7 @@ function buildProviderCatalog(
       apiStyle: provider.apiStyle,
       resolvedApiStyle: provider.resolvedApiStyle,
       authMode: provider.authMode,
+      oauthStatus: provider.oauthStatus,
       googleCloud: provider.googleCloud,
       authReadiness: provider.authReadiness,
       apiKeyRef: provider.apiKeyRef,

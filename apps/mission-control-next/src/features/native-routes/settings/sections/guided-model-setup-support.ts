@@ -86,6 +86,7 @@ type GuidedReadinessProvider = Pick<ProviderModelCatalogOption, "providerId" | "
       | "authMode"
       | "authReadiness"
       | "hasApiKey"
+      | "oauthStatus"
       | "localCostPosture"
       | "modelProbeState"
       | "modelProbeSource"
@@ -144,6 +145,10 @@ export function resolveGuidedProviderReadiness(provider: GuidedReadinessProvider
   const authStatus = provider.authReadiness?.status;
   if (provider.authMode === "claude-code-cli-login") {
     return resolveLocalLoginReadiness(provider);
+  }
+  const signInProblem = provider.oauthStatus?.problem;
+  if (signInProblem) {
+    return readiness(signInProblem.kind === "unreadable" ? "not_verified" : "needs_setup", signInProblem.message);
   }
   if (authStatus === "missing" || authStatus === "invalid") {
     return readiness("needs_setup", `${provider.label} needs a credential. Connect it with the secure setup flow.`);

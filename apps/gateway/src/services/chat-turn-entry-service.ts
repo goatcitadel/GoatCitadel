@@ -777,6 +777,17 @@ function requireEntryChatTurnContext(
   return host.requireChatTurnContext(sessionId, turnId);
 }
 
+/**
+ * The web access a turn's message was sent with. The policy engine reads a missing choice as full web access, so running
+ * the message again has to carry a limit on. Turns from before the turn kept the choice have it in their saved request.
+ */
+async function readSentWebAccess(host: ChatTurnEntryHost, trace: ChatTurnTraceRecord): Promise<boolean | undefined> {
+  const runId = trace.fullWebAccess === undefined ? trace.durable?.runId : undefined;
+  if (!runId) return trace.fullWebAccess;
+  const run = (await host.storage.durableRuns.getRunsByIds([runId])).get(runId);
+  return (run?.payload?.request as ChatSendMessageRequest | undefined)?.fullWebAccess;
+}
+
 function assertDeterministicTurnTrace(
   trace: ChatTurnTraceRecord,
   sessionId: string,
@@ -1569,7 +1580,7 @@ export async function retryChatTurn(
       localOperatorOverrideId: overrides.localOperatorOverrideId,
       policyRunId: overrides.policyRunId,
       policyTaskId: overrides.policyTaskId,
-      fullWebAccess: overrides.fullWebAccess,
+      fullWebAccess: overrides.fullWebAccess ?? (await readSentWebAccess(host, current.trace)),
       contextRefs: overrides.contextRefs,
     };
     const routeDescriptor = await resolveChatRouteDescriptor(host as ChatTurnPreflightHost, sessionId, {
@@ -1703,7 +1714,7 @@ export async function* retryChatTurnStream(
         localOperatorOverrideId: overrides.localOperatorOverrideId,
         policyRunId: overrides.policyRunId,
         policyTaskId: overrides.policyTaskId,
-        fullWebAccess: overrides.fullWebAccess,
+        fullWebAccess: overrides.fullWebAccess ?? (await readSentWebAccess(host, current.trace)),
         contextRefs: overrides.contextRefs,
       };
       const turnIdentity = createEntryTurnIdentity();
@@ -1868,6 +1879,7 @@ export async function editChatTurn(
     const request: ChatSendMessageRequest = {
       ...input,
       attachments: input.attachments ?? current.userMessage.attachments?.map((item) => item.attachmentId),
+      fullWebAccess: input.fullWebAccess ?? (await readSentWebAccess(host, current.trace)),
     };
     const routeDescriptor = await resolveChatRouteDescriptor(host as ChatTurnPreflightHost, sessionId, {
       action: "edit",
@@ -1980,6 +1992,7 @@ export async function* editChatTurnStream(
       const request: ChatSendMessageRequest = {
         ...input,
         attachments: input.attachments ?? current.userMessage.attachments?.map((item) => item.attachmentId),
+        fullWebAccess: input.fullWebAccess ?? (await readSentWebAccess(host, current.trace)),
       };
       const turnIdentity = createEntryTurnIdentity();
       const admissionActorId = resolveTurnAdmissionActorId(request);

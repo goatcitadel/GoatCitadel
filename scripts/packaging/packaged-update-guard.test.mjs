@@ -54,7 +54,8 @@ test("packaged admin runs the shipped Gateway admin script against the installed
       path.join(installRoot, "app", "gateway", "dist", "admin-cli.js"),
       "process.stdout.write(JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), " +
         "root: process.env.GOATCITADEL_ROOT_DIR, app: process.env.GOATCITADEL_APP_DIR, " +
-        "host: process.env.GATEWAY_HOST, port: process.env.GATEWAY_PORT }));\n",
+        "host: process.env.GATEWAY_HOST, port: process.env.GATEWAY_PORT, " +
+        "programLookup: process.env.NoDefaultCurrentDirectoryInExePath }));\n",
       "utf8",
     );
 
@@ -62,7 +63,13 @@ test("packaged admin runs the shipped Gateway admin script against the installed
     const result = spawnSync(process.execPath, [launcherPath, "admin", "backup", "verify", "--file", "a.backup"], {
       cwd: repoRoot,
       encoding: "utf8",
-      env: { ...process.env, GOATCITADEL_HOME: installRoot, GOATCITADEL_APP_DIR: "", GOATCITADEL_GATEWAY_URL: "" },
+      env: {
+        ...process.env,
+        GOATCITADEL_HOME: installRoot,
+        GOATCITADEL_APP_DIR: "",
+        GOATCITADEL_GATEWAY_URL: "",
+        NoDefaultCurrentDirectoryInExePath: undefined,
+      },
     });
 
     assert.equal(result.status, 0, result.stderr);
@@ -73,9 +80,22 @@ test("packaged admin runs the shipped Gateway admin script against the installed
     assert.equal(started.app, path.join(installRoot, "app"));
     assert.equal(started.host, "127.0.0.1");
     assert.match(started.port, /^\d+$/);
+    assert.equal(started.programLookup, process.platform === "win32" ? "goatcitadel" : undefined);
   } finally {
     fs.rmSync(installRoot, { recursive: true, force: true });
   }
+});
+
+test("the launcher applies the program lookup setting before it does anything else", () => {
+  const source = fs.readFileSync(launcherPath, "utf8");
+  const body = source
+    .replace(/^#!.*\n/, "")
+    .replace(/^(?:\s*(?:\/\/.*|import [^;]+;))+/, "")
+    .trimStart();
+  assert.equal(
+    body.split("\n", 1)[0],
+    'if (process.platform === "win32") process.env.NoDefaultCurrentDirectoryInExePath ??= "goatcitadel";',
+  );
 });
 
 test("installer backup preflight uses the staged launcher on a fresh Windows install", { skip: process.platform !== "win32" }, () => {

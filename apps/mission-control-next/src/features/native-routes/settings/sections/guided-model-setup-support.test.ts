@@ -184,6 +184,23 @@ describe("guided provider readiness", () => {
     expect(resolveGuidedProviderReadiness(CLOUD_PROVIDER).state).toBe("not_verified");
   });
 
+  it.each([
+    ["no_keychain", "needs_setup"],
+    ["unreadable", "not_verified"],
+    ["unusable", "needs_setup"],
+  ] as const)("says what is wrong with a ChatGPT sign-in instead of asking for a credential: %s", (kind, state) => {
+    const oauthStatus = {
+      available: kind !== "no_keychain",
+      connected: false,
+      problem: { kind, message: `What the Gateway says about ${kind}.` },
+    };
+    expect(resolveGuidedProviderReadiness({ ...CLOUD_PROVIDER, hasApiKey: false, oauthStatus })).toMatchObject({
+      state,
+      evidence: null,
+      description: `What the Gateway says about ${kind}.`,
+    });
+  });
+
   it("asks for a choice when no provider is selected", () => {
     expect(resolveGuidedProviderReadiness(null)).toMatchObject({ state: "needs_setup", label: "Not chosen" });
   });

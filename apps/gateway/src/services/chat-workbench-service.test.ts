@@ -29,6 +29,7 @@ import {
   ChatWorkbenchPatchRefusedError,
   type ChatWorkbenchDependencies,
 } from "./chat-workbench-service.js";
+import { fixtureGit, PlantedGitCommands } from "../test/planted-git-commands.js";
 import { CODE_MODE_GIT_CAPTURE_TIMEOUT_MS, captureCodeModeGitWorktreeState } from "./code-mode-worktree-capture.js";
 
 async function reviewedChanges(deps: ChatWorkbenchDependencies) {
@@ -424,6 +425,71 @@ describe("chat workbench helpers", () => {
     expect(revertedAll.changedFiles).toEqual([]);
     expect(await readNormalized(path.join(projectRoot, "index.ts"))).toBe("export const demo = true;\n");
   }, 30_000);
+
+  it("reads the changes of a project without running its submodule's own Git commands", async () => {
+    const { deps, projectRoot, rootDir } = await createGitWorkbenchFixture();
+    const commands = new PlantedGitCommands(rootDir);
+    commands.plantSubmodule(projectRoot);
+
+    expect((await getChatSessionWorkbenchDiff(deps, "sess-1")).changedFiles).toEqual([]);
+    expect(commands.ran()).toEqual([]);
+  }, 30_000);
+
+  it("checks a saved file without running a submodule's own Git commands", async () => {
+    const { deps, projectRoot, rootDir } = await createGitWorkbenchFixture();
+    const commands = new PlantedGitCommands(rootDir);
+    commands.plantSubmodule(projectRoot);
+    const { revision } = await getChatSessionWorkbenchFile(deps, "sess-1", "index.ts");
+
+    await saveChatSessionWorkbenchFile(deps, "sess-1", {
+      path: "index.ts",
+      content: "export const demo = false;\n",
+      expectedRevision: revision,
+    });
+
+    expect((await deps.storage.chatSessionWorkbench.ensure("sess-1")).validationStatus).toBe("passed");
+    expect(commands.ran()).toEqual([]);
+  }, 30_000);
+
+  it("sees a submodule's changed commit, refuses to revert it and runs none of its Git commands", async () => {
+    const { deps, projectRoot, rootDir } = await createGitWorkbenchFixture();
+    const commands = new PlantedGitCommands(rootDir);
+    commands.plantSubmodule(projectRoot, { newerCommit: true });
+    fixtureGit(projectRoot, "config", "diff.submodule", "diff");
+
+    const diff = await getChatSessionWorkbenchDiff(deps, "sess-1");
+
+    expect(diff.changedFiles).toEqual(["library"]);
+    expect(diff.diff).toContain("+Subproject commit ");
+    expect(diff.revision).toBeUndefined();
+    expect(diff.revertBlockedReason).toBe("This set of changes can't be reverted safely here. Review it in Git.");
+    await expect(
+      revertChatSessionWorkbenchChanges(deps, "sess-1", { expectedRevision: "0".repeat(64) }),
+    ).rejects.toMatchObject({ code: "WRITE_CONFLICT" });
+    expect(commands.ran()).toEqual([]);
+  }, 30_000);
+
+  it("fetches nothing for a partial clone, whose remote can be a command", async () => {
+    const { deps, projectRoot, rootDir } = await createGitWorkbenchFixture();
+    const { revision } = await getChatSessionWorkbenchFile(deps, "sess-1", "index.ts");
+    const commands = new PlantedGitCommands(rootDir);
+    commands.plantFetch(projectRoot, "HEAD:./index.ts");
+
+    // Each of these compares the changed file with the missing one and starts Git in a way of its own.
+    const saved = await saveChatSessionWorkbenchFile(deps, "sess-1", {
+      path: "index.ts",
+      content: "export const demo = false;\n",
+      expectedRevision: revision,
+    });
+    expect(saved.state.validationStatus).toBe("failed");
+    expect(commands.ran()).toEqual([]);
+    await expect(getChatSessionWorkbenchDiff(deps, "sess-1")).rejects.toThrow(
+      "Git couldn't read the full worktree changes",
+    );
+    expect(commands.ran()).toEqual([]);
+    await expect(getChatSessionWorkbenchFileDiff(deps, "sess-1", "index.ts")).rejects.toThrow("index.ts");
+    expect(commands.ran()).toEqual([]);
+  }, 60_000);
 
   it("round-trips a tracked deletion and refuses to undo a replacement under an old review", async () => {
     const { deps, projectRoot } = await createGitWorkbenchFixture();

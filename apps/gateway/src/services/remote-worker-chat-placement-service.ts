@@ -121,6 +121,8 @@ export class RemoteWorkerChatPlacementService {
               !this.dependencies.revalidateRequesterTool)),
       ) ||
       (profile && profile.selection.subagentPolicy !== "off") ||
+      // A worker's tool policy does not know the message's web access, and a missing choice would mean full.
+      request.fullWebAccess === false ||
       request.modelCouncil ||
       request.parentDelegationStepId ||
       request.sideChatContext ||

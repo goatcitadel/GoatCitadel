@@ -622,8 +622,11 @@ export function registerChatMessageRoutes(fastify: FastifyInstance): void {
       const content = await service.continuation(key);
       if (!content)
         return reply.code(409).send({ error: "This research is unavailable, expired or already continued." });
+      const prefs = await fastify.services.chatSupport.getChatSessionPrefs(sessionId);
       const route = await fastify.services.chatMessages.routePreflight(sessionId, {
         action: "send",
+        providerId: prefs.providerId,
+        model: prefs.model,
         content,
         operatorId: request.authActorId,
         authActorId: request.authActorId,
