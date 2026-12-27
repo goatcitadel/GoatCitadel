@@ -54,7 +54,7 @@ vi.mock("@goatcitadel/contracts", () => ({
   ],
 }));
 
-const spawnMock = vi.fn(() => ({
+const spawnMock = vi.fn((..._start: [string, string[], { env: NodeJS.ProcessEnv }]) => ({
   unref: vi.fn(),
 }));
 
@@ -78,6 +78,7 @@ describe("onboarding tui entrypoint coverage", () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     delete process.env.GOATCITADEL_GATEWAY_URL;
     delete process.env.GOATCITADEL_APP_DIR;
     delete process.env.OPENAI_API_KEY;
@@ -190,6 +191,7 @@ describe("onboarding tui entrypoint coverage", () => {
 
   it("auto-starts loopback gateway when the first onboarding probe fails", async () => {
     process.env.GOATCITADEL_APP_DIR = "C:/Users/test/.GoatCitadel/app";
+    vi.stubEnv("NoDefaultCurrentDirectoryInExePath", "goatcitadel");
     promptQueues.confirm = [true, true, false, true, true];
 
     const initialState = {
@@ -263,6 +265,9 @@ describe("onboarding tui entrypoint coverage", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect(spawnMock).toHaveBeenCalledTimes(1);
+    const { env } = spawnMock.mock.calls[0]![2];
+    expect(env.GOATCITADEL_GATEWAY_URL).toMatch(/^http:/);
+    expect(Object.keys(env).join()).not.toMatch(/NoDefaultCurrentDirectoryInExePath/i);
     expect(fetchMock).toHaveBeenCalledTimes(7);
   });
 

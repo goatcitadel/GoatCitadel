@@ -57,11 +57,38 @@ export function windowsCommandProcessor(systemRoot = process.env.SystemRoot): st
   return installed + "\\System32\\cmd.exe";
 }
 
+const PROGRAM_LOOKUP_KEY = "NoDefaultCurrentDirectoryInExePath";
+/** Windows takes any value. This one tells our own setting from one the person made. */
+const OWN_PROGRAM_LOOKUP_VALUE = "goatcitadel";
+
+/**
+ * Windows looks for a program that is named without a folder in the new process's working folder first, and only then in
+ * PATH: starting `git` in a project would run a `git.exe` that lies there. It reads this setting from the process that
+ * starts the program, so setting it in a child's `env` changes nothing. Call it before anything is started.
+ */
+export function stopProgramLookupInWorkingFolder(): void {
+  if (process.platform === "win32" && process.env[PROGRAM_LOOKUP_KEY] === undefined) {
+    process.env[PROGRAM_LOOKUP_KEY] = OWN_PROGRAM_LOOKUP_VALUE;
+  }
+}
+
+// `cmd.exe` obeys the setting too: a shell or a package manager that inherited ours would no longer find a `build.bat`
+// in its working folder.
+function isOwnProgramLookup(key: string, value: string | undefined): boolean {
+  return value === OWN_PROGRAM_LOOKUP_VALUE && key.toUpperCase() === PROGRAM_LOOKUP_KEY.toUpperCase();
+}
+
+/** `baseEnv` for a child that gets everything this process has, except our own program lookup setting. */
+export function inheritedSpawnEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(baseEnv).filter(([key, value]) => !isOwnProgramLookup(key, value)));
+}
+
 /**
  * Build a child-process environment from `baseEnv` with secret-shaped keys
- * removed. Returns a new object; `baseEnv` is never mutated. Key matching is
- * case-insensitive (Windows env semantics) while retained keys preserve their
- * original casing. Windows child shells always use the system interpreter.
+ * and our own program lookup setting removed. Returns a new object; `baseEnv`
+ * is never mutated. Key matching is case-insensitive (Windows env semantics)
+ * while retained keys preserve their original casing. Windows child shells
+ * always use the system interpreter.
  */
 export function buildScrubbedSpawnEnv(
   baseEnv: NodeJS.ProcessEnv = process.env,
@@ -76,14 +103,13 @@ export function buildScrubbedSpawnEnv(
   const dropKeys = new Set((options.dropKeys ?? []).map((key) => key.toUpperCase()));
   const scrubbed: Record<string, string> = {};
   for (const [key, value] of Object.entries(baseEnv)) {
-    if (value === undefined || dropKeys.has(key.toUpperCase())) {
+    if (value === undefined || dropKeys.has(key.toUpperCase()) || isOwnProgramLookup(key, value)) {
       continue;
     }
     if (dropPattern.test(key) && !passthrough.has(key.toUpperCase())) {
       continue;
     }
-    scrubbed[key] =
-      process.platform === "win32" && key.toUpperCase() === "COMSPEC" ? windowsCommandProcessor() : value;
+    scrubbed[key] = process.platform === "win32" && key.toUpperCase() === "COMSPEC" ? windowsCommandProcessor() : value;
   }
   return {
     ...scrubbed,

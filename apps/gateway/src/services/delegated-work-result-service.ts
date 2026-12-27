@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type {
   ApprovalCreateInput,
   ApprovalRequest,
@@ -13,9 +14,12 @@ import type {
   DelegatedWorkResult,
   ToolInvokeRequest,
 } from "@goatcitadel/contracts";
+import { gitSafety, listSubmodulesWithChanges } from "@goatcitadel/orchestration";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { assertWritePathInJail, SUBMIT_WORK_RESULT_TOOL_NAME } from "@goatcitadel/policy-engine";
 import { projectWorkspaceExplorerText } from "./workspace-explorer-path-projection.js";
+
+const execFileAsync = promisify(execFile);
 
 export const DELEGATION_SCOPE_EXPANSION_APPROVAL_KIND = "delegation_scope_expansion" as const;
 export const DELEGATION_SCOPE_EXPANSION_EFFECT_KIND = "delegation_scope_expansion_apply" as const;
@@ -177,20 +181,13 @@ export class DelegatedWorkResultService {
     if (!(await this.deps.isEnabled())) {
       throw new Error(`${SUBMIT_WORK_RESULT_TOOL_NAME} is disabled.`);
     }
-    const parent = (await this.deps.storage.chatDelegationSteps.listParentsByChildSessionIds([request.sessionId])).get(
-      request.sessionId,
-    );
-    if (!parent) {
-      throw new Error(`${SUBMIT_WORK_RESULT_TOOL_NAME} is available only inside delegated work.`);
-    }
-    const step = await this.deps.storage.chatDelegationSteps.get(parent.stepId);
-    if (step.status !== "running" || step.childSessionId !== request.sessionId) {
-      throw new Error("Delegated work result cannot update an inactive or superseded step.");
-    }
+    const step = await this.requireRunningStep(request.sessionId);
     const parsed = parseDelegatedWorkResult(request.args ?? {});
     const explorerProfile = isWorkspaceExplorerRole(step.role);
     if (parsed.disposition !== "scope_expansion") {
-      const verified = this.verifyTerminalWorkResult(step.scopeControl, parsed, explorerProfile);
+      const verified = await this.verifyTerminalWorkResult(step.scopeControl, parsed, explorerProfile);
+      // The step can have been stopped, or handed to another agent, while Git was reading the project.
+      await this.requireRunningStep(request.sessionId);
       await this.deps.storage.chatDelegationSteps.patch(step.stepId, { workResult: verified });
       await this.deps.appendAudit?.({
         event: "delegation.work_result_submitted",
@@ -311,11 +308,24 @@ export class DelegatedWorkResultService {
     };
   }
 
-  private verifyTerminalWorkResult(
+  private async requireRunningStep(sessionId: string): Promise<ChatDelegationStepRecord> {
+    const { chatDelegationSteps } = this.deps.storage;
+    const parent = (await chatDelegationSteps.listParentsByChildSessionIds([sessionId])).get(sessionId);
+    if (!parent) {
+      throw new Error(`${SUBMIT_WORK_RESULT_TOOL_NAME} is available only inside delegated work.`);
+    }
+    const step = await chatDelegationSteps.get(parent.stepId);
+    if (step.status !== "running" || step.childSessionId !== sessionId) {
+      throw new Error("Delegated work result cannot update an inactive or superseded step.");
+    }
+    return step;
+  }
+
+  private async verifyTerminalWorkResult(
     scope: DelegatedFilesystemScopeControl | undefined,
     result: DelegatedWorkResult,
     explorerProfile: boolean,
-  ): DelegatedWorkResult {
+  ): Promise<DelegatedWorkResult> {
     if (!scope) {
       return result;
     }
@@ -330,14 +340,23 @@ export class DelegatedWorkResultService {
     if (result.disposition === "blocked") {
       return authoritativeResult;
     }
-    const actualChangedFiles = listGitChangedFiles(scope.rootPath);
     const claimedChangedFiles = result.changedFiles.map(normalizeWorkspaceRelativePath);
+    const actualChangedFiles = await listGitChangedFiles(scope.rootPath);
+    if (!actualChangedFiles) {
+      return {
+        ...authoritativeResult,
+        disposition: "blocked",
+        summary:
+          "GoatCitadel couldn't read this project's changes with Git, so nobody can say whether the agent stayed in its approved scope. Run git status in the project, and look in its Git settings for a filter with an unusual name.",
+        changedFiles: claimedChangedFiles,
+      };
+    }
     const changedFiles = [...new Set([...actualChangedFiles, ...claimedChangedFiles])].sort();
     const outOfScope = changedFiles.filter((file) => !isWithinApprovedScope(file, scope.approvedPaths));
     if (outOfScope.length < 1) {
       return { ...authoritativeResult, changedFiles };
     }
-    const diffHash = readGitDiffHash(scope.rootPath);
+    const diffHash = await readGitDiffHash(scope.rootPath);
     return {
       disposition: "blocked",
       summary: `Verification quarantined an out-of-scope delegated diff: ${outOfScope.join(", ")}`,
@@ -686,39 +705,47 @@ function isWithinApprovedScope(relativePath: string, approvedPaths: string[]): b
   });
 }
 
-function listGitChangedFiles(rootPath: string): string[] {
+/**
+ * The files that Git sees as changed. None in a folder without a repository, or on a computer without Git. Undefined
+ * when a repository can't be read: the agent may have caused that, so it must not pass for "nothing changed".
+ */
+async function listGitChangedFiles(rootPath: string): Promise<string[] | undefined> {
   try {
-    const output = execFileSync("git", ["status", "--porcelain=v1", "--untracked-files=all"], {
-      cwd: rootPath,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
+    const safety = await gitSafety(["-C", rootPath], process.env);
+    // Without renames, a file that was moved is listed in both places.
+    const command = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"];
+    const { stdout } = await execFileAsync("git", safety.args(command), {
+      env: safety.env,
+      windowsHide: true,
+      maxBuffer: 64 * 1024 * 1024,
     });
-    return [
-      ...new Set(
-        output
-          .split(/\r?\n/)
-          .filter(Boolean)
-          .map((line) => line.slice(3).trim())
-          .map((file) => {
-            const target = file.includes(" -> ") ? file.split(" -> ").at(-1)! : file;
-            return normalizeWorkspaceRelativePath(target);
-          }),
-      ),
-    ].sort();
-  } catch {
-    return [];
+    const files = stdout
+      .split("\0")
+      .filter(Boolean)
+      .map((record) => record.slice(3));
+    const submodules = await listSubmodulesWithChanges(safety);
+    return [...new Set([...files, ...submodules].map(normalizeWorkspaceRelativePath))].sort();
+  } catch (error) {
+    const isGitMissing = (error as NodeJS.ErrnoException).code === "ENOENT";
+    return isGitMissing || !isInRepository(rootPath) ? [] : undefined;
   }
 }
 
-function readGitDiffHash(rootPath: string): string {
+/** Also true for a repository that Git refuses to read. */
+function isInRepository(folder: string): boolean {
+  const parent = path.dirname(folder);
+  return fs.existsSync(path.join(folder, ".git")) || (parent !== folder && isInRepository(parent));
+}
+
+async function readGitDiffHash(rootPath: string): Promise<string> {
   try {
-    const diff = execFileSync("git", ["diff", "--binary", "HEAD", "--"], {
-      cwd: rootPath,
-      encoding: "utf8",
+    const safety = await gitSafety(["-C", rootPath], process.env);
+    const { stdout } = await execFileAsync("git", safety.args(["diff", "--binary", "HEAD", "--"]), {
+      env: safety.env,
+      windowsHide: true,
       maxBuffer: 4 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "ignore"],
     });
-    return createHash("sha256").update(diff, "utf8").digest("hex");
+    return createHash("sha256").update(stdout, "utf8").digest("hex");
   } catch {
     return createHash("sha256").update("diff-unavailable", "utf8").digest("hex");
   }
