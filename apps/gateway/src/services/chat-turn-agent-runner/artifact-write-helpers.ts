@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { ChatToolRunRecord, ChatCompletionRequest, ChatUserInputPromptRecord } from "@goatcitadel/contracts";
 import { extractPrimaryUserTaskContent } from "../chat-agent-prompt-lab-contract.js";
+import { acceptsNoteAsDocument } from "../chat-artifact-intent.js";
 export {
   detectDocumentArtifactIntent,
   detectPresentationArtifactIntent,
@@ -532,6 +533,16 @@ export function hasExecutedManagedProjectSave(toolRun: ChatToolRunRecord): boole
     receipt.revisionId.length > 0 &&
     typeof receipt.contentSha256 === "string" &&
     /^[a-f0-9]{64}$/u.test(receipt.contentSha256)
+  );
+}
+
+/** Whether the run added text to a note and that note is the document `content` asks for. */
+export function hasExecutedNoteSave(toolRun: ChatToolRunRecord, content: string): boolean {
+  return (
+    toolRun.toolName === "obsidian.append" &&
+    toolRun.status === "executed" &&
+    typeof toolRun.result?.note === "string" &&
+    acceptsNoteAsDocument(content)
   );
 }
 

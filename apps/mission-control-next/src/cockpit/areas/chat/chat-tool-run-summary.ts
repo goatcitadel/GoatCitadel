@@ -7,9 +7,11 @@ import { summarizeShellCommand } from "./summarize-shell-command";
 
 type ToolCategory =
   | "edit"
+  | "addToNote"
   | "explore"
   | "search"
   | "read"
+  | "readNote"
   | "lookup"
   | "interact"
   | "run"
@@ -21,9 +23,11 @@ type ToolCategory =
 /** Clause order is fixed, so the same turn always reads the same way. */
 const CATEGORY_ORDER: readonly ToolCategory[] = [
   "edit",
+  "addToNote",
   "explore",
   "search",
   "read",
+  "readNote",
   "lookup",
   "interact",
   "run",
@@ -37,9 +41,11 @@ type CategoryCopy = { noun: [string, string]; base: string; past: string; presen
 
 const CATEGORY_COPY: Record<ToolCategory, CategoryCopy> = {
   edit: { noun: ["file", "files"], base: "change", past: "Changed", present: "Changing" },
+  addToNote: { noun: ["note", "notes"], base: "add to", past: "Added to", present: "Adding to" },
   explore: { noun: ["file", "files"], base: "explore", past: "Explored", present: "Exploring" },
   search: { noun: ["search", "searches"], base: "search for", past: "Searched", present: "Searching" },
   read: { noun: ["page", "pages"], base: "read", past: "Read", present: "Reading" },
+  readNote: { noun: ["note", "notes"], base: "read", past: "Read", present: "Reading" },
   lookup: { noun: ["tool", "tools"], base: "look up", past: "Looked up", present: "Looking up" },
   interact: { noun: ["browser action", "browser actions"], base: "perform", past: "Performed", present: "Performing" },
   run: { noun: ["command", "commands"], base: "run", past: "Ran", present: "Running" },
@@ -59,7 +65,7 @@ const CATEGORY_COPY: Record<ToolCategory, CategoryCopy> = {
  */
 type Outcome = "done" | "running" | "uncertain" | "awaiting" | "tried";
 const OUTCOME_ORDER: readonly Outcome[] = ["done", "running", "uncertain", "awaiting", "tried"];
-const EFFECT_CATEGORIES: ReadonlySet<ToolCategory> = new Set(["edit", "send", "create"]);
+const EFFECT_CATEGORIES: ReadonlySet<ToolCategory> = new Set(["edit", "addToNote", "send", "create"]);
 
 /**
  * Work is in progress in the turn itself: it is queued, running or waiting on a tool. A turn parked on the operator
@@ -123,6 +129,9 @@ const TOOL_CATEGORY: Record<string, ToolCategory> = {
   "docs.search": "search",
   "session.search": "search",
   "capabilities.search": "search",
+  "obsidian.search": "search",
+  "obsidian.read": "readNote",
+  "obsidian.append": "addToNote",
   "capabilities.describe": "lookup",
   "browser.navigate": "read",
   "browser.extract": "read",
@@ -205,6 +214,11 @@ export function toolRunTarget(run: Pick<ChatToolRunRecord, "toolName" | "args">)
     const url = stringArg(args, "url");
     const host = hostOf(url);
     return host ? { label: host, full: url, kind: "host" } : undefined;
+  }
+  if (category === "readNote" || category === "addToNote") {
+    const note = stringArg(args, "note");
+    const name = shorten(fileName(note).replace(/\.md$/iu, ""), 48);
+    return name ? { label: `“${name}”`, full: note, kind: "file" } : undefined;
   }
   if (category === "edit" || category === "explore") {
     const path = stringArg(args, "path", "from");

@@ -2085,6 +2085,33 @@ Expected:
 
 Result:
 
+### INT-06 Obsidian Vault In Chat
+
+Use a scratch folder with a few Markdown notes, one subfolder and an `.obsidian` folder. Never use a real vault.
+
+Steps:
+
+1. Open Capabilities › Connectors, find Obsidian and add the connection. Enter a folder that doesn't exist, then a file, then an empty folder, then the scratch vault. Save each time.
+2. Under **Folders GoatCitadel may use**, enter a folder that isn't in the vault, then `../`. Clear the field again.
+3. Run the connection's test.
+4. In Chat, ask what you wrote about a word that two notes use, in another case and word order.
+5. Ask Chat to add a line to one note. Read the approval and approve it. Ask again and deny it. Keep the note open in Obsidian or an editor.
+6. Ask Chat to add a line to a note that doesn't exist, and approve it. Ask it to add to that note again, rename the note while the approval waits, then approve.
+7. Turn off **GoatCitadel may add to notes**, save, and ask Chat to add again.
+8. Switch the connection off and ask about your notes.
+9. Switch off the Documents group under Capabilities › Tools while the connection is on, and ask again. Switch it back on.
+
+Expected:
+
+- Each wrong folder is refused with a sentence that says what is wrong, and nothing is saved.
+- Search finds both notes, names them, and leaves out `.obsidian`.
+- The approval names the note and shows the whole text. After approval the text stands at the end of the note after one blank line, and nothing else in it changed. After denial the note is unchanged.
+- The new note is made only after approval. Once it is renamed, nothing is added, no note is made under the old name, and Chat says why.
+- In read-only mode, with the connection off or with the group switched off, Chat adds nothing and says why or where to change it.
+- System › Activity lists the calls without any note text. The audit log `audit/tool_invocations.jsonl` in the data folder names the note, but holds neither its text nor the words searched for.
+
+Result:
+
 ### MCP-01 Local stdio MCP
 
 Steps:

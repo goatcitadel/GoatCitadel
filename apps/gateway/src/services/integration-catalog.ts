@@ -759,6 +759,33 @@ const FORM_SCHEMA_OVERRIDES: Record<string, IntegrationFormSchema> = {
       bool("enabled", "Enabled", true),
     ],
   },
+  "productivity.obsidian": {
+    catalogId: "productivity.obsidian",
+    title: "Obsidian vault",
+    description:
+      "Chat can search and read your notes, and add to them if you allow it. GoatCitadel works with the files in the vault folder, so Obsidian doesn't have to be open.",
+    fields: [
+      text("vaultPath", "Vault folder", {
+        placeholder: "D:\\Notes",
+        required: true,
+        description:
+          "The folder you open in Obsidian, as a full path on the computer GoatCitadel runs on, such as D:\\Notes or /srv/notes.",
+      }),
+      {
+        key: "allowedFolders",
+        label: "Folders GoatCitadel may use",
+        type: "textarea",
+        placeholder: "Projects\nJournal/2026",
+        description:
+          "One folder inside the vault per line. Leave this empty for the whole vault. Hidden folders, such as .obsidian and .trash, are always left out.",
+      },
+      {
+        ...bool("allowAdding", "GoatCitadel may add to notes", true),
+        description:
+          "It adds text to the end of a note or makes a new note, under your approval settings, and never changes or removes what is there. Turn this off to let it only read.",
+      },
+    ],
+  },
   "productivity.github": {
     catalogId: "productivity.github",
     title: "GitHub Connection",
@@ -1207,7 +1234,15 @@ export const INTEGRATION_CATALOG: IntegrationCatalogEntry[] = [
     ["token"],
     ["read", "write"],
   ),
-  entry("productivity", "obsidian", "Obsidian", "Obsidian vault integration.", "beta", ["local"], ["vault"]),
+  entry(
+    "productivity",
+    "obsidian",
+    "Obsidian",
+    "Search, read and add to the notes in your Obsidian vault from Chat.",
+    "beta",
+    ["local"],
+    ["vault"],
+  ),
   entry("productivity", "bear", "Bear Notes", "Bear notes integration.", "beta", ["local-agent"], ["read", "write"]),
   entry("productivity", "trello", "Trello", "Trello board/task integration.", "beta", ["oauth"], ["read", "write"]),
   entry(

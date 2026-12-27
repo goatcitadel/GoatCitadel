@@ -42,6 +42,8 @@ export async function enqueueApprovalRemoteTokenConnectorDelivery(
   const needsSecret =
     input.connector.connectorType === "browser" ||
     (input.connector.connectorType === "integration_connection" &&
+      // A message never quotes the text for a note, so that one is approved where the text can be read.
+      input.approval.preview.textToAdd === undefined &&
       supportsInlineApprovalActions(input.connector, { toConversation: Boolean(input.delivery) }));
   let tokenRef: string | undefined;
   try {

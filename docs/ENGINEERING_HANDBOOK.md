@@ -278,7 +278,7 @@ Guarantee: explainer is informational only; policy decisions do not depend on it
 Implemented packs:
 
 - Dev Ops: `fs.*`, `git.*`, `tests.run`, `lint.run`, `build.run`
-- Knowledge: `memory.*`, `docs.ingest`, `embeddings.*`, `artifacts.create`
+- Knowledge: `memory.*`, `docs.ingest`, `embeddings.*`, `artifacts.create`, `obsidian.*`
 - Comms: `channel.send`, `webhook.send`, `slack.send`, `discord.send`, `gmail.*`, `calendar.*`
 
 Execution model:

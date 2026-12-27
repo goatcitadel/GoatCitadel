@@ -287,9 +287,10 @@ export function composeIntegrationChannelRouteDependencies(
       integrationChannel.updateIntegrationConnection(connectionId, input, onCommitted),
   });
   const obsidian = createObsidianRoutePort({
-    appendObsidianNote: (relativePath, markdownBlock) =>
-      gateway.obsidianVaultService.appendToNote(relativePath, markdownBlock),
-    captureObsidianInboxEntry: (input) => gateway.obsidianVaultService.captureInboxEntry(input),
+    appendObsidianNote: (relativePath, markdownBlock, beforeWrite) =>
+      gateway.obsidianVaultService.appendToNote(relativePath, markdownBlock, beforeWrite),
+    captureObsidianInboxEntry: (input, beforeWrite) =>
+      gateway.obsidianVaultService.captureInboxEntry(input, beforeWrite),
     getObsidianIntegrationStatus: () => gateway.obsidianVaultService.getStatus(),
     readObsidianNote: (relativePath) => gateway.obsidianVaultService.readNote(relativePath),
     searchObsidianNotes: (query, limit) => gateway.obsidianVaultService.searchNotes(query, limit),

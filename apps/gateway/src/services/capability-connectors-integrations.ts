@@ -5,8 +5,9 @@ import type { IntegrationCatalogEntry } from "@goatcitadel/contracts";
  *
  * Every channel here has a `<key>.*` tool in the tool registry (`discord.send`, `google-chat.send` and so on), and
  * every channel with such a tool is here; a test compares both ways. The three automation entries are the Gmail and
- * Calendar tools, `smtp.send` and `webhook.send`. Other catalog entries (model providers, notes apps, platform
- * targets) are configuration without a tool the AI can call, so they are not listed.
+ * Calendar tools, `smtp.send` and `webhook.send`, and Obsidian has the `obsidian.*` tools. Other catalog entries
+ * (model providers, other notes apps, platform targets) are configuration without a tool the AI can call, so they are
+ * not listed.
  */
 export const CONNECTOR_INTEGRATION_CATALOG_IDS: ReadonlySet<string> = new Set([
   "automation.gmail",
@@ -22,6 +23,7 @@ export const CONNECTOR_INTEGRATION_CATALOG_IDS: ReadonlySet<string> = new Set([
   "channel.telegram",
   "channel.whatsapp",
   "channel.zalo",
+  "productivity.obsidian",
 ]);
 
 export function isListedIntegration(entry: IntegrationCatalogEntry): boolean {

@@ -52,6 +52,27 @@ describe("knowledgeApprovalPreview scope summary", () => {
 });
 
 describe("knowledge lookup approval previews", () => {
+  it("says what is looked for in the Obsidian vault, or which note is read", () => {
+    expect(
+      knowledgeApprovalPreview(request("obsidian.search", { args: { query: " tulip bulbs ", limit: 5 } })),
+    ).toEqual(
+      expect.objectContaining({
+        reviewKind: "knowledge.operation",
+        target: "Your Obsidian vault",
+        query: "tulip bulbs",
+        summary: "Return the matching notes to the assistant, each with a short excerpt.",
+      }),
+    );
+    expect(knowledgeApprovalPreview(request("obsidian.read", { args: { note: "Projects/Garden.md" } }))).toEqual(
+      expect.objectContaining({
+        reviewKind: "knowledge.operation",
+        target: "The note “Projects/Garden” in your Obsidian vault",
+        summary: "Return this note's text to the assistant.",
+      }),
+    );
+    expect(knowledgeApprovalPreview(request("obsidian.read", { args: { note: " " } }))).toBeUndefined();
+  });
+
   it("rejects incomplete or out-of-schema local read selectors and redacts secrets in valid ones", () => {
     expect(knowledgeApprovalPreview(request("skills.read", { args: { skillId: " " } }))).toBeUndefined();
     expect(

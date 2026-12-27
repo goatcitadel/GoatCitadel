@@ -4,8 +4,9 @@ import { useIntegrationOperatorActions } from "./use-integration-operator-action
 import { useIntegrationExternalActions } from "./use-integration-external-actions";
 import { useIntegrationMeetActions } from "./use-integration-meet-actions";
 import { useIntegrationReplayActions } from "./use-integration-replay-actions";
-export function useIntegrationSettings(workspaceId: string) {
-  const state = useIntegrationSettingsState(workspaceId);
+/** `startEnabled`: whether a new connection starts switched on. A form without a box for that leaves it on. */
+export function useIntegrationSettings(workspaceId: string, { startEnabled = true }: { startEnabled?: boolean } = {}) {
+  const state = useIntegrationSettingsState(workspaceId, startEnabled);
   const editor = useIntegrationEditorActions(state);
   const operator = useIntegrationOperatorActions(state);
   const external = useIntegrationExternalActions(state);

@@ -136,7 +136,7 @@ export function IntegrationConnectionsSettings({
         </p>
       ) : null}
       {control.notice ? (
-        <p role="status" className="text-sm text-fg-secondary">
+        <p role="status" className="break-words text-sm text-fg-secondary">
           {control.notice}
         </p>
       ) : null}

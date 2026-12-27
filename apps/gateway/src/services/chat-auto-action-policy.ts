@@ -8,6 +8,7 @@ import {
   NATIVE_GOOGLE_ACTIONS,
   ConflictError,
   isManagedProjectFileTool,
+  OBSIDIAN_TOOL_NAMES,
   projectManagedFileToolResult,
   readDurableChatTurnExecutionPayloadAuthority,
   type ChatAutoBinding,
@@ -57,6 +58,7 @@ const edits = new Set(["fs.write", "fs.patch", "fs.copy"]);
 const deletions = new Set(["fs.delete", "fs.move", "fs.trash"]);
 const reviewed = new Set([
   ...NATIVE_GOOGLE_ACTIONS.map((action) => action.name),
+  ...OBSIDIAN_TOOL_NAMES,
   "channel.send",
   "channel.react",
   "channel.unsend",

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ChatCompletionResponse, ToolInvokeRequest } from "@goatcitadel/contracts";
+import type { ChatCompletionResponse, ChatToolRunRecord, ToolInvokeRequest } from "@goatcitadel/contracts";
 import { ToolRegistry } from "@goatcitadel/policy-engine";
 import {
   persistChatToolArtifact,
@@ -28,6 +28,7 @@ describe("Chat stored research artifact continuation", () => {
       const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "goat-artifact-continuation-"));
       roots.push(rootDir);
       const records = new Map<string, unknown>();
+      const storage = createMockStorage() as { chatToolRuns: { get(toolRunId: string): ChatToolRunRecord } };
       const host = {
         config: { rootDir, assistant: { dataDir: "data" } },
         storage: {
@@ -81,11 +82,11 @@ describe("Chat stored research artifact continuation", () => {
           outcome: "executed" as const,
           policyReason: "allowed",
           auditEventId: "artifact-audit",
-          result: await readChatToolArtifactForTool(host, request),
+          result: await readChatToolArtifactForTool(host, request, storage as never),
         };
       });
       const runner = new EffectAwareChatTurnAgentRunner({
-        storage: createMockStorage() as never,
+        storage: storage as never,
         listToolCatalog: () =>
           new ToolRegistry()
             .toCatalog()

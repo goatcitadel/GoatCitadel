@@ -3789,6 +3789,30 @@
       "evidence": "protected-key-custody.test.ts and protected-keys.integration.test.ts cover a missing, changed, damaged and unreadable key, first-use races and starting over, with an in-memory key store.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 3
+    },
+    {
+      "path": "apps/gateway/src/services/obsidian-connection.ts",
+      "planStep": "C0",
+      "reason": "One owner for what the Obsidian connection says: its settings, whether they work, and moving the older API settings into it once.",
+      "evidence": "obsidian-connection.test.ts covers the form's fields, wrong folders, a second vault, the connection's test and the move, against real folders and a migrated database.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 3
+    },
+    {
+      "path": "apps/gateway/src/services/obsidian-tools.ts",
+      "planStep": "C0",
+      "reason": "Runs Chat's three note tools: whether a workspace may use them, which note and text a call means, and one ledgered write.",
+      "evidence": "obsidian-tools.test.ts covers setup, workspace choices, refused calls, repeated and unknown writes and untrusted results, against real folders and a migrated database.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 7
+    },
+    {
+      "path": "apps/gateway/src/services/tool-call-sources.ts",
+      "planStep": "C0",
+      "reason": "Tells for local replies and remote workers whether text from elsewhere can have reached a chat before a call adds to a note. It only reads.",
+      "evidence": "tool-call-sources.test.ts covers each way outside text can reach a chat and what doesn't count, against a migrated database.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 1
     }
   ]
 }

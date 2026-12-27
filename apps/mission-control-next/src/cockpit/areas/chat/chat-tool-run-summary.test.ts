@@ -205,6 +205,23 @@ describe("summarizeTurnToolRuns", () => {
     expect(summarizeTurnToolRuns(mixed, false)).toBe("Read example.com, looked up 2 tools");
   });
 
+  it("names the notes that were searched, read and added to", () => {
+    const add = run("obsidian.append", { note: "Home/Garden plan.md", text: "Plant the tulips" });
+    const read = run("obsidian.read", { note: "Shopping" });
+    expect(summarizeTurnToolRuns([run("obsidian.search", { query: "tulips" }), read, add], false)).toBe(
+      "Added to “Garden plan”, searched “tulips”, read “Shopping”",
+    );
+    expect(toolRunTarget(add)).toEqual({ label: "“Garden plan”", full: "Home/Garden plan.md", kind: "file" });
+    expect(summarizeTurnToolRuns([read, { ...read, toolRunId: "other" }], false)).toBe("Read 2 notes");
+    expect(summarizeTurnToolRuns([{ ...add, status: "approval_required" }], false)).toBe(
+      "Awaiting approval to add to “Garden plan”",
+    );
+    expect(summarizeTurnToolRuns([{ ...add, effectOutcomeKind: "uncertain" }], false)).toBe(
+      "May have added to “Garden plan”",
+    );
+    expect(summarizeTurnToolRuns([{ ...add, status: "blocked" }], false)).toBe("Tried to add to “Garden plan”");
+  });
+
   it("speaks in the present tense for the call in progress", () => {
     const runs = [run("fs.read", { path: "a.ts" }), run("shell.exec", { command: "cd x && pnpm build" }, "started")];
     expect(summarizeTurnToolRuns(runs, true)).toBe("Explored a.ts, running pnpm build");
