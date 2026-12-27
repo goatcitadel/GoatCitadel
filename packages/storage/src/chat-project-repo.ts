@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseClient } from "./db.js";
 import type { ChatProjectRecord } from "@goatcitadel/contracts";
 import { ConflictError, NotFoundError, projectWorkspacePathProblem, ValidationError } from "@goatcitadel/contracts";
+import { StructuredReviewRepository } from "./structured-review-repo.js";
 
 interface ChatProjectRow {
   project_id: string;
@@ -286,6 +287,13 @@ export class ChatProjectRepository {
       const result = this.deleteStmt.run({ projectId, expectedRevision });
       if (result.changes === 0) {
         this.throwCasMiss(projectId, expectedRevision);
+      }
+      // Nobody can stop a review whose project is gone, so it ends with the project. A start that waits for this
+      // transaction finds no project any more.
+      const reviews = new StructuredReviewRepository(this.db);
+      const finishedAt = new Date().toISOString();
+      for (const { reviewRunId } of reviews.listUnfinishedProjectRuns(projectId)) {
+        reviews.endRun(reviewRunId, { status: "cancelled", finishedAt });
       }
       return true;
     });

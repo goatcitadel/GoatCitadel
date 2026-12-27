@@ -35,6 +35,8 @@ The Gateway finds the folder from the saved project, inside the folders GoatCita
 
 A review runs as an Assembly run whose record names the project and the models. The changes are only held in memory, except for the lines that a finding quotes (at most 24), which are saved with that finding. One model call may take up to 30 minutes. A review that is stopped, or that GoatCitadel's own stop interrupts, keeps what its finished models found. Turning **Code reviews** off or deleting the project stops a running review too. The project's page lists its 50 newest reviews.
 
+One review of a project runs at a time. When several Gateways use the same database, that counts for all of them together, and each can stop a review that another one runs. What a model answers after the stop isn't saved. A model call that is under way in another Gateway ends within about 20 seconds.
+
 There is no built-in limit on money or tokens. A spending limit of any amount is optional: before each model starts, GoatCitadel estimates from list prices what the rest of the limit can pay for. The limit isn't exact:
 
 - It is an estimate. A call that fails for a passing reason is sent up to three times without another check, so a review can end above the limit.

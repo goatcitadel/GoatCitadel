@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
   FeatureDisabledError,
-  NotFoundError,
   type AssemblyRunRecord,
   type CreateAssemblyRunInput,
   type ReviewProjectDetails,
@@ -26,7 +25,7 @@ export type ProjectReview = ReviewRunRecord & { project: ReviewProjectDetails };
 type Ending = { status: "completed" | "failed" | "cancelled"; error?: string };
 
 export interface CodeReviewRunnerHost extends ReviewModelHost {
-  storage: Pick<AsyncStorage, "assembly" | "chatProjects" | "modelUsageEvents" | "structuredReviews">;
+  storage: Pick<AsyncStorage, "assembly" | "modelUsageEvents" | "structuredReviews">;
   requireFeatureEnabled(flag: "structuredReviewV2Enabled"): Promise<void>;
   createAssemblyRun(input: CreateAssemblyRunInput, work: AssemblyRunWork): Promise<AssemblyRunRecord>;
 }
@@ -36,7 +35,10 @@ interface ActiveReview {
   settled: Promise<void>;
 }
 
-/** Has the models of a saved review do their part, and makes sure that no review keeps saying it runs. */
+/**
+ * Has the models of a review do their part, and makes sure that no review keeps saying it runs. Several processes can
+ * share the database, and a person can also stop a review, or delete its project, in one that doesn't work on it.
+ */
 export class ProjectCodeReviewRunner {
   private readonly active = new Map<string, ActiveReview>();
   private readonly shutdown = new AbortController();
@@ -45,12 +47,20 @@ export class ProjectCodeReviewRunner {
   public constructor(private readonly host: CodeReviewRunnerHost) {}
 
   /**
-   * The changes are only held in memory, except for the lines that a finding quotes, which are saved with it. The
-   * Assembly run that is saved names the project and the models.
+   * Whether the review could be saved, which it can't while another one of its project is unfinished. The changes are
+   * only held in memory, except for the lines that a finding quotes, which are saved with it. The Assembly run that is
+   * saved names the project and the models.
    */
-  public async launch(review: ProjectReview, material: ReviewMaterial): Promise<void> {
+  public async launch(review: ProjectReview, material: ReviewMaterial): Promise<boolean> {
     const { workspaceId, name, participants } = review.project;
     const costBudgetUsd = review.preflight?.costBudgetUsd;
+    try {
+      if (!(await this.host.storage.structuredReviews.createProjectRun(review))) return false;
+    } catch (error) {
+      // It may have been saved all the same, when only the database's answer got lost.
+      await this.finish(review.reviewRunId, { status: "failed", error: NOT_STARTED });
+      throw error;
+    }
     try {
       await this.host.createAssemblyRun(
         {
@@ -77,6 +87,7 @@ export class ProjectCodeReviewRunner {
       log.error("a code review did not start", error);
       await this.finish(review.reviewRunId, { status: "failed", error: NOT_STARTED });
     }
+    return true;
   }
 
   /** Resolves once the review has ended. What its finished models found stays. */
@@ -90,9 +101,9 @@ export class ProjectCodeReviewRunner {
   /** A review that nobody works on any more has ended, whatever its record says. */
   public async settle(review: ProjectReview): Promise<ProjectReview> {
     if (!isUnfinished(review) || (await this.isWorkedOn(review))) return review;
-    const ending: Ending = { status: "failed", error: GOATCITADEL_STOPPED };
-    await this.endAbandoned(review, ending);
-    return { ...review, ...ending, finishedAt: new Date().toISOString() };
+    await this.endAbandoned(review, { status: "failed", error: GOATCITADEL_STOPPED });
+    // As saved, because it may have ended in another way in the meantime.
+    return { ...review, ...(await this.readSaved(review.reviewRunId)) };
   }
 
   /** Ends the reviews that run here. One that starts after this ends at once. */
@@ -109,7 +120,7 @@ export class ProjectCodeReviewRunner {
   ): Promise<"completed" | "stopped"> {
     const { reviewRunId } = review;
     // It may have been stopped before its turn came.
-    if ((await this.host.storage.structuredReviews.getRun(reviewRunId))?.status !== "queued") return "stopped";
+    if ((await this.readSaved(reviewRunId))?.status !== "queued") return "stopped";
     const stop = new AbortController();
     const signal = AbortSignal.any([stop.signal, this.shutdown.signal, ...(hostSignal ? [hostSignal] : [])]);
     let settle!: () => void;
@@ -122,9 +133,9 @@ export class ProjectCodeReviewRunner {
         log.error("a code review broke off", error);
         return { status: "failed", error: BROKE_OFF };
       });
-      await this.finish(reviewRunId, ending);
-      if (ending.status === "completed") return "completed";
-      if (signal.aborted) return "stopped";
+      const counts = await this.finish(reviewRunId, ending);
+      if (counts && ending.status === "completed") return "completed";
+      if (!counts || signal.aborted) return "stopped";
       throw new Error(ending.error);
     } finally {
       this.active.delete(reviewRunId);
@@ -137,13 +148,19 @@ export class ProjectCodeReviewRunner {
     given: Pick<CodeReview, "material" | "assemblyRunId" | "signal">,
     stop: AbortController,
   ): Promise<Ending> {
-    const release = await this.holdLease(given.assemblyRunId, async () => await this.endIfUnwanted(review, stop));
+    const { reviewRunId } = review;
+    const release = await this.holdLease(given.assemblyRunId, async () => {
+      // A model can take long to answer, and until then no write tells that the review has ended elsewhere.
+      const saved = await this.readSaved(reviewRunId);
+      if (!saved || !isUnfinished(saved)) stop.abort();
+      await this.endIfSwitchedOff(stop);
+    });
     try {
       const { workspaceId, participants } = review.project;
       const { error } = await runCodeReview(
         this.host,
         { ...given, workspaceId, participants, costLimitUsd: review.preflight?.costBudgetUsd },
-        this.recorderFor(review, stop),
+        this.recorderFor(reviewRunId, stop),
       );
       return error ? { status: "failed", error } : { status: "completed" };
     } finally {
@@ -151,28 +168,29 @@ export class ProjectCodeReviewRunner {
     }
   }
 
-  /** Without the feature or its project, a review has no page on which a person could still stop it. */
-  private async endIfUnwanted({ project }: ProjectReview, stop: AbortController): Promise<void> {
+  /** Without the feature, a review has no page on which a person could still stop it. */
+  private async endIfSwitchedOff(stop: AbortController): Promise<void> {
     try {
       await this.host.requireFeatureEnabled("structuredReviewV2Enabled");
-      await this.host.storage.chatProjects.get(project.projectId);
     } catch (error) {
-      if (!(error instanceof FeatureDisabledError || error instanceof NotFoundError)) throw error;
+      if (!(error instanceof FeatureDisabledError)) throw error;
       stop.abort();
     }
   }
 
-  private recorderFor(review: ProjectReview, stop: AbortController): CodeReviewRecorder {
-    const { reviewRunId } = review;
+  private recorderFor(reviewRunId: string, stop: AbortController): CodeReviewRecorder {
     const { structuredReviews } = this.host.storage;
+    /** The database refuses every write to a review that has ended, which stops the work here too. */
+    const save = async (write: () => Promise<boolean>) => {
+      stop.signal.throwIfAborted();
+      if (!(await write())) stop.abort();
+      stop.signal.throwIfAborted();
+    };
     return {
       progress: async (modelReceipts) => {
-        // Another process on the same database can end a review, but not reach the one that works on it.
-        if (!(await this.readUnfinished(reviewRunId))) stop.abort();
-        stop.signal.throwIfAborted();
-        await structuredReviews.updateRun(reviewRunId, { status: "running", modelReceipts });
+        await save(async () => await structuredReviews.saveProgress(reviewRunId, modelReceipts));
         // Afterwards, so that the record shows which models had finished.
-        await this.endIfUnwanted(review, stop);
+        await this.endIfSwitchedOff(stop);
         stop.signal.throwIfAborted();
       },
       add: async (findings) => {
@@ -180,14 +198,12 @@ export class ProjectCodeReviewRunner {
         const records = findings.map((finding) =>
           materializeStructuredReviewFinding(reviewRunId, finding, now, "open"),
         );
-        for (const record of records) await structuredReviews.createFinding(record);
+        await save(async () => await structuredReviews.addFindings(reviewRunId, records));
         return records.map(({ findingId }) => findingId);
       },
       reject: async (findingId, rejectedBy) => {
-        const finding = await structuredReviews.getFinding(findingId);
-        if (!finding) return;
-        const updatedAt = new Date().toISOString();
-        await structuredReviews.updateFinding({ ...finding, status: "dismissed", rejectedBy, updatedAt });
+        const now = new Date().toISOString();
+        await save(async () => await structuredReviews.rejectFinding(reviewRunId, findingId, rejectedBy, now));
       },
     };
   }
@@ -223,8 +239,7 @@ export class ProjectCodeReviewRunner {
   }
 
   private async endAbandoned({ reviewRunId, assemblyRunId }: ReviewRunRecord, ending: Ending): Promise<void> {
-    await this.finish(reviewRunId, ending);
-    if (!assemblyRunId) return;
+    if (!(await this.finish(reviewRunId, ending)) || !assemblyRunId) return;
     await this.host.storage.assembly.updateRun(assemblyRunId, {
       status: ending.status === "cancelled" ? "stopped" : "failed",
       error: ending.error,
@@ -232,20 +247,14 @@ export class ProjectCodeReviewRunner {
     });
   }
 
-  private async readUnfinished(reviewRunId: string): Promise<ReviewRunRecord | undefined> {
-    const saved = await this.host.storage.structuredReviews.getRun(reviewRunId);
-    return saved && isUnfinished(saved) ? saved : undefined;
+  private async readSaved(reviewRunId: string): Promise<ReviewRunRecord | undefined> {
+    return await this.host.storage.structuredReviews.getRun(reviewRunId);
   }
 
-  private async finish(reviewRunId: string, { status, error }: Ending): Promise<void> {
-    const saved = await this.readUnfinished(reviewRunId);
-    if (!saved) return;
-    await this.host.storage.structuredReviews.updateRun(reviewRunId, {
-      status,
-      modelReceipts: saved.modelReceipts,
-      finishedAt: new Date().toISOString(),
-      error,
-    });
+  /** Whether this ending counts. A review that has already ended, here or in another process, stays as it is. */
+  private async finish(reviewRunId: string, ending: Ending): Promise<boolean> {
+    const finishedAt = new Date().toISOString();
+    return await this.host.storage.structuredReviews.endRun(reviewRunId, { ...ending, finishedAt });
   }
 }
 

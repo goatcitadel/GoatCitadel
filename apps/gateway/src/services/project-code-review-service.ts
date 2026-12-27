@@ -57,7 +57,7 @@ export interface ProjectReviewScope {
 
 export interface ProjectCodeReviewHost extends CodeReviewRunnerHost {
   storage: CodeReviewRunnerHost["storage"] &
-    Pick<AsyncStorage, "audit" | "chatSessionMeta" | "chatSessionProjects" | "workspaces">;
+    Pick<AsyncStorage, "audit" | "chatProjects" | "chatSessionMeta" | "chatSessionProjects" | "workspaces">;
   llm: CodeReviewRunnerHost["llm"] & Pick<LlmService, "describeProviderToolSupport" | "resolveExecutionApiStyle">;
   tasks: Pick<TaskLifecycleService, "createTask">;
   normalizeWorkspaceId(workspaceId?: string): string;
@@ -96,11 +96,9 @@ export class ProjectCodeReviewService {
     }
     const participants = this.checkModels(input.models);
     return await this.inOrder(projectId, async () => {
-      if ((await this.readReviews(projectId)).some(isUnfinished)) {
-        throw new SemanticValidationError(
-          "A review of this project is already running. Wait until it has finished, or stop it.",
-        );
-      }
+      // Before the changes are read, which can take a while. Settling also ends a review whose Gateway is gone.
+      const unfinished = await this.host.storage.structuredReviews.listUnfinishedProjectRuns(projectId);
+      if ((await this.settleAll(unfinished)).some(isUnfinished)) throw alreadyRunning();
       const createdAt = new Date().toISOString();
       const { material, ...read } = await this.readMaterial(project, participants);
       const review: ProjectReview = {
@@ -129,8 +127,8 @@ export class ProjectCodeReviewService {
         findings: [],
         createdAt,
       };
-      await this.host.storage.structuredReviews.createRun(review);
-      await this.runner.launch(review, material);
+      // Another Gateway may have started one in the meantime.
+      if (!(await this.runner.launch(review, material))) throw alreadyRunning();
       await this.audit("structured_review.started", review, { models: participants, actorId: input.actorId });
       return await this.readReview(projectId, review.reviewRunId);
     });
@@ -139,7 +137,8 @@ export class ProjectCodeReviewService {
   /** Newest first. */
   public async list(scope: ProjectReviewScope): Promise<{ items: ReviewRunRecord[] }> {
     const { project } = await this.openProject(scope);
-    return { items: await this.readReviews(project.projectId) };
+    const reviews = await this.host.storage.structuredReviews.listProjectRuns(project.projectId);
+    return { items: await this.settleAll(reviews) };
   }
 
   public async get(scope: ProjectReviewScope, reviewRunId: string): Promise<ReviewRunRecord> {
@@ -151,11 +150,12 @@ export class ProjectCodeReviewService {
   public async stop(scope: ProjectReviewScope, reviewRunId: string, actorId?: string): Promise<ReviewRunRecord> {
     const { project } = await this.findProject(scope);
     const review = await this.readReview(project.projectId, reviewRunId);
-    if (isUnfinished(review)) {
-      await this.runner.stop(review);
-      await this.audit("structured_review.stopped", review, { actorId });
-    }
-    return await this.withSavedSince(project, await this.readReview(project.projectId, reviewRunId));
+    if (!isUnfinished(review)) return await this.withSavedSince(project, review);
+    await this.runner.stop(review);
+    const ended = await this.readReview(project.projectId, reviewRunId);
+    // It may have finished before the stop reached it.
+    if (ended.status === "cancelled") await this.audit("structured_review.stopped", review, { actorId });
+    return await this.withSavedSince(project, ended);
   }
 
   public async changeFinding(
@@ -244,8 +244,7 @@ export class ProjectCodeReviewService {
     return { material, reviewedSha: changes.headSha, changedFiles: changes.files.map((file) => file.path).sort() };
   }
 
-  private async readReviews(projectId: string): Promise<ProjectReview[]> {
-    const reviews = await this.host.storage.structuredReviews.listProjectRuns(projectId);
+  private async settleAll(reviews: readonly ReviewRunRecord[]): Promise<ProjectReview[]> {
     return await Promise.all(reviews.filter(isProjectReview).map((review) => this.runner.settle(review)));
   }
 
@@ -302,6 +301,12 @@ export class ProjectCodeReviewService {
       if (this.queues.get(key) === settled) this.queues.delete(key);
     }
   }
+}
+
+function alreadyRunning(): SemanticValidationError {
+  return new SemanticValidationError(
+    "A review of this project is already running. Wait until it has finished, or stop it.",
+  );
 }
 
 function describeOmissions(files: readonly ReviewOmittedFile[]): string {

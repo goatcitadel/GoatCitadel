@@ -31,7 +31,10 @@ export interface CodeReview {
   signal: AbortSignal;
 }
 
-/** Saves a review as it goes, so that a review that is stopped keeps what its finished models found. */
+/**
+ * Saves a review as it goes, so that a review that is stopped keeps what its finished models found. Each of these
+ * rejects once the review has ended, which also ends `runCodeReview`.
+ */
 export interface CodeReviewRecorder {
   progress(receipts: ReviewModelReceipt[]): Promise<void>;
   /** Returns the ids of the saved findings, in the same order. */

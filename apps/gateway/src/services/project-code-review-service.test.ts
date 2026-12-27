@@ -372,10 +372,18 @@ describe("a review that is stopped", () => {
     await expect(fixture.service.stop(fixture.scope, reviewRunId)).resolves.toMatchObject({ status: "cancelled" });
   });
 
-  it.each<[string, () => void]>([
-    ["reviews are switched off", () => (fixture.behaviour.enabled = false)],
-    ["its project is deleted", () => fixture.raw.chatProjects.hardDelete(fixture.shop.projectId)],
-  ])("asks no further model once %s", async (_case, end) => {
+  it.each<[string, () => void, object]>([
+    [
+      "reviews are switched off",
+      () => (fixture.behaviour.enabled = false),
+      { findings: [{ title: "Sent twice" }], modelReceipts: [{ progress: "done" }, { progress: "waiting" }] },
+    ],
+    [
+      "its project is deleted, which ends the review at once",
+      () => fixture.raw.chatProjects.hardDelete(fixture.shop.projectId),
+      { findings: [], modelReceipts: [{ progress: "working" }, { progress: "waiting" }] },
+    ],
+  ])("asks no further model once %s", async (_case, end, saved) => {
     fixture.behaviour.answer = async () => {
       end();
       return { findings: [modelFinding("Sent twice")] };
@@ -386,8 +394,7 @@ describe("a review that is stopped", () => {
 
     expect(await fixture.storage.structuredReviews.getRun(reviewRunId)).toMatchObject({
       status: "cancelled",
-      findings: [{ title: "Sent twice" }],
-      modelReceipts: [{ progress: "done" }, { progress: "waiting" }],
+      ...saved,
     });
     expect(fixture.requests).toHaveLength(1);
   });
