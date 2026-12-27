@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseClient } from "./db.js";
-import type { OperatorProfileFact, OperatorProfileFactKind, OperatorProfileRecord } from "@goatcitadel/contracts";
+import {
+  ConflictError,
+  type OperatorProfileFact,
+  type OperatorProfileFactKind,
+  type OperatorProfileRecord,
+} from "@goatcitadel/contracts";
 import { safeJsonParse } from "./safe-json.js";
 
 interface OperatorProfileRow {
@@ -19,6 +24,8 @@ export interface OperatorProfileUpsertInput {
   workspaceId: string;
   summary: string;
   facts: OperatorProfileFact[];
+  /** Write over this stored revision only. A ConflictError says that somebody else saved first. */
+  expectedRevision?: number;
 }
 
 /**
@@ -50,6 +57,8 @@ export class OperatorProfileRepository {
   private readonly getStmt;
   private readonly getByWorkspaceStmt;
   private readonly upsertStmt;
+  private readonly replaceRevisionStmt;
+  private readonly createIfMissingStmt;
 
   public constructor(private readonly db: DatabaseClient) {
     this.getStmt = db.prepare("SELECT * FROM operator_profiles WHERE operator_profile_id = ?");
@@ -67,6 +76,24 @@ export class OperatorProfileRepository {
         revision = operator_profiles.revision + 1,
         updated_at = excluded.updated_at
     `);
+    // The comparison is part of the write: on PostgreSQL another process can save between a read and a write.
+    this.replaceRevisionStmt = db.prepare(`
+      UPDATE operator_profiles
+      SET workspace_id = @workspaceId,
+          summary = @summary,
+          facts_json = @factsJson,
+          revision = revision + 1,
+          updated_at = @updatedAt
+      WHERE operator_profile_id = @operatorProfileId AND revision = @expectedRevision
+    `);
+    this.createIfMissingStmt = db.prepare(`
+      INSERT INTO operator_profiles (
+        operator_profile_id, workspace_id, summary, facts_json, revision, created_at, updated_at
+      ) VALUES (
+        @operatorProfileId, @workspaceId, '', '[]', 1, @createdAt, @createdAt
+      )
+      ON CONFLICT DO NOTHING
+    `);
   }
 
   public get(operatorProfileId: string): OperatorProfileRecord | undefined {
@@ -77,6 +104,19 @@ export class OperatorProfileRepository {
   public getByWorkspace(workspaceId: string): OperatorProfileRecord | undefined {
     const row = toRow(this.getByWorkspaceStmt.get(workspaceId));
     return row ? mapRow(row) : undefined;
+  }
+
+  /** An empty profile for the workspace, or the one it has: whoever asks first creates it. */
+  public createIfMissing(
+    input: Pick<OperatorProfileUpsertInput, "operatorProfileId" | "workspaceId">,
+    now = new Date().toISOString(),
+  ): OperatorProfileRecord {
+    this.createIfMissingStmt.run({ ...input, createdAt: now });
+    const stored = this.getByWorkspace(input.workspaceId);
+    if (!stored) {
+      throw new Error(`operator profile id is taken by another workspace (id=${input.operatorProfileId})`);
+    }
+    return stored;
   }
 
   /**
@@ -116,16 +156,24 @@ export class OperatorProfileRepository {
   private writeCapturingPrior(input: OperatorProfileUpsertInput, now: string): OperatorProfileWriteResult {
     return this.db.transaction("immediate", () => {
       const prior = this.get(input.operatorProfileId);
-      const createdAt = prior?.createdAt ?? now;
-      this.upsertStmt.run({
+      const values = {
         operatorProfileId: input.operatorProfileId,
         workspaceId: input.workspaceId,
         summary: input.summary,
         factsJson: JSON.stringify(sanitizeFacts(input.facts)),
-        revision: 1,
-        createdAt,
         updatedAt: now,
-      });
+      };
+      if (input.expectedRevision === undefined) {
+        this.upsertStmt.run({ ...values, revision: 1, createdAt: prior?.createdAt ?? now });
+      } else if (
+        Number(this.replaceRevisionStmt.run({ ...values, expectedRevision: input.expectedRevision }).changes) !== 1
+      ) {
+        throw new ConflictError({
+          code: "WRITE_CONFLICT",
+          message: "The profile was changed somewhere else, so nothing was saved.",
+          details: { resourceKind: "operator_profile", expectedRevision: input.expectedRevision },
+        });
+      }
       const stored = this.get(input.operatorProfileId);
       if (!stored) {
         // Unreachable: the upsert above guarantees a row exists.

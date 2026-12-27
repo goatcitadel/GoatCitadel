@@ -19,7 +19,7 @@ import type {
   RuntimeBuildIdentity,
   TaskRecord,
 } from "@goatcitadel/contracts";
-import { redactStructuredSecrets } from "@goatcitadel/contracts";
+import { ConflictError, redactStructuredSecrets } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { TaskLifecycleService } from "./task-lifecycle-service.js";
 import type { RuntimeReleaseTrustReader, RuntimeReleaseTrustSnapshot } from "./runtime-release-trust-service.js";
@@ -508,7 +508,8 @@ export class ReviewReadinessService {
   }
 
   private async refreshStructuredReviewRun(run: ReviewRunRecord): Promise<ReviewRunRecord> {
-    if ((run.status !== "queued" && run.status !== "running") || !this.deps.getAssemblyRunDetail) {
+    // The service that runs a project's review saves its progress and its findings itself.
+    if (run.project || (run.status !== "queued" && run.status !== "running") || !this.deps.getAssemblyRunDetail) {
       return run;
     }
     const assemblyRunId = run.modelReceipts.find((receipt) => receipt.runId)?.runId;
@@ -549,8 +550,16 @@ export class ReviewReadinessService {
     return this.deps.structuredReviews.listFindings(reviewRunId);
   }
 
+  /** Refuses a project's finding: these actions check no workspace, and their fixes work in GoatCitadel's own folder. */
   private async readStructuredReviewFinding(findingId: string): Promise<ReviewFindingRecord | undefined> {
-    return await this.deps.structuredReviews?.getFinding(findingId);
+    const { structuredReviews } = this.deps;
+    const finding = await structuredReviews?.getFinding(findingId);
+    if (finding && (await structuredReviews?.getRun(finding.reviewRunId))?.project) {
+      throw new ConflictError({
+        message: "This finding is from a project's code review. Change it on that project's page.",
+      });
+    }
+    return finding;
   }
 
   private async updateStructuredReviewFinding(
@@ -1304,7 +1313,7 @@ function sha256(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-function materializeStructuredReviewFinding(
+export function materializeStructuredReviewFinding(
   reviewRunId: string,
   input: ReviewFindingInput,
   createdAt: string,

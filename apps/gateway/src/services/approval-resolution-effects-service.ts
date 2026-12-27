@@ -194,6 +194,9 @@ interface ApprovalEffectEnqueueOptions {
 }
 
 const APPROVAL_EFFECT_LEASE_TTL_MS = 15_000;
+// A Windows credential lookup stalled the event loop for 43s during an errand.
+// Give only that running tool more heartbeat headroom, never more time to approve.
+const BROWSER_ERRAND_LEASE_TTL_MS = 60_000;
 const APPROVAL_EFFECT_HEARTBEAT_MS = 5_000;
 /** Approved actions that may run at once, each for a different approval and chat. Other effects run one at a time. */
 const MAX_CONCURRENT_APPROVED_ACTIONS = 4;
@@ -1455,7 +1458,9 @@ export class ApprovalEffectsService {
       // unsettled one is recovered when its lease expires.
       try {
         const current = await this.ctx.storage.approvalEffects.get(effect.effectId);
-        const ownsClaim = current.status === "running" && current.claimedBy === this.workerId;
+        // A deferral or a reclaim starts a new version: this attempt may settle only the claim it was given.
+        const ownsClaim =
+          current.status === "running" && current.claimedBy === this.workerId && current.version === effect.version;
         if (ownsClaim && RETRYABLE_WAKE_EFFECT_KINDS.has(current.effectKind) && !(error instanceof NotFoundError)) {
           await this.deferClaimedEffectForRetry(current, this.workerId, error, {
             deliveryState: "retry_scheduled",
@@ -1558,6 +1563,20 @@ export class ApprovalEffectsService {
     const heartbeatFailure = new Promise<never>((_, reject) => {
       rejectHeartbeatFailure = reject;
     });
+    let leaseMs = APPROVAL_EFFECT_LEASE_TTL_MS;
+    const renew = async () => {
+      const now = Date.now();
+      // Keep the original generation. The repository also fences ownership and
+      // expiry against the database clock, even if a delayed timer fires late.
+      const renewed = await this.approvalEffectRepository.renewEffectLease(
+        effect.effectId,
+        workerId,
+        effect.version,
+        new Date(now).toISOString(),
+        new Date(now + leaseMs).toISOString(),
+      );
+      if (!renewed) throw new Error(`Approval effect ${effect.effectId} lease renewal lost ownership.`);
+    };
     const heartbeat = async () => {
       if (!active) {
         return;
@@ -1571,40 +1590,10 @@ export class ApprovalEffectsService {
         rejectHeartbeatFailure(failure);
         return;
       }
-      let current: ApprovalEffectRecord;
       try {
-        current = await this.ctx.storage.approvalEffects.get(effect.effectId);
+        await renew();
       } catch (error) {
-        active = false;
-        const failure = error instanceof Error ? error : new Error(String(error));
-        if (!controller.signal.aborted) {
-          controller.abort(failure);
-        }
-        rejectHeartbeatFailure(failure);
-        return;
-      }
-      if (current.status !== "running" || current.claimedBy !== workerId) {
-        active = false;
-        const failure = new Error(`Approval effect ${current.effectId} lease ownership moved to another worker.`);
-        if (!controller.signal.aborted) {
-          controller.abort(failure);
-        }
-        rejectHeartbeatFailure(failure);
-        return;
-      }
-      const now = new Date().toISOString();
-      try {
-        const renewed = await this.ctx.storage.approvalEffects.renewEffectLease(
-          current.effectId,
-          workerId,
-          current.version,
-          now,
-          new Date(Date.now() + APPROVAL_EFFECT_LEASE_TTL_MS).toISOString(),
-        );
-        if (!renewed) {
-          throw new Error(`Approval effect ${current.effectId} lease renewal lost ownership.`);
-        }
-      } catch (error) {
+        if (!active) return;
         active = false;
         const failure =
           error instanceof Error ? error : new Error(`Approval effect ${effect.effectId} lease heartbeat failed.`);
@@ -1614,11 +1603,18 @@ export class ApprovalEffectsService {
         rejectHeartbeatFailure(failure);
         return;
       }
-      heartbeatTimer = setTimeout(() => void heartbeat(), APPROVAL_EFFECT_HEARTBEAT_MS);
+      if (active) heartbeatTimer = setTimeout(() => void heartbeat(), APPROVAL_EFFECT_HEARTBEAT_MS);
     };
 
-    heartbeatTimer = setTimeout(() => void heartbeat(), APPROVAL_EFFECT_HEARTBEAT_MS);
     try {
+      if (effect.effectKind === "pending_action_execute" && effect.payload.actionType === "tool.invoke") {
+        const action = await this.ctx.storage.pendingApprovalActions.find(effect.approvalId);
+        if (action?.actionType === "tool.invoke" && action.request.toolName === "browser.errand") {
+          leaseMs = BROWSER_ERRAND_LEASE_TTL_MS;
+          await renew();
+        }
+      }
+      heartbeatTimer = setTimeout(() => void heartbeat(), APPROVAL_EFFECT_HEARTBEAT_MS);
       return await Promise.race([execute(controller.signal), heartbeatFailure]);
     } finally {
       active = false;

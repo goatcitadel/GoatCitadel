@@ -1,11 +1,15 @@
 import { lazy, Suspense, type ReactNode } from "react";
+import type * as LaterNotices from "./ChatLaterNotices";
 
-const ChatCommandNotice = lazy(() =>
-  import("./ChatCommandNotice").then(
-    ({ ChatCommandNotice }) => ({ default: ChatCommandNotice }),
-    () => ({ default: ({ fallback }: { fallback: ReactNode }) => fallback }),
-  ),
-);
+/** A part of the notice area that loads when it is first shown. When it can't load, only its fallback shows. */
+export const laterNotice = <Name extends keyof typeof LaterNotices>(name: Name) =>
+  lazy(() =>
+    import("./ChatLaterNotices").then(
+      (notices) => ({ default: notices[name] }),
+      () => ({ default: (({ fallback }: { fallback?: ReactNode }) => fallback) as (typeof LaterNotices)[Name] }),
+    ),
+  );
+const ChatCommandNotice = laterNotice("ChatCommandNotice");
 
 export function ChatNoticeText({ content }: { content: string }) {
   if (!content.includes("\n")) return <>{content}</>;

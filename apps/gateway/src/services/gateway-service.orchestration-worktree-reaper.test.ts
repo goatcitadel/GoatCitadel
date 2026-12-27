@@ -157,6 +157,7 @@ describe("GatewayService orchestration worktree reaper scheduler", () => {
       inboundChannelEventService: { close: () => void };
       discordRuntimeService: { close: () => Promise<void> };
       assemblyService: { close: () => Promise<void> };
+      projectCodeReviewService: { close: () => Promise<void> };
       chatGoalRuns: { stop: () => void };
       npuSidecar: { close: () => Promise<void> };
       mediaVoiceService: { close: () => Promise<void> };
@@ -177,6 +178,7 @@ describe("GatewayService orchestration worktree reaper scheduler", () => {
     closable.inboundChannelEventService = { close: vi.fn() };
     closable.discordRuntimeService = { close: vi.fn(async () => undefined) };
     closable.assemblyService = { close: vi.fn(async () => undefined) };
+    closable.projectCodeReviewService = { close: vi.fn(async () => undefined) };
     closable.npuSidecar = { close: vi.fn(async () => undefined) };
     closable.mediaVoiceService = { close: vi.fn(async () => undefined) };
     closable.llamaCppRuntime = { close: vi.fn(async () => undefined) };

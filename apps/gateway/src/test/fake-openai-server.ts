@@ -15,6 +15,8 @@ export interface FakeOpenAiResponse {
   status?: number;
   headers?: Record<string, string>;
   body?: unknown;
+  /** Sends the header and a blank line at once, and `body` only when this settles. */
+  bodyHeldUntil?: Promise<void>;
   delayMs?: number;
   sseFrames?: string[];
 }
@@ -195,6 +197,10 @@ async function writeFakeResponse(response: http.ServerResponse, fakeResponse: Fa
     "content-type": "application/json",
     ...fakeResponse.headers,
   });
+  if (fakeResponse.bodyHeldUntil) {
+    response.write("\n");
+    await fakeResponse.bodyHeldUntil;
+  }
   response.end(JSON.stringify(fakeResponse.body ?? {}));
 }
 

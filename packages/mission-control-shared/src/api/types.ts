@@ -22,6 +22,7 @@ import type {
   IntegrationOperatorAction,
   LlmProviderAuthReadiness,
   LlmProviderConfig,
+  LlmProviderOAuthProblem,
   MemoryEmbeddingsConfig,
   NpuRuntimeStatus,
   OnboardingState,
@@ -565,6 +566,7 @@ export interface RuntimeSettingsResponse {
         accountLabel?: string;
         expiresAt?: string;
         requiresReauth?: boolean;
+        problem?: LlmProviderOAuthProblem;
       };
       authReadiness?: LlmProviderAuthReadiness;
       hasApiKey: boolean;

@@ -16,6 +16,8 @@ import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-p
 
 /** How long a copy confirmation stays before the button returns to its label. */
 const COPIED_MS = 2000;
+/** Tall enough to press in a narrow window; touch screens get the same height from the shared rule. */
+const DISCLOSURE = "cursor-pointer text-accent max-sm:min-h-11 max-sm:content-center";
 const ChatToolActivityBody = lazy(async () => ({
   default: (await import("./ChatToolActivityBody")).ChatToolActivityBody,
 }));
@@ -196,7 +198,7 @@ export function ChatTurnDetails({
       ) : null}
       {turn.citations.length ? (
         <details onToggle={(event) => event.currentTarget.open && setSourcesOpened(true)}>
-          <summary className="cursor-pointer text-accent">{plural(turn.citations.length, "source")}</summary>
+          <summary className={DISCLOSURE}>{plural(turn.citations.length, "source")}</summary>
           {sourcesOpened ? (
             <DeferredChatLeaf label="Sources" identity={turn.turnId}>
               <ChatTurnSources sources={turn.citations} />
@@ -206,7 +208,7 @@ export function ChatTurnDetails({
       ) : null}
       {turn.toolRuns.length ? (
         <details {...toolDisclosure} aria-label="Tool activity for this turn">
-          <summary className="cursor-pointer text-accent">
+          <summary className={DISCLOSURE}>
             {summarizeTurnToolRuns(turn.toolRuns, turnLive, turnWorking)}
             {!routineTools ? (
               <span className="text-fg-muted">
@@ -223,7 +225,7 @@ export function ChatTurnDetails({
           <button
             type="button"
             onClick={() => actions.onOpenRunDetails(turn.turnId)}
-            className="mt-2 text-accent hover:underline"
+            className="mt-2 text-accent hover:underline max-sm:min-h-11"
           >
             Inspect tool activity
           </button>

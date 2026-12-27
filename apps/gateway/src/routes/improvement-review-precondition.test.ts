@@ -38,9 +38,16 @@ const binding = {
 async function setup(withIdempotency = false) {
   const approve = vi.fn(async () => ({ status: "approved" }));
   const reject = vi.fn(async () => ({ status: "rejected" }));
+  const snooze = vi.fn(async () => ({ status: "snoozed" }));
+  const validate = vi.fn(async () => ({ status: "validated" }));
   app = Fastify();
   app.decorate("services", {
-    improvement: { approveImprovementCandidate: approve, rejectImprovementCandidate: reject },
+    improvement: {
+      approveImprovementCandidate: approve,
+      rejectImprovementCandidate: reject,
+      snoozeImprovementCandidate: snooze,
+      validateImprovementCandidate: validate,
+    },
   } as never);
   if (withIdempotency) {
     storageRoot = fs.mkdtempSync(path.join(os.tmpdir(), "gc-improvement-review-idempotency-"));
@@ -52,11 +59,11 @@ async function setup(withIdempotency = false) {
     await app.register(idempotencyHeaderPlugin, { mutationStore: storage.mutationIdempotency });
   }
   await app.register(improvementRoutes);
-  return { approve, reject };
+  return { approve, reject, snooze, validate };
 }
 
 describe("improvement candidate review preconditions", () => {
-  it.each(["approve", "reject"] as const)("passes a complete %s binding to the owner", async (action) => {
+  it.each(["approve", "reject", "snooze"] as const)("passes a complete %s binding to the owner", async (action) => {
     const owner = await setup();
     const response = await app!.inject({
       method: "POST",
@@ -67,7 +74,7 @@ describe("improvement candidate review preconditions", () => {
     expect(owner[action]).toHaveBeenCalledWith("candidate-a", { reviewPrecondition: binding });
   });
 
-  it.each(["approve", "reject"] as const)(
+  it.each(["approve", "reject", "snooze"] as const)(
     "retains %s compatibility when no review binding was sent",
     async (action) => {
       const owner = await setup();
@@ -117,61 +124,66 @@ describe("improvement candidate review preconditions", () => {
     expect(owner.reject).toHaveBeenCalledWith("candidate-a", { reviewPrecondition });
   });
 
-  it.each(["approve", "reject"] as const)(
-    "retains a committed %s claim after review or audit fails",
-    async (action) => {
-      const owner = await setup(true);
-      const canonicalResult = {
-        candidateId: "candidate-a",
-        workspaceId: "workspace-a",
-        status: action === "approve" ? ("approved" as const) : ("rejected" as const),
-        currentRevisionId: "revision-a",
-        changeHash: "hash-a",
-      };
-      owner[action].mockRejectedValueOnce(
-        new ImprovementCandidateDecisionPostCommitError(
-          canonicalResult,
-          new Error("private response consumer unavailable"),
-        ),
-      );
-      const request = {
-        method: "POST" as const,
-        url: `/api/v1/improvement/candidates/candidate-a/${action}`,
-        headers: { "Idempotency-Key": `committed-${action}` },
-        payload: { reviewPrecondition: binding },
-      };
-      const first = await app!.inject(request);
-      expect(first.statusCode).toBe(500);
-      expect(first.json()).toMatchObject({ code: "mutation_committed", retryable: false, canonicalResult });
-      expect(first.body).not.toContain("private response consumer");
-      const retry = await app!.inject(request);
-      expect(retry.statusCode).toBe(409);
-      expect(retry.json()).toEqual({ error: "Duplicate mutation blocked for this Idempotency-Key" });
-      expect(owner[action]).toHaveBeenCalledTimes(1);
-      expect(
-        storage!.mutationIdempotency.get({
-          method: "POST",
-          routePath: `/api/v1/improvement/candidates/:candidateId/${action}`,
-          idempotencyKey: `committed-${action}`,
-          actorScope: "operator:test",
-        })?.status,
-      ).toBe("completed");
-    },
-  );
-
-  it.each(["approve", "reject"] as const)("keeps precommit %s failures retryable", async (action) => {
+  it.each([
+    ["approve", "approved"],
+    ["reject", "rejected"],
+    ["snooze", "snoozed"],
+    ["validate", "validated"],
+  ] as const)("retains a committed %s claim after review or audit fails", async (action, status) => {
     const owner = await setup(true);
-    owner[action].mockRejectedValueOnce(new Error("Candidate changed after review"));
+    const canonicalResult = {
+      candidateId: "candidate-a",
+      workspaceId: "workspace-a",
+      status,
+      currentRevisionId: "revision-a",
+      changeHash: "hash-a",
+    };
+    owner[action].mockRejectedValueOnce(
+      new ImprovementCandidateDecisionPostCommitError(
+        canonicalResult,
+        new Error("private response consumer unavailable"),
+      ),
+    );
     const request = {
       method: "POST" as const,
       url: `/api/v1/improvement/candidates/candidate-a/${action}`,
-      headers: { "Idempotency-Key": `precommit-${action}` },
+      headers: { "Idempotency-Key": `committed-${action}` },
       payload: { reviewPrecondition: binding },
     };
     const first = await app!.inject(request);
-    expect(first.statusCode).toBe(409);
-    expect(first.json()).not.toHaveProperty("code", "mutation_committed");
-    expect((await app!.inject(request)).statusCode).toBe(200);
-    expect(owner[action]).toHaveBeenCalledTimes(2);
+    expect(first.statusCode).toBe(500);
+    expect(first.json()).toMatchObject({ code: "mutation_committed", retryable: false, canonicalResult });
+    expect(first.body).not.toContain("private response consumer");
+    const retry = await app!.inject(request);
+    expect(retry.statusCode).toBe(409);
+    expect(retry.json()).toEqual({ error: "Duplicate mutation blocked for this Idempotency-Key" });
+    expect(owner[action]).toHaveBeenCalledTimes(1);
+    expect(
+      storage!.mutationIdempotency.get({
+        method: "POST",
+        routePath: `/api/v1/improvement/candidates/:candidateId/${action}`,
+        idempotencyKey: `committed-${action}`,
+        actorScope: "operator:test",
+      })?.status,
+    ).toBe("completed");
   });
+
+  it.each(["approve", "reject", "snooze", "validate"] as const)(
+    "keeps precommit %s failures retryable",
+    async (action) => {
+      const owner = await setup(true);
+      owner[action].mockRejectedValueOnce(new Error("Candidate changed after review"));
+      const request = {
+        method: "POST" as const,
+        url: `/api/v1/improvement/candidates/candidate-a/${action}`,
+        headers: { "Idempotency-Key": `precommit-${action}` },
+        payload: { reviewPrecondition: binding },
+      };
+      const first = await app!.inject(request);
+      expect(first.statusCode).toBe(409);
+      expect(first.json()).not.toHaveProperty("code", "mutation_committed");
+      expect((await app!.inject(request)).statusCode).toBe(200);
+      expect(owner[action]).toHaveBeenCalledTimes(2);
+    },
+  );
 });

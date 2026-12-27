@@ -1,4 +1,5 @@
 /* eslint-disable no-console */
+import "./program-lookup-guard.js";
 import process from "node:process";
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -10,6 +11,7 @@ import type {
   OnboardingState,
 } from "@goatcitadel/contracts";
 import { providerTemplates } from "@goatcitadel/contracts";
+import { inheritedSpawnEnv } from "@goatcitadel/contracts/spawn-env";
 import {
   buildWindowsCommand,
   clampOption,
@@ -981,7 +983,7 @@ async function startLocalGatewayProcess(gatewayBaseUrl: string): Promise<void> {
     detached: true,
     stdio: "ignore",
     env: {
-      ...process.env,
+      ...inheritedSpawnEnv(),
       GOATCITADEL_GATEWAY_URL: gatewayBaseUrl,
     },
   });

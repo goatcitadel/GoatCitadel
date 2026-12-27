@@ -104,12 +104,13 @@ export class ResearchService {
     permissionProfileId?: string;
     localOperatorOverrideId?: string;
     surface?: ToolPolicyActorContext["surface"];
+    fullWebAccess?: boolean;
   }): Promise<ResearchSummaryRecord> {
     const storage = this.deps.storage;
     const runId = randomUUID();
     const policyRunId = input.policyRunId ?? runId;
     const policyTaskId = input.policyTaskId ?? runId;
-    const policyContext = await this.deps.resolveToolPolicyContext?.({
+    const resolvedContext = await this.deps.resolveToolPolicyContext?.({
       operatorId: input.operatorId ?? input.authActorId,
       authActorId: input.authActorId,
       authActorSource: input.authActorSource,
@@ -121,6 +122,8 @@ export class ResearchService {
       permissionProfileId: input.permissionProfileId,
       localOperatorOverrideId: input.localOperatorOverrideId,
     });
+    const policyContext =
+      input.fullWebAccess === undefined ? resolvedContext : { ...resolvedContext, fullWebAccess: input.fullWebAccess };
     await storage.researchRuns.create({
       runId,
       sessionId: input.sessionId,

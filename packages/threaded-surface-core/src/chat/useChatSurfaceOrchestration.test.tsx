@@ -88,6 +88,7 @@ function Harness(props: {
   initialRequestPrefs?: OutboundRequestPrefsSnapshot;
   captureOutboundExternalContextRefs?: () => NonNullable<OutboundQueueItem["externalContextRefs"]>;
   captureOutboundTemplateInvocation?: () => NonNullable<OutboundQueueItem["templateInvocation"]>;
+  onCaptureRequestPrefs?: (action: OutboundQueueItem["action"]) => void;
 }) {
   const [draft, setDraft] = useState(props.initialDraft ?? "");
   const [pendingAttachments, setPendingAttachments] = useState<unknown[]>(props.initialAttachments ?? []);
@@ -135,7 +136,10 @@ function Harness(props: {
       setCouncilArmed(false);
       return { enabled: true };
     },
-    captureOutboundRequestPrefs: () => requestPrefs,
+    captureOutboundRequestPrefs: (action) => {
+      props.onCaptureRequestPrefs?.(action);
+      return requestPrefs;
+    },
     captureOutboundExternalContextRefs: props.captureOutboundExternalContextRefs,
     captureOutboundTemplateInvocation: props.captureOutboundTemplateInvocation,
     loadSessionCoreStateRef: loadSessionCoreState,
@@ -342,6 +346,28 @@ describe("useChatSurfaceOrchestration", () => {
       ]),
     );
     expect(latest!.snapshot().queuedOutbound[3]).toMatchObject({ requestPrefs: localPrefs });
+  });
+
+  it("names the action whose settings it captures", async () => {
+    const onCaptureRequestPrefs = vi.fn();
+    mountHarness({ initialDraft: "New message", canBegin: false, onCaptureRequestPrefs });
+    await act(async () => latest!.controller.handleSend());
+    await act(async () => latest!.controller.handleBeginEditTurn("turn-1"));
+    await act(async () => latest!.controller.handleSend());
+    await act(async () => latest!.controller.handleRetryTurn("turn-1"));
+    act(() =>
+      latest!.controller.setQueuedOutbound([
+        {
+          id: "saved-retry",
+          action: "retry",
+          targetTurnId: "turn-1",
+          content: "",
+          attachments: [],
+          createdAt: "2026-05-03T12:45:00.000Z",
+        },
+      ]),
+    );
+    expect(onCaptureRequestPrefs.mock.calls.flat()).toEqual(["send", "edit", "retry", "retry"]);
   });
 
   it("keeps the hydration setter stable across rerenders while binding external items to the latest prefs", () => {

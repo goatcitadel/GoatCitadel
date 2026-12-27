@@ -116,6 +116,7 @@ describe("forkChatSessionFromTurn", () => {
       webMode: "off",
       memoryMode: "off",
       thinkingLevel: "off",
+      fullWebAccess: false,
       durable: { runId: "durable-source", status: "completed" },
       startedAt: "2026-07-27T20:00:00.000Z",
       finishedAt: "2026-07-27T20:00:01.000Z",
@@ -139,6 +140,7 @@ describe("forkChatSessionFromTurn", () => {
     });
     const copiedTrace = storage.chatTurnTraces.listBySession(result.session.sessionId)[0]!;
     const copiedAttachment = storage.chatAttachments.listBySession(result.session.sessionId)[0]!;
+    expect(copiedTrace.fullWebAccess).toBe(false);
     expect(copiedTrace.durable).toBeUndefined();
     expect(copiedTrace.routing.forkImport).toMatchObject({ durableRunId: "durable-source", sourceTurnId: "turn-1" });
     expect(await fs.readFile(path.join(root, copiedAttachment.storageRelPath), "utf8")).toBe("frozen bytes");

@@ -28,6 +28,7 @@ import { resolveChannelConfigTarget } from "./channel-config.js";
 import { sendTelegramTypingIndicator } from "./telegram-typing.js";
 import { clearTelegramMessageButtons } from "./channel-message-buttons.js";
 import { emitChannelActivityImpl } from "./integration-channel-activity.js";
+import { assertObsidianConnectionWorks, OBSIDIAN_CATALOG_ID } from "./obsidian-connection.js";
 
 export interface IntegrationChannelPort {
   storage: {
@@ -438,6 +439,11 @@ export async function createIntegrationConnection(
     throw new ValidationError({ message: `Unknown integration catalog id: ${input.catalogId}` });
   }
 
+  if (catalog.catalogId === OBSIDIAN_CATALOG_ID) {
+    const next = { config: input.config ?? {}, enabled: input.enabled ?? true };
+    await assertObsidianConnectionWorks(deps.storage.integrationConnections, next);
+  }
+
   const created = await deps.storage.integrationConnections.create({
     ...input,
     config: applyChannelInboundAccessDefaults(catalog.kind, catalog.key, input.config),
@@ -471,6 +477,10 @@ export async function updateIntegrationConnection(
   onCommitted?: () => Promise<void>,
 ): Promise<IntegrationConnection> {
   const current = await deps.storage.integrationConnections.get(connectionId);
+  if (current.catalogId === OBSIDIAN_CATALOG_ID) {
+    const next = { config: input.config ?? current.config, enabled: input.enabled ?? current.enabled };
+    await assertObsidianConnectionWorks(deps.storage.integrationConnections, next, current);
+  }
   const updated = await deps.storage.integrationConnections.update(connectionId, {
     ...input,
     expectedRevision: input.expectedRevision ?? current.revision,

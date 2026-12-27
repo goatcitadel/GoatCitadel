@@ -46,7 +46,10 @@ export async function verifyProviderConnection(
   const ready = provider.authReadiness
     ? ["configured", "ready"].includes(provider.authReadiness.status)
     : provider.hasApiKey || provider.oauthStatus?.connected === true || provider.authMode === "google-adc";
-  if (!ready) throw new ValidationError({ message: `${provider.label} is not connected.` });
+  if (!ready) {
+    const message = provider.oauthStatus?.problem?.message ?? `${provider.label} is not connected.`;
+    throw new ValidationError({ message });
+  }
   if (provider.authMode === "claude-code-cli-login") {
     // The local Claude Code CLI lists no models, so its catalog is never live; the
     // live `claude auth status` probe behind its readiness is the verification evidence.

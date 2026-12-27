@@ -29,6 +29,7 @@ import { browserErrandsRoutes } from "./routes/browser-errands.js";
 import { mcpTestAllowanceRoutes } from "./routes/mcp-test-allowance.js";
 import { browserSessionsRoutes } from "./routes/browser-sessions.js";
 import { reviewReadinessRoutes } from "./routes/review-readiness.js";
+import { projectCodeReviewRoutes } from "./routes/project-code-reviews.js";
 import { runtimeAuthorityRoutes } from "./routes/runtime-authority.js";
 import { skillsRoutes } from "./routes/skills.js";
 import { orchestrationRoutes } from "./routes/orchestration.js";
@@ -438,6 +439,7 @@ export async function buildApp(options: GatewayPluginOptions = {}) {
     await app.register(browserErrandsRoutes);
     await app.register(mcpTestAllowanceRoutes);
     await app.register(reviewReadinessRoutes);
+    await app.register(projectCodeReviewRoutes);
     await app.register(runtimeAuthorityRoutes);
     await app.register(skillsRoutes);
     await app.register(curatorRoutes);

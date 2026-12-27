@@ -1,4 +1,4 @@
-import { gitSafetyArgs } from "@goatcitadel/orchestration";
+import { gitSafety } from "@goatcitadel/orchestration";
 import { isUtf8 } from "node:buffer";
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -29,6 +29,7 @@ interface ChangedFile {
   untracked: boolean;
   deleted: boolean;
   staged: boolean;
+  unmerged: boolean;
   unsupported: boolean;
   fileRevision?: string;
 }
@@ -43,25 +44,16 @@ export function workbenchRevertConflict(): ConflictError {
 
 async function readGit(scope: GitScope, args: string[]) {
   try {
+    const safety = await gitSafety(["-C", scope.worktreePath], scope.env);
     const { stdout } = await run(
       "git",
-      [
-        ...(await gitSafetyArgs(["-C", scope.worktreePath], scope.env)),
-        "--no-optional-locks",
-        "--literal-pathspecs",
-        "-c",
-        "core.fsmonitor=false",
-        ...args,
-        "--",
-        scope.repoScopePath,
-      ],
+      safety.args(["--no-optional-locks", "--literal-pathspecs", ...args, "--", scope.repoScopePath]),
       {
-        cwd: scope.worktreePath,
         encoding: "buffer",
         windowsHide: true,
         maxBuffer: 8 * 1024 * 1024,
         timeout: CODE_MODE_GIT_CAPTURE_TIMEOUT_MS,
-        env: scope.env,
+        env: safety.env,
       },
     );
     return stdout;
@@ -85,7 +77,6 @@ export async function readWorkbenchStatus(scope: GitScope) {
     "--no-ahead-behind",
     "--no-renames",
     "--untracked-files=all",
-    "--ignore-submodules=none",
   ]);
   if (!isUtf8(rawStatus))
     throw new ValidationError({ message: "A changed path can't be read as UTF-8. Review it in Git." });
@@ -116,6 +107,7 @@ export async function readWorkbenchStatus(scope: GitScope) {
       untracked,
       staged: !untracked && xy[0] !== ".",
       deleted: !untracked && xy.includes("D"),
+      unmerged,
       // Even a deleted link has no ordinary file to inspect on disk. Check the Git modes as well.
       unsupported:
         !untracked &&
@@ -170,7 +162,6 @@ export async function readWorkbenchChangeReview(scope: ReviewScope) {
     "--no-relative",
     "--src-prefix=a/",
     "--dst-prefix=b/",
-    "--ignore-submodules=none",
   ]);
   const boundary = raw.indexOf("\0\0");
   const stats = boundary < 0 ? [] : raw.subarray(0, boundary).toString("utf8").split("\0");

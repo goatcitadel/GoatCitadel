@@ -35,7 +35,9 @@ import {
   buildModelCouncilSynthesisThinkingOptions,
   type ExecuteChatModelCouncilInput,
 } from "./assembly-service.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import { buildAnthropicMessagesPayload } from "./llm-provider-anthropic.js";
+import { startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -44,7 +46,7 @@ afterEach(() => {
 describe("model council synthesis thinking controls", () => {
   it("retains deterministic sampling only when reasoning is explicitly off", () => {
     expect(buildModelCouncilSynthesisThinkingOptions("openai", "openai-responses", "gpt-5.4", "off")).toEqual({
-      temperature: 0.1,
+      ...preferredTemperature(0.1),
       max_tokens: 1_600,
       reasoning: { effort: "none" },
     });
@@ -85,6 +87,9 @@ describe("model council synthesis thinking controls", () => {
     expect(() =>
       buildModelCouncilSynthesisThinkingOptions("anthropic", "anthropic-messages", "claude-sonnet-4-6", "deep"),
     ).toThrow(/does not support xhigh/i);
+    expect(
+      buildModelCouncilSynthesisThinkingOptions("anthropic", "anthropic-messages", "claude-opus-5-5", "off"),
+    ).toEqual({ max_tokens: 1_600, reasoning: { effort: "none" } });
     expect(() =>
       buildModelCouncilSynthesisThinkingOptions("anthropic", "anthropic-messages", "claude-fable-5", "off"),
     ).toThrow(/cannot honor an explicit reasoning-off/i);
@@ -765,6 +770,88 @@ describe("AssemblyService", () => {
     expect(storage.assembly.getRun(run.runId)).toMatchObject({ status: "queued" });
   });
 
+  it("runs the caller's own steps in place of the debate and records how they ended", async () => {
+    const storage = createStorage();
+    const createChatCompletion = vi.fn();
+    const publishRealtime = vi.fn();
+    const drain = new AbortController();
+    const service = new AssemblyService({
+      storage: storage as never,
+      rootDir: ".",
+      createChatCompletion,
+      publishRealtime,
+      runBackgroundWork: async (_label, work) => await work(drain.signal),
+    });
+    const seen: Array<{ runId: string; status: string; signal: AbortSignal | undefined }> = [];
+    const start = async (outcome: "completed" | "stopped" | Error) => {
+      const run = await service.createRun(createRunInput(), async ({ runId }, signal) => {
+        seen.push({ runId, status: storage.assembly.getRun(runId)!.status, signal });
+        if (outcome instanceof Error) throw outcome;
+        return outcome;
+      });
+      await service.close();
+      return { runId: run.runId, saved: storage.assembly.getRun(run.runId)! };
+    };
+
+    const completed = await start("completed");
+    expect(completed.saved).toMatchObject({ status: "completed", currentStage: "completed" });
+    expect(completed.saved.finishedAt).toEqual(expect.any(String));
+    expect(seen[0]).toEqual({ runId: completed.runId, status: "running", signal: drain.signal });
+    expect((await start("stopped")).saved.status).toBe("stopped");
+    expect((await start(new Error("No model answered."))).saved).toMatchObject({
+      status: "failed",
+      error: "No model answered.",
+    });
+
+    expect(createChatCompletion).not.toHaveBeenCalled();
+    expect((await service.getRunDetail(completed.runId)).artifacts).toEqual([]);
+    expect(publishRealtime.mock.calls.map(([eventType]) => eventType)).toEqual([
+      "assembly_run_created",
+      "assembly_run_completed",
+      "assembly_run_created",
+      "assembly_run_stopped",
+      "assembly_run_created",
+      "assembly_run_failed",
+    ]);
+  });
+
+  it("treats a budget that is not set as no limit", async () => {
+    const storage = createStorage();
+    const orchestrator = (settings: Partial<AssemblySettings>) => {
+      const service = new AssemblyService({
+        storage: storage as never,
+        rootDir: ".",
+        createChatCompletion: vi.fn(),
+        publishRealtime: vi.fn(),
+      });
+      const run = { settings: createSettings(settings), adversarialSettings: {}, currentRoundIndex: 0 };
+      const state = {
+        proposals: [createProposal({ usage: { inputTokens: 9_000_000, outputTokens: 1_000_000, costUsd: 900 } })],
+        peerReviews: [],
+        adversarialReviews: [],
+        defenses: [],
+        convergence: createConvergence({ compositeScore: 0 }),
+      };
+      return service["orchestrator"].shouldStop(run as never, state as never, []);
+    };
+    expect(orchestrator({})).toMatchObject({ reason: "budget_exceeded", details: "Cost budget exhausted." });
+    expect(orchestrator({ costBudgetUsd: undefined })).toMatchObject({ details: "Token budget exhausted." });
+    expect(orchestrator({ costBudgetUsd: undefined, tokenBudget: undefined })).toEqual({ shouldStop: false });
+
+    const service = new AssemblyService({
+      storage: storage as never,
+      rootDir: ".",
+      createChatCompletion: vi.fn(),
+      publishRealtime: vi.fn(),
+      runBackgroundWork: vi.fn(async () => undefined),
+    });
+    const constraintsOf = async (settings: Partial<AssemblySettings>) =>
+      (await service.createRun(createRunInput({ settings: createSettings(settings) }))).problem.constraints;
+    expect(await constraintsOf({})).toContain("Budget: $10.00 / 20000 tokens");
+    expect(await constraintsOf({ tokenBudget: undefined })).toContain("Budget: $10.00");
+    expect(await constraintsOf({ costBudgetUsd: undefined, tokenBudget: undefined })).toContain("Budget: no limit");
+  });
+
   it("contains a failed Assembly task when its persistence reporter also fails", async () => {
     const storage = createStorage();
     const connectionFailure = new Error("postgres connection terminated");
@@ -1227,6 +1314,7 @@ describe("AssemblyService", () => {
       { role: "system" as const, content: routedContextSnapshot.contextText },
       { role: "user" as const, content: "Compare the two approaches." },
     ];
+    const claude = await startFakeAnthropicApi("Advisory dissent.");
     const createChatCompletion = vi.fn(async (request: ChatCompletionRequest): Promise<ChatCompletionResponse> => {
       const stage = request.metadata?.stage;
       const content =
@@ -1234,7 +1322,7 @@ describe("AssemblyService", () => {
           ? "Canonical council answer with the minority risk preserved."
           : request.providerId === "openai"
             ? "Primary analysis."
-            : "Advisory dissent.";
+            : (await claude.llm.chatCompletions(request)).choices?.[0]?.message?.content;
       return {
         model: request.model,
         choices: [{ index: 0, message: { role: "assistant", content } }],
@@ -1331,7 +1419,9 @@ describe("AssemblyService", () => {
       expect(councilPayloads.every((payload) => !("responseText" in payload) && !("answer" in payload))).toBe(true);
       expect(result.evidence.dissentFingerprints).toHaveLength(1);
       expect(result.modelUsageEventIds).toHaveLength(3);
+      expect(claude.requests).toHaveLength(1);
     } finally {
+      await claude.close();
       await fs.rm(rootDir, { recursive: true, force: true });
     }
   });

@@ -4,6 +4,7 @@ import {
   fetchSettings,
   type OpenAICodexOAuthStatus,
 } from "@goatcitadel/mission-control-shared/api/client";
+import { signInProblemLabel } from "@goatcitadel/mission-control-shared/content/provider-readiness";
 
 export function isLikelyLocalProviderBaseUrl(baseUrl: string | undefined): boolean {
   const normalized = (baseUrl ?? "").trim().toLowerCase();
@@ -108,7 +109,7 @@ export function formatProviderCredentialLabel(
     if (codexOAuthStatus?.requiresReauth) {
       return "OAuth reauth";
     }
-    return "OAuth missing";
+    return signInProblemLabel(codexOAuthStatus?.problem) ?? "OAuth missing";
   }
   return hasApiKey ? "secret ready" : "secret missing";
 }
@@ -131,6 +132,8 @@ type ProviderSmokeEvidenceInput = {
   providerLabel: string;
   credentialReady: boolean;
   credentialMeta: string;
+  /** What to do about a sign-in that is there but cannot be used now. */
+  credentialProblem?: string;
   localEndpoint: boolean;
   modelCount: number;
   modelProbeState?: "not_checked" | "ready" | "fallback" | "empty" | "error";
@@ -187,7 +190,8 @@ export function deriveProviderSmokeEvidenceItems(input: ProviderSmokeEvidenceInp
       label: "Credential or local endpoint",
       description: input.credentialReady
         ? `${providerLabel} has a configured provider key, OAuth credential, or reachable local endpoint.`
-        : `${providerLabel} is not configured for sends yet; add a key, finish OAuth, or point it at a local endpoint.`,
+        : (input.credentialProblem ??
+          `${providerLabel} is not configured for sends yet; add a key, finish OAuth, or point it at a local endpoint.`),
       meta: input.credentialMeta,
       actionLabel: input.credentialReady ? "Ready" : "Needed",
     },

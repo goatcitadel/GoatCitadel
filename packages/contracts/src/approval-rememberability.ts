@@ -35,6 +35,8 @@ const REMEMBERABLE_TOOLS: ReadonlyMap<string, RememberBinding> = new Map([
   ["memory.search", "tool"],
   ["memory.read", "tool"],
   ["docs.search", "tool"],
+  ["obsidian.search", "tool"],
+  ["obsidian.read", "tool"],
   ["fs.read", "tool"],
   ["gmail.read", "google_sign_in"],
   ["calendar.list", "google_sign_in"],

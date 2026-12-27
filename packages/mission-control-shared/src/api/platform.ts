@@ -3,6 +3,7 @@ import type {
   LlmModelPreviewResponse,
   LlmModelRecord,
   LlmProviderConfig,
+  LlmProviderOAuthProblem,
   LlmProviderRequestConfig,
   LlmProviderTransportReceipt,
   LlamaCppRuntimeStatus,
@@ -38,6 +39,7 @@ export interface OpenAICodexOAuthStatus {
   accountLabel?: string;
   expiresAt?: string;
   requiresReauth?: boolean;
+  problem?: LlmProviderOAuthProblem;
 }
 
 export interface OpenAICodexDeviceStartResponse {

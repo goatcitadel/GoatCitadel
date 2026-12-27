@@ -8,6 +8,9 @@ describe("chatToolDisplayName", () => {
   it("uses the tool's own name where it has one", () => {
     expect(chatToolDisplayName(run("fs.patch"))).toBe("Edit file");
     expect(chatToolDisplayName(run("code.search_files"))).toBe("Search code files");
+    expect(chatToolDisplayName(run("obsidian.search"))).toBe("Search notes");
+    expect(chatToolDisplayName(run("obsidian.read"))).toBe("Read note");
+    expect(chatToolDisplayName(run("obsidian.append"))).toBe("Add to note");
   });
 
   it("reads any other tool as words, never as a raw registry id", () => {

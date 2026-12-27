@@ -54,9 +54,17 @@ it("loads only bounded lineage from the same session and deduplicates a cycle", 
   const { repo } = createStore();
   repo.create(baseTrace({ turnId: "middle", parentTurnId: "root" }));
   repo.create(baseTrace({ turnId: "root", parentTurnId: "middle", userMessageId: "root-user" }));
-  repo.create(baseTrace({ turnId: "foreign", sessionId: "session-b", userMessageId: "foreign-user", parentTurnId: "root" }));
-  assert.deepEqual(repo.listLineageFrom("session-a", "middle", 1).map((trace) => trace.turnId), ["middle"]);
-  assert.deepEqual(repo.listLineageFrom("session-a", "middle", 4).map((trace) => trace.turnId), ["middle", "root"]);
+  repo.create(
+    baseTrace({ turnId: "foreign", sessionId: "session-b", userMessageId: "foreign-user", parentTurnId: "root" }),
+  );
+  assert.deepEqual(
+    repo.listLineageFrom("session-a", "middle", 1).map((trace) => trace.turnId),
+    ["middle"],
+  );
+  assert.deepEqual(
+    repo.listLineageFrom("session-a", "middle", 4).map((trace) => trace.turnId),
+    ["middle", "root"],
+  );
   assert.deepEqual(repo.listLineageFrom("session-a", "foreign"), []);
 });
 
@@ -302,6 +310,23 @@ describe("ChatTurnTraceRepository", () => {
 
     assert.throws(() => repo.getForUpdate("turn-missing"), /not found/i);
     assert.ok(preparedSql.includes("SELECT * FROM chat_turn_traces WHERE turn_id = ? FOR UPDATE"));
+  });
+
+  it("finds the newest turn of a message, also when many turns came after it", () => {
+    const { repo } = createStore();
+    const startedAt = (minute: number) => new Date(Date.UTC(2026, 2, 26, 0, minute)).toISOString();
+    repo.create(baseTrace({ turnId: "sent", userMessageId: "message-a", startedAt: startedAt(0) }));
+    repo.create(
+      baseTrace({ turnId: "retried", userMessageId: "message-a", branchKind: "retry", startedAt: startedAt(1) }),
+    );
+    for (let index = 0; index < 120; index += 1) {
+      const turnId = `heartbeat-${index}`;
+      repo.create(baseTrace({ turnId, userMessageId: `message-${turnId}`, startedAt: startedAt(2 + index) }));
+    }
+
+    assert.equal(repo.findByUserMessageId("session-a", "message-a")?.turnId, "retried");
+    assert.equal(repo.findByUserMessageId("session-b", "message-a"), undefined);
+    assert.equal(repo.findByUserMessageId("session-a", "message-missing"), undefined);
   });
 
   it("lists root and parent siblings for bounded branch rendering", () => {
@@ -588,6 +613,17 @@ describe("ChatTurnTraceRepository", () => {
     );
     assert.throws(() => repo.get("missing-turn"), /Chat turn trace missing-turn not found/);
     assert.throws(() => repo.patch("missing-turn", { status: "failed" }), /Chat turn trace missing-turn not found/);
+  });
+
+  it("keeps a message's web access choice through patches, and stores none when nobody chose", () => {
+    const { repo } = createStore();
+    assert.equal(repo.create(baseTrace({ turnId: "turn-limited", fullWebAccess: false })).fullWebAccess, false);
+    const patched = repo.patch("turn-limited", { status: "failed", routing: { effectiveModel: "model-b" } });
+    assert.equal(patched.fullWebAccess, false);
+    assert.deepEqual(patched.routing, { effectiveModel: "model-b" });
+
+    assert.equal(repo.create(baseTrace({ turnId: "turn-full", fullWebAccess: true })).fullWebAccess, true);
+    assert.equal("fullWebAccess" in repo.create(baseTrace({ turnId: "turn-unset" })), false);
   });
 
   it("attaches loaded trace details without mutating missing detail fields", () => {

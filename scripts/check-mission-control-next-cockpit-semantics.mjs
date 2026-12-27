@@ -81,7 +81,12 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // used is read on a timer and stays silent.
 // 933: a comparison you judge announces when there is something to judge, and why it could not be started, read, saved,
 // stopped or deleted (+5). How many answers are in is read on a timer and stays silent.
-export const LIVE_REGION_BUDGET = 933;
+// 934: a Citadel meant for local models announces why the rule that keeps chats on this computer was not added (+1).
+// 935: Chat says once that another chat has begun to work on the same thing (+1).
+// 941: Your work announces why it couldn't be read or saved, that it changed elsewhere and that it was saved (+4). A tool's
+// full output announces why it couldn't be read or saved as a file (+2).
+// 943: a project's code review announces how it is going and how it ended, and why a step with it failed (+2).
+export const LIVE_REGION_BUDGET = 943;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

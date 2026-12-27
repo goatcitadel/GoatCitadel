@@ -1,19 +1,26 @@
+import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import {
   ChatNoticeTechnicalDetails,
   ChatThreadNotices,
 } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadReadingPrimitives";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
 import { OctagonAlert, TriangleAlert } from "lucide-react";
-import { ChatNoticeText } from "./ChatNoticeText";
+import { Suspense } from "react";
+import { isTurnWorkingStatus } from "./chat-tool-run-summary";
+import { ChatNoticeText, laterNotice } from "./ChatNoticeText";
+
+const ChatWorkOverlaps = laterNotice("ChatWorkOverlaps");
 
 export function ChatTranscriptNotices({
   notices,
   selectedSessionId,
-}: Pick<MissionThreadedActiveSessionSurfaceProps, "notices" | "selectedSessionId">) {
-  const importantNotices =
-    notices?.filter((notice) => notice.tone === "warning" || notice.tone === "critical") ?? [];
-  const routineNotices =
-    notices?.filter((notice) => notice.tone !== "warning" && notice.tone !== "critical") ?? [];
+  turn,
+}: Pick<MissionThreadedActiveSessionSurfaceProps, "notices" | "selectedSessionId"> & {
+  /** The newest turn of the thread on screen. */
+  turn?: ChatThreadTurnRecord;
+}) {
+  const importantNotices = notices?.filter((notice) => notice.tone === "warning" || notice.tone === "critical") ?? [];
+  const routineNotices = notices?.filter((notice) => notice.tone !== "warning" && notice.tone !== "critical") ?? [];
   // Notices remain owned by the conversation controller; only routine history folds away.
   const latestRoutine = routineNotices.reduce<(typeof routineNotices)[number] | undefined>(
     (latest, notice) => (!latest || notice.timestamp > latest.timestamp ? notice : latest),
@@ -58,6 +65,11 @@ export function ChatTranscriptNotices({
         notices={routineNotices.filter((notice) => notice !== latestRoutine)}
         scopeKey={selectedSessionId}
       />
+      {turn && isTurnWorkingStatus(turn.trace.status) ? (
+        <Suspense fallback={null}>
+          <ChatWorkOverlaps turn={turn} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { ConflictError } from "@goatcitadel/contracts";
 import {
   createOperatorProfileId,
   OperatorProfileRepository,
@@ -41,6 +42,18 @@ describe("OperatorProfileRepository", () => {
     assert.equal(repo.getByWorkspace("other"), undefined);
   });
 
+  it("creates an empty profile only for a workspace that has none", () => {
+    const repo = createRepo();
+    const created = repo.createIfMissing({ operatorProfileId: "op_first", workspaceId: "default" });
+    assert.deepEqual([created.revision, created.summary, created.facts], [1, "", []]);
+    repo.upsert(baseInput({ operatorProfileId: "op_first", summary: "Filled in." }));
+
+    const late = repo.createIfMissing({ operatorProfileId: "op_second", workspaceId: "default" });
+    assert.deepEqual([late.operatorProfileId, late.summary, late.revision], ["op_first", "Filled in.", 2]);
+    assert.equal(repo.get("op_second"), undefined);
+    assert.throws(() => repo.createIfMissing({ operatorProfileId: "op_first", workspaceId: "other" }), /taken/);
+  });
+
   it("bumps revision on each upsert and preserves createdAt", () => {
     const repo = createRepo();
     const first = repo.upsert(baseInput(), "2026-06-22T00:00:00.000Z");
@@ -53,6 +66,23 @@ describe("OperatorProfileRepository", () => {
     assert.equal(second.facts[0]?.kind, "goal");
     assert.equal(second.createdAt, first.createdAt);
     assert.notEqual(second.updatedAt, first.updatedAt);
+  });
+
+  it("writes over an expected revision only while that is still the stored one", () => {
+    const repo = createRepo();
+    repo.upsert(baseInput()); // revision 1
+    const saved = repo.upsertCapturingPrior(baseInput({ summary: "First.", expectedRevision: 1 }));
+    assert.equal(saved.record.revision, 2);
+    assert.throws(
+      () => repo.upsertCapturingPrior(baseInput({ summary: "Late.", expectedRevision: 1 })),
+      (error: unknown) => error instanceof ConflictError && error.code === "WRITE_CONFLICT",
+    );
+    assert.equal(repo.get("op_fixed")?.summary, "First.");
+    assert.equal(repo.get("op_fixed")?.revision, 2);
+
+    const gone = baseInput({ operatorProfileId: "op_gone", workspaceId: "other", expectedRevision: 1 });
+    assert.throws(() => repo.upsert(gone), ConflictError);
+    assert.equal(repo.get("op_gone"), undefined);
   });
 
   it("captures the prior snapshot and restores it (rollback), re-bumping revision", () => {

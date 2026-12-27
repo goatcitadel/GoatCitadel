@@ -376,6 +376,18 @@ Inspect created sessions/tasks/files.
 Re-import same source.","Action: import a small disposable folder/project named qa-import-canary, then import the same source again to check duplicate/idempotent behavior.","Import result is understandable.
 Duplicate import is idempotent or explicitly creates a separate item.
 Errors identify invalid source or unsupported shape.",,,,,,,,,,
+PROJ-03,Projects,Code Review Of A Project,"A project whose folder is a Git repository with uncommitted changes, among them a new text file, an image and a .env file.",,"Under Code review on the project's page, add a second model and choose Review changes. Leave the page while the review runs, and come back.
+Use Fix it, Make a task and Not a problem on one finding each. Undo the last one.
+Change a file that the fix was asked for, choose Review again, and close the first review's finding when the new review has finished. Ask for another fix, commit it, and close that finding without a later review.
+Start a review and stop it. Start another and restart GoatCitadel while it runs.
+Open the page of a new project whose folder doesn't exist yet, one whose folder was moved away, one that isn't a Git repository, one without a commit and one without changes. Create the missing folder and choose Check again.
+Start a review, turn Code reviews off in Settings > Advanced > Features while it runs, and open the project again.","Action: put a clear mistake into one changed file, such as a check that is turned round, then review the changes with two models.","The number of changed files matches what git status --untracked-files=all --no-renames . lists in the project's folder.
+The review's page names the models that read the changes, and names the image and the .env file as not read.
+Fix it opens a new conversation in the project with the request in the message box, and nothing is sent. Make a task links a task in the same workspace.
+A stopped or interrupted review says so, no longer says that it runs, and offers another try.
+A closed finding links the later review, or says that no review confirmed the fix. Nothing says that GoatCitadel verified it.
+Each project that can't be reviewed, and the switched-off feature, says in plain words what is missing and what to do about it.
+The review that ran while Code reviews was turned off ends within half a minute. Turned on again, the page shows it as stopped.",,,,,,,,,,
 LIB-AG-01,"Library: Agents, Skills, Capabilities",Agents Catalog And Profiles,,,"Open /library/agents.
 List agent profiles.
 Create or edit a test profile.
@@ -735,6 +747,20 @@ Run explicit Activepieces check_run_status if configured.",Action: trigger sandb
 Replay only retries eligible failed-before-boundary/stale claimed-not-sent states.
 Unknown post-boundary outcomes stay manual.
 Activepieces status is explicit operator read, not background polling.",,,,,,,,,,
+INT-06,"Integrations, Channels, MCP, A2A",Obsidian Vault In Chat,"Scratch folder with a few Markdown notes, one subfolder and an .obsidian folder. Never a real vault.",,"Add the Obsidian connection under Capabilities > Connectors with a folder that doesn't exist, a file, an empty folder, then the scratch vault.
+List a folder that isn't in the vault, then ../, then clear the list.
+Run the connection's test.
+Ask Chat what you wrote about a word that two notes use, in another case and word order.
+Ask Chat to add a line to one note: approve once, deny once, with the note open in Obsidian or an editor.
+Ask Chat to add to a note that doesn't exist and approve. Ask to add to it again, rename it while the approval waits, then approve.
+Turn off GoatCitadel may add to notes and ask again.
+Switch the connection off and ask about your notes.
+Switch the Documents tool group off with the connection on and ask again.","Action: ask 'What did I write about the garden?', then 'Add ""Water the tulips"" to my note Garden'.","Each wrong folder is refused with a sentence that says what is wrong, and nothing is saved.
+Search finds both notes, names them, and leaves out .obsidian.
+The approval names the note and shows the whole text; approved text stands at the end after one blank line, and a denied add changes nothing.
+The new note is made only after approval. Once it is renamed, nothing is added, no note is made under the old name, and Chat says why.
+In read-only mode, with the connection off or the group off, Chat adds nothing and says why or where to change it.
+System > Activity lists the calls without any note text. The audit log audit/tool_invocations.jsonl in the data folder names the note, but holds neither its text nor the words searched for.",,,,,,,,,,
 MCP-01,"Integrations, Channels, MCP, A2A",Local stdio MCP,,,"Open /settings/mcp.
 Configure a safe local stdio server.
 Inspect tool/resource discovery.

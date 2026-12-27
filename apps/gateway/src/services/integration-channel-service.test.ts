@@ -25,6 +25,7 @@ import {
   TempMigratedStorages,
   warmMigratedStorage,
 } from "./migrated-storage.test-support.js";
+import { TempVaults } from "./obsidian-vault-test-fixtures.js";
 
 const storages = new TempMigratedStorages();
 beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
@@ -119,6 +120,55 @@ function createDeps(): IntegrationChannelPort {
     fetchWithDiagnosticsTimeout: vi.fn(async () => new Response("{}")),
   };
 }
+
+describe("integration-channel-service Obsidian vault", () => {
+  const vaults = new TempVaults();
+  afterEach(() => vaults.removeAll());
+
+  it("stores a vault as it was typed, and nothing when the folder can't work", async () => {
+    const vaultPath = await vaults.create({ "Projects/Garden.md": "Beans" });
+    const deps = createDeps();
+    const create = (config?: Record<string, unknown>) =>
+      createIntegrationConnection(deps, { catalogId: "productivity.obsidian", config });
+
+    await expect(create()).rejects.toThrow("Enter the folder of your Obsidian vault.");
+    await expect(create({ vaultPath: path.join(vaultPath, "Gone") })).rejects.toMatchObject({
+      httpStatus: 400,
+      message: expect.stringContaining("GoatCitadel can't find"),
+    });
+    expect(deps.storage.integrationConnections.create).not.toHaveBeenCalled();
+    expect(deps.publishRealtime).not.toHaveBeenCalled();
+
+    const typed = { vaultPath: ` "${vaultPath}" `, allowedFolders: "Projects/\n", allowAdding: false };
+    const connection = await create(typed);
+    expect(connection).toMatchObject({ label: "Obsidian", kind: "productivity", config: typed });
+    await expect(create({ vaultPath })).rejects.toThrow("GoatCitadel uses one Obsidian vault at a time");
+  });
+
+  it("checks a changed folder, and lets a connection be renamed or switched off while its drive is away", async () => {
+    const vaultPath = await vaults.create({ "Projects/Garden.md": "Beans" });
+    const deps = createDeps();
+    const { connectionId } = await createIntegrationConnection(deps, {
+      catalogId: "productivity.obsidian",
+      config: { vaultPath },
+    });
+    const update = (input: Parameters<typeof updateIntegrationConnection>[2]) =>
+      updateIntegrationConnection(deps, connectionId, input);
+
+    await expect(update({ config: { vaultPath, allowedFolders: "Projcts" } })).rejects.toThrow(
+      "This vault has no folder “Projcts”. Check its name.",
+    );
+    expect(deps.storage.integrationConnections.update).not.toHaveBeenCalled();
+    await expect(update({ config: { vaultPath, allowedFolders: "Projects" } })).resolves.toMatchObject({
+      config: { vaultPath, allowedFolders: "Projects" },
+    });
+
+    await vaults.removeAll();
+    await expect(update({ label: "Garden notes" })).resolves.toMatchObject({ label: "Garden notes" });
+    await expect(update({ enabled: false })).resolves.toMatchObject({ enabled: false });
+    await expect(update({ enabled: true })).rejects.toThrow("GoatCitadel can't find");
+  });
+});
 
 describe("integration-channel-service inbound access defaults", () => {
   it("keeps repository and runtime connection configs raw for secret resolution", async () => {

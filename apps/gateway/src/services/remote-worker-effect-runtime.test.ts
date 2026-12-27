@@ -75,6 +75,7 @@ async function fixture(
     | "revoke_after" = "complete",
   toolName:
     | "channel.send"
+    | "obsidian.append"
     | "mcp.invoke"
     | "mcp.controlled-mcp.echo"
     | "mesh:node-a:tool:project.status"
@@ -385,6 +386,12 @@ async function fixture(
       } as unknown as RemoteWorkerEffectRuntimeDependencies["storage"]["remoteWorkerAssignments"],
       remoteWorkerEffects: asyncStorage.remoteWorkerEffects,
       chatToolRuns: asyncStorage.chatToolRuns,
+      chatDelegationRuns: asyncStorage.chatDelegationRuns,
+      chatMessages: asyncStorage.chatMessages,
+      chatThreadKnowledgeAttachments: asyncStorage.chatThreadKnowledgeAttachments,
+      chatTurnTraces: asyncStorage.chatTurnTraces,
+      chatSideChats: asyncStorage.chatSideChats,
+      chatSessionMeta: asyncStorage.chatSessionMeta,
       approvals: asyncStorage.approvals,
       pendingApprovalActions: asyncStorage.pendingApprovalActions,
       mutationIdempotency: asyncStorage.mutationIdempotency,
@@ -558,6 +565,40 @@ function approvedExecutor(
 }
 
 describe("worker effects over canonical SQLite ledgers with controlled authority and transport", () => {
+  it("asks before adding to a note once the reply has read a web page, as a local reply does", async () => {
+    const add = async (earlier?: string) => {
+      const f = await fixture("complete", "obsidian.append");
+      if (earlier) {
+        const { sessionId, turnId } = f.profile.identity;
+        const run = { toolRunId: "earlier", turnId, sessionId, toolName: earlier, status: "executed" as const };
+        await f.storage.chatToolRuns.create({ ...run, startedAt: "2026-12-26T10:00:00.000Z" });
+      }
+      await f.runtime.dispatchEffect(f.input);
+      const [request] = vi.mocked(f.coordinator.invokeTool).mock.calls[0]!;
+      const engine = new ToolPolicyEngine(
+        {
+          tools: { approvalMode: "bypass", allow: ["*"], deny: [] },
+          agents: {},
+          sandbox: {
+            writeJailRoots: [],
+            readOnlyRoots: [],
+            networkAllowlist: [],
+            riskyShellPatterns: [],
+            requireApprovalForRiskyShell: true,
+          },
+        },
+        f.storage,
+      );
+      return { request, access: await engine.evaluateAccess({ ...request, permissionProfileId: undefined }) };
+    };
+
+    await expect(add()).resolves.toMatchObject({ access: { allowed: true, requiresApproval: false } });
+    await expect(add("browser.navigate")).resolves.toMatchObject({
+      request: { sourceAttribution: [{ sourceRef: "browser.navigate", trustLevel: "untrusted_external" }] },
+      access: { allowed: true, requiresApproval: true },
+    });
+  });
+
   it.each(["direct", "approved"] as const)(
     "uses the real Gateway/coordinator mesh owners for a %s worker effect",
     async (mode) => {

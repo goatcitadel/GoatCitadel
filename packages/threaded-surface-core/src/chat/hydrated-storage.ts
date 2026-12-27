@@ -14,7 +14,7 @@ import {
   parseHydratedWorkspaceSnapshotRequest,
 } from "./hydrated-storage-validation";
 
-function parseHydratedRequestPrefs(value: unknown): OutboundRequestPrefsSnapshot | null {
+function parseHydratedRequestPrefs(value: unknown, action: unknown): OutboundRequestPrefsSnapshot | null {
   if (
     !isPlainRecord(value) ||
     !hasOnlyKeys(value, [
@@ -36,7 +36,7 @@ function parseHydratedRequestPrefs(value: unknown): OutboundRequestPrefsSnapshot
     !["off", "minimal", "standard", "extended", "deep", "max", "ultra"].includes(value.thinkingLevel as string) ||
     !["standard", "fast"].includes(value.speedMode as string) ||
     !["off", "ask_when_useful", "auto_when_useful"].includes(value.subagentPolicy as string) ||
-    typeof value.fullWebAccess !== "boolean" ||
+    (typeof value.fullWebAccess !== "boolean" && (action === "send" || hasOwn(value, "fullWebAccess"))) ||
     !isSafeIdentifier(value.providerId) ||
     !isSafeIdentifier(value.model, 512) ||
     (value.approvalModeIntent !== undefined &&
@@ -223,7 +223,9 @@ export function parseHydratedOutboundQueue(
         return [];
       }
       const attachments = parseHydratedAttachmentsValue(candidate.attachments, scope);
-      const requestPrefs = hasOwn(candidate, "requestPrefs") ? parseHydratedRequestPrefs(candidate.requestPrefs) : null;
+      const requestPrefs = hasOwn(candidate, "requestPrefs")
+        ? parseHydratedRequestPrefs(candidate.requestPrefs, candidate.action)
+        : null;
       if (!attachments || !requestPrefs) {
         return [];
       }

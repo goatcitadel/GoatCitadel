@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type ChatErrorSource } from "../chat-error-copy";
+import type { ChatErrorSource } from "../chat-error-copy";
 
 /** Owns transient session error and image recovery state. */
 export function useChatErrorState() {

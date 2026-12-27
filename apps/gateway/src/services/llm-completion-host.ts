@@ -20,7 +20,11 @@ export interface LlmCompletionHost {
     Partial<
       Pick<
         LlmService,
-        "runWithDispatchGuard" | "streamWithDispatchGuard" | "admitsDispatchWard" | "getModelOutputTokenLimit"
+        | "runWithDispatchGuard"
+        | "streamWithDispatchGuard"
+        | "admitsDispatchWard"
+        | "getModelOutputTokenLimit"
+        | "withPublicCodexStatusSnapshot"
       >
     >;
   resolveMemoryWorkspaceRelativeDir(workspace: string | undefined, sessionId: string | undefined): Promise<string>;

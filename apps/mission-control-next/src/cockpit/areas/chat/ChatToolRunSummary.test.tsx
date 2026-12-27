@@ -29,7 +29,7 @@ it("collapses long tool output to a preview and expands it on request", async ()
   const toggle = host.querySelector("button")!;
   expect(preview.className).toContain("line-clamp-2");
   expect(toggle.getAttribute("aria-expanded")).toBe("false");
-  expect(toggle.textContent).toBe("Show full output");
+  expect(toggle.textContent).toBe("Show more");
 
   await act(async () => preview.click());
   expect(host.querySelector("p")!.className).not.toContain("line-clamp-2");
@@ -37,5 +37,5 @@ it("collapses long tool output to a preview and expands it on request", async ()
 
   await act(async () => toggle.click());
   expect(host.querySelector("p")!.className).toContain("line-clamp-2");
-  expect(toggle.textContent).toBe("Show full output");
+  expect(toggle.textContent).toBe("Show more");
 });

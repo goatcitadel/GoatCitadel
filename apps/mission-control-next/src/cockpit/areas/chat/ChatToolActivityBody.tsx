@@ -11,6 +11,7 @@ import {
 } from "@goatcitadel/mission-control-shared/components/chat/chat-tool-diagnostics";
 import { projectChatToolEffectTruth } from "@goatcitadel/mission-control-shared/components/chat/chat-tool-effect-truth";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
+import { ChatToolOutput } from "./ChatToolOutput";
 import { ChatToolRunSummary } from "./ChatToolRunSummary";
 import { ChatToolApprovalLine } from "./ChatToolApprovalLine";
 import { groupToolRunRetries } from "./chat-tool-run-groups";
@@ -46,6 +47,23 @@ function readDesignAdvisories(tool: ChatToolRunRecord): DesignAdvisory[] {
 const failedRequestError = (tool: ChatToolRunRecord): string =>
   isFailedCodeModeRequest(tool) ? failureReason(tool) : "";
 
+/** What is recorded for a stored output that has no summary of its own. The row's link to the output says it better. */
+const STORED_OUTPUT_NOTE = /^Stored \S+ output as an artifact to keep live context compact\.$/u;
+
+/** How the policy engine marks what a tool itself said went wrong. */
+const TOOL_ERROR_LABEL = "execution error: ";
+
+/**
+ * The note tools' own sentences are written for the person who reads them, so a folder such as D:\Notes or a note called
+ * “Offline kit” in one must not make it look like technical text.
+ */
+function toolErrorText({ toolName, status, error }: ChatToolRunRecord): string {
+  if (!error) return "";
+  const isOwnWording = toolName.startsWith("obsidian.") && (status === "failed" || error.startsWith(TOOL_ERROR_LABEL));
+  if (!isOwnWording) return presentErrorText(error).summary;
+  return error.startsWith(TOOL_ERROR_LABEL) ? error.slice(TOOL_ERROR_LABEL.length) : error;
+}
+
 function toolRunSummaryText(tool: ChatToolRunRecord): string {
   const requestError = failedRequestError(tool);
   return (
@@ -53,8 +71,8 @@ function toolRunSummaryText(tool: ChatToolRunRecord): string {
     tool.failureGuidance ||
     // A failed Code Mode request reads as its card says it; the recorded error stays under technical details.
     (requestError ? failureLine(requestError) : "") ||
-    getChatToolRunDiagnostics(tool).summary ||
-    (tool.error ? presentErrorText(tool.error).summary : "")
+    getChatToolRunDiagnostics(tool).summary?.replace(STORED_OUTPUT_NOTE, "") ||
+    toolErrorText(tool)
   );
 }
 
@@ -94,7 +112,9 @@ function ToolTarget({ target }: { target: ToolRunTarget }) {
 function EarlierTries({ tries }: { tries: ChatToolRunRecord[] }) {
   return (
     <details className="w-full">
-      <summary className="cursor-pointer text-fg-muted">{plural(tries.length, "earlier try", "earlier tries")}</summary>
+      <summary className="cursor-pointer text-fg-muted max-sm:min-h-11 max-sm:content-center">
+        {plural(tries.length, "earlier try", "earlier tries")}
+      </summary>
       <ol className="mt-1 space-y-2">
         {tries.map((tool, index) => {
           const summary = toolRunSummaryText(tool);
@@ -109,6 +129,7 @@ function EarlierTries({ tries }: { tries: ChatToolRunRecord[] }) {
               </p>
               {tool.approvalId ? <ChatToolApprovalLine tool={tool} /> : null}
               {summary ? <ChatToolRunSummary text={summary} /> : null}
+              <ChatToolOutput tool={tool} />
               {tool.error ? <RecordedErrorDetails error={tool.error} /> : null}
               {effect ? <p>{effect.plainSummary}</p> : null}
             </li>
@@ -139,6 +160,7 @@ export function ChatToolActivityBody({
         const changes = toolRunLineChanges(tool);
         const duration = toolRunDuration(tool);
         const requestError = failedRequestError(tool);
+        const summary = toolRunSummaryText(tool);
         // A failure already on record is never hidden behind "finishing": the row keeps its failure status and summary.
         const finishing =
           isAwaitingApprovedReceipt(tool, live) && !diagnostics.hasFailureSignal && !tool.failureGuidance;
@@ -168,9 +190,8 @@ export function ChatToolActivityBody({
             </span>
             {tool.approvalId ? <ChatToolApprovalLine tool={tool} /> : null}
             {finishing ? <p className="w-full">Finishing after your approval.</p> : null}
-            {!finishing && (diagnostics.summary || tool.error || tool.failureGuidance) ? (
-              <ChatToolRunSummary text={toolRunSummaryText(tool)} />
-            ) : null}
+            {!finishing && summary ? <ChatToolRunSummary text={summary} /> : null}
+            {finishing ? null : <ChatToolOutput tool={tool} />}
             {blockedByRule(tool) ? (
               <div className="w-full">
                 <NativeOwnerLink href={toolHref(tool.toolName)} scope={tool.sessionId} className="text-sm">

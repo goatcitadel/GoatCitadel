@@ -1,7 +1,19 @@
+import type { LlmProviderOAuthProblem } from "@goatcitadel/contracts";
 import type { ProviderModelCatalogOption } from "../hooks/useProviderModelCatalog.js";
 import type { StatusPresentation } from "./status-vocabulary.js";
 
 type ReadinessInput = Partial<Pick<ProviderModelCatalogOption, "authReadiness" | "modelProbeState">>;
+
+const SIGN_IN_PROBLEM_LABELS: Record<LlmProviderOAuthProblem["kind"], string> = {
+  no_keychain: "No keychain on this computer",
+  unreadable: "Sign-in could not be read",
+  unusable: "Sign-in can no longer be used",
+};
+
+/** A few words for a sign-in that cannot be used now. The problem's own message says what to do about it. */
+export function signInProblemLabel(problem: LlmProviderOAuthProblem | undefined): string | undefined {
+  return problem && SIGN_IN_PROBLEM_LABELS[problem.kind];
+}
 
 export function presentProviderReadiness(provider: ReadinessInput): StatusPresentation {
   switch (provider.authReadiness?.status) {

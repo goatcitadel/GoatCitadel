@@ -1622,6 +1622,7 @@ describe("GatewayService Loop 13 channel, lifecycle, and runtime facade behavior
       applyStoredFeatureFlags: vi.fn(),
       approvalEffectsService: { stopWorker: vi.fn() },
       assemblyService: { close: vi.fn(async () => undefined) },
+      projectCodeReviewService: { close: vi.fn(async () => undefined) },
       backgroundLearningQueueService: { close: vi.fn() },
       chatProactiveService: { stopScheduler: vi.fn() },
       discordRuntimeService: { close: vi.fn(async () => undefined), sync: vi.fn(async () => undefined) },

@@ -7,6 +7,7 @@ import type {
 import { useEffect, useMemo, useState } from "react";
 import type { ChatModelProviderOption } from "@goatcitadel/mission-control-shared/components/ChatModelPicker";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/client";
+import { signInProblemLabel } from "@goatcitadel/mission-control-shared/content/provider-readiness";
 import { buildModelCommandSuggestions, type CommandSuggestionItem } from "../chat-command-suggestions";
 import { nameMatchScore } from "./composer-palette-ranking.js";
 import { dedupeStrings } from "./chat-page-derivations";
@@ -77,7 +78,7 @@ function describeRuntimeStatus(provider: ChatModelProviderOption | undefined): {
   if (provider.disabled) {
     return {
       status: "degraded",
-      summary: "Provider setup required",
+      summary: signInProblemLabel(provider.signInProblem) ?? "Provider setup required",
       tone: "critical",
     };
   }
@@ -129,6 +130,8 @@ export function useChatProviderRoutingController(input: {
     label: string;
     defaultModel?: string;
     hasApiKey?: boolean;
+    authMode?: RuntimeSettingsResponse["llm"]["providers"][number]["authMode"];
+    oauthStatus?: RuntimeSettingsResponse["llm"]["providers"][number]["oauthStatus"];
     baseUrl?: string;
     capabilities?: {
       voiceInput?: boolean;
@@ -161,6 +164,12 @@ export function useChatProviderRoutingController(input: {
     const activeModel = input.runtimeLlmConfig?.activeModel ?? settingsLlm?.activeModel;
     return input.runtimeProviderCatalog.map((provider) => {
       const isLocalRuntime = isLikelyLocalProviderUrl(provider.baseUrl);
+      const disabled = !provider.hasApiKey && !isLocalRuntime;
+      const signInProblem = disabled ? provider.oauthStatus?.problem : undefined;
+      const setupHint =
+        provider.authMode === "codex-oauth"
+          ? `${provider.label} is not connected yet. Connect ChatGPT in Settings > Models before using it.`
+          : `${provider.label} is not configured yet. Add an API key before using it.`;
       const hasLiveOAuthCatalog =
         provider.providerId === "openai-codex" &&
         provider.modelProbeSource === "live" &&
@@ -175,12 +184,12 @@ export function useChatProviderRoutingController(input: {
             : provider.models[0]
           : provider.defaultModel,
         isLocalRuntime,
-        disabled: !provider.hasApiKey && !isLocalRuntime,
-        availabilityLabel: !provider.hasApiKey && !isLocalRuntime ? `${provider.label} · setup required` : undefined,
-        availabilityHint:
-          !provider.hasApiKey && !isLocalRuntime
-            ? `${provider.label} is not configured yet. Add an API key before using it.`
-            : undefined,
+        disabled,
+        availabilityLabel: disabled
+          ? `${provider.label} · ${signInProblemLabel(signInProblem) ?? "setup required"}`
+          : undefined,
+        availabilityHint: disabled ? (signInProblem?.message ?? setupHint) : undefined,
+        signInProblem,
         capabilities: provider.capabilities,
         models: hasLiveOAuthCatalog
           ? provider.models

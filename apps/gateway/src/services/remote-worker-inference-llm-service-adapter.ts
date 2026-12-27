@@ -7,6 +7,7 @@ import {
   type RemoteWorkerInferenceToolCall,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import type { LlmService } from "./llm-service.js";
 import { readRemoteWorkerModelToolCalls } from "./remote-worker-model-tool-calls.js";
 import { routeReceiptFor } from "./remote-worker-inference-service.js";
@@ -29,7 +30,10 @@ export interface RemoteWorkerLlmServiceAdapterDependencies {
   >;
   readonly usage: Pick<AsyncStorage["modelUsageEvents"], "listOperationAttemptsForUpdate">;
   /** Recheck canonical assignment, policy and capabilities for every transport attempt. */
-  readonly assertAuthorityCurrent: (request: RemoteWorkerInferenceDispatchRequest, route: RemoteWorkerInferenceProviderResolution) => Promise<void>;
+  readonly assertAuthorityCurrent: (
+    request: RemoteWorkerInferenceDispatchRequest,
+    route: RemoteWorkerInferenceProviderResolution,
+  ) => Promise<void>;
 }
 
 /** Reuses LlmService and its sole HX-306 owner; it never creates a second usage event. */
@@ -39,9 +43,10 @@ export class RemoteWorkerInferenceLlmServiceAdapter {
   public async dispatch(request: RemoteWorkerInferenceDispatchRequest): Promise<RemoteWorkerInferenceDispatchOutcome> {
     const { operationId, dispatchGeneration } = request.attribution;
     if (!operationId || !dispatchGeneration) throw new Error("Worker inference requires canonical dispatch identity.");
-    const outputTokenCap = request.reasoningTokenCeiling > 0
-      ? Math.min(request.effectiveOutputTokenCap, request.reasoningTokenCeiling)
-      : request.effectiveOutputTokenCap;
+    const outputTokenCap =
+      request.reasoningTokenCeiling > 0
+        ? Math.min(request.effectiveOutputTokenCap, request.reasoningTokenCeiling)
+        : request.effectiveOutputTokenCap;
     const reservation = await this.dependencies.budgets.getReservationForOperation(operationId, dispatchGeneration);
     if (!reservation) throw new Error("Worker inference has no budget reservation.");
     let output: string | undefined;
@@ -60,22 +65,32 @@ export class RemoteWorkerInferenceLlmServiceAdapter {
             content: message.parts ?? message.text,
             ...(message.name === undefined ? {} : { name: message.name }),
             ...(message.tool_call_id === undefined ? {} : { tool_call_id: message.tool_call_id }),
-            ...(message.toolCalls ? { tool_calls: message.toolCalls.map((call) => ({
-              id: call.callId, type: "function" as const,
-              function: { name: call.modelToolName, arguments: call.argumentsJson },
-            })) } : {}),
+            ...(message.toolCalls
+              ? {
+                  tool_calls: message.toolCalls.map((call) => ({
+                    id: call.callId,
+                    type: "function" as const,
+                    function: { name: call.modelToolName, arguments: call.argumentsJson },
+                  })),
+                }
+              : {}),
           })),
           max_tokens: outputTokenCap,
           // Reasoning requests use provider-default sampling; several reasoning
           // transports reject temperature even when its value is zero.
-          ...(request.reasoningTokenCeiling === 0 ? { temperature: request.temperatureMilli / 1000 } : {}),
+          // Without reasoning it is the worker's own fixed value, which no person chose and some models refuse.
+          ...(request.reasoningTokenCeiling === 0 ? preferredTemperature(request.temperatureMilli / 1000) : {}),
           reasoning: { effort: request.reasoningTokenCeiling === 0 ? "none" : "low" },
           // A provider without a separate numeric reasoning limit gets a total-output ceiling
           // no larger than the reasoning allowance. Zero allowance explicitly disables it.
           signal: request.signal,
           memory: request.memory,
           ...(request.tools?.length
-            ? { tools: request.tools.map((tool) => structuredClone(tool)), tool_choice: "auto", parallel_tool_calls: false }
+            ? {
+                tools: request.tools.map((tool) => structuredClone(tool)),
+                tool_choice: "auto",
+                parallel_tool_calls: false,
+              }
             : {}),
         },
         request.attribution,

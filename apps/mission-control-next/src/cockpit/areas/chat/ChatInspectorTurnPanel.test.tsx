@@ -13,6 +13,11 @@ vi.mock("../../data/use-model-label", () => ({
   useProviderAuthMode: (providerId?: string) => (providerId ? authModes[providerId] : undefined),
 }));
 
+// It reads through the query cache and has its own tests.
+vi.mock("./ChatReplyFields", () => ({
+  ChatReplyFields: (scope: Record<string, string>) => <p data-reply-fields="">{JSON.stringify(scope)}</p>,
+}));
+
 let root: Root;
 let container: HTMLDivElement;
 beforeEach(() => {
@@ -67,6 +72,31 @@ describe("ChatInspectorTurnPanel timing (#499)", () => {
   it("says a finished turn's total is not recorded when its finish time is missing", () => {
     act(() => root.render(<ChatInspectorTurnPanel selectedTurn={turnWith({ status: "completed" })} />));
     expect(row("Total time")).toBe("Not recorded");
+  });
+});
+
+describe("ChatInspectorTurnPanel usual fields", () => {
+  const show = (durable: { runId?: string } | undefined, workspaceId?: string) =>
+    act(() =>
+      root.render(
+        <ChatInspectorTurnPanel
+          workspaceId={workspaceId}
+          selectedTurn={turnWith({ turnId: "turn-1", status: "completed", durable })}
+        />,
+      ),
+    );
+  const asked = () => container.querySelector("[data-reply-fields]")?.textContent;
+
+  it("compares a reply with the fields of the workspace it was made in", () => {
+    show({ runId: "run-1" }, "shop");
+    expect(JSON.parse(asked()!)).toEqual({ sessionId: "sess-1", turnId: "turn-1", workspaceId: "shop" });
+  });
+
+  it("doesn't ask for a reply that has no run, or before the workspace is known", () => {
+    show(undefined, "shop");
+    expect(asked()).toBeUndefined();
+    show({ runId: "run-1" });
+    expect(asked()).toBeUndefined();
   });
 });
 

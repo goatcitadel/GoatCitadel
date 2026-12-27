@@ -1,7 +1,12 @@
 import { readBoundedResponseText } from "./bounded-response-reader.js";
 
 const PROVIDER_JSON_RESPONSE_MAX_BYTES = 2 * 1024 * 1024;
-const PROVIDER_JSON_RESPONSE_READ_TIMEOUT_MS = 30_000;
+/**
+ * Only a backstop, as long as the longest model call may take. Every provider request carries its own time limit in its
+ * abort signal, which also ends this read. The time since the header says nothing: a provider may send it at once and
+ * then blank lines until the model is done.
+ */
+const PROVIDER_JSON_RESPONSE_READ_TIMEOUT_MS = 30 * 60_000;
 
 /**
  * Safe JSON parsing for provider HTTP responses.

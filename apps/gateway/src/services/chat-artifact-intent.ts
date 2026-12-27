@@ -34,6 +34,15 @@ export function detectDocumentArtifactIntent(content: string): boolean {
   );
 }
 
+/** "As a PDF", "a Word document", "prices.csv": files that a note can't be. "This PDF" and "the PDF's main points" only name the source. */
+const OTHER_FILE_RE =
+  /\b(?:(?:create|export|generate|make)\s+(?:the\s+)?|(?:an?|as|into|to)\s+)(?:(?!(?:my|notes?|the|this)\b)[\w-]+\s+){0,2}(?:[\w-]+\.)?(?:csv|docx?|excel|html?|json|pdfs?|spreadsheet|word\s+doc(?:ument)?|xlsx?)\b/u;
+
+/** Whether text added to a note is the document that was asked for. */
+export function acceptsNoteAsDocument(content: string): boolean {
+  return !detectPresentationArtifactIntent(content) && !OTHER_FILE_RE.test(artifactRequestProse(content));
+}
+
 export function detectPresentationArtifactIntent(content: string): boolean {
   if (forbidsArtifactWrites(content)) return false;
   const prose = artifactRequestProse(content);

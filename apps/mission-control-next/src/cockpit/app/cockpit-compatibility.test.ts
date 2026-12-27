@@ -16,6 +16,7 @@ describe("Cockpit compatibility coverage", () => {
     ["/projects?projectId=p%2Fone&workspaceId=w", "/chat/projects/p%2Fone?projectId=p%2Fone&workspaceId=w"],
     ["/chat/projects", "/chat/projects"],
     ["/chat/projects/p%2Fone?workspaceId=w#context", "/chat/projects/p%2Fone?workspaceId=w#context"],
+    ["/chat/projects/p%2Fone/reviews/review-1", "/chat/projects/p%2Fone/reviews/review-1"],
   ])("resolves native Projects preserving exact identity: %s", (input, href) => {
     expect(resolveCockpitCompatibility(input)).toEqual({ kind: "native", href });
   });

@@ -18,6 +18,8 @@ export interface ErrandWebSearchResponse {
   /** The backend that answered (for example "firecrawl"), when the search said. */
   engine?: string;
   results: ErrandSearchResult[];
+  /** What the search says about its own results, for example that none of them clearly matches the query. */
+  note?: string;
 }
 
 export type ErrandWebSearch = (input: ErrandWebSearchInput) => Promise<ErrandWebSearchResponse>;
@@ -38,7 +40,7 @@ function isWebUrl(value: string): boolean {
   }
 }
 
-/** Reads `browser.search`'s result: `{ engine, results: [{ title, url, snippet }] }`. Anything else yields nothing. */
+/** Reads `browser.search`'s result: `{ engine, message, results: [{ title, url, snippet }] }`. Anything else yields nothing. */
 export function readErrandSearchResults(result: Record<string, unknown> | undefined): ErrandWebSearchResponse {
   const raw = Array.isArray(result?.results) ? (result.results as unknown[]) : [];
   const results: ErrandSearchResult[] = [];
@@ -55,7 +57,8 @@ export function readErrandSearchResults(result: Record<string, unknown> | undefi
     if (results.length >= ERRAND_WEB_SEARCH_MAX_RESULTS) break;
   }
   const engine = text(result?.engine);
-  return { ...(engine ? { engine } : {}), results };
+  const note = results.length > 0 ? text(result?.message) : "";
+  return { ...(engine ? { engine } : {}), results, ...(note ? { note } : {}) };
 }
 
 /**

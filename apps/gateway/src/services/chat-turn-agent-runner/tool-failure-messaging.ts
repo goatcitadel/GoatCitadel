@@ -1,4 +1,4 @@
-import type { ChatToolRunRecord } from "@goatcitadel/contracts";
+import { isObsidianTool, type ChatToolRunRecord } from "@goatcitadel/contracts";
 import {
   PLUGIN_TOOL_GROUP_HOLDS_UNAVAILABLE_REASON,
   PLUGIN_TOOL_GROUP_HOLDS_UNAVAILABLE_REASON_CODE,
@@ -115,6 +115,21 @@ export function isRecoveredWebReadFailure(
       run.status === "executed" &&
       WEB_PAGE_READ_TOOL_NAMES.has(run.toolName) &&
       readLongestPageTextLength(readRecord(run.result) ?? {}) >= MIN_USABLE_PAGE_TEXT_CHARS,
+  );
+}
+
+/** A failed look at the notes, mostly a wrong name, that a later call to them got past. Text not added stays a failure. */
+export function isRecoveredNoteLookupFailure(
+  failedRun: ChatToolRunRecord,
+  toolRuns: readonly ChatToolRunRecord[],
+): boolean {
+  const isLookup = failedRun.toolName === "obsidian.search" || failedRun.toolName === "obsidian.read";
+  return (
+    isLookup &&
+    failedRun.status === "failed" &&
+    toolRuns
+      .slice(toolRuns.indexOf(failedRun) + 1)
+      .some((run) => run.status === "executed" && isObsidianTool(run.toolName))
   );
 }
 

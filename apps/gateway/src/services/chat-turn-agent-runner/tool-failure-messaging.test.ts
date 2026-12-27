@@ -9,6 +9,7 @@ import {
   buildPathBridgeFailureGuidance,
   buildPolicyBlockedRecoveryText,
   buildToolFailureAppendixText,
+  isRecoveredNoteLookupFailure,
   isRecoveredWebReadFailure,
 } from "./tool-failure-messaging.js";
 
@@ -725,6 +726,31 @@ describe("buildPolicyBlockedRecoveryText guidance for several blocks", () => {
     expect(text).toContain("Why: fs.delete is denied by the operator's tool policy.");
     expect(text).toContain("Why: memory.write is denied by a Citadel Ward.");
     expect(text?.match(/Why: fs\.delete/g)).toHaveLength(1);
+  });
+});
+
+describe("isRecoveredNoteLookupFailure", () => {
+  const failed = toolRun({
+    toolRunId: "failed",
+    toolName: "obsidian.read",
+    status: "failed",
+    error: "There is no note.",
+  });
+  const later = toolRun({ toolRunId: "later", toolName: "obsidian.read", status: "executed" });
+
+  it("forgets a wrong note name once a later look at the notes worked", () => {
+    expect(isRecoveredNoteLookupFailure(failed, [failed, later])).toBe(true);
+    expect(isRecoveredNoteLookupFailure(failed, [later, failed])).toBe(false);
+    expect(isRecoveredNoteLookupFailure(failed, [failed])).toBe(false);
+  });
+
+  it("never forgets a policy block, text that wasn't added, or another tool's failure", () => {
+    const blocked = toolRun({ toolRunId: "blocked", toolName: "obsidian.search", status: "blocked" });
+    const notAdded = toolRun({ toolRunId: "add", toolName: "obsidian.append", status: "failed" });
+    const file = toolRun({ toolRunId: "file", toolName: "fs.read", status: "failed" });
+    for (const run of [blocked, notAdded, file]) {
+      expect(isRecoveredNoteLookupFailure(run, [run, later]), run.toolName).toBe(false);
+    }
   });
 });
 

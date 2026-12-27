@@ -99,7 +99,7 @@ export interface ChatMessageHistoryDependencies {
 }
 
 function resolveHistoryModel(deps: ChatMessageHistoryDependencies, options?: { providerId?: string; model?: string }) {
-  const runtime = deps.llmService.getRuntimeConfig();
+  const runtime = deps.llmService.getRuntimeConfig({ view: "model_defaults" });
   const providerId = options?.providerId ?? runtime.activeProviderId;
   const provider = runtime.providers.find((item) => item.providerId === providerId);
   const model = options?.model ?? provider?.defaultModel ?? runtime.activeModel;

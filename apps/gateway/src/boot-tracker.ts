@@ -1,7 +1,7 @@
 /**
  * Boot-time progress tracker for the gateway process.
  *
- * Imported as the very first side-effect in main.ts so its setInterval is
+ * Imported in main.ts right after program-lookup-guard so its setInterval is
  * registered before the heavy plugin chain in buildApp() executes. The
  * heartbeat prints to stderr every 2s with the elapsed seconds and the most
  * recent checkpoint label.

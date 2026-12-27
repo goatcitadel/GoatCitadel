@@ -244,8 +244,9 @@ describe("ImprovementService activation ledger coverage", () => {
       const failed = await harness.service.handleActivationApprovalResolution(approval);
 
       expect(failed).toMatchObject({ status: "failed" });
+      // Putting it off withdraws the waiting request, so the suggestion can be decided again later.
       expect((await harness.service.getImprovementCandidateDetail(candidate.candidateId)).candidate.status).toBe(
-        "rejected",
+        operatorAction === "reject" ? "rejected" : "ready_for_approval",
       );
       expect(harness.routingPolicies[candidate.targetKey]).toBeUndefined();
     },

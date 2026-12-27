@@ -388,7 +388,7 @@ export function resolveCockpitCompatibility(input: string): CockpitResolution {
   if (area === "ops" && parts.length === 2 && section && opsNative[section]) {
     return native(opsNative[section]);
   }
-  if (area === "chat" && section === "projects" && parts.length <= 3) return native();
+  if (area === "chat" && section === "projects" && (parts.length <= 3 || parts[3] === "reviews")) return native();
   // Messaging views (a channel's page, the add-channel picker, a channel's setup) are Chat's own and never a
   // conversation (see isChannelPageLocation).
   if (area === "chat" && messagingView(parts.slice(1)) !== null) return native();

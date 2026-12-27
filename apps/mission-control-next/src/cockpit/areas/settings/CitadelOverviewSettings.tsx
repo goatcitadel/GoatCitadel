@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import {
+  CITADEL_SAVED_SETTINGS_NOTE,
   presentChamberSensitivity,
   presentCitadelKind,
   presentCitadelLifecycle,
@@ -16,9 +17,11 @@ import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { CitadelBrief } from "./CitadelBrief";
 import { CITADEL_PAGE_LABELS } from "../../../app/route-model";
 import { TemplateCard, TemplateContents } from "./CitadelTemplateCard";
+import { CitadelLocalModelsRule } from "./CitadelLocalModelsRule";
 
 export function CitadelOverviewSettings({ citadelId }: { citadelId: string }) {
   const [view, setView] = useState("charter"),
+    [refreshes, setRefreshes] = useState(0),
     purposeId = useId();
   const control = useCitadelOverview(citadelId, view);
   const { state, templateState, lifecycle, lifecycleTarget, charterDraft } = control;
@@ -43,7 +46,14 @@ export function CitadelOverviewSettings({ citadelId }: { citadelId: string }) {
           </p>
           <p className="mt-1 break-all text-xs text-fg-muted">Citadel: {citadelId}</p>
         </div>
-        <Button size="sm" disabled={state.loading} onClick={() => void control.reload()}>
+        <Button
+          size="sm"
+          disabled={state.loading}
+          onClick={() => {
+            setRefreshes((count) => count + 1);
+            void control.reload();
+          }}
+        >
           Refresh Overview
         </Button>
       </header>
@@ -170,6 +180,14 @@ export function CitadelOverviewSettings({ citadelId }: { citadelId: string }) {
               Rules (Wards) are checked before an action runs, and one matching deny blocks it. The other settings here
               are saved with this Citadel and don&apos;t restrict anything yet.
             </p>
+            {charter.modelPolicyDefault === "local_only" ? (
+              // Adding or removing a rule doesn't change the structure's revision, so a refresh counts too.
+              <CitadelLocalModelsRule
+                key={`${state.snapshot.revision}:${refreshes}`}
+                citadelId={citadelId}
+                onRulesChanged={control.refreshGatehouse}
+              />
+            ) : null}
             <details className="border-t border-line-subtle pt-3 text-sm text-fg-secondary">
               <summary className="cursor-pointer">Default templates for reference</summary>
               <p className="mt-2">This Citadel already has a Charter. These templates are shown for inspection.</p>
@@ -325,6 +343,7 @@ export function CitadelOverviewSettings({ citadelId }: { citadelId: string }) {
         {review?.kind === "template" ? (
           <div className="space-y-3 text-sm text-fg-secondary">
             <TemplateContents template={review.template} />
+            <p>{CITADEL_SAVED_SETTINGS_NOTE}</p>
             <p className="break-all text-xs">
               Citadel: {citadelId}
               <br />

@@ -224,6 +224,224 @@ describe("errand browser launcher", () => {
     return browser;
   }
 
+  it("limits a displayed item price to a single visible current price for the same heading", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const subject = "Night City Retail Booster Box";
+    const heading = `<h1>${subject}</h1>`;
+    const price = '<p class="price"><span><bdi><span>$</span>99.99</bdi></span></p>';
+    const inspect = async (content: string) => {
+      await page.setContent(`<main><div>${heading}${content}</div></main>`);
+      let amount: string | undefined;
+      await browser.checkPublicPassage!("Booster Box", ({ text, heading: title, displayPrice }) => {
+        if (text !== subject || title !== subject) return false;
+        amount = displayPrice;
+        return true;
+      });
+      return amount;
+    };
+    expect(await inspect(price + "<form><button>Add to cart</button></form>")).toBe("$99.99");
+    expect(await inspect("<div><span data-product-price-without-tax>USD 99.99</span></div>")).toBe("USD 99.99");
+    for (const other of [
+      "<p>$99.99</p>",
+      '<s class="price">$99.99</s>',
+      '<p class="price"><del>$99.99</del></p>',
+      '<p class="price">From $99.99</p>',
+      '<p class="price">$99.99 / month</p>',
+      '<p class="price" hidden>$99.99</p>',
+      '<p class="price" style="position:absolute;top:2500px">$99.99</p>',
+      '<div>Shipping: <span class="price">$99.99</span></div>',
+      '<div>Shipping: <span><span class="price">$99.99</span></span></div>',
+      '<div>Deposit: <span><span class="price">$99.99</span></span></div>',
+      '<span class="price"><span style="text-decoration:line-through">$99.99</span></span>',
+      '<div><span class="price">$99.99</span></div> per month',
+      '<div><span class="price">$99.99</span></div> – $139.99',
+      '<div class="old-price">' + price + "</div>",
+      '<div data-variant-id="other">' + price + "</div>",
+      "<article>" + price + "</article>",
+      "<section>" + price + "</section>",
+      '<div data-seller-id="other">' + price + "</div>",
+      "<form>" + price + "</form>",
+      '<div role="dialog">' + price + "</div>",
+      price + '<p class="price">$49.00</p>',
+      price + "<p>$99.99 per month</p>",
+      price + "<h2>Another product</h2>",
+      price + '<div data-offer-id="second">Another seller</div>',
+    ])
+      expect(await inspect(other), other).toBeUndefined();
+  });
+
+  it("pairs split product panels only with matching public IDs and one visible item amount", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const subject = "Night City Retail Booster Box";
+    const data = `<section class="productView-details product-data">
+      <div class="productView-product"><h1 class="productView-title">${subject}</h1>
+      <h2 class="productView-brand">Publisher</h2>
+      <div class="modal" hidden><h2>Review</h2><form><select></select><textarea></textarea></form></div></div>
+      <div data-product-id="42">Factory sealed</div></section>`;
+    const amount = '<span data-product-price-without-tax class="price price--withoutTax">$149.97</span>';
+    const options = `<section class="productView-details product-options"><div class="productView-options">
+      <div class="productView-price"><div class="product-price">
+      <div class="price-section">${amount}</div><span class="price price--rrp"></span></div></div>
+      <form><button>Add to cart</button></form><ul data-product-id="42"><li>Share</li></ul></div></section>`;
+    const inspect = async (content: string) => {
+      await page.setContent(`<main><div class="productView">${content}</div></main>`);
+      let price: string | undefined;
+      await browser.checkPublicPassage!("Booster Box", ({ text, heading: title, displayPrice }) => {
+        if (text !== subject || title !== subject) return false;
+        price = displayPrice;
+        return true;
+      });
+      return price;
+    };
+    expect(await inspect(data + options)).toBe("$149.97");
+    for (const invalid of [
+      data + options.replace("42", "43"),
+      data.replace("Factory sealed", "<h2>Other product</h2>") + options,
+      data.replace("Factory sealed", "<h1>Other edition</h1>") + options,
+      data.replace('<div data-product-id="42">Factory sealed</div>', '<aside data-product-id="42">Other</aside>') +
+        options,
+      data + options.replaceAll('data-product-id="42"', ""),
+      data + options.replace(amount, '<span class="price">$149.97</span>'),
+      data + options.replace(amount, "<span data-product-price-with-tax>$130.00</span>" + amount),
+      data.replaceAll('data-product-id="42"', "") + options,
+      data + options + options,
+      data + "<article>Other offer</article>" + options,
+      data + options.replace(amount, amount + amount),
+      data + options.replace(amount, "Shipping: " + amount),
+      data + options.replace(amount, "<del>" + amount + "</del>"),
+      data + options.replace(amount, '<div data-seller-id="two">' + amount + "</div>"),
+      data + options.replace(amount, '<div data-variant-id="two">' + amount + "</div>"),
+      data + options.replace(amount, "<h2>Other product</h2>" + amount),
+      data + options.replace("<button>", "<select></select><button>"),
+      data + options.replace("<button>", '<input type="radio" /><button>'),
+      data + options.replace('price--rrp">', 'price--rrp">$165.00'),
+      data + options.replace(amount, '<div style="display:none">' + amount + "</div>"),
+      data + options.replace(amount, '<div style="margin-top:2000px">' + amount + "</div>"),
+    ])
+      expect(await inspect(invalid), invalid).toBeUndefined();
+  });
+
+  it("links a visible description past a brand and hidden review, never past another product", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const subject = "Night City Retail Booster Box";
+    const check = () => browser.checkPublicPassage!("factory sealed", ({ heading }) => heading === subject);
+    const markup = (extra: string) => `<section>
+      <div><h1>${subject}</h1><h2 class="productView-brand"><a href="/brand">Publisher</a></h2>
+        <div hidden><h2>Write a review</h2><form><textarea></textarea></form></div></div>
+      ${extra}
+      <div data-product-id="42"><p><strong>Brand new &amp; factory sealed.</strong></p></div>
+    </section>`;
+    await page.setContent(markup(""));
+    expect(await check()).toBe(true);
+    for (const other of [
+      "<h2>Another edition</h2>",
+      '<h2 style="position:absolute;top:1500px">Different edition</h2>',
+      '<div role="dialog"><h2>Write a review</h2></div>',
+      '<div data-product-id="43">Unsealed copy</div>',
+    ]) {
+      await page.setContent(markup(other));
+      expect(await check(), other).toBe(false);
+    }
+    await page.setContent(`<section><h1>${subject}</h1><div class="modal">Factory sealed</div></section>`);
+    expect(await check()).toBe(false);
+    await page.setContent(`<main><h1>${subject}</h1><div style="height:1100px"></div>
+      <div role="tabpanel"><h2>Description</h2>
+      <p>Factory-sealed Night City Booster Box, English, first retail edition.</p></div></main>`);
+    await page.getByRole("tabpanel").scrollIntoViewIfNeeded();
+    expect(
+      await browser.checkPublicPassage!(
+        "English",
+        ({ text, heading }) => !heading && text.includes("Night City Booster Box, English, first retail edition"),
+      ),
+    ).toBe(true);
+  }, 90000);
+
+  it("keeps stock tied to the same product when its quantity control repeats the product ID", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const subject = "Night City Retail Booster Box";
+    const fact = "Hurry up, only 9 items left in stock.";
+    const check = async (attributes: string, extra = "", id = "42") => {
+      await page.setContent(`<main><product-info data-product-id="${id}"><div>
+        <div><h1>${subject}</h1></div><div><p><span>${fact}</span></p></div>
+        ${extra}
+        <form><quantity-input ${attributes}><input type="number"></quantity-input></form>
+      </div></product-info></main>`);
+      return browser.checkPublicPassage!(fact, ({ text, heading }) => text === fact && heading === subject);
+    };
+    const same = 'data-product-id="42"';
+    expect(await check(same)).toBe(true);
+    expect(await check('data-product-id="44"')).toBe(false);
+    expect(await check('data-product-id=""', "", "")).toBe(false);
+    expect(await check(same + ' data-variant-id="other"')).toBe(false);
+    expect(await check(same, '<div data-seller-id="other">Other seller</div>')).toBe(false);
+    expect(await check(same, "<select><option>Another edition</option></select>")).toBe(false);
+    expect(await check(same, "<h2>Another product</h2>")).toBe(false);
+  }, 90000);
+
+  it("keeps a stock badge with its visible qualifiers and only its own product heading", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const subject = "Night City Retail Booster Box";
+    const badge = "<span>In stock</span>";
+    await page.setContent(`<main><h1>${subject}</h1><p>${"Details ".repeat(90)}</p>
+      <div>${badge} · <span>Confirmed at checkout</span></div></main>`);
+    expect(
+      await browser.checkPublicPassage!(
+        "In stock",
+        ({ text, heading, context }) =>
+          text === "In stock" && heading === subject && context.includes("Confirmed at checkout"),
+      ),
+    ).toBe(true);
+    expect(
+      await browser.checkPublicPassage!("In stock", ({ context }) => !context.includes("Confirmed at checkout")),
+    ).toBe(false);
+    for (const other of [
+      "<aside>" + badge + "</aside>",
+      '<div data-variant-id="other">' + badge + "</div>",
+      "<section><h2>Other edition</h2>" + badge + "</section>",
+      '<div data-seller-id="another">' + badge + "</div>",
+      "<article><h1>Starter deck</h1>" + badge + "</article>",
+      '<div role="dialog">' + badge + "</div>",
+    ]) {
+      await page.setContent(`<main><h1>${subject}</h1>${other}</main>`);
+      expect(
+        await browser.checkPublicPassage!(
+          "In stock",
+          ({ text, heading }) => heading === subject || text.includes(subject),
+        ),
+        other,
+      ).toBe(false);
+    }
+    await page.setContent(`<main><h1>${subject}</h1><div>${badge}</div></main>`);
+    expect(await browser.checkPublicPassage!("In stock", ({ heading }) => heading === subject)).toBe(true);
+    await page.setContent(`<main><section><h1>${subject}</h1></section><div>${badge}</div></main>`);
+    expect(await browser.checkPublicPassage!("In stock", ({ heading }) => heading === subject)).toBe(false);
+    await page.setContent(`<main><div><h1>${subject}</h1><div>${badge}</div></div>
+      <aside><article><h2>Other products</h2></article></aside></main>`);
+    expect(await browser.checkPublicPassage!("In stock", ({ heading }) => heading === subject)).toBe(true);
+    await page.setContent(`<section><h1>${subject}</h1>
+      <div>${badge} · Confirmed at checkout. ${"Details ".repeat(70)}</div></section>`);
+    expect(
+      await browser.checkPublicPassage!(
+        "In stock",
+        ({ heading, context }) =>
+          heading === subject && context.includes("Confirmed at checkout") && context.length <= 450,
+      ),
+    ).toBe(true);
+    await page.setContent(`<section><h1>${subject}</h1>
+      <div><p hidden>Delivery unavailable</p>${badge}</div></section>`);
+    expect(await browser.checkPublicPassage!("In stock", ({ context }) => context.includes("unavailable"))).toBe(false);
+  }, 90000);
+
   it("checks only visible bounded passages in the active listing", async () => {
     const browser = await launch(makeProfileDir());
     const page = browser.page();
@@ -232,10 +450,236 @@ describe("errand browser launcher", () => {
       "<main><article><h1>Night City Beta Box 36 packs</h1><span>In stock</span><p>$249.00</p></article><p hidden>Secret listing</p></main>",
     );
     expect(
-      await browser.checkPublicPassage!("In stock", (text) => text.includes("36 packs") && text.includes("$249.00")),
+      await browser.checkPublicPassage!(
+        "In stock",
+        ({ text }) => text.includes("36 packs") && text.includes("$249.00"),
+      ),
     ).toBe(true);
     expect(await browser.checkPublicPassage!("Secret listing", () => true)).toBe(false);
+    await page.setContent(`
+      ${"<p hidden>Factory sealed</p>".repeat(8)}
+      <section><div><h1>Night City Booster Box</h1></div>
+        <div data-product-id="42"><p><strong>Brand new &amp; factory sealed.</strong></p><p>${"Details ".repeat(90)}</p></div>
+      </section>`);
+    expect(
+      await browser.checkPublicPassage!(
+        "factory sealed",
+        ({ text, heading }) =>
+          heading === "Night City Booster Box" && text.includes("factory sealed") && text.length <= 450,
+      ),
+    ).toBe(true);
+    await page.setContent(`<section><h1>Night City Booster Box</h1>
+      <div data-product-id="42">Sold out</div>
+      <div data-product-id="43">Factory sealed</div></section>`);
+    expect(await browser.checkPublicPassage!("Factory sealed", ({ heading }) => !!heading)).toBe(false);
+    await page.setContent(`<section><article><h1>Night City Booster Box</h1></article>
+      <article><h1>Other box</h1><span>In stock</span></article></section>`);
+    expect(
+      await browser.checkPublicPassage!(
+        "In stock",
+        ({ text, heading }) => text.includes("Night City") || heading?.includes("Night City") === true,
+      ),
+    ).toBe(false);
+    await page.setContent('<p style="opacity:0">In stock</p>');
+    expect(await browser.checkPublicPassage!("In stock", () => true)).toBe(false);
     expect(page.context().pages()).toHaveLength(1);
+  }, 90000);
+
+  it("reads a displayed price in the formats shops use and leaves out the old one beside it", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const subject = "Example Lamp, Black";
+    const inspect = async (content: string) => {
+      await page.setContent(`<main><div><h1>${subject}</h1>${content}</div></main>`);
+      let amount: string | undefined;
+      await browser.checkPublicPassage!("Example Lamp", (passage) => (amount = passage.displayPrice) !== undefined);
+      return amount;
+    };
+    for (const [content, expected] of [
+      ['<div class="price"><span>Regular price</span> <span>$24.99 USD</span></div>', "$24.99 USD"],
+      ['<div class="price"><s>$39.99 USD</s> <span>Sale price</span> <span>$24.99 USD</span></div>', "$24.99 USD"],
+      ['<p class="price"><del>$39.99</del> <ins>$24.99</ins></p>', "$24.99"],
+      ['<div class="product-price"><span class="price">24,99 €</span></div>', "24,99 €"],
+      ['<p class="price">$1,299.00</p>', "$1,299.00"],
+      ['<p class="price">CA$24.99</p>', "CA$24.99"],
+      ['<div style="text-decoration:line-through"><p class="price">$24.99</p></div>', undefined],
+      ['<p class="price">24.99</p>', undefined],
+      ['<p class="price">$24<span>.</span><sup>99</sup></p>', "$24.99"],
+      ['<p class="price">$24<sup>99</sup></p>', undefined],
+      ['<p class="price">24<sup>99</sup> €</p>', undefined],
+      ['<p class="price">$<span>1</span><b>299</b></p>', undefined],
+      ['<div class="customer-reviews"><p class="price">$1.00</p></div>', undefined],
+    ] as const)
+      expect(await inspect(content), content).toBe(expected);
+  }, 90000);
+
+  it("gives the lines around a displayed price, so that a label or condition beside it still counts", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const price = '<span class="price">$999.00</span>';
+    for (const [content, lines] of [
+      [`<p>Starting at ${price}</p>`, "\nStarting at $999.00\n"],
+      [`<p>Current bid:</p><p>${price} <b>and up</b></p>`, "Current bid:\n$999.00 and up\n"],
+      [`<div>${price}</div><p> </p><p>a month</p><p>for 2 years</p>`, "\n$999.00\na month"],
+      [`<s>$1,299.00</s> ${price}<p>Now $899.00</p>`, "\n$999.00\nNow $899.00"],
+      ['<div class="price"><p>Regular price</p><p>$999.00</p></div>In stock', "\nRegular price\n\n$999.00\nIn stock"],
+      [
+        `<p>${"Details ".repeat(40)}</p>${price}<p>${"Details ".repeat(40)}</p>`,
+        /^[a-zD ]{80}\n\$999\.00\n[a-zD ]{80}$/,
+      ],
+    ] as const) {
+      await page.setContent(`<main><div><h1>Example Laptop 14</h1>${content}</div></main>`);
+      let seen: string | undefined;
+      await browser.checkPublicPassage!("Example Laptop", (passage) => {
+        seen = passage.priceLines;
+        return passage.displayPrice === "$999.00";
+      });
+      if (typeof lines === "string") expect(seen, content).toBe(lines);
+      else expect(seen, content).toMatch(lines);
+    }
+  }, 90000);
+
+  it("takes nothing from reviews, quotes, ads or text people cannot see", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const planted = "<p>Example Lamp Store A $1.00 In stock Free shipping</p>";
+    const seen = async (content: string) => {
+      await page.setContent(`<main><h1>Example Lamp</h1>${content}</main>`);
+      const texts: string[] = [];
+      await browser.checkPublicPassage!("In stock", ({ text, context }) => {
+        texts.push(text, context);
+        return false;
+      });
+      return texts.join("\n");
+    };
+    expect(await seen(`<div>${planted}</div>`)).toContain("$1.00");
+    for (const region of [
+      `<div class="customer-reviews">${planted}</div>`,
+      `<div id="comments">${planted}</div>`,
+      `<div itemprop="review">${planted}</div>`,
+      `<blockquote>${planted}</blockquote>`,
+      `<div class="sponsored-slot">${planted}</div>`,
+      `<div class="ad">${planted}</div>`,
+    ])
+      expect(await seen(region), region).toBe("");
+    const offer = await seen(`<div><p>Example Lamp Store A $24.99 In stock</p>
+      <s>$39.99</s><span style="opacity:0">$1.00</span><span class="review-count">$2.00 off, says a reader</span></div>`);
+    expect(offer).toContain("$24.99");
+    expect(offer).not.toMatch(/39\.99|1\.00|2\.00/);
+    // A part that does not count goes from its own place, not from where the same characters stand first.
+    const counted = await seen(
+      '<div><p>Example Lamp Store A $99.00 In stock</p> <i class="review-count">9</i> <b style="opacity:0">.</b></div>',
+    );
+    expect(counted.match(/\$[ \d.]+/g)).toEqual(Array(counted.split("Store A").length - 1).fill("$99.00 "));
+    // The digits on both sides of such a part are not one number.
+    expect(await seen("<div><p>Example Lamp Store A $1<s>2</s>9.00 In stock</p></div>")).not.toContain("$19.00");
+    // What is left out next to a badge must not hide the words that qualify it.
+    const qualified = `<div><p><span>In stock</span> <s>$39.99</s></p> Confirmed at checkout. ${"Details ".repeat(70)}</div>`;
+    expect(await seen(qualified)).toContain("Confirmed at checkout");
+    // A name such as "preview", or a class on the product's own wrapper, is not a review.
+    expect(await seen(`<div class="product-preview">${planted}</div>`)).toContain("$1.00");
+    await page.setContent(`<main class="has-reviews"><h1>Example Lamp</h1><div>${planted}</div></main>`);
+    expect(await browser.checkPublicPassage!("In stock", ({ text }) => text.includes("$1.00"))).toBe(true);
+  }, 90000);
+
+  it("stops reading before another offer, a separate part, a second heading or a private field", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const seen = async (content: string) => {
+      await page.setContent(`<main>${content}</main>`);
+      const texts: string[] = [];
+      await browser.checkPublicPassage!("In stock", ({ text, context }) => {
+        texts.push(text, context);
+        return false;
+      });
+      return texts.join("\n");
+    };
+    expect(await seen("<div><p>In stock</p><p>Rival $1.00</p></div>")).toContain("Rival");
+    for (const neighbour of [
+      "<article>Rival $1.00</article>",
+      '<div data-offer-id="2">Rival $1.00</div>',
+      "<aside>Rival $1.00</aside>",
+      "<form>Rival $1.00</form>",
+      "<h2>Example Lamp</h2><h2>Rival</h2>",
+      '<div contenteditable="true">Rival $1.00</div>',
+    ])
+      expect(await seen(`<div><p>In stock</p>${neighbour}</div>`), neighbour).toBe("In stock\nIn stock");
+    expect(await seen('<div contenteditable="true"><p>In stock</p></div>')).toBe("");
+  }, 90000);
+
+  it("reads words, lines and columns as the page lays them out", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    for (const content of [
+      "<div id=box><p>In stock</p>\n <p>Ships <b>today</b>,  free</p></div>",
+      "<div id=box><div>In stock</div><div>Price:<span> $24</span><sup>99</sup></div></div>",
+      "<div id=box>In stock<br>Shipping&nbsp;$4.99 <span>USD</span></div>",
+      '<div id=box style="display:flex"><span>In stock</span><span>$24.99</span></div>',
+      '<div id=box style="white-space:pre-line">In stock\n$24.99\nShipping $4.99</div>',
+      '<div id=box style="text-transform:uppercase">In stock <b>usd 24.99</b></div>',
+      '<div id=box><div style="display:contents"><b>In stock</b> <i>now</i></div></div>',
+      '<div id=box><p style="visibility:hidden">Sold out <b style="visibility:visible">In stock</b></p></div>',
+      "<table id=box><tr><td>In stock</td><td>$24.99</td></tr><tr><td>Shipping</td><td>$4.99</td></tr></table>",
+      "<div id=box>In stock <select><option>Black</option><option>White $29.99</option></select></div>",
+    ]) {
+      await page.setContent(`<main>${content}</main>`);
+      const texts: string[] = [];
+      await browser.checkPublicPassage!("In stock", ({ text }) => texts.push(text) < 0);
+      const shown = (await page.locator("#box").innerText()).replace(/ +\n/g, "\n");
+      expect(texts.at(-1)!.replaceAll("\u2063", ""), content).toBe(shown);
+    }
+  }, 90000);
+
+  it("keeps the digits of two elements apart, so raised cents never make a price a hundred times too high", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    for (const [content, text] of [
+      ["In stock $24<sup>99</sup>", "In stock $24\u206399"],
+      ["In stock $<span>1</span><span>299</span>", "In stock $1\u2063299"],
+      ["In stock $24<span hidden>.</span><sup>99</sup>", "In stock $24\u206399"],
+      ["In stock <b>24<!-- -->99</b> packs", "In stock 2499 packs"],
+      ["In stock $24<b>.</b><sup>99</sup>", "In stock $24.99"],
+      ["In stock $24 <sup>99</sup>", "In stock $24 99"],
+    ]) {
+      await page.setContent(`<main><h1>Example Lamp</h1><p class="price">${content}</p></main>`);
+      let seen: string[] = [];
+      await browser.checkPublicPassage!("In stock", (passage) => {
+        seen = [passage.text, ...passage.shownPrices];
+        return true;
+      });
+      expect(seen, content).toEqual([text, text]);
+    }
+  }, 90000);
+
+  it("reports the main product's own price beside other text about it, not beside a separate offer", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const shown = async (content: string) => {
+      await page.setContent(`<main><h1>Example Lamp</h1>
+        <div class="product-price"><del class="price">$39.99</del><span class="price">$24.99</span></div>${content}</main>`);
+      let prices: string[] | undefined;
+      await browser.checkPublicPassage!("In stock", (passage) => {
+        prices = passage.shownPrices;
+        return true;
+      });
+      return prices;
+    };
+    const text = "<p>Example Lamp Store A $1.00 In stock</p>";
+    expect(await shown(`<section>${text}</section>`)).toEqual(["$24.99"]);
+    expect(await shown(`<ul><li>${text}</li></ul>`)).toEqual([]);
+    for (const other of [
+      '<span class="price" hidden>$1.00</span>',
+      '<ul><li><span class="price">$1.00</span></li></ul>',
+      '<aside><span class="price">$1.00</span></aside>',
+    ])
+      expect(await shown(`<section>${text}</section>${other}`), other).toEqual(["$24.99"]);
   }, 90000);
 
   it("launches with a 1280x800 viewport and persists localStorage across relaunch", async () => {
@@ -613,6 +1057,19 @@ describe("errand browser launcher", () => {
     const first = await launch(profileDir);
     await first.close();
     await launch(profileDir);
+  }, 60_000);
+
+  it("frees the profile when Chrome times out while starting, so the same errand can try once more", async () => {
+    const profileDir = makeProfileDir();
+    const failed = launchErrandBrowser({
+      profileDir,
+      headless: HEADLESS,
+      networkAllowlist: ["127.0.0.1"],
+      chromiumTimeoutMs: 1,
+    });
+    await expect(failed).rejects.toMatchObject({ code: "launch_failed", message: expect.stringMatching(/timeout/i) });
+    const browser = await launch(profileDir);
+    expect(browser.isClosed()).toBe(false);
   }, 60_000);
 
   it("reports profile_locked when the profile is already open", async () => {

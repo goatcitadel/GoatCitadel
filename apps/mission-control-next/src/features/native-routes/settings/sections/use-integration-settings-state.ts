@@ -29,7 +29,7 @@ const EMPTY_INTEGRATION_DETAIL_DRAFT: IntegrationDetailDraft = {
   configText: "{}",
 };
 
-export function useIntegrationSettingsState(activeWorkspaceId: string) {
+export function useIntegrationSettingsState(activeWorkspaceId: string, startEnabled: boolean) {
   const saveActions = useRef({
     create: async (): Promise<boolean> => false,
     save: async (): Promise<boolean> => false,
@@ -134,6 +134,7 @@ export function useIntegrationSettingsState(activeWorkspaceId: string) {
   const createMutation = useIntegrationConnectionMutation(`integration-create:${createCatalogId}`);
   const createCanonical = {
     label: "",
+    enabled: startEnabled,
     configText: "{}",
     guidedConfig: createSchema ? applyIntegrationDefaults(createSchema, {}) : ({} as Record<string, unknown>),
   };
@@ -167,9 +168,15 @@ export function useIntegrationSettingsState(activeWorkspaceId: string) {
       onSave: () => saveActions.current.save(),
     },
   );
-  const { label: createLabel, configText: createConfig, guidedConfig: createGuidedConfig } = createDraft.value;
+  const {
+    label: createLabel,
+    enabled: createEnabled,
+    configText: createConfig,
+    guidedConfig: createGuidedConfig,
+  } = createDraft.value;
   const { form: detailForm, guidedConfig: detailGuidedConfig } = detailDraft.value;
   const setCreateLabel = (label: string) => createDraft.setValue((current) => ({ ...current, label }));
+  const setCreateEnabled = (enabled: boolean) => createDraft.setValue((current) => ({ ...current, enabled }));
   const setCreateConfig = (configText: string) => createDraft.setValue((current) => ({ ...current, configText }));
   const setCreateGuidedConfig = (guidedConfig: Record<string, unknown>) =>
     createDraft.setValue((current) => ({ ...current, guidedConfig }));
@@ -204,9 +211,12 @@ export function useIntegrationSettingsState(activeWorkspaceId: string) {
     { label: "Google Meet setup", active: panel === "meet" },
   );
   const { value: meetForm, setValue: setMeetForm } = meetDraft;
+  // An old problem stays behind when a form is left; what was just saved on the way out is still news.
+  const clearOldProblem = () => setNotice((current) => (current?.tone === "error" ? null : current));
   const openPanel = (next: typeof panel) =>
     leave.request(() => {
       setPanel(next);
+      clearOldProblem();
       if (next === "connectors" || next === "history" || next === "meet")
         setRequested((current) => ({ ...current, [next]: true }));
     });
@@ -226,6 +236,7 @@ export function useIntegrationSettingsState(activeWorkspaceId: string) {
         setCreateCatalogId(id);
         setCreateSchema(undefined);
         setPanel("create");
+        clearOldProblem();
       }, [createDraft.key]),
   };
   const toggleCreateJson = () => {
@@ -368,11 +379,13 @@ export function useIntegrationSettingsState(activeWorkspaceId: string) {
     createKeyRef,
     detailDraft,
     createLabel,
+    createEnabled,
     createConfig,
     createGuidedConfig,
     detailForm,
     detailGuidedConfig,
     setCreateLabel,
+    setCreateEnabled,
     setCreateConfig,
     setCreateGuidedConfig,
     setDetailForm,

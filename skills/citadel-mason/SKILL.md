@@ -25,7 +25,7 @@ or set up a new Citadel for a part of their life or work.
 4. Use conservative Gatehouse defaults (`riskPosture: "conservative"` for company/finance/legal contexts).
 5. Output a **schema-valid** `goatcitadel.blueprint.v1` (see schema doc) — it must pass `validateCitadelBlueprint`.
 6. Always include a human-readable **review summary** and `riskNotes`.
-7. A Blueprint is **staged configuration, not live activation.** Only the human opens Gates.
+7. A Blueprint is **staged configuration, not live activation.** Only the human connects accounts and adds rules (Wards). Sealing, sensitivity, risk posture and model policy are saved labels that restrict nothing yet.
 
 ## Workflow
 

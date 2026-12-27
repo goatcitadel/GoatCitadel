@@ -26,6 +26,8 @@ export function cockpitSettingsGroups(): RailGroup[] {
 
 /** A rail section too long for one tab: the tabs it is split into, in order, each with its own address. */
 export const SETTINGS_SUBSECTIONS = {
+  /** General keeps its own tab, Appearance, in front of this one. */
+  general: [{ subsection: "your-work", href: "/settings/general#your-work" }],
   tools: [
     { subsection: "approvals", href: "/settings/safety#approval-mode" },
     { subsection: "errands", href: "/settings/safety#browser-errands" },
@@ -40,14 +42,14 @@ export const SETTINGS_SUBSECTIONS = {
 
 export type SettingsSubsection = (typeof SETTINGS_SUBSECTIONS)[keyof typeof SETTINGS_SUBSECTIONS][number]["subsection"];
 
-/** The tabs a section shows: its subsections, or the section itself at its own address. */
+/** The tabs a section shows: the section itself at its own address, its subsections, or, for General, both. */
 export function settingsSectionTabs(
   section: SettingsSection,
   item: Pick<RailItem, "area">,
 ): readonly { subsection?: SettingsSubsection; href: string }[] {
-  return section === "tools" || section === "runtime"
-    ? SETTINGS_SUBSECTIONS[section]
-    : [{ href: settingsSectionHref(section, item) }];
+  if (section === "tools" || section === "runtime") return SETTINGS_SUBSECTIONS[section];
+  const own = { href: settingsSectionHref(section, item) };
+  return section === "general" ? [own, ...SETTINGS_SUBSECTIONS.general] : [own];
 }
 
 export function settingsSectionHref(section: SettingsSection, item: Pick<RailItem, "area">): string {
