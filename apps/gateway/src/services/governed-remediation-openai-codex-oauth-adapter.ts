@@ -146,7 +146,7 @@ export class GovernedRemediationOpenAICodexOAuthAdapter {
 
     const observation = sanitizeObservation(status, this.now());
     const base = assessmentBase(resolution, scope, observation);
-    if (!status.available) {
+    if (!isSecretStoreReadable(status)) {
       return Object.freeze({ ...base, status: "manual_required", reason: "secret_store_unavailable" });
     }
     if (status.requiresReauth === true) {
@@ -195,8 +195,12 @@ function assessmentBase(
   });
 }
 
+function isSecretStoreReadable(status: OpenAICodexOAuthStatus): boolean {
+  return status.available && status.problem?.kind !== "unreadable";
+}
+
 function sanitizeObservation(status: OpenAICodexOAuthStatus, now: number): GovernedOpenAICodexOAuthObservation {
-  if (!status.available) {
+  if (!isSecretStoreReadable(status)) {
     return Object.freeze({
       schemaVersion: GOVERNED_OPENAI_CODEX_OAUTH_OBSERVATION_SCHEMA_VERSION,
       secretStore: "unavailable",

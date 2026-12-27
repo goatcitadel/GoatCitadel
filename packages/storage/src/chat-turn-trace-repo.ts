@@ -69,6 +69,7 @@ export interface ChatTurnTraceCreateInput {
   thinkingLevel: ChatThinkingLevel;
   speedMode?: ChatTurnTraceRecord["speedMode"];
   subagentPolicy?: ChatTurnTraceRecord["subagentPolicy"];
+  fullWebAccess?: ChatTurnTraceRecord["fullWebAccess"];
   effectiveToolAutonomy?: ChatTurnTraceRecord["effectiveToolAutonomy"];
   routing?: ChatTurnTraceRecord["routing"];
   retrieval?: ChatTurnTraceRecord["retrieval"];
@@ -129,6 +130,7 @@ export class ChatTurnTraceRepository {
   private readonly patchStmt;
   private readonly patchIfStatusStmt;
   private readonly listBySessionStmt;
+  private readonly findByUserMessageIdStmt;
   private readonly listLineageFromStmt;
   private readonly listCompletedSinceStmt;
   private readonly listActiveStmt;
@@ -252,6 +254,12 @@ export class ChatTurnTraceRepository {
       ORDER BY started_at DESC
       LIMIT @limit
     `);
+    this.findByUserMessageIdStmt = db.prepare(`
+      SELECT * FROM chat_turn_traces
+      WHERE session_id = @sessionId AND user_message_id = @userMessageId
+      ORDER BY started_at DESC
+      LIMIT 1
+    `);
     this.listCompletedSinceStmt = db.prepare(`
       SELECT * FROM chat_turn_traces
       WHERE status = 'completed' AND started_at > @sinceIso
@@ -312,6 +320,7 @@ export class ChatTurnTraceRepository {
         routingJson: serializeRoutingJson(input.routing ?? {}, input.effectiveToolAutonomy, {
           speedMode: input.speedMode,
           subagentPolicy: input.subagentPolicy,
+          fullWebAccess: input.fullWebAccess,
         }),
         retrievalJson: input.retrieval ? JSON.stringify(input.retrieval) : null,
         reflectionJson: input.reflection ? JSON.stringify(input.reflection) : null,
@@ -393,6 +402,7 @@ export class ChatTurnTraceRepository {
         {
           speedMode: current.speedMode,
           subagentPolicy: current.subagentPolicy,
+          fullWebAccess: current.fullWebAccess,
         },
       ),
       retrievalJson: JSON.stringify(input.retrieval ?? current.retrieval ?? null),
@@ -511,6 +521,12 @@ export class ChatTurnTraceRepository {
       }),
     );
     return rows.map(mapRow);
+  }
+
+  /** The newest turn that answers a message; a message that was retried has several. */
+  public findByUserMessageId(sessionId: string, userMessageId: string): ChatTurnTraceRecord | undefined {
+    const row = toChatTurnTraceRow(this.findByUserMessageIdStmt.get({ sessionId, userMessageId }));
+    return row && mapRow(row);
   }
 
   /** Returns the requested turn followed by its same-session ancestors, nearest first. */
@@ -729,7 +745,9 @@ function compareTraceAscending(left: ChatTurnTraceRecord, right: ChatTurnTraceRe
 }
 
 function mapRow(row: ChatTurnTraceRow): ChatTurnTraceRecord {
-  const { routing, effectiveToolAutonomy, speedMode, subagentPolicy } = parseRoutingJson(row.routing_json);
+  const { routing, effectiveToolAutonomy, speedMode, subagentPolicy, fullWebAccess } = parseRoutingJson(
+    row.routing_json,
+  );
   return {
     turnId: row.turn_id,
     sessionId: row.session_id,
@@ -747,6 +765,7 @@ function mapRow(row: ChatTurnTraceRow): ChatTurnTraceRecord {
     thinkingLevel: row.thinking_level,
     speedMode,
     subagentPolicy,
+    ...(fullWebAccess === undefined ? {} : { fullWebAccess }),
     effectiveToolAutonomy,
     startedAt: row.started_at,
     finishedAt: row.finished_at ?? undefined,
@@ -780,6 +799,7 @@ type PersistedRoutingJson = ChatTurnTraceRecord["routing"] & {
   __effectiveToolAutonomy?: ChatTurnTraceRecord["effectiveToolAutonomy"];
   __speedMode?: ChatTurnTraceRecord["speedMode"];
   __subagentPolicy?: ChatTurnTraceRecord["subagentPolicy"];
+  __fullWebAccess?: ChatTurnTraceRecord["fullWebAccess"];
 };
 
 function serializeRoutingJson(
@@ -788,6 +808,7 @@ function serializeRoutingJson(
   operatorControls?: {
     speedMode?: ChatTurnTraceRecord["speedMode"];
     subagentPolicy?: ChatTurnTraceRecord["subagentPolicy"];
+    fullWebAccess?: ChatTurnTraceRecord["fullWebAccess"];
   },
 ): string {
   return JSON.stringify({
@@ -795,6 +816,7 @@ function serializeRoutingJson(
     ...(effectiveToolAutonomy ? { __effectiveToolAutonomy: effectiveToolAutonomy } : {}),
     ...(operatorControls?.speedMode ? { __speedMode: operatorControls.speedMode } : {}),
     ...(operatorControls?.subagentPolicy ? { __subagentPolicy: operatorControls.subagentPolicy } : {}),
+    ...(operatorControls?.fullWebAccess === undefined ? {} : { __fullWebAccess: operatorControls.fullWebAccess }),
   } satisfies PersistedRoutingJson);
 }
 
@@ -803,6 +825,7 @@ function parseRoutingJson(raw: string): {
   effectiveToolAutonomy?: ChatTurnTraceRecord["effectiveToolAutonomy"];
   speedMode?: ChatTurnTraceRecord["speedMode"];
   subagentPolicy?: ChatTurnTraceRecord["subagentPolicy"];
+  fullWebAccess?: ChatTurnTraceRecord["fullWebAccess"];
 } {
   const parsed = safeJsonParse<unknown>(raw, {});
   if (!isRecord(parsed)) {
@@ -812,6 +835,7 @@ function parseRoutingJson(raw: string): {
     __effectiveToolAutonomy: effectiveToolAutonomy,
     __speedMode: speedMode,
     __subagentPolicy: subagentPolicy,
+    __fullWebAccess: fullWebAccess,
     ...routing
   } = parsed as PersistedRoutingJson;
   return {
@@ -819,6 +843,7 @@ function parseRoutingJson(raw: string): {
     effectiveToolAutonomy,
     speedMode,
     subagentPolicy,
+    fullWebAccess,
   };
 }
 

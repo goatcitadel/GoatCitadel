@@ -106,6 +106,8 @@ describe("Browser research", () => {
       [subject, "$19.99", "In stock"],
       [subject, "$19.99", "factory sealed"],
       [subject, "$19.999", "Booster Box"],
+      [subject, "$1.2k", "Booster Box"],
+      [subject, "$20-30", "Booster Box"],
       [subject, "$19.99", "Booster Boxes"],
     ] as const) {
       const book = new ResearchNotebook();
@@ -124,6 +126,57 @@ describe("Browser research", () => {
     const subject = "Example Lamp, Black";
     await book.observe([{ subject, fact: "Black" }], url, 1, async () => ({ heading: subject, displayPrice }));
     expect(book.findings[0]).toMatchObject({ price, currency });
+  });
+
+  const mainPrice = async (priceLines: string) => {
+    const book = new ResearchNotebook();
+    const subject = "Example Laptop 14";
+    const passage = { text: subject, heading: subject, context: subject, displayPrice: "$999.00", shownPrices: [] };
+    const verify: PageVerifier = async (_, o) => checkObservation({ ...passage, priceLines }, o) ?? false;
+    expect(await book.observe([{ subject, fact: "Laptop 14" }], url, 1, verify)).toBe(true);
+    return book.findings[0]?.price;
+  };
+
+  it.each([
+    "Starting at $999.00",
+    "Starting at\n$999.00",
+    "As low as $999.00",
+    "List price: $999.00",
+    "Current bid: $999.00",
+    "$999.00 a month for 24 months",
+    "$999.00 and up",
+    "$999.00+",
+    "$999.00\nwhen you trade in a laptop",
+    "$999.00 with trade-in",
+    "$999.00 refundable",
+    "Member price $999.00",
+    "Student price\n$999.00",
+    "Down payment $999.00",
+    "About $999.00",
+    "$999.00\nNow $899.00",
+    "$999.00\n$899.00 with coupon",
+    "Regular price $999.00\nSale price $899.00",
+    "$999.00 - 1,299.00",
+    "$999.00 Prime price",
+    "$999.00 See price in cart",
+    "Pay in 4:\n$999.00",
+    "$999.00 CAD",
+    "C$999.00",
+  ])("does not take the page's main price for the item price in %j", async (lines) => {
+    expect(await mainPrice(lines)).toBeUndefined();
+  });
+
+  it.each([
+    "$999.00",
+    "Free returns\n$999.00\nShipping calculated at checkout.",
+    "Our price: $999.00 In stock",
+    "Regular price\n$999.00",
+    "Was $1,299.00\nNow $999.00\nSave $300.00",
+    "$999.00 each\nor 4 interest-free payments of $249.75",
+    "Price\t$999.00 (incl. tax)",
+    "4.5 (120 reviews)\n$999.00\nFactory sealed",
+  ])("takes the page's main price that stands alone in %j", async (lines) => {
+    expect(await mainPrice(lines)).toBe(999);
   });
 
   it("keeps a bulleted checkout qualifier unconfirmed and never treats the bare badge as available", async () => {
@@ -408,6 +461,44 @@ describe("Browser research", () => {
     expect(book.diagnostic()).toBe(before);
     expect(book.findings).toHaveLength(1);
   });
+  it("counts the details that are still open, not every refused attempt", async () => {
+    const book = new ResearchNotebook();
+    const send = async (findings: unknown[], page: string, answer: boolean) =>
+      book.observationFeedback(await book.observe(findings, page, 1, async () => answer), findings);
+    const count = (details: string) => `${details} could not be confirmed on the page.`;
+    const stock = { subject: "Night City Box", fact: "In stock" };
+    const offer = { ...box, shipping: undefined };
+    await send([stock, offer, { subject: "Night City Box", fact: "36 packs" }], url, false);
+    expect(book.diagnostic()).toBe(count("3 details"));
+    // The same details again, in other words.
+    await send(
+      [
+        { ...stock, fact: "In stock today" },
+        { ...offer, fact: "$90.00", price: 90.5 },
+      ],
+      url,
+      false,
+    );
+    expect(book.diagnostic()).toBe(count("3 details"));
+    // Another shop says nothing about this page.
+    await send([stock], "https://rival.example/products/box", true);
+    expect(book.diagnostic()).toBe(count("3 details"));
+    await send([{ subject: "Night City Box, English", fact: "In stock today" }], url, true);
+    expect(book.diagnostic()).toBe(count("2 details"));
+    await send([offer], url, true);
+    expect(book.diagnostic()).toBe(count("1 detail"));
+  });
+  it("counts every detail of a batch that is refused for one reason", async () => {
+    const book = new ResearchNotebook();
+    const batch = ["36 packs", "English"].map((fact) => ({ subject: "Night City Box", fact }));
+    book.observationFeedback(false, batch, "Take a fresh screenshot of the current page.");
+    expect(book.diagnostic()).toBe("2 details could not be confirmed on the page.");
+    book.observationFeedback(await book.observe(batch, url, 1, async () => true), batch);
+    expect(book.diagnostic()).toBeUndefined();
+    const account = "https://store.example/account/products/box";
+    book.observationFeedback(await book.observe(batch, account, 1, async () => true), batch);
+    expect(book.diagnostic()).toBe("2 details could not be confirmed on the page.");
+  });
   it("normalizes line wraps and distinguishes duplicate and unverifiable evidence", async () => {
     const book = new ResearchNotebook();
     const observed = { subject: "Night City\nBooster Box", fact: "In stock" };
@@ -419,8 +510,9 @@ describe("Browser research", () => {
     expect(book.observationFeedback(false, [observed]).text).toContain("already recorded");
     expect(await book.observe([box], url, 3, async () => false)).toBe(false);
     expect(book.observationFeedback(false, [box]).text).toContain("visible passage");
-    expect(await book.observe([{ ...observed, fact: "token 123456789" }], url, 4, async () => true)).toBe(false);
-    expect(book.observationFeedback(false, [observed]).text).toContain("fact format");
+    const secret = { ...observed, fact: "token 123456789" };
+    expect(await book.observe([secret], url, 4, async () => true)).toBe(false);
+    expect(book.observationFeedback(false, [secret]).text).toContain("fact format");
     expect(book.diagnostic()).not.toContain("123456789");
     book.observationFeedback(false, [observed], "The page changed.");
     book.observationFeedback(true, [observed]);
@@ -525,10 +617,182 @@ describe("Browser research", () => {
     ["Shipping: $5.00 with coupon", 5],
     ["Shipping: $5.00. Shipping: $7.00", 5],
     ["Free shipping. Shipping: $5.00", 0],
+    ["incl. $5.00 shipping", 5],
+    ["Including delivery $5.00", 5],
+    ["(includes $5.00 shipping)", 5],
+    ["$5.00 shipping included", 5],
+    ["Free shipping (US only)", 0],
+    ["Free shipping within the US", 0],
+    ["Free Shipping Within The US", 0],
+    ["Free shipping throughout Canada", 0],
+    ["Shipping: $5.00 within the US", 5],
+    ["US shipping: $5.00", 5],
+    ["Free local delivery", 0],
+    ["Free shipping*", 0],
+    ["Ships free with membership", 0],
+    ["Ships Free To Canada", 0],
+    ["Shipping: Free returns", 0],
+    ["Contact-free delivery", 0],
+    ["FREE delivery Tue, Dec 29 on $35 of items shipped by Example", 0],
+    ["Free shipping in 3 days within the US", 0],
+    ["Free shipping, US only", 0],
+    ["FREE SHIPPING TO CANADA", 0],
+    ["Free shipping\nto Canada", 0],
+    ["Free shipping\nTo Canada", 0],
+    ["Free shipping\nWith Prime", 0],
+    ["Free shipping\nIn-store pickup", 0],
+    ["Free shipping\nNot available in Alaska", 0],
+    ["$5.00 shipping\nWhen you buy 2", 5],
+    ["Free shipping\nUS only", 0],
+    ["Free shipping\nOnly in Texas", 0],
+    ["Free shipping\nTerms apply", 0],
+    ["Free shipping\nExcluding Alaska", 0],
+    ["Free shipping\nExcept Hawaii", 0],
+    ["Free shipping\nSome exclusions", 0],
+    ["Free shipping\nPrime", 0],
+    ["Free shipping\nNo", 0],
+    ["\nNo\nFree shipping", 0],
+    ["Free shipping\nN/A", 0],
+    ["Free shipping\n✗", 0],
+    ["Free shipping\nNone", 0],
+    ["\nLimited\nFree shipping", 0],
+    ["Free shipping\nUse code FREESHIP", 0],
+    ["Free shipping\nExpired", 0],
+    ["Shipping: $5.00 (US)", 5],
+    ["Return shipping $5.00", 5],
+    ["Returns: $5.00 shipping fee", 5],
+    ["International shipping $5.00", 5],
+    ["Was $5.00 shipping", 5],
+    ["\nExpress shipping\n$5.00", 5],
+    ["\nReturn shipping:\n$5.00", 5],
+    ["\nShipping was\n$5.00", 5],
+    ["Free Shipping Members", 0],
+    ["Unlock free shipping", 0],
   ] as const)("does not apply a conditional or conflicting rate from %s", (rate, shipping) => {
     const text = "Night City Beta Box 36 packs Store $90.00 In stock " + rate;
     expect(supportsObservation(text, { ...box, shipping })).toBe(false);
     expect(supportsObservation(text, { ...box, shipping: undefined })).toBe(true);
+  });
+
+  // No list of warning words is complete, so every word that is not known to be harmless makes the amount unclear.
+  it.each([
+    "$90.00 Prime price",
+    "Prime members pay $90.00",
+    "Clubcard $90.00",
+    "Log in to see $90.00",
+    "$90.00 Member exclusive",
+    "$90.00 New customers",
+    "$90.00 Subscribe & Save",
+    "Subscription\u00a0$90.00",
+    "Pay in 4: $90.00",
+    "Pay in 4:\n$90.00",
+    "2/$90.00",
+    "Gift card $90.00",
+    "Protection plan $90.00",
+    "Installation +$90.00",
+    "+$90.00",
+    "-$90.00",
+    "~$90.00",
+    "Approx. $90.00",
+    "Last sold for $90.00",
+    "Rival Store $90.00",
+    "Store members $90.00",
+    "$90.00 Store members",
+    "$90.00 See price in cart",
+    "$90.00 until Sunday",
+    "$90.00\nuntil Sunday",
+    "$90.00 a piece",
+    "$90.00 pickup only",
+    "$90.00 or less",
+    "$90.00*",
+    "$110.00 Economy shipping $4.99 Express $90.00",
+    "ab 90,00 €",
+    "à partir de 90,00 €",
+    "statt 110,00 € 90,00 €",
+    "90,00 € pro Monat",
+    "Prime members pay\n$90.00",
+    "New customers\n$90.00",
+    "$90.00\nNew customers",
+    "$90.00\nMembers only",
+    "$90.00\nFirst order only",
+    "$90.00\nStudents only",
+    "Students only\n$90.00",
+    "$90.00\nSubscribe & Save",
+    "$90.00\nPrime price",
+    "$90.00\nSee price in cart",
+    "$90.00\nWith trade-in",
+    "$90.00\nWithout trade-in",
+    "Prime Day deal\n$90.00",
+    "$90.00\nUse code SAVE10",
+    "Expired\n$90.00",
+    "$90.00\nDeal ended",
+    "$90.00\nFor teachers",
+    "For teachers\n$90.00",
+    "Black\nWith Prime\n$90.00",
+    "$90.00\neach when you buy 2",
+    "$90.00\n/ 100 g",
+    "Price per unit\n$90.00",
+    "Buy 2 for\n$90.00",
+    "Installation +\n$90.00",
+    "ab\n90,00 €",
+    "Black\nà partir de\n90,00 €",
+    "Approx.\n$90.00",
+    "$90.00 with $5.00 coupon",
+    "$90.00 (coupon included)",
+    "$90.00 left",
+    "£80.00\n(approx.\n$90.00\n)",
+    "£80.00\napprox.\n$90.00",
+    "$90.00 Add to cart to see price",
+    "$90.00 In stock for members only",
+    "$90.00 plus shipping insurance",
+    "Gift card $90.00 / £70.00",
+    "Gift card $90.00 and free shipping",
+  ])("does not take the amount in %j for what everyone pays", (line) => {
+    const currency = line.includes("€") ? "EUR" : "USD";
+    const text = `Night City Beta Box 36 packs\nStore\n${line}\nIn stock`;
+    expect(supportsObservation(text, { ...box, currency, shipping: undefined })).toBe(false);
+  });
+
+  it.each([
+    "$90.00",
+    "Night City Beta Box 36 packs, Store: $90.00",
+    "Sold by Store $90.00 In stock",
+    "Price at Store: $90.00",
+    "Night City Beta Box 36 packs price: $90.00",
+    "Now only $90.00 each",
+    "-20% $90.00",
+    "$90.00/ea",
+    "$90.00 + tax",
+    "$90.00 (excl. VAT)",
+    "$90.00\nor Best Offer",
+    "$90.00 at Store",
+    "In stock $90.00 Add to cart",
+    "Free shipping $90.00 Was $110.00",
+    "4.5 (120 reviews)\n$90.00\nFree shipping on orders over $35.00",
+    "$90.00\nin stock",
+    "$90.00\n+ Free Shipping\nDimmable",
+    "Black\nOnly $90.00",
+    "Now only\n$90.00",
+    "$90.00 only",
+    "$90.00\nOnly 3 left",
+    "$90.00\nNo reviews yet\nDimmable",
+    "$90.00\nProduct code: 12345",
+    "Black\nOn Sale: $90.00",
+    "Black\nIn Stock\n$90.00",
+    "Color: Black\n$90.00\nTax included. Shipping calculated at checkout.",
+    "by WizCo\n$90.00",
+    "$90.00 & Free Returns",
+    "$90.00 and free shipping",
+    "$90.00\nplus shipping",
+    "$90.00\nExcluding tax",
+    "90,00 €\ninkl. 19 % MwSt., zzgl. Versandkosten",
+    "90,00 € TTC",
+    "$90.00\nMembers\n$80.00",
+    "$90.00\nSpend\n$120.00\nfor free shipping",
+  ])("takes the amount in %j for the item's price", (line) => {
+    const currency = line.includes("€") ? "EUR" : "USD";
+    const text = `Night City Beta Box 36 packs\nStore\n${line}\nIn stock`;
+    expect(supportsObservation(text, { ...box, currency, shipping: undefined })).toBe(true);
   });
 
   it("uses surrounding qualifications only to veto charges and never as evidence for a charge", () => {
@@ -620,6 +884,19 @@ describe("Browser research", () => {
     expect(book.findings).toEqual([]);
   });
 
+  // The page's text has U+2063 between digits of two elements, such as a price and its raised cents.
+  it("never reads raised cents as a price a hundred times too high", () => {
+    const offer = { ...box, shipping: undefined };
+    const honest = "Night City Beta Box 36 packs Store $90.50 In stock";
+    const raised = honest.replace("$90.50", "$90\u206350");
+    for (const price of [9050, 90, 50, 90.5]) expect(check(raised, { ...offer, price }), String(price)).toBeUndefined();
+    expect(check(honest, { ...offer, price: 90.5 }, undefined, honest, ["$90\u206350"])).toBeTypeOf("object");
+    expect(check(honest, { ...offer, price: 90.5 }, undefined, honest, ["$90.50\n$90\u206350"])).toBeTypeOf("object");
+    expect(check(honest, { ...offer, price: 90.5 }, undefined, honest, ["$12\u206350"])).toBe("prices");
+    expect(check(honest, { ...offer, price: 90.5 }, undefined, honest, ["$1\u2063200"])).toBe("prices");
+    expect(check(honest.replace("36", "3\u20636"), { ...offer, price: 90.5 })).toBeTypeOf("object");
+  });
+
   it("passes the page's reason through the browser check", async () => {
     const offer = { ...box, shipping: undefined };
     const planted = "Night City Beta Box 36 packs Store $1.00 In stock";
@@ -641,12 +918,47 @@ describe("Browser research", () => {
   it.each([
     ["$90.00 +$5.00 shipping", 5],
     ["$90.00 + $5.00 delivery by Friday", 5],
+    ["$90.00\n$5.00 delivery\nIn 2-4 days", 5],
+    ["$90.00\n$5.00 delivery\nOn Dec 29", 5],
+    ["$90.00 + $5.00 for shipping", 5],
+    ["$90.00\nor Best Offer\n+$5.00 shipping", 5],
+    ["$90.00\nor best offer\n+$5.00 shipping", 5],
     ["$90.00 Free delivery on Tuesday", 0],
     ["$90.00 Free shipping in 3 days", 0],
+    ["$90.00 FREE delivery Tue, Dec 29 Add to cart", 0],
+    ["$90.00 Free shipping, arrives by Thursday, Jan 7", 0],
+    ["$90.00 each + $5.00 shipping", 5],
     ["$90.00\nShipping\t$5.00", 5],
     ["\nPrice\n$90.00\nShipping\n$5.00", 5],
+    ["$90.00 + Free Shipping", 0],
+    ["$90.00+ Free Shipping", 0],
+    ["$90.00 & free shipping and returns", 0],
+    ["$90.00\nShipping: Free", 0],
+    ["$90.00\nShipping\nFree\nReturns\n30 days", 0],
+    ["$90.00 Free Standard Shipping", 0],
+    ["$90.00 Free 2-4 day delivery", 0],
+    ["$90.00 Ships free", 0],
+    ["$90.00 Taxes included. Shipping and handling: $5.00", 5],
+    ["$90.00\nBulb included\n+ $5.00 shipping", 5],
+    ["$90.00\nFree shipping\nNo reviews yet", 0],
+    ["$90.00\nFree shipping\nProduct code: 12345", 0],
   ] as const)("accepts the plain rate in %s", (rate, shipping) => {
     expect(supportsObservation("Night City Beta Box 36 packs Store In stock " + rate, { ...box, shipping })).toBe(true);
+  });
+
+  it("never adds shipping to a price that already includes it", () => {
+    for (const rate of [
+      "incl. $5.00 shipping",
+      "including delivery $5.00",
+      "(includes $5.00 shipping)",
+      "including shipping",
+    ]) {
+      const text = `Night City Beta Box 36 packs In stock Store $95.00 ${rate}`;
+      expect(supportsObservation(text, { ...box, price: 95 }), rate).toBe(false);
+      expect(supportsObservation(text, { ...box, price: 95, shipping: undefined }), rate).toBe(false);
+    }
+    const taxed = "Night City Beta Box 36 packs In stock Store $95.00 incl. tax";
+    expect(supportsObservation(taxed, { ...box, price: 95, shipping: undefined })).toBe(true);
   });
 
   it("combines compatible partial evidence, including free shipping and zero fees", async () => {

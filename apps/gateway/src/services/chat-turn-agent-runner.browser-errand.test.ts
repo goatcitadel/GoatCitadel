@@ -1,14 +1,31 @@
-import { describe, expect, it, vi } from "vitest";
-import type { ChatCompletionRequest, ChatCompletionResponse, ToolInvokeResult } from "@goatcitadel/contracts";
-import { createDefaultToolRegistry } from "@goatcitadel/policy-engine";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import type {
+  ChatCompletionRequest,
+  ChatCompletionResponse,
+  ToolAccessEvaluateRequest,
+  ToolInvokeResult,
+} from "@goatcitadel/contracts";
+import { createDefaultToolRegistry, ToolPolicyEngine } from "@goatcitadel/policy-engine";
+import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { RESEARCH_CONTINUATION } from "./browser-errands/errand-constants.js";
+import { createErrandOriginDeps } from "./browser-errands/errand-origin.js";
 import { extendTurnBudgetForBrowserErrand } from "./chat-agent-budget.js";
+import { issueChatProviderFallbackAuthorization } from "./chat-provider-fallback-authority.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { ChatTurnAgentRunner } from "./chat-turn-agent-runner.js";
-import { createMockStorage } from "./chat-turn-agent-runner-test-fixtures.js";
+import { createMockStorage, namedToolCallCompletion } from "./chat-turn-agent-runner-test-fixtures.js";
 import { buildDurableChatTurnResumeContent } from "./durable-execution-service.js";
+import type { LlmDispatchGuard } from "./llm-dispatch-guard.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
 
 const ERRAND_MODEL_TOOL_NAME = "browser_errand";
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function finalResponse(): ChatCompletionResponse {
   return {
@@ -41,7 +58,7 @@ function turnInput(overrides: Partial<ChatTurnAgentRunnerInput> & { sessionSuffi
   } as ChatTurnAgentRunnerInput;
 }
 
-function buildHarness(enabled: boolean | undefined) {
+function buildHarness(enabled: boolean | undefined, deps: object = {}) {
   const completionRequests: ChatCompletionRequest[] = [];
   const createChatCompletion = vi.fn(async (request: ChatCompletionRequest) => {
     completionRequests.push(request);
@@ -58,6 +75,7 @@ function buildHarness(enabled: boolean | undefined) {
     ...(enabled === undefined
       ? {}
       : { toolExposureFlagEnabled: async (flag: string) => flag === "browserErrandsEnabled" && enabled }),
+    ...deps,
   } as never);
   return { orchestrator, completionRequests };
 }
@@ -101,10 +119,95 @@ describe("ChatTurnAgentRunner browser.errand exposure", () => {
     }
   });
 
+  const codex = { providerId: "openai-codex", model: "gpt-6.3-astra" };
+  const other = { providerId: "glm", model: "glm-5" };
+  it.each([
+    {
+      answers: "its own model",
+      primary: codex,
+      fallback: other,
+      routes: [codex, codex],
+      models: [codex.model, codex.model],
+    },
+    {
+      answers: "its backup model",
+      primary: other,
+      fallback: codex,
+      routes: [codex, other],
+      models: [codex.model, undefined],
+    },
+  ])(
+    "starts errands with the model that asked for them when a chat with a backup gets an answer from $answers",
+    async (turn) => {
+      const storage = createMockStorage();
+      const input = turnInput({
+        sessionSuffix: `backup-${turn.primary.providerId}`,
+        ...turn.primary,
+        canonicalDurableRunId: "run-backup",
+        canonicalWriteFence: async <T>(work: () => T | Promise<T>): Promise<Awaited<T>> => await work(),
+      });
+      const { sessionId, turnId } = input;
+      const origin = createErrandOriginDeps({ storage: storage as never, readDiscordPairings: async () => [] });
+      const models: Array<string | undefined> = [];
+      const answers = turn.routes.map((route, index) => ({
+        ...namedToolCallCompletion(ERRAND_MODEL_TOOL_NAME, { goal: `Look for lamp ${index}` }),
+        routing: { effectiveProviderId: route.providerId, effectiveModel: route.model },
+      }));
+      const harness = buildHarness(true, {
+        storage,
+        createChatCompletion: async () => answers.shift() ?? finalResponse(),
+        invokeTool: async () => {
+          models.push(await origin.turnCodexModel(sessionId, turnId));
+          return { outcome: "executed", policyReason: "ok", result: {} };
+        },
+        authorizeProviderFallback: async () =>
+          issueChatProviderFallbackAuthorization({
+            sessionId,
+            turnId,
+            runId: "run-backup",
+            primary: turn.primary,
+            fallback: turn.fallback,
+            allowLocalToCloud: false,
+            revalidateBeforeFallback: async () => undefined,
+            dispatchGuard: (async () => undefined) as unknown as LlmDispatchGuard,
+          }),
+      });
+      await harness.orchestrator.run(input);
+      expect(models).toEqual(turn.models);
+    },
+  );
+
   it("offers browser.errand in Chat when the flag is on", async () => {
     const harness = buildHarness(true);
     await harness.orchestrator.run(turnInput({ sessionSuffix: "on" }));
     expect(exposedToolNames(harness.completionRequests[0])).toContain(ERRAND_MODEL_TOOL_NAME);
+  });
+
+  it.each([
+    ["limited", false, false],
+    ["full", true, true],
+    ["unset", undefined, true],
+  ] as const)("asks the tool policy about a message with %s web access", async (suffix, fullWebAccess, offered) => {
+    const engine = new ToolPolicyEngine(
+      {
+        tools: { allow: ["*"], deny: [], approvalMode: "approve_risky" },
+        agents: {},
+        sandbox: {
+          writeJailRoots: [],
+          readOnlyRoots: [],
+          networkAllowlist: [],
+          riskyShellPatterns: [],
+          requireApprovalForRiskyShell: true,
+        },
+      },
+      createSqliteAsyncStorage(storages.open()),
+    );
+    const harness = buildHarness(true, {
+      evaluateToolAccess: (request: ToolAccessEvaluateRequest) => engine.evaluateAccess(request),
+    });
+    const { turnTrace } = await harness.orchestrator.run(turnInput({ sessionSuffix: suffix, fullWebAccess }));
+    expect(exposedToolNames(harness.completionRequests[0]).includes(ERRAND_MODEL_TOOL_NAME)).toBe(offered);
+    expect(turnTrace.fullWebAccess).toBe(fullWebAccess);
   });
 });
 

@@ -144,6 +144,18 @@ describe("cockpit cross-provider model search", () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
+  it("says what is wrong with a ChatGPT sign-in that exists instead of asking to connect", async () => {
+    const problem = { kind: "unreadable" as const, message: "The ChatGPT sign-in could not be read. Try again." };
+    await render({
+      providers: [providerA, { ...codex, hasApiKey: false, oauthStatus: { connected: false, problem } }],
+    });
+    expect(container.textContent).toContain(problem.message);
+    expect(container.textContent).not.toContain("Connect ChatGPT, then refresh its models.");
+    await search("codex-other");
+    const choices = container.querySelector('[aria-label="Matching provider models"]')!;
+    expect(choices.textContent).toContain(`Blocked · ${problem.message}`);
+  });
+
   it("disables every choice while routing is locked", async () => {
     await render({ providers: [providerA, codex], disabled: true });
     await search("model");

@@ -304,10 +304,10 @@ describe("errand browser launcher", () => {
       data.replace("Factory sealed", "<h1>Other edition</h1>") + options,
       data.replace('<div data-product-id="42">Factory sealed</div>', '<aside data-product-id="42">Other</aside>') +
         options,
-      data + options.replace('data-product-id="42"', ""),
+      data + options.replaceAll('data-product-id="42"', ""),
       data + options.replace(amount, '<span class="price">$149.97</span>'),
       data + options.replace(amount, "<span data-product-price-with-tax>$130.00</span>" + amount),
-      data.replace('data-product-id="42"', "") + options,
+      data.replaceAll('data-product-id="42"', "") + options,
       data + options + options,
       data + "<article>Other offer</article>" + options,
       data + options.replace(amount, amount + amount),
@@ -505,9 +505,40 @@ describe("errand browser launcher", () => {
       ['<p class="price">CA$24.99</p>', "CA$24.99"],
       ['<div style="text-decoration:line-through"><p class="price">$24.99</p></div>', undefined],
       ['<p class="price">24.99</p>', undefined],
+      ['<p class="price">$24<span>.</span><sup>99</sup></p>', "$24.99"],
+      ['<p class="price">$24<sup>99</sup></p>', undefined],
+      ['<p class="price">24<sup>99</sup> €</p>', undefined],
+      ['<p class="price">$<span>1</span><b>299</b></p>', undefined],
       ['<div class="customer-reviews"><p class="price">$1.00</p></div>', undefined],
     ] as const)
       expect(await inspect(content), content).toBe(expected);
+  }, 90000);
+
+  it("gives the lines around a displayed price, so that a label or condition beside it still counts", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    const price = '<span class="price">$999.00</span>';
+    for (const [content, lines] of [
+      [`<p>Starting at ${price}</p>`, "\nStarting at $999.00\n"],
+      [`<p>Current bid:</p><p>${price} <b>and up</b></p>`, "Current bid:\n$999.00 and up\n"],
+      [`<div>${price}</div><p> </p><p>a month</p><p>for 2 years</p>`, "\n$999.00\na month"],
+      [`<s>$1,299.00</s> ${price}<p>Now $899.00</p>`, "\n$999.00\nNow $899.00"],
+      ['<div class="price"><p>Regular price</p><p>$999.00</p></div>In stock', "\nRegular price\n\n$999.00\nIn stock"],
+      [
+        `<p>${"Details ".repeat(40)}</p>${price}<p>${"Details ".repeat(40)}</p>`,
+        /^[a-zD ]{80}\n\$999\.00\n[a-zD ]{80}$/,
+      ],
+    ] as const) {
+      await page.setContent(`<main><div><h1>Example Laptop 14</h1>${content}</div></main>`);
+      let seen: string | undefined;
+      await browser.checkPublicPassage!("Example Laptop", (passage) => {
+        seen = passage.priceLines;
+        return passage.displayPrice === "$999.00";
+      });
+      if (typeof lines === "string") expect(seen, content).toBe(lines);
+      else expect(seen, content).toMatch(lines);
+    }
   }, 90000);
 
   it("takes nothing from reviews, quotes, ads or text people cannot see", async () => {
@@ -599,7 +630,30 @@ describe("errand browser launcher", () => {
       await page.setContent(`<main>${content}</main>`);
       const texts: string[] = [];
       await browser.checkPublicPassage!("In stock", ({ text }) => texts.push(text) < 0);
-      expect(texts.at(-1), content).toBe((await page.locator("#box").innerText()).replace(/ +\n/g, "\n"));
+      const shown = (await page.locator("#box").innerText()).replace(/ +\n/g, "\n");
+      expect(texts.at(-1)!.replaceAll("\u2063", ""), content).toBe(shown);
+    }
+  }, 90000);
+
+  it("keeps the digits of two elements apart, so raised cents never make a price a hundred times too high", async () => {
+    const browser = await launch(makeProfileDir());
+    const page = browser.page();
+    await page.goto(baseUrl);
+    for (const [content, text] of [
+      ["In stock $24<sup>99</sup>", "In stock $24\u206399"],
+      ["In stock $<span>1</span><span>299</span>", "In stock $1\u2063299"],
+      ["In stock $24<span hidden>.</span><sup>99</sup>", "In stock $24\u206399"],
+      ["In stock <b>24<!-- -->99</b> packs", "In stock 2499 packs"],
+      ["In stock $24<b>.</b><sup>99</sup>", "In stock $24.99"],
+      ["In stock $24 <sup>99</sup>", "In stock $24 99"],
+    ]) {
+      await page.setContent(`<main><h1>Example Lamp</h1><p class="price">${content}</p></main>`);
+      let seen: string[] = [];
+      await browser.checkPublicPassage!("In stock", (passage) => {
+        seen = [passage.text, ...passage.shownPrices];
+        return true;
+      });
+      expect(seen, content).toEqual([text, text]);
     }
   }, 90000);
 

@@ -2,7 +2,7 @@ import type { BrowserResearch, ChatCompletionMessage, ChatToolRunRecord } from "
 import { z } from "zod";
 import { formatAmount, readAmounts, readNumbers } from "./errand-amounts.js";
 import { RESEARCH_CONTINUATION } from "./errand-constants.js";
-import { FREE_SHIPPING, hostOf, markUnconfirmed, subtotalOf } from "./errand-cost-marks.js";
+import { asShown, FREE_SHIPPING, hostOf, markUnconfirmed, readCode, subtotalOf } from "./errand-cost-marks.js";
 import { fold } from "./errand-notebook.js";
 
 const TITLE = "Listing costs";
@@ -17,16 +17,25 @@ export const LISTING_COST_INSTRUCTION =
   "Do not add up costs, do not call a listing the cheapest unless the saved amounts show it, and never assume free shipping. " +
   "Still give product links, sellers, availability and anything else you found.";
 
+const SHOP = "(?:sellers?|stores?|shops?|retailers?|listings?)";
+/** Somewhere to buy: "at these two stores". "Open a coffee shop" and "how retailers set prices" name no such place. */
+const WHERE_SOLD = new RegExp(
+  `\\b(?:(?:from|at|on|across|between|which|this|these|cheapest) (?:\\S+ ){0,2}${SHOP}|(?:this|these) (?:\\S+ )?products?)\\b`,
+  "i",
+);
+
+/**
+ * Whether a request is about what listings cost. An offer that an errand saves is listed whatever the request says, so
+ * in doubt the answer is no: stocks, bank offers, item counts and rates are asked for in the same words.
+ */
 export function needsListingCosts(request: string): boolean {
   const has = (words: RegExp) => words.test(request);
-  const delivery = has(/\b(?:shipping|postage|delivery|delivered|freight)\b/i);
-  const pricing = has(/\b(?:prices?|pricing|costs?|fees?|tax(?:es)?|totals?|rates?|cheapest|how much)\b/i);
-  const shopping = has(
-    /\b(?:sellers?|stores?|retailers?|products?(?! (?:manag|own|design|market|team))|items?|offers?|listings?|stock|shopping|buy|shop)\b/i,
-  );
-  if (!pricing && has(/\b(?:shipping|delivery) (?:policy|policies|tracking|status)\b/i)) return false;
-  if (!delivery && has(/\b(?:plans?|subscriptions?|saas|per month|monthly)\b/i)) return false;
-  return (delivery && (pricing || shopping)) || (shopping && pricing);
+  const price = has(/\b(?:prices?|pricing|costs?|cheapest|how much (?:is|are|do|does|for))\b/i);
+  if (has(/\b(?:shipping|postage|delivered (?:price|cost|total)s?|(?:including|incl\.?|plus) delivery)\b/i))
+    return price || has(/\b(?:free|fees?|tax(?:es)?|totals?|rates?)\b/i);
+  if (!price || has(/\b(?:plans?|subscriptions?|saas|per month|monthly)\b/i)) return false;
+  if (has(/\bcheapest\b/i) && has(/\bbuy\b/i)) return !has(/\b(?:stocks?|shares?|crypto\w*)\b/i);
+  return has(WHERE_SOLD) || (has(/\bcompare\b/i) && has(new RegExp(`\\b${SHOP}\\b`, "i")));
 }
 
 // Every cost comes from one saved row, never from the model's text.
@@ -93,6 +102,14 @@ const readRows = (findings: readonly unknown[]) =>
     return row.success ? [row.data] : [];
   });
 
+/** Whether Chat shows a line as the section's title: as a heading, a quote, a link or with invisible characters. */
+const isTitle = (line: string) =>
+  /^[^\p{L}]*listing\s+costs[^\p{L}]*$/iu.test(
+    asShown(line)
+      .text.normalize("NFKC")
+      .replace(/\[([^[\]]*)\]\([^()]*\)/g, "$1"),
+  );
+
 /**
  * Adds what the pages showed to an answer about listings and marks every other cost in it. `known` is text whose
  * amounts need no page, such as the budget in the request.
@@ -103,9 +120,12 @@ export function listingCostAnswer(answer: string, findings: readonly unknown[], 
   const own = new Set([...costs, CLOSING, NOTHING_CONFIRMED]);
   // Only the Gateway writes this section. A copy of it, or a page's imitation, loses its title.
   const lines = answer
-    .split(/\r?\n/)
-    .filter((line) => !/^[\s#*_-]*listing costs[\s*_:]*$/i.test(line) && !own.has(line.trim()));
+    .replace(/\\u([\da-f]{4})/gi, (_, code: string) => String.fromCharCode(Number.parseInt(code, 16)))
+    .split(/\r\n|[\r\n]/)
+    .filter((line) => !isTitle(line) && !own.has(line.trim()));
   const words = markUnconfirmed(lines, rows, readNumbers(known))
+    // An open code block would swallow the section.
+    .concat(readCode(lines).open)
     .join("\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
@@ -149,6 +169,18 @@ function wordsRead(result: unknown): string[] {
   return Object.entries(result).flatMap(([field, value]) =>
     typeof value !== "string" ? wordsRead(value) : OWN_WORDS.has(field) ? [value] : [],
   );
+}
+
+const LIMIT_BEFORE =
+  /(?<![\p{L}\d])(?:up to|under|below|over|above|(?:less|more|cheaper) than|at (?:most|least)|max(?:imum)?|min(?:imum)?|within|budget|between(?: \S+ and)?)[.:]?(?: (?:of|is))?\s*$/iu;
+const LIMIT_AFTER = /^ (?:or (?:less|under|below)|max(?:imum)?|budget|limit)(?![\p{L}\d])/iu;
+
+/** The limits in an errand's goal, such as "up to $120". The model wrote it, so its other numbers may be guesses. */
+export function limitsIn(goal: string): string {
+  return readAmounts(goal)
+    .filter(({ start, end }) => LIMIT_BEFORE.test(goal.slice(0, start)) || LIMIT_AFTER.test(goal.slice(end)))
+    .map(({ start, end }) => goal.slice(start, end))
+    .join("\n");
 }
 
 const ASKED_BEFORE = "\n\nResume context from answered blocking prompts:\n";

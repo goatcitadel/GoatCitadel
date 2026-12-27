@@ -1031,6 +1031,7 @@ export async function parseChatCommand(
     permissionProfileId?: string;
     localOperatorOverrideId?: string;
     surface?: ChatMode;
+    fullWebAccess?: boolean;
   } = {},
 ): Promise<{
   ok: boolean;

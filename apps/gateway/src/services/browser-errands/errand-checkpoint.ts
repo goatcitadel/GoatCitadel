@@ -1,6 +1,6 @@
 import { DEFAULT_CITADEL_ID, readDurableChatTurnExecutionPayloadAuthority } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
-import type { BrowserResearch, ToolInvokeRequest } from "@goatcitadel/contracts";
+import type { BrowserResearch, ChatSendMessageRequest, ToolInvokeRequest } from "@goatcitadel/contracts";
 import { RESEARCH_CONTINUATION } from "./errand-constants.js";
 
 type Store = Pick<
@@ -103,13 +103,15 @@ export function researchCheckpoints(storage: Store) {
           !Number.isFinite(Date.parse(run.startedAt))
         )
           return;
+        const id = await storage.sessionMutationAdmissions.findDurableRunIdForTurn(run.sessionId, run.turnId);
+        const parent = id ? await storage.durableRuns.getRun(id) : undefined;
         if (run.status === "started") {
           // A crash can leave the child open. Only a terminal parent proves it cannot resume.
-          const id = await storage.sessionMutationAdmissions.findDurableRunIdForTurn(run.sessionId, run.turnId);
-          if (!id || run.finishedAt) return;
-          const parent = await storage.durableRuns.getRun(id);
+          if (!parent || run.finishedAt) return;
           if (parent.runId !== id || !["failed", "dead_lettered", "completed"].includes(parent.status)) return;
         }
+        // Continuing is a new errand, and a message with limited web access gets none.
+        if ((parent?.payload?.request as ChatSendMessageRequest | undefined)?.fullWebAccess === false) return;
         const identity = await researchOwner(storage, run.sessionId, run.turnId);
         const session = await storage.sessions.getBySessionId(key.sessionId);
         if (

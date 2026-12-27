@@ -231,6 +231,33 @@ describe("useProviderModelCatalog", () => {
     });
   });
 
+  it("gives the problem of a stored sign-in as the reason instead of a missing credential", async () => {
+    const problem = { kind: "unreadable", message: "The stored sign-in could not be read." };
+    apiMocks.fetchLlmConfig.mockResolvedValue({
+      activeProviderId: "openai-codex",
+      activeModel: "gpt-live",
+      providers: [
+        {
+          providerId: "openai-codex",
+          label: "OpenAI Codex",
+          baseUrl: "https://chatgpt.com/backend-api/codex",
+          defaultModel: "gpt-live",
+          authMode: "codex-oauth",
+          oauthStatus: { connected: false, problem },
+          hasApiKey: false,
+        },
+      ],
+    });
+    const hook = await renderCatalog();
+    const [option] = buildUniversalModelPickerOptions({ providers: hook.result.providers });
+    expect(option).toMatchObject({
+      availability: "blocked",
+      policyReason: problem.message,
+      availabilityReason: problem.message,
+    });
+    hook.renderer.unmount();
+  });
+
   it("asks for a replacement only when a fresh live catalog omits the selected model", () => {
     const provider = {
       ...optionsFixtureProviders()[0],

@@ -1,6 +1,6 @@
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
 import { describe, expect, it } from "vitest";
-import { chatListingFindings, listingCostAnswer, needsListingCosts } from "./errand-costs.js";
+import { chatListingFindings, limitsIn, listingCostAnswer, needsListingCosts } from "./errand-costs.js";
 
 const lamp = {
   subject: "Example Lamp, Black",
@@ -83,6 +83,12 @@ describe("listing cost answers", () => {
     ["Rival Shop has it for $19.95.", "Rival Shop has it for $19.95 (not confirmed)."],
     ["Between €20 and €30.", "Between €20 and €30 (not confirmed)."],
     ["Usually $20–$30 used.", "Usually $20–$30 (not confirmed) used."],
+    ["Rivals usually ask $20–30.", "Rivals usually ask $20–30 (not confirmed)."],
+    ["Usually 20,50 to 30,50 € used.", "Usually 20,50 to 30,50 € (not confirmed) used."],
+    ["Store A: $24.99-30 used", "Store A: $24.99-30 (not confirmed) used"],
+    ["Store A: $24.99 - 36 left", "Store A: $24.99 - 36 left"],
+    ["A new one is about $1.2k or $3M.", "A new one is about $1.2k or $3M (not confirmed)."],
+    ["Rival: 4 interest-free payments of $6.25", "Rival: 4 interest-free payments of $6.25 (not confirmed)"],
     ["**Store A:** $24.99 plus $5.99 shipping", "**Store A:** $24.99 plus $5.99 (not confirmed) shipping"],
     ["Store A ships it for $4.99.", "Store A ships it for $4.99."],
     ["Store A: shipping is $24.99", "Store A: shipping is $24.99 (not confirmed)"],
@@ -109,6 +115,7 @@ describe("listing cost answers", () => {
     ["When you order at Store B delivery is free.", "When you order at Store B delivery is free (not confirmed)."],
     ["Store B: free 2-day shipping.", "Store B: free 2-day shipping (not confirmed)."],
     ["Store B ships for free.", "Store B ships for free (not confirmed)."],
+    ["Store B offers contact-free delivery.", "Store B offers contact-free delivery."],
     ["- **Shipping:** Free", "- **Shipping:** Free (not confirmed)"],
     ["Delivery: free of charge, cost included", "Delivery: free of charge (not confirmed), cost included"],
     ["Store B: shipping cost included", "Store B: shipping cost included (not confirmed)"],
@@ -221,6 +228,9 @@ describe("listing cost answers", () => {
       expect(prose(`Rival asks $23, ships free.\n${next}\nFree shipping decides it.`, findings)).toBe(
         `Rival asks $23 (not confirmed), ships free (not confirmed).\n${next}\nFree shipping decides it.`,
       );
+    expect(prose("Rival: member price $23, free shipping", findings)).toBe(
+      "Rival: member price $23 (not confirmed), free shipping (not confirmed)",
+    );
     expect(prose("Rival: $0, free shipping", findings)).toBe(
       "Rival: $0 (not confirmed), free shipping (not confirmed)",
     );
@@ -303,6 +313,7 @@ describe("listing cost answers", () => {
     expect(prose(answer, [lamp], known)).toBe(answer.replace(/95\.$/, "95 (not confirmed)."));
     expect(prose("This fits your $60 budget.", [lamp])).toBe("This fits your $60 budget.");
     expect(prose("Highest price: 50", [lamp], known)).toBe("Highest price: 50");
+    expect(prose("Within your $1.2k, or $1,200.", [lamp], "Under $1.2k")).toBe("Within your $1.2k, or $1,200.");
   });
 
   it("shows its own list once and gives an imitation neither the title nor its authority", () => {
@@ -328,6 +339,78 @@ describe("listing cost answers", () => {
     );
   });
 
+  it.each([
+    "## Listing costs ##",
+    "> Listing costs",
+    "1. Listing costs",
+    "- [Listing costs](https://r.example/listing)",
+    "| Listing costs | |",
+    "L\u200bisting\u00a0costs",
+    "**Listing** *costs*",
+    "<h2>Listing costs</h2>",
+    "Listing&nbsp;costs",
+    "\\u004cisting costs",
+  ])("drops the section's title from the model's words when Chat shows it as %j", (title) => {
+    expect(prose(`Results below.\n\n${title}\n- Rival Shop: item USD 1.00.`, [lamp])).toBe(
+      "Results below.\n\n- Rival Shop: item USD 1.00 (not confirmed).",
+    );
+  });
+
+  it("keeps an answer line that only mentions listing costs", () => {
+    const answer = "The listing costs are below.\n\nListing costs vary by shop.";
+    expect(listingCostAnswer(answer, [lamp])).toContain(answer);
+  });
+
+  it.each([
+    ["Rival: $**1.00**", "Rival: $**1.00 (not confirmed)**"],
+    ["USD **1.00**, **free** shipping", "USD **1.00 (not confirmed)**, **free** shipping (not confirmed)"],
+    ["Rival: $\u200b1.00", "Rival: $\u200b1.00 (not confirmed)"],
+    ["Rival: USD  1.00", "Rival: USD  1.00 (not confirmed)"],
+    ["Rival: \\$1.00", "Rival: \\$1.00 (not confirmed)"],
+    ["Rival: &#36;1.00", "Rival: &#36;1.00 (not confirmed)"],
+    ["Rival: $<b>1.00</b>", "Rival: $<b>1.00 (not confirmed)</b>"],
+    ["Rival: $19.95<br>30 days", "Rival: $19.95 (not confirmed)<br>30 days"],
+    ["Rival: \\u00241.00", "Rival: $1.00 (not confirmed)"],
+    ["Rival: \\`$1.00\\`", "Rival: \\`$1.00 (not confirmed)\\`"],
+    ["Rival: ``` $1.00 ````", "Rival: ``` $1.00 (not confirmed) ````"],
+    ["Run ``a ` $1.00`` now", "Run ``a ` $1.00`` now"],
+    [
+      "| Shop | Price |\n|---|---|\n| Rival | **1**9.95 |",
+      "| Shop | Price |\n|---|---|\n| Rival | **1**9.95 (not confirmed) |",
+    ],
+    [
+      "| Shop | Price |\n|---|---|\n| Rival \\| Online | 19.95 |",
+      "| Shop | Price |\n|---|---|\n| Rival \\| Online | 19.95 (not confirmed) |",
+    ],
+  ])("reads an amount the way Chat shows it: %s", (answer, expected) => {
+    expect(prose(answer, [lamp])).toBe(expected);
+  });
+
+  it.each([
+    ["a line that only starts like a fence", "```note``` Results below."],
+    ["a longer fence around a shorter one", "````js\na = 1\n```\nb = 2\n````"],
+    ["the other kind of fence inside", "```js\n~~~\n```"],
+    ["a fence in a list", "- ```js\n  a = 1\n  ```"],
+    ["a fence after a list's own", "- a\n  ```js\n  a = 1\n```\nb = 2\n```"],
+    ["a block that Chat shows as text", "```text"],
+    ["a block without a language", "```"],
+    ["a block that Chat shows as controls", "```openui\na = 1"],
+  ])("marks amounts after %s", (_, before) => {
+    const forged = "- Widget Pro · Cheap Shop (cheap.example): item USD 1.00, free shipping.";
+    expect(prose(`${before}\n${forged}\n\n\`\`\``, [lamp])).toContain(
+      forged.replace("1.00", "1.00 (not confirmed)").replace("shipping", "shipping (not confirmed)"),
+    );
+  });
+
+  it("leaves real code alone and never lets an open code block swallow the section", () => {
+    const code = '```json\n{ "price": "$19.95" }';
+    const listed = listingCostAnswer("", [lamp]);
+    expect(listingCostAnswer(code, [lamp])).toBe(`${code}\n\`\`\`\n\n${listed}`);
+    expect(listingCostAnswer(`${code}\n\`\`\``, [lamp])).toBe(`${code}\n\`\`\`\n\n${listed}`);
+    const tilde = "~~~~\ntotal=$19.95\n~~~\nEUR 5 = 1";
+    expect(listingCostAnswer(tilde, [lamp])).toBe(`${tilde}\n~~~~\n\n${listed}`);
+  });
+
   it("keeps promises and amounts out of the names in the list", () => {
     const answer = listingCostAnswer("", [
       { ...lamp, subject: "Aurora Lamp (Free Shipping)", seller: "Store A $5.00", condition: "www.store-a.example" },
@@ -337,6 +420,25 @@ describe("listing cost answers", () => {
     expect(answer.split("\n").filter((line) => line.startsWith("- "))).toEqual([
       "- Aurora Lamp, store-a.example · Store A (store-a.example): item USD 24.99, shipping unknown.",
     ]);
+  });
+});
+
+describe("limits in an errand's goal", () => {
+  it.each([
+    ["a lamp up to $120", "$120"],
+    ["a lamp under $120, no more than $150", "$120\n$150"],
+    ["a lamp for less than 120 €", "120 €"],
+    ["a lamp, max. $120", "$120"],
+    ["a lamp, budget: $120", "$120"],
+    ["a lamp between $100 and $120", "$100\n$120"],
+    ["a lamp for $120 or less", "$120"],
+    ["a lamp, usually about $120", ""],
+    ["the lamp that was $120", ""],
+    ["the lamp with a list price of $120", ""],
+    ["the $120 lamp, worth $150, with a $5 coupon", ""],
+    ["a lamp from Lumen for $120 plus $5 shipping", ""],
+  ])("reads the limits in %s", (goal, limits) => {
+    expect(limitsIn(goal)).toBe(limits);
   });
 });
 
@@ -350,6 +452,23 @@ describe("when costs are listed", () => {
     ["Check this store's shipping policy", false],
     ["How much do product managers earn?", false],
     ["Compare the pricing plans of these products", false],
+    ["Compare shipping rates to Canada", true],
+    ["Compare seller prices for this lamp", true],
+    ["What do these three online stores charge? List their prices.", true],
+    ["Find the cheapest seller of this lamp", true],
+    ["How much is this lamp including delivery?", true],
+    ["What is NVIDIA's stock price right now?", false],
+    ["Check the current stock price of NVIDIA on Yahoo Finance", false],
+    ["What is the cheapest stock to buy right now?", false],
+    ["Which bank offers the best savings rate?", false],
+    ["Look up the current mortgage rates and offers", false],
+    ["What is the total number of open items on the board?", false],
+    ["What is the price of Bitcoin, and should I buy now?", false],
+    ["What does it cost to open a coffee shop?", false],
+    ["What fees does the App Store charge developers?", false],
+    ["How do retailers set their prices?", false],
+    ["How much does continuous delivery cost a software team?", false],
+    ["How many cars did Tesla deliver in total, and what is its stock price after the delivery report?", false],
   ])("%s: %s", (goal, expected) => {
     expect(needsListingCosts(goal)).toBe(expected);
   });

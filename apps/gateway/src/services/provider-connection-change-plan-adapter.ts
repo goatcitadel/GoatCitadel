@@ -7,6 +7,7 @@ import {
   type ChangePlanRecord,
   type LlmProviderAuthReadiness,
   type LlmProviderConfig,
+  type LlmProviderOAuthStatus,
   type LlmProviderSummary,
 } from "@goatcitadel/contracts";
 import type { RuntimeSettings } from "./gateway/runtime-settings.js";
@@ -18,6 +19,8 @@ import type {
   EvolutionControlPlaneOwnerInputOutcome,
   EvolutionControlPlaneOwnerInputReceipt,
 } from "./evolution-control-plane-adapter.js";
+
+type ProviderOAuthCredentialStatus = Pick<LlmProviderOAuthStatus, "connected" | "problem">;
 
 export interface ProviderConnectionChangePlanAdapterDependencies {
   readonly getSettings: () => Promise<RuntimeSettings>;
@@ -57,7 +60,7 @@ export interface ProviderConnectionChangePlanAdapterDependencies {
   };
   readonly getProviderOAuthCredentialStatus?: (
     providerId: string,
-  ) => { connected: boolean } | Promise<{ connected: boolean }>;
+  ) => ProviderOAuthCredentialStatus | Promise<ProviderOAuthCredentialStatus>;
   readonly discardTemporarySecret: (planId: string, providerId: string) => void | Promise<void>;
   readonly discardTemporaryOAuthCredential?: (planId: string, providerId: string) => void | Promise<void>;
   readonly verifyProvider: (providerId: string) => Promise<{ evidenceRefs: readonly string[] }>;
@@ -270,8 +273,16 @@ export class ProviderConnectionChangePlanAdapter implements EvolutionControlPlan
         llm: { upsertProvider: providerSettingsPatch(request) },
       });
       profileCommitted = true;
-      if (!providerProfileMatches(requireProvider(settings, request.providerId), request, this.deps.getProviderConfig?.(request.providerId))) {
-        throw new ConflictError({ message: "The provider profile write was acknowledged but its exact saved fields could not be confirmed." });
+      if (
+        !providerProfileMatches(
+          requireProvider(settings, request.providerId),
+          request,
+          this.deps.getProviderConfig?.(request.providerId),
+        )
+      ) {
+        throw new ConflictError({
+          message: "The provider profile write was acknowledged but its exact saved fields could not be confirmed.",
+        });
       }
     }
     if (request.credentialAction === "remove_api_key") {
@@ -318,7 +329,10 @@ export class ProviderConnectionChangePlanAdapter implements EvolutionControlPlan
       // Only an acknowledged profile write can return from applying to input.
       // Other missing credentials remain an ambiguous owner failure, never retry permission.
       if (!profileCommitted || settings.revision <= originalRevision || !request.profile || request.credentialAction) {
-        throw new ConflictError({ message: "The provider credential is unavailable after confirmation. Inspect the existing plan before continuing." });
+        throw new ConflictError({
+          message:
+            "The provider credential is unavailable after confirmation. Inspect the existing plan before continuing.",
+        });
       }
       return {
         status: "awaiting_input",
@@ -336,8 +350,11 @@ export class ProviderConnectionChangePlanAdapter implements EvolutionControlPlan
           summary: `${provider.label} profile saved. Its credential is still required through the secure owner flow.`,
           appliedRevision: settings.revision,
           providerProfileCheckpoint: {
-            version: "provider_profile_checkpoint.v1", providerId: request.providerId,
-            originalRevision, appliedRevision: settings.revision, intentHash: plan.intentHash,
+            version: "provider_profile_checkpoint.v1",
+            providerId: request.providerId,
+            originalRevision,
+            appliedRevision: settings.revision,
+            intentHash: plan.intentHash,
           },
         },
       };
@@ -369,7 +386,10 @@ export class ProviderConnectionChangePlanAdapter implements EvolutionControlPlan
   }
 
   // A local-login provider has nothing to promote: re-check the login, then verify the live catalog.
-  private async applyLocalLoginCheck(providerId: string, revision: number): Promise<EvolutionControlPlaneAdapterOutcome> {
+  private async applyLocalLoginCheck(
+    providerId: string,
+    revision: number,
+  ): Promise<EvolutionControlPlaneAdapterOutcome> {
     const refreshReadiness = this.deps.refreshLocalLoginReadiness;
     if (!refreshReadiness) {
       throw new SemanticValidationError("The local login readiness owner is unavailable.");
@@ -389,7 +409,10 @@ export class ProviderConnectionChangePlanAdapter implements EvolutionControlPlan
     const verification = await this.deps.verifyProvider(providerId);
     return {
       status: "verifying",
-      evidenceRefs: [`provider:${providerId}:local_login:${readiness.reasonCode ?? "ready"}`, ...verification.evidenceRefs],
+      evidenceRefs: [
+        `provider:${providerId}:local_login:${readiness.reasonCode ?? "ready"}`,
+        ...verification.evidenceRefs,
+      ],
       result: {
         summary: `${provider.label} is signed in and passed live verification.`,
         appliedRevision: revision,
@@ -431,7 +454,7 @@ export class ProviderConnectionChangePlanAdapter implements EvolutionControlPlan
         : {
             status: "manual_required",
             result: {
-              summary: "The approved provider OAuth credential is still present.",
+              summary: "GoatCitadel could not confirm that the approved provider OAuth credential is gone.",
               failureCode: "provider_oauth_removal_failed",
             },
           };
@@ -540,18 +563,28 @@ export class ProviderConnectionChangePlanAdapter implements EvolutionControlPlan
     if (!this.deps.getProviderOAuthCredentialStatus) {
       return false;
     }
-    return !(await this.deps.getProviderOAuthCredentialStatus(providerId)).connected;
+    const { connected, problem } = await this.deps.getProviderOAuthCredentialStatus(providerId);
+    // A record that is unusable or could not be read may still be there.
+    return !connected && !problem;
   }
 
   private assertCommittedProfile(plan: ChangePlanRecord, provider: LlmProviderSummary | undefined): void {
     const checkpoint = plan.result?.providerProfileCheckpoint;
     if (!checkpoint) return;
     const request = requireRequest(plan);
-    if (!isProviderProfileCheckpoint(checkpoint) || checkpoint.providerId !== request.providerId
-      || checkpoint.intentHash !== plan.intentHash || checkpoint.appliedRevision !== plan.target.expectedRevision
-      || !plan.evidenceRefs.includes(`provider_profile:${request.providerId}:settings_revision:${checkpoint.appliedRevision}`)
-      || !providerProfileMatches(provider, request, this.deps.getProviderConfig?.(request.providerId))) {
-      throw new ConflictError({ message: "The committed provider profile no longer matches this credential continuation." });
+    if (
+      !isProviderProfileCheckpoint(checkpoint) ||
+      checkpoint.providerId !== request.providerId ||
+      checkpoint.intentHash !== plan.intentHash ||
+      checkpoint.appliedRevision !== plan.target.expectedRevision ||
+      !plan.evidenceRefs.includes(
+        `provider_profile:${request.providerId}:settings_revision:${checkpoint.appliedRevision}`,
+      ) ||
+      !providerProfileMatches(provider, request, this.deps.getProviderConfig?.(request.providerId))
+    ) {
+      throw new ConflictError({
+        message: "The committed provider profile no longer matches this credential continuation.",
+      });
     }
   }
 }

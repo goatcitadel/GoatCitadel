@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { LlmProviderConfig } from "@goatcitadel/contracts";
 import { presentApiStyle } from "./settings-vocabulary";
 import { fetchOpenAICodexOAuthStatus, fetchProviderSecretStatus } from "@goatcitadel/mission-control-shared/api/client";
+import { signInProblemLabel } from "@goatcitadel/mission-control-shared/content/provider-readiness";
 import type { ProviderModelCatalogOption } from "@goatcitadel/mission-control-shared/hooks/useProviderModelCatalog";
 import {
   deriveProviderSmokeEvidenceItems,
@@ -16,7 +17,7 @@ import {
 
 const CODEX_PROVIDER_ID = "openai-codex";
 /** `known`: the owner answered, or a key or local endpoint already proves readiness. `failed`: its read failed. */
-type Credential = { known: boolean; failed: boolean; ready: boolean; meta: string };
+type Credential = { known: boolean; failed: boolean; ready: boolean; meta: string; problem?: string };
 
 /**
  * Credential evidence comes only from its owner: the ChatGPT login for Codex, the secure secret owner otherwise.
@@ -45,7 +46,7 @@ function useCredential(provider: ProviderModelCatalogOption, credentialStatus?: 
         ready: false,
         meta: oauth.isError ? "Login status unavailable" : "Checking login",
       };
-    if (status.available === false)
+    if (status.problem?.kind === "unreadable")
       return { known: false, failed: true, ready: false, meta: "ChatGPT login could not be read" };
     return {
       known: true,
@@ -55,7 +56,8 @@ function useCredential(provider: ProviderModelCatalogOption, credentialStatus?: 
         ? (status.accountLabel ?? "ChatGPT login connected")
         : status.requiresReauth
           ? "ChatGPT login needs reauthorization"
-          : "ChatGPT login not connected",
+          : (signInProblemLabel(status.problem) ?? "ChatGPT login not connected"),
+      problem: status.problem?.message,
     };
   }
   const hasSecret = secret.isError ? undefined : secret.data?.hasSecret;
@@ -100,6 +102,7 @@ function Body({
         providerLabel: provider.label,
         credentialReady: credential.ready,
         credentialMeta: credential.meta,
+        credentialProblem: credential.problem,
         localEndpoint: local,
         modelCount: provider.models.length,
         modelProbeState: provider.modelProbeState,

@@ -13,6 +13,7 @@ import {
   GovernedRemediationRecipeRegistry,
   type GovernedRemediationOwnerPort,
 } from "./governed-remediation-registry.js";
+import { codexSignInProblem } from "./openai-codex-sign-in-problem.js";
 
 describe("GovernedRemediationOpenAICodexOAuthAdapter", () => {
   it("registers an exact manual-only OAuth recipe with no callable owner", () => {
@@ -119,6 +120,12 @@ describe("GovernedRemediationOpenAICodexOAuthAdapter", () => {
     [
       "unavailable keychain",
       status({ available: false, connected: false }),
+      "secret_store_unavailable",
+      { secretStore: "unavailable", credential: "unknown", accountLabelPresent: null },
+    ],
+    [
+      "unreadable keychain",
+      status({ connected: false, problem: codexSignInProblem("unreadable") }),
       "secret_store_unavailable",
       { secretStore: "unavailable", credential: "unknown", accountLabelPresent: null },
     ],

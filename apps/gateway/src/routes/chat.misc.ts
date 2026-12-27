@@ -67,6 +67,7 @@ const commandParseSchema = z.object({
   permissionProfileId: z.string().optional(),
   localOperatorOverrideId: z.string().optional(),
   surface: chatOnlyModeSchema.optional(),
+  fullWebAccess: z.boolean().optional(),
 });
 
 const researchRunSchema = z.object({
@@ -79,6 +80,7 @@ const researchRunSchema = z.object({
   permissionProfileId: z.string().optional(),
   localOperatorOverrideId: z.string().optional(),
   surface: chatOnlyModeSchema.optional(),
+  fullWebAccess: z.boolean().optional(),
 });
 
 const researchParamsSchema = z.object({
@@ -269,6 +271,7 @@ export function registerChatMiscRoutes(fastify: FastifyInstance): void {
           permissionProfileId: body.data.permissionProfileId,
           localOperatorOverrideId: body.data.localOperatorOverrideId,
           surface: body.data.surface ?? "chat",
+          fullWebAccess: body.data.fullWebAccess,
         }),
       );
     } catch (error) {

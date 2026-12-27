@@ -2503,6 +2503,7 @@ export class ChatTurnAgentRunner {
           thinkingLevel: input.thinkingLevel,
           speedMode: input.speedMode ?? "standard",
           subagentPolicy: input.subagentPolicy ?? "ask_when_useful",
+          fullWebAccess: input.fullWebAccess,
           effectiveToolAutonomy: input.toolAutonomy,
           capabilitySnapshotId: input.capabilityProfile?.catalog.snapshotId,
           capabilityProfileId: input.capabilityProfile?.profileId,
@@ -5293,6 +5294,11 @@ export class ChatTurnAgentRunner {
               ...routingState,
               ...completionRouting,
             };
+            // With a backup admitted only the answer tells its route, and the tools it asks for read that route.
+            if (fallbackAuthorization) {
+              const { effectiveProviderId, effectiveModel } = routingState;
+              await this.recordEstablishedEffectiveRoute(input, effectiveProviderId, effectiveModel);
+            }
           }
 
           const choice = completion.choices?.[0];

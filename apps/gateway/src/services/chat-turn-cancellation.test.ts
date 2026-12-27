@@ -83,7 +83,7 @@ describe("markChatTurnCancelled terminal ownership", () => {
             userMessageId: "user-1",
             assistantMessageId: "assistant-1",
             branchKind: "append",
-            request: {},
+            request: { fullWebAccess: false },
           }) as never,
       ),
       createHydratedChatTurnTrace: vi.fn((_turnId, trace) => trace),
@@ -92,7 +92,9 @@ describe("markChatTurnCancelled terminal ownership", () => {
     };
 
     expect((await markChatTurnCancelled(deps, "session-1", "turn-1", "operator")).status).toBe("cancelled");
-    expect(create).toHaveBeenCalledWith(expect.objectContaining({ assistantMessageId: "assistant-1" }));
+    expect(create).toHaveBeenCalledWith(
+      expect.objectContaining({ assistantMessageId: "assistant-1", fullWebAccess: false }),
+    );
   });
 });
 
