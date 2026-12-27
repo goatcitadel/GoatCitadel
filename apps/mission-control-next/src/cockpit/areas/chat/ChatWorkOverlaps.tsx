@@ -1,6 +1,7 @@
 import type { ChatThreadTurnRecord, ChatWorkOverlap } from "@goatcitadel/contracts";
 import { fetchChatWorkCoordination } from "@goatcitadel/mission-control-shared/api/chat-work-coordination";
 import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
 import { Callout } from "../../ui/Callout";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { chatSelectionHref } from "./chat-selection-evidence";
@@ -11,6 +12,10 @@ const MAX_FILE_NAMES = 3;
 /** The other chats that change the same file, or look up the same thing. Only for a reply that is being made: it polls. */
 export function ChatWorkOverlaps({ turn }: { turn: ChatThreadTurnRecord }) {
   const { sessionId } = turn.trace;
+  return <OverlapNotices key={sessionId} sessionId={sessionId} />;
+}
+
+function OverlapNotices({ sessionId }: { sessionId: string }) {
   const { data, isError } = useQuery({
     queryKey: ["chat", "work-coordination", sessionId],
     queryFn: ({ signal }) => fetchChatWorkCoordination(sessionId, signal),
@@ -20,10 +25,34 @@ export function ChatWorkOverlaps({ turn }: { turn: ChatThreadTurnRecord }) {
     staleTime: 0,
     gcTime: 0,
   });
-  if (isError) return null;
-  return groupByChat(data?.items ?? []).map((overlaps) => (
-    <OverlapNotice key={`${overlaps[0].kind} ${overlaps[0].sessionId}`} overlaps={overlaps} />
-  ));
+  const announcement = useNewOverlaps(data?.items);
+  return (
+    <>
+      <p role="status" className="sr-only">
+        {announcement}
+      </p>
+      {isError
+        ? null
+        : groupByChat(data?.items ?? []).map((overlaps) => (
+            <OverlapNotice key={identify(overlaps)} overlaps={overlaps} />
+          ))}
+    </>
+  );
+}
+
+/** Says a new overlap once. The notices are read on a timer, so whatever else changes in them stays silent. */
+function useNewOverlaps(items: ChatWorkOverlap[] | undefined): string {
+  const known = useRef<ReadonlySet<string>>(new Set());
+  const [announcement, setAnnouncement] = useState("");
+  useEffect(() => {
+    if (!items) return;
+    const groups = groupByChat(items);
+    const fresh = groups.filter((group) => !known.current.has(identify(group)));
+    known.current = new Set(groups.map(identify));
+    if (fresh.length > 0) setAnnouncement(fresh.map(describe).join(". "));
+    else if (groups.length === 0) setAnnouncement("");
+  }, [items]);
+  return announcement;
 }
 
 function OverlapNotice({ overlaps }: { overlaps: Overlaps }) {
@@ -47,12 +76,15 @@ function OverlapNotice({ overlaps }: { overlaps: Overlaps }) {
 
 type Overlaps = [ChatWorkOverlap, ...ChatWorkOverlap[]];
 
+function identify([{ kind, sessionId }]: Overlaps): string {
+  return `${kind} ${sessionId}`;
+}
+
 /** One notice for everything of a kind that is shared with one chat. */
 function groupByChat(items: ChatWorkOverlap[]): Overlaps[] {
   const groups = new Map<string, Overlaps>();
   for (const item of items) {
-    const { kind, sessionId } = item;
-    const key = `${kind} ${sessionId}`;
+    const key = identify([item]);
     const group = groups.get(key);
     groups.set(key, group ? [...group, item] : [item]);
   }

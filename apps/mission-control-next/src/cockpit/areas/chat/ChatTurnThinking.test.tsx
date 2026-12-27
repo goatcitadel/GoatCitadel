@@ -11,6 +11,7 @@ import { ChatTurnThinking, thinkingPreviewLine } from "./ChatTurnThinking";
 
 vi.mock("./ChatLearnedFactNotice", () => ({ ChatLearnedFactNotices: () => null }));
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
+vi.mock("./ChatWorkOverlaps", () => ({ ChatWorkOverlaps: () => null }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/approvals")>()),
   fetchApproval: vi.fn(() => new Promise(() => {})),

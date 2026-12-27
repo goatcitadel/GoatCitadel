@@ -123,6 +123,34 @@ describe("work that other chats do at the same time", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
+  it("tells a screen reader about each new overlap once", async () => {
+    await show(turn());
+    await tick(50);
+    const said = () => container.querySelector('[role="status"]')!.textContent;
+    const region = container.querySelector('[role="status"]');
+    expect(said()).toBe("");
+    answer = () => found(file("notes.md"));
+    await tick(2_000);
+    expect(said()).toBe("Another chat is editing the same file: notes.md");
+    // It is there before it has something to say. Otherwise a screen reader may miss it.
+    expect(container.querySelector('[role="status"]')).toBe(region);
+
+    // Neither one more file in the same chat nor a read that fails in between is news.
+    answer = () => new Response("{}", { status: 503 });
+    await tick(5_000);
+    answer = () => found(file("notes.md"), file("plan.md"));
+    await tick(5_000);
+    expect(notes()).toEqual(["Another chat is editing the same files: notes.md, plan.md"]);
+    expect(said()).toBe("Another chat is editing the same file: notes.md");
+
+    answer = () => found(file("notes.md"), { kind: "topic", sessionId: "third" });
+    await tick(2_000);
+    expect(said()).toBe("Another chat is looking up the same topic");
+    answer = () => found();
+    await tick(2_000);
+    expect(said()).toBe("");
+  });
+
   it("shows nothing old when a read fails or another chat is opened", async () => {
     answer = () => found(file("notes.md"));
     await show(turn());
@@ -138,5 +166,6 @@ describe("work that other chats do at the same time", () => {
     answer = () => found();
     await show(turn("chat 2"));
     expect(notes()).toEqual([]);
+    expect(container.querySelector('[role="status"]')!.textContent).toBe("");
   });
 });
