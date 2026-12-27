@@ -1729,6 +1729,17 @@ export type ChatContextCompactionAvailability =
   /** Shortening is paused until its own recovery action is approved. */
   | "paused";
 
+/** Why shortening is paused, and what the action that ends the pause is bound to. */
+export interface ChatContextCompactionPause {
+  /** `force` allows one more try. `repair` first sets a damaged saved state aside. */
+  actionKind: ChatCompactionBreakerActionKind;
+  lastOutcome: ChatCompactionAttemptOutcome;
+  dimensionHash: string;
+  breakerRevision: number;
+  /** An approval this operator already asked for, pending or given, that can still start exactly this recovery. */
+  approvalId?: string;
+}
+
 /** How much of the model's context window the conversation filled when it was last sent. */
 export interface ChatContextUsageResponse {
   sessionId: string;
@@ -1741,6 +1752,10 @@ export interface ChatContextUsageResponse {
     providerReported: boolean;
   } | null;
   compaction: ChatContextCompactionAvailability;
+  /** Only while `compaction` is `paused`. */
+  pause?: ChatContextCompactionPause;
+  /** An approved retry waits for this operator's next message until then; `compaction` is `requested` meanwhile. */
+  retryUntil?: string;
 }
 
 export type ChatCompactionBreakerStatus = "closed" | "awaiting_evidence" | "tripped" | "blocked_corrupt";

@@ -792,6 +792,40 @@ describe("ChatConversationSummaryRepository compaction breaker", () => {
       }
     },
   );
+
+  it("lists the sets of model, tools and skills that a force action of one conversation still waits for", () => {
+    const { db, repo } = createRepo();
+    try {
+      const waitFor = (sessionId: string, dimensionHash: string, actionKind: "force" | "repair" = "force") =>
+        createPendingAction(repo, {
+          sessionId,
+          dimensionHash,
+          actionKind,
+          expectedBreakerRevision: tripBreaker(repo, sessionId, dimensionHash).revision,
+        });
+      const pending = (actorHash = "sha256:operator-hash", dimensionHash?: string) =>
+        repo
+          .listPendingForceActions({
+            sessionId: "sess-1",
+            actorHash,
+            observedAt: new Date().toISOString(),
+            dimensionHash,
+          })
+          .map((action) => action.dimensionHash)
+          .sort();
+      assert.deepEqual(pending(), []);
+      const old = waitFor("sess-1", "dim-old");
+      waitFor("sess-1", "dim-a");
+      waitFor("sess-1", "dim-b");
+      waitFor("sess-2", "dim-elsewhere");
+      assert.equal(repo.getCompactionBreakerAction(old.actionId, old.expiresAt).status, "expired");
+      assert.deepEqual(pending(), ["dim-a", "dim-b"]);
+      assert.deepEqual(pending("sha256:other"), []);
+      assert.deepEqual(pending(undefined, "dim-b"), ["dim-b"]);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 function identity(sessionId: string, dimensionHash: string) {

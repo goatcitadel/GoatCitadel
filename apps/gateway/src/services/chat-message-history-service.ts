@@ -8,7 +8,7 @@ import {
   selectCompatibleCompactionState,
   serializeSummarySource,
 } from "./chat-compaction-branch.js";
-import { COMPACTION_REQUEST_DIMENSION_HASH } from "./chat-compaction-request.js";
+import { COMPACTION_REQUEST_DIMENSION_HASH, requestCompactionOf } from "./chat-compaction-request.js";
 import { resolveCompactionThresholds } from "./chat-compaction-thresholds.js";
 import { normalizeMessagePart } from "./chat-message-part.js";
 import { resolveExactFirstProviderUsage, buildLegacyCompactionDimension } from "./chat-compaction-provider-evidence.js";
@@ -48,6 +48,11 @@ export interface ChatCompactionDimension {
   profileFingerprint?: string;
   /** False for the preflight-only history build before capability selection is sealed. */
   persistState?: boolean;
+  /**
+   * The operator approved a new try and this is the message it waits for, whichever model or tools it uses. It counts as
+   * "Compact now" for this message only, so nothing is left behind when no message uses the try in time.
+   */
+  operatorRetry?: true;
   /**
    * One-shot governed force evidence. Only a trusted Gateway action service
    * may construct this after binding the authenticated actor to the action.
@@ -454,13 +459,20 @@ async function compactBranchMappedMessages(
     ? undefined
     : selectedCompatibleState;
   // What the operator last asked to compact on this branch, whichever model or tools answered then.
-  const compactionRequest = supportsState
-    ? selectCompatibleCompactionState(
-        await summaryRepo.listCompactionStates(input.sessionId, COMPACTION_REQUEST_DIMENSION_HASH),
-        input.branchTurnIds,
-        grouped,
-      )
-    : undefined;
+  const compactionRequest = !supportsState
+    ? undefined
+    : dimension.operatorRetry
+      ? requestCompactionOf(safeCompleteOlderTurnIds, {
+          sessionId: input.sessionId,
+          turnRecordsById: grouped,
+          observedTurnCount: input.branchTurnIds.length,
+          inputTokens: totalTokens,
+        })
+      : selectCompatibleCompactionState(
+          await summaryRepo.listCompactionStates(input.sessionId, COMPACTION_REQUEST_DIMENSION_HASH),
+          input.branchTurnIds,
+          grouped,
+        );
   const requestedTurnCount = compactionRequest?.boundaryTurnIds.length ?? 0;
   let breaker: ChatCompactionBreakerRecord | undefined;
   try {
