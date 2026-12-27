@@ -155,6 +155,13 @@ export const SAFETY_CONTROLS: readonly {
   },
   {
     tab: "budget",
+    label: "Automatic work",
+    anchor: "automatic-work",
+    description: "Pause what GoatCitadel does by itself, or undo its recent changes.",
+    searchTerms: "pause resume stop autonomy scheduled chats goals learning undo revert recent changes",
+  },
+  {
+    tab: "budget",
     label: "Automatic background budget",
     anchor: "automatic-background-budget",
     description: "Set a daily cap for paid background model calls.",

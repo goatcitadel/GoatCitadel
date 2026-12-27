@@ -8,6 +8,11 @@ export interface ChatContextUsageProps {
   sessionId: string | undefined;
 }
 
+// Nothing else tells a page that the time for an approved try is over. That time is the Gateway's, so this computer's
+// clock only says how soon to look.
+const lookAgainAfter = (retryUntil: string) =>
+  Math.min(Math.max(Date.parse(retryUntil) - Date.now() + 1_000, 5_000), 30_000);
+
 /** The size changes when an answer finishes or another version of it is chosen, so the last turn is part of the key. */
 export function useChatContextUsageQuery({ active, sessionId }: ChatContextUsageProps) {
   const known = active?.selectedSessionId === sessionId ? sessionId : undefined;
@@ -17,6 +22,7 @@ export function useChatContextUsageQuery({ active, sessionId }: ChatContextUsage
     queryKey,
     queryFn: () => fetchChatContextUsage(known!),
     enabled: Boolean(known && lastTurn),
+    refetchInterval: ({ state }) => (state.data?.retryUntil ? lookAgainAfter(state.data.retryUntil) : false),
     placeholderData: (previous: ChatContextUsageResponse | undefined) =>
       previous?.sessionId === known ? previous : undefined,
   });

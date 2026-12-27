@@ -31,12 +31,19 @@ type ReviewQueue = { items: CronReviewItem[] };
 const statusOf = (error: unknown) =>
   error && typeof error === "object" ? (error as { status?: unknown }).status : undefined;
 
-/** The queue names what stands in the way of a retry. The guard against repeated requests answers 409 too. */
+/**
+ * The queue names what stands in the way of a retry, and says when a schedule may have run although nobody can tell how
+ * it went. The guard against repeated requests answers 409 too.
+ */
 function describeRefusal(error: unknown): string {
   const { category, summary } = describeApiError(error);
-  const reason = isApiRequestError(error) ? (error.body as { error?: unknown } | undefined)?.error : undefined;
-  const named = category === "conflict" && typeof reason === "string" && !reason.includes("Idempotency-Key");
-  return named ? reason : summary;
+  const { error: reason, details } = ((isApiRequestError(error) && error.body) || {}) as {
+    error?: unknown;
+    details?: { mutationCommitted?: unknown };
+  };
+  if (typeof reason !== "string") return summary;
+  const named = category === "conflict" && !reason.includes("Idempotency-Key");
+  return named || details?.mutationCommitted === true ? reason : summary;
 }
 
 /** Runs the scheduler flagged for follow-up, to retry or dismiss. Finished ones stay behind a disclosure. */
@@ -186,10 +193,6 @@ export function SchedulerReviewQueue({
         <ul
           ref={list}
           className="grid min-w-0 divide-y divide-line-subtle"
-          onFocus={({ target }) => {
-            const row = target.closest("li")!;
-            place.current = { row, index: [...(list.current?.children ?? [])].indexOf(row) };
-          }}
           onBlur={() => {
             place.current = null;
           }}
@@ -202,6 +205,9 @@ export function SchedulerReviewQueue({
               problem={item.itemId === latest?.itemId ? problem : undefined}
               acting={acting[item.itemId]}
               onAct={(action) => void act(item, action)}
+              onFocusRow={(row) => {
+                place.current = { row, index: [...(list.current?.children ?? [])].indexOf(row) };
+              }}
             />
           ))}
         </ul>

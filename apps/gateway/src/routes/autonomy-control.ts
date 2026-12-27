@@ -8,6 +8,7 @@ import { withRouteAccess } from "./route-access.js";
  * Operator-facing autonomy control surface (cross-cutting kill-switch & rollback).
  *
  *   GET  /api/v1/admin/autonomy/status        — kill-switch state + audit summary
+ *   GET  /api/v1/admin/autonomy/revert-preview: what a revert since T would undo
  *   POST /api/v1/admin/autonomy/revert        — revert all autonomous changes since T
  *   POST /api/v1/admin/autonomy/kill-switch   — engage/disengage the master kill switch
  *
@@ -23,10 +24,16 @@ const recentLimitQuery = z.object({
   recentLimit: z.coerce.number().int().positive().max(200).optional(),
 });
 
+const revertPreviewQuery = z.object({
+  since: z.string().datetime({ offset: true }),
+});
+
 const revertSchema = z.object({
   since: z.string().datetime({ offset: true }),
   kinds: z.array(z.enum(AUTONOMY_AUDIT_KINDS as unknown as [string, ...string[]])).optional(),
   limit: z.coerce.number().int().positive().max(1000).optional(),
+  // As many as a preview can hold (see `listUnrevertedSince`).
+  expectedAuditIds: z.array(z.string().min(1)).max(10_000).optional(),
 });
 
 const killSwitchSchema = z.object({
@@ -55,23 +62,38 @@ export const autonomyControlRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  fastify.get("/api/v1/admin/autonomy/revert-preview", operatorReadRoute, async (request, reply) => {
+    const parsed = revertPreviewQuery.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      return reply.send(await autonomyControl.previewAutonomousChangesSince(parsed.data.since));
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
   fastify.post("/api/v1/admin/autonomy/revert", operatorMutationRoute, async (request, reply) => {
     const parsed = revertSchema.safeParse(request.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
-    const opts: { kinds?: string[]; limit?: number } = {};
+    const opts: { kinds?: string[]; limit?: number; expectedAuditIds?: string[] } = {};
     if (parsed.data.kinds !== undefined) {
       opts.kinds = parsed.data.kinds;
     }
     if (parsed.data.limit !== undefined) {
       opts.limit = parsed.data.limit;
     }
+    if (parsed.data.expectedAuditIds !== undefined) {
+      opts.expectedAuditIds = parsed.data.expectedAuditIds;
+    }
     try {
       const summary = await autonomyControl.revertAutonomousChangesSince(parsed.data.since, opts);
       return reply.send(summary);
     } catch (error) {
-      return reply.code(400).send({ error: (error as Error).message });
+      return sendRouteError(reply, error, request.log);
     }
   });
 

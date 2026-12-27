@@ -324,6 +324,20 @@ describe("route composition loop 15 delegates", () => {
     await expect(toolsDeps.llm.getLlmConfigWithDetails()).rejects.toThrow(fence);
   });
 
+  it("gives an undo the way to load the skills again", async () => {
+    const gateway = createGateway();
+    const { autonomyControl } = composeSystemRouteDependencies(gateway as never);
+    await autonomyControl.revertAutonomousChangesSince("2026-12-24T00:00:00.000Z", { limit: 2 });
+    const [since, options] = gateway.autonomyControlService.revertAutonomousChangesSince.mock.calls[0] as never as [
+      string,
+      { limit: number; reloadSkills: () => Promise<unknown> },
+    ];
+    expect([since, options.limit]).toEqual(["2026-12-24T00:00:00.000Z", 2]);
+    expect(gateway.reloadSkills).not.toHaveBeenCalled();
+    await options.reloadSkills();
+    expect(gateway.reloadSkills).toHaveBeenCalledTimes(1);
+  });
+
   it("wires system route dependencies to runtime services and settings helpers", async () => {
     const gateway = createGateway();
     const readSettings = gateway.settingsRuntime.getSettings;
