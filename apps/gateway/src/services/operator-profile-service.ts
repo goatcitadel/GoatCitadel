@@ -30,13 +30,14 @@ import type {
   OperatorProfileFact,
   OperatorProfileRecord,
 } from "@goatcitadel/contracts";
-import { memoryClaimKey } from "@goatcitadel/contracts";
 import {
+  ConflictError,
+  memoryClaimKey,
   MAX_OPERATOR_PROFILE_FACT_LENGTH,
   MAX_OPERATOR_PROFILE_FACTS,
   MAX_OPERATOR_PROFILE_SUMMARY_LENGTH,
 } from "@goatcitadel/contracts";
-import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import type { AsyncStorage as Storage, OperatorProfileWriteResult } from "@goatcitadel/storage";
 import { createOperatorProfileId } from "@goatcitadel/storage";
 import { MemoryWriteGateService } from "./memory-write-gate-service.js";
 import { describeWorkPassportFacts, WORK_PASSPORT_SOURCE_PREFIX } from "./work-passport-facts.js";
@@ -77,7 +78,12 @@ export interface ReplaceOperatorProfileFactsInput {
   /** Namespace owned by the caller, for example `work-passport:`. */
   sourceRefPrefix: string;
   facts: OperatorProfileFact[];
+  /** Throws when the stored profile isn't what the caller's change began from. Asked again before every try. */
+  assertExpected?: (stored: OperatorProfileRecord) => void;
 }
+
+/** How often a change is worked out again because somebody else saved the profile meanwhile. */
+const MAX_PROFILE_SAVE_TRIES = 20;
 
 /** The digest a chat starts with, and whether it may support an answer about an earlier chat. */
 export interface FrozenOperatorProfile extends StandingMemoryContext {
@@ -127,8 +133,8 @@ export class OperatorProfileService {
       }
       // Prefs point at a missing profile (e.g. partial restore) — recreate under
       // the stamped id so the pointer stays valid.
-      return await this.storage.operatorProfiles.upsert(
-        { operatorProfileId: stampedId, workspaceId: normalizedWorkspaceId, summary: "", facts: [] },
+      return await this.storage.operatorProfiles.createIfMissing(
+        { operatorProfileId: stampedId, workspaceId: normalizedWorkspaceId },
         this.now(),
       );
     }
@@ -138,8 +144,8 @@ export class OperatorProfileService {
     const byWorkspace = await this.storage.operatorProfiles.getByWorkspace(normalizedWorkspaceId);
     const profile =
       byWorkspace ??
-      (await this.storage.operatorProfiles.upsert(
-        { operatorProfileId: createOperatorProfileId(), workspaceId: normalizedWorkspaceId, summary: "", facts: [] },
+      (await this.storage.operatorProfiles.createIfMissing(
+        { operatorProfileId: createOperatorProfileId(), workspaceId: normalizedWorkspaceId },
         this.now(),
       ));
     await this.stampOperatorProfileId(normalizedWorkspaceId, profile.operatorProfileId);
@@ -278,18 +284,9 @@ export class OperatorProfileService {
       };
     }
 
-    const merged = mergeFacts(profile.facts, factsToApply);
-    const write = await this.storage.operatorProfiles.upsertCapturingPrior(
-      {
-        operatorProfileId: profile.operatorProfileId,
-        workspaceId: normalizedWorkspaceId,
-        summary: profile.summary,
-        facts: merged,
-      },
-      this.now(),
-    );
-    // Revision changed ⇒ drop any stale cached digest for this workspace.
-    this.digestCache.delete(normalizedWorkspaceId);
+    const write = await this.saveOverStored(normalizedWorkspaceId, profile, (stored) => ({
+      facts: mergeFacts(stored.facts, factsToApply),
+    }));
 
     return {
       record: write.record,
@@ -334,20 +331,14 @@ export class OperatorProfileService {
     if (blockedFacts.length > 0) {
       return { record: profile, outcome: "applied", blockedFacts };
     }
-    const preserved = profile.facts.filter((fact) => !fact.sourceRef?.startsWith(prefix));
-    if (preserved.length + accepted.length > MAX_OPERATOR_PROFILE_FACTS) {
-      throw new Error("Operator profile is full; remove an existing fact before configuring this feature.");
-    }
-    const write = await this.storage.operatorProfiles.upsertCapturingPrior(
-      {
-        operatorProfileId: profile.operatorProfileId,
-        workspaceId: normalizedWorkspaceId,
-        summary: profile.summary,
-        facts: [...preserved, ...accepted],
-      },
-      this.now(),
-    );
-    this.digestCache.delete(normalizedWorkspaceId);
+    const write = await this.saveOverStored(normalizedWorkspaceId, profile, (stored) => {
+      input.assertExpected?.(stored);
+      const preserved = stored.facts.filter((fact) => !fact.sourceRef?.startsWith(prefix));
+      if (preserved.length + accepted.length > MAX_OPERATOR_PROFILE_FACTS) {
+        throw new Error("Operator profile is full; remove an existing fact before configuring this feature.");
+      }
+      return { facts: [...preserved, ...accepted] };
+    });
     return {
       record: write.record,
       outcome: "applied",
@@ -367,16 +358,9 @@ export class OperatorProfileService {
     if (decision.decision === "blocked") {
       return { record: profile, outcome: "applied", blockedFacts: [] };
     }
-    const write = await this.storage.operatorProfiles.upsertCapturingPrior(
-      {
-        operatorProfileId: profile.operatorProfileId,
-        workspaceId: normalizedWorkspaceId,
-        summary: clampText(summary, MAX_OPERATOR_PROFILE_SUMMARY_LENGTH),
-        facts: profile.facts,
-      },
-      this.now(),
-    );
-    this.digestCache.delete(normalizedWorkspaceId);
+    const write = await this.saveOverStored(normalizedWorkspaceId, profile, () => ({
+      summary: clampText(summary, MAX_OPERATOR_PROFILE_SUMMARY_LENGTH),
+    }));
     return {
       record: write.record,
       outcome: "applied",
@@ -390,6 +374,33 @@ export class OperatorProfileService {
     const restored = await this.storage.operatorProfiles.restore(snapshot, this.now());
     this.digestCache.delete(normalizeWorkspaceId(restored.workspaceId));
     return restored;
+  }
+
+  /**
+   * Works a change out from the stored profile and saves it over that same revision only. When somebody else saved
+   * meanwhile, it is worked out again from what they saved, so neither change is lost.
+   */
+  private async saveOverStored(
+    workspaceId: string,
+    stored: OperatorProfileRecord,
+    change: (stored: OperatorProfileRecord) => Partial<Pick<OperatorProfileRecord, "summary" | "facts">>,
+  ): Promise<OperatorProfileWriteResult> {
+    let current = stored;
+    for (let attempt = 1; ; attempt += 1) {
+      const { operatorProfileId, summary, facts, revision } = current;
+      const input = { operatorProfileId, workspaceId, summary, facts, ...change(current), expectedRevision: revision };
+      try {
+        const write = await this.storage.operatorProfiles.upsertCapturingPrior(input, this.now());
+        // The revision changed, so the digest kept for this workspace is out of date.
+        this.digestCache.delete(workspaceId);
+        return write;
+      } catch (error) {
+        if (!(error instanceof ConflictError) || attempt >= MAX_PROFILE_SAVE_TRIES) {
+          throw error;
+        }
+        current = await this.ensureOperatorProfile(workspaceId);
+      }
+    }
   }
 
   private async readProfile(workspaceId: string): Promise<OperatorProfileRecord | undefined> {

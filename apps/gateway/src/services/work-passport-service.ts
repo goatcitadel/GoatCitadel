@@ -216,14 +216,17 @@ export class WorkPassportService {
       primaryDomains,
     };
     assertWorkPassportBaseline(candidate);
-    if (input.expectedBaseline && !sameEntries(await this.getBaseline(input.workspaceId), input.expectedBaseline)) {
-      throw new ConflictError({
-        code: "WRITE_CONFLICT",
-        message: "Your work was changed somewhere else, so nothing was saved.",
-      });
-    }
+    const { expectedBaseline } = input;
     const result = await this.operatorProfiles.replaceOperatorManagedFacts(input.workspaceId, {
       sourceRefPrefix: SOURCE_PREFIX,
+      assertExpected: (stored) => {
+        if (expectedBaseline && !sameEntries(baselineFromProfile(stored), expectedBaseline)) {
+          throw new ConflictError({
+            code: "WRITE_CONFLICT",
+            message: "Your work was changed somewhere else, so nothing was saved.",
+          });
+        }
+      },
       facts: [
         ...(roleLabel ? [{ kind: "fact" as const, content: roleLabel, confidence: 1, sourceRef: ROLE_SOURCE }] : []),
         ...primaryDomains.map((domain) => ({

@@ -160,6 +160,31 @@ describe("WorkPassportService", () => {
     expect((await service.getBaseline(workspaceId)).primaryDomains).toEqual(["engineering", "design", "sales"]);
   });
 
+  it("keeps only one of two saves that began from the same entries", async () => {
+    const { service, workspaceId } = await createHarness();
+    await service.updateBaseline({ workspaceId, roleLabel: "Engineer", primaryDomains: ["engineering"] });
+    const save = (domain: WorkPassportDomain) =>
+      service.updateBaseline({
+        workspaceId,
+        roleLabel: "Engineer",
+        primaryDomains: [domain],
+        expectedBaseline: { roleLabel: "Engineer", primaryDomains: ["engineering"] },
+      });
+
+    const results = await Promise.allSettled([save("legal"), save("sales")]);
+
+    const saved = results.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+    const refused = results.flatMap((result) => (result.status === "rejected" ? [result.reason as unknown] : []));
+    expect(refused).toEqual([
+      expect.objectContaining({
+        code: "WRITE_CONFLICT",
+        httpStatus: 409,
+        message: "Your work was changed somewhere else, so nothing was saved.",
+      }),
+    ]);
+    expect((await service.getBaseline(workspaceId)).primaryDomains).toEqual(saved[0]?.primaryDomains);
+  });
+
   it("doesn't take a profile that Chat made meanwhile for a change of these entries", async () => {
     const { service, workspaceId, operatorProfiles } = await createHarness();
     expect((await service.getBaseline(workspaceId)).revision).toBeUndefined();
