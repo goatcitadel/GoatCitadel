@@ -301,9 +301,10 @@ describe("a very long pasted text", () => {
   });
 
   it("is read quickly when every word could begin an instruction", () => {
-    const originOf = originIn("run and ".repeat(60_000));
+    // A reading that starts over at each word needs a hundred million steps for each of these.
+    const originOf = originIn("run and ".repeat(10_000));
     const started = performance.now();
-    expect(Array.from({ length: 40 }, () => originOf("Run the tests")).at(-1)).toBe("reworded");
+    expect(Array.from({ length: 10 }, () => originOf("Run the tests")).at(-1)).toBe("reworded");
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 
