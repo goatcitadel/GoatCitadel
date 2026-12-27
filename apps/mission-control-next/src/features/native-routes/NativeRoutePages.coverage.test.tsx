@@ -20,33 +20,21 @@ afterEach(async () => {
     for (const renderer of renderers.splice(0)) renderer.unmount();
   });
 });
-import {
-  getErrorMessage,
-  NativeRoutePages,
-  readPayloadEvidenceRefs,
-  readPayloadPath,
-  readPayloadString,
-} from "./NativeRoutePages";
+import { getErrorMessage, NativeRoutePages, readPayloadPath, readPayloadString } from "./NativeRoutePages";
 
 const routeMocks = vi.hoisted(() => {
   const fn = (value: unknown = {}) => vi.fn(async () => value);
   return {
-    activateImprovementCandidate: fn(),
     addTaskDeliverable: fn(),
-    approveImprovementCandidate: fn(),
     archiveAgentProfile: fn(),
     createAgentProfile: fn(),
-    createChangePlan: fn({ planId: "plan-capability-1" }),
     createFileFromTemplate: fn(),
-    createSkillEvaluationProposal: fn(),
     createTask: fn(),
     deleteTask: fn(),
     downloadFile: fn(),
     fetchAgents: fn(),
     fetchCapabilityCatalog: vi.fn(),
-    fetchCapabilityProposal: fn(),
     fetchChatGeneratedArtifacts: fn(),
-    fetchCuratorReviewItem: fn(),
     fetchFileTemplates: fn(),
     fetchFilesList: fn(),
     fetchImportedAgentCatalog: fn(),
@@ -57,7 +45,6 @@ const routeMocks = vi.hoisted(() => {
     fetchOperators: fn(),
     fetchAgenticRuns: fn(),
     fetchSkillActivationPolicies: fn(),
-    fetchSkillEvaluations: fn(),
     fetchSkillImportHistory: fn(),
     fetchSkillSources: fn(),
     fetchSkills: fn(),
@@ -66,41 +53,29 @@ const routeMocks = vi.hoisted(() => {
     isApiRequestError: vi.fn((error: unknown) =>
       Boolean(error && typeof error === "object" && "status" in error && "body" in error),
     ),
-    previewSkillEvaluation: fn(),
-    promoteImprovementCandidate: fn(),
-    rejectImprovementCandidate: fn(),
     requestEngineeringLearningAction: fn(),
     reloadSkills: fn(),
     restoreAgentProfile: fn(),
     restoreTask: fn(),
-    runSkillEvaluation: fn(),
-    snoozeImprovementCandidate: fn(),
     updateAgentProfile: fn(),
     updateSkillState: fn(),
     updateTask: fn(),
-    validateImprovementCandidate: fn(),
   };
 });
 
 const journeyMocks = vi.hoisted(() => ({ fetchJourneyTimeline: vi.fn() }));
 
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
-  activateImprovementCandidate: routeMocks.activateImprovementCandidate,
   addTaskDeliverable: routeMocks.addTaskDeliverable,
-  approveImprovementCandidate: routeMocks.approveImprovementCandidate,
   archiveAgentProfile: routeMocks.archiveAgentProfile,
   createAgentProfile: routeMocks.createAgentProfile,
-  createChangePlan: routeMocks.createChangePlan,
   createFileFromTemplate: routeMocks.createFileFromTemplate,
-  createSkillEvaluationProposal: routeMocks.createSkillEvaluationProposal,
   createTask: routeMocks.createTask,
   deleteTask: routeMocks.deleteTask,
   downloadFile: routeMocks.downloadFile,
   fetchAgents: routeMocks.fetchAgents,
   fetchCapabilityCatalog: routeMocks.fetchCapabilityCatalog,
-  fetchCapabilityProposal: routeMocks.fetchCapabilityProposal,
   fetchChatGeneratedArtifacts: routeMocks.fetchChatGeneratedArtifacts,
-  fetchCuratorReviewItem: routeMocks.fetchCuratorReviewItem,
   fetchFileTemplates: routeMocks.fetchFileTemplates,
   fetchFilesList: routeMocks.fetchFilesList,
   fetchImportedAgentCatalog: routeMocks.fetchImportedAgentCatalog,
@@ -111,26 +86,19 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
   fetchOperators: routeMocks.fetchOperators,
   fetchAgenticRuns: routeMocks.fetchAgenticRuns,
   fetchSkillActivationPolicies: routeMocks.fetchSkillActivationPolicies,
-  fetchSkillEvaluations: routeMocks.fetchSkillEvaluations,
   fetchSkillImportHistory: routeMocks.fetchSkillImportHistory,
   fetchSkillSources: routeMocks.fetchSkillSources,
   fetchSkills: routeMocks.fetchSkills,
   fetchTaskDeliverables: routeMocks.fetchTaskDeliverables,
   fetchTasksByView: routeMocks.fetchTasksByView,
   isApiRequestError: routeMocks.isApiRequestError,
-  previewSkillEvaluation: routeMocks.previewSkillEvaluation,
-  promoteImprovementCandidate: routeMocks.promoteImprovementCandidate,
-  rejectImprovementCandidate: routeMocks.rejectImprovementCandidate,
   requestEngineeringLearningAction: routeMocks.requestEngineeringLearningAction,
   reloadSkills: routeMocks.reloadSkills,
   restoreAgentProfile: routeMocks.restoreAgentProfile,
   restoreTask: routeMocks.restoreTask,
-  runSkillEvaluation: routeMocks.runSkillEvaluation,
-  snoozeImprovementCandidate: routeMocks.snoozeImprovementCandidate,
   updateAgentProfile: routeMocks.updateAgentProfile,
   updateSkillState: routeMocks.updateSkillState,
   updateTask: routeMocks.updateTask,
-  validateImprovementCandidate: routeMocks.validateImprovementCandidate,
 }));
 
 vi.mock("@goatcitadel/mission-control-shared/api/journey", () => ({
@@ -149,6 +117,11 @@ vi.mock("@goatcitadel/mission-control-shared/api/external-sources", async (impor
     })),
   };
 });
+
+// The link into the Cockpit needs a browser window; use-shell-handoff.test.tsx covers what it does.
+vi.mock("../../app/use-shell-handoff", () => ({
+  useShellHandoff: () => ({ opening: false, error: null, dialog: null, request: vi.fn() }),
+}));
 
 vi.mock("./SettingsNativePage", () => ({
   SettingsNativePage: () => "Settings child route",
@@ -202,61 +175,6 @@ const skill = {
   trustLabel: "trusted",
   lifecycleState: "active",
   capabilityCategory: "review",
-};
-
-const evaluationRun = {
-  runId: "eval-1",
-  skillId: "skill-1",
-  skillName: "Safe improvement",
-  status: "proposal_created",
-  targetPassRate: 0.8,
-  baselineResult: { score: { passRate: 0.5 } },
-  candidateResult: { score: { passRate: 0.82 } },
-  improvementDelta: 0.32,
-  accepted: true,
-  scenarios: [{ title: "Trace", prompt: "Trace it", expectedOutcome: "Grounded evidence" }],
-  criteria: [{ label: "Grounded", description: "Uses evidence", requiredTerms: ["evidence"] }],
-  mutation: { summary: "Tighten evidence review.", patchPreview: "- old\n+ new" },
-  operatorTruth: "Review-first.",
-  improvementCandidateId: "candidate-1",
-  proposalId: "proposal-1",
-  updatedAt: "2026-05-02T19:00:00.000Z",
-};
-
-const evaluationRunWithoutProposal = {
-  ...evaluationRun,
-  runId: "eval-ready",
-  status: "completed",
-  proposalId: null,
-};
-
-const curatorReview = {
-  candidate: { candidateId: "candidate-1", status: "approved" },
-  observedIssue: "Evidence handling was too weak.",
-  proposedChange: "Require traceable proof.",
-  risk: "medium",
-  callableImpact: "skill callable remains gated",
-  rollbackRef: "snapshot-1",
-  mutationApplied: false,
-  approvalRequired: true,
-  runtimeProvenCallable: false,
-  corruptionStatus: "clean",
-  evidence: [{ refType: "run", refId: "eval-ready", hash: "abc123", metadata: { score: 0.82 } }],
-  disabledReasons: {},
-  actionStatuses: {
-    validate: "ready",
-    approve: "ready",
-    reject: "ready",
-    snooze: "ready",
-    activate: "ready",
-    promote: "ready",
-  },
-  latestActivation: {
-    activationId: "activation-1",
-    status: "approved",
-    approvalId: "approval-1",
-    preActivationSnapshot: { refId: "snapshot-1" },
-  },
 };
 
 function setupResponses() {
@@ -396,64 +314,8 @@ function setupResponses() {
     guardedAutoThreshold: 0.9,
     requireFirstUseConfirmation: true,
   });
-  routeMocks.fetchSkillEvaluations.mockResolvedValue({ items: [evaluationRun] });
   routeMocks.reloadSkills.mockResolvedValue({ reloaded: true });
   routeMocks.updateSkillState.mockResolvedValue({ updated: true });
-  routeMocks.previewSkillEvaluation.mockResolvedValue({
-    run: {
-      ...evaluationRunWithoutProposal,
-      runId: "preview-1",
-      status: "previewed",
-    },
-  });
-  routeMocks.runSkillEvaluation.mockResolvedValue({
-    run: {
-      ...evaluationRunWithoutProposal,
-      runId: "run-2",
-      status: "completed",
-    },
-  });
-  routeMocks.createSkillEvaluationProposal.mockResolvedValue({
-    run: { ...evaluationRun, proposalId: "proposal-2" },
-    proposal: {
-      proposalId: "proposal-2",
-      candidateId: "candidate-1",
-      status: "draft",
-      title: "Evidence proposal",
-      summary: "Tighten evidence handling.",
-      activationTargetId: "skill-1",
-      payload: { observedIssue: "Weak evidence", proposedChange: "Add evidence checks" },
-    },
-  });
-  routeMocks.fetchCapabilityProposal.mockResolvedValue({
-    proposal: {
-      proposalId: "proposal-1",
-      candidateId: "candidate-1",
-      status: "draft",
-      title: "Evidence proposal",
-      summary: "Tighten evidence handling.",
-      activationTargetId: "skill-1",
-      payload: {
-        observedIssue: "Weak evidence",
-        proposedChange: "Add evidence checks",
-        risk: "medium",
-        evidenceRefs: [{ refType: "run", refId: "eval-ready", metadata: { score: 0.82 } }],
-      },
-    },
-    events: [],
-    candidate: undefined,
-  });
-  routeMocks.fetchCuratorReviewItem.mockResolvedValue(curatorReview);
-  for (const action of [
-    routeMocks.validateImprovementCandidate,
-    routeMocks.approveImprovementCandidate,
-    routeMocks.rejectImprovementCandidate,
-    routeMocks.snoozeImprovementCandidate,
-    routeMocks.activateImprovementCandidate,
-    routeMocks.promoteImprovementCandidate,
-  ]) {
-    action.mockResolvedValue({ review: curatorReview, mutationApplied: true });
-  }
   routeMocks.fetchCapabilityCatalog.mockImplementation(async (scope: string) => ({
     scope,
     items:
@@ -706,17 +568,6 @@ describe("NativeRoutePages library coverage", () => {
     const payload = {
       observedIssue: "  Repeated model fallback  ",
       nested: { score: 0.82, empty: "   " },
-      evidenceRefs: [
-        {
-          refType: "skill_evaluation_run",
-          refId: "eval-1",
-          hash: "abc123",
-          metadata: { passRate: 0.82 },
-        },
-        { refType: "memory_item" },
-        ["bad"],
-        null,
-      ],
     };
 
     expect(readPayloadString(payload, ["nested.empty", "observedIssue"])).toBe("Repeated model fallback");
@@ -727,18 +578,6 @@ describe("NativeRoutePages library coverage", () => {
     expect(readPayloadPath(null, "nested.score")).toBeUndefined();
     expect(readPayloadPath(["bad"], "nested.score")).toBeUndefined();
     expect(readPayloadPath({ nested: [] }, "nested.score")).toBeUndefined();
-    expect(readPayloadEvidenceRefs(payload)).toEqual([
-      {
-        refType: "skill_evaluation_run",
-        refId: "eval-1",
-        hash: "abc123",
-        metadata: { passRate: 0.82 },
-      },
-    ]);
-    expect(readPayloadEvidenceRefs({ evidenceRefs: "bad" })).toEqual([]);
-    expect(readPayloadEvidenceRefs({ evidenceRefs: [{ refType: "run", refId: "eval-2", metadata: [] }] })).toEqual([
-      { refType: "run", refId: "eval-2", hash: undefined, metadata: undefined },
-    ]);
     expect(getErrorMessage(new Error("Gateway offline"))).toBe("Gateway offline");
     expect(getErrorMessage(new Error(""))).toBe("Something went wrong. Try again.");
     expect(getErrorMessage("plain failure")).toBe("plain failure");
@@ -807,7 +646,7 @@ describe("NativeRoutePages library coverage", () => {
     await click(findButton(skills.root, "Safe improvement"));
     expect(collectText(skills.root)).toContain("Installed skills");
     expect(collectText(skills.root)).toContain("Validation lane");
-    expect(collectText(skills.root)).toContain("Proposal review");
+    expect(collectText(skills.root)).toContain("No review warning is recorded for this skill.");
     await click(findButton(skills.root, "Reload skills"));
     await click(exactButton(skills.root, "Enable"));
     await click(exactButton(skills.root, "Sleep"));
@@ -1057,93 +896,15 @@ describe("NativeRoutePages library coverage", () => {
     expect(collectText(board.root)).toContain("Review gates");
   });
 
-  it("covers skill evaluation proposal creation, review, and lifecycle actions", async () => {
-    routeMocks.fetchSkillEvaluations.mockResolvedValue({ items: [evaluationRunWithoutProposal] });
+  it("points to the Cockpit for testing a skill", async () => {
     const skills = await mount("library", "skills");
     await click(findButton(skills.root, "Safe improvement"));
-    expect(collectText(skills.root)).toContain("Safe improvement");
-
-    await click(findButton(skills.root, "Generate scenarios"));
-    expect(routeMocks.previewSkillEvaluation).toHaveBeenCalledWith("skill-1");
-
-    await change(field(skills.root, "Scenarios", "textarea"), "Traceability | Prove the source | Evidence is cited");
-    await change(field(skills.root, "Criteria", "textarea"), "Grounded | Uses citations | evidence, source");
-    await click(findButton(skills.root, "Run baseline"));
-    expect(routeMocks.previewSkillEvaluation).toHaveBeenCalledWith(
-      "skill-1",
-      expect.objectContaining({
-        scenarios: [{ title: "Traceability", prompt: "Prove the source", expectedOutcome: "Evidence is cited" }],
-        criteria: [{ label: "Grounded", description: "Uses citations", requiredTerms: ["evidence", "source"] }],
-      }),
-    );
-
-    await click(findButton(skills.root, "Run improvement"));
-    expect(routeMocks.runSkillEvaluation).toHaveBeenCalledWith(
-      "skill-1",
-      expect.objectContaining({ scenarios: expect.any(Array), criteria: expect.any(Array) }),
-    );
-
-    await click(findButton(skills.root, "Create proposal"));
-    expect(routeMocks.createSkillEvaluationProposal).toHaveBeenCalledWith("eval-ready");
-
-    routeMocks.fetchSkillEvaluations.mockResolvedValue({ items: [evaluationRun] });
-    const navigate = vi.fn();
-    const skillsWithProposal = await mount("library", "skills", { navigate });
-    await click(findButton(skillsWithProposal.root, "Safe improvement"));
-    await click(findButton(skillsWithProposal.root, "Open proposal"));
-    expect(routeMocks.fetchCapabilityProposal).toHaveBeenCalledWith("proposal-1");
-    await click(findButton(skillsWithProposal.root, "Trust review"));
-    expect(routeMocks.fetchCuratorReviewItem).toHaveBeenCalledWith("candidate-1");
-    expect(collectText(skillsWithProposal.root)).toContain("Evidence handling was too weak.");
-
-    await click(exactButton(skillsWithProposal.root, "Validate"));
-    await click(exactButton(skillsWithProposal.root, "Approve"));
-    await click(exactButton(skillsWithProposal.root, "Reject"));
-    await click(exactButton(skillsWithProposal.root, "Snooze"));
-    await click(exactButton(skillsWithProposal.root, "Activate"));
-    await click(exactButton(skillsWithProposal.root, "Promote"));
-
-    expect(routeMocks.validateImprovementCandidate).toHaveBeenCalledWith(
-      "candidate-1",
-      expect.objectContaining({ reason: expect.stringContaining("validate") }),
-    );
-    expect(routeMocks.approveImprovementCandidate).toHaveBeenCalledWith(
-      "candidate-1",
-      expect.objectContaining({ reason: expect.stringContaining("approve") }),
-    );
-    expect(routeMocks.rejectImprovementCandidate).toHaveBeenCalledWith(
-      "candidate-1",
-      expect.objectContaining({ reason: expect.stringContaining("reject") }),
-    );
-    expect(routeMocks.snoozeImprovementCandidate).toHaveBeenCalledWith(
-      "candidate-1",
-      expect.objectContaining({ snoozeUntil: expect.any(String) }),
-    );
-    expect(routeMocks.createChangePlan).toHaveBeenNthCalledWith(1, {
-      workspaceId: "default",
-      surface: "settings",
-      request: { kind: "capability_candidate", proposalId: "proposal-1" },
-      idempotencyKey: "library-skill:proposal-1:activate",
-    });
-    expect(routeMocks.createChangePlan).toHaveBeenNthCalledWith(2, {
-      workspaceId: "default",
-      surface: "settings",
-      request: { kind: "capability_candidate", proposalId: "proposal-1" },
-      idempotencyKey: "library-skill:proposal-1:promote",
-    });
-    expect(routeMocks.activateImprovementCandidate).not.toHaveBeenCalled();
-    expect(routeMocks.promoteImprovementCandidate).not.toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith({ area: "chat", theme: "ops" });
-
-    setupResponses();
-    routeMocks.fetchSkillEvaluations.mockResolvedValue({ items: [evaluationRunWithoutProposal, evaluationRun] });
-    const skillsWithStoredRun = await mount("library", "skills");
-    await click(findButton(skillsWithStoredRun.root, "Safe improvement"));
-    await click(exactButton(skillsWithStoredRun.root, "Open"));
-    expect(collectText(skillsWithStoredRun.root)).toContain("proposal_created");
+    const links = skills.root.findAll((node) => node.type === "a").map((node) => node.props.href);
+    expect(links).toEqual(["/capabilities/skills?item=skill%3Askill-1&shell=cockpit"]);
+    expect(collectText(skills.root)).toContain("To see how a model does with this skill,");
   });
 
-  it("surfaces action failures and proposal payload fallbacks without mutating hidden state", async () => {
+  it("surfaces action failures without mutating hidden state", async () => {
     routeMocks.fetchTaskDeliverables.mockRejectedValueOnce(new Error("deliverables offline"));
     routeMocks.updateTask.mockRejectedValueOnce(new Error("task save failed"));
     routeMocks.addTaskDeliverable.mockRejectedValueOnce(new Error("deliverable add failed"));
@@ -1170,10 +931,8 @@ describe("NativeRoutePages library coverage", () => {
     setupResponses();
     routeMocks.reloadSkills.mockRejectedValueOnce(new Error("reload failed"));
     routeMocks.updateSkillState.mockRejectedValueOnce(new Error("state failed"));
-    routeMocks.fetchSkillEvaluations.mockRejectedValueOnce(new Error("runs offline"));
     const skillsWithFailures = await mount("library", "skills");
     await click(findButton(skillsWithFailures.root, "Safe improvement"));
-    expect(collectText(skillsWithFailures.root)).toContain("runs offline");
     await click(findButton(skillsWithFailures.root, "Reload skills"));
     expect(collectText(skillsWithFailures.root)).toContain("Can't reach the GoatCitadel gateway");
     await click(exactButton(skillsWithFailures.root, "Enable"));
@@ -1185,45 +944,5 @@ describe("NativeRoutePages library coverage", () => {
     expect(collectText(filesWithWarning.root)).toContain("files offline");
     await click(findButton(filesWithWarning.root, "Retry"));
     expect(routeMocks.fetchFilesList).toHaveBeenCalledTimes(2);
-
-    setupResponses();
-    routeMocks.fetchSkillEvaluations.mockResolvedValue({
-      items: [
-        {
-          ...evaluationRun,
-          runId: "eval-payload",
-          proposalId: "proposal-payload",
-          improvementCandidateId: undefined,
-        },
-      ],
-    });
-    routeMocks.fetchCapabilityProposal.mockResolvedValue({
-      proposal: {
-        proposalId: "proposal-payload",
-        candidateId: undefined,
-        status: "draft",
-        title: "Payload proposal",
-        summary: "Payload summary",
-        activationTargetId: "skill-1",
-        payload: {
-          observedIssue: "Payload issue",
-          mutation: { summary: "Payload change" },
-          risk: "low",
-          callableImpact: "none",
-          rollbackRef: "rollback-payload",
-          evidenceRefs: [{ refType: "run", refId: "eval-payload", hash: "hash-payload" }],
-        },
-      },
-      events: [{ eventId: "event-1" }],
-      candidate: undefined,
-    } as never);
-    const proposalFallback = await mount("library", "skills");
-    await click(findButton(proposalFallback.root, "Safe improvement"));
-    await click(findButton(proposalFallback.root, "Open proposal"));
-    const proposalText = collectText(proposalFallback.root);
-    expect(proposalText).toContain("Payload issue");
-    expect(proposalText).toContain("Payload change");
-    expect(proposalText).toContain("rollback-payload");
-    expect(proposalText).toContain("Open the trust review to see action guards and lifecycle state.");
   });
 });

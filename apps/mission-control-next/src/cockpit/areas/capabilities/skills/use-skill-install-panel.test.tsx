@@ -38,6 +38,10 @@ const api = vi.hoisted(() => ({
   fetchCapabilitySkillInstalls: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/capability-skills", () => api);
+vi.mock(
+  "@goatcitadel/mission-control-shared/api/capability-skill-tests",
+  async () => (await import("./tests/skill-tests-fixture")).api,
+);
 const approvals = vi.hoisted(() => ({ fetchApproval: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/approvals", async (original) => ({
   ...(await original<object>()),

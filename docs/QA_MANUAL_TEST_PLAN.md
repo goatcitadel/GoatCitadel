@@ -1112,21 +1112,31 @@ Expected:
 
 Result:
 
-### LIB-SK-03 Skill Evaluation And Activation
+### LIB-SK-03 Test A Skill And Change Its State
 
 Steps:
 
-1. Preview a skill evaluation.
-2. Run evaluation.
-3. Create proposal from evaluation if supported.
-4. Change skill state.
-5. Inspect activation policy.
+1. In Capabilities › Skills (`/capabilities/skills`), open a skill that is on and go to Test this skill.
+2. Press Add a test twice: write one test the skill should pass, and one that must mention something it never leads to.
+3. Press Run the tests. Reload the page before they are done, then open the skill again.
+4. Open The answer under each result. On the failed test, press Fix it in Chat.
+5. Go back, press Run the tests again and press Stop before they are done.
+6. Press Suggest tests. Add one suggestion, edit another before adding it, and dismiss a third.
+7. Edit a test that has a result, and look at that result.
+8. Switch the skill off, look at Test this skill, and switch the skill on again.
+9. Open the same skill in Classic (`/library/skills?shell=classic`).
 
 Expected:
 
-- Evaluation output links to skill identity.
-- Proposal lifecycle is clear.
-- State changes respect policy and approval boundaries.
+- The section says that tests run without tools, so nothing is opened, changed or sent.
+- Each result reads Passed, or Missing with what was left out, and names the model, its time and its cost. A cost that isn't known reads "cost unknown", never $0.00.
+- The run goes on during the reload. A stopped run keeps the answers that came in and says how many tests were not done.
+- Fix it in Chat opens a new chat with a message that names the skill, the request and what was missing. Nothing is sent until you send it.
+- A suggestion is saved only when you add it.
+- The older result says that the test was changed after it.
+- While the skill is off, its tests can be written but not run, and the section says to switch it on first.
+- Switching the skill off and on respects policy and approval boundaries.
+- Classic links to the skill in the Cockpit and offers no evaluation of its own.
 
 Result:
 

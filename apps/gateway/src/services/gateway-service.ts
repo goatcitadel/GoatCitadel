@@ -523,6 +523,7 @@ import { WebSearchCredentialService } from "./web-search-credential-service.js";
 import { composeCapabilityConnectors } from "./capability-connectors-composition.js";
 import { composeCapabilityTools, composeCapabilityToolUsage } from "./capability-tools-composition.js";
 import { composeCapabilitySkillsAndPlugins } from "./capability-skills-plugins-composition.js";
+import { composeSkillTests } from "./skill-tests/skill-tests-composition.js";
 import { pluginSnapshotResolver } from "./capability-plugins-composition.js";
 import { readPluginPieceOwner } from "./capability-plugin-store.js";
 import { GoogleWorkspaceOAuthService } from "./google-workspace-oauth-service.js";
@@ -3989,6 +3990,14 @@ export class GatewayService {
         deploymentProfile: () => this.config.assistant.deploymentProfile,
         safeWriteFallbackDir: () =>
           path.resolve(this.config.rootDir, this.config.assistant.workspaceDir, "goatcitadel_out"),
+      }),
+      capabilitySkillTests: composeSkillTests({
+        storage: this.storage,
+        llmService: this.llmService,
+        dailySpending: this.dailySpending,
+        chat: this.chatFeatureAdmissionHost(),
+        listSkills: (workspaceId) => this.listSkills("ALL", workspaceId),
+        selectSkills: (message, workspaceId) => this.resolveSkillActivationForRuntime(message, false, workspaceId),
       }),
       ...composeCapabilitySkillsAndPlugins({
         chatTurnCapabilityProfiles: this.storage.chatTurnCapabilityProfiles,
@@ -12245,6 +12254,7 @@ export class GatewayService {
     this.orchestrationWorktreeService.close();
     await this.browserErrandService?.dispose();
     this.desktopErrandService?.dispose();
+    await this.routeServices?.capabilitySkillTests?.close();
     await this.mediaVoiceService.close();
     if (this.backgroundTasks.size > 0) {
       const tasks = [...this.backgroundTasks];

@@ -4,20 +4,13 @@ import {
   deriveCapabilityStatus,
   formatBytes,
   formatDateTime,
-  formatEvidenceMetadata,
-  formatPercent,
   formatTaskStatus,
   mergeCapabilities,
   nativeLoad,
   nativeLoadIssues,
-  parseCriterionDrafts,
-  parseScenarioDrafts,
-  readPayloadEvidenceRefs,
   readPayloadPath,
   readPayloadString,
   routeSectionWithDefault,
-  serializeCriterionDrafts,
-  serializeScenarioDrafts,
   splitCommaList,
   summarizeCapabilityCounts,
   truncateText,
@@ -104,28 +97,8 @@ describe("NativeRoutePages helper tails", () => {
     });
   });
 
-  it("serializes evaluation drafts and rejects malformed operator entries", () => {
-    const scenarios = [{ title: "Trace", prompt: "Trace it", expectedOutcome: "Evidence" }];
-    const criteria = [{ label: "Grounded", description: "Uses evidence", requiredTerms: ["hash", "source"] }];
-
-    expect(serializeScenarioDrafts(scenarios as any)).toBe("Trace | Trace it | Evidence");
-    expect(serializeCriterionDrafts(criteria as any)).toBe("Grounded | Uses evidence | hash, source");
-    expect(parseScenarioDrafts("")).toBeUndefined();
-    expect(parseCriterionDrafts("")).toBeUndefined();
-    expect(parseScenarioDrafts("Trace | Trace it | Evidence")).toEqual(scenarios);
-    expect(parseCriterionDrafts("Grounded | Uses evidence | hash, source")).toEqual(criteria);
-    expect(() => parseScenarioDrafts("missing | fields")).toThrow("Scenario line 1");
-    expect(() => parseCriterionDrafts("missing")).toThrow("Criterion line 1");
-  });
-
   it("formats native route metadata without inventing missing truth", () => {
     expect(splitCommaList(" alpha, , beta ")).toEqual(["alpha", "beta"]);
-    expect(formatEvidenceMetadata()).toBeUndefined();
-    expect(formatEvidenceMetadata({ run: "run-1", score: 0.82, extra: true, ignored: "tail" })).toBe(
-      "run: run-1 · score: 0.82 · extra: true",
-    );
-    expect(formatPercent(Number.NaN)).toBe("n/a");
-    expect(formatPercent(0.824)).toBe("82%");
     expect(truncateText("short", 20)).toBe("short");
     expect(truncateText("alpha beta gamma", 10)).toBe("alpha beta\n\n…");
     expect(formatDateTime()).toBe("Unknown");
@@ -136,20 +109,13 @@ describe("NativeRoutePages helper tails", () => {
     expect(formatTaskStatus("needs_operator_review")).toBe("Needs Operator Review");
   });
 
-  it("reads nested payload evidence without trusting malformed entries", () => {
+  it("reads nested payload values without trusting malformed entries", () => {
     const payload = {
       output: {
         title: "  Evidence packet  ",
         score: 42,
         ignored: "",
       },
-      evidenceRefs: [
-        null,
-        "bad",
-        { refType: "trace", refId: "trace-1", hash: "sha-1", metadata: { runId: "run-1" } },
-        { refType: "artifact", refId: "artifact-1", hash: 7, metadata: ["bad"] },
-        { refType: "", refId: "missing-type" },
-      ],
     };
 
     expect(readPayloadPath(null, "output.title")).toBeUndefined();
@@ -158,10 +124,5 @@ describe("NativeRoutePages helper tails", () => {
     expect(readPayloadPath(payload, "output.missing.value")).toBeUndefined();
     expect(readPayloadString(payload, ["output.ignored", "output.score"])).toBe("42");
     expect(readPayloadString(payload, ["output.missing"])).toBeUndefined();
-    expect(readPayloadEvidenceRefs({ evidenceRefs: "bad" })).toEqual([]);
-    expect(readPayloadEvidenceRefs(payload)).toEqual([
-      { refType: "trace", refId: "trace-1", hash: "sha-1", metadata: { runId: "run-1" } },
-      { refType: "artifact", refId: "artifact-1", hash: undefined, metadata: undefined },
-    ]);
   });
 });

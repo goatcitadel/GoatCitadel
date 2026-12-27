@@ -19,6 +19,7 @@ import type { CapabilitySkillUsageService } from "./capability-skill-usage-servi
 import type { CapabilitySkillsService } from "./capability-skills-service.js";
 import type { CapabilityToolUsageService } from "./capability-tool-usage-service.js";
 import type { CapabilityToolsService } from "./capability-tools-service.js";
+import type { SkillTestService } from "./skill-tests/skill-test-service.js";
 import { CapabilityScopeRouteService, type CapabilityScopeRouteServiceDeps } from "./capability-scope-route-service.js";
 import {
   createChatAttachmentsRouteService,
@@ -321,6 +322,8 @@ export interface GatewayRouteServices {
     /** Applied removals whose moved-aside folder is still in the skills folder, for System › Health. */
     removalCleanup?: { countLeftovers(): Promise<number> };
   };
+  /** A person's own tests for a skill. The gateway service closes it, which ends the runs that are going on. */
+  capabilitySkillTests?: SkillTestService;
   /**
    * The Capabilities Plugins tab, its install and its uninstall. Composed by the gateway service over the plugin store
    * and each piece's owner; startup awaits `loadToolGroupHolds` before any chat runs.

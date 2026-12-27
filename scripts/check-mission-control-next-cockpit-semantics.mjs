@@ -86,7 +86,8 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 941: Your work announces why it couldn't be read or saved, that it changed elsewhere and that it was saved (+4). A tool's
 // full output announces why it couldn't be read or saved as a file (+2).
 // 943: a project's code review announces how it is going and how it ended, and why a step with it failed (+2).
-export const LIVE_REGION_BUDGET = 943;
+// 945: a skill's tests announce how they stand after a run, that suggestions came, and why something didn't work (+2).
+export const LIVE_REGION_BUDGET = 945;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

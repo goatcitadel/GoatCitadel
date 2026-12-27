@@ -33,6 +33,7 @@ export {
 } from "./chat/chat-page-pure-helpers";
 export type { MissionThreadedBtwSideChatProps } from "./chat/useBtwSideChatController";
 export { createAttachmentStorageKey, createDraftStorageKey } from "./chat/useChatLocalPersistence";
+export { MAX_HYDRATED_MESSAGE_CHARS } from "./chat/hydrated-storage-validation";
 export { buildOrchestrationCommandSuggestions } from "./chat-command-suggestions";
 export {
   ComposerPaletteSourceRegistry,

@@ -40,6 +40,10 @@ const api = vi.hoisted(() => ({
   fetchCapabilitySkillRemoval: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/capability-skills", () => api);
+vi.mock(
+  "@goatcitadel/mission-control-shared/api/capability-skill-tests",
+  async () => (await import("./tests/skill-tests-fixture")).api,
+);
 const hub = vi.hoisted(() => ({ fetchSkillHubOperator: vi.fn() }));
 vi.mock("@goatcitadel/mission-control-shared/api/skill-hub", async (original) => ({
   ...(await original<object>()),
@@ -199,6 +203,10 @@ let stored: ApprovalRequest;
 
 const body = () => document.body.querySelector<HTMLElement>('[data-inspector-body="true"]');
 const panelText = () => body()?.textContent ?? "";
+const technicalDetails = () =>
+  [...body()!.querySelectorAll("details")].find(
+    (entry) => entry.querySelector("summary")?.textContent === "Technical details",
+  );
 const inspectorNamed = (name: string) => document.body.querySelector(`[aria-label="Inspector: ${name}"]`);
 const dialog = () =>
   [...document.body.querySelectorAll<HTMLElement>('[role="dialog"]')].find(
@@ -468,6 +476,18 @@ describe("Skill panel", () => {
     expect(panelText()).not.toContain("couldn't load");
   });
 
+  it("offers tests of the skill right after the instructions they test", async () => {
+    await renderTab();
+    await openPanel("Writer");
+    const headings = [...body()!.querySelectorAll("h3")].map((heading) => heading.textContent);
+    expect(headings.slice(headings.indexOf("Instructions"))).toEqual([
+      "Instructions",
+      "Test this skill",
+      "Where it came from",
+    ]);
+    expect(buttonIn(body(), "Add a test")).toBeDefined();
+  });
+
   it("says when the skill is not in the list anymore", async () => {
     client.setQueryData(LIST_KEY, listOf(ITEMS.filter((entry) => entry.skillId !== "notes")));
     await act(async () =>
@@ -495,16 +515,14 @@ describe("Skill panel", () => {
     await openPanel("Writer");
     await vi.waitFor(() => expect(panelText()).toContain("Keep each sentence short."));
     // With Technical details off, none of it is anywhere on the panel.
-    expect(body()!.querySelector("details")).toBeNull();
+    expect(technicalDetails()).toBeUndefined();
     for (const value of hidden) expect(panelText()).not.toContain(value);
 
     await press(buttonIn(document.body, "Close inspector"));
     prefs.showTechnicalDetails = true;
     await openPanel("Writer");
     await vi.waitFor(() => expect(panelText()).toContain("Keep each sentence short."));
-    const details = [...body()!.querySelectorAll("details")].find(
-      (entry) => entry.querySelector("summary")?.textContent === "Technical details",
-    )!;
+    const details = technicalDetails()!;
     for (const value of [...hidden, "drafting", "fs.read", "pandoc", "github"]) {
       expect(details.textContent).toContain(value);
     }
@@ -862,7 +880,7 @@ describe("Skill panel changed files", () => {
     expect(badge()).toBe("Changed since you approved it");
     // Said on the panel itself, not only inside Technical details (which are off here).
     expect(panelText()).toContain(CHANGED_LINE);
-    expect(body()!.querySelector("details")).toBeNull();
+    expect(technicalDetails()).toBeUndefined();
     expect(panelText()).not.toContain("It hasn't been reviewed");
     expect(approveFiles()).toBeDefined();
     expect(approveFiles()?.getAttribute("aria-busy")).toBeNull();
@@ -1131,7 +1149,7 @@ describe("Skill panel changed files", () => {
     expect(badge()).toBe("Not usable yet");
     // Said on the panel itself, with Technical details off as they are by default.
     await vi.waitFor(() => expect(panelText()).toContain(BUILT_IN_CHANGED));
-    expect(body()!.querySelector("details")).toBeNull();
+    expect(technicalDetails()).toBeUndefined();
     expect(panelText()).not.toContain("It hasn't been reviewed");
     expect(approveFiles()).toBeUndefined();
   });

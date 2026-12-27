@@ -269,6 +269,23 @@ Notes:
 - The Skills tab lists every skill loaded for the workspace whatever its skill choices, and marks the ones the choices leave out: `CapabilitySkillItem.leftOutOfWorkspace` is `true` for a skill missing from `WorkspaceTurnSkills.listSkills(workspaceId)`, the list Chat, scheduled turns and remote workers load from (see Workspace Skill Choices), and `false` for the rest, including every skill when nothing is chosen and the workspace's own self-authored skills. When the workspace's Citadel or choices can't be read, its turns use none of the installed skills, so every installed row is marked, as Chat behaves. When the list itself can't be read, no row carries the field and an issue line says so.
 - A waiting skill change is listed in every workspace's Inbox, where it can be approved or denied; the Skills tab still approves it in place.
 
+### Skill Tests
+
+Definition:
+A person's own tests of one skill in one workspace (Capabilities › Skills, "Test this skill"): what they would ask and what a good answer must mention, the latest result of each test, and the latest run.
+
+Authority:
+- State owner: `SkillTestService` (`apps/gateway/src/services/skill-tests/skill-test-service.ts`). One `system_settings` record per workspace and skill, keyed `skill-tests-v1:<hash>`, changed only with compare-and-set.
+- Routes, operator only: `GET` and `PUT /api/v1/capabilities/skills/tests`, and `POST …/tests/run`, `…/tests/stop` and `…/tests/suggest` (`apps/gateway/src/routes/capability-skill-tests.ts`). A skill the workspace doesn't have is a `404`. Every refusal a person has to read is a `400` with its reason, including a save on an older `expectedVersion`.
+
+Notes:
+- A test is one model call through `LlmService` without tools, memory, history or other guidance. Its instructions come from the same code as a Chat turn's (`chat-skill-activation.ts` and `renderGovernedSkillInstructions`), plus one fixed sentence that says this is a test without tools. Suggesting tests is one more call, which reads the skill as text and saves nothing. At most two of these calls run at once, for all skills together. An answer is read as a stream, as in Chat. One that breaks off, or ends without the provider's word on why, is no answer.
+- Before each test the skill has to be callable in the workspace. Before every call, a suggestion's too, the workspace's Citadel Wards for `model.chat.<providerId>` and the daily spending limit have to allow it. When something doesn't, no call is made: a run that can't reach the model at all is refused, and a single test gets a result without an answer that says why. Usage is recorded as the utility kinds `skill_test` and `skill_test_suggestions`.
+- Code checks the answer, not a model: a test passes when the answer contains every item, ignoring case, white space, Unicode form, and the kind of quotes and dashes. The item may stand in the answer as it was typed, or as the answer reads once its Markdown is shown: without paired marks and escapes, and with a link's text in place of the link. Marks that belong to a name, like `_id` or `--force`, count. Answers are saved after secret redaction and are untrusted text.
+- A result keeps the request, the items and the skill's tree hash it was made with, and says `changedSince` when the test or the skill's own files are different now. A result never changes a skill's state, trust or lifecycle, and is not evidence for a promotion.
+- A run goes on without the page. It holds a short lease that its process renews; a run whose process ended reads as `interrupted`, and its tests can be run again. Removing a test ends its call, and the run goes on with the others. A run whose skill is gone ends by itself when the lease is next renewed. Calls that end this way, or because a person stopped the run, are recorded as `cancelled`.
+- The older evaluation (`skill-evaluation-service.ts`, `/api/v1/skills/…/evaluations`) compares words in a skill's own text and asks no model. Its routes also accept a learned skill draft (`candidate-version:<id>`), but nothing in GoatCitadel calls them now, and approving a draft needs no evaluation.
+
 ### Skill installs from Capabilities
 
 Definition:

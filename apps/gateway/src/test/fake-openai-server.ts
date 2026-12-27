@@ -18,7 +18,8 @@ export interface FakeOpenAiResponse {
   /** Sends the header and a blank line at once, and `body` only when this settles. */
   bodyHeldUntil?: Promise<void>;
   delayMs?: number;
-  sseFrames?: string[];
+  /** Each goes out as soon as it is there. One that throws breaks the connection. */
+  sseFrames?: Iterable<string> | AsyncIterable<string>;
 }
 
 export type FakeOpenAiHandler = (request: FakeOpenAiRequest) => FakeOpenAiResponse | Promise<FakeOpenAiResponse>;
@@ -38,6 +39,10 @@ export async function startFakeOpenAiCompatibleServer(handler?: FakeOpenAiHandle
       const fakeResponse = await (handler ?? defaultFakeOpenAiHandler)(fakeRequest);
       await writeFakeResponse(response, fakeResponse);
     } catch (error) {
+      if (response.headersSent) {
+        response.destroy();
+        return;
+      }
       response.writeHead(500, { "content-type": "application/json" });
       response.end(JSON.stringify({ error: error instanceof Error ? error.message : "fake provider failed" }));
     }
@@ -180,7 +185,7 @@ async function writeFakeResponse(response: http.ServerResponse, fakeResponse: Fa
       "content-type": "text/event-stream",
       ...fakeResponse.headers,
     });
-    for (const frame of fakeResponse.sseFrames) {
+    for await (const frame of fakeResponse.sseFrames) {
       response.write(`data: ${frame}\n\n`);
     }
     response.end();

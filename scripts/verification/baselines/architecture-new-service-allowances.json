@@ -3861,6 +3861,46 @@
       "evidence": "tool-call-sources.test.ts covers each way outside text can reach a chat and what doesn't count, against a migrated database.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 1
+    },
+    {
+      "path": "apps/gateway/src/services/skill-tests/skill-test-model.ts",
+      "planStep": "C0",
+      "reason": "Picks the model a new chat would use and makes one call without tools, under the rules and the spending limit that hold for chats.",
+      "evidence": "skill-test-model.test.ts covers rules, the limit, the picked model, failures, costs and stopping.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 3
+    },
+    {
+      "path": "apps/gateway/src/services/skill-tests/skill-test-runner.ts",
+      "planStep": "C0",
+      "reason": "Runs a skill's tests in the background and keeps the record of the run, with a lease that shows when its process has gone.",
+      "evidence": "skill-test-runner.test.ts covers two calls at once, changes between two tests, stopping, restarts and races.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 5
+    },
+    {
+      "path": "apps/gateway/src/services/skill-tests/skill-test-service.ts",
+      "planStep": "C0",
+      "reason": "One owner for a person's tests of a skill: saving them, running them, stopping them and having some suggested.",
+      "evidence": "skill-test-service.test.ts and capability-skill-tests.integration.test.ts cover two windows, workspaces, keys in a test, old results and restarts.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 6
+    },
+    {
+      "path": "apps/gateway/src/services/skill-tests/skill-test-store.ts",
+      "planStep": "C0",
+      "reason": "Keeps the tests, results and latest run of a skill in one settings record that changes only with compare-and-set.",
+      "evidence": "skill-test-store.test.ts covers concurrent changes and records per workspace and skill.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 2
+    },
+    {
+      "path": "apps/gateway/src/services/skill-tests/skill-tests-composition.ts",
+      "planStep": "C0",
+      "reason": "Connects a skill's tests to the storage, the models, the spending limit and Chat's own view of the skills.",
+      "evidence": "capability-skill-tests.integration.test.ts covers the running Gateway with a real skill.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 6
     }
   ]
 }

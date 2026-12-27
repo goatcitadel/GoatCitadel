@@ -135,7 +135,7 @@ export const ROOT_BUDGETS = {
     "internal-terms": 288,
     "dead-end-pointer": 1,
     "aria-label-id": 10,
-    "glossary-terms": 1016,
+    "glossary-terms": 1011,
     "plural-template": 37,
   },
   "shared-components": { "internal-terms": 21, "aria-label-id": 11, "glossary-terms": 51, "plural-template": 2 },

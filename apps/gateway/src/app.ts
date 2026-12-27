@@ -74,6 +74,7 @@ import { capabilityConnectorsRoutes } from "./routes/capability-connectors.js";
 import { capabilityPluginsRoutes } from "./routes/capability-plugins.js";
 import { capabilityToolsRoutes } from "./routes/capability-tools.js";
 import { capabilitySkillsRoutes } from "./routes/capability-skills.js";
+import { capabilitySkillTestRoutes } from "./routes/capability-skill-tests.js";
 import { webSearchSettingsRoutes } from "./routes/web-search-settings.js";
 import { chatRoutes } from "./routes/chat.js";
 import { registerChangePlanRoutes } from "./routes/change-plans.js";
@@ -425,6 +426,7 @@ export async function buildApp(options: GatewayPluginOptions = {}) {
     await app.register(capabilityConnectorsRoutes);
     await app.register(capabilityToolsRoutes);
     await app.register(capabilitySkillsRoutes);
+    await app.register(capabilitySkillTestRoutes);
     await app.register(capabilityPluginsRoutes);
     await app.register(gatewayEventsRoute);
     await app.register(sessionsListRoute);
