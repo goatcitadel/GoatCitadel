@@ -134,7 +134,7 @@ export function useCitadelWards(citadelId: string) {
       {
         change: { type: "add_ward", ward: review.input },
         isReviewCurrent: () => addRef.current === review && current(review.generation),
-        onConfirmed: (record) => {
+        settleOriginDraft: (record) => {
           clean = wardDraft.acceptSaved(EMPTY_WARD, record.revision, review.submitted);
         },
       },

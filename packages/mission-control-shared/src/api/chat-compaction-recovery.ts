@@ -44,8 +44,13 @@ export async function startCompactionRecovery(
   sessionId: string,
   pause: ChatContextCompactionPause,
   approvalId: string,
+  approvedReason = REASONS[pause.actionKind],
 ): Promise<ChatCompactionBreakerActionRecord> {
-  const body = { ...boundTo(pause), approvalId } satisfies ChatCompactionBreakerActionCreateRequest;
+  const body = {
+    ...boundTo(pause),
+    reason: approvedReason,
+    approvalId,
+  } satisfies ChatCompactionBreakerActionCreateRequest;
   const { action } = await request<ChatCompactionBreakerActionCreateResponse>(`${path(sessionId)}/actions`, {
     method: "POST",
     body: JSON.stringify(body),

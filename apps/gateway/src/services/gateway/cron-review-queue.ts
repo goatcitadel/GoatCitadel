@@ -229,9 +229,11 @@ export class CronReviewQueue {
     if (!enabled || !lastRunId || this.followedUp.get(jobId) === lastRunId) return;
     const last = await cronRuns.get(lastRunId);
     if (last && !isCronRunTerminalStatus(last.status)) return;
-    if (last && findingOf(last)) {
+    const finding = last && findingOf(last);
+    if (last && finding) {
       const { runId, settledAt = last.updatedAt } = last;
-      if (!(await cronReviews.knowsEnd({ jobId, runId, settledAt }))) await this.saveEnd(last);
+      const findingType = readString(finding.diff?.type);
+      if (!(await cronReviews.knowsEnd({ jobId, runId, settledAt, findingType }))) await this.saveEnd(last);
     }
     this.followedUp.set(jobId, lastRunId);
   }

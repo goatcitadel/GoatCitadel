@@ -93,6 +93,7 @@ export const queryKeys = {
   healthAll: (): TopicKey => ["system", "health"],
   memory: (): TopicKey => ["memory"],
   improvement: (): TopicKey => ["improvement"],
+  spendAttempts: (workspaceId: string): TopicKey => ["system", "spend-attempts", workspaceId],
   costs: (): TopicKey => ["system", "costs", "day"],
   durableRuns: (): TopicKey => ["tasks", "durable-runs"],
   durableRunHistory: (workspaceId: string): TopicKey => [

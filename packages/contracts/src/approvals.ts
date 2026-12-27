@@ -109,6 +109,8 @@ export interface ApprovalRequest {
   preview: Record<string, unknown>;
   /** Bounded display label from the scoped detail read. Null means there is no safe label. */
   targetLabel?: string | null;
+  /** Gateway clock at the time of the scoped detail response. */
+  observedAt?: string;
   rollbackNote?: string;
   linkage?: ApprovalLinkage;
   createdAt: string;

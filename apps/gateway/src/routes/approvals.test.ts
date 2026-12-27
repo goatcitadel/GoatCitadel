@@ -271,6 +271,7 @@ describe("approvals routes", () => {
     expect(found.statusCode).toBe(200);
     expect(found.json().approvalId).toBe(APPROVAL_ID);
     expect(found.json().targetLabel).toBe("Path: notes/fixture.txt");
+    expect(new Date(found.json().observedAt).toISOString()).toBe(found.json().observedAt);
     expect(getApproval).toHaveBeenCalledWith(APPROVAL_ID, "workspace-a");
     expectSecretSafeApprovalProjection(found.json());
     expectRawApprovalUnchanged(rawApproval);
