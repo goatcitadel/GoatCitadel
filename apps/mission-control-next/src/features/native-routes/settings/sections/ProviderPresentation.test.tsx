@@ -1,12 +1,15 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ComponentProps } from "react";
+import type { LlmProviderOAuthProblem } from "@goatcitadel/contracts";
+import type { OpenAICodexOAuthStatus } from "@goatcitadel/mission-control-shared/api/client";
 import { createEmptyLlmTransportDraft } from "@goatcitadel/mission-control-shared/components/LlmTransportFields";
 import { ProviderProfileFields } from "./ProviderProfileFields";
 import { ProviderModelPicker } from "./ProviderModelPicker";
 import { ProviderAdvicePanel } from "./ProviderAdvicePanel";
 import { ProviderOAuthPanel } from "./ProviderOAuthPanel";
-import { NativeMetricGrid } from "../../primitives";
+import { ProviderConnectionDiagnostics } from "./ProviderConnectionDiagnostics";
+import { NativeButton, NativeMetricGrid } from "../../primitives";
 import { SettingsActionList, SettingsField, SettingsNotice } from "../SettingsShared";
 import { createEmptyProviderEditorDraft } from "../../SettingsNativePage";
 
@@ -135,19 +138,81 @@ describe("extracted provider presentation", () => {
     expect(JSON.stringify(renderer.toJSON())).toContain("Advice has not been loaded.");
   });
 
-  it.each([
-    [{ available: false, connected: false }, "Unavailable"],
-    [{ available: true, connected: false }, "Not started"],
-    [{ available: true, connected: true }, "Connected"],
-  ])("shows the ChatGPT login state %j as %s", (codexOAuthStatus, label) => {
+  const problem = (kind: LlmProviderOAuthProblem["kind"]) => ({ kind, message: `What to do when it is ${kind}.` });
+  const showLogin = (codexOAuthStatus: Partial<OpenAICodexOAuthStatus>) => {
+    const refreshCodexOAuthStatus = vi.fn(async () => undefined);
     const props = {
-      oauth: { codexOAuthStatus, codexOAuthConnected: codexOAuthStatus.connected, mutation: {} },
+      oauth: {
+        codexOAuthStatus,
+        codexOAuthConnected: codexOAuthStatus.connected,
+        mutation: {},
+        refreshCodexOAuthStatus,
+      },
       codexSetup: { change: undefined, refresh: vi.fn() },
       hasCodexOAuthProvider: true,
     } as unknown as ComponentProps<typeof ProviderOAuthPanel>;
     act(() => {
       renderer = create(<ProviderOAuthPanel {...props} />);
     });
+    return refreshCodexOAuthStatus;
+  };
+  const button = (label: string) =>
+    renderer.root.findAllByType(NativeButton).find((item) => [item.props.children].flat().includes(label));
+
+  it.each([
+    [{ available: false, connected: false, problem: problem("no_keychain") }, "No keychain on this computer"],
+    [{ available: true, connected: false, problem: problem("unreadable") }, "Sign-in could not be read"],
+    [{ available: true, connected: false, requiresReauth: true, problem: problem("unusable") }, "Reauth"],
+    [{ available: true, connected: false }, "Not started"],
+    [{ available: true, connected: true }, "Connected"],
+  ])("shows the ChatGPT login state %j as %s", (codexOAuthStatus, label) => {
+    showLogin(codexOAuthStatus);
     expect(renderer.root.findByType(NativeMetricGrid).props.items).toContainEqual({ label: "Login", value: label });
+  });
+
+  it("says that the ChatGPT login could not be read and reads it again, before any new login", () => {
+    const refresh = showLogin({ available: true, connected: false, problem: problem("unreadable") });
+    const text = JSON.stringify(renderer.toJSON());
+    expect(text).toContain("What to do when it is unreadable.");
+    expect(text).not.toContain("Press Start ChatGPT login.");
+    expect(text).not.toContain("Connect ChatGPT");
+    act(() => button("Refresh OAuth status")!.props.onClick());
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(button("Start ChatGPT login")!.props.disabled).toBeFalsy();
+  });
+
+  it("offers no ChatGPT login on a computer without a keychain", () => {
+    showLogin({ available: false, connected: false, problem: problem("no_keychain") });
+    expect(JSON.stringify(renderer.toJSON())).toContain("What to do when it is no_keychain.");
+    expect(button("Start ChatGPT login")!.props.disabled).toBe(true);
+  });
+
+  it("lets the operator renew or remove a ChatGPT login that can no longer be used", () => {
+    showLogin({ available: true, connected: false, requiresReauth: true, problem: problem("unusable") });
+    expect(JSON.stringify(renderer.toJSON())).toContain("What to do when it is unusable.");
+    expect(button("Reconnect ChatGPT")!.props.disabled).toBeFalsy();
+    expect(button("Disconnect")!.props.disabled).toBeFalsy();
+  });
+
+  it.each([
+    ["no_keychain", false, "No keychain on this computer"],
+    ["unreadable", false, "Sign-in could not be read"],
+    ["unusable", true, "Reauth"],
+  ] as const)("does not call a ChatGPT login missing in the connection details: %s", (kind, requiresReauth, value) => {
+    const codexOAuthStatus = { connected: false, requiresReauth, problem: problem(kind) };
+    const props = {
+      selectedProvider: { providerId: "openai-codex", label: "OpenAI Codex", models: [] },
+      secretState: {},
+      oauth: { codexOAuthStatus, codexOAuthConnected: false, codexOAuthPending: false },
+    } as unknown as ComponentProps<typeof ProviderConnectionDiagnostics>;
+    act(() => {
+      renderer = create(<ProviderConnectionDiagnostics {...props} />);
+    });
+    expect(renderer.root.findByType(NativeMetricGrid).props.items).toContainEqual(
+      expect.objectContaining({ label: "OAuth", value }),
+    );
+    const credential = renderer.root.findByType(SettingsActionList).props.items[0];
+    expect(credential.description).toBe(problem(kind).message);
+    expect(credential.meta).not.toContain("not connected");
   });
 });

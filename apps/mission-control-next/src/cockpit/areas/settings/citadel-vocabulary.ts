@@ -45,6 +45,9 @@ export const CITADEL_MODEL_POLICY_LABELS: Record<CitadelModelPolicy, string> = {
   approved_cloud: "Approved cloud models",
   hosted_team: "Hosted team models",
 };
+/** Said wherever these settings are about to be saved: nothing reads them to decide what may run. */
+export const CITADEL_SAVED_SETTINGS_NOTE =
+  "The risk setting, model policy and Chamber labels are saved with the Citadel. They don't restrict anything yet; rules (Wards) do.";
 export const CITADEL_LIFECYCLE_LABELS: Record<CitadelLifecycleStatus, string> = {
   active: "Active",
   archived: "Archived",

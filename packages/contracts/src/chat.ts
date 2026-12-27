@@ -1736,6 +1736,8 @@ export interface ChatContextCompactionPause {
   lastOutcome: ChatCompactionAttemptOutcome;
   dimensionHash: string;
   breakerRevision: number;
+  /** An approval this operator already asked for, pending or given, that can still start exactly this recovery. */
+  approvalId?: string;
 }
 
 /** How much of the model's context window the conversation filled when it was last sent. */
@@ -1930,6 +1932,8 @@ export interface ChatTurnTraceRecord {
   thinkingLevel: ChatThinkingLevel;
   speedMode?: ChatSpeedMode;
   subagentPolicy?: ChatSubagentPolicy;
+  /** The web access the message was sent with: false is limited. Absent when nobody chose, which works as full. */
+  fullWebAccess?: boolean;
   effectiveToolAutonomy?: "safe_auto" | "manual";
   startedAt: string;
   finishedAt?: string;

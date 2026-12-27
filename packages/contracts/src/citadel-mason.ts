@@ -1,7 +1,7 @@
 // The Mason — the deterministic core of the Citadel setup experience (spec §9/§10).
 // The conversational runtime wraps these: it asks MASON_SETUP_QUESTIONS, drafts a
 // Blueprint (see citadel-blueprints.ts), and shows generateBlueprintReviewSummary
-// before the human opens any Gates. Nothing here connects or activates anything.
+// before the human stages it. Nothing here connects or activates anything.
 
 import type { CitadelKind, CitadelRiskPosture } from "./citadels.js";
 import { CITADEL_TEMPLATES } from "./citadels.js";
@@ -37,8 +37,9 @@ export interface BlueprintReviewSummary {
 
 /**
  * Produce the Mason's human-readable review of a drafted Blueprint (spec §10.4 output,
- * §6.1 step 5). Always includes the review-before-activation notice — staging a Citadel
- * never connects accounts or opens Gates.
+ * §6.1 step 5). Always says that staging connects nothing, and what restricts a Citadel:
+ * its Wards and capability selections. Nothing reads the risk posture, model policy,
+ * Chamber sensitivity or sealing yet.
  */
 export function generateBlueprintReviewSummary(blueprint: CitadelBlueprint): BlueprintReviewSummary {
   const chambers = blueprint.chambers ?? [];
@@ -51,7 +52,7 @@ export function generateBlueprintReviewSummary(blueprint: CitadelBlueprint): Blu
     `Purpose: ${blueprint.charter.purpose}`,
     `Chambers: ${chambers.length} (${sealed.length} sealed)`,
     ...boundaries.map((boundary) => `Boundary: ${boundary}`),
-    "Nothing is connected or activated yet — review what this Citadel can see, remember, watch, and do, then open the Gates you trust.",
+    "Nothing is connected or activated yet. Rules (Wards) and the Citadel's selection of skills and MCP servers restrict what can run in it. The risk setting, model policy and Chamber labels are saved with it and don't restrict anything yet.",
     ...riskNotes.map((note) => `Risk note: ${note}`),
   ];
 

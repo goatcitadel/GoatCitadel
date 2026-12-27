@@ -153,7 +153,8 @@ export function ApprovalReviewSummaryContent({
           <details
             key={change.label + change.content}
             open={
-              showChanges || /^(Memory content|Requested memory|Knowledge |Message: |Code to run$)/.test(change.label)
+              showChanges ||
+              /^(Memory content|Requested memory|Knowledge |Message: |Code to run$|Text to add$)/.test(change.label)
             }
           >
             <summary>{change.label}</summary>

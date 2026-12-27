@@ -16,6 +16,7 @@ const sqliteSuites = [
   "src/engine.code-mode-request.test.ts",
   "src/engine.matrix-grant-hosts.test.ts",
   "src/engine.ntfy-grant-hosts.test.ts",
+  "src/engine.obsidian-tools.security.test.ts",
   "src/firecrawl-endpoint.test.ts",
   "src/mcp-named-policy.test.ts",
   "src/mesh-named-policy.test.ts",

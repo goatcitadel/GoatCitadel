@@ -1,3 +1,5 @@
+import { isObsidianTool } from "@goatcitadel/contracts";
+
 /**
  * Plain-language wording for failures an operator reads in Chat and the Inbox.
  * The raw error stays in the durable/technical fields; only presentation text
@@ -36,7 +38,13 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   "documents.create": "Create document",
   "presentations.create": "Create presentation",
   "artifacts.create": "Create artifact",
+  "obsidian.search": "Search notes",
+  "obsidian.read": "Read note",
+  "obsidian.append": "Add to note",
 };
+
+/** How the policy engine marks the error a tool gave, unlike its own reasons for stopping one. */
+const TOOL_ERROR_PREFIX = "execution error: ";
 
 export function describeToolForOperator(toolName: string): string {
   return TOOL_DISPLAY_NAMES[toolName] ?? "The approved action";
@@ -62,6 +70,10 @@ export function buildPlainApprovedToolFailureText(
   const subject = label === "The approved action" ? label : `The approved action (${label})`;
   if (failure.kind === "manual_reconciliation") {
     return `${subject} may have partly run and needs manual reconciliation. Check the target system before trying again.`;
+  }
+  // What the note tools say is written for the person reading it.
+  if (isObsidianTool(toolName) && failure.message.startsWith(TOOL_ERROR_PREFIX)) {
+    return redactLocalHomePaths(failure.message.slice(TOOL_ERROR_PREFIX.length));
   }
   const cause = describeFailureCause(failure.message);
   return cause

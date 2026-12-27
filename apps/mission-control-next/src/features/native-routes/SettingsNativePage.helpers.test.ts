@@ -211,6 +211,21 @@ describe("SettingsNativePage helpers", () => {
     expect(descriptionForSettingsSection("missing")).toContain("not registered");
   });
 
+  it("says what is wrong with a ChatGPT sign-in in the setup checks instead of asking for a credential", () => {
+    const message = "The sign-in could not be read. Try again.";
+    const provider = {
+      providerId: "openai-codex",
+      label: "OpenAI Codex",
+      baseUrl: "https://chatgpt.com/backend-api/codex",
+      hasApiKey: false,
+      oauthStatus: { connected: false, problem: { kind: "unreadable", message } },
+    };
+    const llm = { activeProviderId: "openai-codex", activeModel: "gpt-5.4", providers: [provider] };
+    const onboarding = { checklist: [], settings: { llm } } as any;
+    expect(describeProviderReadinessFailure(onboarding)).toBe(message);
+    expect(deriveSetupCenterItems(onboarding)[0]!.description).toBe(message);
+  });
+
   it("derives a plain-English first-outcome path from provider and demo state", () => {
     const missingProviderOnboarding = {
       checklist: [],
@@ -646,6 +661,13 @@ describe("SettingsNativePage helpers", () => {
     expect(formatProviderCredentialLabel("openai-codex", false, { connected: true } as any)).toBe("OAuth connected");
     expect(formatProviderCredentialLabel("openai-codex", false, { requiresReauth: true } as any)).toBe("OAuth reauth");
     expect(formatProviderCredentialLabel("openai-codex", false, null)).toBe("OAuth missing");
+    const withProblem = (kind: string) => ({ connected: false, problem: { kind, message: "" } }) as any;
+    expect(formatProviderCredentialLabel("openai-codex", false, withProblem("no_keychain"))).toBe(
+      "No keychain on this computer",
+    );
+    expect(formatProviderCredentialLabel("openai-codex", false, withProblem("unreadable"))).toBe(
+      "Sign-in could not be read",
+    );
     expect(formatProviderCredentialLabel("openai", true, null)).toBe("secret ready");
     expect(formatProviderCredentialLabel("openai", false, null)).toBe("secret missing");
     expect(formatEffectiveConfigSourceLabel("env")).toBe("env");

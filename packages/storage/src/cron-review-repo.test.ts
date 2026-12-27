@@ -83,6 +83,65 @@ describe("CronReviewRepository", () => {
     }
   });
 
+  it("keeps one open item of a kind per schedule, which the latest run refreshes", () => {
+    const { db, reviews } = createRepo();
+    try {
+      const failed = (itemId: string, minute: number, overrides: Partial<CronReviewItem> = {}) =>
+        item(itemId, minute, { diff: { type: "run_failed" }, ...overrides });
+      const first = reviews.addOrRefresh(failed("first", 1));
+      assert.deepEqual(first, failed("first", 1));
+      const lastRetry = {
+        runId: "run-first",
+        previousRunId: "run-before",
+        startedAt: at(1),
+        outcome: "failed" as const,
+      };
+      const retried = reviews.replace(first, { ...first, lastRetry });
+      assert.ok(retried);
+
+      const latest = failed("second", 2, {
+        severity: "high",
+        summary: { trigger: "run_failed", message: "Still down." },
+      });
+      const { runId, severity, summary, updatedAt } = latest;
+      const refreshed = reviews.addOrRefresh(latest);
+      assert.deepEqual(refreshed, { ...retried, runId, severity, summary, updatedAt });
+
+      reviews.addOrRefresh(failed("other-kind", 3, { diff: { type: "watchdog" } }));
+      reviews.addOrRefresh(failed("other-schedule", 4, { jobId: "weekly-report" }));
+      assert.equal(reviews.list(100).length, 3);
+      // Somebody is done with the item, or is retrying it: the next failure is a new thing to look at.
+      reviews.replace(refreshed, { ...refreshed, status: "ignored" });
+      const next = reviews.addOrRefresh(failed("after-dismissal", 5));
+      reviews.replace(next, { ...next, status: "retrying" });
+      assert.equal(reviews.addOrRefresh(failed("during-retry", 6)).itemId, "during-retry");
+    } finally {
+      db.close();
+    }
+  });
+
+  it("knows whether the queue has dealt with a run's end", () => {
+    const { db, reviews } = createRepo();
+    try {
+      const knows = (runId: string, minute: number, jobId = "nightly-digest") =>
+        reviews.knowsEnd({ jobId, runId, settledAt: at(minute) });
+      assert.equal(knows("run-a", 5), false);
+      const open = reviews.add(item("a", 5));
+      assert.equal(knows("run-a", 5), true);
+      assert.equal(knows("run-a", 5, "weekly-report"), false);
+      // A run that ended later. The open item doesn't tell about it, until it changes once more.
+      assert.equal(knows("run-late", 6), false);
+      const retried = reviews.replace(open, { ...open, status: "retrying", runId: "run-retry", updatedAt: at(7) });
+      assert.equal(knows("run-late", 6), true);
+      // Two clocks can disagree about which came first. What a person has settled stays settled.
+      assert.equal(knows("run-retry", 8), false);
+      reviews.replace(retried!, { ...retried!, status: "ignored", updatedAt: at(7) });
+      assert.equal(knows("run-retry", 8), true);
+    } finally {
+      db.close();
+    }
+  });
+
   it("changes an item only while it is still as the caller read it, so one of two retries wins", () => {
     const { db, reviews } = createRepo();
     try {
@@ -91,8 +150,13 @@ describe("CronReviewRepository", () => {
       assert.equal(claim("run-first")?.runId, "run-first");
       assert.equal(claim("run-second"), undefined);
       assert.equal(reviews.get("a")?.runId, "run-first");
-      // The same status with another run is a different state too.
+      // The same status with another run is a different state too, and so is one that was written since.
       assert.equal(reviews.replace({ ...read, status: "retrying" }, { ...read, status: "resolved" }), undefined);
+      const claimed = reviews.get("a")!;
+      const reported = reviews.replace(claimed, { ...claimed, severity: "high", updatedAt: at(3) });
+      assert.equal(reported?.severity, "high");
+      assert.equal(reviews.replace(claimed, { ...claimed, status: "resolved", updatedAt: at(4) }), undefined);
+      assert.deepEqual(reviews.get("a"), reported);
     } finally {
       db.close();
     }

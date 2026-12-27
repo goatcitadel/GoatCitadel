@@ -17,7 +17,7 @@ import { abortActiveChatStream } from "../useChatOutboundExecution";
 import { useChatProviderRoutingController } from "../useChatProviderRoutingController";
 import { useChatRoutePreflight } from "../useChatRoutePreflight";
 import { useChatSurfaceOrchestration } from "../useChatSurfaceOrchestration";
-import { formatWorkProviderModelSummary } from "../work-trust";
+import { formatWorkProviderModelSummary } from "../work-provider-summary";
 import { useChatCommandExecution } from "./useChatCommandExecution";
 import { useChatControllerCoordination } from "./useChatControllerCoordination";
 import { useChatNoticesAndPresetRefresh } from "./useChatNoticesAndPresetRefresh";
@@ -156,8 +156,9 @@ export function useChatSubmissionComposition({
     setError: setUiError,
     onOutboundContextConsumed: session.conversationContext.handleOutboundContextConsumed,
     consumeModelCouncilArming: oneShotContext.consumeModelCouncilArming,
-    captureOutboundRequestPrefs: () => {
-      const prefs = coordination.outboundRequestPrefsSnapshotRef.current;
+    captureOutboundRequestPrefs: (action) => {
+      const captured = coordination.outboundRequestPrefsSnapshotRef.current;
+      const prefs = action === "send" ? captured : { ...captured, fullWebAccess: oneShotContext.webAccessChoice };
       const selected = session.threadController.selectedSession;
       const intent =
         selected && selected.sessionId === selection.selectedSessionId
@@ -430,6 +431,7 @@ export function useChatSubmissionComposition({
     sessionData: session.sessionData,
     selectedTurnId,
     executionSurfaceMode,
+    webAccessChoice: oneShotContext.webAccessChoice,
     changePlanState,
     selection,
   });

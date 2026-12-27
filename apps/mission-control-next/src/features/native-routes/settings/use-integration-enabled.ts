@@ -128,7 +128,7 @@ export function useIntegrationEnabled({
           result.message,
           result.status === "uncertain" || result.status === "locked" ? requested.connection.connectionId : null,
         );
-        if (result.status === "conflict") setReview(null);
+        if (result.status === "conflict" || result.status === "cancelled") setReview(null);
       }
       try {
         await reload();

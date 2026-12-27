@@ -63,6 +63,25 @@ test(
         ["retrying", "open"],
       );
 
+      // Two runs of a schedule end at once in two processes. They leave one item, whichever comes first.
+      for (let round = 0; round < 12; round += 1) {
+        const failed = (id: string) =>
+          item(`${id}-${round}`, 7, { jobId: `schedule-${round}`, diff: { type: "run_failed" } });
+        const saved: CronReviewItem[] = await Promise.all([
+          a.cronReviews.addOrRefresh(failed("one")),
+          b.cronReviews.addOrRefresh(failed("other")),
+        ]);
+        assert.equal(new Set(saved.map((row) => row.itemId)).size, 1);
+      }
+      assert.equal((await a.cronReviews.listUnsettled()).length, 2 + 12);
+      const knows = (jobId: string, minute: number) =>
+        b.cronReviews.knowsEnd({ jobId, runId: "run-elsewhere", settledAt: at(minute) });
+      assert.deepEqual(await Promise.all([knows("schedule-0", 7), knows("schedule-0", 8), knows("unknown", 7)]), [
+        true,
+        false,
+        false,
+      ]);
+
       const claim = (worker: typeof a, runId: string) =>
         worker.cronReviews.replace(open, { ...open, status: "retrying", runId, updatedAt: at(4) });
       const claims = await Promise.all([claim(a, "run-first"), claim(b, "run-second")]);
@@ -94,7 +113,7 @@ test(
       assert.equal(link?.previousRunId, open.runId);
       assert.deepEqual(link?.diff, { retried: true, previousRunId: open.runId });
 
-      const [retrying] = await b.cronReviews.listUnsettled();
+      const retrying = await b.cronReviews.get("retrying");
       assert.ok(retrying);
       await a.db.exec("DROP TABLE cron_run_diffs");
       await assert.rejects(

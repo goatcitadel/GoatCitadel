@@ -108,6 +108,25 @@ describe("reviewed integration enabled control", () => {
     expect(control.review).toBeNull();
     expect(control.notice).toMatch(/outcome is unconfirmed/);
   });
+  it("closes the review and says why when the Gateway refuses to switch the connection on", async () => {
+    const problem = "GoatCitadel can't find “D:\\Notes”. Check the path on the computer GoatCitadel runs on.";
+    api.updateIntegrationConnection.mockRejectedValueOnce(
+      Object.assign(new Error(problem), {
+        method: "PATCH",
+        path: "/api/v1/integrations/connections/connection-one",
+        status: 400,
+        body: { code: "FIELD_INVALID", error: problem },
+      }),
+    );
+    await review();
+    await act(async () => control.confirm());
+    expect(control.review).toBeNull();
+    expect(container.textContent).toBe(problem);
+    expect(control.attempt.locked).toBe(false);
+    await review();
+    await act(async () => control.confirm());
+    expect(control.notice).toContain("Connection Saved GitHub enabled.");
+  });
   it("cancels a review without an owner mutation", async () => {
     await review();
     await act(async () => control.cancel());
@@ -268,7 +287,8 @@ describe("reviewed integration enabled control", () => {
   it("handles an exact uncommitted conflict but retains the lock if commit evidence is present", async () => {
     const conflict = {
       status: 409,
-      method: "PATCH", path: "/api/v1/integrations/connections/connection-one",
+      method: "PATCH",
+      path: "/api/v1/integrations/connections/connection-one",
       body: { code: "WRITE_CONFLICT", details: { reason: "INTEGRATION_CONNECTION_REVISION_CONFLICT" } },
     };
     await review();
@@ -286,11 +306,20 @@ describe("reviewed integration enabled control", () => {
   });
   it("accepts reordered equivalent public configuration but locks a conflict for another request", async () => {
     await review();
-    api.updateIntegrationConnection.mockResolvedValueOnce(connection({ enabled: true, revision: "b".repeat(64), config: { token: "[REDACTED]", owner: "sample" } }));
-    await act(async () => control.confirm()); expect(control.notice).toContain("Saved state is confirmed");
+    api.updateIntegrationConnection.mockResolvedValueOnce(
+      connection({ enabled: true, revision: "b".repeat(64), config: { token: "[REDACTED]", owner: "sample" } }),
+    );
+    await act(async () => control.confirm());
+    expect(control.notice).toContain("Saved state is confirmed");
     await review();
-    api.updateIntegrationConnection.mockRejectedValueOnce({ status: 409, method: "PATCH", path: "/api/v1/integrations/connections/other", body: { code: "WRITE_CONFLICT", details: { reason: "INTEGRATION_CONNECTION_REVISION_CONFLICT" } } });
-    await act(async () => control.confirm()); expect(control.attempt.phase).toBe("uncertain");
+    api.updateIntegrationConnection.mockRejectedValueOnce({
+      status: 409,
+      method: "PATCH",
+      path: "/api/v1/integrations/connections/other",
+      body: { code: "WRITE_CONFLICT", details: { reason: "INTEGRATION_CONNECTION_REVISION_CONFLICT" } },
+    });
+    await act(async () => control.confirm());
+    expect(control.attempt.phase).toBe("uncertain");
   });
   it("keeps a confirmed acknowledgement separate from a failed directory refresh", async () => {
     await review();

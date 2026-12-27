@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { ExternalLink, KeyRound, RefreshCw, RotateCcw, Save, SlidersHorizontal, Trash2 } from "lucide-react";
 import { ChatChangePlanCard } from "@goatcitadel/mission-control-shared/components/chat/ChatChangePlanCard";
+import { signInProblemLabel } from "@goatcitadel/mission-control-shared/content/provider-readiness";
 import { NativeButton, NativeMetricGrid } from "../../primitives";
 import {
   SettingsNotice,
@@ -54,6 +55,7 @@ export function ProviderOAuthPanel({
     handleCancelCodexOAuth,
   } = oauth;
   const locked = codexOAuthBusy || Boolean(oauth.mutation.uncertain);
+  const signInProblem = codexOAuthStatus?.problem;
   const hasCodexOAuthCredential = Boolean(codexOAuthStatus?.connected || codexOAuthStatus?.requiresReauth);
   const hasOrphanCodexOAuthCredential = !hasCodexOAuthProvider && hasCodexOAuthCredential;
   const codexOAuthFlowUserCode = codexOAuthFlow?.userCode?.trim() ?? "";
@@ -76,7 +78,7 @@ export function ProviderOAuthPanel({
             ? codexOAuthFlowUserCode
               ? "Use the active device code below."
               : "Finish the OpenAI browser approval window."
-            : "Start browser login and sign in with OpenAI.",
+            : (signInProblemLabel(signInProblem) ?? "Start browser login and sign in with OpenAI."),
         state: codexOAuthConnected || codexOAuthFlow ? ("complete" as const) : ("active" as const),
       },
       {
@@ -102,7 +104,7 @@ export function ProviderOAuthPanel({
             ? "Choose Use for Chat, or save OpenAI Codex in Active routing."
             : codexOAuthFlow
               ? "Finish the login before activating this provider for Chat."
-              : "Connect ChatGPT, then activate this provider for Chat.",
+              : "Once the ChatGPT login works, activate this provider for Chat.",
         state: codexIsActiveRouting
           ? ("complete" as const)
           : codexOAuthConnected
@@ -117,6 +119,7 @@ export function ProviderOAuthPanel({
       codexOAuthFlowUserCode,
       config?.activeModel,
       hasCodexOAuthProvider,
+      signInProblem,
     ],
   );
   return (
@@ -135,7 +138,7 @@ export function ProviderOAuthPanel({
             label: "Login",
             value: oauth.codexOAuthPending
               ? "Pending activation"
-              : !codexOAuthStatus || codexOAuthStatus.available === false
+              : !codexOAuthStatus
                 ? "Unavailable"
                 : codexOAuthConnected
                   ? "Connected"
@@ -143,7 +146,7 @@ export function ProviderOAuthPanel({
                     ? "Reauth"
                     : codexOAuthFlow
                       ? "Waiting"
-                      : "Not started",
+                      : (signInProblemLabel(signInProblem) ?? "Not started"),
           },
         ]}
       />
@@ -194,6 +197,8 @@ export function ProviderOAuthPanel({
             </p>
           )}
         </div>
+      ) : signInProblem ? (
+        <SettingsNotice notice={{ tone: "warning", message: signInProblem.message }} />
       ) : (
         <SettingsNotice
           notice={{
@@ -251,12 +256,22 @@ export function ProviderOAuthPanel({
           <NativeButton
             variant={codexOAuthConnected ? "secondary" : "default"}
             onClick={() => void handleStartCodexOAuth(true)}
-            disabled={locked}
+            disabled={locked || signInProblem?.kind === "no_keychain"}
           >
             <KeyRound size={16} />
             {hasCodexOAuthCredential ? "Reconnect ChatGPT" : "Start ChatGPT login"}
           </NativeButton>
         )}
+        {signInProblem?.kind === "unreadable" ? (
+          <NativeButton
+            variant="secondary"
+            onClick={() => void oauth.refreshCodexOAuthStatus().catch(() => undefined)}
+            disabled={locked}
+          >
+            <RefreshCw size={16} />
+            Refresh OAuth status
+          </NativeButton>
+        ) : null}
         {codexOAuthFlow ? (
           <NativeButton variant="secondary" onClick={() => void handlePollCodexOAuth()} disabled={locked}>
             <RefreshCw size={16} />I approved, check now

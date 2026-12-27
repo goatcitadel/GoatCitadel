@@ -16,6 +16,7 @@ import {
   setEmbeddingRemoteWorkspaceGuard,
   setEmbeddingRuntimeSource,
 } from "@goatcitadel/policy-engine";
+import { startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { MemoryContextService } from "./memory-context-service.js";
 import { applyMemoryEmbeddingsRuntime, setMemoryEmbeddingsReindexSource } from "./memory-embeddings-runtime.js";
@@ -81,6 +82,61 @@ afterEach(async () => {
 });
 
 describe("MemoryContextService", () => {
+  it.each([
+    ["in a code fence", "generated", (json: string) => `\`\`\`json\n${json}\n\`\`\``],
+    ["after a sentence", "generated", (json: string) => `Here is the summary:\n\n${json}`],
+    ["with no JSON", "fallback", () => "I found nothing worth keeping."],
+  ] as const)("asks Claude on the Anthropic API and takes an answer %s as %s", async (_label, status, toAnswer) => {
+    const text = "The notebook is azure.";
+    const api = await startFakeAnthropicApi(
+      toAnswer(
+        JSON.stringify({
+          summary: text,
+          facts: [{ text, citationIds: ["m:notebook"] }],
+          risks: [],
+          openQuestions: [],
+          saferNextSteps: [],
+          citations: [
+            { candidateId: "m:notebook", sourceType: "memory_item", sourceRef: "notebook", snippet: text, score: 1 },
+          ],
+        }),
+      ),
+    );
+    try {
+      const item = {
+        itemId: "notebook",
+        namespace: "notes",
+        title: "Notebook",
+        content: `${text} `.repeat(12),
+        metadata: {},
+        status: "active",
+        pinned: false,
+        workspaceId: "default",
+        createdAt: "2026-05-15T00:00:00.000Z",
+        updatedAt: "2026-05-15T00:00:00.000Z",
+      } as MemoryItemRecord;
+      const service = new MemoryContextService(
+        createStorage({ memoryItems: [item] }) as never,
+        api.llm,
+        createConfig(await createWorkspaceRoot(), {
+          distillerProviderId: "anthropic",
+          distillerTimeoutMs: 10_000,
+        }) as never,
+        vi.fn(),
+      );
+      const pack = await service.compose({
+        scope: "chat",
+        workspaceId: "default",
+        sessionId: "session-1",
+        prompt: "What colour is the notebook?",
+      });
+      expect(pack.quality.status).toBe(status);
+      expect(api.requests).toMatchObject([{ output_config: { effort: "low" } }]);
+    } finally {
+      await api.close();
+    }
+  });
+
   it.each(["edited", "forgotten"])(
     "withholds default-reader memory %s during asynchronous distillation even when indexed recall is off",
     async (disposition) => {

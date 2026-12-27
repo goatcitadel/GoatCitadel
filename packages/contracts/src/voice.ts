@@ -238,6 +238,8 @@ export interface OpenAIRealtimeVoiceStatus {
 export interface OpenAIRealtimeClientSecretRequest {
   surface: OpenAIRealtimeVoiceSurface;
   sessionId?: string;
+  /** Whose Citadel rules apply while the chat has no session yet. A known session's own workspace wins. */
+  workspaceId?: string;
   meetingSessionId?: string;
   model?: string;
   voice?: string;

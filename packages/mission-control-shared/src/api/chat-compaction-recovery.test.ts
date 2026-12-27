@@ -40,11 +40,7 @@ describe("compaction recovery api", () => {
   it("starts the approved action with the same reason, because the approval is bound to it", async () => {
     request.mockResolvedValue({ action: { actionId: "action-1", status: "pending" } });
     await expect(
-      startCompactionRecovery(
-        "session/1",
-        { ...pause, actionKind: "repair" },
-        { approvalId: "approval-1", expiresInSeconds: 42 },
-      ),
+      startCompactionRecovery("session/1", { ...pause, actionKind: "repair" }, "approval-1"),
     ).resolves.toEqual({ actionId: "action-1", status: "pending" });
     const [path, init] = request.mock.calls[0]!;
     expect(path).toBe("/api/v1/chat/sessions/session%2F1/compaction-breaker/actions");
@@ -53,7 +49,8 @@ describe("compaction recovery api", () => {
       actionKind: "repair",
       expectedBreakerRevision: 2,
       reason: "The owner asked to set the damaged shortening record of this conversation aside.",
-      expiresInSeconds: 42,
+      // The longest time there is. The Gateway ends the action with its approval, which this page can't time exactly.
+      expiresInSeconds: 300,
       approvalId: "approval-1",
     });
   });

@@ -32,12 +32,37 @@ describe("chat turn execution profile", () => {
   });
 
   it("keeps requests about the operator's own data off the search-only quick_web path", () => {
-    for (const content of ["Summarize today's unread email", "Do I have any meetings today?"]) {
-      expect(resolveChatNormalizationProfile({ request: { content } })).toBe("live");
+    for (const content of [
+      "Summarize today's unread email",
+      "Do I have any meetings today?",
+      "What does today's note say?",
+      "Add 'call Dana about the salary offer' to today's note",
+      "Search my journal for headaches",
+      "What is in the latest meeting notes?",
+      "Show me the latest note",
+      "Put this in today's diary",
+    ]) {
+      expect(resolveChatNormalizationProfile({ request: { content } }), content).toBe("live");
     }
     expect(resolveChatNormalizationProfile({ request: { content: "What's the weather in Denver today?" } })).toBe(
       "quick_web",
     );
+  });
+
+  it("keeps public questions about Obsidian, vaults and release notes on the quick_web path", () => {
+    for (const content of [
+      "Latest news from Obsidian Entertainment",
+      "What are the latest changes in Obsidian?",
+      "What is the latest version of Obsidian?",
+      "Any news from Obsidian?",
+      "What is the latest CVE in Vault?",
+      "Search the web for how to store secrets in Vault",
+      "How much gold is in the vault at Fort Knox today?",
+      "Who broke into the vault in the latest Louvre news?",
+      "What are the latest Node release notes?",
+    ]) {
+      expect(resolveChatNormalizationProfile({ request: { content } }), content).toBe("quick_web");
+    }
   });
 
   it("respects explicit heavier controls", () => {

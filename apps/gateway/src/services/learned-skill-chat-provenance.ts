@@ -41,6 +41,7 @@ const NO_OUTSIDE_CONTENT_TOOLS: ReadonlySet<string> = new Set([
   "documents.create",
   "presentations.create",
   "project.files.save",
+  "obsidian.append",
   // The tool catalog, which every turn is offered anyway.
   "capabilities.search",
   "capabilities.describe",
@@ -127,8 +128,13 @@ function isOperatorMessage(message: ChatMessageRecord): boolean {
     : false;
 }
 
-function hasAttachedContent(message: ChatMessageRecord): boolean {
+export function hasAttachedContent(message: ChatMessageRecord): boolean {
   return Boolean(message.attachments?.length) || Boolean(message.parts?.some((part) => part.type !== "text"));
+}
+
+/** Whether a turn's own record shows text from outside the conversation, also when no tool run does. */
+export function turnIsOutside(trace: ChatTurnTraceRecord): boolean {
+  return hasOutsideTrace(trace) || searchesByItself(trace);
 }
 
 function hasOutsideTrace(trace: ChatTurnTraceRecord): boolean {
@@ -191,8 +197,11 @@ function isCheckedSource(
   );
 }
 
-function modelMaySearch({ model, routing }: ChatTurnTraceRecord): boolean {
-  if (!model && !routing.effectiveModel) return true;
+function modelMaySearch(trace: ChatTurnTraceRecord): boolean {
+  return (!trace.model && !trace.routing.effectiveModel) || searchesByItself(trace);
+}
+
+function searchesByItself({ model, routing }: ChatTurnTraceRecord): boolean {
   return [
     model,
     routing.effectiveProviderId,
@@ -212,7 +221,8 @@ function hasInstalledSkill(skills: unknown): boolean {
   );
 }
 
-function toolRunIsOutside(run: ChatToolRunRecord): boolean {
+/** Whether a tool's result can hold text from outside the conversation. */
+export function toolRunIsOutside(run: ChatToolRunRecord): boolean {
   return !NO_OUTSIDE_CONTENT_TOOLS.has(run.toolName) || carriesUntrustedLabel(run.result);
 }
 

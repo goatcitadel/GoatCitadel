@@ -24,6 +24,7 @@ export type ChatCommandExecutionInput = {
   >;
   selectedTurnId: string | null;
   executionSurfaceMode: ChatMode;
+  webAccessChoice: boolean | undefined;
   changePlanState: Pick<ReturnType<typeof useChatChangePlanState>, "setChatChangePlanSnapshot">;
   selection: Pick<
     ReturnType<typeof useChatSessionSelection>,
@@ -41,6 +42,7 @@ export function useChatCommandExecution({
   sessionData,
   selectedTurnId,
   executionSurfaceMode,
+  webAccessChoice,
   changePlanState,
   selection,
 }: ChatCommandExecutionInput) {
@@ -94,6 +96,7 @@ export function useChatCommandExecution({
       const result = await parseChatCommand(sessionId, commandText, {
         surface: executionSurfaceMode,
         ...(commandPolicyRunId ? { policyRunId: commandPolicyRunId } : {}),
+        ...(webAccessChoice === undefined ? {} : { fullWebAccess: webAccessChoice }),
       });
       if (!current()) return;
       const { publishChatCommandResult } = await import("./chat-command-result.js");
@@ -124,6 +127,7 @@ export function useChatCommandExecution({
       setMcpServers,
       setMcpTemplates,
       executionSurfaceMode,
+      webAccessChoice,
       isCurrentAccess,
       selectedSessionIntentRef,
       selectedSessionRevisionRef,

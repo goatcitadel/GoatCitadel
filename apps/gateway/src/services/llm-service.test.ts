@@ -397,6 +397,7 @@ describe("LlmService", () => {
         providers: [
           claude("claude-code", "claude-sonnet-5-5"),
           claude("anthropic", "claude-opus-4-8"),
+          { ...claude("mythos", "claude-mythos-5-2"), baseUrl: "https://mythos.example.test/v1" },
           { ...claude("legacy", "claude-2.1"), baseUrl: "https://legacy.example.test/v1" },
         ],
       },
@@ -407,6 +408,7 @@ describe("LlmService", () => {
       service.listProviders().find((entry) => entry.providerId === providerId)?.capabilities;
     expect(capabilities("claude-code")).toMatchObject({ vision: true, reasoning: true });
     expect(capabilities("anthropic")).toMatchObject({ vision: true, reasoning: true });
+    expect(capabilities("mythos")).toMatchObject({ vision: true, reasoning: true });
     expect(capabilities("legacy")).toMatchObject({ vision: false, reasoning: false });
   });
 

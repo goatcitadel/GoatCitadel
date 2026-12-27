@@ -8,6 +8,7 @@ import {
   type ChatWorkspaceSnapshotRequest,
   type ToolInvokeRequest,
 } from "@goatcitadel/contracts";
+import { gitSafety } from "@goatcitadel/orchestration";
 import type { WorkspacePathBridgeSessionBinding } from "./workspace-path-bridge-integration.js";
 import type {
   WorkspacePathBridgeExecutionDecision,
@@ -37,6 +38,24 @@ export interface ChatWorkspaceSnapshotServiceDependencies {
   now?: () => Date;
 }
 
+type RunGit = (args: readonly string[]) => Promise<string>;
+
+/** Reads the project's settings once for all the commands of one capture. */
+async function openProjectGit(cwd: string): Promise<RunGit> {
+  const safety = await gitSafety(["-C", cwd], process.env);
+  return async (args) => {
+    const result = await execFileAsync("git", safety.args(args), {
+      env: safety.env,
+      timeout: 5_000,
+      maxBuffer: MAX_GIT_OUTPUT_BYTES,
+      windowsHide: true,
+      shell: false,
+      encoding: "utf8",
+    });
+    return result.stdout;
+  };
+}
+
 /**
  * Captures one content-free workspace/Git receipt after the existing path
  * bridge verifies the server-owned session/project binding. The bounded cache
@@ -46,24 +65,13 @@ export class ChatWorkspaceSnapshotService {
   private readonly cache = new Map<string, ChatWorkspaceSnapshotRecord>();
   private readonly inFlight = new Map<string, Promise<ChatWorkspaceSnapshotRecord>>();
   private readonly boundTurnIds = new Map<string, string>();
-  private readonly runGit: NonNullable<ChatWorkspaceSnapshotServiceDependencies["runGit"]>;
+  private readonly openGit: (cwd: string) => Promise<RunGit>;
   private readonly now: () => Date;
 
   public constructor(private readonly deps: ChatWorkspaceSnapshotServiceDependencies) {
     this.now = deps.now ?? (() => new Date());
-    this.runGit =
-      deps.runGit ??
-      (async (cwd, args) => {
-        const result = await execFileAsync("git", [...args], {
-          cwd,
-          timeout: 5_000,
-          maxBuffer: MAX_GIT_OUTPUT_BYTES,
-          windowsHide: true,
-          shell: false,
-          encoding: "utf8",
-        });
-        return result.stdout;
-      });
+    const { runGit } = deps;
+    this.openGit = runGit ? async (cwd) => (args) => runGit(cwd, args) : openProjectGit;
   }
 
   public async capture(input: {
@@ -215,17 +223,18 @@ export class ChatWorkspaceSnapshotService {
   }
 
   private async captureGitSummary(cwd: string): Promise<NonNullable<ChatWorkspaceSnapshotRecord["git"]>> {
-    const inside = (await this.runGit(cwd, ["rev-parse", "--is-inside-work-tree"])).trim();
+    const runGit = await this.openGit(cwd);
+    const inside = (await runGit(["rev-parse", "--is-inside-work-tree"])).trim();
     if (inside !== "true") throw new WorkspaceSnapshotGitError("git_not_repository");
-    const headSha = (await this.runGit(cwd, ["rev-parse", "--verify", "HEAD"])).trim().toLowerCase();
+    const headSha = (await runGit(["rev-parse", "--verify", "HEAD"])).trim().toLowerCase();
     if (!/^[a-f0-9]{40,64}$/u.test(headSha)) throw new WorkspaceSnapshotGitError("git_not_repository");
-    const status = await this.runGit(cwd, ["status", "--porcelain=v1", "--untracked-files=all"]);
+    const status = await runGit(["status", "--porcelain=v1", "--untracked-files=all"]);
     const statusLines = status.split(/\r?\n/u).filter((line) => line.length > 0);
     const untrackedChangeCount = statusLines.filter((line) => line.startsWith("??")).length;
     const trackedChangeCount = statusLines.length - untrackedChangeCount;
     let branch: string | undefined;
     try {
-      const candidate = (await this.runGit(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])).trim();
+      const candidate = (await runGit(["symbolic-ref", "--quiet", "--short", "HEAD"])).trim();
       if (candidate && candidate.length <= 256 && !containsControlCharacter(candidate)) branch = candidate;
     } catch {
       // Detached HEAD is valid point-in-time state; omit branch rather than infer one.
@@ -234,7 +243,7 @@ export class ChatWorkspaceSnapshotService {
     let ahead: number | undefined;
     let behind: number | undefined;
     try {
-      const counts = (await this.runGit(cwd, ["rev-list", "--left-right", "--count", "@{upstream}...HEAD"]))
+      const counts = (await runGit(["rev-list", "--left-right", "--count", "@{upstream}...HEAD"]))
         .trim()
         .split(/\s+/u)
         .map(Number);

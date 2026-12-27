@@ -29,7 +29,7 @@ const games = { href: "https://portal.example/games", title: "Free games", snipp
 const asHit = ({ href, ...hit }: typeof lamp) => ({ ...hit, url: href });
 
 type Hit = typeof lamp;
-const engineOf = (url: string) => (url.includes("bing.com") ? "bing" : "duckduckgo");
+const engineOf = (url: string) => (new URL(url).hostname === "www.bing.com" ? "bing" : "duckduckgo");
 const visits: string[] = [];
 
 /** The results page of each built-in engine, as the browser would read it. */
@@ -272,6 +272,57 @@ describe("Firecrawl search with the built-in engines as backup", () => {
     vi.setSystemTime(120_001);
     await search(firecrawl, { sessionId });
     expect(requests.firecrawl()).toBe(5);
+  });
+
+  const pauseFirecrawl = async () => {
+    network([]);
+    pageResults({ duckduckgo: [lamp] });
+    await search(firecrawl, { sessionId });
+    await search(firecrawl, { sessionId });
+    pageResults({});
+  };
+
+  it.each([false, true])(
+    "asks a paused Firecrawl once when the built-in engines find nothing (an empty answer allowed: %s)",
+    async (allowEmptyResults) => {
+      await pauseFirecrawl();
+      const requests = network([asHit(lamp)]);
+
+      const result = await search({ ...firecrawl, allowEmptyResults }, { sessionId });
+      expect(result).toMatchObject({ backend: "firecrawl", fallbackUsed: false, results: [asHit(lamp)] });
+      expect(requests.firecrawl()).toBe(1);
+
+      // Having found something, it is asked first again.
+      visits.length = 0;
+      expect(await search(firecrawl, { sessionId })).toMatchObject({ backend: "firecrawl" });
+      expect(visits).toEqual([]);
+    },
+  );
+
+  it("reports the engines' failure when a paused Firecrawl cannot answer either, and stays cancelled", async () => {
+    await pauseFirecrawl();
+    const down = vi.fn(async (_input: unknown) => new Response("down", { status: 503, statusText: "Unavailable" }));
+    vi.stubGlobal("fetch", down);
+    await expect(search(firecrawl, { sessionId })).rejects.toThrow("browser.search failed: duckduckgo: ");
+    expect(down.mock.calls.filter(([input]) => String(input).endsWith("/v2/search"))).toHaveLength(1);
+
+    const abort = new AbortController();
+    down.mockImplementation(async (input) => {
+      if (String(input).endsWith("/v2/search")) abort.abort(new Error("cancelled search"));
+      return new Response("down", { status: 503 });
+    });
+    await expect(search(firecrawl, { sessionId, signal: abort.signal })).rejects.toThrow("cancelled search");
+  });
+
+  it("does not blame Firecrawl when the built-in engines find nothing on topic either", async () => {
+    const requests = network([]);
+    pageResults({ duckduckgo: [news], bing: [games] });
+
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      const result = await search(firecrawl, { sessionId });
+      expect(result).toMatchObject({ backend: "native", results: [asHit(news)], message: NOTE });
+      expect(requests.firecrawl()).toBe(attempt);
+    }
   });
 
   it.each([false, true])(

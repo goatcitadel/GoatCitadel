@@ -263,6 +263,25 @@ describe("LlmService output-cap recovery", () => {
     });
   });
 
+  it("records a small cap on Claude together with the room added for its default thinking", async () => {
+    const { service, storage } = createHarness("anthropic-messages", "claude-sonnet-5-5", "anthropic");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ id: "msg-1", model: "claude-sonnet-5-5", content: [{ type: "text", text: "{}" }] }),
+      ),
+    );
+
+    await service.chatCompletions(
+      { messages: [{ role: "user", content: "answer" }], max_tokens: 350 },
+      attribution("anthropic-default-thinking"),
+    );
+
+    expect(storage.modelUsageEvents.list({ turnId: "turn-anthropic-default-thinking" }).items).toMatchObject([
+      { requestedOutputTokenCap: 8_542, effectiveOutputTokenCap: 8_542, outputCapDisposition: "initial" },
+    ]);
+  });
+
   it("fails closed after one retry and does not loop or route the error into compaction", async () => {
     const { service, storage } = createHarness("openai-responses", "gpt-5-test", "openai");
     const payloads: Array<Record<string, unknown>> = [];

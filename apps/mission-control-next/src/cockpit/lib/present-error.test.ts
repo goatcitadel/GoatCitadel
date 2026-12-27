@@ -38,6 +38,14 @@ describe("presentErrorText (WK-N03, IN-L02)", () => {
       expect(presentErrorText(plain).summary).toBe(plain);
   });
 
+  it("drops the label in front of what a tool said went wrong", () => {
+    const raw = "execution error: There is no note “Garden” in this vault. Search for it first.";
+    expect(presentErrorText(raw)).toEqual({
+      summary: "There is no note “Garden” in this vault. Search for it first.",
+      detail: raw,
+    });
+  });
+
   it("never rewords a recorded error into a run-state message just because it mentions approval or input", () => {
     // The chat copy maps any "approval" text to "waiting for approval", which is wrong for a recorded failure.
     expect(presentErrorText("The approval effect failed: target file is locked.").summary).toBe(

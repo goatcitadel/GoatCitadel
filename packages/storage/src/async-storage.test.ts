@@ -43,6 +43,18 @@ test("SQLite async storage exposes awaited repository and root Storage methods",
   }
 });
 
+test("SQLite async storage arrives when an async function answers with it", async () => {
+  const storage = createStorage();
+  try {
+    // `await` waits on whatever has a `then`, and these objects answer for every name.
+    for (const part of [storage, storage.gatewaySql, storage.sessionMutationAdmissions]) {
+      assert.ok((await (async () => part)()) === part);
+    }
+  } finally {
+    await storage.close();
+  }
+});
+
 test("SQLite async storage serializes unrelated work behind an owned async transaction", async () => {
   const storage = createStorage();
   let releaseTransaction!: () => void;

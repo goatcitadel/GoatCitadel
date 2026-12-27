@@ -1,5 +1,5 @@
 import { useCallback, useEffect } from "react";
-import { type ChatErrorSource } from "../chat-error-copy";
+import type { ChatErrorSource } from "../chat-error-copy";
 import { useChatErrorState } from "./useChatErrorState";
 import { useChatSessionSelection } from "./useChatSessionSelection";
 

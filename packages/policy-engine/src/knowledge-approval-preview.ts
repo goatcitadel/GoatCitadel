@@ -54,6 +54,7 @@ function lookupApprovalPreview(toolName: string, args: Record<string, unknown>):
   if (toolName === "gmail.read" || toolName === "calendar.list") {
     return googleWorkspaceLookupPreview(toolName, args);
   }
+  if (toolName === "obsidian.search" || toolName === "obsidian.read") return obsidianLookupPreview(toolName, args);
   if (toolName === "session.history") {
     const messageId = trimmedText(args.messageId);
     const sequence = clampInt(args.sequence, 0, 0, Number.MAX_SAFE_INTEGER);
@@ -98,6 +99,26 @@ function lookupApprovalPreview(toolName: string, args: Record<string, unknown>):
     summary: query
       ? "Return matching excerpts to the assistant."
       : "Return recent saved memory excerpts to the assistant.",
+  };
+}
+
+function obsidianLookupPreview(
+  toolName: "obsidian.search" | "obsidian.read",
+  args: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const search = toolName === "obsidian.search";
+  const wanted = trimmedText(search ? args.query : args.note);
+  if (!wanted) return undefined;
+  const shown = redactSecretText(wanted, { env: process.env }).value;
+  return {
+    reviewKind: "knowledge.operation",
+    toolName,
+    ...(search
+      ? { target: "Your Obsidian vault", query: shown }
+      : { target: `The note “${shown.replace(/\.md$/iu, "")}” in your Obsidian vault` }),
+    summary: search
+      ? "Return the matching notes to the assistant, each with a short excerpt."
+      : "Return this note's text to the assistant.",
   };
 }
 

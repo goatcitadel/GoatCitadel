@@ -9,7 +9,7 @@ import {
   type ErrandTargetInfo,
 } from "@goatcitadel/policy-engine";
 import { createErrandCaptureTracker } from "./errand-capture-tracker.js";
-import { hasSavedOffer, listingCostAnswer, needsListingCosts } from "./errand-costs.js";
+import { hasSavedOffer, limitsIn, listingCostAnswer, needsListingCosts } from "./errand-costs.js";
 import { classifyErrandAction, type ErrandRiskCategory } from "./errand-action-classifier.js";
 import { bindDesktopErrand, type DesktopErrandLoopDeps } from "./errand-desktop-action.js";
 import {
@@ -405,25 +405,29 @@ export async function runErrandLoop(
       // The matching image is still the newest one in history, so the screenshot window retains it.
       return png ? imageContent(observation, png) : [{ type: "input_text", text: `${observation} (unchanged)` }];
     }
-    for (let attempt = 0; ; attempt += 1) {
+    let png: Buffer | undefined;
+    let isSteady = false;
+    for (let attempt = 0; attempt < 2 && !isSteady; attempt += 1) {
       try {
         if (!browser) throw new TypeError("A browser surface is required.");
         const before = web?.observationRevision?.();
-        const png = await withBudget(() => browserCapture.run(() => browser.captureForModel()));
+        png = await withBudget(() => browserCapture.run(() => browser.captureForModel()));
         revision = web?.observationRevision?.();
-        if (web?.verifyPage && before !== revision && attempt === 0) continue;
-        stalls?.see(png);
-        observationUrl = web?.verifyPage && before === revision ? browser.currentUrl() : "";
-        if (progress) onProgress({ ...progress, modelScreenshotPng: png });
-        return imageContent(text, png);
+        isSteady = !web?.verifyPage || before === revision;
       } catch (error) {
         if (signal.aborted || error instanceof StopErrand) throw error;
-        if (!(error instanceof ErrandOverlayError) || attempt >= 1) {
-          browserAction = "capture_failed";
-          throw new StopErrand("failed", CAPTURE_FAILED_MESSAGE);
-        }
+        if (!(error instanceof ErrandOverlayError)) break;
       }
     }
+    if (!png) {
+      browserAction = "capture_failed";
+      throw new StopErrand("failed", CAPTURE_FAILED_MESSAGE);
+    }
+    stalls?.see(png);
+    // An image that the page moved during is good enough to go on with, but it supports no finding.
+    observationUrl = web?.verifyPage && isSteady ? (browser?.currentUrl() ?? "") : "";
+    if (progress) onProgress({ ...progress, modelScreenshotPng: png });
+    return imageContent(text, png);
   };
 
   /** `closing` is what the model says when the errand ends without its own answer. */
@@ -453,7 +457,7 @@ export async function runErrandLoop(
     const listed = hasSavedOffer(saved) || (listingCosts && reported);
     const evidence = partial && "Page findings\n" + research?.notebook.summary({ costs: !listed });
     const details = [summary, closing, evidence].filter(Boolean).join("\n\n");
-    const checked = listed ? listingCostAnswer(details, saved, input.goal) : details;
+    const checked = listed ? listingCostAnswer(details, saved, limitsIn(input.goal)) : details;
     return {
       ...(research ? { research: { ...research.snapshot(), partial, saveFailed } } : {}),
       status,

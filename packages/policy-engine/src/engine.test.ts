@@ -942,6 +942,59 @@ describe("ToolPolicyEngine grants", () => {
     expect(privateEvaluation.allowed).toBe(false);
     expect(privateEvaluation.reasonCodes).toContain("structural_safety_block");
   });
+
+  it("refuses a browser errand for a message with limited web access, also when its approval arrives later", async () => {
+    const request = {
+      toolName: "browser.errand",
+      args: { goal: "Compare the prices of two desk lamps", scope: "read_only" },
+      agentId: "agent",
+      sessionId: "session",
+      policyContext: { fullWebAccess: false },
+    };
+    const refusal = {
+      outcome: "blocked",
+      policyReason:
+        "blocked: A browser errand can open any website, and this message has limited web access. Send it again with full web access to run the errand.",
+    };
+    const storage = createStorageStub();
+    vi.mocked(storage.pendingApprovalActions.find).mockResolvedValue(
+      createPendingApprovalAction({
+        approvalId: "apr-limited-errand",
+        expiresAt: new Date(Date.now() + 60_000).toISOString(),
+        request,
+      }),
+    );
+    const runBrowserErrand = vi.fn(async () => ({ outcome: "done" }));
+    const engine = new ToolPolicyEngine(
+      { ...policyConfig, tools: { ...policyConfig.tools, approvalMode: "bypass" } },
+      storage,
+      undefined,
+      { runBrowserErrand },
+    );
+
+    expect(await engine.evaluateAccess(request)).toMatchObject({
+      allowed: false,
+      reasonCodes: ["structural_safety_block"],
+    });
+    expect(await engine.invoke(request)).toMatchObject(refusal);
+    expect(await engine.executeApprovedAction("apr-limited-errand")).toMatchObject(refusal);
+    expect(runBrowserErrand).not.toHaveBeenCalled();
+  });
+
+  it.each([{ fullWebAccess: true }, {}, undefined])(
+    "leaves a browser errand to the other checks when its message is not limited: %j",
+    async (policyContext) => {
+      const evaluation = await new ToolPolicyEngine(policyConfig, createStorageStub()).evaluateAccess({
+        toolName: "browser.errand",
+        args: { goal: "Compare the prices of two desk lamps" },
+        agentId: "agent",
+        sessionId: "session",
+        policyContext,
+      });
+
+      expect(evaluation.allowed).toBe(true);
+    },
+  );
 });
 
 describe("ToolPolicyEngine citadel scope", () => {

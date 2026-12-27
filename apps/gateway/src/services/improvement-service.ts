@@ -129,6 +129,7 @@ import {
   truncateForModelJudge,
 } from "./improvement-common.js";
 import { runBoundedUtilityModelCall } from "./utility-model-call.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import {
   buildDecisionReplayItemSummary,
@@ -6372,7 +6373,7 @@ export class ImprovementService {
                 { role: "system", content: "Grade strictly. JSON only." },
                 { role: "user", content: prompt },
               ],
-              temperature: 0,
+              ...preferredTemperature(0),
               max_tokens: 220,
               signal: boundedSignal,
             },

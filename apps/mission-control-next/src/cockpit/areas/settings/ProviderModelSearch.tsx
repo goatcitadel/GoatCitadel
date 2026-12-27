@@ -66,7 +66,8 @@ export function ProviderModelSearch({
             <p className="text-xs text-fg-muted">Refresh OpenAI Codex models before using it for Chat.</p>
           ) : codexBlocked ? (
             <p className="text-xs text-fg-muted">
-              OpenAI Codex is not available for Chat yet. Connect ChatGPT, then refresh its models.
+              {codex.oauthStatus?.problem?.message ??
+                "OpenAI Codex is not available for Chat yet. Connect ChatGPT, then refresh its models."}
             </p>
           ) : null}
         </div>

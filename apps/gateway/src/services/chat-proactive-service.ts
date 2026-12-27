@@ -13,6 +13,7 @@ import {
   type SessionAutonomyPrefsRecord,
 } from "@goatcitadel/storage";
 import type {
+  AgentCommitmentRecord,
   ChatCompletionRequest,
   ChatCompletionResponse,
   ChatProactiveMode,
@@ -49,6 +50,7 @@ import {
   planDeNovoActions,
 } from "./chat-proactive-denovo-planner.js";
 import { runIdempotentExternalSideEffect } from "./external-side-effect-runner-service.js";
+import { readCheckInWebAccess } from "./scheduled-chat-authority.js";
 import { readToolDomainExecutionFailure } from "./tool-domain-result-truth.js";
 import type { ToolInvocationRuntimeOptions } from "./tool-invocation-coordinator-service.js";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
@@ -159,7 +161,7 @@ export interface ChatProactiveServiceCallbacks {
   listChatMessages(
     sessionId: string,
     limit: number,
-  ): Promise<Array<{ role: string; content: string; actorId?: string }>>;
+  ): Promise<Array<{ messageId: string; role: string; content: string; actorId?: string }>>;
 
   invokeTool(request: ToolInvokeRequest, options?: ToolInvocationRuntimeOptions): Promise<ToolInvokeResult>;
 
@@ -216,6 +218,7 @@ export interface ChatProactiveServiceContext {
     | "chatMessages"
     | "chatSessionMeta"
     | "chatSessionPrefs"
+    | "chatTurnTraces"
     | "db"
     | "durableRunEvents"
     | "durableRuns"
@@ -735,11 +738,15 @@ export class ChatProactiveService {
       });
     }
 
-    if (/\b(weather|price|latest|news|current|today|time)\b/i.test(text)) {
+    const asksTime = /\btime\b/i.test(text);
+    if (
+      /\b(weather|price|latest|news|current|today|time)\b/i.test(text) &&
+      (asksTime || !(await this.hasLimitedWebAccess(sessionId, latestUser.messageId)))
+    ) {
       actions.push({
         kind: "tool",
-        toolName: /\btime\b/i.test(text) ? "time.now" : "browser.search",
-        args: /\btime\b/i.test(text) ? {} : { query: text, maxResults: 5 },
+        toolName: asksTime ? "time.now" : "browser.search",
+        args: asksTime ? {} : { query: text, maxResults: 5 },
       });
     }
 
@@ -755,6 +762,12 @@ export class ChatProactiveService {
       reasoningSummary: "Generated actions from latest user intent and route hints.",
       actions,
     };
+  }
+
+  /** A planned search repeats the person's message on any website, which a message with limited web access may not. */
+  private async hasLimitedWebAccess(sessionId: string, userMessageId: string): Promise<boolean> {
+    const turn = await this.ctx.storage.chatTurnTraces.findByUserMessageId(sessionId, userMessageId);
+    return turn?.fullWebAccess === false;
   }
 
   /**
@@ -851,10 +864,16 @@ export class ChatProactiveService {
     sessionId: string,
     messages: Array<{ role: string; content: string }>,
   ): Promise<DeNovoPlanContext> {
-    const commitments = (
-      await this.ctx.storage.agentCommitments.listBySession(sessionId, PROACTIVE_DE_NOVO_COMMITMENT_LIMIT)
-    ).filter((commitment) => commitment.status === "pending");
-    const openTask = await this.findReusableTask(sessionId);
+    const { storage } = this.ctx;
+    const recent = await storage.agentCommitments.listBySession(sessionId, PROACTIVE_DE_NOVO_COMMITMENT_LIMIT);
+    // The planner may look things up on any website, so it gets nothing that began with a limited message.
+    const commitments: AgentCommitmentRecord[] = [];
+    for (const commitment of recent.filter(({ status }) => status === "pending")) {
+      const { fullWebAccess } = await readCheckInWebAccess(storage, commitment);
+      if (fullWebAccess !== false) commitments.push(commitment);
+    }
+    const reusableTask = await this.findReusableTask(sessionId);
+    const openTask = reusableTask?.proactiveContext?.fullWebAccess === false ? undefined : reusableTask;
     const recentAssistantText = [...messages]
       .reverse()
       .filter((message) => message.role === "assistant")
@@ -1512,6 +1531,7 @@ export class ChatProactiveService {
       .slice()
       .reverse()
       .find((message) => message.role === "user");
+    const isLimited = latestUser && (await this.hasLimitedWebAccess(input.sessionId, latestUser.messageId));
     const titleSeed = latestUser?.content?.trim() || input.reasoningSummary || "Continue proactive work";
     const title = titleSeed.length > 96 ? `${titleSeed.slice(0, 93).trimEnd()}...` : titleSeed;
     const created = await this.ctx.storage.tasks.create({
@@ -1525,6 +1545,7 @@ export class ChatProactiveService {
         sessionId: input.sessionId,
         originSurface: input.originSurface,
         proactiveRunId: input.runId,
+        ...(isLimited ? { fullWebAccess: false } : {}),
       },
     });
     await this.publishRealtimeSafely(
@@ -2585,12 +2606,9 @@ export class ChatProactiveService {
       retrievalMode: input.retrievalMode,
       reflectionMode: input.reflectionMode,
     };
-    const next = this.ctx.storage.sessionAutonomyPrefs.patchWithRevision
-      ? await this.ctx.storage.sessionAutonomyPrefs.patchWithRevision(
-          sessionId,
-          patch,
-          input.expectedRevision ?? current.revision,
-        )
+    const autonomyPrefs = this.ctx.storage.sessionAutonomyPrefs;
+    const next = autonomyPrefs.patchWithRevision
+      ? await autonomyPrefs.patchWithRevision(sessionId, patch, input.expectedRevision ?? current.revision)
       : await this.patchSessionAutonomyPrefs(sessionId, patch);
     const policy = this.toProactivePolicy(sessionId, next);
     await this.publishRealtimeSafely("system", "chat", {

@@ -161,6 +161,7 @@ async function createRunningTraceForActiveStreamCancellation(
     thinkingLevel: request.thinkingLevel ?? request.prefsOverride?.thinkingLevel ?? prefs?.thinkingLevel ?? "standard",
     speedMode: request.speedMode ?? request.prefsOverride?.speedMode ?? prefs?.speedMode,
     subagentPolicy: request.subagentPolicy ?? request.prefsOverride?.subagentPolicy ?? prefs?.subagentPolicy,
+    fullWebAccess: request.fullWebAccess,
     effectiveToolAutonomy: request.prefsOverride?.toolAutonomy ?? prefs?.toolAutonomy,
     startedAt: activeStream.startedAt,
     routing: {

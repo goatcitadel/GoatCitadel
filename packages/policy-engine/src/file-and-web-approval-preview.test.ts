@@ -33,6 +33,45 @@ describe("file and web approval preview", () => {
     expect(preview("fs.move", { from: "a.txt", to: "b.txt" })).toMatchObject({ fromPath: "a.txt", path: "b.txt" });
   });
 
+  it("records the note, the text to add, and whether the note is new", () => {
+    const args = { note: "Projects/Garden.md", text: "Plant tulips\nsecret-value" };
+    expect(preview("obsidian.append", args)).toEqual({
+      reviewKind: "content.operation",
+      path: "Projects/Garden.md",
+      textToAdd: "Plant tulips\n[redacted]",
+      summary: "Add this text to the end of the note “Projects/Garden” in your Obsidian vault.",
+    });
+    expect(preview("obsidian.append", { ...args, createsNote: true })?.summary).toBe(
+      "Make the note “Projects/Garden” in your Obsidian vault with this text.",
+    );
+    expect(preview("obsidian.append", { note: "Projects/Garden.md" })).toBeUndefined();
+  });
+
+  it("shows the whole text for a note however long it is, because one click approves it", () => {
+    const text = `${"Plant the tulips. ".repeat(5_000)}The end`;
+    const shown = preview("obsidian.append", { note: "Garden.md", text });
+    expect(shown?.textToAdd).toBe(text);
+    expect(shown).not.toHaveProperty("contentOmitted");
+    expect(shown?.summary).toBe("Add this text to the end of the note “Garden” in your Obsidian vault.");
+  });
+
+  it("shows characters in a note's text or name that nobody could see", () => {
+    const hidden = "\u{e0049}\u{e0067}";
+    expect(preview("obsidian.append", { note: "Garden.md", text: `Plant the tulips.${hidden}\u202eon` })).toMatchObject(
+      {
+        textToAdd: "Plant the tulips.[U+E0049][U+E0067][U+202E]on",
+        summary:
+          "Add this text to the end of the note “Garden” in your Obsidian vault. Characters that can't be seen are shown by their codes, such as [U+200B].",
+      },
+    );
+    expect(preview("obsidian.append", { note: "Gar\u200bden.md", text: "Peas", createsNote: true })).toMatchObject({
+      path: "Gar[U+200B]den.md",
+      textToAdd: "Peas",
+      summary:
+        "Make the note “Gar[U+200B]den” in your Obsidian vault with this text. Characters that can't be seen are shown by their codes, such as [U+200B].",
+    });
+  });
+
   it("records the body of a web post", () => {
     expect(preview("http.post", { url: "https://example.com/x", body: { key: "secret-value" } })).toMatchObject({
       target: "https://example.com/x",

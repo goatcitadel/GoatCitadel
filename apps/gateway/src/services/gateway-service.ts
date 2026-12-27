@@ -533,7 +533,7 @@ import { assertRuntimeConfigurationApprovalBinding } from "./runtime-configurati
 import { ApprovalRemoteTokenSecretService } from "./approval-remote-token-secret.js";
 import { GatewayTurnRuntime } from "./chat-turn-runtime.js";
 import { ResearchService } from "./research-service.js";
-import { ObsidianVaultService } from "./obsidian-vault-service.js";
+import { ObsidianTools } from "./obsidian-tools.js";
 import { SkillImportService, type SkillImportRedirectResult } from "./skill-import-service.js";
 import { wireFactSaver, type LearnedFactService } from "./learned-fact-service.js";
 import { LearnedSkillAutoActivationService } from "./learned-skill-auto-activation-service.js";
@@ -1132,7 +1132,7 @@ export class GatewayService {
     isDurableEnabled: async () => await this.isFeatureEnabled("durableChatFanoutV1Enabled"),
   });
   private readonly researchService: ResearchService;
-  private readonly obsidianVaultService: ObsidianVaultService;
+  private readonly obsidianTools: ObsidianTools;
   private readonly skillImportService: SkillImportService;
   private readonly skillMutationService: SkillMutationService;
   public readonly personalityCatalogService: PersonalityCatalogService;
@@ -1503,6 +1503,10 @@ export class GatewayService {
           context: { auditEvent: event, targetId, errorName: error instanceof Error ? error.name : "unknown" },
         }),
     });
+    this.obsidianTools = new ObsidianTools(this.storage, {
+      scopes: () => this.capabilityScopeResolver,
+      isAllowed: async (request) => (await this.policyEngine.inspectAccess(request)).allowed,
+    });
     this.googleWorkspaceOAuth = new GoogleWorkspaceOAuthService({ secretStore, storage: this.storage });
     const googleWorkspaceReview = new GoogleWorkspaceReviewService({
       storage: this.storage,
@@ -1589,11 +1593,12 @@ export class GatewayService {
         if (!(await this.isFeatureEnabled("chatTimersV1Enabled"))) throw new Error("Chat timers are turned off.");
         return this.chatTimerService.preview(request);
       },
-      readToolArtifact: (request) => chatToolArtifactService.readChatToolArtifactForTool(this, request),
+      readToolArtifact: (request) => chatToolArtifactService.readChatToolArtifactForTool(this, request, this.storage),
       showCanvasWidget: async (request) => ({ ...(await this.getCanvasWidgets().show(request)) }),
       generateChatVideo: (request) => this.runChatVideoTool(request),
       generateChatImage: (request, beforeExternalSideEffect) =>
         this.generateChatImage(request, beforeExternalSideEffect),
+      runObsidianTool: (request, beforeExternalSideEffect) => this.obsidianTools.run(request, beforeExternalSideEffect),
       searchCapabilities: (request) => this.capabilityKnowledge.discovery.discover(request),
       describeCapability: (request) => this.capabilityKnowledge.discovery.describe(request),
       explainCapabilities: async (request) => ({ ...(await this.capabilityKnowledge.explanation.explain(request)) }),
@@ -2131,6 +2136,7 @@ export class GatewayService {
       durableChatFanoutV1Enabled: async () => await this.isFeatureEnabled("durableChatFanoutV1Enabled"),
       isDurableFanoutAvailable: async (input) => await this.isDurableFanoutAvailable(input),
       toolExposureFlagEnabled: async (flag) => await this.isFeatureEnabled(flag),
+      listUsableNoteTools: (workspaceId) => this.obsidianTools.listUsable(workspaceId),
     });
     this.researchService = new ResearchService({
       storage: this.storage,
@@ -2139,7 +2145,6 @@ export class GatewayService {
       resolveToolPolicyContext: async (input) => await this.resolveToolPolicyContext(input),
       inspectToolAccess: async (request) => await this.inspectToolAccess(request),
     });
-    this.obsidianVaultService = new ObsidianVaultService(this.storage.systemSettings);
     this.skillImportService = new SkillImportService(config.rootDir, this.storage.systemSettings);
     this.skillHubReviewService = new SkillHubReviewService({
       storage: this.storage,
@@ -2922,6 +2927,7 @@ export class GatewayService {
       profiles: this.storage.chatTurnCapabilityProfiles,
       lifecycle: this.storage.skillLifecycle,
       recordSkillUsage: (skillIds) => this.skillStateService.recordSkillUsage(skillIds),
+      explainNoteToolBlock: (toolName, workspaceId) => this.obsidianTools.explainBlock(toolName, workspaceId),
     });
     this.toolInvocationCoordinator = new ToolInvocationCoordinatorService({
       assertChatToolDispatchAllowed: (request) => this.chatTurnControl.assertToolDispatchAllowed(request),
@@ -2982,7 +2988,7 @@ export class GatewayService {
           ),
         );
         await this.delegatedWorkResultService.assertToolRequestWithinApprovedScope(normalizedRequest);
-        return normalizedRequest;
+        return await this.obsidianTools.prepare(normalizedRequest);
       },
       isValidToolName: (name) => isValidToolName(name),
       evaluateToolDeploymentGuard: (request) =>
@@ -3692,7 +3698,7 @@ export class GatewayService {
       improvementService: this.improvementService,
       autonomyControlService: this.autonomyControlService,
       mediaVoiceService: this.mediaVoiceService,
-      obsidianVaultService: this.obsidianVaultService,
+      obsidianTools: this.obsidianTools,
       onboardingStateHost: this.buildOnboardingStateHost(),
       promptPackService: this.promptPackService,
       realtimeEventService: this.realtimeEventService,
@@ -4505,6 +4511,7 @@ export class GatewayService {
         count: legacyStamp.stampedConnectionIds.length,
       });
     }
+    await this.obsidianTools.vault.carryOverApiSettings();
     await Promise.all([this.discordRuntimeService.sync(), this.cronConfigGenerationOwner.reconcileStartupGeneration()]);
     await Promise.all([
       this.improvementService.ensureWeeklyImprovementCronJob(),
@@ -7110,40 +7117,12 @@ export class GatewayService {
 
   public async runChatResearch(
     sessionId: string,
-    input: {
-      query: string;
-      mode: "quick" | "deep";
-      providerId?: string;
-      model?: string;
-      policyRunId?: string;
-      policyTaskId?: string;
-      operatorId?: string;
-      authActorId?: string;
-      authActorSource?: ToolPolicyActorContext["authActorSource"];
-      permissionProfileId?: string;
-      localOperatorOverrideId?: string;
-      surface?: PermissionSurface;
-    },
+    input: Omit<Parameters<ResearchService["run"]>[0], "sessionId" | "workspaceId">,
   ): Promise<ResearchSummaryRecord> {
     await this.getSession(sessionId);
     await this.ensureChatSessionRuntimeGrants(sessionId);
     const workspaceId = (await this.storage.chatSessionMeta.get(sessionId))?.workspaceId ?? DEFAULT_WORKSPACE_ID;
-    return this.researchService.run({
-      sessionId,
-      query: input.query,
-      mode: input.mode,
-      providerId: input.providerId,
-      model: input.model,
-      workspaceId,
-      policyRunId: input.policyRunId,
-      policyTaskId: input.policyTaskId,
-      operatorId: input.operatorId,
-      authActorId: input.authActorId,
-      authActorSource: input.authActorSource,
-      permissionProfileId: input.permissionProfileId,
-      localOperatorOverrideId: input.localOperatorOverrideId,
-      surface: input.surface,
-    });
+    return this.researchService.run({ ...input, sessionId, workspaceId });
   }
 
   public async runChatDelegation(
@@ -9848,7 +9827,9 @@ export class GatewayService {
     return {
       ...input,
       workspaceId,
-      policyContext: resolved,
+      // The policy engine reads a missing choice as full web access, so a message's limit has to survive this lookup.
+      policyContext:
+        existing?.fullWebAccess === undefined ? resolved : { ...resolved, fullWebAccess: existing.fullWebAccess },
     };
   }
 
@@ -10636,13 +10617,14 @@ export class GatewayService {
         }
       }
       const safeWriteDir = path.resolve(this.config.rootDir, this.config.assistant.workspaceDir, "goatcitadel_out");
-      if (!scope) return { toolNames, skills };
+      const toolset = { toolNames: await this.obsidianTools.keepUsable(toolNames, scope?.workspaceId), skills };
+      if (!scope) return toolset;
       const inspectCatalog = this.policyEngine.createPromptCatalogInspector();
       const inspect = (request: ToolAccessEvaluateRequest) => this.inspectScopedToolAccess(request, {}, inspectCatalog);
       const find = async (id: string) => await this.storage.workspaces?.find(id);
       const probe = withBasePromptPolicyScope(scope, inspect, (input) => this.resolveToolPolicyContext(input), find);
       return await withSharedSessionPathScopeReads(this.storage, () =>
-        filterBasePromptToolsetByPolicy({ toolNames, skills }, scope, probe, safeWriteDir),
+        filterBasePromptToolsetByPolicy(toolset, scope, probe, safeWriteDir),
       );
     } catch (error) {
       log.warn("resolveBasePromptCapabilityCatalog failed", {

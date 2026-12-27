@@ -15,6 +15,7 @@ export interface ChatGoalCommandPolicyContext {
   permissionProfileId?: string;
   localOperatorOverrideId?: string;
   surface?: ToolPolicyActorContext["surface"];
+  fullWebAccess?: boolean;
 }
 
 export interface ChatGoalCommandDependencies {
@@ -43,6 +44,7 @@ export interface ChatGoalCommandDependencies {
       permissionProfileId?: string;
       localOperatorOverrideId?: string;
       surface?: ToolPolicyActorContext["surface"];
+      fullWebAccess?: boolean;
       steps?: Array<{
         stepId: string;
         index: number;
@@ -304,6 +306,7 @@ async function runGoalLoop(
             permissionProfileId: runtimeOptions.policyContext?.permissionProfileId,
             localOperatorOverrideId: runtimeOptions.policyContext?.localOperatorOverrideId,
             surface: runtimeOptions.policyContext?.surface,
+            fullWebAccess: runtimeOptions.policyContext?.fullWebAccess,
             steps: [
               {
                 stepId: `goal-${iteration}-implement`,

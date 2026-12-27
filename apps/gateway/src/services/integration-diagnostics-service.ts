@@ -1,6 +1,7 @@
 import { runDiscordConnectionLiveChecks } from "./discord-connection-diagnostics.js";
 import { buildTokenAndTargetChecks, runGitHubLiveChecks } from "./github-integration-action.js";
 import { runNotionLiveChecks } from "./notion-integration-action.js";
+import { OBSIDIAN_CATALOG_ID, runObsidianLiveChecks } from "./obsidian-connection.js";
 import { runConfiguredMatrixChecks } from "./matrix-live-probes.js";
 import { runConfiguredNextcloudTalkChecks } from "./nextcloud-talk-live-probes.js";
 import { appendQqbotStructuralChecks, runConfiguredQqbotChecks } from "./qqbot-live-probes.js";
@@ -650,6 +651,9 @@ export async function runIntegrationConnectionLiveChecks(
   }
   if (connection.catalogId === "productivity.github") {
     return { checks: await runGitHubLiveChecks(deps, connection) };
+  }
+  if (connection.catalogId === OBSIDIAN_CATALOG_ID) {
+    return { checks: await runObsidianLiveChecks(connection) };
   }
   if (connection.catalogId === GOOGLE_WORKSPACE_CATALOG_ID) {
     const readGoogleSignIn = deps.getGoogleWorkspaceOAuthStatus;

@@ -1825,6 +1825,43 @@ describe("useChatDelegationPolicyActions", () => {
     expect(latestHarness?.result.activeDelegationRun?.status).toBe("failed");
   });
 
+  it.each([
+    ["the person limited it", { draft: "Compare two laptops", fullWebAccess: false }, false],
+    ["the person allowed all of it", { draft: "", fullWebAccess: true }, true],
+    ["nobody chose, and they repeat a limited message", { draft: "" }, false],
+    ["nobody chose, and their text is new", { draft: "Compare two laptops" }, undefined],
+  ])("starts helpers and research with the right web access when %s", async (_when, box, expected) => {
+    runChatDelegationMock.mockResolvedValue({
+      runId: "run-access",
+      taskId: "task-access",
+      executionPlanId: "plan-access",
+      steps: [],
+      stitchedOutput: "Done.",
+    });
+    const thread = makeThread();
+    const [limited] = thread.turns;
+    limited!.trace.fullWebAccess = false;
+    await act(async () => {
+      create(<Harness {...box} thread={thread} prefs={makePrefs({ subagentPolicy: "off" })} />);
+      await flushEffects();
+    });
+    await act(async () => {
+      latestHarness?.result.setDelegationSuggestion({
+        objective: box.draft || limited!.userMessage.content,
+        mode: "sequential",
+        roles: ["Architect"],
+        rationale: "One review is enough.",
+      } as any);
+      await flushEffects();
+    });
+    await act(async () => latestHarness?.result.handleAcceptDelegation());
+    await act(async () => latestHarness?.result.handleRunCodeDelegation("review"));
+    await act(async () => latestHarness?.result.handleRunQuickResearch());
+    const requests = [...runChatDelegationMock.mock.calls, ...runChatResearchMock.mock.calls].map((call) => call[1]);
+    expect(requests).toHaveLength(3);
+    expect(requests.map((request) => request.fullWebAccess)).toEqual([expected, expected, expected]);
+  });
+
   it("surfaces stream failures and missing final delegation payloads", async () => {
     streamChatDelegationMock.mockImplementationOnce(async (_sessionId, _request, onChunk) => {
       onChunk({ type: "status", runId: "run-failing", taskId: "task-failing", message: "Opening stream" });

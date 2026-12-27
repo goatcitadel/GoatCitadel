@@ -8,6 +8,7 @@ import type {
   TaskRecord,
 } from "@goatcitadel/contracts";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
+import { preferredTemperature } from "./llm-preferred-temperature.js";
 import { runBoundedUtilityModelCall } from "./utility-model-call.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 
@@ -132,7 +133,7 @@ export async function planDeNovoActions(
     signal: deps.signal,
   };
   if (apiStyle !== "openai-codex-responses") {
-    request.temperature = 0.1;
+    Object.assign(request, preferredTemperature(0.1));
     request.response_format = { type: "json_object" };
   }
 

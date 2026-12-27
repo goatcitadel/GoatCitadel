@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
 import { GatewayService } from "../gateway-service.js";
+import { codexSignInProblem } from "../openai-codex-sign-in-problem.js";
 import type { ToolInvokeRequest } from "@goatcitadel/contracts";
 
 it("stops disconnected Browser Errands before handing a request to the approval coordinator", async () => {
@@ -16,16 +17,20 @@ it("stops disconnected Browser Errands before handing a request to the approval 
     code: "STATE_CONFLICT",
     message: expect.stringContaining("Connect ChatGPT (Codex)"),
   });
-  status.mockReturnValue({ available: false, connected: false });
-  await expect(gateway.invokeTool(request)).rejects.toMatchObject({
-    httpStatus: 503,
-    message: expect.stringContaining("could not read the ChatGPT sign-in"),
-  });
+  for (const [kind, httpStatus] of [
+    ["unreadable", 503],
+    ["no_keychain", 409],
+    ["unusable", 409],
+  ] as const) {
+    const problem = codexSignInProblem(kind);
+    status.mockReturnValue({ available: kind !== "no_keychain", connected: false, problem });
+    await expect(gateway.invokeTool(request)).rejects.toMatchObject({ httpStatus, message: problem.message });
+  }
   expect(invokeTool).not.toHaveBeenCalled();
   status.mockReturnValue({ connected: true });
   await gateway.invokeTool(request);
   expect(invokeTool).toHaveBeenCalledTimes(1);
   await gateway.invokeTool({ toolName: "web.search" } as ToolInvokeRequest);
-  expect(status).toHaveBeenCalledTimes(3);
-  expect(withPublicCodexStatusSnapshot).toHaveBeenCalledTimes(3);
+  expect(status).toHaveBeenCalledTimes(5);
+  expect(withPublicCodexStatusSnapshot).toHaveBeenCalledTimes(5);
 });

@@ -6,6 +6,7 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { UnsavedChangesDialog } from "../../ui/UnsavedChangesDialog";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
+import { CitadelLocalModelsRule } from "./CitadelLocalModelsRule";
 import { CITADEL_PAGE_LABELS } from "../../../app/route-model";
 import {
   presentChamberSensitivity,
@@ -155,7 +156,11 @@ export function CitadelMasonSettings({
               </Button>
             </div>
           </details>
-          <Button disabled={control.locked || !control.canDraft} onClick={() => void control.draftAndReview()}>
+          <Button
+            className="mr-2"
+            disabled={control.locked || !control.canDraft}
+            onClick={() => void control.draftAndReview()}
+          >
             Draft &amp; review Blueprint
           </Button>
         </>
@@ -210,6 +215,9 @@ export function CitadelMasonSettings({
           {stage.notice}
         </p>
       ) : null}
+      {stage.staged?.charter?.modelPolicyDefault === "local_only" ? (
+        <CitadelLocalModelsRule key={stage.staged.revision} citadelId={citadelId} />
+      ) : null}
       {stage.attempt.message ? (
         <p role={stage.attempt.phase === "uncertain" ? "alert" : "status"} className="text-sm text-status-waiting">
           {stage.attempt.message}
@@ -254,7 +262,7 @@ export function CitadelMasonSettings({
           if (!open) stage.cancel();
         }}
         title="Stage this Blueprint?"
-        description="Replace the Charter and add the reviewed Chambers. Existing Chambers are retained and the default Chamber is cleared. Staging does not connect accounts or open Gates."
+        description="Replace the Charter and add the reviewed Chambers. Existing Chambers are retained and the default Chamber is cleared. Staging does not connect accounts."
       >
         <dl className="space-y-2 text-sm text-fg-secondary">
           <dt>Citadel</dt>
@@ -266,6 +274,11 @@ export function CitadelMasonSettings({
           <dt>Chambers to add</dt>
           <dd>{stage.review?.candidate.blueprint.chambers.length}</dd>
         </dl>
+        {stage.review?.candidate.blueprint.charter.modelPolicyDefault === "local_only" ? (
+          <p className="mt-3 text-sm text-fg-secondary">
+            The model policy alone doesn&apos;t keep chats on this computer. You can add a rule for that after staging.
+          </p>
+        ) : null}
         <details className="mt-3 text-xs text-fg-muted">
           <summary>Version details</summary>
           <p className="break-all font-mono">{stage.review?.target.revision}</p>

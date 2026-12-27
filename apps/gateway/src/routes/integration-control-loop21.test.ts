@@ -313,13 +313,16 @@ describe("Loop 21 route facade coverage", () => {
       url: "/api/v1/integrations/obsidian/append",
       payload: { path: "note.md", markdownBlock: "- item" },
     });
-    expect(obsidian.appendObsidianNote).toHaveBeenCalledWith("note.md", "- item");
+    expect(obsidian.appendObsidianNote).toHaveBeenCalledWith("note.md", "- item", expect.any(Function));
     await app.inject({
       method: "POST",
       url: "/api/v1/integrations/obsidian/inbox/capture",
       payload: { id: "inbox-1", request: "Capture this", priority: "high" },
     });
-    expect(obsidian.captureObsidianInboxEntry).toHaveBeenCalledWith(expect.objectContaining({ id: "inbox-1" }));
+    expect(obsidian.captureObsidianInboxEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "inbox-1" }),
+      expect.any(Function),
+    );
 
     await expect(
       app.inject({ method: "PATCH", url: "/api/v1/integrations/obsidian/config", payload: { mode: "write" } }),

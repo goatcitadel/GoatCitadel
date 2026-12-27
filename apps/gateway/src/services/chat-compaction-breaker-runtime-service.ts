@@ -37,20 +37,23 @@ export function createChatCompactionBreakerActionServiceForGateway(
   host: ChatCompactionBreakerRuntimeHost,
 ): ChatCompactionBreakerActionService {
   const now = host.now ?? (() => new Date());
+  const { storage } = host;
   const resolveSessionWorkspaceId = async (sessionId: string): Promise<string> => {
-    await host.storage.sessions.getBySessionId(sessionId);
-    return host.normalizeWorkspaceId((await host.storage.chatSessionMeta.get(sessionId))?.workspaceId);
+    await storage.sessions.getBySessionId(sessionId);
+    return host.normalizeWorkspaceId((await storage.chatSessionMeta.get(sessionId))?.workspaceId);
   };
 
   return new ChatCompactionBreakerActionService({
-    repository: host.storage.chatConversationSummaries,
+    repository: storage.chatConversationSummaries,
     approvals: {
       create: (input, authority) => host.createApproval(input, authority),
+      listForSession: (sessionId) =>
+        storage.approvals.listByKindAndPayloadString(APPROVAL_KIND, "sessionId", sessionId),
     },
     resolveSessionWorkspaceId,
     isUseAuthorized: ({ action, observedAt }) =>
       isCompactionBreakerActionUseAuthorized({
-        storage: host.storage,
+        storage,
         resolveSessionWorkspaceId,
         action,
         observedAt,
@@ -58,7 +61,7 @@ export function createChatCompactionBreakerActionServiceForGateway(
     governance: {
       authorize: (input) =>
         authorizeCompactionBreakerAction({
-          storage: host.storage,
+          storage,
           now,
           resolveSessionWorkspaceId,
           input,
@@ -67,7 +70,7 @@ export function createChatCompactionBreakerActionServiceForGateway(
     audit: {
       append: async (input) => {
         const receiptId = `chat-compaction-breaker-action:${input.actionId}`;
-        await host.storage.audit.append(
+        await storage.audit.append(
           "approvals",
           {
             schemaVersion: AUDIT_SCHEMA_VERSION,

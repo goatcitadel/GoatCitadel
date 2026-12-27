@@ -3,7 +3,7 @@ import type { ChatThreadResponse } from "@goatcitadel/contracts";
 import type { ChatThreadNotice } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadPrimitives";
 import { useRef } from "react";
 import { captureOutboundRequestPrefsSnapshot, type ActiveChatStreamState } from "../useChatOutboundExecution";
-import { type OutboundQueueItem, type OutboundRequestPrefsSnapshot } from "../useChatSurfaceOrchestration";
+import type { OutboundQueueItem, OutboundRequestPrefsSnapshot } from "../useChatSurfaceOrchestration";
 
 /** Creates stable cross-owner refs. Owners publish into them at their original render and effect boundaries. */
 export function useChatControllerCoordination() {

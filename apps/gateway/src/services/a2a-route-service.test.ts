@@ -414,6 +414,8 @@ describe("A2ARouteService", () => {
     });
     expect(harness.storage.a2aTaskBindings.get(taskId).peerId).toBe("peer-1");
     expect(harness.createChatSession).toHaveBeenCalledTimes(1);
+    // `readCallSources` knows another agent's chat by this tag.
+    expect(harness.createChatSession.mock.calls[0]![0]).toMatchObject({ tags: ["a2a", "a2a:peer-1"] });
     expect(harness.tasks.createTask).toHaveBeenCalledTimes(1);
     expect(harness.chatTurnRuntime.agentSendChatMessage).toHaveBeenCalledTimes(1);
   });

@@ -37,6 +37,15 @@ it("keeps discovery gated and binds runtime methods for explanations", async () 
       toolName: "fs.read",
       callable: true,
     },
+    {
+      capabilityId: "tool:obsidian.read",
+      kind: "tool" as const,
+      category: "built_in" as const,
+      title: "obsidian.read",
+      summary: "Read a note",
+      toolName: "obsidian.read",
+      callable: true,
+    },
   ]);
   const knowledge = createCapabilityKnowledge({
     runtime,
@@ -50,6 +59,7 @@ it("keeps discovery gated and binds runtime methods for explanations", async () 
     profiles: { findByTurn: vi.fn(async () => undefined) },
     lifecycle: { list: vi.fn(async () => []) },
     recordSkillUsage: vi.fn(async () => undefined),
+    explainNoteToolBlock: async (toolName, workspaceId) => `${toolName} has no vault in ${workspaceId}.`,
   });
   const request = {
     toolName: "capabilities.explain",
@@ -60,6 +70,11 @@ it("keeps discovery gated and binds runtime methods for explanations", async () 
   const explained = await knowledge.explanation.explain(request);
   expect(explained.capabilities[0]?.state).toBe("ready");
   expect(explained.issues.length).toBeGreaterThan(0);
+  const notes = await knowledge.explanation.explain({ ...request, args: { query: "obsidian.read", limit: 1 } });
+  expect(notes.capabilities[0]).toMatchObject({
+    state: "setup_needed",
+    reason: "obsidian.read has no vault in workspace.",
+  });
   expect(runtime.requireFeatureEnabled).not.toHaveBeenCalled();
   await knowledge.discovery.discover(request);
   expect(runtime.requireFeatureEnabled).toHaveBeenCalledWith("boundedToolExposureV1Enabled");

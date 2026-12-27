@@ -237,6 +237,7 @@ export class ChatConversationSummaryRepository {
   private readonly markBreakerCorruptStmt;
   private readonly getActionStmt;
   private readonly getPendingActionStmt;
+  private readonly listPendingForceDimensionsStmt;
   private readonly insertActionStmt;
   private readonly expireActionStmt;
   private readonly expirePendingActionsForKeyStmt;
@@ -485,6 +486,15 @@ export class ChatConversationSummaryRepository {
         AND action_kind = @actionKind
         AND status = 'pending'
       LIMIT 1
+    `);
+    this.listPendingForceDimensionsStmt = db.prepare(`
+      SELECT dimension_hash
+      FROM chat_compaction_breaker_actions
+      WHERE session_id = @sessionId
+        AND actor_hash = @actorHash
+        AND action_kind = 'force'
+        AND status = 'pending'
+      ORDER BY created_at DESC
     `);
     this.insertActionStmt = db.prepare(`
       INSERT INTO chat_compaction_breaker_actions (
@@ -809,6 +819,26 @@ export class ChatConversationSummaryRepository {
       }
       const action = this.requirePendingAction({ ...input, actionKind: "force", breaker, observedAt });
       return { action, breaker };
+    });
+  }
+
+  /** Apply the same expiry and breaker revision checks for a single dimension and a whole conversation. */
+  public listPendingForceActions(input: {
+    sessionId: string;
+    actorHash: string;
+    observedAt: string;
+    dimensionHash?: string;
+  }): ChatCompactionBreakerActionRecord[] {
+    const { sessionId, actorHash, dimensionHash } = input;
+    assertBoundedString("sessionId", sessionId, MAX_ID_LENGTH);
+    assertBoundedString("actorHash", actorHash, MAX_HASH_LENGTH);
+    const rows =
+      dimensionHash === undefined
+        ? (this.listPendingForceDimensionsStmt.all({ sessionId, actorHash }) as { dimension_hash: string }[])
+        : [{ dimension_hash: dimensionHash }];
+    return rows.flatMap((row) => {
+      const action = this.findPendingCompactionBreakerForceAction({ ...input, dimensionHash: row.dimension_hash });
+      return action ? [action] : [];
     });
   }
 
