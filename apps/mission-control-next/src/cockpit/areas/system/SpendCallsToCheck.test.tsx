@@ -104,7 +104,7 @@ describe("model calls that may not have reached the provider", () => {
   it("shows nothing when there is nothing to check", async () => {
     open = [];
     await render();
-    expect(api.fetchUncheckedModelCalls).toHaveBeenCalledWith("workspace-a");
+    expect(api.fetchUncheckedModelCalls).toHaveBeenCalledWith("workspace-a", undefined);
     expect(container.innerHTML).toBe("");
   });
 
@@ -147,8 +147,9 @@ describe("model calls that may not have reached the provider", () => {
     await render();
     await press(button("Say what happened"));
     expect(text()).not.toContain("Background budget");
-    expect(text()).toContain("GoatCitadel can learn from its conversation again.");
-    expect(text()).toContain("GoatCitadel still doesn't learn from its conversation.");
+    // Other calls, or a switch, can still keep GoatCitadel from learning, so it promises no more than this call's part.
+    expect(text()).toContain("It no longer keeps GoatCitadel from learning from its conversation.");
+    expect(text()).toContain("It still keeps GoatCitadel from learning from its conversation.");
   });
 
   it("needs both an answer and a note, then saves them and moves on", async () => {
@@ -158,7 +159,7 @@ describe("model calls that may not have reached the provider", () => {
     await press(button("Say what happened", row(0)));
     expect(button("Save answer")!.disabled).toBe(true);
     await press(button("Say what happened", row(0)));
-    expect(row(0).querySelector("form")).toBeNull();
+    expect(row(0).querySelector("form")!.closest("[hidden]")).not.toBeNull();
 
     await answer(0, "It never reached the provider", "  Nothing at that time on the usage page. ");
     expect(button("Save answer")!.disabled).toBe(false);
@@ -172,6 +173,97 @@ describe("model calls that may not have reached the provider", () => {
     // The pressed button left with its row, so focus moves to the result, which is how it is read out.
     expect(document.activeElement?.textContent).toBe("Saved. The call to Small · Acme never reached the provider.");
     for (const queryKey of totals) expect(client.getQueryState(queryKey)?.isInvalidated).toBe(true);
+  });
+
+  it("keeps what was filled in while the form is closed", async () => {
+    await render();
+    await answer(0, "It never reached the provider", "Nothing on the usage page.");
+    await press(button("Say what happened", row(0)));
+    expect(button("Say what happened", row(0))!.getAttribute("aria-expanded")).toBe("false");
+    await press(button("Say what happened", row(0)));
+    expect(row(0).querySelector("form")!.closest("[hidden]")).toBeNull();
+    expect(row(0).querySelector("textarea")!.value).toBe("Nothing on the usage page.");
+    expect(row(0).querySelector<HTMLInputElement>("input:checked")).not.toBeNull();
+  });
+
+  describe("and are more than one part of the list holds", () => {
+    const parts: Record<string, () => object> = {
+      first: () => ({ ...response(), items: open.slice(0, 1), nextCursor: "after-first" }),
+      "after-first": () => ({ ...response(), items: open.slice(1) }),
+    };
+    beforeEach(() =>
+      api.fetchUncheckedModelCalls.mockImplementation(async (_workspace: string, cursor = "first") => parts[cursor]!()),
+    );
+    const rows = () => [...container.querySelectorAll("li")].map((item) => item.querySelector("strong")!.textContent);
+
+    it("shows the older ones on request, without an answer to the newer ones", async () => {
+      await render();
+      expect(rows()).toEqual(["Small · Acme"]);
+      await press(button("Show older calls"));
+      expect(rows()).toEqual(["Small · Acme", "Large · Acme"]);
+      expect(button("Show older calls")).toBeUndefined();
+      // The pressed button is gone, so focus moves to the first call it brought.
+      expect(row(1).contains(document.activeElement)).toBe(true);
+    });
+
+    it("says so when the older ones can't be read, and keeps the newer ones", async () => {
+      await render();
+      api.fetchUncheckedModelCalls.mockRejectedValueOnce(refused(500, "broken"));
+      await press(button("Show older calls"));
+      expect(rows()).toEqual(["Small · Acme"]);
+      const problem = "GoatCitadel couldn't read the older calls.";
+      expect(document.activeElement?.textContent).toContain(problem);
+      expect(text()).not.toContain("couldn't read which calls need checking");
+      await press(button("Show older calls"));
+      expect(rows()).toHaveLength(2);
+      expect(text()).not.toContain(problem);
+    });
+
+    it("keeps saying that they are missing while the list is read again by itself", async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+      try {
+        await render();
+        api.fetchUncheckedModelCalls.mockRejectedValueOnce(refused(500, "broken"));
+        await press(button("Show older calls"));
+        const said = text();
+        let answered: (value: unknown) => void = () => {};
+        api.fetchUncheckedModelCalls.mockReturnValueOnce(new Promise((resolve) => (answered = resolve)));
+        await act(async () => void vi.advanceTimersByTime(60_000));
+        await settle();
+        expect(text()).toBe(said);
+        answered(parts.first!());
+        await settle();
+        expect(text()).toBe(said);
+        expect(document.activeElement?.textContent).toContain("GoatCitadel couldn't read the older calls.");
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("takes a settled call out of the part it is in", async () => {
+      await render();
+      await press(button("Show older calls"));
+      let answered: (value: unknown) => void = () => {};
+      await answer(1, "A newer call replaced it", "The chat shows a second try.");
+      api.fetchUncheckedModelCalls.mockReturnValue(new Promise((resolve) => (answered = resolve)));
+      await press(button("Save answer", row(1)));
+      expect(rows()).toEqual(["Small · Acme"]);
+      answered(response());
+    });
+  });
+
+  it("reads the list again every minute while it is open", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      open = [];
+      await render();
+      open = [call("new")];
+      await act(async () => void vi.advanceTimersByTime(60_000));
+      await settle();
+      expect(container.querySelectorAll("li")).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps the last result on screen when nothing is left to check", async () => {

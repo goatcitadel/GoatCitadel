@@ -1,9 +1,11 @@
+import { useRef } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
+import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import type { RuntimeSettingsResponse } from "@goatcitadel/mission-control-shared/api/types";
 import { formatMoney, plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useModelLabel } from "../../data/use-model-label";
-import { CALLS_TO_CHECK_HREF, useUncheckedModelCalls } from "../../data/use-unchecked-model-calls";
+import { CALLS_TO_CHECK_HREF, useUncheckedModelCallCount } from "../../data/use-unchecked-model-calls";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
@@ -36,18 +38,41 @@ const reasons: Record<string, string> = {
   pricing_unavailable: "Choose a background model with a known price in Settings › Models.",
 };
 
-/** A call with an unknown outcome keeps its share of the budget until the operator says it never went out. */
-function CallsToCheck() {
+/**
+ * A call with an unknown outcome keeps its share of the budget until the operator says it never went out. `onRead` runs
+ * when a failed read worked at last, because the button that asked for it then leaves the page.
+ */
+function CallsToCheck({ onRead }: { onRead: () => void }) {
   const { activeWorkspaceId } = useUiPreferences();
-  const count = useUncheckedModelCalls(activeWorkspaceId ?? "default").data?.summary.uncertainDispatchCount ?? 0;
-  if (count === 0) return null;
+  const calls = useUncheckedModelCallCount(activeWorkspaceId ?? "default");
+  const readAgain = async () => {
+    if ((await calls.refetch()).isSuccess) onRead();
+  };
+  if (calls.isError) {
+    return (
+      <div className="mt-3 space-y-2 text-sm text-fg-secondary">
+        <p>
+          GoatCitadel couldn't read whether model calls in this workspace need checking.{" "}
+          {describeApiError(calls.error).summary}
+        </p>
+        <Button size="sm" loading={calls.isFetching} onClick={() => void readAgain()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  if (!calls.data) return null;
   return (
     <div className="mt-3 space-y-1 text-sm text-fg-secondary">
       <p>
-        {plural(count, "model call")} in this workspace {count === 1 ? "needs" : "need"} checking. Budget held for a
-        call is released once you say it never reached the provider.
+        {plural(calls.data, "model call")} in this workspace {calls.data === 1 ? "needs" : "need"} checking. Budget held
+        for a call is released once you say it never reached the provider.
       </p>
-      <NativeOwnerLink href={CALLS_TO_CHECK_HREF} scope="automatic-background-budget">
+      <NativeOwnerLink
+        href={CALLS_TO_CHECK_HREF}
+        scope="automatic-background-budget"
+        className="inline-flex items-center max-sm:min-h-11"
+      >
         Check calls in System › Spend
       </NativeOwnerLink>
     </div>
@@ -95,8 +120,10 @@ function BackgroundBudget({ settings }: { settings: UseQueryResult<RuntimeSettin
     showIdWhenUnnamed: false,
   });
   const draft = governed.draft.value;
+  const section = useRef<HTMLElement>(null);
   return (
     <section
+      ref={section}
       id="automatic-background-budget"
       tabIndex={-1}
       aria-labelledby="automatic-background-budget-title"
@@ -139,7 +166,7 @@ function BackgroundBudget({ settings }: { settings: UseQueryResult<RuntimeSettin
       ) : settings.data ? (
         <p className="mt-2 text-sm text-fg-muted">Today's background usage is unavailable.</p>
       ) : null}
-      <CallsToCheck />
+      <CallsToCheck onRead={() => section.current?.focus()} />
       <GovernedSettingLoadState
         governed={governed}
         loading="Loading spending limit…"

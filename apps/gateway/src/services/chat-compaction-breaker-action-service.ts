@@ -61,6 +61,7 @@ type ActionRepository = Pick<
   | "createCompactionBreakerAction"
   | "getCompactionBreakerAction"
   | "findPendingCompactionBreakerForceAction"
+  | "listPendingForceActionDimensions"
   | "consumeCompactionBreakerRepairAction"
 >;
 
@@ -120,6 +121,13 @@ export interface ChatCompactionBreakerActionServiceDependencies {
   now?: () => Date;
   createActionId?: () => string;
 }
+
+/**
+ * What an approved retry means for the message being sent: the action that is used up by it, or that the action is for
+ * another model, other tools or other skills. The operator allowed a try with the next message, so that one is shortened
+ * too, but the action stays for the messages it was approved for.
+ */
+export type ChatCompactionPendingRetry = { actionId: string; actorHash: string } | "for_other_tools";
 
 type RecoveryOfPause = ChatCompactionRecoveryOperator & {
   sessionId: string;
@@ -399,10 +407,18 @@ export class ChatCompactionBreakerActionService {
    */
   public async resolvePendingForceAction(
     input: ChatCompactionRecoveryOperator & { sessionId: string; sealedDimensionHash: string },
-  ): Promise<{ actionId: string; actorHash: string } | undefined> {
-    const { sealedDimensionHash: dimensionHash, ...operator } = input;
-    const action = await this.findUsableForceAction({ ...operator, dimensionHash });
-    return action ? { actionId: action.actionId, actorHash: action.actorHash } : undefined;
+  ): Promise<ChatCompactionPendingRetry | undefined> {
+    const { sealedDimensionHash, ...operator } = input;
+    const waiting = await this.dependencies.repository.listPendingForceActionDimensions(input.sessionId);
+    const others = waiting.filter((dimensionHash) => dimensionHash !== sealedDimensionHash);
+    if (others.length < waiting.length) {
+      const action = await this.findUsableForceAction({ ...operator, dimensionHash: sealedDimensionHash });
+      if (action) return { actionId: action.actionId, actorHash: action.actorHash };
+    }
+    for (const dimensionHash of others) {
+      if (await this.findUsableForceAction({ ...operator, dimensionHash })) return "for_other_tools";
+    }
+    return undefined;
   }
 
   /** A recovery ends with its approval, which may have been given a while ago. A missing or old one is refused later. */

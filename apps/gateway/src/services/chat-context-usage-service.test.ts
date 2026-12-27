@@ -16,11 +16,7 @@ import {
 } from "@goatcitadel/storage";
 import { ChatCompactionBreakerActionService, hashActorId } from "./chat-compaction-breaker-action-service.js";
 import { createChatCompactionBreakerActionServiceForGateway } from "./chat-compaction-breaker-runtime-service.js";
-import {
-  ChatContextUsageService,
-  composeCompactionRecoveryRoutes,
-  composeContextUsageRoutes,
-} from "./chat-context-usage-service.js";
+import { ChatContextUsageService, composeContextUsageRoutes } from "./chat-context-usage-service.js";
 import { COMPACTION_REQUEST_DIMENSION_HASH, buildCompactionRequest } from "./chat-compaction-request.js";
 import { removeTempDirectory } from "./migrated-snapshot.test-support.js";
 import {
@@ -326,6 +322,10 @@ describe("ChatContextUsageService", () => {
     decision.allowed = true;
     decision.now = new Date("2026-12-25T12:04:01.000Z");
     expect(await getChatContextUsage("session-1", operator)).toMatchObject({ compaction: "paused" });
+    // Nothing outlives the retry that could still shorten a later message.
+    expect(
+      storage.chatConversationSummaries.listCompactionStates("session-1", COMPACTION_REQUEST_DIMENSION_HASH),
+    ).toEqual([]);
   });
 
   it("names the approval that was already asked for, while it can still start the retry", async () => {
@@ -411,36 +411,5 @@ describe("ChatContextUsageService", () => {
       compaction: "requested",
       retryUntil: approval.expiresAt,
     });
-  });
-
-  it("saves an approved retry as a request too, for a next message that uses other tools", async () => {
-    const { service, storage } = harness(conversation(14));
-    const { revision } = pauseShortening(storage);
-    const requests = () =>
-      storage.chatConversationSummaries.listCompactionStates("session-1", COMPACTION_REQUEST_DIMENSION_HASH);
-    const decision = { allowed: true, now: new Date("2026-12-25T12:00:00.000Z"), approval: "denied" as const };
-    const recovery = recoveryOn(storage, decision);
-    const { createAction } = composeCompactionRecoveryRoutes({ contextUsage: service }, recovery);
-    const input = {
-      sessionId: "session-1",
-      actorId: "auth:none",
-      noSignIn: true,
-      request: {
-        dimensionHash: DIMENSION_HASH,
-        actionKind: "force",
-        expectedBreakerRevision: revision,
-        approvalId: "approval-1",
-        reason: "Try shortening again",
-      },
-    } as const;
-
-    expect(await createAction(input)).toMatchObject({ status: "rejected" });
-    expect(requests()).toEqual([]);
-
-    Object.assign(decision, { approval: "approved" });
-    expect(await createAction(input)).toMatchObject({ status: "pending" });
-    const [request] = requests();
-    expect(request).toMatchObject({ armed: true, observedTurnCount: 14 });
-    expect(request!.boundaryTurnIds[0]).toBe("turn-1");
   });
 });

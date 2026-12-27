@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import type {
   AutonomyRevertEntryResult,
   AutonomyRevertPreview,
@@ -8,6 +8,7 @@ import type {
 import { previewAutomaticChanges, undoAutomaticChanges } from "@goatcitadel/mission-control-shared/api/automatic-work";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
+import { reloadSkills } from "@goatcitadel/mission-control-shared/api/skills-operations";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { queryKeys } from "../../data/query-keys";
 import { cn } from "../../lib/cn";
@@ -16,6 +17,7 @@ import { Field } from "../../ui/Field";
 import { cockpitInputClass } from "../../ui/input-class";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { TimeText } from "../../ui/TimeText";
+import { GovernedSettingNoticeLine } from "./GovernedSettingParts";
 
 const HOUR_MS = 3_600_000;
 const SPANS = {
@@ -31,6 +33,12 @@ interface Shown {
   failed?: true;
   preview?: AutonomyRevertPreview;
   results?: AutonomyRevertEntryResult[];
+  skillsNotReloaded?: true;
+}
+
+function readSkillsAgain(client: QueryClient) {
+  for (const queryKey of [["skills"], ["capability"], queryKeys.capabilities()])
+    void client.invalidateQueries({ queryKey });
 }
 
 /** Lists what GoatCitadel changed by itself since a chosen time, then undoes exactly that list. */
@@ -61,11 +69,11 @@ export function AutomaticWorkUndo() {
   const undo = async (preview: AutonomyRevertPreview) => {
     setBusy("undoing");
     try {
-      const { results } = await undoAutomaticChanges(preview);
+      const { results, skillsNotReloaded } = await undoAutomaticChanges(preview);
       const undone = results.filter((result) => result.status === "reverted").length;
-      setShown({ headline: `${undone} of ${plural(results.length, "change")} undone`, preview, results });
-      for (const queryKey of [["skills"], ["capability"], queryKeys.capabilities()])
-        void client.invalidateQueries({ queryKey });
+      const headline = `${undone} of ${plural(results.length, "change")} undone`;
+      setShown({ headline, preview, results, skillsNotReloaded });
+      readSkillsAgain(client);
     } catch (error) {
       setShown((await lookAgain(preview, error)) ?? unconfirmed(preview, error));
     }
@@ -142,6 +150,34 @@ export function AutomaticWorkUndo() {
           />
         )
       ) : null}
+      {shown?.skillsNotReloaded ? <LoadSkillsAgain /> : null}
+    </div>
+  );
+}
+
+/** The undo is done, but chats use the skills GoatCitadel has in memory. */
+function LoadSkillsAgain() {
+  const client = useQueryClient();
+  const load = useMutation({ mutationFn: reloadSkills, onSuccess: () => readSkillsAgain(client) });
+  const done = useRef<HTMLParagraphElement>(null);
+  // The button leaves the page, so focus moves to what came of it.
+  useEffect(() => done.current?.focus(), [load.isSuccess]);
+  if (load.isSuccess) {
+    return (
+      <p ref={done} tabIndex={-1} className="mt-3 text-sm text-fg">
+        Chats now use the skills as they are after the undo.
+      </p>
+    );
+  }
+  return (
+    <div className="mt-3 space-y-2 text-sm text-fg-secondary">
+      <p>GoatCitadel couldn't load the changed skills again, so chats still use the skills from before the undo.</p>
+      {load.isError ? (
+        <GovernedSettingNoticeLine notice={{ tone: "failed", message: describeApiError(load.error).summary }} />
+      ) : null}
+      <Button loading={load.isPending} loadingLabel="Loading…" onClick={() => load.mutate()}>
+        Load skills again
+      </Button>
     </div>
   );
 }
@@ -185,7 +221,10 @@ function Changes({
         ))}
       </ol>
       <p className="mt-2 text-sm text-fg-secondary">
-        If you changed one of these skills since, that change is replaced too.
+        This covers every workspace. If you changed one of these skills since, that change is replaced too
+        {deleted.size
+          ? ". Neither that change nor a deleted skill can be brought back here."
+          : ", and it can't be brought back here."}
       </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button

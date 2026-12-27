@@ -101,7 +101,13 @@ describe("ChatCompactionBreakerActionService", () => {
         action: expect.objectContaining({ actionId: action.actionId, status: "pending" }),
         observedAt: NOW.toISOString(),
       });
+      // The next message may use other tools. The retry is for that message all the same.
+      const forOtherTools = (actorId: string) =>
+        service.resolvePendingForceAction({ sessionId: "session-1", sealedDimensionHash: "dimension-b", actorId });
+      expect(await forOtherTools("token:raw-operator-secret")).toBe("for_other_tools");
+      expect(await forOtherTools("token:other-operator")).toBeUndefined();
       isUseAuthorized.mockReturnValue(false);
+      expect(await forOtherTools("token:raw-operator-secret")).toBeUndefined();
       await expect(
         service.resolvePendingForceAction({
           sessionId: "session-1",

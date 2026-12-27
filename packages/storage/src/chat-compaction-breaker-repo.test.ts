@@ -792,6 +792,28 @@ describe("ChatConversationSummaryRepository compaction breaker", () => {
       }
     },
   );
+
+  it("lists the sets of model, tools and skills that a force action of one conversation still waits for", () => {
+    const { db, repo } = createRepo();
+    try {
+      const waitFor = (sessionId: string, dimensionHash: string, actionKind: "force" | "repair" = "force") =>
+        createPendingAction(repo, {
+          sessionId,
+          dimensionHash,
+          actionKind,
+          expectedBreakerRevision: tripBreaker(repo, sessionId, dimensionHash).revision,
+        });
+      assert.deepEqual(repo.listPendingForceActionDimensions("sess-1"), []);
+      const old = waitFor("sess-1", "dim-old");
+      waitFor("sess-1", "dim-a");
+      waitFor("sess-1", "dim-b");
+      waitFor("sess-2", "dim-elsewhere");
+      assert.equal(repo.getCompactionBreakerAction(old.actionId, old.expiresAt).status, "expired");
+      assert.deepEqual(repo.listPendingForceActionDimensions("sess-1").sort(), ["dim-a", "dim-b"]);
+    } finally {
+      db.close();
+    }
+  });
 });
 
 function identity(sessionId: string, dimensionHash: string) {

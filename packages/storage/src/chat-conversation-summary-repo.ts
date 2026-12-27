@@ -237,6 +237,7 @@ export class ChatConversationSummaryRepository {
   private readonly markBreakerCorruptStmt;
   private readonly getActionStmt;
   private readonly getPendingActionStmt;
+  private readonly listPendingForceDimensionsStmt;
   private readonly insertActionStmt;
   private readonly expireActionStmt;
   private readonly expirePendingActionsForKeyStmt;
@@ -485,6 +486,14 @@ export class ChatConversationSummaryRepository {
         AND action_kind = @actionKind
         AND status = 'pending'
       LIMIT 1
+    `);
+    this.listPendingForceDimensionsStmt = db.prepare(`
+      SELECT dimension_hash
+      FROM chat_compaction_breaker_actions
+      WHERE session_id = @sessionId
+        AND action_kind = 'force'
+        AND status = 'pending'
+      ORDER BY created_at DESC
     `);
     this.insertActionStmt = db.prepare(`
       INSERT INTO chat_compaction_breaker_actions (
@@ -810,6 +819,13 @@ export class ChatConversationSummaryRepository {
       const action = this.requirePendingAction({ ...input, actionKind: "force", breaker, observedAt });
       return { action, breaker };
     });
+  }
+
+  /** The dimensions (model, tools and skills) with a force action that is still marked as waiting; it may have run out. */
+  public listPendingForceActionDimensions(sessionId: string): string[] {
+    assertBoundedString("sessionId", sessionId, MAX_ID_LENGTH);
+    const rows = this.listPendingForceDimensionsStmt.all({ sessionId }) as { dimension_hash: string }[];
+    return rows.map((row) => row.dimension_hash);
   }
 
   public findPendingCompactionBreakerForceAction(input: {

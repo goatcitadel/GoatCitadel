@@ -324,19 +324,17 @@ describe("route composition loop 15 delegates", () => {
     await expect(toolsDeps.llm.getLlmConfigWithDetails()).rejects.toThrow(fence);
   });
 
-  it("reads the skills again once an undo changed a skill file", async () => {
+  it("gives an undo the way to load the skills again", async () => {
     const gateway = createGateway();
     const { autonomyControl } = composeSystemRouteDependencies(gateway as never);
-    const undo = async (...results: unknown[]) => {
-      gateway.autonomyControlService.revertAutonomousChangesSince.mockResolvedValueOnce({ results } as never);
-      return await autonomyControl.revertAutonomousChangesSince("2026-12-24T00:00:00.000Z", {});
-    };
-
-    await undo({ kind: "curator_archive", status: "reverted" }, { kind: "skill_revision", status: "failed" });
+    await autonomyControl.revertAutonomousChangesSince("2026-12-24T00:00:00.000Z", { limit: 2 });
+    const [since, options] = gateway.autonomyControlService.revertAutonomousChangesSince.mock.calls[0] as never as [
+      string,
+      { limit: number; reloadSkills: () => Promise<unknown> },
+    ];
+    expect([since, options.limit]).toEqual(["2026-12-24T00:00:00.000Z", 2]);
     expect(gateway.reloadSkills).not.toHaveBeenCalled();
-
-    const results = [{ kind: "skill_revision", status: "reverted" }];
-    await expect(undo(...results)).resolves.toEqual({ results });
+    await options.reloadSkills();
     expect(gateway.reloadSkills).toHaveBeenCalledTimes(1);
   });
 
