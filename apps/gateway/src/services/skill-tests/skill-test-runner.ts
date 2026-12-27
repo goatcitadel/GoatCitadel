@@ -141,9 +141,11 @@ export class SkillTestRunner {
       const now = (turn += 1);
       // The record no longer says that this run is alive, so another process may start the same tests.
       if ((now - savedAt) * RENEW_EVERY_MS >= ALIVE_FOR_MS) return stop.abort(cancelled("The run couldn't be saved."));
-      void this.renew(job).then((saved) => {
-        if (saved) savedAt = Math.max(savedAt, now);
-      });
+      this.renew(job)
+        .then((saved) => {
+          if (saved) savedAt = Math.max(savedAt, now);
+        })
+        .catch((error: unknown) => log.error("a skill test run's renewal broke", { ...target, runId, error }));
     }, RENEW_EVERY_MS);
     renewal.unref();
     await Promise.all([...tests].map(([testId, { signal }]) => this.runTest(job, testId, signal)));
