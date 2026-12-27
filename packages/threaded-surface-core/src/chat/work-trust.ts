@@ -1,4 +1,4 @@
-import type { RoutingPreflightSelectionSource } from "@goatcitadel/contracts";
+export { formatSelectionSourceSummary, formatWorkProviderModelSummary } from "./work-provider-summary";
 
 export type WorkTrustTone = "default" | "live" | "warning" | "critical" | "success" | "muted";
 
@@ -37,35 +37,6 @@ export interface ThreadedSessionStatusSummary {
 export interface WorkloadSummaryDescriptor {
   tone: WorkTrustTone;
   label: string;
-}
-
-export function formatWorkProviderModelSummary(providerLabel?: string | null, modelLabel?: string | null): string {
-  if (providerLabel && modelLabel) {
-    return `${providerLabel} / ${modelLabel}`;
-  }
-  if (providerLabel) {
-    return providerLabel;
-  }
-  if (modelLabel) {
-    return modelLabel;
-  }
-  return "Provider routing pending";
-}
-
-/** Operator-facing label for where a route preflight's provider/model came from. */
-export function formatSelectionSourceSummary(source?: RoutingPreflightSelectionSource | string | null): string {
-  switch (source) {
-    case "session":
-      return "Selection: session";
-    case "global":
-      return "Selection: global";
-    case "manual":
-      return "Selection: manual";
-    case "citadel_ward_route_local":
-      return "Selection: kept on a local model by a Citadel Ward";
-    default:
-      return "Selection: pending";
-  }
 }
 
 export function buildThreadedGatewayStatusSummary(input: {
