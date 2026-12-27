@@ -90,21 +90,6 @@ describe("shared API wrapper tail coverage", () => {
     });
     await expectCall(skills.fetchSkillImportHistory(999), "/api/v1/skills/import/history?limit=300");
     await expectCall(
-      skills.previewSkillEvaluation("skill/1", { prompt: "hi" } as never),
-      "/api/v1/skills/by-id/evaluations/preview",
-      {
-        method: "POST",
-      },
-    );
-    await expectCall(skills.runSkillEvaluation("skill/1"), "/api/v1/skills/by-id/evaluations/run", {
-      method: "POST",
-    });
-    await expectCall(skills.fetchSkillEvaluations("skill/1"), "/api/v1/skills/by-id/evaluations?skillId=skill%2F1");
-    await expectCall(skills.fetchSkillEvaluationRun("run/1"), "/api/v1/skills/evaluations/run%2F1");
-    await expectCall(skills.createSkillEvaluationProposal("run/1"), "/api/v1/skills/evaluations/run%2F1/proposal", {
-      method: "POST",
-    });
-    await expectCall(
       skills.updateSkillState("skill/1", { expectedRevision: 4, state: "enabled" as never }),
       "/api/v1/skills/by-id/state",
       {

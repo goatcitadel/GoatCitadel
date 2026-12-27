@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type {
-  ChatGeneratedArtifactRecord,
-  SkillEvaluationCriterionDraft,
-  SkillEvaluationRunRecord,
-  SkillEvaluationScenarioDraft,
-} from "@goatcitadel/contracts";
+import type { ChatGeneratedArtifactRecord } from "@goatcitadel/contracts";
 import type { AppRoute } from "@next/app/route-model";
 import type { TaskDeliverableRecord, TaskRecord } from "@goatcitadel/mission-control-shared/api/types";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -166,58 +161,6 @@ export function splitCommaList(value: string) {
     .filter(Boolean);
 }
 
-export function serializeScenarioDrafts(items: SkillEvaluationRunRecord["scenarios"]) {
-  return items.map((item) => `${item.title} | ${item.prompt} | ${item.expectedOutcome}`).join("\n");
-}
-
-export function serializeCriterionDrafts(items: SkillEvaluationRunRecord["criteria"]) {
-  return items
-    .map((item) => `${item.label} | ${item.description} | ${(item.requiredTerms ?? []).join(", ")}`)
-    .join("\n");
-}
-
-export function parseScenarioDrafts(value: string): SkillEvaluationScenarioDraft[] | undefined {
-  const lines = value
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (!lines.length) {
-    return undefined;
-  }
-  return lines.map((line, index) => {
-    const [title, prompt, expectedOutcome] = line.split("|").map((part) => part.trim());
-    if (!title || !prompt || !expectedOutcome) {
-      throw new Error(`Scenario line ${index + 1} needs title, prompt, and expected outcome.`);
-    }
-    return {
-      title,
-      prompt,
-      expectedOutcome,
-    };
-  });
-}
-
-export function parseCriterionDrafts(value: string): SkillEvaluationCriterionDraft[] | undefined {
-  const lines = value
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-  if (!lines.length) {
-    return undefined;
-  }
-  return lines.map((line, index) => {
-    const [label, description, terms] = line.split("|").map((part) => part.trim());
-    if (!label || !description) {
-      throw new Error(`Criterion line ${index + 1} needs label and description.`);
-    }
-    return {
-      label,
-      description,
-      requiredTerms: terms ? splitCommaList(terms) : undefined,
-    };
-  });
-}
-
 export function readPayloadString(payload: unknown, paths: string[]): string | undefined {
   for (const path of paths) {
     const value = readPayloadPath(payload, path);
@@ -241,52 +184,6 @@ export function readPayloadPath(payload: unknown, path: string): unknown {
     }
     return (current as Record<string, unknown>)[key];
   }, payload);
-}
-
-export function readPayloadEvidenceRefs(payload: unknown) {
-  const refs = readPayloadPath(payload, "evidenceRefs");
-  if (!Array.isArray(refs)) {
-    return [];
-  }
-  return refs
-    .map((item) => {
-      if (!item || typeof item !== "object" || Array.isArray(item)) {
-        return null;
-      }
-      const record = item as Record<string, unknown>;
-      const refType = typeof record.refType === "string" ? record.refType : undefined;
-      const refId = typeof record.refId === "string" ? record.refId : undefined;
-      if (!refType || !refId) {
-        return null;
-      }
-      return {
-        refType,
-        refId,
-        hash: typeof record.hash === "string" ? record.hash : undefined,
-        metadata:
-          record.metadata && typeof record.metadata === "object" && !Array.isArray(record.metadata)
-            ? (record.metadata as Record<string, unknown>)
-            : undefined,
-      };
-    })
-    .filter((item): item is NonNullable<typeof item> => Boolean(item));
-}
-
-export function formatEvidenceMetadata(metadata?: Record<string, unknown>) {
-  if (!metadata) {
-    return undefined;
-  }
-  const entries = Object.entries(metadata)
-    .slice(0, 3)
-    .map(([key, value]) => `${key}: ${String(value)}`);
-  return entries.length ? entries.join(" · ") : undefined;
-}
-
-export function formatPercent(value: number) {
-  if (!Number.isFinite(value)) {
-    return "n/a";
-  }
-  return `${Math.round(value * 100)}%`;
 }
 
 export function truncateText(value: string, limit: number) {

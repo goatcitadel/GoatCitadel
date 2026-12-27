@@ -1,5 +1,9 @@
-import { ModelUsageDispatchUncertainError, ModelUsageSettlementError,
-  type ModelUsageAccountingService, type ModelUsageAttemptHandle } from "@goatcitadel/gateway-core";
+import {
+  ModelUsageDispatchUncertainError,
+  ModelUsageSettlementError,
+  type ModelUsageAccountingService,
+  type ModelUsageAttemptHandle,
+} from "@goatcitadel/gateway-core";
 import type { Dispatcher } from "undici";
 import { fetchLlmProvider } from "./llm-provider-fetch.js";
 
@@ -13,20 +17,27 @@ interface DispatchDependencies {
 
 /** Track a single multipart attempt. Provider selection and credentials stay
  * with LlmService; uncertain accounting never authorizes another dispatch. */
-export async function dispatchTrackedMultipartRequest(input: {
-  target: { url: string; headers: RequestInit["headers"]; dispatcher?: Dispatcher };
-  formData: FormData;
-  timeoutMs: number;
-  signal?: AbortSignal;
-}, deps: DispatchDependencies): Promise<{ response: Response; usage?: ModelUsageAttemptHandle }> {
+export async function dispatchTrackedMultipartRequest(
+  input: {
+    target: { url: string; headers: RequestInit["headers"]; dispatcher?: Dispatcher };
+    formData: FormData;
+    timeoutMs: number;
+    signal?: AbortSignal;
+  },
+  deps: DispatchDependencies,
+): Promise<{ response: Response; usage?: ModelUsageAttemptHandle }> {
   const timeoutSignal = AbortSignal.timeout(input.timeoutMs);
   const dispatchAbort = new AbortController();
   const signal = input.signal
     ? AbortSignal.any([timeoutSignal, input.signal, dispatchAbort.signal])
     : AbortSignal.any([timeoutSignal, dispatchAbort.signal]);
   const requestInit: RequestInit & { dispatcher?: Dispatcher } = {
-    method: "POST", headers: input.target.headers, body: input.formData,
-    signal, redirect: "manual", dispatcher: input.target.dispatcher,
+    method: "POST",
+    headers: input.target.headers,
+    body: input.formData,
+    signal,
+    redirect: "manual",
+    dispatcher: input.target.dispatcher,
   };
   const reservation = await deps.prepare();
   const retainNoDispatchEvidence = deps.retainNoDispatchEvidence();
@@ -44,7 +55,7 @@ export async function dispatchTrackedMultipartRequest(input: {
   }
   let usage: ModelUsageAttemptHandle | undefined;
   try {
-    usage = await reservation?.accept();
+    usage = await reservation?.accept(signal);
   } catch (cause) {
     dispatchAbort.abort();
     await reservation?.markDispatchUnknown();

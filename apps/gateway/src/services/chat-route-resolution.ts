@@ -29,7 +29,9 @@ const ROUTING_DECISION_TTL_MS = 30_000;
 
 export interface ChatRouteResolutionDependencies {
   /** Ward storage is optional: without `citadels` no Citadel Ward applies to routing. */
-  readonly storage: Pick<Storage, "chatSessionPrefs"> & RouteLocalWardDependencies["storage"];
+  readonly storage: {
+    readonly chatSessionPrefs: Pick<Storage["chatSessionPrefs"], "ensure">;
+  } & RouteLocalWardDependencies["storage"];
   resolveSessionWorkspaceId?: RouteLocalWardDependencies["resolveSessionWorkspaceId"];
   readonly llmService: Pick<LlmService, "getRuntimeConfig" | "withPublicCodexStatusSnapshot"> &
     Partial<

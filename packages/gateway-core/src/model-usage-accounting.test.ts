@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { afterEach, beforeEach, describe, it } from "vitest";
+import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import {
   ModelUsageAccountingService,
@@ -11,6 +11,7 @@ import {
   ModelUsageDispatchUncertainError,
   ModelUsageSettlementError,
   type BeginModelUsageDispatchInput,
+  type ModelUsageAttemptHandle,
   type ModelUsageDispatchReservation,
 } from "./model-usage-accounting.js";
 
@@ -259,6 +260,98 @@ describe("ModelUsageAccountingService", { timeout: 20_000 }, () => {
     const accepted = storage.modelUsageEvents.findByEventId(call.handle.eventId);
     assert.equal(accepted?.transportStatus, "accepted");
     assert.equal(accepted?.terminalOutcome, "in_flight");
+  });
+
+  describe("the lease of a request that is still open", () => {
+    const LEASE_MS = 60_000;
+    let request: AbortController;
+    let handle: ModelUsageAttemptHandle;
+
+    // Only the clock and the intervals are faked: accounting, storage and its recovery are real.
+    beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+      request = new AbortController();
+      handle = await (await harness.accounting.prepareDispatch(dispatchInput())).accept(request.signal);
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const recover = () =>
+      harness.storage.modelUsageEvents.recoverExpiredBacklog(new Date().toISOString(), {
+        batchSize: 10,
+        maxBatches: 1,
+      });
+    const outcome = () => harness.storage.modelUsageEvents.findByEventId(handle.eventId)?.terminalOutcome;
+
+    it("is renewed for as long as the answer takes, without anybody asking", async () => {
+      for (let lease = 1; lease <= 5; lease += 1) {
+        await vi.advanceTimersByTimeAsync(LEASE_MS);
+        recover();
+      }
+
+      assert.equal(outcome(), "in_flight");
+      assert.equal((await handle.succeed({ input_tokens: 3, output_tokens: 1 })).terminalOutcome, "succeeded");
+    });
+
+    it("is tried again after a renewal that failed", async () => {
+      const { modelUsageEvents } = harness.storage;
+      const renew = modelUsageEvents.renewTransportLease.bind(modelUsageEvents);
+      let attempts = 0;
+      modelUsageEvents.renewTransportLease = ((...args: Parameters<typeof renew>) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error("injected renewal fault");
+        return renew(...args);
+      }) as typeof modelUsageEvents.renewTransportLease;
+
+      await vi.advanceTimersByTimeAsync(LEASE_MS);
+      recover();
+
+      assert.equal(attempts, 3);
+      assert.equal(outcome(), "in_flight");
+      assert.equal((await handle.succeed()).terminalOutcome, "succeeded");
+    });
+
+    it.each<[string, () => Promise<unknown>]>([
+      ["succeeded", () => handle.succeed()],
+      ["failed", () => handle.fail(new Error("provider failed"))],
+      ["was cancelled", () => handle.cancel()],
+    ])("is given up when the request %s", async (_end, settle) => {
+      assert.equal(vi.getTimerCount(), 1);
+      await settle();
+      assert.equal(vi.getTimerCount(), 0);
+    });
+
+    it("runs out when the request could not be settled, so that recovery takes it", async () => {
+      harness.storage.modelUsageEvents.finalizeAndProject = (() => {
+        throw new Error("injected settlement persistence fault");
+      }) as typeof harness.storage.modelUsageEvents.finalizeAndProject;
+      await assert.rejects(handle.succeed(), ModelUsageSettlementError);
+
+      assert.equal(vi.getTimerCount(), 0);
+      await vi.advanceTimersByTimeAsync(LEASE_MS);
+      recover();
+      assert.equal(outcome(), "interrupted_after_dispatch");
+    });
+
+    it("runs out when the request was aborted and nobody settled it", async () => {
+      request.abort();
+
+      await vi.advanceTimersByTimeAsync(LEASE_MS);
+      assert.equal(vi.getTimerCount(), 0);
+      recover();
+      assert.equal(outcome(), "interrupted_after_dispatch");
+    });
+  });
+
+  it("leaves the lease of a dispatch without a request to its owner", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await (await harness.accounting.prepareDispatch(dispatchInput())).accept();
+      assert.equal(vi.getTimerCount(), 0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("records the exact code an error names, and only a well-formed one", async () => {

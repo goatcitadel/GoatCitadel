@@ -29,6 +29,7 @@ export * from "./governed-remediation.js";
 export * from "./governed-remediation-resume.js";
 export * from "./governed-remediation-approval.js";
 export type * from "./skill-evaluation.js";
+export type * from "./skill-tests.js";
 export type * from "./browser-runtime.js";
 export type * from "./review-readiness.js";
 export type * from "./orchestration.js";

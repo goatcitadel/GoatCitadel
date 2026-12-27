@@ -1,4 +1,3 @@
-import { detectPresentationArtifactIntent, detectDocumentArtifactIntent } from "./chat-artifact-intent.js";
 import {
   canonicalJsonString,
   ConflictError,
@@ -11,14 +10,11 @@ import {
   type ChatProviderFallbackPreference,
 } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
-import { IMPECCABLE_SKILL_ID } from "@goatcitadel/skills";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { ActiveTurnAdmission } from "./chat-turn-types.js";
 import type { ChatTurnPrepHost } from "./chat-turn-prep-service.js";
-import { buildTrustedSkillSnapshot } from "./chat-turn-capability-profile-service.js";
+import { activateSkillsForRequest, skillInstructionBudgetTokens } from "./chat-skill-activation.js";
 import {
-  buildGovernedActivatedSkillReceipts,
-  estimateGovernedSkillTokensFromBytes,
   renderGovernedSkillInstructions,
   SkillInstructionBudgetExceededError,
 } from "./governed-skill-instruction-service.js";
@@ -203,23 +199,12 @@ export async function resolveChatFeatureAdmission(
   if (!input.content.startsWith(WORKFLOW_SKILL_CAPTURE_MARKER) && (await isEnabled("chatSkillInstructionsV1Enabled"))) {
     const workspaceId = input.admission.identity.workspaceId;
     const decision = await host.resolveSkills(input.content, workspaceId, input.admission.identity.sessionId);
-    const selectedIds = new Set(
-      decision.selected.filter((skill) => !skill.requiresConfirmation).map((skill) => skill.skillId),
-    );
-    const [catalog, lifecycleRows] = await Promise.all([host.listCallable(workspaceId), host.listLifecycle()]);
-    const trustedSkills = buildTrustedSkillSnapshot(
-      catalog.filter((entry) => entry.skillId && selectedIds.has(entry.skillId)),
-      lifecycleRows,
-    );
-    const activatedSkills = buildGovernedActivatedSkillReceipts({
+    const [callable, lifecycleRows] = await Promise.all([host.listCallable(workspaceId), host.listLifecycle()]);
+    const { trustedSkills, activatedSkills } = activateSkillsForRequest({
       content: input.content,
-      artifactIntent: {
-        presentation: detectPresentationArtifactIntent(input.content),
-        document: detectDocumentArtifactIntent(input.content),
-      },
       contextDocs: host.contextDocs?.(workspaceId),
       decision,
-      trustedSkills,
+      callable,
       lifecycleRows,
     });
     if (activatedSkills.length > 0) {
@@ -227,13 +212,6 @@ export async function resolveChatFeatureAdmission(
         route?.effectiveProviderId && route.effectiveModel
           ? host.getModelContextWindow(route.effectiveProviderId, route.effectiveModel)
           : undefined;
-      // The bundled design modules alone exceed 4,096 tokens. Allow only their verified bytes
-      // above the ordinary allowance, within the model share and the feature reference ceiling.
-      const instructionBudgetFor = (skills: readonly { skillId: string; instructionBytes: number }[]) => {
-        const design = skills.find((skill) => skill.skillId === IMPECCABLE_SKILL_ID);
-        const allowance = 4_096 + estimateGovernedSkillTokensFromBytes(design?.instructionBytes ?? 0);
-        return Math.max(1, Math.min(allowance, 32_768, Math.floor((contextWindow ?? 8_192) / 8)));
-      };
       const selectionMode = await host.getSkillSelectionMode();
       const selectSkills = (skills: readonly { skillId: string }[]) => {
         const ids = new Set(skills.map((skill) => skill.skillId));
@@ -244,7 +222,7 @@ export async function resolveChatFeatureAdmission(
             selectionMode,
             trustedSkills: trustedSkills.filter((skill) => ids.has(skill.skillId)),
             activatedSkills: activated,
-            instructionBudgetTokens: instructionBudgetFor(activated),
+            instructionBudgetTokens: skillInstructionBudgetTokens(activated, contextWindow),
           },
         }).selectedSkills;
       };

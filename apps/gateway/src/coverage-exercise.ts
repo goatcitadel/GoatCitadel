@@ -639,6 +639,11 @@ async function exerciseRoutes(app: FastifyInstance, chat: ChatSeed): Promise<Exe
     "GET",
     `/api/v1/capabilities/skills/detail?workspaceId=${encodeURIComponent(workspaceId)}&skillId=bundled%3Aresearch`,
   );
+  await requestNotServerError(
+    app,
+    "GET",
+    `/api/v1/capabilities/skills/tests?workspaceId=${encodeURIComponent(workspaceId)}&skillId=bundled%3Aresearch`,
+  );
   if (serverId) {
     await requestNotServerError(app, "PATCH", `/api/v1/mcp/servers/${encodeURIComponent(serverId)}`, {
       trustTier: "restricted",
