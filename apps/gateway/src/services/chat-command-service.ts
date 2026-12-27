@@ -205,6 +205,7 @@ export interface ChatCommandDependencies {
       permissionProfileId?: string;
       localOperatorOverrideId?: string;
       surface?: ToolPolicyActorContext["surface"];
+      fullWebAccess?: boolean;
     },
   ): Promise<ResearchSummaryRecord>;
   runMemoryMaintenanceNow(input: { workspaceId: string; triggerSource: "manual" }): Promise<{ runId: string }>;
@@ -297,6 +298,7 @@ export type ChatCommandOptions = {
   permissionProfileId?: string;
   localOperatorOverrideId?: string;
   surface?: ToolPolicyActorContext["surface"];
+  fullWebAccess?: boolean;
   idempotencyKey?: string;
 };
 
@@ -495,6 +497,7 @@ async function runResearchCommand(
     permissionProfileId: options?.permissionProfileId,
     localOperatorOverrideId: options?.localOperatorOverrideId,
     surface: options?.surface ?? "chat",
+    fullWebAccess: options?.fullWebAccess,
   });
 }
 
@@ -669,6 +672,7 @@ export async function parseChatCommand(
       permissionProfileId: options?.permissionProfileId,
       localOperatorOverrideId: options?.localOperatorOverrideId,
       surface: options?.surface ?? "chat",
+      fullWebAccess: options?.fullWebAccess,
     });
     return {
       ok: result.ok,
@@ -692,6 +696,7 @@ export async function parseChatCommand(
       permissionProfileId: options?.permissionProfileId,
       localOperatorOverrideId: options?.localOperatorOverrideId,
       surface: options?.surface ?? "chat",
+      fullWebAccess: options?.fullWebAccess,
     });
     return {
       ok: result.ok,
@@ -992,6 +997,7 @@ export async function parseChatCommand(
       permissionProfileId: options?.permissionProfileId,
       localOperatorOverrideId: options?.localOperatorOverrideId,
       surface: options?.surface ?? "chat",
+      fullWebAccess: options?.fullWebAccess,
     });
     return {
       ok: true,
@@ -1018,6 +1024,7 @@ export async function parseChatCommand(
       permissionProfileId: options?.permissionProfileId,
       localOperatorOverrideId: options?.localOperatorOverrideId,
       surface: options?.surface ?? "chat",
+      fullWebAccess: options?.fullWebAccess,
     });
     return {
       ok: true,

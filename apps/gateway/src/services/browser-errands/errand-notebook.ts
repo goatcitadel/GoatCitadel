@@ -1,7 +1,7 @@
 import type { BrowserFinding } from "@goatcitadel/contracts";
 import type { ErrandBrowserSession, PublicPassage } from "@goatcitadel/policy-engine";
 import { z } from "zod";
-import { formatAmount, pageCosts, readAmounts } from "./errand-amounts.js";
+import { formatAmount, isConditional, isOnlyPrice, pageCosts, readAmounts } from "./errand-amounts.js";
 
 const label = z
   .string()
@@ -61,8 +61,9 @@ export function createPageVerifier(
   };
 }
 
+// U+2063 only keeps the digits of two page elements apart, so a name is the same with and without it.
 export const fold = (value: string) =>
-  value.trim().toLowerCase().replace(/\s+/g, " ").replace(/[–—]/g, "-").replace(/’/g, "'");
+  value.replaceAll("\u2063", "").trim().toLowerCase().replace(/\s+/g, " ").replace(/[–—]/g, "-").replace(/’/g, "'");
 const identity = (f: BrowserFinding) =>
   fold([f.subject, f.seller ? "seller:" + f.seller : "source:" + f.source, f.currency, f.condition].join("|"));
 const signature = (f: BrowserFinding) =>
@@ -190,6 +191,9 @@ function supportsStock(text: string, around: string, fact: string, o: PageObserv
   return o.stock !== "unavailable" || inventory(text) === "unavailable";
 }
 
+const mainPrice = ({ displayPrice, priceLines }: PublicPassage) =>
+  displayPrice && (priceLines === undefined || isOnlyPrice(displayPrice, priceLines)) ? displayPrice : undefined;
+
 // A unique visible heading may identify an unpriced status or description.
 // The surrounding text can veto a claim, never supply a missing fact or cost.
 export function checkObservation(passage: PublicPassage, o: PageObservation): PageEvidence | "prices" | undefined {
@@ -201,23 +205,25 @@ export function checkObservation(passage: PublicPassage, o: PageObservation): Pa
   if (!namesListing(text, fact, o, passage.heading) || !supportsStock(text, around, fact, o)) return;
   if (o.price !== undefined) return checkCosts(passage, o);
   if (o.seller || o.currency || o.shipping !== undefined || o.fees !== undefined) return;
-  return { heading: passage.heading, displayPrice: passage.displayPrice };
+  return { heading: passage.heading, displayPrice: mainPrice(passage) };
 }
+
+const listingNames = (o: PageObservation) => [o.subject, o.seller, o.condition].filter((name) => name !== undefined);
 
 function checkCosts(passage: PublicPassage, o: PageObservation): PageEvidence | "prices" | undefined {
   const text = fold(passage.text);
-  const around = fold(passage.context);
   const second = /\b(?:used|damaged|opened|open[- ]box|pre-?owned|refurbished|renewed|second[- ]hand|for parts)\b/;
   if (second.test(text) && !o.condition) return;
   if (!o.currency || !o.seller || !containsPhrase(text, fold(o.seller))) return;
-  const costs = pageCosts(passage.text, o.currency);
+  const names = listingNames(o);
+  const costs = pageCosts(passage.text, o.currency, names);
   if (!costs.prices.has(o.price!)) return;
   if (costs.prices.size > 1 || hasRivalPrice(passage, o)) return "prices";
   if (o.shipping !== undefined || o.fees !== undefined) {
     // Qualifiers are often a sibling of a rate badge. A wider passage may
     // disqualify a charge, but can never supply a missing amount.
-    if (qualifiedCharge(text) || qualifiedCharge(around)) return;
-    const nearby = pageCosts(passage.context, o.currency);
+    if (isConditional(passage.text) || isConditional(passage.context)) return;
+    const nearby = pageCosts(passage.context, o.currency, names);
     const supported = (["shipping", "fees"] as const).every((kind) => {
       const value = o[kind];
       if (value === undefined) return true;
@@ -225,29 +231,20 @@ function checkCosts(passage: PublicPassage, o: PageObservation): PageEvidence | 
     });
     if (!supported) return;
   }
-  return { heading: passage.heading, displayPrice: passage.displayPrice, currency: costs.currency };
+  return { heading: passage.heading, displayPrice: mainPrice(passage), currency: costs.currency };
 }
 
 /** The same listing appears nearby at another price, or the page's own price for its main product differs. */
 function hasRivalPrice(passage: PublicPassage, o: PageObservation): boolean {
   const rest = passage.context.replace(passage.text, "\n");
-  const again = [o.subject, o.seller, o.condition].every((name) => !name || containsPhrase(fold(rest), fold(name)));
-  if (again && [...pageCosts(rest, o.currency!).prices].some((price) => price !== o.price)) return true;
-  const shown = passage.shownPrices.flatMap((text) => [...pageCosts(text, o.currency!).prices]);
+  const names = listingNames(o);
+  const again = names.every((name) => containsPhrase(fold(rest), fold(name)));
+  if (again && [...pageCosts(rest, o.currency!, names).prices].some((price) => price !== o.price)) return true;
+  // Two loose digits are most likely cents. That is enough to doubt another price, never to confirm this one.
+  const shown = passage.shownPrices.flatMap((text) => [
+    ...pageCosts(text.replace(/\u2063(?=\d\d(?!\d))/g, "."), o.currency!).prices,
+  ]);
   return shown.length > 0 && !shown.includes(o.price!);
-}
-
-function qualifiedCharge(text: string): boolean {
-  return (
-    /\b(?:if|unless|eligible|qualif\w*|minimum|over|spend|members?\w*|coupon|promo\w*|estimate\w*|starting|calculated|checkout|excludes?|exceptions?|restrictions?|selected|conditional|orders?|or)\b/.test(
-      text,
-    ) ||
-    /\b(?:not|no|from|up to|as low as|limited)\s+(?:free |standard )?(?:shipping|delivery|fees?|[$£€])/.test(text) ||
-    // "+ $4.99 shipping" adds a charge and "delivery by Friday" dates it. Neither makes the rate conditional.
-    /(?:\b(?:shipping|delivery|fees?)|[$£€]\s*[\d.,]+)\s*(?:-(?=\s*(?:[$£€\d]|$))|\+(?!\s*[$£€\d])|\/|\b(?:from|to|in(?! stock| \d)|on(?! (?:mon|tue|wed|thu|fri|sat|sun))|only|for|when|with|per|each|at|outside|above)\b)/.test(
-      text,
-    )
-  );
 }
 
 const duplicateNote = "This finding was already recorded. Do not repeat it. Check a different fact or source.";
@@ -275,7 +272,7 @@ function attachDisplayPrice(row: BrowserFinding, evidence: PageEvidence): void {
     return;
   const shown = evidence.displayPrice.trim();
   const [amount, ...others] = readAmounts(shown);
-  if (!amount || others.length || amount.start > 0 || amount.end < shown.length) return;
+  if (!amount || amount.vague || others.length || amount.start > 0 || amount.end < shown.length) return;
   if (!(amount.value > 0 && amount.value <= 1_000_000)) return;
   row.price = amount.value;
   row.currency = amount.currency;
@@ -286,6 +283,30 @@ const currencyScope = (f: BrowserFinding) =>
   f.currency === "$" ? "$" + (/\.(?:ca|au|nz|sg|hk|mx)$/.exec(f.source)?.[0] ?? "") : f.currency;
 
 type NotebookVerifier = (url: string, observation: PageObservation) => Promise<PageVerdict | "source" | "changed">;
+
+const MAX_BATCH = 4;
+const isRefusal = (note?: string) => !!note && note !== duplicateNote && note !== qualificationNote;
+
+/** What a refused finding was about. `page` is empty when no page was read. */
+interface OpenDetail {
+  page: string;
+  subject: string;
+  topic: string;
+}
+
+function detailOf(finding: unknown, page: string): OpenDetail {
+  const raw = Object(finding) as Record<string, unknown>;
+  const words = (field: string) => fold(String(raw[field] ?? ""));
+  const isStock = raw.stock != null || inventory(words("fact"));
+  const topic = raw.price != null ? "price at " + words("seller") : isStock ? "stock" : words("fact");
+  return { page, subject: words("subject"), topic };
+}
+
+/** A second attempt mostly has other words: the full heading for a short one, or a longer stock message. */
+const isSameDetail = (a: OpenDetail, b: OpenDetail) =>
+  (!a.page || !b.page || a.page === b.page) &&
+  a.topic === b.topic &&
+  (containsPhrase(a.subject, b.subject) || containsPhrase(b.subject, a.subject));
 
 export class ResearchNotebook {
   private rows: BrowserFinding[] = [];
@@ -301,25 +322,32 @@ export class ResearchNotebook {
   }
 
   private notes: string[] = [];
-  private unconfirmed = 0;
+  private page = "";
+  private open: OpenDetail[] = [];
   /** Progress as the errand card shows it. Why a detail was refused is for the model only. */
   diagnostic(progress?: string) {
-    if (!this.unconfirmed) return progress;
-    const details = this.unconfirmed === 1 ? "1 detail" : `${this.unconfirmed} details`;
+    if (!this.open.length) return progress;
+    const details = this.open.length === 1 ? "1 detail" : `${this.open.length} details`;
     return [progress, `${details} could not be confirmed on the page.`].filter(Boolean).join(" ");
   }
   observationFeedback(verified: boolean, findings: unknown, reason?: string) {
-    const notes = !Array.isArray(findings) ? ["Supply an array of findings."] : reason ? [reason] : this.notes;
+    const items = Array.isArray(findings) ? findings.slice(0, MAX_BATCH) : [];
+    const checked = reason ? items.map(() => reason) : this.notes;
+    const notes = Array.isArray(findings) ? checked : ["Supply an array of findings."];
     this.notes = [];
-    const refused = notes.filter((note) => note && note !== duplicateNote && note !== qualificationNote).length;
-    this.unconfirmed += refused;
+    for (const [index, item] of items.entries()) {
+      if (notes[index] === undefined) continue;
+      const detail = detailOf(item, reason ? "" : this.page);
+      const others = this.open.filter((other) => !isSameDetail(other, detail));
+      this.open = isRefusal(notes[index]) ? [...others, detail] : others;
+    }
     const details = notes.map((note, index) => `Finding ${index + 1}: ${note || "added."}`);
     return {
       type: "input_text",
       text: [
         verified
           ? "Verified finding added to the current notebook. This does not confirm durable storage."
-          : refused
+          : notes.some(isRefusal)
             ? "No new verified finding was recorded."
             : "No change to the notebook.",
         ...details,
@@ -380,13 +408,15 @@ export class ResearchNotebook {
 
   async observe(raw: unknown, url: string, step: number, verify: NotebookVerifier): Promise<boolean> {
     const source = publicSource(url);
+    const batch = Array.isArray(raw) ? raw.slice(0, MAX_BATCH) : [];
     this.notes = [];
+    this.page = url;
     if (!source || !Array.isArray(raw)) {
-      this.notes.push("Use a public HTTPS listing without private account details.");
+      this.notes = batch.map(() => "Use a public HTTPS listing without private account details.");
       return false;
     }
     let progress = false;
-    for (const [index, item] of raw.slice(0, 4).entries()) {
+    for (const [index, item] of batch.entries()) {
       // Strict tool schemas may encode omitted optional fields as null.
       if (!item || typeof item !== "object" || Array.isArray(item)) {
         this.notes[index] = "Supply an object with subject and fact.";
@@ -504,7 +534,8 @@ export class ResearchNotebook {
         this.rows.splice(this.rows.at(-1) === best ? this.rows.length - 2 : this.rows.length - 1, 1);
       progress = true;
     }
-    if (raw.length > 4) this.notes.push("Only the first four findings were checked. Send the remainder separately.");
+    if (raw.length > MAX_BATCH)
+      this.notes.push("Only the first four findings were checked. Send the remainder separately.");
     return progress;
   }
   /** One line per finding. `costs: false` leaves the amounts to the answer's own list of costs. */

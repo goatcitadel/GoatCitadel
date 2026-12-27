@@ -91,6 +91,8 @@ export interface RevertAutonomousChangesOptions {
   limit?: number;
   /** The entries the operator was shown. If the set has changed since, nothing is reverted (default: not checked). */
   expectedAuditIds?: string[];
+  /** Chats use the skills loaded in memory, so a skill file that was put back or deleted has to be read again. */
+  reloadSkills?: () => Promise<unknown>;
 }
 
 const DEFAULT_RECENT_LIMIT = 20;
@@ -217,6 +219,8 @@ export class AutonomyControlService {
     const reverted = results.filter((r) => r.status === "reverted").length;
     const skipped = results.filter((r) => r.status === "skipped").length;
     const failed = results.filter((r) => r.status === "failed").length;
+    const skillsPutBack = results.some((r) => r.kind === "skill_revision" && r.status === "reverted");
+    const skillsNotReloaded = skillsPutBack && !(await this.reloadSkills(opts.reloadSkills));
     return {
       since: sinceIso,
       considered: candidates.length,
@@ -224,7 +228,25 @@ export class AutonomyControlService {
       skipped,
       failed,
       results,
+      ...(skillsNotReloaded ? { skillsNotReloaded } : {}),
     };
+  }
+
+  /** The changes are already undone, so a failed reload is reported with them and never makes the undo look failed. */
+  private async reloadSkills(reload: RevertAutonomousChangesOptions["reloadSkills"]): Promise<boolean> {
+    try {
+      await reload?.();
+      return true;
+    } catch (error) {
+      this.recordDevDiagnostic({
+        level: "warn",
+        category: "autonomy",
+        event: "autonomy_revert_skill_reload_failed",
+        message: "skill files were put back, but loading the skills again failed; chats still use the old ones",
+        context: { error: describeError(error) },
+      });
+      return false;
+    }
   }
 
   /** Restore a single entry with per-entry failure isolation. */

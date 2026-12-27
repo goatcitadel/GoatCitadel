@@ -8,14 +8,12 @@ import { chatSelectionHref } from "./chat-selection-evidence";
 const POLL_MS = 2_000;
 const MAX_FILE_NAMES = 3;
 
-/** The other chats that change the same file, or look up the same thing. Shown while this chat works on its reply. */
+/** The other chats that change the same file, or look up the same thing. Only for a reply that is being made: it polls. */
 export function ChatWorkOverlaps({ turn }: { turn: ChatThreadTurnRecord }) {
   const { sessionId } = turn.trace;
   const { data, isError } = useQuery({
     queryKey: ["chat", "work-coordination", sessionId],
     queryFn: ({ signal }) => fetchChatWorkCoordination(sessionId, signal),
-    // Only a search or a file change can overlap.
-    enabled: turn.toolRuns.length > 0,
     refetchInterval: POLL_MS,
     retry: false,
     // An earlier reading says nothing about what the other chat does now.

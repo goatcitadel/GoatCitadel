@@ -95,3 +95,40 @@ it.each(["fresh", "legacy"])("retains %s ownership and consumes a scoped continu
   expect(await store.continuation(key, expected)).toBeUndefined();
   expect(patch).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  ["limited", false, false],
+  ["full", true, true],
+  ["unset", undefined, true],
+] as const)(
+  "offers to continue the research of a message with %s web access",
+  async (_name, fullWebAccess, offered) => {
+    const ids = { sessionId: "session", toolRunId: "tool", turnId: "turn", toolName: "browser.errand" };
+    const now = new Date().toISOString();
+    const findings = [{ subject: "Box", source: "demo.example", fact: "In stock", step: 1, observedAt: now }];
+    const run: ChatToolRunRecord = {
+      ...ids,
+      status: "failed",
+      startedAt: now,
+      finishedAt: now,
+      result: { research: { version: 1, partial: true, findings, pages: 1, searches: 1, stepLimit: 60 } },
+    };
+    const identity = { ...ids, workspaceId: "work", authActorId: "owner", authActorSource: "token" };
+    const store = researchCheckpoints({
+      chatToolRuns: { getForUpdate: async () => run },
+      chatTurnCapabilityProfiles: { findByTurn: async () => ({ identity }) },
+      sessionMutationAdmissions: { findDurableRunIdForTurn: async () => "durable" },
+      durableRuns: {
+        getRun: async () => ({
+          runId: "durable",
+          status: "completed",
+          payload: { request: { content: "research", fullWebAccess } },
+        }),
+      },
+      sessions: { getBySessionId: async () => ({ channel: "mission", workspaceId: "work" }) },
+      runImmediateTransaction: async (fn: () => Promise<unknown>) => fn(),
+    } as never);
+    const text = await store.continuation({ ...ids, actorId: "owner", actorSource: "token" });
+    expect(text !== undefined).toBe(offered);
+  },
+);

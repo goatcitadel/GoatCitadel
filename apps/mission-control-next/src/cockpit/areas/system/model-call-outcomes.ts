@@ -54,8 +54,8 @@ export function describeOutcomeEffect(
   if (call.sessionId) {
     effects.push(
       free
-        ? "GoatCitadel can learn from its conversation again."
-        : "GoatCitadel still doesn't learn from its conversation.",
+        ? "It no longer keeps GoatCitadel from learning from its conversation."
+        : "It still keeps GoatCitadel from learning from its conversation.",
     );
   }
   return effects.join(" ");

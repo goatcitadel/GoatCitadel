@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   previewAutomaticChanges: vi.fn(),
   undoAutomaticChanges: vi.fn(),
 }));
+const reloadSkills = vi.hoisted(() => vi.fn());
+vi.mock("@goatcitadel/mission-control-shared/api/skills-operations", () => ({ reloadSkills }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({ fetchSettings: api.fetchSettings }));
 vi.mock("@goatcitadel/mission-control-shared/api/automatic-work", () => api);
 
@@ -38,6 +40,7 @@ beforeEach(() => {
   });
   api.previewAutomaticChanges.mockReset();
   api.undoAutomaticChanges.mockReset();
+  reloadSkills.mockReset().mockResolvedValue({ items: [] });
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -143,6 +146,26 @@ describe("automatic work switch", () => {
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("doesn't say what is saved when neither the answer nor the setting could be read", async () => {
+    await render();
+    api.setAutomaticWorkPaused.mockRejectedValue(refused(504));
+    api.fetchSettings.mockRejectedValue(refused(500));
+    await press(control());
+    const reason = "The gateway hit an error. Try again, or check System health.";
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe(
+      `GoatCitadel couldn't confirm whether automatic work is paused. ${reason}`,
+    );
+    expect(text()).not.toContain("isn't paused");
+
+    paused = true;
+    api.fetchSettings.mockImplementation(async () => ({ revision: 5, features: { autonomyV1Disabled: paused } }));
+    await press(button("Check again"));
+    expect(control().getAttribute("aria-checked")).toBe("false");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    expect(button("Check again")).toBeUndefined();
+    expect(document.activeElement?.id).toBe("automatic-work");
+  });
+
   it("shows no switch while the setting can't be read, and a way to read it again", async () => {
     api.fetchSettings.mockRejectedValue(refused(500));
     await render();
@@ -204,7 +227,9 @@ describe("undoing automatic changes", () => {
     expect(rows()[1]).toContain(
       "GoatCitadel switched this skill off as unused or a duplicate. Undoing brings its earlier setting back. If it stays unused, it can be switched off again.",
     );
-    expect(text()).toContain("If you changed one of these skills since, that change is replaced too.");
+    expect(text()).toContain(
+      "This covers every workspace. If you changed one of these skills since, that change is replaced too, and it can't be brought back here.",
+    );
     expect(api.undoAutomaticChanges).not.toHaveBeenCalled();
 
     // Another span is another list, and Cancel leaves everything as it is.
@@ -269,11 +294,37 @@ describe("undoing automatic changes", () => {
     await render();
     await press(button("Show changes"));
     expect(rows()[0]).toContain("GoatCitadel wrote this skill. Undoing deletes it.");
+    expect(text()).toContain(
+      "that change is replaced too. Neither that change nor a deleted skill can be brought back here.",
+    );
     await press(button("Undo 2 changes and delete 1 skill"));
     expect(rows().some((row) => row!.includes("meeting-notes") && row!.includes("Undone. The skill is deleted."))).toBe(
       true,
     );
     expect(rows()[0]).toContain("Nothing to undo: it was already undone, or no earlier state was saved.");
+  });
+
+  it("says that chats still use the old skills when loading them again failed, and loads them on request", async () => {
+    preview(rewritten);
+    api.undoAutomaticChanges.mockResolvedValue({
+      results: [{ auditId: "aa_3", kind: "skill_revision", targetKey: "self:weekly-report", status: "reverted" }],
+      skillsNotReloaded: true,
+    });
+    await render();
+    await press(button("Show changes"));
+    await press(button("Undo 1 change"));
+    expect(document.activeElement?.textContent).toBe("1 of 1 change undone");
+    expect(rows()[0]).toContain("Undone. The earlier version is back.");
+    expect(text()).toContain("chats still use the skills from before the undo");
+
+    reloadSkills.mockRejectedValueOnce(refused(500));
+    await press(button("Load skills again"));
+    expect(container.querySelector('[role="alert"]')!.textContent).toBe(
+      "The gateway hit an error. Try again, or check System health.",
+    );
+    await press(button("Load skills again"));
+    expect(button("Load skills again")).toBeUndefined();
+    expect(document.activeElement?.textContent).toBe("Chats now use the skills as they are after the undo.");
   });
 
   it("never says that a version is back for a skill that is deleted with it", async () => {

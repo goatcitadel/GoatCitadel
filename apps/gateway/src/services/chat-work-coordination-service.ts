@@ -11,7 +11,7 @@ import {
 } from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
 import type { ChatWorkHooks, ShareableOfficialSearch } from "@goatcitadel/policy-engine";
-import type { AsyncStorage, ChatWorkCaller } from "@goatcitadel/storage";
+import { managedProjectFilePathKey, type AsyncStorage, type ChatWorkCaller } from "@goatcitadel/storage";
 import { withTimeout } from "./improvement-common.js";
 
 const log = logger.child("chat-work-coordination");
@@ -31,10 +31,11 @@ const STOP_WORDS = new Set(
 );
 
 export interface ChatWorkCoordinationDependencies {
-  claims: AsyncStorage["chatWorkClaims"];
+  storage: Pick<AsyncStorage, "chatWorkClaims" | "chatSessionProjects">;
   /** Keeps the Gateway open until records that no call waits for are written. */
   registerBackgroundTask: (task: Promise<void>) => void;
   shareWaitMs?: number;
+  recordLimitMs?: number;
 }
 
 interface RunningSearch {
@@ -55,20 +56,22 @@ type SearchPlace =
 export class ChatWorkCoordinationService {
   /** The searches this Gateway runs for its chats. An answer is handed over from here and never stored. */
   private readonly searches = new Map<string, RunningSearch>();
+  private readonly claims: AsyncStorage["chatWorkClaims"];
   private prunedAt = 0;
 
-  public constructor(private readonly deps: ChatWorkCoordinationDependencies) {}
+  public constructor(private readonly deps: ChatWorkCoordinationDependencies) {
+    this.claims = deps.storage.chatWorkClaims;
+  }
 
   public hooks(): Required<ChatWorkHooks> {
     return {
       shareOfficialSearch: (search) => this.share(search),
-      noteWebSearch: (request, query) => {
-        const workKey = topicKey(query);
-        if (workKey) this.note(request, "topic", workKey);
-      },
+      noteWebSearch: (request, query) => this.note(request, "topic", () => topicKey(query)),
       noteFileChange: (request, paths) => {
-        for (const file of paths) this.note(request, "file", fileKey(file), safeFileName(file));
+        for (const file of paths) this.note(request, "file", () => fileKey(file), safeFileName(file));
       },
+      noteProjectFileChange: (request, name) =>
+        this.note(request, "file", () => this.projectFileKey(request.sessionId, name), safeFileName(name)),
     };
   }
 
@@ -96,14 +99,14 @@ export class ChatWorkCoordinationService {
   }
 
   private async takePlace(caller: ChatWorkCaller, workKey: string): Promise<SearchPlace> {
-    const { claims } = this.deps;
+    const { claims } = this;
     this.prune();
     const claimId = randomUUID();
     const running = createRunningSearch();
     // Known here before the claim exists, so a chat that finds the claim also finds where its answer will be.
     this.searches.set(claimId, running);
     const claiming = claims.claimSearch({ claimId, ...caller, workKey, at: new Date().toISOString() });
-    const claim = await attempt("join a search", claiming);
+    const claim = await this.attempt("join a search", claiming);
     if (claim?.state === "mine") return { state: "mine", claimId, running };
     this.searches.delete(claimId);
     if (claim?.state === "alone") return claim;
@@ -132,7 +135,7 @@ export class ChatWorkCoordinationService {
   }
 
   private async finish(claimId: string, running: RunningSearch, answer?: ResearchSearchResponse): Promise<void> {
-    const { claims } = this.deps;
+    const { claims } = this;
     let shared = false;
     try {
       try {
@@ -153,8 +156,8 @@ export class ChatWorkCoordinationService {
     giveUpAt: number,
     { request: { signal }, assertStillAllowed, hasKeysFor }: ShareableOfficialSearch,
   ): Promise<ResearchSearchResponse | undefined> {
-    const { claims } = this.deps;
-    const look = () => attempt("follow a search", claims.followSearch({ waitId, searchId }));
+    const { claims } = this;
+    const look = () => this.attempt("follow a search", claims.followSearch({ waitId, searchId }));
     try {
       for (let left = giveUpAt - Date.now(); left > 0; left = giveUpAt - Date.now()) {
         const finished = await Promise.race([
@@ -178,22 +181,44 @@ export class ChatWorkCoordinationService {
     }
   }
 
-  private note({ sessionId, runId }: ToolInvokeRequest, kind: "file" | "topic", workKey: string, label?: string) {
+  private note(
+    { sessionId, runId }: ToolInvokeRequest,
+    kind: "file" | "topic",
+    findKey: () => string | undefined | Promise<string | undefined>,
+    label?: string,
+  ): void {
     if (!runId) return;
     this.prune();
     const claimId = randomUUID();
     const at = new Date().toISOString();
-    this.trackBackgroundTask(
-      "note work",
-      this.deps.claims.note({ claimId, sessionId, runId, kind, workKey, label, at }),
-    );
+    // One task for both steps, because a closing Gateway waits only for the tasks it already knows.
+    const record = async () => {
+      const workKey = await findKey();
+      if (workKey) await this.claims.note({ claimId, sessionId, runId, kind, workKey, label, at });
+    };
+    this.trackBackgroundTask("note work", record());
+  }
+
+  private async projectFileKey(sessionId: string, name: string): Promise<string | undefined> {
+    const project = await this.deps.storage.chatSessionProjects.get(sessionId);
+    return project && projectFileKey(project.projectId, name);
   }
 
   private prune(): void {
     const now = Date.now();
     if (now - this.prunedAt < PRUNE_EVERY_MS) return;
     this.prunedAt = now;
-    this.trackBackgroundTask("clear ended work", this.deps.claims.prune());
+    this.trackBackgroundTask("clear ended work", this.claims.prune());
+  }
+
+  /** What a call may wait for goes on without it when it fails or takes too long. */
+  private async attempt<T>(step: string, task: Promise<T>): Promise<T | undefined> {
+    try {
+      return await withTimeout(task, this.deps.recordLimitMs ?? RECORD_LIMIT_MS, "The database took too long.");
+    } catch (error) {
+      reportTrouble(step, error);
+      return undefined;
+    }
   }
 
   private trackBackgroundTask(step: string, task: Promise<unknown>): void {
@@ -215,18 +240,14 @@ export function composeWorkCoordinationRoutes(storage: Pick<AsyncStorage, "chatS
       }
       const items = await storage.chatWorkClaims.listOverlaps(sessionId, MAX_NOTICES);
       const waitsFor = new Set(items.flatMap((item) => (item.kind === "search_wait" ? [item.sessionId] : [])));
-      return { sessionId, items: items.filter((item) => item.kind !== "topic" || !waitsFor.has(item.sessionId)) };
+      return {
+        sessionId,
+        items: items
+          .filter((item) => item.kind !== "topic" || !waitsFor.has(item.sessionId))
+          .map(({ title, ...item }) => ({ ...item, title: title && redactSecretText(title).value })),
+      };
     },
   };
-}
-
-async function attempt<T>(step: string, task: Promise<T>): Promise<T | undefined> {
-  try {
-    return await withTimeout(task, RECORD_LIMIT_MS, "The database took too long.");
-  } catch (error) {
-    reportTrouble(step, error);
-    return undefined;
-  }
 }
 
 function reportTrouble(step: string, error: unknown): void {
@@ -241,11 +262,13 @@ function createRunningSearch(): RunningSearch {
   return { done, end };
 }
 
-/** Every provider that was asked answered, and there is something to read. Otherwise each chat asks for itself. */
+/**
+ * Every provider that was asked answered, and there is something to read. Otherwise each chat asks for itself. A
+ * provider without a key is unavailable: it was never asked, and would not be for the other chat either.
+ */
 function isComplete({ providerAttempts = [], results }: ResearchSearchResponse): boolean {
-  return (
-    results.length > 0 && providerAttempts.length > 0 && providerAttempts.every(({ status }) => status === "succeeded")
-  );
+  const asked = providerAttempts.filter(({ status }) => status !== "unavailable");
+  return results.length > 0 && asked.length > 0 && asked.every(({ status }) => status === "succeeded");
 }
 
 function handOver(answer: ResearchSearchResponse): ResearchSearchResponse {
@@ -265,6 +288,16 @@ function topicKey(query: string): string | undefined {
 
 function fileKey(file: string): string {
   return hash(["file", FILE_NAMES_IGNORE_CASE ? file.toLowerCase() : file]);
+}
+
+/** A project's own file: the same name in another project, or on this computer's disk, is another file. */
+function projectFileKey(projectId: string, name: string): string | undefined {
+  try {
+    return hash(["project-file", projectId, managedProjectFilePathKey(name)]);
+  } catch {
+    // No project file can have this name. The tool refuses it with its own message.
+    return undefined;
+  }
 }
 
 /** The name, unless it holds characters that can hide or reorder text, or looks like a secret. */

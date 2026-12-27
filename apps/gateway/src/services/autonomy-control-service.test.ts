@@ -442,6 +442,25 @@ describe("AutonomyControlService", () => {
       expect(storage.autonomyAudit.listUnrevertedSince("2026-06-22T00:00:00.000Z")).toHaveLength(0);
     });
 
+    it("loads the skills again once one was put back, and reports it with the undo when that fails", async () => {
+      const { service, storage, handlers, diagnostics } = await createService();
+      const undo = async (kind: "tune" | "skill_revision", reloadSkills: () => Promise<unknown>) => {
+        storage.autonomyAudit.append({ kind, targetKey: kind, restoreRef: ref(kind) }, "2026-06-22T00:00:00.000Z");
+        return await service.revertAutonomousChangesSince("2026-06-22T00:00:00.000Z", { reloadSkills });
+      };
+      const reloadSkills = vi.fn(async (): Promise<unknown> => []);
+
+      await undo("tune", reloadSkills);
+      expect(reloadSkills).not.toHaveBeenCalled();
+      expect(await undo("skill_revision", reloadSkills)).not.toHaveProperty("skillsNotReloaded");
+      expect(reloadSkills).toHaveBeenCalledTimes(1);
+
+      reloadSkills.mockRejectedValueOnce(new Error("skills folder is locked"));
+      expect(await undo("skill_revision", reloadSkills)).toMatchObject({ reverted: 1, skillsNotReloaded: true });
+      expect(handlers.restoreSkillRevision).toHaveBeenCalledTimes(2);
+      expect(diagnostics).toEqual([{ event: "autonomy_revert_skill_reload_failed", level: "warn" }]);
+    });
+
     it("dispatches operator_profile and memory refs to the profile restore handler", async () => {
       const { service, storage, handlers } = await createService();
       storage.autonomyAudit.append(

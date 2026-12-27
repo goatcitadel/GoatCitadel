@@ -1,6 +1,6 @@
 import type { ChatSessionPrefsPatch } from "@goatcitadel/contracts";
 import { useRef, useState } from "react";
-import { type SessionMetadataConflictDraft } from "../useChatSessionControls";
+import type { SessionMetadataConflictDraft } from "../useChatSessionControls";
 
 /** Owns unsubmitted organization and preference conflict drafts. */
 export function useChatMetadataDraftState() {

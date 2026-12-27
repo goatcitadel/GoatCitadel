@@ -7,6 +7,7 @@ import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
   DiscordPairingRecord,
+  LlmProviderOAuthStatus,
   ModelUsageAttributionContext,
   RealtimeEvent,
   ToolInvokeRequest,
@@ -16,7 +17,6 @@ import { hasGatewayErrandEgress, launchErrandBrowser } from "@goatcitadel/policy
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { GatewayRuntimeConfig } from "../../config.js";
 import type { ChatAttachmentUploadInput } from "../chat-attachment-service.js";
-import { CODEX_SIGN_IN_UNREADABLE } from "../openai-codex-oauth-service.js";
 import { createUtilityModelUsageAttribution } from "../utility-model-usage-attribution.js";
 import { researchCheckpoints } from "./errand-checkpoint.js";
 import { BrowserErrandService, type BrowserErrandServiceDeps } from "./browser-errand-service.js";
@@ -40,18 +40,19 @@ export const BROWSER_ERRAND_UTILITY_KIND = "browser_errand";
 export async function checkProvider(
   request: ToolInvokeRequest,
   provider: {
-    getOpenAICodexOAuthStatus(): { connected: boolean; available?: boolean };
+    getOpenAICodexOAuthStatus(): Pick<LlmProviderOAuthStatus, "connected" | "problem">;
     withPublicCodexStatusSnapshot<T>(read: () => T | Promise<T>): Promise<T>;
   },
 ): Promise<ToolInvokeRequest> {
   if (request.toolName !== "browser.errand") return request;
-  const status = await provider.withPublicCodexStatusSnapshot(() => provider.getOpenAICodexOAuthStatus());
-  if (status.available === false) {
-    throw new ServiceUnavailableError(CODEX_SIGN_IN_UNREADABLE);
-  }
-  if (!status.connected) {
+  const { connected, problem } = await provider.withPublicCodexStatusSnapshot(() =>
+    provider.getOpenAICodexOAuthStatus(),
+  );
+  if (problem?.kind === "unreadable") throw new ServiceUnavailableError(problem.message);
+  if (!connected) {
     throw new ConflictError({
       message:
+        problem?.message ??
         "Browser Errands requires a ChatGPT connection. Connect ChatGPT (Codex) in Settings > Models before starting an errand.",
     });
   }

@@ -23,9 +23,9 @@ const api = vi.hoisted(() => ({
 }));
 const calls = vi.hoisted(() => ({ open: 0, fail: false }));
 vi.mock("@goatcitadel/mission-control-shared/api/model-call-checks", () => ({
-  fetchUncheckedModelCalls: async () => {
+  fetchUncheckedModelCallCount: async () => {
     if (calls.fail) throw new Error("offline");
-    return { items: [], summary: { uncertainDispatchCount: calls.open } };
+    return calls.open;
   },
 }));
 // The in-place approval dialog reads its approval; these tests cover the save, so the read never settles.
@@ -186,8 +186,11 @@ describe("cockpit budget preference", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
       await vi.waitFor(() => expect(container.textContent).toContain("Budget settings changed"));
+      // The newer saved value reaches the draft one render after the notice about the refused save.
+      await vi.waitFor(() =>
+        expect(container.textContent).toContain("The saved setting changed after this draft began"),
+      );
       expect(api.patchSettings).not.toHaveBeenCalled();
-      expect(container.textContent).toContain("The saved setting changed after this draft began");
     } finally {
       act(() => root.unmount());
       client.clear();
@@ -376,6 +379,27 @@ describe("automatic background budget in Safety", () => {
     const panel = await renderBudget();
     expect(panel.textContent).not.toContain("checking");
     expect(panel.querySelector('a[href$="#calls-to-check"]')).toBeNull();
+  });
+
+  it("never passes off a failed read as no calls to check", async () => {
+    calls.fail = true;
+    const panel = await renderBudget();
+    const failure = "GoatCitadel couldn't read whether model calls in this workspace need checking.";
+    await vi.waitFor(() => expect(panel.textContent).toContain(failure));
+    const again = [...panel.querySelectorAll("button")].find((element) => element.textContent === "Try again")!;
+    Object.assign(calls, { fail: false, open: 2 });
+    again.focus();
+    await act(async () => again.click());
+    await vi.waitFor(() => expect(panel.textContent).toContain("2 model calls in this workspace need checking."));
+    expect(panel.textContent).not.toContain(failure);
+    // The button left with the failure.
+    expect(document.activeElement?.id).toBe("automatic-background-budget");
+
+    // An older count says nothing about now.
+    calls.fail = true;
+    await act(async () => void (await client.refetchQueries({ queryKey: ["system", "unchecked-model-calls"] })));
+    await vi.waitFor(() => expect(panel.textContent).toContain(failure));
+    expect(panel.textContent).not.toContain("2 model calls in this workspace need checking.");
   });
 
   it("leaves the cap unavailable when the Gateway omits it", async () => {

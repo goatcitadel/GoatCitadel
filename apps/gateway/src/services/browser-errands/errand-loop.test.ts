@@ -654,6 +654,40 @@ describe("runErrandLoop", () => {
       );
     },
   );
+  it.each([new ErrandOverlayError("Navigating"), new Error("Target closed")])(
+    "goes on with the first image when the page moved during it and the next one fails with %s",
+    async (failure) => {
+      const url = "https://store.example/products/box";
+      const verifyPage = vi.fn(async () => true);
+      const { deps, browser, ran, requests } = makeDeps(
+        [
+          toolReply("computer", { actions: [{ type: "navigate", url }] }),
+          toolReply("computer", {
+            actions: [{ type: "screenshot" }],
+            findings: [{ subject: "Retail Box", fact: "In stock" }],
+          }),
+          textReply("Done"),
+        ],
+        { verifyPage },
+      );
+      let revision = 0;
+      browser.currentUrl.mockImplementation(() => (ran.length ? url : "about:blank"));
+      browser.captureForModel.mockImplementation(async () => {
+        if (ran.length !== 1) return PNG;
+        if (revision++) throw failure;
+        return Buffer.from("while the page moved");
+      });
+      const outcome = await runErrandLoop(
+        { ...deps, observationRevision: () => revision },
+        { goal: "compare prices", scope: "read_only" },
+      );
+      expect(outcome).toMatchObject({ status: "done", answer: "Done" });
+      expect(JSON.stringify(requests[1])).toContain(Buffer.from("while the page moved").toString("base64"));
+      // Nobody knows which page that image shows, so it supports no finding.
+      expect(verifyPage).not.toHaveBeenCalled();
+      expect(lastToolResult(requests.at(-1))).toContain("Take a fresh screenshot of the current page.");
+    },
+  );
   it.each([
     ["?Language=English", true],
     ["?token=private", false],
@@ -844,6 +878,29 @@ describe("runErrandLoop", () => {
     );
     const system = vi.mocked(deps.callModel).mock.calls[0]![0].messages[0]!.content;
     expect(system).toContain("GoatCitadel adds a section called Listing costs");
+  });
+
+  // The model writes the goal, so a number in it can be its own guess or a pack size.
+  it("leaves only a limit from the goal unmarked on the errand card", async () => {
+    const url = "https://store.example/products/desk-lamp";
+    const heading = "Example Desk Lamp, Black";
+    const { deps, browser, ran } = makeDeps(
+      [
+        toolReply("computer", { actions: [{ type: "navigate", url }] }),
+        toolReply("computer", {
+          findings: [{ subject: heading, fact: "Black" }],
+          actions: [{ type: "screenshot" }],
+        }),
+        textReply("Rival sells it for $120, or $24 on sale. Both stay under $150 and $200."),
+      ],
+      { verifyPage: async () => ({ heading, displayPrice: "$104.75" }) },
+    );
+    browser.currentUrl.mockImplementation(() => (ran.length ? url : "about:blank"));
+    const goal = "Find the cheapest 24-pack from a seller, usually about $120, for less than $150 (at most $200)";
+    const { answer } = await runErrandLoop(deps, { goal, scope: "read_only" });
+    expect(answer).toContain(
+      "Rival sells it for $120 (not confirmed), or $24 (not confirmed) on sale. Both stay under $150 and $200.\n",
+    );
   });
 
   it("checks the closing words of an unfinished comparison too, in any language", async () => {

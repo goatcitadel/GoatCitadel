@@ -1528,7 +1528,7 @@ export class GatewayService {
       this.chatAutoActions,
     );
     const chatWork = new ChatWorkCoordinationService({
-      claims: this.storage.chatWorkClaims,
+      storage: this.storage,
       registerBackgroundTask: (task) => this.registerBackgroundTask(task),
     });
     this.policyEngine = new ToolPolicyEngine(config.toolPolicy, this.storage, undefined, {
@@ -7115,40 +7115,12 @@ export class GatewayService {
 
   public async runChatResearch(
     sessionId: string,
-    input: {
-      query: string;
-      mode: "quick" | "deep";
-      providerId?: string;
-      model?: string;
-      policyRunId?: string;
-      policyTaskId?: string;
-      operatorId?: string;
-      authActorId?: string;
-      authActorSource?: ToolPolicyActorContext["authActorSource"];
-      permissionProfileId?: string;
-      localOperatorOverrideId?: string;
-      surface?: PermissionSurface;
-    },
+    input: Omit<Parameters<ResearchService["run"]>[0], "sessionId" | "workspaceId">,
   ): Promise<ResearchSummaryRecord> {
     await this.getSession(sessionId);
     await this.ensureChatSessionRuntimeGrants(sessionId);
     const workspaceId = (await this.storage.chatSessionMeta.get(sessionId))?.workspaceId ?? DEFAULT_WORKSPACE_ID;
-    return this.researchService.run({
-      sessionId,
-      query: input.query,
-      mode: input.mode,
-      providerId: input.providerId,
-      model: input.model,
-      workspaceId,
-      policyRunId: input.policyRunId,
-      policyTaskId: input.policyTaskId,
-      operatorId: input.operatorId,
-      authActorId: input.authActorId,
-      authActorSource: input.authActorSource,
-      permissionProfileId: input.permissionProfileId,
-      localOperatorOverrideId: input.localOperatorOverrideId,
-      surface: input.surface,
-    });
+    return this.researchService.run({ ...input, sessionId, workspaceId });
   }
 
   public async runChatDelegation(

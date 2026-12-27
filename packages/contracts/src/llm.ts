@@ -45,11 +45,23 @@ export function isSubscriptionAuthMode(authMode: string | undefined): boolean {
 
 export type ChatCompletionReasoningEffort = "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
 
+/** Why a sign-in cannot be used, with the sentence to show. */
+export interface LlmProviderOAuthProblem {
+  /**
+   * `no_keychain`: this computer cannot store a sign-in. `unreadable`: the keychain did not give a clear answer, so
+   * whether a sign-in is stored is unknown. `unusable`: one is stored, and only signing in again or removing it helps.
+   */
+  kind: "no_keychain" | "unreadable" | "unusable";
+  message: string;
+}
+
 export interface LlmProviderOAuthStatus {
   connected: boolean;
   accountLabel?: string;
   expiresAt?: string;
   requiresReauth?: boolean;
+  /** Absent when the sign-in works, and when nobody has signed in. */
+  problem?: LlmProviderOAuthProblem;
 }
 
 export interface LlmProviderAuthReadiness {

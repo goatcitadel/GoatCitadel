@@ -1,4 +1,8 @@
-import { describeClaudeCodeCliLoginGuidance } from "@goatcitadel/contracts";
+import {
+  describeClaudeCodeCliLoginGuidance,
+  type LlmProviderAuthMode,
+  type LlmProviderOAuthStatus,
+} from "@goatcitadel/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { createNoopSecretStore } from "../test/llm-fixtures.js";
 import {
@@ -7,6 +11,7 @@ import {
   resolveChatRouteDescriptor,
 } from "./chat-route-resolution.js";
 import { LlmService } from "./llm-service.js";
+import { codexSignInProblem } from "./openai-codex-sign-in-problem.js";
 
 function createHost(input?: {
   sessionPrefs?: {
@@ -26,6 +31,8 @@ function createHost(input?: {
       hasApiKey?: boolean;
       baseUrl?: string;
       capabilities?: { toolCalling: boolean };
+      authMode?: LlmProviderAuthMode;
+      oauthStatus?: LlmProviderOAuthStatus;
     }>;
   };
   fallbacks?: Array<{ providerId: string; model: string }>;
@@ -410,6 +417,37 @@ describe("chat-route-resolution", () => {
         blockedReason: "Model claude-sonnet-4-6 belongs to anthropic; choose a openai model first.",
       }),
     );
+  });
+
+  it.each([
+    ["nobody signed in", undefined, "Connect ChatGPT in Settings > Models"],
+    ["no keychain", codexSignInProblem("no_keychain"), "has no keychain"],
+    ["a sign-in that could not be read", codexSignInProblem("unreadable"), "Try again in a moment"],
+    ["a sign-in that no longer works", codexSignInProblem("unusable"), "Reconnect ChatGPT"],
+  ])("says what is wrong with a ChatGPT sign-in instead of asking for an API key: %s", async (_case, problem, hint) => {
+    const route = await resolveChatRouteDescriptor(
+      createHost({
+        runtime: {
+          activeProviderId: "openai-codex",
+          activeModel: "gpt-5.5",
+          providers: [
+            {
+              providerId: "openai-codex",
+              label: "OpenAI Codex",
+              defaultModel: "gpt-5.5",
+              hasApiKey: false,
+              authMode: "codex-oauth",
+              oauthStatus: { connected: false, problem },
+            },
+          ],
+        },
+      }) as never,
+      "session-1",
+      { action: "send" },
+    );
+    expect(route.blockedReason).toContain(hint);
+    expect(route.blockedReason).not.toContain("API key");
+    if (problem) expect(route.blockedReason).toBe(problem.message);
   });
 
   it("points a missing provider at the real Settings destination", async () => {

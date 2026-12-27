@@ -154,6 +154,7 @@ async function cloneChatTurnPathIntoSession(
       webMode: trace.webMode,
       memoryMode: trace.memoryMode,
       thinkingLevel: trace.thinkingLevel,
+      fullWebAccess: trace.fullWebAccess,
       effectiveToolAutonomy: trace.effectiveToolAutonomy,
       routing: trace.routing,
       retrieval: trace.retrieval,

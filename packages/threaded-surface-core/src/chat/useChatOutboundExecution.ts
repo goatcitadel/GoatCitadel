@@ -495,14 +495,11 @@ export function useChatOutboundExecution(
       const workspaceSnapshot = item.action === "send" ? item.workspaceSnapshot : undefined;
       const modelCouncil = item.modelCouncil;
       const currentPrefs = prefsRef.current;
-      const requestPrefs =
-        item.requestPrefs ??
-        captureOutboundRequestPrefsSnapshot({
-          prefs: currentPrefs,
-          selectedProviderId,
-          selectedModel,
-          fullWebAccess,
-        });
+      const requestPrefs = item.requestPrefs ?? {
+        ...captureOutboundRequestPrefsSnapshot({ prefs: currentPrefs, selectedProviderId, selectedModel }),
+        // Only a turn that is resumed comes without its settings. Without a choice it keeps the web access it was sent with.
+        fullWebAccess,
+      };
       const localAttachments = attachmentsSnapshot.map((entry) => ({
         attachmentId: entry.attachmentId,
         fileName: entry.fileName,

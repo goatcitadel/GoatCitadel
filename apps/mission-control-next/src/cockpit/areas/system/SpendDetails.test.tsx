@@ -157,8 +157,10 @@ it("brings Refresh back after a failed read while live updates are on, and hides
   api.fetchCostSummary.mockRejectedValueOnce(new Error("offline"));
   await act(async () => void (await client.refetchQueries()));
   await vi.waitFor(() => expect(button(" Refresh")).toBeDefined());
+  client.setQueryData(["system", "unchecked-model-calls", "ws-1"], {});
   await act(async () => button(" Refresh").click());
   await vi.waitFor(() => expect(button(" Refresh")).toBeUndefined());
+  expect(client.getQueryState(["system", "unchecked-model-calls", "ws-1"])?.isInvalidated).toBe(true);
 });
 
 it("says a narrower view needs daily records when the summary has none", async () => {

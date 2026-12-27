@@ -9,10 +9,13 @@ import {
   isInboundTriggerEventType,
   renderCronRunPrompt,
   renderTriggeredCronPrompt,
+  type AgentCommitmentRecord,
   type ApprovalRequest,
+  type ChatSendMessageRequest,
   type ChatTurnFeatureReferences,
   type CronAgentTurnConfig,
   type CronRunExecutionToken,
+  type ToolPolicyActorContext,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { ActiveTurnAdmission } from "./chat-turn-types.js";
@@ -31,14 +34,14 @@ import {
 
 export type ScheduledOccurrenceReference = NonNullable<ChatTurnFeatureReferences["scheduledOccurrence"]>;
 export interface ScheduledChatAuthorityHost {
-  storage: Pick<AsyncStorage, "cronJobs" | "cronRuns" | "permissionProfiles"> &
+  storage: Pick<AsyncStorage, "cronJobs" | "cronRuns" | "durableRuns" | "permissionProfiles"> &
     Partial<Pick<AsyncStorage, "agentCommitments" | "triggers">>;
   listToolNames(): string[];
   isFeatureEnabled(flag: string): Promise<boolean>;
 }
 
 type ScheduledChatDispatchHost = ScheduledChatAuthorityHost & {
-  storage: ScheduledChatAuthorityHost["storage"] & Pick<AsyncStorage, "durableRuns" | "sessionMutationAdmissions">;
+  storage: ScheduledChatAuthorityHost["storage"] & Pick<AsyncStorage, "sessionMutationAdmissions">;
 };
 
 export function buildCronChatAdmissionIdentity(token: CronRunExecutionToken): CanonicalCronChatAdmissionIdentity {
@@ -99,6 +102,16 @@ export async function readCurrentScheduledOccurrence(
   return { run, identity, config, job };
 }
 
+/** A check-in may open no more websites than the message it was inferred from. */
+export async function readCheckInWebAccess(
+  storage: Pick<AsyncStorage, "durableRuns">,
+  { creatorReceipt }: AgentCommitmentRecord,
+): Promise<Pick<ToolPolicyActorContext, "fullWebAccess">> {
+  const source = creatorReceipt && (await storage.durableRuns.getRun(creatorReceipt.durableRunId));
+  const message = source?.payload?.request as ChatSendMessageRequest | undefined;
+  return message?.fullWebAccess === false ? { fullWebAccess: false } : {};
+}
+
 /** Revalidate at admission, durable prep, resume and each provider/tool dispatch. */
 export async function assertScheduledOccurrenceCurrent(
   host: ScheduledChatAuthorityHost,
@@ -126,10 +139,13 @@ export async function assertScheduledOccurrenceCurrent(
   ) {
     fail("Scheduled creator authority is missing or differs from the immutable occurrence.");
   }
+  let webAccess: Pick<ToolPolicyActorContext, "fullWebAccess"> = {};
   if (config.commitment) {
-    if (!(await host.isFeatureEnabled("commitmentScheduledTurnsV1Enabled")) || !host.storage.agentCommitments)
+    const { storage } = host;
+    if (!(await host.isFeatureEnabled("commitmentScheduledTurnsV1Enabled")) || !storage.agentCommitments)
       fail("Commitment Chat execution is disabled.");
-    await host.storage.agentCommitments.assertScheduledOccurrence(run.runId, config);
+    const commitment = await storage.agentCommitments.assertScheduledOccurrence(run.runId, config);
+    webAccess = await readCheckInWebAccess(storage, commitment);
   }
   const { admission } = input;
   const systemActorId = `system:cron:${run.jobId}`;
@@ -182,6 +198,7 @@ export async function assertScheduledOccurrenceCurrent(
     expectedPolicy.permissionProfile = intersection;
     expectedPolicy.permissionProfileId = intersection.profileId;
     expectedPolicy.workspaceId = admission.identity.workspaceId;
+    Object.assign(expectedPolicy, webAccess);
   }
   const request = admission.admittedRequest as typeof admission.admittedRequest & { policyContext?: unknown };
   if (canonicalJsonString(request.policyContext) !== canonicalJsonString(expectedPolicy))

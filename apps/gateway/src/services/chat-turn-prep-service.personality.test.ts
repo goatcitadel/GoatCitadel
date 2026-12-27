@@ -439,6 +439,7 @@ describe("prepareAgentChatTurn route admission", () => {
       vi.mocked(harness.host.buildLlmMessagesFromBranchPath).mock.calls[1]?.[3]?.compactionDimension,
     ).toMatchObject({
       dimensionHash: vi.mocked(resolveForce).mock.calls[0]?.[0].sealedDimensionHash,
+      operatorRetry: true,
       forceAction: {
         actionId: "action-approved-1",
         actorHash: `sha256:${"f".repeat(64)}`,
@@ -470,6 +471,21 @@ describe("prepareAgentChatTurn route admission", () => {
       actorId: "auth:none",
       noSignIn: true,
     });
+  });
+
+  it("builds the message again for a retry that was approved for other tools", async () => {
+    const harness = createHost("chat");
+    harness.host.resolvePendingCompactionBreakerForceAction = vi.fn(async () => "for_other_tools" as const);
+
+    await prepareAgentChatTurn(harness.host, "session-1", {
+      content: "continue after review",
+      authActorId: "auth:none",
+      authActorSource: "none",
+    });
+
+    const builds = vi.mocked(harness.host.buildLlmMessagesFromBranchPath).mock.calls;
+    expect(builds.map(([, , , options]) => options?.compactionDimension?.operatorRetry)).toEqual([undefined, true]);
+    expect(builds[1]![3]!.compactionDimension).not.toHaveProperty("forceAction");
   });
 
   it("does not resolve a force action from an untrusted client actor field", async () => {

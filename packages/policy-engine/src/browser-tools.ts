@@ -298,7 +298,7 @@ async function executeBrowserSearch(
           assertStillAllowed: async () => assertOfficialSearchProviderHostsAllowed(providers, config, executionContext),
           hasKeysFor: ({ providerAttempts = [] }) =>
             hasOfficialSearchCredentials(
-              providerAttempts.map(({ provider }) => provider),
+              providerAttempts.filter(({ status }) => status === "succeeded").map(({ provider }) => provider),
               { resolveCredential },
             ),
         })
@@ -370,9 +370,30 @@ async function executeBrowserSearchFirecrawlFirst(
 ): Promise<Record<string, unknown>> {
   const fallbackAllowed = asBoolean(args.firecrawlFallbackToNative, true);
   const pauseKey = fallbackAllowed ? firecrawlPauseKey(args, executionContext) : undefined;
+  const paused = pauseKey !== undefined && isFirecrawlSearchPaused(pauseKey);
+  const askFirecrawl = async (): Promise<{ found: boolean; answer: Record<string, unknown> }> => {
+    const { found, ...firecrawl } = await executeBrowserSearchViaFirecrawl(
+      query,
+      limit,
+      args,
+      config,
+      executionContext,
+    );
+    if (found && pauseKey) recordFirecrawlSearch(pauseKey, "found");
+    const answer = {
+      ...firecrawl,
+      action: "search",
+      requestedEngine,
+      attemptedEngines: ["firecrawl"],
+      backend: "firecrawl",
+      backendUsed: true,
+      fallbackUsed: false,
+    };
+    return { found, answer };
+  };
   let fallback: { fallbackCause: FirecrawlFallbackCause; fallbackReason: string };
   let emptyAnswer: Record<string, unknown> | undefined;
-  if (pauseKey && isFirecrawlSearchPaused(pauseKey)) {
+  if (paused) {
     const minutes = Math.round(FIRECRAWL_SEARCH_PAUSE_MS / 60_000);
     fallback = {
       fallbackCause: "paused",
@@ -380,23 +401,7 @@ async function executeBrowserSearchFirecrawlFirst(
     };
   } else {
     try {
-      const { found, ...firecrawl } = await executeBrowserSearchViaFirecrawl(
-        query,
-        limit,
-        args,
-        config,
-        executionContext,
-      );
-      const answer = {
-        ...firecrawl,
-        action: "search",
-        requestedEngine,
-        attemptedEngines: ["firecrawl"],
-        backend: "firecrawl",
-        backendUsed: true,
-        fallbackUsed: false,
-      };
-      if (found && pauseKey) recordFirecrawlSearch(pauseKey, "found");
+      const { found, answer } = await askFirecrawl();
       // Results that policy hid still count as found: nothing may ask a second provider for them.
       if (found || !fallbackAllowed) return answer;
       emptyAnswer = answer;
@@ -406,8 +411,21 @@ async function executeBrowserSearchFirecrawlFirst(
       fallback = { fallbackCause: "unavailable", fallbackReason: (firecrawlError as Error).message };
     }
   }
+  // Firecrawl's own answer, where the backup has none: a backup that cannot run must not turn "nothing found" into a
+  // failed search, and a pause must not either.
+  const answerWithoutBackup = async (): Promise<Record<string, unknown> | undefined> => {
+    executionContext?.signal?.throwIfAborted();
+    if (emptyAnswer || !paused) return emptyAnswer;
+    try {
+      return (await askFirecrawl()).answer;
+    } catch {
+      executionContext?.signal?.throwIfAborted();
+      return undefined;
+    }
+  };
+  let nativeResult: Record<string, unknown>;
   try {
-    const nativeResult = await executeBrowserSearchNative(
+    nativeResult = await executeBrowserSearchNative(
       query,
       requestedEngine,
       undefined,
@@ -416,23 +434,28 @@ async function executeBrowserSearchFirecrawlFirst(
       config,
       executionContext,
     );
-    const nativeFound = (nativeResult.results as unknown[]).length > 0;
-    if (emptyAnswer && !nativeFound) return emptyAnswer;
-    if (emptyAnswer && pauseKey) recordFirecrawlSearch(pauseKey, "missed");
-    return {
-      ...nativeResult,
-      backend: "native",
-      requestedBackend: "firecrawl",
-      backendUsed: true,
-      fallbackUsed: true,
-      ...fallback,
-    };
   } catch (nativeError) {
-    executionContext?.signal?.throwIfAborted();
-    // Firecrawl did answer. A backup that cannot run must not turn "nothing found" into a failed search.
-    if (emptyAnswer) return emptyAnswer;
+    const answer = await answerWithoutBackup();
+    if (answer) return answer;
     throw nativeError;
   }
+  const hits = nativeResult.results as BrowserSearchHit[];
+  if (hits.length === 0) {
+    const answer = await answerWithoutBackup();
+    if (answer) return answer;
+  }
+  // Results that may be off topic do not show that Firecrawl missed anything.
+  if (emptyAnswer && pauseKey && rankBrowserSearchHits(query, hits).matches > 0) {
+    recordFirecrawlSearch(pauseKey, "missed");
+  }
+  return {
+    ...nativeResult,
+    backend: "native",
+    requestedBackend: "firecrawl",
+    backendUsed: true,
+    fallbackUsed: true,
+    ...fallback,
+  };
 }
 
 async function executeBrowserSearchNative(

@@ -69,7 +69,9 @@ export async function refreshApprovedPendingToolPolicyContext(
     request: {
       ...request,
       workspaceId,
-      policyContext: resolved,
+      // The policy engine reads a missing choice as full web access, so a limited message keeps its limit here.
+      policyContext:
+        typeof existing.fullWebAccess === "boolean" ? { ...resolved, fullWebAccess: existing.fullWebAccess } : resolved,
     },
     createdAt: pending.createdAt,
     expiresAt: pending.expiresAt,

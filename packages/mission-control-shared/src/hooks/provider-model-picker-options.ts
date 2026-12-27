@@ -70,7 +70,10 @@ function buildUniversalModelPickerOptionsForProvider(
         ? "This model was not in the last known account catalog. Refresh to verify before using it."
         : "This model is no longer listed in the provider's live account catalog. Choose an available model."
       : resolveModelFallbackReason(provider);
-    const policyReason = credentialStatus === "missing" ? "Provider credential is missing." : undefined;
+    const policyReason =
+      credentialStatus === "missing"
+        ? (provider.oauthStatus?.problem?.message ?? "Provider credential is missing.")
+        : undefined;
     const availabilityReason = resolveModelAvailabilityReason({
       provider,
       credentialStatus,

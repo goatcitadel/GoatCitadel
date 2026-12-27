@@ -3,7 +3,7 @@ import { useCallback, useRef, useState } from "react";
 
 /** Owns the one-shot Council and workspace snapshot arming consumed by outbound execution. */
 export function useChatOneShotContext() {
-  const [fullWebAccess, setFullWebAccess] = useState(true);
+  const [webAccessChoice, setFullWebAccess] = useState<boolean>();
   const [modelCouncilEnabled, setModelCouncilEnabled] = useState(false);
   const modelCouncilEnabledRef = useRef(false);
   const consumeModelCouncilArming = useCallback(() => {
@@ -29,7 +29,8 @@ export function useChatOneShotContext() {
   return {
     consumeModelCouncilArming,
     consumeWorkspaceSnapshotRequest,
-    fullWebAccess,
+    fullWebAccess: webAccessChoice ?? true,
+    webAccessChoice,
     workspaceSnapshotRequest,
     restoreWorkspaceSnapshotRequest,
     modelCouncilEnabled,

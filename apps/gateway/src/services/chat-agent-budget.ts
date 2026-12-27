@@ -15,6 +15,7 @@ import {
   SUBAGENT_FANOUT_MAX_SUBTASKS,
   SUBAGENT_FANOUT_TOOL_NAME,
 } from "@goatcitadel/policy-engine";
+import { findCodexSignInProblem } from "./openai-codex-sign-in-problem.js";
 
 const MAX_TOOL_LOOPS = 6;
 const MAX_TOOL_RUNS_PER_TURN = 12;
@@ -644,6 +645,8 @@ export function buildUserSafeFailureMessage(failure: ChatTurnFailureRecord): str
   if (failure.planLimit) {
     return "This answer stopped at your plan's usage limit. Retry once the limit resets, or pick another model.";
   }
+  const signIn = findCodexSignInProblem(failure.message);
+  if (signIn) return signIn.message;
   switch (failure.failureClass) {
     case "provider_timeout":
       return "The model request timed out before completion. Retry once, or switch to a lighter mode for faster results.";

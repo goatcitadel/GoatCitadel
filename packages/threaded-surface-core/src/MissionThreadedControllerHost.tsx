@@ -38,7 +38,7 @@ import type {
 } from "@goatcitadel/contracts";
 import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import { type AgenticRunTreeResponse } from "@goatcitadel/mission-control-shared/api/agentic";
+import type { AgenticRunTreeResponse } from "@goatcitadel/mission-control-shared/api/agentic";
 
 import { useEventStreamStatus } from "@goatcitadel/mission-control-shared/hooks/useEventStreamStatus";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";

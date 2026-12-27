@@ -44,6 +44,9 @@ vi.mock("@goatcitadel/mission-control-shared/api/client-core", async (importOrig
     await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/client-core")>(),
   ),
 );
+vi.mock("@goatcitadel/mission-control-shared/api/model-call-checks", () => ({
+  fetchUncheckedModelCallCount: async () => 0,
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/mutation-attempts", async (importOriginal) =>
   (await import("./settings-attempt.test-support")).withSettingsAttemptRead(
     await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/mutation-attempts")>(),
@@ -90,6 +93,12 @@ const FourControls = () => (
     <ClaudeCliWarmContinuationControl />
   </>
 );
+
+/** The governed switches. "Automatic work", on the same page, saves by itself and not through these settings. */
+const governedSwitches = (container: HTMLElement) =>
+  [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].filter(
+    (entry) => entry.getAttribute("aria-label") !== "Automatic work",
+  );
 
 beforeEach(() => {
   resetSettingsAttempt();
@@ -170,7 +179,7 @@ describe("one shared settings read for the governed controls (U-GL-050)", () => 
       select.dispatchEvent(new Event("change", { bubbles: true }));
     });
     expect(container.textContent).toContain("Unsaved preference draft");
-    const switches = () => [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+    const switches = () => governedSwitches(container);
     expect(switches()[0]?.getAttribute("aria-checked")).toBe("false");
     const readsBefore = api.fetchSettings.mock.calls.length;
     await act(async () => {
@@ -193,7 +202,7 @@ describe("one shared settings read for the governed controls (U-GL-050)", () => 
     server = settingsAt(2, { features: { ...server.features, claudeCliToolBridgeEnabled: true } });
     const { container, client } = await mount(<FourControls />);
     await vi.waitFor(() => expect(container.textContent).toContain("Current: Balanced"));
-    const switches = () => [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+    const switches = () => governedSwitches(container);
     await act(async () => {
       const select = container.querySelector("select")!;
       select.value = "saver";
@@ -233,7 +242,7 @@ describe("one shared settings read for the governed controls (U-GL-050)", () => 
     server = settingsAt(2, { features: { ...server.features, claudeCliToolBridgeEnabled: true } });
     const { container } = await mount(<FourControls />);
     await vi.waitFor(() => expect(container.textContent).toContain("Current: Balanced"));
-    const switches = () => [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
+    const switches = () => governedSwitches(container);
     // Hold the re-read that follows the first save.
     api.fetchSettings.mockImplementationOnce(async () => structuredClone(server));
     let release: (value: Server) => void = () => undefined;

@@ -10,7 +10,6 @@ import { buildBranchTurnRecords, selectCompatibleCompactionState } from "./chat-
 import type {
   ChatCompactionBreakerActionService,
   ChatCompactionRecoveryOperator,
-  ChatCompactionRecoveryRoutes,
 } from "./chat-compaction-breaker-action-service.js";
 import { COMPACTION_REQUEST_DIMENSION_HASH, buildCompactionRequest } from "./chat-compaction-request.js";
 import { buildSelectedPathTurnIds } from "./chat-thread-utils.js";
@@ -26,7 +25,7 @@ export interface ChatContextUsageDependencies {
 /** The chat-session routes the meter owns; kept here so route composition only spreads them. */
 export function composeContextUsageRoutes(
   owner: { readonly contextUsage: ChatContextUsageService },
-  recovery: Pick<ChatCompactionBreakerActionService, "findUsableForceAction">,
+  recovery: Pick<ChatCompactionBreakerActionService, "findRecovery">,
 ) {
   return {
     getChatContextUsage: async (
@@ -35,35 +34,12 @@ export function composeContextUsageRoutes(
     ): Promise<ChatContextUsageResponse> => {
       const { pause, ...usage } = await owner.contextUsage.get(sessionId);
       if (!pause) return usage;
-      const retry =
-        operator && pause.actionKind === "force"
-          ? await recovery.findUsableForceAction({ ...operator, sessionId, dimensionHash: pause.dimensionHash })
-          : undefined;
-      return retry ? { ...usage, compaction: "requested", retryUntil: retry.expiresAt } : { ...usage, pause };
+      if (!operator) return { ...usage, pause };
+      const { retryUntil, approvalId } = await recovery.findRecovery({ ...operator, sessionId, pause });
+      if (retryUntil) return { ...usage, compaction: "requested", retryUntil };
+      return { ...usage, pause: approvalId ? { ...pause, approvalId } : pause };
     },
     compactChatContext: async (sessionId: string) => await owner.contextUsage.requestCompaction(sessionId),
-  };
-}
-
-/**
- * The recovery routes. An approved retry reaches only the model, tools and skills whose attempts paused shortening, and
- * the next message may use others. Saving it as a request too shortens that message all the same.
- */
-export function composeCompactionRecoveryRoutes(
-  owner: { readonly contextUsage: ChatContextUsageService },
-  recovery: ChatCompactionRecoveryRoutes,
-): ChatCompactionRecoveryRoutes {
-  return {
-    requestApproval: async (input) => await recovery.requestApproval(input),
-    createAction: async (input) => {
-      const action = await recovery.createAction(input);
-      if (action.actionKind === "force" && action.status === "pending") {
-        await owner.contextUsage.saveRequest(input.sessionId);
-      }
-      return action;
-    },
-    inspectAction: async (input) => await recovery.inspectAction(input),
-    repair: async (input) => await recovery.repair(input),
   };
 }
 
@@ -89,18 +65,8 @@ export class ChatContextUsageService {
     if (response.compaction !== "available" || !request) {
       throw new ConflictError({ message: "No older messages can be shortened right now." });
     }
-    await this.save(request);
-    return { ...response, compaction: "requested" };
-  }
-
-  /** Saves the request behind an approved retry, which is allowed although shortening is paused. */
-  public async saveRequest(sessionId: string): Promise<void> {
-    const { request } = await this.inspect(sessionId);
-    if (request) await this.save(request);
-  }
-
-  private async save(request: CompactionRequest): Promise<void> {
     await this.deps.storage.chatConversationSummaries.upsertCompactionState(request);
+    return { ...response, compaction: "requested" };
   }
 
   private async inspect(

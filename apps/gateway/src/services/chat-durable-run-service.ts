@@ -874,6 +874,7 @@ export async function persistInitialChatTurnTrace(
     thinkingLevel: prepared.normalized.thinkingLevel ?? prepared.prefs.thinkingLevel,
     speedMode: prepared.normalized.speedMode ?? prepared.prefs.speedMode,
     subagentPolicy: prepared.normalized.subagentPolicy ?? prepared.prefs.subagentPolicy,
+    fullWebAccess: input.fullWebAccess,
     effectiveToolAutonomy: prepared.effectiveToolAutonomy,
     capabilitySnapshotId: prepared.capabilityProfile?.catalog.snapshotId,
     capabilityProfileId: prepared.capabilityProfile?.profileId,

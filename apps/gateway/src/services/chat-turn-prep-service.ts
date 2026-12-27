@@ -140,6 +140,7 @@ import {
 import type { ChatCompactionDimension } from "./chat-message-history-service.js";
 import {
   resolveCompactionRecoveryOperator,
+  type ChatCompactionPendingRetry,
   type ChatCompactionRecoveryOperator,
 } from "./chat-compaction-breaker-action-service.js";
 import {
@@ -297,7 +298,7 @@ export interface ChatTurnPrepHost {
    */
   resolvePendingCompactionBreakerForceAction?(
     input: ChatCompactionRecoveryOperator & { sessionId: string; sealedDimensionHash: string },
-  ): Promise<{ actionId: string; actorHash: string } | undefined>;
+  ): Promise<ChatCompactionPendingRetry | undefined>;
   createChatCompletion(
     request: ChatCompletionRequest,
     attribution?: ModelUsageAttributionContext,
@@ -1501,7 +1502,7 @@ export async function prepareAgentChatTurn(
   }
 
   const recoveryOperator = resolveCompactionRecoveryOperator(input.authActorSource, input.authActorId);
-  const pendingForceAction =
+  const pendingRetry =
     !options?.skipProviderPreparation && !systemHeartbeatPosture && recoveryOperator
       ? await host.resolvePendingCompactionBreakerForceAction?.({
           sessionId,
@@ -1509,10 +1510,11 @@ export async function prepareAgentChatTurn(
           ...recoveryOperator,
         })
       : undefined;
-  if (pendingForceAction) {
+  if (pendingRetry) {
     compactionDimension = {
       ...sealedCompactionDimension,
-      forceAction: pendingForceAction,
+      operatorRetry: true,
+      ...(pendingRetry === "for_other_tools" ? {} : { forceAction: pendingRetry }),
     };
     // All capability, routed-context, and goal preflight work has completed.
     // This final canonical build is the only call allowed to atomically settle
