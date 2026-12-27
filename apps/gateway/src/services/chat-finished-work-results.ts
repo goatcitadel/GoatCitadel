@@ -2,8 +2,14 @@
 import { stripVTControlCharacters } from "node:util";
 import type { ChatToolRunRecord } from "@goatcitadel/contracts";
 import { listReadOnlyBuiltinToolNames } from "@goatcitadel/policy-engine";
-import { isDocumentFile, readCommand, type CommandReading, type WorkChange } from "./chat-finished-work-commands.js";
-import type { WorkCheckKind } from "./chat-finished-work-commands.js";
+import {
+  isDocumentFile,
+  readCommand,
+  type CommandReading,
+  type TakenFile,
+  type WorkChange,
+  type WorkCheckKind,
+} from "./chat-finished-work-commands.js";
 import { codingTestReceipt } from "./chat-sustained-coding-state.js";
 
 export type WorkOutcome = "worked" | "partly" | "failed" | "blocked" | "refused" | "uncertain" | "unfinished";
@@ -26,6 +32,8 @@ export interface WorkResult {
   readonly changes: WorkChange;
   /** One command changed files after its own check. */
   readonly changesAfterCheck: boolean;
+  /** Files that it was to delete, move or rename, also when that didn't work. */
+  readonly takesAway: readonly TakenFile[];
   /** Text of a page, file or document came back. A list of search hits is not an opened source. */
   readonly openedSource: boolean;
   /** It can only have read or checked something, so it never shows that something was changed. */
@@ -48,6 +56,7 @@ const FILE_TOOLS: ReadonlySet<string> = new Set([
   "project.files.save",
   "project.files.delete",
 ]);
+const DELETES_FILES: ReadonlySet<string> = new Set(["fs.delete", "project.files.delete"]);
 const CREATES_DOCUMENTS = /^(?:(?:documents|presentations|artifacts|image|video)\.|obsidian\.append$)/u;
 /** Work done elsewhere, whose own steps are not recorded in this reply. A connector's tools are `mcp.<server>.<tool>`. */
 const WORKS_ELSEWHERE = /^(?:agent\.fanout|code_mode\.request|mcp\..+)$/u;
@@ -118,6 +127,7 @@ export function readWorkResults(toolRuns: readonly ChatToolRunRecord[]): WorkRes
       wantedChecks: check?.kinds ?? wantedChecks(run, command),
       changes: readChanges(run, outcome, command),
       changesAfterCheck: command?.changesAfterCheck ?? false,
+      takesAway: command?.takesAway ?? readTakenFiles(run),
       openedSource:
         (outcome === "worked" || outcome === "partly") && (command?.printsFile ? printedText(run) : opensSource(run)),
       onlyLooks: command
@@ -219,6 +229,11 @@ function readChanges(run: ChatToolRunRecord, outcome: WorkOutcome, command: Comm
   if (run.toolName === "git.branch.switch") return "files";
   if (CREATES_DOCUMENTS.test(run.toolName)) return "documents";
   return WORKS_ELSEWHERE.test(run.toolName) && !LOOKUP_NAME.test(run.toolName) ? "maybe" : "none";
+}
+
+function readTakenFiles({ toolName, args = {} }: ChatToolRunRecord): readonly TakenFile[] {
+  if (DELETES_FILES.has(toolName)) return isText(args.path) ? [{ from: args.path }] : [];
+  return toolName === "fs.move" && isText(args.from) && isText(args.to) ? [{ from: args.from, to: args.to }] : [];
 }
 
 function onlyTouchesDocuments(run: ChatToolRunRecord): boolean {

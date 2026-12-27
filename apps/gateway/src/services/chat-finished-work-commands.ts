@@ -7,6 +7,13 @@ import { parseExecFileCommand } from "@goatcitadel/policy-engine";
 export type WorkCheckKind = "tests" | "lint" | "types" | "build";
 export type WorkChange = "none" | "documents" | "maybe" | "files";
 
+/** A file that is no longer where it was. */
+export interface TakenFile {
+  readonly from: string;
+  /** Its new name or folder. Missing when it was deleted. */
+  readonly to?: string;
+}
+
 export interface CommandReading {
   readonly checks: readonly WorkCheckKind[];
   /** False when a later part of the script hides whether a check failed. */
@@ -16,6 +23,8 @@ export interface CommandReading {
   readonly changes: WorkChange;
   /** The script changes files after its last check, so that check does not cover them. */
   readonly changesAfterCheck: boolean;
+  /** Without those that a later part of the script names again. */
+  readonly takesAway: readonly TakenFile[];
   /** It only reads or checks something. */
   readonly onlyLooks: boolean;
   /** It prints the text of a file, unlike a list or a search. */
@@ -30,6 +39,7 @@ interface SimpleReading {
   readonly checks?: readonly WorkCheckKind[];
   readonly scope: readonly string[];
   readonly changes: WorkChange;
+  readonly takesAway?: readonly TakenFile[];
   readonly onlyLooks: boolean;
   readonly printsFile?: boolean;
   readonly oneIsAnAnswer?: OneIsAnAnswer;
@@ -41,6 +51,13 @@ interface ScriptPart {
 }
 
 const UNREADABLE: SimpleReading = { scope: [], changes: "maybe", onlyLooks: false };
+const NOTHING_KNOWN = {
+  checks: [],
+  exitCodeCounts: false,
+  changesAfterCheck: false,
+  takesAway: [],
+  printsFile: false,
+} satisfies Partial<CommandReading>;
 const LOOKS: SimpleReading = { scope: [], changes: "none", onlyLooks: true };
 const CHANGES_FILES: SimpleReading = { scope: [], changes: "files", onlyLooks: false };
 const CHANGE_ORDER: readonly WorkChange[] = ["none", "documents", "maybe", "files"];
@@ -87,6 +104,8 @@ const FILE_CHANGING: ReadonlySet<string> = new Set([
   "cargo fmt",
   "ruff format",
 ]);
+const DELETES: ReadonlySet<string> = new Set([...words("rm del erase unlink remove-item"), "git rm"]);
+const MOVES: ReadonlySet<string> = new Set([...words("mv move ren rename move-item rename-item"), "git mv"]);
 const PACKAGE_CHANGES: ReadonlySet<string> = new Set(
   words("install i ci add remove uninstall rm update up upgrade dedupe prune link import patch-commit"),
 );
@@ -118,21 +137,11 @@ const WHOLE_PROJECT: ReadonlySet<string> = new Set(["run", ".", "./...", "--"]);
 
 export function readCommand(command: string): CommandReading {
   const parsed = splitWords(command);
-  if (!parsed) return { ...UNREADABLE, checks: [], exitCodeCounts: false, changesAfterCheck: false, printsFile: false };
+  if (!parsed) return { ...NOTHING_KNOWN, ...UNREADABLE };
   const script = explicitShellScript(parsed);
   if (script) return readScript(script.text, script.shell);
   const reading = readSimple(parsed);
-  const checks = reading.checks ?? [];
-  return {
-    checks,
-    exitCodeCounts: checks.length > 0,
-    scope: reading.scope,
-    changes: reading.changes,
-    changesAfterCheck: false,
-    onlyLooks: reading.onlyLooks,
-    printsFile: reading.printsFile ?? false,
-    ...(reading.oneIsAnAnswer ? { oneIsAnAnswer: reading.oneIsAnAnswer } : {}),
-  };
+  return { ...NOTHING_KNOWN, ...reading, exitCodeCounts: Boolean(reading.checks?.length) };
 }
 
 const isPlace = (entry: string) => entry.startsWith("in ");
@@ -150,6 +159,10 @@ export function coversEarlierCheck(later: readonly string[], earlier: readonly s
     reachesAll(isFile) &&
     later.every((entry) => isPlace(entry) || isFile(entry) || earlier.includes(entry))
   );
+}
+
+export function baseName(file: string): string {
+  return file.split(/[\\/]/u).at(-1) ?? file;
 }
 
 export function isDocumentFile(name: string): boolean {
@@ -170,7 +183,9 @@ function splitWords(command: string): string[] | undefined {
 }
 
 function programName(word: string): string {
-  return (word.split(/[\\/]/u).at(-1) ?? word).toLowerCase().replace(/\.(?:exe|cmd|bat|ps1)$/u, "");
+  return baseName(word)
+    .toLowerCase()
+    .replace(/\.(?:exe|cmd|bat|ps1)$/u, "");
 }
 
 function explicitShellScript(command: readonly string[]): { text: string; shell: Shell } | undefined {
@@ -207,6 +222,9 @@ function readScript(text: string, shell: Shell): CommandReading {
     scope: [...new Set(checked.flatMap((index) => readings[index]!.scope))],
     changes: largestChange(readings.map((reading) => reading.changes)),
     changesAfterCheck: lastCheck >= 0 && readings.slice(lastCheck + 1).some((reading) => reading.changes === "files"),
+    takesAway: readings.flatMap(({ takesAway = [] }, index) =>
+      takesAway.filter(({ from }) => !parts.slice(index + 1).some((later) => later.text.includes(baseName(from)))),
+    ),
     onlyLooks: readings.every((reading) => reading.onlyLooks),
     printsFile: readings.some((reading) => reading.printsFile),
     ...(oneIsAnAnswer && onlyTheLastDecides ? { oneIsAnAnswer } : {}),
@@ -323,7 +341,10 @@ function readSimple(command: readonly string[]): SimpleReading {
   }
   if (program === "tee" || program === "tee-object")
     return { scope: [], changes: isDocumentFile(args.at(-1) ?? "") ? "documents" : "files", onlyLooks: false };
-  if (writes || FILE_CHANGING.has(program) || FILE_CHANGING.has(head)) return CHANGES_FILES;
+  if (writes || FILE_CHANGING.has(program) || FILE_CHANGING.has(head)) {
+    const takesAway = program === "git" ? readTakenFiles(head, args.slice(1)) : readTakenFiles(program, args);
+    return { ...CHANGES_FILES, takesAway };
+  }
   if (LOOKUPS.has(program) || LOOKUPS.has(head)) {
     const answers =
       SEARCHES_OR_COMPARES.test(head) ||
@@ -335,6 +356,15 @@ function readSimple(command: readonly string[]): SimpleReading {
     };
   }
   return LEAVES_FILES_ALONE.has(program) || LEAVES_FILES_ALONE.has(head) ? { ...LOOKS, onlyLooks: false } : UNREADABLE;
+}
+
+/** What a command deletes, moves or renames. `/q` is an option of cmd, and `-ErrorAction` has a value. */
+function readTakenFiles(command: string, args: readonly string[]): TakenFile[] {
+  const names = args.filter(
+    (arg, index) => !/^(?:-.*|\/[a-z])$/iu.test(arg) && !/^-(?:ea|erroraction)$/iu.test(args[index - 1] ?? ""),
+  );
+  if (DELETES.has(command)) return names.map((from) => ({ from }));
+  return MOVES.has(command) ? names.slice(0, -1).map((from) => ({ from, to: names.at(-1)! })) : [];
 }
 
 function printsAFile(program: string, action: string | undefined, args: readonly string[]): boolean {

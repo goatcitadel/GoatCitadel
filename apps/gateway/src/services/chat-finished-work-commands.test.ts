@@ -132,6 +132,36 @@ describe("what a command changes", () => {
   );
 });
 
+describe("which files a command takes away", () => {
+  it.each([
+    ["rm -f docs/summary.md", [{ from: "docs/summary.md" }]],
+    ["git rm summary.md", [{ from: "summary.md" }]],
+    ["cmd /c del /q summary.md", [{ from: "summary.md" }]],
+    ['pwsh -Command "Remove-Item summary.md"', [{ from: "summary.md" }]],
+    ["mv summary.md archive.md", [{ from: "summary.md", to: "archive.md" }]],
+    [
+      "git mv a.md b.md docs/",
+      [
+        { from: "a.md", to: "docs/" },
+        { from: "b.md", to: "docs/" },
+      ],
+    ],
+    ["cmd /c ren summary.md archive.md", [{ from: "summary.md", to: "archive.md" }]],
+    [
+      'pwsh -Command "Move-Item -Path summary.md -Destination archive.md -ErrorAction Stop"',
+      [{ from: "summary.md", to: "archive.md" }],
+    ],
+    // Made again by the same script.
+    ['bash -c "rm docs/summary.md && node report.js > docs/summary.md"', []],
+    ['bash -c "node report.js > summary.md && mv summary.md archive.md"', [{ from: "summary.md", to: "archive.md" }]],
+    ["cp summary.md archive.md", []],
+    ["git add summary.md", []],
+    ["cat summary.md", []],
+  ])("%s", (command, takesAway) => {
+    expect(readCommand(command).takesAway).toEqual(takesAway);
+  });
+});
+
 describe("which commands print a file", () => {
   it.each([
     ["cat docs/a.md", true],

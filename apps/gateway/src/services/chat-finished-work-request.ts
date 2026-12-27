@@ -328,6 +328,16 @@ export function requestedFiles(request: string): string[] {
   return [...new Set([...written, ...named])];
 }
 
+const TAKES_AWAY = /\b(?:move|rename|delete|remove|archive)((?:\s+(?!(?:and|then)\b)[^\s,;]+){1,4})/giu;
+const MEANS_THE_FILE = /^\s+(?:it|them)\b|\b(?:the|this|that|these|those) files?\b/iu;
+
+/** "Write it to draft.md, then rename the file": the request itself wants this file gone in the end. */
+export function asksToTakeAway(request: string, name: string): boolean {
+  return [...request.replace(RULED_OUT, "").matchAll(TAKES_AWAY)].some(
+    ([, object = ""]) => MEANS_THE_FILE.test(object) || object.toLowerCase().includes(name.toLowerCase()),
+  );
+}
+
 function tellsThisReply(request: string, at: number): boolean {
   const before = request.slice(Math.max(0, at - 300), at);
   const sentence = before.split(/[.!?;](?=\s)|\n/u).at(-1)!;

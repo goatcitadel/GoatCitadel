@@ -4,7 +4,7 @@
  * "shown" away. That something is not done is for the comparison to say and for a recorded result to confirm.
  */
 import type { ChatFinishedWorkThingRecord } from "@goatcitadel/contracts";
-import { coversEarlierCheck, type WorkCheckKind } from "./chat-finished-work-commands.js";
+import { baseName, coversEarlierCheck, type WorkCheckKind } from "./chat-finished-work-commands.js";
 import type { ComparedThing, ThingJudgement, WorkComparison } from "./chat-finished-work-comparison.js";
 import {
   acceptsFailedRun,
@@ -12,6 +12,7 @@ import {
   askedCheckIn,
   askedChecks,
   asksForChange,
+  asksToTakeAway,
   requestedFiles,
   SOURCES_FINDING,
   withoutCondition,
@@ -63,7 +64,6 @@ const CHECKS: Readonly<Record<WorkCheckKind, { title: string; subject: string; p
 const CHECK_KINDS = Object.keys(CHECKS) as WorkCheckKind[];
 const NOT_COMPARED_AGAIN = "This wasn't compared again after the last work.";
 const FILE_FINDING = "A file named ";
-const DELETES_FILES: ReadonlySet<string> = new Set(["fs.delete", "project.files.delete"]);
 const MAKES_ITS_OWN_FILE_NAME = /^(?:documents|presentations|artifacts)\./u;
 
 interface Ending {
@@ -205,7 +205,7 @@ function judgeConditions(read: ReadThing, { results, request }: FinishedWorkFact
   const accepts = check !== undefined && acceptsFailedRun(check, request);
   return [
     ...(check ? [judgeCheck(check, results, { accepts, named, failed })] : []),
-    ...files.map((name) => judgeFile(name, results)),
+    ...files.map((name) => judgeFile(name, results, request)),
   ];
 }
 
@@ -335,13 +335,25 @@ function judgeStoppedCheck(
 }
 
 /** Either shown or unconfirmed. */
-function judgeFile(name: string, results: readonly WorkResult[]): ThingJudgement {
-  const last = results.filter((result) => !result.onlyLooks && writesFile(result, name)).at(-1);
-  const toolRunIds = last ? [idOf(last)] : [];
-  if (last?.outcome === "worked" && !DELETES_FILES.has(last.run.toolName)) return { state: "shown", toolRunIds };
-  const ending = last && last.outcome !== "worked" ? describeEnding([last], false) : undefined;
-  if (ending) return { ...ending, state: "unconfirmed" };
-  return { state: "unconfirmed", toolRunIds, reason: `No recorded result wrote ${name}.`, open: true };
+function judgeFile(name: string, results: readonly WorkResult[], request: string): ThingJudgement {
+  const last = results
+    .filter((result) => !result.onlyLooks && !takesFileAway(result, name) && writesFile(result, name))
+    .at(-1);
+  if (!last) return { state: "unconfirmed", toolRunIds: [], reason: `No recorded result wrote ${name}.`, open: true };
+  const later = results.slice(results.indexOf(last) + 1);
+  const gone = later.find((result) => result.outcome === "worked" && takesFileAway(result, name));
+  if (gone && !asksToTakeAway(request, name)) {
+    const reason = `${name} was moved or deleted later.`;
+    return { state: "unconfirmed", toolRunIds: [idOf(gone)], reason, open: true };
+  }
+  if (last.outcome === "worked") return { state: "shown", toolRunIds: [idOf(last)] };
+  return { ...describeEnding([last], false)!, state: "unconfirmed" };
+}
+
+/** A file that only went to another folder still has its name. What has no ending is taken for a folder. */
+function takesFileAway({ takesAway }: WorkResult, name: string): boolean {
+  const isName = (file: string) => baseName(file).toLowerCase() === name.toLowerCase();
+  return takesAway.some(({ from, to }) => isName(from) && !(to && (isName(to) || !/\.\w+$/u.test(to))));
 }
 
 function writesFile({ run, changes }: WorkResult, name: string): boolean {
@@ -370,10 +382,10 @@ function findChecks(facts: FinishedWorkFacts, judged: readonly WorkCheckKind[]):
   });
 }
 
-function findFiles({ results, comparison }: FinishedWorkFacts, asked: Asked): ChatFinishedWorkThingRecord[] {
+function findFiles({ request, results, comparison }: FinishedWorkFacts, asked: Asked): ChatFinishedWorkThingRecord[] {
   return asked.files
     .filter((name) => !comparison?.things.some((thing) => includesName(thing.thing, name)))
-    .map((name) => ({ text: `${FILE_FINDING}${name}`, ...judgeFile(name, results) }));
+    .map((name) => ({ text: `${FILE_FINDING}${name}`, ...judgeFile(name, results, request) }));
 }
 
 function findSources({ task, results, comparison }: FinishedWorkFacts): ChatFinishedWorkThingRecord[] {

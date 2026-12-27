@@ -576,6 +576,53 @@ describe("what the server finds without the model", () => {
     );
   });
 
+  it("doesn't count a file that was moved or deleted after it was written", () => {
+    const request = "Research PostgreSQL and SQLite with sources and save it to summary.md.";
+    const asked = compared([thing("Save the comparison to summary.md", { shownBy: ["r2"] })]);
+    const after = (later: ChatToolRunRecord, text = request) =>
+      judge([page("a"), edit("b", "docs/summary.md"), later], asked, text, "research").things[0]!;
+    const move = (to: string, extra: Partial<ChatToolRunRecord> = {}) =>
+      run("c", "fs.move", { from: "docs/summary.md", to }, { from: "docs/summary.md", to }, extra);
+    for (const gone of [
+      move("docs/archive.md"),
+      run("c", "fs.delete", { path: "docs/summary.md" }),
+      command("c", "rm docs/summary.md"),
+      command("c", "git mv docs/summary.md docs/archive.md"),
+    ]) {
+      expect(after(gone)).toEqual({
+        text: "Save the comparison to summary.md",
+        state: "unconfirmed",
+        toolRunIds: ["b", "c"],
+        reason: "summary.md was moved or deleted later.",
+        open: true,
+      });
+    }
+    // It has the same name in another folder, or it is still where it was.
+    for (const stays of [
+      move("reports/summary.md"),
+      move("docs/archive.md", { status: "failed", error: "EPERM" }),
+      command("c", "mv docs/summary.md reports"),
+      command("c", "rm docs/old-summary.md"),
+      command("c", "cp docs/summary.md docs/archive.md"),
+      run("c", "fs.delete", { path: "docs/summary.md" }, { approvalOutcome: "denied" }, { status: "blocked" }),
+    ]) {
+      expect(after(stays).state).toBe("shown");
+    }
+    // The request itself wants it gone in the end.
+    expect(after(move("docs/archive.md"), `${request} Then rename it to archive.md.`).state).toBe("shown");
+    expect(after(move("docs/archive.md"), `${request} Then move the file to archive.md.`).state).toBe("shown");
+    expect(after(move("docs/archive.md"), `${request} Remove the dead code.`).state).toBe("unconfirmed");
+    // Written once more.
+    const again = [page("a"), edit("b", "docs/summary.md"), move("docs/archive.md"), edit("d", "docs/summary.md")];
+    expect(judge(again, asked, request, "research").things[0]!.state).toBe("shown");
+    // Nothing wrote it in the first place.
+    expect(
+      judge([page("a"), run("c", "fs.delete", { path: "summary.md" })], asked, request, "research").things[0],
+    ).toMatchObject({
+      reason: "No recorded result wrote summary.md.",
+    });
+  });
+
   it("knows a file that a connected service wrote", () => {
     const request = "Research the prices of both pumps with sources and save them to pricing.csv.";
     const saved = run("b", "mcp.drive.create_file", { title: "pricing.csv" }, { output: { id: "1" } });
