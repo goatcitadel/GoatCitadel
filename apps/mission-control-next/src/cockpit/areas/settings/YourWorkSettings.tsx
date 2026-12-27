@@ -80,7 +80,7 @@ export function YourWorkSettings({ workspaceId }: { workspaceId: string }) {
         description="Helps GoatCitadel see when a request is outside your usual field, and be more careful there. Each workspace keeps its own."
       >
         {query.isPending ? (
-          <p role="status" className="text-sm text-fg-muted">
+          <p aria-busy="true" className="text-sm text-fg-muted">
             Loading your work…
           </p>
         ) : !saved ? (
