@@ -40,6 +40,7 @@ jobs:
       - name: Check CI evidence and browser synchronization helpers
         run: >-
           node --test scripts/ci-signature-tripwire.test.mjs scripts/ci-reliability.test.mjs
+          scripts/verification/lib/failed-tests.test.mjs
           scripts/verification/lib/scenarios/memory-expiry-browser.test.mjs
 
       - name: Run ESLint
