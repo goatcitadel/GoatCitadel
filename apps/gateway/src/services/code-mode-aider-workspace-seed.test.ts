@@ -367,9 +367,14 @@ describe("Code Mode async Git runner", () => {
   });
 
   it("kills a Git process that outlives its timeout", async () => {
-    // Runs outside any fixture root: a shell alias's orphaned child can keep its cwd busy after Git is killed.
+    const fixture = createFixture({ "a.ts": "export {};\n" });
+    // Something else seems to be changing HEAD, and Git is told to wait for that without end.
+    writeFile(fixture.repo, ".git/HEAD.lock", "");
     await expect(
-      runCodeModeGitAsync(["-c", "alias.stall=!sleep 2", "stall"], { cwd: os.tmpdir(), timeoutMs: 200 }),
+      runCodeModeGitAsync(["-c", "core.filesRefLockTimeout=-1", "symbolic-ref", "HEAD", "refs/heads/other"], {
+        cwd: fixture.repo,
+        timeoutMs: 200,
+      }),
     ).rejects.toMatchObject({ code: "ETIMEDOUT" });
   });
 });

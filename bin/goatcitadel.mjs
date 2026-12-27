@@ -64,6 +64,11 @@ import {
   validateWindowsSetup,
 } from "../scripts/lib/windows-rollback.mjs";
 
+// Must stay the first statement. It is stopProgramLookupInWorkingFolder() of packages/contracts/src/spawn-env.ts, which
+// this file can't import before the workspace is built. The person starts this program in any folder, a project's too.
+// GoatCitadel's own programs inherit the setting: `cmd.exe` needs it to find pnpm and node in PATH and not in that folder.
+if (process.platform === "win32") process.env.NoDefaultCurrentDirectoryInExePath ??= "goatcitadel";
+
 const defaultRepoUrl = process.env.GOATCITADEL_REPO_URL || "https://github.com/goatcitadel/GoatCitadel.git";
 const preferredBaseDir = resolvePreferredBaseDir();
 const legacyBaseDirs =
@@ -2712,8 +2717,11 @@ async function sleep(ms) {
 function openBrowser(url) {
   try {
     if (process.platform === "win32") {
+      // What a person opens from the browser inherits its environment, so our own setting stays out of it.
+      const { NoDefaultCurrentDirectoryInExePath: lookup, ...others } = process.env;
       spawn(WINDOWS_CMD_PATH, ["/d", "/s", "/c", "start", '""', url], {
         detached: true,
+        env: lookup === "goatcitadel" ? others : process.env,
         stdio: "ignore",
         windowsHide: true,
       }).unref();

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs";
@@ -25,6 +25,20 @@ function cleanupGrandchild(pid: number, kill: (pid: number, signal: NodeJS.Signa
 }
 
 describe("runNoAgentCommand", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([
+    ["drops the Gateway's own", "goatcitadel", "unset"],
+    ["keeps the person's", "1", "1"],
+  ])("%s program lookup setting", async (_name, value, seen) => {
+    vi.stubEnv("NoDefaultCurrentDirectoryInExePath", value);
+    const result = await runNoAgentCommand({
+      command: process.execPath,
+      args: ["-p", "process.env.NoDefaultCurrentDirectoryInExePath ?? 'unset'"],
+    });
+    expect(result.stdout.trim()).toBe(seen);
+  });
+
   it("only signals a positive safe integer grandchild PID during fixture cleanup", () => {
     const signals: Array<[number, NodeJS.Signals]> = [];
     const recordSignal = (pid: number, signal: NodeJS.Signals) => {

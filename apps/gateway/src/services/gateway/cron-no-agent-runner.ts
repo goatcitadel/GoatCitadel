@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { inheritedSpawnEnv } from "@goatcitadel/contracts/spawn-env";
 
 /** Applied when a job does not set `timeoutMs`. */
 export const NO_AGENT_DEFAULT_TIMEOUT_MS = 5 * 60 * 1000;
@@ -132,7 +133,7 @@ export async function runNoAgentCommand(input: NoAgentRunInput): Promise<NoAgent
   return new Promise((resolve) => {
     const child = spawn(input.command, input.args ?? [], {
       cwd: input.workdir,
-      env: input.env,
+      env: inheritedSpawnEnv(input.env),
       shell: false,
       stdio: ["ignore", "pipe", "pipe"],
       // POSIX: make the child a process-group leader so the timeout can kill its whole group.

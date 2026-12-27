@@ -1,3 +1,4 @@
+import "./program-lookup-guard.js";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 import { loadLocalEnvFile } from "./env-file.js";

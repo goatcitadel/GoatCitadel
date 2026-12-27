@@ -1,3 +1,4 @@
+import "../program-lookup-guard.js";
 import { confirm } from "@inquirer/prompts";
 import { loadLocalEnvFile } from "../env-file.js";
 import { loadResolvedProfile } from "../tui/profile.js";

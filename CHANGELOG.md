@@ -114,6 +114,7 @@ All notable changes to GoatCitadel are documented in this file.
 - On Windows, an `npm` or `pnpm` argument that contains a double quote is refused. `npm.cmd` and `pnpm.cmd` pass their arguments through `cmd.exe` again, and pnpm can relaunch itself through `cmd.exe` when a project pins another pnpm version. There, a quote inside an argument could end the quoted text and let `&` or `|` start another command. A Chat workbench run with such an argument fails and shows the reason. An approved `shell.exec`, `shell.exec_background`, `tests.run`, `lint.run` or `build.run` that is refused before its process starts, this way or any other, is now recorded as never started; before, its approval recorded a local change.
 - Reading an HTML email (`gmail.get_message`) takes time in proportion to its size. Before, the time grew with the cube of the length: a crafted 8 KB message held the Gateway for 6 seconds.
 - Outbound channel messages, Basic credential checks and capability-profile URL checks no longer slow down quadratically on long runs of spaces, `=` or `:`.
+- When GoatCitadel reads a project or makes a worktree of it, it no longer runs programs from the project's folder or commands named in the Git settings of the project or its submodules. On Windows, a command now needs `.\` in front of a program in its working folder; uncommitted edits inside a submodule no longer show as changes of the project; and files that a partial clone hasn't fetched yet have to be fetched with Git first.
 
 ## [0.1.0-rc.1] - 2026-07-04
 

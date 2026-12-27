@@ -1,3 +1,4 @@
+import "../program-lookup-guard.js";
 import process from "node:process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
