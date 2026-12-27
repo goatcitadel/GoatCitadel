@@ -103,6 +103,42 @@ describe("cockpit provider connection details", () => {
     );
   });
 
+  it("says that the ChatGPT login could not be read instead of calling it not connected", async () => {
+    api.fetchOpenAICodexOAuthStatus.mockResolvedValue({
+      providerId: "openai-codex",
+      available: true,
+      connected: false,
+      problem: { kind: "unreadable", message: "Try again in a moment." },
+    });
+    await render({ provider: { ...provider, providerId: "openai-codex", label: "OpenAI Codex" } });
+    await open();
+    expect(container.textContent).toContain("Credential: ChatGPT login could not be read");
+    expect(container.textContent).not.toContain("not connected");
+    expect(container.textContent).toContain(
+      "The readiness checklist needs the credential status, which could not be read.",
+    );
+    expect(container.querySelector('[aria-label="OpenAI Codex readiness checklist"]')).toBeNull();
+  });
+
+  it.each([
+    [{ kind: "no_keychain", message: "This computer has no keychain." }, false, "No keychain on this computer"],
+    [{ kind: "unusable", message: "Reconnect ChatGPT." }, true, "ChatGPT login needs reauthorization"],
+  ])("lists what a ChatGPT login needs, never a key: %j", async (problem, requiresReauth, credential) => {
+    api.fetchOpenAICodexOAuthStatus.mockResolvedValue({
+      providerId: "openai-codex",
+      available: requiresReauth,
+      connected: false,
+      requiresReauth,
+      problem,
+    });
+    await render({ provider: { ...provider, providerId: "openai-codex", label: "OpenAI Codex" } });
+    await open();
+    expect(container.textContent).toContain(`Credential: ${credential}`);
+    const checklist = container.querySelector('[aria-label="OpenAI Codex readiness checklist"]')!;
+    expect(checklist.textContent).toContain(problem.message);
+    expect(container.textContent).not.toMatch(/not connected|add a key/);
+  });
+
   it("uses the ChatGPT login status for OpenAI Codex instead of a key", async () => {
     await render({ provider: { ...provider, providerId: "openai-codex", label: "OpenAI Codex" } });
     await open();

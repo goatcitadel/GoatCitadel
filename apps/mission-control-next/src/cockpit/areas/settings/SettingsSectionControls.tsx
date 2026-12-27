@@ -35,6 +35,7 @@ import {
   TrustPolicySettings,
   VoiceRuntimeSettings,
   WorkspaceSettings,
+  YourWorkSettings,
 } from "./settings-controls";
 import { ClaudeCliBackgroundJobsNotice } from "./ClaudeCliBackgroundJobsNotice";
 import { FeatureSwitchesSettings } from "./FeatureSwitchesSettings";
@@ -60,6 +61,8 @@ export function SettingsSectionControls({
       return <FirstRunStatus />;
     case "general":
       return <AppearanceSettings />;
+    case "your-work":
+      return <YourWorkSettings key={workspaceId} workspaceId={workspaceId} />;
     case "personalities":
       return <PersonalitySettings />;
     case "access":

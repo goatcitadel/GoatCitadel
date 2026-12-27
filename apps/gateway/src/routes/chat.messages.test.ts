@@ -59,7 +59,10 @@ describe("chat message routes", () => {
       app.decorateRequest("authActorSource", "loopback");
       app.decorate("requireOperatorAuth", async () => undefined);
       app.decorate("gatewayRuntime", { browserErrandService: { continuation } } as never);
-      app.decorate("services", { chatMessages: { agentSendChatMessage, routePreflight } } as never);
+      app.decorate("services", {
+        chatSupport: { getChatSessionPrefs: async () => ({ providerId: "session-provider", model: "session-model" }) },
+        chatMessages: { agentSendChatMessage, routePreflight },
+      } as never);
       await app.register(chatRoutes);
       const send = () =>
         app!.inject({
@@ -88,6 +91,11 @@ describe("chat message routes", () => {
         url: "/api/v1/chat/sessions/session/browser-research/tool/continue",
       });
       expect(eligibility.json()).toEqual({ eligible: false });
+      expect(routePreflight).toHaveBeenNthCalledWith(
+        1,
+        "session",
+        expect.objectContaining({ providerId: "session-provider", model: "session-model" }),
+      );
       expect((await send()).statusCode).toBe(409);
       expect(agentSendChatMessage).toHaveBeenCalledTimes(scenario === "busy" ? 2 : 1);
       expect(agentSendChatMessage.mock.calls[0]).toContainEqual(
@@ -292,6 +300,25 @@ describe("chat message routes", () => {
     });
     expect(denied.statusCode).toBe(404);
     expect(denied.body).not.toContain("snapshot-1");
+  });
+
+  it("returns the fields recorded with a reply to an operator of its workspace, and hides other workspaces", async () => {
+    const recorded = { sessionId: "session-1", turnId: "turn-1", workspaceId: "workspace-1", workPassport: null };
+    const getChatTurnWorkPassport = vi
+      .fn()
+      .mockResolvedValueOnce(recorded)
+      .mockRejectedValueOnce(new NotFoundError({ entity: "Chat turn", id: "turn-1" }));
+    app = Fastify();
+    app.decorate("requireOperatorAuth", async () => undefined);
+    app.decorate("services", { chatMessages: { getChatTurnWorkPassport } } as never);
+    await app.register(chatRoutes);
+    const url = "/api/v1/chat/sessions/session-1/turns/turn-1/work-passport";
+    const allowed = await app.inject({ method: "GET", url: `${url}?workspaceId=workspace-1` });
+    expect(allowed.statusCode).toBe(200);
+    expect(allowed.json()).toEqual(recorded);
+    expect(getChatTurnWorkPassport).toHaveBeenLastCalledWith("session-1", "turn-1", { workspaceId: "workspace-1" });
+    const denied = await app.inject({ method: "GET", url: `${url}?workspaceId=other` });
+    expect(denied.statusCode).toBe(404);
   });
 
   it("rejects invalid decision trace include flags without loading the thread", async () => {

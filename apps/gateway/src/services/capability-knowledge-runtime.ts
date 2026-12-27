@@ -25,6 +25,7 @@ interface CapabilityKnowledgePorts {
   profiles: Pick<AsyncStorage["chatTurnCapabilityProfiles"], "findByTurn">;
   lifecycle: Pick<AsyncStorage["skillLifecycle"], "list">;
   recordSkillUsage(skillIds: string[]): Promise<void>;
+  explainNoteToolBlock: NonNullable<CapabilityExplanationHost["explainNoteToolBlock"]>;
 }
 
 /** Read-only knowledge wiring; callbacks retain live configuration and workspace observations. */
@@ -45,6 +46,7 @@ export function createCapabilityKnowledge(ports: CapabilityKnowledgePorts) {
     getSessionPrefs: (sessionId) => ports.runtime.getChatSessionPrefs(sessionId),
     getCodeModeReadiness: () => ports.codeMode.getCodeModeReadiness(),
     getTurnProfile: toolView.getTurnProfile,
+    explainNoteToolBlock: ports.explainNoteToolBlock,
     getSearchBackend: async () => {
       const config = ports.runtime.config;
       const probe = applyRuntimeBrowserBackendDefaults(

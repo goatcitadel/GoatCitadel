@@ -2,6 +2,9 @@ import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runt
 import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.js";
 import {
   CAPABILITY_DISCOVERY_LIMITS,
+  isObsidianTool,
+  OBSIDIAN_TOOL_NAMES,
+  type ObsidianToolName,
   parseCapabilityDescribeArgs,
   parseCapabilitySearchArgs,
   projectManagedFileToolArgs,
@@ -220,9 +223,11 @@ import {
   hasPublicAmazonLookupIntent,
   hasResearchListIntent,
 } from "../orchestration/live-data-detect.js";
+import { readCallSources } from "./tool-call-sources.js";
 import { resolveAutomaticSearchText } from "../orchestration/private-data-detect.js";
 import { extractExplicitWebUrl } from "../orchestration/web-url-detect.js";
 import { hasEmailDraftIntent } from "../orchestration/email-draft-detect.js";
+import { hasNotesIntent } from "../orchestration/notes-intent-detect.js";
 import type { McpBrowserFallbackTarget } from "./mcp-runtime.js";
 import {
   looksLikePromptLabPromptPackMarkdownImportPrompt,
@@ -242,6 +247,12 @@ import {
   MCP_BROWSER_FALLBACK_TOOL_NAMES,
   WEB_TOOL_NAMES,
 } from "./chat-tool-families.js";
+import {
+  chatListingFindings,
+  knownAmountText,
+  listingCostAnswer,
+  LISTING_COST_INSTRUCTION,
+} from "./browser-errands/errand-costs.js";
 import {
   buildCodeModeRequestTurnShape,
   explainCodeModeSignIn,
@@ -325,6 +336,7 @@ import {
   detectPresentationPdfOutputIntent,
   getExecutedWorkspaceFileWriteReceipt,
   hasExecutedManagedProjectSave,
+  hasExecutedNoteSave,
   isWriteDestinationTool,
   isWriteJailBlockReason,
   mergePresentationArtifactDeliveryContent,
@@ -341,6 +353,7 @@ import {
   buildPathBridgeFailureGuidance,
   buildPolicyBlockedRecoveryText,
   buildToolFailureAppendixText,
+  isRecoveredNoteLookupFailure,
   isRecoveredWebReadFailure,
 } from "./chat-turn-agent-runner/tool-failure-messaging.js";
 import { repairToolCalls, type ToolCallRepairFeedback } from "./chat-agent-tool-call-repair.js";
@@ -1303,6 +1316,8 @@ export interface ChatTurnAgentRunnerDeps {
    * result/scope-expansion envelope, and `browserErrandsEnabled` gates `browser.errand`. Absent means off.
    */
   toolExposureFlagEnabled?: (flag: ChatToolExposureFlag) => Promise<boolean>;
+  /** The tools the connected Obsidian vault allows in this workspace, read live. Absent means none. */
+  listUsableNoteTools?: (workspaceId?: string) => Promise<readonly ObsidianToolName[]>;
   /** Override only for deterministic liveness tests; production defaults to 5 seconds. */
   toolActivityHeartbeatMs?: number;
 }
@@ -1673,11 +1688,12 @@ export class ChatTurnAgentRunner {
       ? this.buildTurnMcpRequesterContext(turnInput)
       : undefined;
     const meshTurnContext = request.toolName.startsWith("mesh:") ? this.buildTurnMeshContext(turnInput) : undefined;
-    if (effectOptions && this.deps.invokeToolWithEffectTruth) {
+    const { invokeToolWithEffectTruth } = this.deps;
+    if (effectOptions && invokeToolWithEffectTruth) {
       const executionFence = async (): Promise<void> => {
         await effectOptions.onExecutorDispatch();
       };
-      return this.deps.invokeToolWithEffectTruth(request, {
+      return invokeToolWithEffectTruth(request, {
         executionFence,
         auxiliaryEffectFence: effectOptions.onAuxiliaryEffectDispatch,
         effectContext: effectOptions.effectContext,
@@ -2487,6 +2503,7 @@ export class ChatTurnAgentRunner {
           thinkingLevel: input.thinkingLevel,
           speedMode: input.speedMode ?? "standard",
           subagentPolicy: input.subagentPolicy ?? "ask_when_useful",
+          fullWebAccess: input.fullWebAccess,
           effectiveToolAutonomy: input.toolAutonomy,
           capabilitySnapshotId: input.capabilityProfile?.catalog.snapshotId,
           capabilityProfileId: input.capabilityProfile?.profileId,
@@ -2759,6 +2776,9 @@ export class ChatTurnAgentRunner {
       .flatMap(projectApprovedChatToolBatchResults);
     const persistedUnsettledToolRuns = allPersistedToolRuns.filter((run) => !isSettledToolRunContinuationEvidence(run));
     const toolRuns: ChatToolRunRecord[] = [...persistedSettledToolRuns];
+    const listingFindings = () =>
+      input.mode === "chat" && !delegatedResultContract ? chatListingFindings(toolRuns, input.content) : undefined;
+    let listingCostsExplained = false;
     await this.refreshDiscoveredToolSchema(input, toolSchema, persistedSettledToolRuns);
     const sustainedCoding = executionProfile === "sustained_local_coding";
     const uncertainCodingMutations = sustainedCoding
@@ -4867,6 +4887,10 @@ export class ChatTurnAgentRunner {
           throwIfChatTurnCancelled(input);
           // Steers the operator sent since the previous model call, including while tools ran.
           conversationMessages.push(...(await drainDeliveredSteers()));
+          if (!listingCostsExplained && listingFindings()) {
+            listingCostsExplained = true;
+            conversationMessages.push({ role: "system", content: LISTING_COST_INSTRUCTION });
+          }
           const optionalInput = await collectOptionalInput();
           if (optionalInput.prompt?.promptId !== visibleOptionalPromptId) {
             visibleOptionalPromptId = optionalInput.prompt?.promptId;
@@ -5048,7 +5072,9 @@ export class ChatTurnAgentRunner {
           const thinkingStreamEnabled = (await this.deps.chatThinkingStreamV1Enabled?.()) === true;
           // Keep the model free to refine an empty search, but hold its prose
           // until we know whether it ran another lookup or finished the turn.
-          const priorChatSearchMiss = freshChatRecall && hasOnlyEmptyPriorChatSearches(toolRuns);
+          // An answer about listings is checked as a whole, since an amount can
+          // span two chunks, so none of it streams.
+          const holdProse = (freshChatRecall && hasOnlyEmptyPriorChatSearches(toolRuns)) || !!listingFindings();
           let streamedThinking = false;
           let completion: ChatCompletionResponse;
           let completedFirstProviderRequest = false;
@@ -5109,7 +5135,7 @@ export class ChatTurnAgentRunner {
                       };
                     }
                   }
-                  if (streamed.delta && !streamed.sawToolCall && !readOnlyExplorerScopeRoot && !priorChatSearchMiss) {
+                  if (streamed.delta && !streamed.sawToolCall && !readOnlyExplorerScopeRoot && !holdProse) {
                     streamYieldedVisibleChunk = true;
                     yield {
                       type: "delta",
@@ -5136,12 +5162,7 @@ export class ChatTurnAgentRunner {
                     delta: heldThinking,
                   };
                 }
-                if (
-                  heldStream.delta &&
-                  aggregate.toolCalls.size === 0 &&
-                  !readOnlyExplorerScopeRoot &&
-                  !priorChatSearchMiss
-                ) {
+                if (heldStream.delta && aggregate.toolCalls.size === 0 && !readOnlyExplorerScopeRoot && !holdProse) {
                   streamYieldedVisibleChunk = true;
                   yield {
                     type: "delta",
@@ -5273,6 +5294,11 @@ export class ChatTurnAgentRunner {
               ...routingState,
               ...completionRouting,
             };
+            // With a backup admitted only the answer tells its route, and the tools it asks for read that route.
+            if (fallbackAuthorization) {
+              const { effectiveProviderId, effectiveModel } = routingState;
+              await this.recordEstablishedEffectiveRoute(input, effectiveProviderId, effectiveModel);
+            }
           }
 
           const choice = completion.choices?.[0];
@@ -5486,6 +5512,7 @@ export class ChatTurnAgentRunner {
               completionOutcome.status === "complete" &&
               toolSchema.canonicalToModel.has(requestedArtifactTool) &&
               !toolRuns.some((run) => /^(?:documents|presentations)\.create$/u.test(run.toolName)) &&
+              !toolRuns.some((run) => hasExecutedNoteSave(run, executionIntentContent)) &&
               hasToolRunsLeft() &&
               loop + 1 < executionBudget.maxToolLoops &&
               turnBudgetDeadline - Date.now() > executionBudget.minSynthesisReserveMs &&
@@ -7323,6 +7350,7 @@ export class ChatTurnAgentRunner {
         (run) =>
           Boolean(getExecutedWorkspaceFileWriteReceipt(run)) ||
           (intents.documentArtifact && hasExecutedManagedProjectSave(run)) ||
+          hasExecutedNoteSave(run, executionIntentContent) ||
           (/^(?:documents|presentations)\.create$/u.test(run.toolName) &&
             run.status === "executed" &&
             Boolean(run.result?.path || run.result?.artifactId || run.result?.artifact)),
@@ -7423,6 +7451,11 @@ export class ChatTurnAgentRunner {
           "retry_narrower",
         );
       }
+    }
+    const listingRows = finalStatus === "completed" || finalStatus === "partial" ? listingFindings() : undefined;
+    if (listingRows) {
+      const known = knownAmountText([...conversationMessages, { role: "user", content: input.content }], toolRuns);
+      assistantContent = listingCostAnswer(assistantContent, listingRows, known);
     }
     if (finalStatus === "completed" && !delegatedResultContract && googleReadApprovalSummaries.size > 0) {
       assistantContent = reconcileGoogleReadApprovalReply(assistantContent, googleReadApprovalSummaries);
@@ -7704,6 +7737,8 @@ export class ChatTurnAgentRunner {
       Boolean(this.toolAccessProbe) &&
       (await this.deps.boundedToolExposureV1Enabled?.()) === true;
     const exposureFlag = (flag: ChatToolExposureFlag) => this.readToolExposureFlag(flag);
+    const workspaceId =
+      input.workspaceId ?? input.capabilityProfile?.identity.workspaceId ?? input.policyContext?.workspaceId;
     const [
       subagentFanoutDisabled,
       durableChatFanoutEnabled,
@@ -7712,18 +7747,16 @@ export class ChatTurnAgentRunner {
       delegationScopeExpansionEnabled,
       browserErrandsEnabled,
       timersEnabled,
+      usableNoteTools,
     ] = await Promise.all([
       this.deps.subagentFanoutV1Disabled?.() ?? Promise.resolve(false),
       this.deps.durableChatFanoutV1Enabled?.() ?? Promise.resolve(false),
-      this.deps.isDurableFanoutAvailable?.({
-        sessionId: input.sessionId,
-        workspaceId:
-          input.workspaceId ?? input.capabilityProfile?.identity.workspaceId ?? input.policyContext?.workspaceId,
-      }) ?? Promise.resolve(false),
+      this.deps.isDurableFanoutAvailable?.({ sessionId: input.sessionId, workspaceId }) ?? Promise.resolve(false),
       this.deps.attachedContextToolsV1Enabled?.() ?? Promise.resolve(false),
       exposureFlag("delegationScopeExpansionV1Enabled"),
       exposureFlag("browserErrandsEnabled"),
       exposureFlag("chatTimersV1Enabled"),
+      this.deps.listUsableNoteTools?.(workspaceId) ?? Promise.resolve([]),
     ]);
     // R3-8 `agent.fanout` exposure gate: only interactive Chat-normalized turns
     // whose session subagentPolicy explicitly allows automatic subagents may
@@ -7763,6 +7796,7 @@ export class ChatTurnAgentRunner {
       if (tool.toolName === CODE_MODE_REQUEST_TOOL_NAME && !codeModeRequestEligible) continue;
       if (tool.toolName === BROWSER_ERRAND_TOOL_NAME && !browserErrandEligible) continue;
       if (tool.toolName === "chat.reminder.preview" && !reminderPreviewEligible) continue;
+      if (isObsidianTool(tool.toolName) && !usableNoteTools.includes(tool.toolName)) continue;
       if (CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES.has(tool.toolName) && !boundedExposure) continue;
       if (tool.toolName === "user_input.request" && !optionalInputToolEligible) continue;
       if (quickWebProfile && !QUICK_WEB_ALLOWED_TOOL_NAMES.has(tool.toolName)) {
@@ -7967,6 +8001,15 @@ export class ChatTurnAgentRunner {
       essentialToolNames.push("chat.reminder.preview");
     // Only offered when policy already left the tool in this turn's catalog.
     if (!quickWebProfile && hasEmailDraftIntent(input.content)) essentialToolNames.push("gmail.save_draft");
+    // A follow-up such as "yes, add it" names no note, so a chat that used the notes keeps their tools.
+    if (
+      !quickWebProfile &&
+      usableNoteTools.length > 0 &&
+      (hasNotesIntent(input.content) || recentToolRuns.some((run) => isObsidianTool(run.toolName)))
+    ) {
+      // A long note becomes a stored result with only its start in the answer. The last tool reads the rest.
+      essentialToolNames.push(...OBSIDIAN_TOOL_NAMES, "tool_artifact.read");
+    }
     essentialToolNames.push(...ownerShellTools);
     if (boundedExposure) {
       essentialToolNames.push(...CAPABILITY_DISCOVERY_PINNED_TOOL_NAMES);
@@ -9121,7 +9164,7 @@ export class ChatTurnAgentRunner {
       ...this.buildToolEffectPatch({ potential: effectPotential, phase: "planned" }),
       startedAt,
     });
-    const sourceAttribution = collectSourceAttributionFromToolRuns(input.priorToolRuns);
+    const sourceAttribution = await readCallSources(this.deps, preflight.toolName, input.input, input.priorToolRuns);
     const effectInvocationContext: ToolEffectInvocationContext = {
       toolRunId: created.toolRunId,
       toolName: preflight.toolName,
@@ -11740,7 +11783,8 @@ function buildToolFailureGuidanceBase(input: {
   if (normalizedError.includes("query is required")) {
     return "Retry with an explicit query, URL, or file path instead of a vague follow-up.";
   }
-  if (input.status === "failed" || input.status === "blocked") {
+  // The note tools' own errors already say what to do next.
+  if ((input.status === "failed" || input.status === "blocked") && !isObsidianTool(input.toolName)) {
     return `Retry ${formatToolLabel(input.toolName)} with a narrower, more explicit input.`;
   }
   return undefined;
@@ -17161,6 +17205,7 @@ function buildToolFailureAppendix(toolRuns: ChatToolRunRecord[]): string | undef
       (run) =>
         (run.status === "failed" || run.status === "blocked") &&
         !isRecoveredMissingLocalPathSearchFailure(run, toolRuns) &&
+        !isRecoveredNoteLookupFailure(run, toolRuns) &&
         !isRecoveredWebReadFailure(run, toolRuns),
     ),
   );

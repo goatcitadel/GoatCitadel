@@ -44,6 +44,27 @@ it("shows a Chat widget and an image prompt as exact review blocks, even on one 
   expect(image?.supporting.join("\n")).not.toContain("Prompt: A goat");
 });
 
+it("shows the note and the whole text to add, even on one line", () => {
+  const note = buildApprovalReviewEvidenceModel({
+    reviewKind: "content.operation",
+    toolName: "obsidian.append",
+    path: "Projects/Garden.md",
+    summary: "Add this text to the end of the note “Projects/Garden” in your Obsidian vault.",
+    textToAdd: "Plant the tulips on Monday.",
+  });
+  expect(note?.targets).toEqual(["Path: Projects/Garden.md"]);
+  expect(note?.changes).toEqual([{ label: "Text to add", content: "Plant the tulips on Monday." }]);
+});
+
+it.each([
+  ["Classic's list", buildApprovalEvidenceModel],
+  ["the review", buildApprovalReviewEvidenceModel],
+])("shows a long text to add whole in %s, because one click there approves it", (_name, build) => {
+  const textToAdd = "Plant the tulips on Monday.\n".repeat(1_000);
+  const note = build({ reviewKind: "content.operation", toolName: "obsidian.append", path: "Garden.md", textToAdd });
+  expect(note?.changes).toEqual([{ label: "Text to add", content: textToAdd }]);
+});
+
 describe("memory review evidence (U-LB-011)", () => {
   it.each([
     ["compact", buildApprovalEvidenceModel],

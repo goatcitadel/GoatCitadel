@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 
 import { GatewayService } from "./gateway-service.js";
-import { NotFoundError } from "@goatcitadel/contracts";
+import { NotFoundError, type ToolInvokeRequest } from "@goatcitadel/contracts";
 import { RemoteWorkerApprovalResumeRequiredError } from "./remote-worker-approved-action-guard.js";
 import {
   MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
@@ -1316,6 +1316,27 @@ describe("GatewayService low-hanging facade delegation", () => {
       }),
     ).rejects.toThrow(/Local Operator Override is unavailable/);
   });
+
+  it.each([false, true, undefined])(
+    "keeps a message's web access choice (%s) when it looks up the permission profile",
+    async (fullWebAccess) => {
+      const gateway = createPermissionGatewayHarness();
+      const { policyContext } = await (
+        gateway as unknown as {
+          enrichToolPolicyContext: (input: ToolInvokeRequest) => Promise<ToolInvokeRequest>;
+        }
+      ).enrichToolPolicyContext({
+        toolName: "browser.search",
+        args: { query: "goats" },
+        agentId: "assistant",
+        sessionId: "session-1",
+        policyContext: { operatorId: "operator-a", surface: "chat", fullWebAccess },
+      });
+
+      expect(policyContext).toMatchObject({ operatorId: "operator-a", permissionProfileId: "safe" });
+      expect(policyContext?.fullWebAccess).toBe(fullWebAccess);
+    },
+  );
 
   it("queues channel sends and merges persisted and runtime delivery status", async () => {
     const gateway = createGatewayHarness();

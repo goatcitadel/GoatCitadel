@@ -3564,6 +3564,73 @@ describe("LlmService", () => {
     }
   });
 
+  it("keeps Chat model defaults and repeated tool catalogs off the synchronous credential path", async () => {
+    const secretStore = createNoopSecretStore();
+    const credential = JSON.stringify({ accessToken: "fixture", refreshToken: "refresh", updatedAt: Date.now() });
+    const syncRead = vi.fn(() => undefined);
+    const asyncRead = vi.fn(async () => credential);
+    Object.assign(secretStore, { isAvailable: () => true, getSecret: syncRead, getSecretAsync: asyncRead });
+    const service = new LlmService(createCodexConfig(), process.env, { secretStore });
+    const catalog = () => service.getRuntimeConfig({ view: "tool_catalog" }).providers[0]!;
+    const models = service.getRuntimeConfig({ view: "model_defaults" });
+    expect(models.activeProviderId).toBe("openai-codex");
+    expect(models.providers[0]?.defaultModel).toBeTruthy();
+    expect(models.providers[0]?.capabilities).toBeDefined();
+    expect(models.providers[0]).not.toHaveProperty("oauthStatus");
+    expect(catalog().hasApiKey).toBe(false);
+    await service.withPublicCodexStatusSnapshot(() => service.getRuntimeConfig());
+    for (let i = 0; i < 8; i++) {
+      expect(catalog().hasApiKey).toBe(true);
+      expect(catalog()).not.toHaveProperty("oauthStatus");
+    }
+    expect(syncRead).not.toHaveBeenCalled();
+    expect(asyncRead).toHaveBeenCalledTimes(1);
+    // Like a saved key, the sign-in status may be a minute old unless the caller asks for a new one.
+    expect(service.getRuntimeConfig().providers[0]).toMatchObject({ hasApiKey: true });
+    expect(service.listProviders()[0]?.oauthStatus).toMatchObject({ connected: true });
+    expect(syncRead).not.toHaveBeenCalled();
+    // A real status read remains authoritative and clears the catalog hint.
+    expect(service.listProviders({ useCache: false })[0]?.hasApiKey).toBe(false);
+    expect(syncRead).toHaveBeenCalledTimes(1);
+    expect(service.getOpenAICodexOAuthStatus().connected).toBe(false);
+    expect(catalog().hasApiKey).toBe(false);
+    expect(syncRead).toHaveBeenCalledTimes(2);
+  });
+
+  it("builds the tool catalog without waiting for any saved key", async () => {
+    const other = {
+      providerId: "openai",
+      label: "OpenAI",
+      baseUrl: "https://api.openai.com/v1",
+      apiStyle: "openai-responses" as const,
+      defaultModel: "gpt-5.5",
+    };
+    const secretStore = createTrackedSecretStore({ openai: "saved-key" });
+    const service = new LlmService({ activeProviderId: "openai", providers: [other] }, {}, { secretStore });
+    const catalog = () => service.getRuntimeConfig({ view: "tool_catalog" }).providers;
+    expect(catalog()).toEqual([{ providerId: "openai", baseUrl: "https://api.openai.com/v1", hasApiKey: false }]);
+    expect(secretStore.getCalls()).toBe(0);
+    expect(service.getProviderSecretStatus("openai").hasApiKey).toBe(true);
+    expect(catalog()[0]!.hasApiKey).toBe(true);
+    expect(secretStore.getCalls()).toBe(1);
+  });
+
+  it("does not restore catalog availability when an old ChatGPT read finishes after disconnect", async () => {
+    const secretStore = createNoopSecretStore();
+    let finish!: (value: string) => void;
+    const pending = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const getSecretAsync = vi.fn().mockReturnValueOnce(pending).mockResolvedValue(undefined);
+    Object.assign(secretStore, { isAvailable: () => true, getSecretAsync });
+    const service = new LlmService(createCodexConfig(), process.env, { secretStore });
+    const reading = service.withPublicCodexStatusSnapshot(() => service.getRuntimeConfig());
+    service.deleteOpenAICodexOAuthCredential();
+    finish(JSON.stringify({ accessToken: "fixture", refreshToken: "refresh", updatedAt: Date.now() }));
+    expect((await reading).providers[0]?.hasApiKey).toBe(false);
+    expect(service.getRuntimeConfig({ view: "tool_catalog" }).providers[0]?.hasApiKey).toBe(false);
+  });
+
   it("normalizes OpenAI Codex as an OAuth Responses provider without appending /v1", () => {
     const service = new LlmService(createCodexConfig(), process.env, { secretStore: createNoopSecretStore() });
 
@@ -5786,6 +5853,9 @@ function createTrackedSecretStore(initial: Record<string, string>): SecretStoreS
     getSecret: (account: string) => {
       gets += 1;
       return secrets.get(account);
+    },
+    async getSecretAsync(this: SecretStoreService, account: string): Promise<string | undefined> {
+      return this.getSecret(account);
     },
     deleteSecret: (account: string) => {
       secrets.delete(account);

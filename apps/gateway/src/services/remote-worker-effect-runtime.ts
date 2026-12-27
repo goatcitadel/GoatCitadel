@@ -25,7 +25,10 @@ import {
 } from "./remote-worker-effect-settlement-service.js";
 import type { ToolInvocationCoordinator } from "./tool-invocation-coordinator-service.js";
 import type { McpRequesterScopedTurnContextHandle } from "./mcp-requester-resolution-service.js";
-import { createMcpRequesterAdmissionTurnContext, type McpChatTurnContextHandle } from "./mcp-requester-admission-context.js";
+import {
+  createMcpRequesterAdmissionTurnContext,
+  type McpChatTurnContextHandle,
+} from "./mcp-requester-admission-context.js";
 import { createMeshAdmissionTurnContext } from "./gateway/mesh-chat-binding.js";
 import type { NativeMcpChatToolSchema } from "./gateway/native-mcp-chat-catalog.js";
 import type { McpRequesterAdmissionTurnContextHandle } from "./mcp-requester-admission-context.js";
@@ -34,6 +37,7 @@ import { isNativeMcpToolName } from "./gateway/native-mcp-chat-binding.js";
 import type { MeshChatTurnContextHandle } from "./gateway/mesh-chat-binding.js";
 import type { MeshChatDispatchPort } from "./gateway/mesh-chat-dispatch.js";
 import { resolveRemoteWorkerNativeBinding } from "./remote-worker-external-tool-binding.js";
+import { readCallSources, type ToolCallSourceStorage } from "./tool-call-sources.js";
 
 type EffectStorage = Pick<
   AsyncStorage,
@@ -46,6 +50,7 @@ type EffectStorage = Pick<
   | "externalSideEffectRuns"
   | "runImmediateTransaction"
 > &
+  ToolCallSourceStorage &
   RemoteWorkerChatAuthorityDependencies["storage"];
 export interface RemoteWorkerEffectRuntimeDependencies extends RemoteWorkerChatAuthorityDependencies {
   storage: EffectStorage;
@@ -139,13 +144,14 @@ export class RemoteWorkerEffectRuntime {
         protectedAuthority,
       );
       const binding = await resolveRemoteWorkerChatAuthority(this.dependencies, execution, async () => {
-        const current = await storage.remoteWorkerAssignments.resolveActiveChatExecution(executionInput, protectedAuthority);
+        const current = await storage.remoteWorkerAssignments.resolveActiveChatExecution(
+          executionInput,
+          protectedAuthority,
+        );
         if (current.workload.workloadSha256 !== execution.workload.workloadSha256)
           throw new Error("Worker effect capability authority changed.");
       });
-      const selected = binding.evidence.tools.find(
-        (tool) => tool.canonicalName === retained.intent.effectSelector,
-      );
+      const selected = binding.evidence.tools.find((tool) => tool.canonicalName === retained.intent.effectSelector);
       if (!execution.authority.assignment.manifest.requiredCapabilityClasses.includes("governed_tool") || !selected)
         throw new Error("Worker effect is outside its admitted tool capabilities.");
       if (!selected.runtimeOwner || !selected.effectPotential)
@@ -155,7 +161,9 @@ export class RemoteWorkerEffectRuntime {
       if (
         (selected.meshPublication &&
           (!this.dependencies.createMeshTurnContext || !this.dependencies.resolveMeshChatToolBinding)) ||
-        (isNativeMcpToolName(selected.canonicalName) && !selected.mcpRequesterResolution && !selected.mcpStaticBinding &&
+        (isNativeMcpToolName(selected.canonicalName) &&
+          !selected.mcpRequesterResolution &&
+          !selected.mcpStaticBinding &&
           !binding.evidence.binding.admissionReference)
       )
         throw new Error("Worker effect requires its canonical scoped runtime owner.");
@@ -171,13 +179,19 @@ export class RemoteWorkerEffectRuntime {
     const admission = evidence.binding.admissionReference;
     const mcpRequesterTurnContext =
       admission && isNativeMcpToolName(selected.canonicalName) && evidence.assertCurrent
-        ? createMcpRequesterAdmissionTurnContext(admission.scope, admission.featureReferenceSha256, evidence.assertCurrent)
+        ? createMcpRequesterAdmissionTurnContext(
+            admission.scope,
+            admission.featureReferenceSha256,
+            evidence.assertCurrent,
+          )
         : selected.canonicalName === "mcp.invoke" || selected.mcpRequesterResolution || selected.mcpStaticBinding
-        ? evidence.profile && this.dependencies.createMcpRequesterTurnContext?.(evidence.profile)
-        : undefined;
-    const meshTurnContext = selected.meshPublication ? admission && evidence.assertCurrent
-      ? createMeshAdmissionTurnContext(admission.scope, admission.featureReferenceSha256, evidence.assertCurrent)
-      : evidence.profile && this.dependencies.createMeshTurnContext?.(evidence.profile) : undefined;
+          ? evidence.profile && this.dependencies.createMcpRequesterTurnContext?.(evidence.profile)
+          : undefined;
+    const meshTurnContext = selected.meshPublication
+      ? admission && evidence.assertCurrent
+        ? createMeshAdmissionTurnContext(admission.scope, admission.featureReferenceSha256, evidence.assertCurrent)
+        : evidence.profile && this.dependencies.createMeshTurnContext?.(evidence.profile)
+      : undefined;
     const manifest = binding.execution.authority.assignment.manifest;
     const toolRunId = `remote-tool:${retained.intent.intentId}`;
     const idempotencyKey = `chat-tool-effect:${toolRunId}`;
@@ -430,6 +444,12 @@ export class RemoteWorkerEffectRuntime {
       return await readOutcome();
     }
 
+    const sourceAttribution = await readCallSources(
+      { storage },
+      selected.canonicalName,
+      context,
+      await storage.chatToolRuns.listByTurn(context.turnId),
+    );
     let observedResult: ToolInvokeResult | undefined;
     const sideEffect = await runIdempotentExternalSideEffect({
       mutationStore: storage.mutationIdempotency,
@@ -482,6 +502,7 @@ export class RemoteWorkerEffectRuntime {
                 citadelId: evidence.identity.citadelId,
                 surface: "chat",
                 policyContext: policy,
+                sourceAttribution,
                 signal: input.signal,
                 permissionProfileId: policy.permissionProfileId,
                 localOperatorOverrideId: policy.localOperatorOverrideId,

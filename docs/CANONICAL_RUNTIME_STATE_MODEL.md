@@ -230,6 +230,27 @@ Notes:
 - The engine reads the live config, so a save applies to the next call. Core, `mcp.invoke` and unknown ids in a hand-edited list are ignored, and a value that isn't a list switches nothing off.
 - An installed plugin can also hold a group off, as its own deny-wins hold, without writing this switch (see Plugins).
 
+### Obsidian vault connection
+
+Definition:
+The one Obsidian vault Chat may use: a folder on the computer the Gateway runs on, the folders in it that may be used, and whether notes may be added to.
+
+Authority:
+- State owner: the integration connection with catalog id `productivity.obsidian` (`apps/gateway/src/services/obsidian-connection.ts`). Its config holds `vaultPath`, `allowedFolders` (one per line; none means the whole vault) and `allowAdding`.
+- Mutation: the connection's form under Capabilities › Connectors, or `PATCH /api/v1/integrations/obsidian/config`, which changes the same connection. Both refuse a vault folder that is missing, is a file, can't be read or holds neither notes nor an `.obsidian` folder, and a listed folder that is missing, hidden or outside the vault. A second connection can't hold another vault.
+- Older settings: `obsidian_integration_v1`, which only the API could write, moves into the connection once, when the Gateway starts, and is then marked with `movedToConnection`. Its folder list moves with it, so settings that named no folder stay limited to `GoatCitadel`.
+- Files: `obsidian-vault-files.ts` checks paths, reads and adds; `obsidian-vault-search.ts` searches.
+- Tools: `obsidian.search`, `obsidian.read` and `obsidian.append` (`obsidian-tools.ts`), in the Documents tool group. The policy engine runs them through the Gateway's `runObsidianTool` hook.
+
+Notes:
+- The model is offered these tools only while the connection is on, holds a vault and is not hidden from the workspace. `obsidian.append` also needs `allowAdding`. Being offered a tool grants nothing: deny rules, tool-group switches, permission profiles, Citadel Wards and approvals still decide each call.
+- Which note and what text a call means is settled before anyone reviews it, so what the approval shows is what runs. It shows the whole text, however long, with characters that nobody could see as codes, such as `[U+200B]`, and a password or key as `[REDACTED]`; the note gets the text as it was asked for. An approval message sent to a messaging app names the note but never quotes the text, so it has no Approve button. If another vault folder was set since, nothing is read or added; if the note to add to was renamed, moved or deleted, nothing is added. Chat says why.
+- Every path is checked by its real path. A link or junction that leads out of the vault or out of the listed folders is refused, folders whose name starts with a dot are left out, and only `.md` files are opened.
+- Adding opens the note in append mode, keeps its line breaks and leaves one blank line before the new text. Writes run one at a time. Each is claimed in the mutation idempotency store under its tool run, so the same call never adds twice. The external side-effect ledger doesn't record how a note write ended, so one whose outcome is unknown isn't listed for manual review: Chat says that it can't tell, names the note to check, refuses the same call from then on and asks before every later addition in that chat.
+- Search reads the notes themselves each time, without an index. Every word has to match, and `notSearched` says what it couldn't look at.
+- Results are untrusted content. Adding to a note asks each time, whatever approval mode or grant is on, once text from elsewhere can have reached the chat: an earlier reply or this one used a tool that can bring it in (a web page, a mail, a file or another note) or a model that searches the web itself, a helper agent worked for the chat, a file or source is attached, a message came in through a channel, or replies were copied from another chat. A helper agent's own additions always ask, and so do those in a chat too long to look through. Web and browser results carry no trust label, so `readCallSources` (`tool-call-sources.ts`) goes by what the chat's records hold, for replies that run on a remote worker too. It can't tell where text that the operator pastes came from, and it doesn't look at memory from other chats, guidance, installed skills or the spec file of an orchestration phase. Every use by a remote A2A agent asks too, and so does an addition by anyone else in the chat such an agent's request opened.
+- Audit records, access decisions and operator hooks name the note, never its text or the words searched for. The chat and its approvals keep both.
+
 ### Skill State
 
 Definition:
@@ -410,6 +431,29 @@ Notes:
 - **Compact now** in Chat stores an operator request as a compaction state under its own dimension hash, bound to the exact older turns and their content. Every later history build on that branch honours it for whichever model answers. It never shortens protected turns, changes no transcript, and does not reset or bypass a tripped compaction breaker.
 - Compaction receives a bounded secret-free agentic state capsule. It preserves active parent tail, child/approval waits, capability/grant hashes, committed-result references, and citations; it does not promote child output into memory or treat stale grant authority as current.
 - The two-host remote-worker promotion remains a separate parity milestone. This Chat aggregate does not claim remote-worker runtime parity.
+
+### Chat Work in Progress
+
+Definition:
+Short-lived records of what the running Chat turns of a workspace search for and which files they change. Two chats can then share one search, and each can tell the operator what the other is doing. The records are not a lock, a queue or an approval, and nothing waits for permission from them.
+
+Authority:
+- Records: `chat_work_claims` (SQLite 299 / PostgreSQL 253) through `packages/storage/src/chat-work-claim-repo.ts`
+- Reporting, after a call is admitted and before its tool runs: `packages/policy-engine/src/tool-executor/chat-work-hooks.ts`
+- Sharing, notes and the read: `apps/gateway/src/services/chat-work-coordination-service.ts`
+- Read contract: `packages/contracts/src/chat-work-coordination.ts`, served at `GET /api/v1/chat/sessions/:sessionId/work-coordination`
+
+Notes:
+- Whether a record counts is read from its owners each time, so there is nothing to renew or expire. Its durable run must be running under a live lease, and its chat must be an active mission chat that the chat list shows. A turn that ended, was stopped, or waits for an approval or an answer stops counting at once. Archiving a chat also deletes its records in the same transaction, and unarchiving brings none back.
+- A search record names the lease it was made under. After another worker takes the turn over, the old worker can neither answer nor keep that search, and it can only remove its own record.
+- Shared search: a `browser.search` call through the official providers (Brave or Parallel), under a standing permission that no call uses up, joins an identical search that another chat in the workspace is running. Identical means the same query, mode, providers, result limit and freshness. The chat waits inside its own tool call, so its durable run, call identity, clock and limits stay as they are and the call gets exactly one result.
+- The wait ends with the other chat's answer when every provider that was asked answered. A provider without a key is never asked, so it doesn't count. The wait also ends when that search fails, when the other chat stops counting (noticed within half a second), when the waiting turn is stopped, and after 15 seconds, the longest an official search can take. Without an answer the chat searches for itself; when several chats waited, one of them searches and the others wait for it. The permission and the provider hosts are checked again after any wait. An answer is handed over only while the waiting chat has a key for each provider that gave it; otherwise that chat searches for itself.
+- Answers pass between chats in the memory of one Gateway process and are never stored. A finished search is not reused by a later one, and two Gateways that share a PostgreSQL database each search for themselves.
+- File and topic records: `documents.create`, `presentations.create`, `artifacts.create`, `fs.write`, `fs.patch`, `fs.copy`, `fs.move` and `fs.delete` record a hash of the resolved path of each file they are about to make or change, and the file's name. So do `browser.screenshot` and `browser.interact` when the call says where to save. The shipped rules deny the `fs.*` tools, so those count only once the operator allows them (Settings › Safety › Errands and files). `project.files.save` and `project.files.delete` record a hash of the project and the file's name in it, so the same name in another project, or on disk, is another file. `browser.search` records a hash of the query's words.
+- Notices: while two running chats have the same file or topic record, each chat's Cockpit transcript says so and links to the other chat. It names a shared file when the name is safe to show, and never the topic. Only a chat that waits for another chat's search says that it waits; the chat that runs the search isn't told. This never blocks, delays or changes a call and adds nothing to what the model reads. Only a shared answer says so, in its warnings: "This answer came from the same search in another chat."
+- The read returns the other chat's ID and title, the kind of overlap and the file's name, never a folder, query or result. Secrets in the title are hidden as they are in the chat list. The Cockpit asks every two seconds, and only while the newest reply is being made. Queries that look private or hold a secret are neither recorded nor shared.
+- Not covered: helper, side, scheduled, hidden and channel chats; files that change in any other way, such as through shell commands, Code Mode, git, a desktop errand or an MCP server; edits that a chat only proposes (`document.propose_patch`); and a folder that is moved or deleted as a whole, with the files in it. Not even such a folder's name is recorded. The search with which Chat itself starts a web turn is recorded as a topic but never shared.
+- Trouble with these records is logged and never fails a call. A search that can't be checked within 300 milliseconds goes ahead on its own.
 
 ### Chat Tool Effect Truth
 
@@ -816,7 +860,8 @@ Notes:
 - The current task classifier is local, deterministic, versioned, bounded, and secret-free. Its reasons describe generic cues rather than copying task text.
 - For new turns the complete Work Passport is part of the turn's immutable feature references and their reference hash; durable replay reuses it and never reclassifies. Historical passports are covered by the capability profile's immutable JSON, selection hash, preflight fingerprint, profile hash, and persisted integrity verification.
 - A passport is rendered as an advisory system instruction. It is not part of the compaction dimension and never changes the callable catalog.
-- Mission Control may project and correct the baseline, but the Gateway owns persistence and classification. A successful correction forces a fresh preflight.
+- Mission Control may project and correct the baseline (Settings › General › Your work), but the Gateway owns persistence and classification. A correction applies from the next turn; admitted turns keep their record.
+- `GET /api/v1/chat/sessions/:sessionId/turns/:turnId/work-passport` projects one turn's record, checked against the reference hash the turn was admitted with. It returns `null` when nothing was recorded, and never rebuilds a passport from the current baseline.
 - Review and action posture are advisory governance context. They do not grant tools, bypass deny-wins policy, satisfy approvals, or prove that review occurred.
 - Profiles created before Work Passport remain valid with the optional field absent.
 
@@ -881,6 +926,7 @@ Notes:
 - An approval whose own binding seals its linkage is the exception to that: today the Skill Hub's `skill_hub.lifecycle` approval (`hasSealedApprovalLinkage` in `packages/contracts/src/skill-hub-lifecycle.ts`). The approvals owner stores its linkage exactly as its creator gave it (the workspace, plus the session and turn when given), with no request `correlationId`/`traceId` and no `durableRunId`, because the Skill Hub's operation intent is bound to that exact linkage in TypeScript and in the database. Its wait run is still reserved in `approval_wait_runs` and is found through that reservation: wakes and wait-run materialization read it there, and the runtime lifecycle read still reports the run, labelled as an approval wait run (`approval_wait_run`) rather than as approval linkage, so it ranks below a run id taken from the linkage. The cost is that its Inbox item, which takes its run link from `linkage.durableRunId` only, shows no run link, and that it carries none of the request ids other approvals do. Such an approval is decided in GoatCitadel only: issuing a remote action token for it (`POST /api/v1/approvals/:approvalId/remote-token`) is refused with a `400` (`assertApprovalIssuable` in `apps/gateway/src/services/approval-remote-action-service.ts`), because resolving through a token adds the token's `connectorId` and `tokenId` to the linkage, which the sealed binding refuses: the approval would commit as approved while its operation could never settle.
 - A tool request waits up to 24 hours for a decision. Approving it shortens its pending action's expiry, in the same transaction and on the database clock, to at most 15 minutes: an approved action that has not started by then does not run. Approvals with their own lifetime (Code Mode, capability and skill changes, browser errands and others) keep it.
 - Approved actions run side by side, up to 4 at once. One approval's effects keep their order, and two approved actions for the same Chat session never overlap. All other approval effects run one at a time.
+- A worker holds a running effect under a 15-second lease on the database clock and renews it every 5 seconds. A running browser errand gets 60 seconds, so that a Gateway held up by a slow keychain read does not lose it. When a lease runs out, another attempt may claim the effect, but an approved action whose start is on record is never started again: it is recorded as failed, with a note that it may already have run. The earlier attempt can no longer settle that effect.
 
 ### Realtime Event
 

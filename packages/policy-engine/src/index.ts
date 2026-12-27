@@ -51,6 +51,7 @@ export {
 export * from "./errand-browser/computer-actions.js";
 export * from "./errand-browser/errand-browser.js";
 export * from "./errand-browser/errand-overlay.js";
+export type { PublicPassage } from "./errand-browser/errand-passage-script.js";
 export * from "./errand-browser/errand-surface.js";
 export * from "./tool-patterns.js";
 export { hashToolArgs, isRememberedGrant, isUnattendedPermissionProfile } from "./remembered-grant.js";

@@ -1,3 +1,4 @@
+import type { LlmProviderOAuthProblem } from "@goatcitadel/contracts";
 import { GCCombobox, GCSelect } from "./ui";
 
 export interface ChatModelProviderOption {
@@ -18,6 +19,8 @@ export interface ChatModelProviderOption {
   disabled?: boolean;
   availabilityLabel?: string;
   availabilityHint?: string;
+  /** Set when a stored sign-in, not missing setup, disables the provider. */
+  signInProblem?: LlmProviderOAuthProblem;
   isLocalRuntime?: boolean;
   modelProbeState?: "not_checked" | "ready" | "fallback" | "empty" | "error";
   modelProbeSource?: "live" | "template_fallback" | "error_fallback";

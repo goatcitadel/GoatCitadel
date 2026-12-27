@@ -22,6 +22,7 @@ import {
   shouldExtendTurnBudgetForBrowserExecution,
   shouldUseConstrainedLocalAgentProfile,
 } from "./chat-agent-budget.js";
+import { codexSignInProblem } from "./openai-codex-sign-in-problem.js";
 
 describe("chat-agent-budget", () => {
   it("gives explicit repository audits bounded capacity while retaining quick, harness, and local-model limits", () => {
@@ -699,6 +700,17 @@ describe("chat-agent-budget", () => {
       buildUserSafeFailureMessage({ failureClass: "unknown" as never, message: "raw", retryable: false }),
     ).toContain("failed before completion");
   });
+
+  it.each(["no_keychain", "unreadable", "unusable"] as const)(
+    "says what is wrong with the ChatGPT sign-in when that ended the turn: %s",
+    (kind) => {
+      const { message } = codexSignInProblem(kind);
+      for (const failureClass of ["auth_required", "unknown"] as const) {
+        const failure = { failureClass, message: `Token refresh failed. ${message}`, retryable: true };
+        expect(buildUserSafeFailureMessage(failure)).toBe(message);
+      }
+    },
+  );
 
   it("chooses the strongest budget fallback from fetched content, search results, tool synthesis, or mode defaults", () => {
     const toolRuns = [{ toolName: "browser.search", status: "executed" }] as ChatToolRunRecord[];

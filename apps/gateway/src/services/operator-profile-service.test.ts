@@ -59,6 +59,20 @@ describe("OperatorProfileService.ensureOperatorProfile", () => {
     expect(await service.composeFrozenProfileDigest("A")).toBeUndefined();
   });
 
+  it("creates one profile when two ask for it at the same moment", async () => {
+    const storage = await createStorage();
+    const { workspaceId } = storage.workspaces.create({ name: "Acme" });
+    const service = createService(storage);
+
+    const [first, second] = await Promise.all([
+      service.ensureOperatorProfile(workspaceId),
+      service.ensureOperatorProfile(workspaceId),
+    ]);
+
+    expect(second.operatorProfileId).toBe(first.operatorProfileId);
+    expect((await service.findOperatorProfile(workspaceId))?.operatorProfileId).toBe(first.operatorProfileId);
+  });
+
   it("creates a profile and stamps WorkspacePrefs.operatorProfileId on first use", async () => {
     const storage = await createStorage();
     const workspace = storage.workspaces.create({ name: "Acme" });
@@ -109,6 +123,32 @@ describe("OperatorProfileService.recordOperatorProfileFacts", () => {
 
     const stored = storage.operatorProfiles.getByWorkspace("default");
     expect(stored?.facts.map((fact) => fact.content)).toContain("Prefers metric units.");
+  });
+
+  it("keeps what every writer saved when several save at the same moment", async () => {
+    const storage = await createStorage();
+    const { workspaceId } = storage.workspaces.create({ name: "Acme" });
+    const service = createService(storage);
+    await service.ensureOperatorProfile(workspaceId);
+    const learn = (content: string) =>
+      service.recordOperatorProfileFacts(workspaceId, {
+        authority: "operator",
+        facts: [{ kind: "fact", content, confidence: 1, sourceRef: "manual" }],
+      });
+
+    await Promise.all([
+      learn("Lives in Lisbon."),
+      learn("Owns a dog."),
+      service.replaceOperatorManagedFacts(workspaceId, {
+        sourceRefPrefix: "work-passport:",
+        facts: [{ kind: "fact", content: "legal", confidence: 1, sourceRef: "work-passport:domain:legal" }],
+      }),
+      service.setOperatorProfileSummary(workspaceId, "Prefers short answers."),
+    ]);
+
+    const profile = await service.ensureOperatorProfile(workspaceId);
+    expect(profile.summary).toBe("Prefers short answers.");
+    expect(profile.facts.map((fact) => fact.content).sort()).toEqual(["Lives in Lisbon.", "Owns a dog.", "legal"]);
   });
 
   it("keeps agent-proposed facts as proposed (not persisted) when autonomy is off", async () => {

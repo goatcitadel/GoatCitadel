@@ -25,6 +25,7 @@ import {
   coerceRetryAfterMs,
   isChangePlanRequest,
   isNativeGoogleTool,
+  isObsidianTool,
   isOpenCodeJsonInvocation,
   parseCapabilityExplanationArgs,
   parseOpenCodeRunOutput,
@@ -106,6 +107,7 @@ import {
   isRoutedContextToolName,
   listAvailableRoutedContextTools,
 } from "./tool-executor/context-executor.js";
+import { noteChatWork, type ChatWorkHooks } from "./tool-executor/chat-work-hooks.js";
 import { executeFilesystemTool, isFilesystemToolName } from "./tool-executor/filesystem-executor.js";
 import { executeKnowledgeTool, isKnowledgeToolName } from "./tool-executor/knowledge-executor.js";
 import { executeDocumentHelperTool, isDocumentHelperToolName } from "./tool-executor/document-helpers-executor.js";
@@ -125,6 +127,7 @@ export {
   type BackgroundProcessIdentity,
   type RecoveredProcessCleanupOutcome,
 } from "./tool-executor/background-process-identity.js";
+export type { ChatWorkHooks, ShareableOfficialSearch } from "./tool-executor/chat-work-hooks.js";
 export { parseWecomTarget } from "./tool-executor/wecom-client.js";
 export { qqbotPassiveReplyLimit } from "./tool-executor/qqbot-client.js";
 export { resolveFixedOutboundHostsForTool } from "./tool-executor/fixed-outbound-hosts.js";
@@ -191,7 +194,7 @@ export function setShellOutputRetentionBytesForTesting(
 
 export type { ChannelEnvSecretRequest, ChannelEnvSecretResolution };
 
-export interface ToolExecutorRuntimeHooks {
+export interface ToolExecutorRuntimeHooks extends ChatWorkHooks {
   /** Provided only for a verified, one-use approval by the policy engine. */
   executeExactChatAutoFileMutation?: () => Promise<Record<string, unknown>>;
   /** A Gateway-verified reader that enforces project containment at every actual open. */
@@ -323,6 +326,11 @@ export interface ToolExecutorRuntimeHooks {
    */
   runBrowserErrand?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   runDesktopErrand?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
+  /** Gateway-owned access to the connected Obsidian vault. Absent means its note tools are unavailable in this runtime. */
+  runObsidianTool?: (
+    request: ToolInvokeRequest,
+    beforeExternalSideEffect?: () => void | Promise<void>,
+  ) => Promise<Record<string, unknown>>;
   /** Gateway-owned canonical status projection used by the model-safe `session.status` tool. */
   getChatSessionStatus?: (sessionId: string) => Promise<ChatSessionStatusModelProjection>;
   previewChatReminder?: (request: ToolInvokeRequest) => Promise<import("@goatcitadel/contracts").ChatReminderPreview>;
@@ -476,6 +484,7 @@ export async function executeTool(
     await resolveExecutionWriteAdmission(request, config, storage, runtimeHooks.resolveOutsideRootWriteEligibility),
   );
   await runtimeHooks.assertExecutionCurrent?.();
+  noteChatWork(request, writeConfig.sandbox, runtimeHooks);
 
   if (runtimeHooks.executeExactChatAutoFileMutation) {
     if (
@@ -513,7 +522,12 @@ export async function executeTool(
     if (!runtimeHooks.runDesktopErrand) throw new Error("Desktop errands require the Gateway's native host.");
     return finalizeToolResult(await runtimeHooks.runDesktopErrand(request));
   }
+  if (isObsidianTool(request.toolName)) {
+    if (!runtimeHooks.runObsidianTool) throw new Error("Obsidian notes are not available here.");
+    return finalizeToolResult(await runtimeHooks.runObsidianTool(request, runtimeHooks.beforeExternalSideEffect));
+  }
   if (isBrowserToolName(request.toolName)) {
+    const { shareOfficialSearch } = runtimeHooks;
     const rawResult = await executeBrowserTool(request.toolName, request.args, writeConfig, {
       sessionId: request.sessionId,
       signal: request.signal,
@@ -525,6 +539,7 @@ export async function executeTool(
       resolveCredential: runtimeHooks.resolveCredential,
       resolveFirecrawlCredential: runtimeHooks.resolveFirecrawlCredential,
       resolveFirecrawlEndpoint: runtimeHooks.resolveFirecrawlEndpoint,
+      shareOfficialSearch: shareOfficialSearch && ((search) => shareOfficialSearch({ ...search, request })),
     });
     return finalizeToolResult(rawResult);
   }

@@ -294,6 +294,33 @@ describe("ChatTurnDetails copy feedback (CH-31)", () => {
     expect(tools().open).toBe(true);
   });
 
+  it("keeps the list open after streaming ends when the operator opened an output in it", async () => {
+    const turn = turnWith([toolRun({ storedAsArtifact: true, artifactId: "output-1", originalByteLength: 20_000 })]);
+    const client = new QueryClient();
+    client.setQueryData(["chat", "tool-output", "default", "output-1"], { content: "the text being read" });
+    const show = (streaming: boolean) =>
+      act(async () =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <ChatTurnDetails turn={turn} streaming={streaming} readOnly={false} actions={actions} />
+          </QueryClientProvider>,
+        ),
+      );
+    await show(true);
+    await openToolRows();
+    const output = tools().querySelector("details")!;
+    act(() => {
+      output.open = true;
+      output.dispatchEvent(new Event("toggle"));
+    });
+    expect(output.textContent).toContain("the text being read");
+
+    // The reply goes on for a while before it ends.
+    await show(true);
+    await show(false);
+    expect(tools().open).toBe(true);
+  });
+
   it("keeps the list open while a turn resumed after an approval is still running, then folds it", () => {
     const executed = toolRun({ bytesWritten: 1 });
     const running = { ...turnWith([executed]), trace: { status: "running" } } as unknown as ChatThreadTurnRecord;

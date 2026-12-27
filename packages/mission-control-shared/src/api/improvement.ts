@@ -181,7 +181,7 @@ export async function rejectImprovementCandidate(
 
 export async function snoozeImprovementCandidate(
   candidateId: string,
-  input?: ImprovementCandidateLifecycleInput,
+  input?: ImprovementCandidateReviewInput,
 ): Promise<ImprovementCandidateLifecycleResult> {
   return runImprovementCandidateLifecycleAction(candidateId, "snooze", input);
 }

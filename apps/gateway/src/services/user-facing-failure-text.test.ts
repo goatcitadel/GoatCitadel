@@ -50,6 +50,19 @@ describe("buildPlainApprovedToolFailureText", () => {
     );
   });
 
+  it("gives the note tools' own words for why nothing was added, and no other reason", () => {
+    const say = (message: string) => buildPlainApprovedToolFailureText("obsidian.append", { message, kind: "failed" });
+    expect(say("execution error: “Garden.md” can't be opened right now. Try again in a moment.")).toBe(
+      "“Garden.md” can't be opened right now. Try again in a moment.",
+    );
+    expect(say(`execution error: GoatCitadel can't open the vault folder “${winHome}\\Notes”.`)).toBe(
+      "GoatCitadel can't open the vault folder “~\\Notes”.",
+    );
+    expect(say("blocked: tool denied by policy")).toBe(
+      "The approved action (Add to note) didn't work. Open Activity for technical details.",
+    );
+  });
+
   it("keeps the manual reconciliation marking", () => {
     expect(buildPlainApprovedToolFailureText("channel.send", { message: "x", kind: "manual_reconciliation" })).toMatch(
       /manual reconciliation/u,

@@ -622,8 +622,11 @@ export function registerChatMessageRoutes(fastify: FastifyInstance): void {
       const content = await service.continuation(key);
       if (!content)
         return reply.code(409).send({ error: "This research is unavailable, expired or already continued." });
+      const prefs = await fastify.services.chatSupport.getChatSessionPrefs(sessionId);
       const route = await fastify.services.chatMessages.routePreflight(sessionId, {
         action: "send",
+        providerId: prefs.providerId,
+        model: prefs.model,
         content,
         operatorId: request.authActorId,
         authActorId: request.authActorId,
@@ -888,6 +891,21 @@ export function registerChatMessageRoutes(fastify: FastifyInstance): void {
         await fastify.services.chatMessages.getChatTurnRoutedContext(params.data.sessionId, params.data.turnId, {
           workspaceId: query.data.workspaceId,
           operatorId: request.authActorId,
+        }),
+      );
+    } catch (error) {
+      return sendChatWriteError(reply, error);
+    }
+  });
+
+  fastify.get("/api/v1/chat/sessions/:sessionId/turns/:turnId/work-passport", async (request, reply) => {
+    const params = turnParamsSchema.safeParse(request.params);
+    const query = capabilityProfileQuerySchema.safeParse(request.query ?? {});
+    if (!params.success || !query.success) return reply.code(400).send({ error: "Invalid work passport scope." });
+    try {
+      return reply.send(
+        await fastify.services.chatMessages.getChatTurnWorkPassport(params.data.sessionId, params.data.turnId, {
+          workspaceId: query.data.workspaceId,
         }),
       );
     } catch (error) {

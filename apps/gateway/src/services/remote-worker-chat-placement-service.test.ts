@@ -37,6 +37,7 @@ function fixture(
     meshExecution?: boolean;
     staticMcp?: boolean;
     genericChat?: boolean;
+    fullWebAccess?: boolean;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "goat-chat-placement-"));
@@ -53,44 +54,103 @@ function fixture(
     ? storage.workspaces.create({ name: "Shared worker registry" }).workspaceId
     : "default";
   const tools = [...(options.tools ?? [])];
-  const meshCatalog = options.scopedTool === "mesh" ? createMeshChatCatalogFixture({ workspaceId: "default" }) : undefined;
-  const scoped = options.scopedTool ? readTool(meshCatalog?.capabilityId ?? `${options.scopedTool}.fixture.read`, `${options.scopedTool}_read`) : undefined;
+  const meshCatalog =
+    options.scopedTool === "mesh" ? createMeshChatCatalogFixture({ workspaceId: "default" }) : undefined;
+  const scoped = options.scopedTool
+    ? readTool(meshCatalog?.capabilityId ?? `${options.scopedTool}.fixture.read`, `${options.scopedTool}_read`)
+    : undefined;
   if (scoped) tools.push(scoped);
-  const callableEntries: CapabilityCatalogEntry[] = tools.map((tool) => meshCatalog && tool === scoped ? meshCatalog.entry : ({
-    capabilityId: `tool:${tool.canonicalName}`, kind: "tool", category: "built_in", title: tool.canonicalName,
-    summary: "Placement fixture tool", callable: true, trustLabel: "Builtin", toolName: tool.canonicalName,
-    effectPotential: tool.effectPotential,
-  }));
+  const callableEntries: CapabilityCatalogEntry[] = tools.map((tool) =>
+    meshCatalog && tool === scoped
+      ? meshCatalog.entry
+      : {
+          capabilityId: `tool:${tool.canonicalName}`,
+          kind: "tool",
+          category: "built_in",
+          title: tool.canonicalName,
+          summary: "Placement fixture tool",
+          callable: true,
+          trustLabel: "Builtin",
+          toolName: tool.canonicalName,
+          effectPotential: tool.effectPotential,
+        },
+  );
   if (scoped && meshCatalog) {
     scoped.meshPublication = meshCatalog.binding;
-    scoped.effectPotential = { version: "goatcitadel.tool-effect.v1", potential: "unknown",
-      sourceKind: "remote", reason: "remote_runtime_may_cross_boundary" };
+    scoped.effectPotential = {
+      version: "goatcitadel.tool-effect.v1",
+      potential: "unknown",
+      sourceKind: "remote",
+      reason: "remote_runtime_may_cross_boundary",
+    };
   } else if (scoped) {
     callableEntries.find((entry) => entry.toolName === scoped.canonicalName)!.sourceRef =
       `mcp-tool-definition:${digest("fixture-native-definition")}`;
-    callableEntries.unshift({ capabilityId: "tool:mcp.invoke", kind: "tool", category: "built_in", title: "MCP",
-      summary: "Governed MCP invocation", callable: true, toolName: "mcp.invoke" });
-    const material = { schemaVersion: "goatcitadel.mcp-requester-resolution-binding.v1" as const,
-      mode: "requester_scoped" as const, serverId: "fixture", toolName: scoped.canonicalName,
-      resolverId: "fixture", resolverVersion: "1.0.0", resolverConfigGeneration: 1,
-      requesterScopeSha256: digest(mcpRequesterScopeHashMaterial({
-        profileId: "profile-connected-worker", turnId: "turn-connected-worker", sessionId: "session-connected-worker",
-        workspaceId: "default", authActorId: "operator-a", authActorSource: "token",
-      })), serverConfigRevision: 1, serverConfigSha256: digest("server"), transportPolicySha256: digest("transport"),
-      callableCatalogSnapshotId: "connected-worker-snapshot", callableCatalogSha256: digest(callableEntries),
+    callableEntries.unshift({
+      capabilityId: "tool:mcp.invoke",
+      kind: "tool",
+      category: "built_in",
+      title: "MCP",
+      summary: "Governed MCP invocation",
+      callable: true,
+      toolName: "mcp.invoke",
+    });
+    const material = {
+      schemaVersion: "goatcitadel.mcp-requester-resolution-binding.v1" as const,
+      mode: "requester_scoped" as const,
+      serverId: "fixture",
+      toolName: scoped.canonicalName,
+      resolverId: "fixture",
+      resolverVersion: "1.0.0",
+      resolverConfigGeneration: 1,
+      requesterScopeSha256: digest(
+        mcpRequesterScopeHashMaterial({
+          profileId: "profile-connected-worker",
+          turnId: "turn-connected-worker",
+          sessionId: "session-connected-worker",
+          workspaceId: "default",
+          authActorId: "operator-a",
+          authActorSource: "token",
+        }),
+      ),
+      serverConfigRevision: 1,
+      serverConfigSha256: digest("server"),
+      transportPolicySha256: digest("transport"),
+      callableCatalogSnapshotId: "connected-worker-snapshot",
+      callableCatalogSha256: digest(callableEntries),
     };
     if (options.staticMcp) {
-      const staticMaterial = { schemaVersion: "goatcitadel.mcp-static-tool-binding.v1" as const, mode: "static" as const,
-        serverId: "fixture", nativeToolName: "read", toolName: scoped.canonicalName, transport: "http" as const,
-        configurationBindingId: "00000000-0000-4000-8000-000000000001", toolDefinitionSha256: scoped.definitionHash,
-        profileScopeSha256: digest(mcpStaticToolScopeHashMaterial({ profileId: "profile-connected-worker", turnId: "turn-connected-worker",
-          sessionId: "session-connected-worker", workspaceId: "default", authActorId: "operator-a", authActorSource: "token" })),
-        callableCatalogSnapshotId: material.callableCatalogSnapshotId, callableCatalogSha256: material.callableCatalogSha256 };
+      const staticMaterial = {
+        schemaVersion: "goatcitadel.mcp-static-tool-binding.v1" as const,
+        mode: "static" as const,
+        serverId: "fixture",
+        nativeToolName: "read",
+        toolName: scoped.canonicalName,
+        transport: "http" as const,
+        configurationBindingId: "00000000-0000-4000-8000-000000000001",
+        toolDefinitionSha256: scoped.definitionHash,
+        profileScopeSha256: digest(
+          mcpStaticToolScopeHashMaterial({
+            profileId: "profile-connected-worker",
+            turnId: "turn-connected-worker",
+            sessionId: "session-connected-worker",
+            workspaceId: "default",
+            authActorId: "operator-a",
+            authActorSource: "token",
+          }),
+        ),
+        callableCatalogSnapshotId: material.callableCatalogSnapshotId,
+        callableCatalogSha256: material.callableCatalogSha256,
+      };
       scoped.mcpStaticBinding = { ...staticMaterial, bindingSha256: digest(staticMaterial) };
     } else scoped.mcpRequesterResolution = { ...material, bindingSha256: digest(material) };
   }
   const seed = prepareChatOfferFixture(storage.db, true, "", {
-    subagentPolicy: options.subagentPolicy ?? "off", tools, callableEntries, genericChat: options.genericChat,
+    subagentPolicy: options.subagentPolicy ?? "off",
+    tools,
+    callableEntries,
+    genericChat: options.genericChat,
+    fullWebAccess: options.fullWebAccess,
   });
   const run = storage.durableRuns.getRun(seed.durableRunId);
   const profile = storage.chatTurnCapabilityProfiles.findByRun(run.runId)!;
@@ -107,8 +167,13 @@ function fixture(
     registryWorkspaceId: "default",
     artifactRoot: join(root, "cas"),
     pathJailSha256: seed.offerInput.pathJailSha256,
-    listCallableCapabilities: async () => callableEntries.filter((entry) => !entry.sourceRef?.startsWith("mcp-tool-definition:")),
-    resolvePolicyContext: async () => ({ permissionProfileId: "safe", authActorId: "operator-a", authActorSource: "token" }),
+    listCallableCapabilities: async () =>
+      callableEntries.filter((entry) => !entry.sourceRef?.startsWith("mcp-tool-definition:")),
+    resolvePolicyContext: async () => ({
+      permissionProfileId: "safe",
+      authActorId: "operator-a",
+      authActorSource: "token",
+    }),
     ...(options.requesterOwner ? { revalidateRequesterTool: vi.fn(async () => undefined) } : {}),
     ...(options.meshOwner ? { revalidateMeshTool: vi.fn(async () => undefined) } : {}),
     meshToolExecutionAvailable: options.meshExecution ?? false,
@@ -126,8 +191,12 @@ function fixture(
   } as ReturnType<typeof storage.remoteWorkerAdmissions.findWorkerRegistryEntry>);
   vi.spyOn(storage.remoteWorkerAdmissions, "getBootstrap").mockReturnValue({
     allowedWorkspaceIds: ["default"],
-    capabilityClasses: ["artifact_stage", "durable_compute", "gateway_inference",
-      ...(options.governedTools ? ["governed_tool"] : [])],
+    capabilityClasses: [
+      "artifact_stage",
+      "durable_compute",
+      "gateway_inference",
+      ...(options.governedTools ? ["governed_tool"] : []),
+    ],
   } as ReturnType<typeof storage.remoteWorkerAdmissions.getBootstrap>);
   vi.spyOn(storage.mesh, "getNode").mockReturnValue({ status: "online" } as ReturnType<typeof storage.mesh.getNode>);
   const grant = () =>
@@ -160,14 +229,26 @@ function fixture(
 }
 
 function readTool(canonicalName = "fs.read", modelName = "fs_read"): ChatTurnCapabilityToolDefinition {
-  const providerDefinition = { type: "function", function: {
-    name: modelName, description: "Read a file",
-    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
-  } };
-  return { canonicalName, modelName, providerDefinition, definitionHash: digest(providerDefinition),
+  const providerDefinition = {
+    type: "function",
+    function: {
+      name: modelName,
+      description: "Read a file",
+      parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+    },
+  };
+  return {
+    canonicalName,
+    modelName,
+    providerDefinition,
+    definitionHash: digest(providerDefinition),
     runtimeOwner: { kind: "builtin", bindingHash: digest("fixture-read-owner") },
-    effectPotential: { version: "goatcitadel.tool-effect.v1", potential: "none",
-      sourceKind: "builtin", reason: "trusted_builtin_safe_read" },
+    effectPotential: {
+      version: "goatcitadel.tool-effect.v1",
+      potential: "none",
+      sourceKind: "builtin",
+      reason: "trusted_builtin_safe_read",
+    },
   };
 }
 
@@ -179,8 +260,12 @@ describe("ordinary durable Chat worker placement", () => {
     expect(await f.service.resolve(f.run, f.prepared)).toBeDefined();
     const assignment = f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)!.assignment;
     const task = f.storage.tasks.get(assignment.manifest.taskId);
-    expect(task).toMatchObject({ workspaceId: "default", status: "in_progress", createdBy: "operator-a",
-      proactiveContext: { sessionId: f.prepared.session.sessionId, durableRunId: f.run.runId } });
+    expect(task).toMatchObject({
+      workspaceId: "default",
+      status: "in_progress",
+      createdBy: "operator-a",
+      proactiveContext: { sessionId: f.prepared.session.sessionId, durableRunId: f.run.runId },
+    });
     expect(f.storage.durableRuns.getRun(f.run.runId).payload).toEqual(f.run.payload);
     expect(await f.service.resolve(f.run, f.prepared)).toBeDefined();
     expect(f.storage.tasks.list({ limit: 100 })).toEqual([task]);
@@ -246,6 +331,15 @@ describe("ordinary durable Chat worker placement", () => {
     expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("local");
   });
 
+  it.each([
+    [false, "local"],
+    [true, "remote_worker"],
+  ] as const)("runs a message sent with fullWebAccess %s on the %s runner", async (fullWebAccess, executionKind) => {
+    const f = fixture({ fullWebAccess });
+    await f.service.resolve(f.run, f.prepared);
+    expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe(executionKind);
+  });
+
   it("places an admitted tool profile without spending or invoking tools and retains its choice", async () => {
     const f = fixture({ tools: [readTool()], governedTools: true });
     expect(await f.service.resolve(f.run, f.prepared)).toBeDefined();
@@ -254,7 +348,8 @@ describe("ordinary durable Chat worker placement", () => {
     expect(selected.executionKind).toBe("remote_worker");
     expect(assignment.assignment.manifest.requiredCapabilityClasses).toContain("governed_tool");
     expect(f.storage.remoteWorkerBudgets.listExecutionGrants("default", "operator-a")[0]).toMatchObject({
-      heldRequests: 0, settledRequests: 0,
+      heldRequests: 0,
+      settledRequests: 0,
     });
     expect(f.storage.chatToolRuns.listByTurn(f.prepared.turnId)).toEqual([]);
     f.dependencies.enabled = false;
@@ -269,36 +364,62 @@ describe("ordinary durable Chat worker placement", () => {
     expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)).toBeUndefined();
   });
 
-  it.each(["mcp", "mesh"] as const)("keeps a scoped %s profile local when its worker runtime owner is unavailable", async (scopedTool) => {
-    const f = fixture({ tools: [readTool()], governedTools: true, scopedTool });
-    expect(f.prepared.capabilityProfile!.selection.tools).toHaveLength(2);
-    expect(await f.service.resolve(f.run, f.prepared)).toBeUndefined();
-    expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("local");
-    expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)).toBeUndefined();
-  });
+  it.each(["mcp", "mesh"] as const)(
+    "keeps a scoped %s profile local when its worker runtime owner is unavailable",
+    async (scopedTool) => {
+      const f = fixture({ tools: [readTool()], governedTools: true, scopedTool });
+      expect(f.prepared.capabilityProfile!.selection.tools).toHaveLength(2);
+      expect(await f.service.resolve(f.run, f.prepared)).toBeUndefined();
+      expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("local");
+      expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)).toBeUndefined();
+    },
+  );
 
   it("places an exact mesh profile only with its authority and effect owners available", async () => {
-    const f = fixture({ tools: [readTool()], governedTools: true, scopedTool: "mesh", meshOwner: true, meshExecution: true });
+    const f = fixture({
+      tools: [readTool()],
+      governedTools: true,
+      scopedTool: "mesh",
+      meshOwner: true,
+      meshExecution: true,
+    });
     expect(await f.service.resolve(f.run, f.prepared)).toBeDefined();
-    expect(f.dependencies.revalidateMeshTool).toHaveBeenCalledExactlyOnceWith(f.prepared.capabilityProfile, "mesh:node-a:tool:project.status");
+    expect(f.dependencies.revalidateMeshTool).toHaveBeenCalledExactlyOnceWith(
+      f.prepared.capabilityProfile,
+      "mesh:node-a:tool:project.status",
+    );
     expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("remote_worker");
-    expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)?.assignment.manifest.requiredCapabilityClasses)
-      .toContain("governed_tool");
+    expect(
+      f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)?.assignment.manifest
+        .requiredCapabilityClasses,
+    ).toContain("governed_tool");
     expect(f.storage.chatToolRuns.listByTurn(f.prepared.turnId)).toEqual([]);
-    expect(f.storage.remoteWorkerBudgets.listExecutionGrants("default", "operator-a")[0]).toMatchObject({ heldRequests: 0, settledRequests: 0 });
+    expect(f.storage.remoteWorkerBudgets.listExecutionGrants("default", "operator-a")[0]).toMatchObject({
+      heldRequests: 0,
+      settledRequests: 0,
+    });
   });
 
-  it.each(["authority", "execution", "governed-tool-class"] as const)("keeps mesh local without %s", async (missing) => {
-    const f = fixture({ governedTools: missing !== "governed-tool-class", scopedTool: "mesh",
-      meshOwner: missing !== "authority", meshExecution: missing !== "execution" });
-    expect(await f.service.resolve(f.run, f.prepared)).toBeUndefined();
-    expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("local");
-    expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)).toBeUndefined();
-  });
+  it.each(["authority", "execution", "governed-tool-class"] as const)(
+    "keeps mesh local without %s",
+    async (missing) => {
+      const f = fixture({
+        governedTools: missing !== "governed-tool-class",
+        scopedTool: "mesh",
+        meshOwner: missing !== "authority",
+        meshExecution: missing !== "execution",
+      });
+      expect(await f.service.resolve(f.run, f.prepared)).toBeUndefined();
+      expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("local");
+      expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)).toBeUndefined();
+    },
+  );
 
   it("refuses mesh placement when current publication authority was withdrawn", async () => {
     const f = fixture({ governedTools: true, scopedTool: "mesh", meshOwner: true, meshExecution: true });
-    f.dependencies.revalidateMeshTool = async () => { throw new Error("mesh activation revoked"); };
+    f.dependencies.revalidateMeshTool = async () => {
+      throw new Error("mesh activation revoked");
+    };
     await expect(f.service.resolve(f.run, f.prepared)).rejects.toThrow("mesh activation revoked");
     expect(f.storage.chatExecutionPlacements.get(f.run.runId)).toBeUndefined();
     expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)).toBeUndefined();
@@ -310,12 +431,20 @@ describe("ordinary durable Chat worker placement", () => {
       expect.objectContaining({ toolName: "mcp.fixture.read" }),
     );
     expect(await f.service.resolve(f.run, f.prepared)).toBeDefined();
-    expect(f.dependencies.revalidateRequesterTool).toHaveBeenCalledExactlyOnceWith(f.prepared.capabilityProfile, "mcp.fixture.read");
+    expect(f.dependencies.revalidateRequesterTool).toHaveBeenCalledExactlyOnceWith(
+      f.prepared.capabilityProfile,
+      "mcp.fixture.read",
+    );
     expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("remote_worker");
-    expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)?.assignment.manifest.requiredCapabilityClasses)
-      .toContain("governed_tool");
+    expect(
+      f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)?.assignment.manifest
+        .requiredCapabilityClasses,
+    ).toContain("governed_tool");
     expect(f.storage.chatToolRuns.listByTurn(f.prepared.turnId)).toEqual([]);
-    expect(f.storage.remoteWorkerBudgets.listExecutionGrants("default", "operator-a")[0]).toMatchObject({ heldRequests: 0, settledRequests: 0 });
+    expect(f.storage.remoteWorkerBudgets.listExecutionGrants("default", "operator-a")[0]).toMatchObject({
+      heldRequests: 0,
+      settledRequests: 0,
+    });
   });
 
   it("keeps a static MCP profile local without its Gateway authority owner", async () => {
@@ -324,14 +453,24 @@ describe("ordinary durable Chat worker placement", () => {
     expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)).toBeUndefined();
   });
 
-  it.each(["requester revoked", "shared capability withdrawn"])("refuses worker MCP placement when %s", async (drift) => {
-    const f = fixture({ governedTools: true, scopedTool: "mcp", requesterOwner: true });
-    if (drift === "requester revoked") f.dependencies.revalidateRequesterTool = async () => { throw new Error(drift); };
-    else f.callableEntries.splice(f.callableEntries.findIndex((entry) => entry.toolName === "mcp.invoke"), 1);
-    await expect(f.service.resolve(f.run, f.prepared)).rejects.toThrow();
-    expect(f.storage.chatExecutionPlacements.get(f.run.runId)).toBeUndefined();
-    expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)).toBeUndefined();
-  });
+  it.each(["requester revoked", "shared capability withdrawn"])(
+    "refuses worker MCP placement when %s",
+    async (drift) => {
+      const f = fixture({ governedTools: true, scopedTool: "mcp", requesterOwner: true });
+      if (drift === "requester revoked")
+        f.dependencies.revalidateRequesterTool = async () => {
+          throw new Error(drift);
+        };
+      else
+        f.callableEntries.splice(
+          f.callableEntries.findIndex((entry) => entry.toolName === "mcp.invoke"),
+          1,
+        );
+      await expect(f.service.resolve(f.run, f.prepared)).rejects.toThrow();
+      expect(f.storage.chatExecutionPlacements.get(f.run.runId)).toBeUndefined();
+      expect(f.storage.remoteWorkerAssignments.findTaskBoundChatAssignment(f.seed.offerInput)).toBeUndefined();
+    },
+  );
 
   it("keeps native MCP without a frozen requester binding on its local runner", async () => {
     const f = fixture({ tools: [readTool("mcp.static.read")], governedTools: true, requesterOwner: true });
@@ -339,13 +478,16 @@ describe("ordinary durable Chat worker placement", () => {
     expect(f.dependencies.revalidateRequesterTool).not.toHaveBeenCalled();
   });
 
-  it.each(["runtimeOwner", "effectPotential"] as const)("keeps a tool with missing %s on its local runner", async (field) => {
-    const tool = readTool();
-    delete tool[field];
-    const f = fixture({ tools: [tool], governedTools: true });
-    expect(await f.service.resolve(f.run, f.prepared)).toBeUndefined();
-    expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("local");
-  });
+  it.each(["runtimeOwner", "effectPotential"] as const)(
+    "keeps a tool with missing %s on its local runner",
+    async (field) => {
+      const tool = readTool();
+      delete tool[field];
+      const f = fixture({ tools: [tool], governedTools: true });
+      expect(await f.service.resolve(f.run, f.prepared)).toBeUndefined();
+      expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("local");
+    },
+  );
 
   it("rejects a withdrawn tool before committing a worker placement", async () => {
     const f = fixture({ tools: [readTool()], governedTools: true });

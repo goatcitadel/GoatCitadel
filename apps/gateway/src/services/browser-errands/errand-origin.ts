@@ -4,6 +4,7 @@ import type {
   DiscordPairingRecord,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
+import { ERRAND_DEFAULT_PROVIDER_ID } from "./errand-constants.js";
 import { isErrandOwner } from "./errand-owner.js";
 
 /** Where an errand was started: Chat on the PC, or one of the operator's channel conversations. */
@@ -48,6 +49,8 @@ export interface ErrandOriginDeps {
   binding(sessionId: string): Promise<ChatSessionBindingRecord | undefined>;
   /** The sender of the turn's user message, when that message belongs to this session. */
   turnSender(sessionId: string, turnId: string): Promise<ErrandTurnSender | undefined>;
+  /** The model the turn answers with, when that is a ChatGPT (Codex) model. Refuses a turn of another session. */
+  turnCodexModel(sessionId: string, turnId: string): Promise<string | undefined>;
   /** The connection's channel key and stored config, for the owner check. */
   connection(connectionId: string): Promise<{ key: string; config: Record<string, unknown> } | undefined>;
   readDiscordPairings(): Promise<DiscordPairingRecord[]>;
@@ -165,6 +168,14 @@ export function createErrandOriginDeps(sources: ErrandOriginSources): ErrandOrig
       return message && message.sessionId === sessionId && message.role === "user"
         ? { actorId: message.actorId, sourceAuthority: message.sourceAuthority }
         : undefined;
+    },
+    turnCodexModel: async (sessionId, turnId) => {
+      const trace = await chatTurnTraces.get(turnId);
+      if (trace.sessionId !== sessionId) {
+        throw new Error("The browser errand turn does not belong to this session.");
+      }
+      const route = trace.routing;
+      return route?.effectiveProviderId === ERRAND_DEFAULT_PROVIDER_ID ? route.effectiveModel?.trim() : undefined;
     },
     connection: async (connectionId) => {
       const record = await integrationConnections.get(connectionId);

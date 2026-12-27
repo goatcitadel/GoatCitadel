@@ -45,12 +45,20 @@ describe("capability operating guide", () => {
     ["reminder", "automation"],
     ["research", "research"],
     ["pdf", "files"],
+    ["my notes", "notes"],
+    ["Obsidian vault", "notes"],
     ["blocked", "setup"],
   ])("retrieves workflow guidance for %s", (query, id) => {
     expect(getCapabilityGuide(query!).sections).toContainEqual(
       expect.objectContaining({ id, workflow: expect.any(String), limitations: expect.any(String) }),
     );
   });
+  it.each(["How do I store a secret in the Vault?", "What is the Citadel Vault?"])(
+    "doesn't take GoatCitadel's own Vault for a vault of notes: %s",
+    (query) => {
+      expect(getCapabilityGuide(query).sections.map(({ id }) => id)).not.toContain("notes");
+    },
+  );
   it("keeps the overview compact and details bounded, with honest execution limits", () => {
     const guide = getCapabilityGuide("research files email code schedule memory setup");
     expect(guide.overview.length).toBeLessThan(1000);

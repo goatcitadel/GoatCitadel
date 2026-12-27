@@ -489,6 +489,44 @@ describe("buildApprovalRemoteTokenConnectorDeliveryPayload", () => {
     );
   });
 
+  it("offers no Approve button in a messaging app for an addition to a note, whose text the message leaves out", async () => {
+    const createDurableRun = vi.fn(() => ({ runId: "delivery-run-note" }));
+    const tokenSecrets = {
+      store: vi.fn(() => "keychain:goatcitadel:approval-remote-action:rat_note"),
+      delete: vi.fn(),
+    };
+    const summary = "Add this text to the end of the note “Garden” in your Obsidian vault.";
+
+    await enqueueApprovalRemoteTokenConnectorDelivery(
+      { tokenSecrets, requestAttribution: {}, createDurableRun: createDurableRun as never },
+      {
+        approval: createApproval({
+          riskLevel: "caution",
+          payload: { toolName: "obsidian.append" },
+          preview: { reviewKind: "content.operation", path: "Garden.md", textToAdd: "Plant the tulips.", summary },
+        }),
+        connector: createConnector(
+          "integration_connection",
+          "active",
+          ["approvals", "outbound_messages", "interactive_actions"],
+          { approvalDeliveryTarget: "#ops-approvals", key: "telegram", approvalInlineActionsReady: true },
+        ),
+        tokenRecord: {
+          token: `grat_${"u".repeat(43)}`,
+          tokenId: "rat_note",
+          expiresAt: "2099-07-10T00:15:00.000Z",
+        },
+      },
+    );
+
+    const { payload } = createDurableRun.mock.calls[0]?.[0] as { payload: { payload: Record<string, unknown> } };
+    expect(payload.payload.interactiveActionTemplate).toBeUndefined();
+    expect(payload.payload.message).toContain(`Preview: ${summary}`);
+    expect(payload.payload.message).toContain("Resolve this approval from Mission Control.");
+    expect(JSON.stringify(payload)).not.toContain("tulips");
+    expect(tokenSecrets.store).not.toHaveBeenCalled();
+  });
+
   it("builds MCP invoke payloads for approval-capable MCP connectors", () => {
     const payload = buildApprovalRemoteTokenConnectorDeliveryPayload({
       approval: createApproval(),

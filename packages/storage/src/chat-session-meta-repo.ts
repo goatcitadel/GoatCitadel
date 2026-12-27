@@ -195,6 +195,9 @@ export class ChatSessionMetaRepository {
         }
         const { workspaceId: _workspaceId, ...updateParams } = next;
         this.updateStmt.run(updateParams);
+        if (next.lifecycleStatus === "archived") {
+          this.db.prepare("DELETE FROM chat_work_claims WHERE session_id = ?").run(sessionId);
+        }
         return { value: this.requireRow(sessionId, "patch"), changed: true };
       },
       now,

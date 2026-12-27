@@ -165,6 +165,19 @@ describe("ChatBrowserErrandCard", () => {
     );
     expect(api.continueBrowserResearch).toHaveBeenCalledWith("session", "run-1");
   });
+
+  it("writes a symbol before its amount and a currency code with a space", async () => {
+    const lamp = { subject: "Lamp", source: "store.example", seller: "Store", fact: "In stock", price: 22.5 };
+    const dollars = { ...lamp, currency: "$", shipping: 4, subtotal: 26.5 };
+    api.fetchBrowserErrandStatus.mockResolvedValue({
+      ...finished,
+      research: { ...research, best: dollars, findings: [dollars, { ...lamp, currency: "EUR", fees: 1 }] },
+    });
+    await mount();
+    await vi.waitFor(() => expect(container.textContent).toContain("Best observed subtotal · $26.50"));
+    expect(container.textContent).toContain("In stock · $22.50 · Shipping $4.00");
+    expect(container.textContent).toContain("In stock · EUR 22.50 · Shipping unknown · Fees EUR 1.00");
+  });
   it("tells you to clear a bot check here or in the browser window, keeping Stop and the latest picture", async () => {
     api.fetchBrowserErrandStatus.mockResolvedValue({
       ...running,

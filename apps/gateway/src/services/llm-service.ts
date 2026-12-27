@@ -309,6 +309,20 @@ export interface LlmListProvidersOptions extends LlmProviderSecretStatusOptions 
   warmProbedReadiness?: boolean;
 }
 
+interface RuntimeConfigReadOptions {
+  includeKeychainForActiveProvider?: boolean;
+  useCache?: boolean;
+  includeKnownKeychainPresence?: boolean;
+}
+
+type ModelDefaults = Pick<LlmRuntimeConfig, "activeProviderId" | "activeModel" | "defaultThinkingLevel"> & {
+  providers: Pick<LlmProviderSummary, "providerId" | "defaultModel" | "capabilities">[];
+};
+
+type ToolCatalogProviders = Pick<LlmRuntimeConfig, "activeProviderId"> & {
+  providers: Pick<LlmProviderSummary, "providerId" | "baseUrl" | "hasApiKey">[];
+};
+
 export interface LlmProviderSecretStatus {
   providerId: string;
   hasApiKey: boolean;
@@ -508,7 +522,9 @@ export class LlmService {
       const includeKeychain =
         options.includeKeychainForProviderId === provider.providerId ? true : includeKeychainDefault;
       const authMode = resolveProviderAuthMode(provider);
-      const oauthStatus = isOpenAICodexProvider(provider) ? this.getOpenAICodexOAuthStatus() : undefined;
+      const oauthStatus = isOpenAICodexProvider(provider)
+        ? this.openAICodexOAuth.getRecentStatus(options.useCache === false ? 0 : SECRET_STATUS_CACHE_TTL_MS)
+        : undefined;
       const googleAuthReadiness =
         authMode === "google-adc"
           ? this.googleCloudAuth.inspectReadiness({
@@ -712,13 +728,43 @@ export class LlmService {
     return fingerprintProviderRouteConfig(provider, model, contextWindowTokens, this.claudeCodeCli);
   }
 
+  // These synchronous Chat projections must not launch Windows credential
+  // helpers. Keep their return types separate from live readiness evidence.
+  public getRuntimeConfig(options: { view: "model_defaults" }): ModelDefaults;
+  public getRuntimeConfig(options: { view: "tool_catalog" }): ToolCatalogProviders;
+  public getRuntimeConfig(options?: RuntimeConfigReadOptions): LlmRuntimeConfig;
   public getRuntimeConfig(
-    options: {
-      includeKeychainForActiveProvider?: boolean;
-      useCache?: boolean;
-      includeKnownKeychainPresence?: boolean;
-    } = {},
-  ): LlmRuntimeConfig {
+    options: RuntimeConfigReadOptions | { view: "model_defaults" | "tool_catalog" } = {},
+  ): LlmRuntimeConfig | ModelDefaults | ToolCatalogProviders {
+    if ("view" in options) {
+      const activeProviderId = this.activeProviderId;
+      if (options.view === "model_defaults") {
+        return {
+          activeProviderId,
+          activeModel: this.activeModel,
+          defaultThinkingLevel: this.defaultThinkingLevel,
+          providers: Array.from(this.providers.values(), (provider) => ({
+            providerId: provider.providerId,
+            defaultModel: provider.defaultModel,
+            capabilities: inferProviderCapabilities(provider, this.claudeCodeCli),
+          })),
+        };
+      }
+      return {
+        activeProviderId,
+        providers: Array.from(this.providers.values(), (provider) => ({
+          providerId: provider.providerId,
+          baseUrl: provider.baseUrl,
+          hasApiKey: isOpenAICodexProvider(provider)
+            ? this.openAICodexOAuth.hasKnownConnection()
+            : this.getProviderSecretStatus(provider.providerId, {
+                includeKeychain: false,
+                includeKnownKeychainPresence: true,
+                useCache: true,
+              }).hasApiKey,
+        })),
+      };
+    }
     const activeMeta = this.activeProviderId
       ? lookupModelMetadata(this.modelMetadata, this.activeProviderId, this.activeModel)
       : undefined;

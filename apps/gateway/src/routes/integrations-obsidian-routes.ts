@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import { markMutationCommitted } from "../plugins/idempotency.js";
 import {
   obsidianAppendSchema,
   obsidianInboxCaptureSchema,
@@ -65,7 +66,9 @@ export function registerObsidianIntegrationRoutes(fastify: FastifyInstance): voi
     }
     try {
       return reply.send(
-        await fastify.services.obsidian.appendObsidianNote(parsed.data.path, parsed.data.markdownBlock),
+        await fastify.services.obsidian.appendObsidianNote(parsed.data.path, parsed.data.markdownBlock, () =>
+          markMutationCommitted(request),
+        ),
       );
     } catch (error) {
       return reply.code(400).send({ error: (error as Error).message });
@@ -78,7 +81,9 @@ export function registerObsidianIntegrationRoutes(fastify: FastifyInstance): voi
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     try {
-      return reply.send(await fastify.services.obsidian.captureObsidianInboxEntry(parsed.data));
+      return reply.send(
+        await fastify.services.obsidian.captureObsidianInboxEntry(parsed.data, () => markMutationCommitted(request)),
+      );
     } catch (error) {
       return reply.code(400).send({ error: (error as Error).message });
     }

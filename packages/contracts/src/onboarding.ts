@@ -1,6 +1,6 @@
 import type { GatewayCurrentAccess } from "./auth.js";
 import type { AuthRuntimeSettings, AuthSettingsUpdateInput } from "./integrations.js";
-import type { LlmApiStyle, LlmProviderRequestConfig } from "./llm.js";
+import type { LlmApiStyle, LlmProviderOAuthStatus, LlmProviderRequestConfig } from "./llm.js";
 import type { ToolApprovalMode } from "./policy.js";
 
 export type OnboardingChecklistStatus = "complete" | "needs_input" | "optional";
@@ -101,6 +101,7 @@ export interface OnboardingState {
         apiKeySource: "inline" | "env" | "keychain" | "none";
         hasKeychainSecret?: boolean;
         apiKeyRef?: string;
+        oauthStatus?: Pick<LlmProviderOAuthStatus, "connected" | "problem">;
       }>;
     };
     mesh: {

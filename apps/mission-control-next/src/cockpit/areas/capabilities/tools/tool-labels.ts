@@ -111,6 +111,9 @@ export const TOOL_LABELS: Readonly<Record<string, string>> = {
   "documents.create": "Create a document",
   "presentations.create": "Create a slide deck",
   "document.propose_patch": "Suggest an edit to a document",
+  "obsidian.search": "Search your Obsidian notes",
+  "obsidian.read": "Read an Obsidian note",
+  "obsidian.append": "Add to an Obsidian note",
 
   // Email and calendar
   "gmail.read": "Search your Gmail",

@@ -13,7 +13,7 @@ function catalogEntry(catalogId: string): IntegrationCatalogEntry {
 }
 
 describe("connector integration allowlist", () => {
-  it("lists only catalog ids that exist and, for channels, have registry tools", () => {
+  it("lists only catalog ids that exist and, for channels and notes, have registry tools", () => {
     const toolNames = createDefaultToolRegistry()
       .list()
       .map((tool) => tool.name);
@@ -21,7 +21,7 @@ describe("connector integration allowlist", () => {
     for (const catalogId of CONNECTOR_INTEGRATION_CATALOG_IDS) {
       const entry = INTEGRATION_CATALOG.find((candidate) => candidate.catalogId === catalogId);
       expect(entry, `${catalogId} is in INTEGRATION_CATALOG`).toBeDefined();
-      if (entry?.kind === "channel") {
+      if (entry?.kind === "channel" || entry?.kind === "productivity") {
         expect(
           toolNames.some((name) => name.startsWith(`${entry.key}.`)),
           `${catalogId} has a "${entry.key}.*" tool in the registry`,
@@ -56,6 +56,7 @@ describe("connector integration allowlist", () => {
     "channel.line",
     "channel.nextcloud-talk",
     "channel.google-chat",
+    "productivity.obsidian",
   ])("lists %s", (catalogId) => {
     expect(isListedIntegration(catalogEntry(catalogId))).toBe(true);
   });

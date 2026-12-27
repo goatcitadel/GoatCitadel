@@ -81,6 +81,40 @@ describe("ResearchService policy context", () => {
     );
   });
 
+  it.each([false, true, undefined])(
+    "searches and opens pages with the web access it was asked with: %s",
+    async (choice) => {
+      const policyContexts: unknown[] = [];
+      const service = new ResearchService({
+        storage: {
+          researchRuns: { create: vi.fn(), patch: vi.fn() },
+          researchSources: { replaceForRun: vi.fn((_runId: string, sources: unknown[]) => sources) },
+          chatSessionMeta: { get: vi.fn(async () => ({ workspaceId: "workspace-1" })) },
+        } as never,
+        resolveToolPolicyContext: async () => ({ permissionProfileId: "profile-1" }),
+        inspectToolAccess: async (request) => {
+          policyContexts.push(request.policyContext);
+          return { allowed: true, requiresApproval: false } as never;
+        },
+        invokeTool: async (request) => {
+          policyContexts.push(request.policyContext);
+          return {
+            outcome: "executed" as const,
+            policyReason: "ok",
+            auditEventId: "audit-1",
+            result: { results: [{ title: "Example", url: "https://example.com/" }], textSnippet: "Example text" },
+          };
+        },
+        createChatCompletion: async () => ({ choices: [{ message: { role: "assistant", content: "Done." } }] }),
+      });
+
+      await service.run({ sessionId: "session-1", query: "local news", mode: "deep", fullWebAccess: choice });
+
+      const expected = { permissionProfileId: "profile-1", ...(choice === undefined ? {} : { fullWebAccess: choice }) };
+      expect(policyContexts).toEqual([expected, expected, expected]);
+    },
+  );
+
   describe("deep mode and untrusted sources", () => {
     const searchResults = [1, 2, 3, 4, 5].map((n) => ({
       title: `Source ${n}`,

@@ -66,6 +66,7 @@ function OwnerProbe({ name }: { name: string }) {
   );
 }
 vi.mock("./AppearanceSettings", () => ({ AppearanceSettings: () => <OwnerProbe name="Appearance owner" /> }));
+vi.mock("./YourWorkSettings", () => ({ YourWorkSettings: () => <OwnerProbe name="Your work owner" /> }));
 vi.mock("./PersonalitySettings", () => ({ PersonalitySettings: () => <OwnerProbe name="Personality owner" /> }));
 vi.mock("./DeviceAccessSettings", () => ({ DeviceAccessSettings: () => <OwnerProbe name="Access owner" /> }));
 vi.mock("./WorkspaceSettings", () => ({ WorkspaceSettings: () => <OwnerProbe name="Workspace owner" /> }));
@@ -672,6 +673,10 @@ describe("Settings section tabs", () => {
       tab("Appearance").focus();
       tab("Appearance").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
+    await vi.waitFor(() => expect(document.activeElement).toBe(tab("Your work")));
+    await act(async () =>
+      tab("Your work").dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })),
+    );
     await vi.waitFor(() => expect(document.activeElement).toBe(tab("Personalities · Experimental")));
     expect(active()).toBe("Appearance");
     expect(owner.mounted.mock.calls.map(([name]) => name)).toEqual(["Appearance owner"]);
@@ -704,7 +709,7 @@ describe("Settings section tabs", () => {
   });
   it("keeps all grouped owner destinations in ordered tabs with native hrefs", async () => {
     const pages = buildSettingsIndex();
-    expect(pages.flatMap((page) => page.entries)).toHaveLength(26);
+    expect(pages.flatMap((page) => page.entries)).toHaveLength(27);
     expect(pages.flatMap((page) => page.entries).every((entry) => !entry.href.includes("shell="))).toBe(true);
     for (const page of pages) {
       window.history.replaceState(null, "", `/settings/${page.id}?shell=cockpit`);

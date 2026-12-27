@@ -1,6 +1,12 @@
 import type {
-  ChatDelegateRequest, ChatDelegateResponse, ChatDelegateSuggestRequest, ChatDelegateSuggestResponse,
-  ChatMode, ChatGeneratedArtifactSourceSurface, ProactiveRunRecord, ResearchSummaryRecord,
+  ChatDelegateRequest,
+  ChatDelegateResponse,
+  ChatDelegateSuggestRequest,
+  ChatDelegateSuggestResponse,
+  ChatMode,
+  ChatGeneratedArtifactSourceSurface,
+  ProactiveRunRecord,
+  ResearchSummaryRecord,
   DelegatedFilesystemScopePublicProjection,
 } from "@goatcitadel/contracts";
 import { createCorrelationId } from "../state/dev-diagnostics-store";
@@ -75,6 +81,7 @@ export async function runChatResearch(
     permissionProfileId?: string;
     localOperatorOverrideId?: string;
     surface?: ChatMode;
+    fullWebAccess?: boolean;
   },
 ): Promise<ResearchSummaryRecord> {
   return request<ResearchSummaryRecord>(`/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/research/run`, {

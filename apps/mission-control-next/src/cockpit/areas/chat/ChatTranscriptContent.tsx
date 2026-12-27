@@ -393,7 +393,7 @@ export function ChatTranscriptFooter({ context }: { context?: TranscriptFooterCo
               : undefined
           }
         />
-        <ChatTranscriptNotices notices={props.notices} selectedSessionId={props.selectedSessionId} />
+        <ChatTranscriptNotices notices={props.notices} selectedSessionId={props.selectedSessionId} turn={latestTurn} />
         {receipt && !receipt.dismissed ? (
           <DeferredChatChangePlanReceipt
             receipt={receipt}

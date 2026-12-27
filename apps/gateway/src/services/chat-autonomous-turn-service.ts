@@ -77,6 +77,7 @@ import {
   assertScheduledOccurrenceCurrent,
   buildCronChatAdmissionIdentity,
   buildScheduledOccurrenceReference,
+  readCheckInWebAccess,
   readCurrentScheduledOccurrence,
 } from "./scheduled-chat-authority.js";
 export { buildCronChatAdmissionIdentity } from "./scheduled-chat-authority.js";
@@ -315,13 +316,15 @@ export async function runCronAgentTurn(
       profileWarning: "This schedule needs an authenticated action review before agent execution.",
     };
   }
+  let webAccess: Pick<ToolPolicyActorContext, "fullWebAccess"> = {};
   if (input.config.commitment) {
     if (!currentOccurrence)
       throw new ConflictError({ message: "Commitment requires current canonical cron authority." });
-    await deps.storage.agentCommitments.assertScheduledOccurrence(
+    const commitment = await deps.storage.agentCommitments.assertScheduledOccurrence(
       currentOccurrence.run.runId,
       currentOccurrence.config,
     );
+    webAccess = await readCheckInWebAccess(deps.storage, commitment);
   }
   // Validate the canonical cron owner before creating or mutating a session.
   const sessionId = await ensureCronAgentSession(deps, input.job.jobId, input.config.sessionId, input.workspaceId);
@@ -356,7 +359,7 @@ export async function runCronAgentTurn(
     reason: `cron agent_turn:${input.job.jobId}`,
     deliveryChannel: input.config.deliveryChannel,
     deliverMode: input.config.deliverMode ?? "always",
-    policyContext: scheduledPolicy.policyContext,
+    policyContext: { ...scheduledPolicy.policyContext, ...webAccess },
     profilePosture: scheduledPolicy.profilePosture,
     admissionIdentity,
   });
@@ -866,6 +869,7 @@ export async function enqueueAutonomousChatTurn(
     authActorId: autonomousContext.policyContext.authActorId,
     authActorSource: autonomousContext.policyContext.authActorSource,
     permissionProfileId,
+    ...(policyContext.fullWebAccess === false ? { fullWebAccess: false } : {}),
     policyContext,
   };
   if (heartbeatOccurrence) {

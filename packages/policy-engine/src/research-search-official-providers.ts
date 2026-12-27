@@ -625,6 +625,15 @@ function normalizeProviderError(
   return { status: "upstream_error", message };
 }
 
+/** Whether each of these providers has a key right now. A key that can't be read counts as missing. */
+export async function hasOfficialSearchCredentials(
+  providers: readonly ResearchSearchOfficialProvider[],
+  options: Pick<OfficialResearchSearchOptions, "env" | "resolveCredential">,
+): Promise<boolean> {
+  const keys = await Promise.allSettled(providers.map((provider) => resolveProviderApiKey(provider, options)));
+  return keys.every((key) => key.status === "fulfilled" && key.value);
+}
+
 async function resolveProviderApiKey(
   provider: ResearchSearchOfficialProvider,
   options: OfficialResearchSearchOptions,

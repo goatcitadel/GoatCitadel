@@ -8,6 +8,7 @@ import type {
 } from "@goatcitadel/contracts";
 import { getChatTurnRecoveryAction, type ChatTurnRecoveryAction } from "@goatcitadel/contracts";
 import { classifyProviderFailure, type ProviderFailureClass } from "../llm-completion-helpers.js";
+import { findCodexSignInProblem } from "../openai-codex-sign-in-problem.js";
 import { toPlainRecord } from "./usage-and-attribution.js";
 
 /** Provider refusals that Chat names on their own; the rest fall through to the message checks below. */
@@ -32,6 +33,8 @@ const CONTEXT_SIZE_EXCEEDED = /exceeds? the available context size|exceed_contex
 
 function classifyChatProviderFailure(error: Error): ChatTurnFailureClass | undefined {
   if (CONTEXT_SIZE_EXCEEDED.test(error.message)) return "context_too_long";
+  const signIn = findCodexSignInProblem(error.message);
+  if (signIn) return signIn.kind === "unreadable" ? "unknown" : "auth_required";
   const providerClass = classifyProviderFailure(error);
   if (providerClass === "business_denial" && HTTP_429.test(error.message) && PERIOD_QUOTA.test(error.message)) {
     return "provider_rate_limited";

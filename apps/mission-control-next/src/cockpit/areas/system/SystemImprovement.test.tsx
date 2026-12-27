@@ -12,6 +12,7 @@ import {
 } from "@goatcitadel/mission-control-shared/api/improvement";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
+import { formatDate } from "@goatcitadel/mission-control-shared/content/format";
 import { SystemImprovement } from "./SystemImprovement";
 
 vi.mock("@goatcitadel/mission-control-shared/api/improvement", () => ({
@@ -220,6 +221,25 @@ it("does not offer a Change Plan for a skill revision, which needs a Code Mode p
   expect(container.textContent).toContain("needs a Code Mode proposal");
   expect(container.textContent).not.toContain("Ready for a Change Plan");
   expect(button("Copy request")).toBeUndefined();
+});
+
+it("keeps listing a suggestion that was put off, with the day it comes back to the Inbox", async () => {
+  const reminderAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  // The date of a decided one only holds back a new suggestion like it.
+  const kept = { candidateId: "cand-2", summary: "A kept one", status: "approved", suppressionUntil: reminderAt };
+  vi.mocked(fetchCuratorReviewItems).mockResolvedValue({
+    generatedAt: "now",
+    items: [
+      { ...suggestion, reminderAt, candidate: { ...suggestion.candidate, status: "ready_for_approval" } },
+      { ...suggestion, candidate: { ...suggestion.candidate, ...kept } },
+    ],
+  } as never);
+  await open("/system/improvement");
+  await vi.waitFor(() => expect(container.textContent).toContain("A kept one"));
+  const row = (summary: string) =>
+    [...container.querySelectorAll("li")].find((entry) => entry.textContent?.includes(summary))!.textContent;
+  expect(row("Prefer cached lookups")).toContain(`Back in the Inbox on ${formatDate(reminderAt)}`);
+  expect(row("A kept one")).not.toContain("Back in the Inbox");
 });
 
 it("states an inbox failure without claiming there are no suggestions", async () => {

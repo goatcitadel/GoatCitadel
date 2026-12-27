@@ -11,7 +11,9 @@ import {
   capabilitySkillReactivationSummary,
   CITADEL_WARD_APPROVAL_KIND_PREFIX,
   DEVICE_ACCESS_APPROVAL_KIND,
+  improvementReminderAt,
   isInstallWideApproval,
+  isOpenImprovementCandidate,
 } from "@goatcitadel/contracts";
 import { codeRunSummary, shellCommandSummary } from "./inbox-preview-text.js";
 import { redactUrlForError } from "@goatcitadel/policy-engine";
@@ -569,8 +571,8 @@ export class InboxProjectionService {
 
     await collect("improvement_proposals", ["proposals"], async () => {
       const response = await this.deps.improvement.listCuratorReviewItems({ workspaceId, limit: SOURCE_LIMIT });
-      const active = response.items.filter((item) =>
-        ["proposed", "evaluating", "ready_for_approval", "approval_pending"].includes(item.candidate.status),
+      const active = response.items.filter(
+        (item) => isOpenImprovementCandidate(item.candidate) && !improvementReminderAt(item.candidate),
       );
       return {
         partial: response.items.length === SOURCE_LIMIT,
@@ -584,7 +586,7 @@ export class InboxProjectionService {
             createdAt: item.candidate.createdAt,
             updatedAt: item.candidate.updatedAt,
             source: { workspaceId, proposalId: item.candidate.candidateId },
-            href: "/library/curator",
+            href: "/system/improvement",
           }),
         ),
       };

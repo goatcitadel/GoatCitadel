@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { shouldAttemptCrossProviderFallback } from "../llm-completion-helpers.js";
+import { codexSignInProblem } from "../openai-codex-sign-in-problem.js";
 import {
   buildChatTurnFailureRecord,
   classifyChatTurnFailure,
@@ -125,6 +126,19 @@ describe("chat turn provider failure classes", () => {
       retryable,
     });
   });
+
+  it.each([
+    ["no_keychain", "auth_required", false],
+    ["unreadable", "unknown", true],
+    ["unusable", "auth_required", false],
+  ] as const)(
+    "names a ChatGPT sign-in problem (%s) ahead of an earlier tool failure",
+    (kind, failureClass, retryable) => {
+      const error = new Error(codexSignInProblem(kind).message);
+      const classified = classifyChatTurnFailure({ error, toolRuns: [failedToolRun] });
+      expect(buildChatTurnFailureRecord(classified, error.message)).toMatchObject({ failureClass, retryable });
+    },
+  );
 
   it("still lets a first message that is too long for a local model go to a backup model", () => {
     const refusal = new Error("chat completion failed (400): the request exceeds the available context size");

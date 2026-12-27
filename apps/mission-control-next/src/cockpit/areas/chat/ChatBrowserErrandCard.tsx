@@ -44,6 +44,10 @@ export function errandPollInterval(state: {
   return POLL_MS;
 }
 
+/** A page may name its currency ("USD 22.50") or only show a symbol ("$22.50"). */
+const formatCost = (amount: number, currency = "") =>
+  `${currency}${/^\p{L}/u.test(currency) ? " " : ""}${amount.toFixed(2)}`;
+
 const IMAGE_CLASS = "mt-2 max-h-56 w-auto max-w-full rounded-md border border-line bg-sunken";
 
 const OUTCOME_COPY: Record<BrowserErrandOutcome, string> = {
@@ -291,7 +295,7 @@ export function ChatBrowserErrandCard(props: {
           {!finished && research.reason ? <p className="text-xs text-fg-muted">{research.reason}</p> : null}
           {research.best?.subtotal !== undefined ? (
             <p className="font-semibold text-fg">
-              Best observed subtotal · {research.best.currency} {research.best.subtotal.toFixed(2)}
+              Best observed subtotal · {formatCost(research.best.subtotal, research.best.currency)}
               <span className="block text-xs font-normal text-fg-muted">
                 Includes listed shipping. Taxes and other charges may apply.
               </span>
@@ -315,9 +319,9 @@ export function ChatBrowserErrandCard(props: {
                     <p>
                       {f.fact}
                       {f.price !== undefined
-                        ? ` · ${f.currency} ${f.price.toFixed(2)} · ${f.shipping === undefined ? "Shipping unknown" : "Shipping " + f.shipping.toFixed(2)}`
+                        ? ` · ${formatCost(f.price, f.currency)} · ${f.shipping === undefined ? "Shipping unknown" : "Shipping " + formatCost(f.shipping, f.currency)}`
                         : null}
-                      {f.fees !== undefined ? ` · Fees ${f.fees.toFixed(2)}` : null}
+                      {f.fees !== undefined ? ` · Fees ${formatCost(f.fees, f.currency)}` : null}
                       {f.stock === "unavailable" ? " · Unavailable" : null}
                       {f.conflict ? " · Conflicting information" : null}
                     </p>

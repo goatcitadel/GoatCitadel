@@ -5,6 +5,9 @@ export const FirstRunStatus = preloadable(async () => ({ default: (await import(
 export const AppearanceSettings = preloadable(async () => ({
   default: (await import("./AppearanceSettings")).AppearanceSettings,
 }));
+export const YourWorkSettings = preloadable(async () => ({
+  default: (await import("./YourWorkSettings")).YourWorkSettings,
+}));
 export const DeviceAccessSettings = preloadable(async () => ({
   default: (await import("./DeviceAccessSettings")).DeviceAccessSettings,
 }));
@@ -121,7 +124,7 @@ export const HooksSettings = preloadable(async () => ({ default: (await import("
 
 const SECTION_CONTROLS: Record<string, readonly { preload: () => Promise<void> }[]> = {
   onboarding: [FirstRunStatus],
-  general: [AppearanceSettings],
+  general: [AppearanceSettings, YourWorkSettings],
   personalities: [PersonalitySettings],
   access: [DeviceAccessSettings],
   workspaces: [WorkspaceSettings],

@@ -306,7 +306,7 @@ export const RAIL_ITEMS: Record<PrimaryArea, RailItem[]> = {
     {
       id: "library-citadel",
       label: ROUTE_SECTION_LABELS.library["citadel"],
-      description: "Stage Personal or Company Citadels before connecting accounts or opening Gates.",
+      description: "Answer a few questions, review the drafted Citadel, then stage it.",
       area: "library",
       section: "citadel",
     },

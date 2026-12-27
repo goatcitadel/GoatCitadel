@@ -721,6 +721,8 @@ Expected:
 - Recall strategy/provenance is visible where applicable.
 - Tool use is neither hidden nor overclaimed.
 - Memory is not silently promoted from temporary context.
+- A tool result too long to keep in the conversation offers **See the full output**. It opens in place, shows the text as it was stored, says so when values that look like secrets are hidden in it, and can be saved as a file.
+- When a command wrote so much that the middle of its output wasn't kept, the row says so, and the link reads **See the output**.
 
 Result:
 
@@ -1462,7 +1464,7 @@ Result:
 
 Steps:
 
-1. Open `/library/citadel` and review the Mason setup and Blueprint before activation.
+1. Open `/library/citadel` and review the Mason setup and Blueprint before staging. Answer "Prefer local AI for sensitive work", stage it, and add the rule the page offers.
 2. Open `/library/citadel-overview`; inspect Charter, Chambers, Gatehouse, and default Citadels.
 3. Open `/library/citadel-wards` and test a harmless action against a Ward.
 4. Inspect `/library/citadel-council`, `/library/citadel-blueprint`, and `/library/citadel-vault`.
@@ -1471,8 +1473,9 @@ Steps:
 Expected:
 
 - The active Citadel and revision-bound state remain consistent across routes and refresh.
-- Setup and activation do not claim accounts or Gates are connected without evidence.
-- Only Wards are described as restricting anything. Charter settings, Chambers, Council seats, Passages, Members and Integration grants read as saved records.
+- Setup and staging do not claim that accounts are connected.
+- A Citadel whose model policy says local models only says whether a rule enforces it. After the rule is added, a chat there uses a local model or stops with a message, and live voice is refused before the microphone opens.
+- Wards and the Citadel's selection of skills and MCP servers are described as restricting what can run. Charter settings, Chambers, Council seats, Passages, Members and Integration grants read as saved records.
 - Blocked, empty, stale, and permission states give an actionable explanation.
 
 Result:
@@ -1669,14 +1672,18 @@ Result:
 
 Steps:
 
-1. Open `/ops/improvement`.
+1. Open `/ops/improvement` (Classic) and `/system/improvement` (Cockpit).
 2. Inspect replay/self-improvement support.
 3. Run only safe read-only paths unless explicitly testing improvement loops.
+4. If the Cockpit Inbox lists a suggested improvement, open it and choose **Remind me in a week**.
 
 Expected:
 
 - Surface is experimental.
 - No copy implies autonomous release magic.
+- The suggestion leaves the Inbox, names the day it comes back, and System › Improvement shows the same day. It is not rejected.
+- A suggestion that was kept or discarded in another window meanwhile can't be put off: the Inbox says that it changed, and the decision stays.
+- A version that was never checked offers **Check this version** before it can be kept.
 
 Result:
 
@@ -1878,6 +1885,29 @@ Expected:
 
 - Preference persists at intended scope.
 - Unsaved changes are protected.
+
+Result:
+
+### SET-01A Your Work
+
+Steps:
+
+1. Open `/settings/general#your-work`.
+2. Describe what you do, choose one field such as Sales, and save.
+3. In Chat, ask something clearly outside that field, such as "What does this contract clause mean?", and open Chat details › Message for the reply.
+4. Ask for advice outside that field, such as "Should I sign this contract?", and open that reply's details.
+5. Ask something inside the field and open that reply's details.
+6. Open Your work in two windows. Save a change in the first, then another one in the second.
+7. Switch workspace and open Your work again.
+
+Expected:
+
+- The first reply's details show **Your fields** with the field it was outside of and a link back to the setting.
+- The second reply's details also say to have someone who works in legal check the reply before you act on it. They say this only when the message asks for a decision, advice or an action in finance, healthcare, human resources, legal or security, and that field isn't one of yours.
+- The third reply shows no such section.
+- The second window says that Your work was changed somewhere else, and replaces that change only when you press Save again.
+- Text that looks like a password or key is refused and nothing is saved.
+- Each workspace has its own description and fields.
 
 Result:
 
@@ -2133,6 +2163,33 @@ Expected:
 - Activepieces status is explicit operator read, not background polling.
 - Notion and GitHub writes are neither replayed nor reconciled by the worker (unknown outcomes stay manual); a rejected token (Notion 401/403; GitHub 401 and any 403 that is not a rate limit) reports `notion_auth_rejected` or `github_auth_rejected` and never an unknown external outcome.
 - A GitHub 403 carrying `x-ratelimit-remaining: 0` or `retry-after` is a rate-limit failure ("GitHub rate limit reached; retry after ..."), not `github_auth_rejected`; the live diagnostic reports it as a warning.
+
+Result:
+
+### INT-06 Obsidian Vault In Chat
+
+Use a scratch folder with a few Markdown notes, one subfolder and an `.obsidian` folder. Never use a real vault.
+
+Steps:
+
+1. Open Capabilities › Connectors, find Obsidian and add the connection. Enter a folder that doesn't exist, then a file, then an empty folder, then the scratch vault. Save each time.
+2. Under **Folders GoatCitadel may use**, enter a folder that isn't in the vault, then `../`. Clear the field again.
+3. Run the connection's test.
+4. In Chat, ask what you wrote about a word that two notes use, in another case and word order.
+5. Ask Chat to add a line to one note. Read the approval and approve it. Ask again and deny it. Keep the note open in Obsidian or an editor.
+6. Ask Chat to add a line to a note that doesn't exist, and approve it. Ask it to add to that note again, rename the note while the approval waits, then approve.
+7. Turn off **GoatCitadel may add to notes**, save, and ask Chat to add again.
+8. Switch the connection off and ask about your notes.
+9. Switch off the Documents group under Capabilities › Tools while the connection is on, and ask again. Switch it back on.
+
+Expected:
+
+- Each wrong folder is refused with a sentence that says what is wrong, and nothing is saved.
+- Search finds both notes, names them, and leaves out `.obsidian`.
+- The approval names the note and shows the whole text. After approval the text stands at the end of the note after one blank line, and nothing else in it changed. After denial the note is unchanged.
+- The new note is made only after approval. Once it is renamed, nothing is added, no note is made under the old name, and Chat says why.
+- In read-only mode, with the connection off or with the group switched off, Chat adds nothing and says why or where to change it.
+- System › Activity lists the calls without any note text. The audit log `audit/tool_invocations.jsonl` in the data folder names the note, but holds neither its text nor the words searched for.
 
 Result:
 

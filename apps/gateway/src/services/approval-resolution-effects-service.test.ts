@@ -5257,6 +5257,101 @@ describe("approval-resolution-effects-service", () => {
     }
   });
 
+  it.each([
+    ["browser.errand", 60_000],
+    ["session.status", 15_000],
+  ] as const)(
+    "sets the %s worker lease before dispatch and maintains it after a delayed heartbeat",
+    async (toolName, ttl) => {
+      vi.useFakeTimers();
+      try {
+        const effect = createEffect({
+          effectKind: "pending_action_execute",
+          payload: { actionType: "tool.invoke" },
+          status: "running",
+          leaseExpiresAt: new Date(Date.now() + 15_000).toISOString(),
+        });
+        const renewEffectLease = vi.fn((id: string, owner: string, version: number, now: string, expiry: string) => {
+          if (
+            id !== effect.effectId ||
+            owner !== effect.claimedBy ||
+            version !== effect.version ||
+            Date.parse(now) >= Date.parse(effect.leaseExpiresAt!)
+          )
+            return undefined;
+          effect.leaseExpiresAt = expiry;
+          return { ...effect };
+        });
+        const service = new ApprovalEffectsService(
+          {
+            storage: {
+              approvalEffects: { get: vi.fn(() => ({ ...effect })), renewEffectLease },
+              pendingApprovalActions: {
+                find: vi.fn(() => ({
+                  actionType: "tool.invoke",
+                  resolutionStatus: "pending",
+                  request: { toolName },
+                })),
+              },
+            },
+          } as unknown as ServiceContext,
+          createApprovalEffectDeps(),
+        );
+        effect.claimedBy = service["workerId"];
+        const execute = vi.fn(async (signal: AbortSignal) => {
+          expect(Date.parse(effect.leaseExpiresAt!) - Date.now()).toBe(ttl);
+          // The event loop was blocked for 43.456s while the database clock advanced.
+          if (toolName === "browser.errand") vi.setSystemTime(Date.now() + 43_456);
+          await vi.advanceTimersByTimeAsync(5_000);
+          expect(signal.aborted).toBe(false);
+          expect(Date.parse(effect.leaseExpiresAt!) - Date.now()).toBe(ttl);
+        });
+        await service["executeWithLeaseHeartbeat"](effect, execute);
+        expect(execute).toHaveBeenCalledOnce();
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(renewEffectLease).toHaveBeenCalledTimes(toolName === "browser.errand" ? 2 : 1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("does not start a browser errand when the database refuses its lease extension", async () => {
+    const effect = createEffect({
+      effectKind: "pending_action_execute",
+      payload: { actionType: "tool.invoke" },
+      status: "running",
+    });
+    const renewEffectLease = vi.fn(() => undefined);
+    const service = new ApprovalEffectsService(
+      {
+        storage: {
+          approvalEffects: { get: vi.fn(() => ({ ...effect })), renewEffectLease },
+          pendingApprovalActions: {
+            find: vi.fn(() => ({
+              actionType: "tool.invoke",
+              resolutionStatus: "pending",
+              request: { toolName: "browser.errand" },
+            })),
+          },
+        },
+      } as unknown as ServiceContext,
+      createApprovalEffectDeps(),
+    );
+    effect.claimedBy = service["workerId"];
+    const execute = vi.fn(async () => undefined);
+    await expect(service["executeWithLeaseHeartbeat"](effect, execute)).rejects.toThrow(/lease/i);
+    expect(renewEffectLease).toHaveBeenCalledWith(
+      effect.effectId,
+      effect.claimedBy,
+      effect.version,
+      expect.any(String),
+      expect.any(String),
+    );
+    expect(execute).not.toHaveBeenCalled();
+    expect(service["activeEffectAbortControllers"].size).toBe(0);
+  });
+
   it("fails the effect when lease heartbeat renewal throws", async () => {
     vi.useFakeTimers();
     try {

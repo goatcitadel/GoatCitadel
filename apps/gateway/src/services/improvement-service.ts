@@ -6,6 +6,8 @@ import {
   computeImprovementLifecycleResultSha256,
   ConflictError,
   IMPROVEMENT_LIFECYCLE_APPROVAL_KIND,
+  improvementReminderAt,
+  isOpenImprovementCandidate,
   type ApprovalCreateInput,
   type ApprovalRequest,
   type AgenticDiagnosticSignal,
@@ -59,6 +61,7 @@ import type {
   DecisionReplayRunRecord,
   ImprovementActivationRecord,
   ImprovementActorType,
+  ImprovementCandidateDecisionReceipt,
   ImprovementCandidateDetailResponse,
   ImprovementCandidateLifecycleAction,
   ImprovementCandidateLifecycleInput,
@@ -1006,23 +1009,15 @@ export class ImprovementService {
       throw new Error(`Candidate ${candidateId} is missing a current revision.`);
     }
     this.assertCandidateNotCorruptOrQuarantined(candidate, revision);
-    await this.queueCandidateEvaluation(candidateId);
-    const review = await this.getCuratorReviewItem(candidateId);
-    await this.emitLifecycleAuditSignal("candidate_validated", {
+    const passed = await this.saveCandidateEvaluation(candidateId);
+    const saved = {
       candidateId,
-      actorId,
-      workspaceId: review.candidate.workspaceId,
-      fingerprint: review.candidate.fingerprint,
-      targetKey: review.candidate.targetKey,
-      mutationApplied: review.mutationApplied,
-      reason: input.reason,
-    });
-    return {
-      action: "validate",
-      status: "validated",
-      review,
-      mutationApplied: review.mutationApplied,
+      workspaceId: candidate.workspaceId,
+      status: "validated" as const,
+      currentRevisionId: revision.revisionId,
+      changeHash: revision.changeHash,
     };
+    return this.reportSavedLifecycleAction("validate", saved, { actorId, reason: input.reason }, passed);
   }
 
   async approveImprovementCandidate(
@@ -1058,6 +1053,8 @@ export class ImprovementService {
         }
         this.assertCandidateNotCorruptOrQuarantined(candidate, revision);
         await this.updateCandidateStatus(candidateId, "approved", actorId, "operator");
+        // The decision answers the reminder. A pause after a rollback stays: that suggestion was already closed.
+        if (improvementReminderAt(candidate)) await this.clearCandidateSuppression(candidateId, actorId, "operator");
         return {
           candidateId,
           workspaceId: candidate.workspaceId,
@@ -1078,26 +1075,37 @@ export class ImprovementService {
         changeHash: revision?.changeHash ?? null,
       };
     });
+    return this.reportSavedLifecycleAction(action, committed, { actorId, reason: input.reason });
+  }
+
+  /** The steps after a saved action. It stays saved when one of them fails, and the error says so. */
+  private async reportSavedLifecycleAction(
+    action: "validate" | "approve" | "reject" | "snooze",
+    saved: ImprovementCandidateDecisionReceipt,
+    details: { actorId: string; reason?: string; snoozeUntil?: string },
+    passedEvaluation?: Parameters<ImprovementService["emitLifecycleAuditSignal"]>[1],
+  ): Promise<ImprovementCandidateLifecycleResult> {
     try {
-      const review = await this.getCuratorReviewItem(candidateId);
-      await this.emitLifecycleAuditSignal(`candidate_${committed.status}`, {
-        candidateId,
-        actorId,
+      if (passedEvaluation) await this.emitLifecycleAuditSignal("evaluation_passed", passedEvaluation);
+      const review = await this.getCuratorReviewItem(saved.candidateId);
+      await this.emitLifecycleAuditSignal(`candidate_${saved.status}`, {
+        ...details,
+        candidateId: saved.candidateId,
         workspaceId: review.candidate.workspaceId,
         fingerprint: review.candidate.fingerprint,
         targetKey: review.candidate.targetKey,
         mutationApplied: review.mutationApplied,
-        reason: input.reason,
       });
-      return { action, status: committed.status, review, mutationApplied: review.mutationApplied };
+      return { action, status: saved.status, review, mutationApplied: review.mutationApplied };
     } catch (error) {
-      throw new ImprovementCandidateDecisionPostCommitError(committed, error);
+      throw new ImprovementCandidateDecisionPostCommitError(saved, error);
     }
   }
 
+  /** Puts a suggestion off: it stays undecided, and the Inbox shows it again from that date. */
   async snoozeImprovementCandidate(
     candidateId: string,
-    input: ImprovementCandidateLifecycleInput = {},
+    input: ImprovementCandidateReviewInput = {},
   ): Promise<ImprovementCandidateLifecycleResult> {
     await this.ensureImprovementLedgerTables();
     const actorId = input.actorId?.trim() || "operator";
@@ -1105,29 +1113,31 @@ export class ImprovementService {
       input.snoozeUntil && Number.isFinite(Date.parse(input.snoozeUntil))
         ? new Date(input.snoozeUntil).toISOString()
         : new Date(Date.now() + IMPROVEMENT_SUPPRESSION_MS).toISOString();
-    await this.ctx.storage.runImmediateTransaction(async () => {
+    const committed = await this.ctx.storage.runImmediateTransaction(async () => {
       await this.lockCandidateForLifecycleMutation(candidateId);
+      const candidate = await this.readImprovementCandidate(candidateId);
+      const revision = await this.readCurrentRevision(candidateId);
+      assertImprovementReviewPrecondition(input.reviewPrecondition, candidate, revision);
       await this.assertCandidateHasNoAppliedActivation(candidateId);
-      await this.updateCandidateStatus(candidateId, "rejected", actorId, "operator");
+      if (!isOpenImprovementCandidate(candidate)) {
+        throw new ConflictError({
+          code: "WRITE_CONFLICT",
+          message: "The improvement candidate is already decided, so it can't be put off. Refresh its current state.",
+        });
+      }
+      // A request to turn it on that still waits for an approval is withdrawn, so a late approval applies nothing.
+      if (candidate.status === "approval_pending")
+        await this.updateCandidateStatus(candidateId, "ready_for_approval", actorId, "operator");
       await this.setCandidateSuppression(candidateId, snoozeUntil, actorId, "operator");
+      return {
+        candidateId,
+        workspaceId: candidate.workspaceId,
+        status: "snoozed" as const,
+        currentRevisionId: candidate.currentRevisionId ?? null,
+        changeHash: revision?.changeHash ?? null,
+      };
     });
-    const review = await this.getCuratorReviewItem(candidateId);
-    await this.emitLifecycleAuditSignal("candidate_snoozed", {
-      candidateId,
-      actorId,
-      workspaceId: review.candidate.workspaceId,
-      fingerprint: review.candidate.fingerprint,
-      targetKey: review.candidate.targetKey,
-      snoozeUntil,
-      mutationApplied: review.mutationApplied,
-      reason: input.reason,
-    });
-    return {
-      action: "snooze",
-      status: "snoozed",
-      review,
-      mutationApplied: review.mutationApplied,
-    };
+    return this.reportSavedLifecycleAction("snooze", committed, { actorId, reason: input.reason, snoozeUntil });
   }
 
   async activateImprovementCandidate(
@@ -4613,10 +4623,18 @@ export class ImprovementService {
   }
 
   private async queueCandidateEvaluation(candidateId: string): Promise<void> {
+    const passed = await this.saveCandidateEvaluation(candidateId);
+    if (passed) await this.emitLifecycleAuditSignal("evaluation_passed", passed);
+  }
+
+  /** Saves a check of the current version and returns its audit record, or nothing when that version already passed. */
+  private async saveCandidateEvaluation(
+    candidateId: string,
+  ): Promise<Parameters<ImprovementService["emitLifecycleAuditSignal"]>[1] | undefined> {
     const candidate = await this.readImprovementCandidate(candidateId);
     const revision = await this.readCurrentRevision(candidateId);
     if (!revision) {
-      return;
+      return undefined;
     }
     this.assertCandidateNotCorruptOrQuarantined(candidate, revision);
     const latest = await this.readLatestEvaluation(candidateId);
@@ -4628,7 +4646,7 @@ export class ImprovementService {
       if (candidate.status === "proposed" || candidate.status === "evaluating") {
         await this.updateCandidateStatus(candidateId, "ready_for_approval", "system", "system");
       }
-      return;
+      return undefined;
     }
     const now = new Date().toISOString();
     await this.updateCandidateStatus(candidateId, "evaluating", "system", "system");
@@ -4683,7 +4701,7 @@ export class ImprovementService {
         completedAt: now,
       });
     await this.updateCandidateStatus(candidateId, "ready_for_approval", "system", "system");
-    await this.emitLifecycleAuditSignal("evaluation_passed", {
+    return {
       candidateId,
       revisionId: revision.revisionId,
       evaluationId,
@@ -4692,7 +4710,7 @@ export class ImprovementService {
       targetKey: candidate.targetKey,
       changeHash: revision.changeHash,
       evaluatorKind,
-    });
+    };
   }
 
   private async isSynthesisThresholdMet(
@@ -4822,6 +4840,9 @@ export class ImprovementService {
       disabledReasons.activate = "Callable exposure must be runtime-proven before activation.";
       disabledReasons.promote = "Callable exposure must be runtime-proven before promotion.";
     }
+    if (!isOpenImprovementCandidate(detail.candidate)) {
+      disabledReasons.snooze = "Candidate is already decided, so it can't be put off.";
+    }
     if (mutationApplied) {
       disabledReasons.reject = "Already applied candidates must be paused or rolled back instead.";
       disabledReasons.snooze = "Already applied candidates must be paused or rolled back instead.";
@@ -4834,6 +4855,7 @@ export class ImprovementService {
         expectedRevisionId: detail.candidate.currentRevisionId ?? null,
         expectedChangeHash: revision?.changeHash ?? null,
       },
+      reminderAt: improvementReminderAt(detail.candidate),
       currentRevision: revision,
       latestEvaluation: detail.latestEvaluation,
       latestActivation,
@@ -5569,7 +5591,15 @@ export class ImprovementService {
         },
       });
     }
-    const lifecycleSignalKey = [signalKind, input.activationId, input.evaluationId, input.revisionId, input.candidateId]
+    const lifecycleSignalKey = [
+      signalKind,
+      input.activationId,
+      input.evaluationId,
+      input.revisionId,
+      input.candidateId,
+      // A suggestion can be put off again and again, and each time is its own record.
+      signalKind === "candidate_snoozed" ? randomUUID() : undefined,
+    ]
       .filter(Boolean)
       .join(":");
     const signal = await this.recordImprovementSignal({
@@ -5599,6 +5629,9 @@ export class ImprovementService {
         failureReason: input.failureReason,
         status: input.status,
         watchStatus: input.watchStatus,
+        snoozeUntil: input.snoozeUntil,
+        // Last, because metadata that is too long is cut from the end.
+        reason: input.reason,
       },
     });
     await this.ctx.publishRealtime(`improvement_${signalKind}`, "improvement", {

@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 vi.mock("@goatcitadel/storage", async () => ({
-  resolveHourInTimeZone: (await vi.importActual<typeof import("@goatcitadel/storage")>("@goatcitadel/storage")).resolveHourInTimeZone,
+  resolveHourInTimeZone: (await vi.importActual<typeof import("@goatcitadel/storage")>("@goatcitadel/storage"))
+    .resolveHourInTimeZone,
   DEFAULT_SESSION_AUTONOMY_PREFS: {
     proactiveMode: "off",
     maxActionsPerHour: 0,
@@ -100,7 +101,7 @@ type HarnessState = {
   prefs: Map<string, Prefs>;
   modes: Map<string, Mode>;
   metas: Map<string, { workspaceId?: string }>;
-  messages: Map<string, Array<{ role: string; content: string }>>;
+  messages: Map<string, Array<{ role: string; content: string; messageId?: string }>>;
   tasks: Map<string, TaskRecord>;
   approvals: Map<string, ApprovalRequest>;
   pendingApprovalActions: Map<string, PendingApprovalAction>;
@@ -1280,6 +1281,42 @@ describe("ChatProactiveService", () => {
     expect(actionsForRun(state, started.runId)).toEqual([]);
   });
 
+  it.each([
+    ["limited", false, 0],
+    ["full", true, 1],
+    ["no choice of", undefined, 1],
+  ])(
+    "looks nothing up later for a task that continues a message with limited web access: %s web access",
+    async (_name, fullWebAccess, plannerCalls) => {
+      const createChatCompletion = vi.fn(async () => ({ choices: [] }));
+      const { service, state, storage, invokeTool } = createHarness({
+        callbacks: {
+          createChatCompletion,
+          resolveModelDefaults: () => ({ providerId: "test", model: "cheap" }),
+          resolveApiStyle: () => "anthropic-messages",
+        },
+      });
+      const { sessionId } = state.session;
+      Object.assign(storage, {
+        agentCommitments: { listBySession: () => [] },
+        chatTurnTraces: { findByUserMessageId: () => ({ fullWebAccess }) },
+      });
+      state.messages.set(sessionId, [{ role: "user", messageId: "message-1", content: "What time is it in Paris?" }]);
+      invokeTool.mockResolvedValue({ outcome: "executed", result: {} });
+      const started = await service.triggerChatSessionProactive(sessionId, { source: "manual" });
+      await service.executeDurableProactiveTickRun(state.durableRuns.get(started.linkedDurableRunId!)!);
+      expect([...state.tasks.values()]).toEqual([
+        expect.objectContaining({ title: "What time is it in Paris?", status: "in_progress" }),
+      ]);
+
+      state.messages.set(sessionId, [{ role: "assistant", content: "It is noon." }]);
+      await (
+        service as unknown as { planProactiveActions: (sessionId: string, mode: "de_novo") => Promise<unknown> }
+      ).planProactiveActions(sessionId, "de_novo");
+      expect(createChatCompletion).toHaveBeenCalledTimes(plannerCalls);
+    },
+  );
+
   it("marks thrown proactive tool failures as terminal run failures", async () => {
     const harness = createHarness();
     const { service, state, invokeTool, publishRealtime } = harness;
@@ -2297,6 +2334,7 @@ function createStorage(state: HarnessState) {
     },
     chatSessionPrefs: { ensure: (sessionId: string) => ({ mode: state.modes.get(sessionId) ?? "chat" }) },
     chatSessionMeta: { ensure: (sessionId: string) => state.metas.get(sessionId) ?? { workspaceId: "default" } },
+    chatTurnTraces: { findByUserMessageId: () => undefined },
     chatMessages: { list: (sessionId: string) => state.messages.get(sessionId) ?? [] },
   };
 }
