@@ -126,7 +126,7 @@ describe("CronReviewRepository", () => {
     const { db, reviews } = createRepo();
     try {
       const knows = (runId: string, minute: number, jobId = "nightly-digest") =>
-        reviews.knowsEnd({ jobId, runId, settledAt: at(minute) });
+        reviews.knowsEnd({ jobId, runId, settledAt: at(minute), findingType: undefined });
       assert.equal(knows("run-a", 5), false);
       const open = reviews.add(item("a", 5));
       assert.equal(knows("run-a", 5), true);
@@ -153,9 +153,21 @@ describe("CronReviewRepository", () => {
         VALUES ('run-retry', 'nightly-digest', 'retry', 1, 'force_run', 1, 'run_prompt', '{}',
           '${at(1)}', 'failed', 'settlement', '${at(1)}', '${at(8)}', '${at(2)}')
       `);
-      const retry = reviews.add(item("retry", 8, { diff: { type: "run_failed" } }));
-      const next = item("next", 3, { diff: { type: "run_failed" } });
-      assert.equal(reviews.knowsEnd({ jobId: next.jobId, runId: next.runId, settledAt: at(3) }), false);
+      const retry = reviews.add(item("retry", 8, { diff: { type: "update_review_daily" } }));
+      const next = item("next", 3, { diff: { type: "update_review_daily" } });
+      assert.equal(
+        reviews.knowsEnd({ jobId: retry.jobId, runId: retry.runId, settledAt: at(2), findingType: "run_failed" }),
+        false,
+      );
+      assert.equal(
+        reviews.knowsEnd({
+          jobId: next.jobId,
+          runId: next.runId,
+          settledAt: at(3),
+          findingType: "update_review_daily",
+        }),
+        false,
+      );
       assert.equal(reviews.addOrRefresh(next).runId, next.runId);
       assert.equal(reviews.addOrRefresh(retry).runId, next.runId);
     } finally {

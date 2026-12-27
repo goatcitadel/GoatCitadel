@@ -56,12 +56,11 @@ export class CronReviewRepository {
       ORDER BY updated_at DESC, item_id
     `);
     this.knowsEndStmt = db.prepare(`
-      SELECT 1 AS known FROM cron_review_items AS item
+      SELECT item.diff_json FROM cron_review_items AS item
       LEFT JOIN cron_runs AS run ON run.run_id = item.run_id AND run.job_id = item.job_id
       WHERE item.job_id = @jobId
         AND (COALESCE(run.settled_at, run.updated_at, item.updated_at) >= @settledAt
           OR (item.run_id = @runId AND item.status NOT IN ('open', 'retrying')))
-      LIMIT 1
     `);
     this.runTimeStmt = db.prepare(`
       SELECT COALESCE(settled_at, updated_at) AS recorded_at FROM cron_runs WHERE run_id = @runId AND job_id = @jobId
@@ -147,10 +146,12 @@ export class CronReviewRepository {
     return Date.parse(run?.recorded_at ?? updatedAt);
   }
 
-  /** Whether the queue already represents this run or a later outcome for its schedule. */
-  public knowsEnd(run: { jobId: string; runId: string; settledAt: string }): boolean {
-    const { jobId, runId, settledAt } = run;
-    return this.knowsEndStmt.get({ jobId, runId, settledAt }) !== undefined;
+  /** Whether the queue already represents this kind of finding for this run or a later one. */
+  public knowsEnd(run: { jobId: string; runId: string; settledAt: string; findingType: string | undefined }): boolean {
+    const { jobId, runId, settledAt, findingType } = run;
+    return this.knowsEndStmt
+      .all<Pick<CronReviewRow, "diff_json">>({ jobId, runId, settledAt })
+      .some(({ diff_json }) => (diff_json ? parseRecord(diff_json).type : undefined) === findingType);
   }
 
   /**

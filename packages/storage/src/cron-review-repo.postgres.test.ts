@@ -75,7 +75,7 @@ test(
       }
       assert.equal((await a.cronReviews.listUnsettled()).length, 2 + 12);
       const knows = (jobId: string, minute: number) =>
-        b.cronReviews.knowsEnd({ jobId, runId: "run-elsewhere", settledAt: at(minute) });
+        b.cronReviews.knowsEnd({ jobId, runId: "run-elsewhere", settledAt: at(minute), findingType: "run_failed" });
       assert.deepEqual(await Promise.all([knows("schedule-0", 7), knows("schedule-0", 8), knows("unknown", 7)]), [
         true,
         false,
@@ -99,7 +99,24 @@ test(
       `);
       const retry = await a.cronReviews.add(item("late-retry", 8, { jobId: "schedule-late" }));
       const next = item("next", 3, { jobId: "schedule-late" });
-      assert.equal(await b.cronReviews.knowsEnd({ jobId: next.jobId, runId: next.runId, settledAt: at(3) }), false);
+      assert.equal(
+        await b.cronReviews.knowsEnd({
+          jobId: retry.jobId,
+          runId: retry.runId,
+          settledAt: at(2),
+          findingType: "run_failed",
+        }),
+        false,
+      );
+      assert.equal(
+        await b.cronReviews.knowsEnd({
+          jobId: next.jobId,
+          runId: next.runId,
+          settledAt: at(3),
+          findingType: undefined,
+        }),
+        false,
+      );
       assert.equal((await b.cronReviews.addOrRefresh(next)).runId, next.runId);
       assert.equal((await a.cronReviews.addOrRefresh(retry)).runId, next.runId);
 
