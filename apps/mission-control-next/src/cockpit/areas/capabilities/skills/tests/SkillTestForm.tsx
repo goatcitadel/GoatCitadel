@@ -41,20 +41,24 @@ export function SkillTestForm({
   onRemove?: () => Promise<unknown>;
 }) {
   const form = useRef<HTMLFormElement>(null);
+  /** Saved or removed. A question about leaving can still offer to save what was typed. */
+  const over = useRef(false);
   const [asked, setAsked] = useState(false);
-  const { busy, problem, attempt } = useAttempt();
   const draft = useSessionDraft<Written>(draftKey, written(saved), JSON.stringify(saved), {
     label: "a test of this skill",
     onSave: async () => {
+      if (over.current) return true;
       if (!complete) throw new Error("Write what you'd ask and what a good answer must mention first.");
       return save();
     },
   });
+  const { busy, problem, attempt } = useAttempt(draft.key);
   const test = { request: draft.value.request.trim(), mustMention: itemsFromText(draft.value.mentions) };
   const complete = Boolean(test.request) && test.mustMention.length > 0;
 
   async function save(): Promise<boolean> {
     if (!(await attempt("save", () => onSave(test)))) return false;
+    over.current = true;
     draft.discard();
     onClose();
     return true;
@@ -115,6 +119,7 @@ export function SkillTestForm({
           (() =>
             void attempt("remove", async () => {
               await onRemove();
+              over.current = true;
               draft.discard();
             }))
         }
@@ -138,7 +143,7 @@ function FormActions({
 }) {
   const [asking, setAsking] = useState(false);
   const question = "Remove this test and its result? You can't get them back.";
-  if (asking && onRemove) {
+  if ((asking || removing) && onRemove) {
     return (
       <div role="group" aria-label={question} className="space-y-2">
         <p className="text-sm text-fg">{question}</p>

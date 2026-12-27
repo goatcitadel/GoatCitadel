@@ -68,6 +68,16 @@ export async function createSkillShelf() {
   const catalog = () => inWorkspace().map(({ entry }) => entry);
   const callable = () => catalog().filter((entry) => entry.callable);
 
+  /** The list goes on naming the approved files, and says that these are others. */
+  const noticeChange = (skillId: string) => {
+    const skill = shelf.get(skillId)!;
+    const { lifecycle } = skill.item;
+    const { provenance } = lifecycle!;
+    const contentIntegrity = { ...provenance!.contentIntegrity!, verified: false };
+    const noticed = { ...lifecycle!, provenance: { ...provenance!, contentIntegrity } };
+    shelf.set(skillId, { ...skill, item: { ...skill.item, lifecycle: noticed } });
+  };
+
   /** Writes a skill's files and approves them. Without approval the files on disk are no longer the approved ones. */
   const write = async (
     name: string,
@@ -85,8 +95,8 @@ export async function createSkillShelf() {
       await fs.mkdir(folder, { recursive: true });
       await fs.writeFile(path.join(folder, "SKILL.md"), instructions);
     }
-    if (!approve) return;
     const skillId = `bundled:${name}`;
+    if (!approve) return noticeChange(skillId);
     const manifest = captureSkillContentIntegritySync(folder);
     const lifecycle: SkillLifecycleRecord = {
       skillId,

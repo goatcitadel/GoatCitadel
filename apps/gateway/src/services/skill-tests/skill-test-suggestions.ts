@@ -13,7 +13,7 @@ import { scanPromptwareContent } from "../assembled-prompt-injection-guard.js";
 import { parseLooseJsonRecord } from "../json-record-parser.js";
 import type { CallGate } from "./skill-test-gate.js";
 import type { SkillTestModel } from "./skill-test-model.js";
-import { holdsSecret } from "./skill-test-secrets.js";
+import { holdsSecret, secretSettings } from "./skill-test-secrets.js";
 
 const UNSAFE_SKILL =
   "Chat's security check stops the instructions of this skill, so no model reads them. You can still write tests yourself.";
@@ -42,6 +42,7 @@ export async function suggestSkillTests({
   gate,
   request,
   signal,
+  onAsk,
 }: {
   skill: SkillListItem;
   tests: SkillTest[];
@@ -49,6 +50,7 @@ export async function suggestSkillTests({
   gate: CallGate;
   request: SkillTestsSuggestRequest;
   signal: AbortSignal;
+  onAsk?: () => Promise<void>;
 }): Promise<SkillTestSuggestionsResponse> {
   const { workspaceId, providerId, model: modelId } = request;
   const content = `${skill.description}\n\n${skill.instructionBody}`;
@@ -56,6 +58,7 @@ export async function suggestSkillTests({
   if (scanPromptwareContent(scan).length > 0) throw new ValidationError({ message: UNSAFE_SKILL });
   return await gate.run(signal, async () => {
     const chosen = await model.choose(workspaceId, { providerId, model: modelId });
+    await onAsk?.();
     const answer = await model.ask(chosen, {
       workspaceId,
       operationId: `skill-test-suggestions:${randomUUID()}`,
@@ -97,6 +100,6 @@ function readSuggestions(text: string): SkillTestDraft[] {
 }
 
 function withoutSecrets({ request, mustMention }: SkillTestDraft): SkillTestDraft {
-  const clean = (text: string) => (holdsSecret(text) ? redactSecretText(text, { env: process.env }).value : text);
+  const clean = (text: string) => (holdsSecret(text) ? redactSecretText(text, { env: secretSettings() }).value : text);
   return { request: clean(request), mustMention: mustMention.map(clean) };
 }

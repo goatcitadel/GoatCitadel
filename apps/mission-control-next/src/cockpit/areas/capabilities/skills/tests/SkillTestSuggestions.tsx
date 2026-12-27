@@ -15,11 +15,14 @@ export interface SuggestedTests extends SkillTestSuggestionsResponse {
 /** Tests that a model suggested. Each is saved only when the person adds it. */
 export function SkillTestSuggestions({
   suggested,
+  place,
   draftKey,
   onAdd,
   onChange,
 }: {
   suggested: SuggestedTests;
+  /** Whose suggestions these are. */
+  place: string;
   draftKey: (request: string) => string;
   onAdd: (test: SkillTestDraft) => Promise<unknown>;
   onChange: (change: (now: SuggestedTests) => SuggestedTests) => void;
@@ -55,6 +58,7 @@ export function SkillTestSuggestions({
               />
             ) : (
               <Suggestion
+                place={`${place}:suggestion:${test.request}`}
                 test={test}
                 onAdd={async () => {
                   await onAdd(test);
@@ -72,17 +76,19 @@ export function SkillTestSuggestions({
 }
 
 function Suggestion({
+  place,
   test,
   onAdd,
   onEdit,
   onDismiss,
 }: {
+  place: string;
   test: SkillTestDraft;
   onAdd: () => Promise<unknown>;
   onEdit: () => void;
   onDismiss: () => void;
 }) {
-  const { busy, problem, attempt } = useAttempt();
+  const { busy, problem, attempt } = useAttempt(place);
   const adding = Boolean(busy);
   const name = <span className="sr-only">: {shortened(test.request)}</span>;
   return (

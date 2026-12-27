@@ -3970,7 +3970,7 @@ export class GatewayService {
         llmService: this.llmService,
         dailySpending: this.dailySpending,
         chat: this.chatFeatureAdmissionHost(),
-        listSkills: (workspaceId) => this.listSkills("ALL", workspaceId),
+        skills: this,
         selectSkills: (message, workspaceId) => this.resolveSkillActivationForRuntime(message, false, workspaceId),
       }),
       ...composeCapabilitySkillsAndPlugins({

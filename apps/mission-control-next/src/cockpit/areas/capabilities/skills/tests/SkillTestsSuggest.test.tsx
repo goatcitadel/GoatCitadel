@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from "react";
+import { setGatewayCallerScope } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { createDraftStorageKey, MAX_HYDRATED_MESSAGE_CHARS } from "@goatcitadel/threaded-surface-core";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { __resetSessionDraftsForTests } from "../../../../../features/native-routes/library/session-drafts";
 import { hasDirtySections } from "../../../../../features/native-routes/library/use-form-dirty";
 import { preloadCockpitDialogRuntime } from "../../../../ui/Dialog";
@@ -236,6 +237,91 @@ describe("Fix it in Chat", () => {
     await page.press(FIX);
     expect(page.alerts()).toEqual(["The new conversation isn't in this workspace. Try again."]);
     expect(window.location.pathname).toBe("/capabilities/skills");
+  });
+
+  it("leaves nothing for someone else who has signed in meanwhile", async () => {
+    onTestFinished(() => setGatewayCallerScope(""));
+    chat.createChatSession.mockImplementationOnce(async () => {
+      queueMicrotask(() => setGatewayCallerScope("someone-else"));
+      return { sessionId: "s-1", workspaceId: "ws-1" };
+    });
+    await page.open();
+    await page.press(FIX);
+    await page.settle(50);
+    expect(Object.keys(window.localStorage).filter((key) => key.includes("chat.draft"))).toEqual([]);
+    expect(window.location.pathname).toBe("/capabilities/skills");
+  });
+
+  it("still opens it, once, when the panel is shown larger meanwhile", async () => {
+    let create!: () => void;
+    chat.createChatSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          create = () => resolve({ sessionId: "s-1", workspaceId: "ws-1" });
+        }),
+    );
+    await page.open();
+    await page.press(FIX);
+    await page.reopen();
+    create();
+    await page.until(() => expect(window.location.pathname).toBe("/chat"));
+    expect(message()).toContain("- upgrade steps");
+    expect(chat.createChatSession).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't take the person to Chat who has closed the panel meanwhile", async () => {
+    let create!: () => void;
+    chat.createChatSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          create = () => resolve({ sessionId: "s-1", workspaceId: "ws-1" });
+        }),
+    );
+    await page.open();
+    await page.press(FIX);
+    await page.close();
+    create();
+    await page.settle(50);
+    await page.open();
+    expect(window.location.pathname).toBe("/capabilities/skills");
+  });
+
+  it.each([
+    ["an addition", 3],
+    ["a removal", 1],
+  ])("saving while leaving waits for %s that is under way, and does nothing twice", async (step, left) => {
+    const save = api.saveSkillTests.getMockImplementation()!;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    api.saveSkillTests.mockImplementationOnce(async (request) => {
+      await released;
+      return await save(request);
+    });
+    await page.open();
+    if (step === "an addition") {
+      await page.press("Add a test");
+      await page.fill("What you'd ask", "Summarize");
+      await page.fill("A good answer must mention", "dates");
+      await page.press("Add");
+    } else {
+      await page.press(`Edit: ${TESTS[1].request}`);
+      await page.fill("What you'd ask", "Something else");
+      await page.press("Remove this test");
+      await page.press("Yes, remove it");
+    }
+    await page.press(FIX);
+    const answer = () =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role*="dialog"] button')].find(
+        (item) => item.textContent === "Save and continue",
+      );
+    await page.until(() => expect(answer()).toBeDefined());
+    await act(async () => answer()?.click());
+    release();
+    await page.until(() => expect(window.location.pathname).toBe("/chat"));
+    expect(api.saveSkillTests).toHaveBeenCalledTimes(1);
+    expect(theirs.now.tests).toHaveLength(left);
   });
 
   it("asks about unsaved text first, and doesn't make a second conversation when the person stays", async () => {

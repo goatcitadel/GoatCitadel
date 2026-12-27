@@ -88,14 +88,23 @@ export class SkillTestService {
     return this.present(skill, request.workspaceId, await this.runner.start(request));
   }
 
-  public async stop({ runId, ...target }: SkillTestsStopRequest): Promise<SkillTestsResponse> {
+  /** `onStopped` hears that the run is over, which holds whatever fails after that. */
+  public async stop(
+    { runId, ...target }: SkillTestsStopRequest,
+    onStopped?: () => Promise<void>,
+  ): Promise<SkillTestsResponse> {
     // First of all: the skill can have been removed while its tests run.
     const record = await this.runner.stop(target, runId);
+    await onStopped?.();
     return this.present(await findSkill(this.skills, target), target.workspaceId, record);
   }
 
-  /** Nothing is saved. */
-  public async suggest(request: SkillTestsSuggestRequest, signal: AbortSignal): Promise<SkillTestSuggestionsResponse> {
+  /** Nothing is saved. `onAsk` hears that a model is about to be asked, which can cost something. */
+  public async suggest(
+    request: SkillTestsSuggestRequest,
+    signal: AbortSignal,
+    onAsk?: () => Promise<void>,
+  ): Promise<SkillTestSuggestionsResponse> {
     const [skill, { tests }] = await Promise.all([findSkill(this.skills, request), this.store.read(request)]);
     const suggestions = suggestSkillTests({
       skill,
@@ -104,6 +113,7 @@ export class SkillTestService {
       gate: this.gate,
       request,
       signal: AbortSignal.any([signal, this.closing.signal]),
+      onAsk,
     });
     this.asking.add(suggestions);
     try {
@@ -122,13 +132,13 @@ export class SkillTestService {
 
   private present(skill: SkillListItem, workspaceId: string, record: SkillTestRecord): SkillTestsResponse {
     const { version, tests, results, run: saved } = record;
-    const treeSha256 = skill.lifecycle?.provenance?.contentIntegrity?.treeSha256;
+    const files = skill.lifecycle?.provenance?.contentIntegrity;
     const response = {
       workspaceId,
       skillId: skill.skillId,
       version,
       tests,
-      results: results.map((result) => presentResult(result, tests, treeSha256)),
+      results: results.map((result) => presentResult(result, tests, files)),
     };
     if (!saved) return response;
     const { aliveUntil: _internal, ...run } = saved;
@@ -137,15 +147,18 @@ export class SkillTestService {
   }
 }
 
-/** Says when the result is about an older version of the test or of the skill's files. */
+/**
+ * Says when the result is about an older version of the test or of the skill's files. Files that aren't `verified` are
+ * no longer the ones that their hash names.
+ */
 function presentResult(
   { tested, ...result }: SavedSkillTestResult,
   tests: SkillTestRecord["tests"],
-  treeSha256: string | undefined,
+  files: { treeSha256: string; verified: boolean } | undefined,
 ): SkillTestResult {
   const test = tests.find(({ testId }) => testId === result.testId);
   const testChanged = test && JSON.stringify([test.request, test.mustMention]) !== asTested(tested);
-  const skillChanged = tested.treeSha256 && treeSha256 && tested.treeSha256 !== treeSha256;
+  const skillChanged = tested.treeSha256 && files && !(files.verified && files.treeSha256 === tested.treeSha256);
   if (!testChanged && !skillChanged) return result;
   return {
     ...result,

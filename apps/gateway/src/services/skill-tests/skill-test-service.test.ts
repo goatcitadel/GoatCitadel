@@ -194,6 +194,14 @@ describe("the results of a skill's tests", () => {
     expect((await bench.service.read(target)).results).toMatchObject([{ changedSince: ["skill"] }]);
   });
 
+  it("say that the skill was changed when its files are no longer the ones that were checked", async () => {
+    await bench.save(["One", "breaking changes"]);
+    await bench.service.run(target);
+    await bench.ended();
+    await bench.shelf.write("reports", `${REPORTS}\nName the issue numbers too.\n`, { approve: false });
+    expect((await bench.service.read(target)).results).toMatchObject([{ changedSince: ["skill"] }]);
+  });
+
   it("don't give away what is only kept for later", async () => {
     const answer = held<string>();
     bench.models.state.answer = () => answer.promise;

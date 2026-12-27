@@ -8,6 +8,8 @@ import { useAttempt } from "./use-attempt";
 import { useFixInChat } from "./use-fix-in-chat";
 
 export interface SkillTestRowProps {
+  /** Whose test this is, and which. */
+  place: string;
   skillName: string;
   test: SkillTest;
   result?: Result;
@@ -27,7 +29,7 @@ export interface SkillTestRowProps {
 
 /** One test: what is asked, what a good answer must mention, and how the latest answer did. */
 export function SkillTestRow(props: SkillTestRowProps) {
-  const { skillName, test, result, waiting, run, problem, editing, onEdit, onSave, onRemove, onClose } = props;
+  const { place, skillName, test, result, waiting, run, problem, editing, onEdit, onSave, onRemove, onClose } = props;
   if (editing) {
     return (
       <li className="py-4">
@@ -68,7 +70,7 @@ export function SkillTestRow(props: SkillTestRowProps) {
       </div>
       {result ? <SkillTestResult result={result} /> : null}
       {result?.outcome === "missing" && !result.changedSince?.length ? (
-        <FixInChat skillName={skillName} request={test.request} missing={result.missing ?? []} />
+        <FixInChat place={place} skillName={skillName} request={test.request} missing={result.missing ?? []} />
       ) : null}
       <SkillTestProblem words={problem} />
     </li>
@@ -84,9 +86,19 @@ export function SkillTestText({ test }: { test: SkillTestDraft }) {
   );
 }
 
-function FixInChat({ skillName, request, missing }: { skillName: string; request: string; missing: string[] }) {
-  const open = useFixInChat(skillName);
-  const { busy, problem, attempt } = useAttempt();
+function FixInChat({
+  place,
+  skillName,
+  request,
+  missing,
+}: {
+  place: string;
+  skillName: string;
+  request: string;
+  missing: string[];
+}) {
+  const open = useFixInChat(place, skillName);
+  const { busy, problem, attempt } = useAttempt(place);
   return (
     <>
       <Button size="sm" loading={Boolean(busy)} onClick={() => void attempt("fix", () => open(request, missing))}>

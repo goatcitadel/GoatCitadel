@@ -135,7 +135,16 @@ export class SkillTestRunner {
 
   private async work(job: RunJob): Promise<void> {
     const { target, runId, tests, stop } = job;
-    const renewal = setInterval(() => void this.renew(job), RENEW_EVERY_MS);
+    let turn = 0;
+    let savedAt = 0;
+    const renewal = setInterval(() => {
+      const now = (turn += 1);
+      // The record no longer says that this run is alive, so another process may start the same tests.
+      if ((now - savedAt) * RENEW_EVERY_MS >= ALIVE_FOR_MS) return stop.abort(cancelled("The run couldn't be saved."));
+      void this.renew(job).then((saved) => {
+        if (saved) savedAt = Math.max(savedAt, now);
+      });
+    }, RENEW_EVERY_MS);
     renewal.unref();
     await Promise.all([...tests].map(([testId, { signal }]) => this.runTest(job, testId, signal)));
     clearInterval(renewal);
@@ -147,19 +156,25 @@ export class SkillTestRunner {
     }
   }
 
-  /** Marks the run as alive, and notices what was stopped or removed where this runner doesn't hear of it. */
-  private async renew({ target, runId, stop }: RunJob): Promise<void> {
+  /**
+   * Marks the run as alive, and notices what was stopped or removed where this runner doesn't hear of it. True once the
+   * mark is saved.
+   */
+  private async renew({ target, runId, stop }: RunJob): Promise<boolean> {
+    let saved = false;
     try {
       const record = await this.store.change(target, (latest) =>
         isGoingOn(latest, runId) ? { ...latest, run: { ...latest.run, aliveUntil: aliveUntil() } } : latest,
       );
-      if (!isGoingOn(record, runId)) return stop.abort(cancelled(RUN_STOPPED));
+      saved = true;
+      if (!isGoingOn(record, runId)) stop.abort(cancelled(RUN_STOPPED));
       this.dropRemoved(record);
       await findSkill(this.skills, target);
     } catch (error) {
-      if (error instanceof NotFoundError) return stop.abort(cancelled(SKILL_GONE));
-      log.warn("a skill test run couldn't be marked as alive", { ...target, runId, error });
+      if (error instanceof NotFoundError) stop.abort(cancelled(SKILL_GONE));
+      else log.warn("a skill test run couldn't be marked as alive", { ...target, runId, error });
     }
+    return saved;
   }
 
   /** Never rejects. A failure that isn't about this one test ends the whole run. */
@@ -174,11 +189,12 @@ export class SkillTestRunner {
         if (!test) return;
         const { endsHere, ...result } = await this.testOnce(target, choice, runId, test, signal);
         signal.throwIfAborted();
-        await store.change(target, (latest) => withResult(latest, runId, result));
+        // Before the save: while that takes its time, a test that waits in line would make its call.
         if (endsHere) stop.abort(cancelled("No other call may follow."));
+        await store.change(target, (latest) => withResult(latest, runId, result));
       });
     } catch (error) {
-      if (signal.aborted) return;
+      if (error === signal.reason) return;
       log.error("a skill test run failed", { ...target, runId, error });
       stop.abort(cancelled("The run failed."));
     }

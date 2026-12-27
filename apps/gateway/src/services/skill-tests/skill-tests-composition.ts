@@ -12,7 +12,8 @@ export interface SkillTestsInputs {
   dailySpending: Pick<DailySpendingLimit, "readStopFor">;
   /** What Chat itself reads to put a skill's instructions in front of a message. */
   chat: ChatFeatureAdmissionHost;
-  listSkills(workspaceId: string): Promise<SkillListItem[]>;
+  /** The list behind the Skills tab. */
+  skills: { listSkills(effectiveSkills: "ALL", workspaceId: string): Promise<SkillListItem[]> };
   /** Chat's choice of skills, without counting it as a use of them. */
   selectSkills(
     message: { text: string; explicitSkills: string[] },
@@ -21,12 +22,13 @@ export interface SkillTestsInputs {
 }
 
 export function composeSkillTests(inputs: SkillTestsInputs): SkillTestService {
-  const { storage, llmService, dailySpending, chat, listSkills, selectSkills } = inputs;
+  const { storage, llmService, dailySpending, chat, skills, selectSkills } = inputs;
   return new SkillTestService({
     settings: storage.systemSettings,
     skills: {
       ...chat,
-      listSkills,
+      // Also one that the workspace's choices leave out: the page says that this is why its tests can't run.
+      listSkills: (workspaceId) => skills.listSkills("ALL", workspaceId),
       selectNamedSkill: (skillId, workspaceId) => selectSkills({ text: "", explicitSkills: [skillId] }, workspaceId),
     },
     model: new SkillTestModel(llmService, storage, (providerId, model) => dailySpending.readStopFor(providerId, model)),
