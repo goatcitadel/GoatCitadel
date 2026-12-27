@@ -493,7 +493,7 @@ export class CitadelsRouteService {
   /**
    * The Mason's stage step (§9.4): validate the drafted Blueprint, stage the Citadel
    * (Charter + Chambers), and return it alongside a review summary. Staging never
-   * connects accounts or opens Gates — the human does that afterwards.
+   * connects accounts — the human does that afterwards.
    */
   public async stageBlueprint(citadelId: string, value: unknown, expectedRevision: string): Promise<MasonStageResult> {
     const validation = validateCitadelBlueprint(value);

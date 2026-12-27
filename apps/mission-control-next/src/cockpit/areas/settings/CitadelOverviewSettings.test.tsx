@@ -7,7 +7,9 @@ import { __resetSessionDraftsForTests } from "../../../features/native-routes/li
 import { __resetCitadelStructureAttemptsForTests } from "../../../features/native-routes/library/citadel-structure-state";
 import { __resetWorkspaceAttemptsForTests } from "../../../features/native-routes/settings/workspace-editor-state";
 import { __resetFormDirtyRegistryForTests } from "../../../features/native-routes/library/use-form-dirty";
+import { __resetCitadelAccessAttemptsForTests } from "../../../features/native-routes/library/citadel-access-state";
 import {
+  accessReviewSnapshot,
   overviewBrief,
   overviewStructure,
   overviewTemplate,
@@ -24,6 +26,8 @@ const api = vi.hoisted(() => ({
   archiveCitadel: vi.fn(),
   restoreCitadel: vi.fn(),
   fetchCitadelBrief: vi.fn(),
+  getCitadelAccessSnapshot: vi.fn(),
+  addCitadelWard: vi.fn(),
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => api);
 vi.mock("../../ui/Dialog", () => ({
@@ -63,6 +67,7 @@ beforeEach(() => {
   __resetCitadelStructureAttemptsForTests();
   __resetWorkspaceAttemptsForTests();
   __resetFormDirtyRegistryForTests();
+  __resetCitadelAccessAttemptsForTests();
   owner = overviewStructure();
   api.getCitadelStructureSnapshot.mockImplementation(async () => structuredClone(owner));
   api.getCitadelGatehouse.mockResolvedValue({
@@ -148,6 +153,29 @@ describe("native Citadel Overview", () => {
       "Rules (Wards) are checked before an action runs, and one matching deny blocks it. The other settings here are saved with this Citadel and don't restrict anything yet.",
     );
     expect(text(view!.root)).not.toMatch(/\bGates\b|Sealed Chambers do not/u);
+  });
+  it("offers the rule that enforces a local-only model policy, and asks for rules only then", async () => {
+    await render();
+    expect(api.getCitadelAccessSnapshot).not.toHaveBeenCalled();
+    await act(async () => view!.unmount());
+    view = undefined;
+    owner = { ...owner, charter: { ...owner.charter!, modelPolicyDefault: "local_only" } };
+    api.getCitadelAccessSnapshot.mockImplementation(async () => ({
+      ...accessReviewSnapshot(),
+      structure: structuredClone(owner),
+    }));
+    await render();
+    expect(text(view!.root)).toContain("The model policy says local models only, but no rule enforces it.");
+    expect(button("Keep chats on this computer").props.disabled).not.toBe(true);
+    expect(api.addCitadelWard).not.toHaveBeenCalled();
+  });
+  it("says in a template review that its settings restrict nothing yet", async () => {
+    owner = { ...owner, charter: null };
+    await render();
+    await click("Review template");
+    expect(text(view!.root.findByProps({ role: "dialog" }))).toContain(
+      "The risk setting, model policy and Chamber labels are saved with the Citadel. They don't restrict anything yet; rules (Wards) do.",
+    );
   });
   it("renders rows as hairline-separated items, not bordered cards", async () => {
     await render();

@@ -196,7 +196,7 @@ export async function runCockpitCitadelMasonProof({ context, browser, stack, vie
             dialog.getByRole("button", { name: "Stage reviewed Blueprint", exact: true }).click(),
           );
           await panel
-            .getByText("Blueprint staged and confirmed. No accounts were connected and no Gates were opened.", {
+            .getByText("Blueprint staged and confirmed. No accounts were connected.", {
               exact: true,
             })
             .waitFor();

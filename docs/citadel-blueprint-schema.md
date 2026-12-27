@@ -45,6 +45,10 @@ This document describes the **v1** schema as implemented in
 | `charter.modelPolicyDefault` (`CitadelModelPolicy`) | `local_only`, `hybrid_guarded`, `approved_cloud`, `hosted_team` |
 | `chambers[].sensitivity` (`ChamberSensitivity`) | `public`, `internal`, `private`, `sensitive`, `restricted`, `secret` |
 
+`riskPosture`, `modelPolicyDefault`, `sensitivity` and `sealed` describe a Citadel. Nothing reads them to
+decide what may run, so `local_only` alone doesn't keep Chat on local models; a Ward does (see
+[Citadel access rules](CITADEL_ACCESS_REVISIONS.md)).
+
 ## Validation rules (`validateCitadelBlueprint`)
 
 A Blueprint is rejected (`{ ok: false, errors: [...] }`) when:

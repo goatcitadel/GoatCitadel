@@ -62,7 +62,7 @@ function describeAnswers(answers: Partial<MasonAnswers>): Array<{ title: string;
  * The Mason setup surface (spec §9 / §6.1). Walks the operator from the setup
  * questions through a draft Blueprint, exercising the conversational message
  * step (freeform → model interpretation → merged answers) and the
- * review-before-activation summary. Staging never connects accounts or opens Gates.
+ * review-before-staging summary. Staging never connects accounts.
  */
 export function CitadelMasonRoutePage({
   route,
@@ -81,7 +81,10 @@ export function CitadelMasonRoutePage({
   const sessionState = { busy: control.locked, error: control.attempt.message ?? control.error };
   const review = { loading: control.locked, summary: control.review?.summary, error: control.error };
   const submitMessage = control.sendMessage;
-  const draftAndReview = () => { setReviewOpen(true); void control.draftAndReview(); };
+  const draftAndReview = () => {
+    setReviewOpen(true);
+    void control.draftAndReview();
+  };
   const answerRows = session ? describeAnswers(session.answers) : [];
   const canDraft = control.canDraft;
   const masonStages = buildMasonStages(session?.answers ?? {}, Boolean(session), Boolean(review.summary));
@@ -115,7 +118,8 @@ export function CitadelMasonRoutePage({
         </ol>
       </section>
       <NativeGrid className="mc-next-calm-directory">
-        <NativeDisclosureCard id="mason-questions"
+        <NativeDisclosureCard
+          id="mason-questions"
           title="Setup questions"
           subtitle="The Mason works through these to draft your Charter, Chambers, and boundaries."
           stats={[{ label: "Questions", value: String(questions.items.length) }]}
@@ -169,20 +173,66 @@ export function CitadelMasonRoutePage({
             </div>
           ) : (
             <>
-              <NativeDisclosureCard id="mason-answers" title="Your answers"><NativeList
-                items={answerRows.map((row) => ({ title: row.title, body: row.body }))}
-                emptyLabel="No answers captured yet — tell the Mason about your Citadel below."
-                density="compact"
-              /></NativeDisclosureCard>
-              <NativeDisclosureCard id="mason-structured-answers" title="Structured answers without a model">
-                <MasonAnswerFields value={control.answersDraft.value} disabled={control.locked} onChange={control.changeAnswer} />
-                {control.answersDraft.hasRemoteChanges ? <NoticeBanner tone="warning" message="Saved answers changed. Your draft is preserved; refresh and compare before saving." /> : null}
-                {control.cannotClearName ? <NoticeBanner tone="warning" message="A captured Blueprint name cannot be cleared. Enter its new name." /> : null}
-                <NativeButton disabled={control.locked || !control.answersDraft.isDirty || control.answersDraft.hasRemoteChanges || control.messageDraft.isDirty || control.cannotClearName} onClick={() => void control.saveAnswers()}>Save structured answers</NativeButton>
-                <NativeButton disabled={control.locked} onClick={control.answersDraft.discard}>Discard answer changes</NativeButton>
+              <NativeDisclosureCard id="mason-answers" title="Your answers">
+                <NativeList
+                  items={answerRows.map((row) => ({ title: row.title, body: row.body }))}
+                  emptyLabel="No answers captured yet — tell the Mason about your Citadel below."
+                  density="compact"
+                />
               </NativeDisclosureCard>
-              <p className="mc-next-settings-copy">Question {Math.min(questionIndex + 1, questions.items.length)} of {questions.items.length} · The Mason</p>
-              <div className="mc-next-settings-button-row"><NativeButton variant="ghost" disabled={questionIndex === 0} onClick={() => control.changeQuestion(Math.max(0, questionIndex - 1))}>Previous question</NativeButton><NativeButton variant="ghost" disabled={questionIndex >= questions.items.length - 1} onClick={() => control.changeQuestion(Math.min(questions.items.length - 1, questionIndex + 1))}>Next question</NativeButton></div>
+              <NativeDisclosureCard id="mason-structured-answers" title="Structured answers without a model">
+                <MasonAnswerFields
+                  value={control.answersDraft.value}
+                  disabled={control.locked}
+                  onChange={control.changeAnswer}
+                />
+                {control.answersDraft.hasRemoteChanges ? (
+                  <NoticeBanner
+                    tone="warning"
+                    message="Saved answers changed. Your draft is preserved; refresh and compare before saving."
+                  />
+                ) : null}
+                {control.cannotClearName ? (
+                  <NoticeBanner
+                    tone="warning"
+                    message="A captured Blueprint name cannot be cleared. Enter its new name."
+                  />
+                ) : null}
+                <NativeButton
+                  disabled={
+                    control.locked ||
+                    !control.answersDraft.isDirty ||
+                    control.answersDraft.hasRemoteChanges ||
+                    control.messageDraft.isDirty ||
+                    control.cannotClearName
+                  }
+                  onClick={() => void control.saveAnswers()}
+                >
+                  Save structured answers
+                </NativeButton>
+                <NativeButton disabled={control.locked} onClick={control.answersDraft.discard}>
+                  Discard answer changes
+                </NativeButton>
+              </NativeDisclosureCard>
+              <p className="mc-next-settings-copy">
+                Question {Math.min(questionIndex + 1, questions.items.length)} of {questions.items.length} · The Mason
+              </p>
+              <div className="mc-next-settings-button-row">
+                <NativeButton
+                  variant="ghost"
+                  disabled={questionIndex === 0}
+                  onClick={() => control.changeQuestion(Math.max(0, questionIndex - 1))}
+                >
+                  Previous question
+                </NativeButton>
+                <NativeButton
+                  variant="ghost"
+                  disabled={questionIndex >= questions.items.length - 1}
+                  onClick={() => control.changeQuestion(Math.min(questions.items.length - 1, questionIndex + 1))}
+                >
+                  Next question
+                </NativeButton>
+              </div>
               <label className="mc-next-mason-field" htmlFor={messageInputId}>
                 <span>Message the Mason</span>
                 <textarea
@@ -206,52 +256,96 @@ export function CitadelMasonRoutePage({
           )}
         </NativeCard>
 
-        <DetailInspector open={reviewOpen} title="Blueprint review" onClose={() => { stage.cancel(); setReviewOpen(false); }}>{review.loading ? <p role="status">Drafting Blueprint…</p> : null}
-        {review.summary ? (
-          <NativeCard
-            title="Blueprint review"
-            subtitle="Review-before-activation: staging a Citadel never connects accounts or opens Gates."
-            stats={[
-              { label: "Chambers", value: String(review.summary.chamberCount) },
-              { label: "Sealed", value: String(review.summary.sealedChamberCount) },
-            ]}
-          >
-            <ul className="mc-next-mason-review">
-              {review.summary.lines.map((line) => (
-                <li key={line}>{line}</li>
-              ))}
-            </ul>
-            {control.review ? <dl>
-              <dt>Risk posture</dt><dd>{control.review.blueprint.charter.riskPosture}</dd>
-              <dt>Model policy</dt><dd>{control.review.blueprint.charter.modelPolicyDefault}</dd>
-              <dt>Goals</dt><dd>{control.review.blueprint.charter.goals.join("; ") || "None specified"}</dd>
-              <dt>Success criteria</dt><dd>{control.review.blueprint.charter.successDefinition.join("; ") || "None specified"}</dd>
-              <dt>Chambers to add</dt><dd>{control.review.blueprint.chambers.map(chamber => `${chamber.name}: ${chamber.sensitivity}, ${chamber.sealed ? "sealed" : "not sealed"}`).join("; ")}</dd>
-            </dl> : null}
-            <NativeButton disabled={stage.locked || stage.checking || control.locked} onClick={() => void stage.prepare()}>Review staging</NativeButton>
-            {stage.review ? <section aria-label="Confirm Blueprint staging">
-              <p>Replace the Charter and add {stage.review.candidate.blueprint.chambers.length} Chambers in {stage.review.target.record?.name}. Existing Chambers are retained, and the default Chamber is cleared. No accounts are connected and no Gates are opened.</p>
-              <p>Current purpose: {stage.review.target.charter?.purpose ?? "No Charter yet"}</p>
-              <p>Reviewed purpose: {stage.review.candidate.blueprint.charter.purpose}</p>
-              <NativeButton disabled={stage.locked} onClick={() => void stage.confirm()}>Stage reviewed Blueprint</NativeButton>
-              <NativeButton disabled={stage.attempt.phase === "saving"} onClick={stage.cancel}>Cancel staging</NativeButton>
-            </section> : null}
-            {stage.notice ? <p role="status">{stage.notice}</p> : null}
-            {stage.attempt.message ? <NoticeBanner tone="warning" message={stage.attempt.message} /> : null}
-          </NativeCard>
-        ) : review.error ? (
-          <NativeCard title="Blueprint review" subtitle="The draft could not be reviewed.">
-            <NoticeBanner tone="error" message={review.error} />
-          </NativeCard>
-        ) : null}
+        <DetailInspector
+          open={reviewOpen}
+          title="Blueprint review"
+          onClose={() => {
+            stage.cancel();
+            setReviewOpen(false);
+          }}
+        >
+          {review.loading ? <p role="status">Drafting Blueprint…</p> : null}
+          {review.summary ? (
+            <NativeCard
+              title="Blueprint review"
+              subtitle="Review this before you stage it. Staging a Citadel never connects accounts."
+              stats={[
+                { label: "Chambers", value: String(review.summary.chamberCount) },
+                { label: "Sealed", value: String(review.summary.sealedChamberCount) },
+              ]}
+            >
+              <ul className="mc-next-mason-review">
+                {review.summary.lines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              {control.review ? (
+                <dl>
+                  <dt>Risk posture</dt>
+                  <dd>{control.review.blueprint.charter.riskPosture}</dd>
+                  <dt>Model policy</dt>
+                  <dd>{control.review.blueprint.charter.modelPolicyDefault}</dd>
+                  <dt>Goals</dt>
+                  <dd>{control.review.blueprint.charter.goals.join("; ") || "None specified"}</dd>
+                  <dt>Success criteria</dt>
+                  <dd>{control.review.blueprint.charter.successDefinition.join("; ") || "None specified"}</dd>
+                  <dt>Chambers to add</dt>
+                  <dd>
+                    {control.review.blueprint.chambers
+                      .map(
+                        (chamber) =>
+                          `${chamber.name}: ${chamber.sensitivity}, ${chamber.sealed ? "sealed" : "not sealed"}`,
+                      )
+                      .join("; ")}
+                  </dd>
+                </dl>
+              ) : null}
+              <NativeButton
+                disabled={stage.locked || stage.checking || control.locked}
+                onClick={() => void stage.prepare()}
+              >
+                Review staging
+              </NativeButton>
+              {stage.review ? (
+                <section aria-label="Confirm Blueprint staging">
+                  <p>
+                    Replace the Charter and add {stage.review.candidate.blueprint.chambers.length} Chambers in{" "}
+                    {stage.review.target.record?.name}. Existing Chambers are retained, and the default Chamber is
+                    cleared. No accounts are connected and no Gates are opened.
+                  </p>
+                  <p>Current purpose: {stage.review.target.charter?.purpose ?? "No Charter yet"}</p>
+                  <p>Reviewed purpose: {stage.review.candidate.blueprint.charter.purpose}</p>
+                  <NativeButton disabled={stage.locked} onClick={() => void stage.confirm()}>
+                    Stage reviewed Blueprint
+                  </NativeButton>
+                  <NativeButton disabled={stage.attempt.phase === "saving"} onClick={stage.cancel}>
+                    Cancel staging
+                  </NativeButton>
+                </section>
+              ) : null}
+              {stage.notice ? <p role="status">{stage.notice}</p> : null}
+              {stage.attempt.message ? <NoticeBanner tone="warning" message={stage.attempt.message} /> : null}
+            </NativeCard>
+          ) : review.error ? (
+            <NativeCard title="Blueprint review" subtitle="The draft could not be reviewed.">
+              <NoticeBanner tone="error" message={review.error} />
+            </NativeCard>
+          ) : null}
         </DetailInspector>
       </NativeGrid>
 
-      <NativeButton disabled={["checking", "saving"].includes(control.attempt.phase)} onClick={() => void control.refresh()}>Refresh Mason session</NativeButton>
+      <NativeButton
+        disabled={["checking", "saving"].includes(control.attempt.phase)}
+        onClick={() => void control.refresh()}
+      >
+        Refresh Mason session
+      </NativeButton>
       {leave.dialog}
       <p className="mc-next-mason-footnote">
         <RefreshCw size={12} aria-hidden="true" />
-        Mason sessions are global setup records with no atomic revision guard. Sending a message calls your configured model. Structured answers and Blueprint drafting do not call a model. Staging uses the selected Citadel structure revision.
+        Mason sessions are global setup records with no atomic revision guard. Sending a message calls your configured
+        model. Structured answers and Blueprint drafting do not call a model. Staging uses the selected Citadel
+        structure revision.
       </p>
     </NativePageFrame>
   );

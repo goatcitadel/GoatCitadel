@@ -11,6 +11,12 @@ them, so they grant and restrict nothing yet. The same is true of the Charter's
 risk posture and model policy, and of a Chamber's sensitivity and sealing. The
 access review therefore lists Wards as rules and the rest under "Saved records".
 
+A Charter with the model policy `local_only` is such a record. While no Ward enforces
+it, the Cockpit's Citadel overview says so and offers one click to add the Ward
+`model.chat.*` with the effect `route_local`; Citadel setup does the same after
+staging. That Ward keeps every chat in the Citadel's workspaces on a model on this
+computer, or stops it with a message when there is none. Making images isn't covered.
+
 `GET /api/v1/citadels/:citadelId/access` returns a `CitadelAccessSnapshot` with the
 Citadel identity, opaque `revision`, structure snapshot, and five nonsecret lists.
 The structure includes the current profile/lifecycle, Charter, and Chambers.
