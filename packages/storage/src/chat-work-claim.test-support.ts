@@ -340,4 +340,21 @@ export function chatWorkClaimTests(open: () => DatabaseClient): void {
       [0, 1, 1],
     );
   });
+
+  it("keeps the answer of an ended turn as long as another chat waits for it", () => {
+    const work = chatWorkFixture(open());
+    const [first, second] = [work.turn(), work.turn()];
+    const search = key();
+    const mine = work.claimSearch(first, search);
+    const theirs = work.claimSearch(second, search);
+    assert.equal(work.claims.answerSearch(mine.claimId, AT), true);
+    work.runs.updateRun({ runId: first.runId, status: "completed", clearLease: true });
+    work.claims.prune();
+    assert.equal(work.follow(theirs, mine), "answered");
+
+    // A chat that has ended waits for nothing.
+    work.runs.updateRun({ runId: second.runId, status: "cancelled", clearLease: true });
+    work.claims.prune();
+    assert.deepEqual([work.count(first.sessionId), work.count(second.sessionId)], [0, 0]);
+  });
 }

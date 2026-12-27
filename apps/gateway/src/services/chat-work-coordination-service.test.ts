@@ -146,7 +146,7 @@ describe("chats that work on the same things", { timeout: 120_000 }, () => {
     options: {
       search?: Partial<Search>;
       allowed?: () => Promise<void>;
-      hasKeys?: boolean;
+      hasKeys?: () => Promise<boolean>;
       from?: ChatWorkCoordinationService;
     } = {},
   ): Promise<ResearchSearchResponse> {
@@ -155,7 +155,7 @@ describe("chats that work on the same things", { timeout: 120_000 }, () => {
       search: { ...SEARCH, ...options.search },
       run,
       assertStillAllowed: options.allowed ?? (async () => undefined),
-      hasKeysFor: async () => options.hasKeys ?? true,
+      hasKeysFor: options.hasKeys ?? (async () => true),
     });
   }
 
@@ -299,7 +299,7 @@ describe("chats that work on the same things", { timeout: 120_000 }, () => {
         "the other chat is archived during the last check",
         ({ sessionId }) => ({ allowed: async () => void (await archive(sessionId)) }),
       ],
-      ["the waiting chat has no key for the provider that gave it", () => ({ hasKeys: false })],
+      ["the waiting chat has no key for the provider that gave it", () => ({ hasKeys: async () => false })],
     ])("does not hand over an answer when %s", async (_label, options) => {
       const [first, second] = [await chat(), await chat()];
       const brave = provider();
@@ -349,6 +349,31 @@ describe("chats that work on the same things", { timeout: 120_000 }, () => {
       const first = await chat();
       const from = build(changed({ answerSearch: () => Promise.reject(new Error("The database is locked.")) }));
       expect(await search(first, async () => answer(), { from })).toEqual(answer());
+      await settled();
+      expect(await claimsOf(first)).toEqual([]);
+    });
+
+    it.each(["answerSearch", "release"] as const)("lets the waiting chats go on when %s hangs", async (step) => {
+      const [first, second] = [await chat(), await chat()];
+      const late = Promise.withResolvers<void>();
+      const records = storage.chatWorkClaims;
+      const held: Partial<Claims> =
+        step === "release"
+          ? { release: (claimId) => late.promise.then(() => records.release(claimId)) }
+          : { answerSearch: (claimId, at) => late.promise.then(() => records.answerSearch(claimId, at)) };
+      const from = build(changed(held), { recordLimitMs: 200 });
+      const brave = provider();
+      const mine = search(first, brave.run, { from });
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
+      const theirs = search(second, async () => answer("Own"), { from });
+      await waiting(second.sessionId);
+      if (step === "release") brave.reject(new Error("provider down"));
+      else brave.resolve(answer("Not recorded"));
+      await mine.catch(() => undefined);
+      expect((await theirs).results[0]?.title).toBe("Own");
+      // A closing Gateway still waits for the late record.
+      expect(pending.size).toBeGreaterThan(0);
+      late.resolve();
       await settled();
       expect(await claimsOf(first)).toEqual([]);
     });
@@ -412,6 +437,75 @@ describe("chats that work on the same things", { timeout: 120_000 }, () => {
       expect(await items(second.sessionId)).toEqual([]);
       brave.resolve(answer());
       expect((await mine).results).toHaveLength(1);
+    });
+
+    /** The two last looks before a chat gets another chat's answer: may it still search, and has it the key? */
+    const lastLooks = ["permission", "key"] as const;
+    const lookWith = (look: (typeof lastLooks)[number], check: () => Promise<void>) =>
+      look === "permission" ? { allowed: check } : { hasKeys: () => check().then(() => true) };
+    const never = () => new Promise<never>(() => undefined);
+
+    it.each(lastLooks)("ends at once when the chat is stopped during the last look at its %s", async (look) => {
+      const [first, second] = [await chat(), await chat()];
+      const brave = provider();
+      const mine = search(first, brave.run);
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
+      const stop = new AbortController();
+      const own = vi.fn(async () => answer("Own"));
+      const check = vi.fn(never);
+      const theirs = search({ ...second, signal: stop.signal }, own, lookWith(look, check));
+      const stopped = expect(theirs).rejects.toMatchObject({ name: "AbortError" });
+      await waiting(second.sessionId);
+      brave.resolve(answer());
+      await mine;
+      await soon(() => expect(check).toHaveBeenCalledOnce());
+      stop.abort();
+      await stopped;
+      expect(own).not.toHaveBeenCalled();
+    });
+
+    it("ends at once when the chat is stopped while its permission is checked before its own search", async () => {
+      const [first, second] = [await chat(), await chat()];
+      const brave = provider();
+      const mine = search(first, brave.run);
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
+      const stop = new AbortController();
+      const own = vi.fn(async () => answer("Own"));
+      const check = vi.fn(never);
+      const theirs = search({ ...second, signal: stop.signal }, own, { allowed: check });
+      const stopped = expect(theirs).rejects.toMatchObject({ name: "AbortError" });
+      await waiting(second.sessionId);
+      brave.reject(new Error("provider down"));
+      await mine.catch(() => undefined);
+      await soon(() => expect(check).toHaveBeenCalledOnce());
+      stop.abort();
+      await stopped;
+      expect(own).not.toHaveBeenCalled();
+    });
+
+    it.each(lastLooks)("searches for itself when the last look at its %s takes too long", async (look) => {
+      const [first, second] = [await chat(), await chat()];
+      const joined = Promise.withResolvers<void>();
+      const from = build(
+        changed({
+          claimSearch: async (input) => {
+            const place = await storage.chatWorkClaims.claimSearch(input);
+            if (place.state === "theirs") joined.resolve();
+            return place;
+          },
+        }),
+        { shareWaitMs: 1_500 },
+      );
+      const brave = provider();
+      const mine = search(first, brave.run, { from });
+      await soon(() => expect(brave.run).toHaveBeenCalledOnce());
+      const timeIsUp = Date.now() + 1_500;
+      const check = () => (Date.now() < timeIsUp ? never() : Promise.resolve());
+      const theirs = search(second, async () => answer("Own"), { from, ...lookWith(look, check) });
+      await joined.promise;
+      brave.resolve(answer("Shared"));
+      await mine;
+      expect((await theirs).results[0]?.title).toBe("Own");
     });
 
     it("searches for itself when the other chat takes too long", async () => {

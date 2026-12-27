@@ -1532,7 +1532,6 @@ export class GatewayService {
       registerBackgroundTask: (task) => this.registerBackgroundTask(task),
     });
     this.policyEngine = new ToolPolicyEngine(config.toolPolicy, this.storage, undefined, {
-      ...chatWork.hooks(),
       matchesLocalMcpFixture: (request, serverId) => this.localMcpFixtureTest.matches(request, serverId),
       ...browserPolicyHooks,
       resolveExecutionRestriction: async (request, stage, approvalId) => {
@@ -1622,6 +1621,7 @@ export class GatewayService {
           storage: this.storage,
           isEnabled: () => this.isFeatureEnabled("shellCommandsInChatEnabled"),
         }),
+      ...chatWork.hooks(),
     });
     this.approvalRemoteTokenSecrets = new ApprovalRemoteTokenSecretService(
       secretStore,

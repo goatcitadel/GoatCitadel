@@ -84,7 +84,7 @@ export class ChatWorkCoordinationService {
     let waited = false;
     const searchNow = async () => {
       signal?.throwIfAborted();
-      if (waited) await assertStillAllowed();
+      if (waited) await orStopped(assertStillAllowed(), signal);
       return run();
     };
     while (Date.now() < giveUpAt) {
@@ -136,18 +136,12 @@ export class ChatWorkCoordinationService {
 
   private async finish(claimId: string, running: RunningSearch, answer?: ResearchSearchResponse): Promise<void> {
     const { claims } = this;
-    let shared = false;
-    try {
-      try {
-        shared = answer !== undefined && (await claims.answerSearch(claimId, new Date().toISOString()));
-      } finally {
-        // Before the waiting chats wake up, so that one of them can take the search over.
-        if (!shared) await claims.release(claimId);
-      }
-    } finally {
-      this.searches.delete(claimId);
-      running.end(shared ? answer : undefined);
-    }
+    const at = new Date().toISOString();
+    const shared = answer && (await this.record("share a search", claims.answerSearch(claimId, at)));
+    // Before the waiting chats wake up, so that one of them can take the search over.
+    if (!shared) await this.record("end a search", claims.release(claimId));
+    this.searches.delete(claimId);
+    running.end(shared ? answer : undefined);
   }
 
   /** The other chat's answer, or nothing when it cannot be had and this chat should try again. */
@@ -158,18 +152,19 @@ export class ChatWorkCoordinationService {
   ): Promise<ResearchSearchResponse | undefined> {
     const { claims } = this;
     const look = () => this.attempt("follow a search", claims.followSearch({ waitId, searchId }));
+    /** What the task gives, or nothing when the time is up first. */
+    const within = <T>(ms: number, task: Promise<T>) =>
+      Promise.race([task.then((value) => ({ value })), delay(ms, undefined, { signal, ref: false })]);
     try {
       for (let left = giveUpAt - Date.now(); left > 0; left = giveUpAt - Date.now()) {
-        const finished = await Promise.race([
-          running.done.then((answer) => ({ answer })),
-          delay(Math.min(FOLLOW_CHECK_MS, left), undefined, { signal }),
-        ]);
+        const finished = await within(Math.min(FOLLOW_CHECK_MS, left), running.done);
         if (finished) {
-          if (!finished.answer) return undefined;
-          await assertStillAllowed();
-          if (!(await hasKeysFor(finished.answer))) return undefined;
+          const answer = finished.value;
+          if (!answer) return undefined;
+          const mayHaveIt = assertStillAllowed().then(() => hasKeysFor(answer));
+          if (!(await within(giveUpAt - Date.now(), mayHaveIt))?.value) return undefined;
           // Asked last: the other chat can be archived until this moment.
-          return (await look()) === "answered" ? handOver(finished.answer) : undefined;
+          return (await look()) === "answered" ? handOver(answer) : undefined;
         }
         const state = await look();
         // An answer is recorded a moment before it arrives.
@@ -221,6 +216,16 @@ export class ChatWorkCoordinationService {
     }
   }
 
+  /** Like an attempt, but a step that takes too long still lands: a closing Gateway waits for it. */
+  private async record<T>(step: string, task: Promise<T>): Promise<T | undefined> {
+    // The attempt reports what goes wrong.
+    this.trackBackgroundTask(
+      step,
+      task.catch(() => undefined),
+    );
+    return this.attempt(step, task);
+  }
+
   private trackBackgroundTask(step: string, task: Promise<unknown>): void {
     this.deps.registerBackgroundTask(
       task.then(
@@ -252,6 +257,21 @@ export function composeWorkCoordinationRoutes(storage: Pick<AsyncStorage, "chatS
 
 function reportTrouble(step: string, error: unknown): void {
   log.warn(`could not ${step}`, { error: error instanceof Error ? error.message : String(error) });
+}
+
+/** What the task gives, unless the call is stopped first. */
+async function orStopped<T>(task: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return task;
+  let stop!: () => void;
+  const stopped = new Promise<never>((_resolve, reject) => {
+    stop = () => reject(signal.reason);
+  });
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await Promise.race([task, stopped]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
 }
 
 function createRunningSearch(): RunningSearch {

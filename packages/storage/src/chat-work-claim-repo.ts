@@ -175,6 +175,12 @@ export class ChatWorkClaimRepository {
       DELETE FROM chat_work_claims WHERE NOT EXISTS (
         SELECT 1 FROM durable_runs run
         WHERE run.run_id = chat_work_claims.run_id AND run.status IN ('queued', 'running', 'waiting', 'paused')
+      ) AND NOT EXISTS (
+        SELECT 1 FROM chat_work_claims wait
+        JOIN durable_runs run ON run.run_id = wait.run_id
+        WHERE chat_work_claims.answered_at IS NOT NULL AND wait.kind = 'search_wait'
+          AND wait.workspace_id = chat_work_claims.workspace_id AND wait.work_key = chat_work_claims.work_key
+          AND run.status IN ('queued', 'running', 'waiting', 'paused')
       )
     `);
   }
@@ -253,7 +259,7 @@ export class ChatWorkClaimRepository {
     });
   }
 
-  /** Removes rows whose turn has ended. They already count for nothing. */
+  /** Removes rows whose turn has ended. They count for nothing, except an answer that another chat still waits for. */
   public prune(): number {
     return this.pruneStmt.run().changes;
   }
