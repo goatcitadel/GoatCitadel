@@ -113,6 +113,7 @@ export class ObsidianTools {
     if (!isObsidianTool(toolName)) throw new Error(`${toolName} doesn't use Obsidian notes.`);
     signal?.throwIfAborted();
     const opened = await this.open(toolName, request.workspaceId);
+    if (args.vault !== opened.settings.vaultPath) throw vaultChanged(toolName);
     if (toolName === "obsidian.search") return search(opened.vault, String(args.query), Number(args.limit), signal);
     if (toolName === "obsidian.read") return read(opened.vault, String(args.note));
     return this.append(opened, request, beforeExternalSideEffect);
@@ -122,19 +123,20 @@ export class ObsidianTools {
     toolName: ObsidianToolName,
     { args, workspaceId, signal }: ToolInvokeRequest,
   ): Promise<ToolRecord> {
-    const { settings, vault } = await this.open(toolName, workspaceId);
+    const { settings, vault: opened } = await this.open(toolName, workspaceId);
+    const vault = settings.vaultPath;
     if (toolName === "obsidian.search") {
       const query = readText(args.query).trim();
       if (!query) throw new Error("Say which words to look for.");
-      return { query, limit: readLimit(args.limit) };
+      return { query, limit: readLimit(args.limit), vault };
     }
-    const { notePath, exists } = await findObsidianNote(vault, readNoteName(args.note), signal);
+    const { notePath, exists } = await findObsidianNote(opened, readNoteName(args.note), signal);
     if (toolName === "obsidian.read") {
       if (!exists) throw new Error(`There is no note “${notePath.slice(0, -3)}” in this vault. Search for it first.`);
-      return { note: notePath };
+      return { note: notePath, vault };
     }
     const text = cleanAddedText(readText(args.text));
-    return { note: notePath, text, createsNote: !exists, vault: settings.vaultPath };
+    return { note: notePath, text, createsNote: !exists, vault };
   }
 
   private async open(toolName: ObsidianToolName, workspaceId: string | undefined): Promise<OpenedVault> {
@@ -169,12 +171,6 @@ export class ObsidianTools {
     beforeExternalSideEffect?: () => void | Promise<void>,
   ): Promise<ToolRecord> {
     const { vaultPath } = settings;
-    if (args.vault !== undefined && args.vault !== vaultPath) {
-      throw new ValidationError({
-        message:
-          "The Obsidian vault changed after this was asked, so nothing was added. Ask again to add it to the new vault.",
-      });
-    }
     const note = String(args.note);
     const text = String(args.text);
     const title = readTitle(note);
@@ -214,6 +210,15 @@ export class ObsidianTools {
       { cause: added.status === "failed" ? added.error : undefined },
     );
   }
+}
+
+/** An approval counts for the vault that was connected when the call was reviewed, never for one connected since. */
+function vaultChanged(toolName: ObsidianToolName): ValidationError {
+  const outcome =
+    toolName === "obsidian.append"
+      ? "nothing was added. Ask again to add it to the new vault."
+      : "nothing was read. Ask again to look in the new vault.";
+  return new ValidationError({ message: `The Obsidian vault changed after this was asked, so ${outcome}` });
 }
 
 async function search(

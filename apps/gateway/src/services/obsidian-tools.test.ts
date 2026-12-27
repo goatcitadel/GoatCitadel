@@ -182,7 +182,7 @@ describe("reading a note in Chat", () => {
       "[[Garden Plan]]",
     ]) {
       const request = await setup.tools.prepare(ask("obsidian.read", { note, vault: "D:\\Other" }));
-      expect(request.args, note).toEqual({ note: "Projects/Garden Plan.md" });
+      expect(request.args, note).toEqual({ note: "Projects/Garden Plan.md", vault: setup.root });
       await expect(setup.tools.run(request)).resolves.toMatchObject({
         note: "Projects/Garden Plan.md",
         title: "Garden Plan",
@@ -231,6 +231,36 @@ describe("reading a note in Chat", () => {
       message: "This note is longer than 2 MB, so only its start was read.",
     });
     expect(long.text).toHaveLength(2 * 1024 * 1024);
+  });
+});
+
+describe("looking up notes after an approval", () => {
+  it("reads nothing when another vault was connected after the review", async () => {
+    const setup = await setUp({ "Garden.md": "Beans" });
+    const other = await vaults.create({ "Garden.md": "Other beans" });
+    const approved = [
+      await setup.tools.prepare(ask("obsidian.read", { note: "Garden" })),
+      await setup.tools.prepare(ask("obsidian.search", { query: "beans", vault: other })),
+    ];
+    const connect = (vaultPath: string) => {
+      const { connectionId, config, revision } = setup.storage.integrationConnections.get(
+        setup.connection.connectionId,
+      );
+      setup.storage.integrationConnections.update(connectionId, {
+        config: { ...config, vaultPath },
+        expectedRevision: revision,
+      });
+    };
+
+    connect(other);
+    for (const request of approved) {
+      await expect(setup.tools.run(request), request.toolName).rejects.toThrow(
+        "The Obsidian vault changed after this was asked, so nothing was read. Ask again to look in the new vault.",
+      );
+    }
+    connect(setup.root);
+    await expect(setup.tools.run(approved[0]!)).resolves.toMatchObject({ text: "Beans" });
+    await expect(setup.tools.run(approved[1]!)).resolves.toMatchObject({ totalMatches: 1 });
   });
 });
 
