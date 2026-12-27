@@ -27,6 +27,9 @@ export function SkillTestResult({ result }: { result: Result }) {
       {result.cutOff ? <p>The model ran out of room, so its answer isn&apos;t complete.</p> : null}
       {result.modelNote ? <p className="wrap-anywhere">{result.modelNote}</p> : null}
       {result.changedSince?.length ? <p>{changedWords(result.changedSince)}</p> : null}
+      {result.skillUnchecked ? (
+        <p>GoatCitadel can&apos;t tell whether the skill was changed after this answer.</p>
+      ) : null}
       <p className="text-xs text-fg-muted wrap-anywhere">
         {result.model ? (
           <>

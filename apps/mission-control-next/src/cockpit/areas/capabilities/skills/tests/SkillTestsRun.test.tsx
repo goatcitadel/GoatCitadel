@@ -265,6 +265,12 @@ describe("a result", () => {
     // What an older answer left out may be long fixed.
     expect(page.names().join()).not.toContain("Fix it in Chat");
   });
+
+  it("says when GoatCitadel can't compare the skill", async () => {
+    expect(await show({ ...BAD, testId: "a", missing: ["x"], skillUnchecked: true })).toContain(
+      "GoatCitadel can't tell whether the skill was changed after this answer.",
+    );
+  });
 });
 
 describe("a skill that can't run", () => {

@@ -165,9 +165,7 @@ export class SkillTestRunner {
   private async renew({ target, runId, stop }: RunJob): Promise<boolean> {
     let saved = false;
     try {
-      const record = await this.store.change(target, (latest) =>
-        isGoingOn(latest, runId) ? { ...latest, run: { ...latest.run, aliveUntil: aliveUntil() } } : latest,
-      );
+      const record = await this.store.change(target, (latest) => markedAlive(latest, runId));
       saved = true;
       if (!isGoingOn(record, runId)) stop.abort(cancelled(RUN_STOPPED));
       this.dropRemoved(record);
@@ -185,7 +183,8 @@ export class SkillTestRunner {
     const signal = AbortSignal.any([stop.signal, removed]);
     try {
       await gate.run(signal, async () => {
-        const record = await store.read(target);
+        // The mark may have run out, as after a sleep. Moved on here, no other process can take the run over.
+        const record = await store.change(target, (latest) => markedAlive(latest, runId));
         if (!isGoingOn(record, runId)) return stop.abort(cancelled(RUN_STOPPED));
         const test = record.tests.find((entry) => entry.testId === testId);
         if (!test) return;
@@ -275,6 +274,11 @@ function whyNotAsked(error: unknown): string {
 
 function isGoingOn(record: SkillTestRecord, runId: string): record is SkillTestRecord & { run: SavedSkillTestRun } {
   return record.run?.runId === runId && record.run.status === "running";
+}
+
+/** A run that is over, or that another one replaced, stays as it is. */
+function markedAlive(record: SkillTestRecord, runId: string): SkillTestRecord {
+  return isGoingOn(record, runId) ? { ...record, run: { ...record.run, aliveUntil: aliveUntil() } } : record;
 }
 
 function withRunEnded(record: SkillTestRecord, runId: string, status: SkillTestRunStatus): SkillTestRecord {

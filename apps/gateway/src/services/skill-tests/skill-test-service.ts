@@ -149,7 +149,7 @@ export class SkillTestService {
 
 /**
  * Says when the result is about an older version of the test or of the skill's files. Files that aren't `verified` are
- * no longer the ones that their hash names.
+ * no longer the ones that their hash names. Without a hash to compare, it says that instead.
  */
 function presentResult(
   { tested, ...result }: SavedSkillTestResult,
@@ -159,10 +159,11 @@ function presentResult(
   const test = tests.find(({ testId }) => testId === result.testId);
   const testChanged = test && JSON.stringify([test.request, test.mustMention]) !== asTested(tested);
   const skillChanged = tested.treeSha256 && files && !(files.verified && files.treeSha256 === tested.treeSha256);
-  if (!testChanged && !skillChanged) return result;
+  const changedSince = [...(testChanged ? ["test" as const] : []), ...(skillChanged ? ["skill" as const] : [])];
   return {
     ...result,
-    changedSince: [...(testChanged ? ["test" as const] : []), ...(skillChanged ? ["skill" as const] : [])],
+    ...(changedSince.length > 0 ? { changedSince } : {}),
+    ...(tested.treeSha256 && !files ? { skillUnchecked: true } : {}),
   };
 }
 
