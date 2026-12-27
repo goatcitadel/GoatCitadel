@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import os from "node:os";
 import test from "node:test";
-import type { EngineeringLearningRecord, ReviewFindingRecord } from "@goatcitadel/contracts";
+import type { EngineeringLearningRecord, ReviewFindingRecord, ReviewRunRecord } from "@goatcitadel/contracts";
 import { Storage } from "./index.js";
 
 test("PromptRetuneRepository persists atomic pass and campaign transitions", () => {
@@ -121,6 +121,59 @@ test("StructuredReviewRepository preserves model receipts and finding lifecycle 
     assert.equal(run?.assemblyRunId, "assembly-1");
     assert.equal(run?.findings[0]?.status, "closed");
     assert.deepEqual(run?.findings[0]?.verificationEvidence, ["test:focused-pass"]);
+  } finally {
+    storage.close();
+  }
+});
+
+test("StructuredReviewRepository keeps a review's project and lists reviews per project", () => {
+  const storage = new Storage({ dbPath: ":memory:", transcriptsDir: os.tmpdir(), auditDir: os.tmpdir() });
+  try {
+    const review = (reviewRunId: string, projectId: string | undefined, createdAt: string): ReviewRunRecord => ({
+      reviewRunId,
+      source: "native",
+      status: "completed",
+      rootPath: "projects/shop",
+      reviewedSha: "a".repeat(40),
+      diffHash: "b".repeat(64),
+      changedFiles: ["src/refunds.ts", "logo.png"],
+      reviewerRoster: [],
+      preflight: { participantCount: 1, reviewerLensCount: 0, estimatedReviewCalls: 1 },
+      ...(projectId
+        ? {
+            project: {
+              projectId,
+              workspaceId: "default",
+              name: `Shop {"projectId":"project_b"}`,
+              participants: [{ participantId: "one", providerId: "openai", model: "gpt-5.6" }],
+              omittedFiles: [{ path: "logo.png", reason: "binary" as const }],
+              deletedFiles: [],
+            },
+          }
+        : {}),
+      modelReceipts: [],
+      findings: [],
+      createdAt,
+    });
+    const records = [
+      review("review-old", "project_a", "2026-12-20T00:00:00.000Z"),
+      review("review-other", "projectXa", "2026-12-21T00:00:00.000Z"),
+      review("review-own-source", undefined, "2026-12-22T00:00:00.000Z"),
+      review("review-new", "project_a", "2026-12-23T00:00:00.000Z"),
+    ];
+    for (const record of records) storage.structuredReviews.createRun(record);
+
+    const saved = storage.structuredReviews.getRun("review-new");
+    assert.deepEqual(saved?.project, records[3]!.project);
+    assert.deepEqual(saved?.preflight, records[3]!.preflight);
+    assert.equal(storage.structuredReviews.getRun("review-own-source")?.project, undefined);
+
+    const ids = (projectId: string, limit?: number) =>
+      storage.structuredReviews.listProjectRuns(projectId, limit).map((run) => run.reviewRunId);
+    assert.deepEqual(ids("project_a"), ["review-new", "review-old"]);
+    assert.deepEqual(ids("project_a", 1), ["review-new"]);
+    assert.deepEqual(ids("project_b"), []);
+    assert.deepEqual(ids("project%"), []);
   } finally {
     storage.close();
   }

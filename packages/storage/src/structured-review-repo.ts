@@ -33,6 +33,7 @@ export class StructuredReviewRepository {
   private readonly createRunStmt: DbStatement;
   private readonly getRunStmt: DbStatement;
   private readonly listRunsStmt: DbStatement;
+  private readonly listProjectRunsStmt: DbStatement;
   private readonly updateRunStmt: DbStatement;
   private readonly createFindingStmt: DbStatement;
   private readonly getFindingStmt: DbStatement;
@@ -51,6 +52,9 @@ export class StructuredReviewRepository {
     `);
     this.getRunStmt = db.prepare("SELECT * FROM structured_review_runs WHERE review_run_id = ?");
     this.listRunsStmt = db.prepare("SELECT * FROM structured_review_runs ORDER BY created_at DESC LIMIT @limit");
+    this.listProjectRunsStmt = db.prepare(
+      "SELECT * FROM structured_review_runs WHERE preflight_json LIKE @pattern ESCAPE '\\' ORDER BY created_at DESC LIMIT @limit",
+    );
     this.updateRunStmt = db.prepare(`
       UPDATE structured_review_runs SET
         status = @status,
@@ -91,7 +95,7 @@ export class StructuredReviewRepository {
       diffHash: record.diffHash,
       changedFilesJson: JSON.stringify(record.changedFiles),
       reviewerRosterJson: JSON.stringify(record.reviewerRoster),
-      preflightJson: JSON.stringify(record.preflight ?? {}),
+      preflightJson: JSON.stringify({ ...record.preflight, ...(record.project ? { project: record.project } : {}) }),
       modelReceiptsJson: JSON.stringify(record.modelReceipts),
       createdAt: record.createdAt,
       finishedAt: record.finishedAt ?? null,
@@ -106,7 +110,22 @@ export class StructuredReviewRepository {
   }
 
   public listRuns(limit = 50): ReviewRunRecord[] {
-    return toRows<StructuredReviewRunRow>(this.listRunsStmt.all({ limit: boundedLimit(limit, 200) })).flatMap((row) => {
+    return this.withFindings(this.listRunsStmt.all({ limit: boundedLimit(limit, 200) }));
+  }
+
+  /** Reviews of one project's folder, newest first. The project is part of the run's saved start record. */
+  public listProjectRuns(projectId: string, limit = 50): ReviewRunRecord[] {
+    const savedPair = JSON.stringify({ projectId }).slice(1, -1);
+    return this.withFindings(
+      this.listProjectRunsStmt.all({
+        pattern: `%${savedPair.replace(/[\\%_]/gu, (character) => `\\${character}`)}%`,
+        limit: boundedLimit(limit, 200),
+      }),
+    ).filter((run) => run.project?.projectId === projectId);
+  }
+
+  private withFindings(rows: unknown): ReviewRunRecord[] {
+    return toRows<StructuredReviewRunRow>(rows).flatMap((row) => {
       const mapped = mapRunRow(row);
       return mapped ? [{ ...mapped, findings: this.listFindings(mapped.reviewRunId) }] : [];
     });
@@ -159,7 +178,9 @@ function mapRunRow(value: unknown): Omit<ReviewRunRecord, "findings"> | undefine
   if (!value || typeof value !== "object") return undefined;
   const row = value as StructuredReviewRunRow;
   const modelReceipts = safeJsonParse<ReviewRunRecord["modelReceipts"]>(row.model_receipts_json, []);
-  const preflightCandidate = safeJsonParse<Record<string, unknown>>(row.preflight_json, {});
+  const { project, ...preflightCandidate } = safeJsonParse<
+    Record<string, unknown> & { project?: ReviewRunRecord["project"] }
+  >(row.preflight_json, {});
   const preflight =
     typeof preflightCandidate.participantCount === "number"
       ? (preflightCandidate as NonNullable<ReviewRunRecord["preflight"]>)
@@ -174,6 +195,7 @@ function mapRunRow(value: unknown): Omit<ReviewRunRecord, "findings"> | undefine
     changedFiles: safeJsonParse<string[]>(row.changed_files_json, []),
     reviewerRoster: safeJsonParse<string[]>(row.reviewer_roster_json, []),
     preflight,
+    ...(project ? { project } : {}),
     modelReceipts,
     assemblyRunId: modelReceipts.find((receipt) => receipt.runId)?.runId,
     createdAt: row.created_at,

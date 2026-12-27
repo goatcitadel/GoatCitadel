@@ -17,7 +17,9 @@ import { routeKicker } from "@next/app/route-model";
 import type { NativeRoutePagesProps } from "../types";
 import { formatDateTime, nativeLoad, nativeLoadIssues, truncateText, useAsyncLoad } from "../shared/native-helpers";
 import { LibraryCodeBlock, LibraryLoadWarnings, LibraryMetricGrid } from "../shared/library-primitives";
+import type { ReviewRunRecord } from "@goatcitadel/contracts";
 import { fetchStructuredReviewRun } from "@goatcitadel/mission-control-shared/api/review-readiness";
+import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import {
   describeApiError,
   describeEvidenceReceiptError,
@@ -320,7 +322,11 @@ function SelectedRunDetailPage({ route, activeWorkspaceId, activeWorkspaceName, 
             {data?.structuredReview ? (
               <NativeCard
                 title="Structured review findings"
-                subtitle="Read-only reviewer output tied to the frozen SHA and diff hash. Fixes still require an approved Code Mode run and follow-up review evidence."
+                subtitle={
+                  data.structuredReview.project
+                    ? `From the code review of ${data.structuredReview.project.name}. Open that project in Chat to handle them.`
+                    : "Read-only reviewer output tied to the frozen SHA and diff hash. Fixes still require an approved Code Mode run and follow-up review evidence."
+                }
                 stats={[
                   { label: "Status", value: data.structuredReview.status },
                   { label: "Findings", value: String(data.structuredReview.findings.length) },
@@ -328,7 +334,7 @@ function SelectedRunDetailPage({ route, activeWorkspaceId, activeWorkspaceName, 
                   {
                     label: "Preflight",
                     value: data.structuredReview.preflight
-                      ? `${data.structuredReview.preflight.estimatedReviewCalls} calls / $${data.structuredReview.preflight.costBudgetUsd.toFixed(2)} cap`
+                      ? describePreflight(data.structuredReview.preflight)
                       : "External import",
                   },
                 ]}
@@ -343,7 +349,7 @@ function SelectedRunDetailPage({ route, activeWorkspaceId, activeWorkspaceName, 
                       finding.suggestedFix ? `Suggested fix: ${finding.suggestedFix}` : undefined,
                       finding.verificationEvidence?.length
                         ? `Verification: ${finding.verificationEvidence.join(", ")}`
-                        : finding.requiresVerification
+                        : finding.requiresVerification && !data.structuredReview?.project
                           ? "Verification evidence required before closure."
                           : undefined,
                       finding.followUpReviewRunId ? `Follow-up review: ${finding.followUpReviewRunId}` : undefined,
@@ -677,6 +683,12 @@ function SelectedRunDetailPage({ route, activeWorkspaceId, activeWorkspaceName, 
       </DetailInspector>
     </NativePageFrame>
   );
+}
+
+function describePreflight(preflight: NonNullable<ReviewRunRecord["preflight"]>): string {
+  const { estimatedReviewCalls, costBudgetUsd } = preflight;
+  const limit = costBudgetUsd === undefined ? "no limit" : `$${costBudgetUsd.toFixed(2)} cap`;
+  return `${plural(estimatedReviewCalls, "call")} / ${limit}`;
 }
 
 function RunSummary({ detail }: { detail: RunDetailModel }) {

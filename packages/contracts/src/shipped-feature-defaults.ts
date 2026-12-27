@@ -267,8 +267,9 @@ export const SHIPPED_FEATURE_CONTROLS = {
   },
   structuredReviewV2Enabled: {
     legacyDefaultCouldBeOff: true,
-    label: "Structured reviews",
-    description: "Makes structured review steps available in supported workflows.",
+    label: "Code reviews",
+    description:
+      "Lets you have models review the uncommitted changes in a project's folder. You start a review from the project's page in Chat.",
     usedIn: "Chat",
     slug: "structured-review",
     switchable: true,

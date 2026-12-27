@@ -26,13 +26,29 @@ import { EmptyState } from "../../ui/EmptyState";
 import { WindowedRecordList } from "../../ui/WindowedRecordList";
 import { ProjectEditor } from "./ProjectEditor";
 import { ProjectDetail } from "./ProjectDetail";
+import { ProjectReviewPage } from "./project-review/ProjectReviewPage";
 
 export function ChatProjects() {
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
   const access = useProjectAccess(JSON.stringify([activeCitadelId, activeWorkspaceId]));
-  return (
-    <ProjectsWorkspace key={access.identity} workspaceId={activeWorkspaceId ?? "default"} citadelId={activeCitadelId} />
-  );
+  const [, projectId, page, reviewRunId] = useCockpitRoute().rest.map(decodeSegment);
+  const workspaceId = activeWorkspaceId ?? "default";
+  if (projectId && page === "reviews" && reviewRunId)
+    return (
+      <ProjectReviewPage
+        key={JSON.stringify([access.identity, projectId, reviewRunId])}
+        project={{ projectId, workspaceId, citadelId: activeCitadelId }}
+        reviewRunId={reviewRunId}
+      />
+    );
+  return <ProjectsWorkspace key={access.identity} workspaceId={workspaceId} citadelId={activeCitadelId} />;
+}
+function decodeSegment(segment: string): string {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
 }
 function ProjectsWorkspace({ workspaceId, citadelId }: { workspaceId: string; citadelId?: string }) {
   const route = useCockpitRoute(),
@@ -51,12 +67,7 @@ function ProjectsWorkspace({ workspaceId, citadelId }: { workspaceId: string; ci
     queryFn: ({ signal }) => fetchChatProjects("all", 300, workspaceId, citadelId, { signal }),
     staleTime: 30_000,
   });
-  let projectId: string | undefined;
-  try {
-    projectId = route.rest[1] ? decodeURIComponent(route.rest[1]) : undefined;
-  } catch {
-    projectId = route.rest[1];
-  }
+  const projectId = route.rest[1] ? decodeSegment(route.rest[1]) : undefined;
   useEffect(() => {
     setCreating(false);
   }, [projectId]);

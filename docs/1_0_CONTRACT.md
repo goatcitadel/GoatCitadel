@@ -178,7 +178,7 @@ That means:
 
 ## Release Gates
 
-The compound-engineering capabilities documented in [docs/COMPOUND_ENGINEERING.md](./COMPOUND_ENGINEERING.md) are additive experiments. Their switches (`promptRetuneCampaignV1Enabled`, `structuredReviewV2Enabled`, `delegationScopeExpansionV1Enabled`, `engineeringLearningsV1Enabled`) are on by default, and an operator can turn each off. Their presence does not expand the `1.0` claim until their focused proof lanes, storage parity and packaged UI evidence are recorded.
+The compound-engineering capabilities documented in [docs/COMPOUND_ENGINEERING.md](./COMPOUND_ENGINEERING.md) are additive experiments. Their switches (`promptRetuneCampaignV1Enabled`, `structuredReviewV2Enabled`, `delegationScopeExpansionV1Enabled`, `engineeringLearningsV1Enabled`) are on by default, and an operator can turn each off. Their presence does not expand the `1.0` claim until their focused proof lanes, storage parity and packaged UI evidence are recorded. With `structuredReviewV2Enabled` on, a project's page in Chat offers a code review of the uncommitted changes in the project's folder by models that have no tools. Do not claim that a review finds every problem, that text in the reviewed files can't influence it, or that GoatCitadel verified a fix.
 
 GoatCitadel may not claim `1.0` until all of these are true:
 

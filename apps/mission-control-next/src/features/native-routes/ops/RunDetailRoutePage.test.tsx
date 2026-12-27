@@ -126,6 +126,59 @@ describe("RunDetailRoutePage", () => {
     expect(text).toContain("P1 · Approval bypass");
     expect(text).toContain("2 calls / $10.00 cap");
   });
+
+  it("shows a project's code review without a limit or fixes it doesn't have", async () => {
+    runTraceHarness.fetchObserveRunTrace.mockRejectedValueOnce(new Error("not an observe run"));
+    runTraceHarness.fetchStructuredReviewRun.mockResolvedValueOnce({
+      reviewRunId: "review-2",
+      source: "native",
+      status: "completed",
+      rootPath: "shop",
+      reviewedSha: "abcdef1234567890",
+      diffHash: "diff-hash",
+      changedFiles: ["src/refunds.ts"],
+      reviewerRoster: [],
+      preflight: { participantCount: 1, reviewerLensCount: 0, estimatedReviewCalls: 1 },
+      project: {
+        projectId: "project-1",
+        workspaceId: "default",
+        name: "Shop website",
+        participants: [],
+        omittedFiles: [],
+        deletedFiles: [],
+      },
+      modelReceipts: [],
+      findings: [
+        {
+          findingId: "finding-2",
+          reviewRunId: "review-2",
+          source: "assembly",
+          component: "code",
+          title: "Refund paid twice",
+          files: ["src/refunds.ts"],
+          severity: "p1",
+          whyItMatters: "A customer gets the money twice.",
+          confidence: 75,
+          evidence: [],
+          preExisting: false,
+          fixClass: "manual",
+          requiresVerification: true,
+          testingGaps: [],
+          residualRisks: [],
+          status: "open",
+          createdAt: "2026-12-24T00:00:00.000Z",
+          updatedAt: "2026-12-24T00:00:00.000Z",
+        },
+      ],
+      createdAt: "2026-12-24T00:00:00.000Z",
+    });
+    const text = await renderText("review-2");
+    expect(text).toContain("1 call / no limit");
+    expect(text).toContain("code review of Shop website");
+    expect(text).not.toContain("Code Mode");
+    expect(text).toContain("Refund paid twice");
+    expect(text).not.toContain("required before closure");
+  });
   it("handles traces with no memory or context evidence", async () => {
     runTraceHarness.fetchObserveRunTrace.mockResolvedValueOnce({
       runId: "run-no-memory",

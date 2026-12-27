@@ -909,6 +909,8 @@ import { resolveProbeCitadelId, withBasePromptPolicyScope } from "./base-prompt-
 import { TaskLifecycleService } from "./task-lifecycle-service.js";
 import type { BrowserSessionRuntimeService } from "./browser-session-runtime-service.js";
 import { ReviewReadinessService } from "./review-readiness-service.js";
+import { ProjectCodeReviewService } from "./project-code-review-service.js";
+import { resolveProjectRootForToolContext } from "./tool-path-resolution.js";
 import { ChatContextUsageService } from "./chat-context-usage-service.js";
 import { ChatSessionStatusService } from "./chat-session-status-service.js";
 import { loadCanonicalInboundChatResponse } from "./canonical-inbound-chat-response.js";
@@ -1216,6 +1218,7 @@ export class GatewayService {
   public readonly browserErrandService: BrowserErrandService;
   public readonly desktopErrandService: DesktopErrandService;
   public readonly reviewReadinessService: ReviewReadinessService;
+  public readonly projectCodeReviewService: ProjectCodeReviewService;
   public readonly chatSessionStatusService: ChatSessionStatusService;
   public readonly chatTimerService: ChatTimerService;
   private readonly chatGoalRuns = new ChatGoalRunRuntime(
@@ -1904,6 +1907,23 @@ export class GatewayService {
       runBackgroundWork: (label, work) => this.tryRunWithSharedHostWork("agent", label, work),
       publishRealtime: async (eventType, source, payload) => {
         await this.publishRealtime(eventType, source, payload);
+      },
+    });
+    this.projectCodeReviewService = new ProjectCodeReviewService({
+      storage: this.storage,
+      llm: this.llmService,
+      tasks: this.taskLifecycleService,
+      createChatCompletion: bindAssemblyChatCompletion(this),
+      createAssemblyRun: async (input, work) => await this.assemblyService.createRun(input, work),
+      normalizeWorkspaceId: (workspaceId) => this.normalizeWorkspaceId(workspaceId),
+      requireFeatureEnabled: async (flag) => await this.requireFeatureEnabled(flag),
+      projectFolder: (projectWorkspacePath) => {
+        const { rootDir, assistant, toolPolicy } = this.config;
+        const workspaceRoot = path.resolve(rootDir, assistant.workspaceDir);
+        return {
+          folder: resolveProjectRootForToolContext({ workspaceRoot, repoRoot: rootDir, projectWorkspacePath }),
+          allowedRoots: [...toolPolicy.sandbox.writeJailRoots, ...toolPolicy.sandbox.readOnlyRoots],
+        };
       },
     });
     this.memoryCorpusSemanticService = new MemoryCorpusSemanticService({
@@ -12245,6 +12265,7 @@ export class GatewayService {
       await Promise.allSettled(tasks);
     }
     await this.discordRuntimeService.close();
+    await this.projectCodeReviewService.close();
     await this.assemblyService.close();
     await this.npuSidecar.close();
     await Promise.all([this.llamaCppRuntime.close(), this.memoryEmbeddings.close()]);

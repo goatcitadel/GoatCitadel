@@ -13,6 +13,7 @@ import { __resetFormDirtyRegistryForTests } from "../../../features/native-route
 import { __resetSessionViewStateForTests } from "../../../hooks/use-session-view-state";
 import { notifyGatewayAccessChanged } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { prepareReadyDialogFixture } from "../../../test/ready-dialog-fixture";
+import { projectReview, reviewFinding } from "./project-review/review.test-support";
 
 prepareReadyDialogFixture();
 
@@ -24,6 +25,9 @@ const api = vi.hoisted(() => ({
   restore: vi.fn(),
   sessions: vi.fn(),
   createSession: vi.fn(),
+  changes: vi.fn(),
+  reviews: vi.fn(),
+  review: vi.fn(),
 }));
 const scope = vi.hoisted(() => ({ activeWorkspaceId: "workspace-a", activeCitadelId: "citadel-a" }));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({ useUiPreferences: () => scope }));
@@ -38,7 +42,17 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", async (original) => ({
   fetchAutonomousActivationGrants: vi.fn().mockResolvedValue({ items: [] }),
   fetchChatSessions: api.sessions,
   createChatSession: api.createSession,
+  fetchSettings: vi.fn().mockResolvedValue({ features: { structuredReviewV2Enabled: true } }),
 }));
+vi.mock("@goatcitadel/mission-control-shared/api/project-code-reviews", () => ({
+  fetchProjectChanges: api.changes,
+  fetchProjectReviews: api.reviews,
+  fetchProjectReview: api.review,
+}));
+vi.mock("@goatcitadel/mission-control-shared/api/platform", async (original) => {
+  const { platformApi } = await import("./project-review/review.test-support");
+  return { ...(await original<object>()), ...platformApi };
+});
 vi.mock("./ProjectRecents", () => ({ ProjectRecents: () => <p>Recent project history</p> }));
 const workspaceNames = vi.hoisted(() => ({
   byId: { "workspace-a": "Alpha workspace" } as Record<string, string | undefined>,
@@ -114,6 +128,8 @@ beforeEach(() => {
   records = [project()];
   api.list.mockImplementation(async () => ({ items: records }));
   api.sessions.mockResolvedValue({ items: [] });
+  api.changes.mockResolvedValue({ projectId: "project-a", state: "unchanged", changedFiles: 0 });
+  api.reviews.mockResolvedValue({ items: [] });
   api.create.mockImplementation(async (value) => {
     const result = project({ ...value, projectId: "created", revision: 1 });
     records = [...records, result];
@@ -476,4 +492,82 @@ it("names the workspace in the project editor", async () => {
   await render();
   await click("Edit project");
   expect(document.body.textContent).toContain("In Alpha workspace. Project context");
+});
+
+it("offers a code review of the project's folder, and opens the editor with the keyboard in it when there is none", async () => {
+  api.changes.mockResolvedValue({ projectId: "project-a", state: "missing", changedFiles: 0 });
+  window.history.replaceState(null, "", "/chat/projects/project-a");
+  await render();
+  const review = [...host.querySelectorAll("section")].find(
+    (section) => section.querySelector("h2")?.textContent === "Code review",
+  )!;
+  await vi.waitFor(() => expect(review.textContent).toContain("can't find this project's folder"));
+  expect(api.changes).toHaveBeenCalledWith(
+    { projectId: "project-a", workspaceId: "workspace-a", citadelId: "citadel-a" },
+    expect.anything(),
+  );
+
+  await act(async () => review.querySelector("button")!.click());
+
+  expect(document.activeElement?.closest("section")?.getAttribute("aria-label")).toBe("Edit project");
+});
+
+it("looks for changes in the new folder as soon as it is saved", async () => {
+  api.changes.mockResolvedValueOnce({ projectId: "project-a", state: "missing", changedFiles: 0 });
+  window.history.replaceState(null, "", "/chat/projects/project-a");
+  await render();
+  await vi.waitFor(() => expect(host.textContent).toContain("can't find this project's folder"));
+  await click("Edit project");
+  await input("Workspace path", "projects/website");
+  await click("Save project");
+
+  await vi.waitFor(() => expect(host.textContent).toContain("Nothing changed since the last commit."));
+  expect(host.textContent).not.toContain("can't find this project's folder");
+});
+
+it("moves the keyboard to the page of the code review that a link opens", async () => {
+  const later = projectReview({ reviewRunId: "review-2", createdAt: "2026-12-26T18:00:00.000Z" });
+  const finding = reviewFinding({ status: "fix_requested", fixRequestedAt: "2026-12-26T17:00:00.000Z" });
+  const earlier = projectReview({ findings: [finding], changedFiles: ["src/refunds.ts"] });
+  api.reviews.mockResolvedValue({ items: [later, earlier] });
+  api.review.mockImplementation(async (_project, id) => (id === "review-2" ? later : earlier));
+  const follow = async (words: string) => {
+    const link = await vi.waitFor(() => {
+      const found = [...host.querySelectorAll("a")].find((item) => item.textContent?.startsWith(words));
+      expect(found, words).toBeDefined();
+      return found!;
+    });
+    link.focus();
+    await act(async () => link.click());
+    await vi.waitFor(() => expect(link.isConnected).toBe(false));
+  };
+  const titleHasKeyboard = () =>
+    vi.waitFor(() => {
+      expect(document.activeElement?.tagName).toBe("H1");
+      expect(document.activeElement?.textContent).toBe("Code review of Shop website");
+    });
+  window.history.replaceState(null, "", "/chat/projects/project-a");
+  await render();
+  await follow("1 file");
+  expect(window.location.pathname).toBe("/chat/projects/project-a/reviews/review-1");
+  await titleHasKeyboard();
+
+  await follow("Open the later review");
+  expect(window.location.pathname).toBe("/chat/projects/project-a/reviews/review-2");
+  await titleHasKeyboard();
+});
+
+it("opens a code review at its own address, in the workspace that is open", async () => {
+  api.review.mockRejectedValue(new Error("Not one of this project's reviews."));
+  window.history.replaceState(null, "", "/chat/projects/project%20a/reviews/review%201");
+  await render();
+
+  expect(host.querySelector("h1")?.textContent).toBe("Code review");
+  expect(host.textContent).toContain("Not one of this project's reviews.");
+  expect(api.review).toHaveBeenCalledWith(
+    { projectId: "project a", workspaceId: "workspace-a", citadelId: "citadel-a" },
+    "review 1",
+    expect.anything(),
+  );
+  expect(api.list).not.toHaveBeenCalled();
 });

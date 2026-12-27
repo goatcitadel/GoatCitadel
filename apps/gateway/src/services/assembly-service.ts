@@ -16,6 +16,7 @@ import type {
   AssemblyRound,
   AssemblyRunDetailResponse,
   AssemblyRunRecord,
+  AssemblySettings,
   AssemblyStopCheck,
   AssemblyUsageSummary,
   ChatCompletionRequest,
@@ -85,6 +86,9 @@ interface AssemblyServiceOptions {
   publishRealtime: (eventType: string, source: string, payload: Record<string, unknown>) => Promise<unknown>;
   runBackgroundWork?: <T>(label: string, work: (signal: AbortSignal) => Promise<T>) => Promise<T | undefined>;
 }
+
+/** The caller's own steps for a run, in place of the debate. Resolves to how they ended; an error fails the run. */
+export type AssemblyRunWork = (run: AssemblyRunRecord, signal?: AbortSignal) => Promise<"completed" | "stopped">;
 
 export interface ModelCouncilProviderCandidate {
   providerId: string;
@@ -756,7 +760,7 @@ export class AssemblyOrchestrator {
       constraints: dedupeStrings([
         `Mode: ${input.settings.mode}`,
         `Participants: ${input.settings.participantModels.length}`,
-        `Budget: $${input.settings.costBudgetUsd.toFixed(2)} / ${input.settings.tokenBudget} tokens`,
+        `Budget: ${describeBudget(input.settings)}`,
         ...summarizeContextRefs(contextRefs),
       ]),
       evaluationCriteria: defaultEvaluationCriteria(input.settings.domainPreset),
@@ -854,10 +858,11 @@ export class AssemblyOrchestrator {
       ...state.proposals.map((proposal) => proposal.usage),
       ...state.peerReviews.map((_review) => ({ latencyMs: undefined, costUsd: undefined })),
     ]);
-    if ((usage.costUsd ?? 0) >= run.settings.costBudgetUsd) {
+    const { costBudgetUsd, tokenBudget } = run.settings;
+    if (costBudgetUsd !== undefined && (usage.costUsd ?? 0) >= costBudgetUsd) {
       return { shouldStop: true, reason: "budget_exceeded", details: "Cost budget exhausted." };
     }
-    if ((usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) >= run.settings.tokenBudget) {
+    if (tokenBudget !== undefined && (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) >= tokenBudget) {
       return { shouldStop: true, reason: "budget_exceeded", details: "Token budget exhausted." };
     }
     if (current.compositeScore >= run.settings.convergenceThreshold && current.minorityFlags.length === 0) {
@@ -1321,31 +1326,34 @@ export class AssemblyService {
     );
   }
 
-  public async createRun(input: CreateAssemblyRunInput): Promise<AssemblyRunRecord> {
+  public async createRun(input: CreateAssemblyRunInput, work?: AssemblyRunWork): Promise<AssemblyRunRecord> {
     const run = await this.orchestrator.startRun(input);
+    const execute = (signal?: AbortSignal) =>
+      work ? this.executeWork(run, work, signal) : this.executeRun(run.runId, signal);
+    const { runBackgroundWork, storage, publishRealtime } = this.options;
     let workSignal: AbortSignal | undefined;
     const task = (
-      this.options.runBackgroundWork
-        ? this.options.runBackgroundWork(`assembly-run:${run.runId}`, async (signal) => {
+      runBackgroundWork
+        ? runBackgroundWork(`assembly-run:${run.runId}`, async (signal) => {
             workSignal = signal;
-            return await this.executeRun(run.runId, signal);
+            return await execute(signal);
           })
-        : this.executeRun(run.runId)
+        : execute()
     ).catch(async (error) => {
       if (workSignal?.aborted) {
-        await this.options.publishRealtime("assembly_run_parked", "assembly", {
+        await publishRealtime("assembly_run_parked", "assembly", {
           runId: run.runId,
           reason: "shared_host_drain",
         });
         return;
       }
-      await this.options.storage.assembly.updateRun(run.runId, {
+      await storage.assembly.updateRun(run.runId, {
         status: "failed",
         error: (error as Error).message,
         finishedAt: new Date().toISOString(),
         updatedAt: new Date().toISOString(),
       });
-      await this.options.publishRealtime("assembly_run_failed", "assembly", {
+      await publishRealtime("assembly_run_failed", "assembly", {
         runId: run.runId,
         error: (error as Error).message,
       });
@@ -1407,6 +1415,22 @@ export class AssemblyService {
     }
     await Promise.allSettled([...this.backgroundTasks]);
     this.backgroundTasks.clear();
+  }
+
+  private async executeWork(run: AssemblyRunRecord, work: AssemblyRunWork, signal?: AbortSignal): Promise<void> {
+    throwIfAssemblyRunAborted(signal, run.runId);
+    const { storage, publishRealtime } = this.options;
+    const startedAt = new Date().toISOString();
+    await storage.assembly.updateRun(run.runId, { status: "running", startedAt, updatedAt: startedAt });
+    const status = await work(run, signal);
+    const finishedAt = new Date().toISOString();
+    await storage.assembly.updateRun(run.runId, {
+      status,
+      ...(status === "completed" ? { currentStage: status } : {}),
+      finishedAt,
+      updatedAt: finishedAt,
+    });
+    await publishRealtime(`assembly_run_${status}`, "assembly", { runId: run.runId });
   }
 
   private async executeRun(runId: string, signal?: AbortSignal): Promise<void> {
@@ -1474,6 +1498,14 @@ export class AssemblyService {
     throwIfAssemblyRunAborted(signal, runId);
     await this.orchestrator.finalize(await this.options.storage.assembly.getRun(runId), state);
   }
+}
+
+function describeBudget({ costBudgetUsd, tokenBudget }: AssemblySettings): string {
+  const limits = [
+    ...(costBudgetUsd === undefined ? [] : [`$${costBudgetUsd.toFixed(2)}`]),
+    ...(tokenBudget === undefined ? [] : [`${tokenBudget} tokens`]),
+  ];
+  return limits.join(" / ") || "no limit";
 }
 
 function throwIfAssemblyRunAborted(signal: AbortSignal | undefined, runId: string): void {

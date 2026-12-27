@@ -5215,6 +5215,12 @@ function shouldUseMaxCompletionTokens(providerId: string, model: string): boolea
   return /^gpt-5(?:$|[.-])/.test(normalized);
 }
 
+/**
+ * Every request carries its own time limit. Undici's default of five minutes, for the header and for any silence after
+ * it, would cut a longer one short.
+ */
+const NO_TRANSPORT_TIMEOUTS = { headersTimeout: 0, bodyTimeout: 0 };
+
 function createRequestDispatcher(
   targetUrl: URL,
   tls: LlmProviderRequestConfig["tls"],
@@ -5231,6 +5237,7 @@ function createRequestDispatcher(
       headers: proxyHeaders,
       proxyTls: buildRequestTlsOptions(proxy.tls, tlsPathPolicy),
       requestTls: tlsOptions,
+      ...NO_TRANSPORT_TIMEOUTS,
     });
   }
   // Non-proxy path: always attach the guarded lookup (merged with any TLS
@@ -5245,6 +5252,7 @@ function createRequestDispatcher(
   }
   return new Agent({
     connect,
+    ...NO_TRANSPORT_TIMEOUTS,
   });
 }
 

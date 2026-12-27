@@ -1031,6 +1031,30 @@ Expected:
 
 Result:
 
+### PROJ-03 Code Review Of A Project
+
+Steps:
+
+1. Open the page of a project whose folder is a Git repository with uncommitted changes, among them a new text file, an image and a `.env` file.
+2. Under **Code review**, add a second model and choose **Review changes**. Leave the page while the review runs, and come back.
+3. When it has finished, use **Fix it**, **Make a task** and **Not a problem** on one finding each. Undo the last one.
+4. Change a file that the fix was asked for, choose **Review again**, and close the first review's finding when the new review has finished. Ask for another fix, commit it, and close that finding without a later review.
+5. Start a review and stop it. Start another and restart GoatCitadel while it runs.
+6. Open the page of a new project whose folder doesn't exist yet, one whose folder was moved away, one that isn't a Git repository, one without a commit and one without changes. Create the missing folder and choose **Check again**.
+7. Start a review, turn **Code reviews** off in Settings › Advanced › Features while it runs, and open the project again.
+
+Expected:
+
+- The number of changed files matches what `git status --untracked-files=all --no-renames .` lists in the project's folder.
+- The review's page names the models that read the changes, and names the image and the `.env` file as not read.
+- **Fix it** opens a new conversation in the project with the request in the message box, and nothing is sent. **Make a task** links a task in the same workspace.
+- A stopped or interrupted review says so, no longer says that it runs, and offers another try.
+- A closed finding links the later review, or says that no review confirmed the fix. Nothing says that GoatCitadel verified it.
+- Each project in step 6, and step 7, says in plain words what is missing and what to do about it.
+- The review of step 7 ends within half a minute. Turned on again, the page shows it as stopped.
+
+Result:
+
 ## Library: Agents, Skills, Capabilities
 
 ### LIB-AG-01 Agents Catalog And Profiles

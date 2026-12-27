@@ -21,7 +21,10 @@ interface ReviewScope extends WorkbenchPathScope {
   relativePath(repoPath: string): string;
 }
 
-type GitScope = Pick<ReviewScope, "worktreePath" | "repoScopePath" | "env" | "relativePath">;
+interface GitScope extends Pick<ReviewScope, "worktreePath" | "repoScopePath" | "env" | "relativePath"> {
+  /** "dirty" keeps Git from starting itself inside each submodule, where that repository's own settings apply. */
+  ignoreSubmodules?: "dirty";
+}
 
 interface ChangedFile {
   repoPath: string;
@@ -29,6 +32,7 @@ interface ChangedFile {
   untracked: boolean;
   deleted: boolean;
   staged: boolean;
+  unmerged: boolean;
   unsupported: boolean;
   fileRevision?: string;
 }
@@ -85,7 +89,7 @@ export async function readWorkbenchStatus(scope: GitScope) {
     "--no-ahead-behind",
     "--no-renames",
     "--untracked-files=all",
-    "--ignore-submodules=none",
+    `--ignore-submodules=${scope.ignoreSubmodules ?? "none"}`,
   ]);
   if (!isUtf8(rawStatus))
     throw new ValidationError({ message: "A changed path can't be read as UTF-8. Review it in Git." });
@@ -116,6 +120,7 @@ export async function readWorkbenchStatus(scope: GitScope) {
       untracked,
       staged: !untracked && xy[0] !== ".",
       deleted: !untracked && xy.includes("D"),
+      unmerged,
       // Even a deleted link has no ordinary file to inspect on disk. Check the Git modes as well.
       unsupported:
         !untracked &&

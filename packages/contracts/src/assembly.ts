@@ -222,9 +222,10 @@ export interface AssemblySettings {
   maxInterModelExchanges: number;
   convergenceThreshold: number;
   stagnationWindow: number;
-  timeBudgetMs: number;
-  tokenBudget: number;
-  costBudgetUsd: number;
+  /** An absent budget means no limit of that kind. */
+  timeBudgetMs?: number;
+  tokenBudget?: number;
+  costBudgetUsd?: number;
   domainPreset: AssemblyDomainPreset;
   synthesisStyle: "concise" | "balanced" | "detailed";
   exportTargets: AssemblyExportTarget[];

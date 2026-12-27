@@ -1,5 +1,6 @@
 import { ProjectHome } from "./ProjectHome";
 import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { ChatProjectRecord } from "@goatcitadel/contracts";
 import {
@@ -17,10 +18,12 @@ import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Dialog } from "../../ui/Dialog";
+import { restoreFocus } from "../../ui/focus-return";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { hasSessionDraft, useSessionDraftVersion } from "../../../features/native-routes/library/session-drafts";
 import { ProjectEditor, projectDraftKey } from "./ProjectEditor";
 import { ProjectFanout } from "./ProjectFanout";
+import { ProjectReviewSection } from "./project-review/ProjectReviewSection";
 
 export function ProjectDetail({
   project,
@@ -50,6 +53,7 @@ export function ProjectDetail({
     !editing && hasSessionDraft(projectDraftKey({ citadelId, workspaceId, projectId: project.projectId }));
   const [review, setReview] = useState<{ token: object; action: "archive" | "restore" } | null>(null);
   const pending = useRef(false);
+  const editor = useRef<HTMLDivElement>(null);
   useEffect(() => {
     pending.current = false;
     setBusy(false);
@@ -176,16 +180,27 @@ export function ProjectDetail({
         </TechnicalDetails>
       </section>
       {editing ? (
-        <ProjectEditor
-          project={project}
-          workspaceId={workspaceId}
-          citadelId={citadelId}
-          available={available}
-          refresh={refresh}
-          onSaved={() => setEditing(false)}
-          onClose={() => setEditing(false)}
-        />
+        <div ref={editor}>
+          <ProjectEditor
+            project={project}
+            workspaceId={workspaceId}
+            citadelId={citadelId}
+            available={available}
+            refresh={refresh}
+            onSaved={() => setEditing(false)}
+            onClose={() => setEditing(false)}
+          />
+        </div>
       ) : null}
+      <ProjectReviewSection
+        project={{ projectId: project.projectId, workspaceId, citadelId }}
+        folder={project.workspacePath}
+        archived={project.lifecycleStatus === "archived"}
+        onEditProject={() => {
+          flushSync(() => setEditing(true));
+          restoreFocus(null, editor.current);
+        }}
+      />
       <section aria-label="Project conversations" className="grid gap-3 border-t border-line-subtle pt-4">
         <h2 className="text-lg font-semibold">Conversations</h2>
         {sessions.isFetching ? <p role="status">Reading conversations…</p> : null}
