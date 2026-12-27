@@ -1,10 +1,16 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { createRequire } from "node:module";
+import { setTimeout as wait } from "node:timers/promises";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { startFakeOpenAiCompatibleServer, type FakeOpenAiServer } from "../test/fake-openai-server.js";
 import { createOpenAiCompatibleLlmService } from "../test/llm-fixtures.js";
+
+/** The clock Undici times requests with. */
+const undiciClock = createRequire(import.meta.url)("undici/lib/util/timers.js") as { tick(delayMs?: number): void };
 
 let server: FakeOpenAiServer | undefined;
 
 afterEach(async () => {
+  vi.useRealTimers();
   await server?.close();
   server = undefined;
 });
@@ -31,6 +37,69 @@ describe("LlmService real provider transport", () => {
       { index: 0, message: { role: "assistant", content: "fake response" }, finish_reason: "stop" },
     ]);
     expect(server.requests.map((request) => request.path)).toEqual(["/v1/chat/completions"]);
+  });
+
+  it("waits as long as the call allows for an answer that starts late", async () => {
+    let sendAnswer!: () => void;
+    const held = new Promise<void>((resolve) => {
+      sendAnswer = resolve;
+    });
+    const choices = [{ index: 0, message: { role: "assistant", content: "late" }, finish_reason: "stop" }];
+    server = await startFakeOpenAiCompatibleServer(async () => {
+      await held;
+      return { body: { id: "late", choices } };
+    });
+    const service = createOpenAiCompatibleLlmService(server.baseUrl);
+
+    const response = service
+      .chatCompletions({ messages: [{ role: "user", content: "hello" }], timeoutMs: 30 * 60_000 })
+      .finally(sendAnswer);
+    void response.catch(() => undefined);
+    await vi.waitFor(() => expect(server?.requests).toHaveLength(1));
+    // Undici starts a new timer on its first tick and lets it run out on a later one.
+    undiciClock.tick();
+    undiciClock.tick(10 * 60_000);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    sendAnswer();
+
+    expect((await response).choices).toEqual(choices);
+  });
+
+  it("waits as long as the call allows for an answer that was opened at once", async () => {
+    const held = Promise.withResolvers<void>();
+    const choices = [{ index: 0, message: { role: "assistant", content: "late" }, finish_reason: "stop" }];
+    server = await startFakeOpenAiCompatibleServer(() => ({
+      body: { id: "late", choices },
+      bodyHeldUntil: held.promise,
+    }));
+    const service = createOpenAiCompatibleLlmService(server.baseUrl);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+
+    const response = service
+      .chatCompletions({ messages: [{ role: "user", content: "hello" }], timeoutMs: 30 * 60_000 })
+      .finally(held.resolve);
+    void response.catch(() => undefined);
+    await vi.waitFor(() => expect(server?.requests).toHaveLength(1));
+    await wait(50);
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    undiciClock.tick();
+    undiciClock.tick(10 * 60_000);
+    await wait(50);
+    held.resolve();
+
+    expect((await response).choices).toEqual(choices);
+  });
+
+  it("ends an answer that was opened but not finished when the call's own time is up", async () => {
+    const held = Promise.withResolvers<void>();
+    server = await startFakeOpenAiCompatibleServer(() => ({ body: {}, bodyHeldUntil: held.promise }));
+    const service = createOpenAiCompatibleLlmService(server.baseUrl);
+
+    const response = service
+      .chatCompletions({ messages: [{ role: "user", content: "hello" }], timeoutMs: 200 })
+      .finally(held.resolve);
+
+    await expect(response).rejects.toThrow(/due to timeout/iu);
   });
 
   it("consumes streamed completion frames through the guarded dispatcher", async () => {

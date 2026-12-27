@@ -29,6 +29,7 @@ interface ChangedFile {
   untracked: boolean;
   deleted: boolean;
   staged: boolean;
+  unmerged: boolean;
   unsupported: boolean;
   fileRevision?: string;
 }
@@ -106,6 +107,7 @@ export async function readWorkbenchStatus(scope: GitScope) {
       untracked,
       staged: !untracked && xy[0] !== ".",
       deleted: !untracked && xy.includes("D"),
+      unmerged,
       // Even a deleted link has no ordinary file to inspect on disk. Check the Git modes as well.
       unsupported:
         !untracked &&

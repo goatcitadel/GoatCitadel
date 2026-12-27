@@ -806,7 +806,7 @@ import { ContinuationGateService } from "./continuation-gate-service.js";
 import { EvidenceEnvelopeService } from "./evidence-envelope-service.js";
 import { RuntimeDecisionRecorder } from "./runtime-decision-recorder.js";
 import { MemoryWriteGateService } from "./memory-write-gate-service.js";
-import { OperatorProfileService } from "./operator-profile-service.js";
+import { OperatorProfileService, type FrozenOperatorProfile } from "./operator-profile-service.js";
 import { WorkPassportService } from "./work-passport-service.js";
 import { AutonomyControlService } from "./autonomy-control-service.js";
 import {
@@ -909,11 +909,14 @@ import { resolveProbeCitadelId, withBasePromptPolicyScope } from "./base-prompt-
 import { TaskLifecycleService } from "./task-lifecycle-service.js";
 import type { BrowserSessionRuntimeService } from "./browser-session-runtime-service.js";
 import { ReviewReadinessService } from "./review-readiness-service.js";
+import { ProjectCodeReviewService } from "./project-code-review-service.js";
+import { resolveProjectRootForToolContext } from "./tool-path-resolution.js";
 import { ChatContextUsageService } from "./chat-context-usage-service.js";
 import { ChatSessionStatusService } from "./chat-session-status-service.js";
 import { loadCanonicalInboundChatResponse } from "./canonical-inbound-chat-response.js";
 import { ChatTimerService } from "./chat-timer-service.js";
 import { ChatGoalRunRuntime } from "./chat-goal-run-runtime.js";
+import { ChatWorkCoordinationService } from "./chat-work-coordination-service.js";
 import { readGoalUseLeftUsd } from "./chat-goal-run-use.js";
 import { createChatPlanLimitRetryService } from "./chat-plan-limit-retry-service.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
@@ -1216,6 +1219,7 @@ export class GatewayService {
   public readonly browserErrandService: BrowserErrandService;
   public readonly desktopErrandService: DesktopErrandService;
   public readonly reviewReadinessService: ReviewReadinessService;
+  public readonly projectCodeReviewService: ProjectCodeReviewService;
   public readonly chatSessionStatusService: ChatSessionStatusService;
   public readonly chatTimerService: ChatTimerService;
   private readonly chatGoalRuns = new ChatGoalRunRuntime(
@@ -1530,6 +1534,10 @@ export class GatewayService {
       this.browserSessionRuntimeService,
       this.chatAutoActions,
     );
+    const chatWork = new ChatWorkCoordinationService({
+      storage: this.storage,
+      registerBackgroundTask: (task) => this.registerBackgroundTask(task),
+    });
     this.policyEngine = new ToolPolicyEngine(config.toolPolicy, this.storage, undefined, {
       matchesLocalMcpFixture: (request, serverId) => this.localMcpFixtureTest.matches(request, serverId),
       ...browserPolicyHooks,
@@ -1621,6 +1629,7 @@ export class GatewayService {
           storage: this.storage,
           isEnabled: () => this.isFeatureEnabled("shellCommandsInChatEnabled"),
         }),
+      ...chatWork.hooks(),
     });
     this.approvalRemoteTokenSecrets = new ApprovalRemoteTokenSecretService(
       secretStore,
@@ -1909,6 +1918,23 @@ export class GatewayService {
       runBackgroundWork: (label, work) => this.tryRunWithSharedHostWork("agent", label, work),
       publishRealtime: async (eventType, source, payload) => {
         await this.publishRealtime(eventType, source, payload);
+      },
+    });
+    this.projectCodeReviewService = new ProjectCodeReviewService({
+      storage: this.storage,
+      llm: this.llmService,
+      tasks: this.taskLifecycleService,
+      createChatCompletion: bindAssemblyChatCompletion(this),
+      createAssemblyRun: async (input, work) => await this.assemblyService.createRun(input, work),
+      normalizeWorkspaceId: (workspaceId) => this.normalizeWorkspaceId(workspaceId),
+      requireFeatureEnabled: async (flag) => await this.requireFeatureEnabled(flag),
+      projectFolder: (projectWorkspacePath) => {
+        const { rootDir, assistant, toolPolicy } = this.config;
+        const workspaceRoot = path.resolve(rootDir, assistant.workspaceDir);
+        return {
+          folder: resolveProjectRootForToolContext({ workspaceRoot, repoRoot: rootDir, projectWorkspacePath }),
+          allowedRoots: [...toolPolicy.sandbox.writeJailRoots, ...toolPolicy.sandbox.readOnlyRoots],
+        };
       },
     });
     this.memoryCorpusSemanticService = new MemoryCorpusSemanticService({
@@ -10875,11 +10901,11 @@ export class GatewayService {
   public async composeFrozenOperatorProfileDigest(
     workspaceId: string,
     options?: { includeLearnings?: boolean },
-  ): Promise<string | undefined> {
+  ): Promise<FrozenOperatorProfile | undefined> {
     try {
       const normalizedWorkspaceId = this.normalizeWorkspaceId(workspaceId);
       await this.operatorProfileService.ensureOperatorProfile(normalizedWorkspaceId);
-      return await this.operatorProfileService.composeFrozenProfileDigest(normalizedWorkspaceId, options);
+      return await this.operatorProfileService.composeFrozenProfileContext(normalizedWorkspaceId, options);
     } catch {
       return undefined;
     }
@@ -12226,6 +12252,7 @@ export class GatewayService {
       await Promise.allSettled(tasks);
     }
     await this.discordRuntimeService.close();
+    await this.projectCodeReviewService.close();
     await this.assemblyService.close();
     await this.npuSidecar.close();
     await Promise.all([this.llamaCppRuntime.close(), this.memoryEmbeddings.close()]);

@@ -16,6 +16,7 @@ import type { BrowserErrandService } from "./browser-errands/browser-errand-serv
 import type { DesktopErrandHostPort } from "./desktop-errands/desktop-errand-service.js";
 import type { LocalMcpFixtureTestService } from "../dev-diagnostics/local-mcp-fixture-test.js";
 import type { ReviewReadinessService } from "./review-readiness-service.js";
+import type { ProjectCodeReviewService } from "./project-code-review-service.js";
 import type { RuntimeAuthorityProjectionService } from "./runtime-authority-projection-service.js";
 import type { MutationIdempotencyStore } from "./mutation-idempotency-store.js";
 import type { SharedHostLifecycleAdmissionPort } from "./shared-host-lifecycle-service.js";
@@ -47,6 +48,7 @@ export interface GatewayRuntimePort {
   readonly triggerWebhookService: TriggerWebhookService;
   readonly triggerManagementService: TriggerManagementService;
   readonly reviewReadinessService: ReviewReadinessService;
+  readonly projectCodeReviewService: ProjectCodeReviewService;
   readonly runtimeAuthorityProjectionService: RuntimeAuthorityProjectionService;
   readonly workPassportService: WorkPassportService;
   readonly engineeringLearningService: EngineeringLearningService;
@@ -174,6 +176,9 @@ function createGatewayRuntimeFacade(gateway: GatewayService): GatewayRuntimeInst
     get reviewReadinessService() {
       return gateway.reviewReadinessService;
     },
+    get projectCodeReviewService() {
+      return gateway.projectCodeReviewService;
+    },
     get runtimeAuthorityProjectionService() {
       return gateway.runtimeAuthorityProjectionService;
     },
@@ -204,15 +209,16 @@ function createGatewayRuntimeFacade(gateway: GatewayService): GatewayRuntimeInst
       await gateway.stopExternalAdmission();
     },
     startDeferredInit: async (signal) => {
+      const { discordRuntimeService } = gateway;
       // Serving path only, installed before deferred init connects Discord:
       // voice-only Discord messages are dropped before pairing/allowlist side
       // effects unless inbound channel voice is on (the bridge re-checks).
-      gateway.discordRuntimeService.setVoiceInboundGate(
+      discordRuntimeService.setVoiceInboundGate(
         async () => await gateway.isFeatureEnabled("channelVoiceInboundV1Enabled"),
       );
       // A saved Discord bot token is a secure-storage reference; the runtime reads this connection's own key through
       // the same custody read a send uses, and an unset reader leaves such a connection down.
-      gateway.discordRuntimeService.setSecretReferenceReader((secretRef, owner) =>
+      discordRuntimeService.setSecretReferenceReader((secretRef, owner) =>
         gateway.resolveConnectionSecret({ ref: secretRef }, "ref", "refEnv", undefined, owner),
       );
       await gateway.startDeferredInit(signal);

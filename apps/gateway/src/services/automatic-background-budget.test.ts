@@ -137,6 +137,7 @@ describe("subscription calls in the automatic allowance", () => {
   it.each([
     ["failed_before_usage", "claude_cli_usage_limited", 0],
     ["failed_before_usage", "claude_cli_logged_out", 0],
+    ["failed_before_usage", "provider_http_402", 0],
     ["failed_before_usage", "provider_http_429", 0],
     ["failed_before_usage", "provider_http_500", 1],
     ["failed_before_usage", "claude_cli_timeout", 1],

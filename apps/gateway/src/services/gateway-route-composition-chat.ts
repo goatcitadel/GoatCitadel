@@ -2,6 +2,7 @@ import { composeBackgroundHelperRoutes } from "./chat-background-helpers-service
 import { composePlanLimitRetryRoutes } from "./chat-plan-limit-retry-service.js";
 import { composeChatArtifactRenderDependencies } from "./gateway-route-composition-artifact-renders.js";
 import { composeContextUsageRoutes } from "./chat-context-usage-service.js";
+import { composeWorkCoordinationRoutes } from "./chat-work-coordination-service.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { ChatAssistantSupportRouteService } from "./chat-assistant-support-route-service.js";
 import { createFollowThroughForGateway } from "./follow-through-composition.js";
@@ -28,7 +29,7 @@ const artifactCritiqueLog = logger.child("html-artifact-critique");
 import * as chatMessageRouteRuntime from "./chat-message-route-runtime.js";
 import * as chatMessagingService from "./chat-messaging-service.js";
 import * as chatSessionService from "./chat-session-service.js";
-import { inspectAdmittedChatRoutedContext } from "./chat-routed-context-inspection.js";
+import { inspectAdmittedChatRoutedContext, inspectAdmittedChatWorkPassport } from "./chat-routed-context-inspection.js";
 import { assertCallerPolicyScopeBound } from "./chat-policy-scope-service.js";
 import {
   buildWorkspaceExplorerReport,
@@ -348,6 +349,7 @@ export function composeChatRouteDependencies(
     },
     getChatSessionBinding: (sessionId) => chatSessionService.getChatSessionBinding(ChatSessionDependencies, sessionId),
     ...composeContextUsageRoutes(chatSessionStatusService, chatCompactionBreakerActionService),
+    ...composeWorkCoordinationRoutes(storage),
     getChatSessionStatus: async (sessionId) => {
       if (!(await gateway.isFeatureEnabled("chatSessionStatusV1Enabled"))) {
         throw new NotFoundError({ entity: "Chat session status", id: sessionId });
@@ -621,6 +623,8 @@ export function composeChatRouteDependencies(
       turnId: string,
       options?: { workspaceId?: string; operatorId?: string },
     ) => inspectAdmittedChatRoutedContext(gateway, sessionId, turnId, options),
+    getChatTurnWorkPassport: (sessionId: string, turnId: string, options?: { workspaceId?: string }) =>
+      inspectAdmittedChatWorkPassport(gateway, sessionId, turnId, options),
     getChatTurnCapabilityProfile: (
       sessionId: string,
       turnId: string,

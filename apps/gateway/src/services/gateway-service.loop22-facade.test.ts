@@ -411,6 +411,7 @@ describe("GatewayService loop 22 deferred lifecycle", () => {
       promptPackService: { resumeInterruptedBenchmarkRuns: vi.fn(), close: vi.fn() },
       orchestrationWorktreeService: { close: vi.fn() },
       assemblyService: { close: vi.fn(async () => undefined) },
+      projectCodeReviewService: { close: vi.fn(async () => undefined) },
     });
     gateway.storage.close = vi.fn(async () => undefined);
     let shutdown: Promise<void> | undefined;
@@ -469,6 +470,7 @@ describe("GatewayService loop 22 deferred lifecycle", () => {
       mcpStdioSessions: { close: vi.fn() },
       approvalEffectsService: { stopWorker: vi.fn() },
       assemblyService: { close: vi.fn(async () => undefined) },
+      projectCodeReviewService: { close: vi.fn(async () => undefined) },
       backgroundTasks: new Set<Promise<unknown>>([backgroundTask]),
       chatGoalRuns: { stop: vi.fn() },
       chatProactiveService: { stopScheduler: vi.fn() },
@@ -502,6 +504,7 @@ describe("GatewayService loop 22 deferred lifecycle", () => {
     expect(gateway.mediaVoiceService.close).toHaveBeenCalledOnce();
     expect(gateway.discordRuntimeService.close).toHaveBeenCalled();
     expect(gateway.assemblyService.close).toHaveBeenCalled();
+    expect(gateway.projectCodeReviewService.close).toHaveBeenCalled();
     expect(gateway.npuSidecar.close).toHaveBeenCalled();
     expect(gateway.llamaCppRuntime.close).toHaveBeenCalled();
     expect(gateway.llmService.close).toHaveBeenCalled();

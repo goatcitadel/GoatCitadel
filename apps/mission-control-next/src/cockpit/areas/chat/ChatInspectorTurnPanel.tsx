@@ -18,6 +18,7 @@ import { useProviderAuthMode } from "../../data/use-model-label";
 import { presentErrorText } from "../../lib/present-error";
 import { RecordedErrorDetails } from "../../ui/RecordedErrorDetails";
 import { recordedTurnTime } from "./chat-turn-timing";
+import { ChatReplyFields } from "./ChatReplyFields";
 import { Button } from "../../ui/Button";
 
 /** Start to finish, waits included. "Model time" below is the time inside model calls only. */
@@ -30,9 +31,11 @@ function totalTimeLabel(turn: ChatThreadTurnRecord): string {
 /** The inspector Message tab: status, model, fallback, counts, total and model time, cost and tool calls for one turn. */
 export function ChatInspectorTurnPanel({
   selectedTurn,
+  workspaceId,
   onOpenArtifact,
 }: {
   selectedTurn: ChatThreadTurnRecord | undefined;
+  workspaceId?: string;
   onOpenArtifact?: (artifactId: string) => void;
 }) {
   const usage = selectedTurn?.trace.completion?.usage;
@@ -90,6 +93,13 @@ export function ChatInspectorTurnPanel({
             </li>
           ))}
         </ol>
+      ) : null}
+      {workspaceId && selectedTurn.trace.durable?.runId ? (
+        <ChatReplyFields
+          sessionId={selectedTurn.trace.sessionId}
+          turnId={selectedTurn.turnId}
+          workspaceId={workspaceId}
+        />
       ) : null}
       <section aria-label="What it used" className="space-y-2 border-t border-line-subtle pt-3">
         <h3 className="font-medium text-fg">What it used</h3>

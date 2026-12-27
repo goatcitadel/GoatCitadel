@@ -66,8 +66,8 @@ describe("cockpit settings index", () => {
     expect(pages.every((page) => page.entries.length > 0)).toBe(true);
     // Every grouped section stays, except the four Connections sections that moved out of Settings.
     const moved = new Set(["channels", "integrations", "mcp", "web-search"]);
-    // Safety's tools section and Advanced's runtime section are three short sections each.
-    const split = new Set(["tools", "runtime"]);
+    // Safety's tools section and Advanced's runtime section are three short sections each; General's own is two.
+    const extraTabs: Partial<Record<string, number>> = { tools: 2, runtime: 2, general: 1 };
     expect(pages.flatMap((page) => page.entries)).toHaveLength(
       (RAIL_GROUPS.settings ?? []).reduce(
         (total, group) =>
@@ -80,7 +80,7 @@ describe("cockpit settings index", () => {
                   RAIL_ITEMS.library.find((item) => item.section === section))!,
               ),
           ).length +
-          2 * group.sections.filter((section) => split.has(section)).length,
+          group.sections.reduce((extra, section) => extra + (extraTabs[section] ?? 0), 0),
         0,
       ),
     );
@@ -215,8 +215,8 @@ describe("cold Settings destination projection", () => {
       "Access",
       "Advanced",
     ]);
-    // Four sections moved out with Connections, and Capability packs were retired.
-    expect(destinations.flatMap((page) => page.entries)).toHaveLength(discovery ? 24 : 26);
+    // Four sections moved out with Connections, and Capability packs were retired. General has its second tab, Your work.
+    expect(destinations.flatMap((page) => page.entries)).toHaveLength(discovery ? 25 : 27);
     expect(
       fullPages.map((page) => ({
         ...page,

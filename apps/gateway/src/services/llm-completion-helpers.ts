@@ -23,7 +23,7 @@ export { isAuthoritativeModelUsageAccountingError };
 export function isAuthoritativeChatDispatchError(error: unknown): boolean {
   return error instanceof LlmDispatchGuardRejectedError || isAuthoritativeModelUsageAccountingError(error);
 }
-const MAX_CHAT_COMPLETION_TIMEOUT_MS = 30 * 60_000;
+export const MAX_CHAT_COMPLETION_TIMEOUT_MS = 30 * 60_000;
 const CHAT_COMPLETION_FAILURE_CONTEXT = Symbol("goatcitadel.chat-completion-failure-context");
 
 export interface ChatCompletionFailureContext {

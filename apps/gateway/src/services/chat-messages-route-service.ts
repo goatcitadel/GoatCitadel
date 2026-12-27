@@ -12,6 +12,7 @@ export const chatMessagesRouteMethods = [
   "getChatThread",
   "getChatTurnCapabilityProfile",
   "getChatTurnRoutedContext",
+  "getChatTurnWorkPassport",
   "getTurnContextManifestForSession",
   "listChatMessagePage",
   "listChatMessages",

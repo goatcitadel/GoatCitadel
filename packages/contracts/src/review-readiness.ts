@@ -1,3 +1,4 @@
+import type { AssemblyParticipantModel } from "./assembly.js";
 import type { TaskPriority, TaskRecord } from "./tasks.js";
 
 export type ReviewReadinessLaneStatus = "missing" | "stale" | "current";
@@ -183,8 +184,68 @@ export interface ReviewFindingRecord extends ReviewFindingInput {
   fixedByCodeModeRunId?: string;
   followUpReviewRunId?: string;
   verificationEvidence?: string[];
+  /** The conversation that holds the fix request, for a finding about a project's folder. */
+  fixSessionId?: string;
+  fixRequestedAt?: string;
+  /** Read from the folder on request, never stored: one of its files was saved after the fix was asked for. */
+  savedSinceFixRequest?: boolean;
+  /** Set when a later model of the same review checked this finding and disagreed. */
+  rejectedBy?: { providerId: string; model: string; reason?: string };
   createdAt: string;
   updatedAt: string;
+}
+
+/** What a project's folder holds for a code review, or why there is nothing to review in it. */
+export type ProjectChangesState =
+  | "ready"
+  | "unchanged"
+  | "no_folder"
+  | "missing"
+  | "outside"
+  | "not_git"
+  | "no_commit"
+  | "too_many";
+
+export interface ProjectChangesPreview {
+  projectId: string;
+  state: ProjectChangesState;
+  /** Files changed since the last commit. Zero in every state but "ready". */
+  changedFiles: number;
+}
+
+/** Why a changed file's content was not sent to the models. */
+export type ReviewOmissionReason = "binary" | "sensitive" | "conflict" | "not_a_file" | "unreadable" | "too_large";
+
+export interface ReviewOmittedFile {
+  path: string;
+  reason: ReviewOmissionReason;
+}
+
+/** The project a review read. Absent on a review of GoatCitadel's own source. */
+export interface ReviewProjectDetails {
+  projectId: string;
+  workspaceId: string;
+  /** The project's name when the review started. */
+  name: string;
+  /** The chosen models, in the order they read. */
+  participants: AssemblyParticipantModel[];
+  /** Changed files whose content no model read. */
+  omittedFiles: ReviewOmittedFile[];
+  /** Files that were gone from the folder when the review read it. */
+  deletedFiles: string[];
+  /** Read from the folder on request, never stored: reviewed files that were saved after the review started. */
+  filesSavedSince?: string[];
+}
+
+/** One model's part in a review. */
+export interface ReviewModelReceipt {
+  role: string;
+  providerId?: string;
+  model?: string;
+  runId?: string;
+  progress?: "waiting" | "working" | "done" | "failed";
+  /** Why this model did not finish, in plain words. */
+  detail?: string;
 }
 
 export interface ReviewRunRecord {
@@ -200,16 +261,35 @@ export interface ReviewRunRecord {
     participantCount: number;
     reviewerLensCount: number;
     estimatedReviewCalls: number;
-    tokenBudget: number;
-    costBudgetUsd: number;
+    /** Absent when the review has no token limit. */
+    tokenBudget?: number;
+    /** Absent when the review has no spending limit. */
+    costBudgetUsd?: number;
   };
-  modelReceipts: Array<{ role: string; providerId?: string; model?: string; runId?: string }>;
+  project?: ReviewProjectDetails;
+  modelReceipts: ReviewModelReceipt[];
   assemblyRunId?: string;
   findings: ReviewFindingRecord[];
   createdAt: string;
   finishedAt?: string;
   error?: string;
 }
+
+/** Starts a review of the uncommitted changes in a project's folder. */
+export interface ProjectReviewStartInput {
+  /** One to six, in the order they read. */
+  models: Array<Pick<AssemblyParticipantModel, "providerId" | "model">>;
+  /** Absent for no limit. */
+  costLimitUsd?: number;
+}
+
+/** What a person decides about a finding of a project's review. */
+export type ReviewFindingAction =
+  | { kind: "accept" | "dismiss" | "reopen" }
+  /** Names the conversation in the project that holds the fix request. */
+  | { kind: "request-fix"; sessionId: string }
+  /** Names the later review that the person takes as evidence. Without one, nothing confirmed the fix. */
+  | { kind: "close"; followUpReviewRunId?: string };
 
 export interface ReviewFindingImportResult {
   reviewRunId?: string;

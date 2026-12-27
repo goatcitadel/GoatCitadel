@@ -1,4 +1,8 @@
-import type { WorkPassportBaselineResponse, WorkPassportBaselineUpdateInput } from "@goatcitadel/contracts";
+import type {
+  ChatTurnWorkPassportResponse,
+  WorkPassportBaselineResponse,
+  WorkPassportBaselineUpdateInput,
+} from "@goatcitadel/contracts";
 import { request } from "./client-core.js";
 
 export function fetchWorkPassportBaseline(workspaceId: string): Promise<WorkPassportBaselineResponse> {
@@ -13,4 +17,16 @@ export function updateWorkPassportBaseline(
     method: "PUT",
     body: JSON.stringify(input),
   });
+}
+
+/** What was recorded with one reply about the person's fields. It never changes once the reply was started. */
+export function fetchChatTurnWorkPassport(
+  sessionId: string,
+  turnId: string,
+  workspaceId: string,
+): Promise<ChatTurnWorkPassportResponse> {
+  const params = new URLSearchParams({ workspaceId });
+  return request(
+    `/api/v1/chat/sessions/${encodeURIComponent(sessionId)}/turns/${encodeURIComponent(turnId)}/work-passport?${params.toString()}`,
+  );
 }

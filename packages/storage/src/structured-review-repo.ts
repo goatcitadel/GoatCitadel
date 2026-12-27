@@ -1,6 +1,14 @@
-import type { ReviewFindingRecord, ReviewRunRecord } from "@goatcitadel/contracts";
+import {
+  NotFoundError,
+  type ReviewFindingRecord,
+  type ReviewModelReceipt,
+  type ReviewProjectDetails,
+  type ReviewRunRecord,
+} from "@goatcitadel/contracts";
 import type { DatabaseClient, DbStatement } from "./db.js";
 import { safeJsonParse } from "./safe-json.js";
+
+const UNFINISHED = "status IN ('queued', 'running')";
 
 interface StructuredReviewRunRow {
   review_run_id: string;
@@ -29,17 +37,29 @@ interface StructuredReviewFindingRow {
   updated_at: string;
 }
 
+export interface ReviewRunEnding {
+  status: Exclude<ReviewRunRecord["status"], "queued" | "running">;
+  finishedAt: string;
+  error?: string;
+}
+
 export class StructuredReviewRepository {
   private readonly createRunStmt: DbStatement;
   private readonly getRunStmt: DbStatement;
   private readonly listRunsStmt: DbStatement;
+  private readonly listProjectRunsStmt: DbStatement;
+  private readonly listUnfinishedProjectRunsStmt: DbStatement;
+  private readonly lockProjectStmt: DbStatement;
+  private readonly lockRunStmt: DbStatement;
   private readonly updateRunStmt: DbStatement;
+  private readonly saveProgressStmt: DbStatement;
+  private readonly endRunStmt: DbStatement;
   private readonly createFindingStmt: DbStatement;
   private readonly getFindingStmt: DbStatement;
   private readonly listFindingsStmt: DbStatement;
   private readonly updateFindingStmt: DbStatement;
 
-  public constructor(db: DatabaseClient) {
+  public constructor(private readonly db: DatabaseClient) {
     this.createRunStmt = db.prepare(`
       INSERT INTO structured_review_runs (
         review_run_id, source, status, root_path, reviewed_sha, diff_hash, changed_files_json,
@@ -51,6 +71,17 @@ export class StructuredReviewRepository {
     `);
     this.getRunStmt = db.prepare("SELECT * FROM structured_review_runs WHERE review_run_id = ?");
     this.listRunsStmt = db.prepare("SELECT * FROM structured_review_runs ORDER BY created_at DESC LIMIT @limit");
+    this.listProjectRunsStmt = db.prepare(
+      "SELECT * FROM structured_review_runs WHERE preflight_json LIKE @pattern ESCAPE '\\' ORDER BY created_at DESC LIMIT @limit",
+    );
+    this.listUnfinishedProjectRunsStmt = db.prepare(`
+      SELECT * FROM structured_review_runs
+      WHERE ${UNFINISHED} AND preflight_json LIKE @pattern ESCAPE '\\'
+      ORDER BY created_at DESC
+    `);
+    const lock = db.dialect === "postgres" ? " FOR UPDATE" : "";
+    this.lockProjectStmt = db.prepare(`SELECT project_id FROM chat_projects WHERE project_id = ?${lock}`);
+    this.lockRunStmt = db.prepare(`SELECT status FROM structured_review_runs WHERE review_run_id = ?${lock}`);
     this.updateRunStmt = db.prepare(`
       UPDATE structured_review_runs SET
         status = @status,
@@ -58,6 +89,14 @@ export class StructuredReviewRepository {
         finished_at = @finishedAt,
         error = @error
       WHERE review_run_id = @reviewRunId
+    `);
+    this.saveProgressStmt = db.prepare(`
+      UPDATE structured_review_runs SET status = 'running', model_receipts_json = @modelReceiptsJson
+      WHERE review_run_id = @reviewRunId AND ${UNFINISHED}
+    `);
+    this.endRunStmt = db.prepare(`
+      UPDATE structured_review_runs SET status = @status, finished_at = @finishedAt, error = @error
+      WHERE review_run_id = @reviewRunId AND ${UNFINISHED}
     `);
     this.createFindingStmt = db.prepare(`
       INSERT INTO structured_review_findings (
@@ -91,7 +130,7 @@ export class StructuredReviewRepository {
       diffHash: record.diffHash,
       changedFilesJson: JSON.stringify(record.changedFiles),
       reviewerRosterJson: JSON.stringify(record.reviewerRoster),
-      preflightJson: JSON.stringify(record.preflight ?? {}),
+      preflightJson: JSON.stringify({ ...record.preflight, ...(record.project ? { project: record.project } : {}) }),
       modelReceiptsJson: JSON.stringify(record.modelReceipts),
       createdAt: record.createdAt,
       finishedAt: record.finishedAt ?? null,
@@ -106,7 +145,39 @@ export class StructuredReviewRepository {
   }
 
   public listRuns(limit = 50): ReviewRunRecord[] {
-    return toRows<StructuredReviewRunRow>(this.listRunsStmt.all({ limit: boundedLimit(limit, 200) })).flatMap((row) => {
+    return this.withFindings(this.listRunsStmt.all({ limit: boundedLimit(limit, 200) }));
+  }
+
+  /** Reviews of one project's folder, newest first. The project is part of the run's saved start record. */
+  public listProjectRuns(projectId: string, limit = 50): ReviewRunRecord[] {
+    const rows = this.listProjectRunsStmt.all({ pattern: patternOf(projectId), limit: boundedLimit(limit, 200) });
+    return this.withFindings(rows).filter((run) => run.project?.projectId === projectId);
+  }
+
+  /** Every review of the project that is saved as waiting or running, however many newer ones there are. */
+  public listUnfinishedProjectRuns(projectId: string): ReviewRunRecord[] {
+    const rows = this.listUnfinishedProjectRunsStmt.all({ pattern: patternOf(projectId) });
+    return this.withFindings(rows).filter((run) => run.project?.projectId === projectId);
+  }
+
+  /**
+   * Saves a new review of a project, or nothing and false while another one of that project is unfinished. It is one
+   * step, so of several starts at once, in whichever processes, only one gets the project.
+   */
+  public createProjectRun(record: ReviewRunRecord & { project: ReviewProjectDetails }): boolean {
+    const { projectId } = record.project;
+    return this.db.transaction("immediate", () => {
+      // Two transactions can look at once in PostgreSQL, and neither would see the review that the other is about to
+      // save. The project's row makes them take turns, and makes a start and the project's deletion do so too.
+      if (!this.lockProjectStmt.get(projectId)) throw new NotFoundError({ entity: "Chat project", id: projectId });
+      if (this.listUnfinishedProjectRuns(projectId).length > 0) return false;
+      this.createRun(record);
+      return true;
+    });
+  }
+
+  private withFindings(rows: unknown): ReviewRunRecord[] {
+    return toRows<StructuredReviewRunRow>(rows).flatMap((row) => {
       const mapped = mapRunRow(row);
       return mapped ? [{ ...mapped, findings: this.listFindings(mapped.reviewRunId) }] : [];
     });
@@ -124,6 +195,48 @@ export class StructuredReviewRepository {
       error: patch.error ?? null,
     });
     return this.getRun(reviewRunId);
+  }
+
+  /** Saves how far a review has come, or nothing and false when it has ended. */
+  public saveProgress(reviewRunId: string, modelReceipts: readonly ReviewModelReceipt[]): boolean {
+    const modelReceiptsJson = JSON.stringify(modelReceipts);
+    return this.saveProgressStmt.run({ reviewRunId, modelReceiptsJson }).changes > 0;
+  }
+
+  /** Ends a review, or changes nothing and is false when it has already ended: only the first of two endings counts. */
+  public endRun(reviewRunId: string, { status, finishedAt, error }: ReviewRunEnding): boolean {
+    return this.endRunStmt.run({ reviewRunId, status, finishedAt, error: error ?? null }).changes > 0;
+  }
+
+  /** Saves all that a model of a review found, or nothing and false when that review no longer runs. */
+  public addFindings(reviewRunId: string, records: readonly ReviewFindingRecord[]): boolean {
+    return this.writeWhileRunning(reviewRunId, () => {
+      for (const record of records) this.createFinding({ ...record, reviewRunId });
+    });
+  }
+
+  /** Puts a finding aside for a later model of its review, or changes nothing and is false when that no longer runs. */
+  public rejectFinding(
+    reviewRunId: string,
+    findingId: string,
+    rejectedBy: NonNullable<ReviewFindingRecord["rejectedBy"]>,
+    updatedAt: string,
+  ): boolean {
+    return this.writeWhileRunning(reviewRunId, () => {
+      const finding = this.getFinding(findingId);
+      if (finding?.reviewRunId !== reviewRunId) throw new NotFoundError({ entity: "Finding", id: findingId });
+      this.updateFinding({ ...finding, status: "dismissed", rejectedBy, updatedAt });
+    });
+  }
+
+  /** The review's row stays locked until the write is saved, so an ending comes before this check or after the write. */
+  private writeWhileRunning(reviewRunId: string, write: () => void): boolean {
+    return this.db.transaction("immediate", () => {
+      const run = this.lockRunStmt.get<Pick<StructuredReviewRunRow, "status">>(reviewRunId);
+      if (run?.status !== "running") return false;
+      write();
+      return true;
+    });
   }
 
   public createFinding(record: ReviewFindingRecord): ReviewFindingRecord {
@@ -155,11 +268,19 @@ export class StructuredReviewRepository {
   }
 }
 
+/** Matches the saved start record of a review of this project. */
+function patternOf(projectId: string): string {
+  const savedPair = JSON.stringify({ projectId }).slice(1, -1);
+  return `%${savedPair.replace(/[\\%_]/gu, (character) => `\\${character}`)}%`;
+}
+
 function mapRunRow(value: unknown): Omit<ReviewRunRecord, "findings"> | undefined {
   if (!value || typeof value !== "object") return undefined;
   const row = value as StructuredReviewRunRow;
   const modelReceipts = safeJsonParse<ReviewRunRecord["modelReceipts"]>(row.model_receipts_json, []);
-  const preflightCandidate = safeJsonParse<Record<string, unknown>>(row.preflight_json, {});
+  const { project, ...preflightCandidate } = safeJsonParse<
+    Record<string, unknown> & { project?: ReviewRunRecord["project"] }
+  >(row.preflight_json, {});
   const preflight =
     typeof preflightCandidate.participantCount === "number"
       ? (preflightCandidate as NonNullable<ReviewRunRecord["preflight"]>)
@@ -174,6 +295,7 @@ function mapRunRow(value: unknown): Omit<ReviewRunRecord, "findings"> | undefine
     changedFiles: safeJsonParse<string[]>(row.changed_files_json, []),
     reviewerRoster: safeJsonParse<string[]>(row.reviewer_roster_json, []),
     preflight,
+    ...(project ? { project } : {}),
     modelReceipts,
     assemblyRunId: modelReceipts.find((receipt) => receipt.runId)?.runId,
     createdAt: row.created_at,

@@ -6,6 +6,7 @@ import type {
   BrowserSessionAccessCheck,
   BrowserSessionGrantScope,
   BrowserSessionStateSummary,
+  ResearchSearchResponse,
   ToolPolicyConfig,
 } from "@goatcitadel/contracts";
 import { clampInt, resolveWebSearchEngineCandidates } from "@goatcitadel/contracts";
@@ -35,11 +36,14 @@ import { normalizeFirecrawlApiKeyEnvName } from "./safe-env-name.js";
 import { pinFirecrawlEndpoint, type FirecrawlOperatorEndpoint } from "./firecrawl-endpoint.js";
 import {
   executeOfficialResearchSearch,
+  hasOfficialSearchCredentials,
   isInternalInfrastructureSearchQuery,
   isOfficialResearchSearchInvocation,
+  isSensitiveOfficialSearchQuery,
   resolveOfficialSearchProviders,
   type ResolveOfficialSearchCredential,
 } from "./research-search-official-providers.js";
+import type { ShareableOfficialSearch } from "./tool-executor/chat-work-hooks.js";
 
 type BrowserToolName =
   | "browser.search"
@@ -69,6 +73,8 @@ export interface BrowserExecutionContext {
   resolveFirecrawlCredential?: (baseUrl: string) => Promise<string | undefined>;
   /** The operator's Firecrawl endpoint; when present, tool arguments cannot name another one. */
   resolveFirecrawlEndpoint?: () => FirecrawlOperatorEndpoint;
+  /** Present when this official search may use the answer of the same search in another chat. */
+  shareOfficialSearch?: (search: Omit<ShareableOfficialSearch, "request">) => Promise<ResearchSearchResponse>;
 }
 
 interface BrowserStepInput {
@@ -270,20 +276,33 @@ async function executeBrowserSearch(
   if (isOfficialResearchSearchInvocation(args)) {
     const providers = resolveOfficialSearchProviders(args);
     assertOfficialSearchProviderHostsAllowed(providers, config, executionContext);
-    const response = await executeOfficialResearchSearch(
-      {
-        query,
-        mode: args.mode === "research" ? "research" : "quick",
-        providers,
-        maxResults: clampInt(args.limit ?? args.maxResults, args.mode === "research" ? 10 : 5, 1, 20),
-        freshness: normalizeResearchFreshness(args.freshness),
-      },
-      {
+    const search = {
+      query,
+      mode: args.mode === "research" ? ("research" as const) : ("quick" as const),
+      providers,
+      maxResults: clampInt(args.limit ?? args.maxResults, args.mode === "research" ? 10 : 5, 1, 20),
+      freshness: normalizeResearchFreshness(args.freshness),
+    };
+    const resolveCredential = executionContext?.resolveCredential;
+    const run = () =>
+      executeOfficialResearchSearch(search, {
         signal: executionContext?.signal,
-        resolveCredential: executionContext?.resolveCredential,
+        resolveCredential,
         additionalAllowlists: [resolveNetworkAllowlist(config, executionContext)],
-      },
-    );
+      });
+    const share = isSensitiveOfficialSearchQuery(query) ? undefined : executionContext?.shareOfficialSearch;
+    const response = await (share
+      ? share({
+          search,
+          run,
+          assertStillAllowed: async () => assertOfficialSearchProviderHostsAllowed(providers, config, executionContext),
+          hasKeysFor: ({ providerAttempts = [] }) =>
+            hasOfficialSearchCredentials(
+              providerAttempts.filter(({ status }) => status === "succeeded").map(({ provider }) => provider),
+              { resolveCredential },
+            ),
+        })
+      : run());
     return {
       ...response,
       action: "search",

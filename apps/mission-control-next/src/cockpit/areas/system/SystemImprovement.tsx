@@ -23,7 +23,7 @@ import { RecordedErrorDetails } from "../../ui/RecordedErrorDetails";
 import { presentErrorText } from "../../lib/present-error";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { AREA_PAGE } from "../../ui/area-layout";
-import { plural } from "@goatcitadel/mission-control-shared/content/format";
+import { formatDate, plural } from "@goatcitadel/mission-control-shared/content/format";
 import { AUTO_TUNE_STATUS, CANDIDATE_RISK, CANDIDATE_STATUS, REPLAY_RUN_STATUS } from "./system-vocabulary";
 
 const CARD = "grid min-w-0 grid-cols-1 gap-3 border-t border-line-subtle pt-3 first:border-t-0 first:pt-0";
@@ -189,6 +189,7 @@ function Suggestion({ item, workspaceId }: { item: CuratorReviewItem; workspaceI
   const ready = item.actionStatuses.activate === "ready";
   // Skill revisions are refused for Change Plans; they go through a governed Code Mode proposal instead.
   const needsCodeMode = item.candidate.kind === "skill_revision";
+  const reminderAt = item.reminderAt;
   const copy = () => {
     try {
       void navigator.clipboard
@@ -212,6 +213,11 @@ function Suggestion({ item, workspaceId }: { item: CuratorReviewItem; workspaceI
         · {CANDIDATE_RISK[item.risk] ?? "Risk not reported"} ·{" "}
         {plural(item.candidate.supportingSignalCount, "supporting signal")}
       </p>
+      {reminderAt ? (
+        <p className="text-fg-secondary">
+          Back in the Inbox on <TimeText value={reminderAt} text={formatDate(reminderAt)} />
+        </p>
+      ) : null}
       {needsCodeMode ? (
         <p>
           A skill change needs a Code Mode proposal reviewed in Chat; it cannot become a Change Plan. Nothing is applied

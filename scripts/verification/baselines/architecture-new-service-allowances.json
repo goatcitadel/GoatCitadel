@@ -3759,6 +3759,14 @@
       "maxDependencyMemberAccesses": 0
     },
     {
+      "path": "apps/gateway/src/services/chat-work-coordination-service.ts",
+      "planStep": "C0",
+      "reason": "Lets running chats share an identical search and notice each other's file changes and searches, so gateway-service.ts and the turn runner do not grow.",
+      "evidence": "chat-work-coordination-service.test.ts and chat-work-coordination.integration.test.ts cover sharing, stops, archiving, refused access and broken records.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 9
+    },
+    {
       "path": "apps/gateway/src/services/chat-goal-run-progress.ts",
       "planStep": "C0",
       "reason": "Decides whether a goal's reply brought something new.",
@@ -3797,6 +3805,38 @@
       "evidence": "protected-key-custody.test.ts and protected-keys.integration.test.ts cover a missing, changed, damaged and unreadable key, first-use races and starting over, with an in-memory key store.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 3
+    },
+    {
+      "path": "apps/gateway/src/services/code-review-model-call.ts",
+      "planStep": "C0",
+      "reason": "Asks one model of a code review without tools, within the person's spending limit, and turns every failure into plain words.",
+      "evidence": "code-review-run.test.ts covers limits, model sizes, cut-off answers, refusals and stopped calls.",
+      "maxHostCallbacks": 4,
+      "maxDependencyMemberAccesses": 7
+    },
+    {
+      "path": "apps/gateway/src/services/project-code-review-service.ts",
+      "planStep": "C0",
+      "reason": "One owner for reviews of a project's uncommitted changes: scope check, folder from the saved project, which models can run, and what a person does with each finding.",
+      "evidence": "project-code-review-service.test.ts and project-code-review-findings.test.ts run it on real storage, a real Assembly service and real Git repositories.",
+      "maxHostCallbacks": 14,
+      "maxDependencyMemberAccesses": 15
+    },
+    {
+      "path": "apps/gateway/src/services/project-code-review-runner.ts",
+      "planStep": "C0",
+      "reason": "Runs a saved review as an Assembly run, stops it, also when its project or the feature is gone, and ends one that a restart interrupted.",
+      "evidence": "project-code-review-service.test.ts and project-code-review-findings.test.ts run it on real storage, a real Assembly service and real Git repositories.",
+      "maxHostCallbacks": 10,
+      "maxDependencyMemberAccesses": 10
+    },
+    {
+      "path": "apps/gateway/src/services/project-code-review-findings.ts",
+      "planStep": "C0",
+      "reason": "Decides which step a finding allows next and creates its task, before anything is saved.",
+      "evidence": "project-code-review-service.test.ts and project-code-review-findings.test.ts run it on real storage, a real Assembly service and real Git repositories.",
+      "maxHostCallbacks": 3,
+      "maxDependencyMemberAccesses": 4
     },
     {
       "path": "apps/gateway/src/services/obsidian-connection.ts",

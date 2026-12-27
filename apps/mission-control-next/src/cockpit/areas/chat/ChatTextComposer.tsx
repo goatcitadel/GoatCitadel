@@ -285,6 +285,7 @@ export function ChatTextComposer({
         >
           <textarea
             id="cockpit-chat-draft"
+            data-session={props.selectedSessionId}
             ref={props.composerRef}
             rows={2}
             aria-autocomplete="list"

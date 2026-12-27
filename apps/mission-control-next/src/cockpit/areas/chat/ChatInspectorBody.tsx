@@ -116,6 +116,7 @@ export function ChatInspector({
           ) : (
             <ChatInspectorTurnPanel
               selectedTurn={selectedTurn}
+              workspaceId={active.workspaceId}
               onOpenArtifact={
                 selectedTurn && currentContextMatchesSession && onOpenArtifact
                   ? (artifactId) => onOpenArtifact(selectedTurn.turnId, artifactId)

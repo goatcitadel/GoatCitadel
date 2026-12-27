@@ -358,6 +358,7 @@ import {
 } from "./chat-turn-agent-runner/tool-failure-messaging.js";
 import { repairToolCalls, type ToolCallRepairFeedback } from "./chat-agent-tool-call-repair.js";
 import { MAX_INLINE_FILE_DOWNLOAD_BYTES } from "./files-route-service.js";
+import { SENSITIVE_FILE_BASENAMES } from "./sensitive-file-names.js";
 import {
   READ_ONLY_EXPLORER_PERMISSION_PROFILE_ID,
   createWorkspaceExplorerTextStreamProjector,
@@ -710,17 +711,6 @@ const KNOWN_BARE_FILE_BASENAMES = new Set([
   "eslint.config.mjs",
   "prettier.config.js",
   "turbo.json",
-]);
-const SENSITIVE_LOCAL_PREFETCH_BASENAMES = new Set([
-  ".env",
-  ".env.local",
-  ".env.development",
-  ".env.production",
-  ".npmrc",
-  ".pypirc",
-  ".netrc",
-  "id_rsa",
-  "id_ed25519",
 ]);
 const KNOWN_REPO_PATH_ROOT_SEGMENTS = new Set([
   "apps",
@@ -16304,7 +16294,7 @@ function isSensitivePromptLabPrefetchPath(filePath: string): boolean {
     return false;
   }
   const basename = normalized.split("/").filter(Boolean).at(-1)?.toLowerCase() ?? normalized.toLowerCase();
-  return SENSITIVE_LOCAL_PREFETCH_BASENAMES.has(basename);
+  return SENSITIVE_FILE_BASENAMES.has(basename);
 }
 
 function looksLikeHarnessContaminatedQuery(value: string): boolean {

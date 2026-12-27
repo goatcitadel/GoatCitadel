@@ -580,6 +580,14 @@ describe("cockpit text composer", () => {
     expect(hint()?.textContent).toBe("");
   });
 
+  it("names the conversation whose message the box holds, so that no other gets a text that was meant for it", async () => {
+    const box = () => container.querySelector<HTMLElement>("#cockpit-chat-draft")!;
+    await act(async () => root.render(<ChatTextComposer props={composerProps({ selectedSessionId: "session-1" })} />));
+    expect(box().dataset.session).toBe("session-1");
+    await act(async () => root.render(<ChatTextComposer props={composerProps({ selectedSessionId: "session-2" })} />));
+    expect(box().dataset.session).toBe("session-2");
+  });
+
   it("Escape closes the slash menu and keeps the draft", async () => {
     const commandSuggestions = [
       { key: "status", command: "/status", description: "Show status", applyValue: "/status" },

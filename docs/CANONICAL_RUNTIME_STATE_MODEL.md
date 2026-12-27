@@ -432,6 +432,29 @@ Notes:
 - Compaction receives a bounded secret-free agentic state capsule. It preserves active parent tail, child/approval waits, capability/grant hashes, committed-result references, and citations; it does not promote child output into memory or treat stale grant authority as current.
 - The two-host remote-worker promotion remains a separate parity milestone. This Chat aggregate does not claim remote-worker runtime parity.
 
+### Chat Work in Progress
+
+Definition:
+Short-lived records of what the running Chat turns of a workspace search for and which files they change. Two chats can then share one search, and each can tell the operator what the other is doing. The records are not a lock, a queue or an approval, and nothing waits for permission from them.
+
+Authority:
+- Records: `chat_work_claims` (SQLite 299 / PostgreSQL 253) through `packages/storage/src/chat-work-claim-repo.ts`
+- Reporting, after a call is admitted and before its tool runs: `packages/policy-engine/src/tool-executor/chat-work-hooks.ts`
+- Sharing, notes and the read: `apps/gateway/src/services/chat-work-coordination-service.ts`
+- Read contract: `packages/contracts/src/chat-work-coordination.ts`, served at `GET /api/v1/chat/sessions/:sessionId/work-coordination`
+
+Notes:
+- Whether a record counts is read from its owners each time, so there is nothing to renew or expire. Its durable run must be running under a live lease, and its chat must be an active mission chat that the chat list shows. A turn that ended, was stopped, or waits for an approval or an answer stops counting at once. Archiving a chat also deletes its records in the same transaction, and unarchiving brings none back.
+- A search record names the lease it was made under. After another worker takes the turn over, the old worker can neither answer nor keep that search, and it can only remove its own record.
+- Shared search: a `browser.search` call through the official providers (Brave or Parallel), under a standing permission that no call uses up, joins an identical search that another chat in the workspace is running. Identical means the same query, mode, providers, result limit and freshness. The chat waits inside its own tool call, so its durable run, call identity, clock and limits stay as they are and the call gets exactly one result.
+- The wait ends with the other chat's answer when every provider that was asked answered. A provider without a key is never asked, so it doesn't count. The wait also ends when that search fails, when the other chat stops counting (noticed within half a second), when the waiting turn is stopped, and after 15 seconds, the longest an official search can take. Without an answer the chat searches for itself; when several chats waited, one of them searches and the others wait for it. The permission and the provider hosts are checked again after any wait. An answer is handed over only while the waiting chat has a key for each provider that gave it; otherwise that chat searches for itself.
+- Answers pass between chats in the memory of one Gateway process and are never stored. A finished search is not reused by a later one, and two Gateways that share a PostgreSQL database each search for themselves.
+- File and topic records: `documents.create`, `presentations.create`, `artifacts.create`, `fs.write`, `fs.patch`, `fs.copy`, `fs.move` and `fs.delete` record a hash of the resolved path of each file they are about to make or change, and the file's name. So do `browser.screenshot` and `browser.interact` when the call says where to save. The shipped rules deny the `fs.*` tools, so those count only once the operator allows them (Settings › Safety › Errands and files). `project.files.save` and `project.files.delete` record a hash of the project and the file's name in it, so the same name in another project, or on disk, is another file. `browser.search` records a hash of the query's words.
+- Notices: while two running chats have the same file or topic record, each chat's Cockpit transcript says so and links to the other chat. It names a shared file when the name is safe to show, and never the topic. Only a chat that waits for another chat's search says that it waits; the chat that runs the search isn't told. This never blocks, delays or changes a call and adds nothing to what the model reads. Only a shared answer says so, in its warnings: "This answer came from the same search in another chat."
+- The read returns the other chat's ID and title, the kind of overlap and the file's name, never a folder, query or result. Secrets in the title are hidden as they are in the chat list. The Cockpit asks every two seconds, and only while the newest reply is being made. Queries that look private or hold a secret are neither recorded nor shared.
+- Not covered: helper, side, scheduled, hidden and channel chats; files that change in any other way, such as through shell commands, Code Mode, git, a desktop errand or an MCP server; edits that a chat only proposes (`document.propose_patch`); and a folder that is moved or deleted as a whole, with the files in it. Not even such a folder's name is recorded. The search with which Chat itself starts a web turn is recorded as a topic but never shared.
+- Trouble with these records is logged and never fails a call. A search that can't be checked within 300 milliseconds goes ahead on its own.
+
 ### Chat Tool Effect Truth
 
 Optional OpenCode CLI delegation remains a `shell.exec` invocation within the
@@ -837,7 +860,8 @@ Notes:
 - The current task classifier is local, deterministic, versioned, bounded, and secret-free. Its reasons describe generic cues rather than copying task text.
 - For new turns the complete Work Passport is part of the turn's immutable feature references and their reference hash; durable replay reuses it and never reclassifies. Historical passports are covered by the capability profile's immutable JSON, selection hash, preflight fingerprint, profile hash, and persisted integrity verification.
 - A passport is rendered as an advisory system instruction. It is not part of the compaction dimension and never changes the callable catalog.
-- Mission Control may project and correct the baseline, but the Gateway owns persistence and classification. A successful correction forces a fresh preflight.
+- Mission Control may project and correct the baseline (Settings › General › Your work), but the Gateway owns persistence and classification. A correction applies from the next turn; admitted turns keep their record.
+- `GET /api/v1/chat/sessions/:sessionId/turns/:turnId/work-passport` projects one turn's record, checked against the reference hash the turn was admitted with. It returns `null` when nothing was recorded, and never rebuilds a passport from the current baseline.
 - Review and action posture are advisory governance context. They do not grant tools, bypass deny-wins policy, satisfy approvals, or prove that review occurred.
 - Profiles created before Work Passport remain valid with the optional field absent.
 

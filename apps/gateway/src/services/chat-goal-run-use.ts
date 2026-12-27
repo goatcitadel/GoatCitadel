@@ -1,4 +1,4 @@
-import type { ModelUsageEventRecord } from "@goatcitadel/contracts";
+import type { ModelUsageEventListQuery, ModelUsageEventRecord } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { isGoalStepTurn } from "./chat-goal-run-messages.js";
 import { estimateListPriceUsd } from "./llm-pricing.js";
@@ -57,11 +57,19 @@ export async function readGoalUseLeftUsd(
 
 async function sumModelCalls(storage: GoalUseStorage, query: { sessionId: string; turnId?: string }): Promise<number> {
   let total = 0;
+  for await (const event of readModelCalls(storage, query)) total += valueOfModelCall(event);
+  return total;
+}
+
+/** Every saved model call of one chat, turn or Assembly run. */
+export async function* readModelCalls(
+  storage: Pick<GoalUseStorage, "modelUsageEvents">,
+  query: Pick<ModelUsageEventListQuery, "sessionId" | "turnId" | "assemblyRunId">,
+): AsyncGenerator<ModelUsageEventRecord> {
   let cursor: string | undefined;
   do {
     const page = await storage.modelUsageEvents.list({ ...query, limit: PAGE_SIZE, ...(cursor ? { cursor } : {}) });
-    total = page.items.reduce((sum, event) => sum + valueOfModelCall(event), total);
+    yield* page.items;
     cursor = page.nextCursor;
   } while (cursor);
-  return total;
 }

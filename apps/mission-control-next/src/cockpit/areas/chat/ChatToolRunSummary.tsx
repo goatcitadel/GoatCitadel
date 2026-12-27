@@ -20,9 +20,9 @@ export function ChatToolRunSummary({ text }: { text: string }) {
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
-        className="mt-1 text-accent hover:underline"
+        className="mt-1 text-accent hover:underline max-sm:min-h-11"
       >
-        {expanded ? "Show less" : "Show full output"}
+        {expanded ? "Show less" : "Show more"}
       </button>
     </div>
   );

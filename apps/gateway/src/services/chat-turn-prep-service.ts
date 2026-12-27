@@ -128,6 +128,7 @@ import type {
   PreparedChatExecutionPlanResolution,
 } from "./chat-turn-types.js";
 import type { LlmService } from "./llm-service.js";
+import type { FrozenOperatorProfile } from "./operator-profile-service.js";
 import type { ResolvedThreadKnowledgeContext } from "./chat-thread-knowledge-service.js";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
 import { runBoundedUtilityModelCall } from "./utility-model-call.js";
@@ -314,7 +315,7 @@ export interface ChatTurnPrepHost {
   composeFrozenOperatorProfileDigest?(
     workspaceId: string,
     options?: { includeLearnings?: boolean },
-  ): Promise<string | undefined>;
+  ): Promise<FrozenOperatorProfile | undefined>;
   /**
    * Callable tool/skill catalog for the base prompt's "what you can do" index
    * (P0-#2). Previously the base prompt was built with an empty toolset, so the
@@ -1202,7 +1203,7 @@ export async function prepareAgentChatTurn(
     isNaturalMemoryReviewOnlyTurn(userMessage.content),
   );
   let baseAgentInstruction: ChatCompletionRequest["messages"][number]["content"] | undefined;
-  let memoryDigest: string | undefined;
+  let operatorProfile: FrozenOperatorProfile | undefined;
   if (baseSystemPromptEnabled) {
     const now = new Date();
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -1212,12 +1213,12 @@ export async function prepareAgentChatTurn(
     // Best-effort: never let a profile read break turn preparation.
     if (!quickWebTurn && session.kind === "dm") {
       try {
-        memoryDigest =
+        operatorProfile =
           (normalized.memoryMode ?? prefs.memoryMode) === "off"
             ? await host.composeFrozenOperatorProfileDigest?.(workspaceId, { includeLearnings: false })
             : await host.composeFrozenOperatorProfileDigest?.(workspaceId);
       } catch {
-        memoryDigest = undefined;
+        operatorProfile = undefined;
       }
     }
     // Tell the model what it can actually do (P0-#2). Best-effort; the scope
@@ -1274,7 +1275,7 @@ export async function prepareAgentChatTurn(
         webMode: normalized.webMode ?? prefs.webMode,
         chatTimersEnabled:
           isCodeModeRequestTurnShapeEligible(interactiveTurn) && (await isFeatureEnabled("chatTimersV1Enabled")),
-        ...(memoryDigest ? { memoryDigest } : {}),
+        ...(operatorProfile ? { memoryDigest: operatorProfile.instruction } : {}),
       }),
     );
   }
@@ -1568,7 +1569,7 @@ export async function prepareAgentChatTurn(
     resolvedGuidance,
     conversationMessages,
     history,
-    hasPreparedRecallEvidence: Boolean(memoryDigest?.trim() || threadKnowledgeContext.citations.length),
+    hasPreparedRecallEvidence: Boolean(operatorProfile?.holdsRecallEvidence || threadKnowledgeContext.citations.length),
     turnId,
     ...(options?.turnAdmission ? { turnAdmission: options.turnAdmission } : {}),
     ...(systemHeartbeatPosture ? { serverOnlyPosture: Object.freeze({ ...systemHeartbeatPosture }) } : {}),

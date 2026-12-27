@@ -200,6 +200,8 @@ interface AccessEvaluation {
    * registration event (authoritative) and preview (display only).
    */
   outsideRootWrite?: OutsideRootWriteApprovalDetails;
+  /** An official search under a permission that no call uses up, so it can be checked again after a wait. */
+  standingSearchPermission?: boolean;
 }
 
 type NativeExecutionReservation = Awaited<
@@ -2251,6 +2253,12 @@ export class ToolPolicyEngine {
       localOperatorOverrideId: localOperatorOverrideAuditId,
       approvalMode: policy.approvalMode,
       ...(outsideRootWrite.status === "requires_approval" ? { outsideRootWrite: outsideRootWrite.details } : {}),
+      standingSearchPermission:
+        !requiresApproval &&
+        officialSearchConsentGrant !== undefined &&
+        officialSearchConsentGrant.grantType !== "one_time" &&
+        officialSearchConsentGrant.usesRemaining === undefined &&
+        officialSearchConsentGrant.constraints?.maxCallsPerHour === undefined,
     });
   }
 
@@ -3250,6 +3258,27 @@ export class ToolPolicyEngine {
             },
           }
         : this.runtimeHooks;
+    const { shareOfficialSearch } = executorRuntimeHooks;
+    if (shareOfficialSearch) {
+      executorRuntimeHooks = {
+        ...executorRuntimeHooks,
+        shareOfficialSearch:
+          evaluation?.standingSearchPermission && !approvalId
+            ? (search) =>
+                shareOfficialSearch({
+                  ...search,
+                  assertStillAllowed: async () => {
+                    const current = await this.evaluateAccessInternal(request, options);
+                    if (!current.standingSearchPermission) {
+                      throw new ToolExecutionPreconditionError(current.policyReason);
+                    }
+                    await assertExecutionCurrent?.();
+                    await search.assertStillAllowed();
+                  },
+                })
+            : undefined,
+      };
+    }
     if (restriction?.kind === "execute_exact_file_mutation") {
       executorRuntimeHooks = {
         ...executorRuntimeHooks,

@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import {
+  ConflictError,
+  ValidationError,
+  WORK_PASSPORT_BACK_UP_FACTS,
   WORK_PASSPORT_DOMAINS,
+  WORK_PASSPORT_SENSITIVE_DOMAINS,
   assertWorkPassportBaseline,
   type OperatorProfileRecord,
   type WorkPassportActionPosture,
@@ -14,17 +18,11 @@ import {
   type WorkPassportTaskSignal,
 } from "@goatcitadel/contracts";
 import type { OperatorProfileService } from "./operator-profile-service.js";
-
-const SOURCE_PREFIX = "work-passport:";
-const ROLE_SOURCE = `${SOURCE_PREFIX}role`;
-const DOMAIN_SOURCE_PREFIX = `${SOURCE_PREFIX}domain:`;
-const SENSITIVE_DOMAINS = new Set<WorkPassportDomain>([
-  "finance",
-  "healthcare",
-  "human_resources",
-  "legal",
-  "security",
-]);
+import {
+  WORK_PASSPORT_DOMAIN_SOURCE_PREFIX as DOMAIN_SOURCE_PREFIX,
+  WORK_PASSPORT_ROLE_SOURCE as ROLE_SOURCE,
+  WORK_PASSPORT_SOURCE_PREFIX as SOURCE_PREFIX,
+} from "./work-passport-facts.js";
 
 interface DomainRule {
   domain: WorkPassportDomain;
@@ -218,8 +216,17 @@ export class WorkPassportService {
       primaryDomains,
     };
     assertWorkPassportBaseline(candidate);
+    const { expectedBaseline } = input;
     const result = await this.operatorProfiles.replaceOperatorManagedFacts(input.workspaceId, {
       sourceRefPrefix: SOURCE_PREFIX,
+      assertExpected: (stored) => {
+        if (expectedBaseline && !sameEntries(baselineFromProfile(stored), expectedBaseline)) {
+          throw new ConflictError({
+            code: "WRITE_CONFLICT",
+            message: "Your work was changed somewhere else, so nothing was saved.",
+          });
+        }
+      },
       facts: [
         ...(roleLabel ? [{ kind: "fact" as const, content: roleLabel, confidence: 1, sourceRef: ROLE_SOURCE }] : []),
         ...primaryDomains.map((domain) => ({
@@ -230,8 +237,12 @@ export class WorkPassportService {
         })),
       ],
     });
+    // The fields come from a fixed list, so only the free text can look like a secret.
     if (result.blockedFacts.length > 0) {
-      throw new Error("The Work Passport baseline was rejected because it resembles sensitive secret material.");
+      throw new ValidationError({
+        field: "roleLabel",
+        message: "The description of what you do looks like a password or key, so nothing was saved.",
+      });
     }
     return baselineFromProfile(result.record);
   }
@@ -240,7 +251,7 @@ export class WorkPassportService {
     const baseline = await this.getBaseline(workspaceId);
     const taskSignals = classifyDomains(content);
     const boundary = classifyBoundary(baseline, taskSignals);
-    const sensitive = taskSignals.some((signal) => SENSITIVE_DOMAINS.has(signal.domain));
+    const sensitive = taskSignals.some((signal) => WORK_PASSPORT_SENSITIVE_DOMAINS.has(signal.domain));
     const externalAction = EXTERNAL_ACTION_PATTERN.test(content);
     const consequentialDecision = DECISION_PATTERN.test(content);
     const consequence: WorkPassportConsequence =
@@ -250,7 +261,7 @@ export class WorkPassportService {
           ? "moderate"
           : "low";
     const review = buildReview(consequence, boundary, sensitive);
-    const evidenceRequirements = collectEvidence(taskSignals, review.requirements);
+    const evidenceRequirements = collectEvidence(taskSignals, review.requirements, boundary);
     const actionPosture: WorkPassportActionPosture = externalAction
       ? "approval_before_external_action"
       : consequence === "high" || review.posture !== "self_check"
@@ -277,6 +288,15 @@ export class WorkPassportService {
       operatorCorrectionAllowed: true,
     };
   }
+}
+
+type SavedEntries = Pick<WorkPassportBaseline, "roleLabel" | "primaryDomains">;
+
+/** The description and the fields only: the revision is the whole profile's, which other facts change too. */
+function sameEntries(one: SavedEntries, other: SavedEntries): boolean {
+  const entries = ({ roleLabel, primaryDomains }: SavedEntries) =>
+    JSON.stringify([roleLabel?.trim() ?? "", [...primaryDomains].sort()]);
+  return entries(one) === entries(other);
 }
 
 function baselineFromProfile(profile: OperatorProfileRecord): WorkPassportBaseline {
@@ -347,8 +367,15 @@ function buildReview(
   };
 }
 
-function collectEvidence(taskSignals: WorkPassportTaskSignal[], reviewRequirements: string[]): string[] {
+function collectEvidence(
+  taskSignals: WorkPassportTaskSignal[],
+  reviewRequirements: string[],
+  boundary: WorkPassportBoundary,
+): string[] {
   const requirements = new Set<string>(reviewRequirements);
+  if (boundary === "cross_domain" || boundary === "mixed") {
+    requirements.add(WORK_PASSPORT_BACK_UP_FACTS);
+  }
   for (const signal of taskSignals) {
     if (signal.domain === "research" || signal.domain === "legal" || signal.domain === "healthcare") {
       requirements.add("Cite current primary sources for material factual claims.");

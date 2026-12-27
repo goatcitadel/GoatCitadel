@@ -37,6 +37,8 @@ export function settingsEntryKey(entry: Pick<SettingsIndexEntry, "section" | "su
 const CONTROL_TERMS: Record<string, string> = {
   general:
     "change theme color appearance mode light dark match system density guided expert technical details saved automatically notifications notification routing destination rule webhook test delivery desktop system permission sound unfocused updates download installer start with windows startup sign in tray",
+  "your-work":
+    "job title role occupation profession fields expertise know well outside your field careful work passport passports about me",
   personalities: "tone style overlay create edit delete work default personality",
   onboarding: "first run setup choose model test message safety network allowlist safe demo",
   providers:
