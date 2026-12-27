@@ -154,6 +154,25 @@ describe("which files a command takes away", () => {
     // Made again by the same script.
     ['bash -c "rm docs/summary.md && node report.js > docs/summary.md"', []],
     ['bash -c "node report.js > summary.md && mv summary.md archive.md"', [{ from: "summary.md", to: "archive.md" }]],
+    ['bash -c "rm -f report.pdf && python make_report.py"', []],
+    ['bash -c "rm -f report.pdf && pnpm build"', []],
+    ['bash -c "rm summary.md && ls"', [{ from: "summary.md" }]],
+    // A copy of it stays.
+    ['bash -c "cp tmp/summary.md docs/ && rm tmp/summary.md"', []],
+    ['pwsh -Command "Copy-Item tmp/summary.md docs; Remove-Item tmp/summary.md"', []],
+    // The named places come in any order.
+    [
+      'pwsh -Command "Move-Item -Destination docs/summary.md -Path summary.tmp.md -Force"',
+      [{ from: "summary.tmp.md", to: "docs/summary.md" }],
+    ],
+    ['pwsh -Command "Rename-Item summary.md -NewName archive.md"', [{ from: "summary.md", to: "archive.md" }]],
+    // These leave the file where it is, or nobody here knows what they do.
+    ["git rm --cached summary.md", []],
+    ["git rm -n summary.md", []],
+    ["git mv --dry-run summary.md archive.md", []],
+    ['pwsh -Command "Remove-Item summary.md -WhatIf"', []],
+    ['pwsh -Command "Remove-Item docs/* -Exclude summary.md"', []],
+    ["mv -t docs summary.md", []],
     ["cp summary.md archive.md", []],
     ["git add summary.md", []],
     ["cat summary.md", []],

@@ -4,7 +4,7 @@
  * "shown" away. That something is not done is for the comparison to say and for a recorded result to confirm.
  */
 import type { ChatFinishedWorkThingRecord } from "@goatcitadel/contracts";
-import { baseName, coversEarlierCheck, type WorkCheckKind } from "./chat-finished-work-commands.js";
+import { baseName, copiesFiles, coversEarlierCheck, type WorkCheckKind } from "./chat-finished-work-commands.js";
 import type { ComparedThing, ThingJudgement, WorkComparison } from "./chat-finished-work-comparison.js";
 import {
   acceptsFailedRun,
@@ -340,14 +340,67 @@ function judgeFile(name: string, results: readonly WorkResult[], request: string
     .filter((result) => !result.onlyLooks && !takesFileAway(result, name) && writesFile(result, name))
     .at(-1);
   if (!last) return { state: "unconfirmed", toolRunIds: [], reason: `No recorded result wrote ${name}.`, open: true };
-  const later = results.slice(results.indexOf(last) + 1);
-  const gone = later.find((result) => result.outcome === "worked" && takesFileAway(result, name));
-  if (gone && !asksToTakeAway(request, name)) {
+  const gone = asksToTakeAway(request, name) ? undefined : findRemoval(name, results, results.indexOf(last));
+  if (gone) {
     const reason = `${name} was moved or deleted later.`;
     return { state: "unconfirmed", toolRunIds: [idOf(gone)], reason, open: true };
   }
   if (last.outcome === "worked") return { state: "shown", toolRunIds: [idOf(last)] };
   return { ...describeEnding([last], false)!, state: "unconfirmed" };
+}
+
+/**
+ * The result that took the file away for good. Chat works again on what is gone, so in doubt it is still there: another
+ * folder may hold one of the same name, and an unknown command may have made it again.
+ */
+function findRemoval(name: string, results: readonly WorkResult[], written: number): WorkResult | undefined {
+  const at = results.findIndex(
+    (result, index) => index > written && result.outcome === "worked" && takesFileAway(result, name),
+  );
+  const gone = results[at];
+  if (!gone) return undefined;
+  const mayMakeAgain = ({ changes, check }: WorkResult) => changes === "maybe" || check?.kinds.includes("build");
+  if (results.slice(at + 1).some((result) => result.outcome === "worked" && mayMakeAgain(result))) return undefined;
+  const before = results.slice(0, at).filter((result) => !result.onlyLooks);
+  if (before.some((result) => mayCopyFile(result, name))) return undefined;
+  const places = before
+    .filter((result) => writesFile(result, name))
+    .flatMap((result) => findPlaces(writtenText(result), name, result));
+  const taken = gone.takesAway.flatMap(({ from }) => findPlaces(from, name, gone));
+  const isTaken = (place: string) => taken.some((from) => isSamePlace(from, place));
+  return places.length > 0 && places.every(isTaken) ? gone : undefined;
+}
+
+function mayCopyFile({ run }: WorkResult, name: string): boolean {
+  const { command } = run.args ?? {};
+  const copies = run.toolName === "fs.copy" || (typeof command === "string" && copiesFiles(command));
+  return copies && includesName(JSON.stringify(run.args), name);
+}
+
+/** Every path in a text that ends with this file name, seen from the folder the work ran in. */
+function findPlaces(text: string, name: string, { run }: WorkResult): string[] {
+  const { cwd } = run.args ?? {};
+  return text
+    .split(/[\s"'`;|&<>(),=]+/u)
+    .filter((place) => baseName(place).toLowerCase() === name.toLowerCase())
+    .map((place) => (typeof cwd === "string" && !isAbsolute(place) ? `${cwd}/${place}` : place))
+    .map((place) =>
+      place
+        .toLowerCase()
+        .replace(/[\\/]+/gu, "/")
+        .replace(/(^|\/)(?:\.\/)+/gu, "$1"),
+    );
+}
+
+const isAbsolute = (place: string): boolean => /^(?:[a-z]:)?[\\/]/iu.test(place);
+
+/** One may be written from the root of the disk, and the other from the workspace. */
+function isSamePlace(one: string, other: string): boolean {
+  return (
+    one === other ||
+    (isAbsolute(one) && !isAbsolute(other) && one.endsWith(`/${other}`)) ||
+    (isAbsolute(other) && !isAbsolute(one) && other.endsWith(`/${one}`))
+  );
 }
 
 /** A file that only went to another folder still has its name. What has no ending is taken for a folder. */
@@ -356,16 +409,26 @@ function takesFileAway({ takesAway }: WorkResult, name: string): boolean {
   return takesAway.some(({ from, to }) => isName(from) && !(to && (isName(to) || !/\.\w+$/u.test(to))));
 }
 
-function writesFile({ run, changes }: WorkResult, name: string): boolean {
-  const { args = {}, result = {} } = run;
-  // Work done elsewhere only reports what it made; its own steps are not recorded here.
-  if (changes === "maybe" && !run.toolName.startsWith("shell."))
-    return includesName(JSON.stringify([args, result]), name);
-  const { path, filename, note } = result;
-  const places = [args.path, args.to, args.command, args.filename, args.fileName, args.note, path, filename, note];
-  const text = places.filter((place) => typeof place === "string").join("\n");
+function writesFile(result: WorkResult, name: string): boolean {
+  const text = writtenText(result);
+  if (includesName(text, name)) return true;
+  if (reportsItsWork(result)) return false;
   const extension = name.slice(name.lastIndexOf("."));
-  return includesName(text, name) || (MAKES_ITS_OWN_FILE_NAME.test(run.toolName) && includesName(text, extension));
+  return MAKES_ITS_OWN_FILE_NAME.test(result.run.toolName) && includesName(text, extension);
+}
+
+/** Work done elsewhere only reports what it made; its own steps are not recorded here. */
+const reportsItsWork = ({ run, changes }: WorkResult): boolean =>
+  changes === "maybe" && !run.toolName.startsWith("shell.");
+
+/** Where a result says what it wrote. */
+function writtenText(work: WorkResult): string {
+  const { args = {}, result = {} } = work.run;
+  if (reportsItsWork(work)) return JSON.stringify([args, result]);
+  const { path, filename, note } = result;
+  return [args.path, args.to, args.command, args.filename, args.fileName, args.note, path, filename, note]
+    .filter((place) => typeof place === "string")
+    .join("\n");
 }
 
 function findChecks(facts: FinishedWorkFacts, judged: readonly WorkCheckKind[]): ChatFinishedWorkThingRecord[] {
