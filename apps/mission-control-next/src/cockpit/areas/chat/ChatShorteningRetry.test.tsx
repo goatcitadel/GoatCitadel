@@ -59,7 +59,13 @@ function askFor(approvalId: string, title: string) {
     kind: "chat_compaction_breaker_recovery",
     riskLevel: "danger",
     status: "pending",
-    payload: {},
+    payload: {
+      sessionId: "s1",
+      dimensionHash: "sha256:dimension",
+      actionKind: "force",
+      expectedBreakerRevision: 4,
+      reason: "Try again with the reviewed settings.",
+    },
     preview: { title },
     linkage: { sessionId: "s1", workspaceId: "workspace-a" },
     createdAt: minutes(0),
@@ -175,7 +181,7 @@ describe("a conversation whose shortening is paused", () => {
     chat.fetchChatContextUsage.mockResolvedValue(usage({ compaction: "requested", retryUntil }));
     await press("Approve once");
     expect(dialog()).toBeNull();
-    expect(recovery.startCompactionRecovery).toHaveBeenCalledExactlyOnceWith("s1", tripped(), "approval-1");
+    expect(recovery.startCompactionRecovery).toHaveBeenCalledExactlyOnceWith("s1", tripped(), "approval-1", undefined);
     expect(button("Try shortening again")).toBeUndefined();
     const time = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" }).format(
       Date.parse(retryUntil),
@@ -226,6 +232,7 @@ describe("a conversation whose shortening is paused", () => {
       "s1",
       expect.objectContaining({ actionKind: "force", breakerRevision: 8 }),
       "force-1",
+      undefined,
     );
     expect(container.textContent).toContain("Your next message shortens the older ones first.");
   });
@@ -403,7 +410,10 @@ describe("a try that waits for its approval", () => {
       chat.fetchChatContextUsage.mockResolvedValue(requested());
       await press("Approve once");
       expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
-      expect(recovery.startCompactionRecovery.mock.calls[0]![2]).toBe("approval-0");
+      expect(recovery.startCompactionRecovery.mock.calls[0]!.slice(2)).toEqual([
+        "approval-0",
+        "Try again with the reviewed settings.",
+      ]);
       expect(container.textContent).toContain("Your next message shortens the older ones first.");
     });
 
@@ -416,6 +426,29 @@ describe("a try that waits for its approval", () => {
       await render(Both);
       expect(recovery.startCompactionRecovery).toHaveBeenCalledTimes(1);
       expect(container.textContent).toContain("Your next message shortens the older ones first.");
+    });
+
+    it("does not start an adopted approval for a different breaker revision", async () => {
+      approvals.get("approval-0")!.payload.expectedBreakerRevision = 3;
+      decide("approval-0", "approved");
+      await render();
+      expect(recovery.startCompactionRecovery).not.toHaveBeenCalled();
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain("does not match");
+    });
+
+    it("uses the Gateway clock for an adopted approval when subsequent reads fail", async () => {
+      const approval = approvals.get("approval-0")!;
+      Object.assign(approval, {
+        createdAt: minutes(55),
+        observedAt: minutes(60),
+        expiresAt: new Date(Date.parse(minutes(60)) + 250).toISOString(),
+      });
+      fetchApproval.mockResolvedValueOnce(approval).mockRejectedValue(new Error("Gateway unavailable"));
+      await render();
+      await vi.waitFor(() =>
+        expect(container.querySelector('[role="alert"]')?.textContent).toContain("approval ran out"),
+      );
+      expect(recovery.startCompactionRecovery).not.toHaveBeenCalled();
     });
 
     it("does not try by itself again after GoatCitadel refused it", async () => {

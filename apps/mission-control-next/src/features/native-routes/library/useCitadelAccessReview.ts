@@ -115,7 +115,8 @@ export function useCitadelAccessReview(citadelId: string) {
       options: {
         change?: AccessEditorChange;
         isReviewCurrent?: () => boolean;
-        onConfirmed?: (saved: CitadelAccessSnapshot) => void;
+        /** Acknowledge the submitted draft in its captured scope, even after the operator leaves it. */
+        settleOriginDraft?: (saved: CitadelAccessSnapshot) => void;
         preflight?: () => Promise<boolean>;
       } = {},
     ) => {
@@ -158,7 +159,7 @@ export function useCitadelAccessReview(citadelId: string) {
         if (!sameBlueprintValue(saved, confirmed))
           throw new Error("The saved access rules could not be independently confirmed.");
         setAccessAttempt(key, { phase: "idle" });
-        options.onConfirmed?.(saved);
+        options.settleOriginDraft?.(saved);
         if (!current()) return null;
         setState({ key, snapshot: saved, loading: false, error: null, reviewRequired: false });
         return saved;

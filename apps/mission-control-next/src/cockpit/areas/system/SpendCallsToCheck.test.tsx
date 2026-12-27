@@ -206,6 +206,31 @@ describe("model calls that may not have reached the provider", () => {
       expect(row(1).contains(document.activeElement)).toBe(true);
     });
 
+    it("still offers older unchecked calls after the only loaded call is settled", async () => {
+      api.fetchUncheckedModelCalls.mockImplementation(async (_workspace: string, cursor?: string) => ({
+        ...response(),
+        items: open.filter((call) => call.eventId === (cursor ? "second" : "first")),
+        ...(cursor ? {} : { nextCursor: "after-first" }),
+      }));
+      await render();
+      await answer(0, "It never reached the provider", "Nothing on the usage page.");
+      await press(button("Save answer"));
+      expect(rows()).toEqual([]);
+      expect(container.textContent).not.toContain("Nothing else needs checking.");
+      await press(button("Show older calls"));
+      expect(rows()).toEqual(["Large · Acme"]);
+    });
+
+    it("offers the next page when the first page has a cursor and no calls", async () => {
+      api.fetchUncheckedModelCalls.mockImplementation(async (_workspace: string, cursor?: string) =>
+        cursor ? parts["after-first"]!() : { ...response(), items: [], nextCursor: "after-first" },
+      );
+      await render();
+      expect(rows()).toEqual([]);
+      await press(button("Show older calls"));
+      expect(rows()).toEqual(["Large · Acme"]);
+    });
+
     it("says so when the older ones can't be read, and keeps the newer ones", async () => {
       await render();
       api.fetchUncheckedModelCalls.mockRejectedValueOnce(refused(500, "broken"));

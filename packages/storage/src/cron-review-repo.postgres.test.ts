@@ -75,15 +75,53 @@ test(
       }
       assert.equal((await a.cronReviews.listUnsettled()).length, 2 + 12);
       const knows = (jobId: string, minute: number) =>
-        b.cronReviews.knowsEnd({ jobId, runId: "run-elsewhere", settledAt: at(minute) });
+        b.cronReviews.knowsEnd({ jobId, runId: "run-elsewhere", settledAt: at(minute), findingType: "run_failed" });
       assert.deepEqual(await Promise.all([knows("schedule-0", 7), knows("schedule-0", 8), knows("unknown", 7)]), [
         true,
         false,
         false,
       ]);
 
+      const edits = await Promise.all([
+        a.cronReviews.replace(open, { ...open, summary: { message: "First edit" } }),
+        b.cronReviews.replace(open, { ...open, summary: { message: "Second edit" } }),
+      ]);
+      assert.equal(edits.filter(Boolean).length, 1);
+      const edited = edits.find(Boolean);
+      assert.ok(edited);
+      assert.deepEqual(await b.cronReviews.addOrRefresh(item("delayed", 0, { diff: open.diff })), edited);
+
+      await a.db.exec(`
+        INSERT INTO cron_runs (run_id, job_id, admission_key, execution_generation, trigger_kind, job_revision,
+          action, action_snapshot_json, scheduled_for, status, phase, created_at, updated_at, settled_at)
+        VALUES ('run-late-retry', 'schedule-late', 'retry', 1, 'force_run', 1, 'run_prompt', '{}',
+          '${at(1)}', 'failed', 'settlement', '${at(1)}', '${at(8)}', '${at(2)}')
+      `);
+      const retry = await a.cronReviews.add(item("late-retry", 8, { jobId: "schedule-late" }));
+      const next = item("next", 3, { jobId: "schedule-late" });
+      assert.equal(
+        await b.cronReviews.knowsEnd({
+          jobId: retry.jobId,
+          runId: retry.runId,
+          settledAt: at(2),
+          findingType: "run_failed",
+        }),
+        false,
+      );
+      assert.equal(
+        await b.cronReviews.knowsEnd({
+          jobId: next.jobId,
+          runId: next.runId,
+          settledAt: at(3),
+          findingType: undefined,
+        }),
+        false,
+      );
+      assert.equal((await b.cronReviews.addOrRefresh(next)).runId, next.runId);
+      assert.equal((await a.cronReviews.addOrRefresh(retry)).runId, next.runId);
+
       const claim = (worker: typeof a, runId: string) =>
-        worker.cronReviews.replace(open, { ...open, status: "retrying", runId, updatedAt: at(4) });
+        worker.cronReviews.replace(edited, { ...edited, status: "retrying", runId, updatedAt: at(4) });
       const claims = await Promise.all([claim(a, "run-first"), claim(b, "run-second")]);
       const [claimed] = claims.filter((row) => row !== undefined);
       assert.ok(claimed);

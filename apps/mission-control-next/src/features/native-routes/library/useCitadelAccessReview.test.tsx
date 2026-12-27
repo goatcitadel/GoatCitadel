@@ -76,6 +76,27 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 describe("shared Citadel access admission", () => {
+  it("settles the origin draft after unmount without returning a receipt for the active view", async () => {
+    const before = owner;
+    const saved = changed();
+    const reply = deferred<CitadelAccessSnapshot>();
+    const write = vi.fn(() => reply.promise);
+    const settleOriginDraft = vi.fn();
+    let pending!: Promise<CitadelAccessSnapshot | null>;
+    await act(async () => {
+      pending = control.run(before.revision, write, { change, settleOriginDraft });
+    });
+    expect(write).toHaveBeenCalledOnce();
+    await act(async () => root.render(<p>Closed</p>));
+    owner = saved;
+    await act(async () => {
+      reply.resolve(saved);
+      expect(await pending).toBeNull();
+    });
+    expect(accessAttempt(JSON.stringify(["http://one", "one"])).phase).toBe("idle");
+    expect(settleOriginDraft).toHaveBeenCalledExactlyOnceWith(saved);
+  });
+
   it("confirms a committed access change while an older access read is still pending", async () => {
     const before = owner;
     const after = changed();

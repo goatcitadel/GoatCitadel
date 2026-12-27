@@ -43,6 +43,7 @@ export function SpendOverview() {
   const refresh = () => {
     void costs.refetch();
     void client.invalidateQueries({ queryKey: uncheckedModelCallsKey(activeWorkspaceId ?? "default") });
+    void client.invalidateQueries({ queryKey: queryKeys.spendAttempts(activeWorkspaceId ?? "default") });
   };
   const settings = useGovernedSettingsQuery();
   const summary = costs.data;

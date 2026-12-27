@@ -85,12 +85,31 @@ async function startApproved(sessionId: string, pause: ChatContextCompactionPaus
     ? await fetchApproval(pause.approvalId)
     : (await requestCompactionRecoveryApproval(sessionId, pause)).approval;
   takenUp.add(approval.approvalId);
-  const decided = approval.status === "pending" ? await waitForDecision(sessionId, approval) : approval;
+  const decided =
+    approval.status === "pending" ? await waitForDecision(sessionId, approval, Boolean(pause.approvalId)) : approval;
   if (decided.status === "pending" || approvalExpiredUnresolved(decided)) throw new Error(RAN_OUT);
   if (decided.status !== "approved") throw new Error("The new try was denied, so shortening stays paused.");
   // The try ends with its approval, so one that was approved in the last moments is over before a message is written.
   if (!(lifetime(decided, decided.resolvedAt) >= COMPACTION_RECOVERY_MIN_SECONDS * 1_000)) throw new Error(RAN_OUT);
-  const action = await startCompactionRecovery(sessionId, pause, decided.approvalId);
+  let approvedReason: string | undefined;
+  if (pause.approvalId) {
+    const { payload } = decided;
+    if (
+      decided.approvalId !== pause.approvalId ||
+      decided.kind !== "chat_compaction_breaker_recovery" ||
+      decided.linkage?.sessionId !== sessionId ||
+      payload.sessionId !== sessionId ||
+      payload.dimensionHash !== pause.dimensionHash ||
+      payload.actionKind !== pause.actionKind ||
+      payload.expectedBreakerRevision !== pause.breakerRevision ||
+      typeof payload.reason !== "string" ||
+      !payload.reason.trim()
+    ) {
+      throw new Error("This approval does not match the paused shortening. Ask for a new one.");
+    }
+    approvedReason = payload.reason;
+  }
+  const action = await startCompactionRecovery(sessionId, pause, decided.approvalId, approvedReason);
   if (action.status !== "pending") throw new Error("GoatCitadel refused the new try, so shortening stays paused.");
   return action;
 }
@@ -123,14 +142,19 @@ function lifetime(approval: ApprovalRequest, from: string | undefined): number {
  * It can also be decided in Inbox or on another device, so the record is read until it is decided. The Gateway decides an
  * approval that ran out too. Should it not get to that, the wait ends after the approval's own time.
  */
-async function waitForDecision(sessionId: string, asked: ApprovalRequest): Promise<ApprovalRequest> {
-  const waitingSince = performance.now();
+async function waitForDecision(sessionId: string, asked: ApprovalRequest, adopted: boolean): Promise<ApprovalRequest> {
+  const fullLifetime = lifetime(asked, asked.createdAt);
+  const observedAt = Date.parse(asked.observedAt ?? "");
+  const now = Number.isFinite(observedAt) ? observedAt : Date.now();
+  const remaining = adopted ? Math.min(fullLifetime, Date.parse(asked.expiresAt ?? "") - now) : fullLifetime;
+  if (!(remaining > 0)) return asked;
+  const deadline = performance.now() + remaining;
   let lookNow = () => {};
   setWaiting(sessionId, { approval: asked, lookNow: () => lookNow() });
   try {
     for (;;) {
       await new Promise<void>((resolve) => {
-        const timer = window.setTimeout(resolve, CHECK_MS);
+        const timer = window.setTimeout(resolve, Math.min(CHECK_MS, Math.max(0, deadline - performance.now())));
         lookNow = () => {
           window.clearTimeout(timer);
           resolve();
@@ -139,8 +163,7 @@ async function waitForDecision(sessionId: string, asked: ApprovalRequest): Promi
       const record = await fetchApproval(asked.approvalId, { workspaceId: asked.linkage?.workspaceId }).catch(
         () => asked,
       );
-      const inTime = performance.now() - waitingSince < lifetime(asked, asked.createdAt);
-      if (record.status !== "pending" || !inTime) return record;
+      if (record.status !== "pending" || performance.now() >= deadline) return record;
     }
   } finally {
     setWaiting(sessionId, undefined);

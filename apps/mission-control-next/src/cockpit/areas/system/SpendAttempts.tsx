@@ -4,6 +4,7 @@ import { fetchModelUsageEvents } from "@goatcitadel/mission-control-shared/api/s
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { formatCostUsd } from "@goatcitadel/mission-control-shared/content/cost-summary";
 import { formatDuration, plural } from "@goatcitadel/mission-control-shared/content/format";
+import { queryKeys } from "../../data/query-keys";
 import { useActiveWorkspaceLabel } from "../../data/use-workspace-name";
 import { useModelLabel } from "../../data/use-model-label";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
@@ -27,7 +28,7 @@ const tokens = (value: number | undefined) =>
 export function SpendAttempts({ workspaceId, from, to }: { workspaceId: string; from: string; to: string }) {
   const workspaceLabel = useActiveWorkspaceLabel();
   const attempts = useQuery({
-    queryKey: ["system", "spend-attempts", workspaceId, from, to],
+    queryKey: [...queryKeys.spendAttempts(workspaceId), from, to],
     queryFn: () => fetchModelUsageEvents(workspaceId, from, to),
   });
   return (

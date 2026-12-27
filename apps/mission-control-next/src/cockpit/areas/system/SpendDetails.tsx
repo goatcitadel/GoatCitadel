@@ -49,6 +49,7 @@ export function SpendDetails() {
   const refresh = () => {
     void costs.refetch();
     void client.invalidateQueries({ queryKey: uncheckedModelCallsKey(workspaceId) });
+    void client.invalidateQueries({ queryKey: queryKeys.spendAttempts(workspaceId) });
   };
   const setFilter = (key: "window" | "provider", value: string | null) => {
     const params = new URLSearchParams(location.search);
