@@ -306,6 +306,8 @@ export function createModelDesk() {
     asked,
     inFlight,
     usage,
+    /** What the real model service asks before each request. */
+    guard,
     /** Chat's rules and limits on these providers. A test can put its own model service in place. */
     createModel: (service: object = llm) =>
       new SkillTestModel(service as never, storage as never, async () => state.spendingStop),

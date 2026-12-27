@@ -97,7 +97,6 @@ function readSuggestions(text: string): SkillTestDraft[] {
 }
 
 function withoutSecrets({ request, mustMention }: SkillTestDraft): SkillTestDraft {
-  const { env } = process;
-  const clean = (text: string) => (holdsSecret(text, env) ? redactSecretText(text, { env }).value : text);
+  const clean = (text: string) => (holdsSecret(text) ? redactSecretText(text, { env: process.env }).value : text);
   return { request: clean(request), mustMention: mustMention.map(clean) };
 }

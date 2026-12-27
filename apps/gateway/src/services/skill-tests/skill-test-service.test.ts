@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { NotFoundError } from "@goatcitadel/contracts";
 import { createSkillTestBench, held, refusalOf, target } from "./skill-test.test-support.js";
 
@@ -91,6 +91,16 @@ describe("a skill's saved tests", () => {
         "This looks like it contains a key or password. Leave it out: tests are saved and sent to a model.",
       );
     }
+    expect(bench.settings.rows.size).toBe(0);
+  });
+
+  it("don't take a password that GoatCitadel itself uses, even when it looks like any other word", async () => {
+    vi.stubEnv("ACME_API_KEY", "seven-garden-lanterns");
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const test = { request: "Log in with seven-garden-lanterns", mustMention: ["a"] };
+    expect(await refusalOf(bench.service.save({ ...target, expectedVersion: 0, tests: [test] }))).toContain(
+      "This looks like it contains a key or password.",
+    );
     expect(bench.settings.rows.size).toBe(0);
   });
 

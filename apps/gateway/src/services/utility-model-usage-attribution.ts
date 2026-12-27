@@ -14,6 +14,7 @@ export type TrustedUtilityModelUsageLineage = Pick<
   | "contextSnapshotId"
   | "contextIntentHash"
   | "contextEntryRefId"
+  | "wardActions"
 >;
 
 /**
