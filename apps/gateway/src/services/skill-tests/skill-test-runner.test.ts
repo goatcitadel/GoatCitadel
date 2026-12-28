@@ -506,21 +506,44 @@ describe("a run that ends early", () => {
     expect((await bench.restart().read(target)).run?.status).toBe("interrupted");
   });
 
-  it("holds on to its run before each call, also after the computer slept", async () => {
+  it("does not dispatch a queued call after a wall-clock jump past the lease", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
-    const other = bench.restart();
-    const { read } = await oneByOne(() => {
-      const answered = bench.models.state.answer;
-      bench.models.state.answer = async (asked) => {
-        if (asked.request === LIST[0]) {
-          expect((await other.read(target)).run?.status).toBe("running");
-          expect(await refusalOf(other.run(target))).toContain("already running");
-        }
-        return (await answered(asked)) as string;
-      };
-      vi.setSystemTime(Date.now() + 60_000);
+    const { read } = await oneByOne(() => vi.setSystemTime(Date.now() + 60_000));
+    expect(bench.models.asked.map(({ request }) => request)).toEqual(["Wait", SUMMARIZE[0]]);
+    expect(read.run?.status).toBe("interrupted");
+    expect(read.results).toEqual([]);
+  });
+
+  it("joins the pending renewal before shutdown and never starts a second one", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ["setInterval", "clearInterval", "Date"] });
+    await bench.save([...SUMMARIZE]);
+    holdAnswer(SUMMARIZE[0]);
+    await bench.service.run(target);
+    await vi.waitFor(() => expect(bench.models.inFlight.now).toBe(1));
+    const original = bench.settings.compareAndSet.bind(bench.settings);
+    const unblock = held();
+    const write = vi.spyOn(bench.settings, "compareAndSet").mockImplementation(async (...args) => {
+      await unblock.promise;
+      return await original(...args);
     });
-    expect(read.results.map(({ outcome }) => outcome)).toEqual(["passed", "passed"]);
+    let closed = false;
+    const closing = () =>
+      bench.service.close().then(() => {
+        closed = true;
+      });
+    let ended: Promise<void> | undefined;
+    try {
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(write).toHaveBeenCalledTimes(1);
+      ended = closing();
+      await vi.waitFor(() => expect(bench.models.inFlight.now).toBe(0));
+      expect(closed).toBe(false);
+    } finally {
+      unblock.release();
+      await ended;
+      write.mockRestore();
+    }
+    expect(closed).toBe(true);
   });
 
   it("goes on when only the mark before a call could be saved", async () => {

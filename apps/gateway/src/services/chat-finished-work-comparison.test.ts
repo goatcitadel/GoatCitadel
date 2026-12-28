@@ -102,6 +102,27 @@ describe("the call to the model", () => {
     ]);
     expect(system).toContain('"id"');
   });
+
+  it("keeps escaped steering, prior things, and tool results inside one serialized budget", () => {
+    const escaped = "\u0001".repeat(2_000);
+    const { data, messages } = build(
+      Array.from({ length: 200 }, (_, index) => run(index + 1)),
+      {
+        roomChars: 10_000,
+        request: escaped,
+        answer: escaped,
+        things: Array.from({ length: 40 }, () => escaped),
+        additions: [...Array.from({ length: 50 }, () => escaped), "Also include the tests."],
+      },
+    );
+    expect(messages.reduce((length, message) => length + String(message.content).length, 0)).toBeLessThanOrEqual(
+      10_000,
+    );
+    expect(data.addedLater?.at(-1)).toBe("Also include the tests.");
+    expect(data.things?.map(({ id }) => id)).toEqual(Array.from({ length: 40 }, (_, index) => `t${index + 1}`));
+    expect(data.results.at(-1)?.name).toBe("r200");
+    expect(data.results.length + data.resultsLeftOut!).toBe(200);
+  });
 });
 
 describe("reading the model's answer", () => {

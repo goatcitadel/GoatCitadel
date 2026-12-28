@@ -33,6 +33,7 @@ const SKILL_GONE = "This skill is no longer here.";
 const NOT_PREPARED = "GoatCitadel couldn't prepare this test. Try again.";
 const EMPTY_ANSWER = "The model's answer was empty. Try again, or pick another model.";
 const RUN_STOPPED = "The run was stopped.";
+const LEASE_LOST = "The run couldn't be saved.";
 
 interface RunJob {
   target: SkillTestTarget;
@@ -42,8 +43,9 @@ interface RunJob {
   tests: Map<string, AbortController>;
   /** Ends the whole run. */
   stop: AbortController;
-  /** Turns of the renewal timer: the current one, and the latest in which the run was saved as alive. */
-  mark: { turn: number; savedAt: number };
+  /** Wall-clock expiry of the last persisted lease. */
+  expiresAt: number;
+  leaseWrite?: Promise<SkillTestRecord>;
 }
 
 /** Runs tests in the background. The record says how far they are, so a reload or a second tab sees the same. */
@@ -76,7 +78,7 @@ export class SkillTestRunner {
     const stop = new AbortController();
     if (this.closed) stop.abort(cancelled(SHUTTING_DOWN));
     const tests = new Map(claimed.run?.testIds.map((id) => [id, new AbortController()]));
-    const job = { target, choice, runId, tests, stop, mark: { turn: 0, savedAt: 0 } };
+    const job: RunJob = { target, choice, runId, tests, stop, expiresAt: Date.parse(claimed.run?.aliveUntil ?? "") };
     const ended = this.work(job).finally(() => this.active.delete(runId));
     this.active.set(runId, { job, ended });
     return claimed;
@@ -136,20 +138,21 @@ export class SkillTestRunner {
   }
 
   private async work(job: RunJob): Promise<void> {
-    const { target, runId, tests, stop, mark } = job;
+    const { target, runId, tests, stop } = job;
+    let pendingRenewal: Promise<void> | undefined;
     const renewal = setInterval(() => {
-      mark.turn += 1;
-      // The record no longer says that this run is alive, so another process may start the same tests.
-      if ((mark.turn - mark.savedAt) * RENEW_EVERY_MS >= ALIVE_FOR_MS) {
-        return stop.abort(cancelled("The run couldn't be saved."));
-      }
-      this.renew(job).catch((error: unknown) =>
-        log.error("a skill test run's renewal broke", { ...target, runId, error }),
-      );
+      if (!this.hasLease(job) || pendingRenewal) return;
+      pendingRenewal = this.renew(job).finally(() => {
+        pendingRenewal = undefined;
+      });
     }, RENEW_EVERY_MS);
     renewal.unref();
-    await Promise.all([...tests].map(([testId, { signal }]) => this.runTest(job, testId, signal)));
-    clearInterval(renewal);
+    try {
+      await Promise.all([...tests].map(([testId, { signal }]) => this.runTest(job, testId, signal)));
+    } finally {
+      clearInterval(renewal);
+      await pendingRenewal;
+    }
     try {
       const status = stop.signal.aborted ? "interrupted" : "finished";
       await this.store.change(target, (record) => withRunEnded(record, runId, status));
@@ -159,11 +162,34 @@ export class SkillTestRunner {
   }
 
   /** Saves that the run is alive, so that no other process takes it over. Gives back the record as it is now. */
-  private async keepAlive({ target, runId, mark }: RunJob): Promise<SkillTestRecord> {
-    const { turn } = mark;
-    const record = await this.store.change(target, (latest) => markedAlive(latest, runId));
-    mark.savedAt = Math.max(mark.savedAt, turn);
-    return record;
+  private async keepAlive(job: RunJob): Promise<SkillTestRecord> {
+    const { target, runId, stop } = job;
+    this.hasLease(job);
+    stop.signal.throwIfAborted();
+    job.leaseWrite ??= this.store
+      .change(target, (latest) => {
+        if (!this.hasLease(job) || !isGoingOn(latest, runId)) return latest;
+        if (!(Date.parse(latest.run.aliveUntil ?? "") > Date.now())) {
+          stop.abort(cancelled(LEASE_LOST));
+          return latest;
+        }
+        return { ...latest, run: { ...latest.run, aliveUntil: aliveUntil() } };
+      })
+      .then((record) => {
+        if (!this.hasLease(job)) return record;
+        if (isGoingOn(record, runId)) job.expiresAt = Date.parse(record.run.aliveUntil ?? "");
+        else stop.abort(cancelled(RUN_STOPPED));
+        return record;
+      })
+      .finally(() => {
+        delete job.leaseWrite;
+      });
+    return await job.leaseWrite;
+  }
+
+  private hasLease({ expiresAt, stop }: RunJob): boolean {
+    if (!(expiresAt > Date.now())) stop.abort(cancelled(LEASE_LOST));
+    return !stop.signal.aborted;
   }
 
   /** Marks the run as alive, and notices what was stopped or removed where this runner doesn't hear of it. */
@@ -171,18 +197,19 @@ export class SkillTestRunner {
     const { target, runId, stop } = job;
     try {
       const record = await this.keepAlive(job);
-      if (!isGoingOn(record, runId)) stop.abort(cancelled(RUN_STOPPED));
+      if (stop.signal.aborted) return;
       this.dropRemoved(record);
       await findSkill(this.skills, target);
     } catch (error) {
       if (error instanceof NotFoundError) stop.abort(cancelled(SKILL_GONE));
-      else log.warn("a skill test run couldn't be marked as alive", { ...target, runId, error });
+      else if (!stop.signal.aborted)
+        log.warn("a skill test run couldn't be marked as alive", { ...target, runId, error });
     }
   }
 
   /** Never rejects. A failure that isn't about this one test ends the whole run. */
   private async runTest(job: RunJob, testId: string, removed: AbortSignal): Promise<void> {
-    const { target, choice, runId, stop } = job;
+    const { target, runId, stop } = job;
     const { store, gate } = this;
     const signal = AbortSignal.any([stop.signal, removed]);
     try {
@@ -192,11 +219,18 @@ export class SkillTestRunner {
         if (!isGoingOn(record, runId)) return stop.abort(cancelled(RUN_STOPPED));
         const test = record.tests.find((entry) => entry.testId === testId);
         if (!test) return;
-        const { endsHere, ...result } = await this.testOnce(target, choice, runId, test, signal);
+        const { endsHere, ...result } = await this.testOnce(job, test, signal);
+        this.hasLease(job);
         signal.throwIfAborted();
         // Before the save: while that takes its time, a test that waits in line would make its call.
         if (endsHere) stop.abort(cancelled("No other call may follow."));
-        await store.change(target, (latest) => withResult(latest, runId, result));
+        await store.change(target, (latest) => {
+          if (isGoingOn(latest, runId) && !(Date.parse(latest.run.aliveUntil ?? "") > Date.now())) {
+            stop.abort(cancelled(LEASE_LOST));
+            return latest;
+          }
+          return withResult(latest, runId, result);
+        });
       });
     } catch (error) {
       if (error === signal.reason) return;
@@ -207,12 +241,11 @@ export class SkillTestRunner {
 
   /** The skill, the rules and the spending limit are read again for each test: any of them may have changed. */
   private async testOnce(
-    target: SkillTestTarget,
-    choice: SkillTestModelChoice,
-    runId: string,
+    job: RunJob,
     { testId, request, mustMention }: SkillTest,
     signal: AbortSignal,
   ): Promise<SavedSkillTestResult & { endsHere?: true }> {
+    const { target, choice, runId } = job;
     const { skills, model } = this;
     const tested = { request, mustMention };
     let chosen: ChosenModel;
@@ -224,6 +257,8 @@ export class SkillTestRunner {
     } catch (error) {
       return { testId, outcome: "no_answer", reason: whyNotAsked(error), finishedAt: now(), tested };
     }
+    this.hasLease(job);
+    signal.throwIfAborted();
     const answer = await model.ask(chosen, {
       workspaceId: target.workspaceId,
       operationId: `skill-test:${runId}:${testId}`,
@@ -278,11 +313,6 @@ function whyNotAsked(error: unknown): string {
 
 function isGoingOn(record: SkillTestRecord, runId: string): record is SkillTestRecord & { run: SavedSkillTestRun } {
   return record.run?.runId === runId && record.run.status === "running";
-}
-
-/** A run that is over, or that another one replaced, stays as it is. */
-function markedAlive(record: SkillTestRecord, runId: string): SkillTestRecord {
-  return isGoingOn(record, runId) ? { ...record, run: { ...record.run, aliveUntil: aliveUntil() } } : record;
 }
 
 function withRunEnded(record: SkillTestRecord, runId: string, status: SkillTestRunStatus): SkillTestRecord {

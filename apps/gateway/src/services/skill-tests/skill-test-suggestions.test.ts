@@ -98,6 +98,21 @@ describe("suggested tests", () => {
     expect(JSON.stringify(await suggest())).not.toContain(key);
   });
 
+  it("keeps only the first suggestion when redaction makes two requests identical", async () => {
+    const prefix = ["sk", "proj"].join("-");
+    bench.models.state.answer = () =>
+      JSON.stringify({
+        tests: [
+          { request: `Use ${prefix}-${"a1".repeat(15)}`, mustMention: ["first"] },
+          { request: `Use ${prefix}-${"b2".repeat(15)}`, mustMention: ["second"] },
+          SUGGESTED[0],
+        ],
+      });
+    const { suggestions } = await suggest();
+    expect(suggestions.map(({ mustMention }) => mustMention)).toEqual([["first"], SUGGESTED[0]!.mustMention]);
+    expect(suggestions[0]?.request).not.toContain(prefix);
+  });
+
   it("may name a bearer token", async () => {
     const test = { request: "How do I send a bearer token?", mustMention: ["Bearer authentication"] };
     bench.models.state.answer = () => JSON.stringify({ tests: [test] });
