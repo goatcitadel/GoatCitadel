@@ -22,6 +22,24 @@ function fixture(): BackgroundLearningReadinessDeps {
     budgetReady: async () => ({ ready: true }),
   };
 }
+it("checks the source during coalescing without probing a provider or reserving a budget", async () => {
+  const deps = fixture();
+  const provider = vi.spyOn(deps, "providerReady");
+  const budget = vi.spyOn(deps, "budgetReady");
+  const input = { workspaceId: "A", sessionId: "s" };
+  const check = () => resolveBackgroundLearningReadiness(deps, input, { sourceOnly: true });
+  expect(await check()).toMatchObject({
+    source: { state: "ready" },
+    provider: { reasonCode: "not_checked" },
+    budget: { reasonCode: "not_checked" },
+    canExtractMemory: false,
+  });
+  deps.sourceEligible = async () => false;
+  expect((await check()).source.reasonCode).toBe("source_ineligible");
+  expect(provider).not.toHaveBeenCalled();
+  expect(budget).not.toHaveBeenCalled();
+});
+
 it("disables extraction when no learning destination is ready", async () => {
   const deps = fixture();
   deps.readConfiguration = async () => ({

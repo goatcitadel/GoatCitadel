@@ -729,6 +729,7 @@ export class DurableRunService {
   private readonly lanes = new WorkerLanes<DurableRunLaneFacts>();
   /** Lane facts of queued runs that had no free place, so a full worker does not re-read them on every pass. */
   private readonly heldQueuedRuns = new Map<string, DurableRunLaneFacts>();
+  private readonly pendingChatAdmissions = new Set<string>();
   private readonly generalChatPostCommitInFlight = new Map<string, GeneralChatPostCommitInFlight>();
   private readonly admissionWaiters = new Map<string, Set<() => void>>();
   private readonly recoveryFailureBackoff = new Map<string, RecoveryFailureBackoff>();
@@ -1249,13 +1250,16 @@ export class DurableRunService {
     }
   }
 
-  requestRunProcessing(runId?: string): void {
+  requestRunProcessing(runId?: string, source?: "chat_admission"): void {
     if (!this.isDurableFoundationEnabled() || !this.deps || this.workerStopped) {
       return;
     }
     // This run already waits for room, and whatever holds its place wakes the worker when it ends. Recovery asks for
     // each queued follow-up on every pass, so waking here would repeat the pass for as long as the run has to wait.
     if (this.workerActive && runId !== undefined && this.heldQueuedRuns.has(runId)) return;
+    if (source === "chat_admission" && runId && this.pendingChatAdmissions.size < 500) {
+      this.pendingChatAdmissions.add(runId);
+    }
     this.workerRequested = true;
     if (this.workerActive) {
       this.lanes.wake();
@@ -1297,6 +1301,15 @@ export class DurableRunService {
       do {
         this.workerRequested = false;
         try {
+          // Try one committed interactive turn before the recovery sweep. Even a
+          // continuous stream of admissions must give recovery a pass each cycle.
+          const admission = this.pendingChatAdmissions.values().next().value;
+          if (admission && !this.workerStopped && !this.isLeaseAcquisitionPaused()) {
+            this.pendingChatAdmissions.delete(admission);
+            preferredChildren.add(admission);
+            const run = await this.claimFromQueue([admission], preferredChildren, true);
+            if (run) this.startClaimedRun(run, preferredChildren);
+          }
           if (!(await this.ctx.isFeatureEnabled("autonomyV1Disabled"))) {
             await this.resumeRunsWaitingForAutonomyKillSwitch();
           }
@@ -5240,17 +5253,21 @@ export class DurableRunService {
     while (!this.workerStopped) {
       const run = this.isLeaseAcquisitionPaused() ? undefined : await this.claimNextQueuedRun(preferredChildren);
       if (run) {
-        this.lanes.start(run.runId, describeDurableRunLane(run), () =>
-          this.executeClaimedRun(run, preferredChildren).catch((error: unknown) =>
-            this.reportWorkerBackgroundFailure("run_processing", error),
-          ),
-        );
+        this.startClaimedRun(run, preferredChildren);
         continue;
       }
       if (this.lanes.size === 0) return;
       await this.lanes.waitForChange();
       if (this.workerRequested) return;
     }
+  }
+
+  private startClaimedRun(run: DurableRunRecord, preferredChildren: Set<string>): void {
+    this.lanes.start(run.runId, describeDurableRunLane(run), () =>
+      this.executeClaimedRun(run, preferredChildren).catch((error: unknown) =>
+        this.reportWorkerBackgroundFailure("run_processing", error),
+      ),
+    );
   }
 
   private async executeClaimedRun(run: DurableRunRecord, preferredChildren: Set<string>): Promise<void> {
@@ -5885,11 +5902,24 @@ export class DurableRunService {
 
   private async claimNextQueuedRun(preferredChildren = new Set<string>()): Promise<DurableRunRecord | undefined> {
     const queued = await this.ctx.storage.durableRuns.listRunIdsByStatus("queued");
-    // The oldest 500 queued rows can exclude every newly committed child.
-    // Try each hint once, through the same readiness, authority and lease checks.
+    // Committed Chat admissions and child handoffs can both be outside the oldest
+    // 500 rows. Try each hint once through the normal readiness, authority and lease checks.
+    for (const id of this.pendingChatAdmissions) preferredChildren.add(id);
+    this.pendingChatAdmissions.clear();
     const queuedRunIds = preferredChildren.size ? new Set([...preferredChildren, ...queued]) : queued;
+    return this.claimFromQueue(queuedRunIds, preferredChildren);
+  }
+
+  private async claimFromQueue(
+    queuedRunIds: Iterable<string>,
+    preferredChildren: Set<string>,
+    admissionOnly = false,
+  ): Promise<DurableRunRecord | undefined> {
     let run: DurableRunRecord | undefined;
     for (const runId of queuedRunIds) {
+      // A Chat admitted during a slow readiness check has already woken this
+      // worker. Refresh the scan before probing the rest of the backlog.
+      if (!admissionOnly && this.pendingChatAdmissions.size) break;
       const held = this.heldQueuedRuns.get(runId);
       if (held && !this.hasRoomFor(held)) {
         continue;
@@ -5901,6 +5931,15 @@ export class DurableRunService {
       }
       try {
         const candidate = await findDurableRun(this.ctx.storage, runId);
+        if (
+          admissionOnly &&
+          (!candidate ||
+            !isAdmittedV2ChatRun(candidate) ||
+            candidate.metadata?.autonomous ||
+            candidate.metadata?.autonomousAdmission)
+        ) {
+          continue;
+        }
         if (candidate?.status !== "queued" || (await this.terminalizeQueuedLegacyUnadmittedChatTurn(candidate))) {
           continue;
         }
@@ -5924,6 +5963,7 @@ export class DurableRunService {
       }
       const leaseOwnerId = buildDurableLocalProcessLeaseOwnerId();
       await this.ctx.storage.runImmediateTransaction(async () => {
+        if (this.workerStopped || this.isLeaseAcquisitionPaused()) return;
         run = await this.tryClaimQueuedRunWithDatabaseClock({
           runId,
           workerId: leaseOwnerId,

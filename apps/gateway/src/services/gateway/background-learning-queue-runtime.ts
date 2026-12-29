@@ -37,7 +37,7 @@ export function createBackgroundLearningQueueRuntime(
   return new BackgroundLearningQueueService({
     storage: deps.storage,
     backgroundReview: deps.review,
-    readiness: (input) => deps.readiness.resolve(input),
+    readiness: (input, options) => deps.readiness.resolve(input, options),
     readDestinations: (input) => deps.readiness.readDestinations(input),
     readImprovableSkills: (input) => deps.skillDrafts.readImprovableSkills(input),
     estimateBudget: async (input) => {

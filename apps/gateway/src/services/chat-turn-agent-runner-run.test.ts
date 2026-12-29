@@ -133,6 +133,62 @@ describe("ChatTurnAgentRunner run", () => {
     expect(JSON.stringify(result.turnTrace)).not.toContain(text);
   });
 
+  it("answers manual local chat without loading the tool catalog for Prompt Lab", async () => {
+    const listToolCatalog = vi.fn(() => []);
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog,
+      createChatCompletion: async () => ({
+        model: "Qwen4-35B-A3B",
+        choices: [{ index: 0, message: { role: "assistant", content: "OK" } }],
+      }),
+      invokeTool: vi.fn(),
+    });
+
+    const result = await runner.run({
+      ...turnInput("Reply OK"),
+      providerId: "llamacpp",
+      model: "Qwen4-35B-A3B",
+      webMode: "off",
+    });
+
+    expect(result.assistantContent).toBe("OK");
+    expect(listToolCatalog).not.toHaveBeenCalled();
+  });
+
+  it("still checks the catalog for a live Prompt Lab file inspection after schema admission", async () => {
+    const content = [
+      "## Prompt Lab Run Contract",
+      "- Mode: chat",
+      "- Tool tier: explicit-tools",
+      "- Required tool families: file/code tools",
+      "",
+      "## User Task",
+      "Using file/code tools, inspect only `fixtures/prompt-pack-workspace/package.json`.",
+    ].join("\n");
+    const listToolCatalog = vi.fn(() => []);
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog,
+      createChatCompletion: async () => ({
+        model: "glm-5",
+        choices: [{ index: 0, message: { role: "assistant", content: "No file tools are available." } }],
+      }),
+      invokeTool: vi.fn(),
+    });
+    // Isolate the controller's catalog lookup from ordinary schema discovery.
+    vi.spyOn(runner, "resolveCapabilityToolSchema").mockResolvedValue({
+      tools: [],
+      modelToCanonical: new Map(),
+      canonicalToModel: new Map(),
+      policyDecisions: [],
+    });
+
+    await runner.run({ ...turnInput(content), webMode: "off", toolAutonomy: "safe_auto" });
+
+    expect(listToolCatalog).toHaveBeenCalledOnce();
+  });
+
   it("routes OpenAI Fast mode through the explicit service tier", async () => {
     const requests: ChatCompletionRequest[] = [];
     const orchestrator = new ChatTurnAgentRunner({

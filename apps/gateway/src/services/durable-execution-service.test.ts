@@ -66,6 +66,8 @@ import {
 } from "./chat-durable-runtime-authority.js";
 import { IDEMPOTENT_REALTIME_ENVELOPE_KEY } from "./realtime-event-service.js";
 import { createDurableLearningReviewWorkflowExecutor } from "./durable-learning-review-workflow.js";
+import { OpenAICodexOAuthService } from "./openai-codex-oauth-service.js";
+import { SecretStoreService } from "./secret-store-service.js";
 import { buildService as buildErrandService } from "./browser-errands/browser-errand-test-fixtures.js";
 import type { ErrandTrackedDelivery } from "./browser-errands/errand-approval-delivery.js";
 
@@ -102,6 +104,37 @@ function buildRun(): DurableRunRecord {
 }
 
 describe("durable learning review workflow", () => {
+  it("shares asynchronous public provider status within each review phase and refreshes on retry", async () => {
+    const store = new SecretStoreService();
+    vi.spyOn(store, "isAvailable").mockReturnValue(true);
+    const reads = vi.spyOn(store, "getSecretAsync").mockResolvedValue(undefined);
+    const sync = vi.spyOn(store, "getSecret").mockReturnValue(undefined);
+    const oauth = new OpenAICodexOAuthService(store);
+    const check = async () => {
+      await oauth.withPublicStatusSnapshot(() => oauth.getStatus());
+      await oauth.withPublicStatusSnapshot(() => oauth.getStatus());
+      return oauth.getStatus().connected;
+    };
+    const executor = createDurableLearningReviewWorkflowExecutor({
+      queue: {
+        isReadyToClaim: check,
+        process: async () => {
+          await check();
+          return { disposition: "complete", jobId: "job", candidateIds: [], skillProposalIds: [] };
+        },
+        releaseForRetry: vi.fn(),
+      },
+      complete: vi.fn(),
+      assertActive: vi.fn(),
+    });
+    const run = buildRun();
+    await executor.isReadyToClaim?.(run);
+    await executor.execute(run);
+    await executor.execute(run);
+    expect(reads).toHaveBeenCalledTimes(3);
+    expect(sync).not.toHaveBeenCalled();
+  });
+
   it("preserves a deferred review for retry and only completes a terminal proposal result", async () => {
     const run: DurableRunRecord = {
       ...buildRun(),

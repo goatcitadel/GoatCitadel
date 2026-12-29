@@ -123,8 +123,15 @@ function resolvePrimaryCompletionModel(
 
 export type { LlmCompletionHost } from "./llm-completion-host.js";
 
-async function readCompletionRuntime(host: Pick<LlmCompletionHost, "llmService">) {
-  const llm = host.llmService;
+async function completionRuntime(llm: LlmCompletionHost["llmService"], request: ChatCompletionRequest) {
+  if (
+    request.providerId &&
+    !shouldAllowCrossProviderFallback(request) &&
+    !readAuthorizedChatProviderFallbacks(request)?.length
+  ) {
+    const local = llm.getLocalChatRuntime?.(request.providerId);
+    if (local) return local;
+  }
   const read = () => llm.getRuntimeConfig({ includeKeychainForActiveProvider: true, useCache: true });
   return llm.withPublicCodexStatusSnapshot ? llm.withPublicCodexStatusSnapshot(read) : read();
 }
@@ -315,7 +322,7 @@ export async function createChatCompletion(
   });
 
   const llmService = host.llmService;
-  const runtime = await readCompletionRuntime(host);
+  const runtime = await completionRuntime(llmService, hookableRequest);
   const primaryProviderId = hookableRequest.providerId ?? runtime.activeProviderId;
   const primaryModel = resolvePrimaryCompletionModel(hookableRequest.model, primaryProviderId, runtime);
   const primaryApiStyle = llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
@@ -880,14 +887,15 @@ export async function* createChatCompletionStream(
     },
   });
 
-  const runtime = await readCompletionRuntime(host);
+  const llmService = host.llmService;
+  const runtime = await completionRuntime(llmService, withContext);
   assertRequiredRuntimeTarget(request, withContext);
   const primaryProviderId = withContext.providerId ?? runtime.activeProviderId;
   const primaryProvider = runtime.providers.find((item) => item.providerId === primaryProviderId);
   const primaryModel = resolvePrimaryCompletionModel(withContext.model, primaryProviderId, runtime);
   const allowLoopbackOllamaStartup =
     configuredIdleTimeoutMs === undefined && primaryProviderId === "ollama" && isLoopbackUrl(primaryProvider?.baseUrl);
-  const primaryApiStyle = host.llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
+  const primaryApiStyle = llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
   const usageAttribution = createCompletionUsageAttribution({
     input: { ...attributionInput, ...contextUsageBinding },
     defaultCallKind: "chat_initial",
@@ -965,7 +973,7 @@ export async function* createChatCompletionStream(
             : idleAbort.signal;
         const recordFirstChunk = startProviderAttempt(lastAttemptTarget.providerId, lastAttemptTarget.model, false);
         const providerStream = streamAdmittedChatCompletion(
-          host.llmService,
+          llmService,
           attemptRequest,
           {
             ...attemptRequest,
@@ -1025,7 +1033,7 @@ export async function* createChatCompletionStream(
         throwIfChatCompletionRequestAborted(attemptRequest.signal, memoryInput?.turnId);
         routing.effectiveProviderId = attemptRequest.providerId ?? primaryProviderId;
         routing.effectiveModel = returnedModel ?? attemptRequest.model ?? primaryModel;
-        routing.effectiveApiStyle = host.llmService.resolveExecutionApiStyle(
+        routing.effectiveApiStyle = llmService.resolveExecutionApiStyle(
           routing.effectiveProviderId,
           attemptRequest.model ?? primaryModel,
         );
@@ -1196,7 +1204,7 @@ export async function* createChatCompletionStream(
       for (let transientRetryIndex = 0; transientRetryIndex < fallbackAttemptLimit; transientRetryIndex += 1) {
         const cooldown =
           authorizedFallbacks && memoryInput?.sessionId
-            ? reserveChatProviderFallbackAttempt(host.llmService, memoryInput.sessionId, fallback)
+            ? reserveChatProviderFallbackAttempt(llmService, memoryInput.sessionId, fallback)
             : null;
         if (cooldown === undefined) continue fallbackLoop;
         const previousAttemptTarget = lastAttemptTarget;
@@ -1224,7 +1232,7 @@ export async function* createChatCompletionStream(
               : idleAbort.signal;
           const recordFirstChunk = startProviderAttempt(fallback.providerId, fallback.model, true);
           const fallbackProviderStream = streamAdmittedChatCompletion(
-            host.llmService,
+            llmService,
             dispatchRequest,
             {
               ...dispatchRequest,
@@ -1281,7 +1289,7 @@ export async function* createChatCompletionStream(
           routing.fallbackUsed = true;
           routing.fallbackProviderId = fallback.providerId;
           routing.fallbackModel = returnedModel ?? fallback.model;
-          routing.fallbackApiStyle = host.llmService.resolveExecutionApiStyle(fallback.providerId, fallback.model);
+          routing.fallbackApiStyle = llmService.resolveExecutionApiStyle(fallback.providerId, fallback.model);
           routing.fallbackReason ??= `primary failed (${lastError?.message ?? "unknown error"})`;
           routing.effectiveProviderId = fallback.providerId;
           routing.effectiveModel = routing.fallbackModel;

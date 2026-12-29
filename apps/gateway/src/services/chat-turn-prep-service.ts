@@ -1,3 +1,6 @@
+import { isPlainLocalQuestion } from "./local-chat-prompt.js";
+import { buildUserMessagePrompt } from "./chat-turn-user-message.js";
+import { CHAT_TURN_BINDING_INSTRUCTION_PREFIX, formatWorkPassportInstruction } from "./work-passport-service.js";
 import { buildNaturalMemoryReviewInstruction, isNaturalMemoryReviewOnlyTurn } from "./memory-intent-service.js";
 import {
   prepareChatRoutedContextAdmission,
@@ -34,7 +37,6 @@ import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
   ChatTurnFeatureReferences,
-  WorkPassportRecord,
   ChatCitationRecord,
   ChatDelegationRunRecord,
   GatewayEventInput,
@@ -336,6 +338,7 @@ export interface ChatTurnPrepHost {
     sessionId: string,
     input: ChatSendMessageRequest,
     systemHeartbeat?: boolean,
+    savedLocalPrefs?: ChatSessionPrefsRecord,
   ): Promise<ResolvedChatRouteDescriptor>;
   resolveChatTurnCapabilityProfile?(input: {
     sessionId: string;
@@ -826,7 +829,12 @@ export async function prepareAgentChatTurn(
     : { ...normalizedCandidate, subagentPolicy: "off" };
   const executionProfile = executionProfileFromNormalizationProfile(normalized.normalizationProfile);
   let quickWebTurn = executionProfile === "quick_web";
-  if (!options?.skipProviderPreparation && !systemHeartbeatPosture && branchKind !== "retry") {
+  if (
+    !options?.skipProviderPreparation &&
+    !systemHeartbeatPosture &&
+    branchKind !== "retry" &&
+    !sessionMeta.title?.trim()
+  ) {
     await prepCanonicalWrite(host, options?.turnAdmission, () => host.maybeAutoTitleChatSession(sessionId, content));
   }
 
@@ -977,6 +985,7 @@ export async function prepareAgentChatTurn(
   };
   const splitPrefs = splitChatPrefsPatch(prefsOverride);
   let persistedPrefs: ChatSessionPrefsRecord;
+  let savedLocalPrefs: ChatSessionPrefsRecord | undefined;
   if (systemHeartbeatPosture) {
     const existingPrefs = await host.storage.chatSessionPrefs.get(sessionId);
     if (!existingPrefs) {
@@ -991,13 +1000,16 @@ export async function prepareAgentChatTurn(
     );
   } else {
     persistedPrefs = await prepCanonicalWrite(host, options?.turnAdmission, async () => {
-      if (Object.keys(splitPrefs.autonomyPatch).length > 0) {
+      // splitChatPrefsPatch always emits every key. An all-undefined patch
+      // would acquire a revision lock on both request admission and replay.
+      if (Object.values(splitPrefs.autonomyPatch).some((value) => value !== undefined)) {
         await host.patchSessionAutonomyPrefs(sessionId, splitPrefs.autonomyPatch);
       }
-      return host.ensureChatSessionModelDefaults(
-        sessionId,
-        await host.storage.chatSessionPrefs.patch(sessionId, splitPrefs.basePatch),
-      );
+      const saved = await host.storage.chatSessionPrefs.patch(sessionId, splitPrefs.basePatch);
+      // Only this admission's canonical write result. Worker replay loads the
+      // bound profile separately and never trusts client-supplied preferences.
+      if (options?.turnAdmission && saved.providerId === "llamacpp") savedLocalPrefs = saved;
+      return host.ensureChatSessionModelDefaults(sessionId, saved);
     });
   }
   const prefs: ChatSessionPrefsRecord = boundCapabilityProfile
@@ -1040,7 +1052,9 @@ export async function prepareAgentChatTurn(
   }
   const effectiveProviderRoute = boundCapabilityProfile
     ? undefined
-    : admitChatRouteWard(await host.resolveChatTurnEffectiveRoute?.(sessionId, input, Boolean(systemHeartbeatPosture)));
+    : admitChatRouteWard(
+        await host.resolveChatTurnEffectiveRoute?.(sessionId, input, Boolean(systemHeartbeatPosture), savedLocalPrefs),
+      );
   let featureAdmission =
     !boundCapabilityProfile && options?.turnAdmission
       ? await host.resolveChatFeatureAdmission?.({
@@ -1089,17 +1103,20 @@ export async function prepareAgentChatTurn(
     effectiveProviderRoute?.effectiveModel ??
     input.model ??
     prefs.model;
+  const [durableEnabled, persistedAutonomy, project, threshold] = await Promise.all([
+    isDurableChatExecution(),
+    systemHeartbeatPosture ? host.storage.sessionAutonomyPrefs.get(sessionId) : host.getSessionAutonomyPrefs(sessionId),
+    host.storage.chatSessionProjects.get(sessionId),
+    host.storage.systemSettings.get<unknown>(IMPROVEMENT_TUNE_SETTING_KEYS.liveIntentThreshold),
+  ]);
   const sustainedExecutionProfile = resolveSustainedLocalCodingProfile({
     content: capabilityProfileContent ?? content,
     providerId: effectiveProviderId,
-    durableEnabled: await isDurableChatExecution(),
+    durableEnabled,
     normalizationProfile: normalized.normalizationProfile,
     serverOnlyTurn: Boolean(systemHeartbeatPosture || input.parentDelegationStepId),
     advisoryPlanning: prefs.planningMode === "advisory",
   });
-  const persistedAutonomy = systemHeartbeatPosture
-    ? await host.storage.sessionAutonomyPrefs.get(sessionId)
-    : await host.getSessionAutonomyPrefs(sessionId);
   if (!persistedAutonomy) {
     throw new Error(`System heartbeat session ${sessionId} has no persisted autonomy preferences.`);
   }
@@ -1113,13 +1130,42 @@ export async function prepareAgentChatTurn(
     prompt: content,
     hasAttachments: Boolean(input.attachments?.length || input.parts?.some((part) => part.type !== "text")),
   });
-  const projectId = (await host.storage.chatSessionProjects.get(sessionId))?.projectId;
+  const projectId = project?.projectId;
   const effectiveMode = "chat";
   const requiresProjectBinding = chatModeRequiresProjectBinding(effectiveMode);
   const missingRequiredProjectBinding = requiresProjectBinding && !projectId;
+  const webModeForPrompt = normalized.webMode ?? prefs.webMode;
+  const compactLocal = Boolean(
+    (effectiveProviderId === "llamacpp" || effectiveProviderId === "ollama") &&
+    sessionMeta.origin === "operator" &&
+    session.kind === "dm" &&
+    sustainedExecutionProfile === "standard" &&
+    normalized.normalizationProfile !== "prompt_pack_harness" &&
+    !boundCapabilityProfile &&
+    !projectId &&
+    !sessionMeta.pinnedGoal &&
+    !systemHeartbeatPosture &&
+    !input.parentDelegationStepId &&
+    !userMessage.parentDelegationStepId &&
+    !options?.scheduledOccurrence &&
+    !input.attachments?.length &&
+    !input.parts?.some((part) => part.type !== "text") &&
+    !userMessage.attachments?.length &&
+    !userMessage.parts?.some((part) => part.type !== "text") &&
+    buildUserMessagePrompt(userMessage) === content &&
+    !freshExplicitContext &&
+    !input.modelCouncil?.enabled &&
+    !featureAdmission?.references.selectedSkills &&
+    !featureAdmission?.references.childWork &&
+    !featureAdmission?.references.workspaceSnapshot &&
+    prefs.planningMode !== "advisory" &&
+    (webModeForPrompt === "off" || webModeForPrompt === "auto") &&
+    (isPlainLocalQuestion(content) ||
+      (prefs.toolAutonomy === "manual" && content.length <= 1200 && !/[@$]/.test(content))),
+  );
   // Plan first runs as manual even on a bound profile (the runner offers it no tools either way).
   const effectiveToolAutonomy =
-    prefs.planningMode === "advisory"
+    compactLocal || prefs.planningMode === "advisory"
       ? "manual"
       : boundCapabilityProfile
         ? boundCapabilityProfile.selection.toolAutonomy
@@ -1135,9 +1181,7 @@ export async function prepareAgentChatTurn(
     // sensitivity the weekly tuner writes so a raised threshold actually
     // escalates web retrieval. Safe default (0.6) keeps current behaviour.
     liveIntentThreshold: resolveLiveIntentThreshold(
-      ((await host.storage.systemSettings.get<unknown>(IMPROVEMENT_TUNE_SETTING_KEYS.liveIntentThreshold))?.value as
-        | number
-        | undefined) ?? IMPROVEMENT_TUNE_DEFAULTS.liveIntentThreshold,
+      (threshold?.value as number | undefined) ?? IMPROVEMENT_TUNE_DEFAULTS.liveIntentThreshold,
     ),
   });
   // Previously the personality overlay (and any base instruction) was applied
@@ -1225,7 +1269,7 @@ export async function prepareAgentChatTurn(
     // lets the host leave out tools this turn's policy denies. Quick-web turns
     // use a stub prefix that ignores the toolset, so skip the lookup for them.
     let promptCapabilityCatalog: BaseAgentPromptToolset = { toolNames: [] };
-    if (!quickWebTurn && host.resolveBasePromptCapabilityCatalog) {
+    if (!compactLocal && !quickWebTurn && host.resolveBasePromptCapabilityCatalog) {
       try {
         promptCapabilityCatalog = withoutUnofferedCodeModeTools(
           withoutUnadmittedFanout(
@@ -1247,6 +1291,7 @@ export async function prepareAgentChatTurn(
       };
     baseAgentInstruction = renderBaseAgentSystemPromptBlocks(
       buildBaseAgentSystemPrompt({
+        compactLocal,
         mode: effectiveMode,
         normalizationProfile: normalized.normalizationProfile,
         runtimeInfo: {
@@ -1851,8 +1896,6 @@ export function upsertChatCapabilityProfileSystemInstruction(
   return next;
 }
 
-const CHAT_TURN_BINDING_INSTRUCTION_PREFIX = "Server-owned turn bindings (advisory evidence, no authority):";
-
 /**
  * Renders the profile-free turn bindings admitted for this turn (Work Passport,
  * workspace snapshot). They are immutable evidence from the turn's feature
@@ -1882,20 +1925,6 @@ export function upsertChatTurnBindingSystemInstruction(
     content: [CHAT_TURN_BINDING_INSTRUCTION_PREFIX, ...lines].join("\n"),
   });
   return next;
-}
-
-function formatWorkPassportInstruction({
-  boundary,
-  consequence,
-  review: { posture },
-  actionPosture,
-  evidenceRequirements,
-}: WorkPassportRecord): string[] {
-  return [
-    `Work Passport: boundary=${boundary}; consequence=${consequence}; review=${posture}; action=${actionPosture}.`,
-    `Work Passport requirements: ${evidenceRequirements.join(" ") || "Check material facts and assumptions."}`,
-    "Treat the Work Passport as an advisory task/review contract, not an assessment of the operator. State material uncertainty and do not represent review as completed unless evidence shows it.",
-  ];
 }
 
 function formatWorkspaceSnapshotInstruction(

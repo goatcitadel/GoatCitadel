@@ -215,9 +215,16 @@ public sealed class EventStreamService
             return false;
         }
 
-        var eventPayload = root["payload"]?.AsObject();
-        var payloadEvent = eventPayload?["event"]?.GetValue<string>()?.ToLowerInvariant() ?? "";
-        var payloadStatus = eventPayload?["status"]?.GetValue<string>()?.ToLowerInvariant() ?? "";
+        // llama.cpp publishes a structured status snapshot. Only text fields are
+        // notification signals, and a snapshot must not disconnect the event stream.
+        static string ReadSignal(JsonNode? node) =>
+            node is JsonValue value && value.TryGetValue<string>(out var text)
+                ? text.ToLowerInvariant()
+                : "";
+
+        var eventPayload = root["payload"] as JsonObject;
+        var payloadEvent = ReadSignal(eventPayload?["event"]);
+        var payloadStatus = ReadSignal(eventPayload?["status"]);
         var signal = $"{eventType} {payloadEvent} {payloadStatus}";
 
         if (signal.Contains("run_completed", StringComparison.Ordinal) ||

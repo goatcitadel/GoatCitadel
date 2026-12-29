@@ -7,6 +7,7 @@ import {
   changePlanPhaseForStatus,
   changePlanScopeForKind,
   isChangePlanKind,
+  isHistoricalFeatureReview,
   isChangePlanRequest,
   isChangePlanResult,
   isChangePlanStatus,
@@ -831,7 +832,9 @@ function mapRow(row: ChangePlanRow): ChangePlanRecord {
   if (!isChangePlanKind(row.kind) || !isChangePlanStatus(row.status))
     throw new TypeError("Stored Change Plan kind or status is invalid.");
   const request = parseObject(row.request_json, "request");
-  if (!isChangePlanRequest(request) || request.kind !== row.kind)
+  const historicalReview =
+    row.status === "completed" && !row.required_action_json && isHistoricalFeatureReview(request);
+  if ((!isChangePlanRequest(request) && !historicalReview) || request.kind !== row.kind)
     throw new TypeError("Stored Change Plan request is invalid.");
   const expectedScope = changePlanScopeForKind(row.kind);
   if (row.scope !== expectedScope) throw new TypeError("Stored Change Plan scope does not match its kind.");

@@ -1,23 +1,22 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChatThinkingLevel, ChangePlanRecord, OnboardingState } from "@goatcitadel/contracts";
+import type { ChangePlanRecord, OnboardingState } from "@goatcitadel/contracts";
 import { cancelChangePlan, createChangePlan, fetchChangePlans } from "@goatcitadel/mission-control-shared/api/client";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { deriveSetupProgress } from "@goatcitadel/mission-control-shared/content/setup-progress";
 import { useProviderModelCatalog } from "@goatcitadel/mission-control-shared/hooks/useProviderModelCatalog";
-import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
+import { useGuidedModelDraft } from "./use-guided-model-draft";
 import {
   clampGuidedThinkingLevel,
   GUIDED_CATALOG_LOADING_READINESS,
   GUIDED_THINKING_LEVELS,
-  guidedSavedDefaultsRevision,
   guidedSaveRevision,
   guidedSavedSelection,
   guidedConnectionHint,
   localRuntimeSetupGuide,
   pendingPlanForSelection,
-  pickDefaultGuidedProvider,
   reconcileGuidedPlanRead,
   resolveGuidedProviderReadiness,
+  resolveOllamaPresetReadiness,
   submittedGuidedSelection,
   supportedGuidedThinkingLevels,
   TERMINAL_CHANGE_PLAN_STATUSES,
@@ -40,7 +39,9 @@ export function useGuidedModelSetup({
   reloadOnboarding,
   setNotice,
   onEnterChat,
+  ollamaPreset = false,
 }: {
+  ollamaPreset?: boolean;
   workspaceId: string;
   onboarding: OnboardingState;
   reloadOnboarding: () => Promise<void>;
@@ -51,36 +52,22 @@ export function useGuidedModelSetup({
   // Includes built-in providers an older saved config lacks, so setup can add them.
   const catalogLoaded = !catalog.loading && !catalog.error;
   const providers = useMemo(
-    () => withAddableBuiltinProviders(catalog.providers, catalogLoaded),
-    [catalog.providers, catalogLoaded],
+    () => withAddableBuiltinProviders(catalog.providers, catalogLoaded, ollamaPreset),
+    [catalog.providers, catalogLoaded, ollamaPreset],
   );
   const loadModelsForProvider = catalog.loadModelsForProvider;
-  // The typed contract requires settings.llm, but this is also the recovery surface for a partial Gateway payload.
-  const activeProviderId = onboarding.settings?.llm?.activeProviderId ?? "";
-  const activeModel = onboarding.settings?.llm?.activeModel ?? "";
-  const fallbackProvider = pickDefaultGuidedProvider(providers, activeProviderId);
-  const defaultThinkingLevel = catalog.config?.defaultThinkingLevel;
-  const canonicalSelection = {
-    providerId: activeProviderId || fallbackProvider?.providerId || "",
-    model: activeModel || fallbackProvider?.defaultModel || "",
-    thinkingLevel: defaultThinkingLevel ?? ("standard" as ChatThinkingLevel),
-  };
-  const modelDraft = useSessionDraft(
-    "onboarding:" + workspaceId + ":model",
-    canonicalSelection,
-    guidedSavedDefaultsRevision({ activeProviderId, activeModel, defaultThinkingLevel }),
-    { label: "First Chat model", available: !catalog.loading },
-  );
-  const { providerId, model, thinkingLevel: requestedThinkingLevel } = modelDraft.value;
-  const setProviderId = (id: string) =>
-    modelDraft.setValue((current) => ({
-      ...current,
-      providerId: id,
-      model: providers.find((provider) => provider.providerId === id)?.defaultModel ?? "",
-    }));
-  const setModel = (next: string) => modelDraft.setValue((current) => ({ ...current, model: next }));
-  const setThinkingLevel = (next: ChatThinkingLevel) =>
-    modelDraft.setValue((current) => ({ ...current, thinkingLevel: next }));
+  const {
+    activeProviderId,
+    activeModel,
+    defaultThinkingLevel,
+    modelDraft,
+    providerId,
+    model,
+    requestedThinkingLevel,
+    setProviderId,
+    setModel,
+    setThinkingLevel,
+  } = useGuidedModelDraft(workspaceId, onboarding, catalog, providers, ollamaPreset);
   const busyRef = useRef(false);
   // The raw draft behind the default-model plan this wizard submitted, before effort clamping.
   const submittedDraftRef = useRef<typeof modelDraft.value | null>(null);
@@ -117,10 +104,11 @@ export function useGuidedModelSetup({
     catalog.config?.defaultThinkingLevel ?? "standard",
     supportedThinkingLevels,
   );
+  const resolveReadiness = ollamaPreset ? resolveOllamaPresetReadiness : resolveGuidedProviderReadiness;
   const readiness =
     !selectedProvider && catalog.loading
       ? GUIDED_CATALOG_LOADING_READINESS
-      : resolveGuidedProviderReadiness(
+      : resolveReadiness(
           selectedProvider && recheckingEndpoint
             ? { ...selectedProvider, modelProbeState: "not_checked" }
             : selectedProvider,
@@ -154,7 +142,7 @@ export function useGuidedModelSetup({
     const provider = providers.find((candidate) => candidate.providerId === providerId);
     setModels(provider?.models ?? (provider?.defaultModel ? [provider.defaultModel] : []));
     // A provider that is not added yet has no Gateway catalog to load.
-    if (provider?.addProfile) return;
+    if (provider?.addProfile || (!provider && ollamaPreset)) return;
     void loadModelsForProvider(providerId)
       .then((items) => {
         if (cancelled) return;
@@ -166,7 +154,7 @@ export function useGuidedModelSetup({
     return () => {
       cancelled = true;
     };
-  }, [providers, loadModelsForProvider, activeModel, activeProviderId, providerId]);
+  }, [providers, loadModelsForProvider, activeModel, activeProviderId, providerId, ollamaPreset]);
 
   /** Reads the workspace's active guided plans; the result applies only while `generation` is still current. */
   const readPlans = useCallback((targetWorkspaceId: string, generation: number) => {
@@ -405,7 +393,7 @@ export function useGuidedModelSetup({
     busy ||
     catalog.loading ||
     !providerId ||
-    (providerReady && !model) ||
+    (providerReady && (!model || (ollamaPreset && !selectedProvider?.models.includes(model)))) ||
     (!providerReady && verifiesLocalEndpoint && readiness.state === "checking");
 
   return {
@@ -416,7 +404,7 @@ export function useGuidedModelSetup({
     draft: modelDraft,
     providerId,
     model,
-    models,
+    models: ollamaPreset ? (providerReady ? (selectedProvider?.models ?? []) : []) : models,
     thinkingLevel,
     setProviderId,
     setModel,
@@ -442,6 +430,7 @@ export function useGuidedModelSetup({
     continueProviderSignIn,
     cancelProviderSignIn,
     createProviderPlan,
+    recheckLocalEndpoint,
     cancelPlan,
     primary,
     primaryDisabled,

@@ -137,6 +137,9 @@ export function resolveGuidedProviderReadiness(provider: GuidedReadinessProvider
     };
   }
   if (provider.addProfile) {
+    if (provider.providerId === "ollama") {
+      return readiness("needs_setup", "Ollama hasn’t been added to this installation yet.");
+    }
     return readiness(
       "needs_setup",
       `${provider.addProfile.label ?? provider.providerId} is not added to this installation yet. Add it, then check its login.`,
@@ -169,6 +172,20 @@ export function resolveGuidedProviderReadiness(provider: GuidedReadinessProvider
     return readiness("needs_setup", `${provider.label} needs a credential. Connect it with the secure setup flow.`);
   }
   return readiness("not_verified", `${provider.label}'s credential status is not available yet.`);
+}
+
+/** The Ollama preset offers only models verified by a fresh live check. */
+export function resolveOllamaPresetReadiness(provider: GuidedReadinessProvider | null): GuidedProviderReadiness {
+  const result = resolveGuidedProviderReadiness(provider);
+  if (!provider || result.state !== "ready") return result;
+  if (provider.modelRefreshFailed) return unreachableReadiness(provider, provider.modelProbeWarning?.trim());
+  if (
+    provider.modelProbeSource === "live" &&
+    provider.modelProbeState === "ready" &&
+    provider.modelRefreshStatus === "fresh"
+  )
+    return result;
+  return readiness("not_verified", `Check the connection again to refresh the model list from ${provider.baseUrl}.`);
 }
 
 // The local Claude Code CLI has no credential to collect: readiness is its own login probe.
@@ -259,9 +276,17 @@ export interface GuidedConnectionHint {
  * key. Returns null so the caller keeps its generic copy for everything else.
  */
 export function guidedConnectionHint(
-  provider: (Pick<ProviderModelCatalogOption, "authMode"> & Pick<GuidedProviderOption, "addProfile">) | null,
+  provider:
+    | (Pick<GuidedProviderOption, "authMode" | "addProfile"> & Partial<Pick<GuidedProviderOption, "providerId">>)
+    | null,
 ): GuidedConnectionHint | null {
-  if (provider?.addProfile) {
+  if (provider?.addProfile && provider.providerId === "ollama") {
+    return {
+      connectLabel: "Add Ollama",
+      note: "Add Ollama to this installation, then check the local server to choose a model.",
+    };
+  }
+  if (provider?.addProfile && provider.providerId === "claude-code-cli") {
     return {
       connectLabel: "Add Claude Code CLI",
       note: "This installation was set up before the Claude Code CLI provider existed. Select Add Claude Code CLI to add it; GoatCitadel stores no token for it. Then run claude in a terminal, sign in with /login, and check the login here.",
@@ -307,40 +332,46 @@ const ADDABLE_BUILTIN_PROVIDERS = [{ providerId: "claude-code-cli", after: ["cla
 export function withAddableBuiltinProviders(
   providers: readonly ProviderModelCatalogOption[],
   catalogLoaded: boolean,
+  includeOllama = false,
 ): GuidedProviderOption[] {
   if (!catalogLoaded) return [...providers];
   const present = new Set(providers.map((provider) => provider.providerId));
-  return ADDABLE_BUILTIN_PROVIDERS.filter(({ providerId }) => !present.has(providerId)).reduce<GuidedProviderOption[]>(
-    (options, { providerId, after }) => {
-      const template = findProviderTemplate(providerId);
-      if (!template?.apiStyle) return options;
-      const addition: GuidedProviderOption = {
-        providerId: template.providerId,
-        label: `${template.label} · not added yet`,
-        baseUrl: template.baseUrl,
-        defaultModel: template.defaultModel,
-        apiStyle: template.apiStyle,
-        authMode: template.authMode,
-        models: [template.defaultModel],
-        sanitizedEndpointIdentity: "",
-        addProfile: {
-          label: template.label,
+  const builtins = includeOllama
+    ? [...ADDABLE_BUILTIN_PROVIDERS, { providerId: "ollama", after: ["llamacpp"] }]
+    : ADDABLE_BUILTIN_PROVIDERS;
+  return builtins
+    .filter(({ providerId }) => !present.has(providerId))
+    .reduce<GuidedProviderOption[]>(
+      (options, { providerId, after }) => {
+        const template = findProviderTemplate(providerId);
+        if (!template?.apiStyle) return options;
+        const addition: GuidedProviderOption = {
+          providerId: template.providerId,
+          label: `${template.label} · not added yet`,
           baseUrl: template.baseUrl,
+          defaultModel: template.defaultModel,
           apiStyle: template.apiStyle,
           authMode: template.authMode,
-          defaultModel: template.defaultModel,
-          // Capabilities stay Gateway-owned: it pins this provider's, and a stated
-          // value it overrides would fail the plan's exact saved-profile check.
-        },
-      };
-      const anchor = after
-        .map((relatedId) => options.findIndex((option) => option.providerId === relatedId))
-        .find((index) => index >= 0);
-      const insertAt = anchor === undefined ? 0 : anchor + 1;
-      return [...options.slice(0, insertAt), addition, ...options.slice(insertAt)];
-    },
-    [...providers],
-  );
+          models: [template.defaultModel],
+          sanitizedEndpointIdentity: "",
+          addProfile: {
+            label: template.label,
+            baseUrl: template.baseUrl,
+            apiStyle: template.apiStyle,
+            authMode: template.authMode,
+            defaultModel: template.defaultModel,
+            // Capabilities stay Gateway-owned: it pins this provider's, and a stated
+            // value it overrides would fail the plan's exact saved-profile check.
+          },
+        };
+        const anchor = after
+          .map((relatedId) => options.findIndex((option) => option.providerId === relatedId))
+          .find((index) => index >= 0);
+        const insertAt = anchor === undefined ? 0 : anchor + 1;
+        return [...options.slice(0, insertAt), addition, ...options.slice(insertAt)];
+      },
+      [...providers],
+    );
 }
 
 export type GuidedProviderGroupId = "ready" | "subscription" | "api_key" | "cloud_account" | "local";

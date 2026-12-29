@@ -306,6 +306,16 @@ describe("buildBaseAgentSystemPrompt", () => {
     expect(tail).not.toContain("code_mode.request remains available");
   });
 
+  it("keeps timer guidance in compact chat only when enabled", () => {
+    for (const chatTimersEnabled of [true, false, undefined]) {
+      const { volatileTail } = buildBaseAgentSystemPrompt(
+        input({ mode: "chat", compactLocal: true, toolsUnavailableReason: "manual_autonomy", chatTimersEnabled }),
+      );
+      expect(volatileTail.includes("/timer")).toBe(chatTimersEnabled === true);
+      expect(volatileTail).not.toContain("chat.reminder.preview");
+    }
+  });
+
   it("does not offer the timer command when timers are disabled or their state is unknown", () => {
     for (const chatTimersEnabled of [false, undefined]) {
       expect(buildBaseAgentSystemPrompt(input({ chatTimersEnabled })).volatileTail).not.toContain("/timer");

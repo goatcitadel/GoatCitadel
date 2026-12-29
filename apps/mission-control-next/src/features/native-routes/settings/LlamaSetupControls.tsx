@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ComponentType, ReactNode } from "react";
-import type { ChangePlanRecord } from "@goatcitadel/contracts";
+import type { ChangePlanRecord, LlamaCppRuntimeStatus } from "@goatcitadel/contracts";
 import { humanizeToken } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { NativeButton } from "../primitives";
 import { LLAMA_PROCESS_LABELS } from "./llama-process-labels";
@@ -11,12 +11,16 @@ export function LlamaSetupControls({
   workspaceId,
   onApproval,
   renderApprovalAction,
+  renderRuntime,
+  renderServerPresets,
   cockpit = false,
   buttonComponent: Action = NativeButton,
 }: {
   workspaceId: string;
   onApproval?: (approvalId: string) => void;
   renderApprovalAction?: (plan: ChangePlanRecord, pending: boolean) => ReactNode;
+  renderServerPresets?: (useServer: (baseUrl: string) => void, disabled: boolean) => ReactNode;
+  renderRuntime?: (status: LlamaCppRuntimeStatus, busy: boolean, refresh: () => Promise<unknown>) => ReactNode;
   cockpit?: boolean;
   buttonComponent?: ComponentType<ButtonHTMLAttributes<HTMLButtonElement>>;
 }) {
@@ -49,6 +53,17 @@ export function LlamaSetupControls({
       aria-label="Validated llama.cpp setup"
       className={cockpit ? "space-y-3 text-sm text-fg-secondary" : "mc-next-settings-stack"}
     >
+      {projection?.managementMode === "managed" && projection.runtime?.launchProfile
+        ? renderRuntime?.(
+            projection.runtime,
+            !control.ready || control.busy || control.locked || control.planPending,
+            control.refresh,
+          )
+        : null}
+      {renderServerPresets?.(
+        (baseUrl) => control.setDraft((value) => ({ ...value, mode: "external", baseUrl, model: "" })),
+        !control.ready || control.busy || control.locked || control.planPending,
+      )}
       <p>
         Choose a runtime and model for this GoatCitadel installation. Setup plans and the diagnostic Chat are saved in
         this workspace.

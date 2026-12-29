@@ -101,6 +101,29 @@ export class ScheduledChatProviderRouteError extends ConflictError {
   }
 }
 
+async function resolveSkillReceipts(
+  host: ChatFeatureAdmissionHost,
+  workspaceId: string,
+  content: string,
+  decision: SkillActivationDecision,
+) {
+  const selectedIds = new Set(
+    decision.selected
+      .filter((skill) => skill.state !== "disabled" && !skill.requiresConfirmation)
+      .map((skill) => skill.skillId),
+  );
+  // A turn with no activatable skills still admits its other feature references.
+  if (!selectedIds.size) return { trustedSkills: [], activatedSkills: [] };
+  const [catalog, lifecycleRows] = await Promise.all([host.listCallable(workspaceId), host.listLifecycle()]);
+  return activateSkillsForRequest({
+    content,
+    contextDocs: host.contextDocs?.(workspaceId),
+    decision,
+    callable: catalog.filter((entry) => entry.skillId && selectedIds.has(entry.skillId)),
+    lifecycleRows,
+  });
+}
+
 export async function resolveChatFeatureAdmission(
   host: ChatFeatureAdmissionHost,
   input: Parameters<NonNullable<ChatTurnPrepHost["resolveChatFeatureAdmission"]>>[0],
@@ -199,14 +222,7 @@ export async function resolveChatFeatureAdmission(
   if (!input.content.startsWith(WORKFLOW_SKILL_CAPTURE_MARKER) && (await isEnabled("chatSkillInstructionsV1Enabled"))) {
     const workspaceId = input.admission.identity.workspaceId;
     const decision = await host.resolveSkills(input.content, workspaceId, input.admission.identity.sessionId);
-    const [callable, lifecycleRows] = await Promise.all([host.listCallable(workspaceId), host.listLifecycle()]);
-    const { trustedSkills, activatedSkills } = activateSkillsForRequest({
-      content: input.content,
-      contextDocs: host.contextDocs?.(workspaceId),
-      decision,
-      callable,
-      lifecycleRows,
-    });
+    const { trustedSkills, activatedSkills } = await resolveSkillReceipts(host, workspaceId, input.content, decision);
     if (activatedSkills.length > 0) {
       const contextWindow =
         route?.effectiveProviderId && route.effectiveModel

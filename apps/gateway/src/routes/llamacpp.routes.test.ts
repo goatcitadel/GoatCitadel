@@ -5,6 +5,22 @@ import { llamaCppRoutes } from "./llamacpp.js";
 describe("llama.cpp runtime routes", () => {
   let app: FastifyInstance | null = null;
 
+  it("forwards the reviewed launch fingerprint and rejects malformed expectations", async () => {
+    const startLlamaCppRuntime = vi.fn(async (launchFingerprint: string) => ({ healthy: true, launchFingerprint }));
+    app = Fastify();
+    app.decorate("services", { llamaCpp: { startLlamaCppRuntime } } as never);
+    await app.register(llamaCppRoutes);
+    const url = "/api/v1/llamacpp/start";
+    const expectedLaunchFingerprint = "a".repeat(64);
+    const started = await app.inject({ method: "POST", url, payload: { expectedLaunchFingerprint } });
+    expect(started.statusCode).toBe(200);
+    expect(started.json().launchFingerprint).toBe(expectedLaunchFingerprint);
+    expect((await app.inject({ method: "POST", url, payload: { expectedLaunchFingerprint: "" } })).statusCode).toBe(
+      400,
+    );
+    expect(startLlamaCppRuntime).toHaveBeenCalledExactlyOnceWith(expectedLaunchFingerprint);
+  });
+
   afterEach(async () => {
     if (!app) {
       return;

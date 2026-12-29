@@ -1346,6 +1346,20 @@ export interface ChatTurnCompletionRecord {
   latencyMs?: number;
   providerCallCount?: number;
   firstProviderRequestUsage?: ChatTurnFirstProviderRequestUsageRecord;
+  /** Local turn diagnostics, only for a single llama.cpp call without fallback. */
+  localInference?: {
+    /** Gateway prompt preparation, prior to the agent runner. */
+    preparationMs?: number;
+    /** Time inside the runner before starting the provider call. */
+    beforeProviderMs?: number;
+    /** From the model call to the first nonempty visible text delta. Includes prompt evaluation. */
+    firstTextMs?: number;
+    promptMs?: number;
+    promptTokens?: number;
+    generationMs?: number;
+    tokensPerSecond?: number;
+    cachedTokens?: number;
+  };
   /**
    * Audit marker set when a recoverable failure was cleared at turn
    * finalization because the assistant content was judged substantive.

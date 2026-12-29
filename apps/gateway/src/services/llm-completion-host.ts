@@ -25,6 +25,7 @@ export interface LlmCompletionHost {
         | "admitsDispatchWard"
         | "getModelOutputTokenLimit"
         | "withPublicCodexStatusSnapshot"
+        | "getLocalChatRuntime"
       >
     >;
   resolveMemoryWorkspaceRelativeDir(workspace: string | undefined, sessionId: string | undefined): Promise<string>;

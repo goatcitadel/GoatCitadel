@@ -1,6 +1,10 @@
 import { useRef, useState } from "react";
 import type { LlamaCppRuntimeLeaseDiagnostics, LlamaCppRuntimeStatus } from "@goatcitadel/contracts";
-import { refreshLlamaCppRuntime, stopLlamaCppRuntime } from "@goatcitadel/mission-control-shared/api/client";
+import {
+  refreshLlamaCppRuntime,
+  startLlamaCppRuntime,
+  stopLlamaCppRuntime,
+} from "@goatcitadel/mission-control-shared/api/client";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { ConfirmModal } from "@goatcitadel/mission-control-shared/components/ConfirmModal";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
@@ -112,9 +116,18 @@ export function LlamaRuntimeLifecycle({
 }) {
   const [review, setReview] = useState<{ pid?: number; activeLeaseCount: number } | null>(null);
   const [pending, setPending] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState("");
   const running = useRef(false);
   const diagnostics = status?.leaseDiagnostics;
+  const qwen = managementMode === "managed" && status?.launchProfile === "qwen4-shared-cache";
+  const startable =
+    qwen &&
+    status.enabled &&
+    diagnostics?.ownership === "none" &&
+    !status.pid &&
+    !status.healthy &&
+    (status.processState === "stopped" || status.processState === "error");
   const stoppable = Boolean(
     managementMode === "managed" && status && diagnostics?.ownership === "owned" && STOPPABLE.has(status.processState),
   );
@@ -129,9 +142,49 @@ export function LlamaRuntimeLifecycle({
     } finally {
       await onChanged().catch(() => undefined);
       running.current = false;
+      setStarting(false);
       setPending(false);
     }
   }
+
+  const start = () =>
+    run(async () => {
+      setStarting(true);
+      try {
+        const current = await refreshLlamaCppRuntime();
+        if (
+          !current.enabled ||
+          current.launchProfile !== status?.launchProfile ||
+          current.baseUrl !== status?.baseUrl ||
+          // Setup can omit the path. The gateway fingerprint always covers it.
+          (status?.modelPath !== undefined && current.modelPath !== status.modelPath) ||
+          !current.launchFingerprint ||
+          current.launchFingerprint !== status?.launchFingerprint ||
+          current.pid ||
+          current.healthy ||
+          current.processState === "starting" ||
+          current.leaseDiagnostics?.ownership !== "none"
+        ) {
+          return "The runtime changed. Check its status before starting Qwen.";
+        }
+        const started = await startLlamaCppRuntime(current.launchFingerprint);
+        if (
+          !started.healthy ||
+          started.leaseDiagnostics?.ownership !== "owned" ||
+          started.launchFingerprint !== current.launchFingerprint
+        ) {
+          return "Qwen has not reported ready yet. Refresh the runtime status.";
+        }
+        if (started.cacheWarmup === "unavailable") {
+          return "Qwen is running. The cache couldn’t warm up, so the first reply may take longer.";
+        }
+        return started.cacheWarmup === "completed"
+          ? "Qwen is ready. Chat cache warmed. Choose llama.cpp in Chat to use it."
+          : "Qwen is ready. Choose llama.cpp in Chat to use it.";
+      } catch (error) {
+        return `Couldn’t confirm Qwen started. ${describeApiError(error).summary}`;
+      }
+    });
 
   const refresh = () =>
     run(async () => {
@@ -171,8 +224,32 @@ export function LlamaRuntimeLifecycle({
   const locked = busy || pending;
   return (
     <section aria-label="llama.cpp lifecycle" className="space-y-3 border-t border-line-subtle pt-4">
-      <h4 className="text-sm font-semibold text-fg">llama.cpp lifecycle</h4>
-      {diagnostics ? (
+      <h4 className="text-sm font-semibold text-fg">{qwen ? "Qwen4-35B-A3B" : "llama.cpp lifecycle"}</h4>
+      {qwen && diagnostics ? (
+        <>
+          <p>Shared cache · 2 slots · 65,536 tokens total</p>
+          {!starting && (
+            <p>
+              {diagnostics.ownership === "external"
+                ? "Another server is using this address."
+                : !status.enabled
+                  ? "Managed runtime disabled"
+                  : status.healthy
+                    ? "Running"
+                    : status.processState === "starting"
+                      ? "Starting…"
+                      : status.processState === "error"
+                        ? "Runtime error"
+                        : "Stopped"}
+              {stoppable ? ` · ${plural(diagnostics.activeLeaseCount, "active request")}` : ""}
+            </p>
+          )}
+          <details>
+            <summary className="cursor-pointer text-sm text-accent">Runtime details</summary>
+            <LeaseEvidence diagnostics={diagnostics} />
+          </details>
+        </>
+      ) : diagnostics ? (
         <LeaseEvidence diagnostics={diagnostics} />
       ) : (
         <p role="status" className="text-sm text-fg-muted">
@@ -180,6 +257,11 @@ export function LlamaRuntimeLifecycle({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
+        {startable ? (
+          <Button variant="primary" size="sm" disabled={locked} onClick={() => void start()}>
+            Start Qwen
+          </Button>
+        ) : null}
         <Button size="sm" disabled={locked} onClick={() => void refresh()}>
           Refresh runtime status
         </Button>
@@ -190,25 +272,23 @@ export function LlamaRuntimeLifecycle({
             disabled={locked}
             onClick={() => setReview({ pid: status?.pid, activeLeaseCount: diagnostics?.activeLeaseCount ?? 0 })}
           >
-            Review stop
+            {qwen ? "Review stop Qwen" : "Review stop"}
           </Button>
         ) : null}
       </div>
       {managementMode !== "managed" ? (
         <p className="text-xs text-fg-muted">Stop an external llama.cpp server through its own process manager.</p>
-      ) : diagnostics && !stoppable ? (
+      ) : !qwen && diagnostics && !stoppable ? (
         <p className="text-xs text-fg-muted">No GoatCitadel-owned llama.cpp process is running.</p>
       ) : null}
-      {notice ? (
-        <p role="status" className="text-sm text-fg-secondary">
-          {notice}
-        </p>
-      ) : null}
+      <p role="status" className={starting || notice ? "text-sm text-fg-secondary" : "sr-only"}>
+        {starting ? "Loading Qwen and warming the Chat cache…" : notice}
+      </p>
       <ConfirmModal
         open={Boolean(review)}
         danger
-        title="Stop the llama.cpp runtime?"
-        confirmLabel="Stop llama.cpp runtime"
+        title={qwen ? "Stop Qwen?" : "Stop the llama.cpp runtime?"}
+        confirmLabel={qwen ? "Stop Qwen" : "Stop llama.cpp runtime"}
         cancelLabel="Keep running"
         message={`Stop the GoatCitadel-owned llama.cpp process${review?.pid ? ` (process ${review.pid})` : ""}. ${
           review?.activeLeaseCount

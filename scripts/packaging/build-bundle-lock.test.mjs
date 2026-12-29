@@ -22,6 +22,7 @@ const newVersion = "1.0.1";
 const copiedScripts = [
   "scripts/packaging/build-bundle.mjs",
   "scripts/packaging/lib/packaging-targets.mjs",
+  "scripts/packaging/lib/build-qwen-host.mjs",
   "scripts/packaging/lib/package-renderers.mjs",
   "scripts/packaging/lib/desktop-artifact-provenance.mjs",
   "scripts/packaging/lib/release-payload-ownership.mjs",

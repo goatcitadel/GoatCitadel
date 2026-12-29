@@ -435,6 +435,7 @@ export interface LlamaCppConfig {
     };
   };
   launch: {
+    profile?: "qwen4-shared-cache";
     modelsRootPath?: string;
     modelPath?: string;
     alias: string;
@@ -1547,6 +1548,7 @@ function withAssistantDefaults(input: Partial<AssistantConfig>): AssistantConfig
         },
       },
       launch: {
+        profile: llamaCppLaunch.profile,
         modelsRootPath: llamaCppLaunch.modelsRootPath,
         modelPath: llamaCppLaunch.modelPath,
         alias: llamaCppLaunch.alias ?? DEFAULT_LLAMACPP_ALIAS,

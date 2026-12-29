@@ -234,6 +234,9 @@ describe("BackgroundReviewService evidence-only contract", () => {
     await harness.service.extractTurnMemoryFacts(turn.userText, turn.assistantText);
     await harness.service.suggestTurnSkill(turn.userText, turn.assistantText);
 
+    for (const [request] of harness.createChatCompletion.mock.calls) {
+      expect(request).toMatchObject({ memory: { enabled: false, mode: "off" } });
+    }
     const [memory, skill] = harness.createChatCompletion.mock.calls.map(([request]) => request.messages);
     const marker = "[… middle of this message left out …]";
     for (const messages of [memory, skill]) {

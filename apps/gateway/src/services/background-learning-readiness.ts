@@ -36,6 +36,7 @@ const ready: BackgroundLearningDestination = { state: "ready" };
 export async function resolveBackgroundLearningReadiness(
   deps: BackgroundLearningReadinessDeps,
   input: { workspaceId: string; sessionId: string },
+  options?: { sourceOnly?: boolean },
 ): Promise<BackgroundLearningReadiness> {
   const disabled: BackgroundLearningDestination = { state: "disabled", reasonCode: "feature_disabled" };
   const result: BackgroundLearningReadiness = {
@@ -67,7 +68,7 @@ export async function resolveBackgroundLearningReadiness(
       input.workspaceId.trim() && input.sessionId.trim() && (await deps.sourceEligible(input))
         ? ready
         : { state: "blocked", reasonCode: "source_ineligible" };
-    if (result.source.state !== "ready") return result;
+    if (result.source.state !== "ready" || options?.sourceOnly) return result;
     result.provider = (await deps.providerReady())
       ? ready
       : { state: "unavailable", reasonCode: "provider_unavailable" };
@@ -165,7 +166,10 @@ export class BackgroundLearningReadinessRuntime {
     };
   }
 
-  public async resolve(input: { workspaceId: string; sessionId: string }, options?: { passive?: boolean }) {
+  public async resolve(
+    input: { workspaceId: string; sessionId: string },
+    options?: { passive?: boolean; sourceOnly?: boolean },
+  ) {
     const resolveModel = () => this.deps.resolveModel(options?.passive === true);
     return await resolveBackgroundLearningReadiness(
       {
@@ -257,6 +261,7 @@ export class BackgroundLearningReadinessRuntime {
         },
       },
       input,
+      options,
     );
   }
 }
