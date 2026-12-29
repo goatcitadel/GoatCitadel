@@ -4,7 +4,9 @@
 
 ## Install or update
 
-1. Start at [GoatCitadel releases](https://github.com/goatcitadel/GoatCitadel/releases). For unsigned Windows 1.0 Stable, choose the immutable release tagged exactly `1.0.0`. It must be published as a full release. If it is absent, manual Stable is unavailable. A `windows-unsigned-X.Y.Z` prerelease can use the same verification steps. Release candidates tagged `1.0.0-rc.N` have their own release notes and checksums.
+For release candidates such as `1.0.1-rc.7`, follow the instructions and checksums on the [release page](https://github.com/goatcitadel/GoatCitadel/releases). Starting with RC7, Setup requires a newer version for a different build. You can still repair an installation using the same release manifest.
+
+1. Start at [GoatCitadel releases](https://github.com/goatcitadel/GoatCitadel/releases). For unsigned Windows 1.0 Stable, choose the immutable release tagged exactly `1.0.0`. It must be published as a full release. If it is absent, manual Stable is unavailable. A `windows-unsigned-X.Y.Z` prerelease can use the same verification steps.
 2. Copy the release tag and follow its commit link on GitHub to copy the full 40-character commit SHA. For Stable the version is the tag itself. For a manual prerelease remove the `windows-unsigned-` prefix. Check **Settings → System → About → System type** in Windows. Use the same architecture as your existing installation.
 3. From **Assets** on that same release, download `windows-unsigned.json`, one installer (`GoatCitadel-Setup-windows-x64.exe` or `GoatCitadel-Setup-windows-arm64.exe`) and its matching `.exe.sha256` file into an empty folder. Open PowerShell there. Enter the tag and commit you copied from GitHub and the architecture you selected when prompted. This check reads the files without running the installer.
 
