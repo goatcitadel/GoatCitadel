@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   buildPlainApprovedToolFailureText,
   describeFailureCause,
@@ -27,6 +27,11 @@ describe("redactLocalHomePaths", () => {
   it("redacts a spaced profile name that ends the text or a quoted path", () => {
     const home = ["C:", "Users", "Jane Doe"].join("\\");
     expect(redactLocalHomePaths(home)).toBe("~");
+    expect(redactLocalHomePaths(`scandir '${home}'`)).toBe("scandir '~'");
+  });
+
+  it.each(["/Users/Jane Doe", "/home/Jane Doe", "/c/Users/Jane Doe"])("redacts all of %s", (home) => {
+    expect(redactLocalHomePaths(`open '${home}/private.txt'`)).toBe("open '~/private.txt'");
     expect(redactLocalHomePaths(`scandir '${home}'`)).toBe("scandir '~'");
   });
 
@@ -68,6 +73,23 @@ describe("buildPlainApprovedToolFailureText", () => {
     expect(text).not.toContain(key);
     expect(text).toContain("The error was: refused key");
     expect(text.length).toBeLessThan(600);
+  });
+
+  it("never shows a credential from the environment that looks like nothing in particular", () => {
+    const value = ["opaque", "credential", "value", "7319"].join("-");
+    vi.stubEnv("VENDOR_LOGIN", value);
+    try {
+      for (const toolName of ["shell.exec", "obsidian.append"]) {
+        const text = buildPlainApprovedToolFailureText(toolName, {
+          message: `execution error: script failed: ${value}`,
+          kind: "failed",
+        });
+        expect(text).toContain("script failed");
+        expect(text).not.toContain(value);
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("gives the note tools' own words for why nothing was added, and no other reason", () => {

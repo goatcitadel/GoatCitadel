@@ -15,6 +15,15 @@ const POINTS_AHEAD = new RegExp(`\\b${MATERIAL}\\s+below\\b|\\b(?:below|followin
 /** An opening that asks for work itself, so later words about "the spec above" point at the request. */
 const OPENS_WITH_WORK =
   /^(?:please\s+|(?:can|could|would)\s+you\s+|i\s+(?:need|want)\s+you\s+to\s+)?(?:build|create|implement|write|generate|fix|debug|repair|modify|patch|add|make|refactor)\b/iu;
+/** The same next to words that only point at the document, where checking and running count as work too. */
+const OPENS_WITH_TASK = new RegExp(
+  `${OPENS_WITH_WORK.source}|^(?:please\\s+)?(?:run|execute|review|audit|validate|test\\s+(?:the|that|this|it|all|every|each))\\b`,
+  "iu",
+);
+/** A question about the document. The work it lists is then its own. */
+const ASKS_ABOUT_DOCUMENT =
+  /\?\s*$|^(?:please\s+|(?:can|could|would)\s+you\s+)?(?:summari[sz]e|explain|describe|translate|quote|list|compare|extract|answer|tell|what|which|who|how|why|when|where|does|is|are)\b/iu;
+const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s+/u;
 
 /**
  * The user's own words in a message that may also carry a pasted document. What a document talks about is not what the
@@ -37,30 +46,72 @@ export function readOwnRequest(content: string): string {
   if (pointer >= 0 && !OPENS_WITH_WORK.test(opening)) {
     return closingLines.slice(findRequestStart(closingLines, pointer)).join("\n").trim();
   }
-  if (POINTS_AHEAD.test(opening)) return opening;
+  if (POINTS_AHEAD.test(opening)) return readRequestBeforeDocument(paragraphs, opening);
   if ((text.match(/^#{1,6}\s/gmu)?.length ?? 0) < MIN_DOCUMENT_HEADINGS) return content;
   return `${opening}\n\n${(paragraphs.at(-1) ?? "").slice(-REQUEST_CHARS)}`;
 }
 
+/** "Use the spec below." can come before the task it belongs to. Takes the paragraphs after it that ask for work. */
+function readRequestBeforeDocument(paragraphs: readonly string[], opening: string): string {
+  const first = paragraphs.findIndex((paragraph) => !isHeading(paragraph));
+  const rest = paragraphs.slice(first + 1);
+  const end = ASKS_ABOUT_DOCUMENT.test(opening) ? 0 : rest.findIndex((paragraph) => !OPENS_WITH_TASK.test(paragraph));
+  return [opening, ...rest.slice(0, end < 0 ? rest.length : end)].join("\n\n").slice(0, REQUEST_CHARS);
+}
+
 /**
- * "Use the spec above." can follow the task it belongs to. Takes the rest of its paragraph, then the paragraphs before
- * it for as long as they ask for work. Lists and headings end the search, since they are how a document ends.
+ * "Use the spec above." can follow the task it belongs to. Takes the rest of its paragraph, then the paragraphs and
+ * lists before it for as long as they ask for work. A heading ends the search, since the document owns what is under it.
  */
 function findRequestStart(lines: readonly string[], pointer: number): number {
-  const paragraphStart = (from: number): number => {
-    let start = from;
-    while (start > 0 && isProse(lines[start - 1]!)) start -= 1;
-    return start;
-  };
-  let start = paragraphStart(pointer);
+  let start = findParagraphStart(lines, pointer);
+  const asksAboutDocument = ASKS_ABOUT_DOCUMENT.test(lines.slice(start, pointer + 1).join(" "));
   for (;;) {
-    let end = start - 1;
-    while (end >= 0 && !lines[end]!.trim()) end -= 1;
-    if (end < 0 || end === start - 1 || !isProse(lines[end]!)) return start;
-    const previous = paragraphStart(end);
-    if (!OPENS_WITH_WORK.test(lines[previous]!.trim())) return start;
+    const end = findTextLineBefore(lines, start);
+    if (end < 0) return start;
+    let previous: number | undefined;
+    if (isListItem(lines[end]!)) {
+      previous = asksAboutDocument ? undefined : findTaskListStart(lines, end);
+    } else if (isProse(lines[end]!) && end < start - 1) {
+      const paragraph = findParagraphStart(lines, end);
+      previous = OPENS_WITH_TASK.test(lines[paragraph]!.trim()) ? paragraph : undefined;
+    }
+    if (previous === undefined) return start;
     start = previous;
   }
+}
+
+/**
+ * Where a list of tasks starts, with the words that introduce it. A document can end in a list too, so every item has
+ * to ask for work, and a list that a heading or the document's own words introduce is not the user's.
+ */
+function findTaskListStart(lines: readonly string[], end: number): number | undefined {
+  let first = end;
+  for (let line = end; line >= 0 && isListItem(lines[line]!); line = findTextLineBefore(lines, line)) {
+    if (!OPENS_WITH_TASK.test(lines[line]!.replace(LIST_MARKER, ""))) return undefined;
+    first = line;
+    // Numbering that starts over after a blank line is a new list.
+    if (/^\s*1[.)]/u.test(lines[line]!) && line > 0 && !lines[line - 1]!.trim()) break;
+  }
+  const before = findTextLineBefore(lines, first);
+  if (before < 0 || isListItem(lines[before]!)) return first;
+  if (isHeading(lines[before]!)) return undefined;
+  const leadIn = findParagraphStart(lines, before);
+  if (OPENS_WITH_TASK.test(lines[leadIn]!.trim())) return leadIn;
+  const introduces = before === first - 1 || lines[before]!.trimEnd().endsWith(":");
+  return introduces ? undefined : first;
+}
+
+function findParagraphStart(lines: readonly string[], from: number): number {
+  let start = from;
+  while (start > 0 && isProse(lines[start - 1]!)) start -= 1;
+  return start;
+}
+
+function findTextLineBefore(lines: readonly string[], from: number): number {
+  let line = from - 1;
+  while (line >= 0 && !lines[line]!.trim()) line -= 1;
+  return line;
 }
 
 function isProse(line: string): boolean {
@@ -72,5 +123,5 @@ function isHeading(paragraph: string): boolean {
 }
 
 function isListItem(line: string): boolean {
-  return /^\s*(?:[-*+]|\d+[.)])\s/u.test(line);
+  return LIST_MARKER.test(line);
 }

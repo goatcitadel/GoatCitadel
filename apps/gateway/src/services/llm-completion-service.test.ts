@@ -15,7 +15,12 @@ import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
 import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
-import { isOpenEndedReply, markOpenEndedReply } from "./chat-open-ended-reply.js";
+import {
+  isOpenEndedReply,
+  isProgressOnlyFrame,
+  markOpenEndedReply,
+  markProgressOnlyFrame,
+} from "./chat-open-ended-reply.js";
 import { claudeCliUserMessage } from "./claude-code-cli-output.js";
 import { CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT } from "./llm-completion-helpers.js";
 import { createChatCompletion, createChatCompletionStream, type LlmCompletionHost } from "./llm-completion-service.js";
@@ -917,6 +922,46 @@ describe("createChatCompletionStream", () => {
     const fitted = await sentCap(20_000, 64_000);
     expect(fitted).toBeGreaterThan(15_000);
     expect(fitted).toBeLessThan(20_000);
+    const tight = await sentCap(2_048, 64_000);
+    expect(tight).toBeGreaterThan(0);
+    expect(tight).toBeLessThan(2_048);
+  });
+
+  it.each(["retry", "backup"])("can still use a %s when a model fails after only hidden thinking", async (recovery) => {
+    let calls = 0;
+    const host = createHost(async function* (request) {
+      calls += 1;
+      if (recovery === "retry" ? calls === 1 : request.providerId !== "backup") {
+        yield markProgressOnlyFrame({ choices: [{ delta: {} }] });
+        throw new Error(recovery === "retry" ? "fetch failed: ECONNRESET" : "primary hard fail");
+      }
+      yield { choices: [{ delta: { content: "The answer." }, finish_reason: "stop" }] };
+    });
+    const result = await collectStream(createChatCompletionStream(host, markOpenEndedReply(createRequest())));
+    expect(result.error).toBeUndefined();
+    expect(JSON.stringify(result.chunks)).toContain("The answer.");
+    // Progress is for the stall watchdog only.
+    expect(result.chunks.some(isProgressOnlyFrame)).toBe(false);
+  });
+
+  it("does not stop a model that thinks out of sight for longer than the stall limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = createHost(async function* () {
+        for (let index = 0; index < 5; index += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 60_000));
+          yield markProgressOnlyFrame({ choices: [{ delta: {} }] });
+        }
+        yield { choices: [{ delta: { content: "The answer." }, finish_reason: "stop" }] };
+      }, []);
+      const pending = collectStream(createChatCompletionStream(host, markOpenEndedReply(createRequest())));
+      await vi.advanceTimersByTimeAsync(400_000);
+      const result = await pending;
+      expect(result.error).toBeUndefined();
+      expect(JSON.stringify(result.chunks)).toContain("The answer.");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(["primary", "backup"])(

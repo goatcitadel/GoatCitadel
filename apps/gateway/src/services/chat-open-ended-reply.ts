@@ -31,7 +31,21 @@ export function isOpenEndedReply(request: Partial<ChatCompletionRequest>): boole
   return (request as OpenEndedMarked)[OPEN_ENDED_REPLY] === true;
 }
 
-/** The most the model can write after this prompt, for a provider that insists on a number. */
+const PROGRESS_ONLY_FRAME = Symbol("goatcitadel.chatProgressOnlyFrame");
+
+/** A stream frame that says the model is still thinking, and holds nothing it wrote. */
+export function markProgressOnlyFrame(frame: Record<string, unknown>): Record<string, unknown> {
+  return { ...frame, [PROGRESS_ONLY_FRAME]: true };
+}
+
+export function isProgressOnlyFrame(frame: Record<string, unknown>): boolean {
+  return (frame as { [PROGRESS_ONLY_FRAME]?: true })[PROGRESS_ONLY_FRAME] === true;
+}
+
+/**
+ * The most the model can write after this prompt, for a provider that insists on a number. A prompt that leaves no room
+ * still gets a valid number, so the provider refuses it in its own words and a backup model can take over.
+ */
 export function resolveFullOutputTokenCap(input: {
   readonly outputTokenLimit?: number;
   readonly contextWindowTokens?: number;
@@ -40,7 +54,7 @@ export function resolveFullOutputTokenCap(input: {
   const limit = Math.floor(input.outputTokenLimit || UNKNOWN_MODEL_OUTPUT_TOKENS);
   if (!input.contextWindowTokens) return limit;
   const room = Math.floor(input.contextWindowTokens - input.promptTokens * PROMPT_ESTIMATE_MARGIN - 512);
-  return Math.min(limit, Math.max(OPEN_ENDED_ANSWER_ROOM_TOKENS, room));
+  return Math.max(1, Math.min(limit, room));
 }
 
 interface ReplyModelLimits {
@@ -56,6 +70,7 @@ interface ReplyTarget {
 /**
  * Attached context is admitted against a number, so an open-ended reply gets half of what the prompt leaves in the
  * smallest window it may be answered from. The other half is for what preparation still adds and for hidden thinking.
+ * It is never more than any of those models can write.
  */
 export function sizeAdmittedReply(
   models: ReplyModelLimits,
@@ -67,11 +82,12 @@ export function sizeAdmittedReply(
   const targets: ReplyTarget[] = [request, ...(route?.fallbacks ?? (route?.fallback ? [route.fallback] : []))];
   const { messages, tools } = stripDeferredToolLoading(request);
   const promptTokens = estimateTokensFromText(canonicalJsonString({ messages, tools: tools ?? [] }));
-  const caps = targets.flatMap(({ providerId, model }) => {
-    const window = providerId && model ? models.getModelContextWindow(providerId, model) : undefined;
-    if (!window) return [];
-    const limit = models.getModelOutputTokenLimit?.(providerId!, model!) ?? window;
-    return [Math.min(limit, Math.floor((window - promptTokens) / 2))];
+  const known = targets.flatMap(({ providerId, model }) => (providerId && model ? [{ providerId, model }] : []));
+  const rooms = known.flatMap(({ providerId, model }) => {
+    const window = models.getModelContextWindow(providerId, model);
+    return window ? [Math.floor((window - promptTokens) / 2)] : [];
   });
-  return caps.length ? Math.max(reservedTokens, Math.min(...caps)) : reservedTokens;
+  const limits = known.flatMap(({ providerId, model }) => models.getModelOutputTokenLimit?.(providerId, model) || []);
+  const room = rooms.length ? Math.max(reservedTokens, Math.min(...rooms)) : reservedTokens;
+  return Math.min(room, ...limits);
 }

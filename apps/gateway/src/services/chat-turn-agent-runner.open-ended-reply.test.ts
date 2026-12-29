@@ -17,6 +17,7 @@ function turnInput(overrides: Partial<ChatTurnAgentRunnerInput> = {}): ChatTurnA
     memoryMode: "off",
     thinkingLevel: "off",
     toolAutonomy: "safe_auto",
+    retrievalMode: "standard",
     historyMessages: [{ role: "user", content: "Explain event loops in detail." }],
     ...overrides,
   };
@@ -49,13 +50,14 @@ describe("Chat replies without a size limit", () => {
     let now = 1_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     let calls = 0;
-    const createChatCompletionStream = vi.fn(async function* (_request: ChatCompletionRequest) {
+    async function* stream(): AsyncGenerator<Record<string, unknown>> {
       calls += 1;
       // Ten minutes of thinking without a visible word, then the nudged answer.
       now += 600_000;
       if (calls === 1) yield { choices: [{ delta: { reasoning_content: "Thinking." }, finish_reason: "stop" }] };
       else yield { choices: [{ delta: { content: "The full answer." }, finish_reason: "stop" }] };
-    });
+    }
+    const createChatCompletionStream = vi.fn(async (_request: ChatCompletionRequest) => stream());
     const runner = new ChatTurnAgentRunner({
       storage: createMockStorage() as never,
       listToolCatalog: () => [],
@@ -88,11 +90,38 @@ describe("Chat replies without a size limit", () => {
     expect(JSON.stringify(repair.messages)).not.toContain("180 words");
   });
 
+  it("keeps the size of a local model's repaired answer in Prompt Lab", async () => {
+    const createChatCompletion = vi
+      .fn<(request: ChatCompletionRequest) => Promise<ChatCompletionResponse>>()
+      .mockResolvedValueOnce(answer("An event loop waits for work and then", "length"))
+      .mockResolvedValue(answer("An event loop waits for work and then runs each callback in turn."));
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () => [],
+      invokeTool: vi.fn(),
+      createChatCompletion,
+    });
+    await runner.run(turnInput({ normalizationProfile: "prompt_pack_harness" }));
+    const repair = createChatCompletion.mock.calls.find(([request]) =>
+      JSON.stringify(request.messages).includes("You are repairing a partially completed assistant answer."),
+    )![0];
+    expect(repair.max_tokens).toBe(520);
+    expect(isOpenEndedReply(repair)).toBe(false);
+    expect(JSON.stringify(repair.messages)).toContain("180 words");
+  });
+
   it("lets a slow model finish its repaired answer by streaming it", async () => {
     let now = 1_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
     const whole = "An event loop waits for work and then runs each callback in turn.";
     const requests: ChatCompletionRequest[] = [];
+    async function* stream(request: ChatCompletionRequest): AsyncGenerator<Record<string, unknown>> {
+      requests.push(request);
+      const first = requests.length === 1;
+      yield { choices: [{ delta: { content: first ? "An event loop waits for work and then" : whole } }] };
+      now += 900_000;
+      yield { choices: [{ delta: {}, finish_reason: first ? "length" : "stop" }] };
+    }
     const createChatCompletion = vi.fn(async () => {
       // What the transport does to a call that isn't streamed and takes this long.
       throw new Error("request timed out");
@@ -102,13 +131,7 @@ describe("Chat replies without a size limit", () => {
       listToolCatalog: () => [],
       invokeTool: vi.fn(),
       createChatCompletion,
-      createChatCompletionStream: vi.fn(async function* (request: ChatCompletionRequest) {
-        requests.push(request);
-        const first = requests.length === 1;
-        yield { choices: [{ delta: { content: first ? "An event loop waits for work and then" : whole } }] };
-        now += 900_000;
-        yield { choices: [{ delta: {}, finish_reason: first ? "length" : "stop" }] };
-      }),
+      createChatCompletionStream: vi.fn(async (request: ChatCompletionRequest) => stream(request)),
     });
     const result = await runner.run(turnInput());
     expect(createChatCompletion).not.toHaveBeenCalled();

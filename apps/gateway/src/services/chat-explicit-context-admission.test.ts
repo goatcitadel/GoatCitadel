@@ -225,6 +225,15 @@ describe("admitted explicit Chat context", () => {
     expect(plain.max_tokens).toBe(f.snapshot.budget.outputReservedTokens);
   });
 
+  it("never asks a model for a longer open-ended reply than it can write", async () => {
+    const f = await fixture();
+    Object.assign(f.llm, { getModelOutputTokenLimit: () => 2_048 });
+    const { max_tokens: _none, ...request } = f.completion;
+    const prepared = await prepareAdmittedExplicitContextRequest(f.host, f.input, markOpenEndedReply(request));
+    expect(f.snapshot.budget.outputReservedTokens).toBeGreaterThan(2_048);
+    expect(prepared.max_tokens).toBe(2_048);
+  });
+
   it("inspects completed admission-bound source provenance without a fabricated profile or source bytes", async () => {
     const f = await fixture();
     f.run.status = "completed";

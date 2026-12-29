@@ -42,6 +42,48 @@ describe("the request around a pasted document", () => {
     expect(detectSustainedCodingIntent(content)).toBe(true);
   });
 
+  it.each([
+    ["to run something", "Run the tests in parser.ts."],
+    ["in a numbered list", "1. Fix parser.ts.\n2. Run the tests."],
+    ["in a list with its own lead-in", "Please fix these:\n\n- Fix parser.ts.\n- Run the tests."],
+    ["in a list with blank lines", "1. Fix parser.ts.\n\n2. Run the tests."],
+  ])("keeps a task %s before a last line that only points at the document", (_name, task) => {
+    const content = `${DOCUMENT}\n\n${task}\n\nUse the spec above.`;
+    expect(readOwnRequest(content)).toBe(`${task}\n\nUse the spec above.`);
+    expect(detectSustainedCodingIntent(content)).toBe(true);
+  });
+
+  it("keeps a task list before a last line that says to do as the document does", () => {
+    const request = "1. Fix parser.ts.\n2. Run the tests.\n\nDo it as the spec above says.";
+    expect(readOwnRequest(`${DOCUMENT}\n\n${request}`)).toBe(request);
+  });
+
+  it("keeps a repository review before a last line that only points at the document", () => {
+    const content = `${DOCUMENT}\n\nReview the repo for bugs.\n\nUse the spec above.`;
+    expect(hasRepositoryReviewIntent(content)).toBe(true);
+  });
+
+  it("keeps the task in the paragraphs after a first line that only points at the document", () => {
+    const request = "Use the spec below.\n\nImplement parser.ts.\n\nRun the tests.";
+    const content = `${request}\n\n${DOCUMENT}`;
+    expect(readOwnRequest(content)).toBe(request);
+    expect(detectSustainedCodingIntent(content)).toBe(true);
+  });
+
+  it.each([
+    ["a list under a heading", "## Next steps\n\n1. Fix parser.ts.\n2. Run the tests.", "Use the spec above."],
+    ["a list with a lead-in", "The team still has to:\n\n- Fix parser.ts.\n- Run the tests.", "Use the spec above."],
+    ["a list that is not all work", "- Fix parser.ts.\n- The tests were run on Monday.", "Use the spec above."],
+    ["a list the user asks about", "1. Fix parser.ts.\n2. Run the tests.", "Summarize the document above."],
+  ])("leaves %s to the document it ends", (_name, ending, request) => {
+    expect(readOwnRequest(`${DOCUMENT}\n\n${ending}\n\n${request}`)).toBe(request);
+  });
+
+  it("leaves a document's first instruction to it when the user only asks about the document", () => {
+    const request = "Summarize the document below.";
+    expect(readOwnRequest(`${request}\n\nBuild the project with build.ps1.\n\n${DOCUMENT}`)).toBe(request);
+  });
+
   it("reads a long request the user wrote, whose first words set the task", () => {
     const steps = Array.from({ length: 40 }, (_, n) => `${n + 1}. Keep the output of step ${n + 1} in its own column.`);
     const request = `# Report tool\n\nCreate report.ps1.\n\n${steps.join("\n")}`;

@@ -10993,6 +10993,7 @@ export class ChatTurnAgentRunner {
     // controller-authored "recovered repo answer" shortcut was removed because
     // it fabricated response text instead of re-asking the model.
     const constrainedLocalRepair = shouldUseConstrainedLocalAgentProfile(input.input.providerId, input.input.model);
+    const sizedLocalRepair = constrainedLocalRepair && !input.openEnded;
     const repoGroundedRepair =
       input.input.normalizationProfile === "prompt_pack_harness" &&
       looksLikeRepoGroundedInspectionPrompt(input.input.content);
@@ -11011,6 +11012,7 @@ export class ChatTurnAgentRunner {
       const request = await this.bindExplicitContextRequest(
         input.input,
         withFinalPassRoom(input.openEnded, {
+          max_tokens: sizedLocalRepair ? 520 : undefined,
           providerId: input.input.providerId,
           model: input.input.model,
           stream: false,
@@ -11039,6 +11041,9 @@ export class ChatTurnAgentRunner {
                   ? "The prior draft is only a runtime failure placeholder. Ignore it and answer the original request from scratch."
                   : "Finish cleanly. Do not restart from scratch unless the draft is unusable.",
                 "Do not mention finish reasons, token limits, truncation, or internal runtime state.",
+                sizedLocalRepair
+                  ? "Keep the repaired answer compact, evidence-first, and under roughly 180 words unless the user explicitly asked for a long report."
+                  : undefined,
                 constrainedLocalRepair && repoGroundedRepair
                   ? "Name exact file paths only when they already appear in the captured tool evidence, and separate observed facts from anything still unverified."
                   : undefined,
@@ -17736,17 +17741,17 @@ function findReusableApprovedToolRun(
   args: Record<string, unknown>,
 ): ChatToolRunRecord | undefined {
   const argsMaterial = canonicalJsonString(args);
-  return [...toolRuns]
-    .reverse()
-    .find(
-      (run) =>
-        Boolean(run.approvalId) &&
-        isSettledToolRunContinuationEvidence(run) &&
-        run.toolName === toolName &&
-        !readRuntimeConfigurationPromptAuthorityId(run.result) &&
-        !(run.toolName === "browser.search" && run.result && hasMissingOfficialSearchCredential(run.result)) &&
-        canonicalJsonString(run.args ?? {}) === argsMaterial,
-    );
+  return [...toolRuns].reverse().find(
+    (run) =>
+      Boolean(run.approvalId) &&
+      isSettledToolRunContinuationEvidence(run) &&
+      // A failed read changed nothing, and what stopped it may be fixed by now.
+      !(run.status === "failed" && run.effectPotential === "none") &&
+      run.toolName === toolName &&
+      !readRuntimeConfigurationPromptAuthorityId(run.result) &&
+      !(run.toolName === "browser.search" && run.result && hasMissingOfficialSearchCredential(run.result)) &&
+      canonicalJsonString(run.args ?? {}) === argsMaterial,
+  );
 }
 
 function hasApprovedResearchArtifactSearchEvidence(toolRuns: readonly ChatToolRunRecord[]): boolean {

@@ -10,7 +10,8 @@ import { isObsidianTool, redactSecretText } from "@goatcitadel/contracts";
 // text follows it. Unquoted prose after a spaced name can be over-redacted, which is the safe direction.
 const WINDOWS_HOME_PATTERN =
   /[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/:\s'"`<>|]+(?: [^\\/:\s'"`<>|]+)*(?=[\\/'"`<>|]|$)|[^\\/\s'"`<>|]+)/giu;
-const POSIX_HOME_PATTERN = /(?<![\w.])(?:\/[a-z])?\/(?:home|Users)\/[^/\s'"`<>|]+/gu;
+const POSIX_HOME_PATTERN =
+  /(?<![\w.])(?:\/[a-z])?\/(?:home|Users)\/(?:[^/:\s'"`<>|]+(?: [^/:\s'"`<>|]+)*(?=[/'"`<>|]|$)|[^/\s'"`<>|]+)/gu;
 
 /** Replaces home-directory prefixes (which carry the OS username) with `~`. */
 export function redactLocalHomePaths(text: string): string {
@@ -67,13 +68,18 @@ export function describeToolForOperator(toolName: string): string {
   return TOOL_DISPLAY_NAMES[toolName] ?? toolName;
 }
 
+/** Home paths go first: the environment holds them too, and `~` reads better than the name of a variable. */
+function redactForChat(text: string): string {
+  return redactSecretText(redactLocalHomePaths(text), { env: process.env }).value;
+}
+
 /** The error in one line, safe to show in Chat: no secret, and no profile name in a path. */
 function describeRawError(message: string): string {
   const flattened = stripToolErrorPrefix(message)
     .replace(/^blocked: /u, "")
     .replace(/\s+/gu, " ")
     .trim();
-  const redacted = redactLocalHomePaths(redactSecretText(flattened).value);
+  const redacted = redactForChat(flattened);
   return redacted.length > MAX_ERROR_LENGTH ? `${redacted.slice(0, MAX_ERROR_LENGTH)}…` : redacted;
 }
 
@@ -99,7 +105,7 @@ export function buildPlainApprovedToolFailureText(
   }
   // What the note tools say is written for the person reading it.
   if (isObsidianTool(toolName) && isToolExecutionError(failure.message)) {
-    return redactLocalHomePaths(stripToolErrorPrefix(failure.message));
+    return redactForChat(stripToolErrorPrefix(failure.message));
   }
   const cause = describeFailureCause(failure.message);
   const error = describeRawError(failure.message);

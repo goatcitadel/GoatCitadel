@@ -1,6 +1,9 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
-import { markOpenEndedReply } from "./chat-open-ended-reply.js";
+import { isProgressOnlyFrame, markOpenEndedReply } from "./chat-open-ended-reply.js";
 import { QWEN_THINKING_OFF } from "./local-chat-prompt.js";
 import { LlmService } from "./llm-service.js";
 
@@ -10,7 +13,7 @@ vi.mock("./llm-provider-fetch.js", () => ({
 
 const QWEN = "Qwen4-35B-A3B";
 
-function createService(model = QWEN) {
+function createService(model = QWEN, modelMetadataPath?: string) {
   return new LlmService(
     {
       activeProviderId: "llamacpp",
@@ -28,11 +31,11 @@ function createService(model = QWEN) {
       ],
     },
     process.env,
-    { secretStore: { getSync: () => undefined, isAvailable: () => false } as never },
+    { modelMetadataPath, secretStore: { getSync: () => undefined, isAvailable: () => false } as never },
   );
 }
 
-async function sentPayload(effort: ChatCompletionReasoningEffort, model = QWEN) {
+async function sentPayload(effort: ChatCompletionReasoningEffort, model = QWEN, service = createService(model)) {
   const payloads: Record<string, unknown>[] = [];
   vi.stubGlobal(
     "fetch",
@@ -42,7 +45,7 @@ async function sentPayload(effort: ChatCompletionReasoningEffort, model = QWEN) 
       return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
     }),
   );
-  await createService(model).chatCompletions({
+  await service.chatCompletions({
     providerId: "llamacpp",
     model,
     messages: [{ role: "user", content: "hello" }],
@@ -87,6 +90,41 @@ describe("thinking levels of a local Qwen4 model", () => {
     expect((await sentPayload(requested)).chat_template_kwargs).toMatchObject({ reasoning_effort: sent });
   });
 
+  it("lists and sends the levels its own metadata names, when there is some", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-qwen-metadata-"));
+    try {
+      const file = path.join(dir, "models.json");
+      const entry = {
+        contextWindow: 32_768,
+        outputTokenLimit: 8_192,
+        reasoning: { supportedEfforts: ["none", "high"] },
+      };
+      fs.writeFileSync(file, JSON.stringify({ version: 1, entries: { [`llamacpp/${QWEN}`]: entry } }));
+      const service = createService(QWEN, file);
+      expect(service.getDispatchReasoningEfforts("llamacpp", QWEN)).toEqual(["none", "high"]);
+      expect(await sentPayload("medium", QWEN, service)).toMatchObject(QWEN_THINKING_OFF);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not say the server listed levels that are known here", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        const body = { choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }] };
+        return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+      }),
+    );
+    const response = await createService().chatCompletions({
+      providerId: "llamacpp",
+      model: QWEN,
+      messages: [{ role: "user", content: "hello" }],
+      reasoning: { effort: "high" },
+    });
+    expect(JSON.stringify(response)).toContain('"capabilitySource":"provider_config"');
+  });
+
   it("keeps Off as the cache warm-up sends it", async () => {
     expect(await sentPayload("none")).toMatchObject(QWEN_THINKING_OFF);
   });
@@ -107,7 +145,7 @@ describe("thinking that the caller did not ask to see", () => {
       vi.fn(async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })),
     );
     const request = { providerId: "llamacpp", model: QWEN, messages: [{ role: "user" as const, content: "hello" }] };
-    const chunks: unknown[] = [];
+    const chunks: Record<string, unknown>[] = [];
     for await (const chunk of createService().chatCompletionsStream(
       openEnded ? markOpenEndedReply(request) : request,
     )) {
@@ -119,6 +157,8 @@ describe("thinking that the caller did not ask to see", () => {
   it("shows the stall watchdog an open-ended reply is moving, without the thinking itself", async () => {
     const [open, sized] = [await streamed(true), await streamed(false)];
     expect(open.length).toBe(sized.length + 2);
+    expect(open.filter(isProgressOnlyFrame)).toHaveLength(2);
+    expect(sized.some(isProgressOnlyFrame)).toBe(false);
     expect(JSON.stringify(open)).not.toContain("PRIVATE-THOUGHT");
     expect(JSON.stringify(open)).not.toContain("reasoning_content");
   });

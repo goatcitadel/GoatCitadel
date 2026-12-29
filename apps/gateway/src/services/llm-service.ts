@@ -10,7 +10,7 @@ import {
   type VideoOperationHandle,
   type VideoProviderSend,
 } from "./media-generation/video-providers.js";
-import { isOpenEndedReply } from "./chat-open-ended-reply.js";
+import { isOpenEndedReply, markProgressOnlyFrame } from "./chat-open-ended-reply.js";
 import { dispatchTrackedMultipartRequest } from "./llm-multipart-dispatch.js";
 /* eslint-disable max-lines -- LLM transport and provider normalization are intentionally centralized until provider seams are split further. */
 import { createHash, randomUUID } from "node:crypto";
@@ -1522,10 +1522,7 @@ export class LlmService {
     provider: LlmProviderConfig,
     model: string,
   ): ChatCompletionReasoningEffort[] | undefined {
-    return (
-      this.getLiveCatalogModel(provider, model)?.reasoningEfforts ??
-      localModelReasoningEfforts(provider.providerId, model)
-    );
+    return this.getLiveCatalogModel(provider, model)?.reasoningEfforts;
   }
 
   private resolveDispatchReasoningProfile(
@@ -1565,8 +1562,13 @@ export class LlmService {
     // An adapter that never sends a reasoning field must not inherit efforts
     // from the catalog or model metadata, or the receipt would claim "honored".
     const omitsReasoning = providerOmitsReasoningEffort(provider, model);
+    const providerCapabilities = inferProviderCapabilities(provider, this.claudeCodeCli);
+    // Levels known here come last, as they do in the model list: after what the server and the metadata say.
+    const localEfforts = omitsReasoning ? undefined : localModelReasoningEfforts(provider.providerId, model);
     return {
-      providerCapabilities: inferProviderCapabilities(provider, this.claudeCodeCli),
+      providerCapabilities: localEfforts
+        ? { ...providerCapabilities, reasoningEfforts: localEfforts }
+        : providerCapabilities,
       modelMetadata: omitsReasoning
         ? undefined
         : lookupExactModelMetadata(this.modelMetadata, provider.providerId, model),
@@ -2526,13 +2528,9 @@ export class LlmService {
       for await (const chunk of stream) {
         const reasoningByChoice = readChunkReasoningDeltas(chunk);
         const publicChunk = stripPrivateReasoningFromChunk(chunk);
-        // An open-ended reply keeps the emptied frame: the stall watchdog must see that a long think is still moving.
-        if (
-          !streamReasoningDeltas &&
-          !isOpenEndedReply(callerRequest) &&
-          reasoningByChoice.size > 0 &&
-          isEmptyStreamFrame(publicChunk)
-        ) {
+        if (!streamReasoningDeltas && reasoningByChoice.size > 0 && isEmptyStreamFrame(publicChunk)) {
+          // The stall watchdog of an open-ended reply must see that a long think is still moving.
+          if (isOpenEndedReply(callerRequest)) yield markProgressOnlyFrame(publicChunk);
           continue;
         }
         const projected = streamReasoningDeltas ? attachReasoningDeltas(publicChunk, reasoningByChoice) : publicChunk;

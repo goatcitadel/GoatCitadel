@@ -38,6 +38,7 @@ import {
 import {
   isOpenEndedReply,
   OPEN_ENDED_TRANSPORT_TIMEOUT_MS,
+  isProgressOnlyFrame,
   resolveFullOutputTokenCap,
 } from "./chat-open-ended-reply.js";
 import { ChatTurnCancelledError, isChatTurnCancelledError } from "./chat-turn-helpers.js";
@@ -1051,6 +1052,8 @@ export async function* createChatCompletionStream(
         let returnedModel: string | undefined;
         for await (const chunk of attemptStream) {
           throwIfChatCompletionRequestAborted(attemptRequest.signal, memoryInput?.turnId);
+          // The stall watchdog has seen it. It is no output, so a retry or a backup model is still possible.
+          if (isProgressOnlyFrame(chunk)) continue;
           recordFirstChunk(chunk);
           attemptStreamed = true;
           streamed = true;
@@ -1306,6 +1309,7 @@ export async function* createChatCompletionStream(
           let returnedModel: string | undefined;
           for await (const chunk of fallbackStream) {
             throwIfChatCompletionRequestAborted(withContext.signal, memoryInput?.turnId);
+            if (isProgressOnlyFrame(chunk)) continue;
             recordFirstChunk(chunk);
             attemptStreamed = true;
             streamed = true;
