@@ -401,6 +401,9 @@ export function buildBaseAgentSystemPrompt(input: BuildBaseAgentSystemPromptInpu
       volatileTail: [
         `## Runtime\n- Date: ${input.runtimeInfo.date} (${input.runtimeInfo.timezone})\n- Model: ${input.runtimeInfo.model} via ${input.runtimeInfo.providerId}\n- Channel: ${input.runtimeInfo.channel}`,
         input.memoryDigest?.trim() ? `## Memory\n${input.memoryDigest.trim()}` : "",
+        input.chatTimersEnabled
+          ? "For reminders, direct the operator to /timer in this Chat to enter the date, timezone and message, then select Create timer. The Gateway must be running for delivery. Never claim a timer was created without a saved result."
+          : "",
       ]
         .filter(Boolean)
         .join("\n\n"),

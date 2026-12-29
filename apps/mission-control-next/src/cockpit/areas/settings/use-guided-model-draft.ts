@@ -23,7 +23,7 @@ export function useGuidedModelDraft(
     ? {
         providerId: "ollama",
         model: activeProviderId === "ollama" ? activeModel : "",
-        thinkingLevel: "off" as const,
+        thinkingLevel: activeProviderId === "ollama" ? (defaultThinkingLevel ?? "standard") : ("off" as const),
       }
     : {
         providerId: activeProviderId || fallbackProvider?.providerId || "",

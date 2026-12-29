@@ -28,6 +28,8 @@ export function qwenStartMessages(model: string, now = new Date()) {
   const blocks = renderBaseAgentSystemPromptBlocks(
     buildBaseAgentSystemPrompt({
       compactLocal: true,
+      // Match the default interactive Chat. A disabled feature gets a different tail at dispatch.
+      chatTimersEnabled: true,
       mode: "chat",
       runtimeInfo: { date, timezone, model, providerId: "llamacpp", channel: "mission", mode: "chat" },
       toolset: { toolNames: [] },

@@ -44,6 +44,8 @@ it.each([
   "Without tools, what is my favorite planet? Reply in one word.",
   "Without tools, what is the capital in our game? Reply in one word.",
   "Without tools, which planet did we choose? Answer in one word.",
+  "Without tools, which planet did Alice choose? Answer in one word.",
+  "No tools: Which chemical symbol was Alice assigned? Answer in one word.",
   "Without tools, what is the capital of Peru? Recall the last chat.",
   "Without tools, what is the next milestone? Reply in one word.",
   "Without tools, what is the capital in that file? Reply in one word.",

@@ -254,7 +254,7 @@ export interface LlmServiceOptions {
    */
   localServiceLeaseAcquirer?: LlmLocalServiceLeaseAcquirer;
   /** A live, process-local observation from the same owner as the llama.cpp lease. */
-  getManagedLlamaCppStatus?: () => LlamaCppRuntimeStatus | undefined;
+  managedChat?: { status(): LlamaCppRuntimeStatus | undefined; reserve(): void };
   /** Canonical per-network-attempt accounting owner. */
   modelUsageAccounting?: ModelUsageAccountingService;
   /** Overrides for the local Claude Code CLI provider (`claude-code-cli`); tests inject a fake spawn. */
@@ -444,7 +444,7 @@ export class LlmService {
   private readonly modelCatalogCachePath: string | undefined;
   private modelCatalogWriteQueue: Promise<void> = Promise.resolve();
   private readonly localServiceLeaseAcquirer: LlmLocalServiceLeaseAcquirer | undefined;
-  private readonly getManagedLlamaCppStatus: LlmServiceOptions["getManagedLlamaCppStatus"];
+  private readonly managedChat: LlmServiceOptions["managedChat"];
   private readonly modelUsageAccounting: ModelUsageAccountingService | undefined;
   private readonly dispatchGuardScope = new LlmDispatchGuardScope();
   private dispatchWardGuard: LlmDispatchWardGuard | undefined;
@@ -463,7 +463,7 @@ export class LlmService {
     this.tlsPathPolicy = options.tlsPathPolicy;
     this.dnsLookup = options.dnsLookup ?? nodeDnsLookup;
     this.localServiceLeaseAcquirer = options.localServiceLeaseAcquirer;
-    this.getManagedLlamaCppStatus = options.getManagedLlamaCppStatus;
+    this.managedChat = options.managedChat;
     this.modelUsageAccounting = options.modelUsageAccounting;
     this.activeProviderId = "";
     this.activeModel = "";
@@ -800,7 +800,8 @@ export class LlmService {
    * and policy independently.
    */
   public hasReadyManagedChatModel(providerId: string, baseUrl: string, model: string): boolean {
-    if (providerId !== "llamacpp" || !this.getManagedLlamaCppStatus) return false;
+    const { status: getStatus, reserve } = this.managedChat ?? {};
+    if (providerId !== "llamacpp" || !getStatus || !reserve) return false;
     const provider = this.providers.get(providerId);
     if (
       !provider ||
@@ -811,7 +812,7 @@ export class LlmService {
     ) {
       return false;
     }
-    const status = this.getManagedLlamaCppStatus();
+    const status = getStatus();
     const lease = status?.leaseDiagnostics;
     const probe = lease?.evidence.lastProbe;
     if (
@@ -833,6 +834,7 @@ export class LlmService {
     const ageMs = Date.now() - Date.parse(probe.at);
     if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= LlmService.MODEL_DISCOVERY_TTL_MS) return false;
     this.assertProviderHostAllowed(baseUrl);
+    reserve();
     return true;
   }
 

@@ -146,7 +146,7 @@ export function useGuidedModelSetup({
     const provider = providers.find((candidate) => candidate.providerId === providerId);
     setModels(provider?.models ?? (provider?.defaultModel ? [provider.defaultModel] : []));
     // A provider that is not added yet has no Gateway catalog to load.
-    if (provider?.addProfile) return;
+    if (provider?.addProfile || (!provider && ollamaPreset)) return;
     void loadModelsForProvider(providerId)
       .then((items) => {
         if (cancelled) return;
@@ -158,7 +158,7 @@ export function useGuidedModelSetup({
     return () => {
       cancelled = true;
     };
-  }, [providers, loadModelsForProvider, activeModel, activeProviderId, providerId]);
+  }, [providers, loadModelsForProvider, activeModel, activeProviderId, providerId, ollamaPreset]);
 
   /** Reads the workspace's active guided plans; the result applies only while `generation` is still current. */
   const readPlans = useCallback((targetWorkspaceId: string, generation: number) => {

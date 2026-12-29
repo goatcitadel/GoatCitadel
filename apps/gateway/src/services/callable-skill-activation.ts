@@ -78,7 +78,7 @@ export function resolveCallableSkillSelection(
   // Keep explicit names and dependency resolution intact in both ranking modes.
   const text = input.request.text
     .replace(/\b(?:without (?:using )?(?:any )?|no |(?:do not|don't) use (?:any )?)tools?\b/gi, " ")
-    .replace(/^((?:local )?(?:[\w.-]+ )?)test[.:]\s+/i, "$1");
+    .replace(/^((?:local )?(?:(?:qwen[\w.-]*|ollama|llama\.cpp) )?)test[.:]\s+/i, "$1");
   const request = { ...input.request, text, explicitSkills: normalizedExplicit };
   const ranking = mode === "legacy" ? undefined : rankSkillSelectionCandidates(request, callableSkills, 5);
   const decision =

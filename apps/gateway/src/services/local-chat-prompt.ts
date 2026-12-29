@@ -29,7 +29,7 @@ export function isPlainLocalQuestion(content: string): boolean {
   // An explicit text-only request is also safe to handle without offering tools.
   if (/^(?:without (?:using )?(?:any )?tools|no tools)[,.:]\s+\S/.test(request)) return true;
   const text = request
-    .replace(/^(?:local )?[\w.-]+ (?:test|benchmark|check)[.:]\s+/, "")
+    .replace(/^(?:local )?(?:qwen[\w.-]*|ollama|llama\.cpp) (?:test|benchmark|check)[.:]\s+/, "")
     .replace(/^(?:without (?:using )?(?:any )?tools|no tools)[,.:]\s+/, "")
     .replace(
       /[.!?]\s+(?:reply|respond|answer) (?:only )?with (?:just )?(?:the (?:sum|answer|result|number)|[\w-]{1,24} followed by the (?:sum|answer|result))[.!]?$/,

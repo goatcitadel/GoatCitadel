@@ -94,9 +94,23 @@ export const llamaCppRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.post("/api/v1/llamacpp/start", async (_request, reply) => {
+  fastify.post("/api/v1/llamacpp/start", async (request, reply) => {
+    const parsed = z
+      .object({
+        expectedLaunchFingerprint: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+      })
+      .strict()
+      .safeParse(request.body === undefined ? {} : request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid runtime start request." });
     try {
-      return reply.send(projectProviderRuntimePublicValue(await fastify.services.llamaCpp.startLlamaCppRuntime()));
+      return reply.send(
+        projectProviderRuntimePublicValue(
+          await fastify.services.llamaCpp.startLlamaCppRuntime(parsed.data.expectedLaunchFingerprint),
+        ),
+      );
     } catch (error) {
       return reply.code(400).send({ error: (error as Error).message });
     }

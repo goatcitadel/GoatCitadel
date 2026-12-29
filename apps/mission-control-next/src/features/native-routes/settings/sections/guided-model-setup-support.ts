@@ -137,6 +137,9 @@ export function resolveGuidedProviderReadiness(provider: GuidedReadinessProvider
     };
   }
   if (provider.addProfile) {
+    if (provider.providerId === "ollama") {
+      return readiness("needs_setup", "Ollama hasn’t been added to this installation yet.");
+    }
     return readiness(
       "needs_setup",
       `${provider.addProfile.label ?? provider.providerId} is not added to this installation yet. Add it, then check its login.`,
@@ -259,9 +262,17 @@ export interface GuidedConnectionHint {
  * key. Returns null so the caller keeps its generic copy for everything else.
  */
 export function guidedConnectionHint(
-  provider: (Pick<ProviderModelCatalogOption, "authMode"> & Pick<GuidedProviderOption, "addProfile">) | null,
+  provider:
+    | (Pick<GuidedProviderOption, "authMode" | "addProfile"> & Partial<Pick<GuidedProviderOption, "providerId">>)
+    | null,
 ): GuidedConnectionHint | null {
-  if (provider?.addProfile) {
+  if (provider?.addProfile && provider.providerId === "ollama") {
+    return {
+      connectLabel: "Add Ollama",
+      note: "Add Ollama to this installation, then check the local server to choose a model.",
+    };
+  }
+  if (provider?.addProfile && provider.providerId === "claude-code-cli") {
     return {
       connectLabel: "Add Claude Code CLI",
       note: "This installation was set up before the Claude Code CLI provider existed. Select Add Claude Code CLI to add it; GoatCitadel stores no token for it. Then run claude in a terminal, sign in with /login, and check the login here.",

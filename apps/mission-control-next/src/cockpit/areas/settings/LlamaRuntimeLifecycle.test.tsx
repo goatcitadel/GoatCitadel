@@ -26,6 +26,8 @@ function status(overrides: Partial<LlamaCppRuntimeStatus> = {}, leases = 2): Lla
     desiredState: "running",
     processState: "running",
     baseUrl: "http://127.0.0.1:8080/v1",
+    launchFingerprint: "a".repeat(64),
+    modelPath: "/models/Qwen4-35B-A3B.gguf",
     pid: 4242,
     healthy: true,
     updatedAt: "2026-10-08T10:00:00.000Z",
@@ -97,13 +99,25 @@ describe("cockpit llama.cpp lifecycle", () => {
     api.startLlamaCppRuntime.mockResolvedValue(
       status({ launchProfile: "qwen4-shared-cache", cacheWarmup: "completed" }),
     );
-    await render({ status: stoppedQwen() });
+    await render({ status: { ...stoppedQwen(), modelPath: undefined } });
     expect(container.textContent).toContain("65,536 tokens total");
     expect(api.startLlamaCppRuntime).not.toHaveBeenCalled();
     await click("Start Qwen");
-    expect(api.startLlamaCppRuntime).toHaveBeenCalledTimes(1);
+    expect(api.startLlamaCppRuntime).toHaveBeenCalledExactlyOnceWith(stoppedQwen().launchFingerprint);
     expect(container.textContent).toContain("Chat cache warmed");
     expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { modelPath: "/models/other.gguf" },
+    { launchFingerprint: "b".repeat(64) },
+    { launchFingerprint: undefined },
+  ])("refuses a changed or unverifiable launch after refresh (%o)", async (change) => {
+    api.refreshLlamaCppRuntime.mockResolvedValue({ ...stoppedQwen(), ...change });
+    await render({ status: stoppedQwen() });
+    await click("Start Qwen");
+    expect(api.startLlamaCppRuntime).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("runtime changed");
   });
 
   it("shows a slower first reply warning if warmup fails", async () => {

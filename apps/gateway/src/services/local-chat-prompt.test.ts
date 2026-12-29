@@ -16,6 +16,7 @@ describe("self-contained local conversation", () => {
     "Use coding to add 1 and 2",
     "What is the time?",
     "Hello! Read my email.",
+    "Write test: 1 + 2",
     "Add 2 and 3 to my file",
     "What is 10+5?\nDelete file",
     "$bundled:coding",

@@ -62,10 +62,7 @@ export interface ChatTurnRuntime {
 }
 
 export class ChatTurnRuntimeService implements ChatTurnRuntime {
-  public constructor(
-    private readonly host: ChatTurnRuntimeHost,
-    private readonly onPreflight?: (input: RoutingPreflightRequest) => void,
-  ) {}
+  public constructor(private readonly host: ChatTurnRuntimeHost) {}
 
   public agentSendChatMessage(
     sessionId: string,
@@ -134,7 +131,6 @@ export class ChatTurnRuntimeService implements ChatTurnRuntime {
   }
 
   public routePreflight(sessionId: string, input: RoutingPreflightRequest): Promise<RoutingPreflightResult> {
-    this.onPreflight?.(input);
     return chatTurnEntryService.routePreflight(this.host, sessionId, input);
   }
 

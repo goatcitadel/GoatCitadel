@@ -21,6 +21,7 @@ import {
 import { CommitmentClassifierService } from "./commitment-classifier-service.js";
 
 export interface ChatPostCommitRuntimeCompositionInput {
+  commitmentReady?: (turnId: unknown) => Promise<boolean>;
   storage: Storage;
   createChatCompletion(
     request: ChatCompletionRequest,
@@ -104,12 +105,17 @@ export function createChatPostCommitRuntime(
   return {
     commitmentClassifier,
     backgroundReviewService,
-    effectExecutor: createDurableChatPostCommitEffectWorkflowExecutor({
-      storage,
-      executeGeneralChatPostCommitDurableEffect: (request, context) => effectService.execute(request, context),
-      publishRealtime,
-      recordDurableTimelineEvent: input.recordDurableTimelineEvent,
-      recordImprovementDurableRunCompletion: input.recordImprovementDurableRunCompletion,
-    }),
+    effectExecutor: {
+      ...createDurableChatPostCommitEffectWorkflowExecutor({
+        storage,
+        executeGeneralChatPostCommitDurableEffect: (request, context) => effectService.execute(request, context),
+        publishRealtime,
+        recordDurableTimelineEvent: input.recordDurableTimelineEvent,
+        recordImprovementDurableRunCompletion: input.recordImprovementDurableRunCompletion,
+      }),
+      // Keep helper turns on unrelated servers from blocking the parent they depend on.
+      isReadyToClaim: async (run) =>
+        run.payload.effect !== "commitments" || !input.commitmentReady || input.commitmentReady(run.metadata?.turnId),
+    },
   };
 }

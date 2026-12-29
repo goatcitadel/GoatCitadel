@@ -1,11 +1,25 @@
 import { describe, expect, it } from "vitest";
 import type { CapabilityCatalogEntry, LoadedSkill } from "@goatcitadel/contracts";
-import { resolveCallableSkillActivation } from "./callable-skill-activation.js";
+import { resolveCallableSkillActivation, resolveCallableSkillSelection } from "./callable-skill-activation.js";
 
 const active = skill("extra:active", "active", ["activate-me"]);
 const inactive = skill("extra:inactive", "inactive", ["inactive-keyword"]);
 
 describe("resolveCallableSkillActivation", () => {
+  it.each(["legacy", "shadow", "ranked"] as const)("keeps test-writing requests in %s mode", (mode) => {
+    const coding = skill("bundled:coding", "coding", ["test"]);
+    const { decision } = resolveCallableSkillSelection(
+      {
+        request: { text: "Write test: assert an empty array returns zero." },
+        loadedSkills: [coding],
+        callableCatalog: [catalogSkill(coding, true, "approved")],
+        inspectableCatalog: [],
+      },
+      { mode },
+    );
+    expect(decision.selected.map((item) => item.skillId)).toEqual(["bundled:coding"]);
+  });
+
   it("ignores test labels and negated tool requests without losing real skill matches", () => {
     const skills = [skill("bundled:coding", "coding", ["test"]), skill("bundled:mcp-vetter", "mcp-vetter", ["tool"])];
     const select = (text: string) =>

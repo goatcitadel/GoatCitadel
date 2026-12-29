@@ -156,6 +156,10 @@ export function LlamaRuntimeLifecycle({
           !current.enabled ||
           current.launchProfile !== status?.launchProfile ||
           current.baseUrl !== status?.baseUrl ||
+          // Setup can omit the path. The gateway fingerprint always covers it.
+          (status?.modelPath !== undefined && current.modelPath !== status.modelPath) ||
+          !current.launchFingerprint ||
+          current.launchFingerprint !== status?.launchFingerprint ||
           current.pid ||
           current.healthy ||
           current.processState === "starting" ||
@@ -163,8 +167,12 @@ export function LlamaRuntimeLifecycle({
         ) {
           return "The runtime changed. Check its status before starting Qwen.";
         }
-        const started = await startLlamaCppRuntime();
-        if (!started.healthy || started.leaseDiagnostics?.ownership !== "owned") {
+        const started = await startLlamaCppRuntime(current.launchFingerprint);
+        if (
+          !started.healthy ||
+          started.leaseDiagnostics?.ownership !== "owned" ||
+          started.launchFingerprint !== current.launchFingerprint
+        ) {
           return "Qwen has not reported ready yet. Refresh the runtime status.";
         }
         if (started.cacheWarmup === "unavailable") {
@@ -220,7 +228,7 @@ export function LlamaRuntimeLifecycle({
       {qwen && diagnostics ? (
         <>
           <p>Shared cache · 2 slots · 65,536 tokens total</p>
-          <p role="status">
+          <p>
             {starting
               ? "Loading Qwen and warming the Chat cache…"
               : diagnostics.ownership === "external"

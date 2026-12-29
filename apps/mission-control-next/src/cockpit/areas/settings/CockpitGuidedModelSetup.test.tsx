@@ -98,6 +98,55 @@ afterEach(() => {
 });
 
 describe("shared guided model setup", () => {
+  it("retries a failed Ollama catalog before offering a provider plan", async () => {
+    mocks.catalog.mockReturnValue({
+      providers: [],
+      error: "Catalog unavailable",
+      reload: mocks.reload,
+      loadModelsForProvider: mocks.models,
+      loading: false,
+    });
+    await mount({ ollamaPreset: true });
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Catalog unavailable");
+    expect(button("Connect provider")).toBeUndefined();
+    expect(button("Add Ollama")).toBeUndefined();
+    expect(mocks.models).not.toHaveBeenCalled();
+    await act(async () => button("Retry catalog")!.click());
+    expect(mocks.reload).toHaveBeenCalledOnce();
+    expect(mocks.create).not.toHaveBeenCalled();
+    catalog("ready");
+    await mount({ ollamaPreset: true, showReadinessNote: true });
+    expect(button("Retry catalog")).toBeUndefined();
+    expect(button("Add Claude Code CLI")).toBeUndefined();
+    expect(container.textContent).toContain("Add Ollama to this installation");
+    expect(container.textContent).not.toContain("check its login");
+    await act(async () => button("Add Ollama")!.click());
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        request: expect.objectContaining({ kind: "provider_connection", providerId: "ollama" }),
+      }),
+    );
+  });
+
+  it("recognizes an active Ollama default with saved Standard effort", async () => {
+    onboarding.settings.llm.activeProviderId = "ollama";
+    catalog("ready", {
+      providerId: "ollama",
+      label: "Ollama",
+      models: ["test-model"],
+      localCostPosture: "zero_cost_local_runtime",
+      modelProbeSource: "live",
+      modelProbeState: "ready",
+      modelRefreshStatus: "fresh",
+    });
+    await mount({ ollamaPreset: true });
+    expect(container.querySelector("details select")?.getAttribute("disabled")).toBeNull();
+    expect(container.querySelector<HTMLSelectElement>("details select")?.value).toBe("standard");
+    expect(button("Enter Chat")?.disabled).toBe(false);
+    expect(button("Confirm model")).toBeUndefined();
+    expect(mocks.create).not.toHaveBeenCalled();
+  });
+
   it("uses the saved Ollama endpoint and only confirms a live model through a reviewed default plan", async () => {
     const provider = {
       providerId: "ollama",

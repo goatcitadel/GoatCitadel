@@ -17,9 +17,13 @@ afterEach(async () => {
 });
 
 describe("LlamaCppRuntimeService leases", () => {
-  async function createQwenHarness(ready = () => true) {
+  async function createQwenHarness(
+    ready = () => true,
+    prepareQwenHost?: LlamaCppRuntimeServiceHooks["prepareQwenHost"],
+  ) {
     let launched = false;
     const harness = await createHarness({
+      prepareQwenHost,
       beforeOwnedStart: async () => {
         launched = true;
       },
@@ -33,6 +37,74 @@ describe("LlamaCppRuntimeService leases", () => {
     Object.assign(harness.config.launch, { profile: "qwen4-shared-cache", modelPath, alias: "Qwen4-35B-A3B" });
     return harness;
   }
+
+  it("rejects a different Qwen model saved during a reviewed start without registering demand", async () => {
+    const { service, config, spawnProcess } = await createQwenHarness();
+    const reviewed = service.getStatus().launchFingerprint;
+    expect(reviewed).toMatch(/^[a-f0-9]{64}$/);
+    const starting = service.start("api", reviewed);
+    service.updateConfig({ ...config, launch: { ...config.launch, modelPath: "Qwen4-35B-A3B-other.gguf" } });
+    await expect(starting).rejects.toThrow("runtime changed");
+    expect(service.getStatus().leaseDiagnostics?.persistentDemand.api).toBe(false);
+    expect(spawnProcess).not.toHaveBeenCalled();
+  });
+
+  it("does not retry a denied native spawn after the runtime configuration changed", async () => {
+    const close = vi.fn();
+    const { service, config, spawnProcess } = await createQwenHarness(
+      () => true,
+      async () =>
+        ({
+          host: "optional-host",
+          args: [],
+          token: "private-test-key",
+          timings: { ms: {} },
+          close,
+        }) as never,
+    );
+    spawnProcess.mockImplementationOnce(() => {
+      service.updateConfig({ ...config, enabled: false });
+      throw new Error("access denied");
+    });
+    await expect(service.start("api", service.getStatus().launchFingerprint)).rejects.toThrow();
+    expect(close).toHaveBeenCalledOnce();
+    expect(spawnProcess).toHaveBeenCalledOnce();
+  });
+
+  it.each(["throw", "missing pid"])("falls back once after native spawn failure (%s)", async (failure) => {
+    const close = vi.fn();
+    const prepare = vi.fn(
+      async () =>
+        ({
+          host: "optional-host",
+          args: [],
+          token: "private-test-key",
+          timings: { ms: {} },
+          close,
+        }) as never,
+    );
+    const { service, spawnProcess } = await createQwenHarness(() => true, prepare);
+    const denied = new FakeNoPidChildProcess();
+    spawnProcess.mockImplementationOnce(() => {
+      if (failure === "throw") throw new Error("access denied");
+      return denied as unknown as ChildProcess;
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 503 })),
+    );
+    const started = await service.start("api", service.getStatus().launchFingerprint);
+    expect(started.healthy).toBe(true);
+    expect(close).toHaveBeenCalledOnce();
+    expect(prepare).toHaveBeenCalledOnce();
+    expect(spawnProcess).toHaveBeenCalledTimes(2);
+    expect(spawnProcess.mock.calls[0]?.[0]).toBe("optional-host");
+    expect(spawnProcess.mock.calls[1]?.[0]).not.toBe("optional-host");
+    expect(spawnProcess.mock.calls[1]?.[2]?.env?.LLAMA_API_KEY).not.toBe("private-test-key");
+    if (failure === "missing pid") denied.emit("error", new Error("access denied"));
+    expect(service.getStatus().healthy).toBe(true);
+    await service.stop();
+  });
 
   it.each([
     ["127.0.0.1", 50],
@@ -1219,6 +1291,7 @@ async function createHarness(
     restartBackoffMs?: number;
     maxRestarts?: number;
     withoutModelPath?: boolean;
+    prepareQwenHost?: LlamaCppRuntimeServiceHooks["prepareQwenHost"];
     managementMode?: "external" | "managed";
     spawnProcess?: NonNullable<LlamaCppRuntimeServiceHooks["spawnProcess"]>;
     probeHealth?: NonNullable<LlamaCppRuntimeServiceHooks["probeHealth"]>;
@@ -1265,6 +1338,7 @@ async function createHarness(
     onEvent: input.onEvent,
     runtimeHooks: {
       probeHealth,
+      prepareQwenHost: input.prepareQwenHost,
       spawnProcess,
       terminateOwnedProcess,
       ...(input.persistState ? { persistState: input.persistState } : {}),

@@ -18,7 +18,7 @@ function OllamaSetup() {
         Couldn’t load model settings. <Button onClick={() => void onboarding.refetch()}>Try again</Button>
       </div>
     );
-  if (!onboarding.data) return <p role="status">Loading Ollama settings…</p>;
+  if (!onboarding.data) return <p aria-busy="true">Loading Ollama settings…</p>;
   return (
     <CockpitGuidedModelSetup
       ollamaPreset
@@ -111,7 +111,7 @@ export function LlamaSetupSettings({ workspaceId }: { workspaceId?: string }) {
           )}
         />
       ) : (
-        <p role="status">Select a workspace to record a setup plan and review its approval.</p>
+        <p>Select a workspace to record a setup plan and review its approval.</p>
       )}
     </section>
   );

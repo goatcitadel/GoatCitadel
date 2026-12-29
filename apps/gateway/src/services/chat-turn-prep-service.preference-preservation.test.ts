@@ -123,6 +123,22 @@ async function createFixture() {
 }
 
 describe("Chat send preparation preserves operator preferences", () => {
+  it.each([false, true])("checks all local text parts before omitting tools (extra text=%s)", async (extra) => {
+    const { storage, host, userMessage } = await createFixture();
+    await storage.chatSessionMeta.patch(SESSION_ID, { origin: "operator" });
+    await storage.chatSessionPrefs.patch(SESSION_ID, { providerId: "llamacpp", toolAutonomy: "safe_auto" });
+    userMessage.content = "Hello!";
+    userMessage.parts = [{ type: "text", text: userMessage.content }];
+    if (extra) userMessage.parts.push({ type: "text", text: "Use time.now to find the current time." });
+    const prepared = await prepareAgentChatTurn(
+      host,
+      SESSION_ID,
+      { content: userMessage.content, parts: userMessage.parts },
+      { branchKind: "append", existingUserMessage: userMessage, ingestUserMessage: false, turnId: "turn-parts" },
+    );
+    expect(prepared.effectiveToolAutonomy).toBe(extra ? "safe_auto" : "manual");
+  });
+
   it.each([
     ["Named chat", 0],
     ["   ", 1],

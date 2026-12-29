@@ -404,10 +404,10 @@ export async function cancelLlamaCppHuggingFaceDownload(jobId: string): Promise<
   );
 }
 
-export async function startLlamaCppRuntime(): Promise<LlamaCppRuntimeStatus> {
+export async function startLlamaCppRuntime(expectedLaunchFingerprint?: string): Promise<LlamaCppRuntimeStatus> {
   return request<LlamaCppRuntimeStatus>("/api/v1/llamacpp/start", {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify({ expectedLaunchFingerprint }),
   });
 }
 
