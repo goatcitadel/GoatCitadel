@@ -91,6 +91,7 @@ describe("llama.cpp runtime helpers", () => {
     const args = buildLlamaCppLaunchArgs(rootDir, config);
     expect(args.join(" ")).toContain("-c 65536 -np 2 --kv-unified --kv-unified-per-slot 65536 --no-cache-idle-slots");
     expect(args.join(" ")).toContain("--no-warmup --cache-ram 4096");
+    expect(args.join(" ")).toContain("--ctx-checkpoints 4 --checkpoint-min-step 2048");
     expect(args).not.toContain("--spec-type");
     expect(args).not.toContain("--spec-draft-n-max");
     expect(args).not.toContain("draft-mtp");

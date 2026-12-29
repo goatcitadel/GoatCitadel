@@ -113,6 +113,10 @@ export class BackgroundLearningQueueService {
     return this.localStarts > 0 || this.now() < this.reservedUntil;
   }
 
+  public hasForegroundWork(): boolean {
+    return this.localChatReserved() || this.deps.hasForegroundExecution();
+  }
+
   public async isCommitmentReadyToClaim(turnId: unknown, activeExecution: boolean): Promise<boolean> {
     if (this.localStarts > 0) return false;
     // The submitting stream can still hold its write lease while it waits for
@@ -583,8 +587,7 @@ export class BackgroundLearningQueueService {
     if (await this.canRunAlongsideForeground()) return this.localChatReserved();
     const state = await this.deps.storage.backgroundLearningJobs.readForegroundActivity();
     return (
-      this.localChatReserved() ||
-      this.deps.hasForegroundExecution() ||
+      this.hasForegroundWork() ||
       state.active ||
       Boolean(state.lastActivityAt && this.now() - Date.parse(state.lastActivityAt) < 15_000)
     );

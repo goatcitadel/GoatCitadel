@@ -103,6 +103,7 @@ import { withSentAnthropicEffort } from "./anthropic-reasoning-budget.js";
 import { withoutTemperatureProviderRefuses } from "./llm-preferred-temperature.js";
 import { resolveLlmReasoningProfile, resolveReasoningCapability } from "./llm-reasoning-profile.js";
 import { QWEN_THINKING_OFF } from "./local-chat-prompt.js";
+import { managedQwenPayload, readyQwenProbe } from "./qwen-chat-cache.js";
 import { anthropicProviderAdapter } from "./llm-provider-anthropic.js";
 import { bedrockProviderAdapter } from "./llm-provider-bedrock.js";
 import {
@@ -812,25 +813,8 @@ export class LlmService {
     ) {
       return false;
     }
-    const status = getStatus();
-    const lease = status?.leaseDiagnostics;
-    const probe = lease?.evidence.lastProbe;
-    if (
-      !status?.enabled ||
-      !status.healthy ||
-      status.desiredState !== "running" ||
-      status.processState !== "running" ||
-      !status.pid ||
-      status.launchProfile !== "qwen4-shared-cache" ||
-      status.cacheWarmup !== "completed" ||
-      status.activeModelId !== model ||
-      status.baseUrl !== baseUrl ||
-      lease?.ownership !== "owned" ||
-      (lease.state !== "persistent" && lease.state !== "active") ||
-      !probe?.healthy
-    ) {
-      return false;
-    }
+    const probe = readyQwenProbe(getStatus(), baseUrl, model);
+    if (!probe) return false;
     const ageMs = Date.now() - Date.parse(probe.at);
     if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= LlmService.MODEL_DISCOVERY_TTL_MS) return false;
     this.assertProviderHostAllowed(baseUrl);
@@ -1658,7 +1642,7 @@ export class LlmService {
     const requestInit: FetchRequestInitWithDispatcher = {
       method: "POST",
       headers: input.target.headers,
-      body: JSON.stringify(input.payload),
+      body: JSON.stringify(managedQwenPayload(input, this.managedChat)),
       signal,
       redirect: "manual",
       dispatcher: input.target.dispatcher,

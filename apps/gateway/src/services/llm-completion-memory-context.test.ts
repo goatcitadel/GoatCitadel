@@ -8,6 +8,7 @@ import { buildMemoryContextSystemMessage } from "./llm-completion-helpers.js";
 import type { MemoryContextPack } from "@goatcitadel/contracts";
 import type { LlmCompletionHost } from "./llm-completion-host.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
+import { automaticLocalRecall, hasChatOnlyLocalRecall } from "./local-chat-recall.js";
 
 // Review Finding 1 regression guard: the chat-completion memory path MUST scope
 // DB memory-item collection to the turn's workspace. The bug was that this caller
@@ -38,6 +39,25 @@ function buildRequest(sessionId: string): ChatCompletionRequest {
     memory: { enabled: true, mode: "qmd", sessionId },
   } as ChatCompletionRequest;
 }
+
+it("keeps tool-enabled chat-only follow-ups scoped to local auto recall", async () => {
+  const composeContext = vi.fn().mockResolvedValue(undefined);
+  const host = buildHost({ composeContext, resolveWorkspaceId: () => "workspace-a" });
+  const request: ChatCompletionRequest = {
+    providerId: "llamacpp",
+    messages: [
+      { role: "user", content: "A puzzle for this chat only. The tower has 17 steps." },
+      { role: "assistant", content: "OK" },
+      { role: "user", content: "How many steps did it originally have?" },
+    ],
+    tools: [{ type: "function", function: { name: "time.now" } }],
+    memory: { ...buildRequest("session-1").memory, ...automaticLocalRecall },
+  };
+  for (const candidate of [request, { ...request, providerId: "remote" }, JSON.parse(JSON.stringify(request))]) {
+    await composeChatCompletionMemoryContext(host, candidate, candidate.memory);
+  }
+  expect(composeContext.mock.calls.map(([input]) => hasChatOnlyLocalRecall(input))).toEqual([true, false, false]);
+});
 
 it("says which conversation text the request already carries, so recall doesn't repeat it", async () => {
   const composeContext = vi.fn().mockResolvedValue(undefined);

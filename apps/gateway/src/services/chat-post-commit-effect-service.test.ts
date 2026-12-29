@@ -25,6 +25,69 @@ beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
 afterEach(() => storages.cleanup());
 
 describe("ChatPostCommitEffectService D3 authority and safe disposition", () => {
+  it("settles a closed arithmetic exchange with one fenced receipt and no hidden provider call", async () => {
+    const storage = createStorage();
+    const id = "effect-simple-math";
+    seedEffectRun(storage, id, "commitments", "worker-current");
+    const events: string[] = [];
+    const classifyTurnForCommitments = vi.fn();
+    const persistTurnCommitments = vi.fn();
+    const service = createService(storage, {
+      authority: authorityHarness(events).port,
+      commitmentClassifier: {
+        classifyTurnForCommitments,
+        persistTurnCommitments,
+      } as unknown as CommitmentClassifierService,
+    });
+    const request = { ...commitmentInput(), userText: "What is 352 + 124?", assistantText: "352 + 124 = **476**" };
+    const execution = context(id, "worker-current");
+    const result = await service.execute(request, execution);
+    expect(result).toMatchObject({ status: "skipped", reason: "non_actionable_exchange" });
+    expect(await service.execute(request, execution)).toEqual(result);
+    expect(events).toEqual(["predispatch", "guard", "settle:completed"]);
+    expect(classifyTurnForCommitments).not.toHaveBeenCalled();
+    expect(persistTurnCommitments).not.toHaveBeenCalled();
+    expect(JSON.stringify(storage.durableRuns.getRun(id).metadata)).not.toContain("352 + 124");
+  });
+
+  it.each(["enabled", "revoked", "blocked", "unavailable"])(
+    "queues based on source checks alone and fences %s destinations",
+    async (mode) => {
+      const storage = createStorage();
+      const id = "effect-source-only";
+      seedEffectRun(storage, id, "background_review", "worker-current");
+      const unchecked = { state: "unavailable" as const, reasonCode: "not_checked" };
+      const enqueueLearningReview = vi.fn(async () => ({
+        jobId: `blj-${"a".repeat(40)}`,
+        disposition: "queued" as const,
+      }));
+      let calls = 0;
+      const service = createService(storage, {
+        authority: authorityHarness([], { readDurableRunVersion: (runId) => storage.durableRuns.getRun(runId).version })
+          .port,
+        enqueueLearningReview,
+        resolveBackgroundLearningReadiness: async (scope, options) => {
+          calls++;
+          expect(options).toEqual({ sourceOnly: true });
+          expect(scope).toEqual({ workspaceId: "workspace-1", sessionId: "session-1" });
+          const destination = mode === "revoked" && calls > 1 ? "disabled" : "ready";
+          return {
+            ...readyLearning(),
+            source: { state: mode === "blocked" ? "blocked" : "ready" },
+            memory: { state: destination },
+            skill: { state: destination },
+            provider: mode === "unavailable" ? { state: "unavailable", reasonCode: "provider_unavailable" } : unchecked,
+            budget: unchecked,
+            canExtractMemory: false,
+            canDraftSkill: false,
+          };
+        },
+      });
+      const result = await service.execute(backgroundInput(), context(id, "worker-current"));
+      expect(result.status).toBe(mode === "enabled" ? "queued" : "skipped");
+      expect(enqueueLearningReview).toHaveBeenCalledTimes(mode === "enabled" ? 1 : 0);
+    },
+  );
   it("queues each eligible source under its owner fence without performing extraction inline", async () => {
     const storage = createStorage();
     seedEffectRun(storage, "effect-learning-queue", "background_review", "worker-current");
@@ -940,10 +1003,7 @@ function createService(
     proposeTraceMemoryCandidate?: ChatPostCommitEffectServiceDeps["proposeTraceMemoryCandidate"];
     isAutonomyDisabled?: () => boolean;
     publishRealtime?: ChatPostCommitEffectServiceDeps["publishRealtime"];
-    resolveBackgroundLearningReadiness?: (input: {
-      workspaceId: string;
-      sessionId: string;
-    }) => Promise<BackgroundLearningReadiness>;
+    resolveBackgroundLearningReadiness?: ChatPostCommitEffectServiceDeps["resolveBackgroundLearningReadiness"];
     enqueueLearningReview?: ChatPostCommitEffectServiceDeps["enqueueLearningReview"];
     saveStatedFacts?: ChatPostCommitEffectServiceDeps["saveStatedFacts"];
     legacyMemoryMaintenance?: ReturnType<typeof vi.fn>;

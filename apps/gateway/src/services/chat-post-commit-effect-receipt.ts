@@ -420,6 +420,7 @@ const SAFE_SKIP_REASONS = new Set([
   "eval_integrity",
   "frozen_eligibility_invalid",
   "non_human_session",
+  "non_actionable_exchange",
   "learning_not_ready",
   "maintenance_not_operational",
   "maintenance_policy_disabled",

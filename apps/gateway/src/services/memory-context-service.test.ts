@@ -19,7 +19,7 @@ import {
 import { startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { MemoryContextService } from "./memory-context-service.js";
-import { automaticLocalRecall } from "./local-chat-recall.js";
+import { automaticLocalRecall, chatOnlyLocalRecall } from "./local-chat-recall.js";
 import { applyMemoryEmbeddingsRuntime, setMemoryEmbeddingsReindexSource } from "./memory-embeddings-runtime.js";
 import { BISCUIT_RECALL_PAIR, createRecallQualityFixtureEmbedder } from "./memory-recall-quality.fixture.js";
 import {
@@ -159,6 +159,8 @@ describe("MemoryContextService", () => {
     };
     const pack = await service.compose({ ...input, ...automaticLocalRecall });
     expect(pack.quality.reason).toBe("self_contained_local_question");
+    const scoped = { ...input, ...chatOnlyLocalRecall, prompt: "What was the original name?" };
+    expect((await service.compose(scoped)).quality.reason).toBe("local_chat_only_context");
     expect(pack.quality.accessReceipt?.mode).toBe("workspace_private");
     expect(pack.contextText).toBe("");
     expect(generateEmbedding).not.toHaveBeenCalled();
@@ -167,6 +169,8 @@ describe("MemoryContextService", () => {
     expect(read).toHaveBeenCalledTimes(1);
     await service.compose({ ...input, ...automaticLocalRecall, intent: "explicit_recall" });
     expect(read).toHaveBeenCalledTimes(2);
+    await service.compose({ ...scoped, intent: "explicit_recall" });
+    expect(read).toHaveBeenCalledTimes(3);
   });
 
   it("filters incidental short-word matches before selection without contaminating explicit recall", async () => {

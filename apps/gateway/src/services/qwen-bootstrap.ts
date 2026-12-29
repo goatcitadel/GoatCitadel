@@ -13,12 +13,12 @@ export function fingerprint(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
-export async function fileDigest(file: string, max: number) {
+export async function fileDigest(file: string, max: number, signal?: AbortSignal) {
   const info = await fs.lstat(file);
   if (!info.isFile() || info.nlink !== 1 || info.size <= 0 || info.size > max)
     throw new Error("Invalid Qwen cache file");
   const hash = createHash("sha256");
-  for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024, end: info.size - 1 }))
+  for await (const chunk of createReadStream(file, { highWaterMark: 1024 * 1024, end: info.size - 1, signal }))
     hash.update(chunk);
   return hash.digest("hex");
 }
@@ -46,7 +46,7 @@ export class QwenStartupTimings {
   }
 }
 
-export async function prepareQwenFiles(dir: string, model: string) {
+export async function prepareQwenFiles(dir: string, model: string, signal?: AbortSignal) {
   const metadata = path.join(dir, "cache.json");
   const slot = path.join(dir, "prefix.bin");
   const map = path.join(dir, "weights.map");
@@ -54,26 +54,30 @@ export async function prepareQwenFiles(dir: string, model: string) {
   const prior = await (async (): Promise<Metadata | undefined> => {
     const stat = await fs.lstat(metadata);
     if (!stat.isFile() || stat.size > 2048) return;
-    const info: Metadata = JSON.parse(await fs.readFile(metadata, "utf8"));
+    const info: Metadata = JSON.parse(await fs.readFile(metadata, { encoding: "utf8", signal }));
     if (
       info?.model !== model ||
-      !Number.isSafeInteger(info.tokens) ||
-      info.tokens < 1 ||
-      info.tokens > 8192 ||
       (await fs.lstat(map)).size !== mapLength ||
-      (await fileDigest(map, mapLength)) !== info.map
+      (await fileDigest(map, mapLength, signal)) !== info.map
     )
       return;
     return info;
-  })().catch(() => undefined);
+  })().catch((error: NodeJS.ErrnoException) => {
+    signal?.throwIfAborted();
+    // A missing or invalid cache is a cold start. A busy file should get
+    // preflight recovery rather than discarding a potentially valid profile.
+    if (error.code && error.code !== "ENOENT") throw error;
+    return undefined;
+  });
   const mapPath = prior ? map : path.join(dir, temp + ".map");
   // Stream the snapshot integrity check while the native server loads.
-  const valid = prior
-    ? fileDigest(slot, maxSnapshot).then(
-        (hash) => hash === prior.slot,
-        () => false,
-      )
-    : Promise.resolve(false);
+  const valid =
+    prior && Number.isSafeInteger(prior.tokens) && prior.tokens >= 1 && prior.tokens <= 8192
+      ? fileDigest(slot, maxSnapshot).then(
+          (hash) => hash === prior.slot,
+          () => false,
+        )
+      : Promise.resolve(false);
   return {
     mapPath,
     seed: !prior,
@@ -110,8 +114,9 @@ export async function prepareQwenFiles(dir: string, model: string) {
           await timings.measure("restore", () => restore("prefix.bin", prior.tokens));
           return "restored";
         } catch (error) {
-          // Never admit a request to a partially restored recurrent state.
-          if (!signal.aborted) await fs.unlink(metadata).catch(() => undefined);
+          // Never admit a partially restored state. Drop just the snapshot so
+          // the next process can still preload the verified weight map.
+          if (!signal.aborted) await fs.unlink(slot).catch(() => fs.unlink(metadata).catch(() => undefined));
           throw error;
         }
       }

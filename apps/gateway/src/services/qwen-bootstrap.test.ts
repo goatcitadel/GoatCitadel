@@ -58,6 +58,9 @@ it("keeps both cache identities separate and leaves standard auto-fit arguments 
   expect(cpu.dir).toBe(path.join(root, "cpu-output"));
   expect(gpu.flags.slice(0, 8)).toEqual(["-fit", "off", "-ngl", "all", "-tb", "8", "-ot", "per_layer_token_embd=CPU"]);
   expect(cpu.flags[7]).toBe("per_layer_token_embd=CPU,^output[.]weight$=CPU");
+  const live = qwenPreloadPlan([...args, "--checkpoint-min-step", "2048"], root, "gpu");
+  expect(live.flags.at(-1)).toBe("2048");
+  expect(live.cacheFlags).toEqual([...gpu.flags, "--checkpoint-min-step", "8192"]);
   for (const plan of [gpu, cpu]) expect(plan.flags.slice(8)).toEqual(args.slice(8));
   expect(args.slice(0, 8)).toEqual(original);
   expect(() => qwenPreloadPlan([...args, "-ot", "other=CPU"], root, "cpu")).toThrow("Unsupported");
@@ -126,14 +129,27 @@ it("requires a new page profile if model identity or map changes", async () => {
   await fs.writeFile(path.join(dir, "weights.map"), "damaged");
   expect((await prepareQwenFiles(dir, "model")).seed).toBe(true);
 });
-it("rejects a partial restore and invalidates its metadata", async () => {
+it("rejects a partial restore and rebuilds just the snapshot in the next process", async () => {
   const { dir, stage, post, signal } = await seed();
   post.mockResolvedValueOnce({ n_saved: 0, n_restored: 420, tokens_evaluated: 0 });
   await expect((await prepareQwenFiles(dir, "model")).run(post, "prefix", "hi", signal, stage)).rejects.toThrow(
     "Incomplete",
   );
   expect(post).toHaveBeenCalledTimes(1);
-  expect((await prepareQwenFiles(dir, "model")).seed).toBe(true);
+  const next = await prepareQwenFiles(dir, "model");
+  expect(next.seed).toBe(false);
+  expect(await next.run(post, "prefix", "hi", signal, stage)).toBe("saved");
+  expect(post.mock.calls[1]?.[0]).toBe("/completion");
+});
+it("keeps the verified weight map when the snapshot token count is invalid", async () => {
+  const { dir, stage, post, signal } = await seed();
+  const metadata = path.join(dir, "cache.json");
+  const info = JSON.parse(await fs.readFile(metadata, "utf8"));
+  await fs.writeFile(metadata, JSON.stringify({ ...info, tokens: -1 }));
+  const next = await prepareQwenFiles(dir, "model");
+  expect(next.seed).toBe(false);
+  expect(await next.run(post, "prefix", "hi", signal, stage)).toBe("saved");
+  expect(post.mock.calls[0]?.[0]).toBe("/completion");
 });
 it("blocks requests before readiness and never forwards slot control or external origins", async () => {
   const seen: string[] = [];

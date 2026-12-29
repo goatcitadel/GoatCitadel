@@ -1,5 +1,5 @@
 import { readLlamaTimings } from "./local-chat-prompt.js";
-import { automaticLocalRecall } from "./local-chat-recall.js";
+import { automaticLocalRecall, requestsChatOnlyContext } from "./local-chat-recall.js";
 import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runtime.js";
 import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.js";
 import {
@@ -5151,7 +5151,6 @@ export class ChatTurnAgentRunner {
                   mode: input.memoryMode === "off" ? "off" : "qmd",
                   ...(input.memoryMode === "auto" &&
                   loop === 0 &&
-                  input.toolAutonomy === "manual" &&
                   !input.parentTurnId &&
                   !input.sourceTurnId &&
                   !input.parentDelegationStepId &&
@@ -5160,7 +5159,8 @@ export class ChatTurnAgentRunner {
                   !input.routedContextRequested &&
                   !input.serverOnlyPosture &&
                   !input.featureAdmission?.references.selectedSkills &&
-                  (input.providerId === "llamacpp" || input.providerId === "ollama")
+                  (input.providerId === "llamacpp" || input.providerId === "ollama") &&
+                  (input.toolAutonomy === "manual" || requestsChatOnlyContext(conversationMessages))
                     ? automaticLocalRecall
                     : {}),
                   turnId: input.turnId,

@@ -425,6 +425,7 @@ export interface PreparedAgentChatTurn {
   routeWardActions?: readonly string[];
   promptPreparation?: {
     durationMs: number;
+    stages?: Record<string, number>;
     promptSha256: string;
     estimatedTokens: number;
     systemBlockHashes: string[];
@@ -659,6 +660,13 @@ export async function prepareAgentChatTurn(
   },
 ): Promise<PreparedAgentChatTurn> {
   const preparationStartedAt = performance.now();
+  const stages: Record<string, number> = {};
+  let stageStart = preparationStartedAt;
+  const finishStage = (stage: string) => {
+    const now = performance.now();
+    stages[stage] = Math.round(now - stageStart);
+    stageStart = now;
+  };
   // Before the message exists: whether a fact may save itself is settled by when it was said.
   const mayAutoSave = (await options?.factsMayAutoSave?.()) === true;
   const turnId = options?.turnId ?? randomUUID();
@@ -838,6 +846,7 @@ export async function prepareAgentChatTurn(
     await prepCanonicalWrite(host, options?.turnAdmission, () => host.maybeAutoTitleChatSession(sessionId, content));
   }
 
+  finishStage("admission");
   const route = host.routeFromSession(session);
   const ingestUserMessage = options?.ingestUserMessage ?? !existingUserMessage;
   let userEventId = existingUserMessage?.messageId ?? "";
@@ -1103,6 +1112,7 @@ export async function prepareAgentChatTurn(
     effectiveProviderRoute?.effectiveModel ??
     input.model ??
     prefs.model;
+  finishStage("message_route");
   const [durableEnabled, persistedAutonomy, project, threshold] = await Promise.all([
     isDurableChatExecution(),
     systemHeartbeatPosture ? host.storage.sessionAutonomyPrefs.get(sessionId) : host.getSessionAutonomyPrefs(sessionId),
@@ -1190,6 +1200,7 @@ export async function prepareAgentChatTurn(
   // date) — the single biggest cause of thin cowork responses. With the base
   // system prompt enabled (default on; kill switch coworkRuntimeQualityV1Disabled)
   // we apply a real layered prompt, and the personality overlay, to every mode.
+  finishStage("preferences");
   const baseSystemPromptEnabled = !(await isFeatureEnabled("coworkRuntimeQualityV1Disabled"));
   const personalityOverlay = quickWebTurn
     ? undefined
@@ -1324,6 +1335,7 @@ export async function prepareAgentChatTurn(
       }),
     );
   }
+  finishStage("capabilities");
   const [rawResolvedGuidance, threadKnowledgeContext, sideChatSystemInstruction, sessionState] = await Promise.all([
     resolvedGuidancePromise,
     threadKnowledgeContextPromise,
@@ -1378,6 +1390,7 @@ export async function prepareAgentChatTurn(
   });
   conversationMessages.push(userMessage);
   const agenticStateCapsule = await buildAgenticStateCapsule(host.storage, sessionId, sessionState);
+  finishStage("context");
   const hasRoutedContextRefs = (input.contextRefs?.length ?? 0) > 0;
   if (hasRoutedContextRefs && boundCapabilityProfile) {
     throw new ConflictError({
@@ -1595,6 +1608,7 @@ export async function prepareAgentChatTurn(
     }
   }
 
+  finishStage("history");
   const prepared: PreparedAgentChatTurn = {
     session,
     route,
@@ -1629,6 +1643,7 @@ export async function prepareAgentChatTurn(
     routeWardActions: routeWardActionsFor(boundCapabilityProfile?.selection ?? effectiveProviderRoute),
     promptPreparation: {
       durationMs: Math.max(0, performance.now() - preparationStartedAt),
+      stages,
       promptSha256: createHash("sha256").update(canonicalJsonString(history)).digest("hex"),
       estimatedTokens: Math.ceil(Buffer.byteLength(canonicalJsonString(history), "utf8") / 4),
       systemBlockHashes: history

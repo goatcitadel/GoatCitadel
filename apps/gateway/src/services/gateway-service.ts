@@ -1994,20 +1994,20 @@ export class GatewayService {
     this.npuSidecar = new NpuSidecarService({
       rootDir: config.rootDir,
       config: config.assistant.npu,
-      onEvent: async (eventType, payload) => {
-        await this.publishRealtime(eventType, "npu", payload);
-      },
+      onEvent: (eventType, payload) => this.publishRealtime(eventType, "npu", payload),
     });
     this.llamaCppRuntime = new LlamaCppRuntimeService({
       rootDir: config.rootDir,
       config: config.assistant.llamaCpp,
       beginInteractiveStartup: () => this.backgroundLearningQueueService.beginLocalStartup(),
-      onEvent: async (eventType, payload) => {
-        await this.publishRealtime(eventType, "llamacpp", payload);
-      },
+      onEvent: (eventType, payload) => this.publishRealtime(eventType, "llamacpp", payload),
     });
     this.memoryEmbeddingRuntime = installManagedEmbeddingRuntime(this);
-    this.memoryEmbeddings = installMemoryEmbeddingReindex(this, () => this.configGenerationService.runtimeReadsReady());
+    this.memoryEmbeddings = installMemoryEmbeddingReindex(
+      this,
+      () => this.configGenerationService.runtimeReadsReady(),
+      () => this.backgroundLearningQueueService.hasForegroundWork(),
+    );
     this.llamaCppSetupSelection = new LlamaCppSetupSelectionService({
       listModels: () => this.llamaCppRuntime.listModels(),
       detectInstall: () => this.llamaCppRuntime.detectLocalInstall(),
@@ -3272,6 +3272,7 @@ export class GatewayService {
       },
     };
     const chatPostCommitRuntime = createChatPostCommitRuntime({
+      registerBackgroundTask: (task) => this.registerBackgroundTask(task),
       storage: this.storage,
       createChatCompletion: async (request, attribution) => await this.createChatCompletion(request, attribution),
       resolveModelDefaults: async () => await this.getBackgroundJobModelDefaults(),
@@ -3284,7 +3285,7 @@ export class GatewayService {
           turnId,
           this.chatTurnExecutionRegistry.hasAnyActiveChatTurnExecution() && this.llamaCppRuntime.getStatus().healthy,
         ),
-      resolveBackgroundLearningReadiness: (input) => this.backgroundLearningReadiness.resolve(input),
+      resolveBackgroundLearningReadiness: (input, options) => this.backgroundLearningReadiness.resolve(input, options),
       enqueueLearningReview: (input) => this.backgroundLearningQueueService.enqueueLearningReview(input),
       saveStatedFacts: (input) => this.learnedFacts.saveFromTurn(input),
       evaluateGovernedMemoryMaintenance: (input) =>
@@ -3323,9 +3324,7 @@ export class GatewayService {
         tryParseJson: (raw, fallback) => this.tryParseJson(raw, fallback),
         requireFeatureEnabled: async (flag) =>
           await this.requireFeatureEnabled(flag as keyof RuntimeSettings["features"]),
-        publishRealtime: async (channel, topic, payload) => {
-          await this.publishRealtime(channel, topic, payload);
-        },
+        publishRealtime,
       },
       // HX-402 P1: canonical approval-authority collaborators for the
       // approval-first memory mutation surface and its recovered effect.

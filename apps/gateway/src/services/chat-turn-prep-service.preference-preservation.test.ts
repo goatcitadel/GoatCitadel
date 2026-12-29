@@ -137,6 +137,14 @@ describe("Chat send preparation preserves operator preferences", () => {
       { branchKind: "append", existingUserMessage: userMessage, ingestUserMessage: false, turnId: "turn-parts" },
     );
     expect(prepared.effectiveToolAutonomy).toBe(extra ? "safe_auto" : "manual");
+    expect(prepared.promptPreparation?.stages).toEqual({
+      admission: expect.any(Number),
+      message_route: expect.any(Number),
+      preferences: expect.any(Number),
+      capabilities: expect.any(Number),
+      context: expect.any(Number),
+      history: expect.any(Number),
+    });
   });
 
   it.each([

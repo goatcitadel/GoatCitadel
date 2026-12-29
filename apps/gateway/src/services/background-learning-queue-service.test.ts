@@ -89,6 +89,21 @@ function fixture() {
     service: () => new BackgroundLearningQueueService(deps),
   };
 }
+it("yields embedding repair during startup, chat reservation and active turn execution", () => {
+  const f = fixture();
+  const service = f.service();
+  const finish = service.beginLocalStartup();
+  expect(service.hasForegroundWork()).toBe(true);
+  finish(true);
+  expect(service.hasForegroundWork()).toBe(true);
+  f.clock(Date.now() + 20_000);
+  expect(service.hasForegroundWork()).toBe(false);
+  f.foreground(true);
+  expect(service.hasForegroundWork()).toBe(true);
+  f.foreground(false);
+  expect(service.hasForegroundWork()).toBe(false);
+});
+
 it("holds reviews through overlapping starts and renewed Chat grace, then resumes", async () => {
   const f = fixture();
   const service = f.service();

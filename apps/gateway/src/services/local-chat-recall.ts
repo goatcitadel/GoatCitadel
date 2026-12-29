@@ -12,6 +12,37 @@ export function hasAutomaticLocalRecall(input: object | undefined): boolean {
   return Boolean(input && automatic in input && input[automatic] === true);
 }
 
+// Only the user's own text can narrow implicit retrieval. Keep a bounded
+// window so an old exercise cannot change unrelated conversations indefinitely.
+export function requestsChatOnlyContext(messages: ChatCompletionRequest["messages"]): boolean {
+  let turns = 0;
+  for (let i = messages.length - 1; i >= 0 && turns < 6; i--) {
+    const message = messages[i]!;
+    if (message.role !== "user") continue;
+    turns++;
+    const text = readMessageText(message).slice(0, 2000);
+    if (
+      /\b(?:not for this chat only|saved memor(?:y|ies)|other chats?|previous conversations?|use (?:my |your )?memory|new topic)\b/i.test(
+        text,
+      )
+    )
+      return false;
+    if (
+      /\b(?:for (?:this|the current) (?:chat|conversation) only|use only (?:this|the current) (?:chat|conversation))\b/i.test(
+        text,
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+const chatOnly = Symbol("chatOnlyContext");
+export const chatOnlyLocalRecall = { ...automaticLocalRecall, [chatOnly]: true } as const;
+export function hasChatOnlyLocalRecall(input: object): boolean {
+  return chatOnly in input && input[chatOnly] === true;
+}
+
 export function isFirstCompactLocalRequest(request: ChatCompletionRequest): boolean {
   const { messages, memory } = request;
   if (
@@ -51,7 +82,9 @@ export function isSelfContainedFact(prompt: string): boolean {
   )
     return false;
   return (
-    /^what is the (?:capital(?: city)?|atomic number|chemical symbol) of [a-z-]+(?: [a-z-]+){0,3}$/i.test(question) ||
+    /^what is the (?:capital(?: city)? of|(?:atomic number|chemical symbol) (?:of|for)) [a-z-]+(?: [a-z-]+){0,3}$/i.test(
+      question,
+    ) ||
     /^which planet is (?:known as the red planet|(?:closest to|farthest from) the sun)$/i.test(question) ||
     /^how many (?:sides|vertices|angles) does a[n]? (?:triangle|square|rectangle|pentagon|hexagon|octagon) have$/i.test(
       question,

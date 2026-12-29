@@ -26,6 +26,7 @@ import type { LlamaCppConfig } from "../config.js";
 import { readBoundedResponseJson, readBoundedResponseText } from "./bounded-response-reader.js";
 import { warmQwenCache } from "./qwen-cache-warmup.js";
 import { prepareQwenHost } from "./qwen-native.js";
+import { describeQwenPreflightError } from "./qwen-preflight.js";
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_LLAMACPP_ALIAS = "gemma-4-local";
@@ -710,8 +711,9 @@ export class LlamaCppRuntimeService {
       allowPreload && warm && prepare && canRetry && !process.env.LLAMA_API_KEY
         ? await prepare(commandResolution.command, args, signal, (detail) =>
             this.emit("llamacpp_preload_unavailable", detail),
-          ).catch(() => {
-            this.emit("llamacpp_preload_unavailable", { reason: "preflight" });
+          ).catch((error) => {
+            throwIfAborted(signal);
+            this.emit("llamacpp_preload_unavailable", describeQwenPreflightError(error));
             return undefined;
           })
         : undefined;
@@ -2683,8 +2685,9 @@ const QWEN_SHARED_CACHE_ARGS = [
   "4096",
   "--ctx-checkpoints",
   "4",
+  // Keep recurrent checkpoints within typical tool-enabled prompts.
   "--checkpoint-min-step",
-  "8192",
+  "2048",
   "-n",
   "16384",
   "--perf",
