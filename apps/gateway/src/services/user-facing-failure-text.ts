@@ -1,4 +1,9 @@
-import { isObsidianTool, redactSecretText } from "@goatcitadel/contracts";
+import {
+  isObsidianTool,
+  redactSecretText,
+  SECRET_ENV_KEY_PATTERN,
+  SECRET_REDACTION_MARKER,
+} from "@goatcitadel/contracts";
 
 /**
  * Plain-language wording for failures an operator reads in Chat and the Inbox.
@@ -68,9 +73,32 @@ export function describeToolForOperator(toolName: string): string {
   return TOOL_DISPLAY_NAMES[toolName] ?? toolName;
 }
 
+const MIN_CREDENTIAL_LENGTH = 4;
+/** What a variable such as GOATCITADEL_AUTH_MODE holds. Hiding these words would only garble the error. */
+const SETTING_WORD = /^(?:true|false|none|null|auto|token|basic|bearer|oauth|enabled|disabled)$/iu;
+
+/**
+ * Hides what variables named as credentials hold, including the short and spaced values that the shared rule skips.
+ * Any run of spaces or line breaks matches any other, since an error can be shown on one line.
+ */
+function redactCredentialValues(text: string): string {
+  const values = Object.entries(process.env)
+    .filter(([name]) => SECRET_ENV_KEY_PATTERN.test(name))
+    .map(([, value]) => value?.trim() ?? "")
+    .filter((value) => value.length >= MIN_CREDENTIAL_LENGTH && !SETTING_WORD.test(value))
+    .sort((left, right) => right.length - left.length);
+  return values.reduce((redacted, value) => {
+    const pattern = value
+      .split(/\s+/u)
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+      .join("\\s+");
+    return redacted.replace(new RegExp(pattern, "gu"), SECRET_REDACTION_MARKER);
+  }, text);
+}
+
 /** Home paths go first: the environment holds them too, and `~` reads better than the name of a variable. */
 function redactForChat(text: string): string {
-  return redactSecretText(redactLocalHomePaths(text), { env: process.env }).value;
+  return redactSecretText(redactCredentialValues(redactLocalHomePaths(text)), { env: process.env }).value;
 }
 
 /** The error in one line, safe to show in Chat: no secret, and no profile name in a path. */

@@ -92,6 +92,28 @@ describe("buildPlainApprovedToolFailureText", () => {
     }
   });
 
+  it.each([
+    ["a short password", "hunter2"],
+    ["a passphrase with repeated spaces", "correct  horse battery"],
+    ["a value of several lines", "first line\nsecond line"],
+    ["a value with signs", "a+b(c$"],
+  ])("never shows %s from a variable named as a credential", (_name, value) => {
+    vi.stubEnv("VENDOR_PASSWORD", value);
+    try {
+      for (const toolName of ["shell.exec", "obsidian.append"]) {
+        for (const shown of [value, value.replace(/\s+/gu, " ")]) {
+          const text = buildPlainApprovedToolFailureText(toolName, {
+            message: `execution error: login failed for ${shown}, try again`,
+            kind: "failed",
+          });
+          expect(text).toContain("login failed for [REDACTED], try again");
+        }
+      }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("gives the note tools' own words for why nothing was added, and no other reason", () => {
     const say = (message: string) => buildPlainApprovedToolFailureText("obsidian.append", { message, kind: "failed" });
     expect(say("execution error: “Garden.md” can't be opened right now. Try again in a moment.")).toBe(

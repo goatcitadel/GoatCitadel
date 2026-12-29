@@ -66,12 +66,14 @@ function readRequestBeforeDocument(paragraphs: readonly string[], opening: strin
 function findRequestStart(lines: readonly string[], pointer: number): number {
   let start = findParagraphStart(lines, pointer);
   const asksAboutDocument = ASKS_ABOUT_DOCUMENT.test(lines.slice(start, pointer + 1).join(" "));
+  // What stands before a question about the document belongs to the document.
+  if (asksAboutDocument) return start;
   for (;;) {
     const end = findTextLineBefore(lines, start);
     if (end < 0) return start;
     let previous: number | undefined;
     if (isListItem(lines[end]!)) {
-      previous = asksAboutDocument ? undefined : findTaskListStart(lines, end);
+      previous = findTaskListStart(lines, end);
     } else if (isProse(lines[end]!) && end < start - 1) {
       const paragraph = findParagraphStart(lines, end);
       previous = OPENS_WITH_TASK.test(lines[paragraph]!.trim()) ? paragraph : undefined;

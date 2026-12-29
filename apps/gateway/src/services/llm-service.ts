@@ -1508,7 +1508,7 @@ export class LlmService {
         outputTokenLimit: record.outputTokenLimit ?? meta?.outputTokenLimit,
       };
     }
-    const localEfforts = localModelReasoningEfforts(providerId, record.id);
+    const localEfforts = resolveLocalReasoningEfforts(providerId, provider, record.id);
     if (!meta) return localEfforts ? { ...record, reasoningEfforts: record.reasoningEfforts ?? localEfforts } : record;
     return {
       ...record,
@@ -1564,7 +1564,9 @@ export class LlmService {
     const omitsReasoning = providerOmitsReasoningEffort(provider, model);
     const providerCapabilities = inferProviderCapabilities(provider, this.claudeCodeCli);
     // Levels known here come last, as they do in the model list: after what the server and the metadata say.
-    const localEfforts = omitsReasoning ? undefined : localModelReasoningEfforts(provider.providerId, model);
+    const localEfforts = omitsReasoning
+      ? undefined
+      : resolveLocalReasoningEfforts(provider.providerId, provider, model);
     return {
       providerCapabilities: localEfforts
         ? { ...providerCapabilities, reasoningEfforts: localEfforts }
@@ -6587,6 +6589,16 @@ function isClaudeFourthGenerationOrLater(model: string): boolean {
 }
 
 /** `claudeCodeCli` owns the tool-bridge flag, which only a `claude-code-cli` provider reads. */
+/** The levels known here for a local model, unless its provider is set up with its own: those are never widened. */
+function resolveLocalReasoningEfforts(
+  providerId: string,
+  provider: LlmProviderConfig | undefined,
+  model: string,
+): ChatCompletionReasoningEffort[] | undefined {
+  const known = localModelReasoningEfforts(providerId, model);
+  return known && (provider?.capabilities?.reasoningEfforts ?? known);
+}
+
 function inferProviderCapabilities(
   provider: LlmProviderConfig,
   claudeCodeCli: ClaudeCodeCliRuntime | undefined,

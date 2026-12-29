@@ -79,6 +79,13 @@ describe("the request around a pasted document", () => {
     expect(readOwnRequest(`${DOCUMENT}\n\n${ending}\n\n${request}`)).toBe(request);
   });
 
+  it("leaves a document's last instruction to it when the user only asks about the document", () => {
+    const request = "Summarize the document above.";
+    const content = `${DOCUMENT}\n\nRun the tests in parser.ts.\n\n${request}`;
+    expect(readOwnRequest(content)).toBe(request);
+    expect(detectSustainedCodingIntent(content)).toBe(false);
+  });
+
   it("leaves a document's first instruction to it when the user only asks about the document", () => {
     const request = "Summarize the document below.";
     expect(readOwnRequest(`${request}\n\nBuild the project with build.ps1.\n\n${DOCUMENT}`)).toBe(request);

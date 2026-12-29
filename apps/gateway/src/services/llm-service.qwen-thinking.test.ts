@@ -13,7 +13,7 @@ vi.mock("./llm-provider-fetch.js", () => ({
 
 const QWEN = "Qwen4-35B-A3B";
 
-function createService(model = QWEN, modelMetadataPath?: string) {
+function createService(model = QWEN, modelMetadataPath?: string, reasoningEfforts?: ChatCompletionReasoningEffort[]) {
   return new LlmService(
     {
       activeProviderId: "llamacpp",
@@ -26,7 +26,7 @@ function createService(model = QWEN, modelMetadataPath?: string) {
           apiStyle: "openai-chat-completions",
           defaultModel: model,
           // As the installed app has it.
-          capabilities: { reasoning: false } as never,
+          capabilities: { reasoning: false, ...(reasoningEfforts ? { reasoningEfforts } : {}) } as never,
         },
       ],
     },
@@ -106,6 +106,20 @@ describe("thinking levels of a local Qwen4 model", () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("lists and sends no level beyond the ones the provider is set up with", async () => {
+    const service = createService(QWEN, undefined, ["none"]);
+    expect(service.getDispatchReasoningEfforts("llamacpp", QWEN)).toEqual(["none"]);
+    expect(await sentPayload("high", QWEN, service)).toMatchObject(QWEN_THINKING_OFF);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new Error("offline");
+      }),
+    );
+    const models = await service.listModels("llamacpp");
+    expect(models.find((model) => model.id === QWEN)?.reasoningEfforts).toEqual(["none"]);
   });
 
   it("does not say the server listed levels that are known here", async () => {
