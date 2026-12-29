@@ -15,7 +15,7 @@ import {
   useSyncExternalStore,
   type ComponentProps,
 } from "react";
-import { registerCockpitSheetBack } from "../app/cockpit-back-guard";
+import { useSheetTrigger } from "./use-sheet-trigger";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { useAccessBoundReview } from "@goatcitadel/mission-control-shared/hooks/use-access-bound-review";
 
@@ -53,14 +53,7 @@ export function Sheet({
 }: SheetProps) {
   const visible = useContext(SheetVisibility);
   const isDesktop = useMediaQuery(RESPONSIVE_QUERIES.abovePhone);
-  const close = useRef(onOpenChange);
-  close.current = onOpenChange;
-  const trigger = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (!open) return;
-    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return registerCockpitSheetBack(() => close.current(false));
-  }, [open]);
+  const { trigger, sdkClose, restoreFocus } = useSheetTrigger(open, onOpenChange, onCloseAutoFocus);
   const side = sideOnDesktop && isDesktop;
   const caller = useSyncExternalStore(
     subscribeGatewayCallerScope,
@@ -78,17 +71,8 @@ export function Sheet({
     mounted = useRef(true);
   const pendingHost = useRef<HTMLElement | null>(null),
     pendingFocus = useRef<PendingFocus | undefined>(undefined);
-  const sdkClose = useRef<HTMLButtonElement>(null),
-    drawerCommitted = useRef(Boolean(readLoadedDrawer())),
+  const drawerCommitted = useRef(Boolean(readLoadedDrawer())),
     pendingHandoff = useRef(false);
-  // The exiting panel can remain mounted for the slide-out. Release its focus as soon as the trap is inactive,
-  // unless the caller owns the handoff or the user has already moved to another control.
-  useEffect(() => {
-    if (open || onCloseAutoFocus || !trigger.current?.isConnected) return;
-    if (sdkClose.current?.closest("[data-vaul-drawer]")?.contains(document.activeElement)) {
-      trigger.current.focus({ preventScroll: true });
-    }
-  }, [open, onCloseAutoFocus]);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const activeReview = useRef<ReloadReview | undefined>(undefined),
     returnFocus = useRef<ReloadReview | undefined>(undefined);
@@ -306,17 +290,7 @@ export function Sheet({
           open={open}
           onOpenChange={onOpenChange}
           onOpenAutoFocus={handoffFocus}
-          onCloseAutoFocus={
-            onCloseAutoFocus ??
-            ((event) => {
-              // A click on another page control while the sheet animates closed keeps its focus there.
-              const active = document.activeElement;
-              const kept =
-                active instanceof HTMLElement && active !== document.body && !active.closest("[data-vaul-drawer]");
-              if (kept || trigger.current?.isConnected) event.preventDefault();
-              if (!kept && trigger.current?.isConnected) trigger.current.focus();
-            })
-          }
+          onCloseAutoFocus={restoreFocus}
           sdkClose={sdkClose}
           closeLabel={closeLabel}
           backNavigation={backNavigation}

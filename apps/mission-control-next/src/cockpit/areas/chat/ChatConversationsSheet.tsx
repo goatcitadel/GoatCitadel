@@ -10,6 +10,7 @@ import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { DrawerWorkspace } from "./DrawerWorkspace";
 import { ProjectNavigation } from "./ProjectNavigation";
 import { Sheet } from "../../ui/Sheet";
+import { DeferredSheetTrigger } from "../../ui/use-sheet-trigger";
 import type { ChatProjectFilterOption } from "./ChatConversationFilters";
 import { NewConversationButton } from "./NewConversationButton";
 import { ConversationListPanel, type ConversationListMessaging } from "./ConversationListPanel";
@@ -40,10 +41,12 @@ export function ChatConversationsSheet({
   // Mount the picker only on first use. Keep it through dismissal so it can restore focus.
   const [scopeOpen, setScopeOpen] = useState<boolean>();
   const trigger = useRef<HTMLButtonElement | null>(null);
+  const opener = useContext(DeferredSheetTrigger)?.controls.trigger;
   const search = useContext(ConversationSearch);
   useLayoutEffect(() => {
-    if (open && document.activeElement instanceof HTMLButtonElement) trigger.current = document.activeElement;
-  }, [open]);
+    const button = document.activeElement instanceof HTMLButtonElement ? document.activeElement : opener?.current;
+    if (open && button instanceof HTMLButtonElement) trigger.current = button;
+  }, [open, opener]);
   const close = () => onOpenChange(false);
   const handoff = (show: () => void) => {
     if (!afterCockpitSheetsClose(show)) {

@@ -2,7 +2,7 @@ import {
   RESPONSIVE_BREAKPOINTS,
   RESPONSIVE_QUERIES,
 } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
-import { Pin, PinOff, X } from "lucide-react";
+import { Maximize2, Pin, PinOff, X } from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -20,6 +20,7 @@ import {
   subscribeGatewayAccessChange,
 } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
+import { InspectorResizeHandle } from "./InspectorResizeHandle";
 import { IconButton } from "../ui/IconButton";
 import { readInspectorWidth, writeInspectorWidth } from "./inspector-width-preference";
 import { NoFocusTooltips } from "../ui/tooltip-focus";
@@ -193,7 +194,9 @@ export function InspectorPanel({ area = "default" }: { area?: string }) {
       (document.activeElement instanceof HTMLElement ? document.activeElement : null);
   opened.current = Boolean(content);
   const shown = Boolean(content);
-  const { runtime: controls, failed } = useDeferredDialogRuntime(shown, controlsLoader);
+  // Docked work only needs resize and expand. Fetch the modal on first use.
+  const showModal = isPhone || modal || expanded;
+  const { runtime: controls, failed } = useDeferredDialogRuntime(shown && showModal, controlsLoader);
   const handoff = useRef(false);
   handoff.current = shown && Boolean(controls);
   useEffect(() => {
@@ -227,7 +230,7 @@ export function InspectorPanel({ area = "default" }: { area?: string }) {
       {content.body}
     </div>
   );
-  if (isPhone || modal || expanded) {
+  if (showModal) {
     const returnFocus = (event: Event) => {
       event.preventDefault();
       if (!content.workPanel?.afterClose() && focusTarget.current?.isConnected) focusTarget.current.focus();
@@ -276,13 +279,7 @@ export function InspectorPanel({ area = "default" }: { area?: string }) {
         floating ? "absolute inset-y-0 right-0 z-30 shadow-overlay" : "relative"
       }`}
     >
-      {controls ? (
-        <controls.InspectorResizeHandle
-          width={width}
-          onChange={setWidth}
-          onCommit={(next) => writeInspectorWidth(area, next)}
-        />
-      ) : null}
+      <InspectorResizeHandle width={width} onChange={setWidth} onCommit={(next) => writeInspectorWidth(area, next)} />
       <NoFocusTooltips>
         <header className="flex h-12 items-center justify-between gap-2 border-b border-line-subtle px-3">
           <h2 title={content.title} className="min-w-0 truncate text-base font-medium text-fg">
@@ -303,16 +300,15 @@ export function InspectorPanel({ area = "default" }: { area?: string }) {
                 onClick={content.workPanel.toggle}
               />
             ) : null}
-            {controls ? <controls.InspectorExpandButton onExpand={() => setExpanded(true)} /> : null}
+            <IconButton
+              label="Expand inspector"
+              icon={<Maximize2 className="size-4" aria-hidden="true" />}
+              onClick={() => setExpanded(true)}
+            />
             <IconButton label="Close inspector" icon={<X className="size-4" aria-hidden="true" />} onClick={close} />
           </div>
         </header>
       </NoFocusTooltips>
-      {failed ? (
-        <p role="status" className="px-3 pt-2 text-sm text-fg-muted">
-          Resize and expand controls could not load. The selected details are still available.
-        </p>
-      ) : null}
       {body}
     </aside>
   );

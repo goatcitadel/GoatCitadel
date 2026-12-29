@@ -2,10 +2,14 @@ import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-su
 import { useContext } from "react";
 import { createPortal } from "react-dom";
 import { ConversationSidebar } from "../../app/conversation-sidebar";
-import { ChatConversationsSheet } from "./ChatConversationsSheet";
+import { deferSheet } from "../../ui/DeferredSheet";
 import type { ConversationListMessaging } from "./ConversationListPanel";
 import { NewConversationButton } from "./NewConversationButton";
 import { ThreadList } from "./ThreadList";
+
+const ChatConversationsSheet = deferSheet(() =>
+  import("./ChatConversationsSheet").then((module) => module.ChatConversationsSheet),
+);
 
 /** The list has one active home, even if the sidebar expands while its sheet is open. */
 export function ChatConversationRail({
@@ -47,6 +51,8 @@ export function ChatConversationRail({
   }
   return (
     <ChatConversationsSheet
+      title="Conversations"
+      navigation
       open={sheetOpen}
       onOpenChange={onSheetOpenChange}
       rail={rail}

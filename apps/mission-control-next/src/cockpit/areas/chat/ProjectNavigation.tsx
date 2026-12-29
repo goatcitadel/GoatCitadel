@@ -1,7 +1,12 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { DeferredControlStatus } from "../../ui/DeferredControlStatus";
+import {
+  createDeferredDialogRuntime,
+  useDeferredDialogRuntime,
+} from "@goatcitadel/mission-control-shared/components/ui/deferred-dialog";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight, Folder, MessageSquare, Plus } from "lucide-react";
-import { fetchChatProjects, fetchChatSessions } from "@goatcitadel/mission-control-shared/api/chat";
+import { ChevronDown, ChevronRight, Folder, Plus } from "lucide-react";
+import { fetchChatProjects } from "@goatcitadel/mission-control-shared/api/chat";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import type { MissionThreadedSessionRailData } from "@goatcitadel/threaded-surface-core";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
@@ -17,6 +22,7 @@ interface NavigationProps {
 }
 
 const PROJECT_LIMIT = 20;
+const projectLoader = createDeferredDialogRuntime(() => import("./ProjectConversations"));
 
 // Follow the same keys as Recent, including entries inside the open project.
 function moveProjectFocus(event: KeyboardEvent<HTMLDivElement>) {
@@ -57,6 +63,7 @@ export function ProjectNavigation({ rail, projectOptions, onOpenProjects, onDone
         .map((project) => ({ value: project.projectId, label: project.name }))
     : (projectOptions ?? []).filter(({ value }) => value && value !== "none" && value !== "all");
   const [expanded, setExpanded] = useState<string | null>(null);
+  const { runtime: conversations, failed } = useDeferredDialogRuntime(expanded !== null, projectLoader);
   const projectsLink = useRef<HTMLButtonElement>(null);
   const loading = !projectOptions && !catalog.data && (rail.loading || catalog.isPending);
   const choose = (action: () => void) => {
@@ -139,16 +146,24 @@ export function ProjectNavigation({ rail, projectOptions, onOpenProjects, onDone
                   >
                     Open project
                   </button>
-                  <ProjectConversations
-                    key={identity}
-                    identity={identity}
-                    workspaceId={workspaceId}
-                    citadelId={citadelId}
-                    projectId={projectId}
-                    selected={rail.selectedSessionId}
-                    onSelect={(id) => choose(() => rail.onSelectSession(id))}
-                    row={row}
-                  />
+                  {conversations ? (
+                    <conversations.ProjectConversations
+                      key={identity}
+                      identity={identity}
+                      workspaceId={workspaceId}
+                      citadelId={citadelId}
+                      projectId={projectId}
+                      selected={rail.selectedSessionId}
+                      onSelect={(id) => choose(() => rail.onSelectSession(id))}
+                      row={row}
+                    />
+                  ) : (
+                    <DeferredControlStatus failed={failed} className="p-2 text-xs text-fg-muted">
+                      {failed
+                        ? "Couldn’t load conversations. Close and reopen this project to try again."
+                        : "Loading conversations…"}
+                    </DeferredControlStatus>
+                  )}
                 </div>
               ) : null}
             </div>
@@ -161,110 +176,5 @@ export function ProjectNavigation({ rail, projectOptions, onOpenProjects, onDone
         ) : null}
       </div>
     </section>
-  );
-}
-
-/** Only the expanded project reads a page. Search, folders and history filters belong to Recent. */
-function ProjectConversations({
-  identity,
-  workspaceId,
-  citadelId,
-  projectId,
-  selected,
-  onSelect,
-  row,
-}: {
-  identity: string;
-  workspaceId: string;
-  citadelId?: string;
-  projectId: string;
-  selected: string | null;
-  onSelect: (sessionId: string) => void;
-  row: string;
-}) {
-  const [pages, setPages] = useState<string[]>([]);
-  const page = useRef<HTMLDivElement>(null);
-  const cursor = pages.at(-1);
-  const query = useQuery({
-    queryKey: ["chat-project-navigation", identity, cursor],
-    queryFn: ({ signal }) =>
-      fetchChatSessions(
-        {
-          workspaceId,
-          citadelId,
-          projectId,
-          cursor,
-          scope: "mission",
-          view: "active",
-          limit: 12,
-        },
-        { signal },
-      ),
-    retry: false,
-  });
-  const sessions = query.data?.items.filter(
-    (item) =>
-      item.workspaceId === workspaceId &&
-      item.projectId === projectId &&
-      item.scope === "mission" &&
-      item.lifecycleStatus === "active" &&
-      item.includeInHistory,
-  );
-  const next = query.data?.nextCursor;
-  // Keep focus inside the list while the pager is replaced. A user who moved elsewhere
-  // during the request must never be pulled back when the response arrives.
-  function changePage(nextPages: string[]) {
-    page.current?.focus({ preventScroll: true });
-    setPages(nextPages);
-  }
-  useLayoutEffect(() => {
-    const element = page.current;
-    if (element && element === document.activeElement && !query.isFetching) {
-      element.querySelector<HTMLButtonElement>("button")?.focus();
-    }
-  }, [cursor, query.isFetching, query.dataUpdatedAt, query.errorUpdatedAt]);
-  return (
-    <div ref={page} role="group" aria-label="Project conversations" tabIndex={-1} aria-busy={query.isFetching}>
-      {query.isPending ? <p className="p-2 text-xs text-fg-muted">Loading conversations…</p> : null}
-      {query.isError ? (
-        <button
-          type="button"
-          className={`${row} text-xs text-accent`}
-          onClick={() => {
-            page.current?.focus({ preventScroll: true });
-            void query.refetch();
-          }}
-        >
-          {query.data ? "Couldn’t refresh conversations. Try again" : "Couldn’t load conversations. Try again"}
-        </button>
-      ) : null}
-      {!query.isError && !sessions?.length && query.data && !next ? (
-        <p className="p-2 text-xs text-fg-muted">{cursor ? "No more conversations." : "No active conversations."}</p>
-      ) : null}
-      {sessions?.map((session) => (
-        <button
-          key={session.sessionId}
-          type="button"
-          title={session.title || "Untitled conversation"}
-          data-current-row=""
-          aria-current={selected === session.sessionId ? "page" : undefined}
-          className={`${row} aria-[current=page]:bg-accent/15 aria-[current=page]:font-medium aria-[current=page]:text-fg`}
-          onClick={() => onSelect(session.sessionId)}
-        >
-          <MessageSquare aria-hidden="true" className="size-4 shrink-0" />
-          <span className="line-clamp-2 min-w-0 wrap-anywhere">{session.title || "Untitled conversation"}</span>
-        </button>
-      ))}
-      {cursor ? (
-        <button type="button" className={`${row} text-xs text-accent`} onClick={() => changePage(pages.slice(0, -1))}>
-          Previous conversations
-        </button>
-      ) : null}
-      {next && next !== cursor ? (
-        <button type="button" className={`${row} text-xs text-accent`} onClick={() => changePage([...pages, next])}>
-          More conversations
-        </button>
-      ) : null}
-    </div>
   );
 }

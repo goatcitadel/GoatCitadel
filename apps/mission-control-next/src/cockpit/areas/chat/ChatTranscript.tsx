@@ -8,22 +8,33 @@ import { selectTurnCapabilitySuggestions } from "./turn-capability-suggestions";
 import { useChannelReading } from "./use-channel-conversation";
 import { ChatTranscriptRest } from "./ChatTranscriptRest";
 import { useTranscriptJump, JumpToLatestButton, WaitingDecisionContext } from "./chat-jump-to-latest";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import type { VirtuosoHandle } from "react-virtuoso";
 import { useDeferredVirtuoso } from "../../ui/DeferredVirtuoso";
 import { Button } from "../../ui/Button";
 import { isBackgroundChatUserInputPrompt, type ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import { useChatStreamingPreviewSnapshot } from "@goatcitadel/mission-control-shared/state/chat-streaming-preview-store";
-import { HistoricalConversationView } from "../../../features/threaded-surface/ThreadHistoricalConversation";
 import { useOptionalStableHandler } from "../../../features/threaded-surface/useStableHandler";
 import { useScrollToBottom } from "@goatcitadel/mission-control-shared/components/chat/useScrollToBottom";
 import { ChatTranscriptNavigation } from "./ChatTranscriptNavigation";
-import { DeferredChatHelpers } from "./DeferredChatLeaves";
+import { DeferredChatHelpers, DeferredChatLeaf } from "./DeferredChatLeaves";
 import { mayContinue } from "./chat-turn-presentation";
 import { liveTurnStep } from "./chat-vocabulary";
 import { useTranscriptCanvas } from "./canvas/DeferredCanvas";
 import "../../../features/threaded-surface/styles/code-highlight.css";
 import "../../styles/chat-display.css";
+
+const HistoricalConversationView = lazy(async () => ({
+  default: (await import("../../../features/threaded-surface/ThreadHistoricalConversation")).HistoricalConversationView,
+}));
 
 const TRANSCRIPT_COMPONENTS = { EmptyPlaceholder: ChatTranscriptEmpty };
 
@@ -255,7 +266,9 @@ export function ChatTranscript({
         className="min-h-0 flex-1 overflow-y-auto p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
       >
         <h2 className="sr-only">Historical messages</h2>
-        <HistoricalConversationView props={props} />
+        <DeferredChatLeaf label="Historical messages" identity={props.selectedSessionId ?? ""}>
+          <HistoricalConversationView props={props} />
+        </DeferredChatLeaf>
       </div>
     );
   if (props.loading && !props.thread)

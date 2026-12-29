@@ -1,19 +1,32 @@
 // @vitest-environment happy-dom
-import { renderToStaticMarkup } from "react-dom/server";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { CurrentWorkPanel } from "./CurrentWorkPanel";
 import type { CurrentWork } from "./chat-current-work";
 
-function panel(current: CurrentWork | null) {
+async function panel(current: CurrentWork | null) {
   const host = document.createElement("div");
   const actions = { inspect: vi.fn(), review: vi.fn(), artifact: vi.fn() };
-  host.innerHTML = renderToStaticMarkup(<CurrentWorkPanel current={current} actions={actions} />);
-  return host;
+  const root = createRoot(host);
+  try {
+    await act(async () => {
+      root.render(<CurrentWorkPanel current={current} actions={actions} />);
+    });
+    // Details load first. A turn with citations then requests the source viewer.
+    await vi.waitFor(async () => {
+      await act(async () => vi.dynamicImportSettled());
+      expect(host.querySelector('[aria-busy="true"]')).toBeNull();
+    });
+    return host.cloneNode(true) as HTMLElement;
+  } finally {
+    await act(async () => root.unmount());
+  }
 }
 
-it("keeps full filenames and safe source links under the current objective without repeating announcements", () => {
+it("keeps full filenames and safe source links under the current objective without repeating announcements", async () => {
   const title = "notes".repeat(50) + ".md";
-  const host = panel({
+  const host = await panel({
     title: "Review evidence",
     steps: [],
     tools: [],
@@ -41,6 +54,6 @@ it("keeps full filenames and safe source links under the current objective witho
   expect(host.textContent).toContain("No tool or run activity was recorded");
 });
 
-it("does not promise future work when the selected turn is unavailable", () => {
-  expect(panel(null).textContent).toContain("No work details are available");
+it("does not promise future work when the selected turn is unavailable", async () => {
+  expect((await panel(null)).textContent).toContain("No work details are available");
 });

@@ -1,19 +1,14 @@
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
-import {
-  createDeferredDialogRuntime,
-  useDeferredDialogRuntime,
-} from "@goatcitadel/mission-control-shared/components/ui/deferred-dialog";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { lazy, useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { useDeferredOverlay } from "../../ui/deferred-overlay-owner";
-import { ArrowUp, Command, ListPlus, Mic, MicOff, SlidersHorizontal, Square } from "lucide-react";
+import { ArrowUp, ListPlus, Mic, MicOff, SlidersHorizontal, Square } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { IconButton } from "../../ui/IconButton";
-import { Sheet } from "../../ui/Sheet";
+import { deferSheet } from "../../ui/DeferredSheet";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { warmControlWave } from "../../ui/use-control-wave";
-import { ChatOptionRow } from "./ChatOptionRow";
 import { ChatComposerNotices } from "./ChatComposerNotices";
 import { attachmentUploadErrorText } from "./chat-upload-error-copy";
 import { DeferredChatLeaf } from "./DeferredChatLeaves";
@@ -24,7 +19,9 @@ import type { ComposerProps } from "./ChatTextComposer.types";
 const ChatQueueBar = lazy(async () => ({
   default: (await import("@goatcitadel/mission-control-shared/components/chat/ChatQueueBar")).ChatQueueBar,
 }));
-const phoneOptionsRuntime = createDeferredDialogRuntime(() => import("./ChatComposerPhoneOptions"));
+const ChatComposerPhoneSheet = deferSheet(() =>
+  import("./ChatComposerPhoneSheet").then((m) => m.ChatComposerPhoneSheet),
+);
 
 export function useComposerSources(scopeKey: string, panelId: string, attachmentCount: number | undefined) {
   const [attachIntent, setAttachIntent] = useState<{ owner: object; token: number }>();
@@ -102,10 +99,6 @@ export function ChatComposerTools({
   const restoreDraftFocus = () => props.composerRef.current?.focus({ preventScroll: true });
   // A channel conversation sends through its own route and never offers model, media, or source controls here.
   const channelConversation = Boolean(props.channelReply || props.channelCheck);
-  const { runtime: phoneOptions, failed: phoneOptionsFailed } = useDeferredDialogRuntime(
-    phone && optionsOpen && !channelConversation,
-    phoneOptionsRuntime,
-  );
   const { Strip, view } = sources;
   const reloadCancel = useRef<HTMLButtonElement>(null);
   const sourcesPanel = props.externalSourceControls ? (
@@ -189,66 +182,24 @@ export function ChatComposerTools({
       />
     </DeferredChatLeaf>
   ) : null;
-  if (!phone)
-    return (
-      <>
-        {channelConversation ? null : sourcesPanel}
-        {queue}
-        <ChatComposerNotices
-          props={controlsProps}
-          onRestoreFocus={restoreDraftFocus}
-          onChooseModel={channelConversation ? undefined : onChooseModel}
-        />
-        <ChatUploadStatus upload={props.attachmentUpload} />
-      </>
-    );
-  const commands = (
-    <ChatOptionRow
-      icon={<Command aria-hidden="true" className="size-4 shrink-0" />}
-      label="Commands and context"
-      hint="/ @ $"
-      disabled={!props.composerPalette?.enabled}
-      onClick={() => {
-        onOptionsOpenChange(false);
-        props.composerPalette?.onOpen();
-      }}
-    />
-  );
   return (
     <>
+      {!phone && !channelConversation ? sourcesPanel : null}
       {queue}
       <ChatComposerNotices
         props={controlsProps}
         onRestoreFocus={restoreDraftFocus}
-        onChooseModel={channelConversation ? undefined : () => onOptionsOpenChange(true)}
+        onChooseModel={channelConversation ? undefined : phone ? () => onOptionsOpenChange(true) : onChooseModel}
       />
       <ChatUploadStatus upload={props.attachmentUpload} />
-      <Sheet open={optionsOpen} onOpenChange={onOptionsOpenChange} title="Message options">
-        {channelConversation ? null : phoneOptions ? (
-          <>
-            <phoneOptions.ChatComposerPhoneOptions
-              props={controlsProps}
-              reasoningEfforts={reasoningEfforts}
-              sources={sources}
-              sourcesPanel={sourcesPanel}
-              commands={commands}
-              onClose={() => onOptionsOpenChange(false)}
-            />
-            <div className="mt-2 border-t border-line-subtle pt-2">
-              <phoneOptions.ChatMediaControls props={props} />
-            </div>
-          </>
-        ) : phoneOptionsFailed ? (
-          <p role="alert" className="text-sm text-status-failed">
-            Message options could not load. Close the sheet and try again, or reload the app.
-          </p>
-        ) : (
-          <p aria-busy="true" className="text-sm text-fg-muted">
-            Loading message options…
-          </p>
-        )}
-        {channelConversation || !phoneOptions ? commands : null}
-      </Sheet>
+      {phone ? (
+        <ChatComposerPhoneSheet
+          open={optionsOpen}
+          onOpenChange={onOptionsOpenChange}
+          title="Message options"
+          {...{ props, controlsProps, channelConversation, reasoningEfforts, sources, sourcesPanel }}
+        />
+      ) : null}
     </>
   );
 }

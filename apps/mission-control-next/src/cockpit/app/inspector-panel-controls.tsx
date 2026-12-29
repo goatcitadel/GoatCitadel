@@ -1,21 +1,8 @@
-import { Maximize2, Minimize2 } from "lucide-react";
+import { Minimize2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
-import { Sheet } from "../ui/Sheet";
-import { InspectorResizeHandle } from "./InspectorResizeHandle";
-
-export function InspectorExpandButton({ onExpand }: { onExpand: () => void }) {
-  return (
-    <IconButton
-      label="Expand inspector"
-      icon={<Maximize2 className="size-4" aria-hidden="true" />}
-      onClick={onExpand}
-    />
-  );
-}
-
-export { InspectorResizeHandle };
+import { DeferredSheet } from "../ui/DeferredSheet";
 
 export function InspectorModal({
   title,
@@ -39,7 +26,7 @@ export function InspectorModal({
   };
   if (phone) {
     return (
-      <Sheet
+      <DeferredSheet
         open
         onOpenChange={onOpenChange}
         title={title}
@@ -49,7 +36,7 @@ export function InspectorModal({
         onCloseAutoFocus={returnFocus}
       >
         {children}
-      </Sheet>
+      </DeferredSheet>
     );
   }
   return (

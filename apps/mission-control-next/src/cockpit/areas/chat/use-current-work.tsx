@@ -8,7 +8,8 @@ import { RESPONSIVE_BREAKPOINTS } from "@goatcitadel/mission-control-shared/hook
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { afterCockpitSheetsClose } from "../../app/cockpit-back-guard";
 import { useInspector } from "../../app/inspector";
-import { DeferredChatInspector } from "./DeferredChatLeaves";
+import { CurrentWorkPanel } from "./CurrentWorkPanel";
+import { DeferredChatLeaf } from "./DeferredChatLeaves";
 import { currentWork, type WorkActions, type WorkTarget } from "./chat-current-work";
 
 export function useCurrentWork(
@@ -90,14 +91,12 @@ export function useCurrentWork(
         },
       },
       body: (
-        <DeferredChatInspector
-          key={identity}
-          input={input}
-          work={{ current: work, actions: { inspect, artifact: preview, review } }}
-        />
+        <DeferredChatLeaf key={identity} identity={identity} label="Current work">
+          <CurrentWorkPanel current={work} actions={{ inspect, artifact: preview, review }} />
+        </DeferredChatLeaf>
       ),
     };
-  }, [input, identity, key, work, pinned, inspect, artifact, docked, close]);
+  }, [identity, key, work, pinned, inspect, artifact, docked, close]);
   const show = () => {
     if (key) revealed.current.add(key);
     open({ ...panel, focusOnOpen: true });
@@ -107,7 +106,8 @@ export function useCurrentWork(
       if (hidden || (!docked && content.workPanel?.docked) || (!work && !pinned)) closeIfOpen("chat-work");
       else {
         if (key) revealed.current.add(key);
-        updateIfOpen("chat-work", panel);
+        // Both manual and automatic opens already carry this body. Only publish a new snapshot.
+        if (content.body !== panel.body) updateIfOpen("chat-work", panel);
       }
     } else if (!content && docked && work?.reveal && key && !revealed.current.has(key)) {
       // Only the first reveal of a supervised turn. Quiet refreshes, waits and retries never take focus.

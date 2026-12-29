@@ -57,6 +57,8 @@ const button = (label: string) =>
   );
 const click = (label: string) => act(async () => button(label)!.click());
 async function flushQueries() {
+  // The first expansion loads the list module before the query can start.
+  await act(async () => vi.dynamicImportSettled());
   await act(async () => {
     await vi.waitFor(() => expect(client.isFetching()).toBe(0));
     // TanStack batches subscriber notifications on the next task.

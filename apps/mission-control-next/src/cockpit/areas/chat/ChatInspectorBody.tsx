@@ -1,4 +1,3 @@
-import { CurrentWorkPanel } from "./CurrentWorkPanel";
 import { ChatContextUsagePanel } from "./ChatContextUsage";
 import { ChatConversationSettings } from "./ChatConversationSettings";
 import { ChatAllowances } from "./ChatAllowances";
@@ -36,20 +35,17 @@ export function ChatInspector({
   input,
   targetTurnId,
   initialTab = "run",
-  work,
   onOpenArtifact,
 }: {
   input: MissionThreadedRenderSurfaceInput;
   targetTurnId?: string | null;
   initialTab?: ChatInspectorTab;
-  work?: Parameters<typeof CurrentWorkPanel>[0];
   onOpenArtifact?: (turnId: string, artifactId: string) => void;
 }) {
   const [tab, setTab] = useState<ChatInspectorTab>(initialTab);
   useEffect(() => setTab(initialTab), [initialTab]);
   const active = input.activeSessionSurfaceProps;
   const dock = input.contextDockProps;
-  if (work) return <CurrentWorkPanel {...work} />;
   if (!active) return <p className="text-sm text-fg-muted">Choose a conversation to inspect.</p>;
   const visibleTurns =
     active.thread?.turns.filter(

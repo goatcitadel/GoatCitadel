@@ -395,13 +395,15 @@ describe("handling a finding", () => {
     saveReview({ ...base, findings: [reviewFinding({ ...asked, savedSinceFixRequest })] });
     await open();
     await page.sees("A refund can be sent twice");
+    page.button("Close finding").focus();
     await page.press("Close finding");
 
     await page.sees("Closed by you. No review confirmed the fix.");
     expect(reviewApi.changeProjectReviewFinding).toHaveBeenLastCalledWith(PROJECT, "review-1", "finding-1", {
       kind: "close",
     });
-    expect(page.has("button", "Undo")).toBe(true);
+    // The deferred focus handoff outlives the page if the test ends as soon as the text changes.
+    await vi.waitFor(() => expect(document.activeElement).toBe(page.button("Undo")));
   });
 
   it("closes it on the evidence of a later review, which it links", async () => {
@@ -419,6 +421,7 @@ describe("handling a finding", () => {
     await open();
     await page.sees("Open the later review");
     expect(page.link("Open the later review").getAttribute("href")).toContain("/reviews/review-2");
+    page.button("Close finding").focus();
     await page.press("Close finding");
 
     await page.sees("Closed.");
@@ -428,6 +431,7 @@ describe("handling a finding", () => {
       followUpReviewRunId: "review-2",
     });
     expect(part("Check the fix").textContent).toContain("Undo");
+    await vi.waitFor(() => expect(document.activeElement).toBe(page.link("Open the later review")));
   });
 
   it("says what went wrong when a change is refused, and shows how the finding stands", async () => {

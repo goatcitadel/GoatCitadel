@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-surface-core";
 import { UiPreferencesProvider, useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { expect, it, vi } from "vitest";
+import { InspectorContext, type InspectorApi } from "../../app/inspector-context";
 import { ChatAreaView } from "./ChatArea";
 import { InspectorProvider, InspectorPanel, useInspector } from "../../app/inspector";
 
@@ -81,12 +82,29 @@ it("reveals supervised work once without taking the draft, and collapses instead
   document.body.append(draft, container);
   draft.focus();
   const root = createRoot(container);
+  const updates = vi.fn();
+  function ObservedChat({ input }: { input: MissionThreadedRenderSurfaceInput }) {
+    const api = useInspector();
+    const { updateIfOpen } = api;
+    const update = useCallback<InspectorApi["updateIfOpen"]>(
+      (source, content) => {
+        updates(source);
+        updateIfOpen(source, content);
+      },
+      [updateIfOpen],
+    );
+    return (
+      <InspectorContext.Provider value={{ ...api, updateIfOpen: update }}>
+        <ChatAreaView input={input} />
+      </InspectorContext.Provider>
+    );
+  }
   const render = (turnId: string) =>
     root.render(
       <QueryClientProvider client={client}>
         <UiPreferencesProvider>
           <InspectorProvider>
-            <ChatAreaView
+            <ObservedChat
               input={input("a", {
                 workspaceId: "default",
                 thread: {
@@ -112,6 +130,9 @@ it("reveals supervised work once without taking the draft, and collapses instead
   try {
     await act(async () => render("one"));
     expect(panel()).not.toBeNull();
+    expect(updates).not.toHaveBeenCalled();
+    await act(async () => render("one"));
+    expect(updates).toHaveBeenCalledExactlyOnceWith("chat-work");
     expect(document.activeElement).toBe(draft);
     await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close inspector"]')!.click());
     await act(async () => render("one"));

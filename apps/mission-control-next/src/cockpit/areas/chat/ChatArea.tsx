@@ -75,7 +75,7 @@ export function ChatArea(props: ChatAreaProps) {
         getChatApprovalModeIntent={getChatApprovalModeIntent}
         surface="chat"
         {...CHAT_SHELL_FRAME}
-        secondaryEvidenceEnabled={inspectorSource === "chat" || inspectorSource === "chat-work"}
+        secondaryEvidenceEnabled={inspectorSource === "chat"}
         restorePinnedGoal={false}
         routeSearch={search}
         onNavigateSurface={conversationNavigation.request}

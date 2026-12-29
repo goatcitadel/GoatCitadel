@@ -17,7 +17,6 @@ import {
 import type { ModelOptionsRequest } from "./ChatModelOptionsButton";
 import { ChatComposerMenus } from "./ChatComposerPlusMenu";
 import { ComposerSuggestionsHint, composerDescribedBy } from "./ChatComposerSuggestionsHint";
-import { ChatComposerPalette } from "./ChatComposerPalette";
 import { useComposerSuggestions } from "./use-composer-suggestions";
 import { channelReplyBlock, channelReplyPlaceholder } from "./channel-composer";
 import { composerSubmitLabel } from "./composer-submit-label";
@@ -29,7 +28,7 @@ import { NativeChromeShareDraftGate, NativeStartupDraftGate } from "./NativeStar
 import { useProjectSwitchReview } from "../../../features/threaded-surface/useProjectSwitchReview";
 import { useChatSelectionReview } from "./use-chat-owner-navigation";
 import { DeferredSessionControlBanner } from "./DeferredChatLeaves";
-import { DeferredCapturedWorkflowReview } from "./DeferredComposerNotices";
+import { DeferredCapturedWorkflowReview, DeferredComposerPalette } from "./DeferredComposerNotices";
 import { useAutoGrowTextarea } from "../../../features/threaded-surface/useAutoGrowTextarea";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
 import { ChatLegacyInputNotice } from "./ChatLegacyInputNotice";
@@ -252,7 +251,7 @@ export function ChatTextComposer({
         <ChatLongInputNotice draft={props.draft} />
         <ChatRunVariables panel={props.runVariablePanel} />
         {!slashDismissed ? (
-          <ChatComposerPalette props={props} onSelect={selectPaletteItem} onDismiss={dismissPalette} />
+          <DeferredComposerPalette props={props} onSelect={selectPaletteItem} onDismiss={dismissPalette} />
         ) : null}
         {projectReview.notice ? (
           <p role="status" className="mb-2 text-sm text-fg-secondary">

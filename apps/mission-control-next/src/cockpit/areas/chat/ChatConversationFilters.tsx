@@ -1,10 +1,15 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Check, FolderOpen, ListFilter, Search, X } from "lucide-react";
+import { DeferredControlStatus } from "../../ui/DeferredControlStatus";
+import {
+  createDeferredDialogRuntime,
+  useDeferredDialogRuntime,
+} from "@goatcitadel/mission-control-shared/components/ui/deferred-dialog";
+import { useLayoutEffect, useRef, useState } from "react";
+import { ListFilter, Search, X } from "lucide-react";
 import type { MissionThreadedSessionRailData } from "@goatcitadel/threaded-surface-core";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/Popover";
 
 export type ChatProjectFilterOption = { value: string; label: string };
-type FilterRail = Pick<
+export type FilterRail = Pick<
   MissionThreadedSessionRailData,
   | "availableFolders"
   | "selectedFolderId"
@@ -16,58 +21,10 @@ type FilterRail = Pick<
   | "search"
   | "onSearchChange"
 >;
-type FilterChoice = { value: string; label: string; count?: number };
 
-const HISTORY_VIEWS = [
-  { value: "active", label: "Recent" },
-  { value: "archived", label: "Archived" },
-] as const;
+const filterLoader = createDeferredDialogRuntime(() => import("./ConversationFilterChoices"));
 
-/** One group of either-or choices; the chosen one has a check mark, not only a colour. */
-function FilterGroup({
-  title,
-  choices,
-  chosen,
-  onChoose,
-  note,
-}: {
-  title: string;
-  choices: readonly FilterChoice[];
-  chosen: string;
-  onChoose: (value: string) => void;
-  note?: ReactNode;
-}) {
-  return (
-    <div role="group" aria-label={title} className="border-b border-line-subtle pb-2">
-      <p aria-hidden="true" className="px-2 py-1 text-xs text-fg-muted">
-        {title}
-      </p>
-      {note}
-      <div className="max-h-48 overflow-y-auto">
-        {choices.map((choice) => (
-          <button
-            key={choice.value}
-            type="button"
-            aria-pressed={choice.value === chosen}
-            onClick={() => onChoose(choice.value)}
-            className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-fg hover:bg-sunken max-sm:min-h-11"
-          >
-            <Check
-              aria-hidden="true"
-              className={`size-4 shrink-0 text-accent ${choice.value === chosen ? "" : "invisible"}`}
-            />
-            <span className="min-w-0 flex-1 truncate">{choice.label}</span>
-            {choice.count === undefined ? null : (
-              <span className="text-xs tabular-nums text-fg-muted">{choice.count}</span>
-            )}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function projectChoices(options: readonly ChatProjectFilterOption[], projectId: string): FilterChoice[] {
+function projectChoices(options: readonly ChatProjectFilterOption[], projectId: string): ChatProjectFilterOption[] {
   const projects = options.filter((option) => option.value !== "all" && option.value !== "none");
   const missing = !["all", "none"].includes(projectId) && !projects.some((option) => option.value === projectId);
   return [
@@ -95,7 +52,9 @@ export function ChatConversationFilters({
   onOpenProjects?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { runtime: filters, failed } = useDeferredDialogRuntime(open, filterLoader);
   const trigger = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
   const [searching, setSearching] = useState(false);
   const searchField = useRef<HTMLInputElement>(null);
   const searchButton = useRef<HTMLButtonElement>(null);
@@ -110,7 +69,7 @@ export function ChatConversationFilters({
   };
   const projectId = rail.selectedProjectId ?? "all";
   const folderId = rail.selectedFolderId ?? "all";
-  const projects = projectChoices(projectOptions, projectId);
+  const projects = open || projectId !== "all" ? projectChoices(projectOptions, projectId) : [];
   const folder = rail.availableFolders.find((item) => item.folderId === folderId);
   const missingFolder = !["all", "none"].includes(folderId) && !folder;
   const active = [
@@ -197,58 +156,37 @@ export function ChatConversationFilters({
             <ListFilter aria-hidden="true" className="size-4" />
           </PopoverTrigger>
           <PopoverContent
+            ref={panel}
+            onEscapeKeyDown={(event) => {
+              if (!event.defaultPrevented && panel.current?.contains(document.activeElement)) {
+                trigger.current?.focus({ preventScroll: true });
+              }
+            }}
             align="end"
             aria-label="Filter conversations"
             className="cockpit-popover-scroll w-64 space-y-2"
           >
-            <FilterGroup
-              title="Show"
-              choices={HISTORY_VIEWS}
-              chosen={rail.historyView}
-              onChoose={(value) => rail.onHistoryViewChange(value === "archived" ? "archived" : "active")}
-            />
-            <FilterGroup
-              title="Project"
-              choices={projects}
-              chosen={projectId}
-              onChoose={(value) => rail.onSelectProjectId(value)}
-            />
-            {rail.availableFolders.length || folderId !== "all" ? (
-              <FilterGroup
-                title="Folder"
-                choices={[
-                  { value: "all", label: "All folders" },
-                  { value: "none", label: "No folder" },
-                  ...rail.availableFolders.map((item) => ({
-                    value: item.folderId,
-                    label: item.name,
-                    count: item.count,
-                  })),
-                ]}
-                chosen={folderId}
-                onChoose={(value) => rail.onSelectFolderId(value)}
-                note={
-                  missingFolder ? (
-                    <p className="px-2 pb-1 text-xs text-fg-muted">
-                      The selected folder has no conversations in these results. Choose All folders to clear it.
-                    </p>
-                  ) : null
+            {filters ? (
+              <filters.ConversationFilterChoices
+                rail={rail}
+                projects={projects}
+                projectId={projectId}
+                folderId={folderId}
+                missingFolder={missingFolder}
+                onOpenProjects={
+                  onOpenProjects
+                    ? () => {
+                        setOpen(false);
+                        onOpenProjects();
+                      }
+                    : undefined
                 }
               />
-            ) : null}
-            {onOpenProjects ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setOpen(false);
-                  onOpenProjects();
-                }}
-                className="flex min-h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm font-medium text-accent hover:bg-sunken max-sm:min-h-11"
-              >
-                <FolderOpen aria-hidden="true" className="size-4 shrink-0" />
-                Open Projects
-              </button>
-            ) : null}
+            ) : (
+              <DeferredControlStatus failed={failed} className="p-2 text-xs text-fg-muted">
+                {failed ? "Couldn’t load filters. Close and reopen the panel to try again." : "Loading filters…"}
+              </DeferredControlStatus>
+            )}
           </PopoverContent>
         </Popover>
       </div>
