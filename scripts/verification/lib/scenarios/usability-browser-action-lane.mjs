@@ -21,7 +21,7 @@ import {
   mergeBrowserEvidenceArtifacts as mergeArtifactSets,
   retainFailedBrowserVideo,
 } from "./usability-browser-evidence.mjs";
-import { BROWSER_ACTION_BUNDLES } from "./usability-browser-action-registry.mjs";
+import { BROWSER_ACTION_BUNDLES, CHAT_STOP_PARTIAL_REPLY } from "./usability-browser-action-registry.mjs";
 import { assertManagedRuntimeSaved } from "./cockpit-managed-runtime-proof.mjs";
 import { clickTurnAction, countTurnAction } from "./cockpit-turn-actions.mjs";
 import { conversationNavigation, conversationRowName, openConversationList } from "./cockpit-conversation-list.mjs";
@@ -2605,7 +2605,8 @@ async function apiProbe(probe, state) {
         throw new Error("deterministic provider does not support dispatch-plan replacement");
       }
       state.stub.replaceDispatchPlan([
-        { type: "stream_stall" },
+        // The stream may hold its trailing text until completion. Keep the marker in the released prefix.
+        { type: "stream_stall", emittedText: `${CHAT_STOP_PARTIAL_REPLY}. The provider is waiting for cancellation.` },
         { type: "success", replyText: "Verification stub reply." },
       ]);
       return { status: 200, outcome: "next provider stream armed to stall until the visible Stop turn action" };

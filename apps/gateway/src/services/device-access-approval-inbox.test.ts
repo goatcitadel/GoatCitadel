@@ -14,6 +14,7 @@ import {
 } from "./migrated-storage.test-support.js";
 import {
   createDeviceAccessRequest,
+  getAuthDeviceRequestById,
   getDeviceAccessRequestStatus,
   resolveDeviceAccessApproval,
   type SettingsAuthRuntimeDependencies,
@@ -138,10 +139,13 @@ describe("device access approvals in the Inbox", () => {
     try {
       const request = await gateway.requestAccess();
       const stored = await gateway.approvals.getApproval(request.approvalId);
+      const persistedRequest = await getAuthDeviceRequestById(gateway.deps, request.requestId);
+
       expect(stored.expiresAt).toBe(request.expiresAt);
-      expect(Date.parse(stored.expiresAt!) - Date.parse(stored.createdAt)).toBeLessThanOrEqual(
-        DEVICE_ACCESS_REQUEST_TTL_MS,
-      );
+      expect(persistedRequest).toMatchObject({
+        createdAt: new Date(Date.parse(request.expiresAt) - DEVICE_ACCESS_REQUEST_TTL_MS).toISOString(),
+        expiresAt: request.expiresAt,
+      });
     } finally {
       gateway.db.close();
     }
