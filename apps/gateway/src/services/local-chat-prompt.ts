@@ -1,0 +1,59 @@
+// Qwen writes the thinking mode before the first system message. Warm-up and
+// Thinking Off must render the same header for the recurrent cache to match.
+export const QWEN_THINKING_OFF = {
+  reasoning_effort: "none",
+  chat_template_kwargs: { enable_thinking: false },
+} as const;
+
+/** Only self-contained questions. Compound or ambiguous requests keep normal tools. */
+export function isPlainLocalQuestion(content: string): boolean {
+  if (content.length > 320 || /[\n\r@$]/.test(content)) return false;
+  const request = content.trim().toLowerCase();
+  // An explicit text-only request is also safe to handle without offering tools.
+  if (/^(?:without (?:using )?(?:any )?tools|no tools)[,.:]\s+\S/.test(request)) return true;
+  const text = request
+    .replace(/^(?:local )?[\w.-]+ (?:test|benchmark|check)[.:]\s+/, "")
+    .replace(/^(?:without (?:using )?(?:any )?tools|no tools)[,.:]\s+/, "")
+    .replace(
+      /[.!?]\s+(?:reply|respond|answer) (?:only )?with (?:just )?(?:the (?:sum|answer|result|number)|[\w-]{1,24} followed by the (?:sum|answer|result))[.!]?$/,
+      "",
+    )
+    .replace(/[.!?]+$/, "")
+    .trim();
+  if (/^(?:hi|hey|hello|good (?:morning|evening|afternoon)|thanks|thank you|how are you)$/.test(text)) return true;
+  if (/^(?:reply|respond|answer) (?:only )?with (?:just )?[\w-]{1,40}$/.test(text)) return true;
+  if (
+    /^(?:tell me (?:a|an) (?:short )?(?:joke|story)|write (?:a|an) (?:short )?(?:poem|haiku|limerick)(?: about [a-z ]{1,64})?)$/.test(
+      text,
+    )
+  )
+    return true;
+  const math = text.replace(/^(?:please )?(?:what is|what's|calculate|compute|solve) /, "");
+  return (
+    /^(?:add|multiply|sum|subtract|divide|the sum of) -?\d+(?:\.\d+)? (?:and|by|from) -?\d+(?:\.\d+)?$/.test(math) ||
+    /^-?\d+(?:\.\d+)?\s*(?:[+\-*/×÷]|plus|minus|times|divided by)\s*-?\d+(?:\.\d+)?$/.test(math)
+  );
+}
+
+/** Retain only bounded numeric llama.cpp counters. */
+export function readLlamaTimings(frame: unknown) {
+  if (!frame || typeof frame !== "object" || !("timings" in frame)) return;
+  const raw = frame.timings;
+  if (!raw || typeof raw !== "object") return;
+  const values = raw as Record<string, unknown>;
+  const read = (key: string, count = false) => {
+    const n = values[key];
+    return typeof n === "number" && n >= 0 && n < 1e9 && (!count || Number.isSafeInteger(n)) ? n : undefined;
+  };
+  const promptMs = read("prompt_ms");
+  const generationMs = read("predicted_ms");
+  const cachedTokens = read("cache_n", true);
+  if (promptMs === undefined && generationMs === undefined && cachedTokens === undefined) return;
+  return {
+    promptMs,
+    promptTokens: read("prompt_n", true),
+    generationMs,
+    tokensPerSecond: read("predicted_per_second"),
+    cachedTokens,
+  };
+}

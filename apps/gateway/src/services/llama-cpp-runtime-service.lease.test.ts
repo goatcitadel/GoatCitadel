@@ -10,12 +10,168 @@ import { LlamaCppRuntimeService, type LlamaCppRuntimeServiceHooks } from "./llam
 const tempDirs: string[] = [];
 
 afterEach(async () => {
+  vi.unstubAllGlobals();
   vi.clearAllTimers();
   vi.useRealTimers();
   await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
 });
 
 describe("LlamaCppRuntimeService leases", () => {
+  async function createQwenHarness(ready = () => true) {
+    let launched = false;
+    const harness = await createHarness({
+      beforeOwnedStart: async () => {
+        launched = true;
+      },
+      probeHealth: async () => ({ healthy: launched && ready(), activeModelId: "Qwen4-35B-A3B" }),
+      terminateOwnedProcess: async () => {
+        launched = false;
+      },
+    });
+    const modelPath = path.join(harness.rootDir, "Qwen4-35B-A3B-test.gguf");
+    await fs.writeFile(modelPath, "model");
+    Object.assign(harness.config.launch, { profile: "qwen4-shared-cache", modelPath, alias: "Qwen4-35B-A3B" });
+    return harness;
+  }
+
+  it.each([
+    ["127.0.0.1", 50],
+    ["remote.invalid", 500],
+  ] as const)("polls Qwen at the expected interval on %s and keeps loading until healthy", async (host, interval) => {
+    useLeaseFakeTimers();
+    const ready = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    const { service, config } = await createQwenHarness(ready);
+    config.server.baseUrl = `http://${host}:8080/v1`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 503 })),
+    );
+    const starting = service.start("api");
+    await waitForCondition(() => ready.mock.calls.length === 1 && vi.getTimerCount() > 0);
+    expect(service.getStatus()).toMatchObject({ processState: "starting", healthy: false });
+    await vi.advanceTimersByTimeAsync(interval - 1);
+    expect(ready).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(starting).resolves.toMatchObject({ healthy: true, cacheWarmup: "unavailable" });
+    expect(ready).toHaveBeenCalledTimes(2);
+    await service.close();
+  });
+
+  it("reports fresh persistent demand immediately when Qwen is started again after Stop", async () => {
+    const { service } = await createQwenHarness();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 503 })),
+    );
+    await service.start("api");
+    await service.stop("api");
+    expect(service.getStatus()).toMatchObject({ desiredState: "stopped", processState: "stopped" });
+    await expect(service.start("api")).resolves.toMatchObject({
+      desiredState: "running",
+      processState: "running",
+      healthy: true,
+    });
+    expect(service.getStatus().leaseDiagnostics).toMatchObject({
+      state: "persistent",
+      persistentDemand: { api: true },
+    });
+    await service.close();
+  });
+
+  it("warms a fresh Qwen process once and shares startup with incoming Chat", async () => {
+    const { service } = await createQwenHarness();
+    const warm = deferred<Response>();
+    const post = vi.fn((url: URL, init: RequestInit) => {
+      if (url.pathname === "/apply-template") {
+        const [system, binding] = JSON.parse(String(init.body)).messages;
+        const instructions = system.content.map((block: { text: string }) => block.text).join("\n");
+        return Promise.resolve(
+          Response.json({ prompt: "system " + instructions + "\n" + binding.content + " user Hi" }),
+        );
+      }
+      return warm.promise;
+    });
+    vi.stubGlobal("fetch", post);
+    const first = service.start("api");
+    await waitForCondition(() => post.mock.calls.length === 2);
+    const lease = service.acquireLease({ purpose: "chat_completion" });
+    const [url, init] = post.mock.calls[0]!;
+    expect(url.href).toBe("http://127.0.0.1:8080/apply-template");
+    expect(init.redirect).toBe("error");
+    const body = JSON.parse(String(init.body));
+    expect(body.model).toBe("Qwen4-35B-A3B");
+    expect(body.reasoning_effort).toBe("none");
+    expect(body.chat_template_kwargs).toEqual({ enable_thinking: false });
+    expect(body.messages).toEqual([
+      {
+        role: "system",
+        content: [
+          { type: "text", text: expect.stringContaining("Safety and governance") },
+          { type: "text", text: expect.stringContaining("Qwen4-35B-A3B via llamacpp") },
+          { type: "text", text: expect.stringContaining("Workspace context: default.") },
+        ],
+      },
+      { role: "system", content: expect.stringContaining("boundary=generic_or_unclear") },
+      { role: "user", content: "Hi" },
+    ]);
+    const instructions = body.messages[0].content.map((block: { text: string }) => block.text).join("\n");
+    expect(instructions).not.toContain("## Memory");
+    const [endpoint, fill] = post.mock.calls[1]!;
+    expect(endpoint.href).toBe("http://127.0.0.1:8080/completion");
+    expect(JSON.parse(String(fill.body))).toEqual({
+      prompt: "system " + instructions + "\n" + body.messages[1].content,
+      cache_prompt: true,
+      n_predict: 1,
+      stream: false,
+    });
+    warm.resolve(Response.json({ tokens_evaluated: 238 }));
+    expect((await first).cacheWarmup).toBe("completed");
+    await (await lease).release();
+    await service.start("api");
+    expect(post).toHaveBeenCalledTimes(2);
+    await service.stop();
+    expect(service.getStatus().cacheWarmup).toBeUndefined();
+    await service.close();
+  });
+
+  it("keeps a healthy model usable if warmup fails", async () => {
+    const { service } = await createQwenHarness();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 503 })),
+    );
+    await expect(service.start("api")).resolves.toMatchObject({ healthy: true, cacheWarmup: "unavailable" });
+    await service.close();
+  });
+
+  it("cancels a pending warmup on manual stop", async () => {
+    const { service } = await createQwenHarness();
+    const post = vi.fn(
+      (_url: URL, init: RequestInit) =>
+        new Promise<Response>((_, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("cancelled")));
+        }),
+    );
+    vi.stubGlobal("fetch", post);
+    const first = service.start("api");
+    const rejected = expect(first).rejects.toThrow();
+    await waitForCondition(() => post.mock.calls.length === 1);
+    await service.stop();
+    await rejected;
+    expect(service.getStatus()).toMatchObject({ processState: "stopped", healthy: false });
+    await service.close();
+  });
+
+  it("does not warm a non-loopback model endpoint", async () => {
+    const { service, config } = await createQwenHarness();
+    config.server.baseUrl = "http://remote.invalid/v1";
+    const post = vi.fn();
+    vi.stubGlobal("fetch", post);
+    await expect(service.start("api")).resolves.toMatchObject({ cacheWarmup: "unavailable" });
+    expect(post).not.toHaveBeenCalled();
+    await service.close();
+  });
+
   it("shares one startup/readiness promise across concurrent acquirers and releases idempotently", async () => {
     const ready = deferred<{ healthy: boolean; activeModelId?: string }>();
     let probeCount = 0;

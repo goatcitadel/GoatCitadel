@@ -6,7 +6,11 @@ import type { LlamaCppRuntimeStatus } from "@goatcitadel/contracts";
 import type { ConfirmModal } from "@goatcitadel/mission-control-shared/components/ConfirmModal";
 import { LlamaRuntimeLifecycle } from "./LlamaRuntimeLifecycle";
 
-const api = vi.hoisted(() => ({ refreshLlamaCppRuntime: vi.fn(), stopLlamaCppRuntime: vi.fn() }));
+const api = vi.hoisted(() => ({
+  startLlamaCppRuntime: vi.fn(),
+  refreshLlamaCppRuntime: vi.fn(),
+  stopLlamaCppRuntime: vi.fn(),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => api);
 let modal: ComponentProps<typeof ConfirmModal> | undefined;
 vi.mock("@goatcitadel/mission-control-shared/components/ConfirmModal", () => ({
@@ -74,6 +78,59 @@ afterEach(() => {
 });
 
 describe("cockpit llama.cpp lifecycle", () => {
+  function stoppedQwen(): LlamaCppRuntimeStatus {
+    return status(
+      {
+        launchProfile: "qwen4-shared-cache",
+        processState: "stopped",
+        desiredState: "stopped",
+        pid: undefined,
+        healthy: false,
+        leaseDiagnostics: { ...status({}, 0).leaseDiagnostics!, ownership: "none", state: "idle" },
+      },
+      0,
+    );
+  }
+
+  it("starts Qwen only after a fresh check and reports readiness", async () => {
+    api.refreshLlamaCppRuntime.mockResolvedValue(stoppedQwen());
+    api.startLlamaCppRuntime.mockResolvedValue(
+      status({ launchProfile: "qwen4-shared-cache", cacheWarmup: "completed" }),
+    );
+    await render({ status: stoppedQwen() });
+    expect(container.textContent).toContain("65,536 tokens total");
+    expect(api.startLlamaCppRuntime).not.toHaveBeenCalled();
+    await click("Start Qwen");
+    expect(api.startLlamaCppRuntime).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("Chat cache warmed");
+    expect(onChanged).toHaveBeenCalledOnce();
+  });
+
+  it("shows a slower first reply warning if warmup fails", async () => {
+    api.refreshLlamaCppRuntime.mockResolvedValue(stoppedQwen());
+    api.startLlamaCppRuntime.mockResolvedValue(
+      status({ launchProfile: "qwen4-shared-cache", cacheWarmup: "unavailable" }),
+    );
+    await render({ status: stoppedQwen() });
+    await click("Start Qwen");
+    expect(container.textContent).toContain("first reply may take longer");
+  });
+
+  it("refuses to take over an external server or start a disabled profile", async () => {
+    await render({ status: stoppedQwen() });
+    await click("Start Qwen");
+    expect(api.startLlamaCppRuntime).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("runtime changed");
+    await render({ status: stoppedQwen(), managementMode: "external" });
+    expect(button("Start Qwen")).toBeUndefined();
+    await render({ status: { ...stoppedQwen(), enabled: false } });
+    expect(button("Start Qwen")).toBeUndefined();
+    await render({ status: status({ launchProfile: "qwen4-shared-cache" }) });
+    await click("Review stop Qwen");
+    expect(modal?.confirmLabel).toBe("Stop Qwen");
+    expect(container.textContent).toContain("2 active requests");
+  });
+
   it("shows lease lifecycle evidence without running anything", async () => {
     await render();
     const lifecycle = container.querySelector('[aria-label="llama.cpp lease lifecycle"]')!;

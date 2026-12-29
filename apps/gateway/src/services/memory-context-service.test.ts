@@ -19,6 +19,7 @@ import {
 import { startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { MemoryContextService } from "./memory-context-service.js";
+import { automaticLocalRecall } from "./local-chat-recall.js";
 import { applyMemoryEmbeddingsRuntime, setMemoryEmbeddingsReindexSource } from "./memory-embeddings-runtime.js";
 import { BISCUIT_RECALL_PAIR, createRecallQualityFixtureEmbedder } from "./memory-recall-quality.fixture.js";
 import {
@@ -135,6 +136,75 @@ describe("MemoryContextService", () => {
     } finally {
       await api.close();
     }
+  });
+
+  it("skips embedding and corpus lookup only for implicit, self-contained local questions", async () => {
+    const read = vi.fn(async () => []);
+    const config = createConfig(await createWorkspaceRoot());
+    config.assistant.memory.qmd.minPromptChars = 0;
+    const service = new MemoryContextService(
+      createStorage() as never,
+      createLlmService() as never,
+      config as never,
+      vi.fn(),
+      undefined,
+      undefined,
+      undefined,
+      read,
+    );
+    const input = {
+      scope: "chat" as const,
+      sessionId: "session-1",
+      prompt: "Without tools, what is the capital of Peru? Answer in one word.",
+    };
+    const pack = await service.compose({ ...input, ...automaticLocalRecall });
+    expect(pack.quality.reason).toBe("self_contained_local_question");
+    expect(pack.quality.accessReceipt?.mode).toBe("workspace_private");
+    expect(pack.contextText).toBe("");
+    expect(generateEmbedding).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    await service.compose(input);
+    expect(read).toHaveBeenCalledTimes(1);
+    await service.compose({ ...input, ...automaticLocalRecall, intent: "explicit_recall" });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("filters incidental short-word matches before selection without contaminating explicit recall", async () => {
+    const config = createConfig(await createWorkspaceRoot());
+    config.assistant.memory.qmd.minPromptChars = 0;
+    const read = async () => [
+      {
+        type: "memory_learning" as const,
+        learningId: "test-learning",
+        sourceHash: "b".repeat(64),
+        title: "Launch",
+        content: "Launch window is Thursday.",
+        updatedAt: "2025-01-01T00:00:00Z",
+      },
+    ];
+    const service = new MemoryContextService(
+      createStorage() as never,
+      createLlmService() as never,
+      config as never,
+      vi.fn(),
+      undefined,
+      undefined,
+      undefined,
+      read,
+    );
+    const input = {
+      scope: "chat" as const,
+      sessionId: "session-1",
+      prompt: "What is ice made of?",
+      ...automaticLocalRecall,
+    };
+    const filtered = await service.compose(input);
+    expect(filtered.quality.reason).toBe("no_relevant_local_learning");
+    expect(filtered.citations).toHaveLength(0);
+    const forced = await service.compose({ ...input, intent: "explicit_recall" });
+    expect(forced.contextText).toContain("Thursday");
+    const match = await service.compose({ ...input, prompt: "When is the launch window?" });
+    expect(match.contextText).toContain("Thursday");
   });
 
   it.each(["edited", "forgotten"])(

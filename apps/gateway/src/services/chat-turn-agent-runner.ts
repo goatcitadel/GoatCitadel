@@ -1,3 +1,5 @@
+import { readLlamaTimings } from "./local-chat-prompt.js";
+import { automaticLocalRecall } from "./local-chat-recall.js";
 import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runtime.js";
 import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.js";
 import {
@@ -798,6 +800,7 @@ export type ChatToolExposureFlag =
 
 export interface ChatTurnAgentRunnerInput {
   sessionId: string;
+  promptPreparationMs?: number;
   /** Canonical workspace scope, independent of historical capability profiles. */
   workspaceId?: string;
   turnId: string;
@@ -2317,6 +2320,7 @@ export class ChatTurnAgentRunner {
   }
 
   private async *runStreamInternal(input: ChatTurnAgentRunnerInput): AsyncGenerator<ChatStreamChunkDraft> {
+    const runnerStarted = performance.now();
     const storage = this.deps.storage;
     const delegatedResultContract = await resolveAdmittedDelegatedResultContract(storage, input);
     throwIfChatTurnCancelled(input);
@@ -2750,7 +2754,9 @@ export class ChatTurnAgentRunner {
     const toolSchema: ResolvedChatTurnToolSchema = workflowSkillCapture
       ? { tools: [], modelToCanonical: new Map(), canonicalToModel: new Map(), policyDecisions: [] }
       : filteredToolSchema;
-    const catalogToolNames = this.deps.listToolCatalog().map((tool) => tool.toolName);
+    const catalogToolNames = promptLabShouldInspectFilesForTurn
+      ? this.deps.listToolCatalog().map((tool) => tool.toolName)
+      : [];
     const promptLabConcreteReadToolName = promptLabShouldInspectFilesForTurn
       ? resolvePromptLabConcreteReadToolName(toolSchema.canonicalToModel, catalogToolNames)
       : undefined;
@@ -3127,6 +3133,9 @@ export class ChatTurnAgentRunner {
     let completionLatencyMs = 0;
     let completionLatencyObserved = false;
     let providerCallCount = 0;
+    let localInference: ReturnType<typeof readLlamaTimings>;
+    let providerStarted: number | undefined;
+    let firstTextMs: number | undefined;
     let firstProviderRequestUsage: ChatTurnFirstProviderRequestUsageRecord | undefined;
     const beginProviderRequest = (request: ChatCompletionRequest): boolean => {
       const isFirstRequest = providerCallCount === 0;
@@ -5140,6 +5149,20 @@ export class ChatTurnAgentRunner {
                 memory: {
                   enabled: input.memoryMode !== "off",
                   mode: input.memoryMode === "off" ? "off" : "qmd",
+                  ...(input.memoryMode === "auto" &&
+                  loop === 0 &&
+                  input.toolAutonomy === "manual" &&
+                  !input.parentTurnId &&
+                  !input.sourceTurnId &&
+                  !input.parentDelegationStepId &&
+                  !input.hasPreparedRecallEvidence &&
+                  !input.serverContextUsageAttribution &&
+                  !input.routedContextRequested &&
+                  !input.serverOnlyPosture &&
+                  !input.featureAdmission?.references.selectedSkills &&
+                  (input.providerId === "llamacpp" || input.providerId === "ollama")
+                    ? automaticLocalRecall
+                    : {}),
                   turnId: input.turnId,
                   sessionId: input.sessionId,
                   taskId: input.policyTaskId,
@@ -5194,6 +5217,7 @@ export class ChatTurnAgentRunner {
             ensureChatTurnBudgetRemaining(turnBudgetDeadline, input.webMode, effectiveTurnBudgetMs),
           );
           const completionStartedAt = Date.now();
+          providerStarted ??= performance.now();
           const completionDeadlineAt =
             completionRequest.timeoutMs === undefined ? undefined : completionStartedAt + completionRequest.timeoutMs;
           try {
@@ -5228,6 +5252,9 @@ export class ChatTurnAgentRunner {
                   // request on another transport can duplicate that state even
                   // when no user-visible text was rendered.
                   streamYieldedProviderOutput = true;
+                  if (streamWasFirstProviderRequest && input.providerId === "llamacpp") {
+                    localInference = readLlamaTimings(rawChunk) ?? localInference;
+                  }
                   const streamed = absorbCompletionStreamChunk(aggregate, rawChunk);
                   // Reasoning is a standalone chunk only: it never counts as
                   // visible output and never reaches assistantContent.
@@ -5246,6 +5273,9 @@ export class ChatTurnAgentRunner {
                     }
                   }
                   if (streamed.delta && !streamed.sawToolCall && !readOnlyExplorerScopeRoot && !holdProse) {
+                    if (firstTextMs === undefined && streamed.delta.trim()) {
+                      firstTextMs = Math.round(performance.now() - providerStarted);
+                    }
                     streamYieldedVisibleChunk = true;
                     yield {
                       type: "delta",
@@ -5395,6 +5425,14 @@ export class ChatTurnAgentRunner {
           const completionUsage = parseUsageFromCompletion(completion);
           if (completedFirstProviderRequest) {
             observeFirstProviderRequest(completion, completionUsage);
+            if (
+              (completion.routing?.effectiveProviderId ?? input.providerId) === "llamacpp" &&
+              !completion.routing?.fallbackUsed
+            ) {
+              localInference = readLlamaTimings(completion) ?? localInference;
+            } else {
+              localInference = undefined;
+            }
           }
           accrueCompletionUsage(completionUsage);
           mostInputTokensRead = Math.max(mostInputTokensRead, completionUsage?.inputTokens ?? 0);
@@ -7619,6 +7657,20 @@ export class ChatTurnAgentRunner {
       ...(completionLatencyObserved ? { latencyMs: completionLatencyMs } : {}),
       ...(providerCallCount > 0 ? { providerCallCount } : {}),
       ...(firstProviderRequestUsage ? { firstProviderRequestUsage } : {}),
+      ...(providerCallCount === 1 && localInference
+        ? {
+            localInference: {
+              ...localInference,
+              ...(input.promptPreparationMs !== undefined
+                ? { preparationMs: Math.round(input.promptPreparationMs) }
+                : {}),
+              ...(providerStarted !== undefined
+                ? { beforeProviderMs: Math.round(providerStarted - runnerStarted) }
+                : {}),
+              ...(firstTextMs !== undefined ? { firstTextMs } : {}),
+            },
+          }
+        : {}),
       // P0-B sidecar: honest degraded/recovered marker plus lost file writes.
       ...(degradedOutcome ? { degraded: degradedOutcome } : {}),
       ...(failedFileMutations.length > 0 ? { failedFileMutations } : {}),

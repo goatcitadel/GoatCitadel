@@ -730,6 +730,7 @@ export const AssistantConfigInputSchema = z
           .optional(),
         launch: z
           .object({
+            profile: z.literal("qwen4-shared-cache").optional(),
             modelsRootPath: z.string().optional(),
             modelPath: z.string().optional(),
             alias: z.string().optional(),

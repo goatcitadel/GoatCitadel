@@ -307,40 +307,46 @@ const ADDABLE_BUILTIN_PROVIDERS = [{ providerId: "claude-code-cli", after: ["cla
 export function withAddableBuiltinProviders(
   providers: readonly ProviderModelCatalogOption[],
   catalogLoaded: boolean,
+  includeOllama = false,
 ): GuidedProviderOption[] {
   if (!catalogLoaded) return [...providers];
   const present = new Set(providers.map((provider) => provider.providerId));
-  return ADDABLE_BUILTIN_PROVIDERS.filter(({ providerId }) => !present.has(providerId)).reduce<GuidedProviderOption[]>(
-    (options, { providerId, after }) => {
-      const template = findProviderTemplate(providerId);
-      if (!template?.apiStyle) return options;
-      const addition: GuidedProviderOption = {
-        providerId: template.providerId,
-        label: `${template.label} · not added yet`,
-        baseUrl: template.baseUrl,
-        defaultModel: template.defaultModel,
-        apiStyle: template.apiStyle,
-        authMode: template.authMode,
-        models: [template.defaultModel],
-        sanitizedEndpointIdentity: "",
-        addProfile: {
-          label: template.label,
+  const builtins = includeOllama
+    ? [...ADDABLE_BUILTIN_PROVIDERS, { providerId: "ollama", after: ["llamacpp"] }]
+    : ADDABLE_BUILTIN_PROVIDERS;
+  return builtins
+    .filter(({ providerId }) => !present.has(providerId))
+    .reduce<GuidedProviderOption[]>(
+      (options, { providerId, after }) => {
+        const template = findProviderTemplate(providerId);
+        if (!template?.apiStyle) return options;
+        const addition: GuidedProviderOption = {
+          providerId: template.providerId,
+          label: `${template.label} · not added yet`,
           baseUrl: template.baseUrl,
+          defaultModel: template.defaultModel,
           apiStyle: template.apiStyle,
           authMode: template.authMode,
-          defaultModel: template.defaultModel,
-          // Capabilities stay Gateway-owned: it pins this provider's, and a stated
-          // value it overrides would fail the plan's exact saved-profile check.
-        },
-      };
-      const anchor = after
-        .map((relatedId) => options.findIndex((option) => option.providerId === relatedId))
-        .find((index) => index >= 0);
-      const insertAt = anchor === undefined ? 0 : anchor + 1;
-      return [...options.slice(0, insertAt), addition, ...options.slice(insertAt)];
-    },
-    [...providers],
-  );
+          models: [template.defaultModel],
+          sanitizedEndpointIdentity: "",
+          addProfile: {
+            label: template.label,
+            baseUrl: template.baseUrl,
+            apiStyle: template.apiStyle,
+            authMode: template.authMode,
+            defaultModel: template.defaultModel,
+            // Capabilities stay Gateway-owned: it pins this provider's, and a stated
+            // value it overrides would fail the plan's exact saved-profile check.
+          },
+        };
+        const anchor = after
+          .map((relatedId) => options.findIndex((option) => option.providerId === relatedId))
+          .find((index) => index >= 0);
+        const insertAt = anchor === undefined ? 0 : anchor + 1;
+        return [...options.slice(0, insertAt), addition, ...options.slice(insertAt)];
+      },
+      [...providers],
+    );
 }
 
 export type GuidedProviderGroupId = "ready" | "subscription" | "api_key" | "cloud_account" | "local";

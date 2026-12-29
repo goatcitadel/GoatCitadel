@@ -69,6 +69,7 @@ import type {
   LlmModelRecord,
   LlmModelPreviewRequest,
   LlmModelPreviewResponse,
+  LlamaCppRuntimeStatus,
   ModelUsageAttributionContext,
   LlmProviderConfig,
   LlmProviderAuthReadiness,
@@ -101,6 +102,7 @@ import {
 import { withSentAnthropicEffort } from "./anthropic-reasoning-budget.js";
 import { withoutTemperatureProviderRefuses } from "./llm-preferred-temperature.js";
 import { resolveLlmReasoningProfile, resolveReasoningCapability } from "./llm-reasoning-profile.js";
+import { QWEN_THINKING_OFF } from "./local-chat-prompt.js";
 import { anthropicProviderAdapter } from "./llm-provider-anthropic.js";
 import { bedrockProviderAdapter } from "./llm-provider-bedrock.js";
 import {
@@ -184,6 +186,7 @@ export interface LlmRuntimeUpdateInput {
 
 type ResolvedProvider = LlmProviderResolution & {
   apiKeyFromKeychain?: true;
+  localDispatchKeySource?: LlmProviderSecretStatus["apiKeySource"];
   credentialType?: GoogleCloudCredentialType;
   credentialSource?: GoogleCloudCredentialSource;
 };
@@ -250,6 +253,8 @@ export interface LlmServiceOptions {
    * endpoint before acquiring; arbitrary provider URLs never reach the owner.
    */
   localServiceLeaseAcquirer?: LlmLocalServiceLeaseAcquirer;
+  /** A live, process-local observation from the same owner as the llama.cpp lease. */
+  getManagedLlamaCppStatus?: () => LlamaCppRuntimeStatus | undefined;
   /** Canonical per-network-attempt accounting owner. */
   modelUsageAccounting?: ModelUsageAccountingService;
   /** Overrides for the local Claude Code CLI provider (`claude-code-cli`); tests inject a fake spawn. */
@@ -439,6 +444,7 @@ export class LlmService {
   private readonly modelCatalogCachePath: string | undefined;
   private modelCatalogWriteQueue: Promise<void> = Promise.resolve();
   private readonly localServiceLeaseAcquirer: LlmLocalServiceLeaseAcquirer | undefined;
+  private readonly getManagedLlamaCppStatus: LlmServiceOptions["getManagedLlamaCppStatus"];
   private readonly modelUsageAccounting: ModelUsageAccountingService | undefined;
   private readonly dispatchGuardScope = new LlmDispatchGuardScope();
   private dispatchWardGuard: LlmDispatchWardGuard | undefined;
@@ -457,6 +463,7 @@ export class LlmService {
     this.tlsPathPolicy = options.tlsPathPolicy;
     this.dnsLookup = options.dnsLookup ?? nodeDnsLookup;
     this.localServiceLeaseAcquirer = options.localServiceLeaseAcquirer;
+    this.getManagedLlamaCppStatus = options.getManagedLlamaCppStatus;
     this.modelUsageAccounting = options.modelUsageAccounting;
     this.activeProviderId = "";
     this.activeModel = "";
@@ -517,8 +524,12 @@ export class LlmService {
   }
 
   public listProviders(options: LlmListProvidersOptions = {}): LlmProviderSummary[] {
+    return this.projectProviders(Array.from(this.providers.values()), options);
+  }
+
+  private projectProviders(configured: LlmProviderConfig[], options: LlmListProvidersOptions): LlmProviderSummary[] {
     const includeKeychainDefault = options.includeKeychain ?? false;
-    return Array.from(this.providers.values()).map((provider) => {
+    return configured.map((provider) => {
       const includeKeychain =
         options.includeKeychainForProviderId === provider.providerId ? true : includeKeychainDefault;
       const authMode = resolveProviderAuthMode(provider);
@@ -765,15 +776,84 @@ export class LlmService {
         })),
       };
     }
+    return this.projectRuntime(
+      this.listProviders({
+        includeKeychain: false,
+        includeKeychainForProviderId: options.includeKeychainForActiveProvider ? this.activeProviderId : undefined,
+        useCache: options.useCache,
+        includeKnownKeychainPresence: options.includeKnownKeychainPresence,
+      }),
+    );
+  }
+
+  /** Only for explicit loopback routes without fallback. Dispatch still resolves live credentials. */
+  public getLocalChatRuntime(providerId: string): LlmRuntimeConfig | undefined {
+    if (providerId !== "llamacpp" && providerId !== "ollama") return;
+    const provider = this.providers.get(providerId);
+    if (!provider || !isLocalChatEndpoint(provider)) return;
+    return this.projectRuntime(this.projectProviders([provider], { useCache: true }));
+  }
+
+  /**
+   * Reuse the runtime owner's health probe and completed warm-up only for
+   * preflight. Dispatch still acquires its lease and verifies live credentials
+   * and policy independently.
+   */
+  public hasReadyManagedChatModel(providerId: string, baseUrl: string, model: string): boolean {
+    if (providerId !== "llamacpp" || !this.getManagedLlamaCppStatus) return false;
+    const provider = this.providers.get(providerId);
+    if (
+      !provider ||
+      provider.baseUrl !== baseUrl ||
+      !isLocalChatEndpoint(provider) ||
+      provider.request ||
+      !/^http:\/\/127\.0\.0\.1:\d+\/v1$/.test(baseUrl)
+    ) {
+      return false;
+    }
+    const status = this.getManagedLlamaCppStatus();
+    const lease = status?.leaseDiagnostics;
+    const probe = lease?.evidence.lastProbe;
+    if (
+      !status?.enabled ||
+      !status.healthy ||
+      status.desiredState !== "running" ||
+      status.processState !== "running" ||
+      !status.pid ||
+      status.launchProfile !== "qwen4-shared-cache" ||
+      status.cacheWarmup !== "completed" ||
+      status.activeModelId !== model ||
+      status.baseUrl !== baseUrl ||
+      lease?.ownership !== "owned" ||
+      (lease.state !== "persistent" && lease.state !== "active") ||
+      !probe?.healthy
+    ) {
+      return false;
+    }
+    const ageMs = Date.now() - Date.parse(probe.at);
+    if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= LlmService.MODEL_DISCOVERY_TTL_MS) return false;
+    this.assertProviderHostAllowed(baseUrl);
+    return true;
+  }
+
+  /** Selecting the memory distiller needs routing metadata, never connection status. */
+  public getDistillerRoutingConfig() {
+    return {
+      activeProviderId: this.activeProviderId,
+      activeModel: this.activeModel,
+      providers: Array.from(this.providers.values(), (provider) => ({
+        providerId: provider.providerId,
+        apiStyle: provider.apiStyle,
+        resolvedApiStyle: resolveProviderExecutionApiStyle(provider, provider.defaultModel),
+      })),
+    };
+  }
+
+  private projectRuntime(summaries: LlmProviderSummary[]): LlmRuntimeConfig {
     const activeMeta = this.activeProviderId
       ? lookupModelMetadata(this.modelMetadata, this.activeProviderId, this.activeModel)
       : undefined;
-    const providers = this.listProviders({
-      includeKeychain: false,
-      includeKeychainForProviderId: options.includeKeychainForActiveProvider ? this.activeProviderId : undefined,
-      useCache: options.useCache,
-      includeKnownKeychainPresence: options.includeKnownKeychainPresence,
-    }).map((provider) => {
+    const providers = summaries.map((provider) => {
       const providerModel = provider.providerId === this.activeProviderId ? this.activeModel : provider.defaultModel;
       const providerMeta = lookupModelMetadata(this.modelMetadata, provider.providerId, providerModel);
       return {
@@ -1934,7 +2014,8 @@ export class LlmService {
             ? "oauth"
             : requestAuthSource !== "none"
               ? requestAuthSource
-              : this.getProviderSecretStatus(provider.providerId, { includeKeychain: true }).apiKeySource;
+              : (resolved.localDispatchKeySource ??
+                this.getProviderSecretStatus(provider.providerId, { includeKeychain: true }).apiKeySource);
     return {
       credentialType:
         resolved.credentialType ??
@@ -3289,6 +3370,17 @@ export class LlmService {
         );
       }
       return { provider, apiKey: this.resolveApiKey(provider) ?? this.resolveAwsEnvCredentials() };
+    }
+
+    // Keep the source of the live lookup on this dispatch only. Accounting must
+    // describe the credential selected here, even if the key changes mid-request.
+    if (options.requireAuth && isLocalChatEndpoint(provider)) {
+      const key = this.readKeychainApiKey(provider.providerId);
+      return {
+        provider,
+        apiKey: key || this.resolveConfiguredApiKey(provider),
+        localDispatchKeySource: key ? "keychain" : this.buildQuickSecretStatus(provider).apiKeySource,
+      };
     }
 
     const apiKey = isOpenAICodexProvider(provider)
@@ -5513,6 +5605,15 @@ function isLoopbackResolvedIp(address: string): boolean {
   return normalized === "127.0.0.1" || normalized === "::1" || normalized === "::ffff:127.0.0.1";
 }
 
+function isLocalChatEndpoint(provider: LlmProviderConfig): boolean {
+  return (
+    (provider.providerId === "llamacpp" || provider.providerId === "ollama") &&
+    (resolveProviderAuthMode(provider) ?? "api-key") === "api-key" &&
+    /^https?:\/\//i.test(provider.baseUrl) &&
+    isConfiguredLoopbackHost(provider.baseUrl)
+  );
+}
+
 function isConfiguredLoopbackHost(hostOrUrl: string): boolean {
   let host: string;
   try {
@@ -6643,8 +6744,14 @@ function applyProviderSpecificChatOptions(input: {
 }): void {
   const providerId = input.providerId.trim().toLowerCase();
   if (providerId === "llamacpp") {
+    // Let llama-server reuse the longest matching prefix across successive Chat turns.
+    input.payload.cache_prompt = true;
     if (input.request.reasoning?.effort === "none") {
-      input.payload.reasoning_effort = "none";
+      if (/^Qwen4-35B-A3B(?:[-.]|$)/i.test(input.model)) {
+        Object.assign(input.payload, QWEN_THINKING_OFF);
+      } else {
+        input.payload.reasoning_effort = "none";
+      }
     }
     return;
   }

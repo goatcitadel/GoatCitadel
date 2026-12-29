@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ChatMessageRecord, ChatSendMessageRequest } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { prepareAgentChatTurn, type ChatTurnPrepHost } from "./chat-turn-prep-service.js";
@@ -123,10 +123,33 @@ async function createFixture() {
 }
 
 describe("Chat send preparation preserves operator preferences", () => {
+  it.each([
+    ["Named chat", 0],
+    ["   ", 1],
+    [undefined, 1],
+  ] as const)("only attempts automatic titling when the current title %j is blank", async (title, expected) => {
+    const { storage, host, userMessage } = await createFixture();
+    if (title !== undefined) await storage.chatSessionMeta.patch(SESSION_ID, { title });
+    const autoTitle = vi.spyOn(host, "maybeAutoTitleChatSession");
+    await prepareAgentChatTurn(
+      host,
+      SESSION_ID,
+      { content: userMessage.content },
+      {
+        branchKind: "append",
+        existingUserMessage: userMessage,
+        ingestUserMessage: false,
+        turnId: "turn-title",
+      },
+    );
+    expect(autoTitle).toHaveBeenCalledTimes(expected);
+  });
+
   it.each([false, true])(
     "keeps exact saved base/autonomy values and revision through preparation and replay (explicit route=%s)",
     async (explicitRoute) => {
       const { storage, host, userMessage } = await createFixture();
+      const patchAutonomy = vi.spyOn(host, "patchSessionAutonomyPrefs");
       const before = await storage.chatSessionPrefs.get(SESSION_ID);
       const autonomyBefore = await storage.sessionAutonomyPrefs.get(SESSION_ID);
       if (!before || !autonomyBefore) throw new Error("The fixture preferences must exist.");
@@ -165,6 +188,7 @@ describe("Chat send preparation preserves operator preferences", () => {
         });
         expect(prepared.autonomy).toEqual(autonomyBefore);
       }
+      expect(patchAutonomy).not.toHaveBeenCalled();
     },
   );
 

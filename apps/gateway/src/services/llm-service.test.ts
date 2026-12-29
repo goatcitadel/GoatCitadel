@@ -670,7 +670,52 @@ describe("LlmService", () => {
     expect(payloadBody?.max_tokens).toBeUndefined();
   });
 
+  it("reads local routing metadata without enumerating cloud credentials", () => {
+    const secrets = createNoopSecretStore();
+    const read = vi.spyOn(secrets, "getProviderApiKey");
+    const service = new LlmService(
+      {
+        activeProviderId: "openai-codex",
+        activeModel: "gpt-5",
+        providers: [
+          {
+            providerId: "openai-codex",
+            label: "Codex",
+            baseUrl: "https://chatgpt.com/backend-api/codex",
+            apiStyle: "openai-responses",
+            defaultModel: "gpt-5",
+          },
+          {
+            providerId: "llamacpp",
+            label: "Local",
+            baseUrl: "http://127.0.0.1:8080/v1",
+            apiStyle: "openai-chat-completions",
+            defaultModel: "Qwen",
+          },
+          {
+            providerId: "ollama",
+            label: "Remote",
+            baseUrl: "https://example.com/v1",
+            apiStyle: "openai-chat-completions",
+            defaultModel: "other",
+          },
+        ],
+      },
+      process.env,
+      { secretStore: secrets },
+    );
+    const status = vi.spyOn(service, "getOpenAICodexOAuthStatus");
+    expect(service.getLocalChatRuntime("llamacpp")?.providers.map((p) => p.providerId)).toEqual(["llamacpp"]);
+    expect(service.getLocalChatRuntime("ollama")).toBeUndefined();
+    expect(service.getLocalChatRuntime("openai-codex")).toBeUndefined();
+    expect(service.getDistillerRoutingConfig().activeProviderId).toBe("openai-codex");
+    expect(status).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("forwards Off effort to llama.cpp for JSON and streamed completions", async () => {
+    const localSecrets = createNoopSecretStore();
+    const lookup = vi.spyOn(localSecrets, "getProviderApiKey");
     const service = new LlmService(
       {
         activeProviderId: "llamacpp",
@@ -687,7 +732,7 @@ describe("LlmService", () => {
         ],
       },
       process.env,
-      { secretStore: createNoopSecretStore() },
+      { secretStore: localSecrets },
     );
     const originalFetch = globalThis.fetch;
     const payloads: Record<string, unknown>[] = [];
@@ -724,7 +769,7 @@ describe("LlmService", () => {
       const chunks: Record<string, unknown>[] = [];
       for await (const chunk of service.chatCompletionsStream({
         providerId: "llamacpp",
-        model: "local-model",
+        model: "Qwen4-35B-A3B",
         messages: [{ role: "user", content: "hello" }],
         reasoning: { effort: "none" },
         max_tokens: 64,
@@ -739,6 +784,9 @@ describe("LlmService", () => {
 
     expect(payloads).toHaveLength(2);
     expect(payloads.map((payload) => payload.reasoning_effort)).toEqual(["none", "none"]);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(payloads.map((payload) => payload.cache_prompt)).toEqual([true, true]);
+    expect(payloads.map((payload) => payload.chat_template_kwargs)).toEqual([undefined, { enable_thinking: false }]);
     expect(payloads.map((payload) => payload.max_tokens)).toEqual([64, 64]);
   });
 

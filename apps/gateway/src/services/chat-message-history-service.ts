@@ -66,7 +66,7 @@ export interface ChatCompactionDimension {
 export interface ChatMessageHistoryDependencies {
   readonly storage: Pick<Storage, "chatConversationSummaries">;
   readonly llmService: Pick<LlmService, "getRuntimeConfig"> &
-    Partial<Pick<LlmService, "getModelContextWindow" | "getModelOutputTokenLimit">>;
+    Partial<Pick<LlmService, "getLocalChatRuntime" | "getModelContextWindow" | "getModelOutputTokenLimit">>;
   resolveContinuityLinks?(
     sessionId: string,
     turnIds: string[],
@@ -99,7 +99,10 @@ export interface ChatMessageHistoryDependencies {
 }
 
 function resolveHistoryModel(deps: ChatMessageHistoryDependencies, options?: { providerId?: string; model?: string }) {
-  const runtime = deps.llmService.getRuntimeConfig({ view: "model_defaults" });
+  // Admission and replay both rebuild history. For an explicit loopback
+  // provider, its metadata suffices without probing unrelated cloud logins.
+  const local = options?.providerId ? deps.llmService.getLocalChatRuntime?.(options.providerId) : undefined;
+  const runtime = local ?? deps.llmService.getRuntimeConfig({ view: "model_defaults" });
   const providerId = options?.providerId ?? runtime.activeProviderId;
   const provider = runtime.providers.find((item) => item.providerId === providerId);
   const model = options?.model ?? provider?.defaultModel ?? runtime.activeModel;

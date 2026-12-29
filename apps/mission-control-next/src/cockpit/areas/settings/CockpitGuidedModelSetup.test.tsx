@@ -98,6 +98,43 @@ afterEach(() => {
 });
 
 describe("shared guided model setup", () => {
+  it("uses the saved Ollama endpoint and only confirms a live model through a reviewed default plan", async () => {
+    const provider = {
+      providerId: "ollama",
+      label: "Ollama",
+      baseUrl: "http://127.0.0.1:11999/v1",
+      localCostPosture: "zero_cost_local_runtime",
+      models: ["local:latest"],
+      modelProbeSource: "live",
+      modelProbeState: "ready",
+      modelRefreshStatus: "fresh",
+    };
+    catalog("ready", { ...provider, modelProbeSource: "error_fallback" });
+    await mount({ ollamaPreset: true });
+    expect(button("Confirm model")).toBeUndefined();
+    catalog("ready", provider);
+    await mount({ ollamaPreset: true });
+    expect(container.querySelector("input")?.value).toBe(provider.baseUrl);
+    const select = container.querySelector("select")!;
+    expect([...select.options].map((item) => item.value)).toEqual(["", "local:latest"]);
+    expect(button("Confirm model")?.disabled).toBe(true);
+    await act(async () => {
+      select.value = "local:latest";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(mocks.create).not.toHaveBeenCalled();
+    await act(async () => button("Confirm model")!.click());
+    expect(mocks.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        request: {
+          kind: "installation_default_model",
+          providerId: "ollama",
+          model: "local:latest",
+          thinkingLevel: "off",
+        },
+      }),
+    );
+  });
   it("says on first run that a local runtime did not answer after Check connection", async () => {
     catalog("ready", {
       providerId: "test",

@@ -314,6 +314,27 @@ describe("fresh Chat feature skill admission", () => {
     expect(h.bindFeatureReferences).not.toHaveBeenCalled();
   });
 
+  it.each(["empty", "disabled", "confirmation"])(
+    "skips receipt catalog reads for %s selections and still admits the route",
+    async (selection) => {
+      const h = await harness();
+      const decision = await h.resolveSkills("Use reports");
+      expect(decision.selected).toHaveLength(1);
+      if (selection === "empty") decision.selected.splice(0);
+      if (selection === "disabled") decision.selected[0]!.state = "disabled";
+      if (selection === "confirmation") decision.selected[0]!.requiresConfirmation = true;
+      h.resolveSkills.mockResolvedValueOnce(decision);
+      const callable = vi.spyOn(h.host, "listCallable");
+      const lifecycle = vi.spyOn(h.host, "listLifecycle");
+      const binding = await resolveChatFeatureAdmission(h.host, { ...request(), explicitContextRequested: true });
+      expect(binding?.references.selectedSkills).toBeUndefined();
+      expect(binding?.references.providerRoute?.primary).toEqual({ providerId: "local", model: "fixture" });
+      expect(h.bindFeatureReferences).toHaveBeenCalledTimes(1);
+      expect(callable).not.toHaveBeenCalled();
+      expect(lifecycle).not.toHaveBeenCalled();
+    },
+  );
+
   it("keeps rollout-off and first-use confirmation from injecting instructions", async () => {
     const h = await harness();
     h.state.enabled = false;

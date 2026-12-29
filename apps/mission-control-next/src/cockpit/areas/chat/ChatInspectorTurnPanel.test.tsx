@@ -63,7 +63,38 @@ describe("ChatInspectorTurnPanel timing (#499)", () => {
     expect(row("Duration")).toBeUndefined();
   });
 
+  it("separates provider timing from total time and preserves zero cache hits", () => {
+    act(() =>
+      root.render(
+        <ChatInspectorTurnPanel
+          selectedTurn={turnWith({
+            status: "completed",
+            completion: {
+              localInference: {
+                preparationMs: 1200,
+                firstTextMs: 3450,
+                promptMs: 3100,
+                promptTokens: 423,
+                generationMs: 800,
+                tokensPerSecond: 40,
+                cachedTokens: 0,
+              },
+            },
+          })}
+        />,
+      ),
+    );
+    expect(row("Turn preparation")).toBe("1.20 s");
+    expect(row("Model to first text")).toBe("3.45 s");
+    expect(row("Prompt processing")).toBe("3.10 s · 423 tokens");
+    expect(row("Generation")).toBe("0.80 s · 40.0 tokens/s");
+    expect(row("Cached input")).toBe("0 tokens");
+  });
+
   it("does not report a total for a turn that has not finished", () => {
+    expect(row("Cached input")).toBeUndefined();
+    expect(row("Turn preparation")).toBeUndefined();
+    expect(row("Model to first text")).toBeUndefined();
     act(() => root.render(<ChatInspectorTurnPanel selectedTurn={turnWith({ status: "waiting_for_approval" })} />));
     expect(row("Total time")).toBe("Not finished");
     expect(row("Model time")).toBe("Not recorded");

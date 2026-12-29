@@ -333,6 +333,9 @@ export class BackgroundReviewService {
         { role: "system", content: system },
         { role: "user", content: user },
       ],
+      // Review only the authorized source packet. Automatic recall here can both
+      // inject unrelated facts and start the embedding server during live Chat.
+      memory: { enabled: false, mode: "off" },
       ...REVIEW_OUTPUT,
       signal,
     };

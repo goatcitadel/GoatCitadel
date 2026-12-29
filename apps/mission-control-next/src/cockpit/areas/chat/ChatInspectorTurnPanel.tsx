@@ -43,6 +43,7 @@ export function ChatInspectorTurnPanel({
   const resultIds = useId();
   const resultId = (toolRunId: string) => `${resultIds}${toolRunId}`;
   const usage = selectedTurn?.trace.completion?.usage;
+  const timing = selectedTurn?.trace.completion?.localInference;
   const hasRecordedTokenUsage =
     (usage?.inputTokens ?? 0) > 0 || (usage?.outputTokens ?? 0) > 0 || (usage?.cachedInputTokens ?? 0) > 0;
   // A planned provider route alone is not evidence that the turn used a subscription.
@@ -81,6 +82,27 @@ export function ChatInspectorTurnPanel({
               : formatDuration(selectedTurn.trace.completion.latencyMs)
           }
         />
+        {timing?.preparationMs !== undefined && (
+          <DetailRow label="Turn preparation" value={`${(timing.preparationMs / 1000).toFixed(2)} s`} />
+        )}
+        {timing?.firstTextMs !== undefined && (
+          <DetailRow label="Model to first text" value={`${(timing.firstTextMs / 1000).toFixed(2)} s`} />
+        )}
+        {timing?.promptMs !== undefined && (
+          <DetailRow
+            label="Prompt processing"
+            value={`${(timing.promptMs / 1000).toFixed(2)} s${timing.promptTokens === undefined ? "" : ` · ${timing.promptTokens.toLocaleString()} tokens`}`}
+          />
+        )}
+        {timing?.generationMs !== undefined && (
+          <DetailRow
+            label="Generation"
+            value={`${(timing.generationMs / 1000).toFixed(2)} s${timing.tokensPerSecond === undefined ? "" : ` · ${timing.tokensPerSecond.toFixed(1)} tokens/s`}`}
+          />
+        )}
+        {timing?.cachedTokens !== undefined && (
+          <DetailRow label="Cached input" value={`${timing.cachedTokens.toLocaleString()} tokens`} />
+        )}
         <DetailRow
           label="Cost"
           value={recordedCostLabel(usage?.costUsd, usage?.costSource, subscriptionCostLabel(authMode))}

@@ -27,6 +27,7 @@ import {
 } from "./lib/release-payload-ownership.mjs";
 import { stageSqliteSchemaReference } from "./lib/stage-sqlite-schema-reference.mjs";
 import { removeDirectorySafely } from "./safe-cleanup.mjs";
+import { buildQwenHost } from "./lib/build-qwen-host.mjs";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(scriptDir, "../..");
@@ -163,6 +164,9 @@ async function main() {
   writeUiTargetManifest(appRoot);
   if (includeDesktopHost) {
     copyDesktopExecutable();
+  }
+  if (target === "windows-x64" && process.platform === "win32" && !buildQwenHost(path.join(gatewayDeployDir, "native"))) {
+    console.warn("MSVC unavailable. Managed Qwen will use the standard warm-up.");
   }
   const windowsIdentityPackage = copyWindowsIdentityPackage();
   const configTemplatesDir = path.join(templatesRoot, "config");

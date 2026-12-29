@@ -76,6 +76,39 @@ function createProfile(overrides?: Partial<LlamaCppHardwareProfile>): LlamaCppHa
 }
 
 describe("llama.cpp runtime helpers", () => {
+  it("uses the complete shared-cache preset only for the opted-in managed Qwen model", async () => {
+    const rootDir = await makeTempDir();
+    const config = createConfig({
+      managementMode: "managed",
+      server: { extraArgs: ["--reasoning", "off"] },
+      launch: {
+        profile: "qwen4-shared-cache",
+        modelPath: "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf",
+        alias: "Qwen4-35B-A3B",
+        parallel: 1,
+      },
+    });
+    const args = buildLlamaCppLaunchArgs(rootDir, config);
+    expect(args.join(" ")).toContain("-c 65536 -np 2 --kv-unified --kv-unified-per-slot 65536 --no-cache-idle-slots");
+    expect(args.join(" ")).toContain("--no-warmup --cache-ram 4096");
+    expect(args).not.toContain("--spec-type");
+    expect(args).not.toContain("--spec-draft-n-max");
+    expect(args).not.toContain("draft-mtp");
+    expect(args.filter((arg) => arg === "-np")).toHaveLength(1);
+    expect(args).not.toContain("off");
+    const spawnProcess = vi.fn();
+    const service = new LlamaCppRuntimeService({ rootDir, config, runtimeHooks: { spawnProcess } });
+    expect(service.getStatus().launchProfile).toBe("qwen4-shared-cache");
+    await expect(service.acquireLease({ purpose: "chat" })).rejects.toThrow("Start Qwen");
+    expect(spawnProcess).not.toHaveBeenCalled();
+    await service.close();
+    for (const patch of [{ profile: undefined }, { modelPath: "other.gguf" }, { embeddingMode: true }]) {
+      const generic = buildLlamaCppLaunchArgs(rootDir, { ...config, launch: { ...config.launch, ...patch } });
+      expect(generic).not.toContain("--kv-unified");
+      expect(generic).not.toContain("--no-warmup");
+    }
+  });
+
   it("observes an external server without launching or stopping a saved command", async () => {
     const tempRoot = await makeTempDir();
     const spawnProcess = vi.fn();

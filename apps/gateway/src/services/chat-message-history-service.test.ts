@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { estimateFirstProviderRequestInputTokens } from "./chat-agent-prompt-budget-receipt.js";
 import { buildChatContinuityLedger } from "./chat-continuity-ledger.js";
 import type { ChatMessageRecord, TranscriptEvent } from "@goatcitadel/contracts";
+import { createNoopSecretStore } from "../test/llm-fixtures.js";
+import { LlmService } from "./llm-service.js";
 import {
   buildLlmMessagesFromBranchPath,
   buildLlmMessagesFromTranscript,
@@ -13,6 +15,93 @@ import {
 import { MemoryPrecompactionFlushService } from "./memory-precompaction-flush-service.js";
 
 describe("chat-message-history-service", () => {
+  describe("provider metadata during history preparation", () => {
+    function mixedProviders() {
+      const llmService = new LlmService(
+        {
+          activeProviderId: "openai-codex",
+          activeModel: "gpt-5",
+          providers: [
+            {
+              providerId: "openai-codex",
+              label: "Codex",
+              apiStyle: "openai-responses",
+              baseUrl: "https://chatgpt.com/backend-api/codex",
+              defaultModel: "gpt-5",
+            },
+            {
+              providerId: "llamacpp",
+              label: "Local",
+              apiStyle: "openai-chat-completions",
+              baseUrl: "http://127.0.0.1:8080/v1",
+              defaultModel: "Qwen",
+              capabilities: { vision: true },
+            },
+            {
+              providerId: "ollama",
+              label: "Remote",
+              apiStyle: "openai-chat-completions",
+              baseUrl: "https://example.com/v1",
+              defaultModel: "remote-model",
+            },
+          ],
+        },
+        {},
+        { secretStore: createNoopSecretStore() },
+      );
+      const fullProjection = vi.spyOn(llmService, "getRuntimeConfig");
+      const cloudStatus = vi.spyOn(llmService["openAICodexOAuth"], "getRecentStatus");
+      const metadata = vi.fn((_providerId?: string, _model?: string) => 1.25);
+      const deps = {
+        ...createDeps({
+          transcript: [createTranscriptEvent("user-1", "message.user", { message: { content: "hello" } })],
+          buildUserMessageContent: async (message, vision) => (vision ? "image: " : "") + message.content,
+        }),
+        llmService,
+        getModelTokenMultiplier: metadata,
+      };
+      return { deps, fullProjection, cloudStatus, metadata };
+    }
+
+    it("preserves local vision, token metadata and messages without reading cloud status on either pass", async () => {
+      const { deps, fullProjection, cloudStatus, metadata } = mixedProviders();
+      const options = { providerId: "llamacpp", model: "Qwen4-35B-A3B" };
+      const message = createMessage("user-1", "user", "hello");
+      const build = (host: ChatMessageHistoryDependencies) =>
+        buildLlmMessagesFromBranchPath(host, "session-1", [], message, options);
+      const admitted = await build(deps);
+      expect(await build(deps)).toEqual(admitted);
+      expect(admitted).toEqual([{ role: "user", content: "image: hello" }]);
+      expect(metadata.mock.calls).toEqual([
+        ["llamacpp", options.model],
+        ["llamacpp", options.model],
+      ]);
+      expect(fullProjection).not.toHaveBeenCalled();
+      expect(cloudStatus).not.toHaveBeenCalled();
+
+      const original = { ...deps, llmService: { getRuntimeConfig: () => deps.llmService.getRuntimeConfig() } };
+      expect(await build(original)).toEqual(admitted);
+      expect(cloudStatus).toHaveBeenCalledOnce();
+    });
+
+    it("uses model defaults for implicit, cloud and remote routes", async () => {
+      const { deps, fullProjection, metadata } = mixedProviders();
+      await buildLlmMessagesFromTranscript(deps, "session-1", { providerId: "llamacpp" });
+      expect(fullProjection).not.toHaveBeenCalled();
+      await buildLlmMessagesFromTranscript(deps, "session-1");
+      await buildLlmMessagesFromTranscript(deps, "session-1", { providerId: "openai-codex", model: "gpt-5.1" });
+      await buildLlmMessagesFromTranscript(deps, "session-1", { providerId: "ollama" });
+      expect(fullProjection).toHaveBeenCalledTimes(3);
+      expect(fullProjection).toHaveBeenCalledWith({ view: "model_defaults" });
+      expect(metadata.mock.calls).toEqual([
+        ["llamacpp", "Qwen"],
+        ["openai-codex", "gpt-5"],
+        ["openai-codex", "gpt-5.1"],
+        ["ollama", "remote-model"],
+      ]);
+    });
+  });
+
   it("carries delivered steers only into descendants of their own turn", async () => {
     const sessionState = createBranchSessionState(2, "continuity");
     for (const owner of ["turn-1", "turn-2"]) {

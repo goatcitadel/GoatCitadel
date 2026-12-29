@@ -123,8 +123,15 @@ function resolvePrimaryCompletionModel(
 
 export type { LlmCompletionHost } from "./llm-completion-host.js";
 
-async function readCompletionRuntime(host: Pick<LlmCompletionHost, "llmService">) {
-  const llm = host.llmService;
+async function completionRuntime(llm: LlmCompletionHost["llmService"], request: ChatCompletionRequest) {
+  if (
+    request.providerId &&
+    !shouldAllowCrossProviderFallback(request) &&
+    !readAuthorizedChatProviderFallbacks(request)?.length
+  ) {
+    const local = llm.getLocalChatRuntime?.(request.providerId);
+    if (local) return local;
+  }
   const read = () => llm.getRuntimeConfig({ includeKeychainForActiveProvider: true, useCache: true });
   return llm.withPublicCodexStatusSnapshot ? llm.withPublicCodexStatusSnapshot(read) : read();
 }
@@ -315,7 +322,7 @@ export async function createChatCompletion(
   });
 
   const llmService = host.llmService;
-  const runtime = await readCompletionRuntime(host);
+  const runtime = await completionRuntime(llmService, hookableRequest);
   const primaryProviderId = hookableRequest.providerId ?? runtime.activeProviderId;
   const primaryModel = resolvePrimaryCompletionModel(hookableRequest.model, primaryProviderId, runtime);
   const primaryApiStyle = llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
@@ -880,7 +887,7 @@ export async function* createChatCompletionStream(
     },
   });
 
-  const runtime = await readCompletionRuntime(host);
+  const runtime = await completionRuntime(host.llmService, withContext);
   assertRequiredRuntimeTarget(request, withContext);
   const primaryProviderId = withContext.providerId ?? runtime.activeProviderId;
   const primaryProvider = runtime.providers.find((item) => item.providerId === primaryProviderId);

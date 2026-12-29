@@ -53,6 +53,8 @@ const LLAMACPP_STATUS_FIELDS = {
   lastError: "ignore",
   updatedAt: "ignore",
   launchCommandPreview: "announce",
+  launchProfile: "announce",
+  cacheWarmup: "announce",
   leaseDiagnostics: "announce",
 } as const satisfies Record<keyof LlamaCppRuntimeStatus, "announce" | "ignore">;
 

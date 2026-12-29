@@ -74,11 +74,17 @@ export function resolveCallableSkillSelection(
   const normalizedExplicit = explicitTokens
     .map((token) => callableAliases.get(normalizeAlias(token)))
     .filter((name): name is string => Boolean(name));
-  const request = { ...input.request, explicitSkills: normalizedExplicit };
+  // Negated tool references and conversational test labels are not skill requests.
+  // Keep explicit names and dependency resolution intact in both ranking modes.
+  const text = input.request.text
+    .replace(/\b(?:without (?:using )?(?:any )?|no |(?:do not|don't) use (?:any )?)tools?\b/gi, " ")
+    .replace(/^((?:local )?(?:[\w.-]+ )?)test[.:]\s+/i, "$1");
+  const request = { ...input.request, text, explicitSkills: normalizedExplicit };
   const ranking = mode === "legacy" ? undefined : rankSkillSelectionCandidates(request, callableSkills, 5);
-  const decision = mode === "ranked" && ranking
-    ? resolveRankedCandidates(request, callableSkills, ranking)
-    : resolveSkillActivation(request, callableSkills);
+  const decision =
+    mode === "ranked" && ranking
+      ? resolveRankedCandidates(request, callableSkills, ranking)
+      : resolveSkillActivation(request, callableSkills);
 
   const noncallableAliases = buildAliasIndex(
     input.inspectableCatalog.filter(
@@ -104,7 +110,9 @@ function resolveRankedCandidates(
   const explicitSkills = callableSkills.filter((skill) => explicitNames.has(normalizeAlias(skill.name)));
   const explicitIds = new Set(explicitSkills.map((skill) => skill.skillId));
   const implicitIds = new Set(
-    ranking.candidates.filter((candidate) => !explicitIds.has(candidate.skillId)).slice(0, 3)
+    ranking.candidates
+      .filter((candidate) => !explicitIds.has(candidate.skillId))
+      .slice(0, 3)
       .map((candidate) => candidate.skillId),
   );
   const nominatedNames = callableSkills
@@ -124,9 +132,9 @@ function resolveRankedCandidates(
   );
   const reasons: Record<string, string[]> = {};
   for (const skill of nominated.selected) {
-    reasons[skill.name] = [explicitIds.has(skill.skillId)
-      ? "explicit"
-      : implicitIds.has(skill.skillId) ? "metadata_ranked" : "dependency"];
+    reasons[skill.name] = [
+      explicitIds.has(skill.skillId) ? "explicit" : implicitIds.has(skill.skillId) ? "metadata_ranked" : "dependency",
+    ];
   }
   return {
     ...nominated,

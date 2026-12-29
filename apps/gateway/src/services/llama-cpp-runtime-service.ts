@@ -24,6 +24,8 @@ import type {
 import { coerceHttpContentLength } from "@goatcitadel/contracts";
 import type { LlamaCppConfig } from "../config.js";
 import { readBoundedResponseJson, readBoundedResponseText } from "./bounded-response-reader.js";
+import { warmQwenCache } from "./qwen-cache-warmup.js";
+import { prepareQwenHost } from "./qwen-native.js";
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_LLAMACPP_ALIAS = "gemma-4-local";
@@ -117,6 +119,7 @@ export interface LlamaCppHuggingFaceDownloadJobStatus {
 }
 
 export interface LlamaCppRuntimeServiceOptions {
+  beginInteractiveStartup?: () => (ready: boolean) => void;
   rootDir: string;
   config: LlamaCppConfig;
   onEvent?: (eventType: string, payload: Record<string, unknown>) => void | Promise<unknown>;
@@ -153,6 +156,7 @@ interface CommandResolution {
 
 export class LlamaCppRuntimeService {
   private process: ChildProcess | null = null;
+  private cacheWarmup?: LlamaCppRuntimeStatus["cacheWarmup"];
   private ownedProcessTree: LlamaCppOwnedProcessTree | null = null;
   private desiredState: "stopped" | "running" = "stopped";
   private processState: "stopped" | "starting" | "running" | "error" = "stopped";
@@ -372,6 +376,8 @@ export class LlamaCppRuntimeService {
         : this.lastError,
       updatedAt: this.updatedAt,
       launchCommandPreview: commandPreview,
+      ...(this.process && this.cacheWarmup ? { cacheWarmup: this.cacheWarmup } : {}),
+      ...(usesQwenSharedCache(this.options.config) ? { launchProfile: "qwen4-shared-cache" as const } : {}),
       leaseDiagnostics: this.buildLeaseDiagnostics(),
     };
   }
@@ -387,6 +393,15 @@ export class LlamaCppRuntimeService {
     await this.awaitStableLifecycle(options.signal);
     if (this.disposed) {
       throw new Error("llama.cpp runtime service is closed");
+    }
+    // Discovery and background work must not reload a manually stopped 35B model.
+    if (
+      usesQwenSharedCache(this.options.config) &&
+      !this.options.config.autoStart &&
+      !this.process?.pid &&
+      !this.startupPromise
+    ) {
+      throw new Error("Start Qwen in Settings › Models › Local AI before using this model.");
     }
     const purpose = normalizeLeasePurpose(input.purpose);
     const acquiredAt = new Date().toISOString();
@@ -468,7 +483,18 @@ export class LlamaCppRuntimeService {
     const generation = this.lifecycleGeneration;
     await this.awaitIdleShutdown();
     this.assertLifecycleGeneration(generation);
-    return this.ensureStarted(reason, classifyStartEvidenceReason(reason));
+    const release =
+      usesQwenSharedCache(this.options.config) && (reason === "api" || reason === "manual")
+        ? this.options.beginInteractiveStartup?.()
+        : undefined;
+    let ready = false;
+    try {
+      const status = await this.ensureStarted(reason, classifyStartEvidenceReason(reason));
+      ready = status.healthy;
+      return status;
+    } finally {
+      release?.(ready);
+    }
   }
 
   private ensureStarted(reason: string, evidenceReason: LlamaCppStartEvidenceReason): Promise<LlamaCppRuntimeStatus> {
@@ -545,14 +571,23 @@ export class LlamaCppRuntimeService {
     return startup;
   }
 
-  private async startCore(reason: string, generation: number, signal: AbortSignal): Promise<LlamaCppRuntimeStatus> {
+  private async startCore(
+    reason: string,
+    generation: number,
+    signal: AbortSignal,
+    allowPreload = true,
+  ): Promise<LlamaCppRuntimeStatus> {
     this.assertLifecycleGeneration(generation);
     this.closed = false;
+    // An explicit Stop kept the desired state stopped while the new demand
+    // was registered. Reconcile it now that this generation has reopened.
+    this.syncDesiredState();
 
     if (!this.options.config.enabled) {
       throw new Error("llama.cpp runtime is disabled in assistant config");
     }
 
+    const startAt = performance.now();
     let ownedStartAttemptPrepared = false;
     if (this.process?.pid) {
       this.ownedProcessTree ??= { child: this.process, pid: this.process.pid };
@@ -638,6 +673,7 @@ export class LlamaCppRuntimeService {
       );
     }
 
+    this.cacheWarmup = undefined;
     this.processState = "starting";
     this.healthy = false;
     this.lastError = undefined;
@@ -648,17 +684,37 @@ export class LlamaCppRuntimeService {
     this.assertLifecycleGeneration(generation);
 
     const spawnProcess = this.options.runtimeHooks?.spawnProcess ?? spawn;
-    const child = spawnProcess(
-      commandResolution.command,
-      buildLlamaCppLaunchArgs(this.options.rootDir, this.options.config),
-      {
+    const args = buildLlamaCppLaunchArgs(this.options.rootDir, this.options.config);
+    const warm = usesQwenSharedCache(this.options.config) && (reason === "api" || reason === "manual");
+    const prepareAt = performance.now();
+    const native =
+      allowPreload && warm && !this.options.runtimeHooks?.spawnProcess
+        ? await prepareQwenHost(commandResolution.command, args, signal, (detail) =>
+            this.emit("llamacpp_preload_unavailable", detail),
+          ).catch(() => {
+            this.emit("llamacpp_preload_unavailable", { reason: "preflight" });
+            return undefined;
+          })
+        : undefined;
+    const spawnAt = performance.now();
+    if (native) native.timings.ms.prepare = Math.round(spawnAt - prepareAt);
+    let child: ChildProcess;
+    try {
+      throwIfAborted(signal);
+      this.assertLifecycleGeneration(generation);
+      const env = buildLlamaCppChildEnv(process.env);
+      if (native) env.LLAMA_API_KEY = native.token;
+      child = spawnProcess(native?.host ?? commandResolution.command, native?.args ?? args, {
         cwd: this.options.rootDir,
-        env: buildLlamaCppChildEnv(process.env),
-        stdio: ["ignore", "pipe", "pipe"],
+        env,
+        stdio: [native ? "pipe" : "ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,
-      },
-    );
+      });
+    } catch (error) {
+      native?.close();
+      throw error;
+    }
     child.on("error", (error) => {
       const belongsToCurrentLifecycle =
         generation === this.lifecycleGeneration &&
@@ -675,6 +731,7 @@ export class LlamaCppRuntimeService {
     });
     this.process = child;
     if (!child.pid) {
+      native?.close();
       this.process = null;
       this.processState = "error";
       this.healthy = false;
@@ -692,7 +749,9 @@ export class LlamaCppRuntimeService {
     this.ownership = "owned";
 
     child.stdout?.on("data", (chunk) => this.recordProcessOutput("stdout", chunk));
-    child.stderr?.on("data", (chunk) => this.recordProcessOutput("stderr", chunk));
+    child.stderr?.on("data", (chunk) => {
+      if (!native) this.recordProcessOutput("stderr", chunk);
+    });
     child.on("exit", (code, signal) => {
       const isCurrentProcess = this.process === child;
       if (isCurrentProcess) {
@@ -731,7 +790,19 @@ export class LlamaCppRuntimeService {
     });
 
     try {
+      let cacheAction: string | undefined;
+      if (native) {
+        cacheAction = await native.initialize(
+          child,
+          this.options.config.server.startTimeoutMs,
+          this.options.config.launch.alias,
+          spawnAt,
+        );
+        this.assertLifecycleGeneration(generation);
+      }
+      const healthAt = performance.now();
       const healthy = await this.waitForHealthy(this.options.config.server.startTimeoutMs, signal);
+      if (native) native.timings.ms.publicHealth = Math.round(performance.now() - healthAt);
       this.assertLifecycleGeneration(generation);
       if (!healthy) {
         this.processState = "error";
@@ -743,18 +814,45 @@ export class LlamaCppRuntimeService {
         throw new Error(this.lastError);
       }
 
+      const config = this.options.config;
+      if (warm) {
+        if (this.process !== child || this.ownership !== "owned") throw createRuntimeStartSupersededError();
+        const outcome = native
+          ? "completed"
+          : await warmQwenCache(normalizeLlamaCppProviderBaseUrl(config.server.baseUrl), config.launch.alias, signal);
+        throwIfAborted(signal);
+        this.assertLifecycleGeneration(generation);
+        if (this.process !== child || child.exitCode != null || child.signalCode != null) {
+          throw createRuntimeStartSupersededError();
+        }
+        this.cacheWarmup = outcome;
+      }
       this.processState = "running";
       this.healthy = true;
       this.updatedAt = new Date().toISOString();
       await this.persistState();
+      if (native) {
+        native.timings.ms.total = Math.round(performance.now() - startAt);
+        this.emit("llamacpp_qwen_cache", {
+          action: cacheAction,
+          pid: child.pid,
+          timings: native.timings.ms,
+          memory: native.memory,
+        });
+      }
       this.emit("llamacpp_started", {
         pid: this.process?.pid,
         baseUrl: normalizeLlamaCppProviderBaseUrl(this.options.config.server.baseUrl),
       });
       return this.getStatus();
     } catch (error) {
+      native?.close();
       if (this.process === child) {
         await this.stopOwnedProcess("startup_failed").catch(() => undefined);
+      }
+      if (native && !signal.aborted && generation === this.lifecycleGeneration && !this.closed && !this.process) {
+        this.emit("llamacpp_preload_unavailable", { reason: "bootstrap", timings: { ...native.timings.ms } });
+        return this.startCore(reason, generation, signal, false);
       }
       throw error;
     }
@@ -891,6 +989,11 @@ export class LlamaCppRuntimeService {
       return this.getStatus();
     }
     if (!health?.healthy) {
+      // Loading is expected. Avoid a state-file write and a transient error on
+      // every fast poll. Exit, timeout and cancellation retain their own paths.
+      if (this.processState === "starting" && this.process?.pid && usesQwenSharedCache(this.options.config)) {
+        return this.getStatus();
+      }
       if (!this.process?.pid && this.desiredState === "stopped") {
         this.processState = "stopped";
       } else if (this.ownedProcessTree || this.process?.pid) {
@@ -1285,6 +1388,7 @@ export class LlamaCppRuntimeService {
       redirect: "manual",
     });
     if (!response.ok) {
+      await response.body?.cancel();
       throw new Error(`llama.cpp health check failed (${response.status})`);
     }
 
@@ -1322,6 +1426,10 @@ export class LlamaCppRuntimeService {
 
   private async waitForHealthy(timeoutMs: number, signal?: AbortSignal): Promise<boolean> {
     const startedAt = Date.now();
+    const config = this.options.config;
+    const fastQwen =
+      usesQwenSharedCache(config) &&
+      ["127.0.0.1", "[::1]", "localhost"].includes(new URL(config.server.baseUrl).hostname);
     while (Date.now() - startedAt < timeoutMs) {
       throwIfAborted(signal);
       if (this.closed) {
@@ -1334,7 +1442,12 @@ export class LlamaCppRuntimeService {
       if (status?.healthy) {
         return true;
       }
-      await waitForPromiseWithSignal(sleep(500), signal);
+      // Bound the faster polling window even if the model is slow to load.
+      const elapsed = Date.now() - startedAt;
+      let interval = 500;
+      if (fastQwen && elapsed < 10_000) interval = 50;
+      else if (config.launch.embeddingMode && elapsed < 1_500) interval = 75;
+      await waitForPromiseWithSignal(sleep(Math.min(interval, Math.max(0, timeoutMs - elapsed))), signal);
     }
     return false;
   }
@@ -2465,6 +2578,85 @@ export function buildLlamaCppChildEnv(source: NodeJS.ProcessEnv): NodeJS.Process
   return scrubbed;
 }
 
+function usesQwenSharedCache(config: LlamaCppConfig): boolean {
+  return (
+    config.launch.profile === "qwen4-shared-cache" &&
+    config.managementMode === "managed" &&
+    !config.launch.embeddingMode &&
+    config.launch.alias === "Qwen4-35B-A3B" &&
+    /^Qwen4-35B-A3B(?:[-.].*)?\.gguf$/i.test(path.basename(config.launch.modelPath ?? ""))
+  );
+}
+
+// Two slots share one 64K KV pool. Either can use the whole pool when the other is idle.
+// This is an explicit, complete launch preset. Never combine it with generic extraArgs.
+const QWEN_SHARED_CACHE_ARGS = [
+  "--load-mode",
+  "mmap",
+  "--lazy-mode",
+  "on",
+  "-ot",
+  "per_layer_token_embd=CPU",
+  "-c",
+  "65536",
+  "-np",
+  "2",
+  "--kv-unified",
+  "--kv-unified-per-slot",
+  "65536",
+  "--no-cache-idle-slots",
+  "-ngl",
+  "auto",
+  "-fit",
+  "on",
+  "-fitt",
+  "1536",
+  "-fa",
+  "on",
+  "-ctk",
+  "q8_0",
+  "-ctv",
+  "q8_0",
+  "-b",
+  "1024",
+  "-ub",
+  "1024",
+  "-t",
+  "12",
+  "-tb",
+  "16",
+  "--jinja",
+  "--reasoning",
+  "on",
+  "--reasoning-effort",
+  "high",
+  "--reasoning-budget",
+  "-1",
+  "--reasoning-format",
+  "auto",
+  "--temp",
+  "1.0",
+  "--top-k",
+  "20",
+  "--top-p",
+  "0.95",
+  "--min-p",
+  "0.0",
+  // Skip the generic empty pass and MTP draft context. Start Qwen still
+  // prefills the actual shared Chat instructions before returning.
+  "--no-warmup",
+  "--cache-ram",
+  "4096",
+  "--ctx-checkpoints",
+  "4",
+  "--checkpoint-min-step",
+  "8192",
+  "-n",
+  "16384",
+  "--perf",
+  "--cpu-moe",
+] as const;
+
 export function buildLlamaCppLaunchArgs(rootDir: string, config: LlamaCppConfig): string[] {
   const modelPath = resolveConfiguredPath(rootDir, config.launch.modelPath);
   const rootUrl = new URL(normalizeLlamaCppServerRoot(config.server.baseUrl));
@@ -2475,6 +2667,9 @@ export function buildLlamaCppLaunchArgs(rootDir: string, config: LlamaCppConfig)
   }
   if (normalizeOptionalText(config.launch.alias)) {
     args.push("--alias", config.launch.alias.trim());
+  }
+  if (usesQwenSharedCache(config)) {
+    return [...args, ...QWEN_SHARED_CACHE_ARGS];
   }
   if (config.launch.ctxSize !== undefined) {
     args.push("-c", String(config.launch.ctxSize));

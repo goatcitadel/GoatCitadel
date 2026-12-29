@@ -2345,6 +2345,7 @@ export async function* streamPreparedAgentChatTurn(
             () => {
               const runnerInput: ChatTurnAgentRunnerInput = {
                 sessionId,
+                promptPreparationMs: prepared.promptPreparation?.durationMs,
                 canonicalDurableRunId: options?.canonicalDurableRunId,
                 workspaceId: prepared.workspaceId,
                 turnId,

@@ -16,6 +16,7 @@ export interface LlamaCppServerConfig {
 }
 
 export interface LlamaCppLaunchConfig {
+  profile?: "qwen4-shared-cache";
   modelsRootPath?: string;
   modelPath?: string;
   alias: string;
@@ -147,6 +148,9 @@ export interface LlamaCppRuntimeStatus {
   lastError?: string;
   updatedAt: string;
   launchCommandPreview?: string;
+  launchProfile?: LlamaCppLaunchConfig["profile"];
+  /** Outcome of the startup request. Cache entries can be evicted later. */
+  cacheWarmup?: "completed" | "unavailable";
   /** Additive service-lifetime diagnostics; absent on older Gateway versions. */
   leaseDiagnostics?: LlamaCppRuntimeLeaseDiagnostics;
 }

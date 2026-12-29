@@ -6,6 +6,21 @@ const active = skill("extra:active", "active", ["activate-me"]);
 const inactive = skill("extra:inactive", "inactive", ["inactive-keyword"]);
 
 describe("resolveCallableSkillActivation", () => {
+  it("ignores test labels and negated tool requests without losing real skill matches", () => {
+    const skills = [skill("bundled:coding", "coding", ["test"]), skill("bundled:mcp-vetter", "mcp-vetter", ["tool"])];
+    const select = (text: string) =>
+      resolveCallableSkillActivation({
+        request: { text },
+        loadedSkills: skills,
+        callableCatalog: skills.map((item) => catalogSkill(item, true, "approved")),
+        inspectableCatalog: [],
+      }).selected.map((item) => item.skillId);
+    expect(select("Local Qwen test. Without tools, add 217 and 326.")).toEqual([]);
+    expect(select("Without tools, test the parser")).toEqual(["bundled:coding"]);
+    expect(select("Review an MCP tool")).toEqual(["bundled:mcp-vetter"]);
+    expect(select("$bundled:coding without tools")).toEqual(["bundled:coding"]);
+  });
+
   it("selects only skills present in the callable catalog", () => {
     const result = resolve({ text: "activate-me inactive-keyword" });
 

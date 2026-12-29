@@ -1857,6 +1857,8 @@ export class GatewayService {
       modelUsageAccounting: this.modelUsageAccounting,
       claudeCliToolBridgeEnabled: () => this.config.assistant.features.claudeCliToolBridgeEnabled === true,
       claudeCliWarmContinuationEnabled: () => this.config.assistant.features.claudeCliWarmContinuationEnabled === true,
+      getManagedLlamaCppStatus: () =>
+        this.configGenerationService.runtimeReadsReady() ? this.llamaCppRuntime.getStatus() : undefined,
       localServiceLeaseAcquirer: (request) => {
         this.configGenerationService.assertRuntimeReadsReady();
         return acquireBoundLlamaCppLease({
@@ -1996,6 +1998,7 @@ export class GatewayService {
     this.llamaCppRuntime = new LlamaCppRuntimeService({
       rootDir: config.rootDir,
       config: config.assistant.llamaCpp,
+      beginInteractiveStartup: () => this.backgroundLearningQueueService.beginLocalStartup(),
       onEvent: async (eventType, payload) => {
         await this.publishRealtime(eventType, "llamacpp", payload);
       },
@@ -2689,7 +2692,13 @@ export class GatewayService {
       normalizeWorkspaceId: (workspaceId) => this.normalizeWorkspaceId(workspaceId),
       createApproval: async (input, authority) => await this.createApproval(input, undefined, authority),
     });
-    this.chatTurnRuntime = new ChatTurnRuntimeService(this.buildChatTurnRuntimeHost());
+    this.chatTurnRuntime = new ChatTurnRuntimeService(this.buildChatTurnRuntimeHost(), (input) => {
+      if (input.providerId && input.providerId !== "llamacpp") return;
+      const status = this.llamaCppRuntime.getStatus();
+      if (status.healthy && status.launchProfile === "qwen4-shared-cache") {
+        this.backgroundLearningQueueService?.reserveLocalChat();
+      }
+    });
     this.orchestrationPhaseExecutionService = new OrchestrationPhaseExecutionService({
       rootDir: this.config.rootDir,
       createChatSession: (input) => this.createChatSession(input),
@@ -3406,7 +3415,7 @@ export class GatewayService {
       resolveBackgroundModel: () => this.getBackgroundJobModelDefaults(),
       readDailyUsdHardCap: () => this.config.assistant.budgets.dailyUsdHardCap,
       llm: this.llmService,
-      hasForegroundExecution: () => this.chatTurnExecutionRegistry.hasAnyActiveChatTurnExecution(),
+      hasForegroundExecution: () => this.chatTurnExecutionRegistry.hasPendingOrActiveChat(),
       memory: this.memoryLifecycleService,
       skillDrafts: new BackgroundSkillDraftService(skillCandidateFiles),
       learnedSkills: this.learnedSkills,
@@ -3491,7 +3500,16 @@ export class GatewayService {
       ...durableExecutionService.buildDurableWorkflowExecutors({
         memoryMaintenance: { ...durableCompletion, memoryLifecycleService: this.memoryLifecycleService },
         chatTurn: this.buildDurableChatTurnWorkflowHost(),
-        chatPostCommitEffect: chatPostCommitRuntime.effectExecutor,
+        chatPostCommitEffect: {
+          ...chatPostCommitRuntime.effectExecutor,
+          // This is scheduling only. The executor still verifies child authority and receipts.
+          isReadyToClaim: async (run) =>
+            run.payload.effect !== "commitments" ||
+            this.backgroundLearningQueueService.isCommitmentReadyToClaim(
+              run.metadata?.turnId,
+              this.chatTurnExecutionRegistry.hasAnyActiveChatTurnExecution(),
+            ),
+        },
         learningReview: { ...durableCompletion, backgroundLearningQueue: this.backgroundLearningQueueService },
         proactiveTick: {
           chatProactiveService: this.chatProactiveService,
@@ -6020,7 +6038,7 @@ export class GatewayService {
   }
 
   public beginActiveChatTurnExecution(sessionId: string, turnId: string, operation: string): AbortController {
-    this.backgroundLearningQueueService?.notifyForegroundActivity();
+    this.backgroundLearningQueueService?.notifyForegroundActivity(turnId);
     return this.chatTurnExecutionRegistry.beginActiveExecution(sessionId, turnId, operation);
   }
 
@@ -6543,6 +6561,10 @@ export class GatewayService {
 
   /** Background jobs run on the ready active provider or an explicit utility override; `undefined` = skip. */
   private async getBackgroundJobModelDefaults(): Promise<{ providerId: string; model: string } | undefined> {
+    return this.llmService.withPublicCodexStatusSnapshot(() => this.resolveReadyBackgroundModel());
+  }
+
+  private async resolveReadyBackgroundModel() {
     return await resolveBackgroundJobModel({
       resolvePreferredModel: async () => (await this.getUtilityModelOverride()) ?? this.getReadyLocalBackgroundModel(),
       ensureActiveProviderReadiness: async () => {
@@ -7946,13 +7968,14 @@ export class GatewayService {
     sessionId: string,
     request: ChatSendMessageRequest,
     systemHeartbeat = false,
+    savedLocalPrefs?: ChatSessionPrefsRecord,
   ) {
     if (systemHeartbeat && !request.routeDecision) {
       const model = await this.getBackgroundJobModelDefaults();
       if (!model) throw new ConflictError({ message: "The heartbeat needs a ready background model." });
       request = { ...request, ...model };
     }
-    return resolveChatRouteDescriptor(this, sessionId, projectChatSendRoutingInput(request));
+    return resolveChatRouteDescriptor(this, sessionId, projectChatSendRoutingInput(request), savedLocalPrefs);
   }
 
   public async loadChatTurnCapabilityProfile(
@@ -8924,7 +8947,7 @@ export class GatewayService {
             preparedTurn.turnId,
           ),
         onDurableRunCommitted: async (run) => await this.publishDurableRunCreated(run),
-        requestDurableRunProcessing: (runId) => this.durableRunService.requestRunProcessing(runId),
+        requestDurableRunProcessing: (runId) => this.durableRunService.requestRunProcessing(runId, "chat_admission"),
       },
       prepared,
       input,
