@@ -23,6 +23,9 @@ const OPENS_WITH_TASK = new RegExp(
 /** A question about the document. The work it lists is then its own. */
 const ASKS_ABOUT_DOCUMENT =
   /\?\s*$|^(?:please\s+|(?:can|could|would)\s+you\s+)?(?:summari[sz]e|explain|describe|translate|quote|list|compare|extract|answer|tell|what|which|who|how|why|when|where|does|is|are)\b/iu;
+/** A request put as a question, which only says to go by the document. */
+const ASKS_TO_USE_DOCUMENT =
+  /^(?:can|could|would|will)\s+you\s+(?:please\s+)?(?:use|follow|apply|do|match|respect|stick\s+to|go\s+by|work\s+from)\b/iu;
 const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s+/u;
 
 /**
@@ -30,7 +33,8 @@ const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s+/u;
  * user asks for: a pasted project guide names tests, fixes and files on every page.
  *
  * Words that point at the document ("the document above", "the spec below") say which end the request is at. Without
- * them, only a message laid out as a document is read by its two ends. Any other long message is all the user's.
+ * them, a message laid out as a document is read by its two ends only when it starts as one or asks about one, since a
+ * user can put headings in a long request too. Any other long message is all the user's.
  */
 export function readOwnRequest(content: string): string {
   const text = content.replace(/\r\n?/gu, "\n").trim();
@@ -38,24 +42,31 @@ export function readOwnRequest(content: string): string {
   const paragraphs = text.split(/\n\s*\n/u).map((paragraph) => paragraph.trim());
   const opening = (paragraphs.find((paragraph) => !isHeading(paragraph)) ?? "").slice(0, REQUEST_CHARS);
 
+  const opensWithWork = OPENS_WITH_WORK.test(opening);
+  const opensWithQuestion = !opensWithWork && asksAboutDocument(opening);
+  // The end of a document can point back too, so a first question about the document below comes before that.
+  if (opensWithQuestion && POINTS_AHEAD.test(opening)) return opening;
+
   const closingLines = text.slice(-REQUEST_CHARS).split("\n");
   const pointer = closingLines.reduce(
     (last, line, index) => (!isListItem(line) && POINTS_BACK.test(line) ? index : last),
     -1,
   );
-  if (pointer >= 0 && !OPENS_WITH_WORK.test(opening)) {
+  if (pointer >= 0 && !opensWithWork) {
     return closingLines.slice(findRequestStart(closingLines, pointer)).join("\n").trim();
   }
   if (POINTS_AHEAD.test(opening)) return readRequestBeforeDocument(paragraphs, opening);
   if ((text.match(/^#{1,6}\s/gmu)?.length ?? 0) < MIN_DOCUMENT_HEADINGS) return content;
-  return `${opening}\n\n${(paragraphs.at(-1) ?? "").slice(-REQUEST_CHARS)}`;
+  const closing = (paragraphs.at(-1) ?? "").slice(-REQUEST_CHARS);
+  if (!isHeading(text.split("\n", 1)[0]!) && !opensWithQuestion && !asksAboutDocument(closing)) return content;
+  return `${opening}\n\n${closing}`;
 }
 
 /** "Use the spec below." can come before the task it belongs to. Takes the paragraphs after it that ask for work. */
 function readRequestBeforeDocument(paragraphs: readonly string[], opening: string): string {
   const first = paragraphs.findIndex((paragraph) => !isHeading(paragraph));
   const rest = paragraphs.slice(first + 1);
-  const end = ASKS_ABOUT_DOCUMENT.test(opening) ? 0 : rest.findIndex((paragraph) => !OPENS_WITH_TASK.test(paragraph));
+  const end = asksAboutDocument(opening) ? 0 : rest.findIndex((paragraph) => !OPENS_WITH_TASK.test(paragraph));
   return [opening, ...rest.slice(0, end < 0 ? rest.length : end)].join("\n\n").slice(0, REQUEST_CHARS);
 }
 
@@ -65,9 +76,8 @@ function readRequestBeforeDocument(paragraphs: readonly string[], opening: strin
  */
 function findRequestStart(lines: readonly string[], pointer: number): number {
   let start = findParagraphStart(lines, pointer);
-  const asksAboutDocument = ASKS_ABOUT_DOCUMENT.test(lines.slice(start, pointer + 1).join(" "));
   // What stands before a question about the document belongs to the document.
-  if (asksAboutDocument) return start;
+  if (asksAboutDocument(lines.slice(start, pointer + 1).join(" "))) return start;
   for (;;) {
     const end = findTextLineBefore(lines, start);
     if (end < 0) return start;
@@ -102,6 +112,10 @@ function findTaskListStart(lines: readonly string[], end: number): number | unde
   if (OPENS_WITH_TASK.test(lines[leadIn]!.trim())) return leadIn;
   const introduces = before === first - 1 || lines[before]!.trimEnd().endsWith(":");
   return introduces ? undefined : first;
+}
+
+function asksAboutDocument(words: string): boolean {
+  return ASKS_ABOUT_DOCUMENT.test(words) && !ASKS_TO_USE_DOCUMENT.test(words);
 }
 
 function findParagraphStart(lines: readonly string[], from: number): number {

@@ -86,7 +86,7 @@ const SETTING_WORD = /^(?:true|false|none|null|auto|token|basic|bearer|oauth|ena
  */
 function redactCredentialValues(text: string): string {
   const values = Object.entries(process.env)
-    .filter(([name]) => SECRET_ENV_KEY_PATTERN.test(name))
+    .filter(([name]) => SECRET_ENV_KEY_PATTERN.test(name) || HOLDS_CREDENTIAL.test(name))
     .map(([name, value]) => ({ name, value: value?.trim() ?? "" }))
     .filter(
       ({ name, value }) =>

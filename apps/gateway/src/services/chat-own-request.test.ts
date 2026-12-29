@@ -111,6 +111,43 @@ describe("the request around a pasted document", () => {
     expect(detectSustainedCodingIntent(content)).toBe(true);
   });
 
+  it("answers a question about the document below whatever the document says at its end", () => {
+    const request = "Explain the document below.";
+    const content = `${request}\n\n${DOCUMENT}\n\nModify parser.ts using the spec above and validate the result.`;
+    expect(readOwnRequest(content)).toBe(request);
+    expect(detectSustainedCodingIntent(content)).toBe(false);
+  });
+
+  it.each(["Can you use the spec above?", "Could you please follow the spec above?"])(
+    "keeps the task before a question that only says to use the document: %s",
+    (last) => {
+      const request = `Fix parser.ts and run the tests.\n\n${last}`;
+      const content = `${DOCUMENT}\n\n${request}`;
+      expect(readOwnRequest(content)).toBe(request);
+      expect(detectSustainedCodingIntent(content)).toBe(true);
+    },
+  );
+
+  it("keeps the task in the paragraphs after a question that only says to use the document", () => {
+    const request = "Can you use the spec below?\n\nImplement parser.ts.\n\nRun the tests.";
+    expect(readOwnRequest(`${request}\n\n${DOCUMENT}`)).toBe(request);
+  });
+
+  it.each(["Please follow these instructions.", "Can you follow these instructions?", "Can you fix these problems?"])(
+    "keeps every section of a request the user laid out under headings: %s",
+    (first) => {
+      const background = "The build has been slow since Monday and nobody is sure why. ".repeat(30);
+      const content = [
+        first,
+        `# Context\n\n${background}`,
+        "# Requirements\n\nFix parser.ts and run the tests.",
+        "# Delivery\n\nKeep the report concise.",
+      ].join("\n\n");
+      expect(readOwnRequest(content)).toBe(content);
+      expect(detectSustainedCodingIntent(content)).toBe(true);
+    },
+  );
+
   it("leaves a message of ordinary length as it is", () => {
     const content = "Here is my plan.\n\nFix parser.ts.\n\nThe tests are above.";
     expect(readOwnRequest(content)).toBe(content);

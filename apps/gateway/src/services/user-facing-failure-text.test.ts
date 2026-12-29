@@ -116,6 +116,18 @@ describe("buildPlainApprovedToolFailureText", () => {
     }
   });
 
+  it.each(["VENDOR_PASSWORD", "VENDOR_KEY"])("never shows what %s holds", (name) => {
+    vi.stubEnv(name, "hunter2");
+    try {
+      const message = "execution error: login failed for hunter2, try again";
+      expect(buildPlainApprovedToolFailureText("shell.exec", { message, kind: "failed" })).toContain(
+        "login failed for [REDACTED], try again",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps ordinary words and numbers that a setting also holds", () => {
     vi.stubEnv("VENDOR_AUTH_MODE", "token");
     vi.stubEnv("VENDOR_TOKEN_LIMIT", "12");
