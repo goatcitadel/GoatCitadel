@@ -29,7 +29,9 @@ async function render(load: () => Promise<typeof Loaded>) {
     const [open, change] = useState(false);
     return (
       <>
-        <button onClick={() => change(true)}>Open</button>
+        <button type="button" onClick={() => change(true)}>
+          Open
+        </button>
         <Sheet title="Conversations" navigation open={open} onOpenChange={change} />
       </>
     );
