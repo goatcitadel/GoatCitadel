@@ -92,10 +92,10 @@ describe("ChatInspectorTurnPanel timing (#499)", () => {
   });
 
   it("does not report a total for a turn that has not finished", () => {
+    act(() => root.render(<ChatInspectorTurnPanel selectedTurn={turnWith({ status: "waiting_for_approval" })} />));
     expect(row("Cached input")).toBeUndefined();
     expect(row("Turn preparation")).toBeUndefined();
     expect(row("Model to first text")).toBeUndefined();
-    act(() => root.render(<ChatInspectorTurnPanel selectedTurn={turnWith({ status: "waiting_for_approval" })} />));
     expect(row("Total time")).toBe("Not finished");
     expect(row("Model time")).toBe("Not recorded");
   });

@@ -121,6 +121,10 @@ export class BackgroundLearningQueueService {
       return !activeExecution && this.foregroundTurnId !== undefined && turnId === this.foregroundTurnId;
     }
     if (!activeExecution) return true;
+    return this.canRunAlongsideForeground();
+  }
+
+  private async canRunAlongsideForeground(): Promise<boolean> {
     return !(await this.deps.isSharedLocalModel()) && !this.localChatReserved();
   }
 
@@ -576,7 +580,7 @@ export class BackgroundLearningQueueService {
   }
   private async foregroundBusy(): Promise<boolean> {
     if (this.localChatReserved()) return true;
-    if (!(await this.deps.isSharedLocalModel())) return this.localChatReserved();
+    if (await this.canRunAlongsideForeground()) return this.localChatReserved();
     const state = await this.deps.storage.backgroundLearningJobs.readForegroundActivity();
     return (
       this.localChatReserved() ||

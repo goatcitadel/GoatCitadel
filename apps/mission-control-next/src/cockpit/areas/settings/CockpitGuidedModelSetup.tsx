@@ -59,6 +59,21 @@ export function CockpitGuidedModelSetup({
     ollamaPreset,
   });
   const { readiness, providerReady, model, models, busy, catalog } = setup;
+  const catalogError = ollamaPreset && catalog.error;
+  const retry = catalogError ? (
+    <Button disabled={busy || catalog.loading} onClick={() => void catalog.reload()}>
+      Retry catalog
+    </Button>
+  ) : null;
+  const error = catalogError ? (
+    <>
+      Couldn’t load the provider catalog. {catalogError} {retry}
+    </>
+  ) : setup.dialogPlan ? null : (
+    setup.actionError
+  );
+  const errorNotice = error ? <Callout tone="error">{error}</Callout> : null;
+  if (catalogError && !setup.selectedProvider) return errorNotice;
   const providerLabel = setup.selectedProvider?.label ?? "This provider";
   const primaryLabel =
     setup.primary.kind === "enter"
@@ -103,7 +118,7 @@ export function CockpitGuidedModelSetup({
       />
       <div className="grid gap-4 sm:grid-cols-2">
         {ollamaPreset ? (
-          <Field label="Ollama server" help="Edit the address in Providers & models.">
+          <Field label="Ollama server" help={setup.connectionHint?.note ?? "Edit the address in Providers & models."}>
             {(fieldProps) => (
               <input {...fieldProps} className={SELECT} readOnly value={setup.selectedProvider?.baseUrl ?? ""} />
             )}
@@ -261,7 +276,7 @@ export function CockpitGuidedModelSetup({
         {statusText}
       </p>
       {!providerReady && readiness.detail ? <TechnicalDetails>{readiness.detail}</TechnicalDetails> : null}
-      {setup.actionError && !setup.dialogPlan ? <Callout tone="error">{setup.actionError}</Callout> : null}
+      {errorNotice}
       {setup.latestPlan ? (
         <ChatChangePlanCard
           plan={setup.latestPlan}

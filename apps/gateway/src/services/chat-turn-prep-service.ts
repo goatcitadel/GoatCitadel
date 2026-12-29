@@ -1,4 +1,5 @@
 import { isPlainLocalQuestion } from "./local-chat-prompt.js";
+import { buildUserMessagePrompt } from "./chat-turn-user-message.js";
 import { CHAT_TURN_BINDING_INSTRUCTION_PREFIX, formatWorkPassportInstruction } from "./work-passport-service.js";
 import { buildNaturalMemoryReviewInstruction, isNaturalMemoryReviewOnlyTurn } from "./memory-intent-service.js";
 import {
@@ -1149,6 +1150,9 @@ export async function prepareAgentChatTurn(
     !options?.scheduledOccurrence &&
     !input.attachments?.length &&
     !input.parts?.some((part) => part.type !== "text") &&
+    !userMessage.attachments?.length &&
+    !userMessage.parts?.some((part) => part.type !== "text") &&
+    buildUserMessagePrompt(userMessage) === content &&
     !freshExplicitContext &&
     !input.modelCouncil?.enabled &&
     !featureAdmission?.references.selectedSkills &&

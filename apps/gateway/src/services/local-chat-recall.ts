@@ -50,8 +50,12 @@ export function isSelfContainedFact(prompt: string): boolean {
     )
   )
     return false;
-  return /\b(?:capital|continent|country|ocean|river|mountain|planet|moon|star|element|chemical|atomic|molecule|species|mammal|geometry|sides|vertices|angles|units?|kilometers?|meters?|seconds?|minutes?|hours?)\b/i.test(
-    question,
+  return (
+    /^what is the (?:capital(?: city)?|atomic number|chemical symbol) of [a-z-]+(?: [a-z-]+){0,3}$/i.test(question) ||
+    /^which planet is (?:known as the red planet|(?:closest to|farthest from) the sun)$/i.test(question) ||
+    /^how many (?:sides|vertices|angles) does a[n]? (?:triangle|square|rectangle|pentagon|hexagon|octagon) have$/i.test(
+      question,
+    )
   );
 }
 

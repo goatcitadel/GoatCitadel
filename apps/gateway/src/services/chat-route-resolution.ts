@@ -250,7 +250,9 @@ async function readRouteRuntimeConfig(
   const selected = input.providerId ?? prefs.providerId;
   if (selected && !prefs.providerFallback && !prefs.providerFallbacks?.length) {
     const local = llmService.getLocalChatRuntime?.(selected);
-    if (local) return local;
+    // Only file requests on a tool-free provider need the other providers' readiness.
+    const provider = local?.providers.find((candidate) => candidate.providerId === selected);
+    if (local && !describeFileOutputNotice(provider, undefined, input.content)) return local;
   }
   return llmService.withPublicCodexStatusSnapshot(async () => {
     // Operator-triggered (send/route check, never boot): a chat may pick any connected

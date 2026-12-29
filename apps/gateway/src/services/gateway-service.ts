@@ -435,6 +435,7 @@ import type { OrchestrationCheckpoint } from "@goatcitadel/storage";
 import { getRequestAttribution } from "@goatcitadel/storage";
 import { LlmService } from "./llm-service.js";
 import {
+  readyLocalBackgroundModel,
   resolveBackgroundJobModel,
   resolveJudgeModelDefaults,
   resolveUtilityModelOverride,
@@ -701,7 +702,7 @@ import * as llmCompletionService from "./llm-completion-service.js";
 import * as durableExecutionService from "./durable-execution-service.js";
 import * as chatDurableRunService from "./chat-durable-run-service.js";
 import * as chatRoutedContextService from "./chat-routed-context-service.js";
-import { createModelChatWardDispatchGuard, isRouteLocalProvider } from "./chat-route-local-ward.js";
+import { createModelChatWardDispatchGuard } from "./chat-route-local-ward.js";
 import {
   resolveLiveModelCouncilBinding,
   resolveModelCouncilPrimaryRoute,
@@ -1857,8 +1858,10 @@ export class GatewayService {
       modelUsageAccounting: this.modelUsageAccounting,
       claudeCliToolBridgeEnabled: () => this.config.assistant.features.claudeCliToolBridgeEnabled === true,
       claudeCliWarmContinuationEnabled: () => this.config.assistant.features.claudeCliWarmContinuationEnabled === true,
-      getManagedLlamaCppStatus: () =>
-        this.configGenerationService.runtimeReadsReady() ? this.llamaCppRuntime.getStatus() : undefined,
+      managedChat: {
+        reserve: () => this.backgroundLearningQueueService?.reserveLocalChat(),
+        status: () => (this.configGenerationService.runtimeReadsReady() ? this.llamaCppRuntime.getStatus() : undefined),
+      },
       localServiceLeaseAcquirer: (request) => {
         this.configGenerationService.assertRuntimeReadsReady();
         return acquireBoundLlamaCppLease({
@@ -2692,13 +2695,7 @@ export class GatewayService {
       normalizeWorkspaceId: (workspaceId) => this.normalizeWorkspaceId(workspaceId),
       createApproval: async (input, authority) => await this.createApproval(input, undefined, authority),
     });
-    this.chatTurnRuntime = new ChatTurnRuntimeService(this.buildChatTurnRuntimeHost(), (input) => {
-      if (input.providerId && input.providerId !== "llamacpp") return;
-      const status = this.llamaCppRuntime.getStatus();
-      if (status.healthy && status.launchProfile === "qwen4-shared-cache") {
-        this.backgroundLearningQueueService?.reserveLocalChat();
-      }
-    });
+    this.chatTurnRuntime = new ChatTurnRuntimeService(this.buildChatTurnRuntimeHost());
     this.orchestrationPhaseExecutionService = new OrchestrationPhaseExecutionService({
       rootDir: this.config.rootDir,
       createChatSession: (input) => this.createChatSession(input),
@@ -3282,6 +3279,11 @@ export class GatewayService {
       proposeTraceMemoryCandidate: (input, actorId, authority) =>
         this.memoryLifecycleService.proposeTraceMemoryCandidate(input, actorId, authority, { deferEmbedding: true }),
       effectAuthority: chatPostCommitEffectAuthority,
+      commitmentReady: (turnId) =>
+        this.backgroundLearningQueueService.isCommitmentReadyToClaim(
+          turnId,
+          this.chatTurnExecutionRegistry.hasAnyActiveChatTurnExecution() && this.llamaCppRuntime.getStatus().healthy,
+        ),
       resolveBackgroundLearningReadiness: (input) => this.backgroundLearningReadiness.resolve(input),
       enqueueLearningReview: (input) => this.backgroundLearningQueueService.enqueueLearningReview(input),
       saveStatedFacts: (input) => this.learnedFacts.saveFromTurn(input),
@@ -3500,16 +3502,7 @@ export class GatewayService {
       ...durableExecutionService.buildDurableWorkflowExecutors({
         memoryMaintenance: { ...durableCompletion, memoryLifecycleService: this.memoryLifecycleService },
         chatTurn: this.buildDurableChatTurnWorkflowHost(),
-        chatPostCommitEffect: {
-          ...chatPostCommitRuntime.effectExecutor,
-          // This is scheduling only. The executor still verifies child authority and receipts.
-          isReadyToClaim: async (run) =>
-            run.payload.effect !== "commitments" ||
-            this.backgroundLearningQueueService.isCommitmentReadyToClaim(
-              run.metadata?.turnId,
-              this.chatTurnExecutionRegistry.hasAnyActiveChatTurnExecution(),
-            ),
-        },
+        chatPostCommitEffect: chatPostCommitRuntime.effectExecutor,
         learningReview: { ...durableCompletion, backgroundLearningQueue: this.backgroundLearningQueueService },
         proactiveTick: {
           chatProactiveService: this.chatProactiveService,
@@ -6590,15 +6583,7 @@ export class GatewayService {
 
   private getReadyLocalBackgroundModel(): { providerId: string; model: string } | undefined {
     const status = this.llamaCppRuntime.getStatus();
-    if (!status.healthy || !status.activeModelId) return undefined;
-    const runtime = this.llmService.getRuntimeConfig({ useCache: true });
-    const provider = runtime.providers.find(
-      (candidate) =>
-        candidate.providerId === "llamacpp" &&
-        isRouteLocalProvider(candidate) &&
-        candidate.baseUrl.replace(/\/+$/u, "") === status.baseUrl.replace(/\/+$/u, ""),
-    );
-    return provider ? { providerId: provider.providerId, model: status.activeModelId } : undefined;
+    return readyLocalBackgroundModel(status, () => this.llmService.getRuntimeConfig({ useCache: true }));
   }
 
   private async getPromptJudgeModelDefaults(): Promise<{ providerId?: string; model?: string }> {

@@ -141,6 +141,7 @@ describe("chat-route-resolution", () => {
           evidence: { lastProbe: { healthy: true, at: new Date().toISOString() } },
         },
       };
+      const reserve = vi.fn();
       const secretStore = createNoopSecretStore();
       const secretLookup = vi.spyOn(secretStore, "getProviderApiKey");
       const llmService = new LlmService(
@@ -162,12 +163,26 @@ describe("chat-route-resolution", () => {
         {
           secretStore,
           networkAllowlist: options.denyHost ? ["example.com"] : [],
-          getManagedLlamaCppStatus: () => status,
+          managedChat: { status: () => status, reserve },
         },
       );
       const host = { ...createHost({ listModels: [] }), llmService };
-      return { host, status, secretLookup };
+      return { host, status, secretLookup, reserve };
     }
+
+    it("reserves only when the resolved preference selects the warmed local model", async () => {
+      const { host, reserve } = managedHost();
+      await preflightChatRoute(host as never, "session-1", {
+        action: "send",
+        prefsOverride: { providerId: "openai", model: "cloud" },
+      });
+      expect(reserve).not.toHaveBeenCalled();
+      await preflightChatRoute(host as never, "session-1", {
+        action: "send",
+        prefsOverride: { providerId: "llamacpp", model },
+      });
+      expect(reserve).toHaveBeenCalledOnce();
+    });
 
     it("uses the owner's fresh health and warm-up on preflight and send, and rechecks after stop", async () => {
       const { host, status, secretLookup } = managedHost();
@@ -236,6 +251,42 @@ describe("chat-route-resolution", () => {
     await resolveChatRouteDescriptor(host as never, "session-2", input, saved as never);
     expect(host.storage.chatSessionPrefs.ensure).toHaveBeenCalledTimes(2);
   });
+  it("reads alternatives for local file requests without probing cloud status for ordinary chat", async () => {
+    const ollama = {
+      providerId: "ollama",
+      label: "Ollama",
+      defaultModel: "llama3.2",
+      hasApiKey: false,
+      baseUrl: "http://127.0.0.1:11434/v1",
+      capabilities: { toolCalling: false },
+    };
+    const base = createHost({
+      runtime: {
+        providers: [
+          ollama,
+          { providerId: "openai", label: "OpenAI", hasApiKey: true, baseUrl: "https://api.openai.com/v1" },
+        ],
+      },
+    });
+    const host = {
+      ...base,
+      llmService: {
+        ...base.llmService,
+        getLocalChatRuntime: () => ({
+          activeProviderId: "ollama",
+          activeModel: "llama3.2",
+          providers: [ollama],
+        }),
+      },
+    };
+    const input = { action: "send" as const, providerId: "ollama", model: "llama3.2" };
+    await preflightChatRoute(host as never, "session-1", { ...input, content: "Hello!" });
+    expect(host.llmService.getRuntimeConfig).not.toHaveBeenCalled();
+    const result = await preflightChatRoute(host as never, "session-1", { ...input, content: "Create a PDF report." });
+    expect(result.fileOutputNotice?.alternatives).toEqual([{ providerId: "openai", label: "OpenAI" }]);
+    expect(result.effectiveProviderId).toBe("ollama");
+  });
+
   it("probes only the explicit loopback runtime unless a fallback is configured", async () => {
     const base = createHost();
     const runtime = base.llmService.getRuntimeConfig();

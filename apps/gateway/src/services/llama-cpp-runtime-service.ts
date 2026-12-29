@@ -59,6 +59,7 @@ interface LlamaCppOwnedProcessTree {
 }
 
 export interface LlamaCppRuntimeServiceHooks {
+  prepareQwenHost?: typeof prepareQwenHost;
   spawnProcess?: (command: string, args: string[], options: Parameters<typeof spawn>[2]) => ChildProcess;
   probeHealth?: () => Promise<LlamaCppHealthObservation>;
   terminateOwnedProcess?: (process: ChildProcess) => Promise<void> | void;
@@ -377,7 +378,12 @@ export class LlamaCppRuntimeService {
       updatedAt: this.updatedAt,
       launchCommandPreview: commandPreview,
       ...(this.process && this.cacheWarmup ? { cacheWarmup: this.cacheWarmup } : {}),
-      ...(usesQwenSharedCache(this.options.config) ? { launchProfile: "qwen4-shared-cache" as const } : {}),
+      ...(usesQwenSharedCache(this.options.config)
+        ? {
+            launchProfile: "qwen4-shared-cache" as const,
+            launchFingerprint: llamaCppRuntimeIdentityFingerprint(this.options.config),
+          }
+        : {}),
       leaseDiagnostics: this.buildLeaseDiagnostics(),
     };
   }
@@ -466,13 +472,18 @@ export class LlamaCppRuntimeService {
     this.syncDesiredState();
   }
 
-  public async start(reason = "manual"): Promise<LlamaCppRuntimeStatus> {
+  public async start(reason = "manual", expectedLaunchFingerprint?: string): Promise<LlamaCppRuntimeStatus> {
     if (this.disposed) {
       throw new Error("llama.cpp runtime service is closed");
     }
     await this.awaitStableLifecycle();
     if (this.disposed) {
       throw new Error("llama.cpp runtime service is closed");
+    }
+    // Validate after waiting for earlier operations and before registering demand.
+    // Lifecycle generation guards protect the remaining async startup steps.
+    if (expectedLaunchFingerprint !== undefined && this.getStatus().launchFingerprint !== expectedLaunchFingerprint) {
+      throw new Error("The runtime changed. Review the current settings before starting Qwen.");
     }
     const demand = classifyPersistentDemand(reason, this.options.config.autoStart);
     if (demand) {
@@ -687,9 +698,12 @@ export class LlamaCppRuntimeService {
     const args = buildLlamaCppLaunchArgs(this.options.rootDir, this.options.config);
     const warm = usesQwenSharedCache(this.options.config) && (reason === "api" || reason === "manual");
     const prepareAt = performance.now();
-    const native =
-      allowPreload && warm && !this.options.runtimeHooks?.spawnProcess
-        ? await prepareQwenHost(commandResolution.command, args, signal, (detail) =>
+    const prepare =
+      this.options.runtimeHooks?.prepareQwenHost ??
+      (this.options.runtimeHooks?.spawnProcess ? undefined : prepareQwenHost);
+    let native =
+      allowPreload && warm && prepare
+        ? await prepare(commandResolution.command, args, signal, (detail) =>
             this.emit("llamacpp_preload_unavailable", detail),
           ).catch(() => {
             this.emit("llamacpp_preload_unavailable", { reason: "preflight" });
@@ -698,22 +712,36 @@ export class LlamaCppRuntimeService {
         : undefined;
     const spawnAt = performance.now();
     if (native) native.timings.ms.prepare = Math.round(spawnAt - prepareAt);
-    let child: ChildProcess;
-    try {
+    const command = commandResolution.command;
+    const launch = () => {
       throwIfAborted(signal);
       this.assertLifecycleGeneration(generation);
       const env = buildLlamaCppChildEnv(process.env);
       if (native) env.LLAMA_API_KEY = native.token;
-      child = spawnProcess(native?.host ?? commandResolution.command, native?.args ?? args, {
+      return spawnProcess(native?.host ?? command, native?.args ?? args, {
         cwd: this.options.rootDir,
         env,
         stdio: [native ? "pipe" : "ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,
       });
+    };
+    let child: ChildProcess;
+    try {
+      child = launch();
+      if (native && !child.pid) {
+        // A denied spawn may emit an asynchronous error after returning no PID.
+        // Never let that notification mark the replacement process unhealthy.
+        child.on("error", (error) => this.emit("llamacpp_spawn_error", { message: error.message }));
+        throw new Error("Qwen accelerator did not return a process identifier");
+      }
     } catch (error) {
-      native?.close();
-      throw error;
+      if (!native) throw error;
+      native.close();
+      if (signal.aborted || generation !== this.lifecycleGeneration || this.closed || this.process) throw error;
+      this.emit("llamacpp_preload_unavailable", { reason: "spawn", timings: { ...native.timings.ms } });
+      native = undefined;
+      child = launch();
     }
     child.on("error", (error) => {
       const belongsToCurrentLifecycle =

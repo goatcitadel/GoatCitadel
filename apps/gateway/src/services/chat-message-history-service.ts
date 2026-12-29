@@ -101,8 +101,9 @@ export interface ChatMessageHistoryDependencies {
 function resolveHistoryModel(deps: ChatMessageHistoryDependencies, options?: { providerId?: string; model?: string }) {
   // Admission and replay both rebuild history. For an explicit loopback
   // provider, its metadata suffices without probing unrelated cloud logins.
-  const local = options?.providerId ? deps.llmService.getLocalChatRuntime?.(options.providerId) : undefined;
-  const runtime = local ?? deps.llmService.getRuntimeConfig({ view: "model_defaults" });
+  const llm = deps.llmService;
+  const local = options?.providerId ? llm.getLocalChatRuntime?.(options.providerId) : undefined;
+  const runtime = local ?? llm.getRuntimeConfig({ view: "model_defaults" });
   const providerId = options?.providerId ?? runtime.activeProviderId;
   const provider = runtime.providers.find((item) => item.providerId === providerId);
   const model = options?.model ?? provider?.defaultModel ?? runtime.activeModel;
