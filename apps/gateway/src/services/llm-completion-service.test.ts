@@ -14,7 +14,7 @@ import { ModelUsageDispatchPersistenceError, ModelUsageDispatchUncertainError } 
 import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
-import { assertAnthropicThinkingFitsMaxTokens, markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
+import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
 import {
   isOpenEndedReply,
   isProgressOnlyFrame,
@@ -949,18 +949,6 @@ describe("createChatCompletionStream", () => {
     expect(sent).toBeLessThan(window - 4_500);
   });
 
-  it("lets a backup model answer when the thinking does not fit the first model", async () => {
-    const host = createHost(async function* (request) {
-      if (request.providerId !== "backup") {
-        assertAnthropicThinkingFitsMaxTokens({ effort: "high", maxTokens: 2_000 });
-      }
-      yield { choices: [{ delta: { content: "The answer." }, finish_reason: "stop" }] };
-    });
-    const result = await collectStream(createChatCompletionStream(host, markOpenEndedReply(createRequest())));
-    expect(result.error).toBeUndefined();
-    expect(JSON.stringify(result.chunks)).toContain("The answer.");
-  });
-
   it.each(["retry", "backup"])("can still use a %s when a model fails after only hidden thinking", async (recovery) => {
     let calls = 0;
     const host = createHost(async function* (request) {
@@ -1594,6 +1582,58 @@ describe("createChatCompletion", () => {
       await claude.close();
     }
   });
+
+  it.each([
+    ["chosen", { reasoning: { effort: "high" as const } }],
+    ["left to the model", {}],
+  ])(
+    "keeps an open-ended reply inside the window through the Anthropic adapter with thinking %s",
+    async (_name, effort) => {
+      const claude = await startFakeAnthropicApi("ok");
+      try {
+        const backup = {
+          model: "backup-model",
+          choices: [{ index: 0, message: { role: "assistant", content: "backup" } }],
+        };
+        const send = claude.llm.chatCompletions.bind(claude.llm);
+        vi.spyOn(claude.llm, "chatCompletions").mockImplementation(async (request, ...rest) =>
+          request.providerId === "backup" ? (backup as never) : send(request, ...rest),
+        );
+        vi.spyOn(claude.llm, "resolveExecutionApiStyle").mockImplementation((providerId) =>
+          providerId === "backup" ? "openai-chat-completions" : "anthropic-messages",
+        );
+        const window = vi.spyOn(claude.llm, "getModelContextWindow");
+        const ask = (fallbacks: Array<{ providerId: string; model: string }>) =>
+          createChatCompletion(
+            {
+              ...createCompletionHost({ fallbacks, completion: async () => ({}) }),
+              llmService: claude.llm,
+            } as LlmCompletionHost,
+            markOpenEndedReply({
+              // A call that names its provider takes no backup unless Chat admitted one.
+              ...(fallbacks.length ? {} : { providerId: "anthropic", model: FAKE_ANTHROPIC_MODEL }),
+              // About 5,000 tokens.
+              messages: [{ role: "user" as const, content: "word ".repeat(4_000) }],
+              ...effort,
+            }),
+          );
+
+        window.mockReturnValue(14_000);
+        await ask([]);
+        const sent = claude.requests[0]!.max_tokens;
+        expect(sent).toBeGreaterThan(8_192);
+        expect(sent).toBeLessThan(14_000 - 4_500);
+
+        // Thinking alone does not fit here: nothing is sent, and a backup model can answer.
+        window.mockReturnValue(8_192);
+        await expect(ask([])).rejects.toThrow("thinking budget");
+        expect(await ask([{ providerId: "backup", model: "backup-model" }])).toMatchObject({ choices: backup.choices });
+        expect(claude.requests).toHaveLength(1);
+      } finally {
+        await claude.close();
+      }
+    },
+  );
 
   it("adds the room to think only once when GoatCitadel prefers an effort", async () => {
     const claude = await startFakeAnthropicApi("ok");
