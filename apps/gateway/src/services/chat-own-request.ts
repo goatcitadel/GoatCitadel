@@ -33,8 +33,9 @@ const LIST_MARKER = /^\s*(?:[-*+]|\d+[.)])\s+/u;
  * user asks for: a pasted project guide names tests, fixes and files on every page.
  *
  * Words that point at the document ("the document above", "the spec below") say which end the request is at. Without
- * them, a message laid out as a document is read by its two ends only when it starts as one or asks about one, since a
- * user can put headings in a long request too. Any other long message is all the user's.
+ * them, a message laid out as a document is read by its two ends only when one end asks about the document or the last
+ * paragraph asks for work after it, since a user can put headings in a long request too. Any other long message is all
+ * the user's.
  */
 export function readOwnRequest(content: string): string {
   const text = content.replace(/\r\n?/gu, "\n").trim();
@@ -58,7 +59,7 @@ export function readOwnRequest(content: string): string {
   if (POINTS_AHEAD.test(opening)) return readRequestBeforeDocument(paragraphs, opening);
   if ((text.match(/^#{1,6}\s/gmu)?.length ?? 0) < MIN_DOCUMENT_HEADINGS) return content;
   const closing = (paragraphs.at(-1) ?? "").slice(-REQUEST_CHARS);
-  if (!isHeading(text.split("\n", 1)[0]!) && !opensWithQuestion && !asksAboutDocument(closing)) return content;
+  if (!opensWithQuestion && !asksAboutDocument(closing) && !asksForWorkAfterDocument(text, paragraphs)) return content;
   return `${opening}\n\n${closing}`;
 }
 
@@ -112,6 +113,15 @@ function findTaskListStart(lines: readonly string[], end: number): number | unde
   if (OPENS_WITH_TASK.test(lines[leadIn]!.trim())) return leadIn;
   const introduces = before === first - 1 || lines[before]!.trimEnd().endsWith(":");
   return introduces ? undefined : first;
+}
+
+/** A last paragraph right under a heading is a section of what comes before it, not words added after a document. */
+function asksForWorkAfterDocument(text: string, paragraphs: readonly string[]): boolean {
+  return (
+    isHeading(text.split("\n", 1)[0]!) &&
+    !isHeading(paragraphs.at(-2) ?? "") &&
+    OPENS_WITH_TASK.test(paragraphs.at(-1) ?? "")
+  );
 }
 
 function asksAboutDocument(words: string): boolean {

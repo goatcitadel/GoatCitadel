@@ -148,6 +148,29 @@ describe("the request around a pasted document", () => {
     },
   );
 
+  it.each(["Keep the report concise.", "Add a short summary."])(
+    "keeps every section of a request that starts with a heading and ends in: %s",
+    (last) => {
+      const background = "The build has been slow since Monday and nobody is sure why. ".repeat(30);
+      const content = [
+        `# Context\n\n${background}`,
+        "# Requirements\n\nFix parser.ts and run the tests.",
+        `# Delivery\n\n${last}`,
+      ].join("\n\n");
+      expect(readOwnRequest(content)).toBe(content);
+      expect(detectSustainedCodingIntent(content)).toBe(true);
+    },
+  );
+
+  it.each(["Write a short summary.", "Please review it."])(
+    "leaves a document's work to it when the words after it ask for something else: %s",
+    (request) => {
+      const content = `${DOCUMENT}\n\n${request}`;
+      expect(readOwnRequest(content).endsWith(`\n\n${request}`)).toBe(true);
+      expect(detectSustainedCodingIntent(content)).toBe(false);
+    },
+  );
+
   it("leaves a message of ordinary length as it is", () => {
     const content = "Here is my plan.\n\nFix parser.ts.\n\nThe tests are above.";
     expect(readOwnRequest(content)).toBe(content);
