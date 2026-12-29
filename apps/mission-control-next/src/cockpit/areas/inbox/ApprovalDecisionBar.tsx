@@ -1,24 +1,16 @@
-import { useDeferredApprovalDecision, type DeferredApprovalDecision } from "./use-deferred-approval-decision";
+import { useDeferredApprovalDecision } from "./use-deferred-approval-decision";
 import { useActionUnchanged } from "./use-action-unchanged";
 import { useApprovalDecisionFocus } from "./use-approval-decision-focus";
 import { useChatAllowanceControls, type ChatAllowanceChoice } from "./use-chat-allowance-controls";
 import { isPracticeGateway } from "@goatcitadel/mission-control-shared/api/gateway-transport";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
-import type { SpecialistEvidence } from "./specialist-approval-evidence";
 import { specialistEvidenceKey } from "./specialist-approval-key";
 import { specialistApprovalCode } from "./load-specialist-approval-code";
 import { useDeferredApprovalCode } from "./use-deferred-approval-code";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { scopeDiffers } from "./installation-settings-approval";
-import {
-  canOfferChatToolGrant,
-  canOfferChatToolRepeatGrant,
-  canonicalJsonString,
-  type ApprovalRequest,
-  type OperatorInboxItem,
-  type ToolGrantRecord,
-} from "@goatcitadel/contracts";
+import { canOfferChatToolGrant, canOfferChatToolRepeatGrant, canonicalJsonString } from "@goatcitadel/contracts";
 import { fetchApproval } from "@goatcitadel/mission-control-shared/api/approvals";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
@@ -39,7 +31,7 @@ import { useApprovalReviewEvidence } from "./use-approval-review-evidence";
 import { splitApprovalExplanation } from "./approval-preview";
 import { approvalDecisionMessage } from "./approval-settlement";
 import { nullWhenMissing } from "./inbox-record-read";
-import type { PrepareApprove } from "./prepare-approve";
+import type { ApprovalDecisionBarProps, ApprovalDecisionReviewProps } from "./approval-decision-types";
 import {
   beginInboxApprovalAttempt,
   releaseInboxApprovalCheck,
@@ -49,88 +41,6 @@ import {
 } from "./inbox-approval-attempts";
 
 const STILL_PENDING = "The approval is still pending and unchanged. Decide again when ready.";
-
-interface ApprovalDecisionBarProps {
-  specialistEvidence?: SpecialistEvidence;
-  item?: OperatorInboxItem;
-  sessionId?: string;
-  approval: ApprovalRequest;
-  /**
-   * The workspace the approval belongs to. `null` is an approval that belongs to none (a skill change): it is read
-   * without a workspace, since a read scoped to one would not find it, and the active workspace stands in everywhere
-   * else (the review, the attempt lock, the Inbox it refreshes).
-   */
-  workspaceId: string | null;
-  focusAction?: "approve" | "deny";
-  /**
-   * The owner record is being re-read in the background. Decisions stay available: every decision re-reads
-   * the pending record before dispatch, so a background refetch is not a reason to swallow the click.
-   * Owners may keep passing it; it no longer disables the controls.
-   */
-  checking?: boolean;
-  /** The surrounding view already states the expiry (Inbox approval detail), so the review summary leaves it out. */
-  expiryShownNearby?: boolean;
-  /** A reviewer directly above the decision bar already presents the exact request. */
-  summaryShownNearby?: boolean;
-  /** An in-row decision: the buttons and their outcome only. The detail panel keeps the full review. */
-  compact?: boolean;
-  /** Pin the Approve/Deny buttons to the bottom of the scrolling panel so they never need a scroll to reach. */
-  stickyDecisions?: boolean;
-  /**
-   * The approval's full review is already in front of the operator, so a danger-level Approve is one click: the bar
-   * sits inside a dialog that is this approval's review (Settings), or in the Inbox inspector, below the full review of
-   * a skill change that belongs to no workspace and that the operator asked for themselves.
-   */
-  reviewedInPlace?: boolean;
-  /**
-   * The caller is a Settings change dialog, whose change applies to the whole installation. Only an approval that is
-   * also the exact install-wide Settings shape (see isInstallationSettingsApproval) is then decided from any selected
-   * workspace; it is still read and decided in the workspace it was created in.
-   */
-  installationSetting?: boolean;
-  /**
-   * Lets the buttons join the caller's own wrapping line of controls, without a divider. What the bar says about the
-   * decision takes the full width under that line.
-   */
-  inline?: boolean;
-  /** The id of the heading that names this request, where several requests share a page: it joins the group's name. */
-  labelledBy?: string;
-  /** Keeps a decision that is already running, or whose outcome is uncertain, in view after the request expires. */
-  keepAttemptPastExpiry?: boolean;
-  /** Lets the conversation card open its ordinary danger review without an overlay. */
-  inlineDangerReview?: boolean;
-  /** Shows that danger review from the start, so approving is one click. A request that changes meanwhile is closed. */
-  dangerReviewShown?: boolean;
-  /** A decision clicked on Chat's light card before this code was loaded. */
-  deferredIntent?: DeferredApprovalDecision;
-  /** The conversation refreshed an MCP action after a stale decision. */
-  reviewAgain?: boolean;
-  /** Wording for the one-click approve button, when the action has its own ("Run it"). */
-  approveLabel?: string;
-  /** Styles the approve button as a danger action with a shield. */
-  approveDanger?: boolean;
-  /** Leaves out the approve button, so only Deny is offered (the action cannot run here). */
-  withholdApprove?: boolean;
-  /**
-   * Runs after the record is re-read and before the approval is sent (see PrepareApprove). If it throws, nothing is
-   * approved and the error is shown beside the buttons. It may change things the operator asked for, so a click it
-   * outlives (the review remounted for a changed record) goes to `onInvalidated`, never silence.
-   */
-  prepareApprove?: PrepareApprove;
-  onResolved: (message: string) => void;
-  onApproved?: () => void;
-  onTemporaryGrantResolved?: (message: string, grant?: ToolGrantRecord) => void;
-  /** Chat owns this receipt so it can outlive the pending review when another tab settles it. */
-  conflictRecovery?: {
-    isCurrent: () => boolean;
-    onDecision: (decision: "approve" | "reject", message: string) => void;
-  };
-  /**
-   * The click was not sent. `message` says why when it is not that the record changed, and `line` is that message as
-   * the bar shows it, with the link to its next step when there is one.
-   */
-  onInvalidated: (message?: string, line?: ReactNode) => void;
-}
 
 export function ApprovalDecisionBar(props: ApprovalDecisionBarProps) {
   const { activeWorkspaceId } = useUiPreferences();
@@ -158,13 +68,6 @@ export function ApprovalDecisionBar(props: ApprovalDecisionBarProps) {
   );
 }
 
-type ApprovalDecisionReviewProps = Omit<ApprovalDecisionBarProps, "workspaceId"> & {
-  workspaceId: string;
-  /** The approval belongs to no workspace, so it is re-read without one. */
-  detached: boolean;
-  activeWorkspaceId: string;
-};
-
 function ApprovalDecisionReview({
   item,
   specialistEvidence,
@@ -173,6 +76,7 @@ function ApprovalDecisionReview({
   workspaceId,
   focusAction,
   expiryShownNearby = false,
+  actionShownNearby = false,
   summaryShownNearby = false,
   compact = false,
   stickyDecisions = false,
@@ -360,12 +264,15 @@ function ApprovalDecisionReview({
   }
 
   useDeferredApprovalDecision(deferredIntent, hasPreview, (decision, remember) => void decide(decision, remember));
+  const modelInHelp = actionShownNearby && !compact && approval.riskLevel === "safe";
+  const helpInOptions = modelInHelp && offerTemporaryGrant && approval.kind !== "shell.exec";
   const allowance = useChatAllowanceControls(
     offerTemporaryGrant,
     offerRepeatGrant,
     Boolean(attempt),
     (duration) => void decide("approve", duration),
     approval,
+    helpInOptions ? <ApprovalDecisionHelp approval={approval} expanded /> : null,
   );
   if (scopeChanged)
     return (
@@ -398,6 +305,7 @@ function ApprovalDecisionReview({
     );
   // Without the exact action preview nothing can be approved, but denying withholds the action, so Deny stays.
   const canApprove = (hasPreview || specializedReview) && !withholdApprove;
+  const paired = actionShownNearby && canApprove && (approval.riskLevel === "safe" || approval.riskLevel === "caution");
   const reviewInCard =
     inlineDangerReview && approval.riskLevel === "danger" && !specializedReview && !reviewedInPlace && canApprove;
 
@@ -409,6 +317,8 @@ function ApprovalDecisionReview({
       loading={specialist.loading}
       unavailable={specialist.unavailable}
       showSummary={!compact && !reviewInCard && !summaryShownNearby}
+      actionShownNearby={actionShownNearby}
+      modelInHelp={modelInHelp}
       hasPreview={hasPreview || specializedReview}
       offersAllowance={offerTemporaryGrant}
       showExpiry={!expiryShownNearby}
@@ -416,7 +326,6 @@ function ApprovalDecisionReview({
   );
   const status = (
     <>
-      {allowance}
       <ApprovalDecisionStatus
         message={attempt?.message ?? notice}
         uncertain={attempt?.phase === "uncertain"}
@@ -424,7 +333,7 @@ function ApprovalDecisionReview({
         rechecking={rechecking}
         checkAgain={checkAgain}
       />
-      {compact ? null : <ApprovalDecisionHelp />}
+      {compact || helpInOptions ? null : <ApprovalDecisionHelp approval={modelInHelp ? approval : undefined} />}
     </>
   );
 
@@ -432,12 +341,22 @@ function ApprovalDecisionReview({
     <ApprovalDecisionLayout
       inline={inline}
       sticky={stickyDecisions}
+      inCard={actionShownNearby}
       labelledBy={labelledBy}
       preview={preview}
       status={status}
     >
       {canApprove ? (
-        <div ref={approveRef} className={reviewInCard ? "contents" : "inline-flex"}>
+        <div
+          ref={approveRef}
+          className={
+            reviewInCard
+              ? "contents"
+              : paired
+                ? "inline-flex max-sm:min-w-0 max-sm:basis-2/5 max-sm:grow max-sm:[&>button]:w-full"
+                : "inline-flex"
+          }
+        >
           <RiskApprovalAction
             workspaceId={workspaceId}
             approval={{
@@ -467,9 +386,17 @@ function ApprovalDecisionReview({
           />
         </div>
       ) : null}
-      <Button ref={denyRef} type="button" size="sm" disabled={Boolean(attempt)} onClick={() => void decide("reject")}>
+      <Button
+        ref={denyRef}
+        type="button"
+        size="sm"
+        className={paired ? "max-sm:min-w-0 max-sm:basis-2/5 max-sm:grow" : undefined}
+        disabled={Boolean(attempt)}
+        onClick={() => void decide("reject")}
+      >
         Deny
       </Button>
+      {allowance}
     </ApprovalDecisionLayout>
   );
 }

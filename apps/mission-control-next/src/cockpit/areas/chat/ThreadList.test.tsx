@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { MissionThreadedSessionRailData } from "@goatcitadel/threaded-surface-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConversationListPanel } from "./ConversationListPanel";
 import { ThreadList } from "./ThreadList";
+import { ChatConversationRail } from "./ChatConversationRail";
+import { ConversationSidebar } from "../../app/conversation-sidebar";
 
 const viewportContract = vi.hoisted(() => ({ threshold: -1, bounded: false }));
 vi.mock("../../ui/WindowedRecordList", () => ({
@@ -79,6 +82,28 @@ it("says what a search found nothing for and offers to clear it", async () => {
   expect(onSearchChange).toHaveBeenCalledWith("");
   await act(async () => root.render(<ThreadList rail={{ ...rail, search: "" }} />));
   expect(container.textContent).toContain("No conversations in this view.");
+});
+
+it("distinguishes unavailable history from a zero-result search and retries through Chat", async () => {
+  const retry = vi.fn();
+  const rail = {
+    missionSessions: [],
+    externalSessions: [],
+    availableFolders: [],
+    historyView: "active",
+    search: "offsite",
+    historyUnavailable: true,
+  } as unknown as MissionThreadedSessionRailData;
+  await act(async () => root.render(<ThreadList rail={rail} onRetryHistory={retry} />));
+  expect(container.textContent).toContain("Couldn’t load conversations.");
+  expect(container.textContent).not.toContain("No conversations match");
+  const action = [...container.querySelectorAll("button")].find(
+    (item) => item.textContent === "Retry loading conversations",
+  )!;
+  await act(async () => action.click());
+  expect(retry).toHaveBeenCalledOnce();
+  await act(async () => root.render(<ConversationListPanel inSheet rail={rail} />));
+  expect(container.textContent).not.toContain("Retry loading conversations");
 });
 
 it("keeps full titles, server previews and exact search targets on desktop and phone", async () => {
@@ -317,7 +342,7 @@ it("marks a pinned conversation with a Pinned glyph and in its row name", async 
   expect(plain.getAttribute("aria-label")).not.toContain("Pinned,");
 });
 
-it("shows the conversation rail from 1280 px, or from 1600 px while the inspector is open (U-CH-002, U-CH-001)", async () => {
+it("projects New chat and history into one sidebar with project access and keyboard search", async () => {
   const rail = {
     missionSessions: [],
     externalSessions: [],
@@ -333,11 +358,47 @@ it("shows the conversation rail from 1280 px, or from 1600 px while the inspecto
     onCreateSession: vi.fn(),
     historyView: "active",
   } as unknown as MissionThreadedSessionRailData;
-  const aside = () => container.querySelector("aside")!;
-  await act(async () => root.render(<ThreadList rail={rail} />));
-  expect(aside().className).toContain("lg:flex");
-  expect(aside().className).not.toContain("md:flex");
-  await act(async () => root.render(<ThreadList rail={rail} yieldToInspector />));
-  expect(aside().className).toContain("xl:flex");
-  expect(aside().className).not.toContain("lg:flex");
+  const slots = { history: document.createElement("div"), newChat: document.createElement("div") };
+  const sidebar = document.createElement("aside");
+  sidebar.append(slots.newChat, slots.history);
+  document.body.appendChild(sidebar);
+  try {
+    const onOpenProjects = vi.fn();
+    const view = (
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatConversationRail
+          rail={rail}
+          projectOptions={[]}
+          onOpenProjects={onOpenProjects}
+          sheetOpen={false}
+          onSheetOpenChange={vi.fn()}
+        />
+      </QueryClientProvider>
+    );
+    await act(async () =>
+      root.render(<ConversationSidebar.Provider value={slots}>{view}</ConversationSidebar.Provider>),
+    );
+    expect(container.querySelector("aside")).toBeNull();
+    expect(slots.newChat.textContent).toBe("New chat");
+    await act(async () => slots.newChat.querySelector("button")!.click());
+    expect(rail.onCreateSession).toHaveBeenCalledOnce();
+    const projects = [...slots.history.querySelectorAll("button")].find((button) => button.textContent === "Projects");
+    await act(async () => projects!.click());
+    expect(onOpenProjects).toHaveBeenCalledOnce();
+    const search = slots.history.querySelector<HTMLButtonElement>('button[aria-label="Search conversations"]')!;
+    await act(async () => search.click());
+    const field = slots.history.querySelector("input")!;
+    expect(document.activeElement).toBe(field);
+    await act(async () => {
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+    expect(document.activeElement).toBe(search);
+    expect(slots.history.querySelector("input")).toBeNull();
+    await act(async () =>
+      root.render(<ConversationSidebar.Provider value={null}>{view}</ConversationSidebar.Provider>),
+    );
+    expect(sidebar.textContent).toBe("");
+  } finally {
+    sidebar.remove();
+  }
 });

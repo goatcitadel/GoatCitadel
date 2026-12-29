@@ -22,7 +22,9 @@ export function PhoneTitle({
       {area?.parent ? <BackArrow parent={area.parent} navigate={area.navigate} /> : null}
       {/* basis-32: a title keeps a readable width; actions that leave it less move to a row of their own. */}
       <div className="flex min-w-0 flex-1 basis-32 items-center">
-        <h1 className="min-w-0 break-words font-display text-xl font-semibold text-fg">{title}</h1>
+        <h1 title={title} className="min-w-0 line-clamp-2 wrap-anywhere font-display text-xl font-semibold text-fg">
+          {title}
+        </h1>
         {description ? <AboutPage>{description}</AboutPage> : null}
       </div>
     </>
@@ -78,8 +80,8 @@ function AboutPage({ children }: { children: ReactNode }) {
       <PopoverTrigger aria-label="About this page" className={ICON_CONTROL}>
         <Info aria-hidden="true" className="size-5" />
       </PopoverTrigger>
-      <PopoverContent aria-label="About this page" className="p-3">
-        <p data-area-description="" className="text-base text-fg-secondary">
+      <PopoverContent aria-label="About this page" className="cockpit-popover-scroll p-3">
+        <p data-area-description="" className="wrap-anywhere text-base text-fg-secondary">
           {children}
         </p>
       </PopoverContent>

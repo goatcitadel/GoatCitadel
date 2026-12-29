@@ -27,6 +27,7 @@ it("the conversation title is a page title (text-lg) that truncates instead of p
   for (const withDock of [dock, null]) {
     await act(async () => root.render(<ChatSessionTitle title="A long conversation title" dock={withDock} />));
     const h1 = container.querySelector("h1")!;
+    expect(h1.title).toBe("A long conversation title");
     expect(h1.className).toContain("text-lg");
     expect(h1.className).toContain("truncate");
     expect(h1.className).not.toContain("text-base");

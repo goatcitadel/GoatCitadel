@@ -58,7 +58,13 @@ export function WorkRunDetail({ runId }: { runId: string }) {
   const lastErrorCancellation = presentRecordedCancellation(run?.lastError);
   const sessionId =
     typeof run?.payload.sessionId === "string" && run.payload.sessionId.trim() ? run.payload.sessionId : null;
-  const pendingApproval = run && data ? data.approvals.items.some((item) => item.status === "pending") : false;
+  const pending = run && data ? data.approvals.items.filter((item) => item.status === "pending") : [];
+  const pendingApproval = pending.length > 0;
+  // Go straight to a single known decision. Partial traces and multiple waits keep the scoped history.
+  const decision =
+    data?.approvals.state === "available" && !data.approvals.missingIds?.length && pending.length === 1
+      ? pending[0]
+      : undefined;
   const recordedCost = run && data?.providerUsage.state === "available" ? data.providerUsage.totals.costUsd : undefined;
   const costLabel =
     typeof recordedCost === "number" && Number.isFinite(recordedCost) && recordedCost >= 0
@@ -173,7 +179,11 @@ export function WorkRunDetail({ runId }: { runId: string }) {
           {pendingApproval ? (
             <Callout tone="warning" announce={false}>
               This run is waiting for your approval.{" "}
-              <NativeOwnerLink className="font-medium text-accent" href={approvalHistoryHref} scope={ownerScope}>
+              <NativeOwnerLink
+                className="font-medium text-accent"
+                href={decision ? approvalRecordHref(decision.approvalId) : approvalHistoryHref}
+                scope={[workspaceId, runId, decision?.approvalId]}
+              >
                 Open in Inbox
               </NativeOwnerLink>
             </Callout>

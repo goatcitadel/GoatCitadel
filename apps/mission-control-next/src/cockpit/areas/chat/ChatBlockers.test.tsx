@@ -192,7 +192,10 @@ describe("Chat blockers", () => {
       api.fetchApproval.mockResolvedValue({ ...record, status: "approved" });
       return { ok: true, approvalId: record.approvalId, grantError: "Follow-up authorization could not be saved." };
     });
-    await act(async () => findButton("Approve and allow 2 more…")!.click());
+    await act(async () => {
+      findButton("Approve and allow 2 more…")!.click();
+      await vi.dynamicImportSettled();
+    });
     await vi.waitFor(() => expect(document.body.textContent).toContain("$9.60"));
     expect(api.approveVideoFollowUps).not.toHaveBeenCalled();
     const choose = (label: string) =>
@@ -257,7 +260,8 @@ describe("Chat blockers", () => {
     // CH-N06: no "Open this conversation in Chat" link while already inside Chat.
     expect(anchors).toHaveLength(1);
     expect(container.textContent).not.toContain("Open this conversation in Chat");
-    for (const [label, pathname, approvalId] of [["Inspect persisted approval", "/inbox", "approval/1"]] as const) {
+    expect(container.querySelector('[data-chat-approval-id="approval/1"]')?.getAttribute("tabindex")).toBe("-1");
+    for (const [label, pathname, approvalId] of [["Review in Inbox", "/inbox", "approval/1"]] as const) {
       const anchor = anchors.find((link) => link.textContent === label)!;
       expect(anchor).toBeDefined();
       const target = new URL(anchor.href);
@@ -320,9 +324,7 @@ describe("Chat blockers", () => {
     );
     expect(api.fetchApprovals).not.toHaveBeenCalled();
     expect(client.getQueryData(["approvals", "record", "default", "approval/1"])).toBeTruthy();
-    const nativeRecord = [...container.querySelectorAll("a")].find(
-      (link) => link.textContent === "Inspect persisted approval",
-    )!;
+    const nativeRecord = [...container.querySelectorAll("a")].find((link) => link.textContent === "Review in Inbox")!;
     expect(nativeRecord).toBeDefined();
     const recordTarget = new URL(nativeRecord.href);
     expect(recordTarget.pathname).toBe("/inbox");
@@ -432,7 +434,11 @@ it("shows the memory query and uses the Inbox decision owner for a low-risk Chat
         <ChatBlockers
           props={
             {
-              pendingApproval: { approvalId: record.approvalId, riskLevel: "safe" },
+              pendingApproval: {
+                approvalId: record.approvalId,
+                riskLevel: "safe",
+                affectedResources: [record.preview.target],
+              },
               selectedSessionId: "session/1",
               approvalPending: false,
               userInputPending: false,
@@ -454,7 +460,11 @@ it("shows the memory query and uses the Inbox decision owner for a low-risk Chat
   );
   const button = [...container.querySelectorAll("button")].find((entry) => entry.textContent === "Approve once")!;
   expect(button.disabled).toBe(false);
-  expect(container.textContent).toContain("launch decisions");
+  expect(container.querySelector("h3")?.textContent).toBe("Search memory?");
+  expect(container.textContent?.match(/launch decisions/g)).toHaveLength(1);
+  expect(container.textContent?.match(/Memory namespace: all namespaces/g)).toHaveLength(1);
+  expect(container.textContent).toContain("Read only");
+  expect(container.textContent).toContain("Maximum results: 12");
   await act(async () => {
     button.click();
     await vi.dynamicImportSettled();
@@ -1176,6 +1186,24 @@ it("offers Check again and Deny when the record is missing (CH-02)", async () =>
   expect(findButton("Deny")).toBeDefined();
 });
 
+it("keeps keyboard focus on the decision if its controls disappear but its record remains", async () => {
+  api.fetchApproval.mockRejectedValue(new Error("fixture outage"));
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ChatBlockers props={blockerProps()} />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(findButton("Deny")).toBeDefined());
+  act(() => findButton("Deny")!.focus());
+  const record = { approvalId: "approval/1", kind: "tool_invoke", status: "rejected", riskLevel: "safe", payload: {} };
+  api.fetchApproval.mockResolvedValue(record);
+  api.fetchApprovalReplay.mockResolvedValue({ approval: record, effects: [] });
+  await act(async () => client.invalidateQueries({ queryKey: ["approvals", "record"] }));
+  await vi.waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Decided approval"));
+});
+
 it("moves focus to the composer when a decision removes the card it was in (CH-18)", async () => {
   api.fetchApproval.mockRejectedValue(new Error("fixture outage"));
   const composer = document.createElement("textarea");
@@ -1202,6 +1230,43 @@ it("moves focus to the composer when a decision removes the card it was in (CH-1
     expect(document.activeElement).toBe(composer);
   } finally {
     composer.remove();
+  }
+});
+
+it.each([false, true])("handles native blur while submitting a decision (focus moved: %s)", async (moved) => {
+  api.fetchApproval.mockRejectedValue(new Error("fixture outage"));
+  const composer = document.createElement("textarea");
+  composer.value = "Unsent notes";
+  composer.setSelectionRange(3, 5);
+  const other = document.createElement("button");
+  document.body.append(composer, other);
+  const composerRef = { current: composer };
+  const render = (settled: boolean) =>
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <ChatBlockers props={blockerProps({ composerRef, ...(settled ? { pendingApproval: null } : {}) })} />
+        </QueryClientProvider>,
+      ),
+    );
+  try {
+    await render(false);
+    await vi.waitFor(() => expect(findButton("Deny")).toBeDefined());
+    const action = findButton("Deny")!;
+    act(() => {
+      action.focus();
+      action.disabled = true;
+      action.blur();
+      action.dispatchEvent(new FocusEvent("focusout", { bubbles: true, relatedTarget: null }));
+      if (moved) other.focus();
+    });
+    await render(true);
+    expect(document.activeElement).toBe(moved ? other : composer);
+    expect(composer.value).toBe("Unsent notes");
+    expect([composer.selectionStart, composer.selectionEnd]).toEqual([3, 5]);
+  } finally {
+    composer.remove();
+    other.remove();
   }
 });
 

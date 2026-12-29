@@ -1,5 +1,5 @@
-// Cockpit Chat keeps one conversation list (ConversationListPanel): the desktop rail
-// (complementary "Conversations") and, below md, a "Conversations" sheet opened from the
+// Cockpit Chat keeps one conversation list (ConversationListPanel) in its expanded sidebar
+// or, on phones and when collapsed, a "Conversations" sheet opened from the
 // header's "Conversations" button. Both hold search, Filter (Recent/Archived, project, folder), the rows in
 // navigation "Conversations" (the current row has aria-current="page") and Load more.
 // These helpers drive either layout by accessible name.
@@ -18,7 +18,9 @@ export function conversationRowName(title) {
 }
 
 function rail(page) {
-  return page.getByRole("complementary", { name: CONVERSATIONS, exact: true });
+  return page.getByRole("complementary", { name: "Cockpit sidebar", exact: true }).filter({
+    has: page.getByRole("navigation", { name: CONVERSATIONS, exact: true }),
+  });
 }
 
 function sheet(page) {

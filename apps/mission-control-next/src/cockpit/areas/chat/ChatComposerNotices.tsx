@@ -9,7 +9,15 @@ import { presentPreflightReason } from "./chat-model-reason";
 import { DeferredChatRouteNotices } from "./DeferredComposerNotices";
 
 /** Attached files, the route fallback acknowledgement and the file input stay beside the draft at every width. */
-export function ChatComposerNotices({ props, onChooseModel }: { props: Controls; onChooseModel?: () => void }) {
+export function ChatComposerNotices({
+  props,
+  onChooseModel,
+  onRestoreFocus,
+}: {
+  props: Controls;
+  onChooseModel?: () => void;
+  onRestoreFocus?: () => void;
+}) {
   const route = props.routePreflight;
   const routeLabel = useModelLabel(
     route?.effectiveProviderId,
@@ -21,7 +29,10 @@ export function ChatComposerNotices({ props, onChooseModel }: { props: Controls;
       <ChatAttachmentChips
         attachments={props.pendingAttachments}
         disabled={props.historicalReadOnly || props.sending}
-        onRemove={props.onRemoveAttachment}
+        onRemove={(id) => {
+          props.onRemoveAttachment(id);
+          onRestoreFocus?.();
+        }}
       />
       {(props.routeBoundaryAckRequired && !props.routeBoundaryAcknowledged) || route?.fileOutputNotice ? (
         <DeferredChatRouteNotices {...{ props, routeLabel, onChooseModel }} />
@@ -77,7 +88,7 @@ export function ChatComposerSendReason({
   return reason ? (
     <div
       id={COMPOSER_SEND_REASON_ID}
-      role="status"
+      role={reason.kind === "blocked" && reason.announcedByTranscript ? undefined : "status"}
       className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-fg-secondary${besideSend ? " ml-auto justify-end text-right" : ""}`}
     >
       <p className="min-w-0">{reason.message}</p>

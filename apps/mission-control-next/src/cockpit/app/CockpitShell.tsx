@@ -1,10 +1,22 @@
+import { useKeyboardViewport } from "./use-keyboard-viewport";
 import { SheetVisibility } from "../ui/sheet-visibility";
 import { GatewayUnavailableContext } from "./gateway-unavailable-context";
 import { EmbeddedPageHeaderProvider } from "../../features/native-routes/embedded-page-header";
 import { Skeleton } from "../ui/Skeleton";
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import { ClassicOwnerLink } from "../ui/ClassicOwnerLink";
-import { Activity, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Activity,
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import type { EventStreamConnectionState } from "@goatcitadel/mission-control-shared/api/shell-client";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
@@ -20,6 +32,7 @@ import { ScopeLineProvider } from "./scope-line";
 import { MobileNavigationSlot } from "./MobileNavigationSlot";
 import { COCKPIT_AREAS } from "./routes";
 import { Sidebar } from "./Sidebar";
+import { ConversationSearch, ConversationSidebar } from "./conversation-sidebar";
 import { ChatContextHandoffNotice } from "./use-cockpit-shell-switch";
 import { IncomingScopeReview } from "./IncomingScopeReview";
 import { useCockpitRoute } from "./use-cockpit-route";
@@ -107,16 +120,22 @@ function CockpitShellContent({
   const wide = useMediaQuery(RESPONSIVE_QUERIES.abovePhone);
   const [collapseOverride, setCollapseOverride] = useState<boolean | null>(null);
   const sidebarCollapsed = collapseOverride ?? tablet;
+  const [newChat, setNewChat] = useState<HTMLDivElement | null>(null);
+  const [history, setHistory] = useState<HTMLDivElement | null>(null);
+  const conversationSidebar = useMemo(
+    () => (conversationVisible && wide && !sidebarCollapsed && newChat && history ? { newChat, history } : null),
+    [conversationVisible, wide, sidebarCollapsed, newChat, history],
+  );
 
   const titleDetail = useCockpitTitleDetailValue();
   // Capabilities' Advanced setup lives under Connectors in the address but is its own page.
   const titleSection =
     area === "capabilities" && rest[0] === "connectors" && rest[1] === "advanced" ? "advanced" : rest[0];
   const documentTitle = cockpitDocumentTitle(
-    areaLabel,
+    projectsVisible ? "Projects" : areaLabel,
     area === "chat" || area === "gallery" ? undefined : titleSection,
     area,
-    area === "chat" || area === "work" ? titleDetail : undefined,
+    conversationVisible || area === "work" ? titleDetail : undefined,
   );
   useEffect(() => {
     const previous = document.title;
@@ -126,6 +145,7 @@ function CockpitShellContent({
     };
   }, [documentTitle]);
 
+  useKeyboardViewport();
   useFocusPageOnAreaChange(area);
 
   useLayoutEffect(() => {
@@ -160,7 +180,7 @@ function CockpitShellContent({
 
   return (
     <InspectorProvider>
-      <div className="flex h-dvh flex-col bg-canvas text-fg">
+      <div className="cockpit-viewport cockpit-safe-x flex flex-col bg-canvas text-fg">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-70 focus:rounded-md focus:bg-overlay focus:px-3 focus:py-2 focus:text-sm focus:text-fg focus:shadow-overlay"
@@ -188,7 +208,9 @@ function CockpitShellContent({
               onOpenPalette={openPalette}
               streamState={streamState}
               collapsed={sidebarCollapsed}
-              onToggleCollapsed={() => setCollapseOverride(!sidebarCollapsed)}
+              onToggleCollapsed={toggleSidebar}
+              newChatSlot={conversationVisible ? setNewChat : undefined}
+              historySlot={conversationVisible ? setHistory : undefined}
             />
           ) : null}
           {/* Cockpit pages title themselves with AreaHeader, so embedded shared pages drop their own h1. */}
@@ -212,10 +234,14 @@ function CockpitShellContent({
                     <AreaErrorBoundary label="Chat" resetKey={chatScope + search}>
                       <GatewayUnavailableContext.Provider value={Boolean(gatewayReachability?.unavailable)}>
                         <SheetVisibility.Provider value={conversationVisible}>
-                          <ChatArea
-                            gatewayUnavailable={gatewayReachability?.unavailable}
-                            onVisibleSessionChange={onVisibleSessionChange}
-                          />
+                          <ConversationSearch.Provider value={openPaletteFrom}>
+                            <ConversationSidebar.Provider value={conversationSidebar}>
+                              <ChatArea
+                                gatewayUnavailable={gatewayReachability?.unavailable}
+                                onVisibleSessionChange={onVisibleSessionChange}
+                              />
+                            </ConversationSidebar.Provider>
+                          </ConversationSearch.Provider>
                         </SheetVisibility.Provider>
                       </GatewayUnavailableContext.Provider>
                     </AreaErrorBoundary>

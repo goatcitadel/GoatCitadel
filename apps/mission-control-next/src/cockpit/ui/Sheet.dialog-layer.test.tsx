@@ -75,6 +75,7 @@ it("opens a dialog over a sheet, closes only the dialog on Escape and returns fo
     button("Open sheet").focus();
     button("Open sheet").click();
   });
+  await act(async () => vi.dynamicImportSettled());
   await vi.waitFor(() => expect(drawer()?.getAttribute("data-state")).toBe("open"));
   await act(async () => {
     button("Forget memory").focus();
@@ -102,4 +103,21 @@ it("removes the drawer and scrim when a retained area hides during dismissal", a
   await vi.waitFor(() => expect(drawer()?.dataset.state).toBe("open"));
   await act(async () => button("Leave area").click());
   await vi.waitFor(() => expect(document.querySelector("[data-vaul-drawer], [data-vaul-overlay]")).toBeNull());
+});
+
+it("keeps the sheet open when Escape belongs to a pending native dialog", async () => {
+  await act(async () => button("Open sheet").click());
+  await act(async () => vi.dynamicImportSettled());
+  await vi.waitFor(() => expect(drawer()?.dataset.state).toBe("open"));
+  const review = document.createElement("dialog");
+  review.setAttribute("aria-modal", "true");
+  review.setAttribute("role", "dialog");
+  document.body.append(review);
+  review.showModal();
+  await act(async () => {
+    review.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(drawer()?.dataset.state).toBe("open");
+  review.close();
+  review.remove();
 });

@@ -36,6 +36,7 @@ const filterButton = () => container.querySelector<HTMLButtonElement>('button[ar
 const panel = () => document.querySelector<HTMLElement>('[role="dialog"][aria-label="Filter conversations"]');
 async function openFilter() {
   await act(async () => filterButton().click());
+  await act(async () => vi.dynamicImportSettled());
   return vi.waitFor(() => {
     expect(panel()).not.toBeNull();
     return panel()!;
@@ -49,6 +50,20 @@ const choice = (group: string, label: string) =>
 describe("shared cockpit conversation filters", () => {
   // The panel loads on first use; loading it here keeps a busy machine from timing out the first test.
   beforeAll(async () => void (await import("../../ui/PopoverRuntime")));
+
+  it("focuses the first filter on open and restores its trigger on Escape", async () => {
+    await act(async () => root.render(<ChatConversationFilters rail={rail()} />));
+    filterButton().focus();
+    await openFilter();
+    await vi.waitFor(() => expect(document.activeElement).toBe(choice("Show", "Recent")));
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    await vi.waitFor(() => expect(panel()).toBeNull());
+    await vi.waitFor(() => expect(document.activeElement).toBe(filterButton()));
+  });
 
   it("uses the exact view, project and folder owner callbacks and keeps the panel open", async () => {
     const owner = rail();

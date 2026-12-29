@@ -1,4 +1,5 @@
-import { createContext, useContext, useEffect } from "react";
+import type { ChatTranscriptProps } from "./use-transcript-announcement";
+import { createContext, useContext, useEffect, useImperativeHandle, useRef, useState } from "react";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 
 /** What the transcript is showing a card for: a decision that is waiting for you, or nothing. */
@@ -36,6 +37,74 @@ export function focusAfterJump(
   }
   if (composer && !(composer as HTMLTextAreaElement).disabled) composer.focus({ preventScroll: true });
   else scroller?.focus({ preventScroll: true });
+}
+
+export function useTranscriptJump({
+  jumpToLatest,
+  scrollRef,
+  scopeKey,
+  workJump,
+  composer,
+}: {
+  jumpToLatest: () => void;
+  scrollRef: React.RefObject<HTMLElement | null>;
+  scopeKey: string;
+  workJump: ChatTranscriptProps["workJump"];
+  composer: ChatTranscriptProps["props"]["composerRef"];
+}) {
+  const region = useRef<HTMLDivElement>(null);
+  const [waiting, setWaiting] = useState<WaitingDecision>(null);
+  const mounted = useRef(true);
+  // Owned here, not by the button: the jump can make the button unmount before the timer fires.
+  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (focusTimer.current) clearTimeout(focusTimer.current);
+    };
+  }, [scopeKey]);
+  useImperativeHandle(
+    workJump,
+    () => (target) => {
+      jumpToLatest();
+      const owner = region.current;
+      if (focusTimer.current) clearTimeout(focusTimer.current);
+      // The last row can still be virtualized and the mobile sheet can still own focus.
+      let attempts = 0;
+      const focusTarget = () => {
+        if (!owner || owner !== region.current || !mounted.current) return;
+        const card = [
+          ...owner.querySelectorAll<HTMLElement>(
+            "[data-chat-approval-id], [data-chat-browser-id], [data-chat-waiting-decision]",
+          ),
+        ].find(({ dataset }) =>
+          "approvalId" in target
+            ? dataset.chatApprovalId === target.approvalId
+            : "browserId" in target
+              ? dataset.chatBrowserId === target.browserId
+              : dataset.chatWaitingDecision !== undefined && !dataset.chatApprovalId,
+        );
+        if (card && !owner.closest('[aria-hidden="true"]')) {
+          card.focus({ preventScroll: true });
+          card.scrollIntoView({ block: "nearest" });
+        } else if (++attempts < 12) {
+          focusTimer.current = setTimeout(focusTarget, 40);
+        } else scrollRef.current?.focus({ preventScroll: true });
+      };
+      focusTimer.current = setTimeout(focusTarget, 0);
+    },
+    [jumpToLatest, scrollRef],
+  );
+  const jumpAndFocus = () => {
+    jumpToLatest();
+    // CH-18: the button unmounts once the reader is at the end, so focus moves on after the jump.
+    focusTimer.current = setTimeout(
+      () => focusAfterJump(region.current, composer?.current ?? null, scrollRef.current, waiting),
+      0,
+    );
+  };
+  return { region, waiting, setWaiting, mounted, jumpAndFocus };
 }
 
 /** The jump button. Moving focus afterwards is the transcript's job: this button unmounts when the jump follows output. */

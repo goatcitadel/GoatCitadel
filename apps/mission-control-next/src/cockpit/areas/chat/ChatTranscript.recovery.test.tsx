@@ -126,6 +126,28 @@ it("mentions a decision at the end of a response only when one is waiting (CH-10
   expect(status()).toBe("Response ended. A decision is waiting for you.");
 });
 
+it("announces a durable turn and its waiting approval only on transitions", async () => {
+  const item = turn("durable");
+  const thread = { sessionId: "session-1", turns: [item] } as never;
+  const status = () => container.querySelector('[aria-label="Messages"] > [role="status"]')!;
+  item.trace.status = "queued";
+  await render(<ChatTranscript props={props({ thread })} />);
+  expect(status().textContent).toBe("");
+  item.trace.status = "running";
+  await render(<ChatTranscript props={props({ thread })} />);
+  expect(status().textContent).toBe("Work is running.");
+  item.trace.status = "waiting_for_approval";
+  const pendingApproval = { approvalId: "a", riskLevel: "safe" } as never;
+  await render(<ChatTranscript props={props({ thread, pendingApproval })} />);
+  expect(status().textContent).toBe("An approval is waiting for you.");
+  const text = status().firstChild;
+  await render(<ChatTranscript props={props({ thread, pendingApproval })} />);
+  expect(status().firstChild).toBe(text);
+  item.trace.status = "cancelled";
+  await render(<ChatTranscript props={props({ thread })} />);
+  expect(status().textContent).toBe("Response stopped.");
+});
+
 it("names the waiting approval on Jump to latest, and moves focus to its card (CH-18)", async () => {
   const thread = { sessionId: "session-1", turns: [turn("t1")] } as never;
   await render(

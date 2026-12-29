@@ -158,18 +158,23 @@ it("denies in one neutral click, because denying is the safe choice", async () =
 
 it.each([
   { tool: "memory.search", preset: "8h", choice: "8 hours", subject: "Memory searches" },
-  { tool: "memory.search", preset: "session", choice: "Always in this chat", subject: "Memory searches" },
-  { tool: "memory.search", preset: "workspace", choice: "Always in this workspace", subject: "Memory searches" },
+  { tool: "memory.search", preset: "session", choice: "Allow until this chat ends", subject: "Memory searches" },
+  {
+    tool: "memory.search",
+    preset: "workspace",
+    choice: "Allow for 30 days in this workspace",
+    subject: "Memory searches",
+  },
   {
     tool: "http.get",
     preset: "workspace",
-    choice: "Always in this workspace",
+    choice: "Allow for 30 days in this workspace",
     subject: "Fetching from docs.example.com",
   },
   {
     tool: "tests.run",
     preset: "session",
-    choice: "Always in this chat",
+    choice: "Allow until this chat ends",
     subject: "Test runs with exactly the same settings",
   },
   {
@@ -242,7 +247,7 @@ it.each([
   await render("chat-1");
   expect(button("Approve once")).toBeDefined();
   expect(button("Deny")).toBeDefined();
-  expect(button(trigger).closest('[aria-label="Approval decisions"]')).toBeNull();
+  expect(button(trigger).closest('[aria-label="Approval decisions"]')).toBe(button("Deny").parentElement);
   expect(button(trigger).getAttribute("aria-expanded")).toBe("false");
   const choices = () => [...container.querySelectorAll<HTMLButtonElement>("button[data-allowance-choice]")];
   expect(choices()).toEqual([]);
@@ -254,8 +259,8 @@ it.each([
     calendar
       ? ["15 minutes", "1 hour", "8 hours", "24 hours", "7 days"]
       : [
-          `Always in this chat${subject}, until you end it`,
-          `Always in this workspace${subject}, for 30 days`,
+          `Allow until this chat ends${subject}`,
+          `Allow for 30 days in this workspace${subject}`,
           "15 minutes",
           "1 hour",
           "8 hours",

@@ -218,6 +218,8 @@ function RequestRow({
     <div
       role="group"
       aria-label="Code Mode request"
+      data-chat-approval-id={approvalId}
+      tabIndex={-1}
       className="space-y-1 text-sm"
       onFocusCapture={() => {
         focusWithin.current = true;

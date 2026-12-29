@@ -12,6 +12,8 @@ export function ApprovalDecisionPreview({
   loading,
   unavailable,
   showSummary,
+  actionShownNearby,
+  modelInHelp,
   hasPreview,
   offersAllowance,
   showExpiry,
@@ -22,6 +24,8 @@ export function ApprovalDecisionPreview({
   loading: boolean;
   unavailable: boolean;
   showSummary: boolean;
+  actionShownNearby: boolean;
+  modelInHelp: boolean;
   hasPreview: boolean;
   offersAllowance?: boolean;
   showExpiry: boolean;
@@ -42,6 +46,8 @@ export function ApprovalDecisionPreview({
       workspaceId={workspaceId}
       evidence={review.evidence}
       offersAllowance={offersAllowance}
+      actionShownNearby={actionShownNearby}
+      modelInHelp={modelInHelp}
       showExpiry={showExpiry}
     />
   );

@@ -36,19 +36,19 @@ export function SourcesPanel({ turn }: { turn: ChatThreadTurnRecord | undefined 
       {turn.citations.map((source: ChatCitationRecord) => {
         const href = safeSourceHref(source.url);
         return (
-          <li key={source.citationId} className="py-3 text-sm">
+          <li key={source.citationId} className="min-w-0 py-3 text-sm wrap-anywhere">
             <p className="mb-1 text-xs text-fg-muted">{presentSourceType(source.sourceType)}</p>
             {href ? (
               <a
                 href={href}
                 target="_blank"
                 rel="noreferrer noopener"
-                className="font-medium text-accent underline-offset-2 hover:underline"
+                className="inline-block max-w-full font-medium text-accent underline underline-offset-2 max-sm:min-h-11 max-sm:py-3"
               >
-                {source.title || "Open source"}
+                {source.title?.trim() || "Open source"}
               </a>
             ) : (
-              <span className="font-medium text-fg">{source.title || "Source"}</span>
+              <span className="font-medium text-fg">{source.title?.trim() || "Source"}</span>
             )}
             {source.passages?.length ? (
               <ChatSourcePassages passages={source.passages} />

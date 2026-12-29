@@ -159,6 +159,7 @@ export function assertApprovedDecisionReceipt({ approvalId, workspaceId, decisio
     "Follow-on settlement is pending.",
     "Approval effects settled. Linked work has its own execution outcome.",
     "Follow-on execution needs separate verification.",
+    ...(decision.approval.actionOutcome === "executed" ? ["The approved action ran."] : []),
   ];
   assert.ok(
     followOnMessages.some((message) => rendered === `Decision recorded: Approved. ${message}`),

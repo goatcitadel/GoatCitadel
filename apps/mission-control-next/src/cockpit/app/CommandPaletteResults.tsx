@@ -7,7 +7,8 @@ import type { PaletteObject, PaletteScope, PaletteSearchGroup } from "./command-
 /** Every palette group's heading is padded like its items, so headings and items share a left edge. */
 export const PALETTE_GROUP_CLASS = "text-xs text-fg-muted [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1";
 
-export const PALETTE_ITEM_CLASS = "cursor-pointer rounded-sm px-3 py-2 text-sm text-fg data-[disabled=true]:opacity-60";
+export const PALETTE_ITEM_CLASS =
+  "cursor-pointer rounded-md px-3 py-2 text-base text-fg transition-colors data-[selected=true]:bg-accent/10 data-[disabled=true]:opacity-60";
 
 export function CommandPaletteResults({
   groups,

@@ -34,6 +34,16 @@ export function approvalResolutionLine(approval: ApprovalRequest): string | null
   return parts.length ? parts.map(sentence).join(" ") : null;
 }
 
+// A recorded action outcome is narrower than completion of any linked run.
+export function hasRecordedExecution(approval: ApprovalRequest): boolean {
+  return (
+    (approval.status === "approved" || approval.status === "edited") &&
+    approval.kind !== "desktop.errand.action" &&
+    approval.actionOutcome === "executed" &&
+    !approval.followUp
+  );
+}
+
 export function approvalDecisionMessage(approval: ApprovalRequest, effects: ApprovalEffectRecord[] = []): string {
   if (approvalExpiredUnresolved(approval)) return "Expired before an operator decision; recorded as denied.";
   const decision = `Decision recorded: ${presentApprovalStatus(approval.status).label}. `;
@@ -53,5 +63,6 @@ export function approvalDecisionMessage(approval: ApprovalRequest, effects: Appr
     return decision + "Follow-on settlement is pending.";
   if (approval.followUp?.status === "completed")
     return decision + "Approval effects settled. Linked work has its own execution outcome.";
+  if (!effects.length && hasRecordedExecution(approval)) return decision + "The approved action ran.";
   return decision + "Follow-on execution needs separate verification.";
 }

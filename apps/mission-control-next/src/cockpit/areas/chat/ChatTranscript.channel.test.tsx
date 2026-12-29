@@ -422,6 +422,7 @@ describe("ChatTranscript in a channel conversation", () => {
     await render(
       <ChatTranscript props={props(turns, { historicalWindowLoading: true } as never)} channel={telegram} />,
     );
+    await act(async () => vi.dynamicImportSettled());
     expect(container.textContent).toContain("Loading the exact historical message");
     expect(api.markChatSessionRead).not.toHaveBeenCalled();
   });

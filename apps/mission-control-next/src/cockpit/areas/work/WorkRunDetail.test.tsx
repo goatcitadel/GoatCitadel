@@ -85,6 +85,8 @@ it("keeps the exact native approval owner visible when canonical trace coverage 
   }
   expect(new URL(decision.href).searchParams.get("approvalId")).toBe("actual-owner");
   expect(new URL(history.href).searchParams.has("approvalId")).toBe(false);
+  const incomplete = [...container.querySelectorAll("a")].find((link) => link.textContent?.trim() === "Open in Inbox")!;
+  expect(incomplete.href).toBe(history.href);
   expect(container.textContent).not.toContain("Open approvals in the classic view");
   const conversation = [...container.querySelectorAll("a")].find(
     (link) => link.textContent?.trim() === "Open this conversation in Chat",
@@ -216,6 +218,7 @@ it("23.2: leads with the approval wait and the recorded errors before the run hi
   await vi.waitFor(() => expect(container.textContent).toContain("This run is waiting for your approval."));
   const inbox = [...container.querySelectorAll("a")].find((link) => link.textContent?.trim() === "Open in Inbox")!;
   expect(new URL(inbox.href).pathname).toBe("/inbox");
+  expect(new URL(inbox.href).searchParams.get("approvalId")).toBe("ap-1");
   const errors = container.querySelector('[aria-label="Recorded run errors"]')!;
   const history = [...container.querySelectorAll("h2")].find((item) => item.textContent === "Run history")!;
   expect(errors.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

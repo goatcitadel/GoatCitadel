@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
+import { switchToClassicView } from "./classic-owner-navigation.mjs";
 import { assertIntegrationDialogBounds } from "./cockpit-integration-connections-proof.mjs";
 import { requestCockpitSettingsPage, settingsSection } from "./cockpit-settings-page-navigation.mjs";
 
@@ -93,13 +94,7 @@ export async function runCockpitRuntimeControlsProof({ context, browser, stack, 
         assert.equal(await voice.getByRole("button", { name: "Install starter model", exact: true }).isDisabled(), true);
         await settingsSection(page, "Server").click();
         // The Server tab has no link to Classic; switch layouts where the shell offers it.
-        if (variant === "mobile") {
-          await page.getByRole("button", { name: "More areas and settings", exact: true }).click();
-          await page.getByRole("button", { name: "Switch to the classic view", exact: true }).click();
-        } else {
-          await page.getByRole("button", { name: "Settings and theme", exact: true }).click();
-          await page.getByRole("menuitem", { name: "Switch to the classic view", exact: true }).click();
-        }
+        await switchToClassicView(page, variant);
         await page.waitForFunction(() => document.documentElement.dataset.shell === "classic");
         await page.getByRole("button", { name: "Voice setup", exact: true }).click();
         const classic = page.getByRole("region", { name: "Local voice runtime controls", exact: true });
