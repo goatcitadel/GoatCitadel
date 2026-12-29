@@ -106,6 +106,10 @@ When changing this repo:
 9. Before acting on a GitHub Security finding (code scanning, secret scanning, Dependabot), read [`docs/security/findings-triage.md`](docs/security/findings-triage.md). It captures recurring CodeQL patterns such as `js/missing-rate-limiting` and `js/unhandled-error-in-stream-pipeline`, Dependabot triage, the narrow `secret_scanning.yml` allowlist convention, and the rules around the synthetic token fixtures in the redaction tests. Do not re-derive these decisions from scratch.
 10. Before changing anything an operator sees, read [`DESIGN.md`](DESIGN.md) and [`PRODUCT.md`](PRODUCT.md) at the repository root: they hold the cockpit's visual language and the product framing that coding agents must keep, and they are repository guidance only (the runtime injects a workspace's own copies, never these).
 
+## Release and local update versions
+
+Every product update, including local builds installed for testing, must have a strictly higher SemVer than both the installed build and the latest published release. Check both before building. Bump the root `package.json` and its pin in `scripts/validate-governance-docs.mjs` together. Increment the RC number for each candidate and advance the patch, minor or major version as appropriate. A prerelease sorts below its corresponding final version, so start a new patch line after a final build. Build both architectures from the same clean commit. Verify the tag, installer product version, release manifests and installed version agree. Reserve equal versions for repairs with identical release manifests. Use the reviewed rollback flow for downgrades.
+
 ## Repository, Worktree, and Multi-Agent Safety
 
 Assume a checkout may contain work owned by the user or another agent, even when the task sounds isolated.

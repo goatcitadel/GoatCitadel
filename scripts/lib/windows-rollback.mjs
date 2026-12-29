@@ -332,8 +332,17 @@ export async function validateWindowsSetup(root, stagedApp, sourceInstaller, rol
   const staged = await readRollbackBuild(stagedApp);
   if (!rollback) {
     if (pending) throw new Error("A rollback is pending. Finish recovery before upgrading.");
-    if (current && compareRollbackVersions(staged.version, current.version) < 0) {
+    if (!current) return;
+    const order = compareRollbackVersions(staged.version, current.version);
+    if (order < 0) {
       throw new Error("An older installer requires a reviewed rollback from GoatCitadel.");
+    }
+    if (order === 0) {
+      // The same commit can produce different payloads, especially from a modified checkout.
+      const manifestHash = (app) => digest(path.join(app, "release-manifest.json"), 16 * 1024 ** 2);
+      if ((await manifestHash(stagedApp)) !== (await manifestHash(path.join(root, "app")))) {
+        throw new Error("A different build already uses this version. Choose an installer with a newer version.");
+      }
     }
     return;
   }
