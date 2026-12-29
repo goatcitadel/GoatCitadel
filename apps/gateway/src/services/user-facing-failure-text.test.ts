@@ -97,6 +97,8 @@ describe("buildPlainApprovedToolFailureText", () => {
     ["a passphrase with repeated spaces", "correct  horse battery"],
     ["a value of several lines", "first line\nsecond line"],
     ["a value with signs", "a+b(c$"],
+    ["a very short password", "x7"],
+    ["a password that is an everyday word", "token"],
   ])("never shows %s from a variable named as a credential", (_name, value) => {
     vi.stubEnv("VENDOR_PASSWORD", value);
     try {
@@ -109,6 +111,20 @@ describe("buildPlainApprovedToolFailureText", () => {
           expect(text).toContain("login failed for [REDACTED], try again");
         }
       }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps ordinary words and numbers that a setting also holds", () => {
+    vi.stubEnv("VENDOR_AUTH_MODE", "token");
+    vi.stubEnv("VENDOR_TOKEN_LIMIT", "12");
+    vi.stubEnv("VENDOR_PASSWORD", "no");
+    try {
+      const message = "execution error: not a token after 12 tries";
+      expect(buildPlainApprovedToolFailureText("shell.exec", { message, kind: "failed" })).toContain(
+        "not a token after 12 tries",
+      );
     } finally {
       vi.unstubAllEnvs();
     }

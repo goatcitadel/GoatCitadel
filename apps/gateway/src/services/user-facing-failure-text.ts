@@ -73,8 +73,11 @@ export function describeToolForOperator(toolName: string): string {
   return TOOL_DISPLAY_NAMES[toolName] ?? toolName;
 }
 
+/** A variable that holds the credential itself, unlike GOATCITADEL_AUTH_MODE. Its value is hidden whatever it is. */
+const HOLDS_CREDENTIAL = /(?:PASSWORD|PASSPHRASE|SECRET|TOKEN|KEY|CREDENTIALS?|COOKIE)$/iu;
+/** Shorter values are found in ordinary words, so they are hidden only where they stand alone. */
 const MIN_CREDENTIAL_LENGTH = 4;
-/** What a variable such as GOATCITADEL_AUTH_MODE holds. Hiding these words would only garble the error. */
+/** What the other variables hold when they are only settings. Hiding these words would garble the error. */
 const SETTING_WORD = /^(?:true|false|none|null|auto|token|basic|bearer|oauth|enabled|disabled)$/iu;
 
 /**
@@ -84,15 +87,21 @@ const SETTING_WORD = /^(?:true|false|none|null|auto|token|basic|bearer|oauth|ena
 function redactCredentialValues(text: string): string {
   const values = Object.entries(process.env)
     .filter(([name]) => SECRET_ENV_KEY_PATTERN.test(name))
-    .map(([, value]) => value?.trim() ?? "")
-    .filter((value) => value.length >= MIN_CREDENTIAL_LENGTH && !SETTING_WORD.test(value))
+    .map(([name, value]) => ({ name, value: value?.trim() ?? "" }))
+    .filter(
+      ({ name, value }) =>
+        value !== "" &&
+        (HOLDS_CREDENTIAL.test(name) || (value.length >= MIN_CREDENTIAL_LENGTH && !SETTING_WORD.test(value))),
+    )
+    .map(({ value }) => value)
     .sort((left, right) => right.length - left.length);
   return values.reduce((redacted, value) => {
     const pattern = value
       .split(/\s+/u)
       .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
       .join("\\s+");
-    return redacted.replace(new RegExp(pattern, "gu"), SECRET_REDACTION_MARKER);
+    const found = value.length < MIN_CREDENTIAL_LENGTH ? `(?<!\\w)${pattern}(?!\\w)` : pattern;
+    return redacted.replace(new RegExp(found, "gu"), SECRET_REDACTION_MARKER);
   }, text);
 }
 
