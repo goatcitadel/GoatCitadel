@@ -80,12 +80,15 @@ const MIN_CREDENTIAL_LENGTH = 4;
 /** What the other variables hold when they are only settings. Hiding these words would garble the error. */
 const SETTING_WORD = /^(?:true|false|none|null|auto|token|basic|bearer|oauth|enabled|disabled)$/iu;
 
-/**
- * Hides what variables named as credentials hold, including the short and spaced values that the shared rule skips.
- * Any run of spaces or line breaks matches any other, since an error can be shown on one line.
- */
-function redactCredentialValues(text: string): string {
-  const values = Object.entries(process.env)
+/** A value that can also be a word the shared rules look for, as in "Authorization: Bearer". */
+const PLAIN_WORD = /^[a-z_-]+$/iu;
+
+/** How the tool executor marks the place where it cut long command output. */
+const OUTPUT_CUT = "…[shell output truncated:";
+
+/** What variables named as credentials hold, longest first. */
+function readCredentialValues(): string[] {
+  return Object.entries(process.env)
     .filter(([name]) => SECRET_ENV_KEY_PATTERN.test(name) || HOLDS_CREDENTIAL.test(name))
     .map(([name, value]) => ({ name, value: value?.trim() ?? "" }))
     .filter(
@@ -95,6 +98,13 @@ function redactCredentialValues(text: string): string {
     )
     .map(({ value }) => value)
     .sort((left, right) => right.length - left.length);
+}
+
+/**
+ * Hides credential values, including the short and spaced ones that the shared rule skips. Any run of spaces or line
+ * breaks matches any other, since an error can be shown on one line.
+ */
+function redactCredentialValues(text: string, values: readonly string[]): string {
   return values.reduce((redacted, value) => {
     const pattern = value
       .split(/\s+/u)
@@ -105,9 +115,32 @@ function redactCredentialValues(text: string): string {
   }, text);
 }
 
-/** Home paths go first: the environment holds them too, and `~` reads better than the name of a variable. */
+/**
+ * Home paths go first: the environment holds them too, and `~` reads better than the name of a variable. Plain words go
+ * last: hiding "Bearer" any sooner would keep the shared rules from finding the token after it.
+ */
 function redactForChat(text: string): string {
-  return redactSecretText(redactCredentialValues(redactLocalHomePaths(text)), { env: process.env }).value;
+  const values = readCredentialValues();
+  const distinct = values.filter((value) => !PLAIN_WORD.test(value));
+  const words = values.filter((value) => PLAIN_WORD.test(value));
+  const shared = redactSecretText(redactCredentialValues(redactLocalHomePaths(text), distinct), { env: process.env });
+  return redactCredentialValues(shared.value, words);
+}
+
+/**
+ * The cut in long command output can fall inside a credential, and half of one matches no rule. So the text stops short
+ * of the cut by the length of the longest credential.
+ */
+function redactBeforeCut(text: string): string {
+  const cut = text.indexOf(OUTPUT_CUT);
+  if (cut < 0) return redactForChat(text);
+  const longest = readCredentialValues()[0]?.length ?? 0;
+  const redacted = redactForChat(text.slice(0, cut).trimEnd());
+  return `${redacted.slice(0, Math.max(0, redacted.length - longest))}…`;
+}
+
+function shorten(text: string): string {
+  return text.length > MAX_ERROR_LENGTH ? `${text.slice(0, MAX_ERROR_LENGTH)}…` : text;
 }
 
 /** The error in one line, safe to show in Chat: no secret, and no profile name in a path. */
@@ -116,8 +149,7 @@ function describeRawError(message: string): string {
     .replace(/^blocked: /u, "")
     .replace(/\s+/gu, " ")
     .trim();
-  const redacted = redactForChat(flattened);
-  return redacted.length > MAX_ERROR_LENGTH ? `${redacted.slice(0, MAX_ERROR_LENGTH)}…` : redacted;
+  return shorten(redactBeforeCut(flattened));
 }
 
 /** A short cause an operator can act on, without paths or error codes. */
@@ -142,7 +174,7 @@ export function buildPlainApprovedToolFailureText(
   }
   // What the note tools say is written for the person reading it.
   if (isObsidianTool(toolName) && isToolExecutionError(failure.message)) {
-    return redactForChat(stripToolErrorPrefix(failure.message));
+    return shorten(redactForChat(stripToolErrorPrefix(failure.message)));
   }
   const cause = describeFailureCause(failure.message);
   const error = describeRawError(failure.message);

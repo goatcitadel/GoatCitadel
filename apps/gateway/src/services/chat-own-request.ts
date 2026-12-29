@@ -47,6 +47,9 @@ export function readOwnRequest(content: string): string {
   const opensWithQuestion = !opensWithWork && asksAboutDocument(opening);
   // The end of a document can point back too, so a first question about the document below comes before that.
   if (opensWithQuestion && POINTS_AHEAD.test(opening)) return opening;
+  const leading = POINTS_AHEAD.test(opening) ? readRequestBeforeDocument(paragraphs, opening) : undefined;
+  // So does a first request that already says what to do.
+  if (leading !== undefined && (leading !== opening || holdsTask(opening))) return leading;
 
   const closingLines = text.slice(-REQUEST_CHARS).split("\n");
   const pointer = closingLines.reduce(
@@ -56,7 +59,7 @@ export function readOwnRequest(content: string): string {
   if (pointer >= 0 && !opensWithWork) {
     return closingLines.slice(findRequestStart(closingLines, pointer)).join("\n").trim();
   }
-  if (POINTS_AHEAD.test(opening)) return readRequestBeforeDocument(paragraphs, opening);
+  if (leading !== undefined) return leading;
   if ((text.match(/^#{1,6}\s/gmu)?.length ?? 0) < MIN_DOCUMENT_HEADINGS) return content;
   const closing = (paragraphs.at(-1) ?? "").slice(-REQUEST_CHARS);
   if (!opensWithQuestion && !asksAboutDocument(closing) && !asksForWorkAfterDocument(text, paragraphs)) return content;
@@ -67,8 +70,22 @@ export function readOwnRequest(content: string): string {
 function readRequestBeforeDocument(paragraphs: readonly string[], opening: string): string {
   const first = paragraphs.findIndex((paragraph) => !isHeading(paragraph));
   const rest = paragraphs.slice(first + 1);
-  const end = asksAboutDocument(opening) ? 0 : rest.findIndex((paragraph) => !OPENS_WITH_TASK.test(paragraph));
+  const end = asksAboutDocument(opening) ? 0 : rest.findIndex((paragraph) => !asksForWork(paragraph));
   return [opening, ...rest.slice(0, end < 0 ? rest.length : end)].join("\n\n").slice(0, REQUEST_CHARS);
+}
+
+/** Whether a paragraph is a task, or a list in which every item is one. */
+function asksForWork(paragraph: string): boolean {
+  if (!isListItem(paragraph)) return OPENS_WITH_TASK.test(paragraph);
+  return paragraph
+    .split("\n")
+    .filter(isListItem)
+    .every((item) => OPENS_WITH_TASK.test(item.replace(LIST_MARKER, "")));
+}
+
+/** Whether any sentence is a task, as in "Use the spec below. Fix parser.ts." */
+function holdsTask(paragraph: string): boolean {
+  return paragraph.split(/(?<=[.!?:])\s+/u).some((sentence) => OPENS_WITH_TASK.test(sentence));
 }
 
 /**

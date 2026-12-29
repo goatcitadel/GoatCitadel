@@ -171,6 +171,29 @@ describe("the request around a pasted document", () => {
     },
   );
 
+  it.each([
+    ["in the paragraph after it", "Use the spec below.\n\nFix parser.ts and run the tests."],
+    ["in the same paragraph", "Use the spec below. Fix parser.ts and run the tests."],
+    ["in a numbered list", "Use the spec below.\n\n1. Fix parser.ts.\n2. Run the tests."],
+    ["in a bulleted list", "Use the spec below.\n\n- Fix parser.ts.\n- Run the tests."],
+  ])("keeps the task %s when the document's last line points back", (_name, request) => {
+    for (const ending of ["", "\n\nRefer to the guide above for terminology."]) {
+      const content = `${request}\n\n${DOCUMENT}${ending}`;
+      expect(readOwnRequest(content)).toBe(request);
+      expect(detectSustainedCodingIntent(content)).toBe(true);
+    }
+  });
+
+  it("leaves a list that is not all work to the document it starts", () => {
+    const content = `Use the spec below.\n\n- Fix parser.ts.\n- The tests were run on Monday.\n\n${DOCUMENT}`;
+    expect(readOwnRequest(content)).toBe("Use the spec below.");
+  });
+
+  it("keeps the task after the document when the first line only points at it", () => {
+    const request = "Fix parser.ts using the spec above and run the tests.";
+    expect(readOwnRequest(`Use the spec below.\n\n${DOCUMENT}\n\n${request}`)).toBe(request);
+  });
+
   it("leaves a message of ordinary length as it is", () => {
     const content = "Here is my plan.\n\nFix parser.ts.\n\nThe tests are above.";
     expect(readOwnRequest(content)).toBe(content);

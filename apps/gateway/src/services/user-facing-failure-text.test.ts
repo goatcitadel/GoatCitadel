@@ -128,6 +128,59 @@ describe("buildPlainApprovedToolFailureText", () => {
     }
   });
 
+  it.each(["Bearer", "Basic", "Authorization", "password"])(
+    "hides what follows a word that a credential variable also holds: %s",
+    (word) => {
+      const opaque = ["8fT2qLx9", "Zr4vB7mN"].join("");
+      const lines = [`Authorization: Bearer ${opaque}`, `Authorization: Basic ${opaque}`, `password=${opaque}`];
+      for (const value of [undefined, word]) {
+        vi.stubEnv("VENDOR_TOKEN", value);
+        try {
+          for (const line of lines) {
+            const text = buildPlainApprovedToolFailureText("shell.exec", {
+              message: `execution error: refused ${line}`,
+              kind: "failed",
+            });
+            expect(text).toContain("refused");
+            expect(text).not.toContain(opaque);
+          }
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      }
+    },
+  );
+
+  it("never shows the part of a credential that was left where command output was cut", () => {
+    const value = ["opaque", "credential", "value", "7319"].join("-");
+    vi.stubEnv("VENDOR_TOKEN", value);
+    try {
+      const say = (output: string) =>
+        buildPlainApprovedToolFailureText("shell.exec", {
+          message: `execution error: ${output}\n…[shell output truncated: 90 bytes omitted]…\n${value.slice(9)} end`,
+          kind: "failed",
+        });
+      const reason = "the deploy script stopped at step four";
+      const split = say(`${reason} for no clear reason ${value.slice(0, 20)}`);
+      expect(split).toContain(reason);
+      expect(split).not.toContain("opaque");
+      expect(split).not.toContain(value.slice(9));
+      expect(say(`${reason} with ${value} and gave up, see the log for more`)).toContain(`${reason} with [REDACTED]`);
+      expect(say(value.slice(0, 20))).toBe("The approved action (Run command) didn't work. The error was: …");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps a long error of the note tools short", () => {
+    const text = buildPlainApprovedToolFailureText("obsidian.append", {
+      message: `execution error: The note can't be saved. ${"y".repeat(2_000)}`,
+      kind: "failed",
+    });
+    expect(text).toMatch(/^The note can't be saved\. y+…$/u);
+    expect(text.length).toBeLessThanOrEqual(401);
+  });
+
   it("keeps ordinary words and numbers that a setting also holds", () => {
     vi.stubEnv("VENDOR_AUTH_MODE", "token");
     vi.stubEnv("VENDOR_TOKEN_LIMIT", "12");
