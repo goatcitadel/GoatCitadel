@@ -53,6 +53,9 @@ const LLAMACPP_STATUS_FIELDS = {
   lastError: "ignore",
   updatedAt: "ignore",
   launchCommandPreview: "announce",
+  launchProfile: "announce",
+  launchFingerprint: "announce",
+  cacheWarmup: "announce",
   leaseDiagnostics: "announce",
 } as const satisfies Record<keyof LlamaCppRuntimeStatus, "announce" | "ignore">;
 
@@ -95,8 +98,10 @@ export function createLlamaCppRoutePort(deps: LlamaCppRoutePortDependencies): Ll
       return status;
     },
     startLlamaCppHuggingFaceDownload: (input) => runtime.startHuggingFaceDownload(input),
-    startLlamaCppRuntime: async () => {
-      const status = await runtime.start("api");
+    startLlamaCppRuntime: async (expectedLaunchFingerprint?: string) => {
+      const status = await (expectedLaunchFingerprint === undefined
+        ? runtime.start("api")
+        : runtime.start("api", expectedLaunchFingerprint));
       await announce("llamacpp_started", status);
       return status;
     },

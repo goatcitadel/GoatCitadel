@@ -89,6 +89,102 @@ function fixture() {
     service: () => new BackgroundLearningQueueService(deps),
   };
 }
+it("holds reviews through overlapping starts and renewed Chat grace, then resumes", async () => {
+  const f = fixture();
+  const service = f.service();
+  const queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true });
+  const run = f.storage.durableRuns.getRun(f.storage.backgroundLearningJobs.get(queued.jobId)!.runId);
+  const check = vi.spyOn(f.deps, "readiness");
+  const now = Date.now();
+  const failed = service.beginLocalStartup();
+  const ready = service.beginLocalStartup();
+  failed(false);
+  failed(false);
+  f.clock(now + 60_000);
+  expect(await service.isReadyToClaim(run)).toBe(false);
+  ready(true);
+  f.clock(now + 74_999);
+  expect(await service.isReadyToClaim(run)).toBe(false);
+  service.reserveLocalChat();
+  f.clock(now + 89_998);
+  expect(await service.isReadyToClaim(run)).toBe(false);
+  expect(check).not.toHaveBeenCalled();
+  f.clock(now + 89_999);
+  expect(await service.isReadyToClaim(run)).toBe(true);
+  const aborted = service.beginLocalStartup();
+  aborted(false);
+  expect(service.localChatReserved()).toBe(false);
+});
+
+it("admits only the answered turn's commitment while learning waits out the local reservation", async () => {
+  const f = fixture();
+  const service = f.service();
+  const queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true });
+  const review = f.storage.durableRuns.getRun(f.storage.backgroundLearningJobs.get(queued.jobId)!.runId);
+  const now = Date.now();
+  f.clock(now);
+  const ready = service.beginLocalStartup();
+  service.notifyForegroundActivity("prior");
+  expect(await service.isCommitmentReadyToClaim("prior", false)).toBe(false);
+  ready(true);
+  expect(await service.isCommitmentReadyToClaim("prior", false)).toBe(false);
+  expect(await service.isCommitmentReadyToClaim(undefined, false)).toBe(false);
+
+  service.notifyForegroundActivity("current");
+  f.foreground(true); // The submitting stream holds its write lease through settlement.
+  expect(await service.isCommitmentReadyToClaim("current", true)).toBe(false);
+  f.clock(now + 4_000);
+  expect(await service.isCommitmentReadyToClaim("current", false)).toBe(true);
+  expect(await service.isCommitmentReadyToClaim("prior", false)).toBe(false);
+  expect(await service.isReadyToClaim(review)).toBe(false);
+  service.notifyForegroundActivity(); // A new submission takes precedence before its execution starts.
+  expect(await service.isCommitmentReadyToClaim("current", false)).toBe(false);
+  f.foreground(false);
+  f.clock(now + 14_999);
+  expect(await service.isReadyToClaim(review)).toBe(false);
+  f.clock(now + 15_000);
+  expect(await service.isReadyToClaim(review)).toBe(true);
+  expect(await service.isCommitmentReadyToClaim("prior", false)).toBe(true);
+});
+
+it("protects a long local answer after startup grace without delaying an unrelated remote classifier", async () => {
+  const f = fixture();
+  const service = f.service();
+  const now = Date.now();
+  f.clock(now);
+  service.reserveLocalChat();
+  service.notifyForegroundActivity("long");
+  f.clock(now + 16_000);
+  expect(await service.isCommitmentReadyToClaim("prior", true)).toBe(false);
+  expect(await service.isCommitmentReadyToClaim("long", true)).toBe(false);
+  f.deps.isSharedLocalModel = async () => false;
+  expect(await service.isCommitmentReadyToClaim("prior", true)).toBe(true);
+  const pending = service.isCommitmentReadyToClaim("prior", true);
+  const finish = service.beginLocalStartup();
+  expect(await pending).toBe(false);
+  finish(false);
+});
+
+it("defers model checks until due while allowing ineligible sources to settle", async () => {
+  const f = fixture();
+  const queued = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: false });
+  const job = f.storage.backgroundLearningJobs.get(queued.jobId)!;
+  const run = f.storage.durableRuns.getRun(job.runId);
+  const check = vi.spyOn(f.deps, "readiness");
+  const service = f.service();
+  const due = Date.parse(job.firstQueuedAt) + 30 * 60_000;
+  f.clock(due - 1);
+  expect(await service.isReadyToClaim(run)).toBe(false);
+  expect(check).toHaveBeenLastCalledWith(expect.anything(), { sourceOnly: true });
+  check.mockResolvedValueOnce({ ...ready(), source: { state: "blocked", reasonCode: "source_ineligible" } });
+  expect(await service.isReadyToClaim(run)).toBe(true);
+  check.mockResolvedValueOnce({ ...ready(), source: { state: "blocked", reasonCode: "autonomy_disabled" } });
+  expect(await service.isReadyToClaim(run)).toBe(false);
+  f.clock(due);
+  expect(await service.isReadyToClaim(run)).toBe(true);
+  expect(check).toHaveBeenLastCalledWith(expect.anything(), { sourceOnly: false });
+});
+
 it("coalesces three pending turns into one bounded extraction and replays proposals without another provider call", async () => {
   const f = fixture(),
     service = f.service();

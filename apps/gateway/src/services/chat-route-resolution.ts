@@ -37,6 +37,8 @@ export interface ChatRouteResolutionDependencies {
     Partial<
       Pick<
         LlmService,
+        | "getLocalChatRuntime"
+        | "hasReadyManagedChatModel"
         | "getCachedModelAvailability"
         | "refreshModelCatalogInBackground"
         | "ensureProviderReadiness"
@@ -245,6 +247,13 @@ async function readRouteRuntimeConfig(
   prefs: ChatSessionPrefsRecord,
   input: RoutingPreflightRequest,
 ): Promise<LlmRuntimeConfig> {
+  const selected = input.providerId ?? prefs.providerId;
+  if (selected && !prefs.providerFallback && !prefs.providerFallbacks?.length) {
+    const local = llmService.getLocalChatRuntime?.(selected);
+    // Only file requests on a tool-free provider need the other providers' readiness.
+    const provider = local?.providers.find((candidate) => candidate.providerId === selected);
+    if (local && !describeFileOutputNotice(provider, undefined, input.content)) return local;
+  }
   return llmService.withPublicCodexStatusSnapshot(async () => {
     // Operator-triggered (send/route check, never boot): a chat may pick any connected
     // provider, so a keychain key on a non-active provider must count as configured.
@@ -314,11 +323,13 @@ export async function resolveChatRouteDescriptor(
   deps: ChatRouteResolutionDependencies,
   sessionId: string,
   input: RoutingPreflightRequest,
+  savedLocalPrefs?: ChatSessionPrefsRecord,
 ): Promise<ResolvedChatRouteDescriptor> {
   const { runtime, descriptor, getModelAvailability } = await resolveUnwardedChatRouteDescriptor(
     deps,
     sessionId,
     input,
+    savedLocalPrefs,
   );
   return await enforceRouteLocalWard({ deps, sessionId, runtime, descriptor, getModelAvailability });
 }
@@ -327,12 +338,18 @@ async function resolveUnwardedChatRouteDescriptor(
   deps: ChatRouteResolutionDependencies,
   sessionId: string,
   input: RoutingPreflightRequest,
+  savedLocalPrefs?: ChatSessionPrefsRecord,
 ): Promise<{
   runtime: LlmRuntimeConfig;
   descriptor: ResolvedChatRouteDescriptor;
   getModelAvailability?(providerId: string, model: string): ReturnType<LlmService["getCachedModelAvailability"]>;
 }> {
-  const sessionPrefs = await deps.storage.chatSessionPrefs.ensure(sessionId);
+  const sessionPrefs =
+    savedLocalPrefs?.sessionId === sessionId &&
+    savedLocalPrefs.providerId === "llamacpp" &&
+    (!input.providerId || input.providerId === "llamacpp")
+      ? savedLocalPrefs
+      : await deps.storage.chatSessionPrefs.ensure(sessionId);
   const previewPrefs = buildPreviewPrefs(sessionPrefs, input);
   const llmService = deps.llmService;
   const runtime = await readRouteRuntimeConfig(llmService, previewPrefs, input);
@@ -485,11 +502,23 @@ export async function preflightChatRoute(
 
   if (!blockedReason && descriptor.runtimeClass === "local" && runtimeProvider?.providerId) {
     try {
-      const models = await deps.listLlmModels?.(runtimeProvider.providerId);
-      if (models) {
-        runtimeReachability = models.length > 0 ? "reachable" : "models_unavailable";
-        if (models.length === 0) {
-          blockedReason = `No models are currently available for ${runtimeProvider.label}.`;
+      if (
+        descriptor.fallbackPolicy === "off" &&
+        descriptor.effectiveModel &&
+        deps.llmService.hasReadyManagedChatModel?.(
+          runtimeProvider.providerId,
+          runtimeProvider.baseUrl,
+          descriptor.effectiveModel,
+        )
+      ) {
+        runtimeReachability = "reachable";
+      } else {
+        const models = await deps.listLlmModels?.(runtimeProvider.providerId);
+        if (models) {
+          runtimeReachability = models.length > 0 ? "reachable" : "models_unavailable";
+          if (models.length === 0) {
+            blockedReason = `No models are currently available for ${runtimeProvider.label}.`;
+          }
         }
       }
     } catch {

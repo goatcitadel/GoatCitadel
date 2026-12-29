@@ -13,6 +13,7 @@ import {
   readMessageText,
 } from "./llm-completion-helpers.js";
 import { readCitadelWardDispatchReason } from "./chat-route-local-ward.js";
+import { automaticLocalRecall, isFirstCompactLocalRequest } from "./local-chat-recall.js";
 
 export async function composeChatCompletionMemoryContext(
   host: LlmCompletionHost,
@@ -27,6 +28,7 @@ export async function composeChatCompletionMemoryContext(
 
   const input = {
     scope: "chat" as const,
+    ...(isFirstCompactLocalRequest(request) ? automaticLocalRecall : {}),
     // Scope DB memory-item collection to this turn's workspace (review Finding 1).
     // Without workspaceId the memory-item collector ran the unfiltered query and
     // could surface another workspace's items into this completion's context. Uses

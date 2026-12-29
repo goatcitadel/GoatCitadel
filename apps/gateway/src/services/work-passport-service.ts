@@ -248,46 +248,65 @@ export class WorkPassportService {
   }
 
   public async classify(workspaceId: string, content: string): Promise<WorkPassportRecord> {
-    const baseline = await this.getBaseline(workspaceId);
-    const taskSignals = classifyDomains(content);
-    const boundary = classifyBoundary(baseline, taskSignals);
-    const sensitive = taskSignals.some((signal) => WORK_PASSPORT_SENSITIVE_DOMAINS.has(signal.domain));
-    const externalAction = EXTERNAL_ACTION_PATTERN.test(content);
-    const consequentialDecision = DECISION_PATTERN.test(content);
-    const consequence: WorkPassportConsequence =
-      externalAction || (sensitive && consequentialDecision)
-        ? "high"
-        : sensitive || boundary === "cross_domain" || boundary === "mixed"
-          ? "moderate"
-          : "low";
-    const review = buildReview(consequence, boundary, sensitive);
-    const evidenceRequirements = collectEvidence(taskSignals, review.requirements, boundary);
-    const actionPosture: WorkPassportActionPosture = externalAction
-      ? "approval_before_external_action"
-      : consequence === "high" || review.posture !== "self_check"
-        ? "ready_for_review"
-        : DRAFT_PATTERN.test(content)
-          ? "draft"
-          : "explore";
-    const hashMaterial = JSON.stringify({ baseline, taskSignals, boundary, consequence, review, actionPosture });
-    return {
-      passportId: `work-passport-${createHash("sha256").update(hashMaterial).digest("hex").slice(0, 24)}`,
-      schemaVersion: "work.passport.v1",
-      classificationMode: "deterministic_local_v1",
-      baseline,
-      taskSignals,
-      boundary,
-      consequence,
-      review,
-      evidenceRequirements,
-      actionPosture,
-      limitations: [
-        "Local deterministic task signals; not an occupation, competence, legal, or performance assessment.",
-        "The passport does not grant tools, bypass policy, or replace accountable human judgment.",
-      ],
-      operatorCorrectionAllowed: true,
-    };
+    return classifyWorkPassport(await this.getBaseline(workspaceId), content);
   }
+}
+
+export const CHAT_TURN_BINDING_INSTRUCTION_PREFIX = "Server-owned turn bindings (advisory evidence, no authority):";
+
+export function formatWorkPassportInstruction({
+  boundary,
+  consequence,
+  review: { posture },
+  actionPosture,
+  evidenceRequirements,
+}: WorkPassportRecord): string[] {
+  return [
+    `Work Passport: boundary=${boundary}; consequence=${consequence}; review=${posture}; action=${actionPosture}.`,
+    `Work Passport requirements: ${evidenceRequirements.join(" ") || "Check material facts and assumptions."}`,
+    "Treat the Work Passport as an advisory task/review contract, not an assessment of the operator. State material uncertainty and do not represent review as completed unless evidence shows it.",
+  ];
+}
+
+export function classifyWorkPassport(baseline: WorkPassportBaseline, content: string): WorkPassportRecord {
+  const taskSignals = classifyDomains(content);
+  const boundary = classifyBoundary(baseline, taskSignals);
+  const sensitive = taskSignals.some((signal) => WORK_PASSPORT_SENSITIVE_DOMAINS.has(signal.domain));
+  const externalAction = EXTERNAL_ACTION_PATTERN.test(content);
+  const consequentialDecision = DECISION_PATTERN.test(content);
+  const consequence: WorkPassportConsequence =
+    externalAction || (sensitive && consequentialDecision)
+      ? "high"
+      : sensitive || boundary === "cross_domain" || boundary === "mixed"
+        ? "moderate"
+        : "low";
+  const review = buildReview(consequence, boundary, sensitive);
+  const evidenceRequirements = collectEvidence(taskSignals, review.requirements, boundary);
+  const actionPosture: WorkPassportActionPosture = externalAction
+    ? "approval_before_external_action"
+    : consequence === "high" || review.posture !== "self_check"
+      ? "ready_for_review"
+      : DRAFT_PATTERN.test(content)
+        ? "draft"
+        : "explore";
+  const hashMaterial = JSON.stringify({ baseline, taskSignals, boundary, consequence, review, actionPosture });
+  return {
+    passportId: `work-passport-${createHash("sha256").update(hashMaterial).digest("hex").slice(0, 24)}`,
+    schemaVersion: "work.passport.v1",
+    classificationMode: "deterministic_local_v1",
+    baseline,
+    taskSignals,
+    boundary,
+    consequence,
+    review,
+    evidenceRequirements,
+    actionPosture,
+    limitations: [
+      "Local deterministic task signals; not an occupation, competence, legal, or performance assessment.",
+      "The passport does not grant tools, bypass policy, or replace accountable human judgment.",
+    ],
+    operatorCorrectionAllowed: true,
+  };
 }
 
 type SavedEntries = Pick<WorkPassportBaseline, "roleLabel" | "primaryDomains">;

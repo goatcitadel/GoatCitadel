@@ -34,7 +34,10 @@ export interface LearningReviewOutcome {
 export interface BackgroundLearningQueueDeps {
   storage: Pick<AsyncStorage, "backgroundLearningJobs" | "durableRuns" | "runImmediateTransaction">;
   backgroundReview: Pick<BackgroundReviewService, "extractTurnMemoryFacts" | "suggestTurnSkill">;
-  readiness(input: { workspaceId: string; sessionId: string }): Promise<BackgroundLearningReadiness>;
+  readiness(
+    input: { workspaceId: string; sessionId: string },
+    options?: { sourceOnly?: boolean },
+  ): Promise<BackgroundLearningReadiness>;
   readDestinations?(input: {
     workspaceId: string;
     sessionId: string;
@@ -83,8 +86,52 @@ export interface BackgroundLearningQueueDeps {
 /** Runs only through the existing durable worker. No independent scheduler. */
 export class BackgroundLearningQueueService {
   private readonly activeLocalReviews = new Set<AbortController>();
+  private localStarts = 0;
+  private reservedUntil = 0;
+  private foregroundTurnId?: string;
+
+  // A healthy socket can appear before the managed model finishes warming.
+  // Hold through the whole start, then allow time to open a chat and press Send.
+  public beginLocalStartup(): (ready: boolean) => void {
+    this.localStarts++;
+    this.notifyForegroundActivity();
+    let released = false;
+    return (ready) => {
+      if (released) return;
+      released = true;
+      this.localStarts--;
+      if (ready) this.reserveLocalChat();
+    };
+  }
+
+  public reserveLocalChat(): void {
+    this.reservedUntil = this.now() + 15_000;
+    this.notifyForegroundActivity();
+  }
+
+  public localChatReserved(): boolean {
+    return this.localStarts > 0 || this.now() < this.reservedUntil;
+  }
+
+  public async isCommitmentReadyToClaim(turnId: unknown, activeExecution: boolean): Promise<boolean> {
+    if (this.localStarts > 0) return false;
+    // The submitting stream can still hold its write lease while it waits for
+    // this child. Only the latest turn may use the grace period after inference.
+    if (this.localChatReserved()) {
+      return !activeExecution && this.foregroundTurnId !== undefined && turnId === this.foregroundTurnId;
+    }
+    if (!activeExecution) return true;
+    return this.canRunAlongsideForeground();
+  }
+
+  private async canRunAlongsideForeground(): Promise<boolean> {
+    return !(await this.deps.isSharedLocalModel()) && !this.localChatReserved();
+  }
+
   public constructor(private readonly deps: BackgroundLearningQueueDeps) {}
-  public notifyForegroundActivity(): void {
+  public notifyForegroundActivity(turnId?: string): void {
+    // A new start, preflight or submission revokes the prior turn's priority.
+    this.foregroundTurnId = turnId;
     for (const controller of this.activeLocalReviews) controller.abort(new Error("Foreground work has priority."));
   }
   public close(): void {
@@ -125,6 +172,8 @@ export class BackgroundLearningQueueService {
     });
   }
   public async isReadyToClaim(run: DurableRunRecord): Promise<boolean> {
+    // Avoid even opening the review and probing its provider on the Chat path.
+    if (this.localChatReserved()) return false;
     const job = await this.readJob(run);
     if (!job || ["completed", "cancelled"].includes(job.status)) return true;
     if (job.reasonCode === "paid_result_unavailable") return false;
@@ -133,16 +182,19 @@ export class BackgroundLearningQueueService {
     if (job.status === "awaiting_reconciliation") return false;
     if (hasPendingSettledOutput(job) && (await this.destinationEnabled(job, job.operation!.stage)))
       return !(await this.foregroundBusy());
-    const readiness = await this.deps.readiness(job);
+    // The durable worker scans these jobs ahead of new Chat turns. While turns are
+    // still coalescing, only a source cancellation can make the job claimable.
+    const waiting = !job.due && this.now() - Date.parse(job.firstQueuedAt) < 30 * 60_000;
+    const readiness = await this.deps.readiness(job, { sourceOnly: waiting });
     // An invalid source must be allowed to settle as cancelled, without a model.
     if (readiness.source.state === "blocked") return readiness.source.reasonCode !== "autonomy_disabled";
+    if (waiting) return false;
     if (
       !(job.kind === "maintenance"
         ? readiness.canEvaluateMaintenance
         : readiness.canExtractMemory || readiness.canDraftSkill)
     )
       return false;
-    if (!job.due && this.now() - Date.parse(job.firstQueuedAt) < 30 * 60_000) return false;
     return !(await this.foregroundBusy());
   }
   public async process(run: DurableRunRecord, signal?: AbortSignal): Promise<LearningReviewOutcome> {
@@ -527,9 +579,11 @@ export class BackgroundLearningQueueService {
     return stage === "memory" ? (job.kind === "maintenance" ? current.maintenance : current.memory) : current.skill;
   }
   private async foregroundBusy(): Promise<boolean> {
-    if (!(await this.deps.isSharedLocalModel())) return false;
+    if (this.localChatReserved()) return true;
+    if (await this.canRunAlongsideForeground()) return this.localChatReserved();
     const state = await this.deps.storage.backgroundLearningJobs.readForegroundActivity();
     return (
+      this.localChatReserved() ||
       this.deps.hasForegroundExecution() ||
       state.active ||
       Boolean(state.lastActivityAt && this.now() - Date.parse(state.lastActivityAt) < 15_000)

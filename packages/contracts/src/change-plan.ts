@@ -864,7 +864,24 @@ export function isChatReplyLimit(value: unknown): value is number | null {
   return value === null || (Number.isSafeInteger(value) && Number(value) >= 1);
 }
 
-function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRuntimeConfigurationOperation {
+/** Read-only compatibility for completed reviews. A shipped switch may have become fixed since approval. */
+export function isHistoricalFeatureReview(
+  value: unknown,
+): value is Extract<ChangePlanRequest, { kind: "runtime_configuration" }> {
+  return (
+    isPlainObject(value) &&
+    hasOnlyKeys(value, ["kind", "change"]) &&
+    value.kind === "runtime_configuration" &&
+    isPlainObject(value.change) &&
+    value.change.operation === "feature_preference_review" &&
+    isRuntimeConfigurationOperation(value.change, true)
+  );
+}
+
+function isRuntimeConfigurationOperation(
+  value: unknown,
+  historicalReview = false,
+): value is ChangePlanRuntimeConfigurationOperation {
   if (!isPlainObject(value) || typeof value.operation !== "string") return false;
   switch (value.operation) {
     case "tool_approval_mode":
@@ -972,7 +989,10 @@ function isRuntimeConfigurationOperation(value: unknown): value is ChangePlanRun
         value.flags.length <= SHIPPED_FEATURE_FLAGS.length &&
         new Set(value.flags).size === value.flags.length &&
         value.flags.every(
-          (flag) => typeof flag === "string" && isShippedFeatureFlag(flag) && SHIPPED_FEATURE_SWITCHABILITY[flag],
+          (flag) =>
+            typeof flag === "string" &&
+            isShippedFeatureFlag(flag) &&
+            (historicalReview || SHIPPED_FEATURE_SWITCHABILITY[flag]),
         )
       );
     case "feature_flags":

@@ -147,6 +147,10 @@ export class ChatTurnExecutionRegistry {
     return this.activeExecutions.size > 0;
   }
 
+  public hasPendingOrActiveChat(): boolean {
+    return this.activeWriteLeases.size > 0 || this.hasAnyActiveChatTurnExecution();
+  }
+
   public isCancellationRequested(turnId: string): boolean {
     return this.activeExecutions.get(turnId)?.controller.signal.aborted ?? false;
   }

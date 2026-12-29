@@ -124,16 +124,7 @@ export class GuidanceService {
       });
     }
 
-    const header = [
-      `Workspace context: ${normalizedWorkspaceId}.`,
-      "Apply these runtime guidance notes with workspace overrides taking precedence over global defaults.",
-    ].join("\n");
-    const immutableSafetyFooter = [
-      "Non-overridable safety invariants:",
-      "- Approval requirements remain authoritative.",
-      "- Deny-wins policy remains authoritative.",
-      "- Tool grants and host/network/path security boundaries remain authoritative.",
-    ].join("\n");
+    const { header, immutableSafetyFooter } = runtimeGuidanceFrame(normalizedWorkspaceId);
     const budgetForBlocks = Math.max(
       1200,
       MAX_RUNTIME_GUIDANCE_CHARS - header.length - immutableSafetyFooter.length - 12,
@@ -170,6 +161,20 @@ export class GuidanceService {
       truncated,
     };
   }
+}
+
+export function runtimeGuidanceFrame(normalizedWorkspaceId: string) {
+  const header = [
+    `Workspace context: ${normalizedWorkspaceId}.`,
+    "Apply these runtime guidance notes with workspace overrides taking precedence over global defaults.",
+  ].join("\n");
+  const immutableSafetyFooter = [
+    "Non-overridable safety invariants:",
+    "- Approval requirements remain authoritative.",
+    "- Deny-wins policy remains authoritative.",
+    "- Tool grants and host/network/path security boundaries remain authoritative.",
+  ].join("\n");
+  return { header, immutableSafetyFooter };
 }
 
 function isTruthy(value: string | undefined): boolean {

@@ -1,4 +1,4 @@
-import type { LlmProviderSummary, LlmRuntimeConfig } from "@goatcitadel/contracts";
+import type { LlamaCppRuntimeStatus, LlmProviderSummary, LlmRuntimeConfig } from "@goatcitadel/contracts";
 import { isRouteLocalProvider } from "./chat-route-local-ward.js";
 
 export interface UtilityModelOverride {
@@ -164,4 +164,16 @@ export function resolveJudgeModelDefaults(runtime: ModelRoutingRuntime): JudgeMo
     }
   }
   return { providerId: active?.providerId ?? runtime.activeProviderId, model: activeModel };
+}
+
+export function readyLocalBackgroundModel(status: LlamaCppRuntimeStatus, readProviders: () => LlmRuntimeConfig) {
+  if (!status.healthy || !status.activeModelId) return undefined;
+  const runtime = readProviders();
+  const provider = runtime.providers.find(
+    (candidate) =>
+      candidate.providerId === "llamacpp" &&
+      isRouteLocalProvider(candidate) &&
+      candidate.baseUrl.replace(/\/+$/u, "") === status.baseUrl.replace(/\/+$/u, ""),
+  );
+  return provider ? { providerId: provider.providerId, model: status.activeModelId } : undefined;
 }

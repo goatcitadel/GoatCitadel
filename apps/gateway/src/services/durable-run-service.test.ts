@@ -411,6 +411,90 @@ describe("DurableRunService", () => {
     expect(timeline.map((item) => item.eventType)).toContain("run_started");
   });
 
+  it.each(["ready", "blocked", "autonomous"])(
+    "gives at most one committed Chat a normal claim before recovery (%s)",
+    async (scenario) => {
+      const runs = new Map<string, DurableRunRecord>();
+      for (const id of ["first", "second"]) {
+        runs.set(id, {
+          ...createRun(id, "queued"),
+          payload: { version: "chat.turn.execute.v2" },
+          maxAttempts: DURABLE_RETRY_POLICY_DEFAULT.maxAttempts,
+          metadata: {
+            retryPolicy: DURABLE_RETRY_POLICY_DEFAULT,
+            ...(id === "first" && scenario === "autonomous" ? { autonomous: { kind: "scheduled" } } : {}),
+          },
+        });
+      }
+      const started: string[] = [];
+      const atRecovery: string[][] = [];
+      const backgroundTasks = new Set<Promise<void>>();
+      const context = createContext(runs, [], [], {
+        publishRealtime: (_, __, payload) => {
+          if (payload.type === "durable_run_started") started.push(String(payload.runId));
+        },
+      });
+      const service = new DurableRunService(context as unknown as ServiceContext, {
+        backgroundTasks,
+        reconcileWaitingChatFanouts: async () => {
+          atRecovery.push([...started]);
+        },
+        workflowRegistry: {
+          executeWorkflow: async (run) => {
+            updateRun(runs, run.runId, { status: "completed", clearLease: true });
+          },
+          isWorkflowRecoverable: () => ({ recoverable: true }),
+          markWorkflowUnrecoverable: vi.fn(),
+          isWorkflowReadyToClaim: async (run) => run.runId !== "first" || scenario !== "blocked",
+        },
+      });
+      service.requestRunProcessing("first", "chat_admission");
+      service.requestRunProcessing("second", "chat_admission");
+      await Promise.all([...backgroundTasks]);
+      expect(atRecovery[0]).toEqual(scenario === "ready" ? ["first"] : []);
+      expect(started.sort()).toEqual(scenario === "blocked" ? ["second"] : ["first", "second"]);
+      expect(runs.get("first")?.status).toBe(scenario === "blocked" ? "queued" : "completed");
+      expect(runs.get("second")?.status).toBe("completed");
+    },
+  );
+
+  it("interrupts a learning backlog for a newly admitted Chat and checks readiness before claiming", async () => {
+    const runs = new Map<string, DurableRunRecord>();
+    for (let i = 0; i < 500; i++) {
+      const id = "review-" + i;
+      runs.set(id, createRun(id, "queued", "learning.review"));
+    }
+    const checked: string[] = [];
+    const service = new DurableRunService(createContext(runs, [], []) as unknown as ServiceContext, {
+      backgroundTasks: new Set<Promise<void>>(),
+      workflowRegistry: {
+        executeWorkflow: vi.fn(),
+        isWorkflowRecoverable: () => ({ recoverable: true }),
+        markWorkflowUnrecoverable: vi.fn(),
+        isWorkflowReadyToClaim: async (run) => {
+          checked.push(run.runId);
+          if (run.runId === "review-0") {
+            for (const id of ["blocked", "ready"]) {
+              runs.set(id, createRun(id, "queued"));
+              service.requestRunProcessing(id, "chat_admission");
+            }
+          }
+          return run.runId === "ready";
+        },
+      },
+    });
+    const worker = service as unknown as {
+      workerActive: boolean;
+      claimNextQueuedRun(): Promise<DurableRunRecord | undefined>;
+    };
+    worker.workerActive = true;
+    expect(await worker.claimNextQueuedRun()).toBeUndefined();
+    expect((await worker.claimNextQueuedRun())?.runId).toBe("ready");
+    expect(checked).toEqual(["review-0", "blocked", "ready"]);
+    expect(runs.get("blocked")?.status).toBe("queued");
+    expect(runs.get("review-0")?.status).toBe("queued");
+  });
+
   it.each([1, 500])("prioritizes a handoff once behind %i queued runs without skipping readiness", async (backlog) => {
     const runs = new Map<string, DurableRunRecord>([["older", createRun("older", "queued", "connector.delivery")]]);
     for (let i = 1; i < backlog; i++) {

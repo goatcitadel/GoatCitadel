@@ -30,7 +30,9 @@ export function CockpitGuidedModelSetup({
   enterChatLabel = "Enter Chat",
   onNoticeChange,
   showReadinessNote = false,
+  ollamaPreset = false,
 }: {
+  ollamaPreset?: boolean;
   onboarding: OnboardingState;
   reloadOnboarding: () => Promise<void>;
   onEnterChat: () => void;
@@ -54,8 +56,24 @@ export function CockpitGuidedModelSetup({
     reloadOnboarding,
     setNotice: onNoticeChange ?? setOwnNotice,
     onEnterChat,
+    ollamaPreset,
   });
   const { readiness, providerReady, model, models, busy, catalog } = setup;
+  const catalogError = ollamaPreset && catalog.error;
+  const retry = catalogError ? (
+    <Button disabled={busy || catalog.loading} onClick={() => void catalog.reload()}>
+      Retry catalog
+    </Button>
+  ) : null;
+  const error = catalogError ? (
+    <>
+      Couldn’t load the provider catalog. {catalogError} {retry}
+    </>
+  ) : setup.dialogPlan ? null : (
+    setup.actionError
+  );
+  const errorNotice = error ? <Callout tone="error">{error}</Callout> : null;
+  if (catalogError && !setup.selectedProvider) return errorNotice;
   const providerLabel = setup.selectedProvider?.label ?? "This provider";
   const primaryLabel =
     setup.primary.kind === "enter"
@@ -99,45 +117,53 @@ export function CockpitGuidedModelSetup({
         ]}
       />
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field
-          label="Provider or local runtime"
-          help={
-            setup.connectionHint
-              ? // Keep a catalog error visible beside the provider hint.
-                [setup.connectionHint.note, catalog.error].filter(Boolean).join(" ")
-              : (catalog.error ?? "GoatCitadel checks this connection before Chat can use it.")
-          }
-        >
-          {(fieldProps) => (
-            <select
-              {...fieldProps}
-              className={SELECT}
-              value={setup.providerId}
-              disabled={busy || catalog.loading}
-              onChange={(event) => setup.setProviderId(event.currentTarget.value)}
-            >
-              {!setup.providerId ? (
-                <option value="" disabled>
-                  Choose a provider or local runtime
-                </option>
-              ) : null}
-              {setup.providerId && !setup.selectedProvider ? (
-                <option value={setup.providerId}>
-                  {catalog.loading ? "Loading providers…" : "Saved provider · unavailable"}
-                </option>
-              ) : null}
-              {groupGuidedProviders(setup.providers, [setup.providerId, setup.savedProviderId]).map((group) => (
-                <optgroup key={group.id} label={group.label}>
-                  {group.providers.map((provider) => (
-                    <option key={provider.providerId} value={provider.providerId}>
-                      {guidedProviderOptionLabel(provider)}
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          )}
-        </Field>
+        {ollamaPreset ? (
+          <Field label="Ollama server" help={setup.connectionHint?.note ?? "Edit the address in Providers & models."}>
+            {(fieldProps) => (
+              <input {...fieldProps} className={SELECT} readOnly value={setup.selectedProvider?.baseUrl ?? ""} />
+            )}
+          </Field>
+        ) : (
+          <Field
+            label="Provider or local runtime"
+            help={
+              setup.connectionHint
+                ? // Keep a catalog error visible beside the provider hint.
+                  [setup.connectionHint.note, catalog.error].filter(Boolean).join(" ")
+                : (catalog.error ?? "GoatCitadel checks this connection before Chat can use it.")
+            }
+          >
+            {(fieldProps) => (
+              <select
+                {...fieldProps}
+                className={SELECT}
+                value={setup.providerId}
+                disabled={busy || catalog.loading}
+                onChange={(event) => setup.setProviderId(event.currentTarget.value)}
+              >
+                {!setup.providerId ? (
+                  <option value="" disabled>
+                    Choose a provider or local runtime
+                  </option>
+                ) : null}
+                {setup.providerId && !setup.selectedProvider ? (
+                  <option value={setup.providerId}>
+                    {catalog.loading ? "Loading providers…" : "Saved provider · unavailable"}
+                  </option>
+                ) : null}
+                {groupGuidedProviders(setup.providers, [setup.providerId, setup.savedProviderId]).map((group) => (
+                  <optgroup key={group.id} label={group.label}>
+                    {group.providers.map((provider) => (
+                      <option key={provider.providerId} value={provider.providerId}>
+                        {guidedProviderOptionLabel(provider)}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            )}
+          </Field>
+        )}
         <Field
           label="Model"
           help={
@@ -154,7 +180,13 @@ export function CockpitGuidedModelSetup({
               disabled={busy || !providerReady || models.length === 0}
               onChange={(event) => setup.setModel(event.currentTarget.value)}
             >
-              {model && !models.includes(model) ? <option value={model}>{model} · current selection</option> : null}
+              {ollamaPreset && !models.includes(model) ? (
+                <option value={model} disabled>
+                  Choose a verified model
+                </option>
+              ) : model && !models.includes(model) ? (
+                <option value={model}>{model} · current selection</option>
+              ) : null}
               {models.map((modelId) => (
                 <option key={modelId} value={modelId}>
                   {modelId}
@@ -228,6 +260,11 @@ export function CockpitGuidedModelSetup({
           <PrimaryIcon aria-hidden="true" className="size-4" />
           {primaryLabel}
         </Button>
+        {ollamaPreset && providerReady ? (
+          <Button disabled={busy} onClick={() => void setup.recheckLocalEndpoint()}>
+            Check server again
+          </Button>
+        ) : null}
         {alternative ? (
           <Button disabled={busy} onClick={() => setup.setProviderId(alternative.providerId)}>
             {alternative.label}
@@ -239,7 +276,7 @@ export function CockpitGuidedModelSetup({
         {statusText}
       </p>
       {!providerReady && readiness.detail ? <TechnicalDetails>{readiness.detail}</TechnicalDetails> : null}
-      {setup.actionError && !setup.dialogPlan ? <Callout tone="error">{setup.actionError}</Callout> : null}
+      {errorNotice}
       {setup.latestPlan ? (
         <ChatChangePlanCard
           plan={setup.latestPlan}

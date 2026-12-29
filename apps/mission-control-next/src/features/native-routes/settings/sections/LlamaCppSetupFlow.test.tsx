@@ -102,6 +102,16 @@ async function mount(native = false, workspaceId: string | undefined = "default"
   return { root, host, button, click };
 }
 describe("classic and native llama.cpp setup", () => {
+  it("fills the llama.cpp preset without saving or trusting an old selection", async () => {
+    const view = await mount(true);
+    await view.click("Use llama.cpp on port 8080");
+    expect(view.host.querySelector<HTMLInputElement>("input[type=url]")?.value).toBe("http://127.0.0.1:8080/v1");
+    expect(view.button("Finish setup").disabled).toBe(true);
+    await view.click("Check server");
+    expect(api.previewLlmModels).toHaveBeenCalledWith({ providerId: "llamacpp", baseUrl: "http://127.0.0.1:8080/v1" });
+    expect(view.button("Finish setup").disabled).toBe(false);
+    expect(api.createChangePlan).not.toHaveBeenCalled();
+  });
   it.each([false, true])("settles a lost setup confirmation through Check outcome (native=%s)", async (native) => {
     attempts.paths.length = 0;
     const view = await mount(native);

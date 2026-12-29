@@ -136,6 +136,18 @@ public sealed class EventStreamServiceTests
     }
 
     [TestMethod]
+    public void IgnoresStructuredLlamaStatusWithoutInterruptingNotifications()
+    {
+        Assert.IsFalse(EventStreamService.TryParseOperatorAttentionNotification(
+            """{"eventType":"system","payload":{"type":"llamacpp_stopped","status":{"processState":"stopped","healthy":false}}}""",
+            out _));
+        Assert.IsTrue(EventStreamService.TryParseOperatorAttentionNotification(
+            """{"eventType":"orchestration_event","payload":{"event":"run_completed","status":{"detail":"completed"}}}""",
+            out var completed));
+        Assert.AreEqual("GoatCitadel run completed", completed.Title);
+    }
+
+    [TestMethod]
     public void ParsesOperatorAttentionNotifications()
     {
         Assert.IsTrue(EventStreamService.TryParseOperatorAttentionNotification(

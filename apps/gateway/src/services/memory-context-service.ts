@@ -1,5 +1,6 @@
 import { MemoryContextQueryEmbedding } from "./memory-context-query-embedding.js";
 import { isExplicitMemoryRecallPrompt } from "./memory-context-utils.js";
+import { hasAutomaticLocalRecall, incidentalLearning, isSelfContainedFact } from "./local-chat-recall.js";
 import { readMemoryEmbeddingsStatus } from "./memory-embeddings-runtime.js";
 import { createHash } from "node:crypto";
 import {
@@ -166,7 +167,18 @@ export class MemoryContextService {
     });
     const relationScope = accessReceipt.mode === "session_only" ? "self" : resolveMemoryRelationScope(input);
     const explicitRecall = input.intent === "explicit_recall" || isExplicitMemoryRecallPrompt(prompt);
+    const localAuto =
+      input.scope === "chat" &&
+      !explicitRecall &&
+      !input.forceRefresh &&
+      !input.queryEmbedding &&
+      !input.relationScope &&
+      accessReceipt.mode === "workspace_private" &&
+      accessReceipt.sessionKind === "dm" &&
+      hasAutomaticLocalRecall(input);
+    const selfContained = localAuto && isSelfContainedFact(prompt);
     const shouldShortCircuit =
+      selfContained ||
       !memoryConfig.enabled ||
       !qmd.enabled ||
       (!explicitRecall && (isTrivialRecallPrompt(prompt) || prompt.length < qmd.minPromptChars));
@@ -223,7 +235,7 @@ export class MemoryContextService {
         citations: fallback.citations,
         quality: {
           status: "fallback",
-          reason: "qmd_disabled_or_prompt_too_short",
+          reason: selfContained ? "self_contained_local_question" : "qmd_disabled_or_prompt_too_short",
           accessReceipt,
         },
         originalTokenEstimate: 0,
@@ -285,8 +297,11 @@ export class MemoryContextService {
         embeddingProviderIsReal: resolvedQueryEmbedding.providerIsReal,
       },
     );
+    const eligible = localAuto
+      ? availableCandidates.filter((candidate) => !incidentalLearning(prompt, candidate))
+      : availableCandidates;
     const selectedCandidates = selectMemoryCandidatesForDistillation({
-      candidates: availableCandidates,
+      candidates: eligible,
       maxContextTokens,
     });
     const candidates = selectedCandidates.candidates;
@@ -310,7 +325,7 @@ export class MemoryContextService {
 
     const verbatim =
       assembly.droppedCandidateCount === 0 ? composeVerbatimContext(candidates, maxContextTokens) : undefined;
-    const runtime = this.llmService.getRuntimeConfig();
+    const runtime = this.llmService.getDistillerRoutingConfig?.() ?? this.llmService.getRuntimeConfig();
     const providerId = qmd.distiller.providerId ?? runtime.activeProviderId;
     const model =
       qmd.distiller.model ??
@@ -387,7 +402,7 @@ export class MemoryContextService {
         citations,
         quality: {
           status: "fallback",
-          reason: "no_candidates",
+          reason: availableCandidates.length ? "no_relevant_local_learning" : "no_candidates",
           assembly,
           accessReceipt,
         },

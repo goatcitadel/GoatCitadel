@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { ConflictError } from "@goatcitadel/contracts";
+import { ConflictError, isChangePlanRequest, changePlanPhaseForStatus } from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
 import { createDatabase } from "./sqlite.js";
 import { createChangePlanSchema } from "./change-plan-schema.js";
@@ -71,6 +71,32 @@ function createModelPlan(repo: ChangePlanRepository, overrides: { idempotencyKey
 }
 
 describe("ChangePlanRepository", () => {
+  it("reads a completed preference review unchanged after a switch becomes fixed, without authorizing new requests", () => {
+    const { database, repo } = createRepo();
+    const plan = createModelPlan(repo);
+    const request = {
+      kind: "runtime_configuration",
+      change: {
+        operation: "feature_preference_review",
+        flags: ["memoryCorpusRecallV1Enabled", "replayOverridesV1Enabled"],
+        decision: "inherit",
+        fingerprint: "a".repeat(64),
+      },
+    };
+    assert.equal(isChangePlanRequest(request), false);
+    const write = database.prepare(`UPDATE change_plans SET kind='runtime_configuration', scope='runtime',
+      request_json=@request, status=@status, phase=@phase, required_action_json=NULL, action_nonce_hash=NULL, action_snapshot_hash=NULL WHERE plan_id=@id`);
+    const set = (status: "completed" | "applying") =>
+      write.run({ request: JSON.stringify(request), status, phase: changePlanPhaseForStatus(status), id: plan.planId });
+    set("completed");
+    assert.deepEqual(repo.list({ workspaceId: "default" })[0]?.request, request);
+    set("applying");
+    assert.throws(() => repo.list({ workspaceId: "default" }), /Stored Change Plan request is invalid/);
+    request.change.flags.push("unknown");
+    set("completed");
+    assert.throws(() => repo.list({ workspaceId: "default" }), /Stored Change Plan request is invalid/);
+  });
+
   it("keeps optional status filters type-resolvable for PostgreSQL", () => {
     const { database } = createRepo();
     const preparedSql: string[] = [];
