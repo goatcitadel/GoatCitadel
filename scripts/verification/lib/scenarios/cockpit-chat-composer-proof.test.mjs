@@ -377,7 +377,7 @@ it("switches the real conversation list without replacing the browser document",
         first: () => self,
         waitFor: async () => {},
         isVisible: async () =>
-          path[0] === "complementary:Conversations"
+          path[0] === "complementary:Cockpit sidebar"
             ? layout === "desktop"
             : path[0] === "dialog:Conversations"
               ? layout === "phone" && sheetOpen
@@ -405,7 +405,7 @@ it("switches the real conversation list without replacing the browser document",
     if (layout === "phone") assert.deepEqual(clicks.shift(), ["button:Conversations"]);
     assert.equal(clicks.length, 1);
     const [root, [navRole, navOptions], rowSelector, [rowRole, rowOptions]] = clicks[0];
-    assert.equal(root, layout === "desktop" ? "complementary:Conversations" : "dialog:Conversations");
+    assert.equal(root, layout === "desktop" ? "complementary:Cockpit sidebar" : "dialog:Conversations");
     assert.deepEqual([navRole, navOptions], ["navigation", { name: "Conversations", exact: true }]);
     assert.equal(rowSelector, "button[data-current-row]");
     assert.equal(rowRole, "button");

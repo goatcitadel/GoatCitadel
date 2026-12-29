@@ -15,7 +15,7 @@ import {
   useSyncExternalStore,
   type ComponentProps,
 } from "react";
-import { registerCockpitSheetBack } from "../app/cockpit-back-guard";
+import { useSheetTrigger } from "./use-sheet-trigger";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { useAccessBoundReview } from "@goatcitadel/mission-control-shared/hooks/use-access-bound-review";
 
@@ -29,6 +29,7 @@ import {
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { PendingDialog } from "@goatcitadel/mission-control-shared/components/ui/deferred-dialog";
 import { readCockpitHistory, subscribeCockpitHistory } from "../app/cockpit-history";
+import { cn } from "../lib/cn";
 import { SheetVisibility } from "./sheet-visibility";
 import { Dialog } from "./Dialog";
 import { Button } from "./Button";
@@ -44,20 +45,15 @@ export function Sheet({
   headerAction,
   children,
   sideOnDesktop = false,
+  navigation = false,
   onCloseAutoFocus,
   closeLabel = "Close sheet",
+  backNavigation,
   contentClassName,
 }: SheetProps) {
   const visible = useContext(SheetVisibility);
   const isDesktop = useMediaQuery(RESPONSIVE_QUERIES.abovePhone);
-  const close = useRef(onOpenChange);
-  close.current = onOpenChange;
-  const trigger = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (!open) return;
-    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return registerCockpitSheetBack(() => close.current(false));
-  }, [open]);
+  const { trigger, sdkClose, restoreFocus } = useSheetTrigger(open, onOpenChange, onCloseAutoFocus);
   const side = sideOnDesktop && isDesktop;
   const caller = useSyncExternalStore(
     subscribeGatewayCallerScope,
@@ -75,8 +71,7 @@ export function Sheet({
     mounted = useRef(true);
   const pendingHost = useRef<HTMLElement | null>(null),
     pendingFocus = useRef<PendingFocus | undefined>(undefined);
-  const sdkClose = useRef<HTMLButtonElement>(null),
-    drawerCommitted = useRef(Boolean(readLoadedDrawer())),
+  const drawerCommitted = useRef(Boolean(readLoadedDrawer())),
     pendingHandoff = useRef(false);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const activeReview = useRef<ReloadReview | undefined>(undefined),
@@ -295,22 +290,14 @@ export function Sheet({
           open={open}
           onOpenChange={onOpenChange}
           onOpenAutoFocus={handoffFocus}
-          onCloseAutoFocus={
-            onCloseAutoFocus ??
-            ((event) => {
-              // A click on another page control while the sheet animates closed keeps its focus there.
-              const active = document.activeElement;
-              const kept =
-                active instanceof HTMLElement && active !== document.body && !active.closest("[data-vaul-drawer]");
-              if (kept || trigger.current?.isConnected) event.preventDefault();
-              if (!kept && trigger.current?.isConnected) trigger.current.focus();
-            })
-          }
+          onCloseAutoFocus={restoreFocus}
           sdkClose={sdkClose}
           closeLabel={closeLabel}
+          backNavigation={backNavigation}
           title={title}
           headerAction={headerAction}
           side={side}
+          navigation={navigation}
           contentClassName={contentClassName}
         >
           {children}
@@ -318,9 +305,17 @@ export function Sheet({
       ) : open && pendingAccess ? (
         <PendingDialog
           title={title}
+          description={failed ? undefined : "Loading sheet controls…"}
           closeLabel={closeLabel}
-          className="cockpit-dialog cockpit-pending-dialog fixed inset-x-4 top-4 m-0 mx-auto w-auto max-w-xl border-line bg-overlay p-4 text-fg shadow-overlay backdrop:bg-scrim sm:top-24"
-          description={failed ? "Sheet controls are unavailable." : "Loading sheet controls."}
+          className={cn(
+            "fixed m-0 w-full overflow-y-auto border-line bg-overlay p-4 text-fg backdrop:bg-scrim",
+            navigation
+              ? "cockpit-drawer inset-y-0 left-0 right-auto max-w-none"
+              : side
+                ? "inset-y-0 right-0 left-auto h-full max-h-full max-w-2xl border-l"
+                : "cockpit-sheet cockpit-safe-bottom inset-x-0 top-auto bottom-0 max-w-none rounded-t-lg border",
+            contentClassName,
+          )}
           handoff={pendingHandoff}
           keepFocusForHandoff
           onDismiss={() => {
@@ -331,14 +326,8 @@ export function Sheet({
             pendingHost.current = event.target instanceof HTMLElement ? event.target : null;
           }}
           onCloseAutoFocus={(event) => {
-            if (drawerCommitted.current) {
-              event.preventDefault();
-              return;
-            }
-            if (onCloseAutoFocus) {
-              onCloseAutoFocus(event);
-              return;
-            }
+            if (drawerCommitted.current) return event.preventDefault();
+            if (onCloseAutoFocus) return onCloseAutoFocus(event);
             if (trigger.current?.isConnected) {
               event.preventDefault();
               trigger.current.focus();
@@ -352,11 +341,7 @@ export function Sheet({
                 Reload app
               </Button>
             </div>
-          ) : (
-            <p aria-busy="true" className="min-h-24 text-sm text-fg-muted">
-              Loading sheet controls…
-            </p>
-          )}
+          ) : null}
         </PendingDialog>
       ) : null}
       <Dialog

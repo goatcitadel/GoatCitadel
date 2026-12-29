@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { act } from "react";
+import { act, useCallback } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-surface-core";
 import { UiPreferencesProvider, useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { expect, it, vi } from "vitest";
+import { InspectorContext, type InspectorApi } from "../../app/inspector-context";
 import { ChatAreaView } from "./ChatArea";
 import { InspectorProvider, InspectorPanel, useInspector } from "../../app/inspector";
 
@@ -12,6 +13,7 @@ vi.mock("./ChatLearnedFactNotice", () => ({ ChatLearnedFactNotices: () => null }
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("./ThreadList", () => ({ ThreadList: () => null }));
 vi.mock("./SelectedThreadActivity", () => ({ SelectedThreadActivity: () => null }));
+vi.mock("./ChatContextFullNotice", () => ({ ChatContextFullNotice: () => null }));
 vi.mock("./ChatTextComposer", () => ({ ChatTextComposer: () => null }));
 vi.mock("./ChatSessionControls", () => ({ ChatSessionTitle: () => null, ChatSessionOverflow: () => null }));
 vi.mock("./ChatTranscript", () => ({
@@ -61,6 +63,98 @@ function input(id: string, extra: Record<string, unknown> = {}): MissionThreaded
     },
   } as unknown as MissionThreadedRenderSurfaceInput;
 }
+it("reveals supervised work once without taking the draft, and collapses instead of becoming a modal on resize", async () => {
+  let wide = true;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (media: string) => ({
+    media,
+    get matches() {
+      if (media === "(width >= 1280px)") return wide;
+      return !wide && (media === "(width < 1280px)" || media === "(width < 1024px)");
+    },
+    addEventListener: (_: string, f: () => void) => listeners.add(f),
+    removeEventListener: (_: string, f: () => void) => listeners.delete(f),
+  }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(["system", "onboarding"], { completed: true });
+  const container = document.createElement("div");
+  const draft = document.createElement("textarea");
+  document.body.append(draft, container);
+  draft.focus();
+  const root = createRoot(container);
+  const updates = vi.fn();
+  function ObservedChat({ input }: { input: MissionThreadedRenderSurfaceInput }) {
+    const api = useInspector();
+    const { updateIfOpen } = api;
+    const update = useCallback<InspectorApi["updateIfOpen"]>(
+      (source, content) => {
+        updates(source);
+        updateIfOpen(source, content);
+      },
+      [updateIfOpen],
+    );
+    return (
+      <InspectorContext.Provider value={{ ...api, updateIfOpen: update }}>
+        <ChatAreaView input={input} />
+      </InspectorContext.Provider>
+    );
+  }
+  const render = (turnId: string) =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <UiPreferencesProvider>
+          <InspectorProvider>
+            <ObservedChat
+              input={input("a", {
+                workspaceId: "default",
+                thread: {
+                  sessionId: "a",
+                  turns: [
+                    {
+                      turnId,
+                      branch: { isSelectedPath: true },
+                      trace: { turnId, sessionId: "a", status: "waiting_for_approval" },
+                      toolRuns: [],
+                      citations: [],
+                    },
+                  ],
+                },
+              })}
+            />
+            <InspectorPanel />
+          </InspectorProvider>
+        </UiPreferencesProvider>
+      </QueryClientProvider>,
+    );
+  const panel = () => document.querySelector('[aria-label="Inspector: Current work"]');
+  try {
+    await act(async () => render("one"));
+    expect(panel()).not.toBeNull();
+    expect(updates).not.toHaveBeenCalled();
+    await act(async () => render("one"));
+    expect(updates).toHaveBeenCalledExactlyOnceWith("chat-work");
+    expect(document.activeElement).toBe(draft);
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Close inspector"]')!.click());
+    await act(async () => render("one"));
+    expect(panel()).toBeNull();
+    await act(async () => render("two"));
+    expect(panel()).not.toBeNull();
+    await act(async () => {
+      wide = false;
+      listeners.forEach((f) => f());
+    });
+    expect(panel()).toBeNull();
+    expect(document.activeElement).toBe(draft);
+    expect(container.querySelector<HTMLButtonElement>('button[aria-label^="Current work"]')?.hidden).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    draft.remove();
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("registers B/latest after inspecting A/turn and drops the target again on same-ID workspace change", async () => {
   const container = document.createElement("div");
   document.body.append(container);

@@ -40,6 +40,7 @@ describe("Chat session controls", () => {
     // An icon button with a plain name; no tooltip-only affordance.
     expect(rename.hasAttribute("title")).toBe(false);
     await act(async () => rename.click());
+    expect(container.querySelector("h1")?.textContent).toBe("Original title");
     expect(context.onRenameTitleChange).toHaveBeenCalledWith("Original title");
     await act(async () => (container.querySelector('button[type="submit"]') as HTMLButtonElement).click());
     expect(context.onRenameSession).toHaveBeenCalledOnce();
@@ -104,13 +105,13 @@ describe("Chat session controls", () => {
   });
 
   it("keeps an explicitly scoped phone menu open while the selected conversation finishes loading", async () => {
-    const phoneActions = { onOpenProjects: vi.fn(), onNewConversation: vi.fn() };
+    const phoneActions = { onNewConversation: vi.fn() };
     await act(async () =>
       root.render(<ChatSessionOverflow dock={null} sessionId="session-1" phoneActions={phoneActions} />),
     );
     trigger().focus();
     await act(async () => trigger().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    await vi.waitFor(() => expect(item("Projects")).toBeDefined());
+    await vi.waitFor(() => expect(item("New conversation")).toBeDefined());
     await act(async () =>
       root.render(
         <ChatSessionOverflow dock={dock()} sessionId="session-1" phoneActions={phoneActions} onInspect={vi.fn()} />,

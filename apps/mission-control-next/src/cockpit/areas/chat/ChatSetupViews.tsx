@@ -1,4 +1,6 @@
 import type { OnboardingState } from "@goatcitadel/contracts";
+import { useContext } from "react";
+import { ConversationSidebar } from "../../app/conversation-sidebar";
 import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-surface-core";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { useCitadelNameRead } from "../../data/use-citadel-name";
@@ -63,20 +65,19 @@ export function ChatEmptyState({
   onStarter,
   unavailable,
   onOpenConversations,
-  railYields = false,
   onboarding,
   onSetup,
 }: {
   unavailable?: boolean;
   rail: MissionThreadedRenderSurfaceInput["sessionRail"];
   onStarter?: (prompt: string) => void;
-  /** Below the desktop rail the list is behind the header's Conversations button; the empty state offers it too. */
+  /** When the sidebar is collapsed the empty state also offers access to history. */
   onOpenConversations?: () => void;
-  railYields?: boolean;
   onboarding?: { data?: OnboardingState; isError: boolean };
   onSetup?: () => void;
 }) {
   const { activeWorkspaceId, activeCitadelId } = useUiPreferences();
+  const sidebar = useContext(ConversationSidebar);
   const workspace = useWorkspaceNameRead(activeCitadelId, activeWorkspaceId);
   const citadel = useCitadelNameRead(activeCitadelId, true);
   const scopeReady = workspace.phase === "ready" && citadel.phase === "ready";
@@ -131,11 +132,8 @@ export function ChatEmptyState({
                     : "Pick one from the list, or start a new conversation."}
           </p>
           <div className="flex flex-wrap justify-center gap-2">
-            {onOpenConversations ? (
-              <Button
-                className={railYields ? "max-sm:h-11 xl:hidden" : "max-sm:h-11 lg:hidden"}
-                onClick={onOpenConversations}
-              >
+            {onOpenConversations && !sidebar ? (
+              <Button className="max-sm:h-11" onClick={onOpenConversations}>
                 Show conversations
               </Button>
             ) : null}

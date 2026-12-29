@@ -64,8 +64,8 @@ function transitionPage({ initial = "closing", clickError, currentCount = 1 } = 
     state: () => state,
     page: {
       getByRole(role, options) {
-        assert.deepEqual(options, { name: "Conversations", exact: true });
-        const kind = { complementary: "rail", dialog: "sheet", button: "opener" }[role];
+        assert.deepEqual(options, { name: role === "complementary" ? "Cockpit sidebar" : "Conversations", exact: true });
+        const kind = { complementary: "rail", navigation: "navigation", dialog: "sheet", button: "opener" }[role];
         assert.ok(kind);
         return locator(kind);
       },

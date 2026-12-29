@@ -47,6 +47,16 @@ export function presentDelegationRunStatus(value: ChatDelegationRunStatus): Stat
   return delegationRunStatuses[value] ?? presentChatTurnStatus(value);
 }
 
+/** A completed run in which no step ever started: a plan was written and nothing ran. */
+export function isPlanOnly(run: { status: string; steps: readonly { status: ChatDelegationStepStatus }[] }): boolean {
+  return run.status === "completed" && run.steps.length > 0 && run.steps.every((step) => step.status === "pending");
+}
+
+/** Role names can be authored by the workspace, including names outside the built-in catalog. */
+export function presentStepRole(role: string) {
+  return humanizeToken(role) || "Agent";
+}
+
 const delegationStepStatuses: Record<ChatDelegationStepStatus, StatusPresentation> = {
   pending: status("Queued", "neutral"),
   running: status("Running", "running"),

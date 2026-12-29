@@ -160,6 +160,7 @@ export function useChatComposerInteractionComposition({
     setPendingAttachments,
     setIsDragActive,
     setEditingTurnId: submission.orchestration.setEditingTurnId,
+    restorePreEditDraft: submission.orchestration.restorePreEditDraft,
     setDockOpen: surfaceRuntime.setDockOpen,
     setArchiveWorkspaceConfirmOpen: session.sessionControls.setArchiveWorkspaceConfirmOpen,
     onApplySuggestion: submission.palette.composerPaletteEnabled

@@ -174,6 +174,7 @@ async function click(label: string) {
   await act(async () => button!.click());
 }
 async function open() {
+  await act(async () => vi.dynamicImportSettled());
   await act(async () => document.querySelector<HTMLButtonElement>('[role="option"]')!.click());
 }
 beforeEach(() => {

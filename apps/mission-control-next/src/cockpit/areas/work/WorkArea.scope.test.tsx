@@ -47,6 +47,7 @@ describe("Work run detail scope", () => {
         payload: { workspaceId: "workspace-b" },
         metadata: { objective: "PRIVATE FOREIGN OBJECTIVE" },
       },
+      approvals: { state: "available", items: [], missingIds: [] },
     } as never);
     await act(async () =>
       root.render(

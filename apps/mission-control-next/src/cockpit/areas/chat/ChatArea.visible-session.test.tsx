@@ -15,12 +15,17 @@ const messaging = vi.hoisted(() => ({
   requests: [] as Array<{ workspaceId: string; enabled: boolean | undefined }>,
 }));
 
-vi.mock("../../data/use-citadel-name", () => ({ useCitadelNameRead: () => ({ phase: "ready", name: "Personal" }) }));
+vi.mock("../../data/use-citadel-name", () => ({
+  useCitadelName: () => "Personal",
+  useCitadelNameRead: () => ({ phase: "ready", name: "Personal" }),
+}));
 vi.mock("../../data/use-workspace-name", () => ({ useWorkspaceNameRead: () => ({ phase: "ready", name: "Sandbox" }) }));
 vi.mock("./ChatLearnedFactNotice", () => ({ ChatLearnedFactNotices: () => null }));
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("./ChatContextFullNotice", () => ({ ChatContextFullNotice: () => null }));
 vi.mock("./ThreadList", () => ({ ThreadList: () => null }));
+// These sheet tests drive Recent and its filters independently of the project catalog.
+vi.mock("./ProjectNavigation", () => ({ ProjectNavigation: () => null }));
 // The Conversations sheet mounts Messaging, which reads its own overview; this suite is not about it.
 vi.mock("./MessagingSection", () => ({ MessagingSection: () => null }));
 // The open channel conversation reads the same overview; the tests decide what it says.
@@ -63,7 +68,9 @@ beforeEach(() => {
   queryClient.setQueryData(["system", "onboarding"], { completed: true });
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // Unmount body portals even when an assertion interrupts the test.
+  await act(async () => root.unmount());
   container.remove();
 });
 
@@ -105,7 +112,6 @@ describe("visible Chat session", () => {
     expect(container.textContent).not.toContain("Conversation ready");
     expect(container.querySelector<HTMLButtonElement>('button[aria-label="New conversation"]')?.disabled).toBe(true);
     expect(conversationsButton().disabled).toBe(true);
-    await act(async () => root.unmount());
   });
 
   it("opens the build editor on the selected path turn and falls back to the latest turn", () => {
@@ -184,7 +190,6 @@ describe("visible Chat session", () => {
     expect(button).toBeTruthy();
     await act(async () => button.click());
     expect(surface.sessionRail.onCreateSession).toHaveBeenCalledOnce();
-    await act(async () => root.unmount());
   });
 
   it("lets the phone conversations sheet reach archived conversations and return to recent history", async () => {
@@ -202,9 +207,9 @@ describe("visible Chat session", () => {
     });
     await act(async () => root.render(view(surface)));
     expect(container.querySelector('select[aria-label="Choose conversation"]')).toBeNull();
-    await act(async () => conversationsButton().click());
+    await openConversationsSheet();
     expect(conversationsButton().getAttribute("aria-expanded")).toBe("true");
-    await openFilter();
+    await openFilter("Archived");
     await act(async () => filterChoice("Archived").click());
     expect(onHistoryViewChange).toHaveBeenCalledWith("archived");
 
@@ -222,7 +227,6 @@ describe("visible Chat session", () => {
     await act(async () => sheetButton("Archived conversation").click());
     expect(onSelectSession).toHaveBeenCalledWith("session-2");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await act(async () => root.unmount());
   });
 
   it("keeps the shared filters inside the phone conversations sheet without selecting a conversation", async () => {
@@ -248,14 +252,12 @@ describe("visible Chat session", () => {
     >;
     await act(async () => root.render(view(surface)));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    await act(async () => conversationsButton().click());
-    const sheet = document.querySelector('[role="dialog"][aria-label="Conversations"]')!;
-    await openFilter();
+    const sheet = await openConversationsSheet();
+    await openFilter("Project A");
     await act(async () => filterChoice("Project A").click());
     expect(onSelectProjectId).toHaveBeenCalledWith("project-a");
     expect(sheet.querySelector<HTMLInputElement>("input")?.value).toBe("retained");
     expect(onSelectSession).not.toHaveBeenCalled();
-    await act(async () => root.unmount());
   });
 
   it("lets the phone conversations sheet load another owner page without selecting a conversation", async () => {
@@ -274,14 +276,13 @@ describe("visible Chat session", () => {
       renderSessionLabel: () => "Current conversation",
     });
     await act(async () => root.render(view(surface)));
-    await act(async () => conversationsButton().click());
+    await openConversationsSheet();
     await act(async () => sheetButton("Load more").click());
     expect(onLoadMoreSessions).toHaveBeenCalledOnce();
     expect(onSelectSession).not.toHaveBeenCalled();
     Object.assign(surface.sessionRail, { loadingMoreSessions: true });
     await act(async () => root.render(view({ ...surface, sessionRail: { ...surface.sessionRail } })));
     expect(sheetButton("Loading…").disabled).toBe(true);
-    await act(async () => root.unmount());
   });
 
   describe("a selected channel conversation", () => {
@@ -339,7 +340,6 @@ describe("visible Chat session", () => {
       expect(container.querySelector('[data-testid="transcript"]')?.textContent).toBe("Telegram conversation: You");
       // The overview is read only for conversations a channel carries.
       expect(messaging.requests.at(-1)).toEqual({ workspaceId: "default", enabled: true });
-      await act(async () => root.unmount());
     });
 
     it("reads no Messaging overview for an ordinary conversation", async () => {
@@ -355,7 +355,6 @@ describe("visible Chat session", () => {
       expect(messaging.requests.every((request) => request.enabled === false)).toBe(true);
       expect(container.querySelector('[data-testid="transcript"]')?.textContent).toBe("Conversation");
       expect(continueButton()).toBeUndefined();
-      await act(async () => root.unmount());
     });
 
     it("offers Continue in a new chat and forks from the latest turn", async () => {
@@ -364,26 +363,22 @@ describe("visible Chat session", () => {
       await act(async () => root.render(view(surface)));
       await act(async () => continueButton()!.click());
       expect(onFork).toHaveBeenCalledExactlyOnceWith("turn-2");
-      await act(async () => root.unmount());
     });
 
     it("hides Continue in a new chat until the conversation has a turn", async () => {
       messaging.overview = telegramOverview as never;
       await act(async () => root.render(view(channelSurface([]).surface)));
       expect(continueButton()).toBeUndefined();
-      await act(async () => root.unmount());
     });
   });
 
-  it("offers the conversations sheet from the empty state below the desktop rail", async () => {
+  it("offers the conversations sheet from the empty state without a sidebar", async () => {
     const surface = input(null);
     Object.assign(surface.sessionRail, { availableFolders: [], historyView: "active", search: "" });
     await act(async () => root.render(view(surface)));
     const show = [...container.querySelectorAll("button")].find((b) => b.textContent === "Show conversations")!;
-    expect(show.className).toContain("lg:hidden");
-    await act(async () => show.click());
-    expect(document.querySelector('[role="dialog"][aria-label="Conversations"]')).not.toBeNull();
-    await act(async () => root.unmount());
+    expect(show.className).not.toContain("hidden");
+    await openConversationsSheet(show);
   });
 });
 
@@ -436,7 +431,6 @@ it("contains native compact side chat in the positioned conversation host with b
   await act(async () => (panel.querySelector('[aria-label="Close side chat"]') as HTMLButtonElement).click());
   expect(onClose).toHaveBeenCalledOnce();
   expect(onDraftChange).not.toHaveBeenCalled();
-  await act(async () => root.unmount());
 });
 
 function continueButton(): HTMLButtonElement | undefined {
@@ -451,12 +445,24 @@ function conversationsButton(): HTMLButtonElement {
   return button;
 }
 
-async function openFilter() {
+async function openConversationsSheet(trigger = conversationsButton()) {
+  await act(async () => trigger.click());
+  await act(async () => vi.dynamicImportSettled());
+  return vi.waitFor(() => {
+    const sheet = document.querySelector('[role="dialog"][aria-label="Conversations"]');
+    expect(sheet).not.toBeNull();
+    return sheet!;
+  });
+}
+
+async function openFilter(choice: string) {
   await import("../../ui/PopoverRuntime");
   await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label^="Filter"]')!.click());
-  await vi.waitFor(() =>
-    expect(document.querySelector('[role="dialog"][aria-label="Filter conversations"]')).not.toBeNull(),
-  );
+  await act(async () => vi.dynamicImportSettled());
+  await vi.waitFor(() => {
+    expect(document.querySelector('[role="dialog"][aria-label="Filter conversations"]')).not.toBeNull();
+    expect(filterChoice(choice)).toBeDefined();
+  });
 }
 const filterChoice = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"][aria-label="Filter conversations"] button')].find(

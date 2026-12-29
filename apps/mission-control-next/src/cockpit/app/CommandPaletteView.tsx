@@ -1,3 +1,4 @@
+import { CommandPaletteScope } from "./CommandPaletteScope";
 import { Command } from "cmdk";
 import type { ReactNode, Ref } from "react";
 import {
@@ -63,7 +64,11 @@ export function CommandPaletteView({
   const nothingFound =
     typed && !matches.length && !search.loading && !search.groups.some((group) => group.items.length);
   return (
-    <Command label="Search or run a command" shouldFilter={false} className="flex min-w-0 flex-col">
+    <Command
+      label="Search or run a command"
+      shouldFilter={false}
+      className="flex min-h-0 min-w-0 flex-col wrap-anywhere"
+    >
       <Command.Input
         ref={inputRef}
         value={query}
@@ -72,12 +77,9 @@ export function CommandPaletteView({
         placeholder="Search or run a command"
         className="h-10 min-w-0 border-b border-line-subtle bg-transparent px-3 text-base text-fg outline-none"
       />
-      <p className="px-3 py-2 text-xs text-fg-muted">
-        {activeWorkspaceId ? `Workspace: ${workspaceName ?? "current workspace"}.` : "No workspace selected."}
-        {query.trim().length < 2 ? " Type at least two characters to search." : ""}
-      </p>
+      <CommandPaletteScope workspaceId={activeWorkspaceId} name={workspaceName} query={query} />
       {creationNotice}
-      <div className="max-h-80 overflow-y-auto p-1">
+      <div className="min-h-0 max-h-80 overflow-y-auto p-1">
         <Command.List aria-busy={search.loading}>
           {/* cmdk overrides a `hidden` prop on Group, so an empty group is left out instead of hidden. */}
           {typed ? (

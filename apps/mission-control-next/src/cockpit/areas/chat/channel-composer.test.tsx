@@ -140,7 +140,7 @@ describe("channel reply copy", () => {
   });
 
   it("falls back to the ordinary composer copy outside a channel conversation", () => {
-    expect(channelReplyPlaceholder(undefined)).toBe("Message GoatCitadel…");
+    expect(channelReplyPlaceholder(undefined)).toBe("Message GoatCitadel");
     expect(channelReplySubmitLabel(undefined)).toBe("Send");
   });
 

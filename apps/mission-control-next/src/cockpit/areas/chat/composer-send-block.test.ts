@@ -54,6 +54,16 @@ describe("committedCommandDraft", () => {
   });
 });
 
+it("keeps sending blocked without asking for another decision while the session catches up", () => {
+  const pendingApproval = { approvalId: "review" } as SendBlockProps["pendingApproval"];
+  expect(composerSendBlock(sendProps({ pendingApproval, approvalClosed: true }))).toEqual({
+    kind: "blocked",
+    message: "Sending is paused until the conversation updates.",
+  });
+  expect(composerSendBlock(sendProps({ pendingApproval }))?.message).toContain("decision");
+  expect(composerSendBlock(sendProps({ draft: "Ready", approvalClosed: true }))).toBeNull();
+});
+
 describe("composerSendBlock with command suggestions", () => {
   it("blocks a partial command while suggestions are open", () => {
     expect(composerSendBlock(sendProps({ draft: "/he", commandSuggestions: [help] }))).toEqual({

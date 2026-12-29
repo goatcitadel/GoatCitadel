@@ -13,7 +13,7 @@ export function ChatSessionTitle({ title, dock }: { title: string; dock: Mission
   useEffect(() => {
     if (renaming || !returnFocus.current) return;
     returnFocus.current = false;
-    renameButton.current?.focus();
+    renameButton.current?.focus({ preventScroll: true });
   }, [renaming]);
   const cancel = () => {
     dock?.onRenameTitleChange(title);
@@ -28,10 +28,16 @@ export function ChatSessionTitle({ title, dock }: { title: string; dock: Mission
     setRenaming(false);
   };
 
-  if (!dock) return <h1 className="truncate font-display text-lg font-semibold text-fg">{title}</h1>;
+  const heading = (
+    <h1 title={title} className="min-w-0 truncate font-display text-lg font-semibold text-fg max-sm:text-xl">
+      {title}
+    </h1>
+  );
+  if (!dock) return heading;
   if (renaming)
     return (
-      <form onSubmit={(event) => void save(event)} className="flex min-w-0 items-center gap-1">
+      <form onSubmit={(event) => void save(event)} className="flex min-w-0 flex-wrap items-center gap-1">
+        <h1 className="sr-only">{title}</h1>
         <label htmlFor="cockpit-chat-title" className="sr-only">
           Conversation title
         </label>
@@ -43,9 +49,13 @@ export function ChatSessionTitle({ title, dock }: { title: string; dock: Mission
           disabled={busy}
           onChange={(event) => dock.onRenameTitleChange(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Escape") cancel();
+            if (event.key === "Escape" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              cancel();
+            }
           }}
-          className="min-w-0 flex-1 rounded-md border border-line-control bg-canvas px-2 py-1 text-md sm:text-sm text-fg"
+          className="min-h-8 min-w-0 flex-1 basis-36 rounded-md border border-line-control bg-canvas px-2 py-1 text-md text-fg max-sm:min-h-11 pointer-coarse:min-h-11"
         />
         <Button type="submit" size="sm" disabled={busy || !dock.renameTitle.trim()}>
           Save
@@ -58,7 +68,7 @@ export function ChatSessionTitle({ title, dock }: { title: string; dock: Mission
   return (
     // The heading holds only the title; the rename button sits beside it, so the outline reads the title alone.
     <div className="flex min-w-0 items-center gap-1">
-      <h1 className="truncate font-display text-lg font-semibold text-fg">{title}</h1>
+      {heading}
       <button
         ref={renameButton}
         type="button"
@@ -67,7 +77,7 @@ export function ChatSessionTitle({ title, dock }: { title: string; dock: Mission
           dock.onRenameTitleChange(title);
           setRenaming(true);
         }}
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-sunken hover:text-accent focus-visible:bg-sunken focus-visible:text-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent max-sm:size-11"
+        className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-fg-muted hover:bg-sunken hover:text-accent focus-visible:bg-sunken focus-visible:text-accent max-sm:size-11 pointer-coarse:size-11"
       >
         <Pencil aria-hidden="true" className="size-3.5" />
       </button>
@@ -95,7 +105,6 @@ export function ChatSessionOverflow({
   onOpenBuildEditor?: () => void;
   /** On a phone the header keeps one row, with secondary actions in this menu. */
   phoneActions?: {
-    onOpenProjects: () => void;
     onNewConversation: () => void;
     newConversationDisabled?: boolean;
     onReturnToSetup?: () => void;
@@ -122,9 +131,6 @@ export function ChatSessionOverflow({
                 onSelect={phoneActions.onNewConversation}
               >
                 New conversation
-              </MenuItem>
-              <MenuItem className="max-sm:min-h-11" onSelect={phoneActions.onOpenProjects}>
-                Projects
               </MenuItem>
               {phoneActions.onReturnToSetup ? (
                 <MenuItem className="max-sm:min-h-11" onSelect={phoneActions.onReturnToSetup}>

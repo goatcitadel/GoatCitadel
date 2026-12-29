@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type RefObject } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type { ApprovalRequest, ChatThreadTurnRecord, ChatToolRunRecord, ToolGrantRecord } from "@goatcitadel/contracts";
 import { fetchApproval } from "@goatcitadel/mission-control-shared/api/approvals";
@@ -9,6 +9,40 @@ import {
   getGatewayCallerScopeRevision,
 } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { nullWhenMissing } from "../inbox/inbox-record-read";
+
+export function useChatApprovalFocus(composerRef?: RefObject<HTMLTextAreaElement | null>) {
+  // CH-18: a decision replaces its buttons. If focus was inside and fell to <body>, move it once to the
+  // settlement message, or to the composer when the whole card is gone.
+  const focused = useRef<HTMLElement | null>(null);
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const decisionRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const previous = focused.current;
+    if (!previous) return;
+    const active = document.activeElement;
+    if (active === previous && previous.isConnected) return;
+    focused.current = null;
+    if (active && active !== document.body && active.isConnected) return;
+    if (previous.isConnected && !previous.matches(":disabled")) return;
+    const composer = composerRef?.current;
+    const feedback = noticeRef.current ?? decisionRef.current;
+    if (feedback) feedback.focus({ preventScroll: true });
+    else if (composer && !composer.disabled) composer.focus({ preventScroll: true });
+  });
+  const focusHandlers = {
+    onFocusCapture(event: FocusEvent<HTMLDivElement>) {
+      focused.current = event.target;
+    },
+    onBlurCapture(event: FocusEvent<HTMLDivElement>) {
+      // Chromium can blur a disabled button before React removes it.
+      const next = event.relatedTarget;
+      if (next instanceof Node && next !== document.body && !event.currentTarget.contains(next)) {
+        focused.current = null;
+      }
+    },
+  };
+  return { noticeRef, decisionRef, focusHandlers };
+}
 
 const inlineReadTitles = new Map([
   ["browser.storage.get", "Browser storage read"],

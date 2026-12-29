@@ -1,17 +1,12 @@
 import { ChevronRight } from "lucide-react";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
-import type { ChatDelegationStepStatus } from "@goatcitadel/contracts";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
-import { humanizeToken } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
-import { presentDelegationRunStatus } from "./chat-vocabulary";
+import { isPlanOnly, presentDelegationRunStatus, presentStepRole } from "./chat-vocabulary";
 import { StatusBadge } from "../../ui/StatusBadge";
 import { useAutoOpenDisclosure } from "./use-auto-open-disclosure";
 
-/** A completed run in which no step ever started: a plan was written and nothing ran. */
-export function isPlanOnly(run: { status: string; steps: readonly { status: ChatDelegationStepStatus }[] }): boolean {
-  return run.status === "completed" && run.steps.length > 0 && run.steps.every((step) => step.status === "pending");
-}
+export { isPlanOnly } from "./chat-vocabulary";
 
 export function ChatRunCard({
   props,
@@ -66,7 +61,7 @@ export function ChatRunCard({
           ) : (
             <>
               {completed} of {run.steps.length} steps done · Latest:{" "}
-              {run.steps.at(-1)?.label ?? humanizeToken(run.steps.at(-1)?.role ?? "step")}
+              {run.steps.at(-1)?.label ?? presentStepRole(run.steps.at(-1)?.role ?? "step")}
             </>
           )}
         </p>

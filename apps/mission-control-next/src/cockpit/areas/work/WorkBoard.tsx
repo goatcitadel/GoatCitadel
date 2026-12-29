@@ -12,7 +12,7 @@ import { PageRefresh, usePageRefreshNeeded } from "../../ui/PageRefresh";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { isModifiedClick } from "../../lib/modified-click";
-import { projectWorkBoard, workRunTitle, type WorkBoardGroup } from "./work-board";
+import { initialWorkColumn, WORK_COLUMNS, projectWorkBoard, workRunTitle, type WorkBoardGroup } from "./work-board";
 import { projectWorkTasks } from "./work-tasks";
 import { WorkTaskCreate } from "./WorkTaskCreate";
 import { useWorkspaceDurableRuns } from "./useWorkspaceDurableRuns";
@@ -28,22 +28,12 @@ import { WorkMoreViews } from "./WorkMoreViews";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 
-const COLUMNS: readonly { id: WorkBoardGroup; title: string; description: string }[] = [
-  { id: "running", title: "Active", description: "Tasks being prepared or worked; runs queued or executing" },
-  {
-    id: "waiting",
-    title: "Needs attention",
-    description: "Tasks not started, blocked or in review; runs waiting or paused",
-  },
-  { id: "failed", title: "Failed runs", description: "Run failures and recovery" },
-  { id: "done", title: "Done", description: "Completed or cancelled" },
-];
 /** The Done column is an overview; history and the Kanban own older records. */
 const DONE_LIMIT = 25;
 const CONTROL = "rounded-md border border-line bg-sunken py-2 text-sm text-fg";
 
 export function WorkBoard() {
-  const { navigate } = useCockpitRoute();
+  const { navigate, search: routeSearch } = useCockpitRoute();
   const searchId = useId();
   const kindId = useId();
   const [creating, setCreating] = useState(false);
@@ -58,7 +48,8 @@ export function WorkBoard() {
   const [bulkNotice, setBulkNotice] = useState<string>();
   // Below the four-column width one column shows at a time, starting with the work that needs the operator.
   const stacked = useMediaQuery(RESPONSIVE_QUERIES.belowDesktop);
-  const [shownColumn, setShownColumn] = useState<WorkBoardGroup>("waiting");
+  const [preferredColumn, setPreferredColumn] = useState(() => initialWorkColumn(routeSearch));
+  const [filteredColumn, setFilteredColumn] = useState<WorkBoardGroup>();
   const { activeWorkspaceId } = useUiPreferences();
   const workspaceId = activeWorkspaceId ?? "default";
   const runs = useWorkspaceDurableRuns(workspaceId);
@@ -131,9 +122,16 @@ export function WorkBoard() {
   const columnDataReady = (kind === "run" || tasks.isSuccess) && (kind === "task" || runs.isSuccess);
   const unavailable = !board && !taskBoard && runs.isError && tasks.isError;
   // Check all columns, including ones hidden by the phone column picker.
-  const noMatches =
-    columnDataReady && Boolean(query) && !COLUMNS.some(({ id }) => visibleTasks(id).length || visibleRuns(id).length);
-  const shownColumns = COLUMNS.filter((column) => !stacked || column.id === shownColumn);
+  const filtered = Boolean(query) || kind !== "all";
+  const hasMatches = (id: WorkBoardGroup) => visibleTasks(id).length > 0 || visibleRuns(id).length > 0;
+  const firstMatch = filtered ? WORK_COLUMNS.find(({ id }) => hasMatches(id)) : undefined;
+  const noMatches = columnDataReady && Boolean(query) && !firstMatch;
+  // Follow results on narrow screens, but let an explicit pick (even an empty column) win until filters change.
+  const shownColumn =
+    stacked && filtered
+      ? (filteredColumn ?? (hasMatches(preferredColumn) ? preferredColumn : (firstMatch?.id ?? preferredColumn)))
+      : preferredColumn;
+  const shownColumns = WORK_COLUMNS.filter((column) => !stacked || column.id === shownColumn);
   const visibleTaskIds = new Set(shownColumns.flatMap((column) => visibleTasks(column.id).map((task) => task.taskId)));
   const selectedTasks = loadedTasks.filter((task) => selectedIds.has(task.taskId) && visibleTaskIds.has(task.taskId));
   const hiddenSelected = loadedTasks.filter(
@@ -222,7 +220,10 @@ export function WorkBoard() {
               type="search"
               value={search}
               placeholder="Search tasks and runs"
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setFilteredColumn(undefined);
+              }}
               className={`${CONTROL} w-full pl-8 pr-2 placeholder:text-fg-muted`}
             />
           </div>
@@ -232,7 +233,10 @@ export function WorkBoard() {
           <select
             id={kindId}
             value={kind}
-            onChange={(event) => setKind(event.target.value)}
+            onChange={(event) => {
+              setKind(event.target.value);
+              setFilteredColumn(undefined);
+            }}
             className={`${CONTROL} px-2`}
           >
             <option value="all">Tasks and runs</option>
@@ -331,6 +335,7 @@ export function WorkBoard() {
               onClick={() => {
                 setSearch("");
                 setKind("all");
+                setFilteredColumn(undefined);
                 document.getElementById(searchId)?.focus();
               }}
             >
@@ -342,13 +347,13 @@ export function WorkBoard() {
         <>
           {stacked ? (
             <WorkBoardColumnPicker
-              columns={COLUMNS.map((column) => ({
+              columns={WORK_COLUMNS.map((column) => ({
                 id: column.id,
                 title: column.title,
                 shown: visibleTasks(column.id).length + visibleRuns(column.id).length,
               }))}
               current={shownColumn}
-              onChange={setShownColumn}
+              onChange={filtered ? setFilteredColumn : setPreferredColumn}
             />
           ) : null}
           <div className="grid gap-6 lg:grid-cols-4">
@@ -361,7 +366,7 @@ export function WorkBoard() {
                 tasks={visibleTasks(column.id)}
                 runs={visibleRuns(column.id)}
                 empty={columnDataReady && !visibleTasks(column.id).length && !visibleRuns(column.id).length}
-                filtered={Boolean(query) || kind !== "all"}
+                filtered={filtered}
                 selecting={selecting}
                 selectedIds={selectedIds}
                 onToggle={toggle}

@@ -78,6 +78,13 @@ describe("native approved decision receipt", () => {
     rendered: "Decision recorded: Approved. Follow-on execution needs separate verification.",
     recordHref: "/inbox?approvalId=approval-one&workspaceId=default&view=history&shell=cockpit",
   });
+  it("requires execution evidence for an action that ran", () => {
+    const input = { ...evidence(), rendered: "Decision recorded: Approved. The approved action ran." };
+    assert.throws(() => assertApprovedDecisionReceipt(input));
+    assert.doesNotThrow(() => assertApprovedDecisionReceipt({
+      ...input, decision: { approval: { ...input.decision.approval, actionOutcome: "executed" } },
+    }));
+  });
   it("accepts the native owner receipt without claiming execution completed", () => {
     assert.doesNotThrow(() => assertApprovedDecisionReceipt(evidence()));
     for (const suffix of [

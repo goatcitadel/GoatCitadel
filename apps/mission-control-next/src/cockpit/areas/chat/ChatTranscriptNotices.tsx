@@ -15,12 +15,24 @@ export function ChatTranscriptNotices({
   notices,
   selectedSessionId,
   turn,
+  pendingApprovalId,
 }: Pick<MissionThreadedActiveSessionSurfaceProps, "notices" | "selectedSessionId"> & {
   /** The newest turn of the thread on screen. */
   turn?: ChatThreadTurnRecord;
+  pendingApprovalId?: string;
 }) {
   const importantNotices = notices?.filter((notice) => notice.tone === "warning" || notice.tone === "critical") ?? [];
-  const routineNotices = notices?.filter((notice) => notice.tone !== "warning" && notice.tone !== "critical") ?? [];
+  // The inline card already announces this exact turn's approval wait. Keep the notice while only a signal exists.
+  const coveredWait =
+    pendingApprovalId &&
+    turn?.trace.status === "waiting_for_approval" &&
+    (turn.trace.pendingApprovalSummary?.approvalId === pendingApprovalId ||
+      turn.toolRuns.some((tool) => tool.status === "approval_required" && tool.approvalId === pendingApprovalId))
+      ? `lifecycle-approval-${turn.turnId}`
+      : undefined;
+  const routineNotices =
+    notices?.filter((notice) => notice.tone !== "warning" && notice.tone !== "critical" && notice.id !== coveredWait) ??
+    [];
   // Notices remain owned by the conversation controller; only routine history folds away.
   const latestRoutine = routineNotices.reduce<(typeof routineNotices)[number] | undefined>(
     (latest, notice) => (!latest || notice.timestamp > latest.timestamp ? notice : latest),
