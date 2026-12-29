@@ -14,7 +14,7 @@ import { ModelUsageDispatchPersistenceError, ModelUsageDispatchUncertainError } 
 import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
-import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
+import { assertAnthropicThinkingFitsMaxTokens, markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
 import {
   isOpenEndedReply,
   isProgressOnlyFrame,
@@ -925,6 +925,40 @@ describe("createChatCompletionStream", () => {
     const tight = await sentCap(2_048, 64_000);
     expect(tight).toBeGreaterThan(0);
     expect(tight).toBeLessThan(2_048);
+  });
+
+  it.each([
+    ["high", 20_000],
+    ["max", 30_000],
+    ["high", 8_192],
+  ] as const)("keeps an open-ended reply with %s thinking inside a window of %i tokens", async (effort, window) => {
+    const host = createHost(async function* () {
+      yield { choices: [{ delta: { content: "ok" } }] };
+    }, []);
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    Object.assign(host.llmService, {
+      getModelOutputTokenLimit: () => 64_000,
+      getModelContextWindow: () => window,
+    });
+    // About 5,000 tokens.
+    const messages = [{ role: "user" as const, content: "word ".repeat(4_000) }];
+    const request = { providerId: "primary", model: "claude-sonnet-4-5", messages, reasoning: { effort } };
+    await collectStream(createChatCompletionStream(host, markOpenEndedReply(request)));
+    const sent = vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens;
+    expect(sent).toBeGreaterThan(0);
+    expect(sent).toBeLessThan(window - 4_500);
+  });
+
+  it("lets a backup model answer when the thinking does not fit the first model", async () => {
+    const host = createHost(async function* (request) {
+      if (request.providerId !== "backup") {
+        assertAnthropicThinkingFitsMaxTokens({ effort: "high", maxTokens: 2_000 });
+      }
+      yield { choices: [{ delta: { content: "The answer." }, finish_reason: "stop" }] };
+    });
+    const result = await collectStream(createChatCompletionStream(host, markOpenEndedReply(createRequest())));
+    expect(result.error).toBeUndefined();
+    expect(JSON.stringify(result.chunks)).toContain("The answer.");
   });
 
   it.each(["retry", "backup"])("can still use a %s when a model fails after only hidden thinking", async (recovery) => {

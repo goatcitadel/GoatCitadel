@@ -108,19 +108,19 @@ function sizeChatAttemptForAnthropicThinking<T extends ChatCompletionRequest>(
     // The Messages API insists on a number, and the adapter's own default is a short answer.
     const { messages, tools } = stripDeferredToolLoading(request);
     const outputTokenLimit = llmService.getModelOutputTokenLimit?.(providerId, model);
-    const maxTokens = resolveFullOutputTokenCap({
-      outputTokenLimit,
-      contextWindowTokens: llmService.getModelContextWindow?.(providerId, model),
-      promptTokens: estimateTokensFromText(canonicalJsonString({ messages, tools: tools ?? [] })),
-    });
-    // The thinking the person asked for has to fit too.
+    const contextWindowTokens = llmService.getModelContextWindow?.(providerId, model);
+    const promptTokens = estimateTokensFromText(canonicalJsonString({ messages, tools: tools ?? [] }));
+    const maxTokens = resolveFullOutputTokenCap({ outputTokenLimit, contextWindowTokens, promptTokens });
+    const room = contextWindowTokens ? Math.max(1, contextWindowTokens - promptTokens - 512) : Number.POSITIVE_INFINITY;
+    // The thinking the person asked for has to fit too, in the same room. When it can't, the adapter refuses the
+    // request before it is sent, and a backup model can take over.
     return {
       ...request,
       max_tokens: sizeChatOutputCapForAnthropicThinking({
         maxTokens,
         effort: request.reasoning?.effort,
         model,
-        outputTokenLimit,
+        outputTokenLimit: Math.min(outputTokenLimit || Number.POSITIVE_INFINITY, room),
       }),
     };
   }
