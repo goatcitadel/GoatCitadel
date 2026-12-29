@@ -16,6 +16,7 @@ import {
   pendingPlanForSelection,
   reconcileGuidedPlanRead,
   resolveGuidedProviderReadiness,
+  resolveOllamaPresetReadiness,
   submittedGuidedSelection,
   supportedGuidedThinkingLevels,
   TERMINAL_CHANGE_PLAN_STATUSES,
@@ -103,21 +104,16 @@ export function useGuidedModelSetup({
     catalog.config?.defaultThinkingLevel ?? "standard",
     supportedThinkingLevels,
   );
+  const resolveReadiness = ollamaPreset ? resolveOllamaPresetReadiness : resolveGuidedProviderReadiness;
   const readiness =
     !selectedProvider && catalog.loading
       ? GUIDED_CATALOG_LOADING_READINESS
-      : resolveGuidedProviderReadiness(
+      : resolveReadiness(
           selectedProvider && recheckingEndpoint
             ? { ...selectedProvider, modelProbeState: "not_checked" }
             : selectedProvider,
         );
-  const providerReady =
-    readiness.state === "ready" &&
-    (!ollamaPreset ||
-      (selectedProvider?.modelProbeSource === "live" &&
-        selectedProvider.modelProbeState === "ready" &&
-        !selectedProvider.modelRefreshFailed &&
-        selectedProvider.modelRefreshStatus === "fresh"));
+  const providerReady = readiness.state === "ready";
   // Local runtimes need no credential: the next step is re-checking the live endpoint, not a credential plan.
   const verifiesLocalEndpoint =
     selectedProvider?.localCostPosture === "zero_cost_local_runtime" && readiness.state !== "needs_setup";

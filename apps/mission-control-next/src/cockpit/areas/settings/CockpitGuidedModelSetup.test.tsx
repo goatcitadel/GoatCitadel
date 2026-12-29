@@ -161,6 +161,12 @@ describe("shared guided model setup", () => {
     catalog("ready", { ...provider, modelProbeSource: "error_fallback" });
     await mount({ ollamaPreset: true });
     expect(button("Confirm model")).toBeUndefined();
+    catalog("ready", { ...provider, modelRefreshStatus: "stale" });
+    await mount({ ollamaPreset: true, showReadinessNote: true });
+    expect(container.textContent).toContain("Check the connection again to refresh");
+    expect(container.textContent).not.toContain("Ready");
+    expect(button("Check connection")).toBeDefined();
+    expect(button("Confirm model")).toBeUndefined();
     catalog("ready", provider);
     await mount({ ollamaPreset: true });
     expect(container.querySelector("input")?.value).toBe(provider.baseUrl);

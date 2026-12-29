@@ -174,6 +174,20 @@ export function resolveGuidedProviderReadiness(provider: GuidedReadinessProvider
   return readiness("not_verified", `${provider.label}'s credential status is not available yet.`);
 }
 
+/** The Ollama preset offers only models verified by a fresh live check. */
+export function resolveOllamaPresetReadiness(provider: GuidedReadinessProvider | null): GuidedProviderReadiness {
+  const result = resolveGuidedProviderReadiness(provider);
+  if (!provider || result.state !== "ready") return result;
+  if (provider.modelRefreshFailed) return unreachableReadiness(provider, provider.modelProbeWarning?.trim());
+  if (
+    provider.modelProbeSource === "live" &&
+    provider.modelProbeState === "ready" &&
+    provider.modelRefreshStatus === "fresh"
+  )
+    return result;
+  return readiness("not_verified", `Check the connection again to refresh the model list from ${provider.baseUrl}.`);
+}
+
 // The local Claude Code CLI has no credential to collect: readiness is its own login probe.
 function resolveLocalLoginReadiness(provider: GuidedReadinessProvider): GuidedProviderReadiness {
   const readinessState = provider.authReadiness;

@@ -96,15 +96,21 @@ describe("cockpit llama.cpp lifecycle", () => {
 
   it("starts Qwen only after a fresh check and reports readiness", async () => {
     api.refreshLlamaCppRuntime.mockResolvedValue(stoppedQwen());
-    api.startLlamaCppRuntime.mockResolvedValue(
-      status({ launchProfile: "qwen4-shared-cache", cacheWarmup: "completed" }),
+    let finish!: (value: LlamaCppRuntimeStatus) => void;
+    api.startLlamaCppRuntime.mockReturnValueOnce(
+      new Promise<LlamaCppRuntimeStatus>((resolve) => {
+        finish = resolve;
+      }),
     );
     await render({ status: { ...stoppedQwen(), modelPath: undefined } });
+    const progress = container.querySelector('[role="status"]');
     expect(container.textContent).toContain("65,536 tokens total");
     expect(api.startLlamaCppRuntime).not.toHaveBeenCalled();
     await click("Start Qwen");
     expect(api.startLlamaCppRuntime).toHaveBeenCalledExactlyOnceWith(stoppedQwen().launchFingerprint);
-    expect(container.textContent).toContain("Chat cache warmed");
+    expect(progress?.textContent).toContain("Loading Qwen and warming");
+    await act(async () => finish(status({ launchProfile: "qwen4-shared-cache", cacheWarmup: "completed" })));
+    expect(progress?.textContent).toContain("Chat cache warmed");
     expect(onChanged).toHaveBeenCalledOnce();
   });
 

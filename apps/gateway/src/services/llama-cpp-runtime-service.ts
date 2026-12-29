@@ -404,6 +404,8 @@ export class LlamaCppRuntimeService {
     if (
       usesQwenSharedCache(this.options.config) &&
       !this.options.config.autoStart &&
+      !this.persistentDemand.size &&
+      !this.restartTimer &&
       !this.process?.pid &&
       !this.startupPromise
     ) {
@@ -684,6 +686,7 @@ export class LlamaCppRuntimeService {
       );
     }
 
+    const args = buildLlamaCppLaunchArgs(this.options.rootDir, this.options.config);
     this.cacheWarmup = undefined;
     this.processState = "starting";
     this.healthy = false;
@@ -695,14 +698,16 @@ export class LlamaCppRuntimeService {
     this.assertLifecycleGeneration(generation);
 
     const spawnProcess = this.options.runtimeHooks?.spawnProcess ?? spawn;
-    const args = buildLlamaCppLaunchArgs(this.options.rootDir, this.options.config);
     const warm = usesQwenSharedCache(this.options.config) && (reason === "api" || reason === "manual");
     const prepareAt = performance.now();
     const prepare =
       this.options.runtimeHooks?.prepareQwenHost ??
       (this.options.runtimeHooks?.spawnProcess ? undefined : prepareQwenHost);
+    // This attempt is already charged. Keep one further attempt for the standard
+    // launcher, and never replace an operator's key with the private bridge key.
+    const canRetry = this.restartTimestamps.length < this.options.config.server.restartBudget.maxRestarts;
     let native =
-      allowPreload && warm && prepare
+      allowPreload && warm && prepare && canRetry && !process.env.LLAMA_API_KEY
         ? await prepare(commandResolution.command, args, signal, (detail) =>
             this.emit("llamacpp_preload_unavailable", detail),
           ).catch(() => {
@@ -741,6 +746,7 @@ export class LlamaCppRuntimeService {
       if (signal.aborted || generation !== this.lifecycleGeneration || this.closed || this.process) throw error;
       this.emit("llamacpp_preload_unavailable", { reason: "spawn", timings: { ...native.timings.ms } });
       native = undefined;
+      await this.prepareOwnedStartAttempt();
       child = launch();
     }
     child.on("error", (error) => {
@@ -2686,7 +2692,23 @@ const QWEN_SHARED_CACHE_ARGS = [
   "--cpu-moe",
 ] as const;
 
+// The pinned preset replaces ordinary tuning flags. Never silently drop a
+// configured access control, bind address or TLS option when doing so.
+function hasIncompatibleQwenSecurityArgs(config: LlamaCppConfig): boolean {
+  return (
+    usesQwenSharedCache(config) &&
+    config.server.extraArgs.some((arg) =>
+      /^--(?:api-key(?:-file)?|ssl-key-file|ssl-cert-file|host)(?:=|\s|$)/i.test(arg.trim().replaceAll("_", "-")),
+    )
+  );
+}
+
 export function buildLlamaCppLaunchArgs(rootDir: string, config: LlamaCppConfig): string[] {
+  if (hasIncompatibleQwenSecurityArgs(config)) {
+    throw new Error(
+      "The Qwen shared-cache preset cannot apply custom authentication, TLS or bind arguments. Use the standard launch profile to preserve these settings.",
+    );
+  }
   const modelPath = resolveConfiguredPath(rootDir, config.launch.modelPath);
   const rootUrl = new URL(normalizeLlamaCppServerRoot(config.server.baseUrl));
   const args = ["-m", modelPath ?? "", "--host", rootUrl.hostname];
@@ -2741,7 +2763,7 @@ function buildLaunchCommandPreview(input: {
   command?: string;
 }): string | undefined {
   const command = normalizeOptionalText(input.command);
-  if (!command) {
+  if (!command || hasIncompatibleQwenSecurityArgs(input.config as LlamaCppConfig)) {
     return undefined;
   }
   const args = buildLlamaCppLaunchArgs(input.rootDir, input.config as LlamaCppConfig);

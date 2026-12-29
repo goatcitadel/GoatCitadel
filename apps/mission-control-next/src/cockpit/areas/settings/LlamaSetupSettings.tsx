@@ -12,13 +12,18 @@ import { LlamaRuntimeLifecycle } from "./LlamaRuntimeLifecycle";
 function OllamaSetup() {
   const { navigate } = useCockpitRoute();
   const onboarding = useQuery({ queryKey: ["system", "onboarding"], queryFn: fetchOnboardingState });
-  if (onboarding.isError)
+  if (onboarding.isError || !onboarding.data)
     return (
-      <div role="alert">
-        Couldn’t load model settings. <Button onClick={() => void onboarding.refetch()}>Try again</Button>
+      <div role={onboarding.isError ? "alert" : "status"}>
+        {onboarding.isError ? (
+          <>
+            Couldn’t load model settings. <Button onClick={() => void onboarding.refetch()}>Try again</Button>
+          </>
+        ) : (
+          "Loading Ollama settings…"
+        )}
       </div>
     );
-  if (!onboarding.data) return <p aria-busy="true">Loading Ollama settings…</p>;
   return (
     <CockpitGuidedModelSetup
       ollamaPreset

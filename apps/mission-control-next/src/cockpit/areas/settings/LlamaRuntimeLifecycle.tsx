@@ -228,10 +228,9 @@ export function LlamaRuntimeLifecycle({
       {qwen && diagnostics ? (
         <>
           <p>Shared cache · 2 slots · 65,536 tokens total</p>
-          <p>
-            {starting
-              ? "Loading Qwen and warming the Chat cache…"
-              : diagnostics.ownership === "external"
+          {!starting && (
+            <p>
+              {diagnostics.ownership === "external"
                 ? "Another server is using this address."
                 : !status.enabled
                   ? "Managed runtime disabled"
@@ -242,8 +241,9 @@ export function LlamaRuntimeLifecycle({
                       : status.processState === "error"
                         ? "Runtime error"
                         : "Stopped"}
-            {stoppable ? ` · ${plural(diagnostics.activeLeaseCount, "active request")}` : ""}
-          </p>
+              {stoppable ? ` · ${plural(diagnostics.activeLeaseCount, "active request")}` : ""}
+            </p>
+          )}
           <details>
             <summary className="cursor-pointer text-sm text-accent">Runtime details</summary>
             <LeaseEvidence diagnostics={diagnostics} />
@@ -281,11 +281,9 @@ export function LlamaRuntimeLifecycle({
       ) : !qwen && diagnostics && !stoppable ? (
         <p className="text-xs text-fg-muted">No GoatCitadel-owned llama.cpp process is running.</p>
       ) : null}
-      {notice && !starting ? (
-        <p role="status" className="text-sm text-fg-secondary">
-          {notice}
-        </p>
-      ) : null}
+      <p role="status" className={starting || notice ? "text-sm text-fg-secondary" : "sr-only"}>
+        {starting ? "Loading Qwen and warming the Chat cache…" : notice}
+      </p>
       <ConfirmModal
         open={Boolean(review)}
         danger
