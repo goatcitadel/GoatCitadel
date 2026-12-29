@@ -11,6 +11,7 @@ const tempDirs: string[] = [];
 
 afterEach(async () => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.clearAllTimers();
   vi.useRealTimers();
   await Promise.all(tempDirs.splice(0).map((dir) => fs.rm(dir, { recursive: true, force: true })));
@@ -37,6 +38,56 @@ describe("LlamaCppRuntimeService leases", () => {
     Object.assign(harness.config.launch, { profile: "qwen4-shared-cache", modelPath, alias: "Qwen4-35B-A3B" });
     return harness;
   }
+
+  it("accepts chat while a requested Qwen restart is pending, but refuses after Stop", async () => {
+    const ready = vi.fn(() => true);
+    const { service, config, children, spawnProcess } = await createQwenHarness(ready);
+    config.server.restartBudget.backoffMs = 60000;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 503 })),
+    );
+    await service.start("api");
+    children[0]!.emit("exit", 17, null);
+    expect(service.getStatus().leaseDiagnostics?.evidence.lastRestart?.outcome).toBe("scheduled");
+    ready.mockReturnValueOnce(false);
+    const lease = await service.acquireLease({ purpose: "chat" });
+    expect(spawnProcess).toHaveBeenCalledTimes(2);
+    await lease.release();
+    await service.stop("api");
+    await expect(service.acquireLease({ purpose: "chat" })).rejects.toThrow("Start Qwen");
+    await service.close();
+  });
+
+  it.each(["last attempt", "operator key"])("uses the standard launcher directly for %s", async (reason) => {
+    const prepare = vi.fn(async () => undefined);
+    const { service, config, spawnProcess } = await createQwenHarness(() => true, prepare);
+    if (reason === "last attempt") config.server.restartBudget.maxRestarts = 1;
+    else vi.stubEnv("LLAMA_API_KEY", "fixture");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 503 })),
+    );
+    await expect(service.start("api")).resolves.toMatchObject({ healthy: true });
+    expect(prepare).not.toHaveBeenCalled();
+    expect(spawnProcess).toHaveBeenCalledOnce();
+    await service.stop("api");
+    if (reason === "last attempt") await expect(service.start("api")).rejects.toThrow("restart budget exhausted");
+    await service.close();
+  });
+
+  it.each(["--api-key", "--api-key-file=private", "--ssl-key-file", "--ssl-cert-file", "--host"])(
+    "refuses to discard %s from a network Qwen launch",
+    async (flag) => {
+      const { service, config, spawnProcess } = await createQwenHarness();
+      config.server.extraArgs = [flag, "private"];
+      config.server.baseUrl = "http://0.0.0.0:8080/v1";
+      await expect(service.start("api")).rejects.toThrow("cannot apply custom authentication");
+      expect(service.getStatus().launchCommandPreview).toBeUndefined();
+      expect(spawnProcess).not.toHaveBeenCalled();
+      await service.close();
+    },
+  );
 
   it("rejects a different Qwen model saved during a reviewed start without registering demand", async () => {
     const { service, config, spawnProcess } = await createQwenHarness();
