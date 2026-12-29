@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
+import { markOpenEndedReply } from "./chat-open-ended-reply.js";
 import { QWEN_THINKING_OFF } from "./local-chat-prompt.js";
 import { LlmService } from "./llm-service.js";
 
@@ -88,5 +89,37 @@ describe("thinking levels of a local Qwen4 model", () => {
 
   it("keeps Off as the cache warm-up sends it", async () => {
     expect(await sentPayload("none")).toMatchObject(QWEN_THINKING_OFF);
+  });
+});
+
+describe("thinking that the caller did not ask to see", () => {
+  async function streamed(openEnded: boolean) {
+    const frames = [
+      { choices: [{ index: 0, delta: { reasoning_content: "PRIVATE-THOUGHT" } }] },
+      { choices: [{ index: 0, delta: { reasoning_content: "PRIVATE-THOUGHT" } }] },
+      { choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }] },
+    ];
+    const body = [...frames.map((frame) => JSON.stringify(frame)), "[DONE]"]
+      .map((data) => `data: ${data}\n\n`)
+      .join("");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } })),
+    );
+    const request = { providerId: "llamacpp", model: QWEN, messages: [{ role: "user" as const, content: "hello" }] };
+    const chunks: unknown[] = [];
+    for await (const chunk of createService().chatCompletionsStream(
+      openEnded ? markOpenEndedReply(request) : request,
+    )) {
+      chunks.push(chunk);
+    }
+    return chunks;
+  }
+
+  it("shows the stall watchdog an open-ended reply is moving, without the thinking itself", async () => {
+    const [open, sized] = [await streamed(true), await streamed(false)];
+    expect(open.length).toBe(sized.length + 2);
+    expect(JSON.stringify(open)).not.toContain("PRIVATE-THOUGHT");
+    expect(JSON.stringify(open)).not.toContain("reasoning_content");
   });
 });

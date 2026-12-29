@@ -32,6 +32,16 @@ describe("the request around a pasted document", () => {
     expect(detectSustainedCodingIntent(content)).toBe(true);
   });
 
+  it.each([
+    ["the line above it", "Fix parser.ts and run the tests.\nUse the spec above."],
+    ["the paragraph above it", "Fix parser.ts and run the tests.\n\nUse the spec above."],
+    ["two paragraphs above it", "Fix parser.ts.\n\nAdd tests for it and run them.\n\nUse the spec above."],
+  ])("keeps the task in %s when the last line only points at the document", (_name, request) => {
+    const content = `${DOCUMENT}\n\n${request}`;
+    expect(readOwnRequest(content)).toBe(request);
+    expect(detectSustainedCodingIntent(content)).toBe(true);
+  });
+
   it("reads a long request the user wrote, whose first words set the task", () => {
     const steps = Array.from({ length: 40 }, (_, n) => `${n + 1}. Keep the output of step ${n + 1} in its own column.`);
     const request = `# Report tool\n\nCreate report.ps1.\n\n${steps.join("\n")}`;

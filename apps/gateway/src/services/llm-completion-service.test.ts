@@ -15,7 +15,7 @@ import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
 import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
-import { markOpenEndedReply } from "./chat-open-ended-reply.js";
+import { isOpenEndedReply, markOpenEndedReply } from "./chat-open-ended-reply.js";
 import { claudeCliUserMessage } from "./claude-code-cli-output.js";
 import { CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT } from "./llm-completion-helpers.js";
 import { createChatCompletion, createChatCompletionStream, type LlmCompletionHost } from "./llm-completion-service.js";
@@ -944,6 +944,8 @@ describe("createChatCompletionStream", () => {
         expect(result.error).toBeUndefined();
         const sent = vi.mocked(host.llmService.chatCompletionsStream).mock.calls.at(-1)?.[0];
         expect(sent?.timeoutMs).toBeGreaterThan(60 * 60_000);
+        // The provider layer reads this to report hidden thinking as progress.
+        expect(isOpenEndedReply(sent!)).toBe(true);
       } finally {
         vi.useRealTimers();
       }

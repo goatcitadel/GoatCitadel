@@ -10,6 +10,7 @@ import {
   type VideoOperationHandle,
   type VideoProviderSend,
 } from "./media-generation/video-providers.js";
+import { isOpenEndedReply } from "./chat-open-ended-reply.js";
 import { dispatchTrackedMultipartRequest } from "./llm-multipart-dispatch.js";
 /* eslint-disable max-lines -- LLM transport and provider normalization are intentionally centralized until provider seams are split further. */
 import { createHash, randomUUID } from "node:crypto";
@@ -2525,7 +2526,13 @@ export class LlmService {
       for await (const chunk of stream) {
         const reasoningByChoice = readChunkReasoningDeltas(chunk);
         const publicChunk = stripPrivateReasoningFromChunk(chunk);
-        if (!streamReasoningDeltas && reasoningByChoice.size > 0 && isEmptyStreamFrame(publicChunk)) {
+        // An open-ended reply keeps the emptied frame: the stall watchdog must see that a long think is still moving.
+        if (
+          !streamReasoningDeltas &&
+          !isOpenEndedReply(callerRequest) &&
+          reasoningByChoice.size > 0 &&
+          isEmptyStreamFrame(publicChunk)
+        ) {
           continue;
         }
         const projected = streamReasoningDeltas ? attachReasoningDeltas(publicChunk, reasoningByChoice) : publicChunk;

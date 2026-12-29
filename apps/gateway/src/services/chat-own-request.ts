@@ -34,10 +34,37 @@ export function readOwnRequest(content: string): string {
     (last, line, index) => (!isListItem(line) && POINTS_BACK.test(line) ? index : last),
     -1,
   );
-  if (pointer >= 0 && !OPENS_WITH_WORK.test(opening)) return closingLines.slice(pointer).join("\n").trim();
+  if (pointer >= 0 && !OPENS_WITH_WORK.test(opening)) {
+    return closingLines.slice(findRequestStart(closingLines, pointer)).join("\n").trim();
+  }
   if (POINTS_AHEAD.test(opening)) return opening;
   if ((text.match(/^#{1,6}\s/gmu)?.length ?? 0) < MIN_DOCUMENT_HEADINGS) return content;
   return `${opening}\n\n${(paragraphs.at(-1) ?? "").slice(-REQUEST_CHARS)}`;
+}
+
+/**
+ * "Use the spec above." can follow the task it belongs to. Takes the rest of its paragraph, then the paragraphs before
+ * it for as long as they ask for work. Lists and headings end the search, since they are how a document ends.
+ */
+function findRequestStart(lines: readonly string[], pointer: number): number {
+  const paragraphStart = (from: number): number => {
+    let start = from;
+    while (start > 0 && isProse(lines[start - 1]!)) start -= 1;
+    return start;
+  };
+  let start = paragraphStart(pointer);
+  for (;;) {
+    let end = start - 1;
+    while (end >= 0 && !lines[end]!.trim()) end -= 1;
+    if (end < 0 || end === start - 1 || !isProse(lines[end]!)) return start;
+    const previous = paragraphStart(end);
+    if (!OPENS_WITH_WORK.test(lines[previous]!.trim())) return start;
+    start = previous;
+  }
+}
+
+function isProse(line: string): boolean {
+  return line.trim() !== "" && !isListItem(line) && !isHeading(line);
 }
 
 function isHeading(paragraph: string): boolean {
