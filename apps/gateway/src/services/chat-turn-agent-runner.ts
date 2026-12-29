@@ -457,6 +457,8 @@ import {
   estimateFirstProviderRequestInputTokens,
   shouldCapturePromptContextBudgetReceipt,
 } from "./chat-agent-prompt-budget-receipt.js";
+import { markOpenEndedReply, OPEN_ENDED_ANSWER_ROOM_TOKENS } from "./chat-open-ended-reply.js";
+import { readOwnRequest } from "./chat-own-request.js";
 import { hasExplicitWebRestriction, resolveSustainedLocalCodingProfile } from "./chat-turn-execution-profile.js";
 import {
   advanceCodingWindow,
@@ -626,6 +628,10 @@ import { assertNoToolOutputInjection } from "./assembled-prompt-injection-guard.
 // final pass indefinitely; the effective timeout is further clamped to the
 // remaining turn budget when a deadline is known.
 const FINAL_PASS_COMPLETION_TIMEOUT_MS = CHAT_COMPLETION_TIMEOUT_MS_BY_MODE.deep;
+function withFinalPassRoom(openEnded: boolean | undefined, request: ChatCompletionRequest): ChatCompletionRequest {
+  const marked = markChatProviderFallbackRequired(request);
+  return openEnded ? markOpenEndedReply(marked) : marked;
+}
 function remainingFinalPassTimeoutMs(deadline?: number): number {
   return deadline === undefined
     ? FINAL_PASS_COMPLETION_TIMEOUT_MS
@@ -1473,29 +1479,30 @@ export class ChatTurnAgentRunner {
         serverOnlyTurn: Boolean(input.serverOnlyPosture),
       });
     const quickWebProfile = executionProfile === "quick_web";
-    const promptLabContract = parsePromptLabRunContract(input.content);
+    const intentContent = readTurnIntentContent(input);
+    const promptLabContract = parsePromptLabRunContract(intentContent);
     const promptLabHarnessTurnForIntent =
-      normalizationProfile === "prompt_pack_harness" || isPromptLabHarnessContent(input.content);
+      normalizationProfile === "prompt_pack_harness" || isPromptLabHarnessContent(intentContent);
     const suppressPromptLabCodeArtifactTools =
       input.mode === "code" &&
       promptLabHarnessTurnForIntent &&
       !promptLabContractRequiresArtifactTools(promptLabContract);
     const intentDetectionContent =
-      promptLabContract.userTask?.trim() || extractPrimaryUserTaskContent(input.content) || input.content;
-    const localResearchContinuation = resolveLocalResearchContinuation(input.content, input.historyMessages);
+      promptLabContract.userTask?.trim() || extractPrimaryUserTaskContent(intentContent) || intentContent;
+    const localResearchContinuation = resolveLocalResearchContinuation(intentContent, input.historyMessages);
     const presentationArtifactIntent =
-      !suppressPromptLabCodeArtifactTools && detectPresentationArtifactIntent(input.content);
+      !suppressPromptLabCodeArtifactTools && detectPresentationArtifactIntent(intentContent);
     const detectedWebLookupIntent =
       detectWebLookupIntent(intentDetectionContent, input.historyMessages) ||
-      (intentDetectionContent !== input.content
-        ? detectWebLookupIntent(input.content, input.historyMessages)
+      (intentDetectionContent !== intentContent
+        ? detectWebLookupIntent(intentContent, input.historyMessages)
         : false) ||
       Boolean(localResearchContinuation);
-    const localFileIntent = detectLocalFileIntent(input.content);
+    const localFileIntent = detectLocalFileIntent(intentContent);
     const intents = {
       liveData:
         detectLiveDataIntent(intentDetectionContent) ||
-        (intentDetectionContent !== input.content ? detectLiveDataIntent(input.content) : false) ||
+        (intentDetectionContent !== intentContent ? detectLiveDataIntent(intentContent) : false) ||
         Boolean(localResearchContinuation),
       // Deep mode counts as a web lookup on its own so a bounded schema keeps the web essentials.
       webLookup: resolveTurnWebLookupIntent({
@@ -1510,7 +1517,7 @@ export class ChatTurnAgentRunner {
         !suppressPromptLabCodeArtifactTools &&
         executionProfile !== "sustained_local_coding" &&
         !presentationArtifactIntent &&
-        detectDocumentArtifactIntent(input.content),
+        detectDocumentArtifactIntent(intentContent),
     };
     if (
       input.planningMode === "advisory" ||
@@ -1557,6 +1564,21 @@ export class ChatTurnAgentRunner {
     const filtered = await this.filterSystemHeartbeatCapabilityToolSchema(input, routed);
     // Deferred mode: the tool list sent to the provider never changes mid-turn, so the prompt cache holds.
     Object.assign(schema, schema.deferredLoading ? refreshDeferredAllowMap(schema, filtered, names) : filtered);
+  }
+
+  /** An open-ended answer is streamed, so its time limit covers the wait for it to start and not the writing. */
+  private async writeFinalPass(
+    openEnded: boolean | undefined,
+    request: ChatCompletionRequest,
+    attribution: ModelUsageAttributionContext,
+  ): Promise<ChatCompletionResponse> {
+    if (!openEnded || !this.deps.createChatCompletionStream) {
+      return this.deps.createChatCompletion(request, attribution);
+    }
+    const aggregate = createCompletionStreamAggregate();
+    const stream = await this.deps.createChatCompletionStream({ ...request, stream: true }, attribution);
+    for await (const chunk of stream) absorbCompletionStreamChunk(aggregate, chunk);
+    return buildCompletionFromAggregate(aggregate);
   }
 
   private async filterSystemHeartbeatCapabilityToolSchema(
@@ -2359,7 +2381,7 @@ export class ChatTurnAgentRunner {
     }
     const workflowSkillCapture = input.content.startsWith(WORKFLOW_SKILL_CAPTURE_MARKER);
     // Quoted workflow evidence describes past work, not new execution intent.
-    const executionIntentContent = workflowSkillCapture ? "" : input.content;
+    const executionIntentContent = workflowSkillCapture ? "" : readTurnIntentContent(input);
     const readOnlyExplorerScopeRoot = await this.resolveReadOnlyExplorerScopeRoot(input);
     const listProjectedToolRuns = async (): Promise<ChatToolRunRecord[]> => {
       const rows = await storage.chatToolRuns.listByTurn(input.turnId);
@@ -3273,6 +3295,9 @@ export class ChatTurnAgentRunner {
     let turnBudgetDeadline = codingState
       ? Date.now() + Math.max(0, effectiveTurnBudgetMs - (codingState.activeUsedMs - codingState.windowStartActiveMs))
       : createTurnBudgetDeadline(effectiveTurnBudgetMs);
+    const openEnded = executionBudget.maxTokens === undefined;
+    const sizeReply = <T extends ChatCompletionRequest>(request: T): T =>
+      openEnded ? markOpenEndedReply(request) : markChatVisibleAnswerCap(request);
     const checkpointContinuation = executionBudget.loopLimitBehavior === "checkpoint_continue";
     const turnExtension = executionBudget.extension;
     // A coding run counts active time and calls over all its windows and restarts, so its clock starts at zero.
@@ -3321,7 +3346,7 @@ export class ChatTurnAgentRunner {
       return isTurnContextNearlyFull({
         messages: conversationMessages,
         tools: toolSchema.tools,
-        maxOutputTokens: executionBudget.maxTokens ?? 0,
+        maxOutputTokens: executionBudget.maxTokens ?? OPEN_ENDED_ANSWER_ROOM_TOKENS,
         contextWindowTokens,
         ...(codingState ? { tokensRead: mostInputTokensRead } : {}),
       })
@@ -3344,8 +3369,9 @@ export class ChatTurnAgentRunner {
       replyStop?: ChatTurnFailureRecord["replyStop"],
     ): void => {
       stoppedWithWorkKept = true;
-      // A local model can need minutes to read the record of a coding run and answer.
-      const answerReserveMs = codingState ? FINAL_PASS_COMPLETION_TIMEOUT_MS : TURN_FINAL_ANSWER_RESERVE_MS;
+      // A local model can need minutes to read the record of the work and answer.
+      const slowModel = codingState || shouldUseConstrainedLocalAgentProfile(input.providerId, input.model);
+      const answerReserveMs = slowModel ? FINAL_PASS_COMPLETION_TIMEOUT_MS : TURN_FINAL_ANSWER_RESERVE_MS;
       turnBudgetDeadline = Math.max(turnBudgetDeadline, Date.now() + answerReserveMs);
       // A repair pass would send the whole conversation again, which may be what no longer fits.
       if (codingState) suppressIncompleteCompletionRepair = true;
@@ -3429,7 +3455,7 @@ export class ChatTurnAgentRunner {
     ): Promise<ChatCompletionResponse> => {
       const request = await this.bindExplicitContextRequest(
         input,
-        markChatVisibleAnswerCap(
+        sizeReply(
           markChatProviderFallbackRequired({
             providerId: routingState.effectiveProviderId ?? input.providerId,
             model: routingState.effectiveModel ?? assistantModel ?? input.model,
@@ -3454,10 +3480,12 @@ export class ChatTurnAgentRunner {
       await this.assertExternalDispatch(input);
       beginProviderRequest(request);
       const startedAt = Date.now();
-      const completion = await this.deps.createChatCompletion(
+      const completion = await this.writeFinalPass(
+        openEnded,
         request,
         completionUsageAttribution(logicalCall, "chat_tool_loop"),
       );
+      if (openEnded) turnBudgetDeadline += Date.now() - startedAt;
       completionLatencyObserved = true;
       completionLatencyMs += Date.now() - startedAt;
       collectCanonicalUsageEventIds(canonicalUsageEventIds, completion.modelUsageEventIds);
@@ -5121,7 +5149,7 @@ export class ChatTurnAgentRunner {
           };
           let completionRequest: ChatCompletionRequest = await this.bindExplicitContextRequest(
             input,
-            markChatVisibleAnswerCap(
+            sizeReply(
               markChatProviderFallbackRequired({
                 providerId: input.providerId,
                 model: input.model,
@@ -5314,6 +5342,8 @@ export class ChatTurnAgentRunner {
                 }
                 completion = buildCompletionFromAggregate(aggregate);
                 completedFirstProviderRequest = streamWasFirstProviderRequest;
+                // Writing is progress: the time it took is not taken from what the reply has left.
+                if (openEnded) turnBudgetDeadline += Date.now() - completionStartedAt;
               } catch (error) {
                 if (isAuthoritativeModelUsageAccountingError(error)) {
                   throw error;
@@ -7084,6 +7114,7 @@ export class ChatTurnAgentRunner {
         turnBudgetDeadline,
         steerMessages: deliveredSteerMessages,
         mayCloseOverLimit,
+        openEnded,
         ...(stoppedWithWorkKept
           ? {
               maxTokens: executionBudget.maxTokens,
@@ -7163,6 +7194,7 @@ export class ChatTurnAgentRunner {
       !suppressIncompleteCompletionRepair
     ) {
       const repairedCompletion = await this.repairIncompleteAssistantCompletion({
+        openEnded,
         input,
         partialAssistantContent: assistantContent,
         conversationMessages,
@@ -7216,6 +7248,7 @@ export class ChatTurnAgentRunner {
         turnBudgetDeadline,
         steerMessages: deliveredSteerMessages,
         mayCloseOverLimit,
+        openEnded,
       });
       providerCallCount += synthesizedFallback.providerCalls;
       collectCanonicalUsageEventIds(canonicalUsageEventIds, synthesizedFallback.modelUsageEventIds);
@@ -10558,6 +10591,9 @@ export class ChatTurnAgentRunner {
           inferToolArgValueFromRecentToolRuns(input.toolName, field, input.userContent, input.priorToolRuns));
       if (inferred !== undefined) {
         args[field] = inferred;
+      } else if (input.toolName === "fs.list" && !input.evalIntegrityTurn) {
+        // Listing without naming a folder means the one the chat works in.
+        args[field] = ".";
       } else {
         unresolved.push(field);
       }
@@ -10780,6 +10816,8 @@ export class ChatTurnAgentRunner {
     workSoFar?: string;
     /** Room for the visible answer. Without it, some providers use a much smaller default. */
     maxTokens?: number;
+    /** The model ends the answer itself, on every provider. */
+    openEnded?: boolean;
     mayCloseOverLimit: boolean;
   }): Promise<{
     content: string;
@@ -10834,7 +10872,7 @@ export class ChatTurnAgentRunner {
       await this.assertExternalDispatch(input.input);
       const boundRequest = await this.bindExplicitContextRequest(
         input.input,
-        markChatProviderFallbackRequired({
+        withFinalPassRoom(input.openEnded, {
           ...(input.maxTokens !== undefined ? { max_tokens: input.maxTokens } : {}),
           providerId: input.input.providerId,
           model: input.input.model,
@@ -10893,11 +10931,11 @@ export class ChatTurnAgentRunner {
       if (request.timeoutMs <= 0) return { content: "", deterministic: true, usage: null, providerCalls: 0 };
       preparedForDispatch = true;
       providerCalls += 1;
-      const writeAnswer = () => this.deps.createChatCompletion(request, synthesisUsageAttribution);
+      const writeAnswer = () => this.writeFinalPass(input.openEnded, request, synthesisUsageAttribution);
       const closing = input.mayCloseOverLimit && input.toolRuns.length > 0 ? this.deps.dailySpending : undefined;
       const completion = await (closing ? closing.runClosingAnswer(writeAnswer) : writeAnswer());
       usage = parseUsageFromCompletion(completion);
-      if (remainingFinalPassTimeoutMs(input.turnBudgetDeadline) <= 0) {
+      if (!input.openEnded && remainingFinalPassTimeoutMs(input.turnBudgetDeadline) <= 0) {
         return {
           content: "",
           deterministic: true,
@@ -10938,6 +10976,7 @@ export class ChatTurnAgentRunner {
     conversationMessages: ChatCompletionRequest["messages"];
     toolRuns: ChatToolRunRecord[];
     turnBudgetDeadline?: number;
+    openEnded?: boolean;
   }): Promise<{
     content: string;
     usage: ChatStreamUsageRecord | null;
@@ -10971,7 +11010,7 @@ export class ChatTurnAgentRunner {
       await this.assertExternalDispatch(input.input);
       const request = await this.bindExplicitContextRequest(
         input.input,
-        markChatProviderFallbackRequired({
+        withFinalPassRoom(input.openEnded, {
           providerId: input.input.providerId,
           model: input.input.model,
           stream: false,
@@ -10985,7 +11024,6 @@ export class ChatTurnAgentRunner {
             taskId: repairUsageAttribution.taskId,
             runId: repairUsageAttribution.durableRunId,
           },
-          max_tokens: constrainedLocalRepair ? 520 : undefined,
           temperature: constrainedLocalRepair ? 0 : undefined,
           messages: [
             // The draft was written with these instructions (tool catalog, approval policy, guidance); without
@@ -11001,9 +11039,6 @@ export class ChatTurnAgentRunner {
                   ? "The prior draft is only a runtime failure placeholder. Ignore it and answer the original request from scratch."
                   : "Finish cleanly. Do not restart from scratch unless the draft is unusable.",
                 "Do not mention finish reasons, token limits, truncation, or internal runtime state.",
-                constrainedLocalRepair
-                  ? "Keep the repaired answer compact, evidence-first, and under roughly 180 words unless the user explicitly asked for a long report."
-                  : undefined,
                 constrainedLocalRepair && repoGroundedRepair
                   ? "Name exact file paths only when they already appear in the captured tool evidence, and separate observed facts from anything still unverified."
                   : undefined,
@@ -11030,12 +11065,14 @@ export class ChatTurnAgentRunner {
       if (request.timeoutMs <= 0) return { content: "", usage: null, providerCalls: 0 };
       preparedForDispatch = true;
       providerCalls += 1;
-      const completion = await this.deps.createChatCompletion(request, repairUsageAttribution);
+      const completion = await this.writeFinalPass(input.openEnded, request, repairUsageAttribution);
       usage = parseUsageFromCompletion(completion);
       const message = completion.choices?.[0]?.message as Record<string, unknown> | undefined;
       return {
         content:
-          remainingFinalPassTimeoutMs(input.turnBudgetDeadline) > 0 ? extractMessageContent(message ?? {}).trim() : "",
+          input.openEnded || remainingFinalPassTimeoutMs(input.turnBudgetDeadline) > 0
+            ? extractMessageContent(message ?? {}).trim()
+            : "",
         usage,
         providerCalls,
         modelUsageEventIds: completion.modelUsageEventIds,
@@ -12309,6 +12346,11 @@ function inferMemoryQueryFromPrompt(userContent: string): string | undefined {
     return undefined;
   }
   return tokens.join(" ");
+}
+
+/** What the turn asks for. A document pasted into a live chat is material for the answer, not a request. */
+function readTurnIntentContent(input: Pick<ChatTurnAgentRunnerInput, "content" | "normalizationProfile">): string {
+  return (input.normalizationProfile ?? "live") === "live" ? readOwnRequest(input.content) : input.content;
 }
 
 function detectLocalFileIntent(content: string): boolean {
@@ -17678,7 +17720,7 @@ function projectApprovedChatToolBatchResults(run: ChatToolRunRecord): ChatToolRu
       toolRunId: `${run.toolRunId}:step:${index}`,
       toolName: step.toolName,
       args: step.args.fromAmazonSearch === true ? { url: receipt?.requestedUrl } : step.args,
-      status: receipt?.outcome === "executed" ? "executed" : "blocked",
+      status: receipt?.outcome === "executed" || receipt?.outcome === "failed" ? receipt.outcome : "blocked",
       result: receipt?.result ?? (run.status !== "executed" ? run.result : undefined),
       error:
         receipt?.outcome === "executed"

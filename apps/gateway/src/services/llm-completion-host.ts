@@ -23,6 +23,7 @@ export interface LlmCompletionHost {
         | "runWithDispatchGuard"
         | "streamWithDispatchGuard"
         | "admitsDispatchWard"
+        | "getModelContextWindow"
         | "getModelOutputTokenLimit"
         | "withPublicCodexStatusSnapshot"
         | "getLocalChatRuntime"

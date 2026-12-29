@@ -8,7 +8,7 @@ import {
   type ChatReplyLimits,
   type ToolInvokeResult,
 } from "@goatcitadel/contracts";
-import { isChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
+import { isOpenEndedReply } from "./chat-open-ended-reply.js";
 import { ChatTurnAgentRunner, type ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { createMockStorage, createToolCatalog } from "./chat-turn-agent-runner-test-fixtures.js";
 import { initializeToolLoopGuardState } from "./chat-tool-loop.js";
@@ -435,9 +435,10 @@ describe("ordinary Chat turns keep working while they make progress", () => {
     await runner.run(turnInput());
     const gathering = createChatCompletion.mock.calls[0]![0];
     const closing = createChatCompletion.mock.calls.at(-1)![0];
-    expect(gathering.max_tokens).toBeGreaterThan(0);
-    expect(closing.max_tokens).toBe(gathering.max_tokens);
-    expect(isChatVisibleAnswerCap(closing)).toBe(true);
+    for (const request of [gathering, closing]) {
+      expect(request.max_tokens).toBeUndefined();
+      expect(isOpenEndedReply(request)).toBe(true);
+    }
   });
 
   it.each<[string, Partial<ChatTurnAgentRunnerInput>, number]>([

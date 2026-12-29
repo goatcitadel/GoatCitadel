@@ -9,12 +9,15 @@ import { recordPreparedPromptDiagnostics } from "./llm-prompt-diagnostics.js";
 
 import { randomUUID } from "node:crypto";
 import { bindCanonicalStreamRouting } from "./llm-stream-routing.js";
-import type {
-  ChatCompletionRequest,
-  ChatCompletionResponse,
-  ChatTurnTraceRecord,
-  ModelUsageAttributionContext,
+import {
+  canonicalJsonString,
+  type ChatCompletionRequest,
+  type ChatCompletionResponse,
+  type ChatTurnTraceRecord,
+  type ModelUsageAttributionContext,
 } from "@goatcitadel/contracts";
+import { estimateTokensFromText } from "@goatcitadel/memory-core";
+import { stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
 import { dispatchAdmittedChatCompletion, streamAdmittedChatCompletion } from "./chat-feature-dispatch-authority.js";
 import {
   assertChatProviderFallbackPrimaryRoute,
@@ -32,6 +35,11 @@ import {
   isLoopbackUrl,
   readCitadelWardDispatchReason,
 } from "./chat-route-local-ward.js";
+import {
+  isOpenEndedReply,
+  OPEN_ENDED_TRANSPORT_TIMEOUT_MS,
+  resolveFullOutputTokenCap,
+} from "./chat-open-ended-reply.js";
 import { ChatTurnCancelledError, isChatTurnCancelledError } from "./chat-turn-helpers.js";
 import {
   CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT,
@@ -89,11 +97,32 @@ function sizeChatAttemptForAnthropicThinking<T extends ChatCompletionRequest>(
   defaultTarget: { providerId: string; model: string },
 ): T {
   // A call with a preferred effort gets its room in the adapter, which callers can also reach without this service.
-  if (request.max_tokens === undefined || readPreferredEffort(request)) return request;
+  const openEnded = request.max_tokens === undefined && isOpenEndedReply(request);
+  if ((request.max_tokens === undefined && !openEnded) || readPreferredEffort(request)) return request;
   const llmService = host.llmService;
   const providerId = request.providerId ?? defaultTarget.providerId;
   const model = request.model ?? defaultTarget.model;
   if (llmService.resolveExecutionApiStyle(providerId, model) !== "anthropic-messages") return request;
+  if (openEnded) {
+    // The Messages API insists on a number, and the adapter's own default is a short answer.
+    const { messages, tools } = stripDeferredToolLoading(request);
+    const outputTokenLimit = llmService.getModelOutputTokenLimit?.(providerId, model);
+    const maxTokens = resolveFullOutputTokenCap({
+      outputTokenLimit,
+      contextWindowTokens: llmService.getModelContextWindow?.(providerId, model),
+      promptTokens: estimateTokensFromText(canonicalJsonString({ messages, tools: tools ?? [] })),
+    });
+    // The thinking the person asked for has to fit too.
+    return {
+      ...request,
+      max_tokens: sizeChatOutputCapForAnthropicThinking({
+        maxTokens,
+        effort: request.reasoning?.effort,
+        model,
+        outputTokenLimit,
+      }),
+    };
+  }
   const maxTokens = sizeChatOutputCapForAnthropicThinking({
     maxTokens: request.max_tokens,
     effort: request.reasoning?.effort,
@@ -800,6 +829,8 @@ export async function* createChatCompletionStream(
   const chatHookEntityId = request.memory?.sessionId?.trim() || randomUUID();
   const memoryInput = request.memory;
   const useMemoryContext = shouldUseChatCompletionMemoryContext(host, memoryInput);
+  // The time limit of an open-ended reply ends with its first output. The watchdog, which has to be on, holds both.
+  const openEnded = !idleWatchdogDisabled && isOpenEndedReply(request);
   host.recordDevDiagnostic({
     level: "debug",
     category: "chat",
@@ -977,7 +1008,7 @@ export async function* createChatCompletionStream(
           {
             ...attemptRequest,
             stream: true,
-            timeoutMs: attemptTimeoutMs ?? attemptRequest.timeoutMs,
+            timeoutMs: openEnded ? OPEN_ENDED_TRANSPORT_TIMEOUT_MS : (attemptTimeoutMs ?? attemptRequest.timeoutMs),
             signal: attemptSignal,
           },
           usageAttribution.next({
@@ -996,7 +1027,9 @@ export async function* createChatCompletionStream(
                 ? {
                     firstChunkTimeoutMs: Math.min(attemptTimeoutMs ?? Infinity, OLLAMA_LOOPBACK_FIRST_CHUNK_TIMEOUT_MS),
                   }
-                : {}),
+                : openEnded
+                  ? { firstChunkTimeoutMs: Math.min(attemptTimeoutMs ?? Infinity, idleTimeoutMs) }
+                  : {}),
               abort: (timeoutMs) => idleAbort.abort(new StreamIdleTimeoutError(timeoutMs)),
               onTrip: (elapsedMs) => {
                 host.recordDevDiagnostic({
@@ -1236,7 +1269,7 @@ export async function* createChatCompletionStream(
             {
               ...dispatchRequest,
               stream: true,
-              timeoutMs: attemptTimeoutMs ?? withContext.timeoutMs,
+              timeoutMs: openEnded ? OPEN_ENDED_TRANSPORT_TIMEOUT_MS : (attemptTimeoutMs ?? withContext.timeoutMs),
               signal: fallbackSignal,
             },
             usageAttribution.next({
@@ -1251,7 +1284,8 @@ export async function* createChatCompletionStream(
             ? fallbackProviderStream
             : withStreamIdleWatchdog(fallbackProviderStream, {
                 idleTimeoutMs,
-                abort: () => idleAbort.abort(new StreamIdleTimeoutError(idleTimeoutMs)),
+                ...(openEnded ? { firstChunkTimeoutMs: Math.min(attemptTimeoutMs ?? Infinity, idleTimeoutMs) } : {}),
+                abort: (timeoutMs) => idleAbort.abort(new StreamIdleTimeoutError(timeoutMs)),
                 onTrip: (elapsedMs) => {
                   host.recordDevDiagnostic({
                     level: "warn",

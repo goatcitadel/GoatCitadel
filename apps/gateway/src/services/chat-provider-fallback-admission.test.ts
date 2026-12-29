@@ -353,6 +353,19 @@ describe("admitted Chat provider fallback", () => {
     await expect(admit(1_325)).rejects.toThrow(/output budget/);
   });
 
+  it("admits a backup for a reply without a size limit, and still needs room for an answer", async () => {
+    for (const effectiveOutputTokenCap of [undefined, 64_000]) {
+      const f = fixture();
+      delete f.completion.max_tokens;
+      const guard = await prepare(f);
+      await expect(guard!({ ...f.dispatch, effectiveOutputTokenCap })).resolves.toBeUndefined();
+    }
+    const full = fixture();
+    delete full.completion.max_tokens;
+    full.llm.getModelContextWindow.mockReturnValue(4_200);
+    await expect(prepare(full)).rejects.toThrow(/context budget/);
+  });
+
   it("preserves the original deadline and caps the actual transport output budget", async () => {
     const f = fixture();
     f.completion.timeoutMs = Number.NaN;

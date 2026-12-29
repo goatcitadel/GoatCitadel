@@ -15,6 +15,7 @@ import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
 import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
+import { markOpenEndedReply } from "./chat-open-ended-reply.js";
 import { claudeCliUserMessage } from "./claude-code-cli-output.js";
 import { CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT } from "./llm-completion-helpers.js";
 import { createChatCompletion, createChatCompletionStream, type LlmCompletionHost } from "./llm-completion-service.js";
@@ -878,6 +879,94 @@ describe("createChatCompletionStream", () => {
     );
     expect(result.error).toBeUndefined();
     expect(vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens).toBe(1_324);
+  });
+
+  it("leaves an open-ended reply room for the most thinking when the model's own limit is not known", async () => {
+    const host = createHost(async function* () {
+      yield { model: "claude-sonnet-4-6", choices: [{ delta: { content: "ok" } }] };
+    }, []);
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    const request = {
+      ...createRequest(),
+      providerId: "primary",
+      model: "claude-sonnet-4-5",
+      reasoning: { effort: "max" as const },
+    };
+    await collectStream(createChatCompletionStream(host, markOpenEndedReply(request)));
+    expect(vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens).toBeGreaterThan(32_768);
+  });
+
+  it("gives an open-ended reply on an Anthropic Messages target all the model can write", async () => {
+    const sentCap = async (window: number | undefined, limit: number | undefined) => {
+      const host = createHost(async function* () {
+        yield { model: "claude-sonnet-4-6", choices: [{ delta: { content: "ok" } }] };
+      }, []);
+      vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+      Object.assign(host.llmService, {
+        getModelOutputTokenLimit: () => limit,
+        getModelContextWindow: () => window,
+      });
+      const request = { ...createRequest(), providerId: "primary", model: "claude-sonnet-4-6" };
+      const result = await collectStream(createChatCompletionStream(host, markOpenEndedReply(request)));
+      expect(result.error).toBeUndefined();
+      return vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens;
+    };
+    expect(await sentCap(200_000, 64_000)).toBe(64_000);
+    expect(await sentCap(undefined, undefined)).toBe(32_000);
+    // What the conversation leaves of the window, when that is less.
+    const fitted = await sentCap(20_000, 64_000);
+    expect(fitted).toBeGreaterThan(15_000);
+    expect(fitted).toBeLessThan(20_000);
+  });
+
+  it.each(["primary", "backup"])(
+    "lets an open-ended reply from the %s model go on past the time limit once it is writing",
+    async (writer) => {
+      vi.useFakeTimers();
+      try {
+        const host = createHost(async function* (request) {
+          if (writer === "backup" && request.providerId !== "backup") throw new Error("primary hard fail");
+          for (const content of ["one", " two", " three"]) {
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(resolve, 25_000);
+              request.signal?.addEventListener("abort", () => {
+                clearTimeout(timer);
+                reject(request.signal?.reason as Error);
+              });
+            });
+            yield { choices: [{ delta: { content } }] };
+          }
+        });
+        const request = markOpenEndedReply({ ...createRequest(), timeoutMs: 40_000 });
+        const pending = collectStream(createChatCompletionStream(host, request));
+        await vi.advanceTimersByTimeAsync(120_000);
+        const result = await pending;
+        expect(result.error).toBeUndefined();
+        const sent = vi.mocked(host.llmService.chatCompletionsStream).mock.calls.at(-1)?.[0];
+        expect(sent?.timeoutMs).toBeGreaterThan(60 * 60_000);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("still stops an open-ended reply that has written nothing by its time limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = createHost(async function* (request) {
+        await new Promise<void>((_, reject) => {
+          request.signal?.addEventListener("abort", () => reject(request.signal?.reason as Error));
+        });
+        yield {};
+      }, []);
+      const request = markOpenEndedReply({ ...createRequest(), timeoutMs: 1_000 });
+      const pending = collectStream(createChatCompletionStream(host, request));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await pending).error).toBeDefined();
+      expect(host.llmService.chatCompletionsStream).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("sizes an Anthropic fallback stream's cap before its admission check", async () => {

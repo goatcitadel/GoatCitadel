@@ -684,8 +684,8 @@ describe("ChatTurnAgentRunner loop 24 coverage", () => {
     );
     expect(providerRequests[0]).toMatchObject({
       timeoutMs: 300_000,
-      max_tokens: 4_096,
     });
+    expect(providerRequests[0]?.max_tokens).toBeUndefined();
     expect(result.turnTrace.routing.executionBudget).toMatchObject({
       profile: "research_artifact",
       promotionReason: "explicit_research_artifact",
@@ -694,7 +694,6 @@ describe("ChatTurnAgentRunner loop 24 coverage", () => {
       maxToolLoops: 8,
       maxToolRunsPerTurn: 16,
       searchMaxResults: 8,
-      maxTokens: 4_096,
     });
     expect(result.turnTrace.completion?.firstProviderRequestUsage?.effectiveInputTokens).toBeLessThan(12_000);
     expect(result.turnTrace.status).toBe("failed");

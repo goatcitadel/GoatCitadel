@@ -102,7 +102,7 @@ import {
 import { withSentAnthropicEffort } from "./anthropic-reasoning-budget.js";
 import { withoutTemperatureProviderRefuses } from "./llm-preferred-temperature.js";
 import { resolveLlmReasoningProfile, resolveReasoningCapability } from "./llm-reasoning-profile.js";
-import { QWEN_THINKING_OFF } from "./local-chat-prompt.js";
+import { isLocalQwenModel, localModelReasoningEfforts, QWEN_THINKING_OFF } from "./local-chat-prompt.js";
 import { anthropicProviderAdapter } from "./llm-provider-anthropic.js";
 import { bedrockProviderAdapter } from "./llm-provider-bedrock.js";
 import {
@@ -1505,12 +1505,13 @@ export class LlmService {
         outputTokenLimit: record.outputTokenLimit ?? meta?.outputTokenLimit,
       };
     }
-    if (!meta) return record;
+    const localEfforts = localModelReasoningEfforts(providerId, record.id);
+    if (!meta) return localEfforts ? { ...record, reasoningEfforts: record.reasoningEfforts ?? localEfforts } : record;
     return {
       ...record,
       contextWindow: record.contextWindow ?? meta.contextWindow,
       outputTokenLimit: record.outputTokenLimit ?? meta.outputTokenLimit,
-      reasoningEfforts: record.reasoningEfforts ?? meta.reasoning?.supportedEfforts,
+      reasoningEfforts: record.reasoningEfforts ?? meta.reasoning?.supportedEfforts ?? localEfforts,
     };
   }
 
@@ -1518,7 +1519,10 @@ export class LlmService {
     provider: LlmProviderConfig,
     model: string,
   ): ChatCompletionReasoningEffort[] | undefined {
-    return this.getLiveCatalogModel(provider, model)?.reasoningEfforts;
+    return (
+      this.getLiveCatalogModel(provider, model)?.reasoningEfforts ??
+      localModelReasoningEfforts(provider.providerId, model)
+    );
   }
 
   private resolveDispatchReasoningProfile(
@@ -1531,6 +1535,8 @@ export class LlmService {
       request,
       providerId: provider.providerId,
       ...this.dispatchReasoningSources(provider, model),
+      // A chat or job saved with another model's level still runs.
+      lowerUnsupportedEffort: isLocalQwenModel(provider.providerId, model),
       attribution,
     });
     if (resolveProviderExecutionApiStyle(provider, model) === "anthropic-messages") {
@@ -6746,12 +6752,12 @@ function applyProviderSpecificChatOptions(input: {
   if (providerId === "llamacpp") {
     // Let llama-server reuse the longest matching prefix across successive Chat turns.
     input.payload.cache_prompt = true;
-    if (input.request.reasoning?.effort === "none") {
-      if (/^Qwen4-35B-A3B(?:[-.]|$)/i.test(input.model)) {
-        Object.assign(input.payload, QWEN_THINKING_OFF);
-      } else {
-        input.payload.reasoning_effort = "none";
-      }
+    const effort = input.request.reasoning?.effort;
+    if (isLocalQwenModel(providerId, input.model)) {
+      if (effort === "none") Object.assign(input.payload, QWEN_THINKING_OFF);
+      else if (effort) input.payload.chat_template_kwargs = { enable_thinking: true, reasoning_effort: effort };
+    } else if (effort === "none") {
+      input.payload.reasoning_effort = "none";
     }
     return;
   }

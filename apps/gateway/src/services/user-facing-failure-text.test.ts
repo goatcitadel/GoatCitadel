@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildPlainApprovedToolFailureText,
   describeFailureCause,
+  describeToolForOperator,
   redactLocalHomePaths,
 } from "./user-facing-failure-text.js";
 
@@ -15,6 +16,7 @@ describe("redactLocalHomePaths", () => {
     expect(redactLocalHomePaths("open /home/bob/project/a.txt and /Users/carol/x")).toBe(
       "open ~/project/a.txt and ~/x",
     );
+    expect(redactLocalHomePaths("cat: /c/Users/jane/x: No such file")).toBe("cat: ~/x: No such file");
   });
 
   it("redacts a whole profile name that contains a space", () => {
@@ -36,18 +38,36 @@ describe("redactLocalHomePaths", () => {
 describe("buildPlainApprovedToolFailureText", () => {
   const raw = `execution error: ENOENT: no such file or directory, scandir '${winHome}\\AppData\\Local\\workspace'`;
 
-  it("states a short cause without the tool id, error code or local path", () => {
+  it("states a short cause, then the error itself without the profile name", () => {
     const text = buildPlainApprovedToolFailureText("fs.list", { message: raw, kind: "failed" });
     expect(text).toBe(
-      "The approved action (Browse files) didn't work because the file or folder doesn't exist. Open Activity for technical details.",
+      "The approved action (Browse files) didn't work because the file or folder doesn't exist. The error was: ENOENT: no such file or directory, scandir '~\\AppData\\Local\\workspace'",
     );
-    expect(text).not.toMatch(/fs\.list|ENOENT|alice|Users/u);
+    expect(text).not.toMatch(/fs\.list|alice|Users/u);
   });
 
-  it("falls back to generic wording for unknown tools and causes", () => {
+  it("shows the error of a tool or cause it has no words for", () => {
     expect(buildPlainApprovedToolFailureText("vendor.thing", { message: "boom", kind: "failed" })).toBe(
-      "The approved action didn't work. Open Activity for technical details.",
+      "The approved action (vendor.thing) didn't work. The error was: boom",
     );
+  });
+
+  it.each(["chat.tool_batch", "fs.stat", "file.read_range", "code.search", "code.search_files", "time.now"])(
+    "names %s in plain words",
+    (toolName) => {
+      expect(describeToolForOperator(toolName)).toMatch(/^[A-Z][a-z ]+$/u);
+    },
+  );
+
+  it("never shows a secret from the error, and keeps a long one short", () => {
+    const key = ["sk", "ant", "api03", "x".repeat(40)].join("-");
+    const text = buildPlainApprovedToolFailureText("fs.read", {
+      message: `execution error: refused\nkey ${key} ${"y".repeat(2_000)}`,
+      kind: "failed",
+    });
+    expect(text).not.toContain(key);
+    expect(text).toContain("The error was: refused key");
+    expect(text.length).toBeLessThan(600);
   });
 
   it("gives the note tools' own words for why nothing was added, and no other reason", () => {
@@ -59,7 +79,7 @@ describe("buildPlainApprovedToolFailureText", () => {
       "GoatCitadel can't open the vault folder “~\\Notes”.",
     );
     expect(say("blocked: tool denied by policy")).toBe(
-      "The approved action (Add to note) didn't work. Open Activity for technical details.",
+      "The approved action (Add to note) didn't work. The error was: tool denied by policy",
     );
   });
 

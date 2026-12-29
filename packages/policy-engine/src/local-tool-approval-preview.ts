@@ -57,14 +57,12 @@ export function localToolApprovalPreview(
   if (!target || !tool) return undefined;
 
   const schema = tool.argSchema;
-  const properties = (schema?.properties ?? (toolName === "fs.list" ? { path: { type: "string" } } : {})) as Record<
-    string,
-    Record<string, unknown>
-  >;
+  const properties = (schema?.properties ?? {}) as Record<string, Record<string, unknown>>;
   const required = Array.isArray(schema?.required) ? schema.required : [];
   const entries = Object.entries(args);
   if (
-    required.some((key: string) => !Object.hasOwn(args, key)) ||
+    // A folder listing without a path reads the current folder, and the card says so below.
+    required.some((key: string) => !Object.hasOwn(args, key) && toolName !== "fs.list") ||
     entries.some(([key, value]) => !Object.hasOwn(properties, key) || !validSelector(key, value, properties[key]))
   ) {
     return undefined;

@@ -22,6 +22,7 @@ import {
   loadAndVerifyDurableChatRoutedContextSnapshot,
   parseDurableChatTurnPayload,
 } from "./durable-execution-service.js";
+import { markOpenEndedReply } from "./chat-open-ended-reply.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import type { LlmDispatchGuard, LlmDispatchGuardInput } from "./llm-dispatch-guard.js";
 import { inspectAdmittedChatRoutedContext } from "./chat-routed-context-inspection.js";
@@ -212,6 +213,18 @@ async function fixture() {
 }
 
 describe("admitted explicit Chat context", () => {
+  it("leaves an open-ended reply half of the room the prompt leaves in the smallest admitted window", async () => {
+    const f = await fixture();
+    f.llm.getModelContextWindow.mockReturnValue(65_536);
+    const { max_tokens: _none, ...request } = f.completion;
+    const prepared = await prepareAdmittedExplicitContextRequest(f.host, f.input, markOpenEndedReply(request));
+    expect(prepared.max_tokens).toBeGreaterThan(25_000);
+    expect(prepared.max_tokens).toBeLessThan(33_000);
+    // Any other request without a size keeps the reserve of its snapshot.
+    const plain = await prepareAdmittedExplicitContextRequest(f.host, f.input, request);
+    expect(plain.max_tokens).toBe(f.snapshot.budget.outputReservedTokens);
+  });
+
   it("inspects completed admission-bound source provenance without a fabricated profile or source bytes", async () => {
     const f = await fixture();
     f.run.status = "completed";

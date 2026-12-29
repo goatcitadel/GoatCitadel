@@ -2651,8 +2651,9 @@ const QWEN_SHARED_CACHE_ARGS = [
   "4",
   "--checkpoint-min-step",
   "8192",
+  // No limit of the server's own on an answer. The context window still ends one that never stops.
   "-n",
-  "16384",
+  "-1",
   "--perf",
   "--cpu-moe",
 ] as const;

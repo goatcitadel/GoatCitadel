@@ -1,3 +1,20 @@
+import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
+
+/** The levels in Qwen4's own chat template. It refuses a request that names any other one. */
+const QWEN_THINKING_EFFORTS: ChatCompletionReasoningEffort[] = ["none", "low", "high", "xhigh"];
+
+export function isLocalQwenModel(providerId: string, model: string): boolean {
+  return providerId.trim().toLowerCase() === "llamacpp" && /^Qwen4-35B-A3B(?:[-.]|$)/i.test(model);
+}
+
+/** llama.cpp does not list a model's thinking levels, so the ones known here fill that gap. */
+export function localModelReasoningEfforts(
+  providerId: string,
+  model: string,
+): ChatCompletionReasoningEffort[] | undefined {
+  return isLocalQwenModel(providerId, model) ? [...QWEN_THINKING_EFFORTS] : undefined;
+}
+
 // Qwen writes the thinking mode before the first system message. Warm-up and
 // Thinking Off must render the same header for the recurrent cache to match.
 export const QWEN_THINKING_OFF = {

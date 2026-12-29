@@ -344,19 +344,11 @@ describe("ChatTurnAgentRunner answers about listings", () => {
     (storage as { chatToolRuns: { create(row: unknown): void } }).chatToolRuns.create(
       settledRun(input, "browser.errand", { goal, scope: "read_only" }, errandResult),
     );
-    const cutOff = finalResponse();
-    cutOff.choices![0] = {
-      ...cutOff.choices![0]!,
-      finish_reason: "length",
-      message: { role: "assistant", content: "Store A has it. Rival has it for $19.95 and also" },
-    };
-    const { final, status } = await answer(
-      input,
-      storage,
-      [[{ delta: { content: "Store A has it. Rival" }, finish_reason: "length" }]],
-      undefined,
-      cutOff,
-    );
+    const { final, status } = await answer(input, storage, [
+      [{ delta: { content: "Store A has it. Rival" }, finish_reason: "length" }],
+      // The second try is cut off too.
+      [{ delta: { content: "Store A has it. Rival has it for $19.95 and also" }, finish_reason: "length" }],
+    ]);
     expect(status).toBe("partial");
     expect(final).toContain("Rival has it for $19.95 (not confirmed) and also");
     expect(final).toContain(costs);

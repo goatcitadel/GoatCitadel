@@ -14,6 +14,7 @@ import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
 import { stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
 import { isChatVisibleAnswerCap, sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
+import { OPEN_ENDED_ANSWER_ROOM_TOKENS } from "./chat-open-ended-reply.js";
 import {
   ChatProviderFallbackTargetSkip,
   isLocalChatProviderUrl,
@@ -114,11 +115,13 @@ export async function authorizeAdmittedChatProviderFallback(
   }
   const deadlineAt = Date.now() + request.timeoutMs;
   const requestedOutputCap = request.max_tokens;
-  if (typeof requestedOutputCap !== "number" || !Number.isSafeInteger(requestedOutputCap) || requestedOutputCap < 1) {
+  // Without one the model ends its own reply, on the backup as on the primary.
+  if (requestedOutputCap !== undefined && (!Number.isSafeInteger(requestedOutputCap) || requestedOutputCap < 1)) {
     reject("Chat fallback requires the original bounded output budget.");
   }
   const llmService = host.llmService;
-  const outputCapFor = (target: Route): number => {
+  const outputCapFor = (target: Route): number | undefined => {
+    if (requestedOutputCap === undefined) return undefined;
     if (llmService.resolveExecutionApiStyle(target.providerId, target.model) !== "anthropic-messages")
       return requestedOutputCap;
     return (
@@ -235,12 +238,13 @@ export async function authorizeAdmittedChatProviderFallback(
       // becomes mandatory immediately before the backup's first dispatch.
       if (!checkFallbackCapacity) return;
       const admittedOutputCap = outputCapFor(target);
-      const outputTokens = effective.max_tokens ?? admittedOutputCap;
+      const outputTokens =
+        admittedOutputCap === undefined ? OPEN_ENDED_ANSWER_ROOM_TOKENS : (effective.max_tokens ?? admittedOutputCap);
       if (
         typeof outputTokens !== "number" ||
         !Number.isSafeInteger(outputTokens) ||
         outputTokens < 1 ||
-        outputTokens > admittedOutputCap
+        outputTokens > (admittedOutputCap ?? Number.POSITIVE_INFINITY)
       ) {
         reject("Chat fallback exceeds its admitted output budget.");
       }
@@ -277,11 +281,13 @@ export async function authorizeAdmittedChatProviderFallback(
       ) {
         reject("Chat fallback network dispatch does not match its admission.");
       }
+      const admittedOutputCap = outputCapFor(target);
       if (
-        typeof dispatch.effectiveOutputTokenCap !== "number" ||
-        !Number.isSafeInteger(dispatch.effectiveOutputTokenCap) ||
-        dispatch.effectiveOutputTokenCap < 1 ||
-        dispatch.effectiveOutputTokenCap > outputCapFor(target)
+        admittedOutputCap !== undefined &&
+        (typeof dispatch.effectiveOutputTokenCap !== "number" ||
+          !Number.isSafeInteger(dispatch.effectiveOutputTokenCap) ||
+          dispatch.effectiveOutputTokenCap < 1 ||
+          dispatch.effectiveOutputTokenCap > admittedOutputCap)
       ) {
         reject("Chat fallback network dispatch exceeds its admitted output budget.");
       }

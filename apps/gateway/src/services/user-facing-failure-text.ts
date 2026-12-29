@@ -1,4 +1,4 @@
-import { isObsidianTool } from "@goatcitadel/contracts";
+import { isObsidianTool, redactSecretText } from "@goatcitadel/contracts";
 
 /**
  * Plain-language wording for failures an operator reads in Chat and the Inbox.
@@ -10,7 +10,7 @@ import { isObsidianTool } from "@goatcitadel/contracts";
 // text follows it. Unquoted prose after a spaced name can be over-redacted, which is the safe direction.
 const WINDOWS_HOME_PATTERN =
   /[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/:\s'"`<>|]+(?: [^\\/:\s'"`<>|]+)*(?=[\\/'"`<>|]|$)|[^\\/\s'"`<>|]+)/giu;
-const POSIX_HOME_PATTERN = /(?<![\w.])\/(?:home|Users)\/[^/\s'"`<>|]+/gu;
+const POSIX_HOME_PATTERN = /(?<![\w.])(?:\/[a-z])?\/(?:home|Users)\/[^/\s'"`<>|]+/gu;
 
 /** Replaces home-directory prefixes (which carry the OS username) with `~`. */
 export function redactLocalHomePaths(text: string): string {
@@ -18,6 +18,12 @@ export function redactLocalHomePaths(text: string): string {
 }
 
 const TOOL_DISPLAY_NAMES: Record<string, string> = {
+  "chat.tool_batch": "Planned steps",
+  "time.now": "Read the time",
+  "fs.stat": "Check file",
+  "file.read_range": "Read part of a file",
+  "code.search": "Search code",
+  "code.search_files": "Find code files",
   "shell.exec": "Run command",
   "shell.exec_background": "Background command",
   "shell.background_output": "Background command output",
@@ -43,11 +49,32 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   "obsidian.append": "Add to note",
 };
 
+const MAX_ERROR_LENGTH = 400;
+
 /** How the policy engine marks the error a tool gave, unlike its own reasons for stopping one. */
 const TOOL_ERROR_PREFIX = "execution error: ";
 
+/** Whether a tool ran and gave this error, rather than being stopped by policy. */
+export function isToolExecutionError(reason: string | undefined): boolean {
+  return reason?.startsWith(TOOL_ERROR_PREFIX) === true;
+}
+
+export function stripToolErrorPrefix(reason: string): string {
+  return isToolExecutionError(reason) ? reason.slice(TOOL_ERROR_PREFIX.length) : reason;
+}
+
 export function describeToolForOperator(toolName: string): string {
-  return TOOL_DISPLAY_NAMES[toolName] ?? "The approved action";
+  return TOOL_DISPLAY_NAMES[toolName] ?? toolName;
+}
+
+/** The error in one line, safe to show in Chat: no secret, and no profile name in a path. */
+function describeRawError(message: string): string {
+  const flattened = stripToolErrorPrefix(message)
+    .replace(/^blocked: /u, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  const redacted = redactLocalHomePaths(redactSecretText(flattened).value);
+  return redacted.length > MAX_ERROR_LENGTH ? `${redacted.slice(0, MAX_ERROR_LENGTH)}…` : redacted;
 }
 
 /** A short cause an operator can act on, without paths or error codes. */
@@ -66,17 +93,17 @@ export function buildPlainApprovedToolFailureText(
   toolName: string,
   failure: { message: string; kind: string },
 ): string {
-  const label = describeToolForOperator(toolName);
-  const subject = label === "The approved action" ? label : `The approved action (${label})`;
+  const subject = `The approved action (${describeToolForOperator(toolName)})`;
   if (failure.kind === "manual_reconciliation") {
     return `${subject} may have partly run and needs manual reconciliation. Check the target system before trying again.`;
   }
   // What the note tools say is written for the person reading it.
-  if (isObsidianTool(toolName) && failure.message.startsWith(TOOL_ERROR_PREFIX)) {
-    return redactLocalHomePaths(failure.message.slice(TOOL_ERROR_PREFIX.length));
+  if (isObsidianTool(toolName) && isToolExecutionError(failure.message)) {
+    return redactLocalHomePaths(stripToolErrorPrefix(failure.message));
   }
   const cause = describeFailureCause(failure.message);
-  return cause
-    ? `${subject} didn't work because ${cause}. Open Activity for technical details.`
-    : `${subject} didn't work. Open Activity for technical details.`;
+  const error = describeRawError(failure.message);
+  return [`${subject} didn't work${cause ? ` because ${cause}` : ""}.`, error && `The error was: ${error}`]
+    .filter(Boolean)
+    .join(" ");
 }
