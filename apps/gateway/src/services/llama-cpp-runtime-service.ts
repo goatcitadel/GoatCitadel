@@ -21,7 +21,7 @@ import type {
   LlamaCppRuntimeOwnership,
   LlamaCppRuntimeStatus,
 } from "@goatcitadel/contracts";
-import { coerceHttpContentLength } from "@goatcitadel/contracts";
+import { coerceHttpContentLength, ConflictError } from "@goatcitadel/contracts";
 import type { LlamaCppConfig } from "../config.js";
 import { readBoundedResponseJson, readBoundedResponseText } from "./bounded-response-reader.js";
 import { warmQwenCache } from "./qwen-cache-warmup.js";
@@ -182,6 +182,7 @@ export class LlamaCppRuntimeService {
   private ownership: LlamaCppRuntimeOwnership = "none";
   private leaseEvidence: LlamaCppRuntimeLeaseEvidence = {};
   private lifecycleGeneration = 0;
+  private stopReviewRevision = randomUUID();
   private disposed = false;
   private stateLoaded = false;
   private stateLoadPromise: Promise<void> | undefined;
@@ -385,6 +386,7 @@ export class LlamaCppRuntimeService {
           }
         : {}),
       leaseDiagnostics: this.buildLeaseDiagnostics(),
+      ...(this.ownership === "owned" && this.ownedProcessTree ? { stopReviewRevision: this.stopReviewRevision } : {}),
     };
   }
 
@@ -396,7 +398,9 @@ export class LlamaCppRuntimeService {
       throw new Error("llama.cpp runtime service is closed");
     }
     throwIfAborted(options.signal);
-    await this.awaitStableLifecycle(options.signal);
+    do {
+      await this.awaitStableLifecycle(options.signal);
+    } while (this.stopPromise);
     if (this.disposed) {
       throw new Error("llama.cpp runtime service is closed");
     }
@@ -420,6 +424,7 @@ export class LlamaCppRuntimeService {
     };
     this.cancelIdleShutdown();
     this.leases.set(lease.leaseId, lease);
+    this.stopReviewRevision = randomUUID();
     this.leaseEvidence.lastLease = { at: acquiredAt, action: "acquired", purpose };
     this.syncDesiredState();
     const generation = this.lifecycleGeneration;
@@ -780,6 +785,7 @@ export class LlamaCppRuntimeService {
       throw new Error(this.lastError);
     }
     this.ownedProcessTree = { child, pid: child.pid };
+    this.stopReviewRevision = randomUUID();
     this.ownership = "owned";
 
     child.stdout?.on("data", (chunk) => this.recordProcessOutput("stdout", chunk));
@@ -892,11 +898,27 @@ export class LlamaCppRuntimeService {
     }
   }
 
-  public stop(reason = "manual", options: { force?: boolean } = {}): Promise<LlamaCppRuntimeStatus> {
+  public stop(
+    reason = "manual",
+    options: { force?: boolean; expectedStopReviewRevision?: string } = {},
+  ): Promise<LlamaCppRuntimeStatus> {
+    const reviewed = options.expectedStopReviewRevision;
+    // Validate and enter stopCore in the same turn, before any new lease can be admitted.
+    if (
+      reviewed !== undefined &&
+      (this.disposed ||
+        this.stopPromise ||
+        this.idleShutdownPromise ||
+        this.ownership !== "owned" ||
+        !this.ownedProcessTree ||
+        reviewed !== this.stopReviewRevision)
+    ) {
+      return Promise.reject(new ConflictError({ message: "The runtime changed since your review." }));
+    }
     if (this.stopPromise) {
       return this.stopPromise;
     }
-    const stopping = this.stopCore(reason, options);
+    const stopping = this.stopCore(reason, { force: options.force || reviewed !== undefined });
     const tracked = stopping.finally(() => {
       if (this.stopPromise === tracked) {
         this.stopPromise = undefined;

@@ -48,6 +48,23 @@ async function mount(cockpit: boolean) {
 }
 
 describe("local AI setup words (U-ST-012)", () => {
+  it("lets the operator select a verified model after the first 200", async () => {
+    const projection = llamaProjectionFixture();
+    projection.catalog.modelIds = Array.from({ length: 220 }, (_, index) => `verified-model-${index + 1}`);
+    api.fetchLlamaCppSetup.mockResolvedValue(projection);
+    const host = await mount(true);
+    const select = [...host.querySelectorAll("select")].find((field) =>
+      [...field.options].some((option) => option.value === "verified-model-220"),
+    )!;
+    expect(select).toBeDefined();
+    await act(async () => {
+      select.value = "verified-model-220";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(select.value).toBe("verified-model-220");
+    expect(host.textContent).toContain("Unsaved llama.cpp setup draft");
+  });
+
   it.each([false, true])("names the process and route without ids (cockpit=%s)", async (cockpit) => {
     const host = await mount(cockpit);
     const section = host.querySelector('section[aria-label="Validated llama.cpp setup"]')!;

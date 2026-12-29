@@ -28,6 +28,8 @@ export function buildQwenHost(outputDir) {
     .readFileSync(path.join(vs, "VC", "Auxiliary", "Build", "Microsoft.VCToolsVersion.default.txt"), "utf8")
     .trim();
   const tools = path.join(vs, "VC", "Tools", "MSVC", version);
+  const toolBin = path.join(tools, "bin", "Hostx64", "x64");
+  const pathKey = Object.keys(process.env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
   const kits = path.join(programFiles, "Windows Kits", "10");
   if (!fs.existsSync(path.join(kits, "Include"))) return false;
   const sdk = fs
@@ -41,7 +43,7 @@ export function buildQwenHost(outputDir) {
   const obj = path.join(outputDir, "qwen-host.obj");
   try {
     execFileSync(
-      path.join(tools, "bin", "Hostx64", "x64", "cl.exe"),
+      path.join(toolBin, "cl.exe"),
       [
         "/nologo",
         "/std:c++20",
@@ -63,6 +65,7 @@ export function buildQwenHost(outputDir) {
         stdio: "inherit",
         env: {
           ...process.env,
+          [pathKey]: [toolBin, process.env[pathKey]].filter(Boolean).join(path.delimiter),
           INCLUDE: [
             path.join(tools, "include"),
             ...["ucrt", "um", "shared"].map((part) => path.join(kits, "Include", sdk, part)),

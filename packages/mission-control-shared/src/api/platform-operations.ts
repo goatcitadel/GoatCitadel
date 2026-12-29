@@ -411,10 +411,10 @@ export async function startLlamaCppRuntime(expectedLaunchFingerprint?: string): 
   });
 }
 
-export async function stopLlamaCppRuntime(): Promise<LlamaCppRuntimeStatus> {
+export async function stopLlamaCppRuntime(expectedStopReviewRevision?: string): Promise<LlamaCppRuntimeStatus> {
   return request<LlamaCppRuntimeStatus>("/api/v1/llamacpp/stop", {
     method: "POST",
-    body: JSON.stringify({}),
+    body: JSON.stringify({ expectedStopReviewRevision }),
   });
 }
 

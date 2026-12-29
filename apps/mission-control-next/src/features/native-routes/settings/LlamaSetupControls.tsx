@@ -26,7 +26,6 @@ export function LlamaSetupControls({
 }) {
   const control = useLlamaSetup(workspaceId),
     { draft, projection, plan } = control;
-  const visibleChoices = control.choices.slice(0, 200);
   const modelUnverified = Boolean(draft.value.model && !control.choices.includes(draft.value.model));
   const diagnostic = useLlamaSetupChatTest({
     workspaceId,
@@ -123,13 +122,12 @@ export function LlamaSetupControls({
             onChange={(event) => control.setDraft((value) => ({ ...value, model: event.target.value }))}
           >
             <option value="">Choose a verified model</option>
-            {draft.value.model && !visibleChoices.includes(draft.value.model) ? (
-              <option value={draft.value.model} disabled={modelUnverified}>
-                {draft.value.model}
-                {modelUnverified ? " (not currently verified)" : ""}
+            {modelUnverified ? (
+              <option value={draft.value.model} disabled>
+                {draft.value.model} (not currently verified)
               </option>
             ) : null}
-            {visibleChoices.map((id) => (
+            {control.choices.map((id) => (
               <option key={id} value={id}>
                 {draft.value.mode === "managed"
                   ? (control.managedModels.find((model) => model.modelId === id)?.label ?? id)

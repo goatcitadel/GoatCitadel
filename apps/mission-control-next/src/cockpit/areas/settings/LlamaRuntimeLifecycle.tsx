@@ -42,6 +42,8 @@ const RESTART_OUTCOMES: Record<NonNullable<LeaseEvidenceRecord["lastRestart"]>["
   exhausted: "Gave up after retries",
 };
 
+type RuntimeStopReview = { revision: string; pid?: number; activeLeaseCount: number };
+
 const STOPPABLE = new Set<LlamaCppRuntimeStatus["processState"]>(["starting", "running", "error"]);
 
 function requests(count: number) {
@@ -114,7 +116,7 @@ export function LlamaRuntimeLifecycle({
   busy: boolean;
   onChanged: () => Promise<unknown>;
 }) {
-  const [review, setReview] = useState<{ pid?: number; activeLeaseCount: number } | null>(null);
+  const [review, setReview] = useState<RuntimeStopReview | null>(null);
   const [pending, setPending] = useState(false);
   const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState("");
@@ -129,7 +131,10 @@ export function LlamaRuntimeLifecycle({
     !status.healthy &&
     (status.processState === "stopped" || status.processState === "error");
   const stoppable = Boolean(
-    managementMode === "managed" && status && diagnostics?.ownership === "owned" && STOPPABLE.has(status.processState),
+    managementMode === "managed" &&
+    status?.stopReviewRevision &&
+    diagnostics?.ownership === "owned" &&
+    STOPPABLE.has(status.processState),
   );
 
   async function run(action: () => Promise<string>) {
@@ -196,7 +201,7 @@ export function LlamaRuntimeLifecycle({
       }
     });
 
-  const stop = (reviewed: { pid?: number; activeLeaseCount: number }) =>
+  const stop = (reviewed: RuntimeStopReview) =>
     run(async () => {
       setReview(null);
       let current: LlamaCppRuntimeStatus;
@@ -209,14 +214,18 @@ export function LlamaRuntimeLifecycle({
       if (
         lease?.ownership !== "owned" ||
         current.pid !== reviewed.pid ||
+        current.stopReviewRevision !== reviewed.revision ||
         lease.activeLeaseCount > reviewed.activeLeaseCount
       ) {
         return "The runtime changed since your review, so it was not stopped. Review it again.";
       }
       try {
-        await stopLlamaCppRuntime();
+        await stopLlamaCppRuntime(reviewed.revision);
         return "Stop requested. The status shown is what GoatCitadel reports now.";
-      } catch {
+      } catch (error) {
+        if (describeApiError(error).category === "conflict") {
+          return "The runtime changed since your review, so it was not stopped. Review it again.";
+        }
         return "The stop outcome is unknown. The runtime status was read again; check it before acting.";
       }
     });
@@ -270,7 +279,15 @@ export function LlamaRuntimeLifecycle({
             size="sm"
             variant="danger"
             disabled={locked}
-            onClick={() => setReview({ pid: status?.pid, activeLeaseCount: diagnostics?.activeLeaseCount ?? 0 })}
+            onClick={() => {
+              if (status?.stopReviewRevision && diagnostics) {
+                setReview({
+                  revision: status.stopReviewRevision,
+                  pid: status.pid,
+                  activeLeaseCount: diagnostics.activeLeaseCount,
+                });
+              }
+            }}
           >
             {qwen ? "Review stop Qwen" : "Review stop"}
           </Button>
@@ -278,7 +295,7 @@ export function LlamaRuntimeLifecycle({
       </div>
       {managementMode !== "managed" ? (
         <p className="text-xs text-fg-muted">Stop an external llama.cpp server through its own process manager.</p>
-      ) : !qwen && diagnostics && !stoppable ? (
+      ) : !qwen && diagnostics && diagnostics.ownership !== "owned" ? (
         <p className="text-xs text-fg-muted">No GoatCitadel-owned llama.cpp process is running.</p>
       ) : null}
       <p role="status" className={starting || notice ? "text-sm text-fg-secondary" : "sr-only"}>
