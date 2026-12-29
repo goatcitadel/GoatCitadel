@@ -146,6 +146,22 @@ describe("NextCodeWorkbenchPanel more-menu Escape handling", () => {
     });
   });
 
+  it("places the build editor directly under the Chat title and preserves Classic nesting", async () => {
+    vi.stubGlobal("document", { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+    const panel = buildCodePanel();
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<NextCodeWorkbenchPanel panel={panel} inChat />);
+    });
+    try {
+      expect(renderer.root.findByType("h2").children).toEqual(["Build editor"]);
+      await act(async () => renderer.update(<NextCodeWorkbenchPanel panel={panel} />));
+      expect(renderer.root.findByType("h4").children).toEqual(["Build editor"]);
+    } finally {
+      await act(async () => renderer.unmount());
+    }
+  });
+
   it("claims Escape to close the more-menu without leaking it to the document-bubble stream-stop hook", async () => {
     const addEventListener = vi.fn();
     const removeEventListener = vi.fn();

@@ -29,6 +29,7 @@ import {
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
 import { PendingDialog } from "@goatcitadel/mission-control-shared/components/ui/deferred-dialog";
 import { readCockpitHistory, subscribeCockpitHistory } from "../app/cockpit-history";
+import { cn } from "../lib/cn";
 import { SheetVisibility } from "./sheet-visibility";
 import { Dialog } from "./Dialog";
 import { Button } from "./Button";
@@ -44,8 +45,10 @@ export function Sheet({
   headerAction,
   children,
   sideOnDesktop = false,
+  navigation = false,
   onCloseAutoFocus,
   closeLabel = "Close sheet",
+  backNavigation,
   contentClassName,
 }: SheetProps) {
   const visible = useContext(SheetVisibility);
@@ -78,6 +81,14 @@ export function Sheet({
   const sdkClose = useRef<HTMLButtonElement>(null),
     drawerCommitted = useRef(Boolean(readLoadedDrawer())),
     pendingHandoff = useRef(false);
+  // The exiting panel can remain mounted for the slide-out. Release its focus as soon as the trap is inactive,
+  // unless the caller owns the handoff or the user has already moved to another control.
+  useEffect(() => {
+    if (open || onCloseAutoFocus || !trigger.current?.isConnected) return;
+    if (sdkClose.current?.closest("[data-vaul-drawer]")?.contains(document.activeElement)) {
+      trigger.current.focus({ preventScroll: true });
+    }
+  }, [open, onCloseAutoFocus]);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const activeReview = useRef<ReloadReview | undefined>(undefined),
     returnFocus = useRef<ReloadReview | undefined>(undefined);
@@ -308,9 +319,11 @@ export function Sheet({
           }
           sdkClose={sdkClose}
           closeLabel={closeLabel}
+          backNavigation={backNavigation}
           title={title}
           headerAction={headerAction}
           side={side}
+          navigation={navigation}
           contentClassName={contentClassName}
         >
           {children}
@@ -318,9 +331,17 @@ export function Sheet({
       ) : open && pendingAccess ? (
         <PendingDialog
           title={title}
+          description={failed ? undefined : "Loading sheet controls…"}
           closeLabel={closeLabel}
-          className="cockpit-dialog cockpit-pending-dialog fixed inset-x-4 top-4 m-0 mx-auto w-auto max-w-xl border-line bg-overlay p-4 text-fg shadow-overlay backdrop:bg-scrim sm:top-24"
-          description={failed ? "Sheet controls are unavailable." : "Loading sheet controls."}
+          className={cn(
+            "fixed m-0 w-full overflow-y-auto border-line bg-overlay p-4 text-fg backdrop:bg-scrim",
+            navigation
+              ? "cockpit-drawer inset-y-0 left-0 right-auto max-w-none"
+              : side
+                ? "inset-y-0 right-0 left-auto h-full max-h-full max-w-2xl border-l"
+                : "cockpit-sheet cockpit-safe-bottom inset-x-0 top-auto bottom-0 max-w-none rounded-t-lg border",
+            contentClassName,
+          )}
           handoff={pendingHandoff}
           keepFocusForHandoff
           onDismiss={() => {
@@ -331,14 +352,8 @@ export function Sheet({
             pendingHost.current = event.target instanceof HTMLElement ? event.target : null;
           }}
           onCloseAutoFocus={(event) => {
-            if (drawerCommitted.current) {
-              event.preventDefault();
-              return;
-            }
-            if (onCloseAutoFocus) {
-              onCloseAutoFocus(event);
-              return;
-            }
+            if (drawerCommitted.current) return event.preventDefault();
+            if (onCloseAutoFocus) return onCloseAutoFocus(event);
             if (trigger.current?.isConnected) {
               event.preventDefault();
               trigger.current.focus();
@@ -352,11 +367,7 @@ export function Sheet({
                 Reload app
               </Button>
             </div>
-          ) : (
-            <p aria-busy="true" className="min-h-24 text-sm text-fg-muted">
-              Loading sheet controls…
-            </p>
-          )}
+          ) : null}
         </PendingDialog>
       ) : null}
       <Dialog

@@ -69,7 +69,7 @@ export type ChatModelOptionsControls = Pick<
 
 /**
  * How the next messages run: Plan first, Review answer, Model council, Project summary and Web search, each with what it
- * does and costs. The desktop + panel and the phone's Message options both show these.
+ * does and costs. The desktop sliders panel and the phone's Message options both show these.
  */
 export function ChatComposerModeOptions({ props, disabled }: { props: Controls; disabled: boolean }) {
   const webHelpId = useId();
@@ -141,8 +141,7 @@ export function ChatComposerModeOptions({ props, disabled }: { props: Controls; 
 }
 
 /**
- * The phone's Message options as one list: model, what to add, then how messages run. Wider layouts put all but the model
- * chip behind the composer's + panel.
+ * The phone's Message options as one list: model, what to add, then how messages run.
  */
 export function ChatComposerControls({
   props,

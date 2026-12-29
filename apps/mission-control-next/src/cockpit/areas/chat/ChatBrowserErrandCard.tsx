@@ -219,7 +219,12 @@ export function ChatBrowserErrandCard(props: {
   if (!view) {
     if (query.isError) {
       return (
-        <section aria-label="Browser errand" className="mt-3 border-t border-line-subtle pt-3 text-sm">
+        <section
+          aria-label="Browser errand"
+          data-chat-browser-id={toolRunId}
+          tabIndex={-1}
+          className="mt-3 border-t border-line-subtle pt-3 text-sm"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className="text-status-failed">{describeApiError(query.error).summary}</p>
             {stopButton}
@@ -249,7 +254,12 @@ export function ChatBrowserErrandCard(props: {
   const remoteShown = remoteOpen && remoteAvailable;
 
   return (
-    <section aria-label="Browser errand" className="mt-3 border-t border-line-subtle pt-3 text-sm">
+    <section
+      aria-label="Browser errand"
+      data-chat-browser-id={toolRunId}
+      tabIndex={-1}
+      className="mt-3 border-t border-line-subtle pt-3 text-sm"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <Globe aria-hidden="true" className="size-4 text-fg-muted" />

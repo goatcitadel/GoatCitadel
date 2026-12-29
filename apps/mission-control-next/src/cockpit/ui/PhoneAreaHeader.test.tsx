@@ -62,6 +62,15 @@ it("moves the description into an info button beside the title", async () => {
   await vi.waitFor(() => expect(document.body.textContent).toContain("What needs attention."));
 });
 
+it("keeps the full accessible title while bounding a long phone heading", () => {
+  const title = "Project".repeat(50);
+  show(<AreaHeader title={title} />);
+  const heading = main.querySelector("h1")!;
+  expect(heading.textContent).toBe(title);
+  expect(heading.title).toBe(title);
+  expect(heading.classList.contains("line-clamp-2")).toBe(true);
+});
+
 it("shows no info button without a description", () => {
   show(<AreaHeader title="Health" />);
   expect(button("About this page")).toBeUndefined();

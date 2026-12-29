@@ -144,6 +144,7 @@ export function createPracticeSession(origin = window.location.origin) {
     kind: toolName,
     riskLevel: "safe",
     status: sample.decision || "pending",
+    ...(toolRun().status === "succeeded" ? { actionOutcome: "executed" } : {}),
     createdAt: now,
     ...(sample.decision ? { resolvedAt: now, resolvedBy: "tutorial" } : {}),
     explanationStatus: "completed",
@@ -484,6 +485,23 @@ export function createPracticeSession(origin = window.location.origin) {
         });
       if (route === "/api/v1/inbox") return json(inbox());
       if (route === "/api/v1/approvals/" + approvalId) return json(makeApproval());
+      // Inbox checks both reads after a decision. Only the practice request has a recorded outcome.
+      if (route === "/api/v1/approvals/" + approvalId + "/replay" || (route === "/api/v1/runtime/lifecycle" && url.searchParams.has("approvalId"))) {
+        const replay = route.endsWith("/replay");
+        if (!sample.active || !sample.sent || (!replay && url.searchParams.get("approvalId") !== approvalId)) {
+          return json({ error: "Practice request not found." }, 404);
+        }
+        const approval = makeApproval();
+        if (!replay) return json({ approval, canonical: { approvalId, sessionId, turnId, taskId } });
+        const events = ["created"];
+        if (sample.decision) events.push("resolved");
+        if (approval.actionOutcome === "executed") events.push("approved_action_executed");
+        return json({
+          approval,
+          effects: [],
+          events: events.map((eventType) => ({ eventId: approvalId + ":" + eventType, eventType, timestamp: now })),
+        });
+      }
       if (route === "/api/v1/approvals") return json(list(sample.sent ? [makeApproval()] : []));
       if (route === "/api/v1/tasks") return json(list(sample.active && sample.sent ? [task()] : []));
       if (route === "/api/v1/tasks/" + taskId) return json(task());
@@ -512,6 +530,32 @@ export function createPracticeSession(origin = window.location.origin) {
         return json(list(latest ? [latest] : []));
       }
       if (route === "/api/v1/chat/sessions/" + sessionId + "/prefs") return json(prefs);
+      if (route === "/api/v1/chat/sessions/" + sessionId + "/assistant-readiness") {
+        // The sample has no background model and cannot offer setup actions.
+        const unavailable = { state: "unavailable", reasonCode: "readiness_unavailable" };
+        return json({
+          version: 1,
+          workspaceId,
+          sessionId,
+          configRevision: 0,
+          sourceHash: "tutorial",
+          items: [],
+          indexedRecall: unavailable,
+          learning: {
+            source: unavailable,
+            provider: unavailable,
+            budget: unavailable,
+            memory: unavailable,
+            skill: unavailable,
+            maintenance: unavailable,
+            canExtractMemory: false,
+            canDraftSkill: false,
+            canEvaluateMaintenance: false,
+          },
+        });
+      }
+      if (route === "/api/v1/chat/sessions/" + sessionId + "/follow-through")
+        return json({ version: 1, workspaceId, sessionId, items: [], warnings: [], truncated: false });
       if (route === "/api/v1/chat/tools/approvals")
         return json(list(sample.active && sample.sent && !sample.decision ? [makeApproval()] : []));
       if (route === "/api/v1/llm/config") return json(settings.llm);

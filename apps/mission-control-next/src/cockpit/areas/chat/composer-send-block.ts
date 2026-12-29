@@ -33,7 +33,7 @@ type SendBlockProps = Pick<
   | "selectedProviderId"
   | "selectedModel"
   | "commandSuggestions"
-> & { channelReply?: ChannelReply; channelCheck?: ChannelCheck };
+> & { channelReply?: ChannelReply; channelCheck?: ChannelCheck; approvalClosed?: boolean };
 
 /**
  * Why the composer will not send right now. `route-checking` is the only transient kind:
@@ -45,9 +45,14 @@ type SendBlockProps = Pick<
 export type ComposerSendBlock =
   | { kind: "route-checking"; message: string }
   | { kind: "historical"; message: string }
-  | { kind: "blocked"; message: string }
+  | { kind: "blocked"; message: string; announcedByTranscript?: boolean }
   | ChannelReplyBlock
   | ChannelCheckBlock;
+
+export const GATEWAY_UNAVAILABLE_BLOCK: ComposerSendBlock = {
+  kind: "blocked",
+  message: "GoatCitadel is unavailable. Your draft is preserved; send resumes when the connection returns.",
+};
 
 export const ROUTE_CHECKING_MESSAGE = "Checking the selected model… Send waits until the check finishes.";
 
@@ -83,8 +88,15 @@ export function composerSendBlock(props: SendBlockProps): ComposerSendBlock | nu
     channelReplyBlock(props.channelReply) ??
     channelFilesBlock(props.channelReply, props.pendingAttachments.length);
   if (channelBlock) return channelBlock;
+  // An expired or settled record cannot be decided again. Only a refreshed session can clear the block.
+  if (props.pendingApproval && props.approvalClosed)
+    return { kind: "blocked", message: "Sending is paused until the conversation updates." };
   if (props.pendingApproval || (props.pendingUserInput && !isBackgroundChatUserInputPrompt(props.pendingUserInput)))
-    return { kind: "blocked", message: "A decision is waiting above. Resolve it to keep going." };
+    return {
+      kind: "blocked",
+      message: "A decision is waiting above. Resolve it to keep going.",
+      announcedByTranscript: Boolean(props.pendingApproval),
+    };
   if (props.runVariablePanel?.open)
     return { kind: "blocked", message: "Apply or close the run variables before sending." };
   if (props.composerPalette?.globalOpen)

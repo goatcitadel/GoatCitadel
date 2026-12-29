@@ -72,6 +72,7 @@ export function useChatComposerInteractions(input: {
   setPendingAttachments: React.Dispatch<React.SetStateAction<ChatAttachmentRecord[]>>;
   setIsDragActive: (value: boolean) => void;
   setEditingTurnId: (value: string | null) => void;
+  restorePreEditDraft?: () => void;
   setDockOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setArchiveWorkspaceConfirmOpen: (value: boolean) => void;
   onApplySuggestion?: (item: CommandSuggestionItem) => void;
@@ -103,6 +104,7 @@ export function useChatComposerInteractions(input: {
     setPendingAttachments,
     setIsDragActive,
     setEditingTurnId,
+    restorePreEditDraft,
     setDockOpen,
     setArchiveWorkspaceConfirmOpen,
     onApplySuggestion,
@@ -472,7 +474,10 @@ export function useChatComposerInteractions(input: {
   );
 
   const handleDismissError = useCallback(() => setError(null), [setError]);
-  const handleCancelEdit = useCallback(() => setEditingTurnId(null), [setEditingTurnId]);
+  const handleCancelEdit = useCallback(() => {
+    restorePreEditDraft?.();
+    setEditingTurnId(null);
+  }, [restorePreEditDraft, setEditingTurnId]);
   const handleToggleDock = useCallback(() => setDockOpen((current) => !current), [setDockOpen]);
   const handleCreateCurrentModeSession = useCallback(() => {
     return handleCreateSession(messageMode);

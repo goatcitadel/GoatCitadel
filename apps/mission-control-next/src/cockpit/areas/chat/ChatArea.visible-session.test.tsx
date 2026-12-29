@@ -15,12 +15,17 @@ const messaging = vi.hoisted(() => ({
   requests: [] as Array<{ workspaceId: string; enabled: boolean | undefined }>,
 }));
 
-vi.mock("../../data/use-citadel-name", () => ({ useCitadelNameRead: () => ({ phase: "ready", name: "Personal" }) }));
+vi.mock("../../data/use-citadel-name", () => ({
+  useCitadelName: () => "Personal",
+  useCitadelNameRead: () => ({ phase: "ready", name: "Personal" }),
+}));
 vi.mock("../../data/use-workspace-name", () => ({ useWorkspaceNameRead: () => ({ phase: "ready", name: "Sandbox" }) }));
 vi.mock("./ChatLearnedFactNotice", () => ({ ChatLearnedFactNotices: () => null }));
 vi.mock("./ChatLearnedSkillNotice", () => ({ ChatLearnedSkillNotices: () => null }));
 vi.mock("./ChatContextFullNotice", () => ({ ChatContextFullNotice: () => null }));
 vi.mock("./ThreadList", () => ({ ThreadList: () => null }));
+// These sheet tests drive Recent and its filters independently of the project catalog.
+vi.mock("./ProjectNavigation", () => ({ ProjectNavigation: () => null }));
 // The Conversations sheet mounts Messaging, which reads its own overview; this suite is not about it.
 vi.mock("./MessagingSection", () => ({ MessagingSection: () => null }));
 // The open channel conversation reads the same overview; the tests decide what it says.
@@ -375,12 +380,12 @@ describe("visible Chat session", () => {
     });
   });
 
-  it("offers the conversations sheet from the empty state below the desktop rail", async () => {
+  it("offers the conversations sheet from the empty state without a sidebar", async () => {
     const surface = input(null);
     Object.assign(surface.sessionRail, { availableFolders: [], historyView: "active", search: "" });
     await act(async () => root.render(view(surface)));
     const show = [...container.querySelectorAll("button")].find((b) => b.textContent === "Show conversations")!;
-    expect(show.className).toContain("lg:hidden");
+    expect(show.className).not.toContain("hidden");
     await act(async () => show.click());
     expect(document.querySelector('[role="dialog"][aria-label="Conversations"]')).not.toBeNull();
     await act(async () => root.unmount());

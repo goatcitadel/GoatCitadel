@@ -157,13 +157,25 @@ export function useChatSurfaceOrchestration(input: {
   const latestInputRef = useRef(input);
   latestInputRef.current = input;
   const editHydrationAttemptRef = useRef(0);
+  // Only an explicit cancel restores the draft. Session changes, queueing, and submit discard the snapshot.
+  const preEditDraft = useRef<{ sessionId: string; text: string; attachments: ChatAttachmentRecord[] } | null>(null);
+  const restorePreEditDraft = useCallback(() => {
+    const saved = preEditDraft.current;
+    preEditDraft.current = null;
+    const current = latestInputRef.current;
+    if (!saved || saved.sessionId !== current.selectedSessionId) return;
+    current.setDraft(saved.text);
+    current.setPendingAttachments(saved.attachments);
+  }, []);
   const setEditingTurnIdAndCancelHydration = useCallback<Dispatch<SetStateAction<string | null>>>((value) => {
     editHydrationAttemptRef.current += 1;
+    preEditDraft.current = null;
     setEditingTurnId(value);
   }, []);
   useEffect(
     () => () => {
       editHydrationAttemptRef.current += 1;
+      preEditDraft.current = null;
     },
     [input.selectedSessionId],
   );
@@ -229,6 +241,7 @@ export function useChatSurfaceOrchestration(input: {
       ...(templateInvocation ? { templateInvocation } : {}),
       ...(workspaceSnapshot ? { workspaceSnapshot } : {}),
     };
+    preEditDraft.current = null;
     input.setDraft("");
     input.setPendingAttachments([]);
     input.setPendingApproval(null);
@@ -371,6 +384,13 @@ export function useChatSurfaceOrchestration(input: {
               )
             : [];
         if (!isCurrent()) return;
+        if (preEditDraft.current?.sessionId !== input.selectedSessionId) {
+          preEditDraft.current = {
+            sessionId: input.selectedSessionId,
+            text: input.draft,
+            attachments: input.pendingAttachments,
+          };
+        }
         setEditingTurnId(turnId);
         input.setDraft(turn.userMessage.content);
         input.setPendingAttachments(attachments);
@@ -460,6 +480,7 @@ export function useChatSurfaceOrchestration(input: {
       (stoppingStreamToken === input.activeStreamRef.current?.streamToken ||
         stoppingStreamToken.startsWith(`${input.selectedSessionId}:`)),
     handleBeginEditTurn,
+    restorePreEditDraft,
     handleResumeQueue,
     handleRemoveQueuedItem,
   };

@@ -3,6 +3,22 @@ import { durableRunWorkspaceId } from "../../data/durable-run-scope";
 
 export type WorkBoardGroup = "running" | "waiting" | "failed" | "done";
 
+export const WORK_COLUMNS: readonly { id: WorkBoardGroup; title: string; description: string }[] = [
+  { id: "running", title: "Active", description: "Tasks being prepared or worked; runs queued or executing" },
+  {
+    id: "waiting",
+    title: "Needs attention",
+    description: "Tasks not started, blocked or in review; runs waiting or paused",
+  },
+  { id: "failed", title: "Failed runs", description: "Run failures and recovery" },
+  { id: "done", title: "Done", description: "Completed or cancelled" },
+];
+
+export function initialWorkColumn(search: string): WorkBoardGroup {
+  const hint = new URLSearchParams(search).get("column");
+  return WORK_COLUMNS.find(({ id }) => id === hint)?.id ?? "waiting";
+}
+
 const INTERACTIVE_WORKFLOWS = new Set(["chat.turn.execute", "orchestration.plan.execute"]);
 
 export function groupRunStatus(status: DurableRunStatus): WorkBoardGroup {

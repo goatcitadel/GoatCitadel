@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode } from "react";
-import { Check, FolderOpen, ListFilter, Search } from "lucide-react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Check, FolderOpen, ListFilter, Search, X } from "lucide-react";
 import type { MissionThreadedSessionRailData } from "@goatcitadel/threaded-surface-core";
 import { Popover, PopoverContent, PopoverTrigger } from "../../ui/Popover";
 
@@ -85,15 +85,29 @@ function projectChoices(options: readonly ChatProjectFilterOption[], projectId: 
  */
 export function ChatConversationFilters({
   rail,
+  sidebar = false,
   projectOptions = [],
   onOpenProjects,
 }: {
   rail: FilterRail;
+  sidebar?: boolean;
   projectOptions?: readonly ChatProjectFilterOption[];
   onOpenProjects?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
+  const [searching, setSearching] = useState(false);
+  const searchField = useRef<HTMLInputElement>(null);
+  const searchButton = useRef<HTMLButtonElement>(null);
+  const showSearch = searching || Boolean(rail.search);
+  useLayoutEffect(() => {
+    if (searching) searchField.current?.focus();
+  }, [searching]);
+  const closeSearch = () => {
+    if (rail.search) rail.onSearchChange("");
+    setSearching(false);
+    searchButton.current?.focus();
+  };
   const projectId = rail.selectedProjectId ?? "all";
   const folderId = rail.selectedFolderId ?? "all";
   const projects = projectChoices(projectOptions, projectId);
@@ -120,19 +134,53 @@ export function ChatConversationFilters({
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-2">
-        <div className="relative min-w-0 flex-1">
-          <Search
-            aria-hidden="true"
-            className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted"
-          />
-          <input
-            aria-label="Search conversations"
-            value={rail.search}
-            onChange={(event) => rail.onSearchChange(event.target.value)}
-            placeholder="Find a conversation"
-            className="h-8 w-full rounded-md border border-line-control bg-canvas pl-8 pr-2 text-md text-fg placeholder:text-fg-muted max-sm:h-11 sm:text-sm"
-          />
-        </div>
+        {sidebar && !showSearch ? (
+          <h2 className="min-w-0 flex-1 px-2 text-base font-semibold text-fg">
+            {rail.historyView === "archived" ? "Archived" : "Recent"}
+          </h2>
+        ) : (
+          <div className="relative min-w-0 flex-1">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-fg-muted"
+            />
+            <input
+              ref={searchField}
+              aria-label="Search conversations"
+              value={rail.search}
+              onFocus={() => {
+                if (sidebar) setSearching(true);
+              }}
+              onChange={(event) => rail.onSearchChange(event.target.value)}
+              onKeyDown={(event) => {
+                if (sidebar && event.key === "Escape" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  closeSearch();
+                }
+              }}
+              placeholder="Find a conversation"
+              className="h-8 w-full rounded-md border border-line-control bg-canvas pl-8 pr-2 text-md text-fg placeholder:text-fg-muted max-sm:h-11 sm:text-sm"
+            />
+          </div>
+        )}
+        {sidebar ? (
+          <button
+            ref={searchButton}
+            type="button"
+            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-fg-secondary max-sm:size-11 hover:bg-raised hover:text-fg"
+            aria-label={showSearch ? "Clear and close search" : "Search conversations"}
+            title={showSearch ? "Clear and close search" : "Search conversations"}
+            aria-expanded={showSearch}
+            onClick={() => (showSearch ? closeSearch() : setSearching(true))}
+          >
+            {showSearch ? (
+              <X aria-hidden="true" className="size-4" />
+            ) : (
+              <Search aria-hidden="true" className="size-4" />
+            )}
+          </button>
+        ) : null}
         <Popover open={open} onOpenChange={setOpen}>
           <PopoverTrigger
             ref={trigger}
@@ -141,7 +189,9 @@ export function ChatConversationFilters({
             className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md border max-sm:size-11 ${
               active
                 ? "border-transparent bg-accent text-accent-ink hover:bg-accent-hover"
-                : "border-line-control text-fg-secondary hover:border-fg hover:text-fg data-[state=open]:border-accent"
+                : sidebar
+                  ? "border-transparent text-fg-secondary hover:bg-raised hover:text-fg data-[state=open]:border-accent"
+                  : "border-line-control text-fg-secondary hover:border-fg hover:text-fg data-[state=open]:border-accent"
             }`}
           >
             <ListFilter aria-hidden="true" className="size-4" />

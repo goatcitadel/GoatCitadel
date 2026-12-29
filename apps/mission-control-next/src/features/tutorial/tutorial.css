@@ -252,6 +252,24 @@ html[data-theme="light"] .tutorial-spotlight {
     margin-top: 8px;
   }
 }
+@media (max-height: 520px) {
+  .tutorial-card:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    max-height: 45dvh;
+    padding: 6px 10px;
+  }
+  .tutorial-copy {
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .tutorial-card h2 {
+    font-size: var(--text-lg);
+  }
+  .tutorial-card-actions {
+    margin-top: 6px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .tutorial-spotlight[data-move]::after {
     animation: none;

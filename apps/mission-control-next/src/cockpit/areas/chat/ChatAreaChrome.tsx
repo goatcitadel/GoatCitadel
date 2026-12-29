@@ -1,8 +1,10 @@
 import type { ChatSessionRecord } from "@goatcitadel/contracts";
+import { useContext } from "react";
+import { ConversationSidebar } from "../../app/conversation-sidebar";
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-surface-core";
-import { MessagesSquare, PanelRight } from "lucide-react";
+import { Menu, PanelRight } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { IconButton } from "../../ui/IconButton";
 import { useCockpitTitleDetail } from "../../app/cockpit-title-detail";
@@ -18,9 +20,9 @@ import { ChatHostStatus } from "./ChatHostStatus";
 type ActiveSession = MissionThreadedRenderSurfaceInput["activeSessionSurfaceProps"];
 
 /**
- * Title, conversations and session actions in one row. Below the desktop rail a Conversations button opens the list
- * in a sheet; Projects opens from the list's Filter. On phones an icon opens the sheet, and the actions menu
- * holds Projects and New conversation. An open build editor keeps its visible way back.
+ * Title, conversations and session actions in one row. When the sidebar is collapsed the header opens the list
+ * in a sheet. On phones an icon opens the sheet, and the actions menu
+ * holds New conversation. An open build editor keeps its visible way back.
  */
 export function ChatSessionHeader(props: Parameters<typeof ChatSessionHeaderRow>[0]) {
   return (
@@ -38,14 +40,13 @@ function ChatSessionHeaderRow({
   channel,
   selectedSessionId,
   buildEditor,
-  onOpenProjects,
   onOpenConversations,
   onReturnToSetup,
   conversationsOpen = false,
+  approvalState,
   inspecting = false,
   onInspect,
   onFork,
-  railYields = false,
 }: {
   input: MissionThreadedRenderSurfaceInput;
   active: ActiveSession;
@@ -54,17 +55,15 @@ function ChatSessionHeaderRow({
   channel?: ChannelConversationContext;
   selectedSessionId?: string;
   buildEditor: { open: boolean; onToggle: () => void } | null;
-  onOpenProjects: () => void;
-  /** Opens the conversations sheet; the button shows only below the desktop rail. */
+  /** Opens the conversations sheet when the sidebar isn't showing history. */
   onOpenConversations: () => void;
   onReturnToSetup?: () => void;
   conversationsOpen?: boolean;
+  approvalState?: "pending" | "closed";
   /** Whether the Chat inspector is showing; Inspect is a toggle, not navigation. */
   inspecting?: boolean;
   onInspect: () => void;
   onFork?: () => void;
-  /** The conversation rail waits for the extra-wide layout while the inspector is open. */
-  railYields?: boolean;
 }) {
   // The "can't reach GoatCitadel" notice clears itself once the Gateway answers again.
   useChatOutageRecovery({
@@ -74,6 +73,7 @@ function ChatSessionHeaderRow({
   });
   useCockpitTitleDetail(active?.sessionTitle);
   const phone = useMediaQuery(RESPONSIVE_QUERIES.phone);
+  const sidebar = useContext(ConversationSidebar);
   const rail = input.sessionRail;
   const createConversation = () => void rail.onCreateSession();
   const title = (
@@ -88,7 +88,6 @@ function ChatSessionHeaderRow({
   const newConversation = (
     <Button
       size="sm"
-      className={railYields ? "xl:hidden" : "lg:hidden"}
       aria-label="New conversation"
       disabled={rail.creatingSession || rail.loading}
       onClick={createConversation}
@@ -132,7 +131,6 @@ function ChatSessionHeaderRow({
         phoneActions={
           phone
             ? {
-                onOpenProjects,
                 onNewConversation: createConversation,
                 newConversationDisabled: rail.creatingSession || rail.loading,
                 onReturnToSetup,
@@ -145,17 +143,17 @@ function ChatSessionHeaderRow({
   if (phone)
     return (
       <header className="flex min-h-14 min-w-0 items-center gap-2 border-b border-line-subtle px-3 py-1">
-        <div className="min-w-0 flex-1">
-          {title}
-          <ScopeLine />
-          <SelectedThreadActivity session={session} active={active} />
-        </div>
         <IconButton
           {...conversationsTrigger}
           label="Conversations"
-          icon={<MessagesSquare aria-hidden="true" className="size-4" />}
-          className="size-11 shrink-0 border border-line"
+          icon={<Menu aria-hidden="true" className="size-5" />}
+          className="size-11 shrink-0"
         />
+        <div className="min-w-0 flex-1 [&_[data-tone]]:whitespace-normal">
+          {title}
+          <ScopeLine className="mt-0" />
+          {approvalState ? null : <SelectedThreadActivity session={session} active={active} />}
+        </div>
         {build}
         {overflow}
       </header>
@@ -164,9 +162,9 @@ function ChatSessionHeaderRow({
   return (
     <header className="flex min-h-14 items-center justify-between gap-2 border-b border-line-subtle px-3 py-2">
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <div className="min-w-0">{title}</div>
-          <SelectedThreadActivity session={session} active={active} />
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <div className="min-w-0 max-w-full">{title}</div>
+          {approvalState === "closed" ? null : <SelectedThreadActivity session={session} active={active} />}
         </div>
         <ScopeLine />
         <ChatHeaderSubtitle
@@ -176,11 +174,14 @@ function ChatSessionHeaderRow({
           loading={rail.loading}
         />
       </div>
-      {/* Projects sits in the conversation list's Filter; a phone keeps it in the actions menu. */}
-      <Button {...conversationsTrigger} size="sm" className={railYields ? "xl:hidden" : "lg:hidden"}>
-        Conversations
-      </Button>
-      {newConversation}
+      {!sidebar ? (
+        <>
+          <Button {...conversationsTrigger} size="sm">
+            Conversations
+          </Button>
+          {newConversation}
+        </>
+      ) : null}
       {continueInNewChat}
       {active ? (
         <IconButton
@@ -222,5 +223,9 @@ export function ChatHeaderSubtitle({
     active?.delegationRun?.status ? `Run · ${presentDelegationRunStatus(active.delegationRun.status).label}` : null,
   ].filter(Boolean);
   const text = parts.length ? parts.join(" · ") : loading ? "Loading conversations…" : null;
-  return text ? <p className="hidden truncate text-xs text-fg-muted md:block">{text}</p> : null;
+  return text ? (
+    <p title={text} className="hidden truncate text-xs text-fg-muted md:block">
+      {text}
+    </p>
+  ) : null;
 }

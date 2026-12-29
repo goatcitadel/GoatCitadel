@@ -12,7 +12,7 @@ import { DEVICE_ACCESS_APPROVAL_KIND, isGoogleWorkspaceReadTool, type OperatorIn
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { isPracticeGateway } from "@goatcitadel/mission-control-shared/api/gateway-transport";
 import { buildApprovalEvidenceModel } from "@goatcitadel/mission-control-shared/content/approval-helpers";
-import { buildApprovalReviewEvidenceModel } from "@goatcitadel/mission-control-shared/content/approval-generic-evidence";
+import { approvalTitle } from "../chat/ChatApprovalTitle";
 import { buildApprovalRequestReviewEvidenceModel } from "@goatcitadel/mission-control-shared/content/approval-purpose-evidence";
 import {
   presentApprovalOutcome,
@@ -21,7 +21,7 @@ import {
 import { CHECKING_FOR_CHANGES, lastVersionNote, recordAnswered, recordView } from "../../data/record-view";
 import { Button } from "../../ui/Button";
 import { StatusBadge } from "../../ui/StatusBadge";
-import { approvalExpiryLabel, approvalExplanationLine, splitApprovalSupport } from "./approval-preview";
+import { approvalExpiryLabel, approvalExplanationLine } from "./approval-preview";
 import { InboxApprovalActions } from "./InboxApprovalActions";
 import { queryKeys } from "../../data/query-keys";
 import { useInboxApprovalReview } from "./use-inbox-approval-review";
@@ -92,21 +92,23 @@ export function InboxApprovalDetail({
   const allowanceSessionId =
     approval?.linkage?.turnId || isPracticeGateway() ? approval?.linkage?.sessionId : undefined;
   const settled = view.record && view.record.status !== "pending" ? view.record : undefined;
-  const memoryPreview =
-    approval && reviewsMemoryWrite(approval) ? buildApprovalReviewEvidenceModel(approval.preview) : null;
+  // Show the decision bar's exact model once. Its shortened list preview can omit a target or truncate a command.
+  const review = approval && !approval.mcpElicitation ? buildApprovalRequestReviewEvidenceModel(approval) : null;
   // A decided record stays evidence: its request is shown read-only, never with decision controls.
   const settledEvidence = settled ? buildApprovalEvidenceModel(settled.preview) : null;
   const settledDevice =
     settled?.kind === DEVICE_ACCESS_APPROVAL_KIND ? buildApprovalRequestReviewEvidenceModel(settled) : null;
   // Still reading: say so, and raise an alert only once the read has failed or returned something else (IN-16).
   const specialistChecking = !specialistQuery.isError && (specialistQuery.isPending || specialistQuery.isFetching);
-  const support = splitApprovalSupport(evidence?.supporting ?? []);
   // One failure line, and only when no explanation loaded (IN-L01).
   const explanationLoaded = Boolean(approval?.explanation?.summary?.trim());
   const explanationFailed =
     !explanationLoaded && (Boolean(approval?.explanationError) || approval?.explanationStatus === "failed");
   const now = useMinuteClock(approval?.expiresAt);
   const expired = hasExpired(approval?.expiresAt, now);
+  const modelInHelp = Boolean(
+    review && approval?.riskLevel === "safe" && !expired && approval.kind !== "change_plan_effect",
+  );
   // Approving a Chat code request while Code Mode is off spends the approval on a run the Gateway refuses. The list
   // names the tool before the record loads, so both are read at once.
   const codeRequest = (view.record?.kind ?? item.source.toolName) === "code_mode.request";
@@ -121,7 +123,9 @@ export function InboxApprovalDetail({
   return (
     <section aria-label="Current approval" className="space-y-3 border-t border-line-subtle pt-3 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="font-semibold text-fg">Current approval</h3>
+        <h3 className="text-md font-semibold wrap-anywhere text-fg">
+          {approval && !reviewsMemoryWrite(approval) ? approvalTitle(approval) : "Current approval"}
+        </h3>
         <Button
           size="sm"
           onClick={() => {
@@ -211,101 +215,48 @@ export function InboxApprovalDetail({
             />
           </div>
           {approval.expiresAt ? <p className="text-fg-muted">{approvalExpiryLabel(approval.expiresAt, now)}</p> : null}
-          {explanationFailed && !memoryPreview ? (
+          {explanationFailed ? (
             <p role="alert">Approval summary unavailable. Review the action preview before deciding.</p>
-          ) : !memoryPreview ? (
-            <p className="text-fg-secondary">
-              {approvalExplanationLine(approval.explanation?.summary, approval.explanationStatus)}
-            </p>
-          ) : null}
-          {!memoryPreview && approval.explanation?.riskExplanation ? (
-            <p className="text-fg-secondary">{approval.explanation.riskExplanation}</p>
+          ) : approval.explanationStatus === "pending" && !explanationLoaded ? (
+            <p className="text-xs text-fg-muted">{approvalExplanationLine(undefined, approval.explanationStatus)}</p>
           ) : null}
           {approval.explanationError ? (
             <TechnicalDetails>
               <p>{approval.explanationError}</p>
             </TechnicalDetails>
           ) : null}
-          {approval.explanation?.saferAlternative ? (
-            <p className="text-fg-secondary">Safer option: {approval.explanation.saferAlternative}</p>
-          ) : null}
-          {memoryPreview ? (
-            <section aria-label="Action preview" className="border-t border-line-subtle pt-3">
+          {review ? (
+            <section aria-label="Action preview" className="space-y-2">
               <ApprovalReviewSummaryContent
                 approval={approval}
-                evidence={memoryPreview}
+                evidence={review}
                 workspaceId={workspaceId}
                 showExpiry={false}
+                actionShownNearby
+                modelInHelp={modelInHelp}
               />
-              {explanationFailed ? (
-                <p className="mt-2 text-xs text-fg-muted">
-                  Approval summary unavailable. The recorded action is shown above.
-                </p>
-              ) : null}
-              {approval.explanation?.summary ? (
-                <details className="mt-2">
-                  <summary className="cursor-pointer">Approval explanation</summary>
-                  <p className="mt-1 text-fg-secondary">{approval.explanation.summary}</p>
-                </details>
-              ) : null}
-            </section>
-          ) : evidence ? (
-            <section aria-label="Action preview" className="space-y-2 border-t border-line-subtle pt-3">
-              <h4 className="font-medium text-fg">Action preview</h4>
-              {evidence.targets.length ? (
-                <ul className="list-disc space-y-1 pl-5 text-fg-secondary">
-                  {evidence.targets.map((target) => (
-                    <li className="wrap-anywhere" key={target}>
-                      {target}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {evidence.commands.length ? (
-                <ul className="space-y-1">
-                  {evidence.commands.map((command) => (
-                    <li key={command}>
-                      <code className="block overflow-x-auto rounded-md bg-sunken p-2 font-mono text-xs text-fg">
-                        {command}
-                      </code>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {evidence.commandPreviews?.length ? (
+              {evidence?.commandPreviews?.length ? (
                 <ApprovalShellExplanations
                   commands={evidence.commandPreviews}
                   explanations={approval.shellExplanations}
                   approvalRisk={approval.riskLevel}
                 />
               ) : null}
-              {support.visible.length ? (
-                <ul className="list-disc space-y-1 pl-5 text-fg-secondary">
-                  {support.visible.map((line) => (
-                    <li className="wrap-anywhere" key={line}>
-                      {line}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {support.technical.length ? (
-                <TechnicalDetails label="Recorded request details">
-                  {support.technical.map((line) => (
-                    <p key={line} className="break-all font-mono text-xs">
-                      {line}
-                    </p>
-                  ))}
-                </TechnicalDetails>
-              ) : null}
-              {evidence.changes.map((change) => (
-                <details key={change.label} className="text-fg-secondary">
-                  <summary className="cursor-pointer">{change.label}</summary>
-                  <pre className="mt-1 overflow-x-auto rounded-md bg-sunken p-2 text-xs">{change.content}</pre>
-                </details>
-              ))}
             </section>
           ) : null}
-          {approval.rollbackNote ? <p className="text-fg-secondary">Recovery: {approval.rollbackNote}</p> : null}
+          {approval.explanation?.summary && !modelInHelp ? (
+            <details className="text-sm text-fg-secondary">
+              <summary className="w-fit cursor-pointer font-medium">Approval explanation</summary>
+              <p className="mt-1 wrap-anywhere">{approval.explanation.summary}</p>
+              {!review && approval.explanation.riskExplanation ? <p>{approval.explanation.riskExplanation}</p> : null}
+            </details>
+          ) : null}
+          {approval.explanation?.saferAlternative ? (
+            <p className="text-fg-secondary">Safer option: {approval.explanation.saferAlternative}</p>
+          ) : null}
+          {!review && approval.rollbackNote ? (
+            <p className="text-fg-secondary">Recovery: {approval.rollbackNote}</p>
+          ) : null}
           {specialist ? (
             <>
               <Button disabled={specialistQuery.isFetching} onClick={() => void specialistQuery.refetch()}>
@@ -330,10 +281,10 @@ export function InboxApprovalDetail({
             <InboxApprovalActions
               // This detail states the expiry above, so the decision summary leaves it out.
               expiryShownNearby
-              summaryShownNearby={Boolean(memoryPreview)}
+              summaryShownNearby={Boolean(review)}
+              actionShownNearby={Boolean(review)}
               stickyDecisions
-              // The decision bar holds the exact review these two need, and offers no approve without it: a change
-              // request's listed intent, and the goal, reads, input and code in a code request's payload.
+              // The decision bar independently requires the exact intent or code preview before permitting approval.
               withholdApprove={
                 masked ||
                 (codeRequest

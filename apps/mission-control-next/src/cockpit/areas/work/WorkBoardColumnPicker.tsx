@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import type { WorkBoardGroup } from "./work-board";
 
 export interface WorkBoardColumnChoice {
@@ -21,11 +22,23 @@ export function WorkBoardColumnPicker({
   current: WorkBoardGroup;
   onChange: (column: WorkBoardGroup) => void;
 }) {
+  const selected = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const button = selected.current;
+    const row = button?.parentElement;
+    if (!button || !row) return;
+    // Reveal the selected count inside its strip without moving focus or scrolling the page.
+    const cell = button.getBoundingClientRect();
+    const strip = row.getBoundingClientRect();
+    if (cell.left < strip.left) row.scrollLeft += cell.left - strip.left;
+    else if (cell.right > strip.right) row.scrollLeft += cell.right - strip.right;
+  }, [current]);
   return (
     <div role="group" aria-label="Board column" className="cockpit-area-tabs flex gap-1 border-b border-line-subtle">
       {columns.map((column) => (
         <button
           key={column.id}
+          ref={current === column.id ? selected : undefined}
           type="button"
           aria-pressed={current === column.id}
           onClick={() => onChange(column.id)}

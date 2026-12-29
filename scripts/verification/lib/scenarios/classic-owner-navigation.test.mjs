@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildClassicOwnerUrl, clickClassicOwnerNavigation, inboxOwnerHref } from "./classic-owner-navigation.mjs";
+import { buildClassicOwnerUrl, clickClassicOwnerNavigation, inboxOwnerHref, switchToClassicView } from "./classic-owner-navigation.mjs";
+
+for (const variant of ["desktop", "tablet", "mobile"]) {
+  test(`switches to Classic through the ${variant} layout controls`, async () => {
+    const clicks = [];
+    const page = {
+      getByRole: (role, { name, exact }) => ({ click: async () => clicks.push([role, name, exact]) }),
+    };
+    await switchToClassicView(page, variant);
+    assert.deepEqual(clicks, [
+      ["button", variant === "mobile" ? "More areas and settings" : "Appearance and layout", true],
+      [variant === "mobile" ? "button" : "menuitem", "Switch to the classic view", true],
+    ]);
+  });
+}
 
 for (const posture of ["desktop", "mobile", "collapsed"]) {
   test(`waits for lazy classic chrome before ${posture} navigation`, async () => {

@@ -40,7 +40,7 @@ vi.mock("../ui/Menu", () => ({
     </button>
   ),
   MenuContent: ({ children }: { children: ReactNode }) => <div role="menu">{children}</div>,
-  MenuItem: () => null,
+  MenuItem: ({ children }: { children: ReactNode }) => <div role="menuitem">{children}</div>,
 }));
 
 let root: Root;
@@ -48,6 +48,8 @@ let host: HTMLDivElement;
 
 beforeEach(() => {
   route.area = "chat";
+  route.pathname = "/chat";
+  route.navigate.mockClear();
   desktop.installedVersion = undefined;
   host = document.createElement("div");
   document.body.append(host);
@@ -70,22 +72,79 @@ it.each([false, true])("marks only the current area link as the current row (col
   const current = rows.filter((row) => row.getAttribute("aria-current") === "page");
   expect(current).toHaveLength(1);
   expect(current[0]!.hasAttribute("data-current-row")).toBe(true);
-  expect(current[0]!.className).toContain("aria-[current=page]:font-medium");
+  expect(current[0]!.className).toContain("aria-[current=page]:font-semibold");
   expect(rows.every((row) => row.hasAttribute("data-current-row"))).toBe(true);
 });
 
-it.each([false, true])("keeps the Settings gear in the sidebar's own scroller (collapsed: %s)", async (collapsed) => {
-  await renderSidebar(collapsed);
-  const rail = host.querySelector('[aria-label="Settings and theme"]')?.closest("aside");
-  expect(rail?.classList.contains("overflow-y-auto")).toBe(true);
-});
+it.each([false, true])(
+  "links Settings directly while keeping theme and layout actions (collapsed: %s)",
+  async (collapsed) => {
+    route.area = "settings";
+    route.pathname = "/settings/models";
+    await renderSidebar(collapsed);
+    const settings = host.querySelector<HTMLAnchorElement>('nav a[aria-label="Settings"]')!;
+    expect(settings.closest("aside")?.classList.contains("overflow-y-auto")).toBe(true);
+    expect(settings.getAttribute("aria-current")).toBe("page");
+    expect(settings.pathname).toBe("/settings/general");
+    expect(host.querySelector('[aria-label="Appearance and layout"]')).not.toBeNull();
+    const actions = [...host.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent);
+    expect(actions).toContain("Use dark theme");
+    expect(actions).toContain("Switch to the classic view");
+    expect(actions).not.toContain("Settings");
+    await act(async () => settings.click());
+    expect(route.navigate).toHaveBeenCalledWith("/settings/general");
+  },
+);
 
-it("marks the Settings gear as a current row while Settings is open", async () => {
-  route.area = "settings";
-  await renderSidebar(false);
-  const gear = host.querySelector<HTMLElement>('[aria-label="Settings and theme"]')!;
-  expect(gear.getAttribute("aria-current")).toBe("page");
-  expect(gear.hasAttribute("data-current-row")).toBe(true);
+it.each([false, true])(
+  "marks Projects on detail routes and keeps all destinations in order (collapsed: %s)",
+  async (collapsed) => {
+    route.pathname = "/chat/projects/demo";
+    await renderSidebar(collapsed);
+    const links = [...host.querySelectorAll<HTMLAnchorElement>("nav a")];
+    expect(links.map((link) => link.textContent)).toEqual([
+      "Chat",
+      "Inbox",
+      "Work",
+      "Projects",
+      "Library",
+      "Capabilities",
+      "System",
+      "Settings",
+    ]);
+    const current = links.filter((link) => link.getAttribute("aria-current") === "page");
+    expect(current).toHaveLength(1);
+    expect(current[0]!.pathname).toBe("/chat/projects");
+    expect(current[0]!.title).toBe("Projects");
+    expect(new URL(current[0]!.href).searchParams.get("shell")).toBe("cockpit");
+    await act(async () => current[0]!.click());
+    expect(route.navigate).toHaveBeenCalledWith("/chat/projects");
+  },
+);
+
+it("reserves Projects for the expanded conversation tree in Chat only", async () => {
+  const { Sidebar } = await import("./Sidebar");
+  const render = (collapsed: boolean) =>
+    act(async () =>
+      root.render(
+        <Sidebar
+          onOpenPalette={vi.fn()}
+          streamState="open"
+          collapsed={collapsed}
+          historySlot={vi.fn()}
+          newChatSlot={vi.fn()}
+        />,
+      ),
+    );
+  const projects = () => host.querySelectorAll('nav a[aria-label="Projects"]');
+  await render(false);
+  expect(projects()).toHaveLength(0);
+  await render(true);
+  expect(projects()).toHaveLength(1);
+  route.area = "work";
+  route.pathname = "/work";
+  await render(false);
+  expect(projects()).toHaveLength(1);
 });
 
 it.each([false, true])("shows the exact installed release near Settings (collapsed: %s)", async (collapsed) => {

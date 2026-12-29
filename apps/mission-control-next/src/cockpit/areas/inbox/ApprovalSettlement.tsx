@@ -10,7 +10,7 @@ import {
   approvalChangePlanId,
   approvalChangePlanQueryKey,
 } from "./ApprovalChangePlanOutcome";
-import { approvalDecisionMessage, approvalResolutionLine } from "./approval-settlement";
+import { approvalDecisionMessage, approvalResolutionLine, hasRecordedExecution } from "./approval-settlement";
 import { Button } from "../../ui/Button";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
@@ -197,7 +197,9 @@ export function ApprovalSettlement({
           <RecordedErrorDetails error={run.lastError} />
         </>
       ) : state ? (
-        <p>{noRunLine(settled, state.replay.effects.length)}</p>
+        state.replay.effects.length || !hasRecordedExecution(settled) ? (
+          <p>{noRunLine(settled, state.replay.effects.length)}</p>
+        ) : null
       ) : (
         <p>Original linked work outcome is not yet verified.</p>
       )}

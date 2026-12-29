@@ -70,6 +70,8 @@ interface ApprovalDecisionBarProps {
   checking?: boolean;
   /** The surrounding view already states the expiry (Inbox approval detail), so the review summary leaves it out. */
   expiryShownNearby?: boolean;
+  /** Chat and Inbox name the action in their own header. */
+  actionShownNearby?: boolean;
   /** A reviewer directly above the decision bar already presents the exact request. */
   summaryShownNearby?: boolean;
   /** An in-row decision: the buttons and their outcome only. The detail panel keeps the full review. */
@@ -173,6 +175,7 @@ function ApprovalDecisionReview({
   workspaceId,
   focusAction,
   expiryShownNearby = false,
+  actionShownNearby = false,
   summaryShownNearby = false,
   compact = false,
   stickyDecisions = false,
@@ -360,12 +363,15 @@ function ApprovalDecisionReview({
   }
 
   useDeferredApprovalDecision(deferredIntent, hasPreview, (decision, remember) => void decide(decision, remember));
+  const modelInHelp = actionShownNearby && !compact && approval.riskLevel === "safe";
+  const helpInOptions = modelInHelp && offerTemporaryGrant && approval.kind !== "shell.exec";
   const allowance = useChatAllowanceControls(
     offerTemporaryGrant,
     offerRepeatGrant,
     Boolean(attempt),
     (duration) => void decide("approve", duration),
     approval,
+    helpInOptions ? <ApprovalDecisionHelp approval={approval} expanded /> : null,
   );
   if (scopeChanged)
     return (
@@ -398,6 +404,7 @@ function ApprovalDecisionReview({
     );
   // Without the exact action preview nothing can be approved, but denying withholds the action, so Deny stays.
   const canApprove = (hasPreview || specializedReview) && !withholdApprove;
+  const paired = actionShownNearby && canApprove && (approval.riskLevel === "safe" || approval.riskLevel === "caution");
   const reviewInCard =
     inlineDangerReview && approval.riskLevel === "danger" && !specializedReview && !reviewedInPlace && canApprove;
 
@@ -409,6 +416,8 @@ function ApprovalDecisionReview({
       loading={specialist.loading}
       unavailable={specialist.unavailable}
       showSummary={!compact && !reviewInCard && !summaryShownNearby}
+      actionShownNearby={actionShownNearby}
+      modelInHelp={modelInHelp}
       hasPreview={hasPreview || specializedReview}
       offersAllowance={offerTemporaryGrant}
       showExpiry={!expiryShownNearby}
@@ -416,7 +425,6 @@ function ApprovalDecisionReview({
   );
   const status = (
     <>
-      {allowance}
       <ApprovalDecisionStatus
         message={attempt?.message ?? notice}
         uncertain={attempt?.phase === "uncertain"}
@@ -424,7 +432,7 @@ function ApprovalDecisionReview({
         rechecking={rechecking}
         checkAgain={checkAgain}
       />
-      {compact ? null : <ApprovalDecisionHelp />}
+      {compact || helpInOptions ? null : <ApprovalDecisionHelp approval={modelInHelp ? approval : undefined} />}
     </>
   );
 
@@ -432,12 +440,22 @@ function ApprovalDecisionReview({
     <ApprovalDecisionLayout
       inline={inline}
       sticky={stickyDecisions}
+      inCard={actionShownNearby}
       labelledBy={labelledBy}
       preview={preview}
       status={status}
     >
       {canApprove ? (
-        <div ref={approveRef} className={reviewInCard ? "contents" : "inline-flex"}>
+        <div
+          ref={approveRef}
+          className={
+            reviewInCard
+              ? "contents"
+              : paired
+                ? "inline-flex max-sm:min-w-0 max-sm:basis-2/5 max-sm:grow max-sm:[&>button]:w-full"
+                : "inline-flex"
+          }
+        >
           <RiskApprovalAction
             workspaceId={workspaceId}
             approval={{
@@ -467,9 +485,17 @@ function ApprovalDecisionReview({
           />
         </div>
       ) : null}
-      <Button ref={denyRef} type="button" size="sm" disabled={Boolean(attempt)} onClick={() => void decide("reject")}>
+      <Button
+        ref={denyRef}
+        type="button"
+        size="sm"
+        className={paired ? "max-sm:min-w-0 max-sm:basis-2/5 max-sm:grow" : undefined}
+        disabled={Boolean(attempt)}
+        onClick={() => void decide("reject")}
+      >
         Deny
       </Button>
+      {allowance}
     </ApprovalDecisionLayout>
   );
 }

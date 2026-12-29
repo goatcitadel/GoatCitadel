@@ -22,6 +22,7 @@ export function InspectorModal({
   children,
   close,
   phone,
+  currentWork,
   restore,
   returnFocus,
 }: {
@@ -29,6 +30,7 @@ export function InspectorModal({
   children: ReactNode;
   close: () => void;
   phone: boolean;
+  currentWork?: boolean;
   restore?: () => void;
   returnFocus: (event: Event) => void;
 }) {
@@ -37,7 +39,15 @@ export function InspectorModal({
   };
   if (phone) {
     return (
-      <Sheet open onOpenChange={onOpenChange} title={title} closeLabel="Close inspector" onCloseAutoFocus={returnFocus}>
+      <Sheet
+        open
+        onOpenChange={onOpenChange}
+        title={title}
+        backNavigation={currentWork}
+        closeLabel={currentWork ? "Back to chat" : "Close inspector"}
+        contentClassName={currentWork ? "cockpit-work-screen h-dvh max-h-dvh! rounded-t-none" : undefined}
+        onCloseAutoFocus={returnFocus}
+      >
         {children}
       </Sheet>
     );

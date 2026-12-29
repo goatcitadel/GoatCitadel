@@ -4,11 +4,13 @@ import type { CodeInspectorSection, CodeInspectorSectionId } from "./code-workbe
 
 export function CodeSessionInspector({
   expandedSections,
+  labelledByParent = false,
   onClose,
   onToggleSection,
   sections,
   variant,
 }: {
+  labelledByParent?: boolean;
   expandedSections: Set<CodeInspectorSectionId>;
   onClose?: () => void;
   onToggleSection: (sectionId: CodeInspectorSectionId, open: boolean) => void;
@@ -19,17 +21,19 @@ export function CodeSessionInspector({
 
   return (
     <section className="mc-next-code-session-inspector" data-variant={variant} aria-label="Code session inspector">
-      <header className="mc-next-code-session-inspector-head">
-        <div>
-          <p className="mc-next-panel-kicker">Session inspector</p>
-          <h5>Code context</h5>
-        </div>
-        {onClose ? (
-          <button type="button" className="mc-next-panel-button icon" aria-label="Close inspector" onClick={onClose}>
-            <X size={14} />
-          </button>
-        ) : null}
-      </header>
+      {!labelledByParent || onClose ? (
+        <header className="mc-next-code-session-inspector-head">
+          <div>
+            <p className="mc-next-panel-kicker">Session inspector</p>
+            <h5>Code context</h5>
+          </div>
+          {onClose ? (
+            <button type="button" className="mc-next-panel-button icon" aria-label="Close inspector" onClick={onClose}>
+              <X size={14} />
+            </button>
+          ) : null}
+        </header>
+      ) : null}
       <div className="mc-next-code-session-inspector-stack">
         {sections.map((section) => {
           const expanded = expandedSections.has(section.id);

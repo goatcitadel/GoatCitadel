@@ -1,25 +1,28 @@
 import type { ComposerProps } from "./ChatTextComposer.types";
 export type { ComposerProps } from "./ChatTextComposer.types";
 import { getWorkflowSkillCaptureDisplay } from "@goatcitadel/mission-control-shared/components/chat/workflow-skill-capture-display";
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { ArrowUp, Plus } from "lucide-react";
 import { Button } from "../../ui/Button";
+import { IconButton } from "../../ui/IconButton";
 import { warmControlWave } from "../../ui/use-control-wave";
 import {
   ChatComposerEditNotice,
   ChatComposerPhoneActions,
   ChatComposerTools,
+  ChatComposerVoiceAction,
   composerControlsProps,
   useComposerSources,
 } from "./ChatComposerTools";
-import { ChatModelOptionsButton, type ModelOptionsRequest } from "./ChatModelOptionsButton";
-import { ChatComposerModePills, ChatComposerPlusMenu } from "./ChatComposerPlusMenu";
+import type { ModelOptionsRequest } from "./ChatModelOptionsButton";
+import { ChatComposerMenus } from "./ChatComposerPlusMenu";
 import { ComposerSuggestionsHint, composerDescribedBy } from "./ChatComposerSuggestionsHint";
 import { ChatComposerPalette } from "./ChatComposerPalette";
 import { useComposerSuggestions } from "./use-composer-suggestions";
 import { channelReplyBlock, channelReplyPlaceholder } from "./channel-composer";
 import { composerSubmitLabel } from "./composer-submit-label";
 import { ChatRunVariables } from "./ChatRunVariables";
-import { committedCommandDraft, composerSendBlock, type ComposerSendBlock } from "./composer-send-block";
+import { committedCommandDraft, composerSendBlock, GATEWAY_UNAVAILABLE_BLOCK } from "./composer-send-block";
 import { isImeEnter } from "./ime";
 import type { StartupDraftContext } from "./startup-draft-bridge";
 import { NativeChromeShareDraftGate, NativeStartupDraftGate } from "./NativeStartupDraftGate";
@@ -47,15 +50,11 @@ export function cockpitSendBlockReason(props: ComposerProps): string | null {
   return composerSendBlock(props)?.message ?? null;
 }
 
-const GATEWAY_UNAVAILABLE_BLOCK: ComposerSendBlock = {
-  kind: "blocked",
-  message: "GoatCitadel is unavailable. Your draft is preserved; send resumes when the connection returns.",
-};
-
 export function ChatTextComposer({
   props,
   onOpenSchedules,
   gatewayUnavailable = false,
+  approvalClosed = false,
   reasoningEfforts,
   startupDraftContext,
   chooseModelRef,
@@ -63,19 +62,33 @@ export function ChatTextComposer({
   props: ComposerProps;
   onOpenSchedules?: () => void;
   gatewayUnavailable?: boolean;
+  approvalClosed?: boolean;
   reasoningEfforts?: ChatCompletionReasoningEffort[];
   startupDraftContext?: StartupDraftContext;
   /** Lets the conversation open the model choice: the model button's popover, or the phone's options sheet. */
   chooseModelRef?: ModelOptionsRequest;
 }) {
   const capture = getWorkflowSkillCaptureDisplay(props.draft);
-  useAutoGrowTextarea(props.composerRef, props.draft, { minLines: 2, maxLines: 8 });
   const sourcesPanelId = useId();
-  // Phones fold the mode, model, attach, sources and voice controls into one sheet; touch keyboards have no Shift.
-  const phone = useMediaQuery(RESPONSIVE_QUERIES.phone);
+  // A phone in landscape needs the same compact controls even after it crosses the width breakpoint.
+  const narrow = useMediaQuery(RESPONSIVE_QUERIES.phone);
+  const short = useMediaQuery("(height <= 480px)");
+  const phone = narrow || short;
+  useAutoGrowTextarea(props.composerRef, props.draft, { minLines: 1, maxLines: short ? 2 : 8 });
+  // In landscape the browser can scroll the caret before the pasted draft grows. Keep the last two lines in view
+  // without moving the viewport during a selection or an edit further up the draft.
+  useLayoutEffect(() => {
+    const draft = props.composerRef.current;
+    if (short && draft && draft === document.activeElement && draft.selectionStart === draft.value.length) {
+      draft.scrollTop = draft.scrollHeight;
+    }
+  }, [short, props.composerRef, props.draft]);
   const coarse = useCoarsePointer();
   const { sendButton, requestSendWave } = useChatSendWave(phone, props);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  useEffect(() => {
+    if (!phone) setOptionsOpen(false);
+  }, [phone]);
   const modelOptionsRequest: ModelOptionsRequest = useRef(null);
   useEffect(() => {
     if (!chooseModelRef) return;
@@ -138,7 +151,7 @@ export function ChatTextComposer({
     ? GATEWAY_UNAVAILABLE_BLOCK
     : localReady
       ? null
-      : composerSendBlock({ ...props, commandSuggestions, canSend: sendAllowed });
+      : composerSendBlock({ ...props, commandSuggestions, canSend: sendAllowed, approvalClosed });
   const routeChecking = block?.kind === "route-checking";
   // The controller performs a fresh, authoritative preflight before dispatch. Let an explicit
   // send start that path while the display preflight is still debouncing this draft.
@@ -151,6 +164,7 @@ export function ChatTextComposer({
   const showRouteHint = useSettledSendReason(routeChecking, ROUTE_CHECK_HINT_DELAY_MS);
   const visibleReason = block && (!routeChecking || showRouteHint) ? block : null;
   const submitLabel = composerSubmitLabel(props, { ready: localReady, command });
+  const iconSend = submitLabel === "Send";
   // On wider layouts a plain "why not" sits beside Send, where the eye already is; the long form keeps its own line.
   const reasonBesideSend = !phone && visibleReason !== null && visibleReason.kind !== "historical";
   const reasonNode = (
@@ -205,7 +219,7 @@ export function ChatTextComposer({
       onDragOver={props.onDragOver}
       onDragLeave={props.onDragLeave}
       onDrop={props.onDrop}
-      className={`border-t bg-raised p-3 max-sm:px-2 max-sm:py-2 ${props.isDragActive ? "border-accent" : "border-line-subtle"}`}
+      className={`border-t bg-raised ${phone ? "p-2" : "px-3 pb-3 pt-2"} ${props.isDragActive ? "border-accent" : "border-transparent"}`}
     >
       <NativeStartupDraftGate
         destination={startupDraftContext}
@@ -227,7 +241,7 @@ export function ChatTextComposer({
           }
           composer={props}
         />
-        {props.editingTurnId ? <ChatComposerEditNotice onCancel={props.onCancelEdit} /> : null}
+        {props.editingTurnId ? <ChatComposerEditNotice props={props} /> : null}
         <ChatLegacyInputNotice
           workspaceId={props.projectSwitchContext?.workspaceId}
           sessionId={props.selectedSessionId}
@@ -277,17 +291,24 @@ export function ChatTextComposer({
         </label>
         <ComposerSuggestionsHint open={ownsSuggestions} />
         <div
-          className={
-            phone
-              ? "mt-2 flex items-end gap-1"
-              : "cockpit-chat-composer mt-2 rounded-md border border-line-control bg-canvas focus-within:border-accent"
-          }
+          className={`cockpit-chat-composer rounded-md border border-line-control bg-canvas focus-within:border-accent ${phone ? "flex items-end *:my-1" : ""}`}
         >
+          {phone && !channelConversation ? (
+            <IconButton
+              label="Attach files"
+              icon={<Plus aria-hidden="true" className="size-5" />}
+              className="size-11 shrink-0"
+              disabled={
+                controlsProps.historicalReadOnly || controlsProps.sending || Boolean(props.sessionControlBanner)
+              }
+              onClick={props.onAttachFiles}
+            />
+          ) : null}
           <textarea
             id="cockpit-chat-draft"
             data-session={props.selectedSessionId}
             ref={props.composerRef}
-            rows={2}
+            rows={1}
             aria-autocomplete="list"
             aria-controls={ownsSuggestions ? "cockpit-composer-suggestions" : undefined}
             aria-activedescendant={
@@ -310,13 +331,10 @@ export function ChatTextComposer({
             onCompositionEnd={() => setComposing(false)}
             onPaste={props.onComposerPaste}
             placeholder={`${channelReplyPlaceholder(props.channelReply, props.channelCheck)}${
-              goalRunning
-                ? " (your message goes first, then the goal carries on)"
-                : coarse || channelConversation
-                  ? ""
-                  : " Shift+Enter for a new line."
+              goalRunning ? " (your message goes first, then the goal carries on)" : ""
             }`}
-            className={`cockpit-chat-draft block min-h-16 resize-none field-sizing-content px-3 py-2 text-md text-fg outline-none placeholder:text-fg-muted disabled:opacity-60 ${phone ? "min-w-0 flex-1 rounded-md border border-line-control bg-canvas focus:border-accent" : "w-full rounded-t-md bg-transparent"}`}
+            title={coarse || channelConversation ? undefined : "Enter to send. Shift+Enter for a new line."}
+            className={`cockpit-chat-draft block min-h-11 resize-none field-sizing-content bg-transparent text-md text-fg outline-none placeholder:text-fg-muted disabled:opacity-60 ${short && props.draft.includes("\n") ? "py-0" : "py-2.5"} ${phone ? "min-w-0 flex-1 first:pl-2" : "w-full rounded-t-md px-3"}`}
           />
           {phone ? (
             <ChatComposerPhoneActions
@@ -331,33 +349,28 @@ export function ChatTextComposer({
             <div
               role="group"
               aria-label="Composer controls"
-              className="flex flex-wrap items-center gap-2 px-2 pb-2 text-xs text-fg-muted"
+              className="flex flex-wrap items-center gap-1 px-2 pb-2 text-sm text-fg-secondary"
             >
-              <ChatComposerPlusMenu props={controlsProps} channelConversation={channelConversation} sources={sources} />
-              {channelConversation ? null : <ChatComposerModePills props={controlsProps} sources={sources} />}
+              <ChatComposerMenus
+                props={controlsProps}
+                {...{ channelConversation, sources, reasoningEfforts, modelOptionsRequest }}
+              />
               <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
                 {reasonBesideSend ? reasonNode : null}
-                {channelConversation ? null : (
-                  <ChatModelOptionsButton
-                    props={controlsProps}
-                    reasoningEfforts={reasoningEfforts}
-                    scopeKey={props.selectedSessionId ?? ""}
-                    requestRef={modelOptionsRequest}
-                  />
-                )}
+                {channelConversation ? null : <ChatComposerVoiceAction props={controlsProps} />}
                 <Button
                   ref={sendButton}
                   type="submit"
                   variant="primary"
                   size="sm"
-                  className={props.hasActiveStream ? undefined : "max-w-64"}
+                  className={iconSend ? "size-9 shrink-0 px-0" : "max-w-64"}
+                  title={submitLabel}
                   disabled={!canSubmit}
                   onPointerEnter={warmControlWave}
                   onFocus={warmControlWave}
                 >
-                  <span className={props.hasActiveStream ? undefined : "truncate whitespace-nowrap"}>
-                    {submitLabel}
-                  </span>
+                  {iconSend ? <ArrowUp aria-hidden="true" className="size-5" /> : null}
+                  <span className={iconSend ? "sr-only" : "truncate whitespace-nowrap"}>{submitLabel}</span>
                 </Button>
                 {props.hasActiveStream ? (
                   <Button
@@ -384,8 +397,7 @@ export function ChatTextComposer({
             onClear={() => props.onDraftChange("")}
           />
         ) : null}
-        {/* A phone keeps no empty reserved line under the draft; wider layouts keep it so the row never jumps. */}
-        <div className={phone ? "mt-1 empty:hidden" : "mt-2 min-h-5"}>
+        <div className="mt-1 empty:hidden">
           {localReady ? (
             <p role="status" className="text-xs text-fg-secondary">
               {command === "/schedule"

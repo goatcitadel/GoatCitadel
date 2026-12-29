@@ -1,5 +1,6 @@
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { ChevronDown, Layers } from "lucide-react";
 import { useCitadelName } from "../data/use-citadel-name";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
@@ -125,10 +126,17 @@ export function ScopeSwitcher({
             if (isTransitionPending() || document.querySelector('[role="dialog"][data-state="open"]')) return;
             setOpen(true);
           }}
-          className="flex min-h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium text-fg hover:bg-sunken"
+          className={`flex min-h-9 w-full min-w-0 shrink-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium text-fg hover:bg-raised disabled:opacity-60 ${compact ? "justify-center" : "border border-line-control"}`}
         >
-          <CitadelMark className="size-5 shrink-0" />
-          {!compact ? <span className="min-w-0 truncate">{scopeName}</span> : null}
+          {compact ? (
+            <CitadelMark className="size-5 shrink-0" />
+          ) : (
+            <>
+              <Layers aria-hidden="true" className="size-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{scopeName}</span>
+              <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+            </>
+          )}
         </button>
       ) : null}
       {busy ? (

@@ -1,4 +1,5 @@
 import { isInstallWideApproval, type ApprovalRequest } from "@goatcitadel/contracts";
+import { Layers, LockKeyhole, Search } from "lucide-react";
 import type { ApprovalEvidenceModel } from "@goatcitadel/mission-control-shared/content/approval-helpers";
 // Tool names and approval kinds are open strings; the chat presenter names the known ones.
 import { presentApprovalAction } from "../chat/chat-vocabulary";
@@ -21,6 +22,8 @@ export function ApprovalReviewSummaryContent({
   workspaceId,
   offersAllowance = false,
   showExpiry = true,
+  actionShownNearby = false,
+  modelInHelp = false,
   showChanges = false,
 }: {
   approval: ApprovalRequest;
@@ -28,6 +31,10 @@ export function ApprovalReviewSummaryContent({
   workspaceId: string;
   offersAllowance?: boolean;
   showExpiry?: boolean;
+  /** Chat and Inbox already name the pending action above its exact evidence. */
+  actionShownNearby?: boolean;
+  /** Advisory model text is already in the optional controls. */
+  modelInHelp?: boolean;
   /** Unfolds every recorded change, where approving is one click below this summary. */
   showChanges?: boolean;
 }) {
@@ -37,8 +44,8 @@ export function ApprovalReviewSummaryContent({
   const installWide = isInstallWideApproval(approval);
   const scopeWorkspaceId = approval.linkage?.workspaceId ?? workspaceId;
   const sessionId = approval.linkage?.sessionId;
-  const workspaceLabel =
-    workspaceName(scopeWorkspaceId) ?? (scopeWorkspaceId === workspaceId ? "This workspace" : "Another workspace");
+  const knownWorkspace = workspaceName(scopeWorkspaceId);
+  const workspaceLabel = knownWorkspace ?? (scopeWorkspaceId === workspaceId ? "This workspace" : "Another workspace");
   const support = splitApprovalSupport(evidence?.supporting ?? []);
   const scope =
     evidence?.scopeSummary ??
@@ -47,15 +54,32 @@ export function ApprovalReviewSummaryContent({
       : `${workspaceLabel}${sessionId ? " · one linked conversation" : ""}.`);
   // An install-wide approval names no workspace, so with nothing else recorded there are no identifiers to show.
   const hasScopeIdentifiers = !installWide || Boolean(sessionId) || Boolean(approval.expiresAt);
-  const { owner: ownerExplanation, model: modelExplanation } = splitApprovalExplanation(approval);
+  const { owner: ownerExplanation, model } = splitApprovalExplanation(approval);
+  const modelExplanation = modelInHelp ? undefined : model;
   const memoryWrite = reviewsMemoryWrite(approval);
+  const standard =
+    actionShownNearby && !memoryWrite && (approval.riskLevel === "safe" || approval.riskLevel === "caution");
+  const query = standard ? evidence?.changes.find((change) => change.label === "Knowledge query") : undefined;
+  const readOnly =
+    query &&
+    ["docs.search", "memory.search", "obsidian.search"].includes(approval.kind) &&
+    (!approval.linkage?.toolName || approval.linkage.toolName === approval.kind) &&
+    (!approval.preview?.toolName || approval.preview.toolName === approval.kind);
+  // When the exact target already names the workspace, show it as the scope instead of repeating the name.
+  const scopeTarget =
+    readOnly && knownWorkspace && !installWide && !evidence?.scopeSummary
+      ? evidence?.targetEntries?.find(
+          (target) =>
+            target.label === "Target" && target.value.toLowerCase().endsWith(` ${knownWorkspace.toLowerCase()}`),
+        )
+      : undefined;
   const memoryContent = memoryWrite ? evidence?.changes.find((change) => change.label === "Memory content") : undefined;
   const preference =
     typeof approval.preview?.title === "string" && /^Operator preference:/iu.test(approval.preview.title);
   const memoryTitle = memoryWrite ? support.visible.find((detail) => detail.startsWith("Title: ")) : undefined;
   const recordedDetails = support.visible
     .filter((detail) => detail !== memoryTitle)
-    .map((detail) => <p key={detail}>{detail}</p>);
+    .map((detail) => <p key={detail}>{readOnly ? detail.replace(/^(?:Options Summary|Summary): /, "") : detail}</p>);
   return (
     <section
       aria-label="Approval scope and consequences"
@@ -63,7 +87,7 @@ export function ApprovalReviewSummaryContent({
     >
       {memoryWrite ? (
         <h4 className="font-medium text-fg">{preference ? "Save this preference to memory?" : "Save to memory?"}</h4>
-      ) : (
+      ) : actionShownNearby ? null : (
         <p>
           <strong>Action:</strong> {presentApprovalAction(approval.linkage?.toolName, approval.kind)}
         </p>
@@ -101,14 +125,37 @@ export function ApprovalReviewSummaryContent({
           </p>
         </>
       ) : null}
-      <p>
-        <strong>Scope:</strong>{" "}
-        {memoryWrite
-          ? "Approval permits this write once."
-          : offersAllowance
-            ? `${scope} Approve once authorizes only this request.`
-            : `${scope} This decision authorizes this request once.`}
-      </p>
+      {query ? (
+        <p className="flex min-w-0 items-start gap-2 text-base text-fg">
+          <Search className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span className="sr-only">Search query</span>
+          <span className="max-h-72 min-w-0 overflow-auto whitespace-pre-wrap wrap-anywhere">“{query.content}”</span>
+        </p>
+      ) : null}
+      {standard ? (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm sm:gap-x-3">
+          <span className="inline-flex min-w-0 items-center gap-1.5 sm:gap-2">
+            <Layers className="size-4 shrink-0" aria-hidden />
+            <span className="sr-only">Scope</span>
+            {scopeTarget?.value ?? (readOnly && !installWide && !evidence?.scopeSummary ? workspaceLabel : scope)}
+          </span>
+          {readOnly ? (
+            <span className="inline-flex items-center gap-1.5 sm:gap-2 sm:border-l sm:border-line-strong sm:pl-3">
+              <LockKeyhole className="size-4" aria-hidden />
+              Read only
+            </span>
+          ) : null}
+        </p>
+      ) : (
+        <p>
+          <strong>Scope:</strong>{" "}
+          {memoryWrite
+            ? "Approval permits this write once."
+            : offersAllowance
+              ? `${scope} Approve once authorizes only this request.`
+              : `${scope} This decision authorizes this request once.`}
+        </p>
+      )}
       {showExpiry ? (
         <p>
           <strong>Expiry:</strong>{" "}
@@ -118,11 +165,13 @@ export function ApprovalReviewSummaryContent({
       ) : null}
       {/* Generic targets arrive already labelled ("Path", "Target"); purpose-specific ones are bare values. */}
       {!memoryWrite &&
-        (evidence?.targetEntries ?? evidence?.targets.map((value) => ({ label: "Target", value })))?.map((target) => (
-          <p key={target.label + target.value}>
-            <strong>{target.label}:</strong> {target.value}
-          </p>
-        ))}
+        (evidence?.targetEntries ?? evidence?.targets.map((value) => ({ label: "Target", value })))
+          ?.filter((target) => target !== scopeTarget)
+          .map((target) => (
+            <p key={target.label + target.value}>
+              <strong>{target.label}:</strong> {target.value}
+            </p>
+          ))}
       {approval.preview?.outsideRootRead === true ? (
         <p>
           <strong>Outside the workspace:</strong> this reads a file outside the workspace and project folders. Approve
@@ -148,7 +197,7 @@ export function ApprovalReviewSummaryContent({
         </TechnicalDetails>
       ) : null}
       {evidence?.changes
-        .filter((change) => change !== memoryContent)
+        .filter((change) => change !== memoryContent && change !== query)
         .map((change) => (
           <details
             key={change.label + change.content}
@@ -170,21 +219,30 @@ export function ApprovalReviewSummaryContent({
           </pre>
         </TechnicalDetails>
       ))}
-      <p>
-        <strong>{memoryWrite ? "What happens next:" : "Consequence:"}</strong>{" "}
-        {evidence?.consequence ??
-          ownerExplanation?.riskExplanation ??
-          (memoryWrite
-            ? "After your decision, check the recorded outcome to see whether the write ran."
-            : "After approval, the exact reviewed action may run; denying withholds it. The decision alone does not show the work resumed or completed.")}
-      </p>
+      {readOnly && !evidence?.consequence && !ownerExplanation?.riskExplanation ? null : (
+        <p>
+          <strong>{memoryWrite ? "What happens next:" : "Consequence:"}</strong>{" "}
+          {evidence?.consequence ??
+            ownerExplanation?.riskExplanation ??
+            (standard
+              ? "Approval lets this action run once. Deny withholds permission."
+              : memoryWrite
+                ? "After your decision, check the recorded outcome to see whether the write ran."
+                : "After approval, the exact reviewed action may run; denying withholds it. The decision alone does not show the work resumed or completed.")}
+        </p>
+      )}
       {memoryWrite && recordedDetails.length ? (
         <details>
           <summary className="cursor-pointer">More request details</summary>
           <div className="mt-1 space-y-1">{recordedDetails}</div>
         </details>
       ) : null}
-      {modelExplanation?.riskExplanation ? (
+      {modelExplanation?.riskExplanation && standard ? (
+        <details>
+          <summary className="w-fit cursor-pointer text-xs text-fg-muted">Model explanation (advisory)</summary>
+          <p className="mt-1">{modelExplanation.riskExplanation}</p>
+        </details>
+      ) : modelExplanation?.riskExplanation ? (
         <p>
           <strong>Model explanation:</strong> {modelExplanation.riskExplanation}{" "}
           <span className="text-fg-muted">Written by a model after the request; advisory only.</span>

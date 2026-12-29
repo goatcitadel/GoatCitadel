@@ -39,7 +39,7 @@ vi.mock(import("../../data/use-workspace-name"), async (importOriginal) => ({
   useActiveWorkspaceLabel: () => "Test workspace",
 }));
 // Width and pointer are off by default (a desktop with a keyboard); the phone and touch tests switch them on.
-const media = vi.hoisted(() => ({ phone: false, coarse: false }));
+const media = vi.hoisted(() => ({ phone: false, short: false, coarse: false }));
 const phoneOptions = vi.hoisted(() => ({ load: vi.fn<() => Promise<void> | undefined>() }));
 const controlWave = vi.hoisted(() => ({ play: vi.fn(), stop: vi.fn() }));
 vi.mock("../../ui/use-control-wave", () => ({
@@ -52,7 +52,9 @@ vi.mock(import("./ChatComposerPhoneOptions"), async (importOriginal) => {
 });
 vi.mock("@goatcitadel/mission-control-shared/hooks/useMediaQuery", () => ({
   useMediaQuery: (query: string) =>
-    (media.phone && query === "(width < 640px)") || (media.coarse && query === "(pointer: coarse)"),
+    (media.phone && query === "(width < 640px)") ||
+    (media.short && query === "(height <= 480px)") ||
+    (media.coarse && query === "(pointer: coarse)"),
 }));
 vi.mock("../../ui/Sheet", () => ({
   Sheet: ({
@@ -79,6 +81,7 @@ let container: HTMLDivElement;
 
 beforeEach(() => {
   media.phone = false;
+  media.short = false;
   media.coarse = false;
   controlWave.play.mockClear();
   container = document.createElement("div");
@@ -409,6 +412,8 @@ describe("cockpit text composer", () => {
     });
     await act(async () => root.render(<ChatTextComposer props={props} />));
     const textarea = container.querySelector("textarea") as HTMLTextAreaElement;
+    expect(textarea.getAttribute("aria-describedby")).toBe("cockpit-chat-send-reason");
+    expect(container.querySelector("#cockpit-chat-send-reason")?.hasAttribute("role")).toBe(false);
     await act(async () => textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(props.onSend).not.toHaveBeenCalled();
   });
@@ -482,6 +487,21 @@ describe("cockpit text composer", () => {
     await act(async () => root.render(<ChatTextComposer props={props} />));
     expect(sendButton().disabled).toBe(true);
     expect(props.onSend).not.toHaveBeenCalled();
+  });
+
+  it("keeps the full attachment name and restores draft focus after removal", async () => {
+    const fileName = "meeting-notes-".repeat(20) + ".txt";
+    const props = composerProps({
+      pendingAttachments: [{ attachmentId: "a", fileName, mimeType: "text/plain", sizeBytes: 1 }],
+    });
+    await act(async () => root.render(<ChatTextComposer props={props} />));
+    const files = container.querySelector('[aria-label="Attached files"]')!;
+    expect(files.querySelector("bdi")?.title).toBe(fileName);
+    const remove = files.querySelector("button")!;
+    remove.focus();
+    await act(async () => remove.click());
+    expect(props.onRemoveAttachment).toHaveBeenCalledWith("a");
+    expect(document.activeElement).toBe(props.composerRef.current);
   });
 
   it("uses the controller for attached-file send and model selection", async () => {
@@ -1134,18 +1154,17 @@ it.each(["desktop", "phone"])("keeps a warm Sources disclosure on %s", async (de
   await act(async () => chip.click());
   expect(readPanel()).toBe(panel);
   expect(panel.closest("[hidden]")).toBeNull();
-  // The draft starts at two lines and still grows.
-  expect(container.querySelector("textarea")?.getAttribute("rows")).toBe("2");
+  expect(container.querySelector("textarea")?.getAttribute("rows")).toBe("1");
 });
 
-describe("composer + panel and mode pills", () => {
-  it("keeps attach, commands and modes behind the + and runs each from the panel", async () => {
+describe("composer + panel and message options", () => {
+  it("opens attachments and commands from + and keeps message settings separate", async () => {
     const onOpen = vi.fn();
     const props = composerProps({
       composerPalette: { enabled: true, onOpen } as unknown as ComposerProps["composerPalette"],
     });
     await act(async () => root.render(<ChatTextComposer props={props} />));
-    // Only the +, the model chip and Send sit on the row.
+    expect(buttonIn(container, "Message options")).toBeDefined();
     expect(container.querySelector('button[aria-label="Attach files"]')).toBeNull();
     expect(buttonIn(container, "Plan first")).toBeUndefined();
     expect(container.querySelector('button[aria-label*="Model and reasoning options"]')).not.toBeNull();
@@ -1154,38 +1173,53 @@ describe("composer + panel and mode pills", () => {
     expect(props.onAttachFiles).toHaveBeenCalledOnce();
     expect(document.querySelector('[role="dialog"][aria-label="Add and options"]')).toBeNull();
     panel = await openPlusPanel();
-    await act(async () => buttonIn(panel, "Plan first")!.click());
-    expect(props.onTogglePlanningMode).toHaveBeenCalledOnce();
-    // A mode toggle keeps the panel open; an action that leaves it closes it.
-    expect(document.querySelector('[role="dialog"][aria-label="Add and options"]')).not.toBeNull();
+    expect(buttonIn(panel, "Plan first")).toBeUndefined();
     await act(async () => buttonIn(panel, "Commands and context")!.click());
     expect(onOpen).toHaveBeenCalledOnce();
   });
 
-  it("shows each mode that is not at its default as a pill that turns it back off", async () => {
+  it("summarizes active modes and changes them without closing the panel", async () => {
     const props = composerProps({ planningMode: "advisory", currentWebMode: "deep", currentReviewDepth: "standard" });
     await act(async () => root.render(<ChatTextComposer props={props} />));
-    const pills = container.querySelector('[aria-label="Composer controls"]')!;
-    expect(pills.textContent).toContain("Plan first");
-    expect(pills.textContent).toContain("Web: Deep");
-    expect(pills.textContent).toContain("Review answer");
-    await act(async () => pills.querySelector<HTMLButtonElement>('button[aria-label="Turn off Plan first"]')!.click());
+    const trigger = buttonIn(container, "Message options")!;
+    expect(trigger.getAttribute("aria-description")).toBe("Plan first, Web: Deep, Review answer");
+    expect(trigger.textContent).toBe("3");
+    await act(async () => trigger.click());
+    const panel = await vi.waitFor(() => {
+      const modes = document.querySelector<HTMLElement>('[aria-label="Modes"]');
+      expect(modes).toBeTruthy();
+      return modes!;
+    });
+    await act(async () => buttonIn(panel, "Plan first")!.click());
     expect(props.onTogglePlanningMode).toHaveBeenCalledOnce();
-    await act(async () =>
-      pills.querySelector<HTMLButtonElement>('button[aria-label="Set web search back to Auto"]')!.click(),
-    );
+    const web = panel.querySelector<HTMLSelectElement>('select[aria-label="Web search"]')!;
+    await act(async () => {
+      web.value = "auto";
+      web.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     expect(props.onSetWebMode).toHaveBeenCalledWith("auto");
-    await act(async () =>
-      pills.querySelector<HTMLButtonElement>('button[aria-label="Turn off Review answer"]')!.click(),
-    );
+    await act(async () => buttonIn(panel, "Review answer")!.click());
     expect(props.onToggleReviewMode).toHaveBeenCalledOnce();
+    expect(panel.isConnected).toBe(true);
   });
 
-  it("shows no pills at the defaults", async () => {
+  it("shows no count at the defaults", async () => {
     const props = composerProps({ planningMode: "off", currentWebMode: "auto", currentReviewDepth: "off" });
     await act(async () => root.render(<ChatTextComposer props={props} />));
-    expect(container.querySelector('button[aria-label^="Turn off"]')).toBeNull();
-    expect(container.querySelector('button[aria-label="Set web search back to Auto"]')).toBeNull();
+    expect(buttonIn(container, "Message options")?.textContent).toBe("");
+  });
+
+  it("only offers a microphone shortcut for a working voice input and lets an active talk stop", async () => {
+    const props = composerProps({ onToggleVoiceTalk: vi.fn() });
+    await act(async () => root.render(<ChatTextComposer props={props} />));
+    expect(buttonIn(container, "Push-to-talk")).toBeUndefined();
+    await act(async () => root.render(<ChatTextComposer props={{ ...props, voiceInputAvailable: true }} />));
+    await act(async () => buttonIn(container, "Push-to-talk")!.click());
+    await act(async () =>
+      root.render(<ChatTextComposer props={{ ...props, voiceTalkActive: true, voiceBusy: true }} />),
+    );
+    await act(async () => buttonIn(container, "Stop talking")!.click());
+    expect(props.onToggleVoiceTalk).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -1206,7 +1240,8 @@ describe("touch and phone composer", () => {
   it("keeps Enter as send and the Shift+Enter hint for a keyboard and fine pointer", async () => {
     const props = composerProps();
     await act(async () => root.render(<ChatTextComposer props={props} />));
-    expect(container.querySelector("textarea")?.getAttribute("placeholder")).toContain("Shift+Enter for a new line");
+    expect(container.querySelector("textarea")?.placeholder).toBe("Message GoatCitadel");
+    expect(container.querySelector("textarea")?.title).toContain("Shift+Enter for a new line");
     const event = enter();
     await act(async () => container.querySelector("textarea")!.dispatchEvent(event));
     expect(event.defaultPrevented).toBe(true);
@@ -1247,8 +1282,9 @@ describe("touch and phone composer", () => {
     expect(props.onSend).not.toHaveBeenCalled();
   });
 
-  it("folds the controls into one Options sheet on a phone and keeps a named icon Send beside the draft", async () => {
-    media.phone = true;
+  it.each(["phone", "landscape"])("keeps Attach, Options and named Send beside the draft on %s", async (device) => {
+    media.phone = device === "phone";
+    media.short = device === "landscape";
     media.coarse = true;
     const props = composerProps();
     await act(async () => root.render(<ChatTextComposer props={props} />));
@@ -1256,6 +1292,9 @@ describe("touch and phone composer", () => {
     expect(textarea.className).toContain("text-md");
     const row = container.querySelector<HTMLElement>('[aria-label="Composer controls"]')!;
     expect(row.parentElement).toBe(textarea.parentElement);
+    expect(textarea.getAttribute("rows")).toBe("1");
+    await act(async () => buttonIn(textarea.parentElement!, "Attach files")!.click());
+    expect(props.onAttachFiles).toHaveBeenCalledOnce();
     const options = row.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!;
     expect(options.getAttribute("aria-expanded")).toBe("false");
     // Mode, model, web and voice controls are not stacked above the draft.
@@ -1277,7 +1316,27 @@ describe("touch and phone composer", () => {
     expect(sheet.textContent).toContain("Voice and images");
     expect(sheet.querySelectorAll('input[aria-label="Choose files to attach"]')).toHaveLength(0);
     await act(async () => sheet.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]')!.click());
-    expect(props.onAttachFiles).toHaveBeenCalledOnce();
+    expect(props.onAttachFiles).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the end of a landscape draft in view without following a selection elsewhere", async () => {
+    const props = composerProps({ draft: "First line\nSecond line\nLast line" });
+    const render = () => act(async () => root.render(<ChatTextComposer props={props} />));
+    await render();
+    const draft = container.querySelector("textarea")!;
+    Object.defineProperty(draft, "scrollHeight", { configurable: true, value: 120 });
+    draft.focus();
+    draft.setSelectionRange(props.draft.length, props.draft.length);
+    media.short = true;
+    await render();
+    expect(draft.scrollTop).toBeGreaterThan(0);
+    media.short = false;
+    await render();
+    draft.setSelectionRange(0, 4);
+    draft.scrollTop = 0;
+    media.short = true;
+    await render();
+    expect(draft.scrollTop).toBe(0);
   });
 
   it("opens the goal form from the phone's Message options, and closes the sheet", async () => {
@@ -1364,6 +1423,7 @@ describe("channel conversation composer", () => {
     for (const channelReply of [ask, post]) {
       await act(async () => root.render(<ChatTextComposer props={composerProps({ channelReply })} />));
       expect(container.querySelector('button[aria-label*="Model and reasoning options"]')).toBeNull();
+      expect(buttonIn(container, "Message options")).toBeUndefined();
       const panel = await openPlusPanel();
       expect(buttonIn(panel, "Attach files")).toBeUndefined();
       expect(panel.querySelector('select[aria-label="Web search"]')).toBeNull();
@@ -1376,8 +1436,7 @@ describe("channel conversation composer", () => {
     expect(container.querySelector('button[aria-label*="Model and reasoning options"]')).not.toBeNull();
     const panel = await openPlusPanel();
     expect(buttonIn(panel, "Attach files")).toBeDefined();
-    expect(panel.querySelector('select[aria-label="Web search"]')).not.toBeNull();
-    expect(buttonIn(panel, "Plan first")).toBeDefined();
+    expect(buttonIn(container, "Message options")).toBeDefined();
     expect(panel.textContent).toContain("Voice and images");
   });
 

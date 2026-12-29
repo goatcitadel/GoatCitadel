@@ -70,6 +70,7 @@ async function openSheet(channels: unknown[]) {
   await act(async () => {
     [...document.querySelectorAll("button")].find((button) => button.textContent === "Open sheet")!.click();
   });
+  await act(async () => vi.dynamicImportSettled());
   await vi.waitFor(() => expect(document.querySelector('[data-vaul-drawer][data-state="open"]')).toBeTruthy());
   await settle();
   expect(addLinks().length).toBeGreaterThan(0);
@@ -100,6 +101,24 @@ afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
   client.clear();
+});
+
+it("opens a full-height left drawer and hands off to Library without leaving the drawer behind", async () => {
+  await openSheet([]);
+  const drawer = document.querySelector('[role="dialog"][data-state="open"]')!;
+  expect(drawer.getAttribute("data-vaul-drawer-direction")).toBe("left");
+  expect(drawer.classList.contains("cockpit-drawer")).toBe(true);
+  expect(drawer.textContent).toContain("New chat");
+  const destinations = [...drawer.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Other areas"] a')];
+  expect(destinations.map((link) => link.textContent?.trim())).toEqual([
+    "Library",
+    "Capabilities",
+    "System",
+    "Settings",
+  ]);
+  await act(async () => destinations[0]!.click());
+  await vi.waitFor(() => expect(window.location.pathname).toBe("/library/files"));
+  await vi.waitFor(() => expect(dialogOpen()).toBe(false));
 });
 
 // The Conversations sheet is a modal over the page at phone width. "+ Add" now stays inside Chat, so the sheet must

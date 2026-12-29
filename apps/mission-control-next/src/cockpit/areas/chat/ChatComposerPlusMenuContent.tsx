@@ -12,18 +12,29 @@ export function ChatComposerPlusMenuContent({
   props,
   sources,
   channelConversation,
+  modesOnly,
   act,
 }: {
   props: ComposerProps;
   sources: ComposerSources;
   channelConversation: boolean;
+  modesOnly: boolean;
   act: (action: () => void, handOff?: boolean) => void;
 }) {
   const disabled = props.historicalReadOnly || props.sending;
   const sourceControls = props.externalSourceControls;
   const sessionId = props.selectedSessionId;
   // The goal form takes focus when it opens, so its code should be here by then.
-  useEffect(() => void import("./ChatGoalCard").catch(() => undefined), []);
+  useEffect(() => {
+    if (!modesOnly && !channelConversation && sessionId) void import("./ChatGoalCard").catch(() => undefined);
+  }, [modesOnly, channelConversation, sessionId]);
+  if (modesOnly) {
+    return (
+      <div role="group" aria-label="Modes">
+        <ChatComposerModeOptions props={props} disabled={disabled} />
+      </div>
+    );
+  }
   return (
     <>
       <div className="space-y-0.5">
@@ -61,14 +72,9 @@ export function ChatComposerPlusMenuContent({
         )}
       </div>
       {channelConversation ? null : (
-        <>
-          <div role="group" aria-label="Modes" className="border-t border-line-subtle pt-2">
-            <ChatComposerModeOptions props={props} disabled={disabled} />
-          </div>
-          <div className="border-t border-line-subtle pt-1">
-            <ChatMediaControls props={props} />
-          </div>
-        </>
+        <div className="border-t border-line-subtle pt-1">
+          <ChatMediaControls props={props} />
+        </div>
       )}
     </>
   );
