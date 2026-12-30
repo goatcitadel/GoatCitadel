@@ -65,19 +65,22 @@ describe("reading a page in the native browser", () => {
     expect(selectors).toEqual([selector]);
   });
 
-  it.each([
-    ["https://example.com/item", "Forecast for sales"],
-    ["https://example.com/forecast", "Quarterly outlook"],
-  ])("adds no weather to a forecast that is not about weather: %s, %s", async (url, title) => {
-    openPage(url, title, async (selector) => {
-      if (selector !== "body") throw new Error("missing");
+  it.each<[BrowserToolName, string, string, string]>([
+    ["browser.navigate", "https://example.com/item", "Forecast for sales", "textSnippet"],
+    ["browser.navigate", "https://example.com/forecast", "Quarterly outlook", "textSnippet"],
+    ["browser.extract", "https://example.com/item", "Forecast for sales", "text"],
+    ["browser.extract", "https://example.com/forecast", "Quarterly outlook", "text"],
+  ])("%s looks for no weather in a forecast of something else: %s, %s", async (tool, url, title, field) => {
+    const selectors = openPage(url, title, async (selector) => {
+      if (selector !== "body" && selector !== "main") throw new Error("missing");
       return "The outlook is clear";
     });
 
-    const result = await executeBrowserTool("browser.navigate", { url, backend: "native" }, config);
+    const result = await executeBrowserTool(tool, { url, selector: "main", backend: "native" }, config);
 
-    expect(result).toMatchObject({ extractionMode: "text", textSnippet: "The outlook is clear" });
+    expect(result).toMatchObject({ [field]: "The outlook is clear" });
     expect(result.weather).toBeUndefined();
+    expect(selectors.filter((selector) => selector !== "body" && selector !== "main")).toEqual([]);
   });
 
   it.each(["Weatherproof jacket", "Weathering steel", "Sales forecast"])(

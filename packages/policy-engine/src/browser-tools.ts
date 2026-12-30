@@ -2184,6 +2184,14 @@ function showsWeather(page: PlaywrightPage, title: string, temperature?: string,
 }
 
 async function extractWeatherSnapshot(page: PlaywrightPage, title: string): Promise<WeatherSnapshot | undefined> {
+  if (
+    !namesWeather(page.url(), title) &&
+    !normalizeTemperature(title) &&
+    !normalizeTemperature(await extractText(page, "body", 3500))
+  ) {
+    // A forecast of something else: its weather widgets would only be waited for.
+    return undefined;
+  }
   await page.waitForTimeout(900);
   const [rawTemperature, rawCondition, rawLocation] = await Promise.all([
     readFirstLocatorText(page, [
