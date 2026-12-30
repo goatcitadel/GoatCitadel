@@ -83,6 +83,9 @@ const SETTING_WORD = /^(?:true|false|none|null|auto|token|basic|bearer|oauth|ena
 /** A value that can also be a word the shared rules look for, as in "Authorization: Bearer". */
 const PLAIN_WORD = /^[a-z_-]+$/iu;
 
+/** One character, or one marker, which stands for at least one character of what it hides. */
+const SHOWN_UNIT = /\[REDACTED[^\]]*\]|[^]/gu;
+
 /** How the tool executor marks the place where it cut long command output. */
 const OUTPUT_CUT = "…[shell output truncated:";
 
@@ -129,14 +132,15 @@ function redactForChat(text: string): string {
 
 /**
  * The cut in long command output can fall inside a credential, and half of one matches no rule. So the text stops short
- * of the cut by the length of the longest credential.
+ * of the cut by the length of the longest credential. A marker counts as one character there, since it can be longer
+ * than what it hides.
  */
 function redactBeforeCut(text: string): string {
   const cut = text.indexOf(OUTPUT_CUT);
   if (cut < 0) return redactForChat(text);
   const longest = readCredentialValues()[0]?.length ?? 0;
-  const redacted = redactForChat(text.slice(0, cut).trimEnd());
-  return `${redacted.slice(0, Math.max(0, redacted.length - longest))}…`;
+  const units = redactForChat(text.slice(0, cut).trimEnd()).match(SHOWN_UNIT) ?? [];
+  return `${units.slice(0, Math.max(0, units.length - longest)).join("")}…`;
 }
 
 function shorten(text: string): string {
