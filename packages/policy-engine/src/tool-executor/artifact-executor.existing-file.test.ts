@@ -76,25 +76,62 @@ describe("creating a file that already exists", () => {
     vi.restoreAllMocks();
   });
 
-  it("leaves no partial file behind when the write fails, so the next try can use the name", async () => {
-    const root = createRoot();
-    const target = path.join(root, "report.md");
-    const create = () =>
-      executeArtifactTool("documents.create", { path: target, title: "Weekly", body: "Text." }, createConfig(root));
-    const open = fsPromises.open.bind(fsPromises);
-    vi.spyOn(fsPromises, "open").mockImplementationOnce(async (...args) => {
-      const handle = await open(...args);
-      await handle.write("partial");
-      handle.writeFile = async () => Promise.reject(new Error("ENOSPC: no space left on device"));
-      return handle;
+  describe("while the file is being written", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    const create = (root: string) =>
+      executeArtifactTool(
+        "documents.create",
+        { path: path.join(root, "report.md"), title: "Weekly", body: "Text." },
+        createConfig(root),
+      );
+    /** Writes only part of the file, runs `meanwhile`, then fails like a full disk. */
+    const failHalfway = (meanwhile: () => void = () => undefined) =>
+      vi.spyOn(fsPromises, "writeFile").mockImplementationOnce(async (file) => {
+        fs.writeFileSync(file as string, "partial");
+        meanwhile();
+        throw new Error("ENOSPC: no space left on device");
+      });
+
+    it("leaves no partial file behind when the write fails, so the next try can use the name", async () => {
+      const root = createRoot();
+      failHalfway();
+      await expect(create(root)).rejects.toThrow("ENOSPC");
+      expect(fs.readdirSync(root)).toEqual([]);
+
+      await create(root);
+      expect(fs.readdirSync(root)).toEqual(["report.md"]);
+      expect(fs.readFileSync(path.join(root, "report.md"), "utf8")).toContain("Text.");
     });
 
-    await expect(create()).rejects.toThrow("ENOSPC");
-    expect(fs.readdirSync(root)).toEqual([]);
-    vi.restoreAllMocks();
+    it("keeps a file that someone else made there before the write failed", async () => {
+      const root = createRoot();
+      failHalfway(() => fs.writeFileSync(path.join(root, "report.md"), "theirs"));
+      await expect(create(root)).rejects.toThrow("ENOSPC");
+      expect(fs.readdirSync(root)).toEqual(["report.md"]);
+      expect(fs.readFileSync(path.join(root, "report.md"), "utf8")).toBe("theirs");
+    });
 
-    await create();
-    expect(fs.readFileSync(target, "utf8")).toContain("Text.");
+    it.each(["with", "without"])("keeps one that was made there meanwhile, on a drive %s hard links", async (links) => {
+      const root = createRoot();
+      const link = fsPromises.link.bind(fsPromises);
+      vi.spyOn(fsPromises, "link").mockImplementationOnce(async (from, to) => {
+        fs.writeFileSync(to as string, "theirs");
+        if (links === "without") throw Object.assign(new Error("not supported"), { code: "ENOTSUP" });
+        await link(from, to);
+      });
+      await expect(create(root)).rejects.toThrow("Use another name, such as report-2.md.");
+      expect(fs.readdirSync(root)).toEqual(["report.md"]);
+      expect(fs.readFileSync(path.join(root, "report.md"), "utf8")).toBe("theirs");
+    });
+
+    it("still makes the file on a drive without hard links", async () => {
+      const root = createRoot();
+      vi.spyOn(fsPromises, "link").mockRejectedValueOnce(Object.assign(new Error("not supported"), { code: "EPERM" }));
+      await create(root);
+      expect(fs.readdirSync(root)).toEqual(["report.md"]);
+      expect(fs.readFileSync(path.join(root, "report.md"), "utf8")).toContain("Text.");
+    });
   });
 
   it("still creates a document under a new name, folders included", async () => {

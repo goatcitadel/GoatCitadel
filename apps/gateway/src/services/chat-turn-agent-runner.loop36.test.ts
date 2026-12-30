@@ -94,8 +94,15 @@ describe("ChatTurnAgentRunner loop36 tool-loop approval and failure handling", (
     [
       "This file is 5000000 bytes, too large to read by lines. Inside Code Mode use docs.read_bytes to read it in parts.",
     ],
-    ["Use another name, such as report-2.docx."],
-  ])("keeps a tool's own advice as the guidance: %s", async (advice) => {
+    [
+      "Use another name, such as report-2.docx.",
+      "report.docx already exists; documents.create only makes new files. Nothing was written.",
+    ],
+    [
+      "Use another name.",
+      "Use another name, such as report\n2026.docx already exists; documents.create only makes new files. Nothing was written.",
+    ],
+  ])("keeps a tool's own advice as the guidance: %s", async (advice, before = "Too long: Ask for fewer lines.md.") => {
     const createChatCompletion = vi
       .fn<() => Promise<ChatCompletionResponse>>()
       .mockResolvedValueOnce(
@@ -104,7 +111,7 @@ describe("ChatTurnAgentRunner loop36 tool-loop approval and failure handling", (
       .mockResolvedValueOnce(finalCompletion("I couldn't read that file."));
     const invokeTool = vi.fn<(request: ToolInvokeRequest) => Promise<ToolInvokeResult>>().mockResolvedValueOnce({
       outcome: "blocked",
-      policyReason: `execution error: The file could not be used: docs/notes.md. ${advice}`,
+      policyReason: `execution error: ${before} ${advice}`,
       auditEventId: "audit-loop36-own-advice",
     });
     const orchestrator = createOrchestrator(createChatCompletion, invokeTool, ["file.read_range"]);

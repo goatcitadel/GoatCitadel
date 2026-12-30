@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { ToolInvokeRequest, ToolPolicyConfig } from "@goatcitadel/contracts";
@@ -118,25 +120,32 @@ async function assertNewFile(full: string, toolName: string): Promise<void> {
   if (await pathExists(full)) throw await existingFileError(full, toolName);
 }
 
+/**
+ * Writes the whole file under a private name first, then gives it its own name only if that is still free. A failed
+ * write never leaves a partial file under the wanted name, nor touches one that someone else made there meanwhile.
+ */
 async function writeNewFile(full: string, data: string | Uint8Array, toolName: string): Promise<void> {
   await fs.mkdir(path.dirname(full), { recursive: true });
-  let handle: fs.FileHandle;
+  const temporary = path.join(path.dirname(full), `.goatcitadel-${randomUUID()}.tmp`);
   try {
-    handle = await fs.open(full, "wx");
+    await fs.writeFile(temporary, data, { flag: "wx" });
+    await publishNewFile(temporary, full);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw await existingFileError(full, toolName, error);
     throw error;
+  } finally {
+    // What is left behind if this fails has a name of its own, so it can't block the next try.
+    await fs.rm(temporary, { force: true }).catch(() => undefined);
   }
+}
+
+/** Neither way replaces an existing file. Some drives, such as exFAT ones, have no hard links. */
+async function publishNewFile(temporary: string, full: string): Promise<void> {
   try {
-    try {
-      await handle.writeFile(data);
-    } finally {
-      await handle.close();
-    }
+    await fs.link(temporary, full);
   } catch (error) {
-    // This call made the file, so an incomplete one is removed: left behind, it would block the next try.
-    await fs.rm(full, { force: true }).catch(() => undefined);
-    throw error;
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw error;
+    await fs.copyFile(temporary, full, constants.COPYFILE_EXCL);
   }
 }
 

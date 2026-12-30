@@ -11966,6 +11966,17 @@ function applyBlockerTemplateStrictness(input: {
   return input.baseGuidance ? `${input.baseGuidance} ${detail}` : detail;
 }
 
+/** Only the whole closing advice of these errors: the file name in front of it can say anything. */
+const TOOL_OWN_ADVICE_PATTERN = new RegExp(
+  `(?:${[
+    String.raw`Use file\.read_range with startLine and endLine to read it in parts\.`,
+    String.raw`Ask for fewer lines\.`,
+    String.raw`This one line is over the limit\. Inside Code Mode use docs\.read_bytes\.`,
+    String.raw`This file is \d+ bytes, too large to read by lines\. Inside Code Mode use docs\.read_bytes to read it in parts\.`,
+    String.raw`(?<= only makes new files\. Nothing was written\. )Use another name(?:, such as [^\n]+)?\.`,
+  ].join("|")})$`,
+);
+
 function buildToolFailureGuidanceBase(input: {
   toolName: string;
   status: ChatToolRunRecord["status"];
@@ -12021,10 +12032,7 @@ function buildToolFailureGuidanceBase(input: {
     return "Retry with an explicit query, URL, or file path instead of a vague follow-up.";
   }
   // These errors say what to do next. The turn's last message shows only the guidance, so it repeats that part.
-  const ownAdvice =
-    /(?:Use (?:file\.read_range with|another name)|Ask for fewer lines|This one line is|This file is)[^\n]*/.exec(
-      input.error ?? "",
-    )?.[0];
+  const ownAdvice = TOOL_OWN_ADVICE_PATTERN.exec(input.error?.trimEnd() ?? "")?.[0];
   if (ownAdvice) {
     return ownAdvice;
   }
