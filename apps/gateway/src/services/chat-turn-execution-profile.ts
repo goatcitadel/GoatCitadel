@@ -120,6 +120,10 @@ const CODING_ITERATION_RE =
 const DIRECT_CODING_ACTION_RE = /\b(?:build|implement|debug|fix|repair|patch)\b/iu;
 const CODE_FILE_ACTION_RE =
   /\b(?:create|write|generate|modify)\b[^\r\n.!?]{0,80}(?:\b(?:module|script|code)\b|\b[\w.-]+\.(?:ps1|psm1|py|ts|tsx|js|jsx|mjs|cjs|rs|go|java|cs|sh|bat|cmd)\b)/iu;
+const EXPLANATORY_REQUEST_RE =
+  /^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:explain|compare|review|plan|describe|summari[sz]e|how|why)\b/iu;
+const SEPARATE_CODING_REQUEST_RE =
+  /^(?:(?:then|also)\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:implement|fix|repair|build|run\s+the\s+tests?|create\s+(?:the|a)\s+(?:project|script|module))\b/iu;
 
 /** Server-owned admission hint. A local route and durable execution are required separately. */
 export function detectSustainedCodingIntent(content: string): boolean {
@@ -139,10 +143,8 @@ export function detectSustainedCodingIntent(content: string): boolean {
     return false;
   // A request to discuss a project is not authorization to edit or run it.
   if (
-    /^\s*(?:explain|compare|review|plan|describe|summari[sz]e|how|why)\b/iu.test(text) &&
-    !/\b(?:please\s+)?(?:implement|fix|repair|build|run\s+the\s+tests?|create\s+(?:the|a)\s+(?:project|script|module))\b/iu.test(
-      text,
-    )
+    EXPLANATORY_REQUEST_RE.test(text) &&
+    !text.split(/(?<=[.!?])\s+|\r?\n/u).some((sentence) => SEPARATE_CODING_REQUEST_RE.test(sentence.trim()))
   ) {
     return false;
   }

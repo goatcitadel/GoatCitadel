@@ -41,13 +41,14 @@ export function readOwnRequest(content: string): string {
   const text = content.replace(/\r\n?/gu, "\n").trim();
   if (text.length < MIN_PASTED_CHARS) return content;
   const paragraphs = text.split(/\n\s*\n/u).map((paragraph) => paragraph.trim());
-  const opening = (paragraphs.find((paragraph) => !isHeading(paragraph)) ?? "").slice(0, REQUEST_CHARS);
+  const opening = paragraphs.find((paragraph) => !isHeading(paragraph)) ?? "";
+  const openingExcerpt = opening.slice(0, REQUEST_CHARS);
 
-  const opensWithWork = OPENS_WITH_WORK.test(opening);
-  const opensWithQuestion = !opensWithWork && asksAboutDocument(opening);
+  const opensWithWork = OPENS_WITH_WORK.test(openingExcerpt);
+  const opensWithQuestion = !opensWithWork && asksAboutDocument(openingExcerpt);
   // The end of a document can point back too, so a first question about the document below comes before that.
-  if (opensWithQuestion && POINTS_AHEAD.test(opening)) return opening;
-  const leading = POINTS_AHEAD.test(opening) ? readRequestBeforeDocument(paragraphs, opening) : undefined;
+  if (opensWithQuestion && POINTS_AHEAD.test(openingExcerpt)) return opening;
+  const leading = POINTS_AHEAD.test(openingExcerpt) ? readRequestBeforeDocument(paragraphs, opening) : undefined;
   // So does a first request that already says what to do.
   if (leading !== undefined && (leading !== opening || holdsTask(opening))) return leading;
 
@@ -63,7 +64,7 @@ export function readOwnRequest(content: string): string {
   if ((text.match(/^#{1,6}\s/gmu)?.length ?? 0) < MIN_DOCUMENT_HEADINGS) return content;
   const closing = (paragraphs.at(-1) ?? "").slice(-REQUEST_CHARS);
   if (!opensWithQuestion && !asksAboutDocument(closing) && !asksForWorkAfterDocument(text, paragraphs)) return content;
-  return `${opening}\n\n${closing}`;
+  return `${openingExcerpt}\n\n${closing}`;
 }
 
 /** "Use the spec below." can come before the task it belongs to. Takes the paragraphs after it that ask for work. */
@@ -71,7 +72,9 @@ function readRequestBeforeDocument(paragraphs: readonly string[], opening: strin
   const first = paragraphs.findIndex((paragraph) => !isHeading(paragraph));
   const rest = paragraphs.slice(first + 1);
   const end = asksAboutDocument(opening) ? 0 : rest.findIndex((paragraph) => !asksForWork(paragraph));
-  return [opening, ...rest.slice(0, end < 0 ? rest.length : end)].join("\n\n").slice(0, REQUEST_CHARS);
+  return [opening, ...rest.slice(0, end < 0 ? rest.length : end)]
+    .join("\n\n")
+    .slice(0, Math.max(REQUEST_CHARS, opening.length));
 }
 
 /** Whether a paragraph is a task, or a list in which every item is one. */

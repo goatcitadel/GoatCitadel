@@ -444,6 +444,13 @@ database clock before the copy helper sees either list. An expired parent grant
 cannot be inherited, and an expired child deny cannot suppress an inherited allow.
 The repository also checks a copied TTL again when it is written.
 
+### 2026-12-30 governance validator path finding
+
+The Windows repository path suggestion refers to an older snapshot of the validator. On
+`92e8175e9`, each separator already reaches the regular-expression source as two backslashes.
+Running the current pattern matched the literal Windows path with mixed case and rejected its
+forward-slash counterpart. The existing pattern needs no change.
+
 ### There is no way to dismiss an AI finding
 
 Unlike Standard findings, which carry a per-row **Dismiss** button, the AI findings surface offers
