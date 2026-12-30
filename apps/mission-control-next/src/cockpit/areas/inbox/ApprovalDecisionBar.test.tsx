@@ -76,6 +76,27 @@ const renderBar = async (record: ApprovalRequest, expiryShownNearby = false) =>
     ),
   );
 
+it("submits Time now once when only the Gateway observation time advances", async () => {
+  const record: ApprovalRequest = {
+    ...approval,
+    kind: "time.now",
+    riskLevel: "safe",
+    preview: {
+      reviewKind: "knowledge.operation",
+      toolName: "time.now",
+      target: "GoatCitadel runtime clock",
+      summary: "Read the current time for this conversation.",
+      source: "Current local time and UTC",
+    },
+    observedAt: "2026-09-28T01:00:00Z",
+  };
+  api.fetchApproval.mockResolvedValue({ ...record, observedAt: "2026-09-28T01:00:03Z" });
+  api.resolveApproval.mockResolvedValue({ approval: { ...record, status: "approved" }, effects: [] });
+  await renderBar(record);
+  await act(async () => button("Approve once").click());
+  await vi.waitFor(() => expect(api.resolveApproval).toHaveBeenCalledTimes(1));
+});
+
 it("reviews two planned Chat actions with one Approve once control", async () => {
   const record: ApprovalRequest = {
     ...approval,
