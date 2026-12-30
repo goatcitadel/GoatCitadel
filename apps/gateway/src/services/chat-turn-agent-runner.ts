@@ -11966,14 +11966,13 @@ function applyBlockerTemplateStrictness(input: {
   return input.baseGuidance ? `${input.baseGuidance} ${detail}` : detail;
 }
 
-/** Only the whole closing advice of these errors: the file name in front of it can say anything. */
+/** Only the whole closing advice of these errors, none of which holds a name: a file name can say anything. */
 const TOOL_OWN_ADVICE_PATTERN = new RegExp(
   `(?:${[
     String.raw`Use file\.read_range with startLine and endLine to read it in parts\.`,
     String.raw`Ask for fewer lines\.`,
     String.raw`This one line is over the limit\. Inside Code Mode use docs\.read_bytes\.`,
     String.raw`This file is \d+ bytes, too large to read by lines\. Inside Code Mode use docs\.read_bytes to read it in parts\.`,
-    String.raw`(?<= only makes new files\. Nothing was written\. )Use another name(?:, such as [^\n]+)?\.`,
   ].join("|")})$`,
 );
 
@@ -12035,6 +12034,10 @@ function buildToolFailureGuidanceBase(input: {
   const ownAdvice = TOOL_OWN_ADVICE_PATTERN.exec(input.error?.trimEnd() ?? "")?.[0];
   if (ownAdvice) {
     return ownAdvice;
+  }
+  if (input.error?.includes(" only makes new files. Nothing was written. Use another name")) {
+    // Fixed words: the name it suggests can't be told apart from advice inside the name of the file itself.
+    return "Use another name.";
   }
   // The note tools' own errors already say what to do next.
   if ((input.status === "failed" || input.status === "blocked") && !isObsidianTool(input.toolName)) {
