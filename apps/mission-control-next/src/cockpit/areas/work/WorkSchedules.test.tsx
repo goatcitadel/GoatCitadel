@@ -653,13 +653,18 @@ describe("Work schedules", () => {
     expect(deleteCronJob).not.toHaveBeenCalled();
   });
 
-  it("WK-14: keeps a routine detail refetch from rendering an empty alert", async () => {
+  it("WK-14: keeps a routine detail refetch from locking the actions or rendering an empty alert", async () => {
     await render();
     await review();
     let settle!: (value: CronJobRecordResponse) => void;
     vi.mocked(fetchCronJob).mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
     await click("Refresh");
-    await vi.waitFor(() => expect(container.textContent).toContain("Checking current schedule access"));
+    await vi.waitFor(() =>
+      expect(client.isFetching({ queryKey: ["cockpit", "schedule", "job-a"] })).toBeGreaterThan(0),
+    );
+    const run = [...container.querySelectorAll("button")].find((item) => item.textContent?.trim() === "Run now");
+    expect(run?.disabled).toBe(false);
+    expect(container.textContent).not.toContain("Controls wait for the authorized read");
     expect([...container.querySelectorAll('[role="alert"]')].filter((item) => !item.textContent?.trim())).toEqual([]);
     expect(container.querySelector('[aria-label="Schedule detail"] [role="alert"]')).toBeNull();
     await act(async () => settle(job()));
