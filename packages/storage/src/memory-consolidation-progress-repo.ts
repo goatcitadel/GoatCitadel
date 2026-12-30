@@ -38,13 +38,16 @@ export class MemoryConsolidationProgressRepository {
     expectedRevision: number,
     leaseOwner: string,
     now: string,
+    mode?: "renew",
   ): ConsolidationProgress | undefined {
     if (!leaseOwner || !Number.isFinite(Date.parse(now)))
       throw new ValidationError({ message: "Invalid consolidation lease." });
     const settingKey = key(workspaceId);
     const previous = this.settings.get<ConsolidationProgress>(settingKey);
     const value = previous?.value ?? { revision: 0 };
-    if (value.revision !== expectedRevision || (value.leaseExpiresAt && value.leaseExpiresAt > now)) return undefined;
+    if (value.revision !== expectedRevision) return undefined;
+    const active = value.leaseExpiresAt && value.leaseExpiresAt > now;
+    if (mode === "renew" ? !active || value.leaseOwner !== leaseOwner : active) return undefined;
     return this.settings.compareAndSet(
       settingKey,
       previous,

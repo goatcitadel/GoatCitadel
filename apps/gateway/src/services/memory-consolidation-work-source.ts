@@ -44,6 +44,7 @@ export interface MemoryConsolidationWorkSourceDeps {
     expectedRevision: number,
     leaseOwner: string,
     now: string,
+    mode?: "renew",
   ) => Promise<ConsolidationProgress | undefined>;
   commitProgress: (
     workspaceId: string,
