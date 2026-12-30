@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { SCHEDULED_TURN_PERMISSION_PROFILE_ID } from "@goatcitadel/contracts";
+import { BUILTIN_AGENT_PROFILES, SCHEDULED_TURN_PERMISSION_PROFILE_ID } from "@goatcitadel/contracts";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import {
   assertChatTurnNotClosed,
@@ -203,6 +203,44 @@ describe("active-turn delegation confirmation", () => {
       capabilityProfile: { hashes: { profileHash: "frozen" } } as never,
     };
   }
+  it("recognizes the named built-ins in request order without treating ordinary product work as delegation", () => {
+    expect(suggestActiveTurnDelegationRoles("Ask the architect, Coder and QA to check this.")).toEqual([
+      "architect",
+      "coder",
+      "qa",
+    ]);
+    expect(suggestActiveTurnDelegationRoles("Use Product Goat and the Ops specialist.")).toEqual(["product", "ops"]);
+    expect(
+      suggestActiveTurnDelegationRoles("Ask Product, Architect, Coder, QA and Ops to review the release."),
+    ).toEqual(["product", "architect", "coder", "qa", "ops"]);
+    expect(suggestActiveTurnDelegationRoles("Ask the personal assistant and Memory Maintainer.")).toEqual([
+      "assistant",
+      "memory_maintainer",
+    ]);
+    expect(suggestActiveTurnDelegationRoles("Use the product catalog for a price estimate.")).toEqual([]);
+    expect(suggestActiveTurnDelegationRoles("Use this product to organize meetings.")).toEqual([]);
+    expect(suggestActiveTurnDelegationRoles("Don't ask the coder to change it.")).toEqual([]);
+    expect(suggestActiveTurnDelegationRoles("Ask QA to check the coder's patch.")).toEqual(["qa"]);
+    expect(suggestActiveTurnDelegationRoles("Ask Ops and Product to review it.")).toEqual(["ops", "product"]);
+    expect(suggestActiveTurnDelegationRoles("Ask Coder to fix this, then ask QA to test.")).toEqual(["coder", "qa"]);
+  });
+  it("keeps Product and Ops in ordered specialist lists and respects role exclusions", () => {
+    expect(
+      suggestActiveTurnDelegationRoles(
+        "Use Product, Architect, Coder, QA, Ops, Researcher, Personal Assistant and Memory Maintainer to review it.",
+      ),
+    ).toEqual(["product", "architect", "coder", "qa", "ops", "researcher", "assistant", "memory_maintainer"]);
+    expect(suggestActiveTurnDelegationRoles("Use Ops to check the status.")).toEqual(["ops"]);
+    expect(suggestActiveTurnDelegationRoles("Use Product and Ops to decide whether to release.")).toEqual([
+      "product",
+      "ops",
+    ]);
+    expect(suggestActiveTurnDelegationRoles("Use Product but not Coder to review.")).toEqual(["product"]);
+    expect(suggestActiveTurnDelegationRoles("Use no developers or QA for this.")).toEqual([]);
+    expect(suggestActiveTurnDelegationRoles("Use QA but not Coder to review.")).toEqual(["qa"]);
+    expect(suggestActiveTurnDelegationRoles("Use QA, not Product or Ops, to review it.")).toEqual(["qa"]);
+    expect(suggestActiveTurnDelegationRoles("Use the product for a demo.")).toEqual([]);
+  });
   it("does not plan a simple answer, an off turn, or explicit no-agents work", async () => {
     expect(suggestActiveTurnDelegationRoles("What is 17 + 25?")).toEqual([]);
     expect(suggestActiveTurnDelegationRoles("Use a researcher. Do not use subagents.")).toEqual([]);
@@ -270,6 +308,7 @@ describe("active-turn delegation confirmation", () => {
       expect.objectContaining({ roles: ["qa"], objective: request.content }),
       expect.objectContaining({
         stableRunKey: proposalId,
+        expectedSpecialistHash: expect.stringMatching(/^[a-f0-9]{64}$/u),
         executionPlanId: proposalId,
         admittedProfile: request.capabilityProfile,
       }),
@@ -280,6 +319,32 @@ describe("active-turn delegation confirmation", () => {
     ).rejects.toThrow("admitted turn");
     await closeChatTurnToolUse(h.storage, request.sessionId, request.turnId, denial);
     await expect(resolveConfirmedDelegation({ ...host, storage: h.storage }, request)).rejects.toThrow("You denied");
+  });
+  it("leaves archived roles out of its own plan, says so, and answers directly when none is left", async () => {
+    const h = fixture();
+    const qa = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!;
+    h.db.agentProfiles.seedBuiltins(BUILTIN_AGENT_PROFILES);
+    h.db.agentProfiles.archive(qa.agentId, {});
+    const runDelegation = vi.fn();
+    const host = { storage: h.storage, runDelegation };
+    // The only role is archived: an ordinary message must still get an ordinary answer.
+    expect(await resolveConfirmedDelegation(host, input(h))).toBeUndefined();
+    expect(
+      (await readChatTurnControl(h.storage, h.parent.sessionId, h.parent.turnId)).delegationProposal,
+    ).toBeUndefined();
+
+    const request = { ...input(h), content: "Ask Coder and QA to check this plan." };
+    const first = await resolveConfirmedDelegation(host, request);
+    if (!first || !("prompt" in first)) throw new Error("missing prompt");
+    expect(first.prompt.question).toContain("Use coder for this task?");
+    expect(first.prompt.question).toContain("Not included because the profile is archived: qa.");
+    expect((await readChatTurnControl(h.storage, request.sessionId, request.turnId)).delegationProposal?.roles).toEqual(
+      ["coder"],
+    );
+    // The stored question stays the same even if the role is restored before the answer.
+    h.db.agentProfiles.restore(qa.agentId);
+    expect(await resolveConfirmedDelegation(host, request)).toEqual(first);
+    expect(runDelegation).not.toHaveBeenCalled();
   });
   it("declining the stored plan resumes direct chat without dispatch", async () => {
     const h = fixture();

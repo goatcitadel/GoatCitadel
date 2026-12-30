@@ -293,7 +293,7 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     }
   };
 
-  const handleSuggestDelegation = async () => {
+  const handleSuggestDelegation = async (selectedSpecialist?: ChatDelegateRequest["selectedSpecialist"]) => {
     if (!selectedSession || sending) return;
     const objective =
       draft.trim() ||
@@ -312,8 +312,23 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     }
     setSending(true);
     try {
-      const suggested = await suggestChatDelegation(selectedSession.sessionId, { objective });
-      setDelegationSuggestion(suggested.suggestion);
+      const suggested = await suggestChatDelegation(selectedSession.sessionId, {
+        objective,
+        ...(selectedSpecialist ? { selectedSpecialist, roles: [selectedSpecialist.roleId] } : {}),
+      });
+      const { suggestion } = suggested;
+      if (
+        selectedSpecialist &&
+        (suggestion.selectedSpecialist?.agentId !== selectedSpecialist.agentId ||
+          suggestion.selectedSpecialist.roleId !== selectedSpecialist.roleId ||
+          suggestion.selectedSpecialist.updatedAt !== selectedSpecialist.updatedAt ||
+          suggestion.roles.length !== 1 ||
+          suggestion.roles[0] !== selectedSpecialist.roleId)
+      ) {
+        setError("The proposed plan could not confirm that specialist. Refresh and try again.");
+        return;
+      }
+      if (isCurrent()) setDelegationSuggestion(suggestion);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -473,14 +488,15 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     objective: string,
     roles: string[],
     mode: NonNullable<ChatDelegateRequest["mode"]>,
+    selectedSpecialist?: ChatDelegateRequest["selectedSpecialist"],
   ) => {
-    const graph = buildDelegationGraph(selectedTurn, roles);
+    const graph = buildDelegationGraph(selectedTurn, roles, selectedSpecialist);
     const route = resolveDelegationRoute(prefs, selectedProviderId, selectedModel);
     const policyRunId = activeDelegationRun?.runId ?? activeWorkflowTurn?.trace.orchestration?.runId;
     const policyTaskId = activeDelegationRun?.taskId;
     return {
       objective,
-      roles: graph.roles,
+      ...graph,
       mode,
       surfaceMode,
       providerId: route.providerId,
@@ -488,7 +504,6 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
       fullWebAccess: resolveTaskWebAccess(owner.input, objective),
       ...(policyRunId ? { policyRunId } : {}),
       ...(policyTaskId ? { policyTaskId } : {}),
-      ...(graph.steps?.length ? { steps: graph.steps } : {}),
     } satisfies ChatDelegateRequest;
   };
 
@@ -498,7 +513,12 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     try {
       const accepted = await runDelegationAction(
         selectedSession.sessionId,
-        buildDelegationRequest(delegationSuggestion.objective, delegationSuggestion.roles, delegationSuggestion.mode),
+        buildDelegationRequest(
+          delegationSuggestion.objective,
+          delegationSuggestion.roles,
+          delegationSuggestion.mode,
+          delegationSuggestion.selectedSpecialist,
+        ),
         "Delegation",
       );
       const notice = formatDelegationNotice("Delegation", accepted);

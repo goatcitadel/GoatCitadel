@@ -1404,6 +1404,34 @@ describe("useChatDelegationPolicyActions", () => {
     expect(latestHarness?.result.proactivePolicyDraft).toBeNull();
   });
 
+  it("uses only the reviewed specialist even when a previous turn has other planned roles", async () => {
+    const selectedSpecialist = { agentId: "agent-writer", roleId: "writer", updatedAt: "one" };
+    const plan = { objective: "Coordinate the launch research", roles: ["writer"], selectedSpecialist };
+    suggestChatDelegationMock.mockResolvedValueOnce({ suggestion: { ...plan, mode: "sequential" } });
+    await act(async () => {
+      create(<Harness thread={makeThread()} />);
+      await flushEffects();
+    });
+    await act(async () => latestHarness?.result.handleSuggestDelegation(selectedSpecialist));
+    expect(suggestChatDelegationMock).toHaveBeenCalledWith("session-1", plan);
+    expect(runChatDelegationMock).not.toHaveBeenCalled();
+    await act(async () => latestHarness?.result.handleAcceptDelegation());
+    expect(runChatDelegationMock).toHaveBeenCalledWith("session-1", expect.objectContaining(plan));
+    expect(runChatDelegationMock.mock.calls[0]?.[1].steps).toBeUndefined();
+  });
+
+  it("discards a plan that failed to confirm the chosen role", async () => {
+    await act(async () => {
+      create(<Harness thread={makeThread()} />);
+      await flushEffects();
+    });
+    await act(async () =>
+      latestHarness?.result.handleSuggestDelegation({ agentId: "a", roleId: "writer", updatedAt: "one" }),
+    );
+    expect(latestHarness?.result.delegationSuggestion).toBeNull();
+    expect(runChatDelegationMock).not.toHaveBeenCalled();
+  });
+
   it("suggests and accepts delegation with execution-plan graph steps", async () => {
     await act(async () => {
       create(<Harness thread={makeThread()} />);

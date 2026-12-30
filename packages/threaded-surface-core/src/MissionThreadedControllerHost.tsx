@@ -685,6 +685,7 @@ export function MissionThreadedControllerHost({
     btwSideChatProps: submission.btwSideChat.panelProps,
     ...createChatContextDockProps({
       planningMode: surfaceRuntime.planningMode,
+      agentProfiles: presetCatalog.activeAgents,
       sending,
       blockHistoricalMutation: blockHistoricalMutation,
       selectedSessionId: selection.selectedSessionId,

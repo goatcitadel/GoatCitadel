@@ -47,6 +47,14 @@ import {
 } from "@goatcitadel/contracts";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { scanPromptwareContent, type PromptwareRuleId } from "./assembled-prompt-injection-guard.js";
+import {
+  assertSpecialistSelection,
+  describeArchivedRoles,
+  readDelegatedSpecialists,
+  specialistPlanHash,
+  splitArchivedRoles,
+  type SpecialistProfileReader,
+} from "./agent-specialist-service.js";
 import { buildDelegatedChatSendRequest } from "./delegated-chat-request.js";
 import {
   buildStableDelegationId,
@@ -267,6 +275,8 @@ export interface ChatDelegationProgressCallbacks {
 }
 
 export interface ChatDelegationRunOptions {
+  /** Bound by the operator's pending confirmation, never populated from a public request. */
+  expectedSpecialistHash?: string;
   /** Confirmed active-turn delegation inherits its immutable admitted posture. */
   admittedProfile?: ChatTurnCapabilityProfileRecord;
   abortSignal?: AbortSignal;
@@ -345,6 +355,7 @@ export interface ChatDelegationServiceHost {
   assertChatDelegationAllowed?(sessionId: string, parentRunId?: string): Promise<void>;
   cleanupChildResources?(input: { stepId: string; childSessionId: string; childTurnId: string }): Promise<void>;
   storage: {
+    agentProfiles?: SpecialistProfileReader;
     chatFanoutInvocations?: {
       get(invocationId: string): Promise<ChatFanoutInvocationRecord>;
     };
@@ -1242,11 +1253,8 @@ export class ChatDelegationService {
       validatedExplorerWorkspaceId = validatedParent.workspaceId;
       validatedExplorerActor = normalizeReadOnlyExplorerLaunchActor(input, validatedParent.requestActor, true);
     }
-    const parentSession = (await deps.getSession(sessionId)) as { origin?: string } | undefined;
-    // Prompt-pack sessions are headless evals: children must inherit the
-    // eval-integrity profile or they could park on approvals forever.
-    const inheritedNormalizationProfile =
-      parentSession?.origin === "prompt_pack" ? ("prompt_pack_harness" as const) : undefined;
+    const { inheritedNormalizationProfile, readAgentProfiles } = await this.readDelegationContext(sessionId);
+    const agentProfiles = readAgentProfiles();
     const mode = requestedMode;
     const requestedDelegationSteps = normalizeDelegationSteps({
       roles,
@@ -1412,6 +1420,28 @@ export class ChatDelegationService {
       );
       delegationSteps = rebuildResumableDelegationPlan(existingSteps, normalizedRequestedSteps);
     }
+    // Recovery uses the persisted step. Evaluation, exploration, auto fan-out and
+    // confirmations from older versions never acquire a new live profile.
+    const planRoles = delegationSteps.map((step) => step.role);
+    const canAssignSpecialists =
+      !stableParentRun &&
+      !inheritedNormalizationProfile &&
+      !explorerProfile &&
+      workflowTemplate !== CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE &&
+      (workflowTemplate !== CONFIRMED_DELEGATION_WORKFLOW || options.expectedSpecialistHash);
+    const specialists = canAssignSpecialists ? await readDelegatedSpecialists(agentProfiles, planRoles) : undefined;
+    if (!stableParentRun && input.selectedSpecialist) {
+      assertSpecialistSelection(input.selectedSpecialist, planRoles, specialists);
+    }
+    if (
+      specialists &&
+      options.expectedSpecialistHash &&
+      specialistPlanHash(specialists) !== options.expectedSpecialistHash
+    ) {
+      throw new ConflictError({
+        message: "A specialist profile changed after the plan was proposed. Request a new plan.",
+      });
+    }
     let stages = buildDelegationStages(delegationSteps);
     const maxSpawn = mode === "parallel" ? Math.max(1, Math.min(4, Math.floor(options.maxConcurrentChildren ?? 4))) : 1;
     const childRunIds = delegationSteps.map((step) => `${runId}:${step.stepId}`);
@@ -1490,6 +1520,7 @@ export class ChatDelegationService {
         if (existingStepIds.has(step.stepId)) {
           continue;
         }
+        const specialist = specialists?.get(step.role);
         await stepRepository.create({
           stepId: step.stepId,
           runId,
@@ -1499,7 +1530,10 @@ export class ChatDelegationService {
           status: "pending",
           parallelizable: step.parallelizable,
           dependsOnStepIds: step.dependsOnStepIds,
-          instructionSnapshot: delegationStepInstructions(step),
+          instructionSnapshot: {
+            ...delegationStepInstructions(step),
+            ...(specialist ? { specialist } : {}),
+          },
           ...(explorerProfile && step.index === 0 ? { scopeControl: frozenExplorerScope } : {}),
           startedAt: plannedAt,
         });
@@ -2965,11 +2999,21 @@ export class ChatDelegationService {
     }
   }
 
+  /** Suggestions and dispatch must agree on which profiles the session can use. */
+  private async readDelegationContext(sessionId: string) {
+    const parent = (await this.deps.getSession(sessionId)) as { origin?: string } | undefined;
+    // Headless evaluations inherit their approval handling and must not use live operator instructions.
+    if (parent?.origin === "prompt_pack") {
+      return { inheritedNormalizationProfile: "prompt_pack_harness" as const, readAgentProfiles: () => undefined };
+    }
+    return { inheritedNormalizationProfile: undefined, readAgentProfiles: () => this.deps.storage.agentProfiles };
+  }
+
   public async suggestChatDelegation(
     sessionId: string,
     input: ChatDelegateSuggestRequest = {},
   ): Promise<ChatDelegateSuggestResponse> {
-    await this.deps.getSession(sessionId);
+    const { readAgentProfiles } = await this.readDelegationContext(sessionId);
     const objective = (input.objective?.trim() || (await this.inferLatestUserObjective(sessionId))).trim();
     if (objective.startsWith(WORKFLOW_SKILL_CAPTURE_MARKER)) {
       throw new ValidationError({
@@ -2983,12 +3027,26 @@ export class ChatDelegationService {
         message: "No objective provided and no recent user request was found.",
       });
     }
+    const agentProfiles = readAgentProfiles();
+    const namedRoles = input.roles?.some((role) => role.trim()) ?? false;
     const detectedRoles = normalizeDelegationRoles(
       input.roles?.length ? input.roles : detectDelegationRoles(objective),
     );
-    const roles = detectedRoles.length > 0 ? detectedRoles : DEFAULT_DELEGATION_ROLES.slice(0, 3);
+    const suggestedRoles = detectedRoles.length > 0 ? detectedRoles : DEFAULT_DELEGATION_ROLES.slice(0, 3);
+    const { roles, archivedRoles } = namedRoles
+      ? { roles: suggestedRoles, archivedRoles: [] }
+      : await splitArchivedRoles(agentProfiles, suggestedRoles);
+    if (!roles.length) {
+      throw new ConflictError({
+        message: "Every role suggested for this task is archived. Restore one or choose an active specialist.",
+      });
+    }
+    // Refuse an archived or unsafe profile now, not after the operator approves the plan.
+    const specialists = await readDelegatedSpecialists(agentProfiles, roles);
+    if (input.selectedSpecialist) assertSpecialistSelection(input.selectedSpecialist, roles, specialists);
     const confidence = computeDelegationSuggestionConfidence(objective, roles);
     const suggestion: ChatDelegationSuggestionRecord = {
+      ...(input.selectedSpecialist ? { selectedSpecialist: input.selectedSpecialist } : {}),
       suggestionId: randomUUID(),
       sessionId,
       objective,
@@ -2996,9 +3054,9 @@ export class ChatDelegationService {
       mode: "sequential",
       confidence,
       reason:
-        roles.length > 1
+        (roles.length > 1
           ? "Generated a delegation plan for multiple roles."
-          : `Generated a single-role plan for ${roles[0]}.`,
+          : `Generated a single-role plan for ${roles[0]}.`) + describeArchivedRoles(archivedRoles),
       source: "manual",
       createdAt: new Date().toISOString(),
     };
@@ -3025,6 +3083,7 @@ export class ChatDelegationService {
         const objectiveFromSuggestion = typeof parsed.objective === "string" ? parsed.objective.trim() : "";
         const rolesFromSuggestion = Array.isArray(parsed.roles) ? parsed.roles.map((item) => String(item)) : [];
         return this.runChatDelegation(sessionId, {
+          selectedSpecialist: input.selectedSpecialist,
           objective: objectiveFromSuggestion || input.objective,
           roles: rolesFromSuggestion.length > 0 ? rolesFromSuggestion : input.roles,
           mode: input.mode ?? "sequential",
@@ -3044,6 +3103,7 @@ export class ChatDelegationService {
       }
     }
     return this.runChatDelegation(sessionId, {
+      selectedSpecialist: input.selectedSpecialist,
       objective: input.objective,
       roles: input.roles,
       mode: input.mode ?? "sequential",

@@ -2124,6 +2124,7 @@ export interface ChatDelegationStepRecord {
   role: string;
   /** Frozen step instructions used to reject replay drift and restore pending work. */
   instructionSnapshot?: {
+    specialist?: import("./agent-specialist.js").DelegatedSpecialist;
     objective?: string;
     label?: string;
     expectedOutput?: string;
@@ -2192,6 +2193,7 @@ export interface ChatDelegateStepRequest {
 }
 
 export interface ChatDelegateRequest {
+  selectedSpecialist?: import("./agent-specialist.js").SpecialistSelection;
   objective: string;
   roles: string[];
   mode?: ChatDelegationMode;
@@ -2254,6 +2256,7 @@ export interface ChatLatestWorkspaceExplorerResponse {
 }
 
 export interface ChatDelegationSuggestionRecord {
+  selectedSpecialist?: import("./agent-specialist.js").SpecialistSelection;
   suggestionId: string;
   sessionId: string;
   objective: string;
@@ -2365,6 +2368,7 @@ export interface ChatSpecialistCandidatePatchInput {
 }
 
 export interface ChatDelegateSuggestRequest {
+  selectedSpecialist?: import("./agent-specialist.js").SpecialistSelection;
   objective?: string;
   roles?: string[];
   mode?: ChatDelegationMode;
@@ -2379,6 +2383,7 @@ export function chatModeAllowsDynamicTeamGrowth(mode: ChatMode): boolean {
 }
 
 export interface ChatDelegateAcceptRequest {
+  selectedSpecialist?: import("./agent-specialist.js").SpecialistSelection;
   suggestionId?: string;
   objective: string;
   roles: string[];

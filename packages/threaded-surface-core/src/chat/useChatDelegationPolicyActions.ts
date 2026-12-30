@@ -187,7 +187,10 @@ export function shouldHydrateTraceDelegationRun(
 export function buildDelegationGraph(
   selectedTurn: ChatThreadTurnRecord | null,
   fallbackRoles: string[],
-): Pick<ChatDelegateRequest, "roles" | "steps"> {
+  selectedSpecialist?: ChatDelegateRequest["selectedSpecialist"],
+): Pick<ChatDelegateRequest, "roles" | "steps" | "selectedSpecialist"> {
+  // A previous turn's execution plan cannot replace a role reviewed for this request.
+  if (selectedSpecialist) return { roles: [selectedSpecialist.roleId], selectedSpecialist };
   const plannedSteps = selectedTurn?.trace.executionPlan?.steps ?? [];
   const delegatedSteps = plannedSteps
     .filter((step) => typeof step.delegatedRole === "string" && step.delegatedRole.trim().length > 0)
@@ -590,6 +593,7 @@ export function useChatDelegationPolicyActions(input: UseChatDelegationPolicyAct
           delegationSuggestion.objective,
           delegationSuggestion.roles,
           delegationSuggestion.mode,
+          delegationSuggestion.selectedSpecialist,
         ),
         label: "Delegation",
       };
@@ -637,8 +641,9 @@ export function useChatDelegationPolicyActions(input: UseChatDelegationPolicyAct
     objective: string,
     roles: string[],
     mode: NonNullable<ChatDelegateRequest["mode"]>,
+    selectedSpecialist?: ChatDelegateRequest["selectedSpecialist"],
   ): ChatDelegateRequest => {
-    const graph = buildDelegationGraph(selectedTurn, roles);
+    const graph = buildDelegationGraph(selectedTurn, roles, selectedSpecialist);
     const route = resolveDelegationRoute(prefs, selectedProviderId, selectedModel);
     const policyRunId = activeDelegationRun?.runId ?? activeWorkflowTurn?.trace.orchestration?.runId;
     return {
@@ -777,7 +782,8 @@ export function useChatDelegationPolicyActions(input: UseChatDelegationPolicyAct
   const handleRunQuickResearch = () => invoke("handleRunQuickResearch");
   const handleProactivePolicyPatch = (patch: ChatProactivePolicyPatch) => invoke("handleProactivePolicyPatch", patch);
   const handleTriggerProactive = () => invoke("handleTriggerProactive");
-  const handleSuggestDelegation = () => invoke("handleSuggestDelegation");
+  const handleSuggestDelegation = (specialist?: ChatDelegateRequest["selectedSpecialist"]) =>
+    invoke("handleSuggestDelegation", specialist);
   const handleAcceptDelegation = () => invoke("handleAcceptDelegation");
   const handleRunCodeDelegation = (preset: keyof typeof CODE_DELEGATION_PRESETS) =>
     invoke("handleRunCodeDelegation", preset);

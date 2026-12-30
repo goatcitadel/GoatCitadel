@@ -113,6 +113,19 @@ describe("ChatProactiveService loop45 coverage", () => {
       actions: [],
     });
 
+    const archivedRole = createHarness({
+      messages: [{ role: "user", content: "Route this PRD and QA handoff." }],
+      detectDelegationRoles: () => ["product", "qa"],
+    });
+    Object.assign((archivedRole.service as unknown as { ctx: { storage: object } }).ctx.storage, {
+      agentProfiles: {
+        getByRoleId: async (roleId: string) => ({ lifecycleStatus: roleId === "qa" ? "archived" : "active" }),
+      },
+    });
+    await expect(callPlan(archivedRole.service, archivedRole.state.session.sessionId)).resolves.toMatchObject({
+      actions: [{ kind: "delegate", roles: ["product"] }],
+    });
+
     const delegatedTool = createHarness({
       messages: [{ role: "user", content: "Route this PRD and QA handoff with latest weather today." }],
       detectDelegationRoles: () => ["Product", "QA"],

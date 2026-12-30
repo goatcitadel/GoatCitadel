@@ -98,6 +98,9 @@ describe("chat-turn-helpers", () => {
       "qa",
       "ops",
     ]);
+    expect(detectDelegationRoles("Prepare an agenda.")).toEqual(["assistant"]);
+    expect(detectDelegationRoles("Reconcile my memories.")).toEqual(["memory_maintainer"]);
+    expect(detectDelegationRoles("Ask the researcher for evidence.")).toEqual(["researcher"]);
     expect(detectDelegationRoles("Route this through a multi-agent handoff.")).toEqual([
       "product",
       "architect",

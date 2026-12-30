@@ -13,6 +13,12 @@ import {
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
+import {
+  describeArchivedRoles,
+  readDelegatedSpecialists,
+  specialistPlanHash,
+  splitArchivedRoles,
+} from "./agent-specialist-service.js";
 import type { ChatDelegationRunOptions } from "./chat-delegation-service.js";
 import { isRestrictedAutonomousPermissionProfile } from "./code-mode-request-eligibility.js";
 import {
@@ -29,8 +35,11 @@ export const CONFIRMED_DELEGATION_WAKE_EVENT = "chat.confirmed_delegation.resolv
 export interface ConfirmedDelegationProposal {
   promptId: string;
   bindingHash: string;
+  specialistHash?: string;
   objective: string;
   roles: string[];
+  /** Suggested roles left out because their profile is archived, kept so the stored question can name them. */
+  archivedRoles?: string[];
   declined?: boolean;
 }
 
@@ -155,20 +164,58 @@ export async function resumeConfirmedDelegationWait(
   if (!resumed) throw new ConflictError({ message: "Confirmed delegation wait changed before wake." });
 }
 
+const NAMED_DELEGATION_ROLES = [
+  [/\barchitect\b/u, "architect"],
+  [/\bproduct (?:strategist|goat|agent|specialist)\b/u, "product"],
+  [/\bops (?:operator|goat|agent|specialist)\b/u, "ops"],
+  [/\bpersonal assistant\b/u, "assistant"],
+  [/\bmemory[ _-]maintainer\b/u, "memory_maintainer"],
+  [/\b(?:qa|tester|testing specialist)\b/u, "qa"],
+  [/\b(?:researcher|research agent)\b/u, "researcher"],
+  [/\b(?:coder|coding agent|developer)\b/u, "coder"],
+  [/\b(?:reviewer|review agent)\b/u, "reviewer"],
+] as const;
+
 /** A routing hint for this active turn, never permission to start a child. */
 export function suggestActiveTurnDelegationRoles(content: string): string[] {
   const text = content.toLowerCase();
   if (
-    /\b(?:no|without|avoid|never|do not|don't|don’t)\b[^.;!?\n]*\b(?:subagents?|agents?|delegat\w*|tools?)\b/u.test(
+    /\b(?:no|without|avoid|never|do not|don't|don’t)\b[^.;!?\n]*\b(?:subagents?|agents?|specialists?|delegat\w*|tools?|ask|use|start|run|spawn)\b/u.test(
       text,
     ) ||
     /\b(?:answer directly|single run)\b/u.test(text)
   )
     return [];
-  const explicit =
-    /\b(?:use|start|run|spawn|ask|delegate(?: to)?)\b[^.;!?\n]*\b(?:subagents?|agents?|specialists?|qa|researcher|coder|reviewer)\b/u.test(
-      text,
-    );
+  // Only the names in the assignment are targets. "Ask QA to check the coder's patch"
+  // describes one worker, and "use this product to..." is an ordinary request.
+  const selected = new Set<string>();
+  let explicit = false;
+  for (const match of text.matchAll(/\b(use|start|run|spawn|ask|delegate(?: to)?)\s+/gu)) {
+    const start = match.index! + match[0].length;
+    const assignment = text
+      .slice(start, start + 260)
+      .split(
+        /[.;!?\n]|\b(?:to|for|on|with|about|except|excluding|without|instead of|rather than|(?:but )?not|no)\s+/u,
+        1,
+      )[0]!
+      .trim();
+    const matches = NAMED_DELEGATION_ROLES.map(([pattern, role]) => ({
+      index: assignment.search(pattern),
+      role,
+    })).filter(({ index }) => index >= 0);
+    // Bare "Product" and "Ops" are role names only in an assignment or a list.
+    // "Use this product" and "use the product catalog" should remain ordinary work.
+    for (const label of assignment.matchAll(/\b(product|ops)\b(?=\s*(?:$|[,&+]|\b(?:and|then|plus)\b))/gu)) {
+      const before = assignment.slice(0, label.index).trimEnd();
+      if (!before || /(?:[,&+]|\b(?:and|then|plus))$/u.test(before) || (before === "the" && match[1] !== "use")) {
+        matches.push({ index: label.index!, role: label[1] === "product" ? "product" : "ops" });
+      }
+    }
+    for (const hit of matches.sort((left, right) => left.index - right.index)) selected.add(hit.role);
+    if (/\b(?:subagents?|agents?|specialists?)\b/u.test(assignment)) explicit = true;
+  }
+  // Keep every explicitly named role in order. Only inferred work streams use the three-role suggestion limit.
+  if (selected.size > 0) return [...selected];
   if (!explicit) {
     // A bounded hint for clearly separate work streams; ordinary questions do
     // not pay for an extra planning completion.
@@ -182,14 +229,7 @@ export function suggestActiveTurnDelegationRoles(content: string): string[] {
     const useful = work.filter(([pattern]) => pattern.test(text)).map(([, role]) => role);
     return useful.length >= 3 ? useful.slice(0, 3) : [];
   }
-  const roles = [
-    [/\b(?:qa|tester|testing specialist)\b/u, "qa"],
-    [/\b(?:researcher|research agent)\b/u, "researcher"],
-    [/\b(?:coder|coding agent|developer)\b/u, "coder"],
-    [/\b(?:reviewer|review agent)\b/u, "reviewer"],
-  ] as const;
-  const selected = roles.filter(([pattern]) => pattern.test(text)).map(([, role]) => role);
-  return selected.length ? selected.slice(0, 3) : ["researcher"];
+  return ["researcher"];
 }
 
 function bindingHash(input: ChatTurnAgentRunnerInput, content: string): string {
@@ -248,15 +288,20 @@ export async function resolveConfirmedDelegation(
   const control = await readChatTurnControl(storage, input.sessionId, input.turnId);
   let proposal = control.delegationProposal;
   if (proposal?.declined) return;
-  const roles = proposal?.roles ?? suggestActiveTurnDelegationRoles(content);
-  if (!roles.length) return;
   const expectedHash = bindingHash(input, content);
   if (!proposal) {
+    const { roles, archivedRoles } = await splitArchivedRoles(
+      storage.agentProfiles,
+      suggestActiveTurnDelegationRoles(content),
+    );
+    if (!roles.length) return;
     const proposed: ConfirmedDelegationProposal = {
       promptId: randomUUID(),
       bindingHash: expectedHash,
+      specialistHash: specialistPlanHash(await readDelegatedSpecialists(storage.agentProfiles, roles)),
       objective: content,
       roles,
+      ...(archivedRoles.length ? { archivedRoles } : {}),
     };
     const state = await updateChatTurnControl(storage, input.sessionId, input.turnId, (current) => ({
       ...current,
@@ -278,7 +323,7 @@ export async function resolveConfirmedDelegation(
         required: true,
         dismissible: false,
         title: "Delegate this task?",
-        question: `Use ${proposal.roles.join(", ")} for this task?\n\n${proposal.objective.slice(0, 4000)}`,
+        question: `Use ${proposal.roles.join(", ")} for this task?${describeArchivedRoles(proposal.archivedRoles)}\n\n${proposal.objective.slice(0, 4000)}`,
         options: [
           {
             optionId: "run_plan",
@@ -334,6 +379,7 @@ export async function resolveConfirmedDelegation(
       workflowTemplate: CONFIRMED_DELEGATION_WORKFLOW,
       executionPlanId: proposal.promptId,
       stableRunKey: proposal.promptId,
+      expectedSpecialistHash: proposal.specialistHash,
       requireChildWatchers: true,
       preDispatchGuard: async () => {
         await host.assertDelegationExecutionAllowed?.(input);

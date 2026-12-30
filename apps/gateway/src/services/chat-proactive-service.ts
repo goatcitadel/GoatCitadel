@@ -1,4 +1,5 @@
 /* eslint-disable max-lines */
+import { splitArchivedRoles } from "./agent-specialist-service.js";
 import { BACKGROUND_HELPERS_ACTOR_ID } from "./chat-background-helper-message.js";
 import { randomUUID } from "node:crypto";
 import { logger } from "@goatcitadel/gateway-core";
@@ -214,6 +215,7 @@ export interface ChatProactiveServiceContext {
   readonly storage: Pick<
     Storage,
     | "agentCommitments"
+    | "agentProfiles"
     | "approvals"
     | "chatMessages"
     | "chatSessionMeta"
@@ -731,11 +733,15 @@ export class ChatProactiveService {
     const actions: ProactivePlannedAction[] = [];
     const roles = this.callbacks.detectDelegationRoles(text);
     if (roles.length > 1 || /\b(prd|architecture|qa|ops|handoff|route this)\b/i.test(text)) {
-      actions.push({
-        kind: "delegate",
-        objective: text,
-        roles,
-      });
+      const available = await splitArchivedRoles(this.ctx.storage.agentProfiles, roles);
+      // Nothing to suggest only when archiving emptied the list; an empty detection keeps its default roles.
+      if (available.roles.length || !available.archivedRoles.length) {
+        actions.push({
+          kind: "delegate",
+          objective: text,
+          roles: available.roles,
+        });
+      }
     }
 
     const asksTime = /\btime\b/i.test(text);
@@ -1575,8 +1581,9 @@ export class ChatProactiveService {
       status?: TaskRecord["status"];
     },
   ): Promise<TaskRecord> {
-    const current = await this.ctx.storage.tasks.get(taskId);
-    const updated = await this.ctx.storage.tasks.updateWithRevision(
+    const { tasks } = this.ctx.storage;
+    const current = await tasks.get(taskId);
+    const updated = await tasks.updateWithRevision(
       taskId,
       {
         ...(patch.status ? { status: patch.status } : {}),

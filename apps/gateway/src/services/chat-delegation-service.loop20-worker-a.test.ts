@@ -11,7 +11,7 @@ import type {
   DurableRunRecord,
   TaskActivityRecord,
 } from "@goatcitadel/contracts";
-import { canonicalJsonString, NotFoundError } from "@goatcitadel/contracts";
+import { BUILTIN_AGENT_PROFILES, canonicalJsonString, NotFoundError } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
@@ -2127,6 +2127,51 @@ describe("ChatDelegationService loop 20 coverage", () => {
     expect(explicitFallback.suggestion.confidence).toBe(0.84);
   });
 
+  it("leaves archived roles out of a suggestion it picked itself, and refuses one that names them", async () => {
+    const { deps, service } = createHarness();
+    const archived = new Set(["qa"]);
+    const getByRoleId = vi.fn(async (roleId: string) => ({
+      agentId: `builtin-${roleId}`,
+      roleId,
+      lifecycleStatus: archived.has(roleId) ? "archived" : "active",
+    }));
+    Object.assign(deps.storage, { agentProfiles: { getByRoleId } });
+
+    const picked = await service.suggestChatDelegation("sess-1");
+    expect(picked.suggestion.roles).toEqual(expect.arrayContaining(["architect", "coder", "ops"]));
+    expect(picked.suggestion.roles).not.toContain("qa");
+    expect(picked.suggestion.reason).toContain("Not included because the profile is archived: qa.");
+
+    await expect(
+      service.suggestChatDelegation("sess-1", { objective: "Check the build", roles: ["qa"] }),
+    ).rejects.toThrow("The qa agent profile is archived.");
+
+    for (const role of picked.suggestion.roles) archived.add(role);
+    await expect(service.suggestChatDelegation("sess-1")).rejects.toThrow(
+      "Every role suggested for this task is archived",
+    );
+  });
+
+  it("excludes live specialist profiles from both suggestions and runs in prompt-pack sessions", async () => {
+    const { deps, service } = createHarness();
+    const getByRoleId = vi.fn();
+    Object.assign(deps.storage, { agentProfiles: { getByRoleId } });
+    deps.getSession.mockImplementation(() => ({ sessionId: "sess-1", origin: "prompt_pack" }));
+    const request = {
+      objective: "Check a test fixture",
+      roles: ["qa"],
+      selectedSpecialist: { agentId: "builtin-qa", roleId: "qa", updatedAt: "one" },
+    };
+    await expect(service.suggestChatDelegation("sess-1", request)).rejects.toMatchObject(
+      conflictingPlan(/specialist changed or is unavailable/),
+    );
+    await expect(service.runChatDelegation("sess-1", request)).rejects.toMatchObject(
+      conflictingPlan(/specialist changed or is unavailable/),
+    );
+    expect(getByRoleId).not.toHaveBeenCalled();
+    expect(deps.agentSendChatMessage).not.toHaveBeenCalled();
+  });
+
   it("accepts proactive suggestions from stored JSON and falls back to request input on malformed JSON", async () => {
     const parsed = createAcceptHarness(JSON.stringify({ objective: "Stored objective", roles: ["Architect", "QA"] }));
 
@@ -2957,6 +3002,20 @@ describe("ChatDelegationService loop 20 coverage", () => {
 
   it("keeps each step's own instructions when it resumes a persisted plan", async () => {
     const { deps, service, steps } = createHarness();
+    const specialist = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!.specialist;
+    const getByRoleId = vi.fn(async (roleId: string) =>
+      roleId === "reviewer"
+        ? {
+            agentId: "custom-reviewer",
+            roleId,
+            updatedAt: "first",
+            lifecycleStatus: "active",
+            specialistSource: "custom",
+            specialist,
+          }
+        : undefined,
+    );
+    Object.assign(deps.storage, { agentProfiles: { getByRoleId } });
     deps.agentSendChatMessage = vi.fn(async (childSessionId: string): Promise<ChatSendMessageResponse> => {
       const response = createChatResponse(childSessionId);
       if (deps.agentSendChatMessage.mock.calls.length !== 1) {
@@ -2998,6 +3057,9 @@ describe("ChatDelegationService loop 20 coverage", () => {
     const waiting = await service.runChatDelegation("sess-1", request);
     expect(waiting.steps.map((step) => step.status)).toEqual(["running", "pending"]);
     const research = waiting.steps[0]!;
+    const review = waiting.steps[1]!;
+    expect(steps.get(review.stepId)?.instructionSnapshot?.specialist?.instructions).toEqual(specialist);
+    getByRoleId.mockReset().mockRejectedValue(new Error("Resuming a step must not reload its profile"));
     steps.set(research.stepId, {
       ...research,
       status: "completed",
@@ -3006,6 +3068,8 @@ describe("ChatDelegationService loop 20 coverage", () => {
     });
     const resumed = await new ChatDelegationService(deps).runChatDelegation("sess-1", request);
 
+    expect(getByRoleId).not.toHaveBeenCalled();
+    expect(resumed.steps[1]?.instructionSnapshot?.specialist?.instructions).toEqual(specialist);
     expect(resumed.status).toBe("completed");
     expect(deps.agentSendChatMessage).toHaveBeenCalledTimes(2);
     expect((deps.agentSendChatMessage.mock.calls[1]?.[1] as ChatSendMessageRequest).content).toMatch(
