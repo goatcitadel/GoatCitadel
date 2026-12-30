@@ -8,6 +8,7 @@ import type {
   TraceMemoryCandidateType,
 } from "@goatcitadel/contracts";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
+import { LOCAL_LEARNING_TIMEOUT_MS } from "./utility-model-routing.js";
 import { preferredEffort } from "./llm-preferred-effort.js";
 import { preferredTemperature } from "./llm-preferred-temperature.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
@@ -73,7 +74,7 @@ export interface MemoryConsolidationDeps extends MemoryConsolidationWorkSourceDe
     request: ChatCompletionRequest,
     attribution: ModelUsageAttributionContext,
   ) => Promise<ChatCompletionResponse>;
-  resolveModelDefaults: () => Promise<{ providerId?: string; model?: string }>;
+  resolveModelDefaults: () => Promise<{ providerId?: string; model?: string; local?: boolean }>;
   proposeTraceMemoryCandidate: (
     input: TraceMemoryCandidateInput,
     actorId: string,
@@ -332,6 +333,7 @@ export class MemoryConsolidationService {
       {
         providerId: defaults.providerId,
         model: defaults.model,
+        ...(defaults.local ? { timeoutMs: LOCAL_LEARNING_TIMEOUT_MS } : {}),
         messages: [
           { role: "system", content: CONSOLIDATION_SYSTEM_PROMPT },
           { role: "user", content: digest },

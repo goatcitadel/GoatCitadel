@@ -3271,10 +3271,14 @@ export class GatewayService {
           ),
       },
     };
+    const resolveLearningModel = async () => {
+      const route = await this.getBackgroundJobModelDefaults();
+      return route && { ...route, local: this.llmService.isLocalProvider(route.providerId) };
+    };
     const chatPostCommitRuntime = createChatPostCommitRuntime({
       storage: this.storage,
       createChatCompletion: async (request, attribution) => await this.createChatCompletion(request, attribution),
-      resolveModelDefaults: async () => await this.getBackgroundJobModelDefaults(),
+      resolveModelDefaults: resolveLearningModel,
       resolveApiStyle: (providerId, model) => this.llmService.resolveExecutionApiStyle(providerId, model),
       proposeTraceMemoryCandidate: (input, actorId, authority) =>
         this.memoryLifecycleService.proposeTraceMemoryCandidate(input, actorId, authority, { deferEmbedding: true }),
@@ -3372,7 +3376,7 @@ export class GatewayService {
       inspectCanonicalSource: (input) => this.storage.memoryLearnings.inspectConsolidationSource(input),
       readTranscriptOrEmpty: async (sessionId) => await this.readTranscriptOrEmpty(sessionId),
       createChatCompletion: async (request, attribution) => await this.createChatCompletion(request, attribution),
-      resolveModelDefaults: async () => (await this.getBackgroundJobModelDefaults()) ?? {},
+      resolveModelDefaults: async () => (await resolveLearningModel()) ?? {},
       proposeTraceMemoryCandidate: (input, actorId) =>
         this.memoryLifecycleService.proposeTraceMemoryCandidate(input, actorId),
       listExistingInsightsForDedup: async (workspaceId) => [
@@ -12978,9 +12982,7 @@ export class GatewayService {
         this.buildUserMessageContent(message, supportsVision, codeModeRequestEligible),
       getModelTokenMultiplier: (providerId, model) => this.llmService.getModelTokenMultiplier(providerId, model),
       onCompaction: async (input) => {
-        // Both triggers and the background memory flush are record_only observers: a failure is
-        // recorded without disturbing compaction (the caller's storage catch once reclassified a
-        // hook outage as a storage fault and degraded compaction to the verbatim prompt).
+        // Hooks and memory are record-only observers. Keep failures out of compaction's storage breaker.
         try {
           const sessionMeta = await this.storage.chatSessionMeta.get(input.sessionId);
           if (!sessionMeta) return;
@@ -12995,25 +12997,21 @@ export class GatewayService {
             sourceHash: input.sourceHash,
             ...(input.summaryHash ? { summaryHash: input.summaryHash } : {}),
           };
+          const event = { workspaceId, entityType: "chat_session", entityId: input.sessionId, payload };
           if (input.phase === "before") {
-            this.memoryLifecycleService.schedulePrecompactionFlush({ ...payload, turnIds: input.turnIds });
+            const { local, turnIds } = input;
+            this.memoryLifecycleService.schedulePrecompactionFlush({ ...payload, turnIds, local });
             await this.hooksService.runInlineHooks({
-              workspaceId,
+              ...event,
               trigger: "context.compaction.before",
-              entityType: "chat_session",
-              entityId: input.sessionId,
-              payload,
               parsePatch: () => undefined,
             });
             return;
           }
           await this.hooksService.enqueueAfterHooks({
-            workspaceId,
+            ...event,
             trigger: "context.compaction.after",
-            entityType: "chat_session",
-            entityId: input.sessionId,
             idempotencyDiscriminator: `${input.endTurnId}:${input.sourceHash}`,
-            payload,
           });
         } catch {
           // Intentionally continue: recorded by the hooks service; compaction

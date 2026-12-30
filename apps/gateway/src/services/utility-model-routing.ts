@@ -1,6 +1,9 @@
 import type { LlamaCppRuntimeStatus, LlmProviderSummary, LlmRuntimeConfig } from "@goatcitadel/contracts";
 import { isRouteLocalProvider } from "./chat-route-local-ward.js";
 
+/** A local review may need to load the model, process a long prompt and generate a complete draft. */
+export const LOCAL_LEARNING_TIMEOUT_MS = 120_000;
+
 export interface UtilityModelOverride {
   providerId: string;
   model: string;

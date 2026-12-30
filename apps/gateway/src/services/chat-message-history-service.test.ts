@@ -634,15 +634,16 @@ describe("chat-message-history-service", () => {
       registerBackgroundTask: (task) => tasks.push(task),
       isEnabled: async () => true,
     });
-    const phases: Array<{ phase: string; turnIds: readonly string[] }> = [];
+    const phases: Array<{ phase: string; turnIds: readonly string[]; local: boolean }> = [];
     deps.onCompaction = async (input) => {
-      phases.push({ phase: input.phase, turnIds: input.turnIds });
+      phases.push({ phase: input.phase, turnIds: input.turnIds, local: input.local });
       if (input.phase === "before") flush.schedule({ workspaceId: "default", ...input });
     };
     const path = Array.from({ length: 14 }, (_, index) => `turn-${index + 1}`);
     await buildLlmMessagesFromBranchPath(deps, "session-1", path);
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(phases.map((entry) => entry.phase)).toEqual(["before", "after"]);
+    expect(phases.every((entry) => !entry.local)).toBe(true);
     expect(phases[0]!.turnIds).toEqual(upsert.mock.calls[0]![0].turnIds);
     expect(tasks).toHaveLength(1);
     await expect(tasks[0]).rejects.toThrow("candidate store offline");

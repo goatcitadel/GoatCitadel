@@ -3428,7 +3428,7 @@ export class MemoryLifecycleService {
     if (normalizeStructuredWorkspaceId(candidate.workspaceId) !== normalizeStructuredWorkspaceId(workspaceId)) {
       throw new NotFoundError({ entity: "memory_trace_candidate", id: candidateId });
     }
-    return await withReplacementChoice(candidate, this.deps.learnings);
+    return this.prepareCandidateForReview(candidate);
   }
 
   public async listTraceMemoryCandidates(
@@ -3473,7 +3473,11 @@ export class MemoryLifecycleService {
 
   private async readTraceCandidateRows(rows: TraceMemoryCandidateRow[]): Promise<TraceMemoryCandidateRecord[]> {
     const candidates = rows.map((row) => mapTraceMemoryCandidateRow(this.deps.admin, row));
-    return await Promise.all(candidates.map((item) => withReplacementChoice(item, this.deps.learnings)));
+    return Promise.all(candidates.map((item) => this.prepareCandidateForReview(item)));
+  }
+
+  private prepareCandidateForReview(candidate: TraceMemoryCandidateRecord): Promise<TraceMemoryCandidateRecord> {
+    return withReplacementChoice(candidate, this.deps.learnings);
   }
 
   /** Every fact this workspace holds or turned down, for telling a repeat from something new. */
@@ -3765,6 +3769,7 @@ export class MemoryLifecycleService {
       result = await this.runStructuredMemoryTransaction(async () => {
         await this.requireCurrentQueuedSource(candidate, "edit");
         await this.requireCurrentConsolidationSource(candidate, "edit");
+        if (candidate.metadata?.compactionLesson) await this.requireCurrentOperatorSource(candidate);
         const locked = await this.requireTraceMemoryCandidate(candidateId, true);
         this.assertTraceCandidateReview(locked, input);
         if (locked.status !== "proposed" || !locked.editEligibility?.allowed)
@@ -3863,7 +3868,11 @@ export class MemoryLifecycleService {
     throw new ConflictError({ message: messages[phase] });
   }
 
-  private async requireCurrentNaturalSource(candidate: TraceMemoryCandidateRecord): Promise<void> {
+  private async requireCurrentOperatorSource(candidate: TraceMemoryCandidateRecord): Promise<void> {
+    if (candidate.metadata?.compactionLesson) {
+      if (await this.precompactionFlush?.isCurrentLessonSource(candidate)) return;
+      throw new ConflictError({ message: "The source of this memory suggestion changed or is no longer eligible." });
+    }
     const { workspaceId, sourceSessionId, sourceMessageId } = candidate;
     const source =
       sourceSessionId && sourceMessageId
@@ -3890,6 +3899,9 @@ export class MemoryLifecycleService {
     await this.requireAdminSchema("trace_candidates");
     const candidate = await this.requireTraceMemoryCandidate(candidateId);
     this.assertTraceCandidateReview(candidate, review);
+    if (candidate.metadata?.compactionLesson && (options.automatic || !review)) {
+      throw new ValidationError({ message: "Review this lesson before saving it." });
+    }
     if (candidate.status !== "proposed") {
       throw new ValidationError({ message: "Only proposed trace memory candidates can be promoted." });
     }
@@ -3900,8 +3912,8 @@ export class MemoryLifecycleService {
       // Canonical source locks precede the candidate claim, matching the writer.
       await this.requireCurrentQueuedSource(candidate, "promote");
       await this.requireCurrentConsolidationSource(candidate, "before_promotion");
-      if (isNaturalMemoryIntent(candidate.metadata?.memoryIntent)) {
-        await this.requireCurrentNaturalSource(candidate);
+      if (isNaturalMemoryIntent(candidate.metadata?.memoryIntent) || candidate.metadata?.compactionLesson) {
+        await this.requireCurrentOperatorSource(candidate);
       }
       const locked = await this.requireTraceMemoryCandidate(candidateId, true);
       if (locked.reviewHash !== candidate.reviewHash)
@@ -3929,8 +3941,8 @@ export class MemoryLifecycleService {
       const isNaturalIntent = isNaturalMemoryIntent(intentKind);
       let naturalClaim: MemoryClaim | undefined;
       let supersedeTarget: ReplacementTarget | undefined;
+      if (isNaturalIntent || current.metadata?.compactionLesson) await this.requireCurrentOperatorSource(current);
       if (isNaturalIntent) {
-        await this.requireCurrentNaturalSource(current);
         supersedeTarget = await resolveReplacementTarget(current, review?.resolution, this.deps.learnings);
         if (current.metadata?.claim) naturalClaim = normalizeMemoryClaim(current.metadata.claim as MemoryClaim);
       } else if (review?.resolution) {

@@ -125,6 +125,14 @@ function createHarness(overrides: Partial<MemoryConsolidationDeps> = {}) {
 }
 
 describe("MemoryConsolidationService", () => {
+  it.each([true, false])("extends the review request deadline only on a local route (local %s)", async (local) => {
+    const { service, deps } = createHarness({
+      resolveModelDefaults: async () => ({ providerId: "compatible", model: "Qwen", local }),
+    });
+    await service.runConsolidation();
+    expect(vi.mocked(deps.createChatCompletion).mock.calls[0]![0].timeoutMs).toBe(local ? 120_000 : undefined);
+  });
+
   it("binds canonical source hashes and withholds a proposal if source bytes change during drafting", async () => {
     let hash = "a".repeat(64);
     const h = createHarness({
