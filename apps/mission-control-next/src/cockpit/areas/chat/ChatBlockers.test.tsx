@@ -533,6 +533,7 @@ it("approves the displayed memory write once across fresh Gateway observations",
   const record: ApprovalRequest = {
     ...pendingApproval,
     status: "pending",
+    explanationStatus: "not_requested",
     payload: { namespace: "project", content },
     preview: { toolName: "memory.write", target: "Memory namespace: project", content },
     targetLabel: "Memory namespace: project",
