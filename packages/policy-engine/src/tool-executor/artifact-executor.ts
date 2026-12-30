@@ -99,7 +99,10 @@ async function existingFileError(full: string, toolName: string, cause?: unknown
   const showable = !/\p{Cc}/u.test(name + ext);
   for (let suffix = 2; showable && suffix <= 1000 && !example; suffix += 1) {
     const candidate = `${name}-${suffix}${ext}`;
-    if (!(await pathExists(path.join(dir, candidate)))) example = `, such as ${candidate}`;
+    // A name that can't be checked, such as one that is too long, is no use as an example either.
+    const taken = await pathExists(path.join(dir, candidate)).catch(() => undefined);
+    if (taken === undefined) break;
+    if (!taken) example = `, such as ${candidate}`;
   }
   return new Error(
     `${name}${ext} already exists; ${toolName} only makes new files. Nothing was written. Use another name${example}.`,

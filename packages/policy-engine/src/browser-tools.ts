@@ -2187,7 +2187,7 @@ async function extractWeatherSnapshot(page: PlaywrightPage, title: string): Prom
   if (
     !namesWeather(page.url(), title) &&
     !normalizeTemperature(title) &&
-    !normalizeTemperature(await extractText(page, "body", 3500))
+    !normalizeTemperature(await extractText(page, "body", Number.POSITIVE_INFINITY))
   ) {
     // A forecast of something else: its weather widgets would only be waited for.
     return undefined;
