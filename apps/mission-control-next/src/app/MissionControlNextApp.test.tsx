@@ -42,6 +42,7 @@ const appMocks = vi.hoisted(() => ({
   setNotificationToastsEnabled: vi.fn(),
   setTheme: vi.fn(),
   upsertNotificationPresence: vi.fn(async (input) => input),
+  useNotificationPresenceLease: vi.fn(),
   playOperatorAttentionSound: vi.fn(),
   threadedRouteProps: null as null | Record<string, unknown>,
   streamCallbacks: {} as {
@@ -74,6 +75,10 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", () => ({
   fetchRuntimeLifecycleExport: appMocks.fetchRuntimeLifecycleExport,
   fetchOnboardingState: appMocks.fetchOnboardingState,
   upsertNotificationPresence: appMocks.upsertNotificationPresence,
+}));
+
+vi.mock("../hooks/useNotificationPresenceLease", () => ({
+  useNotificationPresenceLease: appMocks.useNotificationPresenceLease,
 }));
 
 vi.mock("@goatcitadel/mission-control-shared/api/review-readiness", () => ({
@@ -765,6 +770,22 @@ describe("MissionControlNextApp", () => {
     });
     expect(appMocks.setActiveCitadelId).toHaveBeenCalledWith("company");
     expect(JSON.stringify(renderer.toJSON())).toContain("Loading Personal workspaces");
+  });
+
+  it("reports presence only while signed in, so a refused report can't start another", async () => {
+    await renderApp();
+    expect(appMocks.useNotificationPresenceLease.mock.lastCall?.[0]).toBe("workspace-1");
+
+    act(() => {
+      appMocks.authRejectionListener?.({
+        authMode: "token",
+        path: "/api/v1/notifications/presence",
+        status: 401,
+        hadStoredAuth: true,
+      });
+    });
+
+    expect(appMocks.useNotificationPresenceLease.mock.lastCall?.[0]).toBe("");
   });
 
   it("returns to the access gate and closes realtime when active credentials are rejected", async () => {

@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => {
   return {
     connectionOptions: { database: "goatcitadel" },
     createLocalAsyncStorage: vi.fn((storage: unknown) => ({ kind: "local", storage })),
-    createPostgresRemoteStorage: vi.fn((input: unknown) => ({ kind: "remote", input })),
+    createPostgresRemoteStorage: vi.fn((input: unknown, _options?: unknown) => ({ kind: "remote", input })),
     createPostgresSyncCompatibilityStorage: vi.fn((input: unknown) => ({ kind: "sync-compat", input })),
     resolveGatewayPostgresConnectionOptions: vi.fn(),
     sqliteStorageInputs: [] as Array<Record<string, unknown>>,
@@ -55,19 +55,23 @@ beforeEach(() => {
 
 describe("createGatewayStorage", () => {
   it("uses worker-owned async PostgreSQL storage by default", () => {
-    const storage = createGatewayStorage(postgresConfig);
+    const onWait = vi.fn();
+    const storage = createGatewayStorage(postgresConfig, { onPostgresSyncWait: onWait });
 
     expect(storage).toMatchObject({ kind: "remote" });
     expect(mocks.resolveGatewayPostgresConnectionOptions).toHaveBeenCalledWith(postgresConfig, {
       applicationName: "goatcitadel-gateway-async",
     });
-    expect(mocks.createPostgresRemoteStorage).toHaveBeenCalledWith({
-      connection: mocks.connectionOptions,
-      migrationsTable: "schema_migrations",
-      transcriptsDir: path.resolve(postgresConfig.rootDir, "data/transcripts"),
-      auditDir: path.resolve(postgresConfig.rootDir, "data/audit"),
-      startupWaitTimeoutMs: 180_000,
-    });
+    expect(mocks.createPostgresRemoteStorage).toHaveBeenCalledWith(
+      {
+        connection: mocks.connectionOptions,
+        migrationsTable: "schema_migrations",
+        transcriptsDir: path.resolve(postgresConfig.rootDir, "data/transcripts"),
+        auditDir: path.resolve(postgresConfig.rootDir, "data/audit"),
+        startupWaitTimeoutMs: 180_000,
+      },
+      { onWait },
+    );
     expect(mocks.createPostgresSyncCompatibilityStorage).not.toHaveBeenCalled();
     expect(mocks.createLocalAsyncStorage).not.toHaveBeenCalled();
   });

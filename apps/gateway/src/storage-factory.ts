@@ -37,13 +37,16 @@ export function createGatewayStorage(
         : "goatcitadel-gateway-sync-rollback",
     });
     if (config.assistant.database.postgres.asyncGatewayEnabled) {
-      return createPostgresRemoteStorage({
-        connection,
-        migrationsTable: config.assistant.database.postgres.migrationsTable,
-        transcriptsDir,
-        auditDir,
-        startupWaitTimeoutMs: POSTGRES_STARTUP_MIGRATION_WAIT_TIMEOUT_MS,
-      });
+      return createPostgresRemoteStorage(
+        {
+          connection,
+          migrationsTable: config.assistant.database.postgres.migrationsTable,
+          transcriptsDir,
+          auditDir,
+          startupWaitTimeoutMs: POSTGRES_STARTUP_MIGRATION_WAIT_TIMEOUT_MS,
+        },
+        { onWait: options.onPostgresSyncWait },
+      );
     }
 
     return createLocalAsyncStorage(

@@ -99,6 +99,10 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Fixed
 
+- The **Database wait** figures (System › Runtime) show real waits on PostgreSQL. They always read zero, so a slow database looked healthy.
+- An Assembly run that was going when GoatCitadel stopped now ends as failed and says why. It used to say it was running forever. What it had already finished is kept.
+- Starting up no longer loads the saved state of every finished run just to measure its size.
+- Classic no longer sends presence reports over and over while you are signed out.
 - A schedule the assistant makes in a chat with full web access off keeps that limit when it runs. Before, its runs had full web access. Schedules made before this update don't change; ask for them again to add the limit.
 - A deliverable you are typing on a task, or an answer to a question in Chat, is still there if the page fails to refresh or you leave and come back. It is kept in memory until you reload, and secrets are never kept.
 - A commit waits up to 15 minutes for the repository's hooks instead of 20 seconds, and stops when you stop the reply. Search and page-reading tools tell the model when results were cut short, skipped or came from the whole page.

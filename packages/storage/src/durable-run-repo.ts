@@ -59,6 +59,13 @@ function listPendingRunIds(
   return rows.map((row) => row.run_id);
 }
 
+interface TerminalCheckpoint {
+  checkpointId: string;
+  runId: string;
+  stateBytes: number | bigint | string;
+  createdAt: string;
+}
+
 export class DurableRunRepository {
   private readonly databaseNowStmt;
   private readonly insertRunStmt;
@@ -1288,12 +1295,13 @@ export class DurableRunRepository {
       prunedOrphans += Number(result.changes ?? 0);
     }
 
+    // Only the size is needed: the saved state itself can be far larger than the budget.
     const terminalCheckpoints = this.db
       .prepare(
         `
         SELECT cp.checkpoint_id AS "checkpointId",
                cp.run_id AS "runId",
-               cp.state_json AS "stateJson",
+               ${this.stateBytesSql("cp.state_json")} AS "stateBytes",
                cp.created_at AS "createdAt"
         FROM durable_checkpoints cp
         INNER JOIN durable_runs r ON r.run_id = cp.run_id
@@ -1301,12 +1309,9 @@ export class DurableRunRepository {
         ORDER BY cp.run_id ASC, cp.created_at ASC, cp.checkpoint_id ASC
       `,
       )
-      .all() as Array<{ checkpointId: string; runId: string; stateJson: string; createdAt: string }>;
+      .all() as TerminalCheckpoint[];
 
-    const perRunBuckets = new Map<
-      string,
-      Array<{ checkpointId: string; runId: string; stateJson: string; createdAt: string }>
-    >();
+    const perRunBuckets = new Map<string, TerminalCheckpoint[]>();
     for (const row of terminalCheckpoints) {
       const bucket = perRunBuckets.get(row.runId) ?? [];
       bucket.push(row);
@@ -1314,7 +1319,7 @@ export class DurableRunRepository {
     }
 
     let prunedAged = 0;
-    const survivingTerminal: Array<{ checkpointId: string; runId: string; stateJson: string; createdAt: string }> = [];
+    const survivingTerminal: TerminalCheckpoint[] = [];
     for (const bucket of perRunBuckets.values()) {
       const overflow = Math.max(0, bucket.length - keepPerRun);
       for (const victim of bucket.slice(0, overflow)) {
@@ -1337,7 +1342,7 @@ export class DurableRunRepository {
         if (runningBytes <= diskBudgetBytes) {
           break;
         }
-        const victimBytes = byteLength(victim.stateJson);
+        const victimBytes = Number(victim.stateBytes);
         const result = deleteByIdStmt.run(victim.checkpointId);
         const changes = Number(result.changes ?? 0);
         if (changes > 0) {
@@ -1355,11 +1360,12 @@ export class DurableRunRepository {
     };
   }
 
+  private stateBytesSql(column: string): string {
+    return this.db.dialect === "postgres" ? `OCTET_LENGTH(${column})` : `LENGTH(CAST(${column} AS BLOB))`;
+  }
+
   private measureCheckpointBytes(): number {
-    const byteCountSql =
-      this.db.dialect === "postgres"
-        ? "SELECT COALESCE(SUM(OCTET_LENGTH(state_json)), 0) AS bytes FROM durable_checkpoints"
-        : "SELECT COALESCE(SUM(LENGTH(CAST(state_json AS BLOB))), 0) AS bytes FROM durable_checkpoints";
+    const byteCountSql = `SELECT COALESCE(SUM(${this.stateBytesSql("state_json")}), 0) AS bytes FROM durable_checkpoints`;
     const row = this.db.prepare(byteCountSql).get() as { bytes: number | bigint } | undefined;
     return Number(row?.bytes ?? 0);
   }
@@ -1479,10 +1485,6 @@ function mapDeadLetterRow(row: DurableDeadLetterRow): DurableDeadLetterRecord {
     resolvedAt: row.resolved_at ?? undefined,
     resolutionNote: row.resolution_note ?? undefined,
   };
-}
-
-function byteLength(value: string): number {
-  return Buffer.byteLength(value, "utf8");
 }
 
 function normalizeLeaseDurationMs(value: number): number {
