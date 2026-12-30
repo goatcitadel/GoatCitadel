@@ -151,16 +151,19 @@ describe("tool executor edge coverage", () => {
     });
 
     expect(mocked.execFileAsync).toHaveBeenCalledWith("git", ["add", "--", filePath], expect.any(Object));
-    expect(mocked.execFileAsync).toHaveBeenCalledWith(
-      "git",
-      ["commit", "-m", "coverage checkpoint"],
-      expect.any(Object),
-    );
+    expect(mocked.spawn).toHaveBeenCalledWith("git", ["commit", "-m", "coverage checkpoint"], expect.any(Object));
     expect(mocked.execFileAsync).toHaveBeenCalledWith(
       "git",
       ["worktree", "add", "--", path.resolve(worktreePath), "codex/coverage-edge"],
       expect.any(Object),
     );
+  });
+
+  it("reports why a commit failed, including what git wrote to its ordinary output", async () => {
+    mocked.spawnResult = { stdout: "nothing to commit, working tree clean", stderr: "", exitCode: 1 };
+    await expect(
+      executeTool(request("git.commit", { message: "coverage checkpoint" }), config, storageStub()),
+    ).rejects.toThrow("git commit failed with exit code 1\nnothing to commit, working tree clean");
   });
 
   it("rejects option-shaped git operands before invoking git", async () => {
@@ -541,7 +544,11 @@ describe("tool executor edge coverage", () => {
       config,
       storageStub(),
     );
-    expect(limited).toMatchObject({ count: 1 });
+    expect(limited).toMatchObject({ count: 1, limitReached: true });
+    expect(limited.limitNote).toBe(
+      "The search stopped at 1 matches, so there may be more. Raise limit (up to 200) or narrow the search.",
+    );
+    expect(fileMatch.limitReached).toBeUndefined();
     expect(String((limited.matches as Array<Record<string, unknown>>)[0]?.path)).not.toContain(
       `${path.sep}.git${path.sep}`,
     );
@@ -1091,7 +1098,7 @@ describe("tool executor edge coverage", () => {
       config,
       storageStub(),
     );
-    expect(contentMatches).toMatchObject({ count: 1 });
+    expect(contentMatches).toMatchObject({ count: 1, limitReached: true });
     const matchPath = String((contentMatches.matches as Array<Record<string, unknown>>)[0]?.path ?? "");
     expect(matchPath).toMatch(/\.ts$/);
     expect(matchPath).not.toContain(`${path.sep}.git${path.sep}`);
@@ -1102,6 +1109,19 @@ describe("tool executor edge coverage", () => {
       storageStub(),
     );
     expect(skippedNonCodeFile).toMatchObject({ count: 0 });
+
+    await fs.writeFile(path.join(searchRoot, "report.pdf"), Buffer.from("needle\0binary", "utf8"));
+    const withBinary = await executeTool(
+      request("file.find", { path: searchRoot, pattern: "needle" }),
+      config,
+      storageStub(),
+    );
+    expect(withBinary).toMatchObject({
+      count: 3,
+      skippedBinaryFiles: 1,
+      skippedBinaryNote: "Binary files, such as PDF and Office files, were not searched.",
+    });
+    expect(withBinary.limitReached).toBeUndefined();
 
     const longDoc = `${"x".repeat(1300)} needle ${"y".repeat(1300)}`;
     const memoryStorage = knowledgeStorage();

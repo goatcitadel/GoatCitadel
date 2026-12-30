@@ -132,6 +132,10 @@ export { parseWecomTarget } from "./tool-executor/wecom-client.js";
 export { qqbotPassiveReplyLimit } from "./tool-executor/qqbot-client.js";
 export { resolveFixedOutboundHostsForTool } from "./tool-executor/fixed-outbound-hosts.js";
 const execFileAsync = promisify(execFile);
+/** A commit runs the repository's hooks, which often lint or test, so it gets the longest limit shell.exec allows. */
+const GIT_COMMIT_TIMEOUT_MS = 900_000;
+/** The package-script tools run without an approval, so a longer run belongs in shell.exec. */
+const PACKAGE_SCRIPT_TIMEOUT_MS = 120_000;
 const SHELL_EXEC_DEFAULT_TIMEOUT_MS = 20000;
 const SHELL_EXEC_MAX_BUFFER_BYTES = 1024 * 1024;
 const GIT_DIFF_SNIPPET_BYTES = 12_000;
@@ -1012,6 +1016,7 @@ async function shellExec(
   const executable = resolveExecutableCommand(parsed.file, parsed.args);
   await assertBeforeProcessSpawn(runtimeHooks, request, "shell.exec", cwd);
   const outcome = await runShellExecToCompletion(
+    "shell.exec",
     executable,
     cwd,
     request.signal,
@@ -1043,6 +1048,8 @@ async function shellExec(
 }
 
 interface ShellExecOutcome {
+  /** Set when the tool ended the command, rather than the command ending by itself. */
+  stopped?: "timeout" | "abort";
   pid?: number;
   stdout: CapturedShellOutput;
   stderr: CapturedShellOutput;
@@ -1057,6 +1064,7 @@ interface ShellExecOutcome {
  * preserving the end of each stream and continuing to drain the child.
  */
 function runShellExecToCompletion(
+  toolName: string,
   executable: ResolvedExecutableCommand,
   cwd: string | undefined,
   signal: AbortSignal | undefined,
@@ -1104,7 +1112,7 @@ function runShellExecToCompletion(
           // tree killed, so nothing keeps running after the call settles. Its exit settles us;
           // one more grace bounds the wait should the exit never be reported (the kill is tried once).
           forceKilled = true;
-          forceTerminateShellProcessTree(child, "shell.exec force kill", posixProcessGroup, {
+          forceTerminateShellProcessTree(child, `${toolName} force kill`, posixProcessGroup, {
             command: executable.file,
             cwd,
           });
@@ -1133,13 +1141,13 @@ function runShellExecToCompletion(
 
     const timer = setTimeout(() => {
       timedOut = true;
-      killTree("shell.exec timeout");
+      killTree(`${toolName} timeout`);
     }, timeoutMs);
     timer.unref?.();
 
     const onAbort = () => {
       aborted = true;
-      killTree("shell.exec abort");
+      killTree(`${toolName} abort`);
     };
     if (signal) {
       if (signal.aborted) {
@@ -1149,7 +1157,7 @@ function runShellExecToCompletion(
       }
     }
 
-    const finish = (exitCode: number, extraStderr?: string) => {
+    const finish = (exitCode: number, extraStderr?: string, stopped?: ShellExecOutcome["stopped"]) => {
       if (settled) {
         return;
       }
@@ -1170,6 +1178,7 @@ function runShellExecToCompletion(
         stdout: stdout.finish(),
         stderr: capturedStderr,
         exitCode,
+        ...(stopped ? { stopped } : {}),
       });
     };
 
@@ -1179,11 +1188,11 @@ function runShellExecToCompletion(
     // `heldPipes` marks an exit whose streams never closed: say so, since output may be incomplete.
     const settleFromExit = (code: number | null, exitSignal: NodeJS.Signals | null, heldPipes: boolean) => {
       if (timedOut) {
-        finish(-1, `shell.exec timed out after ${timeoutMs}ms; process tree killed.`);
+        finish(-1, `${toolName} timed out after ${timeoutMs}ms; process tree killed.`, "timeout");
         return;
       }
       if (aborted) {
-        finish(-1, "shell.exec aborted; process tree killed.");
+        finish(-1, `${toolName} aborted; process tree killed.`, "abort");
         return;
       }
       if (overflow) {
@@ -1496,13 +1505,24 @@ async function gitAdd(request: ToolInvokeRequest, config: ToolPolicyConfig, stor
 async function gitCommit(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
   const message = required(request.args.message, "message");
   const cwd = await resolveGitFolder(request, config, storage, "write");
-  const { stdout } = await execFileAsync("git", ["commit", "-m", message], {
+  const outcome = await runShellExecToCompletion(
+    "git.commit",
+    { file: "git", args: ["commit", "-m", message] },
     cwd,
-    timeout: 20000,
-    windowsHide: true,
-    env: buildGitSpawnEnv(config),
-  });
-  return { committed: true, output: stdout.slice(0, 4000), cwd };
+    request.signal,
+    buildGitSpawnEnv(config),
+    GIT_COMMIT_TIMEOUT_MS,
+  );
+  const stdout = scrubCapturedShellOutput(outcome.stdout);
+  if (outcome.exitCode !== 0) {
+    const stderr = scrubCapturedShellOutput(outcome.stderr);
+    const reason = outcome.stopped
+      ? "git.commit was stopped before it finished, so the commit may or may not have been made. Check git status and the latest commit before trying again."
+      : `git commit failed with exit code ${outcome.exitCode}`;
+    const details = [boundShellStream(stderr.head, stderr).text, boundShellStream(stdout.head, stdout).text];
+    throw new Error([reason, ...details.filter(Boolean)].join("\n"));
+  }
+  return { committed: true, output: stdout.head.slice(0, 4000), cwd };
 }
 
 async function gitBranchCreate(request: ToolInvokeRequest, config: ToolPolicyConfig, storage: AsyncStorage) {
@@ -1590,11 +1610,12 @@ async function runRestricted(
   const command = resolveRestrictedCommand(manager, cmdArgs);
   await assertBeforeProcessSpawn(runtimeHooks, request, toolName, cwd);
   const outcome = await runShellExecToCompletion(
+    toolName,
     command,
     cwd,
     request.signal,
     buildModelSpawnEnv(config),
-    120000,
+    PACKAGE_SCRIPT_TIMEOUT_MS,
     8 * 1024 * 1024,
     true,
   );
@@ -1610,7 +1631,8 @@ async function runRestricted(
     const details = diagnostics
       .filter(([, stream]) => stream.text || stream.truncated)
       .map(([name, stream]) => `${name}${stream.truncated ? " (truncated)" : ""}: ${stream.text}`);
-    throw new Error([`Command failed with exit code ${outcome.exitCode}`, ...details].join("\n"));
+    const advice = outcome.stopped === "timeout" ? ["For a longer run use shell.exec with timeoutMs."] : [];
+    throw new Error([`Command failed with exit code ${outcome.exitCode}`, ...advice, ...details].join("\n"));
   }
   return {
     manager,

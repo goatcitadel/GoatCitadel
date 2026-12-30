@@ -125,7 +125,13 @@ async function fileReadRange(
   const { content, sha256 } = await readUtf8FileBounded(full, FILE_READ_RANGE_MAX_BYTES);
   const selected = selectLineRange(content, args.startLine, args.endLine);
   if (Buffer.byteLength(selected.content, "utf8") > FILE_READ_RANGE_MAX_OUTPUT_BYTES) {
-    throw new Error(`Filesystem line range exceeds the ${FILE_READ_RANGE_MAX_OUTPUT_BYTES} byte output limit: ${full}`);
+    const next =
+      selected.startLine === selected.endLine
+        ? "This one line is over the limit. Inside Code Mode use docs.read_bytes."
+        : "Ask for fewer lines.";
+    throw new Error(
+      `Filesystem line range exceeds the ${FILE_READ_RANGE_MAX_OUTPUT_BYTES} byte output limit: ${full}. ${next}`,
+    );
   }
   return {
     path: full,
@@ -149,7 +155,7 @@ async function fileFind(
     rootPath: required(args.path, "path"),
     pattern: required(args.pattern, "pattern"),
     caseSensitive: asBoolean(args.caseSensitive, false),
-    limit: clampInt(args.limit, 25, 1, 200),
+    limit: clampInt(args.limit, 25, 1, SEARCH_MAX_MATCHES),
     config,
     storage,
     deps,
@@ -168,7 +174,7 @@ async function codeSearch(
     rootPath: required(args.path, "path"),
     pattern: required(args.query, "query"),
     caseSensitive: asBoolean(args.caseSensitive, false),
-    limit: clampInt(args.limit, 25, 1, 200),
+    limit: clampInt(args.limit, 25, 1, SEARCH_MAX_MATCHES),
     config,
     storage,
     deps,
@@ -188,7 +194,7 @@ async function codeSearchFiles(
   const fullRoot = path.resolve(rootPath);
   const query = required(args.query, "query");
   const caseSensitive = asBoolean(args.caseSensitive, false);
-  const limit = clampInt(args.limit, 25, 1, 200);
+  const limit = clampInt(args.limit, 25, 1, SEARCH_MAX_MATCHES);
   const normalizedQuery = caseSensitive ? query : query.toLowerCase();
   const matches: Array<{ path: string; name: string; type: "file" | "dir" }> = [];
   const pending = [fullRoot];
@@ -237,7 +243,18 @@ async function codeSearchFiles(
     query,
     count: matches.length,
     matches,
+    ...searchLimitNote(matches.length, limit),
     ...(skippedDirs > 0 ? { skippedDirs } : {}),
+  };
+}
+
+/** A full page of matches looks complete, so say that the search stopped there. */
+function searchLimitNote(count: number, limit: number) {
+  if (count < limit) return {};
+  const advice = limit < SEARCH_MAX_MATCHES ? `Raise limit (up to ${SEARCH_MAX_MATCHES}) or narrow` : "Narrow";
+  return {
+    limitReached: true,
+    limitNote: `The search stopped at ${limit} matches, so there may be more. ${advice} the search.`,
   };
 }
 
@@ -426,6 +443,7 @@ async function searchFileContents(input: {
   let skippedDirs = 0;
   let skippedLinks = 0;
   let skippedOversizeFiles = 0;
+  let skippedBinaryFiles = 0;
 
   while (pending.length > 0 && matches.length < input.limit) {
     const current = pending.pop() as string;
@@ -468,8 +486,12 @@ async function searchFileContents(input: {
       skippedOversizeFiles += 1;
       continue;
     }
-    const content = await fs.readFile(current, "utf8");
-    const lines = content.split(/\r?\n/);
+    const bytes = await fs.readFile(current);
+    if (looksBinary(bytes)) {
+      skippedBinaryFiles += 1;
+      continue;
+    }
+    const lines = bytes.toString("utf8").split(/\r?\n/);
     for (let index = 0; index < lines.length; index += 1) {
       const lineText = lines[index] ?? "";
       const haystack = input.caseSensitive ? lineText : lineText.toLowerCase();
@@ -492,6 +514,7 @@ async function searchFileContents(input: {
     pattern: input.pattern,
     count: matches.length,
     matches,
+    ...searchLimitNote(matches.length, input.limit),
     ...(skippedDirs > 0 ? { skippedDirs } : {}),
     ...(skippedLinks > 0 ? { skippedLinks } : {}),
     ...(skippedOversizeFiles > 0
@@ -499,6 +522,9 @@ async function searchFileContents(input: {
           skippedOversizeFiles,
           skippedOversizeNote: `files larger than ${SEARCH_MAX_CONTENT_FILE_BYTES} bytes were not content-searched; use file.read_range for those`,
         }
+      : {}),
+    ...(skippedBinaryFiles > 0
+      ? { skippedBinaryFiles, skippedBinaryNote: "Binary files, such as PDF and Office files, were not searched." }
       : {}),
   };
 }
@@ -515,7 +541,7 @@ async function readUtf8FileBounded(
       throw new Error(`Filesystem read requires a regular file: ${fullPath}`);
     }
     if (stat.size > maxBytes) {
-      throw filesystemReadLimitError(fullPath, maxBytes);
+      throw filesystemReadLimitError(fullPath, maxBytes, stat.size);
     }
 
     const chunks: Buffer[] = [];
@@ -532,7 +558,7 @@ async function readUtf8FileBounded(
     }
 
     if (bytes > maxBytes) {
-      throw filesystemReadLimitError(fullPath, maxBytes);
+      throw filesystemReadLimitError(fullPath, maxBytes, bytes);
     }
     const raw = Buffer.concat(chunks, bytes);
     const content = raw.toString("utf8");
@@ -545,8 +571,14 @@ async function readUtf8FileBounded(
   }
 }
 
-function filesystemReadLimitError(fullPath: string, maxBytes: number): Error {
-  return new Error(`Filesystem read exceeds the ${maxBytes} byte limit: ${fullPath}`);
+function filesystemReadLimitError(fullPath: string, maxBytes: number, size: number): Error {
+  const next =
+    size > FILE_READ_RANGE_MAX_BYTES
+      ? `. This file is ${size} bytes, too large to read by lines. Inside Code Mode use docs.read_bytes to read it in parts.`
+      : maxBytes === FILESYSTEM_READ_MAX_BYTES
+        ? ". Use file.read_range with startLine and endLine to read it in parts."
+        : "";
+  return new Error(`Filesystem read exceeds the ${maxBytes} byte limit: ${fullPath}${next}`);
 }
 
 function selectLineRange(
@@ -648,6 +680,7 @@ const SEARCH_ROOT_SKIPPED_RELATIVE_DIRS = new Set([
 // binaries or logs into memory for substring matching is wasted I/O. Skips are
 // counted in the result so the model knows the search was not exhaustive.
 const SEARCH_MAX_CONTENT_FILE_BYTES = 1_500_000;
+const SEARCH_MAX_MATCHES = 200;
 
 function shouldSkipSearchEntry(name: string): boolean {
   return SEARCH_SKIPPED_DIR_NAMES.has(name);

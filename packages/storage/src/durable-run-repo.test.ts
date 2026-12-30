@@ -859,6 +859,30 @@ describe("DurableRunRepository", () => {
     assert.deepEqual(repo.listPendingGeneralChatPostCommitRunIds(1, cancelled.runId), [completed.runId]);
   });
 
+  it("limits pending run lists to runs updated since a given time", () => {
+    const repo = createRepo();
+    const lists = [
+      ["failed", "linkedFinalizationPending", repo.listPendingLinkedFinalizationRunIds.bind(repo)],
+      ["completed", "autonomousChatPostCommitPending", repo.listPendingAutonomousChatPostCommitRunIds.bind(repo)],
+      ["completed", "generalChatPostCommitPending", repo.listPendingGeneralChatPostCommitRunIds.bind(repo)],
+    ] as const;
+    for (const [status, marker, list] of lists) {
+      const make = (suffix: string, updatedAt: string) => {
+        const runId = `${marker}-${suffix}`;
+        repo.createRun({ runId, workflowKey: "chat.turn.execute", status, metadata: { [marker]: { version: 1 } } });
+        repo.updateRun({ runId, status, updatedAt });
+        return runId;
+      };
+      const old = make("a-old", "2026-01-01T00:00:00.000Z");
+      const edge = make("b-edge", "2026-01-02T00:00:00.000Z");
+      const recent = make("c-recent", "2026-01-03T00:00:00.000Z");
+
+      assert.deepEqual(list(), [old, edge, recent]);
+      assert.deepEqual(list(500, undefined, "2026-01-02T00:00:00.000Z"), [edge, recent]);
+      assert.deepEqual(list(1, edge, "2026-01-02T00:00:00.000Z"), [recent]);
+    }
+  });
+
   it("covers run validation, lease lifecycle, indexes, and dead-letter edge cases", () => {
     const repo = createRepo();
 
