@@ -5,6 +5,7 @@ import type {
 } from "@goatcitadel/contracts";
 import { hasPublicAmazonLookupIntent } from "../orchestration/live-data-detect.js";
 import { hasPrivateDataReference } from "../orchestration/private-data-detect.js";
+import { readOwnRequest } from "./chat-own-request.js";
 
 export interface ResolveChatTurnExecutionProfileInput {
   readonly request: ChatSendMessageRequest;
@@ -122,7 +123,7 @@ const CODE_FILE_ACTION_RE =
 
 /** Server-owned admission hint. A local route and durable execution are required separately. */
 export function detectSustainedCodingIntent(content: string): boolean {
-  const text = content.trim();
+  const text = readOwnRequest(content).trim();
   if (
     !text ||
     !CODING_ACTION_RE.test(text) ||

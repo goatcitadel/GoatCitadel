@@ -1,4 +1,9 @@
-import { isObsidianTool } from "@goatcitadel/contracts";
+import {
+  isObsidianTool,
+  redactSecretText,
+  SECRET_ENV_KEY_PATTERN,
+  SECRET_REDACTION_MARKER,
+} from "@goatcitadel/contracts";
 
 /**
  * Plain-language wording for failures an operator reads in Chat and the Inbox.
@@ -10,7 +15,8 @@ import { isObsidianTool } from "@goatcitadel/contracts";
 // text follows it. Unquoted prose after a spaced name can be over-redacted, which is the safe direction.
 const WINDOWS_HOME_PATTERN =
   /[A-Za-z]:[\\/]+Users[\\/]+(?:[^\\/:\s'"`<>|]+(?: [^\\/:\s'"`<>|]+)*(?=[\\/'"`<>|]|$)|[^\\/\s'"`<>|]+)/giu;
-const POSIX_HOME_PATTERN = /(?<![\w.])\/(?:home|Users)\/[^/\s'"`<>|]+/gu;
+const POSIX_HOME_PATTERN =
+  /(?<![\w.])(?:\/[a-z])?\/(?:home|Users)\/(?:[^/:\s'"`<>|]+(?: [^/:\s'"`<>|]+)*(?=[/'"`<>|]|$)|[^/\s'"`<>|]+)/gu;
 
 /** Replaces home-directory prefixes (which carry the OS username) with `~`. */
 export function redactLocalHomePaths(text: string): string {
@@ -18,6 +24,12 @@ export function redactLocalHomePaths(text: string): string {
 }
 
 const TOOL_DISPLAY_NAMES: Record<string, string> = {
+  "chat.tool_batch": "Planned steps",
+  "time.now": "Read the time",
+  "fs.stat": "Check file",
+  "file.read_range": "Read part of a file",
+  "code.search": "Search code",
+  "code.search_files": "Find code files",
   "shell.exec": "Run command",
   "shell.exec_background": "Background command",
   "shell.background_output": "Background command output",
@@ -43,11 +55,101 @@ const TOOL_DISPLAY_NAMES: Record<string, string> = {
   "obsidian.append": "Add to note",
 };
 
+const MAX_ERROR_LENGTH = 400;
+
 /** How the policy engine marks the error a tool gave, unlike its own reasons for stopping one. */
 const TOOL_ERROR_PREFIX = "execution error: ";
 
+/** Whether a tool ran and gave this error, rather than being stopped by policy. */
+export function isToolExecutionError(reason: string | undefined): boolean {
+  return reason?.startsWith(TOOL_ERROR_PREFIX) === true;
+}
+
+export function stripToolErrorPrefix(reason: string): string {
+  return isToolExecutionError(reason) ? reason.slice(TOOL_ERROR_PREFIX.length) : reason;
+}
+
 export function describeToolForOperator(toolName: string): string {
-  return TOOL_DISPLAY_NAMES[toolName] ?? "The approved action";
+  return TOOL_DISPLAY_NAMES[toolName] ?? toolName;
+}
+
+/** A variable that holds the credential itself, unlike GOATCITADEL_AUTH_MODE. Its value is hidden whatever it is. */
+const HOLDS_CREDENTIAL = /(?:PASSWORD|PASSPHRASE|SECRET|TOKEN|KEY|CREDENTIALS?|COOKIE)$/iu;
+/** Shorter values are found in ordinary words, so they are hidden only where they stand alone. */
+const MIN_CREDENTIAL_LENGTH = 4;
+/** What the other variables hold when they are only settings. Hiding these words would garble the error. */
+const SETTING_WORD = /^(?:true|false|none|null|auto|token|basic|bearer|oauth|enabled|disabled)$/iu;
+
+/** A value that can also be a word the shared rules look for, as in "Authorization: Bearer". */
+const PLAIN_WORD = /^[a-z_-]+$/iu;
+
+/** How the tool executor marks the place where it cut long command output. */
+const OUTPUT_CUT = "…[shell output truncated:";
+
+/** What variables named as credentials hold, longest first. */
+function readCredentialValues(): string[] {
+  return Object.entries(process.env)
+    .filter(([name]) => SECRET_ENV_KEY_PATTERN.test(name) || HOLDS_CREDENTIAL.test(name))
+    .map(([name, value]) => ({ name, value: value?.trim() ?? "" }))
+    .filter(
+      ({ name, value }) =>
+        value !== "" &&
+        (HOLDS_CREDENTIAL.test(name) || (value.length >= MIN_CREDENTIAL_LENGTH && !SETTING_WORD.test(value))),
+    )
+    .map(({ value }) => value)
+    .sort((left, right) => right.length - left.length);
+}
+
+/**
+ * Hides credential values, including the short and spaced ones that the shared rule skips. Any run of spaces or line
+ * breaks matches any other, since an error can be shown on one line.
+ */
+function redactCredentialValues(text: string, values: readonly string[]): string {
+  return values.reduce((redacted, value) => {
+    const pattern = value
+      .split(/\s+/u)
+      .map((part) => part.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"))
+      .join("\\s+");
+    const found = value.length < MIN_CREDENTIAL_LENGTH ? `(?<!\\w)${pattern}(?!\\w)` : pattern;
+    return redacted.replace(new RegExp(found, "gu"), SECRET_REDACTION_MARKER);
+  }, text);
+}
+
+/**
+ * Home paths go first: the environment holds them too, and `~` reads better than the name of a variable. Plain words go
+ * last: hiding "Bearer" any sooner would keep the shared rules from finding the token after it.
+ */
+function redactForChat(text: string): string {
+  const values = readCredentialValues();
+  const distinct = values.filter((value) => !PLAIN_WORD.test(value));
+  const words = values.filter((value) => PLAIN_WORD.test(value));
+  const shared = redactSecretText(redactCredentialValues(redactLocalHomePaths(text), distinct), { env: process.env });
+  return redactCredentialValues(shared.value, words);
+}
+
+/**
+ * The cut in long command output can fall inside a credential, and half of one matches no rule. So the text stops short
+ * of the cut by the length of the longest credential.
+ */
+function redactBeforeCut(text: string): string {
+  const cut = text.indexOf(OUTPUT_CUT);
+  if (cut < 0) return redactForChat(text);
+  const longest = readCredentialValues()[0]?.length ?? 0;
+  const redacted = redactForChat(text.slice(0, cut).trimEnd());
+  return `${redacted.slice(0, Math.max(0, redacted.length - longest))}…`;
+}
+
+function shorten(text: string): string {
+  return text.length > MAX_ERROR_LENGTH ? `${text.slice(0, MAX_ERROR_LENGTH)}…` : text;
+}
+
+/** The error in one line, safe to show in Chat: no secret, and no profile name in a path. */
+function describeRawError(message: string): string {
+  const flattened = stripToolErrorPrefix(message)
+    .replace(/^blocked: /u, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return shorten(redactBeforeCut(flattened));
 }
 
 /** A short cause an operator can act on, without paths or error codes. */
@@ -66,17 +168,17 @@ export function buildPlainApprovedToolFailureText(
   toolName: string,
   failure: { message: string; kind: string },
 ): string {
-  const label = describeToolForOperator(toolName);
-  const subject = label === "The approved action" ? label : `The approved action (${label})`;
+  const subject = `The approved action (${describeToolForOperator(toolName)})`;
   if (failure.kind === "manual_reconciliation") {
     return `${subject} may have partly run and needs manual reconciliation. Check the target system before trying again.`;
   }
   // What the note tools say is written for the person reading it.
-  if (isObsidianTool(toolName) && failure.message.startsWith(TOOL_ERROR_PREFIX)) {
-    return redactLocalHomePaths(failure.message.slice(TOOL_ERROR_PREFIX.length));
+  if (isObsidianTool(toolName) && isToolExecutionError(failure.message)) {
+    return shorten(redactForChat(stripToolErrorPrefix(failure.message)));
   }
   const cause = describeFailureCause(failure.message);
-  return cause
-    ? `${subject} didn't work because ${cause}. Open Activity for technical details.`
-    : `${subject} didn't work. Open Activity for technical details.`;
+  const error = describeRawError(failure.message);
+  return [`${subject} didn't work${cause ? ` because ${cause}` : ""}.`, error && `The error was: ${error}`]
+    .filter(Boolean)
+    .join(" ");
 }

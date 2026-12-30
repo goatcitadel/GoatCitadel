@@ -1953,6 +1953,35 @@ describe("ChatTurnAgentRunner browser fallback behavior", () => {
     expect(preflight.failureReason).toBe("execution error: url is required");
   });
 
+  it.each([
+    { evalIntegrityTurn: false, path: ".", blocked: false },
+    { evalIntegrityTurn: true, path: undefined, blocked: true },
+  ])("lists the project folder when the model names none (eval turn: $evalIntegrityTurn)", (row) => {
+    const runner = new ChatTurnAgentRunner({
+      storage: createMockStorage() as never,
+      listToolCatalog: () => createToolCatalog(["fs.list"]),
+      createChatCompletion: vi.fn(),
+      invokeTool: vi.fn(),
+    });
+    const preflight = (
+      runner as unknown as {
+        preflightToolInvocation(input: Record<string, unknown>): {
+          args: Record<string, unknown>;
+          blockedReason?: string;
+        };
+      }
+    ).preflightToolInvocation({
+      toolName: "fs.list",
+      rawArgs: {},
+      userContent: "What do you see in there?",
+      priorToolRuns: [],
+      evalIntegrityTurn: row.evalIntegrityTurn,
+    });
+
+    expect(preflight.args.path).toBe(row.path);
+    expect(Boolean(preflight.blockedReason)).toBe(row.blocked);
+  });
+
   it("promotes repeated live-data browser.search calls into browser.navigate during preflight", async () => {
     const orchestrator = new ChatTurnAgentRunner({
       storage: createMockStorage() as never,

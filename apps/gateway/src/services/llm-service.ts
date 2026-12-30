@@ -10,6 +10,7 @@ import {
   type VideoOperationHandle,
   type VideoProviderSend,
 } from "./media-generation/video-providers.js";
+import { isOpenEndedReply, markProgressOnlyFrame } from "./chat-open-ended-reply.js";
 import { dispatchTrackedMultipartRequest } from "./llm-multipart-dispatch.js";
 /* eslint-disable max-lines -- LLM transport and provider normalization are intentionally centralized until provider seams are split further. */
 import { createHash, randomUUID } from "node:crypto";
@@ -102,7 +103,7 @@ import {
 import { withSentAnthropicEffort } from "./anthropic-reasoning-budget.js";
 import { withoutTemperatureProviderRefuses } from "./llm-preferred-temperature.js";
 import { resolveLlmReasoningProfile, resolveReasoningCapability } from "./llm-reasoning-profile.js";
-import { QWEN_THINKING_OFF } from "./local-chat-prompt.js";
+import { isLocalQwenModel, localModelReasoningEfforts, QWEN_THINKING_OFF } from "./local-chat-prompt.js";
 import { anthropicProviderAdapter } from "./llm-provider-anthropic.js";
 import { bedrockProviderAdapter } from "./llm-provider-bedrock.js";
 import {
@@ -1507,12 +1508,13 @@ export class LlmService {
         outputTokenLimit: record.outputTokenLimit ?? meta?.outputTokenLimit,
       };
     }
-    if (!meta) return record;
+    const localEfforts = resolveLocalReasoningEfforts(providerId, provider, record.id);
+    if (!meta) return localEfforts ? { ...record, reasoningEfforts: record.reasoningEfforts ?? localEfforts } : record;
     return {
       ...record,
       contextWindow: record.contextWindow ?? meta.contextWindow,
       outputTokenLimit: record.outputTokenLimit ?? meta.outputTokenLimit,
-      reasoningEfforts: record.reasoningEfforts ?? meta.reasoning?.supportedEfforts,
+      reasoningEfforts: record.reasoningEfforts ?? meta.reasoning?.supportedEfforts ?? localEfforts,
     };
   }
 
@@ -1533,6 +1535,8 @@ export class LlmService {
       request,
       providerId: provider.providerId,
       ...this.dispatchReasoningSources(provider, model),
+      // A chat or job saved with another model's level still runs.
+      lowerUnsupportedEffort: isLocalQwenModel(provider.providerId, model),
       attribution,
     });
     if (resolveProviderExecutionApiStyle(provider, model) === "anthropic-messages") {
@@ -1558,8 +1562,15 @@ export class LlmService {
     // An adapter that never sends a reasoning field must not inherit efforts
     // from the catalog or model metadata, or the receipt would claim "honored".
     const omitsReasoning = providerOmitsReasoningEffort(provider, model);
+    const providerCapabilities = inferProviderCapabilities(provider, this.claudeCodeCli);
+    // Levels known here come last, as they do in the model list: after what the server and the metadata say.
+    const localEfforts = omitsReasoning
+      ? undefined
+      : resolveLocalReasoningEfforts(provider.providerId, provider, model);
     return {
-      providerCapabilities: inferProviderCapabilities(provider, this.claudeCodeCli),
+      providerCapabilities: localEfforts
+        ? { ...providerCapabilities, reasoningEfforts: localEfforts }
+        : providerCapabilities,
       modelMetadata: omitsReasoning
         ? undefined
         : lookupExactModelMetadata(this.modelMetadata, provider.providerId, model),
@@ -2520,6 +2531,8 @@ export class LlmService {
         const reasoningByChoice = readChunkReasoningDeltas(chunk);
         const publicChunk = stripPrivateReasoningFromChunk(chunk);
         if (!streamReasoningDeltas && reasoningByChoice.size > 0 && isEmptyStreamFrame(publicChunk)) {
+          // The stall watchdog of an open-ended reply must see that a long think is still moving.
+          if (isOpenEndedReply(callerRequest)) yield markProgressOnlyFrame(publicChunk);
           continue;
         }
         const projected = streamReasoningDeltas ? attachReasoningDeltas(publicChunk, reasoningByChoice) : publicChunk;
@@ -6576,6 +6589,16 @@ function isClaudeFourthGenerationOrLater(model: string): boolean {
 }
 
 /** `claudeCodeCli` owns the tool-bridge flag, which only a `claude-code-cli` provider reads. */
+/** The levels known here for a local model, unless its provider is set up with its own: those are never widened. */
+function resolveLocalReasoningEfforts(
+  providerId: string,
+  provider: LlmProviderConfig | undefined,
+  model: string,
+): ChatCompletionReasoningEffort[] | undefined {
+  const known = localModelReasoningEfforts(providerId, model);
+  return known && (provider?.capabilities?.reasoningEfforts ?? known);
+}
+
 function inferProviderCapabilities(
   provider: LlmProviderConfig,
   claudeCodeCli: ClaudeCodeCliRuntime | undefined,
@@ -6748,12 +6771,12 @@ function applyProviderSpecificChatOptions(input: {
   if (providerId === "llamacpp") {
     // Let llama-server reuse the longest matching prefix across successive Chat turns.
     input.payload.cache_prompt = true;
-    if (input.request.reasoning?.effort === "none") {
-      if (/^Qwen4-35B-A3B(?:[-.]|$)/i.test(input.model)) {
-        Object.assign(input.payload, QWEN_THINKING_OFF);
-      } else {
-        input.payload.reasoning_effort = "none";
-      }
+    const effort = input.request.reasoning?.effort;
+    if (isLocalQwenModel(providerId, input.model)) {
+      if (effort === "none") Object.assign(input.payload, QWEN_THINKING_OFF);
+      else if (effort) input.payload.chat_template_kwargs = { enable_thinking: true, reasoning_effort: effort };
+    } else if (effort === "none") {
+      input.payload.reasoning_effort = "none";
     }
     return;
   }

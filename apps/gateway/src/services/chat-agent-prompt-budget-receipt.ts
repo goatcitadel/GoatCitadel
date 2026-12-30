@@ -8,6 +8,7 @@ import type {
 import { canonicalJsonString } from "@goatcitadel/contracts";
 import { estimateTokensFromText } from "@goatcitadel/memory-core";
 import { z } from "zod";
+import { isOpenEndedReply, OPEN_ENDED_ANSWER_ROOM_TOKENS } from "./chat-open-ended-reply.js";
 
 const modelVisibleContextBudgetCaveat =
   "Estimate only. Provider-added context and tokenizer differences are not measured; this is not reported usage or execution authority.";
@@ -45,7 +46,10 @@ export function estimateFirstProviderRequestInputTokens(request: ChatCompletionR
 
 export function buildModelVisibleContextBudget(request: ChatCompletionRequest, contextWindow?: number) {
   const contextWindowTokens = positiveIntegerOrNull(contextWindow);
-  const outputReservedTokens = positiveIntegerOrNull(request.max_tokens);
+  // A reply without a size limit still needs the room a request must leave for it.
+  const outputReservedTokens = positiveIntegerOrNull(
+    request.max_tokens ?? (isOpenEndedReply(request) ? OPEN_ENDED_ANSWER_ROOM_TOKENS : undefined),
+  );
   const estimatedInputTokens = estimateFirstProviderRequestInputTokens(request);
   return {
     basis: "next_provider_request_estimate" as const,

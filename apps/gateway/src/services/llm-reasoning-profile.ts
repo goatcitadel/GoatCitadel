@@ -22,6 +22,8 @@ export function resolveLlmReasoningProfile(input: {
   providerCapabilities: LlmProviderCapabilities;
   modelMetadata?: LlmModelMetadataEntry;
   catalogReasoningEfforts?: ChatCompletionReasoningEffort[];
+  /** Send the nearest lower level the model has, instead of refusing one it lacks. */
+  lowerUnsupportedEffort?: boolean;
   attribution?: ModelUsageAttributionContext;
 }): LlmReasoningProfileResolution {
   const baseAttribution = input.attribution ?? {};
@@ -69,7 +71,8 @@ export function resolveLlmReasoningProfile(input: {
   if (!supported.has(dispatchedRequest)) {
     const canOmitUnsupportedLegacyReasoning =
       capability.source === "legacy_compatibility" && supported.size === 1 && supported.has("none");
-    if (baseAttribution.callKind !== "chat_fallback" && !canOmitUnsupportedLegacyReasoning) {
+    const mayLower = baseAttribution.callKind === "chat_fallback" || input.lowerUnsupportedEffort;
+    if (!mayLower && !canOmitUnsupportedLegacyReasoning) {
       throw new LlmReasoningProfileError({
         requested: dispatchedRequest,
         supported: [...supported],
@@ -93,7 +96,10 @@ export function resolveLlmReasoningProfile(input: {
       }
       actual = downgrade;
       disposition = "downgraded";
-      reasonCode = "fallback_model_effort_downgrade";
+      reasonCode =
+        baseAttribution.callKind === "chat_fallback"
+          ? "fallback_model_effort_downgrade"
+          : "local_model_effort_downgrade";
     }
   }
 

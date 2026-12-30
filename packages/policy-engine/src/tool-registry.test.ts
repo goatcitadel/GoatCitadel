@@ -45,6 +45,19 @@ describe("tool registry", () => {
     }
   });
 
+  it("tells the model that fs.list takes a folder", () => {
+    // With no schema a local model called it with no path at all, and the call was refused.
+    const tool = createDefaultToolRegistry()
+      .toCatalog()
+      .find((item) => item.toolName === "fs.list");
+    expect(tool?.argSchema).toMatchObject({
+      type: "object",
+      properties: { path: { type: "string", description: expect.stringContaining('"."') } },
+      required: ["path"],
+      additionalProperties: false,
+    });
+  });
+
   it("gives the memory write tools a schema that names their fields (#566)", () => {
     // With no schema the model saw an open object, sent only the content, and the write failed with
     // "namespace is required".

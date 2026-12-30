@@ -1,4 +1,5 @@
 import type { ChatCompletionReasoningEffort, ChatCompletionRequest } from "@goatcitadel/contracts";
+import { isOpenEndedReply } from "./chat-open-ended-reply.js";
 import { readPreferredEffort } from "./llm-preferred-effort.js";
 import type { LlmReasoningProfileResolution } from "./llm-reasoning-profile.js";
 
@@ -203,6 +204,8 @@ export function resolveAnthropicOutputTokenCap(
 ): number | undefined {
   const named = request.reasoning?.effort;
   if (named && named !== "none") return request.max_tokens;
+  // Already sized for this model's thinking and fitted to the context window. More would no longer fit.
+  if (isOpenEndedReply(request)) return request.max_tokens;
   const preferredEffort = readPreferredEffort(request);
   return sizeChatOutputCapForAnthropicThinking({
     maxTokens: request.max_tokens,

@@ -15,6 +15,7 @@ import {
   SUBAGENT_FANOUT_MAX_SUBTASKS,
   SUBAGENT_FANOUT_TOOL_NAME,
 } from "@goatcitadel/policy-engine";
+import { readOwnRequest } from "./chat-own-request.js";
 import { findCodexSignInProblem } from "./openai-codex-sign-in-problem.js";
 
 const MAX_TOOL_LOOPS = 6;
@@ -88,9 +89,6 @@ export const CHAT_COMPLETION_TIMEOUT_MS_BY_MODE = {
 
 export type ChatLoopLimitBehavior = "terminal" | "checkpoint_continue";
 
-/** Room for a full answer, or for a file written through a tool call, whose arguments count as output. */
-const WORKING_TURN_MIN_MAX_TOKENS = 4096;
-
 export interface ChatExecutionBudget {
   readonly profile?:
     | "quick_web"
@@ -117,6 +115,7 @@ export interface ChatExecutionBudget {
   readonly extension?: ChatReplyLimits;
   readonly maxToolRunsPerTurn: number;
   readonly searchMaxResults: number;
+  /** Set only for measured runs and background work. Without it the model ends its own reply. */
   readonly maxTokens?: number;
   readonly minSynthesisReserveMs: number;
   readonly expensiveToolMinimumRemainingMs: number;
@@ -172,6 +171,14 @@ export function defaultThinkingTokens(level: ChatThinkingLevel): number {
 }
 
 export function resolveChatExecutionBudget(input: ResolveChatExecutionBudgetInput): ChatExecutionBudget {
+  const budget = resolveSizedExecutionBudget(input);
+  // Prompt Lab compares like with like, and background work has its cost checked before it is sent.
+  if (input.promptLabHarness || input.promptLabExplicitTools || input.singleWindow) return budget;
+  const { maxTokens: _modelEndsItsReply, ...openEnded } = budget;
+  return openEnded;
+}
+
+function resolveSizedExecutionBudget(input: ResolveChatExecutionBudgetInput): ChatExecutionBudget {
   const defaultMaxTokens = defaultThinkingTokens(input.thinkingLevel);
   const loopLimitBehavior = resolveLoopLimitBehavior(input);
   let budget: ChatExecutionBudget;
@@ -371,7 +378,8 @@ export function resolveChatExecutionBudget(input: ResolveChatExecutionBudgetInpu
 }
 
 /** Promote explicit source audits, never ordinary response or web reviews. */
-export function hasRepositoryReviewIntent(content: string): boolean {
+export function hasRepositoryReviewIntent(message: string): boolean {
+  const content = readOwnRequest(message);
   const sourceContext =
     /\b(?:repo(?:sitory)?|codebase|checkout|source (?:code|files)|project files)\b|\b(?:apps|packages)[/\\]|\bAGENTS\.md\b/i.test(
       content,
@@ -423,17 +431,6 @@ function applyWorkingTurnExtension(
     ...budget,
     loopLimitBehavior: "checkpoint_continue",
     extension,
-    // A constrained local model keeps its small output limit; its context window is small too.
-    ...(shouldUseConstrainedLocalAgentProfile(input.providerId, input.model)
-      ? {}
-      : {
-          maxTokens: Math.min(
-            Math.max(budget.maxTokens ?? 0, defaultThinkingTokens(input.thinkingLevel), WORKING_TURN_MIN_MAX_TOKENS),
-            input.modelOutputTokenLimit && input.modelOutputTokenLimit > 0
-              ? Math.floor(input.modelOutputTokenLimit)
-              : Number.POSITIVE_INFINITY,
-          ),
-        }),
   };
 }
 
