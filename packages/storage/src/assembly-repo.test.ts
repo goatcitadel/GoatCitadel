@@ -341,6 +341,89 @@ describe("AssemblyRepository", () => {
     assert.deepEqual(repo.listReputations(), []);
   });
 
+  it("fails only the unfinished runs that nobody works on any more", () => {
+    const repo = createRepo();
+    const now = "2026-07-13T12:00:00.000Z";
+    const past = "2026-07-13T11:59:59.000Z";
+    const future = "2026-07-13T12:00:30.000Z";
+    const old = "2026-07-13T09:00:00.000Z";
+    const add = (runId: string, overrides: Partial<AssemblyRunRecord>) =>
+      repo.createRun({
+        runId,
+        title: runId,
+        status: "running",
+        currentStage: "S0_normalize",
+        currentRoundIndex: 0,
+        problem: buildProblem(runId),
+        settings: buildSettings(),
+        adversarialSettings: buildAdversarialSettings(),
+        createdAt: old,
+        updatedAt: old,
+        ...overrides,
+      });
+    add("expired", { leaseOwnerId: "other", leaseExpiresAt: past });
+    add("expired-queued", { status: "queued", leaseOwnerId: "other", leaseExpiresAt: past });
+    add("old-without-lease", {});
+    add("live", { leaseOwnerId: "other", leaseExpiresAt: future });
+    add("recent-without-lease", { updatedAt: past });
+    add("completed", { status: "completed", leaseOwnerId: "other", leaseExpiresAt: past });
+    add("council", { runKind: "chat_model_council", leaseOwnerId: "other", leaseExpiresAt: past });
+    const settle = () =>
+      repo
+        .listRuns()
+        .map(({ runId }) => runId)
+        .filter((runId) =>
+          repo.failAbandonedRun({
+            runId,
+            now,
+            withoutLeaseBefore: "2026-07-13T11:00:00.000Z",
+            errorText: "Stopped.",
+          }),
+        );
+
+    assert.equal(settle().length, 3);
+    assert.deepEqual(settle(), []);
+
+    const statuses = Object.fromEntries(repo.listRuns().map((run) => [run.runId, run.status]));
+    assert.deepEqual(statuses, {
+      expired: "failed",
+      "expired-queued": "failed",
+      "old-without-lease": "failed",
+      live: "running",
+      "recent-without-lease": "running",
+      completed: "completed",
+      council: "running",
+    });
+    assert.equal(repo.getRun("expired").error, "Stopped.");
+    assert.equal(repo.getRun("expired").finishedAt, now);
+  });
+
+  it("renews a lease only for the owner of an unfinished run, and changes nothing else", () => {
+    const repo = createRepo();
+    const createdAt = "2026-07-13T09:00:00.000Z";
+    const leaseExpiresAt = "2026-07-13T09:02:00.000Z";
+    const run = repo.createRun({
+      runId: "leased",
+      title: "Leased",
+      status: "running",
+      currentStage: "S0_normalize",
+      currentRoundIndex: 0,
+      problem: buildProblem("leased"),
+      settings: buildSettings(),
+      adversarialSettings: buildAdversarialSettings(),
+      leaseOwnerId: "me",
+      leaseExpiresAt: "2026-07-13T09:01:00.000Z",
+      createdAt,
+      updatedAt: createdAt,
+    });
+
+    assert.equal(repo.renewRunLease({ runId: "leased", leaseOwnerId: "other", leaseExpiresAt }), false);
+    assert.equal(repo.renewRunLease({ runId: "leased", leaseOwnerId: "me", leaseExpiresAt }), true);
+    assert.deepEqual(repo.getRun("leased"), { ...run, leaseExpiresAt });
+    repo.updateRun("leased", { status: "failed" });
+    assert.equal(repo.renewRunLease({ runId: "leased", leaseOwnerId: "me", leaseExpiresAt }), false);
+  });
+
   it("claims and advances one council run with generation and lease CAS", () => {
     const repo = createRepo();
     const runId = "council-run-1";

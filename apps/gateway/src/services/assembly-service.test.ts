@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalJsonString } from "@goatcitadel/contracts";
 import type {
   AdversarialReview,
@@ -260,6 +260,19 @@ function createStorage() {
         return next;
       }),
       getRun: vi.fn((runId: string) => runs.get(runId)),
+      renewRunLease: vi.fn(({ runId, leaseExpiresAt }: { runId: string; leaseExpiresAt: string }) => {
+        const run = runs.get(runId);
+        if (run?.status !== "queued" && run?.status !== "running") return false;
+        runs.set(runId, { ...run, leaseExpiresAt });
+        return true;
+      }),
+      failAbandonedRun: vi.fn(({ runId, now, errorText }: { runId: string; now: string; errorText: string }) => {
+        const run = runs.get(runId);
+        if (!run?.leaseExpiresAt || run.leaseExpiresAt > now) return false;
+        if (run.status !== "queued" && run.status !== "running") return false;
+        runs.set(runId, { ...run, status: "failed", error: errorText });
+        return true;
+      }),
       findCouncilRunByTurn: vi.fn((turnId: string) =>
         [...runs.values()].find((run) => run.runKind === "chat_model_council" && run.sourceTurnId === turnId),
       ),
@@ -768,6 +781,106 @@ describe("AssemblyService", () => {
     expect(runBackgroundWork).toHaveBeenCalledWith(`assembly-run:${run.runId}`, expect.any(Function));
     expect(createChatCompletion).not.toHaveBeenCalled();
     expect(storage.assembly.getRun(run.runId)).toMatchObject({ status: "queued" });
+  });
+
+  describe("a run whose Gateway stopped", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const open = (storage: ReturnType<typeof createStorage>, createChatCompletion = vi.fn()) =>
+      new AssemblyService({
+        storage: storage as never,
+        rootDir: ".",
+        createChatCompletion,
+        publishRealtime: vi.fn(),
+      });
+    /** A model call that lasts until the test answers it, so its run keeps going. */
+    const neverAnswers = () => vi.fn(() => new Promise<never>(() => undefined));
+
+    it("stays running while its own Gateway works on it, however many times another one looks", async () => {
+      const storage = createStorage();
+      const { runId } = await open(storage, neverAnswers()).createRun(createRunInput());
+      const other = open(storage);
+      for (let minute = 0; minute < 5; minute += 1) {
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect((await other.listRuns())[0]).toMatchObject({ runId, status: "running" });
+      }
+      expect(storage.assembly.getRun(runId)).toMatchObject({ status: "running" });
+    });
+
+    it("is shown as failed by the next Gateway once its lease has run out", async () => {
+      const storage = createStorage();
+      const { runId } = await open(storage, neverAnswers()).createRun(createRunInput());
+      await vi.advanceTimersByTimeAsync(0);
+      vi.clearAllTimers();
+      const next = open(storage);
+      expect((await next.listRuns())[0]).toMatchObject({ runId, status: "running" });
+
+      vi.setSystemTime(Date.now() + 61_000);
+
+      expect((await next.listRuns())[0]).toMatchObject({
+        runId,
+        status: "failed",
+        error: "GoatCitadel stopped while this run was in progress.",
+      });
+    });
+
+    it("writes nothing more to a run that another Gateway has already failed, and asks no more models", async () => {
+      const storage = createStorage();
+      const answers: Array<() => void> = [];
+      const createChatCompletion = vi.fn(
+        () => new Promise<never>((_resolve, reject) => answers.push(() => reject(new Error("late answer")))),
+      );
+      const service = open(storage, createChatCompletion);
+      const { runId } = await service.createRun(createRunInput());
+      await vi.waitFor(() => expect(answers).toHaveLength(3));
+      const ended = storage.assembly.updateRun(runId, { status: "failed", error: "ended elsewhere" });
+
+      // Before the next renewal is due: the stage itself has to notice.
+      for (const answer of answers) answer();
+      await service.close();
+
+      expect(storage.assembly.getRun(runId)).toEqual(ended);
+      expect(createChatCompletion).toHaveBeenCalledTimes(3);
+    });
+
+    it("is failed by its own Gateway too, once that has stopped working on it", async () => {
+      const storage = createStorage();
+      const service = new AssemblyService({
+        storage: storage as never,
+        rootDir: ".",
+        createChatCompletion: vi.fn(),
+        publishRealtime: vi.fn(),
+        runBackgroundWork: async () => undefined,
+      });
+      const { runId } = await service.createRun(createRunInput());
+      await service.close();
+      expect((await service.listRuns())[0]).toMatchObject({ runId, status: "queued" });
+
+      vi.setSystemTime(Date.now() + 61_000);
+
+      expect((await service.listRuns())[0]).toMatchObject({ runId, status: "failed" });
+    });
+
+    it("never fails a run whose own steps are still going here, even when their lease has run out", async () => {
+      const storage = createStorage();
+      const service = open(storage);
+      let finish!: () => void;
+      const { runId } = await service.createRun(createRunInput(), async (run) => {
+        storage.assembly.updateRun(run.runId, {
+          leaseOwnerId: "code-review",
+          leaseExpiresAt: "2020-01-01T00:00:00.000Z",
+        });
+        await new Promise<void>((resolve) => (finish = resolve));
+        return "completed";
+      });
+      await vi.waitFor(() => expect(finish).toBeTypeOf("function"));
+
+      expect((await service.listRuns())[0]).toMatchObject({ runId, status: "running" });
+      finish();
+      await service.close();
+      expect(storage.assembly.getRun(runId)).toMatchObject({ status: "completed" });
+    });
   });
 
   it("runs the caller's own steps in place of the debate and records how they ended", async () => {
