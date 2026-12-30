@@ -2158,15 +2158,29 @@ const WEATHER_PAGE_PATTERN =
 
 /** Weather words also appear on ordinary pages, so only a page that says it is about weather gets a snapshot. */
 function looksLikeWeatherPage(url: string, title: string): boolean {
-  if (WEATHER_PAGE_PATTERN.test(title) || /^\s*forecast(?:\s+for\b|\s*(?:$|[|–—-]))/i.test(title)) {
-    return true;
-  }
+  return (
+    namesWeather(url, title) ||
+    /^\s*forecast(?:\s+for\b|\s*(?:$|[|–—-]))/i.test(title) ||
+    /\/forecast(?:\/|$)/i.test(readUrlParts(url).pathname)
+  );
+}
+
+function namesWeather(url: string, title: string): boolean {
+  const { hostname, pathname } = readUrlParts(url);
+  return WEATHER_PAGE_PATTERN.test(title) || WEATHER_PAGE_PATTERN.test(`${hostname}${pathname}`);
+}
+
+function readUrlParts(url: string): { hostname: string; pathname: string } {
   try {
-    const { hostname, pathname } = new URL(url);
-    return WEATHER_PAGE_PATTERN.test(`${hostname}${pathname}`) || /\/forecast(?:\/|$)/i.test(pathname);
+    return new URL(url);
   } catch {
-    return false;
+    return { hostname: "", pathname: "" };
   }
+}
+
+/** A page that only says "forecast" may be about sales, where "clear" is no weather. A temperature settles it. */
+function showsWeather(page: PlaywrightPage, title: string, temperature?: string, condition?: string): boolean {
+  return Boolean(temperature || (condition && namesWeather(page.url(), title)));
 }
 
 async function extractWeatherSnapshot(page: PlaywrightPage, title: string): Promise<WeatherSnapshot | undefined> {
@@ -2201,7 +2215,7 @@ async function extractWeatherSnapshot(page: PlaywrightPage, title: string): Prom
   const condition = normalizeCondition(rawCondition) ?? normalizeCondition(title) ?? normalizeCondition(body);
   const location = normalizeLocation(rawLocation) ?? extractLocationFromTitle(title) ?? normalizeLocation(title);
 
-  if (!temperature && !condition) {
+  if (!showsWeather(page, title, temperature, condition)) {
     return undefined;
   }
 
@@ -2228,7 +2242,7 @@ async function extractWeatherSnapshotFromVisualTree(
   const condition = normalizeCondition(visualText) ?? normalizeCondition(title);
   const location = extractLocationFromTitle(title) ?? normalizeLocation(visualText) ?? normalizeLocation(title);
 
-  if (!temperature && !condition) {
+  if (!showsWeather(page, title, temperature, condition)) {
     return undefined;
   }
 

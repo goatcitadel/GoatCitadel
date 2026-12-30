@@ -65,6 +65,21 @@ describe("reading a page in the native browser", () => {
     expect(selectors).toEqual([selector]);
   });
 
+  it.each([
+    ["https://example.com/item", "Forecast for sales"],
+    ["https://example.com/forecast", "Quarterly outlook"],
+  ])("adds no weather to a forecast that is not about weather: %s, %s", async (url, title) => {
+    openPage(url, title, async (selector) => {
+      if (selector !== "body") throw new Error("missing");
+      return "The outlook is clear";
+    });
+
+    const result = await executeBrowserTool("browser.navigate", { url, backend: "native" }, config);
+
+    expect(result).toMatchObject({ extractionMode: "text", textSnippet: "The outlook is clear" });
+    expect(result.weather).toBeUndefined();
+  });
+
   it.each(["Weatherproof jacket", "Weathering steel", "Sales forecast"])(
     "does not take %s for a weather page",
     async (title) => {

@@ -245,6 +245,13 @@ describe("tool executor loop 20 branch tails", () => {
       `${FILESYSTEM_READ_MAX_BYTES} byte limit: ${oversizedPath}. Use file.read_range with startLine and endLine`,
     );
 
+    // file.read_range refuses this one too, so it is not suggested.
+    const hugePath = path.join(tempRoot, "fs-read-huge.txt");
+    await fs.writeFile(hugePath, Buffer.alloc(FILE_READ_RANGE_MAX_BYTES + 1, 0x61));
+    await expect(executeTool(request("fs.read", { path: hugePath }), config, storageStub())).rejects.toThrow(
+      `This file is ${FILE_READ_RANGE_MAX_BYTES + 1} bytes, too large to read by lines. Inside Code Mode use docs.read_bytes`,
+    );
+
     // An oversized binary file returns the binary hint with no content, so the limit is never bypassed.
     const oversizedBinaryPath = path.join(tempRoot, "fs-read-oversized.bin");
     await fs.writeFile(oversizedBinaryPath, "", "utf8");
