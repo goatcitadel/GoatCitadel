@@ -2158,12 +2158,12 @@ const WEATHER_PAGE_PATTERN =
 
 /** Weather words also appear on ordinary pages, so only a page that says it is about weather gets a snapshot. */
 function looksLikeWeatherPage(url: string, title: string): boolean {
-  if (WEATHER_PAGE_PATTERN.test(title)) {
+  if (WEATHER_PAGE_PATTERN.test(title) || /^\s*forecast(?:\s+for\b|\s*(?:$|[|–—-]))/i.test(title)) {
     return true;
   }
   try {
     const { hostname, pathname } = new URL(url);
-    return WEATHER_PAGE_PATTERN.test(`${hostname}${pathname}`);
+    return WEATHER_PAGE_PATTERN.test(`${hostname}${pathname}`) || /\/forecast(?:\/|$)/i.test(pathname);
   } catch {
     return false;
   }

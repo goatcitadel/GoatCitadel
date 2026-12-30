@@ -82,6 +82,8 @@ describe("reading a page in the native browser", () => {
     ["https://example.com/city", "Austin - OpenWeatherMap"],
     ["https://example.com/austin", "Seattle 10-Day Forecast"],
     ["https://example.com/weather/austin", "Austin"],
+    ["https://example.com/city", "Forecast for Austin | Example"],
+    ["https://example.com/forecast/austin", "Austin"],
   ])("probes the weather selectors of %s (%s) together, so missing ones cost one wait", async (url, title) => {
     let waiting = 0;
     let mostWaiting = 0;

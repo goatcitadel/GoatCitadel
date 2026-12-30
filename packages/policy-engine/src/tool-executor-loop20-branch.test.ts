@@ -281,7 +281,9 @@ describe("tool executor loop 20 branch tails", () => {
         config,
         storageStub(),
       ),
-    ).rejects.toThrow(`${FILE_READ_RANGE_MAX_OUTPUT_BYTES} byte output limit`);
+    ).rejects.toThrow(
+      `${FILE_READ_RANGE_MAX_OUTPUT_BYTES} byte output limit: ${oversizedOutputPath}. This one line is over the limit.`,
+    );
   });
 
   it("lists directories and files with the default filesystem list path", async () => {

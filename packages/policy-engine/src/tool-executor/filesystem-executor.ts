@@ -125,8 +125,12 @@ async function fileReadRange(
   const { content, sha256 } = await readUtf8FileBounded(full, FILE_READ_RANGE_MAX_BYTES);
   const selected = selectLineRange(content, args.startLine, args.endLine);
   if (Buffer.byteLength(selected.content, "utf8") > FILE_READ_RANGE_MAX_OUTPUT_BYTES) {
+    const next =
+      selected.startLine === selected.endLine
+        ? "This one line is over the limit. Inside Code Mode use docs.read_bytes."
+        : "Ask for fewer lines.";
     throw new Error(
-      `Filesystem line range exceeds the ${FILE_READ_RANGE_MAX_OUTPUT_BYTES} byte output limit: ${full}. Ask for fewer lines.`,
+      `Filesystem line range exceeds the ${FILE_READ_RANGE_MAX_OUTPUT_BYTES} byte output limit: ${full}. ${next}`,
     );
   }
   return {

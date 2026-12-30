@@ -447,6 +447,8 @@ describe("chats that change the same file under the rules of a new install", { t
     const { projectId, folder } = await newProject("Reports");
     const chats = await twoChats(projectId);
     for (const chat of chats) {
+      // A document never replaces another, so the second chat can use the name only once the first file is gone.
+      await fs.rm(path.join(folder, "report.docx"), { force: true });
       await start(chat, {
         ask: "Use documents.create to save a short report as the Word document report.docx.",
         tool: "documents.create",
@@ -461,9 +463,32 @@ describe("chats that change the same file under the rules of a new install", { t
       const { approvalId } = toolRuns[0]!;
       await api("POST", "/api/v1/chat/tools/approve", { sessionId: chat.sessionId, approvalId, allowScope: "once" });
       await soon(() => expect(chat.toolResults).toHaveLength(1));
+      expect(await fs.readdir(folder)).toEqual(["report.docx"]);
     }
-    expect(await fs.readdir(folder)).toEqual(["report.docx"]);
     await expectNotices(chats, "report.docx");
+  });
+
+  it("tells the model that a document's name is taken before it asks for approval", async () => {
+    const { projectId, folder } = await newProject("Taken");
+    await fs.writeFile(path.join(folder, "report.docx"), "original");
+    const chat = await newChat({ projectId });
+    await start(chat, {
+      ask: "Use documents.create to save a short report as the Word document report.docx.",
+      tool: "documents.create",
+      args: { path: "report", format: "docx", title: "Report", body: "New text." },
+    });
+    await soon(() => expect(chat.toolResults).toHaveLength(1));
+    expect(chat.toolResults[0]).toContain("Use another name, such as report-2.docx.");
+    chat.finish();
+    const { toolRuns } = await completed(chat);
+    expect(toolRuns).toMatchObject([
+      {
+        toolName: "documents.create",
+        status: "blocked",
+        failureGuidance: "Use another name, such as report-2.docx.",
+      },
+    ]);
+    expect(await fs.readFile(path.join(folder, "report.docx"), "utf8")).toBe("original");
   });
 
   it("says so when both chats save a project file on their own in Auto", async () => {

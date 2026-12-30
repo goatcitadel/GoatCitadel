@@ -2304,7 +2304,7 @@ describe("browser tools coverage sweep", () => {
       goto: async () => ({ status: () => 200 }),
       waitForLoadState: async () => undefined,
       waitForTimeout: async () => undefined,
-      title: async () => "Weather Forecast",
+      title: async () => "Forecast",
       url: () => "https://example.com/forecast",
       locator: () => ({
         first: () => ({
@@ -2346,7 +2346,7 @@ describe("browser tools coverage sweep", () => {
       goto: async () => ({ status: () => 200 }),
       waitForLoadState: async () => undefined,
       waitForTimeout: async () => undefined,
-      title: async () => "Weather Forecast for Austin | Example",
+      title: async () => "Forecast for Austin | Example",
       url: () => "https://example.com/forecast",
       locator: (selector: string) => ({
         first: () => ({

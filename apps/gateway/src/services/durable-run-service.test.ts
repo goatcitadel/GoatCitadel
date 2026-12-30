@@ -5803,10 +5803,13 @@ describe("DurableRunService — running work side by side", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-29T12:00:00.000Z") });
     onTestFinished(() => void vi.useRealTimers());
     const worker = startWith([]);
-    const { ctx } = worker.service as unknown as {
+    const { ctx, deps } = worker.service as unknown as {
       ctx: { storage: { durableRuns: DurableRunRepoFake }; isFeatureEnabled: (feature: string) => boolean };
+      deps: object;
     };
     ctx.isFeatureEnabled = (feature) => feature !== "autonomyV1Disabled";
+    // Without these the two Chat scans never start.
+    Object.assign(deps, { onAutonomousChatPostCommit: vi.fn(), onGeneralChatPostCommit: vi.fn() });
     const repo = ctx.storage.durableRuns;
     const lists = [
       vi.spyOn(repo, "listPendingLinkedFinalizationRunIds"),
@@ -5820,7 +5823,7 @@ describe("DurableRunService — running work side by side", () => {
       worker.service.requestRunProcessing();
       await settle();
       return {
-        since: lists.filter((list) => list.mock.calls.length > 0).map((list) => list.mock.calls[0]?.[2]),
+        since: lists.map((list) => (list.mock.calls.length > 0 ? list.mock.calls[0]?.[2] : "not scanned")),
         waiting: waiting.mock.calls.filter(([status]) => status === "waiting").length,
       };
     };

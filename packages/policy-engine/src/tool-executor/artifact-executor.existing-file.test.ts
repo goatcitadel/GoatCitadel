@@ -57,6 +57,16 @@ describe("creating a file that already exists", () => {
     expect(fs.readdirSync(root).sort()).toEqual([name, `${stem}-2${ext}`].sort());
   });
 
+  it("suggests no name when every one it checked is taken", async () => {
+    const root = createRoot();
+    const target = path.join(root, "report.md");
+    fs.writeFileSync(target, "original");
+    for (let suffix = 2; suffix <= 1000; suffix += 1) fs.writeFileSync(path.join(root, `report-${suffix}.md`), "");
+    await expect(
+      executeArtifactTool("documents.create", { path: target, title: "Weekly", body: "Text." }, createConfig(root)),
+    ).rejects.toThrow(/Use another name\.$/);
+  });
+
   it("still creates a document under a new name, folders included", async () => {
     const root = createRoot();
     const target = path.join(root, "notes", "report.md");

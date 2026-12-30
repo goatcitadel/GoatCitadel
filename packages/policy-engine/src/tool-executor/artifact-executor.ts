@@ -92,12 +92,23 @@ async function pathExists(full: string): Promise<boolean> {
 
 async function existingFileError(full: string, toolName: string, cause?: unknown): Promise<Error> {
   const { dir, name, ext } = path.parse(full);
-  let suffix = 2;
-  while (suffix < 1000 && (await pathExists(path.join(dir, `${name}-${suffix}${ext}`)))) suffix += 1;
+  let example = "";
+  for (let suffix = 2; suffix <= 1000 && !example; suffix += 1) {
+    const candidate = `${name}-${suffix}${ext}`;
+    if (!(await pathExists(path.join(dir, candidate)))) example = `, such as ${candidate}`;
+  }
   return new Error(
-    `${name}${ext} already exists; ${toolName} only makes new files. Nothing was written. Use another name, such as ${name}-${suffix}${ext}.`,
+    `${name}${ext} already exists; ${toolName} only makes new files. Nothing was written. Use another name${example}.`,
     { cause },
   );
+}
+
+/** Why an artifact tool can't make this file, or undefined. Lets the engine say so before it asks for approval. */
+export async function describeExistingArtifactFile(toolName: string, target: string): Promise<string | undefined> {
+  const full = path.resolve(target);
+  return isArtifactToolName(toolName) && (await pathExists(full))
+    ? (await existingFileError(full, toolName)).message
+    : undefined;
 }
 
 /** Refuses before the rendering work; writeNewFile still decides when the file is written. */
