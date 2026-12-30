@@ -55,7 +55,7 @@ describe("local chat history pressure", () => {
       expect(messages.some((entry) => entry.content === "assistant 6 Keep the constraint.")).toBe(true);
       expect(
         fixture.repo.listCompactionStates("session-1", dimension.dimensionHash).map((s) => s.boundaryTurnIds),
-      ).toEqual(expected ? [turnIds(2)] : []);
+      ).toEqual(expected ? [turnIds(4)] : []);
     } finally {
       fixture.db.close();
     }
@@ -70,6 +70,26 @@ describe("local chat history pressure", () => {
       const result = await build(fixture.repo, state, ids, dimension, local, next);
       expect(result[0]?.role).toBe("system");
       expect(result.at(-1)?.content).toBe(next.content);
+    } finally {
+      fixture.db.close();
+    }
+  });
+
+  it("keeps room for measured tools and memory when deciding where to stop", async () => {
+    const fixture = createFixture();
+    try {
+      const ids = turnIds(10);
+      const state = createState(ids, usage("turn-10", 54_000, dimension), "Keep the record.");
+      // About 41k of the last prompt was transcript. Four turns would get
+      // history below the target but leave the full prompt above rearm.
+      for (const id of ids.slice(0, -1)) {
+        state.messagesById.get(`assistant-${id}`)!.content = "word ".repeat(4600);
+      }
+      const result = await build(fixture.repo, state, ids, dimension, local);
+      expect(result.filter((m) => m.role === "assistant")).toHaveLength(4);
+      expect(fixture.repo.listCompactionStates("session-1", dimension.dimensionHash)[0]?.boundaryTurnIds).toEqual(
+        turnIds(6),
+      );
     } finally {
       fixture.db.close();
     }

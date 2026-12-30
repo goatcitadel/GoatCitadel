@@ -609,11 +609,11 @@ async function compactBranchMappedMessages(
           estimateLocalChatInput({ messages: input.mapped.slice(previousUserIndex + 1) }) -
             estimateLocalChatInput({ messages: [] }),
         );
+  const localHistoryTokens = (messages: ChatCompletionRequest["messages"]) =>
+    Math.ceil(estimateLocalInput(messages) * localMultiplier);
+  const tailTokens = local ? localHistoryTokens(tailAfter(existingBoundaryCount)) : 0;
   const pressureTokens = local
-    ? Math.max(
-        (observedInputTokens ?? 0) + Math.ceil(addedTokens * localMultiplier),
-        Math.ceil(estimateLocalInput(tailAfter(existingBoundaryCount)) * localMultiplier),
-      )
+    ? Math.max((observedInputTokens ?? 0) + Math.ceil(addedTokens * localMultiplier), tailTokens)
     : (observedInputTokens ?? totalTokens);
   const breakerAllowsAttempt = validatedForceAction
     ? breaker?.status === "tripped"
@@ -651,6 +651,9 @@ async function compactBranchMappedMessages(
 
   const continuityWindows: ChatContinuityLedgerV1[] = [];
   const summaryDispositions: Array<Exclude<ChatCompactionAttemptDisposition, "no_progress">> = [];
+  // Keep the measured cost of tools, memory and other context outside the
+  // transcript in the stopping estimate. An old summary will be replaced.
+  let outsideHistoryTokens = local ? pressureTokens - tailTokens : 0;
   let completedBoundaryCount = 0;
   for (let index = 0; index < targetBoundaryTurnIds.length; index += windowSize) {
     const windowTurnIds = targetBoundaryTurnIds.slice(index, index + windowSize);
@@ -670,6 +673,10 @@ async function compactBranchMappedMessages(
     continuityWindows.push(summaryResult.ledger);
     summaryDispositions.push(summaryResult.disposition);
     completedBoundaryCount += windowTurnIds.length;
+    if (automaticAttempt && outsideHistoryTokens > 0 && completedBoundaryCount === existingBoundaryCount) {
+      const prior = renderBoundaryContinuity(existingBoundaryCount);
+      if (prior) outsideHistoryTokens = Math.max(0, pressureTokens - localHistoryTokens(prior));
+    }
     // Stop as soon as enough room is available. Never shorten more of the
     // branch just to hit a fixed turn count or stop short of a manual request.
     if (
@@ -680,7 +687,7 @@ async function compactBranchMappedMessages(
       completedBoundaryCount >= requestedTurnCount
     ) {
       const shortened = renderBoundaryContinuity(completedBoundaryCount);
-      if (shortened && estimateLocalInput(shortened) * localMultiplier <= localThresholds.targetTokens) break;
+      if (shortened && localHistoryTokens(shortened) + outsideHistoryTokens <= localThresholds.targetTokens) break;
     }
   }
 
