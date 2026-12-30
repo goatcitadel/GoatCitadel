@@ -1898,6 +1898,7 @@ export class GatewayService {
       { ...modelContext, getRuntimeIdentity: () => this.reviewReadinessService.getRuntimeIdentity() },
       new ChatContextUsageService({
         ...modelContext,
+        getLocalChatCompaction: (providerId, model) => this.llmService.getLocalChatCompaction(providerId, model),
         loadSessionState: async (sessionId) => await this.loadChatTurnSessionState(sessionId),
       }),
     );

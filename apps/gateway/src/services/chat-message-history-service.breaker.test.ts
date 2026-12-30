@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +6,9 @@ import { randomUUID } from "node:crypto";
 import type { ChatMessageRecord, ChatTurnTraceRecord } from "@goatcitadel/contracts";
 import { buildChatCompactionAttemptId, ChatConversationSummaryRepository, createDatabase } from "@goatcitadel/storage";
 import { COMPACTION_REQUEST_DIMENSION_HASH, buildCompactionRequest } from "./chat-compaction-request.js";
+import type { LocalChatCompaction } from "./chat-compaction-thresholds.js";
+import { openOnMigratedFile } from "./migrated-snapshot.test-support.js";
+import { MIGRATED_STORAGE_WARMUP_TIMEOUT_MS, warmMigratedStorage } from "./migrated-storage.test-support.js";
 import {
   buildLlmMessagesFromBranchPath,
   type ChatCompactionDimension,
@@ -20,11 +23,100 @@ const DIMENSION_A: ChatCompactionDimension = {
   persistState: true,
 };
 const createdFiles: string[] = [];
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
 
 afterEach(() => {
   for (const file of createdFiles.splice(0)) {
     fs.rmSync(path.dirname(file), { recursive: true, force: true });
   }
+});
+
+describe("local chat history pressure", () => {
+  const dimension = { ...DIMENSION_A, providerId: "llamacpp", model: "Qwen", dimensionHash: "local-qwen" };
+  const local = { contextWindow: 65_536, outputTokenLimit: 4096, percent: 80 };
+
+  it.each([
+    [52_000, 80, false, false],
+    [52_428, 80, false, true],
+    [39_321, 60, false, true],
+    [46_952, 80, true, true],
+  ] as const)("checks %i tokens, %i percent and tool work %s", async (tokens, percent, tools, expected) => {
+    const fixture = createFixture();
+    try {
+      const ids = turnIds(6);
+      const state = createState(ids, usage("turn-6", tokens, dimension), "Keep the constraint.");
+      if (tools) state.tracesById.get("turn-6")!.toolRuns = [{ toolName: "file.read" } as never];
+      const messages = await build(fixture.repo, state, ids, dimension, {
+        ...local,
+        percent,
+        outputTokenLimit: 16_384,
+      });
+      expect(messages[0]?.role === "system").toBe(expected);
+      expect(messages.some((entry) => entry.content === "assistant 6 Keep the constraint.")).toBe(true);
+      expect(
+        fixture.repo.listCompactionStates("session-1", dimension.dimensionHash).map((s) => s.boundaryTurnIds),
+      ).toEqual(expected ? [turnIds(2)] : []);
+    } finally {
+      fixture.db.close();
+    }
+  });
+
+  it("counts the next message on top of reported usage including previously added context", async () => {
+    const fixture = createFixture();
+    try {
+      const ids = turnIds(6);
+      const state = createState(ids, usage("turn-6", 51_000, dimension), "Keep the constraint.");
+      const next = message("new", "user", "word ".repeat(2000));
+      const result = await build(fixture.repo, state, ids, dimension, local, next);
+      expect(result[0]?.role).toBe("system");
+      expect(result.at(-1)?.content).toBe(next.content);
+    } finally {
+      fixture.db.close();
+    }
+  });
+
+  it("counts new input, trims toward 45%, then only rearms from newer reported usage", async () => {
+    const fixture = createFixture();
+    try {
+      const ids = turnIds(10);
+      const state = createState(ids, usage("turn-10", 10_000, dimension), "Keep the record.");
+      for (const record of state.messagesById.values()) {
+        if (record.role === "assistant") record.content = "detail ".repeat(3000);
+      }
+      const next = message("new", "user", "Continue. " + "detail ".repeat(800));
+      const result = await build(fixture.repo, state, ids, dimension, local, next);
+      expect(result[0]?.role).toBe("system");
+      expect(result.at(-1)?.content).toBe(next.content);
+      expect(result.filter((m) => m.role === "assistant")).toHaveLength(4);
+      expect(state.messagesById.size).toBe(20);
+      const saved = () => fixture.repo.listCompactionStates("session-1", dimension.dimensionHash)[0];
+      expect(saved()).toMatchObject({ boundaryTurnIds: turnIds(6), armed: false });
+
+      const more = createState(turnIds(11), usage("turn-11", 20_000, dimension), "Keep the record.");
+      for (const [id, record] of state.messagesById) more.messagesById.set(id, record);
+      await build(fixture.repo, more, turnIds(11), dimension, local);
+      expect(saved()).toMatchObject({ boundaryTurnIds: turnIds(6), armed: true, baselineInputTokens: 20_000 });
+    } finally {
+      fixture.db.close();
+    }
+  });
+
+  it("does not cross rich or protected turns even under local pressure", async () => {
+    const fixture = createFixture();
+    try {
+      const ids = turnIds(6);
+      const state = createState(ids, usage("turn-6", 56_000, dimension), "Keep this.");
+      const blocked = await build(fixture.repo, state, ids, dimension, local, undefined, ["turn-2"]);
+      expect(blocked).toHaveLength(12);
+      state.messagesById.get("user-turn-1")!.attachments = [
+        { attachmentId: "a", fileName: "a.txt", mimeType: "text/plain", sizeBytes: 1 },
+      ];
+      expect(await build(fixture.repo, state, ids, dimension, local)).toHaveLength(12);
+      expect(fixture.repo.getCompactionBreaker("session-1", dimension.dimensionHash)).toBeUndefined();
+    } finally {
+      fixture.db.close();
+    }
+  });
 });
 
 describe("chat branch persistent compaction breaker", () => {
@@ -323,7 +415,7 @@ function createFixture() {
     "test.db",
   );
   createdFiles.push(dbPath);
-  const db = createDatabase({ dbPath });
+  const db = openOnMigratedFile(dbPath, () => createDatabase({ dbPath }));
   return { db, repo: new ChatConversationSummaryRepository(db) };
 }
 
@@ -391,10 +483,16 @@ async function build(
   state: ReturnType<typeof createState>,
   pathTurnIds: string[],
   dimension: ChatCompactionDimension = DIMENSION_A,
+  local?: LocalChatCompaction,
+  current?: ChatMessageRecord,
+  protectedTurnIds?: string[],
 ) {
   const deps = {
     storage: { chatConversationSummaries: repo },
     llmService: {
+      getLocalChatCompaction: () => local,
+      getModelContextWindow: () => local?.contextWindow,
+      getModelOutputTokenLimit: () => local?.outputTokenLimit,
       getRuntimeConfig: () => ({
         activeProviderId: dimension.providerId,
         activeModel: dimension.model,
@@ -415,8 +513,8 @@ async function build(
     deps,
     "session-1",
     pathTurnIds,
-    undefined,
-    { providerId: dimension.providerId, model: dimension.model, compactionDimension: dimension },
+    current,
+    { providerId: dimension.providerId, model: dimension.model, compactionDimension: dimension, protectedTurnIds },
     state,
   );
 }

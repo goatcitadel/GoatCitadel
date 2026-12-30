@@ -238,6 +238,108 @@ async function collectStream(stream: AsyncGenerator<Record<string, unknown>>): P
   }
 }
 
+describe("local Chat context at dispatch", () => {
+  const limits = { contextWindow: 8_192, outputTokenLimit: 8_192, percent: 80 };
+  const reply = { model: "primary-model", choices: [{ message: { role: "assistant", content: "ok" } }] };
+
+  it("leaves room for the prompt and tool schemas without changing the caller's cap or transcript", async () => {
+    const host = createCompletionHost({ completion: async () => reply });
+    const resolve = vi.fn(() => limits);
+    host.llmService.getLocalChatCompaction = resolve;
+    const request = {
+      ...createRequest(),
+      model: "selected-model",
+      tools: [{ type: "function", function: { name: "lookup", description: "word ".repeat(2_000) } }],
+      max_tokens: 8_192,
+    };
+    await createChatCompletion(host, request);
+    expect(resolve).toHaveBeenCalledWith("primary", "selected-model");
+    const sent = vi.mocked(host.llmService.chatCompletions).mock.calls[0]![0];
+    expect(sent.max_tokens).toBeGreaterThan(0);
+    expect(sent.max_tokens).toBeLessThan(6_000);
+    expect(sent.messages).toEqual(request.messages);
+    expect(sent.tools).toEqual(request.tools);
+    expect(request.max_tokens).toBe(8_192);
+  });
+
+  it("reserves room for vision input without counting image transport bytes as text", async () => {
+    const host = createCompletionHost({ completion: async () => reply });
+    host.llmService.getLocalChatCompaction = () => limits;
+    const image = { type: "image_url", image_url: { url: "data:image/png;base64," + "a".repeat(100_000) } };
+    await createChatCompletion(host, { messages: [{ role: "user", content: [image] }] });
+    const sent = vi.mocked(host.llmService.chatCompletions).mock.calls[0]![0];
+    expect(sent.messages[0]?.content).toEqual([image]);
+    expect(sent.max_tokens).toBeGreaterThan(0);
+    expect(sent.max_tokens).toBeLessThan(limits.contextWindow - 1_024);
+  });
+
+  it("sizes an open-ended stream again after a tool result, keeping the smaller requested cap", async () => {
+    const host = createHost(async function* () {
+      yield { model: "primary-model", choices: [{ delta: { content: "ok" } }] };
+    });
+    host.llmService.getLocalChatCompaction = () => limits;
+    const first = markOpenEndedReply(createRequest());
+    const next = markOpenEndedReply({
+      messages: [...first.messages, { role: "tool" as const, content: "word ".repeat(2_000), tool_call_id: "a" }],
+    });
+    const run = async (request: ChatCompletionRequest) => {
+      const result = await collectStream(createChatCompletionStream(host, request, { callKind: "chat_tool_loop" }));
+      expect(result.error).toBeUndefined();
+      return vi.mocked(host.llmService.chatCompletionsStream).mock.calls.at(-1)![0];
+    };
+    const initial = await run(first);
+    const continued = await run(next);
+    expect(isOpenEndedReply(continued)).toBe(true);
+    expect(continued.max_tokens).toBeGreaterThan(0);
+    expect(continued.max_tokens).toBeLessThan(initial.max_tokens! - 2_000);
+    expect((await run({ ...next, max_tokens: 256 })).max_tokens).toBe(256);
+  });
+
+  it.each([false, true])("rejects an oversized prompt before dispatch or fallback (stream %s)", async (stream) => {
+    const host = createCompletionHost({ completion: async () => reply });
+    host.llmService.getLocalChatCompaction = () => limits;
+    const request: ChatCompletionRequest = { messages: [{ role: "user", content: "word ".repeat(9_000) }] };
+    if (stream) {
+      const result = await collectStream(createChatCompletionStream(host, request));
+      expect(result.error?.message).toMatch(/context window/);
+    } else {
+      await expect(createChatCompletion(host, request)).rejects.toThrow("context window");
+    }
+    expect(host.llmService.chatCompletions).not.toHaveBeenCalled();
+    expect(host.llmService.chatCompletionsStream).not.toHaveBeenCalled();
+    expect(host.resolveFallbackTargets).not.toHaveBeenCalled();
+  });
+
+  it("checks the input even when a loopback Messages adapter owns the thinking allowance", async () => {
+    const host = createCompletionHost({ completion: async () => reply });
+    host.llmService.getLocalChatCompaction = () => limits;
+    host.llmService.resolveExecutionApiStyle = () => "anthropic-messages";
+    const request = markOpenEndedReply({ messages: [{ role: "user", content: "word ".repeat(9000) }] });
+    await expect(createChatCompletion(host, request)).rejects.toThrow("context window");
+    expect(host.llmService.chatCompletions).not.toHaveBeenCalled();
+  });
+
+  it("sizes only the local backup, preserving the primary cap and unrelated calls", async () => {
+    const host = createCompletionHost({
+      completion: async (request) => {
+        if (request.providerId !== "backup") throw new Error("primary hard fail");
+        return { ...reply, model: "backup-model" };
+      },
+    });
+    host.llmService.getLocalChatCompaction = (providerId, model) =>
+      providerId === "backup" && model === "backup-model" ? { ...limits, outputTokenLimit: 512 } : undefined;
+    const request = { ...createRequest(), max_tokens: 4_096 };
+    await createChatCompletion(host, request);
+    await createChatCompletion(
+      host,
+      { ...request, providerId: "backup", model: "backup-model" },
+      { callKind: "utility" },
+    );
+    const calls = vi.mocked(host.llmService.chatCompletions).mock.calls;
+    expect(calls.map(([sent]) => sent.max_tokens)).toEqual([4_096, 512, 4_096]);
+  });
+});
+
 describe("governed canonical completion pipeline", () => {
   const dispatch: LlmDispatchGuardInput = {
     usageEventId: "main",

@@ -18,6 +18,7 @@ import {
 } from "@goatcitadel/contracts";
 import { estimateTokensFromText } from "@goatcitadel/memory-core";
 import { stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
+import { estimateLocalChatInput } from "./chat-agent-prompt-budget-receipt.js";
 import { dispatchAdmittedChatCompletion, streamAdmittedChatCompletion } from "./chat-feature-dispatch-authority.js";
 import {
   assertChatProviderFallbackPrimaryRoute,
@@ -36,6 +37,7 @@ import {
   readCitadelWardDispatchReason,
 } from "./chat-route-local-ward.js";
 import {
+  estimateReplyRoom,
   isOpenEndedReply,
   OPEN_ENDED_TRANSPORT_TIMEOUT_MS,
   isProgressOnlyFrame,
@@ -85,6 +87,36 @@ import { StreamIdleTimeoutError, resolveStreamIdleTimeoutMs, withStreamIdleWatch
 import { readRetryAfterMs } from "./provider-retry-after.js";
 import { isChatVisibleAnswerCap, sizeChatOutputCapForAnthropicThinking } from "./anthropic-reasoning-budget.js";
 import { readPreferredEffort } from "./llm-preferred-effort.js";
+
+/**
+ * Check the prepared attempt after hooks, memory and any tool results. History compaction runs between turns,
+ * so a single large message or tool result can still fill a local window. Only the reply cap may shrink here.
+ */
+function sizeLocalChatAttempt<T extends ChatCompletionRequest>(
+  llm: LlmCompletionHost["llmService"],
+  request: T,
+  target: { providerId: string; model: string },
+  callKind: ModelUsageAttributionContext["callKind"],
+): T {
+  if (callKind && !callKind.startsWith("chat_")) return request;
+  const { providerId, model } = target;
+  const local = llm.getLocalChatCompaction?.(providerId, model);
+  if (!local) return request;
+  const multiplier = Math.max(1, llm.getModelTokenMultiplier?.(providerId, model) ?? 1);
+  const inputTokens = estimateLocalChatInput(request);
+  const room = estimateReplyRoom(local.contextWindow, inputTokens * multiplier);
+  if (room < 1) {
+    // Recognized as context_overflow, which never sends this prompt to a backup provider.
+    throw new Error("The prepared prompt leaves no room for a reply in the local model's context window.");
+  }
+  // Messages already sized this open-ended reply against the window, including its required thinking budget.
+  // Reapplying a generic margin could lower the cap below that minimum on a loopback Messages endpoint.
+  if (isOpenEndedReply(request) && llm.resolveExecutionApiStyle(providerId, model) === "anthropic-messages") {
+    return request;
+  }
+  const maxTokens = Math.min(request.max_tokens ?? local.outputTokenLimit, local.outputTokenLimit, room);
+  return maxTokens === request.max_tokens ? request : { ...request, max_tokens: maxTokens };
+}
 
 /**
  * Chat's max_tokens is a visible-answer budget; an Anthropic Messages request's also holds
@@ -414,12 +446,13 @@ export async function createChatCompletion(
       };
       try {
         throwIfChatCompletionRequestAborted(attemptRequest.signal, memoryInput?.turnId);
+        const sized = sizeLocalChatAttempt(llmService, attemptRequest, lastAttemptTarget, attributionInput.callKind);
         const attemptTimeoutMs = getRemainingChatCompletionTimeoutMs(completionDeadline, hookableRequest.timeoutMs);
         response = await dispatchAdmittedChatCompletion(
           llmService,
-          attemptRequest,
+          sized,
           {
-            ...attemptRequest,
+            ...sized,
             timeoutMs: attemptTimeoutMs ?? attemptRequest.timeoutMs,
           },
           usageAttribution.next({
@@ -560,11 +593,12 @@ export async function createChatCompletion(
             ? normalizeToolProtocolRetryRequest(hookableRequest, TOOL_PROTOCOL_RETRY_MINIMAL_THINKING)
             : hookableRequest;
           // Sized the same way fallback admission sized its admitted cap for this target.
-          const dispatchRequest = sizeChatAttemptForAnthropicThinking(
+          const sized = sizeChatAttemptForAnthropicThinking(
             host,
             { ...fallbackRequest, providerId: fallback.providerId, model: fallback.model },
             fallback,
           );
+          const dispatchRequest = sizeLocalChatAttempt(llmService, sized, fallback, attributionInput.callKind);
           const guard = await prepareCurrentChatProviderFallbackDispatch(host, hookableRequest, dispatchRequest);
           throwIfChatCompletionRequestAborted(hookableRequest.signal, memoryInput?.turnId);
           dispatchRequest.timeoutMs = getRemainingChatCompletionTimeoutMs(
@@ -993,6 +1027,7 @@ export async function* createChatCompletionStream(
       };
       try {
         throwIfChatCompletionRequestAborted(attemptRequest.signal, memoryInput?.turnId);
+        const sized = sizeLocalChatAttempt(llmService, attemptRequest, lastAttemptTarget, attributionInput.callKind);
         const attemptTimeoutMs = getRemainingChatCompletionTimeoutMs(completionDeadline, withContext.timeoutMs);
         // Round-3 idle watchdog: a hung provider read becomes an in-band
         // stream failure (abort + throw) instead of an indefinite spinner —
@@ -1006,9 +1041,9 @@ export async function* createChatCompletionStream(
         const recordFirstChunk = startProviderAttempt(lastAttemptTarget.providerId, lastAttemptTarget.model, false);
         const providerStream = streamAdmittedChatCompletion(
           llmService,
-          attemptRequest,
+          sized,
           {
-            ...attemptRequest,
+            ...sized,
             stream: true,
             timeoutMs: openEnded ? OPEN_ENDED_TRANSPORT_TIMEOUT_MS : (attemptTimeoutMs ?? attemptRequest.timeoutMs),
             signal: attemptSignal,
@@ -1251,11 +1286,12 @@ export async function* createChatCompletionStream(
             ? normalizeToolProtocolRetryRequest(withContext, TOOL_PROTOCOL_RETRY_MINIMAL_THINKING)
             : withContext;
           // Sized the same way fallback admission sized its admitted cap for this target.
-          const dispatchRequest = sizeChatAttemptForAnthropicThinking(
+          const sized = sizeChatAttemptForAnthropicThinking(
             host,
             { ...fallbackRetryRequest, providerId: fallback.providerId, model: fallback.model },
             fallback,
           );
+          const dispatchRequest = sizeLocalChatAttempt(llmService, sized, fallback, attributionInput.callKind);
           const guard = await prepareCurrentChatProviderFallbackDispatch(host, withContext, dispatchRequest);
           throwIfChatCompletionRequestAborted(withContext.signal, memoryInput?.turnId);
           const attemptTimeoutMs = getRemainingChatCompletionTimeoutMs(completionDeadline, withContext.timeoutMs);

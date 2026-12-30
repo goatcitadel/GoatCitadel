@@ -17,7 +17,11 @@ import {
 import { ChatCompactionBreakerActionService, hashActorId } from "./chat-compaction-breaker-action-service.js";
 import { createChatCompactionBreakerActionServiceForGateway } from "./chat-compaction-breaker-runtime-service.js";
 import { ChatContextUsageService, composeContextUsageRoutes } from "./chat-context-usage-service.js";
-import { COMPACTION_REQUEST_DIMENSION_HASH, buildCompactionRequest } from "./chat-compaction-request.js";
+import {
+  COMPACTION_REQUEST_DIMENSION_HASH,
+  buildCompactionRequest,
+  listCompactionRequests,
+} from "./chat-compaction-request.js";
 import { removeTempDirectory } from "./migrated-snapshot.test-support.js";
 import {
   MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
@@ -44,6 +48,15 @@ const REPORTED: Usage = {
   providerId: "openai",
   model: "gpt-5",
   compactionDimensionHash: "a".repeat(64),
+};
+const LOCAL: Usage = {
+  effectiveInputTokens: 52_000,
+  source: "deterministic_estimate",
+  availability: "unavailable",
+  unavailableReason: "provider_usage_missing",
+  providerId: "llamacpp",
+  model: "Qwen",
+  compactionDimensionHash: "b".repeat(64),
 };
 
 /** A straight conversation of `turns` completed turns; `usage` sits on the turn it names. */
@@ -92,9 +105,15 @@ function harness(initial: ReturnType<typeof conversation>) {
   open.push(storage);
   storage.chatSessionMeta.ensure("session-1", undefined, "workspace-1");
   const current = { state: initial };
+  const getLocalChatCompaction = (providerId: string, model: string) =>
+    providerId === LOCAL.providerId && model === LOCAL.model
+      ? { contextWindow: 65_536, outputTokenLimit: 4096, percent: 80 }
+      : undefined;
   const service = new ChatContextUsageService({
     storage: storage as never,
-    getModelContextWindow: (providerId, model) => (providerId === "openai" && model === "gpt-5" ? 200_000 : undefined),
+    getLocalChatCompaction,
+    getModelContextWindow: (providerId, model) =>
+      providerId === "openai" && model === "gpt-5" ? 200_000 : getLocalChatCompaction(providerId, model)?.contextWindow,
     loadSessionState: async () => current.state,
   });
   return { storage, service, current };
@@ -149,6 +168,44 @@ function recoveryOn(
 }
 
 describe("ChatContextUsageService", () => {
+  it.each([
+    [4, 2],
+    [10, 8],
+    [14, 12],
+  ])("offers local shortening after %i turns without passing a short request to hosted Chat", async (turns, count) => {
+    const { service, storage, current } = harness(conversation(turns, { [turns]: LOCAL }));
+    expect(await service.get("session-1")).toMatchObject({
+      usage: { contextWindowTokens: 65_536, providerReported: false },
+      compaction: "available",
+    });
+    await service.requestCompaction("session-1");
+    expect((await service.get("session-1")).compaction).toBe("requested");
+    const summaries = createSqliteAsyncStorage(storage).chatConversationSummaries;
+    const [request] = await listCompactionRequests(summaries, "session-1", true);
+    expect(request?.boundaryTurnIds).toHaveLength(count);
+    expect(await listCompactionRequests(summaries, "session-1", false)).toEqual([]);
+    current.state = conversation(14);
+    expect((await service.get("session-1")).compaction).toBe("available");
+    await service.requestCompaction("session-1");
+    expect((await listCompactionRequests(summaries, "session-1", false))[0]?.boundaryTurnIds).toHaveLength(8);
+  });
+
+  it("checks the local breaker before offering to shorten a pair of older turns", async () => {
+    const { service, storage, current } = harness(conversation(3, { 3: LOCAL }));
+    expect((await service.get("session-1")).compaction).toBe("nothing_to_compact");
+    current.state = conversation(4, { 4: LOCAL });
+    vi.spyOn(storage.chatConversationSummaries, "getCompactionBreaker").mockReturnValue({
+      status: "tripped",
+      lastOutcome: "no_progress",
+      revision: 2,
+    } as never);
+    expect(await service.get("session-1")).toMatchObject({
+      compaction: "paused",
+      pause: { dimensionHash: LOCAL.compactionDimensionHash, actionKind: "force", breakerRevision: 2 },
+    });
+    await expect(service.requestCompaction("session-1")).rejects.toThrow("paused");
+  });
+
   it("reports what the last answer was sent with, against that model's window", async () => {
     const { service } = harness(conversation(3));
     expect(await service.get("session-1")).toEqual({

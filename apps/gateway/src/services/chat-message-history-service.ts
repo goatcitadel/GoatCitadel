@@ -1,6 +1,7 @@
 import {
   CHAT_COMPACTION_RECENT_TURN_LIMIT,
   CHAT_COMPACTION_WINDOW_SIZE,
+  LOCAL_COMPACTION_GROUP,
   buildBranchTurnRecords,
   collectCompactableTurnIds,
   hasRichMessageContent,
@@ -8,8 +9,8 @@ import {
   selectCompatibleCompactionState,
   serializeSummarySource,
 } from "./chat-compaction-branch.js";
-import { COMPACTION_REQUEST_DIMENSION_HASH, requestCompactionOf } from "./chat-compaction-request.js";
-import { resolveCompactionThresholds } from "./chat-compaction-thresholds.js";
+import { listCompactionRequests, requestCompactionOf } from "./chat-compaction-request.js";
+import { localCompactionThresholds, resolveCompactionThresholds } from "./chat-compaction-thresholds.js";
 import { normalizeMessagePart } from "./chat-message-part.js";
 import { resolveExactFirstProviderUsage, buildLegacyCompactionDimension } from "./chat-compaction-provider-evidence.js";
 import { createHash } from "node:crypto";
@@ -33,7 +34,7 @@ import {
 } from "@goatcitadel/storage";
 import { renderConversationSummaryForModel } from "./chat-compaction.js";
 import { buildChatContinuityLedger, renderChatContinuityLedger } from "./chat-continuity-ledger.js";
-import { estimateFirstProviderRequestInputTokens } from "./chat-agent-prompt-budget-receipt.js";
+import { estimateFirstProviderRequestInputTokens, estimateLocalChatInput } from "./chat-agent-prompt-budget-receipt.js";
 import type { LlmService } from "./llm-service.js";
 import type { ChatTurnSessionState } from "./chat-turn-prep-service.js";
 
@@ -66,7 +67,12 @@ export interface ChatCompactionDimension {
 export interface ChatMessageHistoryDependencies {
   readonly storage: Pick<Storage, "chatConversationSummaries">;
   readonly llmService: Pick<LlmService, "getRuntimeConfig"> &
-    Partial<Pick<LlmService, "getLocalChatRuntime" | "getModelContextWindow" | "getModelOutputTokenLimit">>;
+    Partial<
+      Pick<
+        LlmService,
+        "getLocalChatRuntime" | "getModelContextWindow" | "getModelOutputTokenLimit" | "getLocalChatCompaction"
+      >
+    >;
   resolveContinuityLinks?(
     sessionId: string,
     turnIds: string[],
@@ -317,6 +323,9 @@ async function buildLlmMessagesFromRecords(
           providerId,
           model,
           compactionDimension: options.compactionDimension,
+          structuredGuidance: Array.isArray(options.guidanceSystemInstruction)
+            ? options.guidanceSystemInstruction
+            : undefined,
           systemContextText: [
             typeof options.guidanceSystemInstruction === "string" ? options.guidanceSystemInstruction : "",
             options.agenticStateCapsule ?? "",
@@ -400,6 +409,7 @@ async function compactBranchMappedMessages(
     providerId?: string;
     model?: string;
     compactionDimension?: ChatCompactionDimension;
+    structuredGuidance?: ChatSystemInstructionContent;
     /** System context counts toward prompt pressure without being summarized as transcript content. */
     systemContextText?: string;
     /** Active durable aggregate parents stay outside a compaction boundary. */
@@ -413,7 +423,20 @@ async function compactBranchMappedMessages(
     estimateTokensFromText(`${input.systemContextText ?? ""}\n${stringifyMessagesForTokenEstimate(input.mapped)}`) *
       (input.tokenMultiplier ?? 1),
   );
-  if (input.branchTurnIds.length <= CHAT_COMPACTION_RECENT_TURN_LIMIT) {
+  const dimension = input.compactionDimension ?? buildLegacyCompactionDimension(input.providerId, input.model);
+  const providerId = dimension.providerId ?? input.providerId;
+  const model = dimension.model ?? input.model;
+  const local = providerId && model ? deps.llmService.getLocalChatCompaction?.(providerId, model) : undefined;
+  const previous = local && input.sessionState?.tracesById.get(input.branchHeadTurnId);
+  const localThresholds =
+    local &&
+    localCompactionThresholds(
+      local,
+      Boolean(previous?.toolRuns?.length || previous?.codeModeRunId || input.protectedTurnIds?.length),
+    );
+  const group = local ? LOCAL_COMPACTION_GROUP : undefined;
+  const windowSize = group?.windowSize ?? CHAT_COMPACTION_WINDOW_SIZE;
+  if (input.branchTurnIds.length <= (group?.recentTurns ?? CHAT_COMPACTION_RECENT_TURN_LIMIT)) {
     return input.mapped;
   }
 
@@ -423,25 +446,24 @@ async function compactBranchMappedMessages(
     input.branchTurnIds,
     grouped,
     input.protectedTurnIds ?? [],
+    group,
   );
   if (safeCompleteOlderTurnIds.length === 0) {
     return input.mapped;
   }
 
-  const dimension = input.compactionDimension ?? buildLegacyCompactionDimension(input.providerId, input.model);
   const summaryRepo = deps.storage.chatConversationSummaries;
   const breakerIdentity = {
     sessionId: input.sessionId,
     dimensionHash: dimension.dimensionHash,
-    ...((dimension.providerId ?? input.providerId) ? { providerId: dimension.providerId ?? input.providerId } : {}),
-    ...((dimension.model ?? input.model) ? { model: dimension.model ?? input.model } : {}),
+    ...(providerId ? { providerId } : {}),
+    ...(model ? { model } : {}),
     ...(dimension.profileFingerprint ? { profileFingerprint: dimension.profileFingerprint } : {}),
   };
   const readContextWindow = (providerId?: string, model?: string) =>
     providerId && model ? deps.llmService.getModelContextWindow?.(providerId, model) : undefined;
-  const { triggerTokens, rearmTokens } = resolveCompactionThresholds(
-    readContextWindow(breakerIdentity.providerId, breakerIdentity.model),
-  );
+  const { triggerTokens, rearmTokens } =
+    localThresholds ?? resolveCompactionThresholds(readContextWindow(providerId, model));
   const supportsState =
     typeof summaryRepo.listCompactionStates === "function" && typeof summaryRepo.upsertCompactionState === "function";
   const supportsBreaker =
@@ -459,9 +481,12 @@ async function compactBranchMappedMessages(
   // A previously valid boundary can become unsafe once a durable aggregate is
   // admitted for one of its parent turns. Keep that parent tail verbatim until
   // the aggregate reaches a terminal state; never let an old summary hide it.
-  const compatibleState = selectedCompatibleState?.boundaryTurnIds.some((turnId) => protectedTurnIds.has(turnId))
-    ? undefined
-    : selectedCompatibleState;
+  const compatibleState =
+    selectedCompatibleState &&
+    (selectedCompatibleState.boundaryTurnIds.length % windowSize !== 0 ||
+      selectedCompatibleState.boundaryTurnIds.some((turnId) => protectedTurnIds.has(turnId)))
+      ? undefined
+      : selectedCompatibleState;
   // What the operator last asked to compact on this branch, whichever model or tools answered then.
   const compactionRequest = !supportsState
     ? undefined
@@ -473,7 +498,7 @@ async function compactBranchMappedMessages(
           inputTokens: totalTokens,
         })
       : selectCompatibleCompactionState(
-          await summaryRepo.listCompactionStates(input.sessionId, COMPACTION_REQUEST_DIMENSION_HASH),
+          await listCompactionRequests(summaryRepo, input.sessionId, Boolean(local)),
           input.branchTurnIds,
           grouped,
         );
@@ -557,20 +582,46 @@ async function compactBranchMappedMessages(
   }
 
   const existingBoundaryCount = activeState?.boundaryTurnIds.length ?? 0;
-  const hasCompleteNewWindow = safeCompleteOlderTurnIds.length >= existingBoundaryCount + CHAT_COMPACTION_WINDOW_SIZE;
-  // A rough estimate may decide that an initial attempt is eligible. It never
-  // judges whether a committed attempt was healthy; only exact provider usage
-  // from a newer descendant can mutate breaker streaks.
-  const initialTriggerTokens = observedInputTokens ?? totalTokens;
+  const hasCompleteNewWindow = safeCompleteOlderTurnIds.length >= existingBoundaryCount + windowSize;
+  // Only provider usage judges the last attempt and rearms the breaker.
+  // The last request didn't include its answer or this new message. Count both
+  // on local routes, excluding the original sources of any existing summary.
+  const estimateLocalInput = (messages: ChatCompletionRequest["messages"]) =>
+    estimateLocalChatInput({
+      messages: [
+        ...(input.structuredGuidance ? [{ role: "system" as const, content: input.structuredGuidance }] : []),
+        { role: "system", content: input.systemContextText ?? "" },
+        ...messages,
+      ],
+    });
+  const localMultiplier = Math.max(1, input.tokenMultiplier ?? 1);
+  // The previous first-call count includes schemas, memory and the rendered
+  // summary. Add only the new messages, without counting the JSON envelope twice.
+  const previousUserIndex =
+    previous && observedInputTokens !== undefined
+      ? input.records.findIndex((message) => message.messageId === previous.userMessageId)
+      : -1;
+  const addedTokens =
+    previousUserIndex < 0
+      ? 0
+      : Math.max(
+          0,
+          estimateLocalChatInput({ messages: input.mapped.slice(previousUserIndex + 1) }) -
+            estimateLocalChatInput({ messages: [] }),
+        );
+  const pressureTokens = local
+    ? Math.max(
+        (observedInputTokens ?? 0) + Math.ceil(addedTokens * localMultiplier),
+        Math.ceil(estimateLocalInput(tailAfter(existingBoundaryCount)) * localMultiplier),
+      )
+    : (observedInputTokens ?? totalTokens);
   const breakerAllowsAttempt = validatedForceAction
     ? breaker?.status === "tripped"
     : !breaker || breaker.status === "closed";
   const canCreateInitialBoundary =
     breakerAllowsAttempt &&
     !activeState &&
-    (validatedForceAction
-      ? safeCompleteOlderTurnIds.length >= CHAT_COMPACTION_WINDOW_SIZE
-      : initialTriggerTokens >= triggerTokens);
+    (validatedForceAction ? safeCompleteOlderTurnIds.length >= windowSize : pressureTokens >= triggerTokens);
   const canExtendBoundary = Boolean(
     breakerAllowsAttempt &&
     activeState &&
@@ -578,8 +629,8 @@ async function compactBranchMappedMessages(
     (validatedForceAction ||
       (activeState?.armed &&
         observedInputTokens !== undefined &&
-        observedInputTokens >= triggerTokens &&
-        observedInputTokens - activeState.baselineInputTokens >= CHAT_COMPACTION_MIN_GROWTH_TOKENS)),
+        pressureTokens >= triggerTokens &&
+        pressureTokens - activeState.baselineInputTokens >= CHAT_COMPACTION_MIN_GROWTH_TOKENS)),
   );
   const automaticAttempt = canCreateInitialBoundary || canExtendBoundary;
   // A request waits for a tripped breaker's governed recovery like any other attempt. It is not an experiment the
@@ -601,9 +652,9 @@ async function compactBranchMappedMessages(
   const continuityWindows: ChatContinuityLedgerV1[] = [];
   const summaryDispositions: Array<Exclude<ChatCompactionAttemptDisposition, "no_progress">> = [];
   let completedBoundaryCount = 0;
-  for (let index = 0; index < targetBoundaryTurnIds.length; index += CHAT_COMPACTION_WINDOW_SIZE) {
-    const windowTurnIds = targetBoundaryTurnIds.slice(index, index + CHAT_COMPACTION_WINDOW_SIZE);
-    if (windowTurnIds.length !== CHAT_COMPACTION_WINDOW_SIZE) {
+  for (let index = 0; index < targetBoundaryTurnIds.length; index += windowSize) {
+    const windowTurnIds = targetBoundaryTurnIds.slice(index, index + windowSize);
+    if (windowTurnIds.length !== windowSize) {
       break;
     }
     const windowMessages = windowTurnIds.flatMap((turnId) => grouped.get(turnId) ?? []);
@@ -619,6 +670,18 @@ async function compactBranchMappedMessages(
     continuityWindows.push(summaryResult.ledger);
     summaryDispositions.push(summaryResult.disposition);
     completedBoundaryCount += windowTurnIds.length;
+    // Stop as soon as enough room is available. Never shorten more of the
+    // branch just to hit a fixed turn count or stop short of a manual request.
+    if (
+      localThresholds &&
+      automaticAttempt &&
+      !validatedForceAction &&
+      completedBoundaryCount > existingBoundaryCount &&
+      completedBoundaryCount >= requestedTurnCount
+    ) {
+      const shortened = renderBoundaryContinuity(completedBoundaryCount);
+      if (shortened && estimateLocalInput(shortened) * localMultiplier <= localThresholds.targetTokens) break;
+    }
   }
 
   if (completedBoundaryCount < existingBoundaryCount) {
@@ -630,7 +693,7 @@ async function compactBranchMappedMessages(
   // boundary. A per-window budget would grow without bound over long chats.
   // When it is too large, summarize the largest older part that still fits and keep the rest word for word.
   while (completedBoundaryCount > 0 && !renderBoundaryContinuity(completedBoundaryCount)) {
-    completedBoundaryCount -= CHAT_COMPACTION_WINDOW_SIZE;
+    completedBoundaryCount -= windowSize;
     // No new part fits. Keep what was already summarized; this is a size limit, not a failed attempt.
     if (completedBoundaryCount <= existingBoundaryCount) {
       return renderBoundaryContinuity(existingBoundaryCount) ?? input.mapped;
@@ -679,8 +742,8 @@ async function compactBranchMappedMessages(
       armed: false,
     };
     const newDispositions = summaryDispositions.slice(
-      existingBoundaryCount / CHAT_COMPACTION_WINDOW_SIZE,
-      completedBoundaryCount / CHAT_COMPACTION_WINDOW_SIZE,
+      existingBoundaryCount / windowSize,
+      completedBoundaryCount / windowSize,
     );
     const disposition = newDispositions.includes("fallback") ? "fallback" : "structured";
     const attemptId = buildChatCompactionAttemptId({
@@ -770,34 +833,38 @@ async function compactBranchMappedMessages(
   }
   return renderBoundaryContinuity(renderedBoundaryCount) ?? input.mapped;
 
-  function renderBoundaryContinuity(count: number): ChatCompletionRequest["messages"] | undefined {
+  function tailAfter(count: number): ChatCompletionRequest["messages"] {
     if (count === 0) return input.mapped;
-    const windows = continuityWindows.slice(0, count / CHAT_COMPACTION_WINDOW_SIZE);
-    if (windows.length * CHAT_COMPACTION_WINDOW_SIZE !== count) return undefined;
     const summarizedMessageIds = new Set(
       input.branchTurnIds
         .slice(0, count)
         .flatMap((turnId) => grouped.get(turnId) ?? [])
         .map((message) => message.messageId),
     );
-    const tail = input.records.flatMap((message, index) =>
+    return input.records.flatMap((message, index) =>
       summarizedMessageIds.has(message.messageId) ? [] : [input.mapped[index]!],
     );
-    const contextWindow = readContextWindow(input.providerId, input.model);
+  }
+
+  function renderBoundaryContinuity(count: number): ChatCompletionRequest["messages"] | undefined {
+    if (count === 0) return input.mapped;
+    const windows = continuityWindows.slice(0, count / windowSize);
+    if (windows.length * windowSize !== count) return undefined;
+    const tail = tailAfter(count);
+    const contextWindow = local?.contextWindow ?? readContextWindow(input.providerId, input.model);
     const outputCeiling =
       input.providerId && input.model
         ? deps.llmService.getModelOutputTokenLimit?.(input.providerId, input.model)
         : undefined;
-    const multiplier = Math.max(1, input.tokenMultiplier ?? 1);
-    // Reserve the route's entire known output ceiling, schema budget and
-    // framing. Final routed-context admission still owns the full request.
-    const baseEstimate = estimateFirstProviderRequestInputTokens({
-      messages: [{ role: "system", content: input.systemContextText ?? "" }, ...tail],
-    });
+    // Final admission checks the assembled request including actual tools.
+    const baseEstimate = local
+      ? estimateLocalInput(tail)
+      : estimateFirstProviderRequestInputTokens({
+          messages: [{ role: "system", content: input.systemContextText ?? "" }, ...tail],
+        });
+    const reserve = localThresholds?.reserveTokens ?? (outputCeiling ?? 4096) + 2200;
     const remaining =
-      contextWindow === undefined
-        ? 2000
-        : Math.floor((contextWindow - (outputCeiling ?? 4096) - 2200) / multiplier) - baseEstimate - 160;
+      contextWindow === undefined ? 2000 : Math.floor((contextWindow - reserve) / localMultiplier) - baseEstimate - 160;
     const ledger: ChatContinuityLedgerV1 = {
       version: 1,
       sourceHash: createHash("sha256")
@@ -839,7 +906,7 @@ async function getOrCreateConversationSummary(
   if (input.turnIds.length === 0 || input.messages.length === 0) {
     return undefined;
   }
-  if (input.turnIds.length !== CHAT_COMPACTION_WINDOW_SIZE || input.messages.some(hasRichMessageContent)) {
+  if (input.turnIds.length > CHAT_COMPACTION_WINDOW_SIZE || input.messages.some(hasRichMessageContent)) {
     return undefined;
   }
   const source = serializeSummarySource(input.turnIds, input.messages);
