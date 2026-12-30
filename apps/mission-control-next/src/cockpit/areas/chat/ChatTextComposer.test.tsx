@@ -1825,6 +1825,28 @@ describe("Escape while a reply runs", () => {
     }
   });
 
+  it("leaves Escape to a tooltip that opened before the reply started and closes first", async () => {
+    await show(composerProps({ hasActiveStream: false }));
+    const tooltip = document.createElement("span");
+    tooltip.setAttribute("role", "tooltip");
+    document.body.append(tooltip);
+    // Registered before the reply's listener, so the tooltip is gone by the time that one runs.
+    const close = () => tooltip.remove();
+    document.addEventListener("keydown", close);
+    try {
+      const props = composerProps({ hasActiveStream: true });
+      await show(props);
+      await pressEscape(document.body);
+      expect(tooltip.isConnected).toBe(false);
+      expect(props.onStopActiveTurn).not.toHaveBeenCalled();
+      await pressEscape(document.body);
+      expect(props.onStopActiveTurn).toHaveBeenCalledOnce();
+    } finally {
+      document.removeEventListener("keydown", close);
+      tooltip.remove();
+    }
+  });
+
   it("ignores a held key, so closing something with Escape cannot also stop the reply", async () => {
     const props = composerProps({ hasActiveStream: true });
     await show(props);

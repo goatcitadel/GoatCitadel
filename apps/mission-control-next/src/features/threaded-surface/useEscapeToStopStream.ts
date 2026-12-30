@@ -34,7 +34,8 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  * live state, and re-checks `enabled` before calling `onStop`.
  *
  * `ownsEscape` names elements whose Escape is their own even though they never call
- * preventDefault. A repeated keydown is ignored: the first press of a held key may have
+ * preventDefault. It is asked in the capture phase, before any listener can close such an
+ * element (an open tooltip) and take it off the page. A repeated keydown is ignored: the first press of a held key may have
  * closed a menu or dialog, and the rest of that hold must not go on to stop the reply.
  */
 export function useEscapeToStopStream(input: {
@@ -56,6 +57,13 @@ export function useEscapeToStopStream(input: {
 
     const eventTarget = document;
     let torndown = false;
+    let ownedPress: KeyboardEvent | null = null;
+
+    const noteOwner = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      const target = event.target as { closest?: unknown } | null;
+      ownedPress = target?.closest && latestRef.current.ownsEscape?.(event.target as Element) ? event : null;
+    };
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") {
@@ -68,8 +76,7 @@ export function useEscapeToStopStream(input: {
       if (target?.closest?.('[role="dialog"]')) {
         return;
       }
-      // Checked now, while the pressed control is still on the page.
-      if (target?.closest && latestRef.current.ownsEscape?.(event.target as Element)) {
+      if (ownedPress === event) {
         return;
       }
       // Do not act (and do not preventDefault) yet: some other bubble-phase listener
@@ -91,9 +98,11 @@ export function useEscapeToStopStream(input: {
     };
 
     eventTarget.addEventListener("keydown", handleKeyDown);
+    eventTarget.addEventListener("keydown", noteOwner, { capture: true });
     return () => {
       torndown = true;
       eventTarget.removeEventListener("keydown", handleKeyDown);
+      eventTarget.removeEventListener("keydown", noteOwner, { capture: true });
     };
     // Not on `onStop`: a re-render between the press and the decision must not drop the press.
   }, [enabled]);
