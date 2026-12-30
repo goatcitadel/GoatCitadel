@@ -76,6 +76,17 @@ describe("creating a file that already exists", () => {
     vi.restoreAllMocks();
   });
 
+  it("still says that the name is taken when a longer one can't be checked", async () => {
+    const name = `${"a".repeat(252)}.md`;
+    vi.spyOn(fsPromises, "lstat")
+      .mockResolvedValueOnce({} as never)
+      .mockRejectedValueOnce(Object.assign(new Error("name too long"), { code: "ENAMETOOLONG" }));
+    expect(await describeExistingArtifactFile("documents.create", path.join(createRoot(), name))).toBe(
+      `${name} already exists; documents.create only makes new files. Nothing was written. Use another name.`,
+    );
+    vi.restoreAllMocks();
+  });
+
   describe("while the file is being written", () => {
     afterEach(() => vi.restoreAllMocks());
 

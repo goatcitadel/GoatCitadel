@@ -140,6 +140,23 @@ describe("reading a page in the native browser", () => {
     expect(result.weather).toMatchObject({ location: "Austin, TX", temperature: "68°F", condition: "Cloudy" });
   });
 
+  it.each<[BrowserToolName, Record<string, unknown>]>([
+    ["browser.navigate", {}],
+    ["browser.extract", { selector: "main" }],
+  ])("%s finds the weather of a forecast page whose temperature comes late in the text", async (tool, args) => {
+    const url = "https://example.com/forecast/austin";
+    openPage(url, "Forecast for Austin | Example", async (selector) => {
+      if (selector === "body" || selector === "main") return `${"Menu ".repeat(2_600)}68°F Cloudy`;
+      if (selector === "h1") return "Austin, TX";
+      if (selector === "[data-testid='TemperatureValue']") return "68°F";
+      throw new Error("Timeout");
+    });
+
+    const result = await executeBrowserTool(tool, { url, backend: "native", ...args }, config);
+
+    expect(result.weather).toMatchObject({ location: "Austin, TX", temperature: "68°F" });
+  });
+
   it("lets a page built by scripts settle before reading it", async () => {
     const url = "https://example.com/app";
     let text = "Loading";
