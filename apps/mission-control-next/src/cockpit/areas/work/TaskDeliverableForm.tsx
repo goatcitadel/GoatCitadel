@@ -33,7 +33,7 @@ function recordedOutcome(listed: boolean, reading: boolean): string {
 export function TaskDeliverableForm({ task, workspaceId }: { task: TaskRecord; workspaceId: string }) {
   const queryClient = useQueryClient();
   // Held, because a failed refresh of the task takes this form off the page.
-  const draftKey = `deliverable:${workspaceId}:${task.taskId}`;
+  const draftKey = ["deliverable", workspaceId, task.taskId].join(":");
   const [title, setTitle] = useHeldDraft(`${draftKey}:title`);
   const [heldKind, setKind] = useHeldDraft(`${draftKey}:kind`, "artifact");
   const kind = heldKind as DeliverableKind;
