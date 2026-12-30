@@ -180,6 +180,7 @@ function normalizeAgentTurnCreatedBy(value: unknown): NonNullable<CronAgentTurnC
       : {}),
     ...(createdByJobId ? { createdByJobId } : {}),
     ...(depth !== undefined ? { depth } : {}),
+    ...(raw.fullWebAccess === false ? { fullWebAccess: false } : {}),
   };
 }
 

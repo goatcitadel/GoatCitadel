@@ -89,7 +89,7 @@ const ChatPendingQuestion = lazy(async () => ({
 export function DeferredPendingChatQuestion({
   identity,
   ...props
-}: ComponentProps<typeof ChatPendingQuestion> & { identity: string }) {
+}: Omit<ComponentProps<typeof ChatPendingQuestion>, "draftKey"> & { identity: string }) {
   const { prompt } = props;
   return (
     <DeferredChatLeaf
@@ -116,7 +116,7 @@ export function DeferredPendingChatQuestion({
         </section>
       }
     >
-      <ChatPendingQuestion {...props} />
+      <ChatPendingQuestion draftKey={identity} {...props} />
     </DeferredChatLeaf>
   );
 }
