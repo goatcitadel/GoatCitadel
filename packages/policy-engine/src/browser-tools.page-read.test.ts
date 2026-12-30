@@ -65,6 +65,25 @@ describe("reading a page in the native browser", () => {
     expect(selectors).toEqual([selector]);
   });
 
+  it.each<[BrowserToolName, Record<string, unknown>, string]>([
+    ["browser.extract", { selector: "#missing" }, "text"],
+    ["browser.interact", { finalSelector: "#missing", steps: [{ action: "wait" }] }, "textSnippet"],
+  ])("%s says so when the selector found nothing and the whole page was read", async (tool, args, field) => {
+    const url = "https://example.com/notes";
+    openPage(url, "Release notes", async (selector) => {
+      if (selector !== "body") throw new Error("Timeout 5000ms exceeded.");
+      return "Whole page";
+    });
+
+    const result = await executeBrowserTool(tool, { url, backend: "native", ...args }, config);
+
+    expect(result).toMatchObject({
+      [field]: "Whole page",
+      wholePageText: true,
+      selectorNote: "Nothing could be read with this selector, so the text is from the whole page.",
+    });
+  });
+
   it.each<[BrowserToolName, string, string, string]>([
     ["browser.navigate", "https://example.com/item", "Forecast for sales", "textSnippet"],
     ["browser.navigate", "https://example.com/forecast", "Quarterly outlook", "textSnippet"],

@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TaskDeliverableRecord, TaskRecord } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { addTaskDeliverable } from "@goatcitadel/mission-control-shared/api/tasks";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
+import { useHeldDraft } from "../../lib/use-held-draft";
 import { TASK_DELIVERABLE_LABELS } from "./work-vocabulary";
 
 /** The id of the title box, so "Record a deliverable" beside the Done hint can move focus to it. */
@@ -31,16 +32,22 @@ function recordedOutcome(listed: boolean, reading: boolean): string {
  */
 export function TaskDeliverableForm({ task, workspaceId }: { task: TaskRecord; workspaceId: string }) {
   const queryClient = useQueryClient();
-  const [title, setTitle] = useState("");
-  const [kind, setKind] = useState<DeliverableKind>("artifact");
-  const [path, setPath] = useState("");
-  const [note, setNote] = useState("");
+  // Held, because a failed refresh of the task takes this form off the page.
+  const draftKey = ["deliverable", workspaceId, task.taskId].join(":");
+  const [title, setTitle] = useHeldDraft(`${draftKey}:title`);
+  const [heldKind, setKind] = useHeldDraft(`${draftKey}:kind`, "artifact");
+  const kind = heldKind as DeliverableKind;
+  const [path, setPath] = useHeldDraft(`${draftKey}:path`);
+  const [note, setNote] = useHeldDraft(`${draftKey}:note`);
   const [recorded, setRecorded] = useState(false);
   const deliverablesKey = ["tasks", "work-task-deliverables", workspaceId, task.taskId];
   // The task page owns this read; the form only watches it, because Done is offered from that list.
   const list = useQuery<{ items?: readonly unknown[] }>({ queryKey: deliverablesKey, enabled: false });
   const listed = list.isSuccess && (list.data?.items?.length ?? 0) > 0;
+  const recordKey = ["record-task-deliverable", workspaceId, task.taskId];
+  const sending = useIsMutating({ mutationKey: recordKey }) > 0;
   const mutation = useMutation({
+    mutationKey: recordKey,
     mutationFn: (input: Parameters<typeof addTaskDeliverable>[1]) => addTaskDeliverable(task.taskId, input),
     onSuccess: (_record, sent) => {
       // Only what was sent is cleared: anything typed while the request was out stays.
@@ -54,6 +61,8 @@ export function TaskDeliverableForm({ task, workspaceId }: { task: TaskRecord; w
       void queryClient.invalidateQueries({ queryKey: ["tasks", "work-task", workspaceId, task.taskId] });
     },
   });
+  // A form that comes back while an earlier one is still sending must not record the same deliverable twice.
+  const recording = mutation.isPending || (mutation.isIdle && sending);
   const recordedLine = recordedOutcome(listed, list.isFetching);
   const trimmedTitle = title.trim();
   const trimmedPath = path.trim();
@@ -61,7 +70,7 @@ export function TaskDeliverableForm({ task, workspaceId }: { task: TaskRecord; w
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (!trimmedTitle || mutation.isPending) return;
+    if (!trimmedTitle || recording) return;
     setRecorded(false);
     mutation.mutate({
       workspaceId,
@@ -95,12 +104,7 @@ export function TaskDeliverableForm({ task, workspaceId }: { task: TaskRecord; w
       </div>
       <Field label="Kind">
         {(props) => (
-          <select
-            {...props}
-            value={kind}
-            onChange={(event) => setKind(event.target.value as DeliverableKind)}
-            className={CONTROL_CLASS}
-          >
+          <select {...props} value={kind} onChange={(event) => setKind(event.target.value)} className={CONTROL_CLASS}>
             {KIND_ORDER.map((item) => (
               <option key={item} value={item}>
                 {TASK_DELIVERABLE_LABELS[item]}
@@ -125,7 +129,7 @@ export function TaskDeliverableForm({ task, workspaceId }: { task: TaskRecord; w
           variant="primary"
           size="sm"
           disabled={!trimmedTitle}
-          loading={mutation.isPending}
+          loading={recording}
           loadingLabel="Recording…"
         >
           Record deliverable

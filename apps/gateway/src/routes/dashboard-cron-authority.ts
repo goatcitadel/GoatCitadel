@@ -36,6 +36,8 @@ export function bindPublicCronCreator(actionConfig: unknown, authActorId: string
         ...(typeof requested.permissionProfileId === "string" && requested.permissionProfileId.trim()
           ? { permissionProfileId: requested.permissionProfileId.trim() }
           : {}),
+        // Only the limit is accepted, so an edited schedule can keep it.
+        ...(requested.fullWebAccess === false ? { fullWebAccess: false } : {}),
       },
     },
   };

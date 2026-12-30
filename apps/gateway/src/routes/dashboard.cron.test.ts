@@ -131,6 +131,30 @@ describe("dashboard cron routes", () => {
       }),
       { actorId: "operator-real", source: "authenticated_operator" },
     );
+    // An edit keeps the web limit of the chat that made the schedule, and can't record anything looser.
+    for (const [fullWebAccess, kept] of [
+      [false, false],
+      [true, undefined],
+    ]) {
+      const edited = await app.inject({
+        method: "PATCH",
+        url: "/api/v1/cron/jobs/governed-read",
+        payload: {
+          expectedRevision: 1,
+          actionConfig: { agentTurn: { ...agentTurn, createdBy: { ...agentTurn.createdBy, fullWebAccess } } },
+        },
+      });
+      expect(edited.statusCode, edited.body).toBe(200);
+      const saved = updateCronJob.mock.lastCall?.[1] as { actionConfig: { agentTurn: { createdBy: object } } };
+      expect(saved.actionConfig.agentTurn.createdBy).toEqual({
+        operatorId: "operator-real",
+        authActorId: "operator-real",
+        depth: 0,
+        permissionProfileId: "operator-profile",
+        ...(kept === false ? { fullWebAccess: false } : {}),
+      });
+    }
+    updateCronJob.mockClear();
     for (const forged of [
       { ...agentTurn, createdBy: { ...agentTurn.createdBy, operatorId: "foreign" } },
       { ...agentTurn, createdBy: { ...agentTurn.createdBy, authActorId: "foreign" } },
