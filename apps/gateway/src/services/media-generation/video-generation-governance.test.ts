@@ -306,6 +306,19 @@ describe("video generation governance", () => {
         storage,
         {
           ...request,
+          policyContext: {
+            ...request.policyContext,
+            agentCeiling: { version: 1, layers: [{ source: "agent:qa@5", alwaysAsk: ["*"] }] },
+          },
+        },
+        false,
+      ),
+    ).resolves.toBeUndefined();
+    await expect(
+      resolveVideoPreapprovalScope(
+        storage,
+        {
+          ...request,
           sourceAttribution: [{ sourceType: "url", sourceRef: "fixture", trustLevel: "untrusted_external" }],
         },
         false,

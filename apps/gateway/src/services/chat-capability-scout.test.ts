@@ -222,6 +222,7 @@ describe("scoutCapabilityUpgradeSuggestions", () => {
     expect(await reviewReason(["policy_deny", "tool_group_off"])).toBe(
       "This tool's group is switched off in Capabilities › Tools.",
     );
+    expect(await reviewReason(["agent_ceiling_deny"])).toBe("This agent isn't set up to use this tool.");
     expect(await reviewReason(["policy_deny"])).toBe(
       "Current tool access policy blocked this capability: policy_deny.",
     );

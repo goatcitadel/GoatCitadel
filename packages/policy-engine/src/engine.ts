@@ -79,6 +79,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { ApprovalGate, type ApprovalCreateAuthority, type ApprovalCreateCommitPort } from "./approval-gate.js";
 import { assertNoRawRemoteApprovalBearer } from "./approval-action-secrets.js";
+import { AGENT_CEILING_ASK_REASON, AGENT_CEILING_DENY_REASON, evaluateAgentCeiling } from "./agent-ceiling.js";
 import { getVerifiedApprovalBypassId, hasVerifiedApprovalBypass } from "./approval-bypass.js";
 import {
   parseIngestionBackend,
@@ -1935,6 +1936,13 @@ export class ToolPolicyEngine {
       return withPolicy(deny(riskLevel, "permission_profile_upper_bound", "tool not available in resolved policy"));
     }
 
+    // The agent's own limits sit under the profile ceiling and work the same way: they remove tools or force a
+    // question, and no allow, grant, override or approved run below can lift them.
+    const agentCeiling = evaluateAgentCeiling(request.policyContext?.agentCeiling, toolNames);
+    if (agentCeiling.denied) {
+      return withPolicy(deny(riskLevel, AGENT_CEILING_DENY_REASON, agentCeiling.denied));
+    }
+
     // Effective Citadel scope. Gateway runtime paths resolve the parent Citadel
     // from the workspace and pass it on the request, so Wards always enforce on
     // the correct scope. Requests without a citadelId are unscoped (global) and
@@ -2172,7 +2180,8 @@ export class ToolPolicyEngine {
       fixtureAllowed ||
       nativeGoogleReviewRequired ||
       ownerShellRequiresApproval ||
-      obsidianReviewReason
+      obsidianReviewReason ||
+      agentCeiling.asks
     ) {
       requiresApproval = true;
     }
@@ -2215,6 +2224,10 @@ export class ToolPolicyEngine {
     if (obsidianReviewReason) {
       accessReason.reasonCodes.push(obsidianReviewReason.code);
       accessReason.policyReason = obsidianReviewReason.text;
+    }
+    if (agentCeiling.asks) {
+      accessReason.reasonCodes.push(AGENT_CEILING_ASK_REASON);
+      accessReason.policyReason = "this agent always asks before using this tool";
     }
     if (goalCheckAllowed) {
       accessReason.reasonCodes.push("goal_check_command");
@@ -3783,6 +3796,7 @@ function isBatchReviewableAccess(access: AccessEvaluation): boolean {
   return (
     (access.riskLevel === "safe" || access.riskLevel === "caution") &&
     !access.reasonCodes.includes("outside_roots_read_requires_approval") &&
+    !access.reasonCodes.includes(AGENT_CEILING_ASK_REASON) &&
     (!access.wardEffect || access.wardEffect === "allow")
   );
 }

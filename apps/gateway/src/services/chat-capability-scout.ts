@@ -111,6 +111,7 @@ const POLICY_ACCESS_DENIAL_REASONS = new Set([
   "permission_profile_upper_bound",
   "grant_deny",
   "tool_group_off",
+  "agent_ceiling_deny",
 ]);
 
 /**
@@ -126,6 +127,7 @@ function describeAccessDenial(reasonCodes: readonly string[]): string {
     return "A plugin keeps this tool's group off. Uninstall every plugin that keeps it off in Capabilities › Plugins to release the holds. If the group stays off, you can switch it on in Capabilities › Tools.";
   }
   if (reasonCodes.includes("tool_group_off")) return "This tool's group is switched off in Capabilities › Tools.";
+  if (reasonCodes.includes("agent_ceiling_deny")) return "This agent isn't set up to use this tool.";
   return reasonCodes.length > 0
     ? `Current tool access policy blocked this capability: ${reasonCodes.join(", ")}.`
     : "Current tool access policy is blocking this capability.";
