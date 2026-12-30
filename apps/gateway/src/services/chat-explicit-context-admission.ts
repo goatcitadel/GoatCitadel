@@ -10,6 +10,7 @@ import {
 } from "@goatcitadel/contracts";
 import { estimateTokensFromText } from "@goatcitadel/memory-core";
 import { verifyChatRoutedContextSnapshot, type AsyncStorage } from "@goatcitadel/storage";
+import { sizeAdmittedReply } from "./chat-open-ended-reply.js";
 import type { LlmService } from "./llm-service.js";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
@@ -25,7 +26,8 @@ import type {
 
 export interface ChatExplicitContextAdmissionHost {
   storage: Pick<AsyncStorage, "durableRuns" | "sessionMutationAdmissions" | "routedContextSnapshots">;
-  llmService: Pick<LlmService, "getModelContextWindow" | "getProviderRouteConfigFingerprint">;
+  llmService: Pick<LlmService, "getModelContextWindow" | "getProviderRouteConfigFingerprint"> &
+    Partial<Pick<LlmService, "getModelOutputTokenLimit">>;
   revalidateChatRoutedContextSnapshot(snapshot: ChatRoutedContextSnapshotRecord): Promise<void>;
 }
 
@@ -127,6 +129,7 @@ export async function prepareAdmittedExplicitContextRequest(
   if (!fence || !runId || input.capabilityProfile) reject("Explicit context requires current durable Chat authority.");
   const snapshot = await host.storage.routedContextSnapshots.get(context.snapshotId);
   verifyChatRoutedContextSnapshot(snapshot);
+  const models = host.llmService;
   const check = async (effective: ChatCompletionRequest): Promise<void> => {
     await fence(async () => {
       if (effective.signal?.aborted || input.signal?.aborted) reject("Explicit context turn was cancelled.");
@@ -194,7 +197,7 @@ export async function prepareAdmittedExplicitContextRequest(
       const route = features.references.providerRoute;
       if (
         !route ||
-        fingerprintAdmittedChatProviderRoute(host.llmService, route) !== route.fingerprint ||
+        fingerprintAdmittedChatProviderRoute(models, route) !== route.fingerprint ||
         ![route.primary, ...(route.fallbacks ?? [route.fallback])].some(
           (target) => target && target.providerId === effective.providerId && target.model === effective.model,
         )
@@ -210,7 +213,7 @@ export async function prepareAdmittedExplicitContextRequest(
       if (snapshot.contextText && (blocks.length !== 1 || blocks[0]?.content !== snapshot.contextText)) {
         reject("Explicit context bytes changed during provider preparation.");
       }
-      const window = host.llmService.getModelContextWindow(effective.providerId!, effective.model!);
+      const window = models.getModelContextWindow(effective.providerId!, effective.model!);
       const output = effective.max_tokens;
       // Deferred definitions the model never loaded do not enter its context.
       const sized = stripDeferredToolLoading(effective);
@@ -235,13 +238,18 @@ export async function prepareAdmittedExplicitContextRequest(
       typeof message.content === "string" &&
       message.content.startsWith("Routed context snapshot (immutable)."),
   );
-  const prepared: ChatCompletionRequest = {
+  const withSnapshot: ChatCompletionRequest = {
     ...request,
-    max_tokens: request.max_tokens ?? snapshot.budget.outputReservedTokens,
     messages:
       snapshot.contextText && existing.length === 0
         ? [{ role: "system", content: snapshot.contextText }, ...request.messages]
         : request.messages,
+  };
+  const prepared: ChatCompletionRequest = {
+    ...withSnapshot,
+    max_tokens:
+      request.max_tokens ??
+      sizeAdmittedReply(models, expected.references.providerRoute, withSnapshot, snapshot.budget.outputReservedTokens),
   };
   await check(prepared);
   return bindChatExplicitContextValidator(prepared, check);

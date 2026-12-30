@@ -95,7 +95,6 @@ describe("sustained local coding admission and accounting", () => {
       completionTimeoutMs: 360_000,
       maxToolLoops: 8,
       maxToolRunsPerTurn: 12,
-      maxTokens: 4096,
       searchMaxResults: 0,
       loopLimitBehavior: "checkpoint_continue",
     });
@@ -105,6 +104,7 @@ describe("sustained local coding admission and accounting", () => {
         webMode: "off",
         thinkingLevel: "standard",
         executionProfile: "sustained_local_coding",
+        singleWindow: true,
         modelOutputTokenLimit: 2048,
       }).maxTokens,
     ).toBe(2048);

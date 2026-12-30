@@ -155,7 +155,7 @@ import {
   reconstructAdmittedChatTurnRequest,
 } from "./session-control-service.js";
 import { isCodeModePendingActionType } from "./code-mode-pending-action-types.js";
-import { buildPlainApprovedToolFailureText } from "./user-facing-failure-text.js";
+import { buildPlainApprovedToolFailureText, isToolExecutionError } from "./user-facing-failure-text.js";
 import { readToolDomainExecutionFailure, type ToolDomainExecutionFailure } from "./tool-domain-result-truth.js";
 import { isResumableCodeModeRequestFailure } from "./code-mode-request-resume.js";
 import type { SharedHostLifecycleAdmissionPort, SharedHostWorkReservation } from "./shared-host-lifecycle-service.js";
@@ -3832,10 +3832,7 @@ export class ApprovalEffectsService {
           cause: error,
         });
       }
-      const outputText = buildFailedApprovedToolActionOutput(toolName, failure);
-      const childMaterialized = await this.failChatTurnFromApprovedAction({
-        trace: childTrace,
-        outputText,
+      const settlement = {
         now,
         approvalId: effect.approvalId,
         actionRecord,
@@ -3843,6 +3840,17 @@ export class ApprovalEffectsService {
         toolName,
         toolResult,
         resolvedBy: asOptionalString(effect.payload.resolvedBy) ?? "operator",
+      };
+      if (await this.canReturnFailedReadToChat(effect, childTrace, actionRecord, failure)) {
+        await this.settleFailedApprovedToolRun(childTrace, settlement);
+        await completeMaterialization();
+        return;
+      }
+      const outputText = buildFailedApprovedToolActionOutput(toolName, failure);
+      const childMaterialized = await this.failChatTurnFromApprovedAction({
+        ...settlement,
+        trace: childTrace,
+        outputText,
       });
       if (!childMaterialized) {
         return;
@@ -3898,6 +3906,113 @@ export class ApprovalEffectsService {
     await this.publishTestFallbackProjections(testFallbackProjections);
   }
 
+  /** Record the failed tool run and settle its inline approval, whether or not the turn goes on. */
+  private async settleFailedApprovedToolRun(
+    currentTrace: ChatTurnTraceRecord,
+    input: {
+      now: string;
+      approvalId: string;
+      actionRecord?: Record<string, unknown>;
+      failure: ToolDomainExecutionFailure;
+      toolName: string;
+      toolResult: Record<string, unknown>;
+      resolvedBy: string;
+    },
+  ): Promise<void> {
+    const inlineApproval = await this.ctx.storage.chatInlineApprovals.get(input.approvalId);
+    if (!inlineApproval || inlineApproval.turnId !== currentTrace.turnId) {
+      throw new Error(`Inline approval ${input.approvalId} no longer links to Chat turn ${currentTrace.turnId}.`);
+    }
+    const toolRun = (await this.ctx.storage.chatToolRuns.listByTurn(currentTrace.turnId)).find(
+      (candidate) => candidate.approvalId === input.approvalId,
+    );
+    if (toolRun && toolRun.status !== "failed") {
+      const beforeDispatch = await hasApprovedToolPreDispatchEvidence(this.ctx.storage, {
+        approvalId: input.approvalId,
+        toolName: input.toolName,
+        auditEventId: input.actionRecord?.auditEventId,
+      });
+      // Only a planning-time "none" frozen on the run (trusted built-in safe read)
+      // may keep a failed read free of the "may have changed state" marking.
+      const effectPotential = toolRun.effectPotential === "none" ? "none" : "unknown";
+      const settlement = buildToolEffectEvidence({
+        potential: effectPotential,
+        phase: beforeDispatch ? "pre_dispatch_blocked" : "dispatch_failed",
+      });
+      await this.ctx.storage.chatToolRuns.patch(toolRun.toolRunId, {
+        status: "failed",
+        effectPotential,
+        effectDisposition: settlement.disposition,
+        effectOutcomeKind: settlement.outcomeKind,
+        effectEvidence: settlement.evidence,
+        failureGuidance: beforeDispatch
+          ? "Approved execution was blocked before dispatch. Resolve the reported restriction before requesting a new invocation."
+          : settlement.outcomeKind === "none"
+            ? "This read-only action failed and changed nothing. You can try again."
+            : "Approved execution may have changed state. Inspect external or runtime state before retry; automatic replay is suppressed.",
+        result: {
+          ...input.toolResult,
+          approvalOutcome: "approved",
+          approvalActionOutcome: beforeDispatch ? "policy_blocked" : "delivery_failed",
+        },
+        error: input.failure.message,
+        finishedAt: input.now,
+      });
+      await this.ctx.storage.approvalEvents.append({
+        approvalId: input.approvalId,
+        eventType: "approved_action_executed",
+        actorId: "system",
+        payload: {
+          toolName: input.toolName,
+          auditEventId: input.actionRecord?.auditEventId,
+          outcome: input.actionRecord?.outcome,
+          actionOutcome: beforeDispatch ? "policy_blocked" : "delivery_failed",
+          failureKind: input.failure.kind,
+          toolRunId: toolRun.toolRunId,
+          sessionId: currentTrace.sessionId,
+          turnId: currentTrace.turnId,
+        },
+      });
+    }
+    await this.ctx.storage.chatInlineApprovals.upsert({
+      approvalId: inlineApproval.approvalId,
+      sessionId: inlineApproval.sessionId,
+      turnId: inlineApproval.turnId,
+      kind: inlineApproval.kind,
+      toolName: inlineApproval.toolName ?? input.toolName,
+      status: "approved",
+      reason: inlineApproval.reason,
+      riskLevel: inlineApproval.riskLevel,
+      details: inlineApproval.details,
+      expiresAt: inlineApproval.expiresAt,
+      resolvedBy: input.resolvedBy,
+      resolvedAt: input.now,
+    });
+  }
+
+  /**
+   * Whether the model gets a failed action back as its result, as it does for one that needed no approval. Only a
+   * trusted read that ran and hit an error, such as a missing file, qualifies: it changed nothing. A refusal by
+   * policy and a failed change still end the turn.
+   */
+  private async canReturnFailedReadToChat(
+    effect: ApprovalEffectRecord,
+    trace: ChatTurnTraceRecord,
+    actionRecord: Record<string, unknown> | undefined,
+    failure: ToolDomainExecutionFailure,
+  ): Promise<boolean> {
+    if (failure.kind !== "failed" || failure.manualReconciliationRequired) return false;
+    const ran =
+      actionRecord?.outcome === "executed" || isToolExecutionError(asOptionalString(actionRecord?.policyReason));
+    if (!ran) return false;
+    const toolRun = (await this.ctx.storage.chatToolRuns.listByTurn(trace.turnId)).find(
+      (candidate) => candidate.approvalId === effect.approvalId,
+    );
+    return (
+      toolRun?.effectPotential === "none" && (await this.shouldResumeApprovedActionThroughLinkedChatTurn(effect, trace))
+    );
+  }
+
   private async failChatTurnFromApprovedAction(input: {
     trace: ChatTurnTraceRecord;
     outputText: string;
@@ -3947,75 +4062,7 @@ export class ApprovalEffectsService {
       ) {
         return currentTrace;
       }
-      const inlineApproval = await this.ctx.storage.chatInlineApprovals.get(input.approvalId);
-      if (!inlineApproval || inlineApproval.turnId !== currentTrace.turnId) {
-        throw new Error(`Inline approval ${input.approvalId} no longer links to Chat turn ${currentTrace.turnId}.`);
-      }
-      const toolRun = (await this.ctx.storage.chatToolRuns.listByTurn(currentTrace.turnId)).find(
-        (candidate) => candidate.approvalId === input.approvalId,
-      );
-      if (toolRun && toolRun.status !== "failed") {
-        const beforeDispatch = await hasApprovedToolPreDispatchEvidence(this.ctx.storage, {
-          approvalId: input.approvalId,
-          toolName: input.toolName,
-          auditEventId: input.actionRecord?.auditEventId,
-        });
-        // Only a planning-time "none" frozen on the run (trusted built-in safe read)
-        // may keep a failed read free of the "may have changed state" marking.
-        const effectPotential = toolRun.effectPotential === "none" ? "none" : "unknown";
-        const settlement = buildToolEffectEvidence({
-          potential: effectPotential,
-          phase: beforeDispatch ? "pre_dispatch_blocked" : "dispatch_failed",
-        });
-        await this.ctx.storage.chatToolRuns.patch(toolRun.toolRunId, {
-          status: "failed",
-          effectPotential,
-          effectDisposition: settlement.disposition,
-          effectOutcomeKind: settlement.outcomeKind,
-          effectEvidence: settlement.evidence,
-          failureGuidance: beforeDispatch
-            ? "Approved execution was blocked before dispatch. Resolve the reported restriction before requesting a new invocation."
-            : settlement.outcomeKind === "none"
-              ? "This read-only action failed and changed nothing. You can try again."
-              : "Approved execution may have changed state. Inspect external or runtime state before retry; automatic replay is suppressed.",
-          result: {
-            ...input.toolResult,
-            approvalOutcome: "approved",
-            approvalActionOutcome: beforeDispatch ? "policy_blocked" : "delivery_failed",
-          },
-          error: input.failure.message,
-          finishedAt: input.now,
-        });
-        await this.ctx.storage.approvalEvents.append({
-          approvalId: input.approvalId,
-          eventType: "approved_action_executed",
-          actorId: "system",
-          payload: {
-            toolName: input.toolName,
-            auditEventId: input.actionRecord?.auditEventId,
-            outcome: input.actionRecord?.outcome,
-            actionOutcome: beforeDispatch ? "policy_blocked" : "delivery_failed",
-            failureKind: input.failure.kind,
-            toolRunId: toolRun.toolRunId,
-            sessionId: currentTrace.sessionId,
-            turnId: currentTrace.turnId,
-          },
-        });
-      }
-      await this.ctx.storage.chatInlineApprovals.upsert({
-        approvalId: inlineApproval.approvalId,
-        sessionId: inlineApproval.sessionId,
-        turnId: inlineApproval.turnId,
-        kind: inlineApproval.kind,
-        toolName: inlineApproval.toolName ?? input.toolName,
-        status: "approved",
-        reason: inlineApproval.reason,
-        riskLevel: inlineApproval.riskLevel,
-        details: inlineApproval.details,
-        expiresAt: inlineApproval.expiresAt,
-        resolvedBy: input.resolvedBy,
-        resolvedAt: input.now,
-      });
+      await this.settleFailedApprovedToolRun(currentTrace, input);
       const assistantMessageId = currentTrace.assistantMessageId ?? `assistant-approved-${currentTrace.turnId}`;
       await this.ctx.storage.chatMessages.upsert(
         {

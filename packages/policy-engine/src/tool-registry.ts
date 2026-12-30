@@ -1512,6 +1512,18 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "safe",
     requiresApproval: false,
     description: "List files and directories under an allowed path.",
+    argSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          minLength: 1,
+          description: 'Folder to list. Use "." for the project or workspace folder.',
+        },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
     pack: "devops",
     readOnly: true,
     deterministic: true,
