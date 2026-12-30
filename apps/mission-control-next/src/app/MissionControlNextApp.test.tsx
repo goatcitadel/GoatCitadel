@@ -186,6 +186,7 @@ vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
       soundMode: "off",
       desktopEnabled: false,
       onlyWhenUnfocused: false,
+      replyFinishedEnabled: false,
     },
     setNotificationToastsEnabled: appMocks.setNotificationToastsEnabled,
     setNotificationSoundMode: appMocks.setNotificationSoundMode,

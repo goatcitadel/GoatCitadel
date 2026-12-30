@@ -203,6 +203,8 @@ function loadRealtimeAttention() {
   }));
 }
 
+type ReplyFinishedCode = typeof import("./reply-finished-notification");
+
 function pageFocused(): boolean {
   return typeof document !== "undefined" && document.visibilityState === "visible" && document.hasFocus();
 }
@@ -262,6 +264,7 @@ export function useCockpitRealtime(input: {
     const { sink, dispose } = createRealtimeSink(queryClient);
     let attention: ReturnType<RealtimeAttentionCode["createRealtimeAttention"]> | undefined;
     let attentionLoadWarningShown = false;
+    let replyNotifier: ReturnType<ReplyFinishedCode["createReplyFinishedNotifier"]> | undefined;
     const isCurrent = () =>
       active &&
       currentScope.current.enabled &&
@@ -271,6 +274,24 @@ export function useCockpitRealtime(input: {
       getGatewayAccessRevision() === accessRevision &&
       getGatewayCallerScope() === caller &&
       callerEpoch.current === callerGeneration;
+    const notifyReplyFinished = (event: RealtimeEvent) => {
+      const mayNotify = () => {
+        const { desktopEnabled, replyFinishedEnabled } = preferencesRef.current;
+        return desktopEnabled && replyFinishedEnabled && !pageFocused();
+      };
+      if (event.eventType !== "chat_thread_updated" || !mayNotify()) return;
+      const { id, generation } = workspaceRef.current;
+      const isCurrentWorkspace = () =>
+        isCurrent() && workspaceRef.current.id === id && workspaceRef.current.generation === generation;
+      void import("./reply-finished-notification")
+        .then((code) => {
+          replyNotifier ??= code.createReplyFinishedNotifier({ navigate: (path) => navigateRef.current(path) });
+          return replyNotifier.deliver(event, id, mayNotify, isCurrentWorkspace);
+        })
+        .catch(() => {
+          /* Optional: the conversation list still marks the reply as new. */
+        });
+    };
     const disconnect = connectEventStream(
       (event, delivery) => {
         if (!isCurrent()) return;
@@ -289,6 +310,7 @@ export function useCockpitRealtime(input: {
           attention?.dismissApproval(settledApprovalId);
         }
         if (delivery.replayed) return;
+        notifyReplyFinished(event);
         const notification = deriveRealtimeNotification(event);
         const decision = decideNotificationDelivery(notification, {
           replayed: false,

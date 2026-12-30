@@ -17,6 +17,8 @@ export interface UiNotificationPreferences {
   soundMode: OperatorAttentionSoundMode;
   desktopEnabled: boolean;
   onlyWhenUnfocused: boolean;
+  /** System notification when a chat reply finishes while Mission Control isn't in front. */
+  replyFinishedEnabled: boolean;
 }
 
 interface UiPreferencesValue {
@@ -53,6 +55,7 @@ interface UiPreferencesValue {
   setNotificationSoundMode: (mode: OperatorAttentionSoundMode) => boolean;
   setNotificationDesktopEnabled: (enabled: boolean) => boolean;
   setNotificationOnlyWhenUnfocused: (enabled: boolean) => boolean;
+  setNotificationReplyFinishedEnabled: (enabled: boolean) => boolean;
 }
 
 const MODE_KEY = "goatcitadel.ui.mode.v1";
@@ -69,6 +72,7 @@ const NOTIFICATION_TOASTS_KEY = "goatcitadel.notifications.toasts.v1";
 const NOTIFICATION_SOUND_MODE_KEY = "goatcitadel.notifications.sound_mode.v1";
 const NOTIFICATION_DESKTOP_KEY = "goatcitadel.notifications.desktop.v1";
 const NOTIFICATION_ONLY_UNFOCUSED_KEY = "goatcitadel.notifications.only_unfocused.v1";
+const NOTIFICATION_REPLY_FINISHED_KEY = "goatcitadel.notifications.reply_finished.v1";
 
 const UiPreferencesContext = createContext<UiPreferencesValue>({
   mode: "simple",
@@ -98,11 +102,13 @@ const UiPreferencesContext = createContext<UiPreferencesValue>({
     soundMode: "off",
     desktopEnabled: false,
     onlyWhenUnfocused: false,
+    replyFinishedEnabled: false,
   },
   setNotificationToastsEnabled: () => false,
   setNotificationSoundMode: () => false,
   setNotificationDesktopEnabled: () => false,
   setNotificationOnlyWhenUnfocused: () => false,
+  setNotificationReplyFinishedEnabled: () => false,
 });
 
 export function UiPreferencesProvider(props: { children: ReactNode }) {
@@ -241,6 +247,10 @@ export function UiPreferencesProvider(props: { children: ReactNode }) {
       setNotificationOnlyWhenUnfocused: (enabled) => {
         setNotificationsState((current) => ({ ...current, onlyWhenUnfocused: enabled }));
         return writeStorage(NOTIFICATION_ONLY_UNFOCUSED_KEY, String(enabled));
+      },
+      setNotificationReplyFinishedEnabled: (enabled) => {
+        setNotificationsState((current) => ({ ...current, replyFinishedEnabled: enabled }));
+        return writeStorage(NOTIFICATION_REPLY_FINISHED_KEY, String(enabled));
       },
     }),
     [
@@ -442,6 +452,7 @@ function readNotificationPreferencesFromStorage(): UiNotificationPreferences {
       soundMode: "off",
       desktopEnabled: false,
       onlyWhenUnfocused: false,
+      replyFinishedEnabled: false,
     };
   }
   return {
@@ -449,6 +460,7 @@ function readNotificationPreferencesFromStorage(): UiNotificationPreferences {
     soundMode: readNotificationSoundModeFromStorage(),
     desktopEnabled: readBooleanFromStorage(NOTIFICATION_DESKTOP_KEY, false),
     onlyWhenUnfocused: readBooleanFromStorage(NOTIFICATION_ONLY_UNFOCUSED_KEY, false),
+    replyFinishedEnabled: readBooleanFromStorage(NOTIFICATION_REPLY_FINISHED_KEY, false),
   };
 }
 

@@ -9,6 +9,7 @@ import { canonicalJsonString } from "@goatcitadel/contracts";
 import { estimateTokensFromText } from "@goatcitadel/memory-core";
 import { z } from "zod";
 import { isOpenEndedReply, OPEN_ENDED_ANSWER_ROOM_TOKENS } from "./chat-open-ended-reply.js";
+import { stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
 
 const modelVisibleContextBudgetCaveat =
   "Estimate only. Provider-added context and tokenizer differences are not measured; this is not reported usage or execution authority.";
@@ -42,6 +43,24 @@ export function estimateFirstProviderRequestInputTokens(request: ChatCompletionR
   });
   const structuralOverhead = request.messages.length * 4 + (request.tools?.length ?? 0) * 8 + 3;
   return Math.max(1, estimateTokensFromText(serialized) + structuralOverhead);
+}
+
+// The server encodes images separately. Their base64 transport size is unrelated to vision tokens.
+const ESTIMATED_TOKENS_PER_IMAGE = 1_024;
+
+export function estimateLocalChatInput(request: ChatCompletionRequest): number {
+  const prepared = stripDeferredToolLoading(request);
+  let imageTokens = 0;
+  const messages = prepared.messages.map((message) => {
+    if (!Array.isArray(message.content)) return message;
+    const content = message.content.filter((part) => part.type !== "image_url");
+    imageTokens += (message.content.length - content.length) * ESTIMATED_TOKENS_PER_IMAGE;
+    return { ...message, content };
+  });
+  const schemaTokens = request.response_format
+    ? estimateTokensFromText(canonicalJsonString(request.response_format))
+    : 0;
+  return estimateFirstProviderRequestInputTokens({ ...prepared, messages }) + imageTokens + schemaTokens;
 }
 
 export function buildModelVisibleContextBudget(request: ChatCompletionRequest, contextWindow?: number) {

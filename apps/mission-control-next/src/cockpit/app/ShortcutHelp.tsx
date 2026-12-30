@@ -8,6 +8,7 @@ const GLOBAL_SHORTCUTS: ReadonlyArray<{ label: string; keys: () => string }> = [
   { label: "Command palette", keys: () => shortcutLabel("k") },
   { label: "Toggle sidebar", keys: () => shortcutLabel("b") },
   { label: "Toggle inspector", keys: () => shortcutLabel("i") },
+  { label: "Stop response", keys: () => "Esc" },
   { label: "Shortcut help", keys: () => "?" },
   { label: "Close dialog or inspector", keys: () => "Esc" },
 ];

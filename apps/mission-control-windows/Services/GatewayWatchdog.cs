@@ -78,6 +78,9 @@ public sealed class GatewayWatchdog
         _now = now ?? (() => DateTimeOffset.UtcNow);
     }
 
+    /// <summary>How many checks in a row must fail before a restart.</summary>
+    public int FailedChecksBeforeRestart => _settings.FailedChecksBeforeRestart;
+
     /// <summary>True once the watchdog stopped restarting; only an operator launch clears it.</summary>
     public bool GaveUp { get; private set; }
 

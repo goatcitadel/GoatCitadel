@@ -304,6 +304,7 @@ export function ChatAreaView({
         sheetOpen={conversationsOpen}
         onSheetOpenChange={setConversationsOpen}
         unsentSessionId={unsentConversationId(active)}
+        conversationShown={!messagingView(rest, search) && !(buildOpen && canOpenBuildEditor)}
       />
       <ChatMainColumn messaging={messagingView(rest, search)} channelConversation={isChannelConversation(session)}>
         <ChatSessionHeader

@@ -11,7 +11,8 @@ import type {
   ChatCompactionBreakerActionService,
   ChatCompactionRecoveryOperator,
 } from "./chat-compaction-breaker-action-service.js";
-import { COMPACTION_REQUEST_DIMENSION_HASH, buildCompactionRequest } from "./chat-compaction-request.js";
+import { buildCompactionRequest, listCompactionRequests } from "./chat-compaction-request.js";
+import type { LocalChatCompaction } from "./chat-compaction-thresholds.js";
 import { buildSelectedPathTurnIds } from "./chat-thread-utils.js";
 import { buildAgenticStateCapsule, type ChatTurnSessionState } from "./chat-turn-prep-service.js";
 
@@ -19,6 +20,7 @@ export interface ChatContextUsageDependencies {
   storage: Pick<Storage, "chatConversationSummaries" | "chatSessionMeta"> &
     Parameters<typeof buildAgenticStateCapsule>[0];
   getModelContextWindow: (providerId: string, model: string) => number | undefined;
+  getLocalChatCompaction: (providerId: string, model: string) => LocalChatCompaction | undefined;
   loadSessionState: (sessionId: string) => Promise<ChatTurnSessionState>;
 }
 
@@ -83,9 +85,16 @@ export class ChatContextUsageService {
       .filter((trace) => trace?.completion?.firstProviderRequestUsage !== undefined)
       .at(-1);
     const measured = measuredTrace?.completion?.firstProviderRequestUsage;
-    const contextWindowTokens = this.resolveContextWindow(measured, measuredTrace?.routing);
+    const { contextWindowTokens, local } = this.resolveModelLimits(measured, measuredTrace?.routing);
     const { protectedTurnIds } = await buildAgenticStateCapsule(storage, sessionId, state);
-    const request = buildCompactionRequest(state, sessionId, path, protectedTurnIds, measured?.effectiveInputTokens);
+    const request = buildCompactionRequest(
+      state,
+      sessionId,
+      path,
+      protectedTurnIds,
+      measured?.effectiveInputTokens,
+      local,
+    );
     return {
       response: {
         sessionId,
@@ -97,7 +106,7 @@ export class ChatContextUsageService {
             }
           : null,
         ...(request
-          ? await this.resolveAvailability(request, state, path, measured?.compactionDimensionHash)
+          ? await this.resolveAvailability(request, state, path, measured?.compactionDimensionHash, local)
           : { compaction: "nothing_to_compact" }),
       },
       ...(request ? { request } : {}),
@@ -105,15 +114,22 @@ export class ChatContextUsageService {
   }
 
   /** Providers may answer under a dated name of the model that was asked for; its limit is the asked model's. */
-  private resolveContextWindow(
+  private resolveModelLimits(
     measured: Pick<ChatTurnFirstProviderRequestUsageRecord, "providerId" | "model"> | undefined,
     routing: ChatTurnTraceRecord["routing"] | undefined,
-  ): number | undefined {
-    if (!measured?.providerId || !measured.model) return undefined;
-    const { getModelContextWindow } = this.deps;
-    const reported = getModelContextWindow(measured.providerId, measured.model);
-    if (reported || routing?.fallbackUsed || routing?.primaryProviderId !== measured.providerId) return reported;
-    return routing.primaryModel ? getModelContextWindow(measured.providerId, routing.primaryModel) : undefined;
+  ): { contextWindowTokens: number | undefined; local: boolean } {
+    if (!measured?.providerId || !measured.model) return { contextWindowTokens: undefined, local: false };
+    const { getModelContextWindow, getLocalChatCompaction } = this.deps;
+    const { providerId } = measured;
+    const reported = getModelContextWindow(providerId, measured.model);
+    const model =
+      !reported && !routing?.fallbackUsed && routing?.primaryProviderId === providerId && routing.primaryModel
+        ? routing.primaryModel
+        : measured.model;
+    return {
+      contextWindowTokens: model === measured.model ? reported : getModelContextWindow(providerId, model),
+      local: Boolean(getLocalChatCompaction(providerId, model)),
+    };
   }
 
   private async resolveAvailability(
@@ -121,11 +137,12 @@ export class ChatContextUsageService {
     state: ChatTurnSessionState,
     path: string[],
     dimensionHash: string | undefined,
+    local: boolean,
   ): Promise<Pick<ChatContextUsageResponse, "compaction" | "pause">> {
     const summaries = this.deps.storage.chatConversationSummaries;
     const { turnRecordsById } = buildBranchTurnRecords(state, request.sessionId, path);
     const asked = selectCompatibleCompactionState(
-      await summaries.listCompactionStates(request.sessionId, COMPACTION_REQUEST_DIMENSION_HASH),
+      await listCompactionRequests((hash) => summaries.listCompactionStates(request.sessionId, hash), local),
       path,
       turnRecordsById,
     );
