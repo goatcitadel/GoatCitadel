@@ -527,6 +527,41 @@ function blockerProps(overrides: Record<string, unknown> = {}) {
 const findButton = (label: string) =>
   [...container.querySelectorAll("button")].find((entry) => entry.textContent === label);
 
+it("approves the displayed memory write once across fresh Gateway observations", async () => {
+  const pendingApproval = { approvalId: "memory-1", kind: "memory.write", riskLevel: "caution" } as const;
+  const content = "Use local project notes.";
+  const record: ApprovalRequest = {
+    ...pendingApproval,
+    status: "pending",
+    payload: { namespace: "project", content },
+    preview: { toolName: "memory.write", target: "Memory namespace: project", content },
+    targetLabel: "Memory namespace: project",
+    linkage: { workspaceId: "default", sessionId: "session/1", turnId: "turn-1", toolName: "memory.write" },
+    createdAt: "2026-10-01T00:00:00Z",
+  };
+  let clock = Date.parse(record.createdAt);
+  api.fetchApproval.mockImplementation(async () => ({ ...record, observedAt: new Date(++clock).toISOString() }));
+  api.resolveApproval.mockImplementation(async () => {
+    const result = { approval: { ...record, status: "approved" }, effects: [] };
+    api.fetchApproval.mockResolvedValue(result.approval);
+    api.fetchApprovalReplay.mockResolvedValue(result);
+    return result;
+  });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <ChatBlockers props={blockerProps({ pendingApproval })} />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(findButton("Approve once")?.disabled).toBe(false));
+  expect(container.textContent).toContain(content);
+  await act(async () => findButton("Approve once")!.click());
+  await vi.waitFor(() => expect(container.textContent).toContain("Decision recorded"));
+  expect(api.fetchApproval).toHaveBeenCalledWith("memory-1", { workspaceId: "default" });
+  expect(api.resolveApproval).toHaveBeenCalledExactlyOnceWith("memory-1", "approve");
+});
+
 it.each([undefined, "Path: notes/ut14-note.txt"])(
   "names the file a document approval would write with target label %s (U-CH-046)",
   async (targetLabel) => {
