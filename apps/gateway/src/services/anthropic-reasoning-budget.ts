@@ -150,8 +150,10 @@ export function resolveAnthropicMaxTokensForVisibleOutput(input: {
 }
 
 const VISIBLE_ANSWER_CAP = Symbol("goatcitadel.chatVisibleAnswerCap");
+const LOCAL_TOTAL_CAP = Symbol("goatcitadel.localAnthropicTotalCap");
 
 type VisibleAnswerCapMarked = { [VISIBLE_ANSWER_CAP]?: true };
+type LocalTotalCapMarked = { [LOCAL_TOTAL_CAP]?: true };
 
 /**
  * Marks a request whose `max_tokens` is a visible-answer allowance (Chat's execution
@@ -205,7 +207,7 @@ export function resolveAnthropicOutputTokenCap(
   const named = request.reasoning?.effort;
   if (named && named !== "none") return request.max_tokens;
   // Already sized for this model's thinking and fitted to the context window. More would no longer fit.
-  if (isOpenEndedReply(request)) return request.max_tokens;
+  if (isOpenEndedReply(request) || (request as LocalTotalCapMarked)[LOCAL_TOTAL_CAP]) return request.max_tokens;
   const preferredEffort = readPreferredEffort(request);
   return sizeChatOutputCapForAnthropicThinking({
     maxTokens: request.max_tokens,
@@ -213,6 +215,20 @@ export function resolveAnthropicOutputTokenCap(
     model,
     visibleAnswerCap: preferredEffort !== undefined,
   });
+}
+
+/** Fit the adapter's total, including implicit thinking. Never reduce the effort to make an answer fit. */
+export function fitLocalAnthropicReply<T extends ChatCompletionRequest>(
+  request: T,
+  model: string,
+  ceiling: number,
+): T | undefined {
+  const effort = resolveAnthropicRequestEffort(request.reasoning?.effort, model, readPreferredEffort(request));
+  const thinking = effort ? resolveAnthropicThinkingBudgetTokens(effort) : undefined;
+  const maxTokens = Math.min(resolveAnthropicOutputTokenCap(request, model) ?? ceiling, ceiling);
+  if (maxTokens <= (thinking ?? 0)) return undefined;
+  // Request spreads preserve this mark through admission. The adapter must not add preferred thinking twice.
+  return { ...request, max_tokens: maxTokens, [LOCAL_TOTAL_CAP]: true };
 }
 
 export function assertAnthropicThinkingFitsMaxTokens(input: {

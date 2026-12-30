@@ -701,6 +701,20 @@ export class LlmService {
     return typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
   }
 
+  /** Use the selected endpoint, even when a local and a hosted provider serve the same model. */
+  public getLocalChatCompaction(
+    providerId: string,
+    model: string,
+  ): { percent: number; contextWindow: number; outputTokenLimit: number } | undefined {
+    const provider = this.providers.get(providerId);
+    if (!provider || !isRouteLocalProvider(provider) || !model.trim()) return undefined;
+    const contextWindow = this.getModelContextWindow(providerId, model);
+    const outputTokenLimit = this.getModelOutputTokenLimit(providerId, model);
+    if (!contextWindow || !outputTokenLimit) return undefined;
+    const percent = lookupModelMetadata(this.modelMetadata, providerId, model)?.localCompactionPercent ?? 80;
+    return { percent, contextWindow, outputTokenLimit };
+  }
+
   /** Whether the Claude Code CLI provider may call Gateway tools through the MCP bridge (read per call). */
   public isClaudeCliToolBridgeEnabled(): boolean {
     return isClaudeCodeCliToolBridgeEnabled(this.claudeCodeCli);

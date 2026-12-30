@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { LlmConfigFile, LlmModelRecord } from "@goatcitadel/contracts";
+import type { LlmConfigFile, LlmModelMetadataEntry, LlmModelRecord } from "@goatcitadel/contracts";
 import { LlmService } from "./llm-service.js";
 import { SecretStoreService } from "./secret-store-service.js";
 
@@ -19,10 +19,7 @@ function createNoopSecretStore(): SecretStoreService {
   } as unknown as SecretStoreService;
 }
 
-function writeManifest(
-  dir: string,
-  entries: Record<string, { contextWindow: number; outputTokenLimit: number; thinking?: "off" | "auto" }>,
-): string {
+function writeManifest(dir: string, entries: Record<string, LlmModelMetadataEntry>): string {
   const path = join(dir, "manifest.json");
   writeFileSync(path, JSON.stringify({ version: 1, entries }));
   return path;
@@ -184,6 +181,39 @@ describe("LlmService model metadata decoration", () => {
     expect(service.getModelContextWindow("openai", "gpt-5.4")).toBe(400_000);
     expect(service.getModelContextWindow("openai", "gpt-missing")).toBeUndefined();
     expect(service.getModelContextWindow("missing", "claude-opus-4-7")).toBeUndefined();
+  });
+
+  it("uses local compaction only for a known model window on the selected loopback endpoint", () => {
+    const limits = { contextWindow: 65_536, outputTokenLimit: 16_384 };
+    const modelMetadataPath = writeManifest(tmp, {
+      "custom/chat": limits,
+      "custom/invalid": { ...limits, localCompactionPercent: 101 },
+      "llamacpp/chat": { ...limits, localCompactionPercent: 70 },
+      "studio/*": { ...limits, localCompactionPercent: 65 },
+      "studio/chat": { ...limits, localCompactionPercent: 90 },
+    });
+    const config = buildAnthropicConfig();
+    for (const [providerId, baseUrl] of Object.entries({
+      custom: "http://127.0.0.1:8080/v1",
+      llamacpp: "https://hosted.example/v1",
+      studio: "https://[::1]:1234/v1",
+    })) {
+      config.providers.push({
+        providerId,
+        label: providerId,
+        baseUrl,
+        apiStyle: "openai-chat-completions",
+        defaultModel: "chat",
+      });
+    }
+    const service = new LlmService(config, process.env, { secretStore: createNoopSecretStore(), modelMetadataPath });
+    expect(service.getLocalChatCompaction("custom", "chat")).toEqual({ ...limits, percent: 80 });
+    expect(service.getLocalChatCompaction("custom", "invalid")).toEqual({ ...limits, percent: 80 });
+    expect(service.getLocalChatCompaction("studio", "chat")).toEqual({ ...limits, percent: 90 });
+    expect(service.getLocalChatCompaction("studio", "other")).toEqual({ ...limits, percent: 65 });
+    expect(service.getLocalChatCompaction("studio", "")).toBeUndefined();
+    expect(service.getLocalChatCompaction("custom", "unknown")).toBeUndefined();
+    expect(service.getLocalChatCompaction("llamacpp", "chat")).toBeUndefined();
   });
 
   it("fingerprints canonical secret-free endpoint, auth-shape, header-name, proxy, TLS, and model route selectors", () => {
