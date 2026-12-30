@@ -485,7 +485,7 @@ describe("chats that change the same file under the rules of a new install", { t
       {
         toolName: "documents.create",
         status: "blocked",
-        failureGuidance: "Use another name, such as report-2.docx.",
+        failureGuidance: "Use another name.",
       },
     ]);
     expect(await fs.readFile(path.join(folder, "report.docx"), "utf8")).toBe("original");
