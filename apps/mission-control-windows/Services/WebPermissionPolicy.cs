@@ -14,13 +14,12 @@ public enum HostPermissionDecision
     Allow,
     /// <summary>Refuse without a prompt.</summary>
     Deny,
-    /// <summary>Leave it to WebView2's own prompt.</summary>
-    Default,
 }
 
 /// <summary>
 /// Decides WebView2 permission requests. Only Mission Control's own page, served by this install's runtime, may use
-/// the microphone (Chat voice). Its existing system-notifications setting keeps WebView2's own prompt. Every other
+/// the microphone (Chat voice) and system notifications. It asks for notifications only when the operator picks "Allow
+/// notifications" in Settings, and WebView2 refuses them without a prompt if the host leaves it undecided. Every other
 /// permission, and every request from any other origin (sandboxed Canvas frames included), is refused.
 /// </summary>
 public static class WebPermissionPolicy
@@ -31,7 +30,7 @@ public static class WebPermissionPolicy
         return permission switch
         {
             HostPermission.Microphone => HostPermissionDecision.Allow,
-            HostPermission.Notifications => HostPermissionDecision.Default,
+            HostPermission.Notifications => HostPermissionDecision.Allow,
             _ => HostPermissionDecision.Deny,
         };
     }

@@ -3,6 +3,7 @@ import { WindowedRecordList } from "../../ui/WindowedRecordList";
 import { useThreadActivity } from "./use-thread-activity";
 import { ThreadRowStatus } from "./ThreadRowStatus";
 import { isNotableThreadActivity, threadActivityLabel } from "./thread-activity";
+import { useIsReplyUnseen } from "./unseen-replies";
 import type { ThreadActivityRecord } from "./use-thread-activity";
 import type { MissionThreadedSessionRailData } from "@goatcitadel/threaded-surface-core";
 import { TIME_UNAVAILABLE, presentTime } from "@goatcitadel/mission-control-shared/content/format";
@@ -29,9 +30,15 @@ function rowContext(session: RailSession): string | null {
  * short; the name keeps them all. It is set
  * explicitly so every assistive tool reads the title first instead of an unnamed button.
  */
-function rowName(title: string, session: RailSession, activity: ThreadActivityRecord | undefined): string {
+function rowName(
+  title: string,
+  session: RailSession,
+  activity: ThreadActivityRecord | undefined,
+  newReply: boolean,
+): string {
   return [
     title,
+    newReply ? "New reply" : null,
     session.pinned ? "Pinned" : null,
     isNotableThreadActivity(activity) && activity ? threadActivityLabel(activity) : null,
     session.lastMessagePreview,
@@ -54,6 +61,7 @@ export function ConversationListPanel({
   onOpenProjects,
   onRetryHistory,
   messaging,
+  shownSessionId = rail.selectedSessionId,
 }: {
   rail: MissionThreadedSessionRailData;
   projectOptions?: readonly ChatProjectFilterOption[];
@@ -63,6 +71,8 @@ export function ConversationListPanel({
   /** Called after a conversation is chosen or created, so the sheet can close. */
   onDone?: () => void;
   messaging?: ConversationListMessaging;
+  /** The conversation on screen: null while something else covers the selected one. */
+  shownSessionId?: string | null;
 }) {
   // Messaging lists the active channel conversations, so the list leaves them out while Messaging is shown and the
   // view is Recent with no search. Messaging reads neither the Archived view nor the search, so there the list stays
@@ -74,6 +84,9 @@ export function ConversationListPanel({
   ];
   // Status comes with the sessions list, so the rail makes no request of its own.
   const activity = useThreadActivity(sessions);
+  const isReplyUnseen = useIsReplyUnseen();
+  // The conversation on screen is being read, so it is never marked.
+  const hasNewReply = (session: RailSession) => session.sessionId !== shownSessionId && isReplyUnseen(session);
   const select: MissionThreadedSessionRailData["onSelectSession"] = (sessionId, options) => {
     if (options) rail.onSelectSession(sessionId, options);
     else rail.onSelectSession(sessionId);
@@ -147,7 +160,12 @@ export function ConversationListPanel({
                   type="button"
                   onClick={() => select(session.sessionId)}
                   title={rail.renderSessionLabel(session.sessionId)}
-                  aria-label={rowName(rail.renderSessionLabel(session.sessionId), session, activity[session.sessionId])}
+                  aria-label={rowName(
+                    rail.renderSessionLabel(session.sessionId),
+                    session,
+                    activity[session.sessionId],
+                    hasNewReply(session),
+                  )}
                   aria-current={session.sessionId === rail.selectedSessionId ? "page" : undefined}
                   // Keep the inset edge as a second cue alongside the selection tint.
                   data-current-row=""
@@ -155,9 +173,11 @@ export function ConversationListPanel({
                 >
                   {/* Keep quiet rows on one line. A preview, project or live state gets its own line. */}
                   <span
-                    className={`min-w-0 flex-1 ${!session.lastMessagePreview && !rowContext(session) && !session.pinned && !isNotableThreadActivity(activity[session.sessionId]) ? "flex items-center justify-between gap-2" : ""}`}
+                    className={`min-w-0 flex-1 ${!session.lastMessagePreview && !rowContext(session) && !session.pinned && !hasNewReply(session) && !isNotableThreadActivity(activity[session.sessionId]) ? "flex items-center justify-between gap-2" : ""}`}
                   >
-                    <span className="block min-w-0 truncate text-sm font-medium text-fg">
+                    <span
+                      className={`block min-w-0 truncate text-sm text-fg ${hasNewReply(session) ? "font-semibold" : "font-medium"}`}
+                    >
                       {rail.renderSessionLabel(session.sessionId)}
                     </span>
                     <span className="mt-0.5 flex min-w-0 shrink-0 items-center gap-1.5 text-xs text-fg-muted">
@@ -166,6 +186,11 @@ export function ConversationListPanel({
                       ) : null}
                       {isNotableThreadActivity(activity[session.sessionId]) ? (
                         <ThreadRowStatus record={activity[session.sessionId]} />
+                      ) : hasNewReply(session) ? (
+                        <span className="flex min-w-0 items-center gap-1.5 text-accent">
+                          <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-accent" />
+                          <span className="truncate">New reply</span>
+                        </span>
                       ) : (
                         <span className="min-w-0 truncate text-fg-secondary">
                           {session.lastMessagePreview || rowContext(session)}

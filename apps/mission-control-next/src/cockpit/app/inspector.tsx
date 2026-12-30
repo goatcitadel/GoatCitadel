@@ -36,12 +36,8 @@ import {
   type InspectorApi,
   type InspectorContent,
 } from "./inspector-context";
+import { ESCAPE_OWNERS, INSPECTOR_SURFACE } from "./escape-owners";
 
-// Controls that use Escape themselves. Checkboxes, radios and button-like inputs do not, so Escape still closes.
-const ESCAPE_OWNERS =
-  'input:not([type="checkbox"], [type="radio"], [type="button"], [type="submit"], [type="reset"], [type="range"], [type="color"], [type="file"]), textarea, select, [contenteditable]:not([contenteditable="false"]), [role="menu"], [role="listbox"], [role="combobox"]';
-/** The docked or overlay panel (its header and body), or the body inside the phone sheet or expanded dialog. */
-const INSPECTOR_SURFACE = '[data-inspector-mode], [data-inspector-body="true"]';
 const controlsLoader = createDeferredDialogRuntime(() => import("./inspector-panel-controls"));
 
 /** An update of an open panel is never a new open, so it cannot ask for focus. */

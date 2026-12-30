@@ -2,6 +2,7 @@
 import { act, StrictMode, type ComponentProps, type Ref } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useEscapeToStopStream } from "../../features/threaded-surface/useEscapeToStopStream";
 
 const load = vi.hoisted(() => ({ started: vi.fn<() => Promise<void>>(), completed: vi.fn() }));
 const custody = vi.hoisted(() => ({
@@ -525,6 +526,37 @@ describe("deferred Menu public contract", () => {
       expect(selected).not.toHaveBeenCalled();
     },
   );
+  it("closes a menu that is still loading on Escape without stopping the running reply", async () => {
+    const held = gate();
+    load.started.mockImplementationOnce(() => held.promise);
+    const onStop = vi.fn();
+    function RunningReply() {
+      useEscapeToStopStream({ enabled: true, onStop });
+      return view();
+    }
+    const added = vi.spyOn(document, "addEventListener");
+    // The reply is running before the menu opens, so its listener comes first.
+    await act(async () => root.render(<RunningReply />));
+    trigger().focus();
+    await key(trigger(), "Enter");
+    expect(trigger().getAttribute("aria-expanded")).toBe("true");
+    const listeners = added.mock.calls.filter(([type]) => type === "keydown").map(([, run]) => run as EventListener);
+    added.mockRestore();
+    expect(listeners.length).toBeGreaterThanOrEqual(2);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => {
+      // A browser empties the microtask queue between the listeners of a real key press; dispatchEvent() does not.
+      for (const run of listeners) {
+        run(escape);
+        await Promise.resolve();
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(escape.defaultPrevented).toBe(true);
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
+    expect(onStop).not.toHaveBeenCalled();
+    await act(async () => held.resolve());
+  });
   it.each(["caller-ABA", "access", "gateway", "session-ABA", "location-ABA", "workspace", "citadel"])(
     "rejects the old opening and action subject after %s",
     async (reason) => {

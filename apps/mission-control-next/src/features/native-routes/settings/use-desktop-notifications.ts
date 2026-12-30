@@ -90,6 +90,8 @@ export function useDesktopNotifications() {
     try {
       new window.Notification("GoatCitadel test notification", {
         body: "System notifications are working in this host.",
+        // The Windows app shows only the tags it knows (PageNotifications.cs).
+        tag: "test",
         silent: true,
       });
       void playOperatorAttentionSound("waiting", notifications.soundMode);

@@ -80,6 +80,7 @@ function Tab({ client }: { client: QueryClient }) {
       soundMode: "off",
       desktopEnabled: false,
       onlyWhenUnfocused: false,
+      replyFinishedEnabled: false,
     },
   });
   return <ChatAllowances {...scope} />;

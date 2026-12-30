@@ -25,6 +25,8 @@
     <Compile Include="..\Services\GatewayWatchdog.cs" Link="Services\GatewayWatchdog.cs" />
     <Compile Include="..\Services\GatewayWatchdogLog.cs" Link="Services\GatewayWatchdogLog.cs" />
     <Compile Include="..\Services\GatewayWatchdogSettings.cs" Link="Services\GatewayWatchdogSettings.cs" />
+    <Compile Include="..\Services\PageNotifications.cs" Link="Services\PageNotifications.cs" />
+    <Compile Include="..\Services\PageOutagePolicy.cs" Link="Services\PageOutagePolicy.cs" />
     <Compile Include="..\Services\LauncherService.cs" Link="Services\LauncherService.cs" />
     <Compile Include="..\Services\LauncherProbeJob.cs" Link="Services\LauncherProbeJob.cs" />
     <Compile Include="..\Services\NavigationPolicy.cs" Link="Services\NavigationPolicy.cs" />

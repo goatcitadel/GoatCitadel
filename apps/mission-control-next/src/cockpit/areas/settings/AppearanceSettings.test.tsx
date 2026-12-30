@@ -163,6 +163,29 @@ describe("General › Appearance and attention", () => {
     }
   });
 
+  it("offers finished-reply notifications, off by default and only with system notifications on", async () => {
+    await mount();
+    const checkbox = (label: string) =>
+      view.root
+        .findAllByType("label")
+        .find((node) => text(node).includes(label))!
+        .findByType("input");
+    const reply = () => checkbox("Notify me when a reply finishes");
+    const help = () => text(view.root.findByProps({ id: reply().props["aria-describedby"] }));
+    expect(reply().props.checked).toBe(false);
+    expect(reply().props.disabled).toBe(true);
+    expect(help()).toBe("Turn on system notifications above to use this.");
+    await act(async () =>
+      checkbox("Use system notifications when allowed").props.onChange({ target: { checked: true } }),
+    );
+    expect(reply().props.disabled).toBe(false);
+    expect(help()).toBe("Only when Mission Control isn't in front. Off until you turn it on.");
+    await act(async () => reply().props.onChange({ target: { checked: true } }));
+    expect(reply().props.checked).toBe(true);
+    expect(window.localStorage.getItem("goatcitadel.notifications.reply_finished.v1")).toBe("true");
+    expect(saveNote()).toContain("Finished-reply notifications saved.");
+  });
+
   it("ST-09: renders notification routing beside Attention for the active workspace", async () => {
     await mount();
     expect(view.root.findAllByProps({ "aria-label": "Notification routing" })).toHaveLength(1);

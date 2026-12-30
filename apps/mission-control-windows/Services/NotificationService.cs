@@ -13,14 +13,19 @@ public sealed class NotificationService : IDisposable
     private readonly Action<string> _routeHandler;
     private readonly Action<string> _fallbackToast;
     private readonly Func<bool> _isFocused;
+    private readonly Action<string> _pageClick;
+    private readonly PageNotifications _pageNotifications = new();
     private readonly NotificationAudio _audio = new();
     private System.Media.SoundPlayer? _player;
     private string? _lastCue;
     private long _lastCueTime;
     private bool _registered;
 
-    public NotificationService(Action<string> routeHandler, Action<string> fallbackToast, Func<bool> isFocused)
+    /// <param name="pageClick">Gets a click that has no route, away from the UI thread; see <see cref="TryClickFromPage"/>.</param>
+    public NotificationService(
+        Action<string> routeHandler, Action<string> pageClick, Action<string> fallbackToast, Func<bool> isFocused)
     {
+        _pageClick = pageClick;
         _routeHandler = routeHandler;
         _fallbackToast = fallbackToast;
         _isFocused = isFocused;
@@ -147,6 +152,18 @@ public sealed class NotificationService : IDisposable
     public void ShowStartFailed(string title, string body, Action fallback) =>
         Show(title, body, "/system", _ => fallback());
 
+    /// <summary>Shows a notification Mission Control's page asked for. False when Windows can't show it.</summary>
+    public bool TryShowFromPage(string title, string body, Action clicked)
+    {
+        if (!_registered || !AppNotificationManager.IsSupported()) return false;
+        var shown = true;
+        Send(title, body, _pageNotifications.Remember(clicked), _ => shown = false);
+        return shown;
+    }
+
+    /// <summary>Runs what a click on one of the page's notifications does. False for every other argument.</summary>
+    public bool TryClickFromPage(string argument) => _pageNotifications.TryClick(argument);
+
     public void Dispose()
     {
         ResetAudio();
@@ -179,7 +196,11 @@ public sealed class NotificationService : IDisposable
             fallbackToast("Notification route was rejected by the local navigation policy.");
             return;
         }
+        Send(title, body, $"route={Uri.EscapeDataString(route)}", fallbackToast);
+    }
 
+    private void Send(string title, string body, string launch, Action<string> fallbackToast)
+    {
         try
         {
             if (!_registered || !AppNotificationManager.IsSupported())
@@ -188,7 +209,6 @@ public sealed class NotificationService : IDisposable
                 return;
             }
 
-            var launch = $"route={Uri.EscapeDataString(route)}";
             var xml =
                 $"""
                 <toast launch="{EscapeXml(launch)}">
@@ -226,6 +246,10 @@ public sealed class NotificationService : IDisposable
         if (ActivationRequestResolver.ResolveNotificationArguments(args.Argument).Route is { } route)
         {
             _routeHandler(route);
+        }
+        else
+        {
+            _pageClick(args.Argument);
         }
     }
 

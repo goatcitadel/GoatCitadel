@@ -2224,6 +2224,15 @@ function operatorCatchUpFloorMs(job: CronJobRecord, lastRunMs: number): number {
   return Number.isFinite(lastRunMs) && !endedInItsWindow ? Math.max(nextRunMs - 1, lastRunMs) : nextRunMs - 1;
 }
 
+/**
+ * Maintenance catches up from its last run. A backup that never ran counts from when its schedule was set up or last
+ * changed, so a computer that is always off at backup time still gets its first one. NaN when there is no such time.
+ */
+function maintenanceCatchUpFloorMs(job: CronJobRecord, lastRunMs: number): number {
+  if (job.action !== "backup" || job.lastRunAt || !job.updatedAt) return lastRunMs;
+  return Date.parse(job.updatedAt);
+}
+
 /** Everything about a job that decides when it runs next. */
 function cronTimingKey(job: CronJobRecord): string {
   const { oneShot, eventWake } = job.actionConfig?.agentTurn ?? {};
@@ -2237,7 +2246,7 @@ function dueSlot(options: CronRunOptions): string | undefined {
 
 /**
  * The latest scheduled occurrence a job missed: after its last run, within the lookback, and not the window that is
- * open now (the ordinary due check owns that). A maintenance job that never ran waits for its first window.
+ * open now (the ordinary due check owns that). Maintenance other than a backup waits for its first window if it never ran.
  *
  * Operator schedules also start from the recorded next run. Creating, editing or switching on a schedule moves that
  * into the future, so doing so never runs a slot that had already passed. Commitment follow-ups never run late.
@@ -2250,7 +2259,9 @@ export function findMissedCronOccurrence(
   const agentTurn = job.actionConfig?.agentTurn;
   if (agentTurn?.oneShot || agentTurn?.eventWake || agentTurn?.commitment) return undefined;
   const lastRunMs = job.lastRunAt ? Date.parse(job.lastRunAt) : Number.NaN;
-  const afterMs = CRON_CATCH_UP_ACTIONS.has(job.action) ? lastRunMs : operatorCatchUpFloorMs(job, lastRunMs);
+  const afterMs = CRON_CATCH_UP_ACTIONS.has(job.action)
+    ? maintenanceCatchUpFloorMs(job, lastRunMs)
+    : operatorCatchUpFloorMs(job, lastRunMs);
   if (!Number.isFinite(afterMs)) return undefined;
   const parsed = parseSimpleCronSchedule(job.schedule);
   // Every-minute schedules have no window to miss.
