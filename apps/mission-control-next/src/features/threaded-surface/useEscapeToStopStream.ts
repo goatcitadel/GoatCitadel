@@ -31,13 +31,21 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  * enabled/onStop closed over here can go stale by the time it fires; `latestRef`
  * carries the most recently committed values so the microtask always acts on live
  * state, and re-checks `enabled` before calling `onStop`.
+ *
+ * `ownsEscape` names elements whose Escape is their own even though they never call
+ * preventDefault. A repeated keydown is ignored: the first press of a held key may have
+ * closed a menu or dialog, and the rest of that hold must not go on to stop the reply.
  */
-export function useEscapeToStopStream(input: { enabled: boolean; onStop: () => void }): void {
-  const { enabled, onStop } = input;
+export function useEscapeToStopStream(input: {
+  enabled: boolean;
+  onStop: () => void;
+  ownsEscape?: (target: Element) => boolean;
+}): void {
+  const { enabled, onStop, ownsEscape } = input;
 
-  const latestRef = useRef({ enabled, onStop });
+  const latestRef = useRef({ enabled, onStop, ownsEscape });
   useLayoutEffect(() => {
-    latestRef.current = { enabled, onStop };
+    latestRef.current = { enabled, onStop, ownsEscape };
   });
 
   useEffect(() => {
@@ -52,11 +60,15 @@ export function useEscapeToStopStream(input: { enabled: boolean; onStop: () => v
       if (event.key !== "Escape") {
         return;
       }
-      if (event.defaultPrevented || event.isComposing) {
+      if (event.defaultPrevented || event.isComposing || event.repeat) {
         return;
       }
       const target = event.target as { closest?: (selector: string) => Element | null } | null;
       if (target?.closest?.('[role="dialog"]')) {
+        return;
+      }
+      // Checked now, while the pressed control is still on the page.
+      if (target?.closest && latestRef.current.ownsEscape?.(event.target as Element)) {
         return;
       }
       // Do not act (and do not preventDefault) yet: some other bubble-phase listener

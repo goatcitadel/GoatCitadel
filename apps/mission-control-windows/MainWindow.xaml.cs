@@ -64,6 +64,7 @@ public sealed partial class MainWindow : Window
         Activated += (_, args) => isWindowActive = args.WindowActivationState != WindowActivationState.Deactivated;
         _notificationService = new NotificationService(
             route => DispatcherQueue.TryEnqueue(() => OpenRoutePath(route)),
+            argument => DispatcherQueue.TryEnqueue(() => OpenPageNotification(argument)),
             message => DispatcherQueue.TryEnqueue(() => ShowToast(message)),
             () => isWindowActive);
 
@@ -284,6 +285,7 @@ public sealed partial class MainWindow : Window
                 if (ReferenceEquals(view, MissionWebView) && _webViewNavigationSucceeded) RecordWebViewNavigation();
             };
             RegisterPermissionRequests(view.CoreWebView2);
+            RegisterPageNotifications(view.CoreWebView2);
             var isCanvasPopup = RegisterCanvasFrameNavigation(view.CoreWebView2);
             view.CoreWebView2.NewWindowRequested += (_, args) =>
             {
@@ -462,6 +464,9 @@ public sealed partial class MainWindow : Window
             RenderRecovery("WebView2 is not ready yet. Use Retry after the desktop webview finishes initializing.", windowOnly: true);
             return;
         }
+        // Here the runtime's address is known and the page has not read its permission yet.
+        await ForgetRefusedNotificationsAsync(MissionWebView.CoreWebView2);
+        if (_cleanedUp || !_runtimeLifecycle.IsCurrent(observation)) return;
 
         _deferredRoutes.MarkReady();
         var deliveredDeferredRoute = _deferredRoutes.Flush(TryDeliverLocalRoute);
@@ -470,6 +475,7 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        EndReconnecting();
         StartupPanel.Visibility = Visibility.Collapsed;
         MissionWebView.Visibility = Visibility.Visible;
         _trayStart.MarkSeen();
@@ -515,8 +521,9 @@ public sealed partial class MainWindow : Window
 
             if (result.IsReady)
             {
-                if (MissionWebView.Visibility == Visibility.Visible)
+                if (MissionWebView.Visibility == Visibility.Visible && CanKeepPage(result.UiUrl))
                 {
+                    EndReconnecting();
                     RenderRuntime(result);
                     EnsureEventStream(result);
                     _deferredRoutes.MarkReady();
@@ -531,7 +538,7 @@ public sealed partial class MainWindow : Window
             {
                 _deferredRoutes.MarkUnavailable();
                 RenderRuntime(result);
-                RenderRecovery(WithWatchdogNote(message));
+                RenderFailedCheck(WatchdogObservation.FromStatus(result), message);
             }
         }
         catch (InvalidOperationException error)
@@ -728,6 +735,7 @@ public sealed partial class MainWindow : Window
 
     private void RenderStarting()
     {
+        EndReconnecting();
         StartupPanel.Visibility = Visibility.Visible;
         MissionWebView.Visibility = Visibility.Collapsed;
         RecoveryActions.Visibility = Visibility.Collapsed;
@@ -751,6 +759,7 @@ public sealed partial class MainWindow : Window
 
     private void RenderRecovery(string message, bool windowOnly = false)
     {
+        EndReconnecting();
         StartupPanel.Visibility = Visibility.Visible;
         MissionWebView.Visibility = Visibility.Collapsed;
         RecoveryActions.Visibility = Visibility.Visible;
@@ -766,6 +775,7 @@ public sealed partial class MainWindow : Window
     private void RenderStopped()
     {
         StopRuntimeStatusPolling();
+        EndReconnecting();
         StartupPanel.Visibility = Visibility.Visible;
         MissionWebView.Visibility = Visibility.Collapsed;
         RecoveryActions.Visibility = Visibility.Visible;
@@ -944,7 +954,7 @@ public sealed partial class MainWindow : Window
         if (syncShell)
         {
             _deferredRoutes.MarkUnavailable();
-            RenderRecovery(WithWatchdogNote($"Runtime status check failed: {error.Message}"));
+            RenderFailedCheck(WatchdogObservation.StatusFailed(error.Message), $"Runtime status check failed: {error.Message}");
         }
     }
 

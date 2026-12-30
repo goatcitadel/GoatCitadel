@@ -72,6 +72,7 @@ const BASE_PREFS: UiNotificationPreferences = {
   soundMode: "off",
   desktopEnabled: false,
   onlyWhenUnfocused: false,
+  replyFinishedEnabled: false,
 };
 
 // Mirrors MissionControlNextApp's composition: notifications hook produces the

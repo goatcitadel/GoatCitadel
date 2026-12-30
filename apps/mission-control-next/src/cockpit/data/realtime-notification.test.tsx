@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   accessRevision: 0,
   connect: vi.fn(),
   read: vi.fn(),
+  sessions: vi.fn(),
   show: vi.fn(),
   warning: vi.fn(),
   error: vi.fn(),
@@ -40,6 +41,10 @@ vi.mock("@goatcitadel/mission-control-shared/api/client-core", async (importOrig
 }));
 vi.mock("@goatcitadel/mission-control-shared/api/shell-client", () => ({ connectEventStream: mocks.connect }));
 vi.mock("@goatcitadel/mission-control-shared/api/operator-inbox", () => ({ fetchOperatorInbox: mocks.read }));
+vi.mock("@goatcitadel/mission-control-shared/api/chat", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@goatcitadel/mission-control-shared/api/chat")>()),
+  fetchChatSessions: mocks.sessions,
+}));
 vi.mock("sonner", () => ({
   toast: Object.assign(mocks.show, { warning: mocks.warning, error: mocks.error, dismiss: mocks.dismiss }),
 }));
@@ -88,6 +93,7 @@ const defaultPreferences: UiNotificationPreferences = {
   soundMode: "off",
   desktopEnabled: false,
   onlyWhenUnfocused: false,
+  replyFinishedEnabled: false,
 };
 type InstallPanelFixture = {
   panel: Parameters<typeof useInstallApprovalPresentation>[0];
@@ -689,6 +695,116 @@ describe("cockpit owner-backed notifications", () => {
     await emit();
     expect(mocks.warning).not.toHaveBeenCalled();
     expect(mocks.sound).not.toHaveBeenCalled();
+    expect(mocks.desktop).not.toHaveBeenCalled();
+  });
+});
+describe("a finished reply", () => {
+  const replyPreferences = { ...defaultPreferences, desktopEnabled: true, replyFinishedEnabled: true };
+  const settled = (turnId = "t1", type = "chat_thread_turn_appended"): RealtimeEvent => ({
+    ...event,
+    eventId: `settled-${turnId}-${type}`,
+    eventType: "chat_thread_updated",
+    source: "chat",
+    links: { sessionId: "s 1" },
+    payload: { type, sessionId: "s 1", turnId },
+  });
+  const session = (turnId = "t1", status = "completed", title: string | undefined = "Quarterly report") => ({
+    items: [{ sessionId: "s 1", title, activity: { latestTurn: { turnId, status, startedAt: event.timestamp } } }],
+  });
+  beforeEach(() => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    mocks.sessions.mockResolvedValue(session());
+  });
+
+  it("sends one system notification with the conversation title, and opens the conversation from it", async () => {
+    await render({ notificationPreferences: replyPreferences });
+    await emit(settled());
+    await emit(settled());
+    expect(mocks.sessions).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionId: "s 1", workspaceId: "w", scope: "mission" }),
+    );
+    expect(mocks.desktop).toHaveBeenCalledTimes(1);
+    expect(mocks.desktop).toHaveBeenCalledWith(
+      "Quarterly report",
+      "info",
+      expect.objectContaining({ title: "Reply finished", tag: "reply:t1" }),
+    );
+    mocks.desktop.mock.calls[0]![2].onClick();
+    expect(mocks.navigate).toHaveBeenCalledWith("/chat?sessionId=s%201");
+  });
+
+  it.each([
+    ["the setting is off", { ...replyPreferences, replyFinishedEnabled: false }],
+    ["system notifications are off", { ...replyPreferences, desktopEnabled: false }],
+  ])("reads and sends nothing when %s", async (_name, notificationPreferences) => {
+    await render({ notificationPreferences });
+    await emit(settled());
+    expect(mocks.sessions).not.toHaveBeenCalled();
+    expect(mocks.desktop).not.toHaveBeenCalled();
+  });
+
+  it("stays quiet while Mission Control is in front, also when it comes back during the read", async () => {
+    const focus = vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    await render({ notificationPreferences: replyPreferences });
+    await emit(settled());
+    expect(mocks.sessions).not.toHaveBeenCalled();
+    focus.mockReturnValue(false);
+    mocks.sessions.mockImplementation(async () => {
+      focus.mockReturnValue(true);
+      return session();
+    });
+    await emit(settled());
+    expect(mocks.sessions).toHaveBeenCalledOnce();
+    expect(mocks.desktop).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["is waiting for approval", session("t1", "waiting_for_approval")],
+    ["failed", session("t1", "failed")],
+    ["was followed by a newer turn", session("t2", "completed")],
+    ["is in a hidden conversation or another workspace", { items: [] }],
+  ])("stays quiet for a turn that %s", async (_name, page) => {
+    mocks.sessions.mockResolvedValue(page);
+    await render({ notificationPreferences: replyPreferences });
+    await emit(settled());
+    expect(mocks.desktop).not.toHaveBeenCalled();
+  });
+
+  it("still notifies when the same turn completes after an approval", async () => {
+    mocks.sessions.mockResolvedValueOnce(session("t1", "waiting_for_approval"));
+    await render({ notificationPreferences: replyPreferences });
+    await emit(settled());
+    expect(mocks.desktop).not.toHaveBeenCalled();
+    await emit(settled("t1", "chat_thread_approval_materialized"));
+    expect(mocks.desktop).toHaveBeenCalledOnce();
+  });
+
+  it("also notifies for a reply that ended incomplete", async () => {
+    mocks.sessions.mockResolvedValue(session("t1", "partial"));
+    await render({ notificationPreferences: replyPreferences });
+    await emit(settled());
+    expect(mocks.desktop).toHaveBeenCalledOnce();
+  });
+
+  it("ignores replayed events, updates about older turns and failed reads", async () => {
+    await render({ notificationPreferences: replyPreferences });
+    await emit(settled(), true);
+    await emit(settled("t1", "chat_thread_undone"));
+    expect(mocks.sessions).not.toHaveBeenCalled();
+    mocks.sessions.mockRejectedValueOnce(new Error("offline"));
+    await emit(settled());
+    expect(mocks.desktop).not.toHaveBeenCalled();
+  });
+
+  it("does not notify once the workspace has changed", async () => {
+    await render({ notificationPreferences: replyPreferences });
+    let finishRead!: (page: ReturnType<typeof session>) => void;
+    mocks.sessions.mockReturnValue(new Promise((resolve) => (finishRead = resolve)));
+    await emit(settled());
+    expect(mocks.sessions).toHaveBeenCalledOnce();
+    await render({ notificationPreferences: replyPreferences, workspaceId: "other" });
+    await act(async () => finishRead(session()));
     expect(mocks.desktop).not.toHaveBeenCalled();
   });
 });

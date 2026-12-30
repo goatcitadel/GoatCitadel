@@ -6,16 +6,33 @@
     Title="GoatCitadel Mission Control">
     <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
+        <Border x:Name="ReconnectingBar" Visibility="Collapsed" Padding="16,8"
+            Background="{ThemeResource SystemFillColorCautionBackgroundBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1">
+            <Grid ColumnSpacing="10">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                <FontIcon Glyph="&#xE72C;" FontSize="14" VerticalAlignment="Center"
+                    Foreground="{ThemeResource SystemFillColorCautionBrush}"
+                    AutomationProperties.AccessibilityView="Raw" />
+                <TextBlock x:Name="ReconnectingCopy" Grid.Column="1" VerticalAlignment="Center"
+                    AutomationProperties.LiveSetting="Polite"
+                    Foreground="{ThemeResource TextFillColorPrimaryBrush}"
+                    Text="Reconnecting to GoatCitadel… Your page is still here." TextWrapping="Wrap" />
+            </Grid>
+        </Border>
+
         <controls:WebView2
             x:Name="MissionWebView"
+            Grid.Row="1"
             Visibility="Collapsed"
             HorizontalAlignment="Stretch"
             VerticalAlignment="Stretch" />
 
-        <Grid x:Name="StartupPanel" Padding="24">
+        <Grid x:Name="StartupPanel" Grid.Row="1" Padding="24">
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Center">
             <Border
                 MaxWidth="640"
@@ -78,7 +95,7 @@
             </ScrollViewer>
         </Grid>
 
-        <Border x:Name="StartupDraftPanel" Grid.Row="1" Visibility="Collapsed"
+        <Border x:Name="StartupDraftPanel" Grid.Row="2" Visibility="Collapsed"
             BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0"
             Background="{ThemeResource LayerFillColorDefaultBrush}" Padding="24,12">
             <StackPanel Spacing="8" MaxWidth="640" HorizontalAlignment="Stretch">
@@ -102,6 +119,7 @@
 
         <InfoBar
             x:Name="DesktopToast"
+            Grid.Row="1"
             Margin="20"
             HorizontalAlignment="Right"
             VerticalAlignment="Bottom"
