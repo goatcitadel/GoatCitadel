@@ -1,3 +1,4 @@
+import { SECRET_ENV_KEY_PATTERN } from "@goatcitadel/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildPlainApprovedToolFailureText,
@@ -7,6 +8,13 @@ import {
 } from "./user-facing-failure-text.js";
 
 const winHome = ["C:", "Users", "alice"].join("\\");
+
+/** The longest credential decides how much text is dropped at a cut, so the machine's own must not count. */
+function hideMachineCredentials(): void {
+  for (const name of Object.keys(process.env)) {
+    if (SECRET_ENV_KEY_PATTERN.test(name) || /KEY$/iu.test(name)) vi.stubEnv(name, undefined);
+  }
+}
 
 describe("redactLocalHomePaths", () => {
   it("replaces Windows and POSIX home prefixes so the username is not shown", () => {
@@ -152,6 +160,7 @@ describe("buildPlainApprovedToolFailureText", () => {
   );
 
   it("never shows the part of a credential that was left where command output was cut", () => {
+    hideMachineCredentials();
     const value = ["opaque", "credential", "value", "7319"].join("-");
     vi.stubEnv("VENDOR_TOKEN", value);
     try {
@@ -167,6 +176,24 @@ describe("buildPlainApprovedToolFailureText", () => {
       expect(split).not.toContain(value.slice(9));
       expect(say(`${reason} with ${value} and gave up, see the log for more`)).toContain(`${reason} with [REDACTED]`);
       expect(say(value.slice(0, 20))).toBe("The approved action (Run command) didn't work. The error was: …");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("never shows part of a cut credential that holds another credential", () => {
+    hideMachineCredentials();
+    const [start, inner] = ["abcde", "Q7!2"];
+    const value = `${start}${inner}${inner}Z`;
+    vi.stubEnv("VENDOR_TOKEN", value);
+    vi.stubEnv("VENDOR_PASSWORD", inner);
+    try {
+      const text = buildPlainApprovedToolFailureText("shell.exec", {
+        message: `execution error: the deploy script stopped ${value.slice(0, -1)}\n…[shell output truncated: 9 bytes omitted]…\n`,
+        kind: "failed",
+      });
+      expect(text).toContain("the deploy script");
+      expect(text).not.toContain(start);
     } finally {
       vi.unstubAllEnvs();
     }
