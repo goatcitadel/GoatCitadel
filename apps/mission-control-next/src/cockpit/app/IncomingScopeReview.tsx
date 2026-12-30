@@ -1,13 +1,23 @@
 import { lazy, Suspense } from "react";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
+import { Button } from "../ui/Button";
 import { useCockpitRoute } from "./use-cockpit-route";
 import { AreaErrorBoundary } from "../ui/AreaErrorBoundary";
 
 const LinkedScopeOptions = lazy(async () => ({ default: (await import("./LinkedScopeOptions")).LinkedScopeOptions }));
 
+/** The address without the scope it asked for, so the page stays in the scope that is open. */
+function withoutRequestedScope(pathname: string, search: string, hash: string) {
+  const parameters = new URLSearchParams(search);
+  parameters.delete("workspaceId");
+  parameters.delete("citadelId");
+  const rest = parameters.toString();
+  return `${pathname}${rest ? `?${rest}` : ""}${hash}`;
+}
+
 /** Bookmarks request a view. Only the existing reviewed directory owner can select its scope. */
 export function IncomingScopeReview() {
-  const { pathname, search, hash } = useCockpitRoute();
+  const { pathname, search, hash, navigate } = useCockpitRoute();
   const { activeCitadelId, activeWorkspaceId } = useUiPreferences();
   const parameters = new URLSearchParams(search);
   const citadelId = parameters.get("citadelId"),
@@ -37,6 +47,9 @@ export function IncomingScopeReview() {
           />
         </Suspense>
       </AreaErrorBoundary>
+      <Button onClick={() => navigate(withoutRequestedScope(pathname, search, hash), { replace: true })}>
+        Stay here
+      </Button>
     </section>
   );
 }

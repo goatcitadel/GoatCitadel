@@ -121,11 +121,12 @@ export function useTrackSeenReplies(
 ): void {
   // The Gateway's clock, so replies already in the list are not all new the first time.
   const observedAt = Math.max(...sessions.map((session) => Date.parse(session.activity?.observedAt ?? "") || 0), 0);
-  // How far that clock is ahead of this device's. A late or cached list makes it look smaller, so the largest counts.
+  // How far that clock is ahead of this page's timer, which a corrected device clock does not move. A late or cached
+  // list makes it look smaller, so the largest counts.
   const ahead = useRef<number | null>(null);
   useEffect(() => {
     if (observedAt <= 0) return;
-    ahead.current = Math.max(ahead.current ?? -Infinity, observedAt - Date.now());
+    ahead.current = Math.max(ahead.current ?? -Infinity, observedAt - performance.now());
     if (read() === null) write({ since: observedAt, seen: {} });
   }, [observedAt]);
 
@@ -137,6 +138,10 @@ export function useTrackSeenReplies(
     if (watched && finishedAt !== null) markConversationSeen(watched, finishedAt);
   }, [watched, finishedAt]);
   useEffect(() => {
-    if (watched) return () => markConversationSeen(watched, Date.now() + (ahead.current ?? 0));
+    if (!watched) return;
+    return () => {
+      // Before the first list there is no Gateway time to record.
+      if (ahead.current !== null) markConversationSeen(watched, performance.now() + ahead.current);
+    };
   }, [watched]);
 }

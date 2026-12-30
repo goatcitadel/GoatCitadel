@@ -27,6 +27,7 @@ export function ChatConversationsSheet({
   onOpenProjects,
   onRetryHistory,
   messaging,
+  shownSessionId,
   unsentSessionId,
 }: {
   open: boolean;
@@ -36,6 +37,7 @@ export function ChatConversationsSheet({
   onOpenProjects?: () => void;
   onRetryHistory?: () => void;
   messaging?: ConversationListMessaging;
+  shownSessionId?: string | null;
   unsentSessionId?: string | null;
 }) {
   // Mount the picker only on first use. Keep it through dismissal so it can restore focus.
@@ -99,6 +101,7 @@ export function ChatConversationsSheet({
           inSheet
           onDone={close}
           messaging={messaging}
+          shownSessionId={shownSessionId}
         />
         <nav aria-label="Other areas" className="mt-2 grid gap-0.5 border-t border-line-subtle pt-2">
           {MORE_DESTINATIONS.map(({ area, label, path, Icon }) => (

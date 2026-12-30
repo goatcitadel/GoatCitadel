@@ -35,6 +35,10 @@ public sealed class PageOutagePolicy
         return PageOutageView.Recovery;
     }
 
+    /// <summary>Whether a page loaded for one Gateway address still talks to the Gateway that answers now.</summary>
+    public static bool IsSameGateway(string? pageGatewayUrl, string? gatewayUrl) =>
+        string.Equals(pageGatewayUrl?.TrimEnd('/'), gatewayUrl?.TrimEnd('/'), StringComparison.OrdinalIgnoreCase);
+
     /// <summary>A check succeeded, or another screen replaced the page.</summary>
     public void Reset() => _consecutiveFailures = 0;
 }

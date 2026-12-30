@@ -521,7 +521,7 @@ public sealed partial class MainWindow : Window
 
             if (result.IsReady)
             {
-                if (MissionWebView.Visibility == Visibility.Visible && CanKeepPage(result.UiUrl))
+                if (MissionWebView.Visibility == Visibility.Visible && CanKeepPage(result))
                 {
                     EndReconnecting();
                     RenderRuntime(result);
@@ -654,6 +654,7 @@ public sealed partial class MainWindow : Window
             return false;
         }
 
+        _pageGatewayUrl = result.GatewayUrl;
         MissionWebView.CoreWebView2.Navigate(uri.AbsoluteUri);
         return true;
     }
@@ -676,6 +677,7 @@ public sealed partial class MainWindow : Window
         }
 
         ShowAndFocus();
+        _pageGatewayUrl = runtime.GatewayUrl;
         MissionWebView.CoreWebView2.Navigate(uri.AbsoluteUri);
         StartupPanel.Visibility = Visibility.Collapsed;
         MissionWebView.Visibility = Visibility.Visible;

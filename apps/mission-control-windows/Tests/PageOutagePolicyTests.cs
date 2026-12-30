@@ -52,6 +52,14 @@ public sealed class PageOutagePolicyTests
     }
 
     [TestMethod]
+    public void APageBelongsToTheGatewayItWasLoadedFor()
+    {
+        Assert.IsTrue(PageOutagePolicy.IsSameGateway("http://127.0.0.1:8787/", "http://127.0.0.1:8787"));
+        Assert.IsFalse(PageOutagePolicy.IsSameGateway("http://127.0.0.1:8787", "http://127.0.0.1:8788"));
+        Assert.IsFalse(PageOutagePolicy.IsSameGateway(null, "http://127.0.0.1:8787"));
+    }
+
+    [TestMethod]
     public void RecoveryEndsReconnecting()
     {
         var policy = new PageOutagePolicy();

@@ -22,15 +22,16 @@ import { useEffect, useLayoutEffect, useRef } from "react";
  * nodes. So whichever of "menu opens" or "stream starts" happens second registers
  * second, and a synchronous decision here would only be correct for one of the two
  * orderings (see the ordering regression this hook's history references). The fix is
- * to not decide synchronously at all: schedule a microtask that re-reads
+ * to not decide synchronously at all: schedule a task that re-reads
  * `event.defaultPrevented` on the same event object after the FULL dispatch (every
- * phase, every listener on every node) has finished. `defaultPrevented` reflects the
- * final state of the event regardless of which listener ran first, so checking it
- * after dispatch makes the outcome ordering-independent. Because the microtask runs
- * after this render's effect body (and possibly after unmount or a dep change), the
- * enabled/onStop closed over here can go stale by the time it fires; `latestRef`
- * carries the most recently committed values so the microtask always acts on live
- * state, and re-checks `enabled` before calling `onStop`.
+ * phase, every listener on every node) has finished. A microtask is too early: for a
+ * real key press the browser runs microtasks between two listeners of one dispatch.
+ * `defaultPrevented` reflects the final state of the event regardless of which
+ * listener ran first, so checking it after dispatch makes the outcome
+ * ordering-independent. Because the task runs later (possibly after a re-render or
+ * unmount), the enabled/onStop closed over here can go stale by the time it fires;
+ * `latestRef` carries the most recently committed values so the task always acts on
+ * live state, and re-checks `enabled` before calling `onStop`.
  *
  * `ownsEscape` names elements whose Escape is their own even though they never call
  * preventDefault. A repeated keydown is ignored: the first press of a held key may have
@@ -73,11 +74,11 @@ export function useEscapeToStopStream(input: {
       }
       // Do not act (and do not preventDefault) yet: some other bubble-phase listener
       // on this same dispatch — registered before OR after this one — may still claim
-      // the event. Defer to a microtask so every listener has had its turn before we
+      // the event. Defer to a new task so every listener has had its turn before we
       // look at `event.defaultPrevented`. (No point calling preventDefault ourselves
       // here anymore either: dispatch is over by the time we'd act, so it couldn't
-      // suppress anything downstream — see the microtask body below.)
-      queueMicrotask(() => {
+      // suppress anything downstream — see the task body below.)
+      setTimeout(() => {
         if (torndown || event.defaultPrevented) {
           return;
         }
@@ -86,7 +87,7 @@ export function useEscapeToStopStream(input: {
           return;
         }
         latest.onStop();
-      });
+      }, 0);
     };
 
     eventTarget.addEventListener("keydown", handleKeyDown);
@@ -94,5 +95,6 @@ export function useEscapeToStopStream(input: {
       torndown = true;
       eventTarget.removeEventListener("keydown", handleKeyDown);
     };
-  }, [enabled, onStop]);
+    // Not on `onStop`: a re-render between the press and the decision must not drop the press.
+  }, [enabled]);
 }

@@ -1,3 +1,4 @@
+using GoatCitadel.MissionControl.Windows.Models;
 using GoatCitadel.MissionControl.Windows.Services;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation.Peers;
@@ -8,6 +9,8 @@ namespace GoatCitadel.MissionControl.Windows;
 public sealed partial class MainWindow
 {
     private readonly PageOutagePolicy _pageOutage = new();
+    /// <summary>The Gateway the open page was loaded for. A page reads that address once, when it loads.</summary>
+    private string? _pageGatewayUrl;
 
     /// <summary>Renders one failed status check: the reconnecting bar over the kept page, or the recovery screen.</summary>
     private void RenderFailedCheck(WatchdogObservation observation, string message)
@@ -39,7 +42,8 @@ public sealed partial class MainWindow
     /// The kept page still belongs to this runtime. One that came back on another address needs a fresh page: the
     /// open one would keep calling the old address.
     /// </summary>
-    private bool CanKeepPage(string? uiUrl) =>
+    private bool CanKeepPage(DesktopRuntimeStatus result) =>
         !_pageOutage.IsReconnecting
-        || DesktopUpdatePolicy.IsExpectedOrigin(MissionWebView.Source?.ToString(), uiUrl);
+        || (DesktopUpdatePolicy.IsExpectedOrigin(MissionWebView.Source?.ToString(), result.UiUrl)
+            && PageOutagePolicy.IsSameGateway(_pageGatewayUrl, result.GatewayUrl));
 }

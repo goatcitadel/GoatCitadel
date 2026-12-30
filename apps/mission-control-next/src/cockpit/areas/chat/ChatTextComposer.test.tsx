@@ -1780,7 +1780,7 @@ describe("Escape while a reply runs", () => {
     await act(async () => {
       target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init }));
       // The stop is decided after every other Escape listener has had its turn.
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
 

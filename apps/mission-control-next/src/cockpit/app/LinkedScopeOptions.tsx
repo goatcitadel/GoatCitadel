@@ -4,7 +4,6 @@ import { listCitadels } from "@goatcitadel/mission-control-shared/api/citadels";
 import { queryKeys } from "../data/query-keys";
 import { Button } from "../ui/Button";
 import { ScopeSwitcher } from "./ScopeSwitcher";
-import { useCockpitRoute } from "./use-cockpit-route";
 import { nameWithKind, useWorkspaceDirectoryName } from "./WorkspaceSwitchOffer";
 
 function useCitadelDirectoryName(citadelId: string, enabled: boolean) {
@@ -18,15 +17,6 @@ function useCitadelDirectoryName(citadelId: string, enabled: boolean) {
   return { name: name || undefined, loading: enabled && citadels.isPending, failed: enabled && citadels.isError };
 }
 
-/** The address without the scope it asked for, so the page stays in the scope that is open. */
-function withoutRequestedScope(pathname: string, search: string, hash: string) {
-  const parameters = new URLSearchParams(search);
-  parameters.delete("workspaceId");
-  parameters.delete("citadelId");
-  const rest = parameters.toString();
-  return `${pathname}${rest ? `?${rest}` : ""}${hash}`;
-}
-
 export function LinkedScopeOptions({
   destination,
   citadelId,
@@ -37,7 +27,6 @@ export function LinkedScopeOptions({
   /** The workspace the link asks for, when it is not the open one. */
   workspaceId: string | null;
 }) {
-  const { pathname, search, hash, navigate } = useCockpitRoute();
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   // A workspace asked for is named first; a Citadel is named only when the link asks for nothing narrower.
@@ -61,9 +50,6 @@ export function LinkedScopeOptions({
           {switchable ? `Switch to ${name}` : "Review linked scope"}
         </Button>
       )}
-      <Button onClick={() => navigate(withoutRequestedScope(pathname, search, hash), { replace: true })}>
-        Stay here
-      </Button>
       <ScopeSwitcher
         hideTrigger
         open={open}

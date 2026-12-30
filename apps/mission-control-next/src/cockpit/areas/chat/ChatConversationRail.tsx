@@ -32,7 +32,7 @@ export function ChatConversationRail({
   unsentSessionId?: string | null;
   sheetOpen: boolean;
   onSheetOpenChange: (open: boolean) => void;
-  /** False while a channel page covers the selected conversation. */
+  /** False while a channel page or the build editor covers the selected conversation. */
   conversationShown?: boolean;
 }) {
   // Here rather than in the list, which is unmounted while the sidebar is collapsed or the sheet is closed.
@@ -40,7 +40,8 @@ export function ChatConversationRail({
     () => [...rail.missionSessions, ...(rail.externalSessions ?? [])],
     [rail.missionSessions, rail.externalSessions],
   );
-  useTrackSeenReplies(sessions, conversationShown ? rail.selectedSessionId : null);
+  const shownSessionId = conversationShown ? rail.selectedSessionId : null;
+  useTrackSeenReplies(sessions, shownSessionId);
   const sidebar = useContext(ConversationSidebar);
   if (sidebar && !sheetOpen) {
     return (
@@ -53,6 +54,7 @@ export function ChatConversationRail({
             onOpenProjects={onOpenProjects}
             onRetryHistory={onRetryHistory}
             messaging={messaging}
+            shownSessionId={shownSessionId}
           />,
           sidebar.history,
         )}
@@ -70,6 +72,7 @@ export function ChatConversationRail({
       onOpenProjects={onOpenProjects}
       onRetryHistory={onRetryHistory}
       messaging={messaging}
+      shownSessionId={shownSessionId}
       unsentSessionId={unsentSessionId}
     />
   );

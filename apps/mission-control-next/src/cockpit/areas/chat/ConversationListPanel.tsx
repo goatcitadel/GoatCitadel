@@ -61,6 +61,7 @@ export function ConversationListPanel({
   onOpenProjects,
   onRetryHistory,
   messaging,
+  shownSessionId = rail.selectedSessionId,
 }: {
   rail: MissionThreadedSessionRailData;
   projectOptions?: readonly ChatProjectFilterOption[];
@@ -70,6 +71,8 @@ export function ConversationListPanel({
   /** Called after a conversation is chosen or created, so the sheet can close. */
   onDone?: () => void;
   messaging?: ConversationListMessaging;
+  /** The conversation on screen: null while something else covers the selected one. */
+  shownSessionId?: string | null;
 }) {
   // Messaging lists the active channel conversations, so the list leaves them out while Messaging is shown and the
   // view is Recent with no search. Messaging reads neither the Archived view nor the search, so there the list stays
@@ -82,8 +85,8 @@ export function ConversationListPanel({
   // Status comes with the sessions list, so the rail makes no request of its own.
   const activity = useThreadActivity(sessions);
   const isReplyUnseen = useIsReplyUnseen();
-  // The open conversation is being read, so it is never marked.
-  const hasNewReply = (session: RailSession) => session.sessionId !== rail.selectedSessionId && isReplyUnseen(session);
+  // The conversation on screen is being read, so it is never marked.
+  const hasNewReply = (session: RailSession) => session.sessionId !== shownSessionId && isReplyUnseen(session);
   const select: MissionThreadedSessionRailData["onSelectSession"] = (sessionId, options) => {
     if (options) rail.onSelectSession(sessionId, options);
     else rail.onSelectSession(sessionId);
