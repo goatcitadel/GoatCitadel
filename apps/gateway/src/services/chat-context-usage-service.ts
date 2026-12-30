@@ -142,7 +142,7 @@ export class ChatContextUsageService {
     const summaries = this.deps.storage.chatConversationSummaries;
     const { turnRecordsById } = buildBranchTurnRecords(state, request.sessionId, path);
     const asked = selectCompatibleCompactionState(
-      await listCompactionRequests(summaries, request.sessionId, local),
+      await listCompactionRequests((hash) => summaries.listCompactionStates(request.sessionId, hash), local),
       path,
       turnRecordsById,
     );

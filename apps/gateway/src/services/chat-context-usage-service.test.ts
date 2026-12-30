@@ -181,13 +181,14 @@ describe("ChatContextUsageService", () => {
     await service.requestCompaction("session-1");
     expect((await service.get("session-1")).compaction).toBe("requested");
     const summaries = createSqliteAsyncStorage(storage).chatConversationSummaries;
-    const [request] = await listCompactionRequests(summaries, "session-1", true);
+    const listStates = (hash: string) => summaries.listCompactionStates("session-1", hash);
+    const [request] = await listCompactionRequests(listStates, true);
     expect(request?.boundaryTurnIds).toHaveLength(count);
-    expect(await listCompactionRequests(summaries, "session-1", false)).toEqual([]);
+    expect(await listCompactionRequests(listStates, false)).toEqual([]);
     current.state = conversation(14);
     expect((await service.get("session-1")).compaction).toBe("available");
     await service.requestCompaction("session-1");
-    expect((await listCompactionRequests(summaries, "session-1", false))[0]?.boundaryTurnIds).toHaveLength(8);
+    expect((await listCompactionRequests(listStates, false))[0]?.boundaryTurnIds).toHaveLength(8);
   });
 
   it("checks the local breaker before offering to shorten a pair of older turns", async () => {

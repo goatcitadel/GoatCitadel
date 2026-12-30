@@ -1,10 +1,6 @@
 import { createHash } from "node:crypto";
-import type { ChatMessageRecord } from "@goatcitadel/contracts";
-import {
-  buildChatCompactionStateKey,
-  type AsyncStorage,
-  type ChatCompactionStateUpsertInput,
-} from "@goatcitadel/storage";
+import type { ChatCompactionStateRecord, ChatMessageRecord } from "@goatcitadel/contracts";
+import { buildChatCompactionStateKey, type ChatCompactionStateUpsertInput } from "@goatcitadel/storage";
 import {
   CHAT_COMPACTION_RECENT_TURN_LIMIT,
   CHAT_COMPACTION_WINDOW_SIZE,
@@ -30,13 +26,12 @@ const LOCAL_REQUEST_DIMENSION_HASH = createHash("sha256")
   .digest("hex");
 
 export async function listCompactionRequests(
-  summaries: Pick<AsyncStorage["chatConversationSummaries"], "listCompactionStates">,
-  sessionId: string,
+  listStates: (dimensionHash: string) => Promise<ChatCompactionStateRecord[]>,
   local: boolean,
 ) {
-  const shared = await summaries.listCompactionStates(sessionId, COMPACTION_REQUEST_DIMENSION_HASH);
+  const shared = await listStates(COMPACTION_REQUEST_DIMENSION_HASH);
   if (!local) return shared;
-  return [...shared, ...(await summaries.listCompactionStates(sessionId, LOCAL_REQUEST_DIMENSION_HASH))];
+  return [...shared, ...(await listStates(LOCAL_REQUEST_DIMENSION_HASH))];
 }
 
 /** The older turns the operator asks to shorten, or undefined when there are none. */

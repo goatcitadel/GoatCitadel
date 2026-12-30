@@ -426,7 +426,8 @@ async function compactBranchMappedMessages(
   const dimension = input.compactionDimension ?? buildLegacyCompactionDimension(input.providerId, input.model);
   const providerId = dimension.providerId ?? input.providerId;
   const model = dimension.model ?? input.model;
-  const local = providerId && model ? deps.llmService.getLocalChatCompaction?.(providerId, model) : undefined;
+  const llm = deps.llmService;
+  const local = providerId && model ? llm.getLocalChatCompaction?.(providerId, model) : undefined;
   const previous = local && input.sessionState?.tracesById.get(input.branchHeadTurnId);
   const localThresholds =
     local &&
@@ -461,7 +462,7 @@ async function compactBranchMappedMessages(
     ...(dimension.profileFingerprint ? { profileFingerprint: dimension.profileFingerprint } : {}),
   };
   const readContextWindow = (providerId?: string, model?: string) =>
-    providerId && model ? deps.llmService.getModelContextWindow?.(providerId, model) : undefined;
+    providerId && model ? llm.getModelContextWindow?.(providerId, model) : undefined;
   const { triggerTokens, rearmTokens } =
     localThresholds ?? resolveCompactionThresholds(readContextWindow(providerId, model));
   const supportsState =
@@ -498,7 +499,10 @@ async function compactBranchMappedMessages(
           inputTokens: totalTokens,
         })
       : selectCompatibleCompactionState(
-          await listCompactionRequests(summaryRepo, input.sessionId, Boolean(local)),
+          await listCompactionRequests(
+            (hash) => summaryRepo.listCompactionStates(input.sessionId, hash),
+            Boolean(local),
+          ),
           input.branchTurnIds,
           grouped,
         );
@@ -860,9 +864,7 @@ async function compactBranchMappedMessages(
     const tail = tailAfter(count);
     const contextWindow = local?.contextWindow ?? readContextWindow(input.providerId, input.model);
     const outputCeiling =
-      input.providerId && input.model
-        ? deps.llmService.getModelOutputTokenLimit?.(input.providerId, input.model)
-        : undefined;
+      input.providerId && input.model ? llm.getModelOutputTokenLimit?.(input.providerId, input.model) : undefined;
     // Final admission checks the assembled request including actual tools.
     const baseEstimate = local
       ? estimateLocalInput(tail)
