@@ -1,9 +1,10 @@
 import fs from "node:fs";
+import fsPromises from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ToolPolicyConfig } from "@goatcitadel/contracts";
-import { executeArtifactTool } from "./artifact-executor.js";
+import { describeExistingArtifactFile, executeArtifactTool } from "./artifact-executor.js";
 
 const roots: string[] = [];
 
@@ -65,6 +66,35 @@ describe("creating a file that already exists", () => {
     await expect(
       executeArtifactTool("documents.create", { path: target, title: "Weekly", body: "Text." }, createConfig(root)),
     ).rejects.toThrow(/Use another name\.$/);
+  });
+
+  it("suggests no name when the file's own name can't be shown on one line", async () => {
+    vi.spyOn(fsPromises, "lstat").mockResolvedValueOnce({} as never);
+    expect(
+      await describeExistingArtifactFile("documents.create", path.join(createRoot(), "report\n2026.docx")),
+    ).toMatch(/Use another name\.$/);
+    vi.restoreAllMocks();
+  });
+
+  it("leaves no partial file behind when the write fails, so the next try can use the name", async () => {
+    const root = createRoot();
+    const target = path.join(root, "report.md");
+    const create = () =>
+      executeArtifactTool("documents.create", { path: target, title: "Weekly", body: "Text." }, createConfig(root));
+    const open = fsPromises.open.bind(fsPromises);
+    vi.spyOn(fsPromises, "open").mockImplementationOnce(async (...args) => {
+      const handle = await open(...args);
+      await handle.write("partial");
+      handle.writeFile = async () => Promise.reject(new Error("ENOSPC: no space left on device"));
+      return handle;
+    });
+
+    await expect(create()).rejects.toThrow("ENOSPC");
+    expect(fs.readdirSync(root)).toEqual([]);
+    vi.restoreAllMocks();
+
+    await create();
+    expect(fs.readFileSync(target, "utf8")).toContain("Text.");
   });
 
   it("still creates a document under a new name, folders included", async () => {

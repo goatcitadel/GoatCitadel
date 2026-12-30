@@ -93,7 +93,9 @@ async function pathExists(full: string): Promise<boolean> {
 async function existingFileError(full: string, toolName: string, cause?: unknown): Promise<Error> {
   const { dir, name, ext } = path.parse(full);
   let example = "";
-  for (let suffix = 2; suffix <= 1000 && !example; suffix += 1) {
+  // A name with a line break or another control character can't be shown intact, so it gets no example.
+  const showable = !/\p{Cc}/u.test(name + ext);
+  for (let suffix = 2; showable && suffix <= 1000 && !example; suffix += 1) {
     const candidate = `${name}-${suffix}${ext}`;
     if (!(await pathExists(path.join(dir, candidate)))) example = `, such as ${candidate}`;
   }
@@ -118,10 +120,22 @@ async function assertNewFile(full: string, toolName: string): Promise<void> {
 
 async function writeNewFile(full: string, data: string | Uint8Array, toolName: string): Promise<void> {
   await fs.mkdir(path.dirname(full), { recursive: true });
+  let handle: fs.FileHandle;
   try {
-    await fs.writeFile(full, data, { flag: "wx", ...(typeof data === "string" ? { encoding: "utf8" as const } : {}) });
+    handle = await fs.open(full, "wx");
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") throw await existingFileError(full, toolName, error);
+    throw error;
+  }
+  try {
+    try {
+      await handle.writeFile(data);
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    // This call made the file, so an incomplete one is removed: left behind, it would block the next try.
+    await fs.rm(full, { force: true }).catch(() => undefined);
     throw error;
   }
 }

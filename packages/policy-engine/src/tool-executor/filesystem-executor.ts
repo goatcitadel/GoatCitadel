@@ -541,7 +541,7 @@ async function readUtf8FileBounded(
       throw new Error(`Filesystem read requires a regular file: ${fullPath}`);
     }
     if (stat.size > maxBytes) {
-      throw filesystemReadLimitError(fullPath, maxBytes);
+      throw filesystemReadLimitError(fullPath, maxBytes, stat.size);
     }
 
     const chunks: Buffer[] = [];
@@ -558,7 +558,7 @@ async function readUtf8FileBounded(
     }
 
     if (bytes > maxBytes) {
-      throw filesystemReadLimitError(fullPath, maxBytes);
+      throw filesystemReadLimitError(fullPath, maxBytes, bytes);
     }
     const raw = Buffer.concat(chunks, bytes);
     const content = raw.toString("utf8");
@@ -571,11 +571,13 @@ async function readUtf8FileBounded(
   }
 }
 
-function filesystemReadLimitError(fullPath: string, maxBytes: number): Error {
+function filesystemReadLimitError(fullPath: string, maxBytes: number, size: number): Error {
   const next =
-    maxBytes === FILESYSTEM_READ_MAX_BYTES
-      ? ". Use file.read_range with startLine and endLine to read it in parts (files up to 4 MB)."
-      : "";
+    size > FILE_READ_RANGE_MAX_BYTES
+      ? `. This file is ${size} bytes, too large to read by lines. Inside Code Mode use docs.read_bytes to read it in parts.`
+      : maxBytes === FILESYSTEM_READ_MAX_BYTES
+        ? ". Use file.read_range with startLine and endLine to read it in parts."
+        : "";
   return new Error(`Filesystem read exceeds the ${maxBytes} byte limit: ${fullPath}${next}`);
 }
 

@@ -12021,7 +12021,10 @@ function buildToolFailureGuidanceBase(input: {
     return "Retry with an explicit query, URL, or file path instead of a vague follow-up.";
   }
   // These errors say what to do next. The turn's last message shows only the guidance, so it repeats that part.
-  const ownAdvice = /Use (?:file\.read_range with|another name)[^\n]*/.exec(input.error ?? "")?.[0];
+  const ownAdvice =
+    /(?:Use (?:file\.read_range with|another name)|Ask for fewer lines|This one line is|This file is)[^\n]*/.exec(
+      input.error ?? "",
+    )?.[0];
   if (ownAdvice) {
     return ownAdvice;
   }

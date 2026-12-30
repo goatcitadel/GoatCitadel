@@ -87,6 +87,35 @@ describe("ChatTurnAgentRunner loop36 tool-loop approval and failure handling", (
     });
   });
 
+  it.each([
+    ["Use file.read_range with startLine and endLine to read it in parts."],
+    ["Ask for fewer lines."],
+    ["This one line is over the limit. Inside Code Mode use docs.read_bytes."],
+    [
+      "This file is 5000000 bytes, too large to read by lines. Inside Code Mode use docs.read_bytes to read it in parts.",
+    ],
+    ["Use another name, such as report-2.docx."],
+  ])("keeps a tool's own advice as the guidance: %s", async (advice) => {
+    const createChatCompletion = vi
+      .fn<() => Promise<ChatCompletionResponse>>()
+      .mockResolvedValueOnce(
+        namedToolCallCompletion("file.read_range", { path: "docs/notes.md", startLine: 1, endLine: 9 }),
+      )
+      .mockResolvedValueOnce(finalCompletion("I couldn't read that file."));
+    const invokeTool = vi.fn<(request: ToolInvokeRequest) => Promise<ToolInvokeResult>>().mockResolvedValueOnce({
+      outcome: "blocked",
+      policyReason: `execution error: The file could not be used: docs/notes.md. ${advice}`,
+      auditEventId: "audit-loop36-own-advice",
+    });
+    const orchestrator = createOrchestrator(createChatCompletion, invokeTool, ["file.read_range"]);
+
+    const result = await orchestrator.run(
+      turnInput("sess-loop36-own-advice", "Read docs/notes.md lines 1-9 and summarize them."),
+    );
+
+    expect(result.turnTrace.toolRuns[0]).toMatchObject({ toolName: "file.read_range", failureGuidance: advice });
+  });
+
   it("records citations from successful model-requested file reads before final synthesis", async () => {
     const createChatCompletion = vi
       .fn<() => Promise<ChatCompletionResponse>>()
