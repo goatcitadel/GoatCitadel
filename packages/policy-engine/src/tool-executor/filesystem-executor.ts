@@ -125,7 +125,9 @@ async function fileReadRange(
   const { content, sha256 } = await readUtf8FileBounded(full, FILE_READ_RANGE_MAX_BYTES);
   const selected = selectLineRange(content, args.startLine, args.endLine);
   if (Buffer.byteLength(selected.content, "utf8") > FILE_READ_RANGE_MAX_OUTPUT_BYTES) {
-    throw new Error(`Filesystem line range exceeds the ${FILE_READ_RANGE_MAX_OUTPUT_BYTES} byte output limit: ${full}`);
+    throw new Error(
+      `Filesystem line range exceeds the ${FILE_READ_RANGE_MAX_OUTPUT_BYTES} byte output limit: ${full}. Ask for fewer lines.`,
+    );
   }
   return {
     path: full,
@@ -546,7 +548,11 @@ async function readUtf8FileBounded(
 }
 
 function filesystemReadLimitError(fullPath: string, maxBytes: number): Error {
-  return new Error(`Filesystem read exceeds the ${maxBytes} byte limit: ${fullPath}`);
+  const next =
+    maxBytes === FILESYSTEM_READ_MAX_BYTES
+      ? ". Use file.read_range with startLine and endLine to read it in parts (files up to 4 MB)."
+      : "";
+  return new Error(`Filesystem read exceeds the ${maxBytes} byte limit: ${fullPath}${next}`);
 }
 
 function selectLineRange(

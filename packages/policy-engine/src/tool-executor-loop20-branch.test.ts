@@ -242,7 +242,7 @@ describe("tool executor loop 20 branch tails", () => {
     expect((exact.content as string).length).toBe(FILESYSTEM_READ_MAX_BYTES);
 
     await expect(executeTool(request("fs.read", { path: oversizedPath }), config, storageStub())).rejects.toThrow(
-      `${FILESYSTEM_READ_MAX_BYTES} byte limit`,
+      `${FILESYSTEM_READ_MAX_BYTES} byte limit: ${oversizedPath}. Use file.read_range with startLine and endLine`,
     );
 
     // An oversized binary file returns the binary hint with no content, so the limit is never bypassed.

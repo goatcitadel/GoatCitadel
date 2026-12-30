@@ -12020,8 +12020,10 @@ function buildToolFailureGuidanceBase(input: {
   if (normalizedError.includes("query is required")) {
     return "Retry with an explicit query, URL, or file path instead of a vague follow-up.";
   }
-  // The note tools' own errors already say what to do next.
-  if ((input.status === "failed" || input.status === "blocked") && !isObsidianTool(input.toolName)) {
+  // The note tools' own errors, and these two, already say what to do next.
+  const saysWhatToDo =
+    isObsidianTool(input.toolName) || /use file\.read_range with|only makes new files/.test(normalizedError);
+  if ((input.status === "failed" || input.status === "blocked") && !saysWhatToDo) {
     return `Retry ${formatToolLabel(input.toolName)} with a narrower, more explicit input.`;
   }
   return undefined;

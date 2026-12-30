@@ -80,6 +80,41 @@ export async function executeArtifactTool(
   }
 }
 
+async function pathExists(full: string): Promise<boolean> {
+  try {
+    await fs.lstat(full);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+async function existingFileError(full: string, toolName: string, cause?: unknown): Promise<Error> {
+  const { dir, name, ext } = path.parse(full);
+  let suffix = 2;
+  while (suffix < 1000 && (await pathExists(path.join(dir, `${name}-${suffix}${ext}`)))) suffix += 1;
+  return new Error(
+    `${name}${ext} already exists; ${toolName} only makes new files. Nothing was written. Use another name, such as ${name}-${suffix}${ext}.`,
+    { cause },
+  );
+}
+
+/** Refuses before the rendering work; writeNewFile still decides when the file is written. */
+async function assertNewFile(full: string, toolName: string): Promise<void> {
+  if (await pathExists(full)) throw await existingFileError(full, toolName);
+}
+
+async function writeNewFile(full: string, data: string | Uint8Array, toolName: string): Promise<void> {
+  await fs.mkdir(path.dirname(full), { recursive: true });
+  try {
+    await fs.writeFile(full, data, { flag: "wx", ...(typeof data === "string" ? { encoding: "utf8" as const } : {}) });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw await existingFileError(full, toolName, error);
+    throw error;
+  }
+}
+
 async function artifactsCreate(args: Record<string, unknown>, config: ToolPolicyConfig) {
   const p = required(args.path, "path");
   assertToolWritePath(p, config.sandbox);
@@ -87,17 +122,7 @@ async function artifactsCreate(args: Record<string, unknown>, config: ToolPolicy
   // file: replacing an existing one with exact bytes is fs.write's job, which asks for approval.
   if (typeof args.content === "string") {
     const full = path.resolve(p);
-    await fs.mkdir(path.dirname(full), { recursive: true });
-    try {
-      await fs.writeFile(full, args.content, { encoding: "utf8", flag: "wx" });
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-        throw new Error(`${path.basename(full)} already exists; artifacts.create only makes new files.`, {
-          cause: error,
-        });
-      }
-      throw error;
-    }
+    await writeNewFile(full, args.content, "artifacts.create");
     return { path: full, bytesWritten: Buffer.byteLength(args.content, "utf8"), template: "verbatim" };
   }
   const title = asString(args.title) ?? "Artifact";
@@ -121,8 +146,7 @@ async function artifactsCreate(args: Record<string, unknown>, config: ToolPolicy
     "",
   ].join("\n");
   const full = path.resolve(p);
-  await fs.mkdir(path.dirname(full), { recursive: true });
-  await fs.writeFile(full, out, "utf8");
+  await writeNewFile(full, out, "artifacts.create");
   return {
     path: full,
     bytesWritten: out.length,
@@ -144,6 +168,7 @@ async function documentsCreate(
   const p = ensureDocumentPath(requestedPath, format);
   assertToolWritePath(p, config.sandbox);
   const full = path.resolve(p);
+  await assertNewFile(full, "documents.create");
   let title = truncateText(asString(args.title) ?? inferTitleFromPath(full) ?? "Document", DOCUMENT_TEXT_LIMITS.title);
   let body = truncateText(asString(args.body) ?? asString(args.content) ?? "", DOCUMENT_TEXT_LIMITS.body);
   const truncationWarnings = documentTruncationWarnings(args);
@@ -175,12 +200,7 @@ async function documentsCreate(
     // Present only when the gateway admitted model-authored markup under a design receipt.
     html: typeof args.html === "string" ? args.html : undefined,
   });
-  await fs.mkdir(path.dirname(full), { recursive: true });
-  if (artifact.binary) {
-    await fs.writeFile(full, artifact.data);
-  } else {
-    await fs.writeFile(full, artifact.data, "utf8");
-  }
+  await writeNewFile(full, artifact.data, "documents.create");
   const warnings = [...truncationWarnings, ...(artifact.warnings ?? [])];
   return {
     path: full,
@@ -231,6 +251,8 @@ async function presentationsCreate(
   const format = resolvePresentationFormat(asString(args.format), requestedPath);
   const p = ensurePresentationPath(requestedPath, format);
   assertToolWritePath(p, config.sandbox);
+  const full = path.resolve(p);
+  await assertNewFile(full, "presentations.create");
   assertStructuredResearchGrounding(args, runtime.request);
   assertNoModelCallablePresentationNotes(args.slides);
   const title = normalizePresentationText(required(args.title, "title"));
@@ -294,9 +316,7 @@ async function presentationsCreate(
     format === "pdf"
       ? await renderPresentationPdfArtifact(rendererInput, deckQuality)
       : await renderPresentationPptxArtifact({ ...rendererInput, research }, deckQuality, runtime);
-  const full = path.resolve(p);
-  await fs.mkdir(path.dirname(full), { recursive: true });
-  await fs.writeFile(full, rendered.buffer);
+  await writeNewFile(full, rendered.buffer, "presentations.create");
   return {
     path: full,
     bytesWritten: rendered.buffer.length,

@@ -745,10 +745,13 @@ async function executeBrowserNavigateNative(
 ): Promise<Record<string, unknown>> {
   try {
     return await withBrowserPage(url, args, config, executionContext, async (page, responseStatus) => {
+      await waitForPageToSettle(page);
       const title = await page.title();
-      const domWeather = await extractWeatherSnapshot(page, title);
+      const isWeatherPage = looksLikeWeatherPage(page.url(), title);
+      const domWeather = isWeatherPage ? await extractWeatherSnapshot(page, title) : undefined;
       let visualTextSnippet: string | undefined;
-      const visualWeather = domWeather ? undefined : await extractWeatherSnapshotFromVisualTree(page, title, maxChars);
+      const visualWeather =
+        isWeatherPage && !domWeather ? await extractWeatherSnapshotFromVisualTree(page, title, maxChars) : undefined;
       if (visualWeather) {
         visualTextSnippet = visualWeather.visualTextSnippet;
       }
@@ -861,10 +864,13 @@ async function executeBrowserExtractNative(
 ): Promise<Record<string, unknown>> {
   try {
     return await withBrowserPage(url, args, config, executionContext, async (page, responseStatus) => {
+      await waitForPageToSettle(page);
       const title = await page.title();
-      const domWeather = await extractWeatherSnapshot(page, title);
+      const isWeatherPage = looksLikeWeatherPage(page.url(), title);
+      const domWeather = isWeatherPage ? await extractWeatherSnapshot(page, title) : undefined;
       let visualTextSnippet: string | undefined;
-      const visualWeather = domWeather ? undefined : await extractWeatherSnapshotFromVisualTree(page, title, maxChars);
+      const visualWeather =
+        isWeatherPage && !domWeather ? await extractWeatherSnapshotFromVisualTree(page, title, maxChars) : undefined;
       if (visualWeather) {
         visualTextSnippet = visualWeather.visualTextSnippet;
       }
@@ -2137,29 +2143,57 @@ interface WeatherSnapshot {
   temperature?: string;
 }
 
+const PAGE_SETTLE_MAX_MS = 3000;
+
+/** Lets a page built by scripts load its content. A page that never goes quiet is read after the limit. */
+async function waitForPageToSettle(page: PlaywrightPage): Promise<void> {
+  await Promise.race([
+    page.waitForLoadState("networkidle").catch(() => undefined),
+    page.waitForTimeout(PAGE_SETTLE_MAX_MS),
+  ]);
+}
+
+const WEATHER_PAGE_PATTERN =
+  /weather(?![a-z])|weather(?:map|api|channel|underground)|\b(?:hourly|daily|local|\d{1,2}[- ]day)[- ]forecast\b|\bcurrent conditions\b/i;
+
+/** Weather words also appear on ordinary pages, so only a page that says it is about weather gets a snapshot. */
+function looksLikeWeatherPage(url: string, title: string): boolean {
+  if (WEATHER_PAGE_PATTERN.test(title)) {
+    return true;
+  }
+  try {
+    const { hostname, pathname } = new URL(url);
+    return WEATHER_PAGE_PATTERN.test(`${hostname}${pathname}`);
+  } catch {
+    return false;
+  }
+}
+
 async function extractWeatherSnapshot(page: PlaywrightPage, title: string): Promise<WeatherSnapshot | undefined> {
   await page.waitForTimeout(900);
-  const rawTemperature = await readFirstLocatorText(page, [
-    "[data-testid='TemperatureValue']",
-    "[data-testid='TemperatureValue'] span",
-    "[class*='CurrentConditions--tempValue']",
-    "[class*='CurrentConditions--tempValue'] span",
-    "[class*='CurrentConditions--primary-temp']",
-    "span[data-testid*='Temperature']",
-  ]);
-  const rawCondition = await readFirstLocatorText(page, [
-    "[data-testid='wxPhrase']",
-    "[data-testid='wxPhrase'] span",
-    "[class*='CurrentConditions--phraseValue']",
-    "[class*='CurrentConditions--phraseValue'] span",
-    "[class*='CurrentConditions--condition']",
-  ]);
-  const rawLocation = await readFirstLocatorText(page, [
-    "[data-testid='PresentationName']",
-    "[data-testid='LocationPageTitle']",
-    "[class*='CurrentConditions--location']",
-    "h1[data-testid*='LocationPageTitle']",
-    "h1",
+  const [rawTemperature, rawCondition, rawLocation] = await Promise.all([
+    readFirstLocatorText(page, [
+      "[data-testid='TemperatureValue']",
+      "[data-testid='TemperatureValue'] span",
+      "[class*='CurrentConditions--tempValue']",
+      "[class*='CurrentConditions--tempValue'] span",
+      "[class*='CurrentConditions--primary-temp']",
+      "span[data-testid*='Temperature']",
+    ]),
+    readFirstLocatorText(page, [
+      "[data-testid='wxPhrase']",
+      "[data-testid='wxPhrase'] span",
+      "[class*='CurrentConditions--phraseValue']",
+      "[class*='CurrentConditions--phraseValue'] span",
+      "[class*='CurrentConditions--condition']",
+    ]),
+    readFirstLocatorText(page, [
+      "[data-testid='PresentationName']",
+      "[data-testid='LocationPageTitle']",
+      "[class*='CurrentConditions--location']",
+      "h1[data-testid*='LocationPageTitle']",
+      "h1",
+    ]),
   ]);
   const body = await extractText(page, "body", 3500);
 
@@ -2246,19 +2280,20 @@ function collectAccessibilityText(node: AccessibilitySnapshotNode, output: strin
   }
 }
 
+/** The first selector in the list with text wins. A missing one waits out its timeout, so all are asked at once. */
 async function readFirstLocatorText(page: PlaywrightPage, selectors: string[]): Promise<string | undefined> {
-  for (const selector of selectors) {
-    try {
-      const value = await page.locator(selector).first().innerText({ timeout: 1200 });
-      const normalized = value.replace(/\s+/g, " ").trim();
-      if (normalized) {
-        return normalized;
+  const texts = await Promise.all(
+    selectors.map(async (selector) => {
+      try {
+        const value = await page.locator(selector).first().innerText({ timeout: 1200 });
+        return value.replace(/\s+/g, " ").trim();
+      } catch {
+        // This selector is not on the page; another one may be.
+        return "";
       }
-    } catch {
-      // Continue searching other selectors.
-    }
-  }
-  return undefined;
+    }),
+  );
+  return texts.find(Boolean);
 }
 
 function normalizeTemperature(input: string | undefined): string | undefined {
