@@ -1319,6 +1319,9 @@ describe("DurableRunRepository", () => {
       assert.ok(byteCountSql.length > 0, "expected checkpoint byte count query to run");
       assert.ok(byteCountSql.every((sql) => sql.includes("OCTET_LENGTH(state_json)")));
       assert.ok(!byteCountSql.some((sql) => /\bBLOB\b/i.test(sql)));
+      const perCheckpoint = preparedSql.find((sql) => sql.includes('AS "stateBytes"'));
+      assert.match(perCheckpoint ?? "", /OCTET_LENGTH\(cp\.state_json\) AS "stateBytes"/);
+      assert.ok(!preparedSql.some((sql) => /state_json AS/i.test(sql)), "the cleanup must not load the saved state");
     });
 
     it("accounts for UTF-8 byte length of multi-byte characters in disk budget", () => {

@@ -23,6 +23,7 @@ import type {
   PostCommitChildStageOutcome,
   PostCommitChildStageSettlementOutcome,
 } from "../session-mutation-admission-repo.js";
+import { isPostgresWaitTimeout, type PostgresSyncWaitDiagnostic } from "./sync.js";
 import type {
   PostgresRemoteStorageRequest,
   PostgresRemoteStorageRequestDraft,
@@ -48,6 +49,8 @@ interface RemoteWorkerPort {
 export type PostgresRemoteStorage = AsyncStorage;
 
 export interface CreatePostgresRemoteStorageOptions {
+  /** Told how long each storage call took, time spent queued behind other calls included. Never given SQL or values. */
+  onWait?: (diagnostic: PostgresSyncWaitDiagnostic) => void;
   workerFactory?: (
     url: URL,
     options: { workerData: PostgresRemoteStorageWorkerOptions; execArgv?: string[] },
@@ -79,7 +82,10 @@ class PostgresRemoteStorageClient {
   private closed = false;
   private fatalError?: Error;
 
-  public constructor(workerOptions: PostgresRemoteStorageWorkerOptions, options: CreatePostgresRemoteStorageOptions) {
+  public constructor(
+    workerOptions: PostgresRemoteStorageWorkerOptions,
+    private readonly options: CreatePostgresRemoteStorageOptions,
+  ) {
     this.readyPromise = new Promise<void>((resolve, reject) => {
       this.resolveReady = resolve;
       this.rejectReady = reject;
@@ -282,15 +288,42 @@ class PostgresRemoteStorageClient {
       requestId,
       ...(transactionId ? { transactionId } : {}),
     } as PostgresRemoteStorageRequest;
-    return await new Promise<unknown>((resolve, reject) => {
-      this.pending.set(requestId, { resolve, reject });
-      try {
-        this.worker.postMessage(message);
-      } catch (error) {
-        this.pending.delete(requestId);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      }
-    });
+    const startedAt = performance.now();
+    try {
+      const result = await new Promise<unknown>((resolve, reject) => {
+        this.pending.set(requestId, { resolve, reject });
+        try {
+          this.worker.postMessage(message);
+        } catch (error) {
+          this.pending.delete(requestId);
+          reject(error instanceof Error ? error : new Error(String(error)));
+        }
+      });
+      this.reportWait(message, "completed", startedAt);
+      return result;
+    } catch (error) {
+      this.reportWait(message, isPostgresWaitTimeout(error) ? "timed_out" : "failed", startedAt);
+      throw error;
+    }
+  }
+
+  private reportWait(
+    request: PostgresRemoteStorageRequest,
+    outcome: PostgresSyncWaitDiagnostic["outcome"],
+    startedAt: number,
+  ): void {
+    if (request.kind === "close") return;
+    try {
+      this.options.onWait?.({
+        operationKind: request.kind === "statement" ? `statement:${request.mode}` : request.kind,
+        transactionPosture: request.transactionId ? "active" : "none",
+        sessionPosture: "none",
+        outcome,
+        durationMs: Math.max(0, performance.now() - startedAt),
+      });
+    } catch {
+      // Ignored on purpose: watching storage must never change what a storage call returns.
+    }
   }
 
   private handleMessage(message: PostgresRemoteStorageResponse): void {

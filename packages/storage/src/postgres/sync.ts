@@ -450,11 +450,15 @@ function isCloseTimeoutError(error: unknown): boolean {
   return error instanceof Error && error.message === "Timed out waiting for Postgres response (close).";
 }
 
+/** @internal */
+export function isPostgresWaitTimeout(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith("Timed out waiting for Postgres response (");
+}
+
 function isIndeterminateSyncWaitError(error: unknown): boolean {
   return (
-    error instanceof Error &&
-    (error.message.startsWith("Timed out waiting for Postgres response (") ||
-      error.message === "Postgres sync worker did not return a response.")
+    isPostgresWaitTimeout(error) ||
+    (error instanceof Error && error.message === "Postgres sync worker did not return a response.")
   );
 }
 

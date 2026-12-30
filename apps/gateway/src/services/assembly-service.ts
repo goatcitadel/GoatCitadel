@@ -42,7 +42,7 @@ import type {
 } from "@goatcitadel/contracts";
 import { canonicalJsonString } from "@goatcitadel/contracts";
 import type { AssemblyParticipantModel, AssemblyStage } from "@goatcitadel/contracts";
-import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
+import { isAuthoritativeModelUsageAccountingError, logger } from "@goatcitadel/gateway-core";
 import { estimateTokensFromText } from "@goatcitadel/memory-core";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import { resolveAnthropicEffort, resolveAnthropicMaxTokensForVisibleOutput } from "./anthropic-reasoning-budget.js";
@@ -711,9 +711,14 @@ export class AssemblyOrchestrator {
     private readonly reputationTracker: ReputationTracker,
     private readonly publishRealtime: AssemblyServiceOptions["publishRealtime"],
     private readonly rootDir: string,
+    /** Throws once another process has ended the run, so that nothing more is written to it. */
+    private readonly assertStillOurs: (runId: string) => Promise<void>,
   ) {}
 
-  public async startRun(_input: CreateAssemblyRunInput): Promise<AssemblyRunRecord> {
+  public async startRun(
+    _input: CreateAssemblyRunInput,
+    lease: Pick<AssemblyRunRecord, "leaseOwnerId" | "leaseExpiresAt"> = {},
+  ): Promise<AssemblyRunRecord> {
     assertUniqueAssemblyParticipantIds(_input.settings.participantModels);
     const runId = randomUUID();
     const problem = this.normalizeProblem(runId, _input);
@@ -730,6 +735,7 @@ export class AssemblyOrchestrator {
       problem,
       settings: _input.settings,
       adversarialSettings: withDefaultAdversarialSettings(_input.adversarialSettings),
+      ...lease,
       createdAt: now,
       updatedAt: now,
     };
@@ -899,6 +905,7 @@ export class AssemblyOrchestrator {
       artifactType: "result",
       payload: result,
     });
+    await this.assertStillOurs(_run.runId);
     await this.storage.assembly.saveArtifacts([resultArtifact]);
     await this.storage.assembly.saveRound({
       roundId: `${_run.runId}:${_run.currentRoundIndex}:${synthesisStage}`,
@@ -1284,6 +1291,7 @@ export class AssemblyOrchestrator {
       startedAt,
       finishedAt: startedAt,
     };
+    await this.assertStillOurs(run.runId);
     await this.storage.assembly.saveRound(round);
     await this.storage.assembly.saveArtifacts(artifacts);
     await this.storage.assembly.updateRun(run.runId, {
@@ -1301,6 +1309,15 @@ export class AssemblyOrchestrator {
   }
 }
 
+const log = logger.child("assembly");
+const RUN_LEASE_MS = 60_000;
+/** Versions before the lease wrote none, and one stage of their runs could take long. */
+const RUN_WITHOUT_LEASE_GRACE_MS = 60 * 60_000;
+
+function nextLeaseExpiry(): string {
+  return new Date(Date.now() + RUN_LEASE_MS).toISOString();
+}
+
 export class AssemblyService {
   private readonly registry: ProviderAdapterRegistry;
   private readonly peerReviewEngine = new PeerReviewEngine();
@@ -1310,6 +1327,9 @@ export class AssemblyService {
   private readonly synthesisEngine = new SynthesisEngine();
   private readonly orchestrator: AssemblyOrchestrator;
   private readonly backgroundTasks = new Set<Promise<void>>();
+  private readonly leaseOwnerId = `assembly:${randomUUID()}`;
+  /** The runs this process works on. Each is aborted when another process has ended its run. */
+  private readonly active = new Map<string, AbortController>();
 
   public constructor(private readonly options: AssemblyServiceOptions) {
     this.registry = new ProviderAdapterRegistry(options.createChatCompletion);
@@ -1324,13 +1344,21 @@ export class AssemblyService {
       this.reputationTracker,
       options.publishRealtime,
       options.rootDir,
+      async (runId) => await this.renewLease(runId),
     );
   }
 
   public async createRun(input: CreateAssemblyRunInput, work?: AssemblyRunWork): Promise<AssemblyRunRecord> {
-    const run = await this.orchestrator.startRun(input);
+    // The caller's own steps hold a lease of their own.
+    const lease = work ? undefined : { leaseOwnerId: this.leaseOwnerId, leaseExpiresAt: nextLeaseExpiry() };
+    const run = await this.orchestrator.startRun(input, lease);
+    const lost = new AbortController();
+    this.active.set(run.runId, lost);
+    const releaseLease = work ? undefined : this.keepLease(run.runId);
     const execute = (signal?: AbortSignal) =>
-      work ? this.executeWork(run, work, signal) : this.executeRun(run.runId, signal);
+      work
+        ? this.executeWork(run, work, signal)
+        : this.executeRun(run.runId, AbortSignal.any([lost.signal, ...(signal ? [signal] : [])]));
     const { runBackgroundWork, storage, publishRealtime } = this.options;
     let workSignal: AbortSignal | undefined;
     const task = (
@@ -1340,35 +1368,84 @@ export class AssemblyService {
             return await execute(signal);
           })
         : execute()
-    ).catch(async (error) => {
-      if (workSignal?.aborted) {
-        await publishRealtime("assembly_run_parked", "assembly", {
-          runId: run.runId,
-          reason: "shared_host_drain",
+    )
+      .finally(releaseLease)
+      .catch(async (error) => {
+        if (workSignal?.aborted) {
+          await publishRealtime("assembly_run_parked", "assembly", {
+            runId: run.runId,
+            reason: "shared_host_drain",
+          });
+          return;
+        }
+        // Another process has already recorded how it ended.
+        if (lost.signal.aborted) return;
+        await storage.assembly.updateRun(run.runId, {
+          status: "failed",
+          error: (error as Error).message,
+          finishedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
         });
-        return;
-      }
-      await storage.assembly.updateRun(run.runId, {
-        status: "failed",
-        error: (error as Error).message,
-        finishedAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
+        await publishRealtime("assembly_run_failed", "assembly", {
+          runId: run.runId,
+          error: (error as Error).message,
+        });
       });
-      await publishRealtime("assembly_run_failed", "assembly", {
-        runId: run.runId,
-        error: (error as Error).message,
-      });
-    });
-    trackBackgroundTask(this.backgroundTasks, task);
+    trackBackgroundTask(
+      this.backgroundTasks,
+      task.finally(() => this.active.delete(run.runId)),
+    );
     return run;
   }
 
   public async listRuns(limit = 50): Promise<AssemblyRunRecord[]> {
-    return await this.options.storage.assembly.listRuns(limit);
+    const { assembly } = this.options.storage;
+    const runs = await assembly.listRuns(limit);
+    return (await this.failAbandonedRuns(runs)) ? await assembly.listRuns(limit) : runs;
+  }
+
+  /** The debate itself is only held in memory, so a run can't go on once the process that worked on it has stopped. */
+  private async failAbandonedRuns(runs: AssemblyRunRecord[]): Promise<boolean> {
+    const now = Date.now();
+    let failed = false;
+    for (const { runId, runKind, status } of runs) {
+      if (status !== "queued" && status !== "running") continue;
+      if (runKind === "chat_model_council" || this.active.has(runId)) continue;
+      const ended = await this.options.storage.assembly.failAbandonedRun({
+        runId,
+        now: new Date(now).toISOString(),
+        withoutLeaseBefore: new Date(now - RUN_WITHOUT_LEASE_GRACE_MS).toISOString(),
+        errorText: "GoatCitadel stopped while this run was in progress.",
+      });
+      failed ||= ended;
+    }
+    return failed;
+  }
+
+  /** Tells other processes that this one works on the run, until the returned function is called. */
+  private keepLease(runId: string): () => void {
+    const timer = setInterval(() => {
+      this.renewLease(runId).catch((error: unknown) => {
+        if (!this.active.get(runId)?.signal.aborted) log.error("an Assembly run could not renew its lease", error);
+      });
+    }, RUN_LEASE_MS / 3);
+    timer.unref();
+    return () => clearInterval(timer);
+  }
+
+  /** Throws when the run has ended in another process, and from then on its work stops too. */
+  private async renewLease(runId: string): Promise<void> {
+    const lost = this.active.get(runId);
+    lost?.signal.throwIfAborted();
+    const lease = { runId, leaseOwnerId: this.leaseOwnerId, leaseExpiresAt: nextLeaseExpiry() };
+    if (await this.options.storage.assembly.renewRunLease(lease)) return;
+    lost?.abort(new Error(`Assembly run ${runId} has ended in another process.`));
+    lost?.signal.throwIfAborted();
   }
 
   public async getRunDetail(runId: string): Promise<AssemblyRunDetailResponse> {
-    const run = await this.options.storage.assembly.getRun(runId);
+    const saved = await this.options.storage.assembly.getRun(runId);
+    const run = (await this.failAbandonedRuns([saved])) ? await this.options.storage.assembly.getRun(runId) : saved;
     const artifacts = await this.options.storage.assembly.listArtifacts(runId);
     let projectedRun = run;
     if (run.runKind === "chat_model_council") {
@@ -1427,7 +1504,8 @@ export class AssemblyService {
     const finishedAt = new Date().toISOString();
     await storage.assembly.updateRun(run.runId, {
       status,
-      ...(status === "completed" ? { currentStage: status } : {}),
+      // Another process may have taken it for abandoned while its lease could not be renewed.
+      ...(status === "completed" ? { currentStage: status, error: undefined } : {}),
       finishedAt,
       updatedAt: finishedAt,
     });
@@ -1436,6 +1514,7 @@ export class AssemblyService {
 
   private async executeRun(runId: string, signal?: AbortSignal): Promise<void> {
     throwIfAssemblyRunAborted(signal, runId);
+    await this.renewLease(runId);
     let run = await this.options.storage.assembly.updateRun(runId, {
       status: "running",
       startedAt: new Date().toISOString(),
