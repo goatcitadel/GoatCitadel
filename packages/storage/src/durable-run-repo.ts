@@ -41,6 +41,24 @@ export interface DurableRunRepositoryOptions {
   logger?: { warn: (data: unknown, msg: string) => void };
 }
 
+interface PendingRunIdStatements {
+  all: ReturnType<DatabaseClient["prepare"]>;
+  updatedSince: ReturnType<DatabaseClient["prepare"]>;
+}
+
+function listPendingRunIds(
+  statements: PendingRunIdStatements,
+  limit: number,
+  afterRunId: string | undefined,
+  updatedSince: string | undefined,
+): string[] {
+  const page = { afterRunId: afterRunId ?? null, limit: Math.max(1, Math.min(5_000, Math.floor(limit))) };
+  const rows = (
+    updatedSince === undefined ? statements.all.all(page) : statements.updatedSince.all({ ...page, updatedSince })
+  ) as Array<{ run_id: string }>;
+  return rows.map((row) => row.run_id);
+}
+
 export class DurableRunRepository {
   private readonly databaseNowStmt;
   private readonly insertRunStmt;
@@ -58,9 +76,9 @@ export class DurableRunRepository {
   private readonly listRunIdsByStatusStmt;
   private readonly listUnstartedOrchestrationRunIdsStmt;
   private readonly listWaitingOrchestrationRunIdsStmt;
-  private readonly listPendingLinkedFinalizationRunIdsStmt;
-  private readonly listPendingAutonomousChatPostCommitRunIdsStmt;
-  private readonly listPendingGeneralChatPostCommitRunIdsStmt;
+  private readonly pendingLinkedFinalizationRunIds: PendingRunIdStatements;
+  private readonly pendingAutonomousChatPostCommitRunIds: PendingRunIdStatements;
+  private readonly pendingGeneralChatPostCommitRunIds: PendingRunIdStatements;
   private readonly listExpiredRunningRunIdsStmt;
   private readonly countRunsStmt;
   private readonly statusCountsStmt;
@@ -348,35 +366,32 @@ export class DurableRunRepository {
       ORDER BY run_id ASC
       LIMIT @limit
     `);
-    this.listPendingLinkedFinalizationRunIdsStmt = db.prepare(`
-      SELECT run_id
-      FROM durable_runs
-      WHERE status = 'failed'
-        AND metadata_json LIKE '%"linkedFinalizationPending":%'
-        AND (${optionalAfterRunId} IS NULL OR run_id > ${optionalAfterRunId})
-      ORDER BY run_id ASC
-      LIMIT @limit
-    `);
-    this.listPendingAutonomousChatPostCommitRunIdsStmt = db.prepare(`
-      SELECT run_id
-      FROM durable_runs
-      WHERE status = 'completed'
-        AND workflow_key = 'chat.turn.execute'
-        AND metadata_json LIKE '%"autonomousChatPostCommitPending":%'
-        AND (${optionalAfterRunId} IS NULL OR run_id > ${optionalAfterRunId})
-      ORDER BY run_id ASC
-      LIMIT @limit
-    `);
-    this.listPendingGeneralChatPostCommitRunIdsStmt = db.prepare(`
-      SELECT run_id
-      FROM durable_runs
-      WHERE status IN ('completed', 'failed', 'cancelled', 'waiting')
-        AND workflow_key = 'chat.turn.execute'
-        AND metadata_json LIKE '%"generalChatPostCommitPending":%'
-        AND (${optionalAfterRunId} IS NULL OR run_id > ${optionalAfterRunId})
-      ORDER BY run_id ASC
-      LIMIT @limit
-    `);
+    // Two statements each: with a plain `updated_at` bound the index finds the few recent runs, so the metadata text
+    // of every finished run is not read.
+    const preparePendingRunIds = (where: string) => {
+      const prepare = (updatedBound: string) =>
+        db.prepare(`
+          SELECT run_id
+          FROM durable_runs
+          WHERE ${where}
+            ${updatedBound}
+            AND (${optionalAfterRunId} IS NULL OR run_id > ${optionalAfterRunId})
+          ORDER BY run_id ASC
+          LIMIT @limit
+        `);
+      return { all: prepare(""), updatedSince: prepare("AND updated_at >= @updatedSince") };
+    };
+    this.pendingLinkedFinalizationRunIds = preparePendingRunIds(
+      `status = 'failed' AND metadata_json LIKE '%"linkedFinalizationPending":%'`,
+    );
+    this.pendingAutonomousChatPostCommitRunIds = preparePendingRunIds(
+      `status = 'completed' AND workflow_key = 'chat.turn.execute'
+            AND metadata_json LIKE '%"autonomousChatPostCommitPending":%'`,
+    );
+    this.pendingGeneralChatPostCommitRunIds = preparePendingRunIds(
+      `status IN ('completed', 'failed', 'cancelled', 'waiting') AND workflow_key = 'chat.turn.execute'
+            AND metadata_json LIKE '%"generalChatPostCommitPending":%'`,
+    );
     this.listExpiredRunningRunIdsStmt = db.prepare(
       db.dialect === "postgres"
         ? `
@@ -968,31 +983,16 @@ export class DurableRunRepository {
     return rows.map((row) => row.run_id);
   }
 
-  public listPendingLinkedFinalizationRunIds(limit = 500, afterRunId?: string): string[] {
-    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
-    const rows = this.listPendingLinkedFinalizationRunIdsStmt.all({
-      afterRunId: afterRunId ?? null,
-      limit: safeLimit,
-    }) as Array<{ run_id: string }>;
-    return rows.map((row) => row.run_id);
+  public listPendingLinkedFinalizationRunIds(limit = 500, afterRunId?: string, updatedSince?: string): string[] {
+    return listPendingRunIds(this.pendingLinkedFinalizationRunIds, limit, afterRunId, updatedSince);
   }
 
-  public listPendingAutonomousChatPostCommitRunIds(limit = 500, afterRunId?: string): string[] {
-    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
-    const rows = this.listPendingAutonomousChatPostCommitRunIdsStmt.all({
-      afterRunId: afterRunId ?? null,
-      limit: safeLimit,
-    }) as Array<{ run_id: string }>;
-    return rows.map((row) => row.run_id);
+  public listPendingAutonomousChatPostCommitRunIds(limit = 500, afterRunId?: string, updatedSince?: string): string[] {
+    return listPendingRunIds(this.pendingAutonomousChatPostCommitRunIds, limit, afterRunId, updatedSince);
   }
 
-  public listPendingGeneralChatPostCommitRunIds(limit = 500, afterRunId?: string): string[] {
-    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
-    const rows = this.listPendingGeneralChatPostCommitRunIdsStmt.all({
-      afterRunId: afterRunId ?? null,
-      limit: safeLimit,
-    }) as Array<{ run_id: string }>;
-    return rows.map((row) => row.run_id);
+  public listPendingGeneralChatPostCommitRunIds(limit = 500, afterRunId?: string, updatedSince?: string): string[] {
+    return listPendingRunIds(this.pendingGeneralChatPostCommitRunIds, limit, afterRunId, updatedSince);
   }
 
   public listExpiredRunningRunIds(_nowIso: string, limit = 500): string[] {

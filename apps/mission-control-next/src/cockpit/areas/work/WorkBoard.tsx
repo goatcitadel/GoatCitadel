@@ -54,7 +54,8 @@ export function WorkBoard() {
   const workspaceId = activeWorkspaceId ?? "default";
   const runs = useWorkspaceDurableRuns(workspaceId);
   const tasks = useInfiniteQuery(workspaceTasksOptions(workspaceId));
-  const writable = tasks.isSuccess && tasks.isFetchedAfterMount && !tasks.isFetching && !tasks.isPlaceholderData;
+  // Only an unconfirmed list locks New task: live updates refetch it often while agents work.
+  const writable = tasks.isSuccess && tasks.isFetchedAfterMount && !tasks.isPlaceholderData;
   useEffect(() => {
     if (!returnFocus || creating || !writable) return;
     newTaskButton.current?.focus();

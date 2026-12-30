@@ -131,6 +131,7 @@ import {
   assertToolWritePath,
   toolReadableWriteRoots,
 } from "./sandbox/tool-write-gate.js";
+import { describeExistingArtifactFile, isArtifactToolName } from "./tool-executor/artifact-executor.js";
 import { extractWritePathCandidates } from "./write-path-candidates.js";
 import {
   evaluateOutsideRootWrites,
@@ -1071,6 +1072,8 @@ export class ToolPolicyEngine {
       return this.blockRestrictedExecution(request, "This action now requires a separate review.");
     }
     if (evaluation.requiresApproval && !batchApprovalId) {
+      const existingFile = await this.blockExistingArtifactFile(request, evaluation);
+      if (existingFile) return existingFile;
       const channelSend = await reviewDefaultChannelSend(request, this.storage.integrationConnections);
       const boundPreview = restriction?.kind === "review" ? restriction.preview : undefined;
       let invocationAuditPayload: Record<string, unknown> | undefined;
@@ -1710,6 +1713,27 @@ export class ToolPolicyEngine {
     }
 
     return result;
+  }
+
+  /**
+   * A create tool never replaces a file, so approving one would only end the turn. Saying so first lets the model use
+   * another name. A target outside the trusted folders still asks: the answer would reveal what exists there.
+   */
+  private async blockExistingArtifactFile(
+    request: ToolInvokeRequest,
+    evaluation: Pick<AccessEvaluation, "outsideRootWrite">,
+  ): Promise<ToolInvokeResult | undefined> {
+    if (evaluation.outsideRootWrite || !isArtifactToolName(request.toolName)) return undefined;
+    const target = extractWritePathCandidates(request)[0]?.path;
+    // An unreadable path is left to the executor, which reports it.
+    const existing = target
+      ? await describeExistingArtifactFile(request.toolName, target).catch(() => undefined)
+      : undefined;
+    if (!existing) return undefined;
+    const auditEventId = randomUUID();
+    const policyReason = `execution error: ${existing}`;
+    await this.recordBlocked(auditEventId, request, policyReason, { error: existing });
+    return { outcome: "blocked", policyReason, auditEventId };
   }
 
   public async blockRestrictedExecution(request: ToolInvokeRequest, reason: string): Promise<ToolInvokeResult> {

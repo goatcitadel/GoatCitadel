@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   NotFoundError,
   readDurableChatTurnExecutionPayloadAuthority,
@@ -5658,6 +5658,13 @@ describe("DurableRunService — task auto-block bridge", () => {
   });
 });
 
+interface DurableRunRepoFake {
+  listPendingLinkedFinalizationRunIds(limit?: number, afterRunId?: string, updatedSince?: string): string[];
+  listPendingAutonomousChatPostCommitRunIds(limit?: number, afterRunId?: string, updatedSince?: string): string[];
+  listPendingGeneralChatPostCommitRunIds(limit?: number, afterRunId?: string, updatedSince?: string): string[];
+  listRunIdsByStatus(status: string, limit?: number): string[];
+}
+
 describe("DurableRunService — running work side by side", () => {
   const settle = async () => {
     for (let i = 0; i < 40; i += 1) await new Promise((resolve) => setImmediate(resolve));
@@ -5789,6 +5796,46 @@ describe("DurableRunService — running work side by side", () => {
     worker.finish.get("turn")?.();
     await settle();
     expect(worker.started).toEqual(["turn", "next"]);
+    await worker.finishAll();
+  });
+
+  it("scans every finished run only now and then, and the recently updated ones on each pass between", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-12-29T12:00:00.000Z") });
+    onTestFinished(() => void vi.useRealTimers());
+    const worker = startWith([]);
+    const { ctx, deps } = worker.service as unknown as {
+      ctx: { storage: { durableRuns: DurableRunRepoFake }; isFeatureEnabled: (feature: string) => boolean };
+      deps: object;
+    };
+    ctx.isFeatureEnabled = (feature) => feature !== "autonomyV1Disabled";
+    // Without these the two Chat scans never start.
+    Object.assign(deps, { onAutonomousChatPostCommit: vi.fn(), onGeneralChatPostCommit: vi.fn() });
+    const repo = ctx.storage.durableRuns;
+    const lists = [
+      vi.spyOn(repo, "listPendingLinkedFinalizationRunIds"),
+      vi.spyOn(repo, "listPendingAutonomousChatPostCommitRunIds"),
+      vi.spyOn(repo, "listPendingGeneralChatPostCommitRunIds"),
+    ];
+    const waiting = vi.spyOn(repo, "listRunIdsByStatus");
+    const pass = async (at: string) => {
+      vi.setSystemTime(Date.parse(at));
+      for (const list of [...lists, waiting]) list.mockClear();
+      worker.service.requestRunProcessing();
+      await settle();
+      return {
+        since: lists.map((list) => (list.mock.calls.length > 0 ? list.mock.calls[0]?.[2] : "not scanned")),
+        waiting: waiting.mock.calls.filter(([status]) => status === "waiting").length,
+      };
+    };
+    await settle();
+
+    const between = await pass("2026-12-29T12:00:10.000Z");
+    expect(new Set(between.since)).toEqual(new Set(["2026-12-29T11:55:10.000Z"]));
+    const due = await pass("2026-12-29T12:00:31.000Z");
+    expect(new Set(due.since)).toEqual(new Set([undefined]));
+    expect(due.waiting).toBeGreaterThan(between.waiting);
+    const after = await pass("2026-12-29T12:00:32.000Z");
+    expect(new Set(after.since)).toEqual(new Set(["2026-12-29T11:55:32.000Z"]));
     await worker.finishAll();
   });
 
