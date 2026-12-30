@@ -78,6 +78,7 @@ import {
   buildCronChatAdmissionIdentity,
   buildScheduledOccurrenceReference,
   readCheckInWebAccess,
+  readScheduleWebAccess,
   readCurrentScheduledOccurrence,
 } from "./scheduled-chat-authority.js";
 export { buildCronChatAdmissionIdentity } from "./scheduled-chat-authority.js";
@@ -316,7 +317,7 @@ export async function runCronAgentTurn(
       profileWarning: "This schedule needs an authenticated action review before agent execution.",
     };
   }
-  let webAccess: Pick<ToolPolicyActorContext, "fullWebAccess"> = {};
+  let webAccess = readScheduleWebAccess(input.config);
   if (input.config.commitment) {
     if (!currentOccurrence)
       throw new ConflictError({ message: "Commitment requires current canonical cron authority." });

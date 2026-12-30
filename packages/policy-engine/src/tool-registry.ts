@@ -1766,7 +1766,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "git",
     riskLevel: "danger",
     requiresApproval: true,
-    description: "Create git commit from staged changes.",
+    description: "Create git commit from staged changes. The repository's commit hooks run; it stops after 15 minutes.",
     argSchema: {
       type: "object",
       properties: { message: { type: "string", description: "Commit message." }, cwd: GIT_FOLDER_ARG },
@@ -1836,7 +1836,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description:
-      "Run the project's `test` package script (`pnpm run test` or `npm run test`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `test` script.",
+      "Run the project's `test` package script (`pnpm run test` or `npm run test`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `test` script. Stops after 2 minutes; for a longer run use shell.exec with timeoutMs.",
     argSchema: RESTRICTED_PACKAGE_SCRIPT_ARG_SCHEMA,
     pack: "devops",
     recommendedContexts: ["cowork", "code", "project_bound"],
@@ -1849,7 +1849,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description:
-      "Run the project's `lint` package script (`pnpm run lint` or `npm run lint`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `lint` script.",
+      "Run the project's `lint` package script (`pnpm run lint` or `npm run lint`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `lint` script. Stops after 2 minutes; for a longer run use shell.exec with timeoutMs.",
     argSchema: RESTRICTED_PACKAGE_SCRIPT_ARG_SCHEMA,
     pack: "devops",
     recommendedContexts: ["cowork", "code", "project_bound"],
@@ -1862,7 +1862,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description:
-      "Run the project's `build` package script (`pnpm run build` or `npm run build`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `build` script.",
+      "Run the project's `build` package script (`pnpm run build` or `npm run build`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `build` script. Stops after 2 minutes; for a longer run use shell.exec with timeoutMs.",
     argSchema: RESTRICTED_PACKAGE_SCRIPT_ARG_SCHEMA,
     pack: "devops",
     recommendedContexts: ["cowork", "code", "project_bound"],

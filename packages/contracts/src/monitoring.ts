@@ -172,6 +172,8 @@ export interface CronAgentTurnConfig {
     createdByJobId?: string;
     /** Chain depth (0 = created interactively; 1 = created by a scheduled turn). */
     depth?: number;
+    /** Set when the chat that made the schedule had full web access off. Its runs keep that limit. */
+    fullWebAccess?: false;
   };
 }
 

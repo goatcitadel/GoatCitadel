@@ -155,7 +155,7 @@ async function fileFind(
     rootPath: required(args.path, "path"),
     pattern: required(args.pattern, "pattern"),
     caseSensitive: asBoolean(args.caseSensitive, false),
-    limit: clampInt(args.limit, 25, 1, 200),
+    limit: clampInt(args.limit, 25, 1, SEARCH_MAX_MATCHES),
     config,
     storage,
     deps,
@@ -174,7 +174,7 @@ async function codeSearch(
     rootPath: required(args.path, "path"),
     pattern: required(args.query, "query"),
     caseSensitive: asBoolean(args.caseSensitive, false),
-    limit: clampInt(args.limit, 25, 1, 200),
+    limit: clampInt(args.limit, 25, 1, SEARCH_MAX_MATCHES),
     config,
     storage,
     deps,
@@ -194,7 +194,7 @@ async function codeSearchFiles(
   const fullRoot = path.resolve(rootPath);
   const query = required(args.query, "query");
   const caseSensitive = asBoolean(args.caseSensitive, false);
-  const limit = clampInt(args.limit, 25, 1, 200);
+  const limit = clampInt(args.limit, 25, 1, SEARCH_MAX_MATCHES);
   const normalizedQuery = caseSensitive ? query : query.toLowerCase();
   const matches: Array<{ path: string; name: string; type: "file" | "dir" }> = [];
   const pending = [fullRoot];
@@ -243,7 +243,18 @@ async function codeSearchFiles(
     query,
     count: matches.length,
     matches,
+    ...searchLimitNote(matches.length, limit),
     ...(skippedDirs > 0 ? { skippedDirs } : {}),
+  };
+}
+
+/** A full page of matches looks complete, so say that the search stopped there. */
+function searchLimitNote(count: number, limit: number) {
+  if (count < limit) return {};
+  const advice = limit < SEARCH_MAX_MATCHES ? `Raise limit (up to ${SEARCH_MAX_MATCHES}) or narrow` : "Narrow";
+  return {
+    limitReached: true,
+    limitNote: `The search stopped at ${limit} matches, so there may be more. ${advice} the search.`,
   };
 }
 
@@ -432,6 +443,7 @@ async function searchFileContents(input: {
   let skippedDirs = 0;
   let skippedLinks = 0;
   let skippedOversizeFiles = 0;
+  let skippedBinaryFiles = 0;
 
   while (pending.length > 0 && matches.length < input.limit) {
     const current = pending.pop() as string;
@@ -474,8 +486,12 @@ async function searchFileContents(input: {
       skippedOversizeFiles += 1;
       continue;
     }
-    const content = await fs.readFile(current, "utf8");
-    const lines = content.split(/\r?\n/);
+    const bytes = await fs.readFile(current);
+    if (looksBinary(bytes)) {
+      skippedBinaryFiles += 1;
+      continue;
+    }
+    const lines = bytes.toString("utf8").split(/\r?\n/);
     for (let index = 0; index < lines.length; index += 1) {
       const lineText = lines[index] ?? "";
       const haystack = input.caseSensitive ? lineText : lineText.toLowerCase();
@@ -498,6 +514,7 @@ async function searchFileContents(input: {
     pattern: input.pattern,
     count: matches.length,
     matches,
+    ...searchLimitNote(matches.length, input.limit),
     ...(skippedDirs > 0 ? { skippedDirs } : {}),
     ...(skippedLinks > 0 ? { skippedLinks } : {}),
     ...(skippedOversizeFiles > 0
@@ -505,6 +522,9 @@ async function searchFileContents(input: {
           skippedOversizeFiles,
           skippedOversizeNote: `files larger than ${SEARCH_MAX_CONTENT_FILE_BYTES} bytes were not content-searched; use file.read_range for those`,
         }
+      : {}),
+    ...(skippedBinaryFiles > 0
+      ? { skippedBinaryFiles, skippedBinaryNote: "Binary files, such as PDF and Office files, were not searched." }
       : {}),
   };
 }
@@ -658,6 +678,7 @@ const SEARCH_ROOT_SKIPPED_RELATIVE_DIRS = new Set([
 // binaries or logs into memory for substring matching is wasted I/O. Skips are
 // counted in the result so the model knows the search was not exhaustive.
 const SEARCH_MAX_CONTENT_FILE_BYTES = 1_500_000;
+const SEARCH_MAX_MATCHES = 200;
 
 function shouldSkipSearchEntry(name: string): boolean {
   return SEARCH_SKIPPED_DIR_NAMES.has(name);

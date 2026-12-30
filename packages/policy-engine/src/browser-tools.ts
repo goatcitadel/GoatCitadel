@@ -875,13 +875,14 @@ async function executeBrowserExtractNative(
         visualTextSnippet = visualWeather.visualTextSnippet;
       }
       const weather = domWeather ?? visualWeather?.weather;
-      const extracted = await extractText(page, selector, maxChars);
+      const extracted = await extractSelectorText(page, selector, maxChars);
       return {
         action: "extract",
         title,
         selector,
         status: responseStatus,
-        text: extracted,
+        text: extracted.text,
+        ...extracted.missed,
         weather,
         extractionMode: domWeather ? "dom" : visualWeather ? "visual" : "text",
         visualTextSnippet,
@@ -1009,7 +1010,7 @@ async function executeBrowserInteract(
       }
 
       const title = await page.title();
-      const text = await extractText(page, finalSelector, maxChars);
+      const extracted = await extractSelectorText(page, finalSelector, maxChars);
       let savedPath: string | undefined;
       if (outputPath) {
         const resolvedPath = path.resolve(outputPath);
@@ -1027,7 +1028,8 @@ async function executeBrowserInteract(
         status: responseStatus,
         finalUrl,
         finalSelector,
-        textSnippet: text,
+        textSnippet: extracted.text,
+        ...extracted.missed,
         screenshotPath: savedPath,
         stepsExecuted: steps.length,
       };
@@ -2124,15 +2126,34 @@ function throwIfBrowserExecutionAborted(signal?: AbortSignal): void {
 }
 
 async function extractText(page: PlaywrightPage, selector: string, maxChars: number): Promise<string> {
+  return (await extractSelectorText(page, selector, maxChars)).text;
+}
+
+/** Falls back to the whole page when the selector can't be read, and says so. */
+async function extractSelectorText(
+  page: PlaywrightPage,
+  selector: string,
+  maxChars: number,
+): Promise<{ text: string; missed?: { wholePageText: true; selectorNote: string } }> {
   await page.waitForTimeout(750);
   try {
     const text = await page.locator(selector).first().innerText({
       timeout: 5000,
     });
-    return text.replace(/\s+/g, " ").trim().slice(0, maxChars);
+    return { text: text.replace(/\s+/g, " ").trim().slice(0, maxChars) };
   } catch {
     const text = await page.locator("body").first().innerText({ timeout: 5000 });
-    return text.replace(/\s+/g, " ").trim().slice(0, maxChars);
+    return {
+      text: text.replace(/\s+/g, " ").trim().slice(0, maxChars),
+      ...(selector === "body"
+        ? {}
+        : {
+            missed: {
+              wholePageText: true,
+              selectorNote: "Nothing could be read with this selector, so the text is from the whole page.",
+            },
+          }),
+    };
   }
 }
 
