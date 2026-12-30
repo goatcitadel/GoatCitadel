@@ -1891,13 +1891,13 @@ export class GatewayService {
     );
     const modelContext = {
       storage: this.storage,
-      getModelContextWindow: (providerId: string, model: string) =>
-        this.llmService.getModelContextWindow(providerId, model),
+      getModelContextWindow: (id: string, model: string) => this.llmService.getModelContextWindow(id, model),
     };
     this.chatSessionStatusService = new ChatSessionStatusService(
       { ...modelContext, getRuntimeIdentity: () => this.reviewReadinessService.getRuntimeIdentity() },
       new ChatContextUsageService({
         ...modelContext,
+        getLocalChatCompaction: (providerId, model) => this.llmService.getLocalChatCompaction(providerId, model),
         loadSessionState: async (sessionId) => await this.loadChatTurnSessionState(sessionId),
       }),
     );

@@ -5,6 +5,9 @@ import type { ChatTurnSessionState } from "./chat-turn-prep-service.js";
 
 export const CHAT_COMPACTION_RECENT_TURN_LIMIT = 6;
 export const CHAT_COMPACTION_WINDOW_SIZE = 8;
+// Smaller local windows can fill in just a few long exchanges. Pairs also
+// divide every previously committed eight-turn boundary exactly.
+export const LOCAL_COMPACTION_GROUP = { windowSize: 2, recentTurns: 2 };
 // Keep the durable boundary within the storage contract. Once a session grows
 // beyond this prefix, the remaining turns stay verbatim instead of risking an
 // oversized state write or silently dropping context.
@@ -66,9 +69,13 @@ export function collectCompactableTurnIds(
   branchTurnIds: string[],
   grouped: Map<string, ChatMessageRecord[]>,
   protectedTurnIds: readonly string[],
+  { windowSize, recentTurns } = {
+    windowSize: CHAT_COMPACTION_WINDOW_SIZE,
+    recentTurns: CHAT_COMPACTION_RECENT_TURN_LIMIT,
+  },
 ): string[] {
-  const olderTurnIds = branchTurnIds.slice(0, -CHAT_COMPACTION_RECENT_TURN_LIMIT);
-  const safePrefixTurnIds = collectSafeCompleteSummaryTurnIds(olderTurnIds, grouped);
+  const olderTurnIds = branchTurnIds.slice(0, -recentTurns);
+  const safePrefixTurnIds = collectSafeCompleteSummaryTurnIds(olderTurnIds, grouped, windowSize);
   // A summary boundary is always an exact *contiguous prefix* of the branch.
   // Filtering an active parent out of a later window would make the resulting
   // list non-contiguous, then the render path could hide that protected turn
@@ -77,20 +84,19 @@ export function collectCompactableTurnIds(
   const compactablePrefixTurnIds =
     firstProtectedIndex >= 0 ? safePrefixTurnIds.slice(0, firstProtectedIndex) : safePrefixTurnIds;
   const compactableBoundaryLength =
-    Math.floor(
-      Math.min(compactablePrefixTurnIds.length, CHAT_COMPACTION_MAX_BOUNDARY_TURNS) / CHAT_COMPACTION_WINDOW_SIZE,
-    ) * CHAT_COMPACTION_WINDOW_SIZE;
+    Math.floor(Math.min(compactablePrefixTurnIds.length, CHAT_COMPACTION_MAX_BOUNDARY_TURNS) / windowSize) * windowSize;
   return compactablePrefixTurnIds.slice(0, compactableBoundaryLength);
 }
 
 function collectSafeCompleteSummaryTurnIds(
   olderTurnIds: string[],
   grouped: Map<string, ChatMessageRecord[]>,
+  windowSize: number,
 ): string[] {
   const safeTurnIds: string[] = [];
-  const completeTurnCount = Math.floor(olderTurnIds.length / CHAT_COMPACTION_WINDOW_SIZE) * CHAT_COMPACTION_WINDOW_SIZE;
-  for (let index = 0; index < completeTurnCount; index += CHAT_COMPACTION_WINDOW_SIZE) {
-    const windowTurnIds = olderTurnIds.slice(index, index + CHAT_COMPACTION_WINDOW_SIZE);
+  const completeTurnCount = Math.floor(olderTurnIds.length / windowSize) * windowSize;
+  for (let index = 0; index < completeTurnCount; index += windowSize) {
+    const windowTurnIds = olderTurnIds.slice(index, index + windowSize);
     const windowRecords = windowTurnIds.flatMap((turnId) => grouped.get(turnId) ?? []);
     const hasCompleteTurns = windowTurnIds.every((turnId) => {
       const records = grouped.get(turnId) ?? [];
