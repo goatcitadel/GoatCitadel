@@ -241,6 +241,19 @@ describe("active-turn delegation confirmation", () => {
     expect(suggestActiveTurnDelegationRoles("Use QA, not Product or Ops, to review it.")).toEqual(["qa"]);
     expect(suggestActiveTurnDelegationRoles("Use the product for a demo.")).toEqual([]);
   });
+  it.each([
+    ["Delegate this task to QA and Coder.", ["qa", "coder"]],
+    ["Delegate the coder's patch review to QA.", ["qa"]],
+    ["Delegate this task to the researcher to compare sources with the architect.", ["researcher"]],
+    ["Delegate checking the move to production to QA.", ["qa"]],
+    ["Delegate this task to QA, not Coder.", ["qa"]],
+    ["Use subagents for QA and coding.", ["qa"]],
+    ["Use agents for Product and Ops.", ["product", "ops"]],
+    ["Use subagents to compare these laptops.", ["researcher"]],
+  ])("finds the workers named after the task in: %s", (message, roles) => {
+    expect(suggestActiveTurnDelegationRoles(message)).toEqual(roles);
+  });
+
   it("does not plan a simple answer, an off turn, or explicit no-agents work", async () => {
     expect(suggestActiveTurnDelegationRoles("What is 17 + 25?")).toEqual([]);
     expect(suggestActiveTurnDelegationRoles("Use a researcher. Do not use subagents.")).toEqual([]);

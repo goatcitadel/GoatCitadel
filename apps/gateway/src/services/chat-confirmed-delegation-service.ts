@@ -176,6 +176,47 @@ const NAMED_DELEGATION_ROLES = [
   [/\b(?:reviewer|review agent)\b/u, "reviewer"],
 ] as const;
 
+const GENERIC_WORKERS = /\b(?:subagents?|agents?|specialists?)\b/u;
+
+/** The words right after the verb, then any later clause that can name the workers instead. */
+function readAssignmentClauses(verb: string, rest: string): string[] {
+  const included = rest.split(
+    /[.;!?\n]|\b(?:except|excluding|without|instead of|rather than|(?:but )?not|no)\s+/u,
+    1,
+  )[0]!;
+  const upToTask = (clause: string) => clause.split(/\b(?:to|for|on|with|about)\s+/u, 1)[0]!.trim();
+  const named = upToTask(included);
+  if (verb === "delegate")
+    return [
+      named,
+      ...included
+        .split(/\bto\s+/u)
+        .slice(1)
+        .map(upToTask),
+    ];
+  if (GENERIC_WORKERS.test(named) && findNamedRoles(verb, named).length === 0) {
+    const purpose = included.slice(included.indexOf(named) + named.length).match(/^\s*for\s+(.*)$/su)?.[1];
+    if (purpose) return [named, upToTask(purpose)];
+  }
+  return [named];
+}
+
+function findNamedRoles(verb: string, clause: string): string[] {
+  const matches: Array<{ index: number; role: string }> = NAMED_DELEGATION_ROLES.map(([pattern, role]) => ({
+    index: clause.search(pattern),
+    role,
+  })).filter(({ index }) => index >= 0);
+  // Bare "Product" and "Ops" are role names only in an assignment or a list.
+  // "Use this product" and "use the product catalog" should remain ordinary work.
+  for (const label of clause.matchAll(/\b(product|ops)\b(?=\s*(?:$|[,&+]|\b(?:and|then|plus)\b))/gu)) {
+    const before = clause.slice(0, label.index).trimEnd();
+    if (!before || /(?:[,&+]|\b(?:and|then|plus))$/u.test(before) || (before === "the" && verb !== "use")) {
+      matches.push({ index: label.index!, role: label[1] === "product" ? "product" : "ops" });
+    }
+  }
+  return matches.sort((left, right) => left.index - right.index).map(({ role }) => role);
+}
+
 /** A routing hint for this active turn, never permission to start a child. */
 export function suggestActiveTurnDelegationRoles(content: string): string[] {
   const text = content.toLowerCase();
@@ -192,27 +233,12 @@ export function suggestActiveTurnDelegationRoles(content: string): string[] {
   let explicit = false;
   for (const match of text.matchAll(/\b(use|start|run|spawn|ask|delegate(?: to)?)\s+/gu)) {
     const start = match.index! + match[0].length;
-    const assignment = text
-      .slice(start, start + 260)
-      .split(
-        /[.;!?\n]|\b(?:to|for|on|with|about|except|excluding|without|instead of|rather than|(?:but )?not|no)\s+/u,
-        1,
-      )[0]!
-      .trim();
-    const matches = NAMED_DELEGATION_ROLES.map(([pattern, role]) => ({
-      index: assignment.search(pattern),
-      role,
-    })).filter(({ index }) => index >= 0);
-    // Bare "Product" and "Ops" are role names only in an assignment or a list.
-    // "Use this product" and "use the product catalog" should remain ordinary work.
-    for (const label of assignment.matchAll(/\b(product|ops)\b(?=\s*(?:$|[,&+]|\b(?:and|then|plus)\b))/gu)) {
-      const before = assignment.slice(0, label.index).trimEnd();
-      if (!before || /(?:[,&+]|\b(?:and|then|plus))$/u.test(before) || (before === "the" && match[1] !== "use")) {
-        matches.push({ index: label.index!, role: label[1] === "product" ? "product" : "ops" });
-      }
-    }
-    for (const hit of matches.sort((left, right) => left.index - right.index)) selected.add(hit.role);
-    if (/\b(?:subagents?|agents?|specialists?)\b/u.test(assignment)) explicit = true;
+    const [named, ...targets] = readAssignmentClauses(match[1]!, text.slice(start, start + 260));
+    // "Delegate this task to QA" and "use subagents for QA" name the workers after the task.
+    const hits =
+      [...targets, named!].map((clause) => findNamedRoles(match[1]!, clause)).find((roles) => roles.length > 0) ?? [];
+    for (const role of hits) selected.add(role);
+    if (GENERIC_WORKERS.test(named!)) explicit = true;
   }
   // Keep every explicitly named role in order. Only inferred work streams use the three-role suggestion limit.
   if (selected.size > 0) return [...selected];
