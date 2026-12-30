@@ -280,22 +280,13 @@ export function useCockpitRealtime(input: {
         return desktopEnabled && replyFinishedEnabled && !pageFocused();
       };
       if (event.eventType !== "chat_thread_updated" || !mayNotify()) return;
-      const { id: scopeWorkspaceId, generation: workspaceGeneration } = workspaceRef.current;
+      const { id, generation } = workspaceRef.current;
       const isCurrentWorkspace = () =>
-        isCurrent() &&
-        workspaceRef.current.id === scopeWorkspaceId &&
-        workspaceRef.current.generation === workspaceGeneration;
+        isCurrent() && workspaceRef.current.id === id && workspaceRef.current.generation === generation;
       void import("./reply-finished-notification")
-        .then(async ({ createReplyFinishedNotifier, settledTurn }) => {
-          const turn = settledTurn(event);
-          if (!turn || !isCurrentWorkspace()) return;
-          replyNotifier ??= createReplyFinishedNotifier({ navigate: (path) => navigateRef.current(path) });
-          await replyNotifier.deliver(
-            turn,
-            scopeWorkspaceId,
-            () => isCurrentWorkspace() && mayNotify(),
-            isCurrentWorkspace,
-          );
+        .then((code) => {
+          replyNotifier ??= code.createReplyFinishedNotifier({ navigate: (path) => navigateRef.current(path) });
+          return replyNotifier.deliver(event, id, mayNotify, isCurrentWorkspace);
         })
         .catch(() => {
           /* Optional: the conversation list still marks the reply as new. */

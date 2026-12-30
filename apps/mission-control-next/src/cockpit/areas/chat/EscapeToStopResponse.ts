@@ -7,19 +7,20 @@ const KEEPS_ESCAPE = `${ESCAPE_OWNERS}, ${INSPECTOR_SURFACE}, [data-chat-waiting
 
 /**
  * Escape stops the running reply. The message box hands the key on once it has nothing of its own to close, and an open
- * tooltip takes one press to close first.
+ * tooltip takes one press to close first. Loaded only while a reply runs, to keep it out of the first page load.
  */
-export function useEscapeToStopResponse({
+export default function EscapeToStopResponse({
   hasActiveStream,
   isStopPending,
   onStopActiveTurn,
   composerRef,
-}: Pick<ComposerProps, "hasActiveStream" | "isStopPending" | "onStopActiveTurn" | "composerRef">): void {
+}: Pick<ComposerProps, "hasActiveStream" | "isStopPending" | "onStopActiveTurn" | "composerRef">): null {
   useEscapeToStopStream({
-    enabled: Boolean(hasActiveStream) && !isStopPending,
+    enabled: hasActiveStream && !isStopPending,
     onStop: onStopActiveTurn,
     ownsEscape: (target) =>
       document.querySelector('[role="tooltip"]') !== null ||
       (target !== composerRef.current && target.closest(KEEPS_ESCAPE) !== null),
   });
+  return null;
 }

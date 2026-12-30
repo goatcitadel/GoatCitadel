@@ -13,7 +13,7 @@ const TURN_SETTLED_TYPES = new Set([
 const MAX_REMEMBERED_TURNS = 200;
 
 /** The turn a chat update settled, or null for any other event. It may still be waiting or have failed. */
-export function settledTurn(event: RealtimeEvent): { sessionId: string; turnId: string } | null {
+function settledTurn(event: RealtimeEvent): { sessionId: string; turnId: string } | null {
   if (event.eventType !== "chat_thread_updated") return null;
   const { type, sessionId, turnId } = event.payload;
   if (typeof type !== "string" || !TURN_SETTLED_TYPES.has(type)) return null;
@@ -29,11 +29,14 @@ export function createReplyFinishedNotifier({ navigate }: { navigate: (path: str
   const notified = new Set<string>();
   return {
     async deliver(
-      { sessionId, turnId }: { sessionId: string; turnId: string },
+      event: RealtimeEvent,
       workspaceId: string,
       mayNotify: () => boolean,
       isCurrentWorkspace: () => boolean,
     ): Promise<void> {
+      const turn = settledTurn(event);
+      if (!turn || !isCurrentWorkspace()) return;
+      const { sessionId, turnId } = turn;
       if (notified.has(turnId)) return;
       let session;
       try {
@@ -52,7 +55,7 @@ export function createReplyFinishedNotifier({ navigate }: { navigate: (path: str
       const latest = session?.activity?.latestTurn;
       if (!session || latest?.turnId !== turnId) return;
       if (latest.status !== "completed" && latest.status !== "partial") return;
-      if (notified.has(turnId) || !mayNotify()) return;
+      if (notified.has(turnId) || !isCurrentWorkspace() || !mayNotify()) return;
       if (notified.size >= MAX_REMEMBERED_TURNS) notified.clear();
       notified.add(turnId);
       showBrowserNotification(session.title || "Untitled conversation", "info", {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { ChatSessionRecord } from "@goatcitadel/contracts";
 
 /**
@@ -21,14 +21,9 @@ let cachedRaw: string | null = null;
 let cached: SeenReplies | null = null;
 
 function parse(raw: string | null): SeenReplies | null {
-  if (!raw) return null;
   try {
-    const value = JSON.parse(raw) as Partial<SeenReplies> | null;
-    if (!value || !Number.isFinite(value.since) || typeof value.seen !== "object" || !value.seen) return null;
-    return {
-      since: value.since as number,
-      seen: Object.fromEntries(Object.entries(value.seen).filter(([, at]) => Number.isFinite(at))),
-    };
+    const value = JSON.parse(raw ?? "") as SeenReplies | null;
+    return value && Number.isFinite(value.since) && value.seen && typeof value.seen === "object" ? value : null;
   } catch {
     return null;
   }
@@ -83,6 +78,12 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+const isPageVisible = () => document.visibilityState === "visible";
+function subscribeVisibility(listener: () => void): () => void {
+  document.addEventListener("visibilitychange", listener);
+  return () => document.removeEventListener("visibilitychange", listener);
+}
+
 /** When the latest reply finished, also one that ended incomplete; null while work is under way or after a failure. */
 function finishedReplyAt({ activity }: ActivitySession): number | null {
   const latest = activity?.latestTurn;
@@ -120,34 +121,22 @@ export function useTrackSeenReplies(
 ): void {
   // The Gateway's clock, so replies already in the list are not all new the first time.
   const observedAt = Math.max(...sessions.map((session) => Date.parse(session.activity?.observedAt ?? "") || 0), 0);
+  // How far that clock is ahead of this device's. A late or cached list makes it look smaller, so the largest counts.
+  const ahead = useRef<number | null>(null);
   useEffect(() => {
-    if (observedAt > 0 && read() === null) write({ since: observedAt, seen: {} });
+    if (observedAt <= 0) return;
+    ahead.current = Math.max(ahead.current ?? -Infinity, observedAt - Date.now());
+    if (read() === null) write({ since: observedAt, seen: {} });
   }, [observedAt]);
 
   const shown = sessions.find((session) => session.sessionId === shownSessionId);
   const finishedAt = shown ? finishedReplyAt(shown) : null;
+  const visible = useSyncExternalStore(subscribeVisibility, isPageVisible, () => false);
+  const watched = visible ? shownSessionId : null;
   useEffect(() => {
-    if (!shownSessionId || finishedAt === null) return;
-    const markWhileVisible = () => {
-      if (document.visibilityState === "visible") markConversationSeen(shownSessionId, finishedAt);
-    };
-    markWhileVisible();
-    document.addEventListener("visibilitychange", markWhileVisible);
-    return () => document.removeEventListener("visibilitychange", markWhileVisible);
-  }, [shownSessionId, finishedAt]);
-
+    if (watched && finishedAt !== null) markConversationSeen(watched, finishedAt);
+  }, [watched, finishedAt]);
   useEffect(() => {
-    if (!shownSessionId) return;
-    let visible = document.visibilityState === "visible";
-    const onVisibility = () => {
-      const next = document.visibilityState === "visible";
-      if (visible && !next) markConversationSeen(shownSessionId, Date.now());
-      visible = next;
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      if (visible) markConversationSeen(shownSessionId, Date.now());
-    };
-  }, [shownSessionId]);
+    if (watched) return () => markConversationSeen(watched, Date.now() + (ahead.current ?? 0));
+  }, [watched]);
 }

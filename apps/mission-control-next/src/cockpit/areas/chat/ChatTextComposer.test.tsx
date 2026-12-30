@@ -1768,6 +1768,14 @@ it.each([
 );
 
 describe("Escape while a reply runs", () => {
+  // The key listener loads once a reply runs.
+  const show = (props: ComposerProps) =>
+    act(async () => {
+      root.render(<ChatTextComposer props={props} />);
+      await import("./EscapeToStopResponse");
+      await vi.dynamicImportSettled();
+    });
+
   async function pressEscape(target: EventTarget, init: KeyboardEventInit = {}) {
     await act(async () => {
       target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init }));
@@ -1778,7 +1786,7 @@ describe("Escape while a reply runs", () => {
 
   it("stops the reply from the message box or the page, and keeps the draft", async () => {
     const props = composerProps({ draft: "Next question", hasActiveStream: true });
-    await act(async () => root.render(<ChatTextComposer props={props} />));
+    await show(props);
     await pressEscape(props.composerRef.current!);
     await pressEscape(document.body);
     expect(props.onStopActiveTurn).toHaveBeenCalledTimes(2);
@@ -1789,11 +1797,9 @@ describe("Escape while a reply runs", () => {
 
   it("does nothing without a running reply or while it is already stopping", async () => {
     const props = composerProps({ hasActiveStream: false });
-    await act(async () => root.render(<ChatTextComposer props={props} />));
+    await show(props);
     await pressEscape(document.body);
-    await act(async () =>
-      root.render(<ChatTextComposer props={{ ...props, hasActiveStream: true, isStopPending: true }} />),
-    );
+    await show({ ...props, hasActiveStream: true, isStopPending: true });
     await pressEscape(document.body);
     expect(props.onStopActiveTurn).not.toHaveBeenCalled();
   });
@@ -1807,7 +1813,7 @@ describe("Escape while a reply runs", () => {
     ["an open tooltip", '<button type="button">Pin</button><span role="tooltip">Pin</span>', "button"],
   ])("leaves Escape to %s", async (_label, html, selector) => {
     const props = composerProps({ hasActiveStream: true });
-    await act(async () => root.render(<ChatTextComposer props={props} />));
+    await show(props);
     const other = document.createElement("div");
     other.innerHTML = html;
     document.body.append(other);
@@ -1821,7 +1827,7 @@ describe("Escape while a reply runs", () => {
 
   it("ignores a held key, so closing something with Escape cannot also stop the reply", async () => {
     const props = composerProps({ hasActiveStream: true });
-    await act(async () => root.render(<ChatTextComposer props={props} />));
+    await show(props);
     await pressEscape(document.body, { repeat: true });
     expect(props.onStopActiveTurn).not.toHaveBeenCalled();
   });

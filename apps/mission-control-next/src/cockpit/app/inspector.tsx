@@ -4,6 +4,8 @@ import {
 } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import { Maximize2, Pin, PinOff, X } from "lucide-react";
 import {
+  lazy,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
@@ -20,7 +22,6 @@ import {
   subscribeGatewayAccessChange,
 } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
-import { InspectorResizeHandle } from "./InspectorResizeHandle";
 import { IconButton } from "../ui/IconButton";
 import { readInspectorWidth, writeInspectorWidth } from "./inspector-width-preference";
 import { NoFocusTooltips } from "../ui/tooltip-focus";
@@ -38,6 +39,13 @@ import {
 } from "./inspector-context";
 import { ESCAPE_OWNERS, INSPECTOR_SURFACE } from "./escape-owners";
 
+// The panel works at its present width without the handle, so a failed load is silent.
+const InspectorResizeHandle = lazy(() =>
+  import("./InspectorResizeHandle").then(
+    (module) => ({ default: module.InspectorResizeHandle }),
+    () => ({ default: () => <></> }),
+  ),
+);
 const controlsLoader = createDeferredDialogRuntime(() => import("./inspector-panel-controls"));
 
 /** An update of an open panel is never a new open, so it cannot ask for focus. */
@@ -275,7 +283,9 @@ export function InspectorPanel({ area = "default" }: { area?: string }) {
         floating ? "absolute inset-y-0 right-0 z-30 shadow-overlay" : "relative"
       }`}
     >
-      <InspectorResizeHandle width={width} onChange={setWidth} onCommit={(next) => writeInspectorWidth(area, next)} />
+      <Suspense fallback={null}>
+        <InspectorResizeHandle width={width} onChange={setWidth} onCommit={(next) => writeInspectorWidth(area, next)} />
+      </Suspense>
       <NoFocusTooltips>
         <header className="flex h-12 items-center justify-between gap-2 border-b border-line-subtle px-3">
           <h2 title={content.title} className="min-w-0 truncate text-base font-medium text-fg">

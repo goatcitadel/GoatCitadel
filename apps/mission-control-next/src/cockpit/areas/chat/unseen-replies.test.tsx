@@ -126,6 +126,22 @@ describe("New reply in the conversation list", () => {
     expect(row("a").textContent).toContain("New reply");
   });
 
+  it.each([
+    ["ahead of", 60],
+    ["behind", -60],
+  ])("still tells before from after when this device's clock is %s the Gateway's", async (_label, minutes) => {
+    const deviceTime = (time: string) => vi.setSystemTime(Date.parse(at(time)) + minutes * 60_000);
+    const both = (a: ChatSessionRecord, observed: string) => [a, chat("b", null, observed)];
+    deviceTime("08:00");
+    await render(both(chat("a", null, "08:00", "running", 1), "08:00"), "a");
+    deviceTime("08:10");
+    await render(both(chat("a", null, "08:00", "running", 1), "08:00"), "b");
+    await render(both(chat("a", "08:09", "08:11"), "08:11"), "b");
+    expect(row("a").textContent).not.toContain("New reply");
+    await render(both(chat("a", "08:12", "08:13"), "08:13"), "b");
+    expect(row("a").textContent).toContain("New reply");
+  });
+
   it("does not count a reply that finished in the open conversation while the page was hidden as seen", async () => {
     await render([chat("a", "07:30", "08:00"), chat("b", null, "08:00")], "a");
     vi.setSystemTime(new Date(at("08:01")));

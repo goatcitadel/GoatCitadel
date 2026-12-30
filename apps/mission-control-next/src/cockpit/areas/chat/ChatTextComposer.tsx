@@ -28,8 +28,8 @@ import { NativeChromeShareDraftGate, NativeStartupDraftGate } from "./NativeStar
 import { useProjectSwitchReview } from "../../../features/threaded-surface/useProjectSwitchReview";
 import { useChatSelectionReview } from "./use-chat-owner-navigation";
 import { DeferredSessionControlBanner } from "./DeferredChatLeaves";
+import { DeferredEscapeToStop } from "./DeferredEscapeToStop";
 import { DeferredCapturedWorkflowReview, DeferredComposerPalette } from "./DeferredComposerNotices";
-import { useEscapeToStopResponse } from "./use-escape-to-stop-response";
 import { useAutoGrowTextarea } from "../../../features/threaded-surface/useAutoGrowTextarea";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
 import { ChatLegacyInputNotice } from "./ChatLegacyInputNotice";
@@ -112,7 +112,6 @@ export function ChatTextComposer({
     setOptionsOpen(open);
   };
   const controlsProps = composerControlsProps(props);
-  useEscapeToStopResponse(props);
   const goalRunning = useChatGoalUi().runningSessionId === (props.selectedSessionId ?? null);
   const [composing, setComposing] = useState(false);
   const projectReview = useProjectSwitchReview(props, composing);
@@ -227,6 +226,7 @@ export function ChatTextComposer({
         allowed={!gatewayUnavailable && !channelConversation && !composing && !props.editingTurnId && !props.sending}
         composer={props}
       />
+      <DeferredEscapeToStop {...props} />
       {props.sessionControlBanner ? <DeferredSessionControlBanner {...props.sessionControlBanner} /> : null}
       <div className="mx-auto max-w-3xl">
         <NativeChromeShareDraftGate
