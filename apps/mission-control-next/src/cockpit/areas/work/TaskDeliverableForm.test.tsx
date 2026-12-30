@@ -276,7 +276,8 @@ describe("TaskDeliverableForm", () => {
       await vi.waitFor(() => expect(container.textContent).toContain(NOT_REFRESHED));
       expect(container.textContent).not.toContain("You can now mark the task Done.");
       expect(read).toHaveBeenCalledTimes(1);
-      expect(buttonNamed("Record deliverable")).toBeDefined();
+      // The message can show just before the button stops being busy.
+      await vi.waitFor(() => expect(buttonNamed("Record deliverable")).toBeDefined());
     } finally {
       onlineManager.setOnline(true);
     }

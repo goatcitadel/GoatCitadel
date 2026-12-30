@@ -94,15 +94,7 @@ describe("ChatTurnAgentRunner loop36 tool-loop approval and failure handling", (
     [
       "This file is 5000000 bytes, too large to read by lines. Inside Code Mode use docs.read_bytes to read it in parts.",
     ],
-    [
-      "Use another name, such as report-2.docx.",
-      "report.docx already exists; documents.create only makes new files. Nothing was written.",
-    ],
-    [
-      "Use another name.",
-      "Use another name, such as report\n2026.docx already exists; documents.create only makes new files. Nothing was written.",
-    ],
-  ])("keeps a tool's own advice as the guidance: %s", async (advice, before = "Too long: Ask for fewer lines.md.") => {
+  ])("keeps a tool's own advice as the guidance: %s", async (advice) => {
     const createChatCompletion = vi
       .fn<() => Promise<ChatCompletionResponse>>()
       .mockResolvedValueOnce(
@@ -111,7 +103,7 @@ describe("ChatTurnAgentRunner loop36 tool-loop approval and failure handling", (
       .mockResolvedValueOnce(finalCompletion("I couldn't read that file."));
     const invokeTool = vi.fn<(request: ToolInvokeRequest) => Promise<ToolInvokeResult>>().mockResolvedValueOnce({
       outcome: "blocked",
-      policyReason: `execution error: ${before} ${advice}`,
+      policyReason: `execution error: Ask for fewer lines.md: ${advice}`,
       auditEventId: "audit-loop36-own-advice",
     });
     const orchestrator = createOrchestrator(createChatCompletion, invokeTool, ["file.read_range"]);
@@ -121,6 +113,40 @@ describe("ChatTurnAgentRunner loop36 tool-loop approval and failure handling", (
     );
 
     expect(result.turnTrace.toolRuns[0]).toMatchObject({ toolName: "file.read_range", failureGuidance: advice });
+  });
+
+  const taken = "already exists; documents.create only makes new files. Nothing was written. Use another name";
+  it.each([
+    `report.md ${taken}, such as report-2.md.`,
+    `report\n${taken}, such as bogus.md ${taken}.`,
+    `report.Ask for fewer lines ${taken}, such as report-2.Ask for fewer lines.`,
+  ])("only says to use another name when one is taken, whatever the file is called: %s", async (error) => {
+    const createChatCompletion = vi
+      .fn<() => Promise<ChatCompletionResponse>>()
+      .mockResolvedValueOnce(
+        namedToolCallCompletion("documents.create", {
+          path: "artifacts/brief.pdf",
+          format: "pdf",
+          title: "Brief",
+          body: "A short brief for the sandbox.",
+        }),
+      )
+      .mockResolvedValueOnce(finalCompletion("I couldn't create that file."));
+    const invokeTool = vi.fn<(request: ToolInvokeRequest) => Promise<ToolInvokeResult>>().mockResolvedValueOnce({
+      outcome: "blocked",
+      policyReason: `execution error: ${error}`,
+      auditEventId: "audit-loop36-taken-name",
+    });
+    const orchestrator = createOrchestrator(createChatCompletion, invokeTool, ["documents.create"]);
+
+    const result = await orchestrator.run(
+      turnInput("sess-loop36-taken-name", 'Create a one-page PDF titled "Brief" with two short sections.'),
+    );
+
+    expect(result.turnTrace.toolRuns[0]).toMatchObject({
+      toolName: "documents.create",
+      failureGuidance: "Use another name.",
+    });
   });
 
   it("records citations from successful model-requested file reads before final synthesis", async () => {

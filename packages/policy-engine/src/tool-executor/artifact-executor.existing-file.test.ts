@@ -125,6 +125,14 @@ describe("creating a file that already exists", () => {
       expect(fs.readFileSync(path.join(root, "report.md"), "utf8")).toBe("theirs");
     });
 
+    it("reports a failed copy on a drive without hard links and leaves nothing behind", async () => {
+      const root = createRoot();
+      vi.spyOn(fsPromises, "link").mockRejectedValueOnce(Object.assign(new Error("not supported"), { code: "EPERM" }));
+      vi.spyOn(fsPromises, "copyFile").mockRejectedValueOnce(new Error("ENOSPC: no space left on device"));
+      await expect(create(root)).rejects.toThrow("ENOSPC");
+      expect(fs.readdirSync(root)).toEqual([]);
+    });
+
     it("still makes the file on a drive without hard links", async () => {
       const root = createRoot();
       vi.spyOn(fsPromises, "link").mockRejectedValueOnce(Object.assign(new Error("not supported"), { code: "EPERM" }));

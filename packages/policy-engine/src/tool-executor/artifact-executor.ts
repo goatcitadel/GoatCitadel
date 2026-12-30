@@ -139,7 +139,10 @@ async function writeNewFile(full: string, data: string | Uint8Array, toolName: s
   }
 }
 
-/** Neither way replaces an existing file. Some drives, such as exFAT ones, have no hard links. */
+/**
+ * Neither way replaces an existing file. Some drives, such as exFAT ones, have no hard links, so there the finished
+ * file is copied. Node.js removes what a failed copy leaves; removing it here could delete someone else's file.
+ */
 async function publishNewFile(temporary: string, full: string): Promise<void> {
   try {
     await fs.link(temporary, full);

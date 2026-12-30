@@ -11966,14 +11966,15 @@ function applyBlockerTemplateStrictness(input: {
   return input.baseGuidance ? `${input.baseGuidance} ${detail}` : detail;
 }
 
-/** Only the whole closing advice of these errors: the file name in front of it can say anything. */
+const NEW_FILE_TOOLS = new Set(["artifacts.create", "documents.create", "presentations.create"]);
+
+/** Only the whole closing advice of these errors, none of which holds a name: a file name can say anything. */
 const TOOL_OWN_ADVICE_PATTERN = new RegExp(
   `(?:${[
     String.raw`Use file\.read_range with startLine and endLine to read it in parts\.`,
     String.raw`Ask for fewer lines\.`,
     String.raw`This one line is over the limit\. Inside Code Mode use docs\.read_bytes\.`,
     String.raw`This file is \d+ bytes, too large to read by lines\. Inside Code Mode use docs\.read_bytes to read it in parts\.`,
-    String.raw`(?<= only makes new files\. Nothing was written\. )Use another name(?:, such as [^\n]+)?\.`,
   ].join("|")})$`,
 );
 
@@ -12032,9 +12033,16 @@ function buildToolFailureGuidanceBase(input: {
     return "Retry with an explicit query, URL, or file path instead of a vague follow-up.";
   }
   // These errors say what to do next. The turn's last message shows only the guidance, so it repeats that part.
-  const ownAdvice = TOOL_OWN_ADVICE_PATTERN.exec(input.error?.trimEnd() ?? "")?.[0];
-  if (ownAdvice) {
-    return ownAdvice;
+  // Each kind only counts for the tools that give it, because a file name in the error can look like the other kind.
+  if (NEW_FILE_TOOLS.has(input.toolName)) {
+    if (input.error?.includes(" only makes new files. Nothing was written. Use another name")) {
+      return "Use another name.";
+    }
+  } else {
+    const ownAdvice = TOOL_OWN_ADVICE_PATTERN.exec(input.error?.trimEnd() ?? "")?.[0];
+    if (ownAdvice) {
+      return ownAdvice;
+    }
   }
   // The note tools' own errors already say what to do next.
   if ((input.status === "failed" || input.status === "blocked") && !isObsidianTool(input.toolName)) {
