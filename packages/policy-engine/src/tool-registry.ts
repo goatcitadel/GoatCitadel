@@ -1262,7 +1262,8 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "fs",
     riskLevel: "caution",
     requiresApproval: false,
-    description: "Read a file inside allowed read roots.",
+    description:
+      "Read a whole file of up to 64 KB inside allowed read roots. Use file.read_range for part of a file or for a larger one, up to 4 MB.",
     argSchema: {
       type: "object",
       properties: {
@@ -1273,7 +1274,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     examples: [
       {
         title: "Read a project file",
-        args: { path: "./apps/gateway/src/services/gateway-service.ts" },
+        args: { path: "./package.json" },
       },
     ],
     pack: "core",
@@ -2528,7 +2529,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "knowledge",
     riskLevel: "caution",
     requiresApproval: false,
-    description: "Create a real document artifact in a jailed workspace path.",
+    description: "Create a real document artifact in a jailed workspace path. It never replaces an existing file.",
     argSchema: {
       type: "object",
       properties: {
@@ -2602,7 +2603,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description:
-      "Create a real slide deck in a jailed workspace path: a PowerPoint .pptx (default) or a deck-style PDF with one landscape page per slide.",
+      "Create a real slide deck in a jailed workspace path: a PowerPoint .pptx (default) or a deck-style PDF with one landscape page per slide. It never replaces an existing file.",
     argSchema: {
       type: "object",
       properties: {
