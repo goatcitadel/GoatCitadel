@@ -14,8 +14,10 @@ import { ModelUsageDispatchPersistenceError, ModelUsageDispatchUncertainError } 
 import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
-import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
+import { markChatVisibleAnswerCap, resolveAnthropicOutputTokenCap } from "./anthropic-reasoning-budget.js";
+import { estimateLocalChatInput } from "./chat-agent-prompt-budget-receipt.js";
 import {
+  estimateReplyRoom,
   isOpenEndedReply,
   isProgressOnlyFrame,
   markOpenEndedReply,
@@ -309,6 +311,38 @@ describe("local Chat context at dispatch", () => {
     expect(host.llmService.chatCompletionsStream).not.toHaveBeenCalled();
     expect(host.resolveFallbackTargets).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [22_000, false, false],
+    [22_000, true, true],
+    [20_000, false, true],
+  ] as const)(
+    "fits loopback Messages thinking in the final cap (%i words, preferred %s)",
+    async (words, preferred, fits) => {
+      const host = createCompletionHost({ completion: async () => reply });
+      const contextWindow = 32_768;
+      host.llmService.getLocalChatCompaction = () => ({ ...limits, contextWindow, outputTokenLimit: contextWindow });
+      host.llmService.resolveExecutionApiStyle = () => "anthropic-messages";
+      const model = "claude-sonnet-5-5";
+      const request: ChatCompletionRequest = {
+        model,
+        max_tokens: 9000,
+        messages: [{ role: "user", content: "word ".repeat(words) }],
+        ...(preferred ? preferredEffort("low") : {}),
+      };
+      if (!fits) {
+        await expect(createChatCompletion(host, request)).rejects.toThrow("context window");
+        expect(host.llmService.chatCompletions).not.toHaveBeenCalled();
+        expect(host.resolveFallbackTargets).not.toHaveBeenCalled();
+        return;
+      }
+      await createChatCompletion(host, request);
+      const sent = vi.mocked(host.llmService.chatCompletions).mock.calls[0]![0];
+      const room = estimateReplyRoom(contextWindow, estimateLocalChatInput(sent));
+      expect(resolveAnthropicOutputTokenCap(sent, model)).toBe(preferred ? room : 9000);
+      expect(request.max_tokens).toBe(9000);
+    },
+  );
 
   it("checks the input even when a loopback Messages adapter owns the thinking allowance", async () => {
     const host = createCompletionHost({ completion: async () => reply });
@@ -2822,8 +2856,10 @@ describe("admitted Chat provider fallback", () => {
   it.each([
     ["response", "preparation"],
     ["response", "dispatch"],
+    ["response", "local sizing"],
     ["stream", "preparation"],
     ["stream", "dispatch"],
+    ["stream", "local sizing"],
   ])("continues the %s fallback chain after a target-specific refusal at %s", async (mode, stage) => {
     const dispatched: string[] = [];
     const complete = (request: ChatCompletionRequest) => {
@@ -2838,6 +2874,10 @@ describe("admitted Chat provider fallback", () => {
             complete(request);
             yield { model: request.model, choices: [{ delta: { content: "recovered" } }] };
           });
+    if (stage === "local sizing") {
+      host.llmService.getLocalChatCompaction = (_providerId, model) =>
+        model === "undersized" ? { contextWindow: 32, outputTokenLimit: 16, percent: 80 } : undefined;
+    }
     const rejectUndersized = async (model: string | undefined) => {
       if (model === "undersized")
         throw new ChatProviderFallbackTargetSkip("The request exceeds this model's context budget.");

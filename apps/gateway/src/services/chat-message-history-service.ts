@@ -12,7 +12,11 @@ import {
 import { listCompactionRequests, requestCompactionOf } from "./chat-compaction-request.js";
 import { localCompactionThresholds, resolveCompactionThresholds } from "./chat-compaction-thresholds.js";
 import { normalizeMessagePart } from "./chat-message-part.js";
-import { resolveExactFirstProviderUsage, buildLegacyCompactionDimension } from "./chat-compaction-provider-evidence.js";
+import {
+  resolveExactFirstProviderUsage,
+  resolveInitialLocalInputEstimate,
+  buildLegacyCompactionDimension,
+} from "./chat-compaction-provider-evidence.js";
 import { createHash } from "node:crypto";
 import {
   canonicalJsonString,
@@ -599,10 +603,17 @@ async function compactBranchMappedMessages(
       ],
     });
   const localMultiplier = Math.max(1, input.tokenMultiplier ?? 1);
+  const estimatedInputTokens =
+    local && !activeState && observedInputTokens === undefined
+      ? resolveInitialLocalInputEstimate(previous, dimension)
+      : undefined;
+  const priorInputTokens =
+    observedInputTokens ??
+    (estimatedInputTokens === undefined ? undefined : Math.ceil(estimatedInputTokens * localMultiplier));
   // The previous first-call count includes schemas, memory and the rendered
   // summary. Add only the new messages, without counting the JSON envelope twice.
   const previousUserIndex =
-    previous && observedInputTokens !== undefined
+    previous && priorInputTokens !== undefined
       ? input.records.findIndex((message) => message.messageId === previous.userMessageId)
       : -1;
   const addedTokens =
@@ -617,7 +628,7 @@ async function compactBranchMappedMessages(
     Math.ceil(estimateLocalInput(messages) * localMultiplier);
   const tailTokens = local ? localHistoryTokens(tailAfter(existingBoundaryCount)) : 0;
   const pressureTokens = local
-    ? Math.max((observedInputTokens ?? 0) + Math.ceil(addedTokens * localMultiplier), tailTokens)
+    ? Math.max((priorInputTokens ?? 0) + Math.ceil(addedTokens * localMultiplier), tailTokens)
     : (observedInputTokens ?? totalTokens);
   const breakerAllowsAttempt = validatedForceAction
     ? breaker?.status === "tripped"

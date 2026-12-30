@@ -75,11 +75,11 @@ describe("local chat history pressure", () => {
     }
   });
 
-  it("keeps room for measured tools and memory when deciding where to stop", async () => {
+  it.each([true, false])("keeps room for tools and memory when deciding where to stop (reported %s)", async (exact) => {
     const fixture = createFixture();
     try {
       const ids = turnIds(10);
-      const state = createState(ids, usage("turn-10", 54_000, dimension), "Keep the record.");
+      const state = createState(ids, usage("turn-10", 54_000, { ...dimension, exact }), "Keep the record.");
       // About 41k of the last prompt was transcript. Four turns would get
       // history below the target but leave the full prompt above rearm.
       for (const id of ids.slice(0, -1)) {
@@ -90,6 +90,38 @@ describe("local chat history pressure", () => {
       expect(fixture.repo.listCompactionStates("session-1", dimension.dimensionHash)[0]?.boundaryTurnIds).toEqual(
         turnIds(6),
       );
+      const pending = fixture.repo.getCompactionBreaker("session-1", dimension.dimensionHash);
+      expect(pending?.status).toBe("awaiting_evidence");
+      const more = createState(
+        turnIds(11),
+        usage("turn-11", 20_000, { ...dimension, exact: false }),
+        "Keep the record.",
+      );
+      for (const [id, record] of state.messagesById) more.messagesById.set(id, record);
+      await build(fixture.repo, more, turnIds(11), dimension, local);
+      expect(fixture.repo.listCompactionStates("session-1", dimension.dimensionHash)[0]?.armed).toBe(false);
+      expect(fixture.repo.getCompactionBreaker("session-1", dimension.dimensionHash)).toEqual(pending);
+    } finally {
+      fixture.db.close();
+    }
+  });
+
+  it("ignores mismatched, failed or malformed estimates when checking initial local pressure", async () => {
+    const fixture = createFixture();
+    try {
+      const ids = turnIds(6);
+      for (const issue of ["route", "fingerprint", "failed", "missing", "malformed"]) {
+        const state = createState(ids, usage("turn-6", 54_000, { ...dimension, exact: false }), "Keep this.");
+        const trace = state.tracesById.get("turn-6")!;
+        const receipt = trace.completion!.firstProviderRequestUsage!;
+        if (issue === "route") receipt.model = "other";
+        if (issue === "fingerprint") receipt.compactionDimensionHash = "other";
+        if (issue === "failed") trace.status = "failed";
+        if (issue === "missing") receipt.unavailableReason = "request_failed_before_usage";
+        if (issue === "malformed") receipt.effectiveInputTokens = 54_000.5;
+        await build(fixture.repo, state, ids, dimension, local);
+        expect(fixture.repo.listCompactionStates("session-1", dimension.dimensionHash), issue).toEqual([]);
+      }
     } finally {
       fixture.db.close();
     }
