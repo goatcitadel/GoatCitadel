@@ -1444,12 +1444,13 @@ export class AssemblyService {
   }
 
   public async getRunDetail(runId: string): Promise<AssemblyRunDetailResponse> {
-    const saved = await this.options.storage.assembly.getRun(runId);
-    const run = (await this.failAbandonedRuns([saved])) ? await this.options.storage.assembly.getRun(runId) : saved;
-    const artifacts = await this.options.storage.assembly.listArtifacts(runId);
+    const { assembly } = this.options.storage;
+    const saved = await assembly.getRun(runId);
+    const run = (await this.failAbandonedRuns([saved])) ? await assembly.getRun(runId) : saved;
+    const artifacts = await assembly.listArtifacts(runId);
     let projectedRun = run;
     if (run.runKind === "chat_model_council") {
-      validateCouncilRounds(run, await this.options.storage.assembly.listRounds(runId));
+      validateCouncilRounds(run, await assembly.listRounds(runId));
       projectedRun = await projectCouncilRunWithReconstructedEvidence(this.options.storage, run, artifacts);
       if (run.status === "completed") {
         await buildCompletedModelCouncilResult(this.options.storage, run);
@@ -1457,7 +1458,7 @@ export class AssemblyService {
     }
     return {
       run: projectedRun,
-      rounds: await this.options.storage.assembly.listRounds(runId),
+      rounds: await assembly.listRounds(runId),
       artifacts:
         run.runKind === "chat_model_council"
           ? artifacts.map((artifact) => {
