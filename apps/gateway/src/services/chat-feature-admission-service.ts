@@ -1,3 +1,4 @@
+import type { ToolPolicyActorContext } from "@goatcitadel/contracts";
 import {
   canonicalJsonString,
   ConflictError,
@@ -19,7 +20,9 @@ import {
   SkillInstructionBudgetExceededError,
 } from "./governed-skill-instruction-service.js";
 import { keepSkillsWithinBudget } from "./skill-instruction-budget-fit.js";
-import { resolveChatAgent } from "./agent-runtime-resolver.js";
+import { turnAgentCeiling } from "./agent-access-runtime.js";
+import { currentChatAgentCeiling, readWorkerAccess, resolveChatAgent } from "./agent-runtime-resolver.js";
+import { NOT_IN_AGENT_LIST_REASON, type AgentSkillChoice } from "./chat-skill-selection-runtime.js";
 import { assertScheduledOccurrenceCurrent } from "./scheduled-chat-authority.js";
 import { assertHeartbeatOccurrenceCurrent } from "./heartbeat-chat-authority.js";
 import {
@@ -33,6 +36,7 @@ type FeatureBinding = { references: ChatTurnFeatureReferences; referenceSha256: 
 const ROUTE_INDEPENDENT_REFERENCE_KEYS: ReadonlySet<string> = new Set([
   "version",
   "agent",
+  "skippedSkills",
   "workPassport",
   "workspaceSnapshot",
 ]);
@@ -40,6 +44,7 @@ export interface ChatFeatureAdmissionHost {
   storage: Pick<
     AsyncStorage,
     | "agentProfiles"
+    | "chatSessionPrefs"
     | "sessionMutationAdmissions"
     | "durableRuns"
     | "cronRuns"
@@ -48,6 +53,7 @@ export interface ChatFeatureAdmissionHost {
     | "chatProjects"
     | "chatSessionProjects"
     | "chatDelegationRuns"
+    | "chatDelegationSteps"
     | "chatFanoutInvocations"
     | "heartbeatOccurrences"
   >;
@@ -56,7 +62,12 @@ export interface ChatFeatureAdmissionHost {
   assertTurnAdmissionWrite(admission: ActiveTurnAdmission): Promise<void>;
   isFeatureEnabled(flag: string): Promise<boolean>;
   getSkillSelectionMode(): Promise<"legacy" | "shadow" | "ranked">;
-  resolveSkills(content: string, workspaceId: string, sessionId: string): Promise<SkillActivationDecision>;
+  resolveSkills(
+    content: string,
+    workspaceId: string,
+    sessionId: string,
+    agent: AgentSkillChoice,
+  ): Promise<SkillActivationDecision>;
   listCallable(workspaceId: string): Promise<CapabilityCatalogEntry[]>;
   listLifecycle(): Promise<SkillLifecycleRecord[]>;
   listLoadedSkills(workspaceId: string): Promise<Array<{ skillId: string; dir: string }>>;
@@ -131,14 +142,71 @@ async function resolveSkillReceipts(
   });
 }
 
+/** The chat's agent, or for a worker the agent of its step, plus the limits the request arrived with. */
+async function readAgentSkillChoice(
+  host: ChatFeatureAdmissionHost,
+  admission: ActiveTurnAdmission,
+  references: ChatTurnFeatureReferences,
+): Promise<AgentSkillChoice> {
+  const request = admission.admittedRequest as typeof admission.admittedRequest & {
+    policyContext?: ToolPolicyActorContext;
+  };
+  const workerAgent = request.parentDelegationStepId
+    ? await host.storage.chatDelegationSteps.findAgent(request.parentDelegationStepId)
+    : undefined;
+  return {
+    ceiling: turnAgentCeiling(request.policyContext, { featureAdmission: { references } }),
+    alwaysSkills:
+      references.agent?.alwaysSkills ?? (await readWorkerAccess(host.storage.agentProfiles, workerAgent)).alwaysSkills,
+  };
+}
+
+function listSkippedSkills(
+  decision: SkillActivationDecision,
+  agent: AgentSkillChoice,
+  references: ChatTurnFeatureReferences,
+): NonNullable<ChatTurnFeatureReferences["skippedSkills"]> {
+  const loaded = new Set(references.selectedSkills?.activatedSkills.map((skill) => skill.skillId));
+  return [
+    ...decision.blocked
+      .filter((entry) => entry.reason === NOT_IN_AGENT_LIST_REASON)
+      .map(({ skill }) => ({ skill: skill.slice(0, 200), reason: "not_in_agent_list" as const })),
+    ...(agent.alwaysSkills ?? [])
+      .filter((skillId) => !loaded.has(skillId))
+      .map((skill) => ({ skill: skill.slice(0, 200), reason: "not_loaded" as const })),
+  ].slice(0, 64);
+}
+
+/** Tells the model what it went without, so it can say so instead of pretending. */
+export function renderSkippedSkills(references: ChatTurnFeatureReferences): string | undefined {
+  if (!references.skippedSkills?.length) return undefined;
+  const named = (reason: string) =>
+    references.skippedSkills!.filter((entry) => entry.reason === reason).map((entry) => JSON.stringify(entry.skill));
+  const notAllowed = named("not_in_agent_list");
+  const notLoaded = named("not_loaded");
+  return [
+    ...(notAllowed.length
+      ? [
+          `The user asked for these skills, but this agent's skill list leaves them out: ${notAllowed.join(", ")}. Say so briefly, then continue without them.`,
+        ]
+      : []),
+    ...(notLoaded.length
+      ? [
+          `This agent's settings load these skills for every message, but they are not loaded now: ${notLoaded.join(", ")}. They may be off, waiting for approval, or too long. Mention it only if it affects the answer.`,
+        ]
+      : []),
+  ].join("\n");
+}
+
 export async function resolveChatFeatureAdmission(
   host: ChatFeatureAdmissionHost,
   input: Parameters<NonNullable<ChatTurnPrepHost["resolveChatFeatureAdmission"]>>[0],
 ): Promise<FeatureBinding | undefined> {
+  const { storage } = host;
   await host.assertTurnAdmissionWrite(input.admission);
   // One reader for every restoration switch consulted during admission.
   const isEnabled = (flag: string) => host.isFeatureEnabled(flag);
-  const existing = await host.storage.sessionMutationAdmissions.findFeatureReferences(input.admission.identity);
+  const existing = await storage.sessionMutationAdmissions.findFeatureReferences(input.admission.identity);
   const scheduledOccurrence = existing?.references.scheduledOccurrence ?? input.scheduledOccurrence;
   if (scheduledOccurrence) {
     await assertScheduledOccurrenceCurrent(host, { reference: scheduledOccurrence, admission: input.admission });
@@ -172,19 +240,23 @@ export async function resolveChatFeatureAdmission(
   }
   if (existing) return existing;
   const references: ChatTurnFeatureReferences = { version: "chat.turn.feature-references.v1" };
-  if (input.agentId) references.agent = await resolveChatAgent(host.storage.agentProfiles, input.agentId);
+  if (input.agentId) references.agent = await resolveChatAgent(storage.agentProfiles, input.agentId);
   if (input.admission.admittedRequest.parentDelegationStepId && input.admission.admittedRequest.policyRunId) {
-    const delegation = await host.storage.chatDelegationRuns.get(input.admission.admittedRequest.policyRunId);
+    const delegation = await storage.chatDelegationRuns.get(input.admission.admittedRequest.policyRunId);
     if (delegation.workflowTemplate === CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE && delegation.executionPlanId) {
       references.childWork = buildFanoutChildAdmissionReference(
         input.admission,
-        await host.storage.chatFanoutInvocations.get(delegation.executionPlanId),
+        await storage.chatFanoutInvocations.get(delegation.executionPlanId),
         input.admission.admittedRequest.parentDelegationStepId,
       );
     }
   }
   if (input.scheduledOccurrence) references.scheduledOccurrence = input.scheduledOccurrence;
-  if (input.heartbeatOccurrence) references.heartbeatOccurrence = input.heartbeatOccurrence;
+  if (input.heartbeatOccurrence) {
+    references.heartbeatOccurrence = input.heartbeatOccurrence;
+    const agentCeiling = await currentChatAgentCeiling(storage, input.admission.identity.sessionId);
+    if (agentCeiling) references.agentCeiling = agentCeiling;
+  }
   const route = input.route;
   if (
     route?.effectiveProviderId &&
@@ -220,8 +292,8 @@ export async function resolveChatFeatureAdmission(
     !input.heartbeatOccurrence &&
     (await isEnabled("chatAutomaticFanoutV1Enabled"))
   ) {
-    const binding = await host.storage.chatSessionProjects.get(input.admission.identity.sessionId);
-    const project = binding?.projectId ? await host.storage.chatProjects.find(binding.projectId) : undefined;
+    const binding = await storage.chatSessionProjects.get(input.admission.identity.sessionId);
+    const project = binding?.projectId ? await storage.chatProjects.find(binding.projectId) : undefined;
     if (!project)
       throw new ConflictError({ message: "Automatic fanout requires an active project-bound Chat session." });
     references.childWork = buildFanoutAdmissionReference(input.admission, project);
@@ -229,7 +301,8 @@ export async function resolveChatFeatureAdmission(
   // Drafting has no tool execution. Skill mentions in the quoted workflow are evidence of past work.
   if (!input.content.startsWith(WORKFLOW_SKILL_CAPTURE_MARKER) && (await isEnabled("chatSkillInstructionsV1Enabled"))) {
     const workspaceId = input.admission.identity.workspaceId;
-    const decision = await host.resolveSkills(input.content, workspaceId, input.admission.identity.sessionId);
+    const agent = await readAgentSkillChoice(host, input.admission, references);
+    const decision = await host.resolveSkills(input.content, workspaceId, input.admission.identity.sessionId, agent);
     const { trustedSkills, activatedSkills } = await resolveSkillReceipts(host, workspaceId, input.content, decision);
     if (activatedSkills.length > 0) {
       const contextWindow =
@@ -268,6 +341,8 @@ export async function resolveChatFeatureAdmission(
         references.selectedSkills = selectedSkills;
       }
     }
+    const skipped = listSkippedSkills(decision, agent, references);
+    if (skipped.length) references.skippedSkills = skipped;
   }
   const snapshotRequest = input.admission.admittedRequest.workspaceSnapshot;
   if (snapshotRequest && (await isEnabled("chatWorkspaceSnapshotV1Enabled"))) {
@@ -314,6 +389,7 @@ export async function resolveChatFeatureAdmission(
   if (
     !references.providerRoute &&
     !references.selectedSkills &&
+    !references.skippedSkills &&
     !references.scheduledOccurrence &&
     !references.heartbeatOccurrence &&
     !references.childWork &&
@@ -354,7 +430,7 @@ export async function resolveChatFeatureAdmission(
       referenceSha256: createHash("sha256").update(canonicalJsonString(validated)).digest("hex"),
     };
   }
-  return await host.storage.sessionMutationAdmissions.bindFeatureReferences({
+  return await storage.sessionMutationAdmissions.bindFeatureReferences({
     ...input.admission.identity,
     ...(input.admission.requestClaim ? { requestRuntimeClaim: input.admission.requestClaim } : {}),
     ...(input.admission.durableClaim ? { durableClaim: input.admission.durableClaim } : {}),
@@ -413,4 +489,12 @@ export async function renderAdmittedSkillInstructions(
     maxTokens: selected.instructionBudgetTokens,
     contextDocs: host.contextDocs?.(workspaceId),
   });
+}
+
+/** The skills a turn loaded, and the ones it went without. */
+export async function renderTurnSkillInstructions(
+  ...args: Parameters<typeof renderAdmittedSkillInstructions>
+): Promise<string | undefined> {
+  const loaded = await renderAdmittedSkillInstructions(...args);
+  return [loaded, renderSkippedSkills(args[1])].filter(Boolean).join("\n\n") || undefined;
 }

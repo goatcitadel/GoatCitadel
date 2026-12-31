@@ -1,5 +1,5 @@
 import type {
-  ChatMemoryMode,
+  ChatTurnMemoryMode,
   ChatMode,
   ChatRetrievalMode,
   ChatSpeedMode,
@@ -176,7 +176,7 @@ export interface ChatTurnCapabilityRouteTarget {
 }
 
 export interface ChatTurnCapabilityMemoryScope {
-  mode: ChatMemoryMode;
+  mode: ChatTurnMemoryMode;
   retrievalMode: ChatRetrievalMode;
   workspaceId: string;
   sessionId: string;

@@ -324,6 +324,7 @@ function createHarness(baseUrl = "http://127.0.0.1:11434/v1") {
   const sessionMeta = new Map<string, { workspaceId?: string; includeInHistory?: boolean; origin?: string }>();
   const sessionBindings = new Map<string, { transport: string; writable: boolean }>();
   const subagentSessionIds = new Set<string>();
+  const usableMessageIds: { current?: string[] } = {};
   const publishRealtime = vi.fn();
   const chatCompletions = vi.fn(
     async (): Promise<ChatCompletionResponse> => ({
@@ -411,6 +412,7 @@ function createHarness(baseUrl = "http://127.0.0.1:11434/v1") {
         return transaction;
       },
       memoryMaintenance,
+      chatTurnTraces: { listMessageIdsForMemory: async () => usableMessageIds.current },
       chatSessionMeta: {
         get: (sessionId: string) => sessionMeta.get(sessionId),
       },
@@ -492,6 +494,7 @@ function createHarness(baseUrl = "http://127.0.0.1:11434/v1") {
     changedSessionCounts,
     eligibleSessions,
     subagentSessionIds,
+    usableMessageIds,
     rootDir,
     workspaceRoot: path.join(rootDir, "workspace"),
   };
@@ -857,9 +860,11 @@ describe("MemoryMaintenanceService durable execution", () => {
         },
       ]);
       harness.transcripts.set("sess-source", [
-        messageEvent("Please keep model, tool, and source truth visible."),
-        messageEvent("I will cite exact evidence refs.", "message.assistant"),
+        { ...messageEvent("Please keep model, tool, and source truth visible."), eventId: "user-1" },
+        { ...messageEvent("I will cite exact evidence refs.", "message.assistant"), eventId: "assistant-1" },
+        { ...messageEvent("KEPT-OUT-OF-MEMORY"), eventId: "steer:read-only-turn:1" },
       ]);
+      harness.usableMessageIds.current = ["user-1", "assistant-1"];
       harness.memoryMaintenance.activeMemoryItems.push(
         makeMemoryItem({
           itemId: "mem-1",
@@ -921,6 +926,8 @@ describe("MemoryMaintenanceService durable execution", () => {
       expect(prompt).toContain("## Retained Tool Artifact artifact-1");
       expect(prompt).toContain("Source Catalog");
 
+      expect(JSON.stringify(harness.chatCompletions.mock.calls)).toContain("source truth visible");
+      expect(JSON.stringify(harness.chatCompletions.mock.calls)).not.toContain("KEPT-OUT-OF-MEMORY");
       const provenance = await harness.service.getRunProvenance(queuedRun.runId);
       expect(provenance.sources.map((source) => source.sourceRef).sort()).toEqual([
         "artifact-1",

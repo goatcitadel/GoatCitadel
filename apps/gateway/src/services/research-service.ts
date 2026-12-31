@@ -1,3 +1,5 @@
+import type { AgentToolCeiling } from "@goatcitadel/contracts";
+import { withCeiling } from "./agent-access-runtime.js";
 import { randomUUID } from "node:crypto";
 import type {
   ChatCompletionRequest,
@@ -105,6 +107,8 @@ export class ResearchService {
     localOperatorOverrideId?: string;
     surface?: ToolPolicyActorContext["surface"];
     fullWebAccess?: boolean;
+    /** The limits of the agent this chat uses. */
+    agentCeiling?: AgentToolCeiling;
   }): Promise<ResearchSummaryRecord> {
     const storage = this.deps.storage;
     const runId = randomUUID();
@@ -122,8 +126,10 @@ export class ResearchService {
       permissionProfileId: input.permissionProfileId,
       localOperatorOverrideId: input.localOperatorOverrideId,
     });
-    const policyContext =
-      input.fullWebAccess === undefined ? resolvedContext : { ...resolvedContext, fullWebAccess: input.fullWebAccess };
+    const policyContext = withCeiling(
+      input.fullWebAccess === undefined ? resolvedContext : { ...resolvedContext, fullWebAccess: input.fullWebAccess },
+      input.agentCeiling,
+    );
     await storage.researchRuns.create({
       runId,
       sessionId: input.sessionId,

@@ -543,7 +543,7 @@ function createStorage(state: HarnessState) {
           ),
         ),
     },
-    chatSessionPrefs: { ensure: () => ({ mode: state.mode }) },
+    chatSessionPrefs: { get: async () => ({}), ensure: () => ({ mode: state.mode }) },
     chatSessionMeta: { ensure: () => ({ workspaceId: "default" }) },
     chatMessages: { list: () => state.messages },
     tasks: {

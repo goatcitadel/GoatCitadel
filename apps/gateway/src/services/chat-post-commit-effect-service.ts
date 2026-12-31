@@ -1,3 +1,4 @@
+import { turnMaySaveMemory } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
 import {
   ConflictError,
@@ -40,7 +41,8 @@ const BACKGROUND_REVIEW_TURNS_SINCE_SETTING_PREFIX = "background_review_turns_si
 const BACKGROUND_REVIEW_TURN_INTERVAL = 5;
 const BACKGROUND_REVIEW_WARM_START_VALUE = BACKGROUND_REVIEW_TURN_INTERVAL - 1;
 
-export type ChatPostCommitEffectStoragePort = Pick<Storage, "systemSettings"> & ChatPostCommitEffectReceiptStoragePort;
+export type ChatPostCommitEffectStoragePort = Pick<Storage, "systemSettings" | "chatTurnTraces"> &
+  ChatPostCommitEffectReceiptStoragePort;
 
 export interface ChatPostCommitPredispatchAuthorityInput {
   authority: ChatPostCommitEffectAuthorityContext;
@@ -114,6 +116,7 @@ type EligibilityAwareEffectInput = GeneralChatPostCommitDurableEffectExecutionIn
 const NOT_THE_OPERATORS_TURN: ReadonlySet<string> = new Set([
   "autonomous_turn",
   "autonomy_disabled",
+  "turn_memory_not_saved",
   "delegated_child",
   "eval_integrity",
   "frozen_eligibility_invalid",
@@ -429,7 +432,8 @@ export class ChatPostCommitEffectService {
     if ("autonomous" in input && input.autonomous) {
       return { eligible: false, result: { status: "skipped", reason: "autonomous_turn" } };
     }
-    if (!frozen.autonomyEnabledAtParentSettlement || (await this.deps.isAutonomyDisabled())) {
+    const { deps } = this;
+    if (!frozen.autonomyEnabledAtParentSettlement || (await deps.isAutonomyDisabled())) {
       return { eligible: false, result: { status: "skipped", reason: "autonomy_disabled" } };
     }
     if (frozen.evalIntegrityTurn || !frozen.humanSession) {
@@ -437,6 +441,10 @@ export class ChatPostCommitEffectService {
         eligible: false,
         result: { status: "skipped", reason: frozen.evalIntegrityTurn ? "eval_integrity" : "non_human_session" },
       };
+    }
+    // Follow-ups, learning and maintenance all keep something from the turn.
+    if (!turnMaySaveMemory(await deps.storage.chatTurnTraces.get(input.turnId))) {
+      return { eligible: false, result: { status: "skipped", reason: "turn_memory_not_saved" } };
     }
     return {
       eligible: true,

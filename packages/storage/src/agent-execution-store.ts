@@ -47,6 +47,26 @@ export class AgentExecutionStore {
       .run({ ...rowOf(agent), executionId: `turn:${turnId}`, workspaceId, sessionId, turnId });
   }
 
+  /** The agent version a step was planned with. Nothing for a role without a saved agent. */
+  public findStepAgent(stepId: string): AgentReference | undefined {
+    const row = this.db
+      .prepare("SELECT agent_id, role_id, agent_revision, config_sha256 FROM agent_executions WHERE execution_id = ?")
+      .get<{
+        agent_id: string;
+        role_id: string;
+        agent_revision: number | string;
+        config_sha256: string;
+      }>(`step:${stepId}`);
+    return row
+      ? {
+          agentId: row.agent_id,
+          roleId: row.role_id,
+          revision: Number(row.agent_revision),
+          sha256: row.config_sha256,
+        }
+      : undefined;
+  }
+
   /** The session is the chat that delegated the work. The step names the worker's own chat once it starts. */
   public recordStep(
     agent: AgentReference,

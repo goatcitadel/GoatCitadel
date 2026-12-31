@@ -1,3 +1,4 @@
+import type { ChatTurnMemoryMode } from "@goatcitadel/contracts";
 import { randomUUID } from "node:crypto";
 import type {
   ChatAttachmentRecord,
@@ -7,7 +8,6 @@ import type {
   ChatMode,
   ChatPlanningMode,
   ChatRetrievalMode,
-  ChatSessionPrefsRecord,
   ChatSpecialistCandidateRecord,
   ChatSpecialistCandidateSuggestionRecord,
   ChatTurnTraceRecord,
@@ -406,7 +406,7 @@ export function buildRetrievalTrace(input: {
   content: string;
   retrievalMode: ChatRetrievalMode;
   webMode: ChatWebMode;
-  memoryMode: ChatSessionPrefsRecord["memoryMode"];
+  memoryMode: ChatTurnMemoryMode;
   /**
    * P2-W3: live-data intent sensitivity (0..1) read from the self-improvement
    * tuner's `improvement_tune_live_intent_threshold_v1`. Defaults to the

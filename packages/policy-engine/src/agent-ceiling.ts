@@ -4,6 +4,9 @@ import { matchesAnyToolPattern } from "./tool-patterns.js";
 export const AGENT_CEILING_DENY_REASON = "agent_ceiling_deny";
 /** Also a denial, but the agent's setup isn't the cause: the stored limits are damaged. */
 export const AGENT_CEILING_UNREADABLE_REASON = "agent_ceiling_unreadable";
+/** Every tool that saves to GoatCitadel's memory, and every one that reads it or earlier chats. */
+const MEMORY_WRITE_TOOLS = ["memory.write", "memory.upsert"];
+const MEMORY_READ_TOOLS = ["memory.read", "memory.search", "session.search", "session.history"];
 export const AGENT_CEILING_ASK_REASON = "agent_ceiling_requires_approval";
 
 /**
@@ -23,7 +26,11 @@ export function evaluateAgentCeiling(
     };
   const matches = (patterns: readonly string[]) => toolNames.some((name) => matchesAnyToolPattern(patterns, name));
   const blocked = ceiling.layers.some(
-    (layer) => matches(layer.deny ?? []) || (layer.allow !== undefined && !matches(layer.allow)),
+    (layer) =>
+      matches(layer.deny ?? []) ||
+      (layer.allow !== undefined && !matches(layer.allow)) ||
+      (layer.memory !== undefined && toolNames.some((name) => MEMORY_WRITE_TOOLS.includes(name))) ||
+      (layer.memory === "off" && toolNames.some((name) => MEMORY_READ_TOOLS.includes(name))),
   );
   if (blocked)
     return {

@@ -221,4 +221,24 @@ describe("workspace turn skill wiring", () => {
       expect(source).not.toMatch(/\.(listCatalog|listSkills)\([^)]*"ALL"/);
     },
   );
+
+  it("leaves out the skills an agent may not load, and keeps every tool", async () => {
+    const source = {
+      listSkills: async () => [{ skillId: "bundled:alpha" }, { skillId: "bundled:beta" }],
+      listCatalog: async () => [
+        { kind: "skill", skillId: "bundled:alpha" },
+        { kind: "skill", skillId: "bundled:beta" },
+        { kind: "tool", capabilityId: "tool:time.now" },
+      ],
+    } as unknown as TurnSkillCatalogSource;
+    const { skills } = turnSkills(source, resolver([]));
+    expect(skills.limitedTo(undefined)).toBe(skills);
+    const limited = skills.limitedTo({ version: 1, layers: [{ source: "agent:a@1", skills: ["bundled:beta"] }] });
+    expect((await limited.listSkills("w")).map((skill) => skill.skillId)).toEqual(["bundled:beta"]);
+    expect((await limited.listCatalog("callable", "w")).map((entry) => entry.skillId ?? entry.capabilityId)).toEqual([
+      "bundled:beta",
+      "tool:time.now",
+    ]);
+    expect(await skills.limitedTo("damaged").listSkills("w")).toEqual([]);
+  });
 });

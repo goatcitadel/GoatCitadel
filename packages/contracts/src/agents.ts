@@ -1,3 +1,4 @@
+import type { AgentAccess, AgentAccessInput } from "./agent-access.js";
 import type { AgentSpecialist } from "./agent-specialist.js";
 import type { ChatMode } from "./chat.js";
 import type { RunVariableBindings, RunVariableSchema } from "./run-variables.js";
@@ -43,6 +44,8 @@ export interface AgentProfileRecord {
   /** Effective instructions, including the shipped defaults for older installations. */
   specialist?: AgentSpecialist;
   specialistSource?: "builtin" | "custom";
+  /** Limits on tools, skills and memory. Absent means none. */
+  access?: AgentAccess;
   richDefinitionId?: string;
   richDefinitionParseStatus?: RichAgentParseSupportStatus;
   richDefinitionSource?: RichAgentSourceProvider;
@@ -56,6 +59,7 @@ export interface AgentProfileRecord {
 
 export interface AgentProfileCreateInput {
   specialist?: AgentSpecialist;
+  access?: AgentAccessInput;
   roleId: string;
   name: string;
   title: string;
@@ -69,6 +73,8 @@ export interface AgentProfileCreateInput {
 export interface AgentProfileUpdateInput {
   /** Omit to preserve, null to clear the override or restore the built-in instructions. */
   specialist?: AgentSpecialist | null;
+  /** Omit to preserve, null to remove every limit. */
+  access?: AgentAccessInput | null;
   expectedUpdatedAt?: string;
   name?: string;
   title?: string;

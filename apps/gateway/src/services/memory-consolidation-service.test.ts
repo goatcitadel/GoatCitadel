@@ -15,15 +15,16 @@ function buildTrace(
     userMessageId: `${input.turnId}-user`,
     assistantMessageId: `${input.turnId}-assistant`,
     status: "completed",
+    memoryMode: "auto",
     completion: { status: "complete", repaired: false, providerCallCount: 1 },
     startedAt: "2026-07-01T00:00:00.000Z",
     ...input,
   } as ChatTurnTraceRecord;
 }
 
-it("never mines a completed turn whose memory mode was explicitly off", async () => {
+it.each(["off", "read_only"] as const)("never mines a completed turn whose memory mode was %s", async (memoryMode) => {
   const harness = createHarness({
-    listCompletedTracePage: async () => [buildTrace({ turnId: "t1", sessionId: "s1", memoryMode: "off" })],
+    listCompletedTracePage: async () => [buildTrace({ turnId: "t1", sessionId: "s1", memoryMode })],
   });
   expect((await harness.service.runConsolidation()).proposed).toBe(0);
   expect(harness.deps.createChatCompletion).not.toHaveBeenCalled();

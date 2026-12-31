@@ -1,6 +1,6 @@
 import type {
   ChatDelegationStepStatus,
-  ChatMemoryMode,
+  ChatTurnMemoryMode,
   ChatRetrievalMode,
   ChatTurnLifecycleStatus,
   ChatUserInputPromptKind,
@@ -140,7 +140,7 @@ export interface ChatSessionStatusCapabilities {
   trustedSkills: Array<{ skillId: string; trustLabel: string }>;
   attachedContextTools: string[];
   memory: {
-    mode: ChatMemoryMode;
+    mode: ChatTurnMemoryMode;
     retrievalMode: ChatRetrievalMode;
     writeApprovalRequired: boolean;
   };

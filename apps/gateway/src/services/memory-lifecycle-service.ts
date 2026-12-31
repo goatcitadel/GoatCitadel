@@ -328,10 +328,14 @@ export interface MemoryLifecycleDependencies {
   readonly maintenance: MemoryMaintenanceService;
   readonly admin: MemoryLifecycleAdminDependencies;
   readonly approvalAuthority?: MemoryLifecycleApprovalAuthorityHost;
-  resolveLearnedMemoryPolicy(sessionId: string): Promise<{
+  /** With a message, its turn's or its chat's agent limits count too. */
+  resolveLearnedMemoryPolicy(
+    sessionId: string,
+    messageId?: string,
+  ): Promise<{
     allowWrite: boolean;
     memoryMode?: "off" | "auto" | "on";
-    reason?: "memory_mode_off" | "replay_scratch" | "allowed";
+    reason?: "memory_mode_off" | "replay_scratch" | "agent_memory_limit" | "allowed";
   }>;
   readonly files?: {
     rootDir: string;

@@ -421,7 +421,8 @@ export async function selectRemoteWorkerChatAdmission(
     request.parentDelegationStepId ||
     request.sideChatContext ||
     request.modelCouncil ||
-    // A worker's tool policy does not know an agent's tool limits yet.
+    // A worker's tool policy does not know an agent's limits yet.
+    input.references.agent?.limits !== undefined ||
     (request as { policyContext?: ToolPolicyActorContext }).policyContext?.agentCeiling !== undefined
   )
     return undefined;

@@ -31,6 +31,12 @@ const TOOL_NAMES = [
   "user_input.request",
 ];
 
+/** The skills reader of a chat whose agent sets no limits. */
+function unlimitedSkills(listCatalog: (...args: never[]) => Promise<unknown[]>) {
+  const reader = { listCatalog, limitedTo: () => reader };
+  return reader;
+}
+
 function createGateway(
   profile: { profileId: string; deny: string[]; askFirst: string[] },
   workspace: { citadelId?: string } = { citadelId: "personal" },
@@ -60,9 +66,7 @@ function createGateway(
       assistant: { workspaceDir: "workspace", deploymentProfile: "local", web: { firecrawl: { enabled: false } } },
     },
     policyEngine: { inspectAccess, createPromptCatalogInspector: vi.fn(() => inspectAccess) },
-    workspaceTurnSkills: {
-      listCatalog: vi.fn(async () => TOOL_NAMES.map((toolName) => ({ kind: "tool", toolName }))),
-    },
+    workspaceTurnSkills: unlimitedSkills(vi.fn(async () => TOOL_NAMES.map((toolName) => ({ kind: "tool", toolName })))),
     storage: {
       chatSessionMeta: { get: vi.fn(async () => undefined) },
       chatSessionProjects: { get: counters.sessionProject },
@@ -193,7 +197,7 @@ describe("resolveBasePromptCapabilityCatalog policy scope", () => {
     const { gateway } = createGateway({ ...profile, deny: ["obsidian.append"] });
     const listCatalog = async () =>
       ["fs.read", "obsidian.search", "obsidian.append"].map((toolName) => ({ kind: "tool", toolName }));
-    Object.assign(gateway, { workspaceTurnSkills: { listCatalog } });
+    Object.assign(gateway, { workspaceTurnSkills: unlimitedSkills(listCatalog) });
     await expect(gateway.resolveBasePromptCapabilityCatalog(SCOPE)).resolves.toMatchObject({
       toolNames: ["fs.read"],
       policyDeniedToolNames: [],
@@ -207,7 +211,7 @@ describe("resolveBasePromptCapabilityCatalog policy scope", () => {
       { kind: "skill", title: "research", summary: "Look things up", category: "bundled" },
       { kind: "skill", title: "weekly-report", summary: " Write the report ", category: "self_generated" },
     ]);
-    Object.assign(gateway, { workspaceTurnSkills: { listCatalog } });
+    Object.assign(gateway, { workspaceTurnSkills: unlimitedSkills(listCatalog) });
 
     const catalog = await gateway.resolveBasePromptCapabilityCatalog(SCOPE);
 

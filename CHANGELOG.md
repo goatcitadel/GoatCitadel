@@ -16,6 +16,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Added
 
+- An agent can limit its tools, its skills and its use of GoatCitadel's memory. The Gateway enforces the limits in the chat, in every worker the chat starts and in what GoatCitadel learns afterwards. A limit never adds access. There is no screen for this yet; [the specialist guide](./docs/AGENT_SPECIALISTS.md#limit-what-an-agent-may-use) lists the settings.
 - A chat can use a saved agent. Its instructions apply from the next message, and a message in progress keeps the version it started with, even if the agent is edited or deleted. Delegated workers now record their agent's version too. There is no picker yet; [the specialist guide](./docs/AGENT_SPECIALISTS.md#use-an-agent-in-a-chat) lists the request.
 - The Gateway keeps every saved change to an agent profile as a version you can read or restore. You can also copy an agent's current settings into a new one. There is no screen for this yet; [the specialist guide](./docs/AGENT_SPECIALISTS.md#saved-versions) lists the requests.
 - **Code review** on a project's page in Chat: up to six models of your choice read the uncommitted changes in the project's folder and list what looks wrong. The first reads the changes; each one after it checks what was found and adds what was missed. They have no tools and can't edit anything. Files whose names usually mean secrets, such as `.env` files and private keys, aren't sent, secrets that GoatCitadel recognizes in the other files are masked, and the review names every changed file they didn't read. Each finding offers **Fix it**, which opens a conversation with the request ready for you to send, **Make a task** and **Not a problem**. The folder must be a Git repository with a commit. There is no spending limit unless you set one; the daily spending limit still applies.
@@ -101,6 +102,8 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Fixed
 
+- Workspace memory maintenance no longer reads chats whose memory is off.
+- A message that says nothing about memory now follows a chat whose memory is off.
 - The **Database wait** figures (System › Runtime) show real waits on PostgreSQL. They always read zero, so a slow database looked healthy.
 - An Assembly run that was going when GoatCitadel stopped now ends as failed and says why. It used to say it was running forever. What it had already finished is kept.
 - Starting up no longer loads the saved state of every finished run just to measure its size.

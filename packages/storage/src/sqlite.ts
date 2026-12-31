@@ -7663,6 +7663,13 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
           db.exec(AGENT_EXECUTIONS_SQLITE_SQL);
         },
       },
+      {
+        version: 302,
+        name: "agent_profile_access",
+        up: (db) => {
+          addColumnIfMissingIfTableExists(db, "agent_profiles", "access_json", "TEXT");
+        },
+      },
     ],
   },
 ];

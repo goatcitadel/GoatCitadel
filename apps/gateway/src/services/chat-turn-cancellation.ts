@@ -15,12 +15,13 @@ import {
 } from "@goatcitadel/contracts";
 import type { ChatMode, ChatTurnTraceRecord, DurableRunRecord, RealtimeEvent } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import { interruptedTurnMemoryMode } from "./memory-turn-limits.js";
 import type { ActiveChatTurnStreamExecution } from "./chat-turn-execution-registry.js";
 import type { DurableChatTurnExecutionPayload } from "./chat-turn-types.js";
 import { traceSelectionSource } from "./chat-route-resolution.js";
 
 export interface ChatTurnCancellationDeps {
-  storage: Pick<Storage, "chatTurnTraces" | "durableRuns" | "chatSessionPrefs">;
+  storage: Pick<Storage, "agentProfiles" | "chatTurnTraces" | "durableRuns" | "chatSessionPrefs">;
   getActiveChatTurnStream(turnId: string): ActiveChatTurnStreamExecution | undefined;
   parseDurableChatTurnPayload(run: DurableRunRecord): DurableChatTurnExecutionPayload | undefined;
   createHydratedChatTurnTrace(turnId: string, trace: ChatTurnTraceRecord): Promise<ChatTurnTraceRecord>;
@@ -142,10 +143,11 @@ async function createRunningTraceForActiveStreamCancellation(
   if (!payload || payload.sessionId !== sessionId || payload.turnId !== turnId) {
     return undefined;
   }
-  const prefs = await deps.storage.chatSessionPrefs.get(sessionId);
+  const { storage } = deps;
+  const prefs = await storage.chatSessionPrefs.get(sessionId);
   const request = payload.request;
   const mode: ChatMode = request.mode ?? request.prefsOverride?.mode ?? prefs?.mode ?? "chat";
-  return await deps.storage.chatTurnTraces.create({
+  return await storage.chatTurnTraces.create({
     turnId,
     sessionId,
     userMessageId: payload.userMessageId,
@@ -157,7 +159,11 @@ async function createRunningTraceForActiveStreamCancellation(
     mode,
     model: request.model ?? prefs?.model,
     webMode: request.webMode ?? request.prefsOverride?.webMode ?? prefs?.webMode ?? "auto",
-    memoryMode: request.memoryMode ?? request.prefsOverride?.memoryMode ?? prefs?.memoryMode ?? "auto",
+    memoryMode: await interruptedTurnMemoryMode(
+      storage,
+      sessionId,
+      request.memoryMode ?? request.prefsOverride?.memoryMode ?? prefs?.memoryMode ?? "auto",
+    ),
     thinkingLevel: request.thinkingLevel ?? request.prefsOverride?.thinkingLevel ?? prefs?.thinkingLevel ?? "standard",
     speedMode: request.speedMode ?? request.prefsOverride?.speedMode ?? prefs?.speedMode,
     subagentPolicy: request.subagentPolicy ?? request.prefsOverride?.subagentPolicy ?? prefs?.subagentPolicy,

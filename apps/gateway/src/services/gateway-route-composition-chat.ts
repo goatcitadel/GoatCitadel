@@ -97,6 +97,8 @@ export function composeChatRouteDependencies(
       gateway.createChatSessionSpecialistCandidate(sessionId, input),
     publishRealtime: (eventType, source, payload) => gateway.publishRealtime(eventType, source, payload ?? {}),
     requireTypedRunVariables: () => gateway.requireFeatureEnabled("typedRunVariablesV1Enabled"),
+    listLoadableSkillIds: async () =>
+      (await gateway.capabilitySystemService.listCatalog("callable")).flatMap((entry) => entry.skillId ?? []),
   });
   const chatAttachmentHost: chatAttachmentService.ChatAttachmentHost = {
     config: gateway.config,

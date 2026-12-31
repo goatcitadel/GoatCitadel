@@ -898,7 +898,11 @@ Notes:
 - Recovery reads the frozen copy. It never reads the live profile, so an edit, archive or deletion affects only new work.
 - Feature references can't be updated or deleted, so a frozen copy stays in the database after its agent and its chat are deleted.
 - A chosen agent that is archived, missing or unsafe stops a new turn. The Gateway does not answer without it.
-- An agent supplies guidance. It grants no tool, changes no model and satisfies no approval.
+- An agent supplies guidance and limits. It grants no tool, changes no model and satisfies no approval.
+- Saved limits live in `agent_profiles.access_json` and in each version. A turn freezes them in `ChatTurnFeatureReferences.agent.limits`. A heartbeat freezes only the limits, in `agentCeiling`. They travel as one layer of `agentCeiling` in the policy context, beside the layers of a parent. Each layer only narrows, and a value that can't be read denies tools, skills and memory.
+- A worker gets its parent's layers plus those of the agent version recorded for its step in `agent_executions`. Work a chat starts without a turn uses the limits of the chat's current agent.
+- `chat_turn_traces.memory_mode` is what the turn used. `read_only` comes only from an agent's limits; it is never a chat setting or a request value. Learning, consolidation, maintenance, commitments and the flush before compaction skip turns marked `read_only` or `off`.
+- `skippedSkills` in the feature references names each skill the turn went without because of its agent's settings.
 - An `agent_executions` row proves admission, not success. Read the outcome from the turn or step. Rows are removed with the chat and outlive the agent.
 - A worker whose profile this release can't read runs without a named version and has no `agent_executions` row.
 

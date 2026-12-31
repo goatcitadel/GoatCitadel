@@ -588,6 +588,10 @@ export class ChatDelegationStepRepository {
     return mapRow(row);
   }
 
+  public findAgent(stepId: string): AgentReference | undefined {
+    return new AgentExecutionStore(this.db).findStepAgent(stepId);
+  }
+
   public listByIds(stepIds: string[]): Map<string, ChatDelegationStepRecord> {
     if (stepIds.length === 0) return new Map();
     const placeholders = stepIds.map(() => "?").join(", ");
