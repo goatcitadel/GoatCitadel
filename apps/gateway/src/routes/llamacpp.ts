@@ -1,5 +1,6 @@
 import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
+import { ConflictError } from "@goatcitadel/contracts";
 import { projectProviderRuntimePublicValue } from "../services/provider-settings-public-projection.js";
 
 const advisorRequestSchema = z.object({
@@ -116,11 +117,20 @@ export const llamaCppRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
-  fastify.post("/api/v1/llamacpp/stop", async (_request, reply) => {
+  fastify.post("/api/v1/llamacpp/stop", async (request, reply) => {
+    const parsed = z
+      .object({ expectedStopReviewRevision: z.string().uuid().optional() })
+      .strict()
+      .safeParse(request.body === undefined ? {} : request.body);
+    if (!parsed.success) return reply.code(400).send({ error: "Invalid runtime stop request." });
     try {
-      return reply.send(projectProviderRuntimePublicValue(await fastify.services.llamaCpp.stopLlamaCppRuntime()));
+      return reply.send(
+        projectProviderRuntimePublicValue(
+          await fastify.services.llamaCpp.stopLlamaCppRuntime(parsed.data.expectedStopReviewRevision),
+        ),
+      );
     } catch (error) {
-      return reply.code(400).send({ error: (error as Error).message });
+      return reply.code(error instanceof ConflictError ? 409 : 400).send({ error: (error as Error).message });
     }
   });
 

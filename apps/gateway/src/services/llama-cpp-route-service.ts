@@ -57,6 +57,7 @@ const LLAMACPP_STATUS_FIELDS = {
   launchFingerprint: "announce",
   cacheWarmup: "announce",
   leaseDiagnostics: "announce",
+  stopReviewRevision: "announce",
 } as const satisfies Record<keyof LlamaCppRuntimeStatus, "announce" | "ignore">;
 
 export function llamaCppStatusSignature(status: LlamaCppRuntimeStatus): string {
@@ -106,8 +107,10 @@ export function createLlamaCppRoutePort(deps: LlamaCppRoutePortDependencies): Ll
       return status;
     },
     stageLlamaCppManagedSelection: (input) => setup.stageManagedSelection(input),
-    stopLlamaCppRuntime: async () => {
-      const status = await runtime.stop("api");
+    stopLlamaCppRuntime: async (expectedStopReviewRevision?: string) => {
+      const status = await (expectedStopReviewRevision === undefined
+        ? runtime.stop("api")
+        : runtime.stop("api", { expectedStopReviewRevision }));
       await announce("llamacpp_stopped", status);
       return status;
     },

@@ -155,6 +155,8 @@ export interface LlamaCppRuntimeStatus {
   cacheWarmup?: "completed" | "unavailable";
   /** Additive service-lifetime diagnostics; absent on older Gateway versions. */
   leaseDiagnostics?: LlamaCppRuntimeLeaseDiagnostics;
+  /** Changes when the owned process is replaced or a new request acquires a lease. */
+  stopReviewRevision?: string;
 }
 
 export interface LlamaCppSetupProjection {

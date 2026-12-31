@@ -104,6 +104,21 @@ describe("WorkPassportService", () => {
     expect(await askedFor("Hello there.")).toBe(false);
   });
 
+  it("keeps an undisplayed sensitive domain in the review and evidence requirements", async () => {
+    const { service, workspaceId } = await createHarness();
+    await service.updateBaseline({ workspaceId, primaryDomains: ["design", "engineering", "marketing"] });
+
+    const passport = await service.classify(
+      workspaceId,
+      "Review the software API, Figma wireframe, and marketing campaign. Recommend a decision about the contract.",
+    );
+
+    expect(passport.taskSignals.map((signal) => signal.domain)).toEqual(["design", "engineering", "marketing"]);
+    expect(passport.boundary).toBe("mixed");
+    expect(passport.review.posture).toBe("domain_expert_required");
+    expect(passport.evidenceRequirements).toContain("Cite current primary sources for material factual claims.");
+  });
+
   it("requires expert review for consequential high-stakes work and never grants action authority", async () => {
     const { service, workspaceId } = await createHarness();
     await service.updateBaseline({ workspaceId, roleLabel: "Engineer", primaryDomains: ["engineering"] });

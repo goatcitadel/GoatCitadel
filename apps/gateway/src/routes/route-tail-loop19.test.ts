@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import Fastify, { type FastifyInstance } from "fastify";
+import { ConflictError } from "@goatcitadel/contracts";
 import { dashboardRoutes } from "./dashboard.js";
 import { __internal as eventsInternal, eventsRoutes } from "./events.js";
 import { agentsRoutes } from "./agents.js";
@@ -200,6 +201,20 @@ describe("Loop 19 llama.cpp and dashboard route tails", () => {
     await expect(app.inject({ method: "POST", url: "/api/v1/llamacpp/stop" })).resolves.toMatchObject({
       statusCode: 400,
     });
+    const expectedStopReviewRevision = "2ea06fe3-b439-4424-af37-81d308e83741";
+    llamaCpp.stopLlamaCppRuntime.mockRejectedValueOnce(new ConflictError({ message: "The runtime changed." }));
+    await expect(
+      app.inject({ method: "POST", url: "/api/v1/llamacpp/stop", payload: { expectedStopReviewRevision } }),
+    ).resolves.toMatchObject({ statusCode: 409 });
+    expect(llamaCpp.stopLlamaCppRuntime).toHaveBeenLastCalledWith(expectedStopReviewRevision);
+    await expect(
+      app.inject({
+        method: "POST",
+        url: "/api/v1/llamacpp/stop",
+        payload: { expectedStopReviewRevision: "invalid" },
+      }),
+    ).resolves.toMatchObject({ statusCode: 400 });
+    expect(llamaCpp.stopLlamaCppRuntime).toHaveBeenCalledTimes(2);
     await expect(app.inject({ method: "POST", url: "/api/v1/llamacpp/refresh" })).resolves.toMatchObject({
       statusCode: 400,
     });

@@ -39,6 +39,46 @@ describe("LlamaCppRuntimeService leases", () => {
     return harness;
   }
 
+  it("rejects a reviewed stop after lease turnover or replacement of the owned process", async () => {
+    const { service } = await createQwenHarness();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 503 })),
+    );
+    try {
+      const first = (await service.start("api")).stopReviewRevision!;
+      const original = await service.acquireLease({ purpose: "chat" });
+      expect(service.getStatus().stopReviewRevision).not.toBe(first);
+      const reviewed = service.getStatus().stopReviewRevision!;
+      const next = await service.acquireLease({ purpose: "chat" });
+      await original.release();
+      expect(service.getStatus().leaseDiagnostics?.activeLeaseCount).toBe(1);
+      await expect(service.stop("api", { expectedStopReviewRevision: reviewed })).rejects.toMatchObject({
+        code: "STATE_CONFLICT",
+      });
+      await expect(service.stop("api")).rejects.toThrow("active lease");
+      await next.release();
+      const beforeRestart = service.getStatus().stopReviewRevision!;
+      await service.stop("api");
+      const afterRestart = (await service.start("api")).stopReviewRevision!;
+      expect(afterRestart).not.toBe(beforeRestart);
+      await expect(service.stop("api", { expectedStopReviewRevision: beforeRestart })).rejects.toMatchObject({
+        code: "STATE_CONFLICT",
+      });
+
+      const reviewedLease = await service.acquireLease({ purpose: "chat" });
+      const current = service.getStatus().stopReviewRevision!;
+      await expect(service.stop("api", { expectedStopReviewRevision: current })).resolves.toMatchObject({
+        processState: "stopped",
+        leaseDiagnostics: { activeLeaseCount: 0 },
+      });
+      await reviewedLease.release();
+      expect(service.getStatus().stopReviewRevision).toBeUndefined();
+    } finally {
+      await service.close();
+    }
+  });
+
   it("accepts chat while a requested Qwen restart is pending, but refuses after Stop", async () => {
     const ready = vi.fn(() => true);
     const { service, config, children, spawnProcess } = await createQwenHarness(ready);

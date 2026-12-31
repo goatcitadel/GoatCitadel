@@ -29,6 +29,7 @@ function status(overrides: Partial<LlamaCppRuntimeStatus> = {}, leases = 2): Lla
     launchFingerprint: "a".repeat(64),
     modelPath: "/models/Qwen4-35B-A3B.gguf",
     pid: 4242,
+    stopReviewRevision: "2ea06fe3-b439-4424-af37-81d308e83741",
     healthy: true,
     updatedAt: "2026-10-08T10:00:00.000Z",
     leaseDiagnostics: {
@@ -196,7 +197,7 @@ describe("cockpit llama.cpp lifecycle", () => {
     expect(modal?.message).toContain("2 active requests are using this runtime and will be interrupted.");
     await act(async () => modal!.onConfirm());
     expect(api.refreshLlamaCppRuntime).toHaveBeenCalledOnce();
-    expect(api.stopLlamaCppRuntime).toHaveBeenCalledOnce();
+    expect(api.stopLlamaCppRuntime).toHaveBeenCalledExactlyOnceWith(status().stopReviewRevision);
     expect(api.refreshLlamaCppRuntime.mock.invocationCallOrder[0]).toBeLessThan(
       api.stopLlamaCppRuntime.mock.invocationCallOrder[0]!,
     );
@@ -214,6 +215,17 @@ describe("cockpit llama.cpp lifecycle", () => {
       "The runtime changed since your review, so it was not stopped. Review it again.",
     );
     expect(onChanged).toHaveBeenCalled();
+  });
+
+  it("rejects a changed review revision even when the process and request count look unchanged", async () => {
+    api.refreshLlamaCppRuntime.mockResolvedValue(
+      status({ stopReviewRevision: "1ccfa1d9-45e4-4912-a26c-d5c22c41e93f" }),
+    );
+    await render();
+    await click("Review stop");
+    await act(async () => modal!.onConfirm());
+    expect(api.stopLlamaCppRuntime).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("The runtime changed since your review");
   });
 
   it("does not stop when the process is no longer owned", async () => {

@@ -150,7 +150,10 @@ export class BackgroundLearningReadinessRuntime {
       this.deps.readFeatureFlags().then((flags) => flags.autonomyV1Disabled),
     ]);
     const spendingStopped = Boolean(model && (await this.deps.readDailySpendingStop(model)));
-    const paidAllowanceUsed = budget.spentUsd + budget.reservedUsd >= budget.limitUsd;
+    const price = this.estimateReadinessPrice(model, this.budgetCaps.dailyUsdHardCap);
+    const paidAllowanceUsed = Boolean(
+      price && price.allowanceUsd > 0 && budget.spentUsd + budget.reservedUsd >= budget.limitUsd,
+    );
     return {
       ...budget,
       model,
@@ -206,19 +209,11 @@ export class BackgroundLearningReadinessRuntime {
         },
         providerReady: async () => Boolean(await resolveModel()),
         budgetReady: async ({ sessionId }) => {
-          const cap = this.deps.readBudgets();
+          const cap = this.budgetCaps;
           if (!(cap.dailyUsdHardCap > 0) || !(cap.sessionTokenHardCap > 0))
             return { ready: false, reasonCode: "budget_exhausted" };
           const defaults = await resolveModel();
-          const price = defaults
-            ? estimateBackgroundReviewReservation({
-                stage: "memory",
-                userText: "",
-                assistantText: "",
-                ...defaults,
-                dailyCostCeilingUsd: cap.dailyUsdHardCap,
-              })
-            : undefined;
+          const price = this.estimateReadinessPrice(defaults, cap.dailyUsdHardCap);
           if (!price) return { ready: false, reasonCode: "pricing_unavailable" };
           const now = new Date().toISOString(),
             from = `${now.slice(0, 10)}T00:00:00.000Z`;
@@ -263,5 +258,24 @@ export class BackgroundLearningReadinessRuntime {
       input,
       options,
     );
+  }
+
+  private get budgetCaps() {
+    return this.deps.readBudgets();
+  }
+
+  private estimateReadinessPrice(
+    model: { providerId: string; model: string } | undefined,
+    dailyCostCeilingUsd: number,
+  ) {
+    return model
+      ? estimateBackgroundReviewReservation({
+          stage: "memory",
+          userText: "",
+          assistantText: "",
+          ...model,
+          dailyCostCeilingUsd,
+        })
+      : undefined;
   }
 }

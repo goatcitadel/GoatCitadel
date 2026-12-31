@@ -269,9 +269,10 @@ export function formatWorkPassportInstruction({
 }
 
 export function classifyWorkPassport(baseline: WorkPassportBaseline, content: string): WorkPassportRecord {
-  const taskSignals = classifyDomains(content);
-  const boundary = classifyBoundary(baseline, taskSignals);
-  const sensitive = taskSignals.some((signal) => WORK_PASSPORT_SENSITIVE_DOMAINS.has(signal.domain));
+  const matchedDomains = classifyDomains(content);
+  const taskSignals = matchedDomains.slice(0, 3);
+  const boundary = classifyBoundary(baseline, matchedDomains);
+  const sensitive = matchedDomains.some((signal) => WORK_PASSPORT_SENSITIVE_DOMAINS.has(signal.domain));
   const externalAction = EXTERNAL_ACTION_PATTERN.test(content);
   const consequentialDecision = DECISION_PATTERN.test(content);
   const consequence: WorkPassportConsequence =
@@ -281,7 +282,7 @@ export function classifyWorkPassport(baseline: WorkPassportBaseline, content: st
         ? "moderate"
         : "low";
   const review = buildReview(consequence, boundary, sensitive);
-  const evidenceRequirements = collectEvidence(taskSignals, review.requirements, boundary);
+  const evidenceRequirements = collectEvidence(matchedDomains, review.requirements, boundary);
   const actionPosture: WorkPassportActionPosture = externalAction
     ? "approval_before_external_action"
     : consequence === "high" || review.posture !== "self_check"
@@ -289,7 +290,14 @@ export function classifyWorkPassport(baseline: WorkPassportBaseline, content: st
       : DRAFT_PATTERN.test(content)
         ? "draft"
         : "explore";
-  const hashMaterial = JSON.stringify({ baseline, taskSignals, boundary, consequence, review, actionPosture });
+  const hashMaterial = JSON.stringify({
+    baseline,
+    taskSignals: matchedDomains,
+    boundary,
+    consequence,
+    review,
+    actionPosture,
+  });
   return {
     passportId: `work-passport-${createHash("sha256").update(hashMaterial).digest("hex").slice(0, 24)}`,
     schemaVersion: "work.passport.v1",
@@ -340,7 +348,6 @@ function classifyDomains(content: string): WorkPassportTaskSignal[] {
   })
     .filter((entry) => entry.matches > 0)
     .sort((left, right) => right.matches - left.matches || left.rule.domain.localeCompare(right.rule.domain))
-    .slice(0, 3)
     .map(({ rule, matches }) => ({
       domain: rule.domain,
       strength: matches >= 3 ? "high" : matches === 2 ? "medium" : "low",

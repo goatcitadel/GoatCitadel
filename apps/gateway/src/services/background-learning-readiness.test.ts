@@ -244,6 +244,18 @@ it("tells an allowance that is used up for today from one that can never cover a
   expect(none.budget).toEqual({ state: "blocked", reasonCode: "budget_exhausted" });
   expect(learningCanWait(none)).toBe(false);
 });
+it("reports a depleted allowance in Settings only for models that use it", async () => {
+  const allowance = { limitUsd: 0.25, spentUsd: 0.25 };
+  await expect(runtime({ model: PRICED, allowance }).readSettings()).resolves.toMatchObject({
+    reason: "background_budget_exhausted",
+  });
+  for (const localAllowance of [allowance, { limitUsd: 0, spentUsd: 0 }]) {
+    const local = runtime({ model: LOCAL, allowance: localAllowance });
+    expect((await local.readSettings()).reason).toBeUndefined();
+    expect((await local.resolve(chat)).budget).toEqual({ state: "ready" });
+  }
+});
+
 it("waits for tomorrow, and says why in Settings, once the daily spending limit is reached", async () => {
   const stopped = runtime({ model: PRICED, spendingStop: "Today's spending limit is reached." });
   const readiness = await stopped.resolve(chat);
