@@ -137,6 +137,14 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     await owner.input.loadSidebar();
     assertCurrent();
   };
+  // Keeps the last profiles when this read fails. The Gateway checks the chosen one either way.
+  const refreshAgentProfiles = async () => {
+    try {
+      await owner.input.readAgentProfiles?.();
+    } catch {
+      pushLocalNotice("The agent profiles couldn't be refreshed. Reload this page before you try again.", "warning");
+    }
+  };
   const refreshSessionAggregate = owner.input.refreshSessionAggregate
     ? async (sessionId: string) => {
         assertCurrent();
@@ -335,14 +343,14 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
           suggestion.roles[0] !== selectedSpecialist.roleId)
       ) {
         setError("The proposed plan could not confirm that specialist. Request a new plan.");
-        await owner.input.readAgentProfiles?.();
+        await refreshAgentProfiles();
         return;
       }
       if (isCurrent()) setDelegationSuggestion(suggestion);
     } catch (err) {
       setError((err as Error).message);
       // The picker's copy is out of date. Without a new one, every retry would send the same old profile.
-      if (selectedSpecialist && isStaleProfile(err)) await owner.input.readAgentProfiles?.();
+      if (selectedSpecialist && isStaleProfile(err)) await refreshAgentProfiles();
     } finally {
       setSending(false);
     }
@@ -549,7 +557,7 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
       await loadSidebar();
     } catch (err) {
       setError((err as Error).message);
-      if (delegationSuggestion.selectedSpecialist && isStaleProfile(err)) await owner.input.readAgentProfiles?.();
+      if (delegationSuggestion.selectedSpecialist && isStaleProfile(err)) await refreshAgentProfiles();
     } finally {
       setSending(false);
     }

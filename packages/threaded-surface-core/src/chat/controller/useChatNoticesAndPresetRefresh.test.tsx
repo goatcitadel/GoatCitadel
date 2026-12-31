@@ -81,14 +81,13 @@ it.each(["workspace", "caller", "access", "new conversation"])(
   },
 );
 
-it("reads the profiles again on request, and keeps the last ones when that read fails", async () => {
+it("reads the profiles again on request, and leaves the last ones alone when that read fails", async () => {
   await select("one");
   presetCatalog.setActiveAgents.mockClear();
   fetchAgents.mockResolvedValueOnce({ items: [{ agentId: "qa", updatedAt: "two" }] });
   await act(async () => notices.readAgentProfiles());
   expect(presetCatalog.setActiveAgents).toHaveBeenCalledExactlyOnceWith([{ agentId: "qa", updatedAt: "two" }]);
   fetchAgents.mockRejectedValueOnce(new Error("offline"));
-  await act(async () => notices.readAgentProfiles());
+  await act(async () => expect(notices.readAgentProfiles()).rejects.toThrow("offline"));
   expect(presetCatalog.setActiveAgents).toHaveBeenCalledTimes(1);
-  expect(notices.localNotices[0]).toMatchObject({ tone: "warning", content: expect.stringContaining("refreshed") });
 });

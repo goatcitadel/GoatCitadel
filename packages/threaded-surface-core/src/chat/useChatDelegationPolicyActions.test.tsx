@@ -1451,9 +1451,14 @@ describe("useChatDelegationPolicyActions", () => {
 
     suggestChatDelegationMock.mockResolvedValueOnce({ suggestion: plan });
     await act(async () => latestHarness?.result.handleSuggestDelegation(selectedSpecialist));
+    readAgentProfiles.mockRejectedValueOnce(new Error("offline"));
     runChatDelegationMock.mockRejectedValueOnce(refusal());
     await act(async () => latestHarness?.result.handleAcceptDelegation());
     expect(readAgentProfiles).toHaveBeenCalledTimes(2);
+    expect(latestHarness?.notices.at(-1)).toMatchObject({
+      content: expect.stringContaining("refreshed"),
+      tone: "warning",
+    });
     expect(latestHarness?.result.activeDelegationRun).toBeNull();
     expect(latestHarness?.errors).toEqual(["The specialist changed.", "The specialist changed."]);
   });
