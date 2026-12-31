@@ -2190,10 +2190,9 @@ export class ChatTurnAgentRunner {
       : wrapperAbortController.signal;
     const stream = await this.runStreamInternal({ ...input, signal: innerSignal });
     const heartbeatMs = normalizeToolActivityHeartbeatMs(this.deps.toolActivityHeartbeatMs);
+    const listTurnToolRuns = () => this.deps.storage.chatToolRuns.listByTurn(input.turnId);
     const preexistingStartedToolRunIds = new Set(
-      (await this.deps.storage.chatToolRuns.listByTurn(input.turnId))
-        .filter((toolRun) => toolRun.status === "started")
-        .map((toolRun) => toolRun.toolRunId),
+      (await listTurnToolRuns()).filter((toolRun) => toolRun.status === "started").map((toolRun) => toolRun.toolRunId),
     );
     const announcedToolRunIds = new Set<string>();
     const activitySequences = new Map<string, number>();
@@ -2206,7 +2205,7 @@ export class ChatTurnAgentRunner {
         const outcome = await pendingStep.wait(probeImmediately ? 0 : heartbeatMs, input.signal);
         if (outcome.kind === "tick") {
           probeImmediately = false;
-          const activeToolRuns = (await this.deps.storage.chatToolRuns.listByTurn(input.turnId)).filter(
+          const activeToolRuns = (await listTurnToolRuns()).filter(
             (toolRun) => toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId),
           );
           const activityAtMs = Date.now();
@@ -2259,7 +2258,7 @@ export class ChatTurnAgentRunner {
       // the inner return here would also strand the wrapper and its consumer.
       // When there is no pending step, await cleanup so canonical accounting
       // faults from provider-stream return cannot be silently discarded.
-      const hasActiveOwnedToolRun = (await this.deps.storage.chatToolRuns.listByTurn(input.turnId)).some(
+      const hasActiveOwnedToolRun = (await listTurnToolRuns()).some(
         (toolRun) => toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId),
       );
       wrapperAbortController.abort(createAbortError("Chat stream consumer closed"));
