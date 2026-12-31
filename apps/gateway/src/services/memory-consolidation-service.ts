@@ -168,14 +168,13 @@ export class MemoryConsolidationService {
         clock().toISOString(),
       );
       if (!claim) continue;
-      const ensureLocalLease = async () => {
+      let localReview = false;
+      const ensureLocalLease = async (step: "review" | "proposal" | "checkpoint") => {
+        if (!localReview || !claim?.leaseExpiresAt) return;
         const time = clock();
-        // Leave time for the full local request plus proposal writes and the final checkpoint.
-        if (
-          !claim?.leaseExpiresAt ||
-          Date.parse(claim.leaseExpiresAt) - time.getTime() > LOCAL_LEARNING_TIMEOUT_MS + 30_000
-        )
-          return;
+        // Each proposal can wait on its own embedding. Recheck the margin for each write.
+        const requestMs = step === "review" ? LOCAL_LEARNING_TIMEOUT_MS : 0;
+        if (Date.parse(claim.leaseExpiresAt) - time.getTime() > requestMs + 30_000) return;
         claim = await this.workSource.claimProgress(
           workspaceId,
           claim.revision,
@@ -183,7 +182,7 @@ export class MemoryConsolidationService {
           time.toISOString(),
           "renew",
         );
-        if (!claim) throw new Error("Consolidation lease changed or expired before local review.");
+        if (!claim) throw new Error(`Consolidation lease changed or expired before local ${step}.`);
       };
       let nextCursor = progress.cursor;
       const sourceExclusions: ConsolidationSourceExclusion[] = [];
@@ -256,7 +255,10 @@ export class MemoryConsolidationService {
                 workspaceId,
                 after.finishedAt,
                 window,
-                ensureLocalLease,
+                (local) => {
+                  localReview = local;
+                  return ensureLocalLease("review");
+                },
               );
             } catch (error) {
               if (!claim || isAuthoritativeModelUsageAccountingError(error)) {
@@ -296,6 +298,7 @@ export class MemoryConsolidationService {
                 summary.deduplicated += 1;
                 continue;
               }
+              await ensureLocalLease("proposal");
               await this.deps.proposeTraceMemoryCandidate(
                 {
                   workspaceId,
@@ -328,6 +331,7 @@ export class MemoryConsolidationService {
           summary.nextWatermark = nextCursor.finishedAt;
         }
       } finally {
+        await ensureLocalLease("checkpoint");
         if (claim)
           await this.workSource.commitProgress(
             workspaceId,
@@ -353,7 +357,7 @@ export class MemoryConsolidationService {
     workspaceId: string,
     watermark: string,
     traces: readonly ChatTurnTraceRecord[],
-    ensureLocalLease: () => Promise<void>,
+    beforeReview: (local: boolean) => Promise<void>,
   ): Promise<DraftedCandidate[]> {
     const { digest, binding } = await this.workSource.readDraftSource(workspaceId, sessionId, traces);
     if (!digest.trim()) {
@@ -362,7 +366,7 @@ export class MemoryConsolidationService {
     // A multi-turn digest only establishes session-level provenance for its drafts.
     const turnId = traces.length === 1 ? traces[0]?.turnId : undefined;
     const defaults = await this.deps.resolveModelDefaults();
-    if (defaults.local) await ensureLocalLease();
+    await beforeReview(defaults.local === true);
     const completion = await this.deps.createChatCompletion(
       {
         providerId: defaults.providerId,
