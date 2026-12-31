@@ -33,6 +33,7 @@ import {
   type ChatDelegationRunOptions,
   type ChatDelegationService,
 } from "./chat-delegation-service.js";
+import { turnAgentCeiling } from "./agent-access-runtime.js";
 import type { PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
 import { ChatTurnToolUseClosedError } from "./chat-turn-control.js";
 import { CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE } from "./chat-fanout-admission-reference.js";
@@ -470,6 +471,7 @@ export class ChatDurableFanoutService {
         stableRunKey: activeInvocation.invocationId,
         maxConcurrentChildren: SUBAGENT_FANOUT_MAX_SUBTASKS,
         requireChildWatchers: true,
+        agentCeiling: turnAgentCeiling(input.policyContext, input.prepared) ?? null,
         preDispatchGuard: async () => await this.assertLiveAuthority(activeInvocation),
       };
       const delegated = await this.host.runChatDelegation(

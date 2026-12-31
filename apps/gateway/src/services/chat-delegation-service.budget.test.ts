@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  AgentReference,
   AgenticSubagentMetadata,
   AgenticTaskContext,
   ChatDelegationRunRecord,
@@ -371,6 +372,7 @@ function createHarness(
       },
       chatDelegationSteps: {
         readDatabaseNow: vi.fn(() => databaseNowIso),
+        findAgent: vi.fn((): AgentReference | undefined => undefined),
         get: vi.fn((stepId: string) => {
           const step = steps.get(stepId);
           if (!step) {

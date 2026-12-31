@@ -521,7 +521,7 @@ export class BackgroundLearningJobRepository {
       JOIN chat_session_meta meta ON meta.session_id = t.session_id JOIN sessions s ON s.session_id = t.session_id
       JOIN chat_session_control_grants control ON control.session_id = t.session_id AND control.is_current = 1
       JOIN durable_runs parent ON parent.run_id = @parentRunId JOIN durable_runs child ON child.run_id = @effectExecutionId
-      WHERE t.turn_id = @sourceTurnId AND t.session_id = @sessionId AND t.status = 'completed' AND t.finished_at IS NOT NULL AND t.memory_mode <> 'off'
+      WHERE t.turn_id = @sourceTurnId AND t.session_id = @sessionId AND t.status = 'completed' AND t.finished_at IS NOT NULL AND t.memory_mode NOT IN ('off', 'read_only')
         AND meta.workspace_id = @workspaceId AND meta.lifecycle_status = 'active' AND meta.origin = 'operator' AND meta.deletion_intent_id IS NULL
         AND s.kind = 'dm' AND control.owner_kind = 'operator' AND control.lease_state = 'operator_active'
         AND u.role = 'user' AND u.actor_type = 'user' AND u.source_authority = 'operator' AND u.parent_delegation_step_id IS NULL

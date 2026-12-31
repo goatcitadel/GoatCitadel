@@ -8,7 +8,10 @@ import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "../chat-approval-mode-schema.js";
 import { CHAT_BACKGROUND_HELPER_POSTGRES_SQL } from "../chat-background-helper-schema.js";
 import { CHAT_GOAL_RUN_POSTGRES_SQL } from "../chat-goal-run-schema.js";
 import { CHAT_WORK_CLAIM_POSTGRES_SQL } from "../chat-work-claim-schema.js";
-import { AGENT_PROFILE_REVISION_POSTGRES_SQL } from "../agent-profile-revision-schema.js";
+import {
+  AGENT_PROFILE_ACCESS_POSTGRES_SQL,
+  AGENT_PROFILE_REVISION_POSTGRES_SQL,
+} from "../agent-profile-revision-schema.js";
 import { AGENT_RUNTIME_POSTGRES_SQL } from "../agent-execution-store.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
 import { MEMORY_CLAIMS_POSTGRES_SQL } from "../memory-claims-schema.js";
@@ -15617,6 +15620,12 @@ ALTER TABLE governed_lifecycle_events
     name: "agent_runtime",
     sql: AGENT_RUNTIME_POSTGRES_SQL,
     integritySha256: "a20559686e3101a3db13aa6cbc44e39356a3bf17864fe056c55b204e55796579",
+  },
+  {
+    version: 256,
+    name: "agent_profile_access",
+    sql: AGENT_PROFILE_ACCESS_POSTGRES_SQL,
+    integritySha256: "a86820cd38a6d2d911b04df09c59bb1d40bfe2def890c38f4ac104c9b9315d18",
   },
 ];
 

@@ -1,4 +1,6 @@
 /* eslint-disable max-lines */
+import { currentChatAgentCeiling } from "./agent-runtime-resolver.js";
+import { withCeiling } from "./agent-access-runtime.js";
 import { describeArchivedRoles, splitArchivedRoles } from "./agent-specialist-service.js";
 import { BACKGROUND_HELPERS_ACTOR_ID } from "./chat-background-helper-message.js";
 import { randomUUID } from "node:crypto";
@@ -1678,7 +1680,7 @@ export class ChatProactiveService {
       // `permissionProfileId` — an undefined id would let the gateway resolve to
       // whatever interactive profile is active for the session (potentially a bypass
       // profile), silently widening the autonomous surface.
-      const policyContext =
+      const resolvedContext =
         (await this.callbacks.resolveToolPolicyContext?.({
           operatorId: actor.operatorId,
           authActorId: actor.authActorId,
@@ -1700,11 +1702,13 @@ export class ChatProactiveService {
           taskId: action.linkedTaskId,
           surface,
         }).policyContext;
+      const { storage } = this.ctx;
+      const policyContext = withCeiling(resolvedContext, await currentChatAgentCeiling(storage, action.sessionId));
       const sideEffect = await runIdempotentExternalSideEffect<ProactiveActionRecord>({
-        mutationStore: this.ctx.storage.mutationIdempotency,
-        sideEffectRunStore: this.ctx.storage.externalSideEffectRuns,
+        mutationStore: storage.mutationIdempotency,
+        sideEffectRunStore: storage.externalSideEffectRuns,
         runClaimTransaction: async <T>(work: () => T | Promise<T>): Promise<Awaited<T>> =>
-          await this.ctx.storage.runImmediateTransaction(work),
+          await storage.runImmediateTransaction(work),
         workspaceId,
         boundary: "proactive_tool_action",
         catalogId: action.toolName,

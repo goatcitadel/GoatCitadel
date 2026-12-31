@@ -29,7 +29,13 @@ function setup() {
     }),
   );
   const access = { allowed: true, requiresApproval: false, reasonCodes: [] as string[] };
-  const chat = { origin: "operator", kind: "dm", transport: undefined as string | undefined, parents: new Map() };
+  const chat = {
+    origin: "operator",
+    kind: "dm",
+    transport: undefined as string | undefined,
+    parents: new Map(),
+    agentId: undefined as string | undefined,
+  };
   const flags: Record<string, boolean> = { durableKernelV1Enabled: true, shellCommandsInChatEnabled: true };
   const send = vi.fn(
     async (_session: string, _input: Record<string, unknown>, _options: Record<string, unknown>) => ({}),
@@ -41,6 +47,8 @@ function setup() {
       assistant: { workspaceDir: "workspace", durable: { enabled: true, executionEnabled: true } },
     },
     storage: {
+      chatSessionPrefs: { get: async () => ({ agentId: chat.agentId }) },
+      agentProfiles: { find: async () => undefined },
       chatSessionMeta: {
         get: async () => ({ workspaceId: "default", origin: chat.origin, lifecycleStatus: "active" }),
       },
@@ -127,6 +135,16 @@ describe("chat goal run runtime", () => {
     });
     expect(options).toHaveProperty("goalCheck.goalId", "goal-1");
     expect(vi.mocked(createGoalCheckMarker).mock.lastCall?.[0].args).toEqual(request.args);
+  });
+
+  it("runs no check in a chat whose agent can't be used", async () => {
+    const t = setup();
+    t.chat.agentId = "deleted";
+    expect(await t.deps.runCheck(run, new AbortController().signal)).toMatchObject({
+      kind: "blocked",
+      detail: expect.stringContaining("no longer exists"),
+    });
+    expect(t.invokeTool).not.toHaveBeenCalled();
   });
 
   it("asks policy first, so a refused command leaves no approval behind", async () => {

@@ -1,3 +1,5 @@
+import { chatMemorySetting } from "./agent-access-runtime.js";
+import { turnMaySaveMemory } from "@goatcitadel/contracts";
 import {
   ConflictError,
   NotFoundError,
@@ -327,7 +329,9 @@ function retryInput(trace: ChatTurnTraceRecord, entry: Entry): Partial<ChatSendM
     model: trace.routing.effectiveModel ?? trace.routing.primaryModel ?? trace.model,
     mode: trace.mode,
     webMode: trace.webMode,
-    memoryMode: trace.memoryMode,
+    // A request's memory mode is saved to the chat, so an agent's own limit must not travel as one.
+    ...(trace.memoryMode === "off" ? { useMemory: false } : {}),
+    ...(turnMaySaveMemory(trace) ? { memoryMode: chatMemorySetting(trace.memoryMode) } : {}),
     thinkingLevel: trace.thinkingLevel,
     speedMode: trace.speedMode,
     subagentPolicy: trace.subagentPolicy,

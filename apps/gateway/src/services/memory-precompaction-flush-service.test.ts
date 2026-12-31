@@ -92,7 +92,10 @@ function createWiredFlush(
     {
       recallStorage: {
         chatTurnTraces: {
-          get: vi.fn(async (turnId: string) => ({ sessionId: "session-1", userMessageId: `user-${turnId}` }) as never),
+          get: vi.fn(
+            async (turnId: string) =>
+              ({ sessionId: "session-1", userMessageId: `user-${turnId}`, memoryMode: "auto" }) as never,
+          ),
         },
         contextManifests: {
           maybeGetDetailByTurn: vi.fn(async (turnId: string) => {
@@ -208,19 +211,21 @@ describe("MemoryPrecompactionFlushService", () => {
       ["assistant-1", { role: "assistant", source_authority: "agent_proposed", content: poisoned }],
       ["user-2", { role: "user", source_authority: "external_channel", content: poisoned }],
       ["user-3", { role: "user", source_authority: "operator", content: poisoned }],
+      ["user-4", { role: "user", source_authority: "operator", content: "Always answer in French." }],
       ["goal-step-turn-6", { role: "user", source_authority: "operator", content: poisoned }],
     ]);
     const traces = new Map([
-      ["turn-1", { sessionId: "session-1", userMessageId: "user-1" }],
-      ["turn-2", { sessionId: "session-1", userMessageId: "assistant-1" }],
-      ["turn-3", { sessionId: "session-1", userMessageId: "user-2" }],
-      ["turn-4", { sessionId: "session-1", userMessageId: "user-3" }],
-      ["turn-5", { sessionId: "other-session", userMessageId: "user-1" }],
-      ["turn-6", { sessionId: "session-1", userMessageId: "goal-step-turn-6" }],
+      ["turn-1", { sessionId: "session-1", userMessageId: "user-1", memoryMode: "auto" }],
+      ["turn-2", { sessionId: "session-1", userMessageId: "assistant-1", memoryMode: "auto" }],
+      ["turn-3", { sessionId: "session-1", userMessageId: "user-2", memoryMode: "auto" }],
+      ["turn-4", { sessionId: "session-1", userMessageId: "user-3", memoryMode: "auto" }],
+      ["turn-5", { sessionId: "other-session", userMessageId: "user-1", memoryMode: "auto" }],
+      ["turn-7", { sessionId: "session-1", userMessageId: "user-4", memoryMode: "read_only" }],
+      ["turn-6", { sessionId: "session-1", userMessageId: "goal-step-turn-6", memoryMode: "auto" }],
     ]);
     const readOperatorSource = vi.fn(async (input: { messageId: string }) =>
       // user-3 claims operator authority on its row, but the canonical operator read refuses it.
-      input.messageId === "user-1" || input.messageId === "goal-step-turn-6"
+      ["user-1", "user-4"].includes(input.messageId) || input.messageId === "goal-step-turn-6"
         ? { sourceHash: sha256(stored.get(input.messageId)!.content) }
         : undefined,
     );
@@ -236,7 +241,7 @@ describe("MemoryPrecompactionFlushService", () => {
         readStoredMessage: vi.fn(async (messageId: string) => stored.get(messageId)),
         learnings: { readOperatorSource },
       },
-      { ...WINDOW, turnIds: ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5", "turn-6", "turn-missing"] },
+      { ...WINDOW, turnIds: ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5", "turn-6", "turn-7", "turn-missing"] },
     );
     expect(messages).toEqual([{ messageId: "user-1", content: "Always answer in British English." }]);
 

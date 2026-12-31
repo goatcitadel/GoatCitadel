@@ -701,6 +701,7 @@ describe("deterministic autonomous Chat child admission", () => {
         ),
         storage: {
           heartbeatOccurrences: { find: vi.fn(async () => occurrence), markDurableBound },
+          chatSessionPrefs: { get: async () => undefined },
           capabilityCatalogSnapshots: {},
           chatTurnCapabilityProfiles: {},
         } as unknown as ChatAutonomousTurnDeps["storage"],

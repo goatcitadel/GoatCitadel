@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AgentSpecialistSchema, renderSpecialistSections } from "./agent-specialist.js";
+import { AgentToolCeilingLayerSchema } from "./agent-tool-ceiling.js";
 
 /** Names the exact saved version that work was admitted with. Set by the Gateway, never by a client. */
 export const AgentReferenceSchema = z.strictObject({
@@ -22,13 +23,17 @@ export const FrozenChatAgentSchema = AgentReferenceSchema.extend({
   title: z.string(),
   summary: z.string(),
   instructions: AgentSpecialistSchema.nullable(),
+  /** What the agent may use, with tool groups already turned into names. Left out when it limits nothing. */
+  limits: AgentToolCeilingLayerSchema.optional(),
+  /** Skill IDs to load for every message, when they fit. */
+  alwaysSkills: z.array(z.string().min(1)).optional(),
 });
 
 export type FrozenChatAgent = z.infer<typeof FrozenChatAgentSchema>;
 
 /** Saved settings that don't reach the model yet, each with the reason to show. */
 export interface UnusedAgentSetting {
-  setting: "defaultTools" | "presetDefaults";
+  setting: "defaultTools" | "presetDefaults" | "access.skills";
   reason: string;
 }
 

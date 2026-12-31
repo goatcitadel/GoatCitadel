@@ -31,6 +31,15 @@ describe("agent configuration", () => {
     ]);
   });
 
+  it("leaves unset access out of a version and names it when it changes", () => {
+    const before = agentConfigFromProfile(profile);
+    expect("access" in before).toBe(false);
+    const after = agentConfigFromProfile({ ...profile, access: { memory: "off" } });
+    expect(changedAgentConfigFields(before, after)).toEqual(["access"]);
+    expect(changedAgentConfigFields(after, before)).toEqual(["access"]);
+    expect(changedAgentConfigFields(before, before)).toEqual([]);
+  });
+
   it("refuses settings that nothing enforces yet", () => {
     const config = agentConfigFromProfile(profile);
     expect(AgentConfigSchema.safeParse({ ...config, limits: { costPerRunUsd: 1 } }).success).toBe(false);

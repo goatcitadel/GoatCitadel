@@ -1,3 +1,4 @@
+import { turnMaySaveMemory } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
 import type {
   LearnedMemoryItemRecord,
@@ -204,7 +205,7 @@ export async function readOperatorWindowMessages(
     const trace = await Promise.resolve()
       .then(() => sources.traces.get(turnId))
       .catch(() => undefined);
-    if (!trace?.userMessageId || trace.sessionId !== window.sessionId) continue;
+    if (!trace?.userMessageId || trace.sessionId !== window.sessionId || !turnMaySaveMemory(trace)) continue;
     const messageId = trace.userMessageId;
     if (isGoalStepMessageId(messageId)) continue;
     const stored = await sources.readStoredMessage(messageId, window.sessionId);

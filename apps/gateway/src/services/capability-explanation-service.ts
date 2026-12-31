@@ -27,7 +27,8 @@ import { CODE_MODE_ONLY_TOOL_NAMES } from "./chat-tool-families.js";
 
 export interface CapabilityExplanationHost {
   requireSession(sessionId: string): Promise<Pick<ChatSessionRecord, "sessionId" | "workspaceId">>;
-  listCatalog: WorkspaceTurnSkills["listCatalog"];
+  /** The session workspace's skills and tools, without the skills the turn's agent may not load. */
+  limitSkills(agentCeiling: unknown): Pick<WorkspaceTurnSkills, "listCatalog">;
   listConnectors(workspaceId: string): Promise<CapabilityConnectorsResponse>;
   inspectToolAccess(
     request: ToolAccessEvaluateRequest,
@@ -189,7 +190,11 @@ export class CapabilityExplanationService {
       }
     };
     const [catalog, connectors, prefs, profileRead] = await Promise.all([
-      read("the capability catalog", () => this.host.listCatalog("inspectable", workspaceId, session.sessionId)),
+      read("the capability catalog", () =>
+        this.host
+          .limitSkills(request.policyContext?.agentCeiling)
+          .listCatalog("inspectable", workspaceId, session.sessionId),
+      ),
       read("connected services", () => this.host.listConnectors(workspaceId)),
       read("conversation settings", () => this.host.getSessionPrefs(session.sessionId)),
       request.turnId

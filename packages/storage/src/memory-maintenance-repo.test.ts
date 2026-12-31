@@ -10,6 +10,8 @@ import type {
 } from "@goatcitadel/contracts";
 import { MemoryMaintenanceRepository, buildMemoryWorkspaceScopeSql } from "./memory-maintenance-repo.js";
 import { ChatSessionMetaRepository } from "./chat-session-meta-repo.js";
+import { ChatSessionPrefsRepository } from "./chat-session-prefs-repo.js";
+import { ChatTurnTraceRepository } from "./chat-turn-trace-repo.js";
 import { createDatabase } from "./sqlite.js";
 import { TempSqliteFiles } from "./temp-sqlite.test-support.js";
 
@@ -822,5 +824,41 @@ describe("MemoryMaintenanceRepository workspace scoping", () => {
   it("evaluates the dialect-specific legacy workspace expression once per predicate", () => {
     assert.equal(buildMemoryWorkspaceScopeSql("sqlite").match(/json_valid/g)?.length, 1);
     assert.equal(buildMemoryWorkspaceScopeSql("postgres").match(/jsonb_typeof/g)?.length, 1);
+  });
+
+  it("leaves out chats with memory off and turns that may not save memory", () => {
+    const { repo, db } = createRepoWithDb();
+    const cases = [
+      ["kept", "auto", undefined],
+      ["turn-off", "off", undefined],
+      ["turn-read-only", "read_only", undefined],
+      ["chat-off", "auto", "off"],
+    ] as const;
+    for (const [sessionId, turnMode, chatMode] of cases) {
+      insertEligibleSession({ db, sessionId, workspaceId: "workspace-1", finishedAt: "2026-03-20T10:30:00.000Z" });
+      db.prepare("UPDATE chat_turn_traces SET memory_mode = ? WHERE session_id = ?").run(turnMode, sessionId);
+      if (chatMode) new ChatSessionPrefsRepository(db).patch(sessionId, { memoryMode: chatMode });
+      db.prepare(
+        `INSERT INTO chat_tool_artifacts (
+           artifact_id, session_id, turn_id, tool_run_id, tool_name, byte_length, storage_rel_path, created_at
+         ) VALUES (?, ?, ?, 'run', 'read_file', 1, 'artifacts/a.txt', '2026-03-20T10:31:00.000Z')`,
+      ).run(`artifact-${sessionId}`, sessionId, `turn-${sessionId}`);
+    }
+    for (const since of [undefined, "2026-03-20T00:00:00.000Z"]) {
+      assert.equal(repo.countChangedSessions("workspace-1", since), 1);
+      assert.deepEqual(
+        repo.listEligibleSessions("workspace-1", since).map((session) => session.sessionId),
+        ["kept"],
+      );
+      assert.deepEqual(
+        repo.listRecentToolArtifacts("workspace-1", since).map((artifact) => artifact.sessionId),
+        ["kept"],
+      );
+    }
+    const traces = new ChatTurnTraceRepository(db);
+    assert.deepEqual(traces.listMemoryModesByMessage("turn-read-only", "user-turn-read-only"), ["read_only"]);
+    assert.deepEqual(traces.listMemoryModesByMessage("kept", "user-turn-read-only"), []);
+    assert.deepEqual(traces.listMessageIdsForMemory("kept"), undefined);
+    assert.deepEqual(traces.listMessageIdsForMemory("turn-off"), []);
   });
 });
