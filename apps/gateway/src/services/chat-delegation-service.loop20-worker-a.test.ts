@@ -24,7 +24,7 @@ import {
   UnverifiableDelegationInstructionsError,
   type ChatDelegationServiceHost,
 } from "./chat-delegation-service.js";
-import { readDelegatedSpecialists } from "./agent-runtime-resolver.js";
+import { resolveDelegatedAgents } from "./agent-runtime-resolver.js";
 import { specialistPlanHash } from "./agent-specialist-service.js";
 import { CONFIRMED_DELEGATION_WORKFLOW } from "./chat-confirmed-delegation-service.js";
 import { buildDeterministicAgentDurableRunId } from "./chat-turn-entry-service.js";
@@ -3015,7 +3015,7 @@ describe("ChatDelegationService loop 20 coverage", () => {
       Object.assign(deps.storage, {
         agentProfiles: { getByRoleId: async () => (hasProfile ? profile : undefined) },
       });
-      const specialists = await readDelegatedSpecialists(
+      const agents = await resolveDelegatedAgents(
         { getByRoleId: async () => (hasProfile ? profile : undefined) } as never,
         ["qa"],
       );
@@ -3035,7 +3035,7 @@ describe("ChatDelegationService loop 20 coverage", () => {
           },
         } as never,
         workflowTemplate: CONFIRMED_DELEGATION_WORKFLOW,
-        expectedSpecialistHash: specialistPlanHash(specialists),
+        expectedSpecialistHash: specialistPlanHash(agents),
       });
       expect(atAdmission).toEqual([[hasProfile]]);
     },
@@ -3149,6 +3149,160 @@ describe("ChatDelegationService loop 20 coverage", () => {
       expect(await learnedFrom(access())).toEqual(["user", "assistant"]);
       expect(await learnedFrom(access("read_only"))).toEqual(["user"]);
       expect(await learnedFrom(access("off"))).toEqual(["user"]);
+    });
+  });
+
+  describe("an agent's own model on the work it is given", () => {
+    const qa = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!;
+    const reference = { agentId: "qa-id", roleId: "qa", revision: 3, sha256: "a".repeat(64) };
+    const own = { providerId: "careful", model: "careful-1", thinkingLevel: "deep" as const };
+    const request = {
+      objective: "Check the release",
+      roles: ["qa", "coder"],
+      mode: "sequential" as const,
+      providerId: "openai",
+      model: "gpt-4.1",
+      policyRunId: "durable-parent-own-model",
+      steps: [
+        { stepId: "check", role: "qa", objective: "Check it" },
+        { stepId: "patch", role: "coder", objective: "Patch it", dependsOnStepIds: ["check"] },
+      ],
+    };
+    const setUp = (model: object) => {
+      const harness = createHarness();
+      const { deps } = harness;
+      const profile = {
+        ...qa,
+        agentId: "qa-id",
+        updatedAt: "first",
+        revision: 3,
+        lifecycleStatus: "active",
+        specialistSource: "builtin",
+        model,
+      };
+      Object.assign(deps, {
+        llmService: {
+          getRuntimeConfig: () => ({
+            activeProviderId: "openai",
+            providers: ["openai", "careful"].map((providerId) => ({
+              providerId,
+              label: providerId,
+              baseUrl: `https://${providerId}.example.com/v1`,
+              hasApiKey: true,
+            })),
+          }),
+        },
+      });
+      const getByRoleId = vi.fn(async (roleId: string) => (roleId === "qa" ? profile : undefined));
+      Object.assign(deps.storage, {
+        agentProfiles: { getByRoleId, getRevision: async () => ({ config: { model } }) },
+      });
+      deps.storage.chatDelegationSteps.findAgent.mockImplementation((stepId?: string) =>
+        deps.storage.chatDelegationSteps.get(stepId!).role === "qa" ? reference : undefined,
+      );
+      const prefs = deps.storage.chatSessionPrefs.ensure();
+      deps.storage.chatSessionPrefs.ensure.mockReturnValue({ ...prefs, providerId: "openai", model: "gpt-4.1" });
+      const used = () =>
+        deps.agentSendChatMessage.mock.calls.map(([, sent]: any) => {
+          const { providerId, model: name, thinkingLevel } = sent as ChatSendMessageRequest;
+          return { providerId, model: name, thinkingLevel };
+        });
+      return { ...harness, used, getByRoleId, usual: prefs.thinkingLevel };
+    };
+    const chatModel = { providerId: "openai", model: "gpt-4.1" };
+
+    it("runs that worker on it, and the others on the chat's", async () => {
+      const { service, deps, used, usual } = setUp(own);
+      await service.runChatDelegation("sess-1", request);
+      expect(used()).toEqual([own, { ...chatModel, thinkingLevel: usual }]);
+      // The worker's own chat says the same, for the answers after this one.
+      expect(vi.mocked(deps.updateChatSessionPrefs).mock.calls.map(([, patch]) => patch)).toEqual([
+        expect.objectContaining(own),
+        expect.objectContaining(chatModel),
+      ]);
+    });
+
+    it("uses the model chosen for this work instead", async () => {
+      const { service, used } = setUp(own);
+      await service.runChatDelegation("sess-1", { ...request, model: "chosen" });
+      expect(used().map(({ model }: { model?: string }) => model)).toEqual(["chosen", "chosen"]);
+    });
+
+    it("refuses a confirmed plan that would use other models than it named", async () => {
+      for (const [named, chosen, runs] of [
+        [["qa on careful-1"], "gpt-4.1", true],
+        [["qa on careful-1"], "chosen", false],
+        [[], "gpt-4.1", false],
+      ] as const) {
+        const { service, deps } = setUp(own);
+        const options = { expectedWorkerModels: named };
+        const run = service.runChatDelegation("sess-1", { ...request, model: chosen }, undefined, options);
+        if (runs) await run;
+        else await expect(run).rejects.toThrow(/other models than the ones it named/);
+        expect(deps.agentSendChatMessage).toHaveBeenCalledTimes(runs ? 2 : 0);
+      }
+    });
+
+    it("starts nothing when the model can't run", async () => {
+      const { service, deps } = setUp({ providerId: "missing", model: "x" });
+      await expect(service.runChatDelegation("sess-1", request)).rejects.toThrow(/The qa agent's model can't run/);
+      expect(deps.agentSendChatMessage).not.toHaveBeenCalled();
+    });
+
+    it("keeps the planned model when the plan goes on later, whatever the agent uses by then", async () => {
+      const { service, deps, steps, used, getByRoleId } = setUp(own);
+      const waitingFirst = {
+        ...request,
+        steps: [
+          { stepId: "patch", role: "coder", objective: "Patch it" },
+          { stepId: "check", role: "qa", objective: "Check it", dependsOnStepIds: ["patch"] },
+        ],
+        roles: ["coder", "qa"],
+      };
+      deps.agentSendChatMessage = vi.fn(async (childSessionId: string): Promise<ChatSendMessageResponse> => {
+        const response = createChatResponse(childSessionId);
+        if (deps.agentSendChatMessage.mock.calls.length !== 1) return response;
+        const durable = { runId: `durable-${childSessionId}`, status: "waiting" as const };
+        return { ...response, trace: { ...response.trace!, status: "waiting_for_approval", durable } };
+      }) as never;
+      const waiting = await service.runChatDelegation("sess-1", waitingFirst);
+      const [patch] = waiting.steps;
+      steps.set(patch!.stepId, { ...patch!, status: "completed", output: "Done.", finishedAt: "2026-05-14T00:00:02Z" });
+      getByRoleId.mockResolvedValue(undefined);
+      await new ChatDelegationService(deps).runChatDelegation("sess-1", waitingFirst);
+      expect(used().at(-1)).toEqual(own);
+    });
+
+    it("doesn't give a resumed worker's model or thinking level to the next one", async () => {
+      const { service, deps, durableRuns, used, usual } = setUp(own);
+      const child = { runId: "durable-child-own", sessionId: "delegate-session-1" };
+      deps.agentSendChatMessage = vi.fn(
+        async (
+          childSessionId: string,
+          sent: ChatSendMessageRequest,
+          options: { turnIdentity: TestAgentTurnIdentity },
+        ): Promise<ChatSendMessageResponse> => {
+          const identity = options.turnIdentity;
+          const response = createIdentifiedChatResponse(childSessionId, identity);
+          if (childSessionId !== child.sessionId) return response;
+          const first = deps.agentSendChatMessage.mock.calls.length === 1;
+          const durable = { runId: child.runId, status: first ? ("waiting" as const) : ("completed" as const) };
+          if (!first) return { ...response, trace: { ...response.trace!, durable } };
+          const run = buildPersistedChildDurableRun({ ...child, workspaceId: "default", identity, request: sent });
+          durableRuns.set(child.runId, run);
+          return { ...response, trace: { ...response.trace!, status: "waiting_for_approval", durable } };
+        },
+      ) as never;
+      const actor = { operatorId: "operator-1", authActorId: "operator-1", authActorSource: "token" as const };
+      const waiting = await service.runChatDelegation("sess-1", { ...request, ...actor });
+      expect(used()).toEqual([own]);
+      const resumed = await service.resumePersistedChatDelegation({
+        delegationRunId: waiting.runId,
+        stepId: waiting.steps[0]!.stepId,
+        durableRunId: child.runId,
+      });
+      expect(resumed.status).toBe("completed");
+      expect(used()).toEqual([own, own, { ...chatModel, thinkingLevel: usual }]);
     });
   });
 

@@ -1,4 +1,4 @@
-import { withTurnAgentLimits } from "./agent-access-runtime.js";
+import { turnAgentCeiling, withTurnAgentLimits } from "./agent-access-runtime.js";
 import { readLlamaTimings } from "./local-chat-prompt.js";
 import { applyDelegatedSpecialist } from "./agent-specialist-service.js";
 import { automaticLocalRecall } from "./local-chat-recall.js";
@@ -9,6 +9,7 @@ import {
   isObsidianTool,
   OBSIDIAN_TOOL_NAMES,
   type ObsidianToolName,
+  agentRunLimits,
   parseCapabilityDescribeArgs,
   parseCapabilitySearchArgs,
   projectManagedFileToolArgs,
@@ -440,7 +441,9 @@ import {
 import {
   createTurnProgressClock,
   creditTurnProgressClock,
+  describeAgentCeiling,
   describeTurnCeiling,
+  isAgentCeiling,
   isTurnContextNearlyFull,
   readTurnCeiling,
   renewTurnDeadline,
@@ -819,6 +822,8 @@ export interface ChatTurnAgentRunnerInput {
   parentTurnId?: string;
   branchKind?: ChatTurnBranchKind;
   sourceTurnId?: string;
+  /** The turn this one tries again by itself. Both count as one run of an agent. */
+  reflectsOnTurnId?: string;
   content: string;
   mode: ChatMode;
   model?: string;
@@ -1129,6 +1134,8 @@ export interface ChatTurnAgentRunnerDeps {
   /** The user's own limits for a Chat reply, read once as it starts. */
   readReplyLimits?: () => ChatReplyLimits | undefined;
   /** What a goal's own limit leaves for the reply that is running. Undefined means no such limit. */
+  /** What a run used so far: its own model calls and those of the helpers it started. */
+  readRunUseUsd: (sessionId: string, turnId: string) => Promise<number>;
   readGoalUseLeftUsd?: (reply: {
     sessionId: string;
     turnId: string;
@@ -3312,6 +3319,14 @@ export class ChatTurnAgentRunner {
     let progressClock = turnExtension
       ? createTurnProgressClock(turnExtension, codingState ? 0 : Date.now())
       : undefined;
+    const agentLimits = agentRunLimits(turnAgentCeiling(input.policyContext, input));
+    let agentClock =
+      agentLimits.minutes || agentLimits.toolCalls
+        ? createTurnProgressClock(
+            { maxMinutes: agentLimits.minutes, maxToolCalls: agentLimits.toolCalls },
+            codingState ? 0 : Date.now(),
+          )
+        : undefined;
     let earlierWindowToolRuns = 0;
     let stoppedWithWorkKept = false;
     // The longest request of this turn that the model's server read, by its own count.
@@ -3329,16 +3344,21 @@ export class ChatTurnAgentRunner {
       }));
     };
     const toolRunsUsed = (): number => (codingState ? codingTotalToolRuns : earlierWindowToolRuns + toolRunCount);
-    const reachedTurnCeiling = (toolRunCost = 0): TurnCeiling | undefined =>
-      progressClock &&
-      readTurnCeiling({
-        clock: progressClock,
+    const reachedTurnCeiling = (toolRunCost = 0): TurnCeiling | undefined => {
+      const used = {
         toolRunsUsed: toolRunsUsed() + Math.max(0, toolRunCost - 1),
         now: codingState ? chargeCodingActiveTime(codingState).activeUsedMs : Date.now(),
-      });
+      };
+      const agentCeiling = agentClock && readTurnCeiling({ clock: agentClock, ...used });
+      if (agentCeiling) return `agent_${agentCeiling}`;
+      return progressClock && readTurnCeiling({ clock: progressClock, ...used });
+    };
+    const agentToolRunsLeft = (): number =>
+      agentClock ? Math.max(0, agentClock.maxToolCalls - toolRunsUsed()) : Number.POSITIVE_INFINITY;
     const remainingToolRuns = (): number =>
       Math.min(
         executionBudget.maxToolRunsPerTurn - toolRunCount,
+        agentToolRunsLeft(),
         progressClock ? progressClock.maxToolCalls - toolRunsUsed() : Number.POSITIVE_INFINITY,
       );
     // For the calls GoatCitadel starts by itself: they count towards the limits the user set as well.
@@ -3394,6 +3414,13 @@ export class ChatTurnAgentRunner {
       noteDegradedOutcome(failureClass);
     };
     const stopAtTurnCeiling = (ceiling: TurnCeiling): void => {
+      if (isAgentCeiling(ceiling)) {
+        // Never "budget_exceeded": that one stands for the daily limit, and ends the other work of a plan too.
+        const failureClass = ceiling === "agent_tool_runs" ? "tool_run_budget_exceeded" : "turn_budget_exceeded";
+        const reason = describeAgentCeiling(ceiling, agentLimits);
+        stopWithWorkKept(failureClass, reason, "continue_from_partial", "agent_limit");
+        return;
+      }
       if (ceiling !== "spend" && !turnExtension) return;
       const failureClass = ceiling === "spend" ? "budget_exceeded" : "turn_budget_exceeded";
       stopWithWorkKept(
@@ -3408,6 +3435,13 @@ export class ChatTurnAgentRunner {
       const { sessionId, turnId, userMessageId } = input;
       const left = await this.deps.readGoalUseLeftUsd?.({ sessionId, turnId, userMessageId });
       return left !== undefined && left <= 0 ? "spend" : undefined;
+    };
+    // A retry that reflects on an answer is a turn of its own, but still the same run.
+    const reachedAgentCost = async (): Promise<TurnCeiling | undefined> => {
+      if (agentLimits.costUsd === undefined) return undefined;
+      const turnIds = [input.turnId, ...(input.reflectsOnTurnId ? [input.reflectsOnTurnId] : [])];
+      const used = await Promise.all(turnIds.map((turnId) => this.deps.readRunUseUsd(input.sessionId, turnId)));
+      return used.reduce((sum, value) => sum + value, 0) >= agentLimits.costUsd ? "agent_spend" : undefined;
     };
     // Ends the reply before more work starts, so a tool never runs when the model could not read its result.
     const readSpendingStop = async (): Promise<string | undefined> =>
@@ -3505,9 +3539,11 @@ export class ChatTurnAgentRunner {
       if (turnExtension) {
         turnBudgetDeadline = Math.max(turnBudgetDeadline, createTurnBudgetDeadline(effectiveTurnBudgetMs));
       }
-      const ceiling = reachedTurnCeiling() ?? reachedContextCeiling(true);
+      const ceiling = reachedTurnCeiling() ?? reachedContextCeiling(true) ?? (await reachedAgentCost());
       const mayAsk =
         ceiling !== "time" &&
+        ceiling !== "agent_time" &&
+        ceiling !== "agent_spend" &&
         turnBudgetDeadline - Date.now() > executionBudget.minSynthesisReserveMs &&
         !(await readSpendingStop());
       const hasTools = toolSchema.tools.length > 0 && (checkpointContinuation || hasToolRunsLeft());
@@ -5064,12 +5100,15 @@ export class ChatTurnAgentRunner {
           renewTurnBudgetOnProgress();
           const turnCeiling =
             toolRuns.length > 0 || codingState
-              ? (reachedTurnCeiling() ?? reachedContextCeiling() ?? (await reachedGoalLimit()))
+              ? (reachedTurnCeiling() ??
+                reachedContextCeiling() ??
+                (await reachedGoalLimit()) ??
+                (await reachedAgentCost()))
               : undefined;
           // With every check recorded, only the answer may be left. If the model wants another call, that stops it.
           const mayAnswerAtToolLimit =
             codingState &&
-            turnCeiling === "tool_runs" &&
+            (turnCeiling === "tool_runs" || turnCeiling === "agent_tool_runs") &&
             evaluateCodingCompletion(codingState, toolRuns, "").length === 0;
           if (turnCeiling && !mayAnswerAtToolLimit) {
             stopAtTurnCeiling(turnCeiling);
@@ -6199,7 +6238,8 @@ export class ChatTurnAgentRunner {
             const priorToolRunsSnapshot = [...toolRuns];
             // Checked after the waits above, which take time too. Past a limit nothing starts here, and the serial loop
             // below stops the turn. A first batch may still run, as a first call may.
-            const callsToStart = toolRuns.length > 0 && reachedTurnCeiling() ? [] : toolCalls;
+            const callsToStart =
+              toolRuns.length > 0 && reachedTurnCeiling() ? [] : toolCalls.slice(0, agentToolRunsLeft());
             await Promise.all(
               callsToStart.map(async (parallelToolCall) => {
                 try {
@@ -6604,9 +6644,9 @@ export class ChatTurnAgentRunner {
               currentTurnBudgetMs: effectiveTurnBudgetMs,
               turnBudgetDeadline,
             }));
-            if (progressClock) {
-              progressClock = creditTurnProgressClock(progressClock, effectiveTurnBudgetMs - budgetBeforeErrandMs);
-            }
+            const errandMs = effectiveTurnBudgetMs - budgetBeforeErrandMs;
+            if (progressClock) progressClock = creditTurnProgressClock(progressClock, errandMs);
+            if (agentClock) agentClock = creditTurnProgressClock(agentClock, errandMs);
             yield {
               type: "tool_start",
               sessionId: input.sessionId,
@@ -8868,8 +8908,8 @@ export class ChatTurnAgentRunner {
     input: ChatTurnAgentRunnerInput,
     toolRun: ChatToolRunRecord,
   ): Promise<void> {
-    const enqueue = this.deps.enqueueRuntimeDecision;
-    if (!enqueue && !this.deps.recordRuntimeDecision) return;
+    const { enqueueRuntimeDecision: enqueue, recordRuntimeDecision: record } = this.deps;
+    if (!enqueue && !record) return;
     const kind: RuntimeDecisionTraceAppendInput["kind"] = toolRun.reused
       ? "tool_reused"
       : toolRun.status === "approval_required"
@@ -8949,7 +8989,7 @@ export class ChatTurnAgentRunner {
           enqueue(decision);
           return;
         }
-        return this.deps.recordRuntimeDecision?.(decision);
+        return record?.(decision);
       });
     } catch (error) {
       if (isDurableControlError(error)) throw error;

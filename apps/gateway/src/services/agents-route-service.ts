@@ -61,7 +61,7 @@ export interface AgentsRoutePortDependencies {
   ) => ChatSpecialistCandidateRecord | Promise<ChatSpecialistCandidateRecord>;
   publishRealtime: (eventType: string, source: string, payload?: Record<string, unknown>) => Promise<unknown>;
   requireTypedRunVariables: () => void | Promise<void>;
-  listLoadableSkillIds: () => Promise<string[]>;
+  readAgentPreviewSources: () => Promise<Parameters<typeof previewAgentRuntime>[2]>;
 }
 
 export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): AgentsRoutePort {
@@ -281,7 +281,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       return updated;
     },
     previewAgentRuntime: async (agentId: string): Promise<AgentRuntimePreview> =>
-      previewAgentRuntime(deps.storage.agentProfiles, agentId, await deps.listLoadableSkillIds()),
+      previewAgentRuntime(deps.storage.agentProfiles, agentId, await deps.readAgentPreviewSources()),
     restoreAgentProfile: async (agentId: string): Promise<AgentProfileRecord> => {
       const restored = await deps.storage.agentProfiles.restore(agentId);
       const agent = await getAgent(restored.agentId);

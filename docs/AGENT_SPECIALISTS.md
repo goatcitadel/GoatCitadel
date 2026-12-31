@@ -61,7 +61,7 @@ A captured request can show which instructions reached the model. Quality depend
 
 - The **When to use** field helps a person select a role. The existing Chat routing rules supply suggestions. Editing that field does not train a router. A named request such as “Ask QA to check the coder's patch” can prompt for confirmation when **Ask before delegating** is enabled. Chat proposes explicitly named roles in order. Its inferred suggestions for an active turn are limited to three. Use the picker for a custom role. Aliases and search tags do not dispatch work.
 - The picker sends a role ID, agent ID and revision. The Gateway loads the active profile and rejects a stale selection. The worker receives only its own instructions. A new plan sees subsequent edits. Admitted work resumes from its immutable step snapshot, even after a profile edit. Older steps without a specialty remain unchanged.
-- Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile can [limit](#limit-what-an-agent-may-use) tools, skills and memory. It does not enable skills, choose a different model, create private memory or turn a review request into a technical write lock.
+- Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile can [limit](#limit-what-an-agent-may-use) tools, skills and memory, and can name [a model and run limits](#choose-an-agents-model-and-run-limits). It does not enable skills, create private memory or turn a review request into a technical write lock.
 - Unconfigured role labels, ordinary replies in a chat without an agent, read-only workspace exploration and automatic fan-out keep their respective execution paths. Composer presets and the workspace's imported catalog have separate controls.
 
 ## Use an agent in a chat
@@ -73,7 +73,7 @@ A chat can use one saved agent. The model then gets the agent's name, title, sum
 | `PATCH /api/v1/chat/sessions/:sessionId/prefs` with `agentId` and `expectedRevision` | The chat uses that agent from its next message. Send `null` to stop using one. |
 | `GET /api/v1/agents/:agentId/effective` | The exact text a chat would send now, the version it comes from, and which saved settings aren't used and why. |
 
-- An agent never adds tools, chooses a model or skips an approval. It can [limit what it may use](#limit-what-an-agent-may-use). Suggested tools and the composer preset are reported as unused.
+- An agent never adds tools or skips an approval. It can [limit what it may use](#limit-what-an-agent-may-use) and [name a model](#choose-an-agents-model-and-run-limits). Suggested tools and the composer preset are reported as unused.
 - A message keeps the version it started with. If it waits for an approval or the Gateway restarts, editing, replacing or deleting the agent doesn't change it.
 - If the chosen agent is archived, deleted or fails the text checks, the next message is refused: it is not saved and the model is not asked. A scheduled message in that chat is marked as failed. Restore the agent, choose another or clear it.
 - Each message stores a permanent copy of the agent's name, title, summary and instructions, so an interrupted message can finish as it started. Deleting the agent or the chat doesn't remove those copies. Keep private data out of agents.
@@ -122,9 +122,50 @@ What the limits don't cover:
 - A side chat starts without an agent, so it starts without these limits.
 - A chat's reply that uses a worker's answer is the chat's own message, so the chat's memory setting applies to it.
 
+## Choose an agent's model and run limits
+
+An agent can carry a `model` and `limits`. Both are optional, and so is every field in them. Send them like `access`: `null` removes one, and leaving it out keeps it. There is no screen for this yet.
+
+```json
+{
+  "model": {
+    "providerId": "anthropic",
+    "model": "claude-opus-5-6",
+    "thinkingLevel": "deep",
+    "fallbacks": [{ "providerId": "openai", "model": "gpt-5", "allowLocalToCloud": false }]
+  },
+  "limits": { "costUsd": 2.5, "minutes": 30, "toolCalls": 60 }
+}
+```
+
+The model:
+
+- Choosing the agent in a chat makes its model, thinking level and backup models the chat's own settings. What you choose in the chat afterwards replaces them. Editing the agent later doesn't change a chat that already uses it.
+- When the chat stops using the agent, it returns to your usual model, unless you chose another one since. If the agent's model was changed or the agent was deleted meanwhile, the chat keeps the model it has.
+- A model named in the same request as the agent is kept.
+- A delegated worker runs on its own agent's model. If you choose a different model for that piece of work, the worker uses yours. A plan that asks first names each worker's own model, and is refused if those have changed by the time you answer.
+- If the chat uses a local model, a worker moves to a cloud model only when its agent has `"allowLocalToCloud": true`. Otherwise it stays on the chat's model.
+- If the model doesn't have the thinking level, the nearest lower one is used.
+- An agent whose provider isn't set up or has no key is refused when you choose it, and so is a plan that needs it. The `effective` request says what is wrong.
+- Backup models work in chats, under the same switch as the chat's own. Workers don't use them.
+
+The limits are for one run: one reply, or one piece of work given to a worker. There are none unless you set them.
+
+| Setting | Ends the run when |
+| --- | --- |
+| `costUsd` | Its model calls have cost this much, helpers included. A subscription counts at API prices. A model without a known price counts as 0. |
+| `minutes` | It has worked this long. Waiting for an approval doesn't count, and the time starts again after one. |
+| `toolCalls` | It has made this many tool calls. |
+
+- A run that reaches a limit keeps its work and writes one last answer from it. A call that is already running finishes, so the cost can end a little above the limit.
+- **Continue** starts a new run with the full limits.
+- Workers keep the limits of the agent that started them as well as their own. The lowest one applies. Each worker counts its own use from zero, so three workers under a $1 limit can use $1 each.
+- When GoatCitadel tries an answer again by itself, the cost goes on counting but time and tool calls start again. It doesn't try again after a run that reached a limit.
+- A chat whose agent has a run limit isn't sent to a remote worker, and can't create a schedule.
+
 ## Saved versions
 
-The Gateway keeps every saved change to a profile as a numbered version: name, title, summary, specialties, suggested tools, aliases, composer preset, limits and custom instructions. A version is never rewritten and does not expire. Permanently deleting a custom agent deletes its versions too.
+The Gateway keeps every saved change to a profile as a numbered version: name, title, summary, specialties, suggested tools, aliases, composer preset, model, limits and custom instructions. A version is never rewritten and does not expire. Permanently deleting a custom agent deletes its versions too.
 
 There is no screen for this yet. The Gateway offers:
 

@@ -959,6 +959,7 @@ async function runAgentSendChatMessageLlmPath(
       prepared.prefs.planningMode !== "advisory" &&
       !controller.signal.aborted &&
       !turnResult.requiresApproval &&
+      turnResult.turnTrace.failure?.replyStop !== "agent_limit" &&
       (turnResult.turnTrace.status === "failed" || looksLowConfidenceResponse(turnResult.assistantContent));
 
     if (shouldAttemptReflection) {
@@ -1004,6 +1005,7 @@ async function runAgentSendChatMessageLlmPath(
         parentTurnId: prepared.parentTurnId,
         branchKind: "retry",
         sourceTurnId: turnId,
+        reflectsOnTurnId: turnId,
         content: retryPrompt,
         mode,
         providerId:

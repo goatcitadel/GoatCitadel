@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AgentMemoryAccessSchema, type AgentMemoryAccess } from "./agent-access.js";
+import { AgentRunLimitsSchema, type AgentRunLimits } from "./agent-model.js";
 
 /** One agent's (or one test level's) limits. Patterns use the tool policy's `*` wildcard. */
 export interface AgentToolCeilingLayer {
@@ -13,10 +14,12 @@ export interface AgentToolCeilingLayer {
   /** Only these skill IDs. Absent inherits every skill the workspace allows. */
   skills?: string[];
   memory?: AgentMemoryAccess;
+  /** Limits on the cost, minutes and tool calls of one run. */
+  run?: AgentRunLimits;
 }
 
 /**
- * Server-written limits on tools, skills and memory. Each use must pass every layer, so adding a layer can only narrow access. It never allows
+ * Server-written limits on tools, skills, memory and the size of a run. Each use must pass every layer, so adding a layer can only narrow access. It never allows
  * a tool on its own: normal policy, Wards, grants and approvals still apply.
  */
 export interface AgentToolCeiling {
@@ -34,6 +37,7 @@ export const AgentToolCeilingLayerSchema = z.strictObject({
   alwaysAsk: patternsSchema.optional(),
   skills: patternsSchema.optional(),
   memory: AgentMemoryAccessSchema.optional(),
+  run: AgentRunLimitsSchema.optional(),
 });
 export const AgentToolCeilingSchema = z.strictObject({
   version: z.literal(1),
@@ -78,6 +82,16 @@ export function agentMemoryAccess(ceiling: unknown): { read: boolean; write: boo
     read: layers?.every((layer) => layer.memory !== "off") ?? false,
     write: layers?.every((layer) => layer.memory === undefined) ?? false,
   };
+}
+
+/** The lowest of each run limit across the layers. Limits that can't be read already deny every tool. */
+export function agentRunLimits(ceiling: unknown): Partial<AgentRunLimits> {
+  const layers = readAgentToolCeiling(ceiling)?.layers ?? [];
+  const lowest = (key: keyof AgentRunLimits) => {
+    const values = layers.flatMap(({ run }) => run?.[key] ?? []);
+    return values.length > 0 ? { [key]: Math.min(...values) } : {};
+  };
+  return { ...lowest("costUsd"), ...lowest("minutes"), ...lowest("toolCalls") };
 }
 
 /** Copies the ceiling from the contexts that `rebuilt` replaces. Use it wherever a policy context is resolved again. */

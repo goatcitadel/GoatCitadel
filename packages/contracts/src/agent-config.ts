@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AgentAccessSchema } from "./agent-access.js";
+import { AgentModelSchema, AgentRunLimitsSchema } from "./agent-model.js";
 import { AgentSpecialistSchema } from "./agent-specialist.js";
 import type { AgentPresetDefaults, AgentProfileRecord } from "./agents.js";
 import { canonicalJsonString } from "./canonical-json.js";
@@ -44,8 +45,10 @@ export const AgentConfigSchema = z.strictObject({
   presetDefaults: presetDefaultsSchema.nullable(),
   /** Null means no custom instructions: a built-in role then follows the ones shipped with the installed release. */
   specialist: AgentSpecialistSchema.nullable(),
-  /** Left out when unset, so the hashes of versions saved before this section existed stay the same. */
+  /** These are left out when unset, so the hashes of versions saved before a section existed stay the same. */
   access: AgentAccessSchema.optional(),
+  model: AgentModelSchema.optional(),
+  limits: AgentRunLimitsSchema.optional(),
 });
 
 export type AgentConfig = z.infer<typeof AgentConfigSchema>;
@@ -97,6 +100,8 @@ type ConfigurableProfile = Pick<
   | "specialist"
   | "specialistSource"
   | "access"
+  | "model"
+  | "limits"
 >;
 
 export function agentConfigFromProfile(profile: ConfigurableProfile): AgentConfig {
@@ -111,6 +116,8 @@ export function agentConfigFromProfile(profile: ConfigurableProfile): AgentConfi
     presetDefaults: compactPreset(profile.presetDefaults),
     specialist: profile.specialistSource === "custom" ? profile.specialist : null,
     ...(profile.access === undefined ? {} : { access: profile.access }),
+    ...(profile.model === undefined ? {} : { model: profile.model }),
+    ...(profile.limits === undefined ? {} : { limits: profile.limits }),
   });
 }
 

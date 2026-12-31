@@ -1266,9 +1266,9 @@ export interface ChatTurnFailureRecord {
   planLimit?: ChatPlanLimitFailureRecord;
   /**
    * Set only when a reply that was still getting somewhere ended early with its results kept, so it can be continued:
-   * at a limit the user set for Chat replies, or because the model could not read much more.
+   * at a limit the user set for Chat replies or for one agent, or because the model could not read much more.
    */
-  replyStop?: "user_limit" | "context_full";
+  replyStop?: "user_limit" | "agent_limit" | "context_full";
 }
 
 export interface ChatPlanLimitFailureRecord {

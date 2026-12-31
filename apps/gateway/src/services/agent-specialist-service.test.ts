@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   AgentSpecialistSchema,
@@ -5,7 +6,9 @@ import {
   ConflictError,
   renderSpecialistInstructions,
   SPECIALIST_FIELD_LIMITS,
+  canonicalJsonString,
   ValidationError,
+  type AgentModel,
   type AgentProfileRecord,
   type ChatCompletionRequest,
 } from "@goatcitadel/contracts";
@@ -111,8 +114,18 @@ describe("specialist roles", () => {
       },
       ["qa"],
     );
-    expect(specialistPlanHash(first)).not.toBe(specialistPlanHash(changed));
-    expect(specialistPlanHash(first)).toBe(specialistPlanHash(await readDelegatedSpecialists(reader, ["qa"])));
+    const hash = (specialists: typeof first, model?: AgentModel) =>
+      specialistPlanHash(new Map([...specialists].map(([role, specialist]) => [role, { specialist, model }])));
+    expect(hash(first)).not.toBe(hash(changed));
+    expect(hash(first)).toBe(hash(await readDelegatedSpecialists(reader, ["qa"])));
+    // A plan that waits for an answer while GoatCitadel is updated keeps the hash it was saved with.
+    expect(hash(first)).toBe(
+      createHash("sha256")
+        .update(canonicalJsonString([...first.entries()]))
+        .digest("hex"),
+    );
+    const model = { providerId: "p", model: "a" };
+    expect(new Set([hash(first), hash(first, model), hash(first, { ...model, model: "b" })]).size).toBe(3);
     expect(() => applyDelegatedSpecialist([{ role: "user", content: "Ordinary chat" }], first.get("qa")!)).toThrow(
       ConflictError,
     );

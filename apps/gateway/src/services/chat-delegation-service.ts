@@ -50,6 +50,7 @@ import {
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { scanPromptwareContent, type PromptwareRuleId } from "./assembled-prompt-injection-guard.js";
 import { chatMemorySetting, withCeiling } from "./agent-access-runtime.js";
+import { fitThinkingLevel, listOwnModels, planWorkerRoute, withCheckedProviders } from "./agent-model-runtime.js";
 import {
   chatAgentCeiling,
   readDelegatedSpecialists,
@@ -291,6 +292,8 @@ export interface ChatDelegationProgressCallbacks {
 export interface ChatDelegationRunOptions {
   /** Bound by the operator's pending confirmation, never populated from a public request. */
   expectedSpecialistHash?: string;
+  /** Each worker with a model of its own, in the words the operator confirmed. */
+  expectedWorkerModels?: readonly string[];
   /** Confirmed active-turn delegation inherits its immutable admitted posture. */
   admittedProfile?: ChatTurnCapabilityProfileRecord;
   abortSignal?: AbortSignal;
@@ -687,6 +690,7 @@ export interface ChatDelegationServiceHost {
   listChatMessages(sessionId: string, limit: number): Promise<Array<{ role: string; content: string }>>;
   normalizeWorkspaceId(workspaceId?: string): string;
   ensureChatSessionModelDefaults(sessionId: string, prefs: ChatSessionPrefsRecord): ChatSessionPrefsRecord;
+  readonly llmService: Parameters<typeof planWorkerRoute>[0]["llm"];
   createChatSession(input: {
     stableKey?: string;
     workspaceId?: string;
@@ -1067,8 +1071,9 @@ export class ChatDelegationService {
         objective: persisted.objective,
         roles: persisted.roles,
         mode: persisted.mode,
-        providerId: asOptionalTrimmedString(request.providerId) ?? persisted.providerId,
-        model: asOptionalTrimmedString(request.model) ?? persisted.model,
+        // The resumed step keeps its own request. These are for the others, which may use another model.
+        providerId: persisted.providerId ?? asOptionalTrimmedString(request.providerId),
+        model: persisted.model ?? asOptionalTrimmedString(request.model),
         steps: persistedSteps.map((step) => ({
           stepId: step.stepId,
           index: step.index,
@@ -1372,15 +1377,16 @@ export class ChatDelegationService {
     if (explorerProfile && stableParentRun && !frozenExplorerScope) {
       throw new Error(`Workspace Explorer ${stableParentRun.runId} has no frozen filesystem scope.`);
     }
-    if (explorerProfile && frozenExplorerScope) {
+    const assertExplorerScope = async (scope: NonNullable<ChatDelegationStepRecord["scopeControl"]>) => {
       if (!deps.assertDelegatedFilesystemScopeBinding) {
         throw new Error("Workspace explorer scope-binding validation is not configured.");
       }
-      await deps.assertDelegatedFilesystemScopeBinding(sessionId, frozenExplorerScope);
-      if (parentProjectId !== frozenExplorerScope.projectId) {
+      await deps.assertDelegatedFilesystemScopeBinding(sessionId, scope);
+      if (parentProjectId !== scope.projectId) {
         throw new ValidationError({ message: "Workspace exploration project binding changed." });
       }
-    }
+    };
+    if (explorerProfile && frozenExplorerScope) await assertExplorerScope(frozenExplorerScope);
     if (explorerProfile && !stableParentRun) {
       const initialStep = delegationSteps[0]!;
       const scopeGeneration = buildStableDelegationId("explorer-scope", runId, initialStep.stepId);
@@ -1452,6 +1458,17 @@ export class ChatDelegationService {
       (workflowTemplate !== CONFIRMED_DELEGATION_WORKFLOW || options.expectedSpecialistHash);
     const agents = canAssignSpecialists ? await resolveDelegatedAgents(agentProfiles, planRoles) : undefined;
     const specialists = agents && specialistsOf(agents);
+    const { llmService } = deps;
+    const llm = await withCheckedProviders(
+      llmService,
+      [...(agents?.values() ?? [])].map(({ model: agent }) => agent),
+    );
+    const routes = new Map(
+      [...(agents ?? [])].map(([roleId, { model: agent }]) => [
+        roleId,
+        planWorkerRoute({ llm, roleId, agent, run: { providerId, model }, chat: basePrefs }),
+      ]),
+    );
     if (!stableParentRun && !specialists && workflowTemplate === CONFIRMED_DELEGATION_WORKFLOW) {
       // An older confirmation runs without instructions, but its roles may have been archived since.
       const { archivedRoles } = await splitArchivedRoles(agentProfiles, planRoles);
@@ -1464,13 +1481,15 @@ export class ChatDelegationService {
     if (!stableParentRun && input.selectedSpecialist) {
       assertSpecialistSelection(input.selectedSpecialist, planRoles, specialists);
     }
-    if (
-      specialists &&
-      options.expectedSpecialistHash &&
-      specialistPlanHash(specialists) !== options.expectedSpecialistHash
-    ) {
+    if (agents && options.expectedSpecialistHash && specialistPlanHash(agents) !== options.expectedSpecialistHash) {
       throw new ConflictError({
         message: "A specialist profile changed after the plan was proposed. Request a new plan.",
+      });
+    }
+    // Which model a worker uses also depends on the chat's, which may have changed while the question was open.
+    if (agents && options.expectedWorkerModels && !sameList(listOwnModels(routes), options.expectedWorkerModels)) {
+      throw new ConflictError({
+        message: "This plan would now use other models than the ones it named. Request a new plan.",
       });
     }
     const parentCeiling = options.persistedResume
@@ -1478,6 +1497,11 @@ export class ChatDelegationService {
       : options.agentCeiling === undefined
         ? await chatAgentCeiling(agentProfiles, basePrefs.agentId)
         : (options.agentCeiling ?? undefined);
+    // A resumed request holds its own step's level. The other steps start from the chat's when that one had its own.
+    const resumedModel =
+      options.persistedResume &&
+      (await readWorkerAccess(agentProfiles, await stepRepository.findAgent(options.persistedResume.stepId))).model;
+    const runThinkingLevel = resumedModel ? basePrefs.thinkingLevel : prefs.thinkingLevel;
     let stages = buildDelegationStages(delegationSteps);
     const maxSpawn = mode === "parallel" ? Math.max(1, Math.min(4, Math.floor(options.maxConcurrentChildren ?? 4))) : 1;
     const childRunIds = delegationSteps.map((step) => `${runId}:${step.stepId}`);
@@ -1557,6 +1581,7 @@ export class ChatDelegationService {
           continue;
         }
         const agent = agents?.get(step.role);
+        const route = routes.get(step.role);
         await stepRepository.create({
           stepId: step.stepId,
           runId,
@@ -1571,6 +1596,7 @@ export class ChatDelegationService {
             ...(agent?.specialist ? { specialist: agent.specialist } : {}),
           },
           agent: agent?.reference,
+          ...(route?.own ? { providerId: route.providerId, model: route.model } : {}),
           ...(explorerProfile && step.index === 0 ? { scopeControl: frozenExplorerScope } : {}),
           startedAt: plannedAt,
         });
@@ -1872,13 +1898,16 @@ export class ChatDelegationService {
         if (explorerProfile && !persistedResumeStep) {
           await deps.configureReadOnlyExplorerSession?.(agentSessionId, READ_ONLY_EXPLORER_DENIED_TOOLS);
         }
-        const agentCeiling = combineAgentToolCeilings(
-          parentCeiling,
-          stepLimits(
-            (await readWorkerAccess(agentProfiles, await stepRepository.findAgent(step.stepId))).ceiling,
-            step.stepId,
-          ),
-        ) as AgentToolCeiling | undefined;
+        const worker = await readWorkerAccess(agentProfiles, await stepRepository.findAgent(step.stepId));
+        const agentCeiling = combineAgentToolCeilings(parentCeiling, stepLimits(worker.ceiling, step.stepId)) as
+          | AgentToolCeiling
+          | undefined;
+        // Fixed when the step was planned, so an edit or a restart in between doesn't move it to another model.
+        const route = runningStep.model
+          ? { providerId: runningStep.providerId, model: runningStep.model }
+          : { providerId, model };
+        const wantedLevel = worker.model?.thinkingLevel ?? runThinkingLevel;
+        const thinkingLevel = worker.model ? fitThinkingLevel(llmService, route, wantedLevel) : wantedLevel;
         const explorerPolicyContext = explorerProfile
           ? buildReadOnlyExplorerPolicyContext(withCeiling(inheritedPolicyContext, agentCeiling), {
               workspaceId: sessionWorkspaceId,
@@ -1901,15 +1930,7 @@ export class ChatDelegationService {
             message: "Workspace exploration requires a verified server-owned filesystem scope.",
           });
         }
-        if (explorerProfile && delegatedScope) {
-          if (!deps.assertDelegatedFilesystemScopeBinding) {
-            throw new Error("Workspace explorer scope-binding validation is not configured.");
-          }
-          await deps.assertDelegatedFilesystemScopeBinding(sessionId, delegatedScope);
-          if (parentProjectId !== delegatedScope.projectId) {
-            throw new ValidationError({ message: "Workspace exploration project binding changed." });
-          }
-        }
+        if (explorerProfile && delegatedScope) await assertExplorerScope(delegatedScope);
         if (delegatedScope && !persistedResumeStep) {
           // The durable patch is the authority; its returned projection is intentionally unused after scope setup.
           await stepRepository.patch(step.stepId, { scopeControl: delegatedScope });
@@ -1923,11 +1944,10 @@ export class ChatDelegationService {
           await deps.updateChatSessionPrefs(agentSessionId, {
             mode: executionMode,
             planningMode: "off",
-            providerId,
-            model,
+            ...route,
             webMode: explorerProfile ? "off" : prefs.webMode,
             memoryMode: explorerProfile ? "off" : prefs.memoryMode,
-            thinkingLevel: prefs.thinkingLevel,
+            thinkingLevel,
             speedMode: prefs.speedMode,
             subagentPolicy: "off",
             toolAutonomy: explorerProfile ? "safe_auto" : prefs.toolAutonomy,
@@ -2108,12 +2128,11 @@ export class ChatDelegationService {
           : buildDelegatedChatSendRequest({
               content: taskFirstMessage,
               parentDelegationStepId: step.stepId,
-              providerId,
-              model,
+              ...route,
               mode: executionMode,
               webMode: explorerProfile ? "off" : prefs.webMode,
               memoryMode: explorerProfile ? "off" : prefs.memoryMode,
-              thinkingLevel: prefs.thinkingLevel,
+              thinkingLevel,
               speedMode: prefs.speedMode,
               subagentPolicy: "off",
               retrievalMode: explorerProfile ? "standard" : (prefs.retrievalMode ?? "standard"),
@@ -2280,8 +2299,8 @@ export class ChatDelegationService {
           childSessionId: agentSessionId,
           childTurnId: responseTurnId,
           status: stepStatus,
-          providerId: response.trace?.routing?.effectiveProviderId ?? providerId,
-          model: response.trace?.model ?? model,
+          providerId: response.trace?.routing?.effectiveProviderId ?? route.providerId,
+          model: response.trace?.model ?? route.model,
           label: step.role,
           summary: truncateSummaryLine(output, 180),
           output,
@@ -5086,3 +5105,6 @@ async function resolveInferredParentDepth(
   }
   return depth;
 }
+
+const sameList = (left: readonly string[], right: readonly string[]) =>
+  left.length === right.length && left.every((value, index) => value === right[index]);

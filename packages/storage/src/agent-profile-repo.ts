@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseClient } from "./db.js";
 import type {
   AgentAccess,
-  AgentAccessInput,
   AgentConfig,
+  AgentModel,
   AgentPresetDefaults,
   AgentLifecycleStatus,
   AgentProfileArchiveInput,
@@ -13,12 +13,15 @@ import type {
   AgentProfileUpdateInput,
   AgentRevisionPage,
   AgentRevisionRecord,
+  AgentRunLimits,
   AgentSpecialist,
   BuiltinAgentProfileSeed,
 } from "@goatcitadel/contracts";
 import {
   AgentAccessSchema,
   agentConfigFromProfile,
+  AgentModelSchema,
+  AgentRunLimitsSchema,
   AgentSpecialistSchema,
   BUILTIN_AGENT_PROFILES,
   changedAgentConfigFields,
@@ -41,6 +44,8 @@ interface AgentProfileRow {
   aliases_json: string;
   preset_defaults_json: string | null;
   access_json: string | null;
+  model_json: string | null;
+  limits_json: string | null;
   is_builtin: number;
   lifecycle_status: AgentLifecycleStatus;
   archived_at: string | null;
@@ -85,13 +90,13 @@ export class AgentProfileRepository {
       INSERT INTO agent_profiles (
         agent_id, role_id, name, title, summary,
         specialties_json, default_tools_json, aliases_json, preset_defaults_json, access_json,
-        is_builtin, lifecycle_status,
+        model_json, limits_json, is_builtin, lifecycle_status,
         archived_at, archived_by, archive_reason,
         created_at, updated_at
       ) VALUES (
         @agentId, @roleId, @name, @title, @summary,
         @specialtiesJson, @defaultToolsJson, @aliasesJson, @presetDefaultsJson, @accessJson,
-        @isBuiltin, @lifecycleStatus,
+        @modelJson, @limitsJson, @isBuiltin, @lifecycleStatus,
         @archivedAt, @archivedBy, @archiveReason,
         @createdAt, @updatedAt
       )
@@ -108,6 +113,8 @@ export class AgentProfileRepository {
         aliases_json = @aliasesJson,
         preset_defaults_json = @presetDefaultsJson,
         access_json = @accessJson,
+        model_json = @modelJson,
+        limits_json = @limitsJson,
         updated_at = @updatedAt
       WHERE agent_id = @agentId AND updated_at = @expectedUpdatedAt
     `);
@@ -247,6 +254,8 @@ export class AgentProfileRepository {
           presetDefaults: original.presetDefaults,
           specialist: original.specialist,
           access: original.access,
+          model: original.model,
+          limits: original.limits,
         },
         now,
         { source: "duplicated", actorId, origin: { agentId, revision: original.revision } },
@@ -265,11 +274,13 @@ export class AgentProfileRepository {
     const {
       schemaVersion: _schemaVersion,
       presetDefaults,
-      access,
+      access = null,
+      model = null,
+      limits = null,
       ...config
     } = this.revisions.get(agentId, revision).config;
     // A version without a section had none, so restoring it must clear what was added since.
-    const settings = { ...config, presetDefaults: presetDefaults ?? {}, access: access ?? null, expectedUpdatedAt };
+    const settings = { ...config, presetDefaults: presetDefaults ?? {}, access, model, limits, expectedUpdatedAt };
     return this.update(agentId, settings, now, { source: "restored", actorId, origin: { agentId, revision } });
   }
 
@@ -290,7 +301,9 @@ export class AgentProfileRepository {
       defaultToolsJson: serializeArray(input.defaultTools ?? []),
       aliasesJson: serializeArray(input.aliases ?? []),
       presetDefaultsJson: serializePresetDefaults(input.presetDefaults, input.specialist),
-      accessJson: serializeAccess(input.access),
+      accessJson: serializeSection(AgentAccessSchema, input.access),
+      modelJson: serializeSection(AgentModelSchema, input.model),
+      limitsJson: serializeSection(AgentRunLimitsSchema, input.limits),
       isBuiltin: 0,
       lifecycleStatus: "active",
       archivedAt: null,
@@ -339,7 +352,9 @@ export class AgentProfileRepository {
         input.presetDefaults !== undefined ? input.presetDefaults : current.presetDefaults,
         input.specialist === undefined ? override : (input.specialist ?? undefined),
       ),
-      accessJson: serializeAccess(input.access === undefined ? current.access : input.access),
+      accessJson: serializeSection(AgentAccessSchema, input.access === undefined ? current.access : input.access),
+      modelJson: serializeSection(AgentModelSchema, input.model === undefined ? current.model : input.model),
+      limitsJson: serializeSection(AgentRunLimitsSchema, input.limits === undefined ? current.limits : input.limits),
       updatedAt: nextUpdatedAt(current.updatedAt, now),
     });
     if (result.changes !== 1) {
@@ -462,10 +477,9 @@ function mapRow(row: AgentProfileRow): AgentProfileRecord {
     ...(specialist
       ? { specialist: { ...specialist }, specialistSource: override ? ("custom" as const) : ("builtin" as const) }
       : {}),
-    // Kept as found when it can't be read. The settings then fail their check, so the agent can't run without its limits.
-    ...(row.access_json === null
-      ? {}
-      : { access: (safeJsonParse<unknown>(row.access_json, null) ?? "unreadable") as AgentAccess }),
+    ...(row.access_json === null ? {} : { access: readSection<AgentAccess>(row.access_json) }),
+    ...(row.model_json === null ? {} : { model: readSection<AgentModel>(row.model_json) }),
+    ...(row.limits_json === null ? {} : { limits: readSection<AgentRunLimits>(row.limits_json) }),
     isBuiltin: row.is_builtin === 1,
     editable: true,
     lifecycleStatus: row.lifecycle_status,
@@ -560,8 +574,13 @@ function serializePresetDefaults(value: AgentPresetDefaults = {}, specialist?: A
   return JSON.stringify(normalized);
 }
 
-function serializeAccess(access: AgentAccessInput | null | undefined): string | null {
-  return access === undefined || access === null ? null : JSON.stringify(AgentAccessSchema.parse(access));
+function serializeSection(schema: { parse(value: unknown): unknown }, value: unknown): string | null {
+  return value === undefined || value === null ? null : JSON.stringify(schema.parse(value));
+}
+
+/** Kept as found when it can't be read. The settings then fail their check, so the agent can't run without its limits. */
+function readSection<T>(json: string): T {
+  return (safeJsonParse<unknown>(json, null) ?? "unreadable") as T;
 }
 
 function parsePresetDefaults(parsed: AgentPresetDefaults | null): AgentPresetDefaults | undefined {
@@ -614,6 +633,8 @@ function isAgentProfileRow(value: unknown): value is AgentProfileRow {
     typeof value.aliases_json === "string" &&
     (typeof value.preset_defaults_json === "string" || value.preset_defaults_json === null) &&
     (typeof value.access_json === "string" || value.access_json === null) &&
+    (typeof value.model_json === "string" || value.model_json === null) &&
+    (typeof value.limits_json === "string" || value.limits_json === null) &&
     typeof value.is_builtin === "number" &&
     typeof value.lifecycle_status === "string" &&
     (typeof value.archived_at === "string" || value.archived_at === null) &&

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AgentModel } from "./agent-model.js";
 import { AgentSpecialistSchema, renderSpecialistSections } from "./agent-specialist.js";
 import { AgentToolCeilingLayerSchema } from "./agent-tool-ceiling.js";
 
@@ -33,7 +34,7 @@ export type FrozenChatAgent = z.infer<typeof FrozenChatAgentSchema>;
 
 /** Saved settings that don't reach the model yet, each with the reason to show. */
 export interface UnusedAgentSetting {
-  setting: "defaultTools" | "presetDefaults" | "access.skills";
+  setting: "defaultTools" | "presetDefaults" | "access.skills" | "model";
   reason: string;
 }
 
@@ -41,6 +42,8 @@ export interface UnusedAgentSetting {
 export interface AgentRuntimePreview {
   agent: FrozenChatAgent;
   chatInstructions: string;
+  /** Becomes the chat's own setting when someone chooses the agent there. */
+  model?: AgentModel;
   unused: UnusedAgentSetting[];
 }
 

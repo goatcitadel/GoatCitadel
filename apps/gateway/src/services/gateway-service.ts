@@ -1,4 +1,5 @@
 import { narrowMemoryMode, withCeiling } from "./agent-access-runtime.js";
+import { describeWorkerModels, readChatModelDefaults } from "./agent-model-runtime.js";
 import { currentChatAgentCeiling, previewAgentCeiling } from "./agent-runtime-resolver.js";
 import { readLearnedMemoryPolicy } from "./memory-turn-limits.js";
 import { applySettingsRuntimeCandidate } from "./gateway/settings-runtime-candidate.js";
@@ -924,7 +925,7 @@ import { loadCanonicalInboundChatResponse } from "./canonical-inbound-chat-respo
 import { ChatTimerService } from "./chat-timer-service.js";
 import { ChatGoalRunRuntime } from "./chat-goal-run-runtime.js";
 import { ChatWorkCoordinationService } from "./chat-work-coordination-service.js";
-import { readGoalUseLeftUsd } from "./chat-goal-run-use.js";
+import { readGoalReplyUseUsd, readGoalUseLeftUsd } from "./chat-goal-run-use.js";
 import { createChatPlanLimitRetryService } from "./chat-plan-limit-retry-service.js";
 import { resolveChatRunVariableRequest } from "./chat-run-variable-service.js";
 import { buildCommunicationsApprovalEffectDeps } from "./communications-approval-effect-service.js";
@@ -2035,6 +2036,8 @@ export class GatewayService {
     );
     this.chatTurnControl = composeChatTurnControl({
       storage: this.storage,
+      describeWorkerModels: (run, agents) =>
+        describeWorkerModels(this.llmService, (id) => this.storage.chatSessionPrefs.ensure(id), run, agents),
       assertDelegationExecutionAllowed: (turn) => this.chatAutoActions.assertNoDelegatedExecution(turn),
       runDelegation: (sessionId, request, options) =>
         this.chatDelegationService.runChatDelegation(sessionId, request, undefined, options),
@@ -2169,6 +2172,7 @@ export class GatewayService {
       registerOptionalUserInput: (input, prompt) => registerChatOptionalInput(this.storage, input, prompt),
       readOptionalUserInput: (input) => readChatOptionalInput(this.storage, input),
       getModelContextWindow: (providerId, model) => this.llmService.getModelContextWindow(providerId, model),
+      readRunUseUsd: async (sessionId, turnId) => await readGoalReplyUseUsd(this.storage, sessionId, turnId),
       readGoalUseLeftUsd: async (reply) => await readGoalUseLeftUsd(this.storage, reply),
       subagentFanoutV1Disabled: async () => await this.isFeatureEnabled("subagentFanoutV1Disabled"),
       durableChatFanoutV1Enabled: async () => await this.isFeatureEnabled("durableChatFanoutV1Enabled"),
@@ -2764,6 +2768,7 @@ export class GatewayService {
       getDurableRun: async (runId) => await this.findDurableRunMaybe(runId),
       listChatMessages: async (sessionId, limit) => await this.listChatMessages(sessionId, limit),
       normalizeWorkspaceId: (workspaceId) => this.normalizeWorkspaceId(workspaceId),
+      llmService: this.llmService,
       ensureChatSessionModelDefaults: (sessionId, prefs) => this.ensureChatSessionModelDefaults(sessionId, prefs),
       createChatSession: (input) =>
         input.stableKey
@@ -4994,14 +4999,8 @@ export class GatewayService {
       removeChatSessionStoredFile: async (storageRelPath) => await this.removeChatSessionStoredFile(storageRelPath),
       copyChatSessionStoredFile: async (storageRelPath, copyId) =>
         await this.copyChatSessionStoredFile(storageRelPath, copyId),
-      getChatSessionModelDefaults: () => {
-        const runtime = this.llmService.getRuntimeConfig({ view: "model_defaults" });
-        return {
-          providerId: runtime.activeProviderId || undefined,
-          model: runtime.activeModel || undefined,
-          thinkingLevel: runtime.defaultThinkingLevel ?? "standard",
-        };
-      },
+      getChatSessionModelDefaults: () => readChatModelDefaults(this.llmService),
+      llmService: this.llmService,
       ensureChatSessionModelDefaults: (sessionId, prefs) => this.ensureChatSessionModelDefaults(sessionId, prefs),
       hydrateChatPrefsWithAutonomy: async (sessionId, prefs) =>
         await this.hydrateChatPrefsWithAutonomy(sessionId, prefs),

@@ -898,7 +898,10 @@ Notes:
 - Recovery reads the frozen copy. It never reads the live profile, so an edit, archive or deletion affects only new work.
 - Feature references can't be updated or deleted, so a frozen copy stays in the database after its agent and its chat are deleted.
 - A chosen agent that is archived, missing or unsafe stops a new turn. The Gateway does not answer without it.
-- An agent supplies guidance and limits. It grants no tool, changes no model and satisfies no approval.
+- An agent supplies guidance, limits and a preferred model. It grants no tool and satisfies no approval.
+- A chat's model stays `chat_session_prefs`. Choosing an agent writes the agent's model, thinking level and fallbacks there in the same revision (`agent-model-runtime.ts`). Nothing reads the agent's model for a chat after that.
+- A worker's model is planned once, in `provider_id` and `model` of its `chat_delegation_steps` row. Its thinking level comes from the agent version recorded for the step.
+- Run limits (cost, minutes, tool calls) are the `run` part of a ceiling layer. The turn runner reads the lowest value of all layers, also where Chat reply limits don't apply, and ends the turn as `partial` with `replyStop: "agent_limit"`.
 - Saved limits live in `agent_profiles.access_json` and in each version. A turn freezes them in `ChatTurnFeatureReferences.agent.limits`. A heartbeat freezes only the limits, in `agentCeiling`. They travel as one layer of `agentCeiling` in the policy context, beside the layers of a parent. Each layer only narrows, and a value that can't be read denies tools, skills and memory.
 - A worker gets its parent's layers plus those of the agent version recorded for its step in `agent_executions`. Work a chat starts without a turn uses the limits of the chat's current agent.
 - `chat_turn_traces.memory_mode` is what the turn used. `read_only` comes only from an agent's limits; it is never a chat setting or a request value. Learning, consolidation, maintenance, commitments and the flush before compaction skip turns marked `read_only` or `off`.

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   BUILTIN_AGENT_PROFILES,
   type AgentAccessInput,
+  type AgentModel,
   type AgentProfileRecord,
   type AgentRevisionPage,
   type AgentRuntimePreview,
@@ -16,6 +17,7 @@ import { startFakeOpenAiCompatibleServer, type FakeOpenAiServer } from "./test/f
 
 const providerId = "chat-agent-fixture";
 const model = "fixture-chat";
+const other = "fixture-careful";
 const TOKEN = "chat-agent-test-operator-token";
 const TOOL = "memory.search";
 
@@ -32,7 +34,8 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
   beforeAll(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-chat-agent-"));
     provider = await startFakeOpenAiCompatibleServer((request) => {
-      if (request.path === "/v1/models") return { body: { data: [{ id: model, object: "model" }] } };
+      if (request.path === "/v1/models")
+        return { body: { data: [model, other].map((id) => ({ id, object: "model" })) } };
       if (request.path !== "/v1/chat/completions") return { status: 404 };
       const body = request.body as { stream?: boolean; tools?: Array<{ function: { name: string } }> };
       const tool = forceTool || (useTool && body.tools?.find((entry) => entry.function.name === "memory_search"));
@@ -152,6 +155,88 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
     expect(runs.every((run) => run.status !== "executed" && !run.approvalId)).toBe(true);
   });
 
+  it("makes the agent's model the chat's own, and goes back to the usual one without it", async () => {
+    const agent = await createAgent("careful", "Look twice.");
+    const careful = { providerId, model: other };
+    const saved = await edit(agent, { model: careful });
+    expect(saved.model).toEqual(careful);
+    const chat = await createChat();
+    expect(await request("GET", `${chat}/prefs`, 200)).toMatchObject({ model });
+    await choose(chat, agent.agentId);
+    expect(await request("GET", `${chat}/prefs`, 200)).toMatchObject(careful);
+    expect(JSON.parse(await sent(chat, "Compare the plans.", careful))).toMatchObject({ model: other });
+    const preview = await request<AgentRuntimePreview>("GET", `/api/v1/agents/${agent.agentId}/effective`, 200);
+    expect(preview.model).toEqual(careful);
+
+    // Choosing the same agent again must not undo what was chosen in the chat since.
+    const own = await request<{ revision: number }>("PATCH", `${chat}/prefs`, 200, {
+      model,
+      expectedRevision: await revision(chat),
+    });
+    expect(own).toMatchObject({ model });
+    await choose(chat, agent.agentId);
+    expect(await request("GET", `${chat}/prefs`, 200)).toMatchObject({ model });
+
+    const left = await createChat();
+    await choose(left, agent.agentId);
+    await choose(left, null);
+    expect(await request("GET", `${left}/prefs`, 200)).toMatchObject({ providerId, model });
+  });
+
+  it("refuses an agent whose model can't run, and says why in its preview", async () => {
+    const agent = await createAgent("unready", "Look twice.");
+    await edit(agent, { model: { providerId: "missing", model: "x" } });
+    const chat = await createChat();
+    const refused = await inject("PATCH", `${chat}/prefs`, {
+      agentId: agent.agentId,
+      expectedRevision: await revision(chat),
+    });
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.body).toContain("isn't set up");
+    const { unused } = await request<AgentRuntimePreview>("GET", `/api/v1/agents/${agent.agentId}/effective`, 200);
+    expect(unused[0]).toEqual({ setting: "model", reason: expect.stringContaining("isn't set up") });
+  });
+
+  it("runs a worker on its agent's model, in a chat that uses another", async () => {
+    const agent = await createAgent("worker", "Look twice.");
+    await edit(agent, { model: { providerId, model: other } });
+    const chat = await createChat();
+    await sent(chat, "Look at the ledgers.");
+    const start = provider.requests.length;
+    await request("POST", `${chat}/delegate`, 200, {
+      objective: "Check the ledgers.",
+      roles: [agent.roleId],
+      providerId,
+      model,
+    });
+    const models = completionBodies(start).map((body) => (JSON.parse(body) as { model: string }).model);
+    expect(models).toContain(other);
+    expect(await request("GET", `${chat}/prefs`, 200)).toMatchObject({ model });
+  });
+
+  it("holds the agent's tool-call limit across an approval", async () => {
+    const agent = await createAgent("brief", "Look once.");
+    await edit(agent, { limits: { toolCalls: 1 } });
+    const chat = await createChat();
+    await choose(chat, agent.agentId);
+    useTool = true;
+    await send(chat, "Use memory.search for the release note.");
+    const waiting = await turnIn(chat, "waiting_for_approval");
+    const { approvalId } = waiting.toolRuns.find((run) => run.toolName === TOOL)!;
+    const start = provider.requests.length;
+    await request("POST", "/api/v1/chat/tools/approve-repeatedly", 200, {
+      sessionId: chat.split("/").at(-1),
+      approvalId,
+      scope: "session",
+    });
+    const stopped = await turnIn(chat, "partial");
+    expect(stopped.trace.failure).toMatchObject({
+      replyStop: "agent_limit",
+      message: expect.stringContaining("(1 tool call)"),
+    });
+    expect(completionBodies(start).some((body) => "tools" in (JSON.parse(body) as object))).toBe(false);
+  });
+
   it("refuses an agent it can't use, and sends the model nothing", async () => {
     const agent = await createAgent("retired", "Read the RETIRED ledger first.");
     const chat = await createChat();
@@ -253,8 +338,12 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
   }
 
   async function editApproach(agent: AgentProfileRecord, approach: string): Promise<void> {
-    await request("PATCH", `/api/v1/agents/${agent.agentId}`, 200, {
-      specialist: { ...agent.specialist, approach },
+    await edit(agent, { specialist: { ...agent.specialist, approach } });
+  }
+
+  async function edit(agent: AgentProfileRecord, changes: object): Promise<AgentProfileRecord> {
+    return await request("PATCH", `/api/v1/agents/${agent.agentId}`, 200, {
+      ...changes,
       expectedUpdatedAt: agent.updatedAt,
     });
   }
@@ -278,7 +367,7 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
     expect(saved.agentId ?? null).toBe(agentId);
   }
 
-  async function send(chat: string, content: string, options: { webMode?: string } = {}) {
+  async function send(chat: string, content: string, options: { webMode?: string } & AgentModel = {}) {
     const input = {
       content,
       providerId,
@@ -298,7 +387,7 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
   }
 
   /** Sends a message and returns the first request the model received for it. */
-  async function sent(chat: string, content: string, options?: { webMode?: string }): Promise<string> {
+  async function sent(chat: string, content: string, options?: { webMode?: string } & AgentModel): Promise<string> {
     const start = provider.requests.length;
     const response = await send(chat, content, options);
     expect(response.statusCode, response.body).toBe(200);
@@ -367,7 +456,9 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
       path.join(configDir, "llm-model-metadata.json"),
       JSON.stringify({
         version: 1,
-        entries: { [`${providerId}/${model}`]: { contextWindow: 128_000, outputTokenLimit: 16_000 } },
+        entries: Object.fromEntries(
+          [model, other].map((name) => [`${providerId}/${name}`, { contextWindow: 128_000, outputTokenLimit: 16_000 }]),
+        ),
       }),
     );
     for (const [key, value] of Object.entries({

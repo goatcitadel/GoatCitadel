@@ -729,7 +729,7 @@ for (const fileName of visualBaselineCoverage.unexpectedFiles) {
 
 // Candidate source identity and the separately versioned SDK.
 const expectedPackageVersions = {
-  "package.json": "1.0.1-rc.18",
+  "package.json": "1.0.1-rc.20",
   "packages/extensions-sdk/package.json": "2.0.0",
 };
 

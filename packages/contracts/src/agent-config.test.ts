@@ -40,9 +40,16 @@ describe("agent configuration", () => {
     expect(changedAgentConfigFields(before, before)).toEqual([]);
   });
 
+  it("leaves an unset model and unset run limits out of a version", () => {
+    const before = agentConfigFromProfile(profile);
+    expect("model" in before || "limits" in before).toBe(false);
+    const after = agentConfigFromProfile({ ...profile, model: { thinkingLevel: "deep" }, limits: { minutes: 5 } });
+    expect(changedAgentConfigFields(before, after)).toEqual(["model", "limits"]);
+  });
+
   it("refuses settings that nothing enforces yet", () => {
     const config = agentConfigFromProfile(profile);
-    expect(AgentConfigSchema.safeParse({ ...config, limits: { costPerRunUsd: 1 } }).success).toBe(false);
+    expect(AgentConfigSchema.safeParse({ ...config, delegation: { maxWorkers: 1 } }).success).toBe(false);
     expect(
       AgentConfigSchema.safeParse({ ...config, presetDefaults: { runVariableSchema: { version: "other" } } }).success,
     ).toBe(false);
