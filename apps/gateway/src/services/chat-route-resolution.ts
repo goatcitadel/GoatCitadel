@@ -236,7 +236,7 @@ function describeUnavailableModel(
     : `${model} was not in the last known model list for ${providerLabel}. Refresh the catalog in Settings → Providers & models before using it.`;
 }
 
-function describeMissingProviderAuth(provider: RuntimeProvider): string {
+export function describeMissingProviderAuth(provider: RuntimeProvider): string {
   if (provider.oauthStatus?.problem) return provider.oauthStatus.problem.message;
   if (provider.authMode === "codex-oauth") {
     return `${provider.label} is not connected yet. Connect ChatGPT in Settings > Models before using it.`;

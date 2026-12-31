@@ -82,6 +82,30 @@ describe("choosing an agent in a chat", () => {
     expect(withAgentModel({ patch, chat: chosenSince, previous, llm })).toEqual(patch);
   });
 
+  it("clears the agent's model when there is no usual one", () => {
+    const unset = {
+      ...llm,
+      getRuntimeConfig: () => ({ ...llm.getRuntimeConfig(), activeProviderId: "", activeModel: "" }),
+    };
+    const using = { ...chat, ...agent } as ChatSessionPrefsRecord;
+    const left = withAgentModel({ patch: { agentId: null }, chat: using, previous: agent, llm: unset as Llm });
+    expect(left).toMatchObject({ providerId: "", model: "" });
+  });
+
+  it("fits an agent's level to the usual model when the chat names none", () => {
+    const small = { ...llm, getRuntimeConfig: () => ({ ...llm.getRuntimeConfig(), activeModel: "small" }) } as Llm;
+    const unnamed = { ...chat, providerId: undefined, model: undefined };
+    const next = { thinkingLevel: "deep" as const };
+    expect(withAgentModel({ patch: { agentId: "a" }, chat: unnamed, next, llm: small }).thinkingLevel).toBe("minimal");
+  });
+
+  it("asks to connect ChatGPT, not to add a key, when that sign-in is missing", () => {
+    const { providers, ...runtime } = llm.getRuntimeConfig();
+    const signedOut = { ...provider("codex", "https://chat.example.com", false), authMode: "codex-oauth" };
+    const reader = { ...llm, getRuntimeConfig: () => ({ ...runtime, providers: [...providers, signedOut] }) } as Llm;
+    expect(() => pick({ providerId: "codex", model: "x" }, { llm: reader })).toThrow(/Connect ChatGPT/);
+  });
+
   it("goes back from a level the model had to lower", () => {
     const previous = { providerId: "other", model: "small", thinkingLevel: "deep" as const };
     const using = { ...chat, ...previous, thinkingLevel: "minimal" } as ChatSessionPrefsRecord;
@@ -115,7 +139,7 @@ describe("choosing an agent in a chat", () => {
 
   it("refuses a model that can't run, but not a local one without a key", () => {
     expect(() => pick({ providerId: "missing", model: "x" })).toThrow(/isn't set up/);
-    expect(() => pick({ providerId: "keyless", model: "x" })).toThrow(/Add an API key for keyless/);
+    expect(() => pick({ providerId: "keyless", model: "x" })).toThrow(/keyless is not configured yet. Add an API key/);
     expect(pick({ providerId: "local", model: "x" })).toMatchObject({ providerId: "local", model: "x" });
   });
 });

@@ -8,6 +8,7 @@ import {
 } from "@goatcitadel/contracts";
 import { isLocalChatProviderUrl } from "./chat-provider-fallback-authority.js";
 import { resolveChatReasoningEffort } from "./chat-reasoning-controls.js";
+import { describeMissingProviderAuth } from "./chat-route-resolution.js";
 import type { LlmService } from "./llm-service.js";
 
 type ModelReader = Pick<LlmService, "getRuntimeConfig"> &
@@ -68,8 +69,8 @@ export function readChatModelDefaults(llm: ModelReader): ChatModelDefaults {
 
 /** The level itself when the model has it, or else the next lower one, or its lowest. Dispatch refuses any other. */
 export function fitThinkingLevel(llm: ModelReader, choice: ModelChoice, level: ChatThinkingLevel): ChatThinkingLevel {
-  const supported =
-    choice.providerId && choice.model && llm.getDispatchReasoningEfforts?.(choice.providerId, choice.model);
+  const { providerId, model } = choice.providerId && choice.model ? choice : withUsualModel(llm, choice);
+  const supported = providerId && model && llm.getDispatchReasoningEfforts?.(providerId, model);
   if (!supported) return level;
   const has = (candidate: ChatThinkingLevel) => supported.includes(resolveChatReasoningEffort(candidate));
   const atMost = LEVELS.slice(0, LEVELS.indexOf(level) + 1).reverse();
@@ -98,7 +99,8 @@ export function withAgentModel(input: {
     : next?.model
       ? { providerId: next.providerId, model: next.model }
       : keepsPrevious
-        ? { providerId: defaults.providerId, model: defaults.model }
+        ? // Blank clears the setting. Leaving it out would keep the agent's.
+          { providerId: defaults.providerId ?? "", model: defaults.model ?? "" }
         : {};
   if ("model" in choice && next?.model) assertProviderReady(llm, next);
 
@@ -154,12 +156,17 @@ export function planWorkerRoute(input: {
   return { providerId: agent.providerId, model: agent.model, own: true };
 }
 
-/** What a choice runs on. One that names no model runs on the default, which a run may name when its chat doesn't. */
-function routeKey(llm: ModelReader, choice: ModelChoice): string {
+/** What a choice runs on. One that names no model runs on the default. */
+function withUsualModel(llm: ModelReader, choice: ModelChoice): ModelChoice {
   const { activeProviderId, activeModel, providers } = llm.getRuntimeConfig();
-  const providerId = choice.providerId ?? activeProviderId;
+  const providerId = choice.providerId || activeProviderId;
   const usual = providers.find((provider) => provider.providerId === providerId)?.defaultModel;
-  const model = choice.model || (providerId === activeProviderId && activeModel) || usual;
+  return { providerId, model: choice.model || (providerId === activeProviderId && activeModel) || usual };
+}
+
+/** The same for two choices that run on the same model. A run may name the default when its chat doesn't. */
+function routeKey(llm: ModelReader, choice: ModelChoice): string {
+  const { providerId, model } = withUsualModel(llm, choice);
   // Google lists a model as "models/x", which is the same one.
   return JSON.stringify([providerId, model?.replace(/^models\//u, "")]);
 }
@@ -195,7 +202,7 @@ function providerProblem(llm: ModelReader, providerId: string): string | undefin
   const provider = findProvider(llm, providerId);
   if (!provider) return `The provider ${JSON.stringify(providerId)} isn't set up.`;
   if (!provider.hasApiKey && !isLocalChatProviderUrl(provider.baseUrl)) {
-    return `Add an API key for ${provider.label} in Settings.`;
+    return describeMissingProviderAuth(provider);
   }
   return undefined;
 }

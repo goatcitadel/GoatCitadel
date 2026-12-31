@@ -5115,7 +5115,8 @@ export class ChatTurnAgentRunner {
                 reachedContextCeiling() ??
                 (await reachedGoalLimit()) ??
                 (await reachedAgentCost()))
-              : undefined;
+              : // A reply that only named unknown tools ran none, but took time and money.
+                reachedCeilingBeforeTool(undefined, await reachedAgentCost());
           // With every check recorded, only the answer may be left. If the model wants another call, that stops it.
           const mayAnswerAtToolLimit =
             codingState &&

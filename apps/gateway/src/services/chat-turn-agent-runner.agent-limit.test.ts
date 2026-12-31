@@ -188,7 +188,7 @@ describe("the limits of one run of an agent", () => {
   it.each([1, 3])("starts none of %i first calls once the time or cost limit is reached", async (perReply) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     for (const limits of [{ minutes: 1 }, { costUsd: 0.5 }]) {
-      const readRunUseUsd = async (): Promise<number> => 0.6;
+      const readRunUseUsd = async (): Promise<number> => 0.6 * createChatCompletion.mock.calls.length;
       const { runner, invokeTool, createChatCompletion } = harness({ perReply, readRunUseUsd });
       const answer = createChatCompletion.getMockImplementation()!;
       createChatCompletion.mockImplementation(async (request) => {
@@ -199,6 +199,24 @@ describe("the limits of one run of an agent", () => {
       expect(invokeTool).not.toHaveBeenCalled();
       expect(result.turnTrace).toMatchObject({ status: "partial", failure: { replyStop: "agent_limit" } });
       expect(result.assistantContent.trim()).not.toBe("");
+    }
+  });
+
+  it("asks the model no more once replies that ran no tool used up the time or cost limit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (const limits of [{ minutes: 1 }, { costUsd: 0.5 }]) {
+      const readRunUseUsd = async (): Promise<number> => 0.6 * createChatCompletion.mock.calls.length;
+      const { runner, invokeTool, createChatCompletion } = harness({ readRunUseUsd });
+      createChatCompletion.mockImplementation(async (request) => {
+        vi.setSystemTime(Date.now() + 70_000);
+        if (!request.tools?.length) return reply({ content: "Nothing was looked up." });
+        const call = { id: randomUUID(), type: "function", function: { name: "no_such_tool", arguments: "{}" } };
+        return reply({ content: "", tool_calls: [call] });
+      });
+      const result = await runner.run(turnInput(limits));
+      expect(createChatCompletion.mock.calls.filter(([request]) => request.tools?.length)).toHaveLength(1);
+      expect(invokeTool).not.toHaveBeenCalled();
+      expect(result.turnTrace.failure?.replyStop).toBe("agent_limit");
     }
   });
 
@@ -219,7 +237,7 @@ describe("the limits of one run of an agent", () => {
       const { runner, invokeTool, createChatCompletion } = harness({
         perReply: 2,
         requestApproval,
-        readRunUseUsd: async () => 0.6,
+        readRunUseUsd: async (): Promise<number> => 0.6 * createChatCompletion.mock.calls.length,
       });
       const answer = createChatCompletion.getMockImplementation()!;
       createChatCompletion.mockImplementation(async (request) => {
