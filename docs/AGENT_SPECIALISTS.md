@@ -64,9 +64,24 @@ A captured request can show which instructions reached the model. Quality depend
 - Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile does not enable skills, choose a different model, create private memory or turn a review request into a technical write lock.
 - Unconfigured role labels, ordinary replies, read-only workspace exploration and automatic fan-out keep their respective execution paths. Composer presets and the workspace's imported catalog have separate controls.
 
+## Saved versions
+
+The Gateway keeps every saved change to a profile as a numbered version: name, title, summary, specialties, suggested tools, aliases, composer preset and custom instructions. A version is never rewritten and does not expire. Permanently deleting a custom agent deletes its versions too.
+
+There is no screen for this yet. The Gateway offers:
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/agents/:agentId/revisions` | Versions from newest to oldest, with what changed, when, and who was signed in. Use `limit` and `before` to page. |
+| `GET /api/v1/agents/:agentId/revisions/:revision` | One version in full. |
+| `POST /api/v1/agents/:agentId/revisions/:revision/restore` | Puts that version back as a new one. Send the profile's `updatedAt` as `expectedUpdatedAt`. A profile that changed meanwhile is left alone. If the profile already matches that version, no version is added. |
+| `POST /api/v1/agents/:agentId/duplicate` | A new custom agent with the profile's current settings. Send a new `roleId` and, if you like, a `name`. Aliases are not copied. |
+
+Saving, restoring and copying refuse text that looks like a credential. That check can miss one, and a single version can't be deleted, so replace any key that was ever saved in a profile. A damaged version, or one saved by a newer release, stays in the list as `unreadable` and can't be restored. An agent that existed before this feature starts with one version, marked `recorded`. Restoring a version of a built-in role that had no custom instructions follows the instructions in the installed release. Work that has already started keeps the instructions it started with.
+
 ## Implementation notes
 
-The [built-in catalog](../packages/contracts/src/agents.ts) supplies defaults when an existing installation has no override. The [shared schema and renderer](../packages/contracts/src/agent-specialist.ts) bound the five fields. The [profile repository](../packages/storage/src/agent-profile-repo.ts) keeps the override beside the existing preset data, with separate public fields. On profile updates, omitting `specialist` keeps the current override and sending `null` clears it. The editor sends `expectedUpdatedAt` to prevent lost updates.
+The [built-in catalog](../packages/contracts/src/agents.ts) supplies defaults when an existing installation has no override. The [shared schema and renderer](../packages/contracts/src/agent-specialist.ts) bound the five fields. The [profile repository](../packages/storage/src/agent-profile-repo.ts) keeps the override beside the existing preset data, with separate public fields. On profile updates, omitting `specialist` keeps the current override and sending `null` clears it. The editor sends `expectedUpdatedAt` to prevent lost updates. The [revision store](../packages/storage/src/agent-profile-revision-store.ts) adds each version in the same transaction as the change and checks its SHA-256 when reading it.
 
 The [Gateway](../apps/gateway/src/services/agent-specialist-service.ts) checks saved guidance for recognized secrets and unsafe directives, resolves exact role IDs, and quotes the instructions in the delegated model request. The [delegation service](../apps/gateway/src/services/chat-delegation-service.ts) freezes effective instructions at admission. [Integration tests](../apps/gateway/src/chat-delegation-admission.integration.test.ts) use a local provider double to verify delivery, isolation, revision checks and archival.
 

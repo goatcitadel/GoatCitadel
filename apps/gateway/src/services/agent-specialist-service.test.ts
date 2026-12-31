@@ -20,6 +20,7 @@ import {
 const profile = (roleId: string): AgentProfileRecord => ({
   ...BUILTIN_AGENT_PROFILES.find((row) => row.roleId === roleId)!,
   specialistSource: "builtin",
+  revision: 1,
   isBuiltin: true,
   editable: true,
   lifecycleStatus: "active",

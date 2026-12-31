@@ -118,6 +118,7 @@ export type * from "./npu.js";
 export type * from "./ui-change-risk.js";
 export * from "./agents.js";
 export * from "./agent-specialist.js";
+export * from "./agent-config.js";
 export * from "./tools.js";
 export type * from "./tool-grants.js";
 export { storedToolGrantConstraintsSchema } from "./tool-grants.js";

@@ -6,6 +6,7 @@ import {
   redactStructuredSecrets,
   renderSpecialistInstructions,
   ValidationError,
+  type AgentPresetDefaults,
   type AgentProfileRecord,
   type AgentSpecialist,
   type ChatCompletionRequest,
@@ -30,6 +31,30 @@ export function checkSpecialistInstructions(instructions?: AgentSpecialist | nul
       message: "Remove hidden text or instructions that override permission, approval or system rules.",
     });
   }
+}
+
+/**
+ * Every saved version keeps these settings, so a credential has to be caught before it is stored. All text is checked,
+ * not a list of fields, so a new setting can't be missed. `checkSpecialistInstructions` covers the instructions.
+ */
+export function checkAgentText({
+  specialist: _specialist,
+  ...settings
+}: Partial<Omit<AgentProfileRecord, "specialist" | "presetDefaults">> & {
+  specialist?: AgentSpecialist | null;
+  presetDefaults?: AgentPresetDefaults | null;
+}): void {
+  const schema = settings.presetDefaults?.runVariableSchema;
+  const texts = [...textsIn(settings), ...(schema ? [JSON.stringify(schema)] : [])];
+  if (texts.some((text) => redactStructuredSecrets(text).value !== text)) {
+    throw new ValidationError({ message: "Remove credentials from the agent's settings." });
+  }
+}
+
+function textsIn(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]);
 }
 
 /** For roles GoatCitadel picked itself: an archived one is left out, so its own suggestion never fails the work. */

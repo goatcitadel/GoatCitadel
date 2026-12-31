@@ -1,0 +1,41 @@
+import { describe, expect, it } from "vitest";
+import { agentConfigFromProfile, AgentConfigSchema, changedAgentConfigFields } from "./agent-config.js";
+import { BUILTIN_AGENT_PROFILES } from "./agents.js";
+
+const seed = BUILTIN_AGENT_PROFILES[0]!;
+const profile = { ...seed, specialistSource: "builtin" as const };
+
+describe("agent configuration", () => {
+  it("says a built-in without its own instructions follows the shipped ones, and keeps custom text", () => {
+    expect(agentConfigFromProfile(profile).specialist).toBeNull();
+    expect(agentConfigFromProfile({ ...profile, specialistSource: "custom" }).specialist).toEqual(seed.specialist);
+  });
+
+  it("treats an unset preset field and an empty list as the same thing", () => {
+    const empty = { knowledgeAttachmentIds: [], presetLabel: undefined };
+    expect(agentConfigFromProfile({ ...profile, presetDefaults: empty }).presetDefaults).toBeNull();
+    const framed = { promptFraming: "Check it." };
+    expect(
+      changedAgentConfigFields(
+        agentConfigFromProfile({ ...profile, presetDefaults: framed }),
+        agentConfigFromProfile({ ...profile, presetDefaults: { ...framed, ...empty } }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("names only the fields that changed", () => {
+    const before = agentConfigFromProfile(profile);
+    expect(changedAgentConfigFields(before, { ...before, title: "Lead", aliases: ["lead"] })).toEqual([
+      "title",
+      "aliases",
+    ]);
+  });
+
+  it("refuses settings that nothing enforces yet", () => {
+    const config = agentConfigFromProfile(profile);
+    expect(AgentConfigSchema.safeParse({ ...config, limits: { costPerRunUsd: 1 } }).success).toBe(false);
+    expect(
+      AgentConfigSchema.safeParse({ ...config, presetDefaults: { runVariableSchema: { version: "other" } } }).success,
+    ).toBe(false);
+  });
+});
