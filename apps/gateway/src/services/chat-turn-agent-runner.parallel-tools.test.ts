@@ -174,6 +174,31 @@ describe("ChatTurnAgentRunner parallel read-only tool batches", () => {
     );
   });
 
+  it.each([
+    ["reads again after an approved read failed", "none", 2],
+    ["does not repeat an approved action that failed and may have changed something", "unknown", 1],
+  ] as const)("%s", async (_name, effectPotential, calls) => {
+    const input = turnInput(`approved-failure-${effectPotential}`);
+    const harness = buildHarness({ toolNames: ["memory.read", "memory.read"], delaysByProbeMs: { 1: 20, 2: 20 } });
+    harness.storage.chatToolRuns.create({
+      toolRunId: "tool-run-approved-failure",
+      turnId: input.turnId,
+      sessionId: input.sessionId,
+      toolName: "memory.read",
+      status: "failed",
+      approvalId: "approval-failure",
+      effectPotential,
+      args: { probe: 1 },
+      error: "ENOENT: no such file or directory",
+      startedAt: "2026-08-06T00:00:00.000Z",
+      finishedAt: "2026-08-06T00:00:01.000Z",
+    });
+
+    await harness.orchestrator.run(input);
+
+    expect(harness.invokeTool).toHaveBeenCalledTimes(calls);
+  });
+
   it("appends tool results in emission order even when the first call finishes last", async () => {
     const harness = buildHarness({
       toolNames: READ_ONLY_BATCH,

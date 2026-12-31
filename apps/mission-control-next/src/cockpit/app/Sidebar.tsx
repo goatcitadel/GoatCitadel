@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
 import {
   getGatewayCallerScopeRevision,
@@ -7,19 +7,7 @@ import {
   subscribeGatewayAccessChange,
 } from "@goatcitadel/mission-control-shared/api/access-scope";
 import { useQuery } from "@tanstack/react-query";
-import {
-  Activity,
-  Blocks,
-  Inbox,
-  LayoutGrid,
-  Library,
-  MessageSquare,
-  PanelLeftClose,
-  PanelLeftOpen,
-  RotateCw,
-  Search,
-  Settings,
-} from "lucide-react";
+import { Palette, PanelLeftClose, PanelLeftOpen, RotateCw, Search } from "lucide-react";
 import { isModifiedClick } from "../lib/modified-click";
 import { cockpitHref } from "./cockpit-history";
 import { shortcutKeys, shortcutLabel } from "./platform-keys";
@@ -36,11 +24,12 @@ import { useOperatorInbox } from "../data/use-operator-inbox";
 import { WorkRunningIndicator } from "./WorkRunningIndicator";
 import { ScopeSwitcher } from "./ScopeSwitcher";
 import { Button } from "../ui/Button";
+import { CitadelMark } from "../ui/CitadelMark";
 import { IconButton } from "../ui/IconButton";
 import { Tooltip } from "../ui/Tooltip";
 import { Kbd } from "../ui/Kbd";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
-import { COCKPIT_AREAS } from "./routes";
+import { NAV_DESTINATIONS, currentDestination } from "./area-navigation";
 import { useCockpitRoute } from "./use-cockpit-route";
 import { useCockpitPreload } from "./use-cockpit-preload";
 import { useHealthDigestStatus } from "./use-health-digest";
@@ -104,27 +93,22 @@ function DeferredStreamIndicator({ label, children }: { label: string; children:
   );
 }
 
-const AREA_ICONS = {
-  chat: MessageSquare,
-  inbox: Inbox,
-  work: LayoutGrid,
-  capabilities: Blocks,
-  library: Library,
-  system: Activity,
-} as const;
-
 export function Sidebar({
   onOpenPalette,
   streamState,
   replayRecovery = false,
   collapsed = false,
   onToggleCollapsed,
+  newChatSlot,
+  historySlot,
 }: {
   onOpenPalette: () => void;
   streamState: EventStreamConnectionState;
   replayRecovery?: boolean;
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
+  newChatSlot?: (element: HTMLDivElement | null) => void;
+  historySlot?: (element: HTMLDivElement | null) => void;
 }) {
   const caller = useSyncExternalStore(
     subscribeGatewayCallerScope,
@@ -133,7 +117,8 @@ export function Sidebar({
   );
   const access = useSyncExternalStore(subscribeGatewayAccessChange, getGatewayAccessRevision, getGatewayAccessRevision);
   const shellSwitch = useCockpitShellSwitch();
-  const { area: current, pathname, search, hash, navigate } = useCockpitRoute();
+  const { area, pathname, search, hash, navigate } = useCockpitRoute();
+  const current = currentDestination(area, pathname);
   const preload = useCockpitPreload();
   const installedVersion = useDesktopUpdates()?.installedVersion;
   const showVersion =
@@ -156,33 +141,53 @@ export function Sidebar({
   // SH-01: status icons differ in shape per tone, so the rail never relies on colour alone.
   const { Icon: HealthIcon, text: healthText } = HEALTH_TONE_ICON[healthStatus.tone];
   const { Icon: StreamIcon, text: streamText } = stream;
+  const conversations = current === "chat" && !collapsed && Boolean(newChatSlot && historySlot);
 
   return (
     <aside
       aria-label="Cockpit sidebar"
       data-collapsed={collapsed}
-      className={`hidden min-h-0 shrink-0 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-contain border-r border-line-subtle bg-sunken p-2 [scrollbar-width:thin] sm:flex ${collapsed ? "w-14" : "w-62"}`}
+      className={`hidden min-h-0 shrink-0 flex-col gap-1 overflow-x-hidden overflow-y-auto overscroll-contain border-r border-line-subtle bg-sunken py-2 [scrollbar-width:thin] sm:flex ${collapsed ? "w-14 px-2" : "w-62 px-3 xl:w-72"}`}
     >
+      <div className="flex min-h-10 shrink-0 items-center justify-between gap-2">
+        {!collapsed ? (
+          <a
+            href={cockpitHref("/chat") ?? "/chat"}
+            aria-label="GoatCitadel Chat"
+            title="Chat (g then c)"
+            onClick={(event) => {
+              if (isModifiedClick(event)) return;
+              event.preventDefault();
+              navigate("/chat");
+            }}
+            className="inline-flex items-center gap-2 rounded-md px-1 text-md font-semibold text-fg hover:text-accent"
+          >
+            <CitadelMark className="size-6" />
+            GoatCitadel
+          </a>
+        ) : null}
+        <IconButton
+          label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+          aria-expanded={!collapsed}
+          onClick={onToggleCollapsed}
+          icon={
+            collapsed ? (
+              <PanelLeftOpen aria-hidden="true" className="size-4" />
+            ) : (
+              <PanelLeftClose aria-hidden="true" className="size-4" />
+            )
+          }
+        />
+      </div>
       <ScopeSwitcher compact={collapsed} workspaceName={workspaceName} />
-      <IconButton
-        label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        aria-expanded={!collapsed}
-        onClick={onToggleCollapsed}
-        icon={
-          collapsed ? (
-            <PanelLeftOpen aria-hidden="true" className="size-4" />
-          ) : (
-            <PanelLeftClose aria-hidden="true" className="size-4" />
-          )
-        }
-      />
+      {conversations ? <div ref={newChatSlot} className="mt-1 shrink-0 empty:hidden" /> : null}
       <button
         type="button"
         aria-label="Search commands and records"
         aria-keyshortcuts={shortcutKeys("k")}
         title={`Search (${shortcutLabel("k")})`}
         onClick={onOpenPalette}
-        className="mb-2 flex min-h-9 items-center gap-2 rounded-md px-2 text-sm text-fg-secondary hover:bg-raised hover:text-fg"
+        className="flex min-h-8 shrink-0 items-center gap-2 rounded-md px-2 text-base text-fg-secondary hover:bg-raised hover:text-fg"
       >
         <Search aria-hidden="true" className="size-4" />
         {!collapsed ? (
@@ -192,41 +197,48 @@ export function Sidebar({
           </>
         ) : null}
       </button>
-      <nav aria-label="Areas" className="flex flex-col gap-1 border-t border-line-subtle pt-2">
-        {COCKPIT_AREAS.map((entry) => {
-          const Icon = AREA_ICONS[entry.area];
+      <nav aria-label="Areas" className={`flex flex-1 flex-col gap-0.5 ${conversations ? "min-h-108" : ""}`}>
+        {NAV_DESTINATIONS.map((entry) => {
+          if (conversations && (entry.area === "chat" || entry.area === "projects")) return null;
+          const Icon = entry.Icon;
           return (
-            <a
-              key={entry.area}
-              // The canonical cockpit URL, so a new tab opens Cockpit even when the saved shell is Classic.
-              href={cockpitHref(entry.path) ?? entry.path}
-              aria-label={entry.area === "inbox" ? inboxNavigationLabel(inboxCount) : entry.label}
-              title={`${entry.label} (g then ${entry.shortcut})`}
-              aria-current={current === entry.area ? "page" : undefined}
-              aria-describedby={entry.area === "work" ? "cockpit-work-running-summary" : undefined}
-              onClick={(event) => {
-                // SH-28: a real link, so Ctrl/Cmd-click and middle-click open the area in a new tab.
-                if (isModifiedClick(event)) return;
-                event.preventDefault();
-                navigate(entry.path);
-              }}
-              onPointerEnter={() => preload(entry.area)}
-              onFocus={() => preload(entry.area)}
-              onPointerDown={() => preload(entry.area)}
-              data-current-row=""
-              className="relative flex min-h-9 items-center gap-2 rounded-md px-2 text-sm text-fg-secondary hover:bg-raised aria-[current=page]:bg-accent/10 aria-[current=page]:font-medium aria-[current=page]:text-fg"
-            >
-              <Icon aria-hidden="true" className="size-4 shrink-0" />
-              <span className={collapsed ? "sr-only" : "flex-1 text-left"}>{entry.label}</span>
-              {entry.area === "work" ? <WorkRunningIndicator workspaceId={workspaceId} overlay={collapsed} /> : null}
-              {entry.area === "inbox" && inboxCount ? (
-                <InboxCountBadge count={inboxCount} className={collapsed ? "absolute -top-1 right-0" : ""} />
+            <Fragment key={entry.area}>
+              <a
+                // The canonical cockpit URL, so a new tab opens Cockpit even when the saved shell is Classic.
+                href={cockpitHref(entry.path) ?? entry.path}
+                aria-label={entry.area === "inbox" ? inboxNavigationLabel(inboxCount) : entry.label}
+                title={entry.shortcut ? `${entry.label} (g then ${entry.shortcut})` : entry.label}
+                aria-current={current === entry.area ? "page" : undefined}
+                aria-describedby={entry.area === "work" ? "cockpit-work-running-summary" : undefined}
+                onClick={(event) => {
+                  // SH-28: a real link, so Ctrl/Cmd-click and middle-click open the area in a new tab.
+                  if (isModifiedClick(event)) return;
+                  event.preventDefault();
+                  navigate(entry.path);
+                }}
+                onPointerEnter={() => preload(entry.preloadArea)}
+                onFocus={() => preload(entry.preloadArea)}
+                onPointerDown={() => preload(entry.preloadArea)}
+                data-current-row=""
+                className="relative flex min-h-8 shrink-0 items-center gap-2 rounded-md px-2 text-base text-fg-secondary transition-colors hover:bg-raised aria-[current=page]:bg-accent/15 aria-[current=page]:font-semibold aria-[current=page]:text-fg"
+              >
+                <Icon aria-hidden="true" className="size-4 shrink-0" />
+                <span className={collapsed ? "sr-only" : "flex-1 text-left"}>{entry.label}</span>
+                {entry.area === "work" ? <WorkRunningIndicator workspaceId={workspaceId} overlay={collapsed} /> : null}
+                {entry.area === "inbox" && inboxCount ? (
+                  <InboxCountBadge count={inboxCount} className={collapsed ? "absolute -top-1 right-0" : ""} />
+                ) : null}
+              </a>
+              {entry.area === (conversations ? "work" : "projects") ? (
+                <div
+                  ref={conversations ? historySlot : undefined}
+                  className={`my-1 flex flex-1 flex-col border-b border-line-subtle ${conversations ? "min-h-52 overflow-y-auto [scrollbar-width:thin]" : ""}`}
+                />
               ) : null}
-            </a>
+            </Fragment>
           );
         })}
       </nav>
-      <div className="flex-1" />
       {healthStatus.phase === "unavailable" ? (
         <div className={`flex items-center gap-2 py-1 text-xs text-fg-muted ${collapsed ? "flex-col" : "px-2"}`}>
           <HealthIcon aria-hidden="true" className={`size-4 shrink-0 ${healthText}`} />
@@ -288,24 +300,18 @@ export function Sidebar({
             <span className="flex-1">{stream.label}</span>
           </>
         )}
-        <Menu scopeKey={JSON.stringify([activeCitadelId, activeWorkspaceId, pathname, search, hash])}>
+        <Menu modal={false} scopeKey={JSON.stringify([activeCitadelId, activeWorkspaceId, pathname, search, hash])}>
           <MenuTrigger
-            aria-label="Settings and theme"
-            // ST-11: Settings has no Areas entry, so its gear is the sidebar's current item while Settings is open.
-            aria-current={current === "settings" ? "page" : undefined}
-            data-current-row=""
-            className="rounded-md p-1 text-fg-muted hover:bg-raised aria-[current=page]:bg-accent/10 aria-[current=page]:text-fg"
-            onPointerEnter={() => preload("settings")}
-            onFocus={() => preload("settings")}
-            onPointerDown={() => preload("settings")}
+            aria-label="Appearance and layout"
+            title="Appearance and layout"
+            className="flex min-h-8 min-w-8 items-center justify-center rounded-md text-fg-secondary hover:bg-raised hover:text-fg"
           >
-            <Settings aria-hidden="true" className="size-4" />
+            <Palette aria-hidden="true" className="size-4" />
           </MenuTrigger>
           <MenuContent align="end">
             {collapsed && showVersion ? (
               <div className="wrap-anywhere px-2 py-1.5 text-xs text-fg-muted">Version {installedVersion}</div>
             ) : null}
-            <MenuItem onSelect={() => navigate("/settings/general")}>Settings</MenuItem>
             {otherThemeOptions(themePreference).map((option) => (
               <MenuItem key={option.value} onSelect={() => setTheme(option.value)}>
                 {option.action}

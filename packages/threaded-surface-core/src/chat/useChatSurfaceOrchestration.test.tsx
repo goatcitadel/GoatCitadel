@@ -801,6 +801,31 @@ describe("editing attached prompts", () => {
       act(() => renderer.unmount());
     },
   );
+  it("restores pre-edit text and files only on cancellation in the original conversation", async () => {
+    const files = [{ attachmentId: "unsent" }];
+    const renderer = mountHarness({ initialDraft: "Unsent draft", initialAttachments: files });
+    try {
+      await act(async () => latest!.controller.handleBeginEditTurn("turn-1"));
+      act(() => latest!.setDraft("Changed message"));
+      act(() => {
+        latest!.controller.restorePreEditDraft();
+        latest!.controller.setEditingTurnId(null);
+      });
+      expect(latest!.snapshot()).toMatchObject({
+        editingTurnId: null,
+        draft: "Unsent draft",
+        pendingAttachments: files,
+      });
+      await act(async () => latest!.controller.handleBeginEditTurn("turn-1"));
+      act(() => renderer.update(<Harness selectedSessionId="session-2" />));
+      act(() => latest!.setDraft("Other conversation"));
+      act(() => latest!.controller.restorePreEditDraft());
+      expect(latest!.snapshot()).toMatchObject({ draft: "Other conversation", pendingAttachments: [] });
+    } finally {
+      act(() => renderer.unmount());
+    }
+  });
+
   it("allows removing the original file deliberately before resend", async () => {
     apiMocks.fetchChatAttachment.mockResolvedValue(sourceRecord);
     const renderer = mountHarness({ sourceAttachments: [sourceFile] });

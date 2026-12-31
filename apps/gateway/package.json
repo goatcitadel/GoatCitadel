@@ -24,7 +24,7 @@
     "@goatcitadel/session-control-client": "workspace:*",
     "@goatcitadel/skills": "workspace:*",
     "@goatcitadel/storage": "workspace:*",
-    "@grpc/grpc-js": "1.14.5",
+    "@grpc/grpc-js": "1.14.6",
     "@grpc/proto-loader": "0.8.1",
     "@inquirer/prompts": "7.10.1",
     "@modelcontextprotocol/sdk": "1.32.0",

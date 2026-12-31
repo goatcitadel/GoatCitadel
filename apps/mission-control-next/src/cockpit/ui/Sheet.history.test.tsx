@@ -60,6 +60,7 @@ async function open() {
     button("Open sheet").click();
   });
   expect(document.querySelector('[role="dialog"][data-state="open"]')).toBeTruthy();
+  await act(async () => vi.dynamicImportSettled());
   await vi.waitFor(() => expect(document.querySelector('[data-vaul-drawer][data-state="open"]')).toBeTruthy());
 }
 it.each(["Back", "Close", "Escape"])("preserves route, history state and trigger focus on %s", async (gesture) => {

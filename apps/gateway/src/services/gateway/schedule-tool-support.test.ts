@@ -35,9 +35,12 @@ describe("parseScheduleManageArgs", () => {
 
   it("normalizes a delivery channel object", () => {
     expect(
-      parseScheduleManageArgs({ op: "create", deliveryChannel: { channelKey: "slack", target: "#ops" } }).deliveryChannel,
+      parseScheduleManageArgs({ op: "create", deliveryChannel: { channelKey: "slack", target: "#ops" } })
+        .deliveryChannel,
     ).toEqual({ channelKey: "slack", target: "#ops" });
-    expect(parseScheduleManageArgs({ op: "create", deliveryChannel: { target: "#ops" } }).deliveryChannel).toBeUndefined();
+    expect(
+      parseScheduleManageArgs({ op: "create", deliveryChannel: { target: "#ops" } }).deliveryChannel,
+    ).toBeUndefined();
   });
 });
 
@@ -49,6 +52,14 @@ describe("deriveScheduleCreator", () => {
       permissionProfileId: "trusted_local_power",
       depth: 0,
     });
+  });
+
+  it.each([
+    [false, false],
+    [true, undefined],
+    [undefined, undefined],
+  ])("records only a web limit of the chat (full web access %s)", (fullWebAccess, kept) => {
+    expect(deriveScheduleCreator({ ...interactiveCtx, fullWebAccess }, undefined).fullWebAccess).toBe(kept);
   });
 
   it("marks depth 1 when the caller is a scheduled turn that owns a parent job", () => {
@@ -98,7 +109,11 @@ describe("validateScheduleCreate", () => {
     expect(result.schedule).toBe("0 9 * * 1-5");
     expect(result.prompt).toBe("Summarize overnight updates.");
     expect(result.name).toBe("Summarize overnight updates.");
-    expect(result.createdBy).toMatchObject({ operatorId: "op-1", permissionProfileId: "trusted_local_power", depth: 0 });
+    expect(result.createdBy).toMatchObject({
+      operatorId: "op-1",
+      permissionProfileId: "trusted_local_power",
+      depth: 0,
+    });
   });
 
   it("rejects a missing prompt or schedule", () => {
@@ -249,10 +264,7 @@ describe("ownership + projection helpers", () => {
   });
 });
 
-function agentTurnJob(
-  jobId: string,
-  createdBy: { operatorId?: string; authActorId?: string },
-): CronJobRecord {
+function agentTurnJob(jobId: string, createdBy: { operatorId?: string; authActorId?: string }): CronJobRecord {
   return {
     jobId,
     name: "Morning",

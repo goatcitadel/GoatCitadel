@@ -36,7 +36,12 @@ html[data-shell="cockpit"] .cockpit-build-editor {
   justify-content: space-between;
 }
 
-.cockpit-build-editor .mc-next-workbench-head h4 {
+.cockpit-build-editor .mc-next-workbench-head > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cockpit-build-editor .mc-next-workbench-head h2 {
   margin: 0.1rem 0;
   font-size: var(--text-lg);
   font-weight: 700;

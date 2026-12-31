@@ -74,7 +74,9 @@ it("keeps the current canonical decision and linked execution visible after leav
       ),
     );
   await render(true);
-  await vi.waitFor(() => expect(host.textContent).toContain("Current approval"));
+  await vi.waitFor(() =>
+    expect(host.querySelector('[aria-label="Current approval"] h3')?.textContent).toBe("Use a tool"),
+  );
   const settled = { ...approval, status: "approved", followUp: { status: "completed" } };
   api.read.mockResolvedValue(settled);
   api.replay.mockResolvedValue({ approval: settled, effects: [], events: [], durableRunId: "wait" });

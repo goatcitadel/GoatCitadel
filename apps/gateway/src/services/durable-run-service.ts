@@ -194,6 +194,10 @@ function readBoundedPayloadId(payload: Record<string, unknown>, key: string): st
 const DURABLE_LEASE_TTL_MS = 120_000;
 const DURABLE_WORKER_POLL_MIN_MS = 750;
 const DURABLE_WORKER_POLL_JITTER_MS = 500;
+/** How often a worker pass reads every finished run for unfinished follow-up work, not only the recent ones. */
+const DURABLE_FULL_SWEEP_INTERVAL_MS = 30_000;
+/** Between full sweeps, how far back a pass looks. Writing a pending marker also updates its run. */
+const DURABLE_RECENT_SWEEP_WINDOW_MS = 5 * 60_000;
 const DURABLE_LEASE_HEARTBEAT_MS = 5_000;
 /** A run reclaimed this often without settling is crash-looping its worker: finalize it instead of requeueing it again. */
 const DURABLE_LEASE_RECLAIM_LIMIT = 8;
@@ -721,6 +725,7 @@ export class DurableRunService {
   private workerRequested = false;
   private workerStopped = false;
   private pollTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastFullSweepAtMs = 0;
   private fanoutCancellationPollActive = false;
   private fanoutCancellationCursor: string | undefined;
   private readonly fanoutLedger: ChatFanoutLedger;
@@ -1310,10 +1315,16 @@ export class DurableRunService {
             const run = await this.claimFromQueue([admission], preferredChildren, true);
             if (run) this.startClaimedRun(run, preferredChildren);
           }
-          if (!(await this.ctx.isFeatureEnabled("autonomyV1Disabled"))) {
+          const now = Date.now();
+          const fullSweep = Math.abs(now - this.lastFullSweepAtMs) >= DURABLE_FULL_SWEEP_INTERVAL_MS;
+          // Turning the switch off resumes parked runs at once; this catches one that parked just after.
+          if (fullSweep && !(await this.ctx.isFeatureEnabled("autonomyV1Disabled"))) {
             await this.resumeRunsWaitingForAutonomyKillSwitch();
           }
-          await this.reconcileRecoverableRuns();
+          await this.reconcileRecoverableRuns(
+            fullSweep ? undefined : new Date(now - DURABLE_RECENT_SWEEP_WINDOW_MS).toISOString(),
+          );
+          if (fullSweep) this.lastFullSweepAtMs = now;
           await this.drainQueuedRuns(preferredChildren);
         } catch (error) {
           if (this.lanes.size === 0) throw error;
@@ -4543,7 +4554,8 @@ export class DurableRunService {
     });
   }
 
-  private async reconcileRecoverableRuns(): Promise<number> {
+  /** `updatedSince` limits the search for unfinished follow-up work to runs updated since then. */
+  private async reconcileRecoverableRuns(updatedSince?: string): Promise<number> {
     if (!this.deps) {
       return 0;
     }
@@ -4608,9 +4620,9 @@ export class DurableRunService {
         await this.reportDurableRunRecoveryFailure(runId, error);
       }
     }
-    await this.reconcilePendingLinkedFinalizations();
-    await this.reconcilePendingAutonomousChatPostCommits();
-    await this.reconcilePendingGeneralChatPostCommits();
+    await this.reconcilePendingLinkedFinalizations(updatedSince);
+    await this.reconcilePendingAutonomousChatPostCommits(updatedSince);
+    await this.reconcilePendingGeneralChatPostCommits(updatedSince);
     return reclaimedCount;
   }
 
@@ -4857,14 +4869,18 @@ export class DurableRunService {
     return failed;
   }
 
-  private async reconcilePendingLinkedFinalizations(): Promise<void> {
+  private async reconcilePendingLinkedFinalizations(updatedSince?: string): Promise<void> {
     if (!this.deps) {
       return;
     }
     const batchSize = 500;
     let afterRunId: string | undefined;
     while (true) {
-      const runIds = await this.ctx.storage.durableRuns.listPendingLinkedFinalizationRunIds(batchSize, afterRunId);
+      const runIds = await this.ctx.storage.durableRuns.listPendingLinkedFinalizationRunIds(
+        batchSize,
+        afterRunId,
+        updatedSince,
+      );
       for (const runId of runIds) {
         try {
           const run = await this.ctx.storage.durableRuns.getRun(runId);
@@ -4882,7 +4898,7 @@ export class DurableRunService {
     }
   }
 
-  private async reconcilePendingAutonomousChatPostCommits(): Promise<void> {
+  private async reconcilePendingAutonomousChatPostCommits(updatedSince?: string): Promise<void> {
     if (!this.deps?.onAutonomousChatPostCommit) {
       return;
     }
@@ -4892,6 +4908,7 @@ export class DurableRunService {
       const runIds = await this.ctx.storage.durableRuns.listPendingAutonomousChatPostCommitRunIds(
         batchSize,
         afterRunId,
+        updatedSince,
       );
       for (const runId of runIds) {
         await this.reconcileAutonomousChatPostCommit(runId);
@@ -4903,7 +4920,7 @@ export class DurableRunService {
     }
   }
 
-  private async reconcilePendingGeneralChatPostCommits(): Promise<void> {
+  private async reconcilePendingGeneralChatPostCommits(updatedSince?: string): Promise<void> {
     if (!this.deps?.onGeneralChatPostCommit) {
       return;
     }
@@ -4911,7 +4928,11 @@ export class DurableRunService {
     let afterRunId: string | undefined;
     while (true) {
       const runIds =
-        (await this.ctx.storage.durableRuns.listPendingGeneralChatPostCommitRunIds?.(batchSize, afterRunId)) ?? [];
+        (await this.ctx.storage.durableRuns.listPendingGeneralChatPostCommitRunIds?.(
+          batchSize,
+          afterRunId,
+          updatedSince,
+        )) ?? [];
       let nextIndex = 0;
       const reconcileNext = async () => {
         while (nextIndex < runIds.length) {

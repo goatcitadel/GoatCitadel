@@ -77,6 +77,7 @@ public sealed partial class MainWindow
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
         };
+        Grid.SetRow(MissionWebView, Grid.GetRow(oldView));
         oldView.Close();
         layout.Children.Remove(oldView);
         layout.Children.Insert(index, MissionWebView);

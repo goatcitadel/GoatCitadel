@@ -296,6 +296,22 @@ test("reports a missing retained installer as unavailable", async (t) => {
   assert.match(option.reason, /installer is unavailable/);
 });
 
+test("ordinary Setup requires a newer version unless repairing the identical release", async (t) => {
+  const f = await fixture(t, { version: "1.0.0" });
+  const install = () => validateWindowsSetup(f.root, f.staged, f.installer, false);
+  await assert.rejects(install(), /newer version/);
+  const manifest = path.join(f.staged, "release-manifest.json");
+  await copyFile(path.join(f.root, "app", "release-manifest.json"), manifest);
+  await install();
+  const original = JSON.parse(await readFile(manifest, "utf8"));
+  await writeFile(manifest, JSON.stringify({ ...original, sourceModified: true }));
+  await assert.rejects(install(), /newer version/);
+  await writeFile(manifest, JSON.stringify({ ...original, version: "1.0.1-rc.7" }));
+  await install();
+  assert.ok(compareRollbackVersions("1.0.1-rc.8", "1.0.1-rc.7") > 0);
+  assert.ok(compareRollbackVersions("1.0.1", "1.0.1-rc.8") > 0);
+});
+
 test("allows a same-version rollback only for a recorded predecessor with compatible Setup", async (t) => {
   const legacy = await fixture(t, { version: "1.0.0" });
   assert.deepEqual(await listWindowsRollback(legacy.root, legacy.active, legacy.pairs), []);

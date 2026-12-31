@@ -8,6 +8,8 @@ import type {
 import { canonicalJsonString } from "@goatcitadel/contracts";
 import { estimateTokensFromText } from "@goatcitadel/memory-core";
 import { z } from "zod";
+import { isOpenEndedReply, OPEN_ENDED_ANSWER_ROOM_TOKENS } from "./chat-open-ended-reply.js";
+import { stripDeferredToolLoading } from "./llm-deferred-tool-loading.js";
 
 const modelVisibleContextBudgetCaveat =
   "Estimate only. Provider-added context and tokenizer differences are not measured; this is not reported usage or execution authority.";
@@ -43,9 +45,30 @@ export function estimateFirstProviderRequestInputTokens(request: ChatCompletionR
   return Math.max(1, estimateTokensFromText(serialized) + structuralOverhead);
 }
 
+// The server encodes images separately. Their base64 transport size is unrelated to vision tokens.
+const ESTIMATED_TOKENS_PER_IMAGE = 1_024;
+
+export function estimateLocalChatInput(request: ChatCompletionRequest): number {
+  const prepared = stripDeferredToolLoading(request);
+  let imageTokens = 0;
+  const messages = prepared.messages.map((message) => {
+    if (!Array.isArray(message.content)) return message;
+    const content = message.content.filter((part) => part.type !== "image_url");
+    imageTokens += (message.content.length - content.length) * ESTIMATED_TOKENS_PER_IMAGE;
+    return { ...message, content };
+  });
+  const schemaTokens = request.response_format
+    ? estimateTokensFromText(canonicalJsonString(request.response_format))
+    : 0;
+  return estimateFirstProviderRequestInputTokens({ ...prepared, messages }) + imageTokens + schemaTokens;
+}
+
 export function buildModelVisibleContextBudget(request: ChatCompletionRequest, contextWindow?: number) {
   const contextWindowTokens = positiveIntegerOrNull(contextWindow);
-  const outputReservedTokens = positiveIntegerOrNull(request.max_tokens);
+  // A reply without a size limit still needs the room a request must leave for it.
+  const outputReservedTokens = positiveIntegerOrNull(
+    request.max_tokens ?? (isOpenEndedReply(request) ? OPEN_ENDED_ANSWER_ROOM_TOKENS : undefined),
+  );
   const estimatedInputTokens = estimateFirstProviderRequestInputTokens(request);
   return {
     basis: "next_provider_request_estimate" as const,

@@ -1,3 +1,5 @@
+export const CHAT_STOP_PARTIAL_REPLY = "Verification stub partial reply";
+
 const DEDICATED_BROWSER_PROOFS = Object.freeze({
   "route.chat.send-stream": dedicated(
     "usability.foundation.chat-send-stream",
@@ -108,6 +110,7 @@ const STEPS = [
     api("arm-stop-provider"),
     fill("Message composer", "Stop this deterministic usability turn."),
     click("Send"),
+    text(CHAT_STOP_PARTIAL_REPLY),
     click("Stop turn"),
     click("Retry turn"),
     text("Verification stub reply."),

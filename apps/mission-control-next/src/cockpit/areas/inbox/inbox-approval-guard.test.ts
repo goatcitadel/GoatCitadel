@@ -29,6 +29,16 @@ describe("inbox approval guard", () => {
     expect(canResolveInboxApproval(item, reviewed, reviewed, "workspace-a")).toBe(true);
   });
 
+  it("ignores only the read timestamp, keeping the target and nested tool inputs bound", () => {
+    const first = { ...reviewed, targetLabel: "note.txt", payload: { observedAt: "original" } };
+    const next = { ...first, observedAt: "2026-09-28T01:00:00Z" };
+    expect(canResolveInboxApproval(item, first, next, "workspace-a")).toBe(true);
+    expect(canResolveInboxApproval(item, first, { ...next, targetLabel: "other.txt" }, "workspace-a")).toBe(false);
+    expect(canResolveInboxApproval(item, first, { ...next, payload: { observedAt: "changed" } }, "workspace-a")).toBe(
+      false,
+    );
+  });
+
   it("blocks a changed action, scope, risk, expired record, or missing page", () => {
     expect(
       canResolveInboxApproval(item, reviewed, { ...reviewed, preview: { path: "other.txt" } }, "workspace-a"),

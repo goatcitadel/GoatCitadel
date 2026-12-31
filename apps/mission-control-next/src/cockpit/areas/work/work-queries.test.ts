@@ -24,6 +24,11 @@ beforeEach(() => {
 });
 
 describe("Work history queries (WK-13)", () => {
+  it("let a running read finish before a live update refreshes it", () => {
+    for (const options of [workspaceTasksOptions("w"), workspaceDurableRunsOptions("w")])
+      expect(options.meta).toEqual({ deferRealtimeInvalidationWhileFetching: true });
+  });
+
   it("poll only as a fallback and keep every loaded page", () => {
     for (const options of [workspaceTasksOptions("w"), workspaceDurableRunsOptions("w")]) {
       expect(options.refetchInterval).toBe(workHistoryFallbackInterval);

@@ -64,7 +64,10 @@ const control = (selector: string) => container.querySelector(selector);
 /** Model and effort controls live in the options popover, which renders in a portal. */
 async function openOptions() {
   const trigger = control('button[aria-label*="Model and reasoning options"]') as HTMLButtonElement;
-  await act(async () => trigger.click());
+  await act(async () => {
+    trigger.click();
+    await vi.dynamicImportSettled();
+  });
   await vi.waitFor(() => expect(document.querySelector('select[aria-label="Provider"]')).not.toBeNull());
 }
 const effortSelect = () => document.querySelector('select[aria-label="Effort"]') as HTMLSelectElement;

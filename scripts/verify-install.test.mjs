@@ -67,7 +67,12 @@ test("install UI smoke starts a conversation from the empty state before waiting
   await openCockpitComposer(page, { probeMs: 1 });
   assert.deepEqual(state.clicks, ["New conversation"]);
 });
-test("install UI smoke falls back to the conversation rail's New button", async () => {
+test("install UI smoke falls back to the sidebar's New chat button", async () => {
+  const { state, page } = cockpitPage({ buttons: ["complementary:Cockpit sidebar/New chat"] });
+  await openCockpitComposer(page, { probeMs: 1 });
+  assert.deepEqual(state.clicks, ["complementary:Cockpit sidebar/New chat"]);
+});
+test("install UI smoke keeps the previous conversation rail fallback", async () => {
   const { state, page } = cockpitPage({ buttons: ["complementary:Conversations/New"] });
   await openCockpitComposer(page, { probeMs: 1 });
   assert.deepEqual(state.clicks, ["complementary:Conversations/New"]);

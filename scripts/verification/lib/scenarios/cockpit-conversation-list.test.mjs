@@ -14,7 +14,7 @@ function fakeConversationPage(layout, { currentLabel = "Alpha 2m ago" } = {}) {
   const calls = [];
   let sheetOpen = false;
   const visible = (key) => {
-    if (key === "complementary:Conversations") return layout === "desktop";
+    if (key === "complementary:Cockpit sidebar") return layout === "desktop";
     if (key === "dialog:Conversations") return layout === "phone" && sheetOpen;
     if (key === "button:Conversations") return layout === "phone" && !sheetOpen;
     return true;
@@ -69,7 +69,7 @@ test("desktop chooses a conversation from the rail without opening a sheet", asy
   await selectConversation(page, "Alpha");
   const clicks = calls.filter(([kind]) => kind === "click").map(([, target]) => target);
   assert.deepEqual(clicks, [
-    "complementary:Conversations > navigation:Conversations > button[data-current-row] > button:/^Alpha(?:, |$)/u",
+    "complementary:Cockpit sidebar > navigation:Conversations > button[data-current-row] > button:/^Alpha(?:, |$)/u",
   ]);
 });
 

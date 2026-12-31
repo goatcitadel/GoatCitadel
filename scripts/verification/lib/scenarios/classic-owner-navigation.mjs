@@ -22,13 +22,13 @@ export async function clickClassicOwnerNavigation(page, target) {
   await target.click();
 }
 
-/** Switch layouts where the shell offers it: the Settings menu, or More on a phone. The Classic page follows the open one. */
+/** Switch layouts through Appearance and layout, or More on a phone. The Classic page follows the open one. */
 export async function switchToClassicView(page, variant) {
   if (variant === "mobile") {
     await page.getByRole("button", { name: "More areas and settings", exact: true }).click();
     await page.getByRole("button", { name: "Switch to the classic view", exact: true }).click();
   } else {
-    await page.getByRole("button", { name: "Settings and theme", exact: true }).click();
+    await page.getByRole("button", { name: "Appearance and layout", exact: true }).click();
     await page.getByRole("menuitem", { name: "Switch to the classic view", exact: true }).click();
   }
 }

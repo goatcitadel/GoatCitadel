@@ -5,6 +5,7 @@ import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tans
 import type { TaskRecord } from "@goatcitadel/mission-control-shared/api/types";
 import { addTaskDeliverable } from "@goatcitadel/mission-control-shared/api/tasks";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { clearHeldDrafts } from "../../lib/use-held-draft";
 import { TaskDeliverableForm } from "./TaskDeliverableForm";
 
 vi.mock("@goatcitadel/mission-control-shared/api/tasks", () => ({ addTaskDeliverable: vi.fn() }));
@@ -33,6 +34,7 @@ beforeEach(() => {
 
 afterEach(() => {
   act(() => root.unmount());
+  clearHeldDrafts();
   client.clear();
   container.remove();
   vi.clearAllMocks();
@@ -117,6 +119,57 @@ describe("TaskDeliverableForm", () => {
       expect(container.textContent).toContain("Deliverable recorded. You can now mark the task Done."),
     );
     expect((field("Title") as HTMLInputElement).value).toBe("");
+  });
+
+  it("keeps what was typed when the form leaves the page and returns, for that task only", async () => {
+    await render(<TaskDeliverableForm task={task()} workspaceId="workspace-a" />);
+    await type(field("Title"), "Report");
+    await choose(field("Kind"), "file");
+    await type(field("File path or link (optional)"), "out/report.md");
+    await type(field("Note (optional)"), "Second draft");
+
+    await render(<p>Couldn't load the task.</p>);
+    await render(<TaskDeliverableForm task={{ ...task(), taskId: "task-b" }} workspaceId="workspace-a" />);
+    expect(field("Title").value).toBe("");
+    await render(<p>Couldn't load the task.</p>);
+    await render(<TaskDeliverableForm task={task()} workspaceId="workspace-a" />);
+
+    expect(field("Title").value).toBe("Report");
+    expect(field("Kind").value).toBe("file");
+    expect(field("File path or link (optional)").value).toBe("out/report.md");
+    expect(field("Note (optional)").value).toBe("Second draft");
+  });
+
+  it("does not bring back a deliverable that was recorded while the form was off the page", async () => {
+    let finish: (value: Awaited<ReturnType<typeof addTaskDeliverable>>) => void = () => undefined;
+    vi.mocked(addTaskDeliverable).mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    await render(<TaskDeliverableForm task={task()} workspaceId="workspace-a" />);
+    await type(field("Title"), "Report");
+    await click("Record deliverable");
+    await render(<p>Couldn't load the task.</p>);
+    // Back while the request is still out: the same deliverable can't be sent again.
+    await render(<TaskDeliverableForm task={task()} workspaceId="workspace-a" />);
+    expect(field("Title").value).toBe("Report");
+    await act(async () =>
+      container.querySelector("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    expect(addTaskDeliverable).toHaveBeenCalledTimes(1);
+    await render(<p>Couldn't load the task.</p>);
+    await act(async () =>
+      finish({
+        deliverableId: "d-1",
+        taskId: "task-a",
+        deliverableType: "artifact",
+        title: "Report",
+        createdAt: "2026-11-15T00:00:00Z",
+      }),
+    );
+    await render(<TaskDeliverableForm task={task()} workspaceId="workspace-a" />);
+    expect(field("Title").value).toBe("");
   });
 
   it("keeps what was typed while the deliverable was being recorded", async () => {
@@ -223,7 +276,8 @@ describe("TaskDeliverableForm", () => {
       await vi.waitFor(() => expect(container.textContent).toContain(NOT_REFRESHED));
       expect(container.textContent).not.toContain("You can now mark the task Done.");
       expect(read).toHaveBeenCalledTimes(1);
-      expect(buttonNamed("Record deliverable")).toBeDefined();
+      // The message can show just before the button stops being busy.
+      await vi.waitFor(() => expect(buttonNamed("Record deliverable")).toBeDefined());
     } finally {
       onlineManager.setOnline(true);
     }

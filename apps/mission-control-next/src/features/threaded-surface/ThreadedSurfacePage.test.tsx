@@ -2003,7 +2003,7 @@ describe("ThreadedSurfacePage", () => {
    * is registration-order (both listeners are bubble-phase, so whichever
    * registered first also runs first), and which one registers first depends
    * on whether the operator opened the menu before or after the stream went
-   * active. useEscapeToStopStream now defers its decision to a microtask that
+   * active. useEscapeToStopStream now defers its decision to a new task that
    * re-checks `event.defaultPrevented` after every listener in the simulated
    * dispatch below has run, so the outcome must be identical either way.
    */
@@ -2095,11 +2095,11 @@ describe("ThreadedSurfacePage", () => {
       for (const handler of keydownHandlers) {
         handler(sharedEvent);
       }
-      // Flush the microtask useEscapeToStopStream defers its decision into:
+      // Run the task useEscapeToStopStream defers its decision into:
       // it re-reads event.defaultPrevented only after every handler above has
       // had its turn, which is what makes the outcome independent of which
       // handler ran first.
-      await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
     // Activity closed...

@@ -4619,6 +4619,14 @@ test(
       assert.deepEqual(durableRuns.listPendingAutonomousChatPostCommitRunIds(), [autonomousRunId]);
       assert.deepEqual(durableRuns.listPendingGeneralChatPostCommitRunIds(), [generalRunId]);
       assert.deepEqual(durableRuns.listPendingGeneralChatPostCommitRunIds(500, generalRunId), []);
+      for (const [list, runId] of [
+        [durableRuns.listPendingLinkedFinalizationRunIds.bind(durableRuns), linkedRunId],
+        [durableRuns.listPendingAutonomousChatPostCommitRunIds.bind(durableRuns), autonomousRunId],
+        [durableRuns.listPendingGeneralChatPostCommitRunIds.bind(durableRuns), generalRunId],
+      ] as const) {
+        assert.deepEqual(list(500, undefined, "2000-01-01T00:00:00.000Z"), [runId]);
+        assert.deepEqual(list(500, undefined, "2100-01-01T00:00:00.000Z"), []);
+      }
       const pausedFirstId = `d-paused-${suffix}`;
       const pausedSecondId = `e-paused-${suffix}`;
       durableRuns.createRun({ runId: pausedFirstId, workflowKey: "orchestration.plan.execute", status: "paused" });

@@ -13,6 +13,7 @@ import type { CodeWorkbenchBlockedActions } from "./useCodeSessionInspector";
 
 export function CodeWorkbenchToolbar({
   panel,
+  inChat,
   blockedActions,
   readyForRepoOps,
   inspectorDrawerOpen,
@@ -34,6 +35,7 @@ export function CodeWorkbenchToolbar({
   setFilePanePercent,
 }: {
   panel: CodePanelType;
+  inChat: boolean;
   blockedActions: CodeWorkbenchBlockedActions;
   readyForRepoOps: boolean;
   inspectorDrawerOpen: boolean;
@@ -93,8 +95,14 @@ export function CodeWorkbenchToolbar({
     <>
       <header className="mc-next-workbench-head">
         <div>
-          <p className="mc-next-panel-kicker">Code</p>
-          <h4>Build editor</h4>
+          {inChat ? (
+            <h2>Build editor</h2>
+          ) : (
+            <>
+              <p className="mc-next-panel-kicker">Code</p>
+              <h4>Build editor</h4>
+            </>
+          )}
           <p>
             {needsProjectBinding
               ? "Choose a project to edit its files."

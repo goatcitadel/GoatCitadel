@@ -1,19 +1,14 @@
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
-import {
-  createDeferredDialogRuntime,
-  useDeferredDialogRuntime,
-} from "@goatcitadel/mission-control-shared/components/ui/deferred-dialog";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { lazy, useCallback, useEffect, useRef, useState, type Ref } from "react";
 import { useDeferredOverlay } from "../../ui/deferred-overlay-owner";
-import { Command, ListPlus, SendHorizontal, SlidersHorizontal, Square } from "lucide-react";
+import { ArrowUp, ListPlus, Mic, MicOff, SlidersHorizontal, Square } from "lucide-react";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { IconButton } from "../../ui/IconButton";
-import { Sheet } from "../../ui/Sheet";
+import { deferSheet } from "../../ui/DeferredSheet";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { warmControlWave } from "../../ui/use-control-wave";
-import { ChatOptionRow } from "./ChatOptionRow";
 import { ChatComposerNotices } from "./ChatComposerNotices";
 import { attachmentUploadErrorText } from "./chat-upload-error-copy";
 import { DeferredChatLeaf } from "./DeferredChatLeaves";
@@ -24,7 +19,9 @@ import type { ComposerProps } from "./ChatTextComposer.types";
 const ChatQueueBar = lazy(async () => ({
   default: (await import("@goatcitadel/mission-control-shared/components/chat/ChatQueueBar")).ChatQueueBar,
 }));
-const phoneOptionsRuntime = createDeferredDialogRuntime(() => import("./ChatComposerPhoneOptions"));
+const ChatComposerPhoneSheet = deferSheet(() =>
+  import("./ChatComposerPhoneSheet").then((m) => m.ChatComposerPhoneSheet),
+);
 
 export function useComposerSources(scopeKey: string, panelId: string, attachmentCount: number | undefined) {
   const [attachIntent, setAttachIntent] = useState<{ owner: object; token: number }>();
@@ -77,7 +74,7 @@ export const composerControlsProps = (props: ComposerProps): ComposerProps =>
 
 /**
  * Everything above the draft: sources, queue, notices and upload status. Wider layouts keep the controls in the draft
- * box's own row (the + panel, mode pills, model chip and Send). On a phone the controls move into one
+ * box's own row (the + panel, modes, model and Send). On a phone advanced controls move into one
  * "Message options" sheet so the transcript keeps the screen.
  */
 export function ChatComposerTools({
@@ -99,12 +96,9 @@ export function ChatComposerTools({
   onChooseModel?: () => void;
 }) {
   const controlsProps = composerControlsProps(props);
+  const restoreDraftFocus = () => props.composerRef.current?.focus({ preventScroll: true });
   // A channel conversation sends through its own route and never offers model, media, or source controls here.
   const channelConversation = Boolean(props.channelReply || props.channelCheck);
-  const { runtime: phoneOptions, failed: phoneOptionsFailed } = useDeferredDialogRuntime(
-    phone && optionsOpen && !channelConversation,
-    phoneOptionsRuntime,
-  );
   const { Strip, view } = sources;
   const reloadCancel = useRef<HTMLButtonElement>(null);
   const sourcesPanel = props.externalSourceControls ? (
@@ -173,7 +167,7 @@ export function ChatComposerTools({
           openAttachFormToken={sources.openToken}
           onAttachIntentHandled={sources.consume}
           onOpenLibrary={props.onOpenLibraryImports}
-          onRestoreFocus={() => props.composerRef.current?.focus()}
+          onRestoreFocus={restoreDraftFocus}
         />
       ) : null}
     </div>
@@ -188,83 +182,68 @@ export function ChatComposerTools({
       />
     </DeferredChatLeaf>
   ) : null;
-  if (!phone)
-    return (
-      <>
-        {channelConversation ? null : sourcesPanel}
-        {queue}
-        <ChatComposerNotices props={controlsProps} onChooseModel={channelConversation ? undefined : onChooseModel} />
-        <ChatUploadStatus upload={props.attachmentUpload} />
-      </>
-    );
-  const commands = (
-    <ChatOptionRow
-      icon={<Command aria-hidden="true" className="size-4 shrink-0" />}
-      label="Commands and context"
-      hint="/ @ $"
-      disabled={!props.composerPalette?.enabled}
-      onClick={() => {
-        onOptionsOpenChange(false);
-        props.composerPalette?.onOpen();
-      }}
-    />
-  );
   return (
     <>
+      {!phone && !channelConversation ? sourcesPanel : null}
       {queue}
       <ChatComposerNotices
         props={controlsProps}
-        onChooseModel={channelConversation ? undefined : () => onOptionsOpenChange(true)}
+        onRestoreFocus={restoreDraftFocus}
+        onChooseModel={channelConversation ? undefined : phone ? () => onOptionsOpenChange(true) : onChooseModel}
       />
       <ChatUploadStatus upload={props.attachmentUpload} />
-      <Sheet open={optionsOpen} onOpenChange={onOptionsOpenChange} title="Message options">
-        {channelConversation ? null : phoneOptions ? (
-          <>
-            <phoneOptions.ChatComposerPhoneOptions
-              props={controlsProps}
-              reasoningEfforts={reasoningEfforts}
-              sources={sources}
-              sourcesPanel={sourcesPanel}
-              commands={commands}
-              onClose={() => onOptionsOpenChange(false)}
-            />
-            <div className="mt-2 border-t border-line-subtle pt-2">
-              <phoneOptions.ChatMediaControls props={props} />
-            </div>
-          </>
-        ) : phoneOptionsFailed ? (
-          <p role="alert" className="text-sm text-status-failed">
-            Message options could not load. Close the sheet and try again, or reload the app.
-          </p>
-        ) : (
-          <p aria-busy="true" className="text-sm text-fg-muted">
-            Loading message options…
-          </p>
-        )}
-        {channelConversation || !phoneOptions ? commands : null}
-      </Sheet>
+      {phone ? (
+        <ChatComposerPhoneSheet
+          open={optionsOpen}
+          onOpenChange={onOptionsOpenChange}
+          title="Message options"
+          {...{ props, controlsProps, channelConversation, reasoningEfforts, sources, sourcesPanel }}
+        />
+      ) : null}
     </>
   );
 }
 
-/**
- * The phone row beside the draft: one Options button and icon send/stop buttons. Each keeps the accessible name of
- * the wider layout's text button, so "Send" is still the Send button.
- */
-export function ChatComposerEditNotice({ onCancel }: { onCancel: ComposerProps["onCancelEdit"] }) {
+export function ChatComposerEditNotice({ props }: { props: Pick<ComposerProps, "onCancelEdit" | "composerRef"> }) {
   return (
     <div
       role="status"
       className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-line bg-sunken px-3 py-2 text-xs text-fg-secondary"
     >
       <span>Editing a new version of this message.</span>
-      <button type="button" onClick={onCancel} className="font-medium text-accent hover:underline">
+      <button
+        type="button"
+        onClick={() => {
+          props.onCancelEdit();
+          props.composerRef.current?.focus({ preventScroll: true });
+        }}
+        className="min-h-8 rounded-md px-2 font-medium text-accent hover:underline max-sm:min-h-11 pointer-coarse:min-h-11"
+      >
         Cancel edit
       </button>
     </div>
   );
 }
 
+/** A running microphone always remains stoppable, including while the voice route is busy. */
+export function ChatComposerVoiceAction({ props }: { props: ComposerProps }) {
+  const active = props.voiceTalkActive;
+  if (!props.onToggleVoiceTalk || (!props.voiceInputAvailable && !active)) return null;
+  const Icon = active ? MicOff : Mic;
+  return (
+    <IconButton
+      label={active ? "Stop talking" : props.voiceTalkLoopEnabled ? "Talk" : "Push-to-talk"}
+      icon={<Icon aria-hidden="true" className="size-5" />}
+      className="size-9"
+      disabled={
+        !active && (props.historicalReadOnly || props.sending || Boolean(props.sessionControlBanner) || props.voiceBusy)
+      }
+      onClick={props.onToggleVoiceTalk}
+    />
+  );
+}
+
+/** The compact row uses icons with the same accessible names as the desktop controls. */
 export function ChatComposerPhoneActions({
   props,
   canSubmit,
@@ -283,16 +262,16 @@ export function ChatComposerPhoneActions({
   const submitIcon = props.hasActiveStream ? (
     <ListPlus aria-hidden="true" className="size-5" />
   ) : (
-    <SendHorizontal aria-hidden="true" className="size-5" />
+    <ArrowUp aria-hidden="true" className="size-5" />
   );
   return (
-    <div role="group" aria-label="Composer controls" className="flex shrink-0 items-center gap-1">
+    <div role="group" aria-label="Composer controls" className="mr-1 flex shrink-0 items-center gap-1">
       <IconButton
         label="Options"
         aria-haspopup="dialog"
         aria-expanded={optionsOpen}
         icon={<SlidersHorizontal aria-hidden="true" className="size-5" />}
-        className="size-11 border border-line-control"
+        className="size-11"
         onClick={onOpenOptions}
       />
       {props.hasActiveStream ? (

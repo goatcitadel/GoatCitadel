@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { BrowserErrandStatus } from "@goatcitadel/mission-control-shared/api/browser-errands";
-import { ChatBrowserErrandCard, errandPollInterval, liveStepCopy } from "./ChatBrowserErrandCard";
+import { ChatBrowserErrandCard, errandPollInterval } from "./ChatBrowserErrandCard";
+import { liveStepCopy } from "./browser-errand-step";
 
 const api = vi.hoisted(() => ({
   fetchBrowserErrandStatus: vi.fn(),

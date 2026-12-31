@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ToolInvokeRequest, ToolPolicyConfig } from "@goatcitadel/contracts";
@@ -351,5 +352,33 @@ describe("outside-root writes: folder grants", () => {
         constraints: { writeRoots: [fixture.outside] },
       }),
     ).rejects.toThrow(/Invalid write-root grant/u);
+  });
+});
+
+describe("creating a file whose name is taken", () => {
+  const create = (dir: string) => {
+    fs.writeFileSync(path.join(dir, "report.docx"), "original");
+    return writeRequest("", {
+      toolName: "documents.create",
+      args: { path: path.join(dir, "report"), format: "docx", title: "Report", body: "Text." },
+    });
+  };
+
+  it("says so before it asks for approval", async () => {
+    const { engine, fake } = engineWith(outsideRootConfig(fixture, { approvalMode: "approve_all" }));
+    const result = await engine.invoke(create(fixture.jailRoot));
+    expect(result).toMatchObject({
+      outcome: "blocked",
+      policyReason:
+        "execution error: report.docx already exists; documents.create only makes new files. Nothing was written. Use another name, such as report-2.docx.",
+    });
+    expect(fake.storage.approvals.createWithTtlDuration).not.toHaveBeenCalled();
+  });
+
+  it("still asks first outside the trusted folders, where the answer would reveal what exists", async () => {
+    const { engine } = engineWith(outsideRootConfig(fixture));
+    const result = await engine.invoke(create(fixture.outside));
+    expect(result.outcome).toBe("approval_required");
+    expect(result.policyReason).not.toContain("already exists");
   });
 });

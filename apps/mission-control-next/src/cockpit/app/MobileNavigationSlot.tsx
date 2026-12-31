@@ -1,12 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import type { MobileTabBar } from "./MobileTabBar";
-import { COCKPIT_AREA_SHORTCUTS } from "./routes";
+import { NAV_DESTINATIONS, currentDestination } from "./area-navigation";
 import { cockpitHref } from "./cockpit-history";
 import { isModifiedClick } from "../lib/modified-click";
 import { useCockpitRoute } from "./use-cockpit-route";
-
-/** Scripts is inside Library, so the bar does not list it beside Library. */
-const AREA_LINKS = COCKPIT_AREA_SHORTCUTS.filter((entry) => entry.area !== "scripts");
 
 type Runtime = typeof MobileTabBar;
 let loaded: Runtime | undefined;
@@ -29,7 +26,7 @@ export function MobileNavigationSlot(props: ComponentProps<Runtime>) {
   const fallback = useRef<HTMLElement>(null);
   const ready = useRef<HTMLDivElement>(null);
   const focusedHref = useRef<string | null>(null);
-  const { area, navigate } = useCockpitRoute();
+  const { area, pathname, navigate } = useCockpitRoute();
   useEffect(() => {
     if (Runtime) return;
     let mounted = true;
@@ -71,11 +68,11 @@ export function MobileNavigationSlot(props: ComponentProps<Runtime>) {
   return (
     <div className="cockpit-safe-bottom shrink-0 border-t border-line-subtle bg-raised sm:hidden">
       <nav ref={fallback} aria-label="Areas on small screens" className="flex min-h-12 overflow-x-auto">
-        {AREA_LINKS.map(({ area: destination, label, path }) => (
+        {NAV_DESTINATIONS.map(({ area: destination, label, path }) => (
           <a
             key={destination}
             href={cockpitHref(path) ?? path}
-            aria-current={area === destination ? "page" : undefined}
+            aria-current={currentDestination(area, pathname) === destination ? "page" : undefined}
             onClick={(event) => {
               if (isModifiedClick(event)) return;
               event.preventDefault();

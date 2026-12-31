@@ -1,4 +1,5 @@
 import { assertNativeShellPresence } from "./cockpit-native-presence-proof.mjs";
+import { switchToClassicView } from "./classic-owner-navigation.mjs";
 import { recordCockpitObserverRequest, assertCockpitObserverRequests } from "./cockpit-observer-requests.mjs";
 import { assertProjectReadRequests } from "./cockpit-chat-project-proof.mjs";
 import assert from "node:assert/strict";
@@ -275,13 +276,7 @@ export async function runCockpitChatContextProof({ context, browser, stack, cita
             await page.keyboard.press("Control+i");
             await actions.waitFor({ state: "hidden" });
             // The composer no longer carries a classic link; switch layouts where the shell offers it.
-            if (variant === "mobile") {
-              await page.getByRole("button", { name: "More areas and settings", exact: true }).click();
-              await page.getByRole("button", { name: "Switch to the classic view", exact: true }).click();
-            } else {
-              await page.getByRole("button", { name: "Settings and theme", exact: true }).click();
-              await page.getByRole("menuitem", { name: "Switch to the classic view", exact: true }).click();
-            }
+            await switchToClassicView(page, variant);
             const returnToCockpit = page.getByRole("button", { name: "Return to Cockpit layout", exact: true });
             await returnToCockpit.waitFor({ timeout: 30000 });
             assert.equal(new URL(page.url()).searchParams.get("shell"), "classic");

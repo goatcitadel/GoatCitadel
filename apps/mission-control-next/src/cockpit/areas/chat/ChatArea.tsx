@@ -12,6 +12,7 @@ import {
 } from "@goatcitadel/threaded-surface-core";
 import { ChatConversationRail } from "./ChatConversationRail";
 import { unsentConversationId } from "./conversation-reuse";
+import { useCurrentWork } from "./use-current-work";
 import { ChatSessionHeader } from "./ChatAreaChrome";
 import { canMoveChatSetupToMenu } from "./chat-setup-progress";
 import { CHAT_SHELL_FRAME } from "./ChatHostStatus";
@@ -246,6 +247,15 @@ export function ChatAreaView({
   // The transcript's turns are memoized, so its handlers keep one identity and call the latest versions.
   const inspectTurn = useStableHandler((turnId: string) => openInspector(turnId, "turn"));
   const inspectRun = useStableHandler((turnId: string) => openInspector(turnId, "run"));
+  const hideChatTools = buildOpen || isChannelConversation(session) || Boolean(gatewayUnavailable);
+  const work = useCurrentWork(
+    input,
+    activeWorkspaceId ?? "default",
+    inspectorIdentity,
+    hideChatTools,
+    useStableHandler(openInspector),
+    openTranscriptArtifact,
+  );
   const requests = useTranscriptRequests(() => void input.sessionRail.onCreateSession());
   const reviewChangePlan = useOptionalStableHandler(input.onReviewChangePlan);
   const openProjects = () => navigate("/chat/projects");
@@ -255,6 +265,13 @@ export function ChatAreaView({
     onOpenChannel: (connectionId: string) => navigate(channelPageHref(connectionId)),
   };
   useEffect(() => void onVisibleSessionChange?.(selectedSessionId), [onVisibleSessionChange, selectedSessionId]);
+  function toggleBuildEditor() {
+    if (!buildOpen) {
+      const turnId = buildEditorTurnId(active);
+      if (turnId) active?.onSelectTurn(turnId);
+    }
+    setBuildOpen((open) => !open);
+  }
   const buildSession = useRef(selectedSessionId);
   useEffect(() => {
     if (buildSession.current !== selectedSessionId) setBuildOpen(false);
@@ -282,49 +299,30 @@ export function ChatAreaView({
         rail={input.sessionRail}
         projectOptions={input.contextDockProps?.projectOptions}
         onOpenProjects={openProjects}
+        onRetryHistory={input.onRefreshChat}
         messaging={messaging}
-        yieldToInspector={Boolean(inspectorContent)}
         sheetOpen={conversationsOpen}
         onSheetOpenChange={setConversationsOpen}
         unsentSessionId={unsentConversationId(active)}
+        conversationShown={!messagingView(rest, search) && !(buildOpen && canOpenBuildEditor)}
       />
       <ChatMainColumn messaging={messagingView(rest, search)} channelConversation={isChannelConversation(session)}>
         <ChatSessionHeader
-          input={input}
-          active={active}
-          session={session}
-          channel={channel}
-          selectedSessionId={selectedSessionId}
-          buildEditor={
-            canOpenBuildEditor
-              ? {
-                  open: buildOpen,
-                  onToggle: () => {
-                    if (!buildOpen) {
-                      const turnId = buildEditorTurnId(active);
-                      if (turnId) active?.onSelectTurn(turnId);
-                    }
-                    setBuildOpen((open) => !open);
-                  },
-                }
-              : null
-          }
-          onOpenProjects={openProjects}
+          {...{ input, active, session, channel, selectedSessionId }}
+          buildEditor={canOpenBuildEditor ? { open: buildOpen, onToggle: toggleBuildEditor } : null}
           onOpenConversations={() => setConversationsOpen(true)}
           onReturnToSetup={setupInMenu ? openSetup : undefined}
           conversationsOpen={conversationsOpen}
+          approvalState={work.approvalState}
           inspecting={inspectorContent?.source === "chat"}
           onInspect={() => (inspectorContent?.source === "chat" ? close() : openInspector())}
           onFork={active && latestTurnId ? () => active.onStartNewThreadFromTurn(latestTurnId) : undefined}
-          railYields={Boolean(inspectorContent)}
         />
+        {work.summary}
         {active ? (
           <DeferredProjectAssignmentReview active={active} search={search} identity={inspectorIdentity} />
         ) : null}
-        <NativeTalkShortcutGate
-          active={active}
-          blocked={buildOpen || gatewayUnavailable || isChannelConversation(session)}
-        />
+        <NativeTalkShortcutGate active={active} blocked={hideChatTools} />
         {!setupInMenu &&
         !buildOpen &&
         active &&
@@ -353,6 +351,7 @@ export function ChatAreaView({
           <div className="cockpit-chat-content flex min-h-0 flex-1 flex-col">
             <AreaErrorBoundary label="Conversation" resetKey={inspectorIdentity}>
               <ChatTranscript
+                workJump={work.jump}
                 gatewayUnavailable={gatewayUnavailable}
                 props={active}
                 channel={channel}
@@ -375,7 +374,6 @@ export function ChatAreaView({
             onboarding={onboarding}
             onSetup={openSetup}
             onOpenConversations={() => setConversationsOpen(true)}
-            railYields={Boolean(inspectorContent)}
           />
         )}
         {active?.sessionStatusPanel ? (
@@ -396,6 +394,7 @@ export function ChatAreaView({
             <ChatContextFullNotice active={active} sessionId={selectedSessionId} />
             <ChatTextComposer
               props={composerProps}
+              approvalClosed={work.approvalState === "closed"}
               gatewayUnavailable={gatewayUnavailable}
               startupDraftContext={startupDraftFor(active, activeWorkspaceId, selectedSessionId, session?.sessionId)}
               reasoningEfforts={input.contextDockProps?.selectedModelReasoningEfforts}

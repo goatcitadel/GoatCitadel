@@ -18,7 +18,11 @@ export type SheetProps = {
   headerAction?: ReactNode;
   children: ReactNode;
   sideOnDesktop?: boolean;
+  /** Workspace navigation slides in from the left at every width. */
+  navigation?: boolean;
   closeLabel?: string;
+  /** Full-screen detail views use a named back button above the title instead of a close icon. */
+  backNavigation?: boolean;
   contentClassName?: string;
   onCloseAutoFocus?: ComponentProps<DrawerContent>["onCloseAutoFocus"];
 };

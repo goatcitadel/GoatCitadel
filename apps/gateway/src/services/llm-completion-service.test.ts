@@ -14,7 +14,15 @@ import { ModelUsageDispatchPersistenceError, ModelUsageDispatchUncertainError } 
 import { ChatTurnCancelledError } from "./chat-turn-helpers.js";
 import { ClaudeCliError } from "./claude-code-cli-process.js";
 import { bindChatExplicitContextValidator } from "./chat-explicit-context-authority.js";
-import { markChatVisibleAnswerCap } from "./anthropic-reasoning-budget.js";
+import { markChatVisibleAnswerCap, resolveAnthropicOutputTokenCap } from "./anthropic-reasoning-budget.js";
+import { estimateLocalChatInput } from "./chat-agent-prompt-budget-receipt.js";
+import {
+  estimateReplyRoom,
+  isOpenEndedReply,
+  isProgressOnlyFrame,
+  markOpenEndedReply,
+  markProgressOnlyFrame,
+} from "./chat-open-ended-reply.js";
 import { claudeCliUserMessage } from "./claude-code-cli-output.js";
 import { CHAT_COMPLETION_TRANSIENT_RETRY_LIMIT } from "./llm-completion-helpers.js";
 import { createChatCompletion, createChatCompletionStream, type LlmCompletionHost } from "./llm-completion-service.js";
@@ -231,6 +239,140 @@ async function collectStream(stream: AsyncGenerator<Record<string, unknown>>): P
     };
   }
 }
+
+describe("local Chat context at dispatch", () => {
+  const limits = { contextWindow: 8_192, outputTokenLimit: 8_192, percent: 80 };
+  const reply = { model: "primary-model", choices: [{ message: { role: "assistant", content: "ok" } }] };
+
+  it("leaves room for the prompt and tool schemas without changing the caller's cap or transcript", async () => {
+    const host = createCompletionHost({ completion: async () => reply });
+    const resolve = vi.fn(() => limits);
+    host.llmService.getLocalChatCompaction = resolve;
+    const request = {
+      ...createRequest(),
+      model: "selected-model",
+      tools: [{ type: "function", function: { name: "lookup", description: "word ".repeat(2_000) } }],
+      max_tokens: 8_192,
+    };
+    await createChatCompletion(host, request);
+    expect(resolve).toHaveBeenCalledWith("primary", "selected-model");
+    const sent = vi.mocked(host.llmService.chatCompletions).mock.calls[0]![0];
+    expect(sent.max_tokens).toBeGreaterThan(0);
+    expect(sent.max_tokens).toBeLessThan(6_000);
+    expect(sent.messages).toEqual(request.messages);
+    expect(sent.tools).toEqual(request.tools);
+    expect(request.max_tokens).toBe(8_192);
+  });
+
+  it("reserves room for vision input without counting image transport bytes as text", async () => {
+    const host = createCompletionHost({ completion: async () => reply });
+    host.llmService.getLocalChatCompaction = () => limits;
+    const image = { type: "image_url", image_url: { url: "data:image/png;base64," + "a".repeat(100_000) } };
+    await createChatCompletion(host, { messages: [{ role: "user", content: [image] }] });
+    const sent = vi.mocked(host.llmService.chatCompletions).mock.calls[0]![0];
+    expect(sent.messages[0]?.content).toEqual([image]);
+    expect(sent.max_tokens).toBeGreaterThan(0);
+    expect(sent.max_tokens).toBeLessThan(limits.contextWindow - 1_024);
+  });
+
+  it("sizes an open-ended stream again after a tool result, keeping the smaller requested cap", async () => {
+    const host = createHost(async function* () {
+      yield { model: "primary-model", choices: [{ delta: { content: "ok" } }] };
+    });
+    host.llmService.getLocalChatCompaction = () => limits;
+    const first = markOpenEndedReply(createRequest());
+    const next = markOpenEndedReply({
+      messages: [...first.messages, { role: "tool" as const, content: "word ".repeat(2_000), tool_call_id: "a" }],
+    });
+    const run = async (request: ChatCompletionRequest) => {
+      const result = await collectStream(createChatCompletionStream(host, request, { callKind: "chat_tool_loop" }));
+      expect(result.error).toBeUndefined();
+      return vi.mocked(host.llmService.chatCompletionsStream).mock.calls.at(-1)![0];
+    };
+    const initial = await run(first);
+    const continued = await run(next);
+    expect(isOpenEndedReply(continued)).toBe(true);
+    expect(continued.max_tokens).toBeGreaterThan(0);
+    expect(continued.max_tokens).toBeLessThan(initial.max_tokens! - 2_000);
+    expect((await run({ ...next, max_tokens: 256 })).max_tokens).toBe(256);
+  });
+
+  it.each([false, true])("rejects an oversized prompt before dispatch or fallback (stream %s)", async (stream) => {
+    const host = createCompletionHost({ completion: async () => reply });
+    host.llmService.getLocalChatCompaction = () => limits;
+    const request: ChatCompletionRequest = { messages: [{ role: "user", content: "word ".repeat(9_000) }] };
+    if (stream) {
+      const result = await collectStream(createChatCompletionStream(host, request));
+      expect(result.error?.message).toMatch(/context window/);
+    } else {
+      await expect(createChatCompletion(host, request)).rejects.toThrow("context window");
+    }
+    expect(host.llmService.chatCompletions).not.toHaveBeenCalled();
+    expect(host.llmService.chatCompletionsStream).not.toHaveBeenCalled();
+    expect(host.resolveFallbackTargets).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [22_000, false, false],
+    [22_000, true, true],
+    [20_000, false, true],
+  ] as const)(
+    "fits loopback Messages thinking in the final cap (%i words, preferred %s)",
+    async (words, preferred, fits) => {
+      const host = createCompletionHost({ completion: async () => reply });
+      const contextWindow = 32_768;
+      host.llmService.getLocalChatCompaction = () => ({ ...limits, contextWindow, outputTokenLimit: contextWindow });
+      host.llmService.resolveExecutionApiStyle = () => "anthropic-messages";
+      const model = "claude-sonnet-5-5";
+      const request: ChatCompletionRequest = {
+        model,
+        max_tokens: 9000,
+        messages: [{ role: "user", content: "word ".repeat(words) }],
+        ...(preferred ? preferredEffort("low") : {}),
+      };
+      if (!fits) {
+        await expect(createChatCompletion(host, request)).rejects.toThrow("context window");
+        expect(host.llmService.chatCompletions).not.toHaveBeenCalled();
+        expect(host.resolveFallbackTargets).not.toHaveBeenCalled();
+        return;
+      }
+      await createChatCompletion(host, request);
+      const sent = vi.mocked(host.llmService.chatCompletions).mock.calls[0]![0];
+      const room = estimateReplyRoom(contextWindow, estimateLocalChatInput(sent));
+      expect(resolveAnthropicOutputTokenCap(sent, model)).toBe(preferred ? room : 9000);
+      expect(request.max_tokens).toBe(9000);
+    },
+  );
+
+  it("checks the input even when a loopback Messages adapter owns the thinking allowance", async () => {
+    const host = createCompletionHost({ completion: async () => reply });
+    host.llmService.getLocalChatCompaction = () => limits;
+    host.llmService.resolveExecutionApiStyle = () => "anthropic-messages";
+    const request = markOpenEndedReply({ messages: [{ role: "user", content: "word ".repeat(9000) }] });
+    await expect(createChatCompletion(host, request)).rejects.toThrow("context window");
+    expect(host.llmService.chatCompletions).not.toHaveBeenCalled();
+  });
+
+  it("sizes only the local backup, preserving the primary cap and unrelated calls", async () => {
+    const host = createCompletionHost({
+      completion: async (request) => {
+        if (request.providerId !== "backup") throw new Error("primary hard fail");
+        return { ...reply, model: "backup-model" };
+      },
+    });
+    host.llmService.getLocalChatCompaction = (providerId, model) =>
+      providerId === "backup" && model === "backup-model" ? { ...limits, outputTokenLimit: 512 } : undefined;
+    const request = { ...createRequest(), max_tokens: 4_096 };
+    await createChatCompletion(host, request);
+    await createChatCompletion(
+      host,
+      { ...request, providerId: "backup", model: "backup-model" },
+      { callKind: "utility" },
+    );
+    const calls = vi.mocked(host.llmService.chatCompletions).mock.calls;
+    expect(calls.map(([sent]) => sent.max_tokens)).toEqual([4_096, 512, 4_096]);
+  });
+});
 
 describe("governed canonical completion pipeline", () => {
   const dispatch: LlmDispatchGuardInput = {
@@ -880,6 +1022,158 @@ describe("createChatCompletionStream", () => {
     expect(vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens).toBe(1_324);
   });
 
+  it("leaves an open-ended reply room for the most thinking when the model's own limit is not known", async () => {
+    const host = createHost(async function* () {
+      yield { model: "claude-sonnet-4-6", choices: [{ delta: { content: "ok" } }] };
+    }, []);
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    const request = {
+      ...createRequest(),
+      providerId: "primary",
+      model: "claude-sonnet-4-5",
+      reasoning: { effort: "max" as const },
+    };
+    await collectStream(createChatCompletionStream(host, markOpenEndedReply(request)));
+    expect(vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens).toBeGreaterThan(32_768);
+  });
+
+  it("gives an open-ended reply on an Anthropic Messages target all the model can write", async () => {
+    const sentCap = async (window: number | undefined, limit: number | undefined) => {
+      const host = createHost(async function* () {
+        yield { model: "claude-sonnet-4-6", choices: [{ delta: { content: "ok" } }] };
+      }, []);
+      vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+      Object.assign(host.llmService, {
+        getModelOutputTokenLimit: () => limit,
+        getModelContextWindow: () => window,
+      });
+      const request = { ...createRequest(), providerId: "primary", model: "claude-sonnet-4-6" };
+      const result = await collectStream(createChatCompletionStream(host, markOpenEndedReply(request)));
+      expect(result.error).toBeUndefined();
+      return vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens;
+    };
+    expect(await sentCap(200_000, 64_000)).toBe(64_000);
+    expect(await sentCap(undefined, undefined)).toBe(32_000);
+    // What the conversation leaves of the window, when that is less.
+    const fitted = await sentCap(20_000, 64_000);
+    expect(fitted).toBeGreaterThan(15_000);
+    expect(fitted).toBeLessThan(20_000);
+    const tight = await sentCap(2_048, 64_000);
+    expect(tight).toBeGreaterThan(0);
+    expect(tight).toBeLessThan(2_048);
+  });
+
+  it.each([
+    ["high", 20_000],
+    ["max", 30_000],
+    ["high", 8_192],
+  ] as const)("keeps an open-ended reply with %s thinking inside a window of %i tokens", async (effort, window) => {
+    const host = createHost(async function* () {
+      yield { choices: [{ delta: { content: "ok" } }] };
+    }, []);
+    vi.mocked(host.llmService.resolveExecutionApiStyle).mockReturnValue("anthropic-messages");
+    Object.assign(host.llmService, {
+      getModelOutputTokenLimit: () => 64_000,
+      getModelContextWindow: () => window,
+    });
+    // About 5,000 tokens.
+    const messages = [{ role: "user" as const, content: "word ".repeat(4_000) }];
+    const request = { providerId: "primary", model: "claude-sonnet-4-5", messages, reasoning: { effort } };
+    await collectStream(createChatCompletionStream(host, markOpenEndedReply(request)));
+    const sent = vi.mocked(host.llmService.chatCompletionsStream).mock.calls[0]?.[0]?.max_tokens;
+    expect(sent).toBeGreaterThan(0);
+    expect(sent).toBeLessThan(window - 4_500);
+  });
+
+  it.each(["retry", "backup"])("can still use a %s when a model fails after only hidden thinking", async (recovery) => {
+    let calls = 0;
+    const host = createHost(async function* (request) {
+      calls += 1;
+      if (recovery === "retry" ? calls === 1 : request.providerId !== "backup") {
+        yield markProgressOnlyFrame({ choices: [{ delta: {} }] });
+        throw new Error(recovery === "retry" ? "fetch failed: ECONNRESET" : "primary hard fail");
+      }
+      yield { choices: [{ delta: { content: "The answer." }, finish_reason: "stop" }] };
+    });
+    const result = await collectStream(createChatCompletionStream(host, markOpenEndedReply(createRequest())));
+    expect(result.error).toBeUndefined();
+    expect(JSON.stringify(result.chunks)).toContain("The answer.");
+    // Progress is for the stall watchdog only.
+    expect(result.chunks.some(isProgressOnlyFrame)).toBe(false);
+  });
+
+  it("does not stop a model that thinks out of sight for longer than the stall limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = createHost(async function* () {
+        for (let index = 0; index < 5; index += 1) {
+          await new Promise((resolve) => setTimeout(resolve, 60_000));
+          yield markProgressOnlyFrame({ choices: [{ delta: {} }] });
+        }
+        yield { choices: [{ delta: { content: "The answer." }, finish_reason: "stop" }] };
+      }, []);
+      const pending = collectStream(createChatCompletionStream(host, markOpenEndedReply(createRequest())));
+      await vi.advanceTimersByTimeAsync(400_000);
+      const result = await pending;
+      expect(result.error).toBeUndefined();
+      expect(JSON.stringify(result.chunks)).toContain("The answer.");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["primary", "backup"])(
+    "lets an open-ended reply from the %s model go on past the time limit once it is writing",
+    async (writer) => {
+      vi.useFakeTimers();
+      try {
+        const host = createHost(async function* (request) {
+          if (writer === "backup" && request.providerId !== "backup") throw new Error("primary hard fail");
+          for (const content of ["one", " two", " three"]) {
+            await new Promise<void>((resolve, reject) => {
+              const timer = setTimeout(resolve, 25_000);
+              request.signal?.addEventListener("abort", () => {
+                clearTimeout(timer);
+                reject(request.signal?.reason as Error);
+              });
+            });
+            yield { choices: [{ delta: { content } }] };
+          }
+        });
+        const request = markOpenEndedReply({ ...createRequest(), timeoutMs: 40_000 });
+        const pending = collectStream(createChatCompletionStream(host, request));
+        await vi.advanceTimersByTimeAsync(120_000);
+        const result = await pending;
+        expect(result.error).toBeUndefined();
+        const sent = vi.mocked(host.llmService.chatCompletionsStream).mock.calls.at(-1)?.[0];
+        expect(sent?.timeoutMs).toBeGreaterThan(60 * 60_000);
+        // The provider layer reads this to report hidden thinking as progress.
+        expect(isOpenEndedReply(sent!)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("still stops an open-ended reply that has written nothing by its time limit", async () => {
+    vi.useFakeTimers();
+    try {
+      const host = createHost(async function* (request) {
+        await new Promise<void>((_, reject) => {
+          request.signal?.addEventListener("abort", () => reject(request.signal?.reason as Error));
+        });
+        yield {};
+      }, []);
+      const request = markOpenEndedReply({ ...createRequest(), timeoutMs: 1_000 });
+      const pending = collectStream(createChatCompletionStream(host, request));
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await pending).error).toBeDefined();
+      expect(host.llmService.chatCompletionsStream).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("sizes an Anthropic fallback stream's cap before its admission check", async () => {
     const caps: Array<[string, number | undefined]> = [];
     const host = createHost(async function* (request) {
@@ -1424,6 +1718,58 @@ describe("createChatCompletion", () => {
       await claude.close();
     }
   });
+
+  it.each([
+    ["chosen", { reasoning: { effort: "high" as const } }],
+    ["left to the model", {}],
+  ])(
+    "keeps an open-ended reply inside the window through the Anthropic adapter with thinking %s",
+    async (_name, effort) => {
+      const claude = await startFakeAnthropicApi("ok");
+      try {
+        const backup = {
+          model: "backup-model",
+          choices: [{ index: 0, message: { role: "assistant", content: "backup" } }],
+        };
+        const send = claude.llm.chatCompletions.bind(claude.llm);
+        vi.spyOn(claude.llm, "chatCompletions").mockImplementation(async (request, ...rest) =>
+          request.providerId === "backup" ? (backup as never) : send(request, ...rest),
+        );
+        vi.spyOn(claude.llm, "resolveExecutionApiStyle").mockImplementation((providerId) =>
+          providerId === "backup" ? "openai-chat-completions" : "anthropic-messages",
+        );
+        const window = vi.spyOn(claude.llm, "getModelContextWindow");
+        const ask = (fallbacks: Array<{ providerId: string; model: string }>) =>
+          createChatCompletion(
+            {
+              ...createCompletionHost({ fallbacks, completion: async () => ({}) }),
+              llmService: claude.llm,
+            } as LlmCompletionHost,
+            markOpenEndedReply({
+              // A call that names its provider takes no backup unless Chat admitted one.
+              ...(fallbacks.length ? {} : { providerId: "anthropic", model: FAKE_ANTHROPIC_MODEL }),
+              // About 5,000 tokens.
+              messages: [{ role: "user" as const, content: "word ".repeat(4_000) }],
+              ...effort,
+            }),
+          );
+
+        window.mockReturnValue(14_000);
+        await ask([]);
+        const sent = claude.requests[0]!.max_tokens;
+        expect(sent).toBeGreaterThan(8_192);
+        expect(sent).toBeLessThan(14_000 - 4_500);
+
+        // Thinking alone does not fit here: nothing is sent, and a backup model can answer.
+        window.mockReturnValue(8_192);
+        await expect(ask([])).rejects.toThrow("thinking budget");
+        expect(await ask([{ providerId: "backup", model: "backup-model" }])).toMatchObject({ choices: backup.choices });
+        expect(claude.requests).toHaveLength(1);
+      } finally {
+        await claude.close();
+      }
+    },
+  );
 
   it("adds the room to think only once when GoatCitadel prefers an effort", async () => {
     const claude = await startFakeAnthropicApi("ok");
@@ -2510,8 +2856,10 @@ describe("admitted Chat provider fallback", () => {
   it.each([
     ["response", "preparation"],
     ["response", "dispatch"],
+    ["response", "local sizing"],
     ["stream", "preparation"],
     ["stream", "dispatch"],
+    ["stream", "local sizing"],
   ])("continues the %s fallback chain after a target-specific refusal at %s", async (mode, stage) => {
     const dispatched: string[] = [];
     const complete = (request: ChatCompletionRequest) => {
@@ -2526,6 +2874,10 @@ describe("admitted Chat provider fallback", () => {
             complete(request);
             yield { model: request.model, choices: [{ delta: { content: "recovered" } }] };
           });
+    if (stage === "local sizing") {
+      host.llmService.getLocalChatCompaction = (_providerId, model) =>
+        model === "undersized" ? { contextWindow: 32, outputTokenLimit: 16, percent: 80 } : undefined;
+    }
     const rejectUndersized = async (model: string | undefined) => {
       if (model === "undersized")
         throw new ChatProviderFallbackTargetSkip("The request exceeds this model's context budget.");

@@ -7,6 +7,7 @@ import type { ChatSessionRecord, OnboardingState } from "@goatcitadel/contracts"
 import { onboardingFixture } from "../../../features/native-routes/settings/onboarding.test-support";
 import type { MissionThreadedRenderSurfaceInput } from "@goatcitadel/threaded-surface-core";
 import { ScopeLineProvider } from "../../app/scope-line";
+import { ConversationSidebar } from "../../app/conversation-sidebar";
 import { ChatHeaderSubtitle, ChatSessionHeader } from "./ChatAreaChrome";
 import { ChatEmptyState, ChatSetupBanner, ChatSetupGate } from "./ChatSetupViews";
 import type { ChannelConversationContext } from "./channel-conversation";
@@ -79,29 +80,29 @@ function input(): MissionThreadedRenderSurfaceInput {
   } as unknown as MissionThreadedRenderSurfaceInput;
 }
 
-function renderHeader(build = false, railYields = false, onReturnToSetup?: () => void) {
+function renderHeader(build = false, expanded = false, onReturnToSetup?: () => void) {
   const view = input();
-  const onOpenProjects = vi.fn();
+  const slots = expanded ? { newChat: document.createElement("div"), history: document.createElement("div") } : null;
   const onToggle = vi.fn();
   const onOpenConversations = vi.fn();
   act(() =>
     root.render(
-      <ChatSessionHeader
-        input={view}
-        active={null}
-        session={session}
-        selectedSessionId="session-1"
-        buildEditor={build ? { open: false, onToggle } : null}
-        onOpenProjects={onOpenProjects}
-        onOpenConversations={onOpenConversations}
-        onReturnToSetup={onReturnToSetup}
-        onInspect={vi.fn()}
-        railYields={railYields}
-      />,
+      <ConversationSidebar.Provider value={slots}>
+        <ChatSessionHeader
+          input={view}
+          active={null}
+          session={session}
+          selectedSessionId="session-1"
+          buildEditor={build ? { open: false, onToggle } : null}
+          onOpenConversations={onOpenConversations}
+          onReturnToSetup={onReturnToSetup}
+          onInspect={vi.fn()}
+        />
+      </ConversationSidebar.Provider>,
     ),
   );
   const header = container.querySelector("header") as HTMLElement;
-  return { header, onOpenProjects, onOpenConversations, onToggle, rail: view.sessionRail };
+  return { header, onOpenConversations, onToggle, rail: view.sessionRail };
 }
 
 describe("ChatSessionHeader", () => {
@@ -116,7 +117,6 @@ describe("ChatSessionHeader", () => {
               session={session}
               selectedSessionId="session-1"
               buildEditor={null}
-              onOpenProjects={vi.fn()}
               onOpenConversations={vi.fn()}
               onInspect={vi.fn()}
             />
@@ -145,7 +145,6 @@ describe("ChatSessionHeader", () => {
           session={session}
           selectedSessionId="session-1"
           buildEditor={null}
-          onOpenProjects={vi.fn()}
           onOpenConversations={vi.fn()}
           onInspect={vi.fn()}
         />,
@@ -170,7 +169,6 @@ describe("ChatSessionHeader", () => {
           session={session}
           selectedSessionId="session-1"
           buildEditor={{ open: true, onToggle }}
-          onOpenProjects={vi.fn()}
           onOpenConversations={onOpenConversations}
           onInspect={vi.fn()}
         />,
@@ -187,7 +185,7 @@ describe("ChatSessionHeader", () => {
       (button) => button.textContent === "Conversations",
     )!;
     expect(conversations.parentElement).toBe(header);
-    expect(conversations.className).toContain("lg:hidden");
+    expect(conversations.className).not.toContain("hidden");
     expect(conversations.getAttribute("aria-haspopup")).toBe("dialog");
     expect(header.querySelector("select")).toBeNull();
     expect(header.querySelector('button[aria-label="New conversation"]')?.parentElement).toBe(header);
@@ -198,20 +196,17 @@ describe("ChatSessionHeader", () => {
     expect(onOpenConversations).toHaveBeenCalledOnce();
   });
 
-  it("shows Conversations and New until the rail appears at 1280 px, or 1600 px with the inspector open (U-CH-002)", () => {
+  it("shows Conversations and New only while the sidebar lacks its own history (U-CH-002)", () => {
     const find = (header: HTMLElement) => ({
       conversations: [...header.querySelectorAll("button")].find((button) => button.textContent === "Conversations")!,
       create: header.querySelector('button[aria-label="New conversation"]')!,
     });
-    const normal = find(renderHeader().header);
-    expect(normal.conversations.className).toContain("lg:hidden");
-    expect(normal.conversations.className).not.toContain("md:hidden");
-    expect(normal.create.className).toContain("lg:hidden");
-    const yielding = find(renderHeader(false, true).header);
-    expect(yielding.conversations.className).toContain("xl:hidden");
-    expect(yielding.conversations.className).not.toContain("lg:hidden");
-    expect(yielding.create.className).toContain("xl:hidden");
-    expect(yielding.create.className).not.toContain("lg:hidden");
+    const expanded = find(renderHeader(false, true).header);
+    expect(expanded.conversations).toBeUndefined();
+    expect(expanded.create).toBeNull();
+    const collapsed = find(renderHeader().header);
+    expect(collapsed.conversations.className).not.toContain("hidden");
+    expect(collapsed.create.className).not.toContain("hidden");
   });
 
   it("accessible name starts with the visible text", () => {
@@ -220,13 +215,13 @@ describe("ChatSessionHeader", () => {
     expect(create.getAttribute("aria-label")).toMatch(new RegExp(`^${create.textContent!.trim()}`));
     act(() => create.click());
     expect(rail.onCreateSession).toHaveBeenCalledOnce();
-    // Projects opens from the conversation list's project filter, not from the header.
+    // Projects opens from navigation, not from the header.
     expect([...header.querySelectorAll("button")].some((button) => button.textContent === "Projects")).toBe(false);
   });
 
   it("keeps the phone header to one row: title, Conversations and the actions menu", async () => {
     media.phone = true;
-    const { header, onOpenProjects, onOpenConversations, onToggle } = renderHeader(true);
+    const { header, onOpenConversations, onToggle } = renderHeader(true);
     expect(header.querySelector("h1")?.textContent).toBe("Chat");
     expect(header.textContent).toContain("No messages yet");
     expect(header.querySelector("h1")?.closest(".min-w-0.flex-1")?.parentElement).toBe(header);
@@ -245,10 +240,9 @@ describe("ChatSessionHeader", () => {
     expect(onOpenConversations).toHaveBeenCalledOnce();
 
     const items = await openPhoneMenu(buttons[1] as HTMLButtonElement);
-    expect(items.map((item) => item.textContent)).toEqual(["New conversation", "Projects", "Open code workbench"]);
+    expect(items.map((item) => item.textContent)).toEqual(["New conversation", "Open code workbench"]);
     await act(async () => items[1]!.click());
-    expect(onOpenProjects).toHaveBeenCalledOnce();
-    expect(onToggle).not.toHaveBeenCalled();
+    expect(onToggle).toHaveBeenCalledOnce();
   });
 
   it("starts a new conversation from the phone actions menu", async () => {
@@ -257,7 +251,7 @@ describe("ChatSessionHeader", () => {
     const items = await openPhoneMenu(
       header.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!,
     );
-    expect(items.map((item) => item.textContent)).toEqual(["New conversation", "Projects"]);
+    expect(items.map((item) => item.textContent)).toEqual(["New conversation"]);
     await act(async () => items[0]!.click());
     expect(rail.onCreateSession).toHaveBeenCalledOnce();
   });
@@ -335,7 +329,6 @@ describe("ChatSessionHeader for a channel conversation", () => {
           session={session}
           selectedSessionId="session-1"
           buildEditor={null}
-          onOpenProjects={vi.fn()}
           onOpenConversations={vi.fn()}
           onInspect={vi.fn()}
           {...props}

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, type MutableRefObject } from "react";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
-import { ChevronRight, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, ChevronRight, SlidersHorizontal } from "lucide-react";
 import { useDeferredOverlay } from "../../ui/deferred-overlay-owner";
 import { Dialog } from "../../ui/Dialog";
 import { Button } from "../../ui/Button";
@@ -96,13 +96,17 @@ export function ChatModelOptionsButton({
         className={
           row
             ? "flex min-h-11 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm text-fg hover:bg-sunken"
-            : "inline-flex min-h-9 min-w-0 max-w-64 items-center gap-2 rounded-md border border-line-control px-2 text-left text-fg-secondary hover:border-line-strong max-sm:min-h-11 max-sm:max-w-full max-sm:flex-1 max-sm:basis-1/2"
+            : "inline-flex min-h-9 min-w-0 max-w-64 items-center gap-1.5 rounded-md px-2 text-left text-fg-secondary hover:bg-sunken hover:text-fg data-[state=open]:text-accent"
         }
       >
-        <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0" />
+        {row ? <SlidersHorizontal aria-hidden="true" className="size-4 shrink-0" /> : null}
         {row ? <span className="flex-1 whitespace-nowrap">Model and reasoning</span> : null}
         <span className={row ? "min-w-0 truncate text-xs text-fg-muted" : "min-w-0 truncate"}>{optionsSummary}</span>
-        {row ? <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-fg-muted" /> : null}
+        {row ? (
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-fg-muted" />
+        ) : (
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0" />
+        )}
       </button>
       {options.loading || options.failure ? (
         <span ref={options.status} role="status" className="text-xs text-fg-muted">

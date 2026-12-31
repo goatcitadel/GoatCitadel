@@ -1,5 +1,9 @@
 import { useChatSpecialistApproval } from "./use-chat-specialist-approval";
-import { errandScreenshotAttachmentId, useChatApprovalFeedback } from "./use-chat-approval-feedback";
+import {
+  errandScreenshotAttachmentId,
+  useChatApprovalFeedback,
+  useChatApprovalFocus,
+} from "./use-chat-approval-feedback";
 import { RiskBadge } from "../../ui/RiskBadge";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
@@ -7,7 +11,7 @@ import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-p
 import type { ChatThreadTurnRecord, ToolGrantRecord } from "@goatcitadel/contracts";
 
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { AttachmentImage } from "../../ui/AttachmentImage";
 import { ChatApprovalRenderer } from "./ChatApprovalRenderer";
 import { DeferredVideoFollowUpApproval } from "./DeferredChatMedia";
@@ -23,7 +27,8 @@ import {
   DeferredChatExpiredApprovalRecovery,
   DeferredPendingChatQuestion,
 } from "./DeferredChatLeaves";
-import { presentApprovalAction } from "./chat-vocabulary";
+import { ShieldCheck } from "lucide-react";
+import { approvalTitle } from "./ChatApprovalTitle";
 import { presentApprovalStatus } from "@goatcitadel/mission-control-shared/content/status-vocabulary";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { Button } from "../../ui/Button";
@@ -71,35 +76,21 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
     refreshMcpReview,
     setApprovedRead,
   } = useChatApprovalFeedback(workspaceId, props.selectedSessionId, approvalId, latestTurn);
-  // CH-18: a decision replaces its buttons. If focus was inside and fell to <body>, move it once to the
-  // settlement message, or to the composer when the whole card is gone.
-  const focusWithin = useRef(false);
-  const noticeRef = useRef<HTMLParagraphElement>(null);
-  const composerRef = props.composerRef;
-  useEffect(() => {
-    if (!focusWithin.current) return;
-    const active = document.activeElement;
-    if (active && active !== document.body) return;
-    focusWithin.current = false;
-    const composer = composerRef?.current;
-    if (noticeRef.current) noticeRef.current.focus({ preventScroll: true });
-    else if (composer && !composer.disabled) composer.focus({ preventScroll: true });
-  });
+  const { noticeRef, decisionRef, focusHandlers } = useChatApprovalFocus(props.composerRef);
   // CH-02: a failed read is an error, not "checking"; a missing record is its own state. Both offer a way forward.
   const recordFailed = recordQuery.isError && !recordQuery.data;
   const reviewedApproval = approvalId && recordQuery.data?.approvalId === approvalId ? recordQuery.data : undefined;
-  // Retained stream signals can omit risk metadata. Hydrate only from the
-  // matching pending canonical record; unavailable/settled records stay closed.
+  // A retained signal can be incomplete or stale. The matching pending record owns the risk and expiry.
   const approval =
     pendingApproval &&
-    !pendingApproval.riskLevel &&
     reviewedApproval?.approvalId === pendingApproval.approvalId &&
     reviewedApproval.status === "pending"
       ? {
           ...pendingApproval,
           kind: reviewedApproval.kind,
+          toolName: reviewedApproval.linkage?.toolName ?? pendingApproval.toolName,
           riskLevel: reviewedApproval.riskLevel,
-          expiresAt: reviewedApproval.expiresAt,
+          expiresAt: reviewedApproval.expiresAt ?? pendingApproval.expiresAt,
         }
       : pendingApproval;
   // A code_mode.request approval belongs to the Code Mode card in the reply, which asks once with its own wording.
@@ -131,10 +122,10 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
   // instead of asking for one while Chat waits for the queue to clear it.
   const decided = reviewedApproval && reviewedApproval.status !== "pending" ? reviewedApproval : undefined;
 
-  const expiry = decided ? null : approvalExpiryLabel(approval?.expiresAt);
   // An approval that ran out of time leaves the action undone: the way forward is to ask again.
   const expiresAt = reviewedApproval?.expiresAt ?? approval?.expiresAt;
   const now = useMinuteClock(expiresAt);
+  const expiry = decided ? null : approvalExpiryLabel(expiresAt, now);
   // The expiry sweep records an expired approval as a rejection with an expired outcome; it is still expired.
   const sweptExpired = Boolean(
     decided && (decided.resolutionOutcome === "expired" || approvalExpiredUnresolved(decided)),
@@ -146,6 +137,9 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
   // Jump to latest names a decision only while its card offers one: not decided, not past its deadline, not skipped,
   // not owned by the Code Mode card.
   const approvalWaiting = Boolean(approval) && !ownedByCodeModeCard && !decided && !lapsed;
+  const resources = approval?.affectedResources?.filter(
+    (resource) => !approvalWaiting || resource !== reviewedApproval?.preview?.target,
+  );
   useReportWaitingDecision(approvalWaiting ? "approval" : input && !skipped.has(questionScope) ? "question" : null);
   const deadlineCheck = useApprovalDeadlineCheck({ approvalId, lapsed, read: () => recordQuery.refetch() });
   function refreshApproval() {
@@ -175,14 +169,7 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
     return `${destination}?${parameters}${hash}`;
   }
   return (
-    <div
-      onFocusCapture={() => {
-        focusWithin.current = true;
-      }}
-      onBlurCapture={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) focusWithin.current = false;
-      }}
-    >
+    <div {...focusHandlers}>
       <p role="status" className="sr-only">
         {[announcement, specialistFailure, rereview && !decided ? changedActionWarning : null]
           .filter(Boolean)
@@ -207,37 +194,50 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
           className="mt-3 border-t border-line-subtle pt-3 text-sm"
         >
           <h3 className="font-semibold text-fg">{readTitle}</h3>
-          <p ref={noticeRef} data-approval-read-status tabIndex={-1} className="mt-1 text-fg-secondary outline-none">
+          <p ref={noticeRef} data-approval-read-status tabIndex={-1} className="mt-1 text-fg-secondary">
             {readStatus}
           </p>
         </section>
       ) : approval && !ownedByCodeModeCard ? (
         <section
+          ref={decisionRef}
           aria-label={decided ? "Decided approval" : "Pending approval"}
           tabIndex={-1}
+          data-chat-approval-id={approval.approvalId}
           data-chat-waiting-decision={approvalWaiting ? "" : undefined}
-          className={`mt-3 rounded-md border bg-raised p-3 text-sm ${decided ? "border-line-subtle" : "border-status-waiting"}`}
+          className="mt-3 min-w-0 space-y-2 rounded-md border border-line-strong bg-raised p-3 text-sm wrap-anywhere sm:p-4"
         >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h3 className="font-semibold text-fg">
+          <div className="flex flex-wrap items-center gap-2">
+            {approvalWaiting ? (
+              <p className="flex items-center gap-2 font-medium text-status-waiting">
+                <ShieldCheck aria-hidden className="size-4" />
+                <span className="sr-only">Approval needed. </span>Waiting on you
+              </p>
+            ) : (
+              <p className="font-medium text-fg">
                 {sweptExpired
                   ? "Approval expired"
                   : decided
                     ? `Approval decided: ${presentApprovalStatus(decided.status).label}`
-                    : lapsed
-                      ? "Approval time has passed"
-                      : "Approval needed"}
-              </h3>
-              <p className="mt-1 text-fg-secondary">{presentApprovalAction(approval.toolName, approval.kind)}</p>
-              <DeferredChatApprovalTarget approval={reviewedApproval} />
-            </div>
+                    : "Approval time has passed"}
+              </p>
+            )}
             {approval.riskLevel ? <RiskBadge risk={approval.riskLevel} /> : null}
+            {expiry ? <span className="text-xs text-fg-muted">{expiry}</span> : null}
+            <NativeOwnerLink
+              href={continuationHref("/inbox", approval.approvalId)}
+              scope={noticeScope}
+              className="ml-auto inline-flex min-h-8 items-center text-sm font-medium text-accent underline underline-offset-2 max-sm:min-h-11"
+            >
+              Review in Inbox
+            </NativeOwnerLink>
           </div>
+          <h3 className="text-md font-semibold text-fg sm:text-lg">
+            {approvalTitle(reviewedApproval, approval.toolName, approval.kind)}
+          </h3>
+          <DeferredChatApprovalTarget approval={reviewedApproval} />
           {approval.reason ? <p className="mt-2 text-fg-secondary">{approval.reason}</p> : null}
-          {approval.affectedResources?.length ? (
-            <p className="mt-2 text-xs text-fg-secondary">Touches: {approval.affectedResources.join(", ")}</p>
-          ) : null}
+          {resources?.length ? <p className="mt-2 text-xs text-fg-secondary">Touches: {resources.join(", ")}</p> : null}
           {approval.codePreview ? (
             <details className="mt-2 text-xs text-fg-secondary">
               <summary>Code preview</summary>
@@ -246,7 +246,6 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
               </pre>
             </details>
           ) : null}
-          {expiry ? <p className="mt-2 text-xs text-fg-muted">{expiry}</p> : null}
           {approval.toolName || approval.kind ? (
             <TechnicalDetails label="Action technical details">
               <p className="font-mono text-xs wrap-anywhere">
@@ -257,7 +256,7 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
             </TechnicalDetails>
           ) : null}
           {notice ? (
-            <p ref={noticeRef} tabIndex={-1} className="outline-none">
+            <p ref={noticeRef} tabIndex={-1}>
               {notice}
             </p>
           ) : null}
@@ -290,6 +289,8 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
             workspaceId={workspaceId}
             sessionId={props.selectedSessionId ?? undefined}
             inlineDangerReview
+            actionShownNearby
+            expiryShownNearby
             reviewAgain={Boolean(rereview)}
             withholdApprove={Boolean(
               rereview &&
@@ -386,13 +387,6 @@ export function ChatBlockers({ props, latestTurn }: { props: Blockers; latestTur
               turnId={reviewedApproval?.linkage?.turnId}
             />
           ) : null}
-          <NativeOwnerLink
-            href={continuationHref("/inbox", approval.approvalId)}
-            scope={noticeScope}
-            className="mt-2 inline-block font-medium text-accent hover:underline"
-          >
-            Inspect persisted approval
-          </NativeOwnerLink>
         </section>
       ) : null}
       {/* CH-N06: blockers only render inside the Chat transcript, so no "open in Chat" link. */}

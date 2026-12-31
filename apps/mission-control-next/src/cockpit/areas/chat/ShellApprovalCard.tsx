@@ -7,7 +7,6 @@ import {
 import { isPracticeGateway } from "@goatcitadel/mission-control-shared/api/gateway-transport";
 import { Button } from "../../ui/Button";
 import { TimeText } from "../../ui/TimeText";
-import { ApprovalDecisionHelp } from "../inbox/ApprovalDecisionHelp";
 import { AlwaysAsksNote, RememberCommandChoices } from "../inbox/RememberCommandChoices";
 import { hasExpired, useMinuteClock } from "../inbox/use-minute-clock";
 
@@ -129,15 +128,14 @@ export function ShellApprovalCard({
           >
             More details
           </Button>
+          {canRemember ? (
+            <RememberCommandChoices busy={busy} onChoose={onChoose} />
+          ) : (
+            <AlwaysAsksNote approval={approval} />
+          )}
         </div>
       )}
-      {expired ? null : canRemember ? (
-        <RememberCommandChoices busy={busy} onChoose={onChoose} />
-      ) : (
-        <AlwaysAsksNote approval={approval} />
-      )}
       {busy ? <p aria-busy="true">Loading approval controls…</p> : null}
-      <ApprovalDecisionHelp />
     </div>
   );
 }

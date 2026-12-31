@@ -3,6 +3,7 @@ import { EventEmitter } from "node:events";
 import test from "node:test";
 import { ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import { __postgresRemoteStorageInternals, createPostgresRemoteStorage } from "./postgres/remote-storage.js";
+import type { PostgresSyncWaitDiagnostic } from "./postgres/sync.js";
 import type {
   PostgresRemoteStorageRequest,
   PostgresRemoteStorageResponse,
@@ -101,6 +102,57 @@ test("remote Postgres storage restores known error prototypes across the worker 
   assert.ok(unknown instanceof Error);
   assert.equal(unknown.name, "DatabaseDriverError");
   assert.equal((unknown as Error & { severity?: string }).severity, "ERROR");
+});
+
+test("remote Postgres storage reports how long each call took, without its SQL or values", async () => {
+  const worker = new FakeRemoteStorageWorker();
+  const waits: PostgresSyncWaitDiagnostic[] = [];
+  const answer = worker.postMessage.bind(worker);
+  worker.postMessage = (value) => {
+    const request = value as PostgresRemoteStorageRequest;
+    if (request.kind !== "statement" || request.mode !== "run") return answer(value);
+    const message = request.args[0] === "slow" ? "Timed out waiting for Postgres response (query)." : "no such table";
+    setTimeout(() => {
+      worker.emit("message", {
+        kind: "response",
+        requestId: request.requestId,
+        ok: false,
+        error: { name: "Error", message },
+      } satisfies PostgresRemoteStorageResponse);
+    }, 30);
+  };
+  const storage = createPostgresRemoteStorage(
+    { connection: { database: "test" }, migrationsTable: "m", transcriptsDir: "t", auditDir: "a" },
+    {
+      workerFactory: () => worker as never,
+      onWait: (wait) => {
+        waits.push(wait);
+        throw new Error("a broken observer changes nothing");
+      },
+    },
+  );
+
+  assert.deepEqual(await storage.chatMessages.list("session-secret", 10), [{ messageId: "message-1" }]);
+  await storage.runImmediateTransaction(async () => {
+    await storage.gatewaySql.prepare("SELECT secret_column").get("secret");
+  });
+  await assert.rejects(storage.gatewaySql.prepare("UPDATE secret_table").run("slow"), /Timed out/);
+  await assert.rejects(storage.gatewaySql.prepare("UPDATE secret_table").run("secret"), /no such table/);
+  await storage.close();
+
+  assert.deepEqual(
+    waits.map(({ operationKind, transactionPosture, outcome }) => [operationKind, transactionPosture, outcome]),
+    [
+      ["invoke", "none", "completed"],
+      ["transaction_begin", "active", "completed"],
+      ["statement:get", "active", "completed"],
+      ["transaction_commit", "active", "completed"],
+      ["statement:run", "none", "timed_out"],
+      ["statement:run", "none", "failed"],
+    ],
+  );
+  assert.ok(waits.at(-1)!.durationMs >= 20);
+  assert.doesNotMatch(JSON.stringify(waits), /secret/);
 });
 
 test("remote Postgres storage exposes awaited repository calls and nested transaction posture", async () => {

@@ -57,6 +57,23 @@ async function render(notify: () => void) {
   );
 }
 
+it.each(["executed", "unknown"])(
+  "presents a standalone %s action once without assuming completion of linked work",
+  async (actionOutcome) => {
+    mocks.read.mockResolvedValue({ replay: { approval: { ...approval, actionOutcome }, effects: [], events: [] } });
+    await render(vi.fn());
+    await vi.waitFor(() => expect(container.textContent).toContain("Decision history"));
+    const message = container.querySelector('[role="status"]')?.textContent;
+    if (actionOutcome === "executed") {
+      expect(message).toBe("Decision recorded: Approved. The approved action ran.");
+      expect(container.textContent?.match(/The approved action ran/g)).toHaveLength(1);
+    } else {
+      expect(message).toContain("Follow-on execution needs separate verification.");
+      expect(container.textContent).not.toContain("The approved action ran.");
+    }
+  },
+);
+
 async function waitForRefresh(fetching: boolean) {
   await vi.waitFor(async () => {
     await act(async () => {});

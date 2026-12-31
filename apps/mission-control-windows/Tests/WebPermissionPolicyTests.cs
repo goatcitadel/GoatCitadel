@@ -50,9 +50,9 @@ public sealed class WebPermissionPolicyTests
     }
 
     [TestMethod]
-    public void LeavesMissionControlNotificationsToTheHostPrompt()
+    public void AllowsNotificationsOnlyForMissionControl()
     {
-        Assert.AreEqual(HostPermissionDecision.Default,
+        Assert.AreEqual(HostPermissionDecision.Allow,
             WebPermissionPolicy.Decide(HostPermission.Notifications, MissionControl, MissionControl));
         Assert.AreEqual(HostPermissionDecision.Deny,
             WebPermissionPolicy.Decide(HostPermission.Notifications, "https://example.com/", MissionControl));

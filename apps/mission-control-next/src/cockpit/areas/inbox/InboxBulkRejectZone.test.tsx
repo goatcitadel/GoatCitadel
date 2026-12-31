@@ -72,9 +72,14 @@ it("stays hidden when the pending read fails", async () => {
   expect(host.textContent).toBe("");
 });
 
-it("shows a separate danger zone that names its installation-wide reach", async () => {
+it("keeps installation-wide rejection inside a closed administrative disclosure", async () => {
   api.list.mockResolvedValue({ items: [pending("a", "one")] });
   await render();
+  const disclosure = host.querySelector("details")!;
+  expect(disclosure.open).toBe(false);
+  expect(disclosure.querySelector("summary")?.textContent).toBe("Administrative actions");
+  expect(button("Review installation-wide rejection").closest("details")).toBe(disclosure);
+  expect(api.bulk).not.toHaveBeenCalled();
   expect(host.querySelector("h2")?.textContent).toBe("Reject everything pending");
   expect(host.textContent).toContain("This applies to every workspace in the installation");
   expect(button("Review installation-wide rejection").className).toContain("text-status-failed");
@@ -85,6 +90,7 @@ it("refreshes every approval read, the Inbox included, after a bulk rejection an
   api.bulk.mockResolvedValue({ resolvedCount: 2, skippedCount: 0, failedCount: 0 });
   await render();
   const invalidate = vi.spyOn(client, "invalidateQueries");
+  host.querySelector("details")!.open = true;
   await act(async () => button("Review installation-wide rejection").click());
   const input = await vi.waitFor(() => {
     const confirmation = document.querySelector<HTMLInputElement>('[role="dialog"] input');

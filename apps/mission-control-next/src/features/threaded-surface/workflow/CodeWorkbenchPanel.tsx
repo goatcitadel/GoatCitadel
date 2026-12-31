@@ -52,7 +52,13 @@ import { getValidationCommandPresets, type WorkbenchPaneId, extractCodeBlocks, i
 const REVERT_WARNING =
   "A file saved by another app during the revert can be overwritten or deleted. You can't undo this here.";
 
-export function NextCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
+interface CodeWorkbenchProps {
+  panel: CodePanelType;
+  /** In Chat the editor follows the conversation title. Classic nests it deeper in its workflow. */
+  inChat?: boolean;
+}
+
+export function NextCodeWorkbenchPanel({ panel, inChat }: CodeWorkbenchProps) {
   if (panel.props.workbenchRuntimeStatus === "loading") {
     return (
       <p className="mc-next-panel-banner" role="status">
@@ -70,10 +76,10 @@ export function NextCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
       </div>
     );
   }
-  return <ReadyCodeWorkbenchPanel panel={panel} />;
+  return <ReadyCodeWorkbenchPanel panel={panel} inChat={inChat} />;
 }
 
-function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
+function ReadyCodeWorkbenchPanel({ panel, inChat = false }: CodeWorkbenchProps) {
   const {
     selectedTurn,
     needsProjectBinding,
@@ -467,6 +473,7 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
   return (
     <section className="mc-next-workbench-panel">
       <CodeWorkbenchToolbar
+        inChat={inChat}
         panel={panel}
         blockedActions={blockedActions}
         readyForRepoOps={readyForRepoOps}
@@ -811,6 +818,7 @@ function ReadyCodeWorkbenchPanel({ panel }: { panel: CodePanelType }) {
       <div id={inspectorDrawerId}>
         <DetailInspector open={inspectorDrawerOpen} title="Code context" onClose={closeInspectorDrawer}>
           <CodeSessionInspector
+            labelledByParent={inChat}
             expandedSections={expandedInspectorSections}
             onToggleSection={handleToggleInspectorSection}
             sections={inspectorSections}

@@ -67,6 +67,44 @@ it("keeps the header outside the scroller on a side sheet too", async () => {
   expect(header.parentElement?.querySelector(":scope > .overflow-y-auto")?.textContent).toContain("Body");
 });
 
+it.each([true, false])("moves keyboard focus into the sheet on every open (side %s)", async (side) => {
+  const trigger = document.createElement("button");
+  document.body.append(trigger);
+  for (let open = 0; open < 2; open++) {
+    trigger.focus();
+    await renderSheet({ side });
+    expect(document.activeElement).toBe(document.querySelector('[data-sheet-header] button[aria-label="Close"]'));
+    await act(async () => root.render(<></>));
+  }
+});
+
+it("uses the drawer close path for the visible back button on full-screen details", async () => {
+  const onOpenChange = vi.fn();
+  const close = createRef<HTMLButtonElement>();
+  await act(async () => {
+    root.render(
+      <SheetDrawerRuntime
+        open
+        backNavigation
+        onOpenChange={onOpenChange}
+        onOpenAutoFocus={undefined}
+        onCloseAutoFocus={undefined}
+        sdkClose={close}
+        closeLabel="Back to chat"
+        title="Current work"
+        side={false}
+      >
+        <p>Progress</p>
+      </SheetDrawerRuntime>,
+    );
+  });
+  expect(document.querySelectorAll("[data-sheet-header] button")).toHaveLength(1);
+  expect(close.current?.textContent).toBe("Back to chat");
+  expect(document.activeElement).toBe(close.current);
+  await act(async () => close.current!.click());
+  expect(onOpenChange).toHaveBeenCalledWith(false);
+});
+
 it("draws a drag handle on the bottom sheet only", async () => {
   await renderSheet({ side: false });
   expect(document.querySelector("[data-vaul-handle]")).not.toBeNull();
