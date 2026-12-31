@@ -174,7 +174,9 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       input: AgentProfileDuplicateInput,
       actorId?: string,
     ): Promise<AgentProfileRecord> => {
-      await checkSettings(await deps.storage.agentProfiles.get(agentId));
+      const original = await deps.storage.agentProfiles.get(agentId);
+      // Check what the copy will hold: its own role ID and name, and no aliases.
+      await checkSettings({ ...original, roleId: input.roleId, name: input.name ?? original.name, aliases: [] });
       return announceCreated(await deps.storage.agentProfiles.duplicate(agentId, input, actorId));
     },
     getAgent,

@@ -35,6 +35,7 @@ export function checkSpecialistInstructions(instructions?: AgentSpecialist | nul
 
 /** Every saved version keeps this text, so a credential has to be caught before it is stored. */
 export function checkAgentText(settings: {
+  roleId?: string;
   name?: string;
   title?: string;
   summary?: string;
@@ -44,6 +45,7 @@ export function checkAgentText(settings: {
 }): void {
   const { presetDefaults: preset } = settings;
   const texts = [
+    settings.roleId,
     settings.name,
     settings.title,
     settings.summary,

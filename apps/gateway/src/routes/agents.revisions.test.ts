@@ -138,6 +138,11 @@ describe("agent versions over the Gateway", () => {
       expect((await call("PATCH", `/${agent.agentId}`, change)).status).toBe(400);
     }
     expect((await history(agent.agentId)).items).toHaveLength(1);
+    // A copy keeps the name and role ID it is given, not the original's.
+    for (const input of [{ roleId: "copy", name: `Use ${key}` }, { roleId: key }]) {
+      expect((await call("POST", `/${agent.agentId}/duplicate`, input)).status).toBe(400);
+    }
+    expect(storage.agentProfiles.getByRoleId("copy")).toBeUndefined();
   });
 
   it("asks for typed run variables before restoring or copying a preset that needs them", async () => {
