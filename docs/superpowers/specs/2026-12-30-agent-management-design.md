@@ -117,13 +117,13 @@ Limits are blank by default and take any amount.
 
 A new `AgentRuntimeResolver` is the only code that turns a saved agent into runtime input. It returns the instructions, model request, ceiling, limits, and a reason for every setting that was dropped. The editor's "Effective" view, Chat, delegation and tests all call it, so the preview cannot disagree with the runtime.
 
-The result is frozen as `{ agentId, revision, sha256 }`:
+The result is frozen in full, resolved instructions included, together with `{ agentId, revision, sha256 }`. The reference alone is not enough: a built-in role without custom instructions follows the installed release, and permanently deleting a custom agent deletes its versions. The frozen result is stored with the work, not with the agent:
 
 - **Chat turn:** a new entry in `ChatTurnFeatureReferences`, which durable replay already reuses by hash.
 - **Delegated worker:** beside the pending `specialist` entry in the step's instruction snapshot.
 - **Test of an unsaved draft:** the full draft is stored on the test run and never written to the profile.
 
-A retry or recovery reads the frozen revision. A later edit affects only new work.
+A retry or recovery reads the frozen result, never the live profile or its versions. A later edit, a new release or deleting the agent affects only new work.
 
 ### 6.4 Tool ceiling
 

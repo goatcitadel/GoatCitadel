@@ -74,8 +74,8 @@ There is no screen for this yet. The Gateway offers:
 | --- | --- |
 | `GET /api/v1/agents/:agentId/revisions` | Versions from newest to oldest, with what changed, when, and who was signed in. Use `limit` and `before` to page. |
 | `GET /api/v1/agents/:agentId/revisions/:revision` | One version in full. |
-| `POST /api/v1/agents/:agentId/revisions/:revision/restore` | Puts that version back as a new one. Send the profile's `updatedAt` as `expectedUpdatedAt`. A profile that changed meanwhile is left alone. |
-| `POST /api/v1/agents/:agentId/duplicate` | A new custom agent with the same settings. Send a new `roleId` and, if you like, a `name`. Aliases are not copied. |
+| `POST /api/v1/agents/:agentId/revisions/:revision/restore` | Puts that version back as a new one. Send the profile's `updatedAt` as `expectedUpdatedAt`. A profile that changed meanwhile is left alone. If the profile already matches that version, no version is added. |
+| `POST /api/v1/agents/:agentId/duplicate` | A new custom agent with the profile's current settings. Send a new `roleId` and, if you like, a `name`. Aliases are not copied. |
 
 Saving, restoring and copying refuse text that looks like a credential. That check can miss one, and a single version can't be deleted, so replace any key that was ever saved in a profile. A damaged version, or one saved by a newer release, stays in the list as `unreadable` and can't be restored. An agent that existed before this feature starts with one version, marked `recorded`. Restoring a version of a built-in role that had no custom instructions follows the instructions in the installed release. Work that has already started keeps the instructions it started with.
 

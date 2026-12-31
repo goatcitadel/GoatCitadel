@@ -33,33 +33,28 @@ export function checkSpecialistInstructions(instructions?: AgentSpecialist | nul
   }
 }
 
-/** Every saved version keeps this text, so a credential has to be caught before it is stored. */
-export function checkAgentText(settings: {
-  roleId?: string;
-  name?: string;
-  title?: string;
-  summary?: string;
-  specialties?: readonly string[];
-  aliases?: readonly string[];
+/**
+ * Every saved version keeps these settings, so a credential has to be caught before it is stored. All text is checked,
+ * not a list of fields, so a new setting can't be missed. `checkSpecialistInstructions` covers the instructions.
+ */
+export function checkAgentText({
+  specialist: _specialist,
+  ...settings
+}: Partial<Omit<AgentProfileRecord, "specialist" | "presetDefaults">> & {
+  specialist?: AgentSpecialist | null;
   presetDefaults?: AgentPresetDefaults | null;
 }): void {
-  const { presetDefaults: preset } = settings;
-  const texts = [
-    settings.roleId,
-    settings.name,
-    settings.title,
-    settings.summary,
-    ...(settings.specialties ?? []),
-    ...(settings.aliases ?? []),
-    preset?.presetLabel,
-    preset?.presetSummary,
-    preset?.promptFraming,
-    ...Object.values(preset?.runVariableDefaults ?? {}),
-    ...(preset?.runVariableSchema ? [JSON.stringify(preset.runVariableSchema)] : []),
-  ];
-  if (texts.some((text) => typeof text === "string" && redactStructuredSecrets(text).value !== text)) {
+  const schema = settings.presetDefaults?.runVariableSchema;
+  const texts = [...textsIn(settings), ...(schema ? [JSON.stringify(schema)] : [])];
+  if (texts.some((text) => redactStructuredSecrets(text).value !== text)) {
     throw new ValidationError({ message: "Remove credentials from the agent's settings." });
   }
+}
+
+function textsIn(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  if (typeof value !== "object" || value === null) return [];
+  return Object.entries(value).flatMap(([key, item]) => [key, ...textsIn(item)]);
 }
 
 /** For roles GoatCitadel picked itself: an archived one is left out, so its own suggestion never fails the work. */

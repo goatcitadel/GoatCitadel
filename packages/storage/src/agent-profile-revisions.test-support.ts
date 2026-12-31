@@ -128,6 +128,11 @@ export function agentProfileRevisionTests(open: () => DatabaseClient): void {
     repo.update(agentId, { summary: "Newer release." }, AT);
     assert.deepEqual(sources(repo, agentId), ["3 edited", "2 recorded", "1 recorded"]);
     assert.equal(repo.getRevision(agentId, 2).config.title, "Older release");
+    db.prepare("UPDATE agent_profiles SET title = 'Older again' WHERE agent_id = ?").run(agentId);
+    const copy = repo.duplicate(agentId, { roleId: `role-${randomUUID()}` });
+    const { origin, config } = repo.getRevision(copy.agentId, 1);
+    assert.deepEqual([origin, config.title], [{ agentId, revision: 4 }, "Older again"]);
+    assert.equal(repo.getRevision(agentId, 4).config.title, "Older again");
   });
 
   it("keeps following the shipped instructions of a built-in role that was never edited", () => {

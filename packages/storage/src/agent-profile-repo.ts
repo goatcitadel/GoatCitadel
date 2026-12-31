@@ -212,11 +212,13 @@ export class AgentProfileRepository {
     now = new Date().toISOString(),
     change: AgentRevisionChange = { source: "created" },
   ): AgentProfileRecord {
-    return this.db.transaction("immediate", () => {
-      const created = this.insert(input, now);
-      this.revisions.add(created.agentId, created.revision, agentConfigFromProfile(created), change, now);
-      return created;
-    });
+    return this.db.transaction("immediate", () => this.insertRecorded(input, now, change));
+  }
+
+  private insertRecorded(input: AgentProfileCreateInput, now: string, change: AgentRevisionChange): AgentProfileRecord {
+    const created = this.insert(input, now);
+    this.revisions.add(created.agentId, created.revision, agentConfigFromProfile(created), change, now);
+    return created;
   }
 
   /** Copies the settings into a new custom agent. Aliases stay behind: they identify the original. */
@@ -226,21 +228,24 @@ export class AgentProfileRepository {
     actorId?: string,
     now = new Date().toISOString(),
   ): AgentProfileRecord {
-    const original = this.get(agentId);
-    return this.create(
-      {
-        roleId: input.roleId,
-        name: input.name ?? original.name,
-        title: original.title,
-        summary: original.summary,
-        specialties: original.specialties,
-        defaultTools: original.defaultTools,
-        presetDefaults: original.presetDefaults,
-        specialist: original.specialist,
-      },
-      now,
-      { source: "duplicated", actorId, origin: { agentId, revision: original.revision } },
-    );
+    return this.db.transaction("immediate", () => {
+      // Records an older release's edit first, so the origin names the settings that are copied.
+      const original = this.lockAndRecord(agentId);
+      return this.insertRecorded(
+        {
+          roleId: input.roleId,
+          name: input.name ?? original.name,
+          title: original.title,
+          summary: original.summary,
+          specialties: original.specialties,
+          defaultTools: original.defaultTools,
+          presetDefaults: original.presetDefaults,
+          specialist: original.specialist,
+        },
+        now,
+        { source: "duplicated", actorId, origin: { agentId, revision: original.revision } },
+      );
+    });
   }
 
   /** Puts back an earlier version as a new one, so the versions in between are kept. */

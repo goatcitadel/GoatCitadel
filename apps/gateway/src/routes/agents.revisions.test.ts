@@ -134,10 +134,24 @@ describe("agent versions over the Gateway", () => {
       { summary: `Use ${key}` },
       { presetDefaults: { promptFraming: `Use ${key}` } },
       { aliases: [key] },
+      { defaultTools: [key] },
+      { presetDefaults: { preferredProviderId: key } },
+      { presetDefaults: { preferredModel: key } },
+      { presetDefaults: { knowledgeAttachmentIds: [key] } },
+      { presetDefaults: { runVariableDefaults: { [key]: true } } },
     ]) {
       expect((await call("PATCH", `/${agent.agentId}`, change)).status).toBe(400);
     }
     expect((await history(agent.agentId)).items).toHaveLength(1);
+    const ordinary = {
+      defaultTools: ["memory.search", "mcp.docs.read"],
+      presetDefaults: {
+        preferredProviderId: "openai",
+        preferredModel: "claude-sonnet-5-6",
+        knowledgeAttachmentIds: ["0b0c6f0e-5a55-4c39-9c0b-6f1f5a1f2d3e"],
+      },
+    };
+    expect((await call("PATCH", `/${agent.agentId}`, ordinary)).status).toBe(200);
     // A copy keeps the name and role ID it is given, not the original's.
     for (const input of [{ roleId: "copy", name: `Use ${key}` }, { roleId: key }]) {
       expect((await call("POST", `/${agent.agentId}/duplicate`, input)).status).toBe(400);

@@ -1,6 +1,6 @@
 # Agent configuration revisions (Milestone 1)
 
-**Goal:** every saved change to an agent profile is kept as an exact, numbered version that can be read, restored or copied into a new agent.
+**Goal:** every saved change to an agent profile is kept as an exact, numbered version that can be read or restored, and an agent's current settings can be copied into a new agent.
 
 **Spec:** [Agent Management](../specs/2026-12-30-agent-management-design.md), sections 6.1, 6.2, 9 and 10.
 
@@ -17,7 +17,7 @@
 
 - A version is never updated. Deleting a custom agent permanently deletes its history.
 - `specialist: null` means "no custom instructions". For a built-in role it means the instructions shipped with the installed release, so restoring it follows today's defaults.
-- Restoring writes a new version. It goes through the same secret and unsafe-text checks as an edit, and the same stale-edit guard.
+- Restoring writes a new version, unless the profile already matches the chosen one. It goes through the same secret and unsafe-text checks as an edit, and the same stale-edit guard.
 - Archiving, unarchiving and saving without a change create no version.
 - A copy keeps the settings and custom or built-in instructions as its own text. It gets a new role ID and no aliases, because aliases identify the original.
 - The Gateway sets who made a change from the signed-in actor. A client cannot supply it.
