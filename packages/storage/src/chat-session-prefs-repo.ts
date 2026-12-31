@@ -30,6 +30,7 @@ interface ChatSessionPrefsRow {
   aggregate_revision: number | null | undefined;
   mode: ChatMode;
   planning_mode: ChatPlanningMode;
+  agent_id: string | null;
   provider_id: string | null;
   model: string | null;
   provider_fallback_json: string | null;
@@ -56,6 +57,7 @@ interface ChatSessionPrefsRow {
 export interface ChatSessionPrefsPatchInput {
   mode?: ChatMode;
   planningMode?: ChatPlanningMode;
+  agentId?: string | null;
   providerId?: string;
   model?: string;
   providerFallback?: ChatProviderFallbackPreference | null;
@@ -164,13 +166,13 @@ export class ChatSessionPrefsRepository {
     `);
     this.upsertStmt = db.prepare(`
       INSERT INTO chat_session_prefs (
-        session_id, mode, planning_mode, provider_id, model, provider_fallback_json, image_provider_id, image_model,
+        session_id, mode, planning_mode, agent_id, provider_id, model, provider_fallback_json, image_provider_id, image_model,
         web_mode, memory_mode, thinking_level, speed_mode, subagent_policy,
         tool_autonomy, vision_fallback_model, orchestration_enabled, orchestration_intensity,
         orchestration_visibility, orchestration_provider_preference, orchestration_review_depth,
         orchestration_parallelism, code_auto_apply, created_at, updated_at
       ) VALUES (
-        @sessionId, @mode, @planningMode, @providerId, @model, @providerFallbackJson, @imageProviderId, @imageModel,
+        @sessionId, @mode, @planningMode, @agentId, @providerId, @model, @providerFallbackJson, @imageProviderId, @imageModel,
         @webMode, @memoryMode, @thinkingLevel, @speedMode, @subagentPolicy,
         @toolAutonomy, @visionFallbackModel, @orchestrationEnabled, @orchestrationIntensity,
         @orchestrationVisibility, @orchestrationProviderPreference, @orchestrationReviewDepth,
@@ -179,6 +181,7 @@ export class ChatSessionPrefsRepository {
       ON CONFLICT(session_id) DO UPDATE SET
         mode = excluded.mode,
         planning_mode = excluded.planning_mode,
+        agent_id = excluded.agent_id,
         provider_id = excluded.provider_id,
         model = excluded.model,
         provider_fallback_json = excluded.provider_fallback_json,
@@ -293,6 +296,7 @@ export class ChatSessionPrefsRepository {
       sessionId,
       mode: DEFAULT_PREFS.mode,
       planningMode: DEFAULT_PREFS.planningMode,
+      agentId: null,
       providerId: modelDefaults.providerId ? normalizeOptional(modelDefaults.providerId) : null,
       model: modelDefaults.model ? normalizeOptional(modelDefaults.model) : null,
       providerFallbackJson: null,
@@ -372,6 +376,7 @@ export class ChatSessionPrefsRepository {
       sessionId,
       mode: "chat",
       planningMode: input.planningMode ?? current.planningMode,
+      agentId: input.agentId !== undefined ? normalizeOptional(input.agentId ?? "") : (current.agentId ?? null),
       providerId: nextProviderId,
       providerFallbackJson: encodeProviderFallbacks(
         providerFallbacks === undefined ? current.providerFallbacks : providerFallbacks,
@@ -424,6 +429,7 @@ export class ChatSessionPrefsRepository {
       sessionId,
       mode: DEFAULT_PREFS.mode,
       planningMode: DEFAULT_PREFS.planningMode,
+      agentId: null,
       providerId: null,
       model: null,
       providerFallbackJson: null,
@@ -465,6 +471,7 @@ function mapRow(row: ChatSessionPrefsRow): ChatSessionPrefsRecord {
     revision: normalizeAggregateRevision(row.aggregate_revision),
     mode: "chat",
     planningMode: row.planning_mode,
+    agentId: row.agent_id ?? undefined,
     providerId: row.provider_id ?? undefined,
     model: row.model ?? undefined,
     providerFallback: providerFallbacks?.[0],
@@ -553,6 +560,7 @@ function isSemanticNoop(
   current: RevisionedChatSessionPrefsRecord,
   next: {
     planningMode: ChatPlanningMode;
+    agentId: string | null;
     providerId: string | null;
     model: string | null;
     providerFallbackJson: string | null;
@@ -576,6 +584,7 @@ function isSemanticNoop(
 ): boolean {
   return (
     next.planningMode === current.planningMode &&
+    next.agentId === (current.agentId ?? null) &&
     next.providerId === (current.providerId ?? null) &&
     next.model === (current.model ?? null) &&
     next.providerFallbackJson === encodeProviderFallbacks(current.providerFallbacks) &&
@@ -620,6 +629,7 @@ function isChatSessionPrefsRow(value: unknown): value is ChatSessionPrefsRow {
       value.aggregate_revision === undefined) &&
     typeof value.mode === "string" &&
     typeof value.planning_mode === "string" &&
+    (typeof value.agent_id === "string" || value.agent_id === null || value.agent_id === undefined) &&
     (typeof value.provider_id === "string" || value.provider_id === null) &&
     (typeof value.model === "string" || value.model === null) &&
     (typeof value.image_provider_id === "string" || value.image_provider_id === null) &&

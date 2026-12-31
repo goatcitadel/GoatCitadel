@@ -238,6 +238,16 @@ export const agentsRoutes: FastifyPluginAsync = async (fastify) => {
     }
   });
 
+  fastify.get("/api/v1/agents/:agentId/effective", async (request, reply) => {
+    try {
+      return reply.send(
+        await fastify.services.agents.previewAgentRuntime((request.params as { agentId: string }).agentId),
+      );
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
   fastify.get("/api/v1/agents/:agentId/revisions", async (request, reply) => {
     const agentId = (request.params as { agentId: string }).agentId;
     const parsed = revisionListQuerySchema.safeParse(request.query);
