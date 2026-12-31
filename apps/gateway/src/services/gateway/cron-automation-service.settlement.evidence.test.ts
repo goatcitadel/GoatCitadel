@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { ChatAgentUnavailableError } from "../agent-runtime-resolver.js";
 import { ScheduledChatProviderRouteError } from "../chat-feature-admission-service.js";
 import { ConflictError } from "@goatcitadel/contracts";
 import type { CronRunExecutionToken, DurableRunRecord, DurableRunStatus } from "@goatcitadel/contracts";
@@ -295,16 +296,19 @@ describe("HX-204 canonical cron settlement evidence", () => {
     }
   });
 
-  it("settles an unverifiable scheduled provider before dispatch and skips it on recovery", async () => {
+  it.each([
+    ["provider", () => new ScheduledChatProviderRouteError()],
+    ["agent", () => new ChatAgentUnavailableError({ message: "The agent is archived." })],
+  ])("settles an unusable scheduled %s before dispatch and skips it on recovery", async (_what, refusal) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-cron-provider-"));
     const storage = createStorage(root);
     try {
       seedAgentTurnJob(storage, "unverifiable-provider");
       const handler = vi.fn(async () => {
-        throw new ScheduledChatProviderRouteError();
+        throw refusal();
       });
       const service = createService(storage, handler);
-      await expect(service.runCronJobNow("unverifiable-provider")).rejects.toThrow(ScheduledChatProviderRouteError);
+      await expect(service.runCronJobNow("unverifiable-provider")).rejects.toThrow(refusal().message);
       const runs = storage.cronRuns.listByJob("unverifiable-provider");
       expect(runs).toHaveLength(1);
       expect(runs[0]).toMatchObject({ status: "failed", phase: "settlement" });

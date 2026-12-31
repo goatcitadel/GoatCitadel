@@ -9,6 +9,7 @@ import { CHAT_BACKGROUND_HELPER_POSTGRES_SQL } from "../chat-background-helper-s
 import { CHAT_GOAL_RUN_POSTGRES_SQL } from "../chat-goal-run-schema.js";
 import { CHAT_WORK_CLAIM_POSTGRES_SQL } from "../chat-work-claim-schema.js";
 import { AGENT_PROFILE_REVISION_POSTGRES_SQL } from "../agent-profile-revision-schema.js";
+import { AGENT_RUNTIME_POSTGRES_SQL } from "../agent-execution-store.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
 import { MEMORY_CLAIMS_POSTGRES_SQL } from "../memory-claims-schema.js";
 import { MEMORY_RECALL_POSTGRES_SQL, MEMORY_RECALL_WORD_FORMS_POSTGRES_SQL } from "../memory-recall-schema.js";
@@ -15610,6 +15611,12 @@ ALTER TABLE governed_lifecycle_events
     name: "agent_profile_revisions",
     sql: AGENT_PROFILE_REVISION_POSTGRES_SQL,
     integritySha256: "1817fdb5ce3c076bb662b0ec1fa2ffaec97a622ef8e21ac0e5130d30a054c87d",
+  },
+  {
+    version: 255,
+    name: "agent_runtime",
+    sql: AGENT_RUNTIME_POSTGRES_SQL,
+    integritySha256: "a20559686e3101a3db13aa6cbc44e39356a3bf17864fe056c55b204e55796579",
   },
 ];
 

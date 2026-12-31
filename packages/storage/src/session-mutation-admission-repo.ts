@@ -14,6 +14,7 @@ import {
   type ChatTurnFeatureReferences,
   type GovernedRemediationResumeReference,
 } from "@goatcitadel/contracts";
+import { AgentExecutionStore } from "./agent-execution-store.js";
 import type { DatabaseClient } from "./db.js";
 import type { ChatUserInputPromptRecord, ChatOptionalUserInputReplyRecord } from "@goatcitadel/contracts";
 import { allocateDurableRunEventSequence } from "./durable-run-event-repo.js";
@@ -2857,6 +2858,7 @@ export class SessionMutationAdmissionRepository {
           referenceSha256,
           referencesJson,
         });
+      if (references.agent) new AgentExecutionStore(this.db).recordTurn(references.agent, input);
       return { references, referenceSha256 };
     });
   }

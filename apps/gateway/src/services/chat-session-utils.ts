@@ -188,6 +188,7 @@ export function splitChatPrefsPatch(input: ChatSessionPrefsPatch): {
     ChatSessionPrefsPatch,
     | "mode"
     | "planningMode"
+    | "agentId"
     | "providerId"
     | "providerFallback"
     | "providerFallbacks"
@@ -222,6 +223,7 @@ export function splitChatPrefsPatch(input: ChatSessionPrefsPatch): {
     ChatSessionPrefsPatch,
     | "mode"
     | "planningMode"
+    | "agentId"
     | "providerId"
     | "providerFallback"
     | "providerFallbacks"
@@ -245,6 +247,7 @@ export function splitChatPrefsPatch(input: ChatSessionPrefsPatch): {
   > = {
     mode: input.mode,
     planningMode: input.planningMode,
+    agentId: input.agentId,
     providerId: input.providerId,
     providerFallback: input.providerFallback,
     providerFallbacks: input.providerFallbacks,

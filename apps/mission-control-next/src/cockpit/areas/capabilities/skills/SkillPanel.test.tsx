@@ -17,7 +17,7 @@ import { skillListQuery } from "../../../data/capability-skills-query";
 import { __resetInboxApprovalAttemptsForTests } from "../../inbox/inbox-approval-attempts";
 import { __resetSettingsApprovalDialogsForTests } from "../../settings/SettingsApprovalDialog";
 import { connectorPanelSource } from "../connectors/connector-links";
-import { toolPanelSource } from "../tools/tool-links";
+import { toolPanelSource } from "../tools/tool-panel-links";
 import { setSkillSwitch } from "./skill-switch-store";
 import { SkillPanel } from "./SkillPanel";
 import { removalLeftoversKey } from "./skill-removal-outcome";

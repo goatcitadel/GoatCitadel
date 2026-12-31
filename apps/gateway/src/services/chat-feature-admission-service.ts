@@ -19,6 +19,7 @@ import {
   SkillInstructionBudgetExceededError,
 } from "./governed-skill-instruction-service.js";
 import { keepSkillsWithinBudget } from "./skill-instruction-budget-fit.js";
+import { resolveChatAgent } from "./agent-runtime-resolver.js";
 import { assertScheduledOccurrenceCurrent } from "./scheduled-chat-authority.js";
 import { assertHeartbeatOccurrenceCurrent } from "./heartbeat-chat-authority.js";
 import {
@@ -29,10 +30,16 @@ import {
 
 type FeatureBinding = { references: ChatTurnFeatureReferences; referenceSha256: string };
 /** Admitted evidence that does not depend on the provider route. */
-const ROUTE_INDEPENDENT_REFERENCE_KEYS: ReadonlySet<string> = new Set(["version", "workPassport", "workspaceSnapshot"]);
+const ROUTE_INDEPENDENT_REFERENCE_KEYS: ReadonlySet<string> = new Set([
+  "version",
+  "agent",
+  "workPassport",
+  "workspaceSnapshot",
+]);
 export interface ChatFeatureAdmissionHost {
   storage: Pick<
     AsyncStorage,
+    | "agentProfiles"
     | "sessionMutationAdmissions"
     | "durableRuns"
     | "cronRuns"
@@ -165,6 +172,7 @@ export async function resolveChatFeatureAdmission(
   }
   if (existing) return existing;
   const references: ChatTurnFeatureReferences = { version: "chat.turn.feature-references.v1" };
+  if (input.agentId) references.agent = await resolveChatAgent(host.storage.agentProfiles, input.agentId);
   if (input.admission.admittedRequest.parentDelegationStepId && input.admission.admittedRequest.policyRunId) {
     const delegation = await host.storage.chatDelegationRuns.get(input.admission.admittedRequest.policyRunId);
     if (delegation.workflowTemplate === CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE && delegation.executionPlanId) {
@@ -315,7 +323,8 @@ export async function resolveChatFeatureAdmission(
     !references.remotePlacement &&
     !references.workspaceSnapshot &&
     !references.modelCouncil &&
-    !references.workPassport
+    !references.workPassport &&
+    !references.agent
   )
     return undefined;
   // Every new restored-feature admission pins its route. Selected skill budgets,

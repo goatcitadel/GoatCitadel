@@ -1,0 +1,350 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  BUILTIN_AGENT_PROFILES,
+  type AgentProfileRecord,
+  type AgentRevisionPage,
+  type AgentRuntimePreview,
+  type ChatThreadResponse,
+} from "@goatcitadel/contracts";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { buildApp } from "./app.js";
+import { startFakeOpenAiCompatibleServer, type FakeOpenAiServer } from "./test/fake-openai-server.js";
+
+const providerId = "chat-agent-fixture";
+const model = "fixture-chat";
+const TOKEN = "chat-agent-test-operator-token";
+const TOOL = "memory.search";
+
+/** Each check reads the request the provider received, because that is what the model works from. */
+describe("a chat that uses an agent", { timeout: 60_000 }, () => {
+  let root: string;
+  let gateway: Awaited<ReturnType<typeof buildApp>>;
+  let provider: FakeOpenAiServer;
+  let useTool = false;
+  let sequence = 0;
+
+  beforeAll(async () => {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-chat-agent-"));
+    provider = await startFakeOpenAiCompatibleServer((request) => {
+      if (request.path === "/v1/models") return { body: { data: [{ id: model, object: "model" }] } };
+      if (request.path !== "/v1/chat/completions") return { status: 404 };
+      const body = request.body as { stream?: boolean; tools?: Array<{ function: { name: string } }> };
+      const tool = useTool && body.tools?.find((entry) => entry.function.name === "memory_search");
+      if (tool) useTool = false;
+      const message = tool
+        ? {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: `call_${sequence}`,
+                type: "function",
+                function: { name: "memory_search", arguments: JSON.stringify({ query: "release" }) },
+              },
+            ],
+          }
+        : { role: "assistant", content: "Finished." };
+      const finish_reason = tool ? "tool_calls" : "stop";
+      return body.stream
+        ? { sseFrames: [JSON.stringify({ model, choices: [{ index: 0, delta: message, finish_reason }] }), "[DONE]"] }
+        : { body: { model, choices: [{ index: 0, message, finish_reason }] } };
+    });
+    await writeConfig();
+    gateway = await buildApp();
+  }, 90_000);
+
+  afterAll(async () => {
+    await gateway?.close();
+    await provider?.close();
+    vi.unstubAllEnvs();
+    await fs.rm(root, { recursive: true, force: true });
+  });
+
+  it("gives the model the chosen agent, and the next message whatever the chat uses then", async () => {
+    const alpha = await createAgent("alpha", "Read the ALPHA ledger first.");
+    const beta = await createAgent("beta", "Read the BETA ledger first.");
+    const chat = await createChat();
+    expect(await sent(chat, "Compare the two release plans.")).not.toContain("Agent for this chat");
+
+    await choose(chat, alpha.agentId);
+    const withAlpha = await sent(chat, "Compare them again.");
+    expect(withAlpha).toContain("ALPHA ledger");
+    expect(withAlpha).toContain("Agent alpha");
+    const preview = await request<AgentRuntimePreview>("GET", `/api/v1/agents/${alpha.agentId}/effective`, 200);
+    expect(withAlpha).toContain(JSON.stringify(preview.chatInstructions).slice(1, -1));
+    expect(preview.unused.map(({ setting }) => setting)).toEqual(["defaultTools"]);
+
+    await editApproach(alpha, "Read the GAMMA ledger first.");
+    const edited = await sent(chat, "And once more.");
+    expect(edited).toContain("GAMMA ledger");
+    expect(edited).not.toContain("ALPHA ledger");
+
+    await choose(chat, beta.agentId);
+    const withBeta = await sent(chat, "Now with the other agent.");
+    expect(withBeta).toContain("BETA ledger");
+    expect(withBeta).not.toContain("GAMMA ledger");
+
+    await choose(chat, null);
+    expect(await sent(chat, "And without one.")).not.toContain("Agent for this chat");
+  });
+
+  it("keeps the agent on a short lookup, which otherwise gets a cut-down prompt", async () => {
+    const agent = await createAgent("lookup", "Read the LOOKUP ledger first.");
+    const chat = await createChat();
+    await choose(chat, agent.agentId);
+    expect(await sent(chat, "What is the weather in Paris today?", { webMode: "auto" })).toContain("LOOKUP ledger");
+  });
+
+  it("offers the same tools with an agent as without one", async () => {
+    const agent = await createAgent("tools", "Use every tool.");
+    const plain = await createChat();
+    const chat = await createChat();
+    await choose(chat, agent.agentId);
+    const toolsIn = (body: string) =>
+      (JSON.parse(body) as { tools?: Array<{ function: { name: string } }> }).tools?.map((tool) => tool.function.name);
+    // A short lookup that opens a chat gets a cut-down prompt with its own tools.
+    for (const [text, webMode] of [
+      ["What is the weather in Paris today?", "auto"],
+      ["Summarise the release plan.", "off"],
+    ] as const)
+      expect(toolsIn(await sent(chat, text, { webMode }))).toEqual(toolsIn(await sent(plain, text, { webMode })));
+  });
+
+  it("refuses an agent it can't use, and sends the model nothing", async () => {
+    const agent = await createAgent("retired", "Read the RETIRED ledger first.");
+    const chat = await createChat();
+    await choose(chat, agent.agentId);
+    await request("POST", `/api/v1/agents/${agent.agentId}/archive`, 200, {});
+    const start = provider.requests.length;
+    const refused = await send(chat, "Go on.");
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(refused.body).toContain("archived");
+    expect(provider.requests.slice(start).filter(({ path: url }) => url.endsWith("/completions"))).toEqual([]);
+
+    const { turns } = await request<ChatThreadResponse>("GET", `${chat}/thread`, 200);
+    expect(turns).toEqual([]);
+    const messages = JSON.stringify(await request("GET", `${chat}/messages`, 200));
+    expect(messages).not.toContain("Go on.");
+
+    const other = await createChat();
+    await request("PATCH", `${other}/prefs`, 409, { agentId: agent.agentId, expectedRevision: await revision(other) });
+    await request("PATCH", `${other}/prefs`, 409, { agentId: "missing", expectedRevision: await revision(other) });
+    await request("GET", `/api/v1/agents/${agent.agentId}/effective`, 409);
+
+    await choose(chat, null);
+    expect(await sent(chat, "Go on without it.")).not.toContain("RETIRED ledger");
+  });
+
+  it("finishes an interrupted message with the agent it started with, after that agent is changed and deleted", async () => {
+    const agent = await createAgent("frozen", "Read the FROZEN ledger first.");
+    const [{ sha256 }] = (await request<AgentRevisionPage>("GET", `/api/v1/agents/${agent.agentId}/revisions`, 200))
+      .items as [{ sha256: string }];
+    const chat = await createChat();
+    await choose(chat, agent.agentId);
+    useTool = true;
+    const started = await send(chat, "Use memory.search for the release note.");
+    expect(started.statusCode, started.body).toBe(200);
+    const waiting = await turnIn(chat, "waiting_for_approval");
+    const approvalId = waiting.toolRuns.find((run) => run.toolName === TOOL)!.approvalId!;
+
+    await editApproach(agent, "Read the CHANGED ledger first.");
+    await choose(chat, null);
+    await request("POST", `/api/v1/agents/${agent.agentId}/archive`, 200, {});
+    await request("DELETE", `/api/v1/agents/${agent.agentId}?mode=hard`, 200);
+    await gateway.close();
+    gateway = await buildApp();
+
+    const start = provider.requests.length;
+    await request("POST", "/api/v1/chat/tools/approve-repeatedly", 200, {
+      sessionId: chat.split("/").at(-1),
+      approvalId,
+      scope: "session",
+    });
+    const finished = await turnIn(chat, "completed");
+    expect(finished.turnId).toBe(waiting.turnId);
+    const bodies = completionBodies(start).join("\n");
+    expect(bodies).toContain("FROZEN ledger");
+    expect(bodies).not.toContain("CHANGED ledger");
+
+    const rows = executions(chat.split("/").at(-1)!);
+    expect(rows).toEqual([
+      {
+        agent_id: agent.agentId,
+        agent_revision: 1,
+        config_sha256: sha256,
+        origin: "chat",
+        turn_id: waiting.turnId,
+      },
+    ]);
+  });
+
+  async function request<T>(
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    url: string,
+    status: number,
+    payload?: object,
+  ) {
+    const response = await inject(method, url, payload);
+    expect(response.statusCode, `${method} ${url}: ${response.body}`).toBe(status);
+    return (response.body ? response.json() : undefined) as T;
+  }
+
+  async function inject(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: object) {
+    return await gateway.inject({
+      method,
+      url,
+      headers: { authorization: `Bearer ${TOKEN}`, "idempotency-key": `chat-agent-${++sequence}` },
+      payload,
+    });
+  }
+
+  async function createAgent(roleId: string, approach: string): Promise<AgentProfileRecord> {
+    return await request("POST", "/api/v1/agents", 201, {
+      roleId: `${roleId}-reader`,
+      name: `Agent ${roleId}`,
+      title: "Reader",
+      summary: "Reads ledgers.",
+      defaultTools: ["fs.read"],
+      specialist: { ...BUILTIN_AGENT_PROFILES[0]!.specialist, approach },
+    });
+  }
+
+  async function editApproach(agent: AgentProfileRecord, approach: string): Promise<void> {
+    await request("PATCH", `/api/v1/agents/${agent.agentId}`, 200, {
+      specialist: { ...agent.specialist, approach },
+      expectedUpdatedAt: agent.updatedAt,
+    });
+  }
+
+  async function createChat(): Promise<string> {
+    const { sessionId } = await request<{ sessionId: string }>("POST", "/api/v1/chat/sessions", 201, {
+      title: "Agent",
+    });
+    return `/api/v1/chat/sessions/${sessionId}`;
+  }
+
+  async function revision(chat: string): Promise<number> {
+    return (await request<{ revision: number }>("GET", `${chat}/prefs`, 200)).revision;
+  }
+
+  async function choose(chat: string, agentId: string | null): Promise<void> {
+    const saved = await request<{ agentId?: string }>("PATCH", `${chat}/prefs`, 200, {
+      agentId,
+      expectedRevision: await revision(chat),
+    });
+    expect(saved.agentId ?? null).toBe(agentId);
+  }
+
+  async function send(chat: string, content: string, options: { webMode?: string } = {}) {
+    const input = {
+      content,
+      providerId,
+      model,
+      webMode: "off",
+      memoryMode: "on",
+      thinkingLevel: "off",
+      speedMode: "standard",
+      subagentPolicy: "off",
+      ...options,
+    };
+    const { decision } = await request<{ decision: unknown }>("POST", `${chat}/route-preflight`, 200, {
+      action: "send",
+      ...input,
+    });
+    return await inject("POST", `${chat}/agent-send`, { ...input, routeDecision: decision });
+  }
+
+  /** Sends a message and returns the first request the model received for it. */
+  async function sent(chat: string, content: string, options?: { webMode?: string }): Promise<string> {
+    const start = provider.requests.length;
+    const response = await send(chat, content, options);
+    expect(response.statusCode, response.body).toBe(200);
+    const body = completionBodies(start).find((entry) => entry.includes(content));
+    expect(body, "the model was asked").toBeDefined();
+    return body!;
+  }
+
+  function completionBodies(start: number): string[] {
+    return provider.requests
+      .slice(start)
+      .flatMap((entry) => (entry.path.endsWith("/completions") ? [entry.rawBody] : []));
+  }
+
+  async function turnIn(chat: string, status: string) {
+    return await vi.waitFor(
+      async () => {
+        const turn = (await request<ChatThreadResponse>("GET", `${chat}/thread`, 200)).turns.at(-1)!;
+        expect(turn.trace.status, JSON.stringify(turn.trace.failure)).toBe(status);
+        return turn;
+      },
+      { timeout: 20_000, interval: 50 },
+    );
+  }
+
+  function executions(sessionId: string) {
+    const db = new DatabaseSync(path.join(root, "data", "index.db"), { readOnly: true });
+    try {
+      return db
+        .prepare(
+          "SELECT agent_id, agent_revision, config_sha256, origin, turn_id FROM agent_executions WHERE session_id = ?",
+        )
+        .all(sessionId)
+        .map((row) => ({ ...row }));
+    } finally {
+      db.close();
+    }
+  }
+
+  async function writeConfig(): Promise<void> {
+    const configDir = path.join(root, "config");
+    await fs.mkdir(configDir);
+    const config = JSON.parse(
+      await fs.readFile(new URL("../../../config/goatcitadel.example.json", import.meta.url), "utf8"),
+    );
+    config.assistant.database.driver = "sqlite";
+    config.assistant.toolApprovalMode = "approve_all";
+    config.assistant.approvalExplainer.enabled = false;
+    config.assistant.memory.enabled = true;
+    config.toolPolicy.tools.approvalMode = "approve_all";
+    config.llm = {
+      activeProviderId: providerId,
+      activeModel: model,
+      providers: [
+        {
+          providerId,
+          label: "Chat agent fixture",
+          baseUrl: provider.baseUrl,
+          apiStyle: "openai-chat-completions",
+          defaultModel: model,
+        },
+      ],
+    };
+    await fs.writeFile(path.join(configDir, "goatcitadel.json"), JSON.stringify(config));
+    await fs.writeFile(
+      path.join(configDir, "llm-model-metadata.json"),
+      JSON.stringify({
+        version: 1,
+        entries: { [`${providerId}/${model}`]: { contextWindow: 128_000, outputTokenLimit: 16_000 } },
+      }),
+    );
+    for (const [key, value] of Object.entries({
+      NODE_ENV: "test",
+      GATEWAY_HOST: "127.0.0.1",
+      GOATCITADEL_ROOT_DIR: root,
+      GOATCITADEL_LOCAL_ENV_FILE: path.join(root, ".env"),
+      GOATCITADEL_BACKUP_DIR: path.join(root, "backups"),
+      GOATCITADEL_AUTH_MODE: "token",
+      GOATCITADEL_AUTH_TOKEN: TOKEN,
+      GOATCITADEL_AUTH_ALLOW_LOOPBACK_BYPASS: "false",
+      GOATCITADEL_DATABASE_DRIVER: "sqlite",
+      GOATCITADEL_DISABLE_SECRET_STORE: "true",
+      GOATCITADEL_RATE_LIMIT_ENABLED: "false",
+      GOATCITADEL_DISABLE_MAINTENANCE_SCHEDULER: "true",
+      GOATCITADEL_FEATURE_DURABLE_KERNEL_V1_ENABLED: "true",
+    }))
+      vi.stubEnv(key, value);
+  }
+});
