@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- Delegation-step persistence keeps cross-dialect dispatch leases, scope control, and CAS transitions in one audited repository boundary. */
 import type { DatabaseClient } from "./db.js";
 import type {
+  AgentReference,
   ChatCitationRecord,
   ChatDelegationStepRecord,
   ChatDelegationStepStatus,
@@ -9,6 +10,7 @@ import type {
   DelegatedWorkResult,
 } from "@goatcitadel/contracts";
 import { DelegatedSpecialistSchema, NotFoundError, readChatDelegationResultSchema } from "@goatcitadel/contracts";
+import { AgentExecutionStore } from "./agent-execution-store.js";
 import { safeJsonParse } from "./safe-json.js";
 
 interface ChatDelegationStepRow {
@@ -635,6 +637,8 @@ export class ChatDelegationStepRepository {
     runId: string;
     role: string;
     instructionSnapshot?: ChatDelegationStepRecord["instructionSnapshot"];
+    /** Recorded beside the step. An older release refuses a snapshot with a key it doesn't know. */
+    agent?: AgentReference;
     label?: string;
     index: number;
     status?: ChatDelegationStepStatus;
@@ -690,6 +694,7 @@ export class ChatDelegationStepRepository {
         finishedAt: input.finishedAt ?? null,
         durationMs: input.durationMs ?? null,
       });
+      if (input.agent) new AgentExecutionStore(this.db).recordStep(input.agent, input);
       return this.get(input.stepId);
     });
   }

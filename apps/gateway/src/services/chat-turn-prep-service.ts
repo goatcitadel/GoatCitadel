@@ -21,9 +21,11 @@ import {
   assertLocalDelegationTurnAuthority,
   type LocalDelegationAuthorityStorage,
 } from "./chat-local-delegation-authority.js";
+import { resolveChatAgent } from "./agent-runtime-resolver.js";
 import { isGoalStepMessageId, readGoalCheckContext } from "./chat-goal-run-messages.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  renderChatAgentInstructions,
   chatModeAllowsDynamicTeamGrowth,
   chatModeRequiresProjectBinding,
   canonicalJsonString,
@@ -183,6 +185,7 @@ type ChatTurnPrepStorage = LocalDelegationAuthorityStorage &
   ExplicitContextInheritanceStorage &
   Pick<
     Storage,
+    | "agentProfiles"
     | "chatAttachments"
     | "chatSessionMeta"
     | "chatSessionPrefs"
@@ -212,6 +215,8 @@ export interface ChatTurnPrepHost {
     route?: ResolvedChatRouteDescriptor;
     expectedReferenceSha256?: string;
     subagentPolicy?: ChatSessionPrefsRecord["subagentPolicy"];
+    /** The chat's saved agent, for a new turn. A replay uses the admitted one. */
+    agentId?: string;
     explicitContextRequested?: boolean;
     deferBinding?: boolean;
     /** Canonical cron owner supplied only by the server enqueue path. */
@@ -829,6 +834,19 @@ export async function prepareAgentChatTurn(
     : { ...normalizedCandidate, subagentPolicy: "off" };
   const executionProfile = executionProfileFromNormalizationProfile(normalized.normalizationProfile);
   let quickWebTurn = executionProfile === "quick_web";
+  const sessionPrefs = host.storage.chatSessionPrefs;
+  if (
+    !boundCapabilityProfile &&
+    !systemHeartbeatPosture &&
+    !input.parentDelegationStepId &&
+    !existingUserMessage &&
+    options?.turnAdmission &&
+    !options.turnAdmission.durableClaim
+  ) {
+    // Admission decides. Asking first keeps a refused message out of the chat and its title.
+    const agentId = (await sessionPrefs.get(sessionId))?.agentId;
+    if (agentId) await resolveChatAgent(host.storage.agentProfiles, agentId);
+  }
   if (
     !options?.skipProviderPreparation &&
     !systemHeartbeatPosture &&
@@ -987,7 +1005,7 @@ export async function prepareAgentChatTurn(
   let persistedPrefs: ChatSessionPrefsRecord;
   let savedLocalPrefs: ChatSessionPrefsRecord | undefined;
   if (systemHeartbeatPosture) {
-    const existingPrefs = await host.storage.chatSessionPrefs.get(sessionId);
+    const existingPrefs = await sessionPrefs.get(sessionId);
     if (!existingPrefs) {
       throw new Error(`System heartbeat session ${sessionId} has no persisted Chat preferences.`);
     }
@@ -996,7 +1014,7 @@ export async function prepareAgentChatTurn(
     persistedPrefs = await prepCanonicalWrite(
       host,
       options?.turnAdmission,
-      async () => await host.storage.chatSessionPrefs.ensure(sessionId),
+      async () => await sessionPrefs.ensure(sessionId),
     );
   } else {
     persistedPrefs = await prepCanonicalWrite(host, options?.turnAdmission, async () => {
@@ -1005,7 +1023,7 @@ export async function prepareAgentChatTurn(
       if (Object.values(splitPrefs.autonomyPatch).some((value) => value !== undefined)) {
         await host.patchSessionAutonomyPrefs(sessionId, splitPrefs.autonomyPatch);
       }
-      const saved = await host.storage.chatSessionPrefs.patch(sessionId, splitPrefs.basePatch);
+      const saved = await sessionPrefs.patch(sessionId, splitPrefs.basePatch);
       // Only this admission's canonical write result. Worker replay loads the
       // bound profile separately and never trusts client-supplied preferences.
       if (options?.turnAdmission && saved.providerId === "llamacpp") savedLocalPrefs = saved;
@@ -1065,6 +1083,7 @@ export async function prepareAgentChatTurn(
           scheduledOccurrence: options.scheduledOccurrence,
           heartbeatOccurrence: options.heartbeatOccurrence,
           subagentPolicy: persistedPrefs.subagentPolicy,
+          agentId: systemHeartbeatPosture || input.parentDelegationStepId ? undefined : persistedPrefs.agentId,
           explicitContextRequested: freshExplicitContext,
           deferBinding: freshExplicitContext,
         })
@@ -1338,6 +1357,8 @@ export async function prepareAgentChatTurn(
     resolvedGuidance.systemInstruction,
     threadKnowledgeContext.systemInstruction,
     personalityOverlay,
+    // The admitted agent, never the live one. It adds text only, so a short prompt stays short and tools stay the same.
+    featureAdmission?.references.agent && renderChatAgentInstructions(featureAdmission.references.agent),
     sideChatSystemInstruction,
     buildPlanningModeSystemInstruction(prefs.planningMode),
     codeModeNeedsOperatorSignIn

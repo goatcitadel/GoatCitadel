@@ -11,7 +11,8 @@ import { resolveCockpitCompatibility } from "../../app/cockpit-compatibility";
 import { buildSettingsIndex } from "./settings-index";
 import { selectedSettingsSection } from "./SettingsSectionTabs";
 import type { CapabilityToolBlock } from "@goatcitadel/contracts";
-import { SAFETY_RULES_HREF, toolBlockHref } from "../capabilities/tools/tool-links";
+import { SAFETY_RULES_HREF } from "../capabilities/tools/tool-links";
+import { toolBlockHref } from "../capabilities/tools/tool-panel-links";
 import { TOOL_BLOCK_LINES } from "../capabilities/tools/tool-view";
 
 const owner = vi.hoisted(() => ({ mounted: vi.fn(), unmounted: vi.fn() }));

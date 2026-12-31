@@ -17,6 +17,7 @@ const prefsPatchFields = {
   mode: chatOnlyModeSchema.optional(),
   providerId: z.string().optional(),
   model: z.string().optional(),
+  agentId: z.string().min(1).max(128).nullable().optional(),
   planningMode: z.enum(["off", "advisory"]).optional(),
   // Quick is retired (it never forced a search and read as Auto); older clients that still send it get Auto.
   webMode: z

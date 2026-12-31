@@ -13,12 +13,8 @@ import {
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
-import {
-  describeArchivedRoles,
-  readDelegatedSpecialists,
-  specialistPlanHash,
-  splitArchivedRoles,
-} from "./agent-specialist-service.js";
+import { readDelegatedSpecialists } from "./agent-runtime-resolver.js";
+import { describeArchivedRoles, specialistPlanHash, splitArchivedRoles } from "./agent-specialist-service.js";
 import type { ChatDelegationRunOptions } from "./chat-delegation-service.js";
 import { isRestrictedAutonomousPermissionProfile } from "./code-mode-request-eligibility.js";
 import {

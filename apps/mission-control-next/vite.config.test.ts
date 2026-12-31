@@ -234,6 +234,7 @@ it("groups retained static Cockpit modules without assigning dynamic destination
 });
 
 it.each([
+  "agent-runtime",
   "agent-specialist",
   "agents",
   "remote-worker-ops",

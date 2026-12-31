@@ -8,6 +8,7 @@ import type {
   AgentProfileUpdateInput,
   AgentRevisionPage,
   AgentRevisionRecord,
+  AgentRuntimePreview,
   ChatMode,
   ChatSpecialistCandidateRecord,
   ChatSpecialistCandidateSuggestionRecord,
@@ -16,6 +17,7 @@ import type {
   ImportedAgentCatalogStatePatchInput,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import { previewAgentRuntime } from "./agent-runtime-resolver.js";
 import { checkAgentText, checkSpecialistInstructions } from "./agent-specialist-service.js";
 import { buildCatalogSpecialistSuggestion, importAgencyCatalog } from "./agency-agent-catalog-service.js";
 import { extractSpecialistObjectiveKeywords } from "./chat-turn-planning-helpers.js";
@@ -35,6 +37,7 @@ export const agentsRouteMethods = [
   "listAgents",
   "listImportedAgentCatalog",
   "patchImportedAgentCatalogEntryState",
+  "previewAgentRuntime",
   "restoreAgentProfile",
   "restoreAgentRevision",
   "updateAgentProfile",
@@ -276,6 +279,8 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       });
       return updated;
     },
+    previewAgentRuntime: (agentId: string): Promise<AgentRuntimePreview> =>
+      previewAgentRuntime(deps.storage.agentProfiles, agentId),
     restoreAgentProfile: async (agentId: string): Promise<AgentProfileRecord> => {
       const restored = await deps.storage.agentProfiles.restore(agentId);
       const agent = await getAgent(restored.agentId);
