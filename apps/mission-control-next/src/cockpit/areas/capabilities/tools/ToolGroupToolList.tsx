@@ -2,7 +2,7 @@ import type { CapabilityToolGroupItem, CapabilityToolItem, CapabilityToolUsageRe
 import { NativeOwnerLink } from "../../../ui/NativeOwnerLink";
 import { RiskBadge } from "../../../ui/RiskBadge";
 import { toolLabel } from "./tool-labels";
-import { toolBlockHref } from "./tool-links";
+import { toolBlockHref } from "./tool-panel-links";
 import { presentToolAsks, presentToolLastUse } from "./tool-view";
 
 /**

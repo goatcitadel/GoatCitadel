@@ -107,6 +107,7 @@ describe("prepareAgentChatTurn stream mutation commit truth", () => {
         },
         workspaces: { find: vi.fn(() => ({ workspaceId: "default", citadelId: "personal" })) },
         chatAttachments: { listByIds: vi.fn(() => []) },
+        chatSessionPrefs: { get: vi.fn(() => undefined) },
         audit: { append: auditAppend },
       },
       assertTurnAdmissionWrite,

@@ -885,6 +885,24 @@ Notes:
 - Review and action posture are advisory governance context. They do not grant tools, bypass deny-wins policy, satisfy approvals, or prove that review occurred.
 - Profiles created before Work Passport remain valid with the optional field absent.
 
+### Agents In Admitted Work
+
+Canonical ownership:
+- Saved settings and their versions: `agent_profiles` and `agent_profile_revisions`
+- Which agent a chat uses next: `chat_session_prefs.agent_id`, set by the preferences request and copied to a fork or a replay
+- What a Chat turn runs with: `ChatTurnFeatureReferences.agent`, instructions included, bound once with the turn admission
+- What a delegated worker runs with: `instructionSnapshot.specialist` on its immutable step
+- Which version each admitted turn or step used: `agent_executions`, written in the same transaction
+- Resolution owner: `apps/gateway/src/services/agent-runtime-resolver.ts`, for Chat, delegation and the preview
+
+Notes:
+- Recovery reads the frozen copy. It never reads the live profile, so an edit, archive or deletion affects only new work.
+- Feature references can't be updated or deleted, so a frozen copy stays in the database after its agent and its chat are deleted.
+- A chosen agent that is archived, missing or unsafe stops a new turn. The Gateway does not answer without it.
+- An agent supplies guidance. It grants no tool, changes no model and satisfies no approval.
+- An `agent_executions` row proves admission, not success. Read the outcome from the turn or step. Rows are removed with the chat and outlive the agent.
+- A worker whose profile this release can't read runs without a named version and has no `agent_executions` row.
+
 ### A2A Task Binding
 
 Definition:

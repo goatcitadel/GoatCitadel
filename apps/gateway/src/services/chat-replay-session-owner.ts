@@ -50,6 +50,7 @@ export async function createReplayScratchSession(
   await host.storage.chatSessionPrefs.patch(scratchSession.sessionId, {
     mode: sourcePrefs.mode,
     planningMode: sourcePrefs.planningMode,
+    agentId: sourcePrefs.agentId,
     providerId: sourcePrefs.providerId,
     model: sourcePrefs.model,
     imageProviderId: sourcePrefs.imageProviderId,

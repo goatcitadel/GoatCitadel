@@ -124,6 +124,8 @@ export function buildPreviewPrefs(
   return {
     ...sessionPrefs,
     ...splitPrefs.basePatch,
+    // Only the preferences request sets the agent, so a preview keeps the saved one.
+    agentId: sessionPrefs.agentId,
     providerFallback:
       prefsOverride.providerFallback === null
         ? undefined

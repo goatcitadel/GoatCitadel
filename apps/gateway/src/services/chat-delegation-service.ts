@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- Chat delegation centralizes run persistence, child sessions, dependency ordering, and synthesis truth. */
 import { createHash, randomUUID } from "node:crypto";
 import type {
+  AgentReference,
   AgenticDiagnosticSignal,
   AgenticSubagentMetadata,
   AgenticTaskContext,
@@ -47,10 +48,10 @@ import {
 } from "@goatcitadel/contracts";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { scanPromptwareContent, type PromptwareRuleId } from "./assembled-prompt-injection-guard.js";
+import { readDelegatedSpecialists, resolveDelegatedAgents, specialistsOf } from "./agent-runtime-resolver.js";
 import {
   assertSpecialistSelection,
   describeArchivedRoles,
-  readDelegatedSpecialists,
   specialistPlanHash,
   splitArchivedRoles,
   type SpecialistProfileReader,
@@ -416,6 +417,7 @@ export interface ChatDelegationServiceHost {
           index: number;
           status: ChatDelegationStepRecord["status"];
           startedAt: string;
+          agent?: AgentReference;
         },
       ): Promise<ChatDelegationStepRecord>;
       patch(
@@ -1429,7 +1431,8 @@ export class ChatDelegationService {
       !explorerProfile &&
       workflowTemplate !== CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE &&
       (workflowTemplate !== CONFIRMED_DELEGATION_WORKFLOW || options.expectedSpecialistHash);
-    const specialists = canAssignSpecialists ? await readDelegatedSpecialists(agentProfiles, planRoles) : undefined;
+    const agents = canAssignSpecialists ? await resolveDelegatedAgents(agentProfiles, planRoles) : undefined;
+    const specialists = agents && specialistsOf(agents);
     if (!stableParentRun && !specialists && workflowTemplate === CONFIRMED_DELEGATION_WORKFLOW) {
       // An older confirmation runs without instructions, but its roles may have been archived since.
       const { archivedRoles } = await splitArchivedRoles(agentProfiles, planRoles);
@@ -1529,7 +1532,7 @@ export class ChatDelegationService {
         if (existingStepIds.has(step.stepId)) {
           continue;
         }
-        const specialist = specialists?.get(step.role);
+        const agent = agents?.get(step.role);
         await stepRepository.create({
           stepId: step.stepId,
           runId,
@@ -1541,8 +1544,9 @@ export class ChatDelegationService {
           dependsOnStepIds: step.dependsOnStepIds,
           instructionSnapshot: {
             ...delegationStepInstructions(step),
-            ...(specialist ? { specialist } : {}),
+            ...(agent?.specialist ? { specialist: agent.specialist } : {}),
           },
+          agent: agent?.reference,
           ...(explorerProfile && step.index === 0 ? { scopeControl: frozenExplorerScope } : {}),
           startedAt: plannedAt,
         });

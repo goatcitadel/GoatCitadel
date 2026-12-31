@@ -7,7 +7,7 @@
  * behavior is unchanged.
  */
 
-import type { RuntimeDecisionTraceAppendInput } from "@goatcitadel/contracts";
+import type { AgentReference, RuntimeDecisionTraceAppendInput } from "@goatcitadel/contracts";
 import {
   resolvePreparedTurnMode,
   type ChatTurnPrepHost,
@@ -38,14 +38,24 @@ export async function recordPreparedTurnDecisions(
       kind: "chat_turn_prepared",
       scope: { workspaceId: prepared.workspaceId, sessionId: prepared.session.sessionId, turnId: prepared.turnId },
       selected: "Prompt preparation measured",
-      rationale: "Hashes and estimates describe prepared Chat history before completion-time memory and hooks, without retaining its text.",
+      rationale:
+        "Hashes and estimates describe prepared Chat history before completion-time memory and hooks, without retaining its text.",
       signals: [
         { source: "context", key: "preparation_ms", value: metrics.durationMs },
         { source: "context", key: "prompt_sha256", value: metrics.promptSha256 },
         { source: "context", key: "estimated_prompt_tokens", value: metrics.estimatedTokens },
         { source: "context", key: "system_block_hashes", value: metrics.systemBlockHashes.join(",").slice(0, 1000) },
-        { source: "capability", key: "feature_reference_sha256", value: prepared.featureAdmission?.referenceSha256 ?? "none" },
-        { source: "capability", key: "activated_skill_count", value: prepared.featureAdmission?.references.selectedSkills?.activatedSkills.length ?? 0 },
+        {
+          source: "capability",
+          key: "feature_reference_sha256",
+          value: prepared.featureAdmission?.referenceSha256 ?? "none",
+        },
+        ...agentSignals(prepared.featureAdmission?.references.agent),
+        {
+          source: "capability",
+          key: "activated_skill_count",
+          value: prepared.featureAdmission?.references.selectedSkills?.activatedSkills.length ?? 0,
+        },
       ],
     });
   }
@@ -137,4 +147,12 @@ async function safeRecordRuntimeDecision(
   } catch {
     // Best-effort decision tracing is non-fatal and must not block turn preparation.
   }
+}
+
+function agentSignals(agent: AgentReference | undefined): NonNullable<RuntimeDecisionTraceAppendInput["signals"]> {
+  if (!agent) return [];
+  return [
+    { source: "operator_pref", key: "agent_id", value: agent.agentId, weight: "strong" },
+    { source: "operator_pref", key: "agent_revision", value: agent.revision, weight: "strong" },
+  ];
 }

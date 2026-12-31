@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FrozenChatAgentSchema } from "./agent-runtime.js";
 import { hasDistinctChatProviderFallbackTargets, MAX_CHAT_PROVIDER_FALLBACKS } from "./chat.js";
 import { assertWorkPassportRecord, type WorkPassportRecord } from "./work-passport.js";
 
@@ -394,6 +395,8 @@ export const chatTurnFeatureReferencesSchema = z
         }
       })
       .optional(),
+    /** The chat's agent as it was when this turn was admitted. Guidance only; it grants nothing. */
+    agent: FrozenChatAgentSchema.optional(),
     explicitContext: z.object({ snapshotId: identifier, snapshotHash: digest }).strict().optional(),
     /** Turn-scoped workspace snapshot evidence; it grants no filesystem or tool authority. */
     workspaceSnapshot: workspaceSnapshotRecord.optional(),
@@ -431,7 +434,7 @@ export const chatTurnFeatureReferencesSchema = z
 
 export type ChatTurnFeatureReferences = z.infer<typeof chatTurnFeatureReferencesSchema>;
 
-/** Strict decoding rejects raw content, client authority fields and future versions. */
+/** Strict decoding rejects raw content other than the chosen agent, client authority fields and future versions. */
 export function readChatTurnFeatureReferences(value: unknown): ChatTurnFeatureReferences {
   const parsed = chatTurnFeatureReferencesSchema.parse(value);
   if (new TextEncoder().encode(JSON.stringify(parsed)).length > 65_536) {

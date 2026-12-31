@@ -9,7 +9,7 @@ import {
   skillInstallSource,
   skillPanelSource,
 } from "../skills/skill-links";
-import { toolGroupIdFromSearch, toolGroupIdFromSource, toolPanelSource } from "../tools/tool-links";
+import { toolGroupIdFromSearch, toolGroupIdFromSource, toolPanelSource } from "../tools/tool-panel-links";
 import {
   PLUGIN_INSTALL_SOURCE_PREFIX,
   PLUGIN_PANEL_SOURCE_PREFIX,
