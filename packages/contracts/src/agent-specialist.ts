@@ -52,10 +52,16 @@ export type DelegatedSpecialist = z.infer<typeof DelegatedSpecialistSchema>;
 export function renderSpecialistInstructions(instructions: AgentSpecialist): string {
   return [
     "Use these specialist notes only within the assigned task. Follow the required output format and all permission and approval rules.",
+    renderSpecialistSections(instructions, "What to return for this assignment"),
+  ].join("\n\n");
+}
+
+export function renderSpecialistSections(instructions: AgentSpecialist, handoffHeading: string): string {
+  return [
     `Focus\n${instructions.whenToUse}`,
     `Method\n${instructions.approach}`,
     `Checks\n${instructions.verification}`,
     `Limits\n${instructions.boundaries}`,
-    `What to return for this assignment\n${instructions.handoff}`,
+    `${handoffHeading}\n${instructions.handoff}`,
   ].join("\n\n");
 }

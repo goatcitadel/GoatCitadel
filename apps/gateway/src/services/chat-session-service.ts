@@ -9,6 +9,7 @@
  * Pattern reference: comms-service.ts, settings-auth-service.ts.
  */
 
+import { resolveChatAgent } from "./agent-runtime-resolver.js";
 import { chatListPreview } from "./chat-list-preview.js";
 import { createHash, randomUUID } from "node:crypto";
 import { logger, resolveSessionRoute } from "@goatcitadel/gateway-core";
@@ -1407,6 +1408,8 @@ async function persistChatSessionPrefs(
   expectedRevision?: number,
 ): Promise<ChatSessionPrefsRecord> {
   const { expectedRevision: inputExpectedRevision, ...prefsInput } = input;
+  // Refuse an agent that no message could use now, not when the next message is sent.
+  if (prefsInput.agentId) await resolveChatAgent(deps.storage.agentProfiles, prefsInput.agentId);
   const normalizedInput = applyChatModePresetToPatch(prefsInput);
   const { basePatch, autonomyPatch } = splitChatPrefsPatch(normalizedInput);
   const currentRevision = (await deps.storage.chatSessionRevisions.ensure(sessionId)).revision;

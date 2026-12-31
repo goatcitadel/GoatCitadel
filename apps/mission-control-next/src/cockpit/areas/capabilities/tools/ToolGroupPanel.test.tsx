@@ -20,7 +20,7 @@ import { ToolGroupPanel } from "./ToolGroupPanel";
 import { ToolsTab } from "./ToolsTab";
 import { TOOL_GROUP_NOTES } from "./tool-group-notes";
 import { setToolGroupSwitch } from "./tool-group-switch-store";
-import { TOOL_PANEL_SOURCE_PREFIX, toolGroupIdFromSource, toolPanelSource } from "./tool-links";
+import { TOOL_PANEL_SOURCE_PREFIX, toolGroupIdFromSource, toolPanelSource } from "./tool-panel-links";
 import { __resetToolGroupSwitchesForTests } from "./use-tool-group-switch";
 
 const prefs = vi.hoisted(() => ({

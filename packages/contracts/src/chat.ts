@@ -889,6 +889,8 @@ export interface ChatSessionPrefsRecord {
   revision: number;
   mode: ChatMode;
   planningMode: ChatPlanningMode;
+  /** The saved agent this chat uses. Applies from the next message. */
+  agentId?: string;
   providerId?: string;
   model?: string;
   providerFallback?: ChatProviderFallbackPreference;
@@ -927,6 +929,8 @@ export interface ChatSessionPrefsPatch {
   expectedRevision?: number;
   mode?: ChatMode;
   planningMode?: ChatPlanningMode;
+  /** Null stops using an agent. */
+  agentId?: string | null;
   providerId?: string;
   model?: string;
   providerFallback?: ChatProviderFallbackPreference | null;

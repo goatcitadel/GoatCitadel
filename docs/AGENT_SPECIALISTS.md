@@ -62,7 +62,26 @@ A captured request can show which instructions reached the model. Quality depend
 - The **When to use** field helps a person select a role. The existing Chat routing rules supply suggestions. Editing that field does not train a router. A named request such as “Ask QA to check the coder's patch” can prompt for confirmation when **Ask before delegating** is enabled. Chat proposes explicitly named roles in order. Its inferred suggestions for an active turn are limited to three. Use the picker for a custom role. Aliases and search tags do not dispatch work.
 - The picker sends a role ID, agent ID and revision. The Gateway loads the active profile and rejects a stale selection. The worker receives only its own instructions. A new plan sees subsequent edits. Admitted work resumes from its immutable step snapshot, even after a profile edit. Older steps without a specialty remain unchanged.
 - Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile does not enable skills, choose a different model, create private memory or turn a review request into a technical write lock.
-- Unconfigured role labels, ordinary replies, read-only workspace exploration and automatic fan-out keep their respective execution paths. Composer presets and the workspace's imported catalog have separate controls.
+- Unconfigured role labels, ordinary replies in a chat without an agent, read-only workspace exploration and automatic fan-out keep their respective execution paths. Composer presets and the workspace's imported catalog have separate controls.
+
+## Use an agent in a chat
+
+A chat can use one saved agent. The model then gets the agent's name, title, summary and instructions with every message, beside the workspace guidance and the default personality. There is no picker for this yet. Read the chat's current `revision` with `GET /api/v1/chat/sessions/:sessionId/prefs`, then send:
+
+| Request | Result |
+| --- | --- |
+| `PATCH /api/v1/chat/sessions/:sessionId/prefs` with `agentId` and `expectedRevision` | The chat uses that agent from its next message. Send `null` to stop using one. |
+| `GET /api/v1/agents/:agentId/effective` | The exact text a chat would send now, the version it comes from, and which saved settings aren't used and why. |
+
+- An agent is guidance. It doesn't add or remove tools, choose a model or change an approval. Suggested tools and the composer preset are reported as unused.
+- A message keeps the version it started with. If it waits for an approval or the Gateway restarts, editing, replacing or deleting the agent doesn't change it.
+- If the chosen agent is archived, deleted or fails the text checks, the next message is refused: it is not saved and the model is not asked. A scheduled message in that chat is marked as failed. Restore the agent, choose another or clear it.
+- Each message stores a permanent copy of the agent's name, title, summary and instructions, so an interrupted message can finish as it started. Deleting the agent or the chat doesn't remove those copies. Keep private data out of agents.
+- **Retry** and **Edit** send a new message, so they use the agent the chat has now.
+- Delegated workers use their own role, never the agent of the chat that delegated. Heartbeats don't use it either.
+- An agent can't be used in a chat if the text it sends exceeds 8,000 characters. That text is what the `effective` request returns as `chatInstructions`, including the headings and quote marks the Gateway adds. The saved name, title and summary together have the same limit, counting any extra spaces.
+
+An older GoatCitadel release can't read a message that was admitted with an agent. Let running messages finish before you go back to one.
 
 ## Saved versions
 
@@ -83,7 +102,7 @@ Saving, restoring and copying refuse text that looks like a credential. That che
 
 The [built-in catalog](../packages/contracts/src/agents.ts) supplies defaults when an existing installation has no override. The [shared schema and renderer](../packages/contracts/src/agent-specialist.ts) bound the five fields. The [profile repository](../packages/storage/src/agent-profile-repo.ts) keeps the override beside the existing preset data, with separate public fields. On profile updates, omitting `specialist` keeps the current override and sending `null` clears it. The editor sends `expectedUpdatedAt` to prevent lost updates. The [revision store](../packages/storage/src/agent-profile-revision-store.ts) adds each version in the same transaction as the change and checks its SHA-256 when reading it.
 
-The [Gateway](../apps/gateway/src/services/agent-specialist-service.ts) checks saved guidance for recognized secrets and unsafe directives, resolves exact role IDs, and quotes the instructions in the delegated model request. The [delegation service](../apps/gateway/src/services/chat-delegation-service.ts) freezes effective instructions at admission. [Integration tests](../apps/gateway/src/chat-delegation-admission.integration.test.ts) use a local provider double to verify delivery, isolation, revision checks and archival.
+The [resolver](../apps/gateway/src/services/agent-runtime-resolver.ts) is the one place that turns a saved agent into what a model receives, for Chat, delegation and the preview. The [Gateway](../apps/gateway/src/services/agent-specialist-service.ts) checks saved guidance for recognized secrets and unsafe directives, and quotes the instructions in the delegated model request. The [execution store](../packages/storage/src/agent-execution-store.ts) records which version each admitted message or delegated step used, in the transaction that admits it. The [delegation service](../apps/gateway/src/services/chat-delegation-service.ts) freezes effective instructions at admission. [Integration tests](../apps/gateway/src/chat-delegation-admission.integration.test.ts) use a local provider double to verify delivery, isolation, revision checks and archival. The [Chat tests](../apps/gateway/src/chat-agent.integration.test.ts) do the same for a chat's agent, including a restart after the agent is deleted.
 
 ## Design references
 

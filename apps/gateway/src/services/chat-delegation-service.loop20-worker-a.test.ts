@@ -23,7 +23,8 @@ import {
   UnverifiableDelegationInstructionsError,
   type ChatDelegationServiceHost,
 } from "./chat-delegation-service.js";
-import { readDelegatedSpecialists, specialistPlanHash } from "./agent-specialist-service.js";
+import { readDelegatedSpecialists } from "./agent-runtime-resolver.js";
+import { specialistPlanHash } from "./agent-specialist-service.js";
 import { CONFIRMED_DELEGATION_WORKFLOW } from "./chat-confirmed-delegation-service.js";
 import { buildDeterministicAgentDurableRunId } from "./chat-turn-entry-service.js";
 import { CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE } from "./chat-durable-fanout-service.js";

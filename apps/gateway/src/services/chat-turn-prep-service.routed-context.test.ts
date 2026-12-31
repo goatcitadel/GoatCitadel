@@ -254,6 +254,7 @@ function createHarness(
         patchWithRevision: vi.fn(),
       },
       chatSessionPrefs: {
+        get: vi.fn(() => prefs),
         ensure: vi.fn(() => prefs),
         patch: vi.fn(() => prefs),
       },

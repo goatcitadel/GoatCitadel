@@ -8,6 +8,7 @@ import {
   type HookRunRecord,
 } from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
+import { ChatAgentUnavailableError } from "../agent-runtime-resolver.js";
 import { ScheduledChatProviderRouteError } from "../chat-feature-admission-service.js";
 import { validateFollowThroughEventSource } from "../follow-through-event-runtime.js";
 import { AgentTurnCronConfigurationError } from "./cron-agent-turn-support.js";
@@ -27,14 +28,15 @@ export const EVENT_SOURCE_UNAVAILABLE_MESSAGE =
 export const eventRetryDeadlineMessage = (lastError: string) => `This follow-up kept failing to start: ${lastError}`;
 /**
  * The only refusals that settle an event occurrence at once, because a later attempt fails the same way:
- * the session or a record it needs is gone, the scheduled provider route cannot be verified, or the
- * admitted action is misconfigured. A closed, archived or deleted source session fails the source
+ * the session or a record it needs is gone, the scheduled provider route cannot be verified, the
+ * chat's agent cannot be used, or the admitted action is misconfigured. A closed, archived or deleted source session fails the source
  * re-check that precedes every retry. Every other error (lease, stale, denied, busy or unknown) backs
  * off until the deadline.
  */
 export const EVENT_RETRY_LASTING_REFUSALS = [
   NotFoundError,
   ScheduledChatProviderRouteError,
+  ChatAgentUnavailableError,
   AgentTurnCronConfigurationError,
 ] as const;
 
