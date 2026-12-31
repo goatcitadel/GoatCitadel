@@ -132,6 +132,19 @@ it("does not turn external or copied messages into operator constraints and chan
   ).not.toBe(ledger.sourceHash);
 });
 
+it("separates condensed record windows from older summaries and reuses unchanged windows", () => {
+  const rows = Array.from({ length: 100 }, (_, i) => `Log ${i} | device 2 | status normal | routine refresh`);
+  const input = { messages: [message("audit", rows.join("\n"))], turnIds: ["t1"], canonicalLinks: [] };
+  const original = buildChatContinuityLedger(input);
+  const condensed = buildChatContinuityLedger({ ...input, summarizeRecords: true });
+  expect(condensed.entries).not.toEqual(original.entries);
+  expect(condensed.sourceHash).not.toBe(original.sourceHash);
+  expect(buildChatContinuityLedger({ ...input, summarizeRecords: true })).toEqual(condensed);
+  expect(buildChatContinuityLedger({ ...input, summarizeRecords: false })).toEqual(original);
+  const plain = { ...input, messages: [message("ordinary", "Keep the original format.")] };
+  expect(buildChatContinuityLedger({ ...plain, summarizeRecords: true })).toEqual(buildChatContinuityLedger(plain));
+});
+
 it("anchors repeated record ranges without dropping later instructions, anomalies or approval boundaries", () => {
   const row = (i: number) => `Log ${i} | device ${i % 4} | status normal | routine refresh | no alerts`;
   const data = Array.from({ length: 1800 }, (_, i) =>

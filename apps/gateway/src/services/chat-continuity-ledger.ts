@@ -30,6 +30,7 @@ export function buildChatContinuityLedger(input: {
     end,
   });
   let retainedChars = 0;
+  let hasRecordRanges = false;
   for (const message of input.messages) {
     const operator = isOperatorOriginal(message);
     const agent =
@@ -37,6 +38,7 @@ export function buildChatContinuityLedger(input: {
     if (!operator && !agent) continue;
     hashes.set(message, hash(message.content));
     const runs = operator && input.summarizeRecords ? findRepeatedRecordRuns(message.content) : undefined;
+    if (runs?.size) hasRecordRanges = true;
     const scanned = runs?.size ? message.content : message.content.slice(0, 65_536);
     let covered = 0,
       scannedChars = 0;
@@ -149,7 +151,9 @@ export function buildChatContinuityLedger(input: {
   }
   return {
     version: 1,
-    sourceHash,
+    // Reusable windows include the representation in their key only when the ledger changes.
+    // Keep the original source identity for ordinary messages and older uncondensed windows.
+    sourceHash: hasRecordRanges ? hash(`chat-continuity-record-ranges-v1:${sourceHash}`) : sourceHash,
     turnIds: [...input.turnIds],
     entries,
     omittedSourceRefs,
