@@ -357,6 +357,7 @@ describe("chat branch compaction hysteresis", () => {
     expect(messages.find((entry) => Array.isArray(entry.content))).toBeTruthy();
   });
 
+  // 526 turns take about 14 seconds on a slow CI runner with coverage, too close to the default 15.
   it("summarizes the largest older part that fits, and keeps every later turn", async () => {
     const repo = createInMemorySummaryRepo();
     const turnCount = 526;
@@ -373,7 +374,7 @@ describe("chat branch compaction hysteresis", () => {
       expect(messages.filter((entry) => String(entry.content).includes(`user ${turn} `))).toHaveLength(1);
       expect(messages.filter((entry) => String(entry.content).includes(`assistant ${turn} `))).toHaveLength(1);
     }
-  });
+  }, 60_000);
 });
 
 function createInMemorySummaryRepo() {
