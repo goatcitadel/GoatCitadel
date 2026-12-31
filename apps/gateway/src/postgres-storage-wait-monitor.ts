@@ -1,6 +1,8 @@
 import type { PostgresSyncWaitDiagnostic } from "@goatcitadel/storage";
 
 const WINDOW_MS = 5 * 60_000;
+/** Every storage call is recorded, so old ones are dropped in batches rather than on each call. */
+const PRUNE_SLACK_MS = 30_000;
 const SLOW_WAIT_MS = 250;
 const CRITICAL_WAIT_MS = 2_000;
 const SLOW_EMIT_INTERVAL_MS = 30_000;
@@ -39,7 +41,7 @@ export interface PostgresStorageWaitMonitorOptions {
 }
 
 export class PostgresStorageWaitMonitor {
-  private readonly waits: TimedStorageWait[] = [];
+  private waits: TimedStorageWait[] = [];
   private readonly now: () => number;
   private lastSlowEmitAt = Number.NEGATIVE_INFINITY;
   private lastCriticalEmitAt = Number.NEGATIVE_INFINITY;
@@ -50,7 +52,9 @@ export class PostgresStorageWaitMonitor {
 
   public observe(wait: PostgresSyncWaitDiagnostic): void {
     const observedAtMs = this.now();
-    this.prune(observedAtMs);
+    if ((this.waits[0]?.observedAtMs ?? observedAtMs) < observedAtMs - WINDOW_MS - PRUNE_SLACK_MS) {
+      this.prune(observedAtMs);
+    }
     this.waits.push({ ...wait, observedAtMs });
     if (wait.durationMs < SLOW_WAIT_MS) {
       return;
@@ -74,8 +78,8 @@ export class PostgresStorageWaitMonitor {
         category: "storage",
         event: critical ? "postgres_sync_wait_critical" : "postgres_sync_wait_slow",
         message: critical
-          ? "A PostgreSQL compatibility wait blocked the Gateway main thread for at least two seconds."
-          : "A PostgreSQL compatibility wait exceeded the 250ms latency threshold.",
+          ? "A PostgreSQL storage call took at least two seconds."
+          : "A PostgreSQL storage call took longer than 250 ms.",
         durationMs: wait.durationMs,
         context: {
           operationKind: wait.operationKind,
@@ -96,14 +100,15 @@ export class PostgresStorageWaitMonitor {
   public snapshot(): StorageWaitPerformanceSnapshot {
     const now = this.now();
     this.prune(now);
-    const durations = this.waits.map((wait) => wait.durationMs).sort((left, right) => left - right);
+    // Numbers in a typed array sort many times faster, and a busy window holds tens of thousands of calls.
+    const durations = Float64Array.from(this.waits, (wait) => wait.durationMs).sort();
     const p95Index = durations.length === 0 ? 0 : Math.max(0, Math.ceil(durations.length * 0.95) - 1);
     const latest = this.waits.at(-1);
     return {
       windowMs: WINDOW_MS,
       count: this.waits.length,
-      slowCount: this.waits.filter((wait) => wait.durationMs >= SLOW_WAIT_MS).length,
-      criticalCount: this.waits.filter((wait) => wait.durationMs >= CRITICAL_WAIT_MS).length,
+      slowCount: countAtLeast(durations, SLOW_WAIT_MS),
+      criticalCount: countAtLeast(durations, CRITICAL_WAIT_MS),
       p95Ms: durations[p95Index] ?? 0,
       maxMs: durations.at(-1) ?? 0,
       ...(latest
@@ -122,10 +127,13 @@ export class PostgresStorageWaitMonitor {
 
   private prune(now: number): void {
     const oldestAllowed = now - WINDOW_MS;
-    while ((this.waits[0]?.observedAtMs ?? now) < oldestAllowed) {
-      this.waits.shift();
-    }
+    this.waits = this.waits.filter((wait) => wait.observedAtMs >= oldestAllowed);
   }
+}
+
+function countAtLeast(sorted: Float64Array, limit: number): number {
+  const first = sorted.findIndex((value) => value >= limit);
+  return first < 0 ? 0 : sorted.length - first;
 }
 
 export const __postgresStorageWaitMonitorInternals = {

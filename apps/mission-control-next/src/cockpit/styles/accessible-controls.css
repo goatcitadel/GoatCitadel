@@ -55,6 +55,10 @@ html[data-shell="cockpit"] :focus-visible {
   outline: 2px solid var(--cockpit-accent) !important;
   outline-offset: 2px !important;
 }
+/* Keep the ring visible at the edges of scrollable lists and the phone tab strip. */
+html[data-shell="cockpit"] :is([data-current-row], [data-cockpit-tabbar] > *, .cockpit-area-tabs > *):focus-visible {
+  outline-offset: -2px !important;
+}
 /* Draw the draft's focus ring around the shared composer frame so it clears the controls below. */
 html[data-shell="cockpit"] .cockpit-chat-composer:has(> .cockpit-chat-draft:focus-visible) {
   outline: 2px solid var(--cockpit-accent);

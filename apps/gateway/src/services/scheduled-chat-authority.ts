@@ -102,6 +102,13 @@ export async function readCurrentScheduledOccurrence(
   return { run, identity, config, job };
 }
 
+/** A schedule may open no more websites than the chat that made it. */
+export function readScheduleWebAccess(
+  config: Pick<CronAgentTurnConfig, "createdBy">,
+): Pick<ToolPolicyActorContext, "fullWebAccess"> {
+  return config.createdBy?.fullWebAccess === false ? { fullWebAccess: false } : {};
+}
+
 /** A check-in may open no more websites than the message it was inferred from. */
 export async function readCheckInWebAccess(
   storage: Pick<AsyncStorage, "durableRuns">,
@@ -139,7 +146,7 @@ export async function assertScheduledOccurrenceCurrent(
   ) {
     fail("Scheduled creator authority is missing or differs from the immutable occurrence.");
   }
-  let webAccess: Pick<ToolPolicyActorContext, "fullWebAccess"> = {};
+  let webAccess = readScheduleWebAccess(config);
   if (config.commitment) {
     const { storage } = host;
     if (!(await host.isFeatureEnabled("commitmentScheduledTurnsV1Enabled")) || !storage.agentCommitments)

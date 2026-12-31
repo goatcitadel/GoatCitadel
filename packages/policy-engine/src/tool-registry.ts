@@ -1262,7 +1262,8 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "fs",
     riskLevel: "caution",
     requiresApproval: false,
-    description: "Read a file inside allowed read roots.",
+    description:
+      "Read a whole file of up to 64 KB inside allowed read roots. Use file.read_range for part of a file or for a larger one, up to 4 MB.",
     argSchema: {
       type: "object",
       properties: {
@@ -1273,7 +1274,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     examples: [
       {
         title: "Read a project file",
-        args: { path: "./apps/gateway/src/services/gateway-service.ts" },
+        args: { path: "./package.json" },
       },
     ],
     pack: "core",
@@ -1512,6 +1513,18 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "safe",
     requiresApproval: false,
     description: "List files and directories under an allowed path.",
+    argSchema: {
+      type: "object",
+      properties: {
+        path: {
+          type: "string",
+          minLength: 1,
+          description: 'Folder to list. Use "." for the project or workspace folder.',
+        },
+      },
+      required: ["path"],
+      additionalProperties: false,
+    },
     pack: "devops",
     readOnly: true,
     deterministic: true,
@@ -1753,7 +1766,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "git",
     riskLevel: "danger",
     requiresApproval: true,
-    description: "Create git commit from staged changes.",
+    description: "Create git commit from staged changes. The repository's commit hooks run; it stops after 15 minutes.",
     argSchema: {
       type: "object",
       properties: { message: { type: "string", description: "Commit message." }, cwd: GIT_FOLDER_ARG },
@@ -1823,7 +1836,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description:
-      "Run the project's `test` package script (`pnpm run test` or `npm run test`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `test` script.",
+      "Run the project's `test` package script (`pnpm run test` or `npm run test`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `test` script. Stops after 2 minutes; for a longer run use shell.exec with timeoutMs.",
     argSchema: RESTRICTED_PACKAGE_SCRIPT_ARG_SCHEMA,
     pack: "devops",
     recommendedContexts: ["cowork", "code", "project_bound"],
@@ -1836,7 +1849,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description:
-      "Run the project's `lint` package script (`pnpm run lint` or `npm run lint`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `lint` script.",
+      "Run the project's `lint` package script (`pnpm run lint` or `npm run lint`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `lint` script. Stops after 2 minutes; for a longer run use shell.exec with timeoutMs.",
     argSchema: RESTRICTED_PACKAGE_SCRIPT_ARG_SCHEMA,
     pack: "devops",
     recommendedContexts: ["cowork", "code", "project_bound"],
@@ -1849,7 +1862,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description:
-      "Run the project's `build` package script (`pnpm run build` or `npm run build`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `build` script.",
+      "Run the project's `build` package script (`pnpm run build` or `npm run build`) in the workspace or `cwd`. Takes no command: it cannot run a file or arbitrary script, and fails when the project has no `build` script. Stops after 2 minutes; for a longer run use shell.exec with timeoutMs.",
     argSchema: RESTRICTED_PACKAGE_SCRIPT_ARG_SCHEMA,
     pack: "devops",
     recommendedContexts: ["cowork", "code", "project_bound"],
@@ -2516,7 +2529,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     category: "knowledge",
     riskLevel: "caution",
     requiresApproval: false,
-    description: "Create a real document artifact in a jailed workspace path.",
+    description: "Create a real document artifact in a jailed workspace path. It never replaces an existing file.",
     argSchema: {
       type: "object",
       properties: {
@@ -2590,7 +2603,7 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
     riskLevel: "caution",
     requiresApproval: false,
     description:
-      "Create a real slide deck in a jailed workspace path: a PowerPoint .pptx (default) or a deck-style PDF with one landscape page per slide.",
+      "Create a real slide deck in a jailed workspace path: a PowerPoint .pptx (default) or a deck-style PDF with one landscape page per slide. It never replaces an existing file.",
     argSchema: {
       type: "object",
       properties: {

@@ -1,27 +1,15 @@
-import { Maximize2, Minimize2 } from "lucide-react";
+import { Minimize2 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Dialog } from "../ui/Dialog";
 import { IconButton } from "../ui/IconButton";
-import { Sheet } from "../ui/Sheet";
-import { InspectorResizeHandle } from "./InspectorResizeHandle";
-
-export function InspectorExpandButton({ onExpand }: { onExpand: () => void }) {
-  return (
-    <IconButton
-      label="Expand inspector"
-      icon={<Maximize2 className="size-4" aria-hidden="true" />}
-      onClick={onExpand}
-    />
-  );
-}
-
-export { InspectorResizeHandle };
+import { DeferredSheet } from "../ui/DeferredSheet";
 
 export function InspectorModal({
   title,
   children,
   close,
   phone,
+  currentWork,
   restore,
   returnFocus,
 }: {
@@ -29,6 +17,7 @@ export function InspectorModal({
   children: ReactNode;
   close: () => void;
   phone: boolean;
+  currentWork?: boolean;
   restore?: () => void;
   returnFocus: (event: Event) => void;
 }) {
@@ -37,9 +26,17 @@ export function InspectorModal({
   };
   if (phone) {
     return (
-      <Sheet open onOpenChange={onOpenChange} title={title} closeLabel="Close inspector" onCloseAutoFocus={returnFocus}>
+      <DeferredSheet
+        open
+        onOpenChange={onOpenChange}
+        title={title}
+        backNavigation={currentWork}
+        closeLabel={currentWork ? "Back to chat" : "Close inspector"}
+        contentClassName={currentWork ? "cockpit-work-screen h-dvh max-h-dvh! rounded-t-none" : undefined}
+        onCloseAutoFocus={returnFocus}
+      >
         {children}
-      </Sheet>
+      </DeferredSheet>
     );
   }
   return (

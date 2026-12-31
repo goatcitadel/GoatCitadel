@@ -102,6 +102,7 @@ function Harness({ props, onToggle }: { props: ComposerProps; onToggle: () => vo
       <textarea aria-label="Draft" defaultValue="Keep this" />
       <input id="destination" />
       <Plus props={props} sources={{ ...sources, onToggle }} channelConversation={false} />
+      <Plus props={props} sources={sources} channelConversation={false} modesOnly />
     </>
   );
 }
@@ -114,6 +115,12 @@ async function open() {
   await act(async () => trigger.click());
   await vi.waitFor(() => expect(button("Attach files")).toBeTruthy());
 }
+async function openModes() {
+  const trigger = host.querySelector<HTMLButtonElement>('[aria-label="Message options"]')!;
+  trigger.focus();
+  await act(async () => trigger.click());
+  await vi.waitFor(() => expect(document.querySelector('[aria-label="Modes"]')).toBeTruthy());
+}
 it("attaches files exactly once", async () => {
   const props = composerProps();
   await render(props);
@@ -125,6 +132,7 @@ it.each(["sending", "historicalReadOnly"] as const)("retains disabled modes for 
   await render(composerProps({ [field]: true }));
   await open();
   expect(button("Attach files").disabled).toBe(true);
+  await openModes();
   const modes = document.querySelector('[aria-label="Modes"]')!;
   const controls = [...modes.querySelectorAll<HTMLButtonElement | HTMLSelectElement>("button,select")];
   expect(controls.length).toBeGreaterThan(0);
@@ -210,7 +218,7 @@ it("offers Model council and Project summary only when GoatCitadel reports them 
   const onToggleModelCouncil = vi.fn(),
     onToggleWorkspaceSnapshot = vi.fn();
   await render(composerProps({ onToggleModelCouncil, onToggleWorkspaceSnapshot }));
-  await open();
+  await openModes();
   const modes = () =>
     [...document.querySelectorAll('[aria-label="Modes"] button')].map((n) => n.getAttribute("aria-label"));
   expect(modes()).not.toContain("Model council");
@@ -231,30 +239,17 @@ it("offers Model council and Project summary only when GoatCitadel reports them 
   expect(onToggleWorkspaceSnapshot).toHaveBeenCalledOnce();
 });
 
-it("moves focus to the message box when a mode pill is removed", async () => {
-  const { ChatComposerModePills } = await import("./ChatComposerPlusMenu");
-  const composerRef = createRef<HTMLTextAreaElement>();
+it("keeps a stale council setting visible and allows switching it off in the options panel", async () => {
   const onToggleModelCouncil = vi.fn();
-  const props = composerProps({ composerRef, modelCouncilEnabled: true, onToggleModelCouncil });
-  // The pills read only the sources panel id, its open state and its toggle.
-  const sources = {
-    open: false,
-    panelId: "sources",
-    onToggle: vi.fn(),
-  } as unknown as import("./ChatComposerTools").ComposerSources;
-  await act(async () =>
-    root.render(
-      <>
-        <textarea aria-label="Message" ref={composerRef} />
-        <ChatComposerModePills props={props} sources={sources} />
-      </>,
-    ),
-  );
-  const remove = host.querySelector<HTMLButtonElement>('[aria-label="Turn off Model council"]')!;
-  remove.focus();
-  await act(async () => remove.click());
+  await render(composerProps({ modelCouncilEnabled: true, onToggleModelCouncil }));
+  expect(button("Message options").getAttribute("aria-description")).toContain("Model council");
+  await openModes();
+  const toggle = button("Model council");
+  expect(toggle.getAttribute("aria-checked")).toBe("true");
+  toggle.focus();
+  await act(async () => toggle.click());
   expect(onToggleModelCouncil).toHaveBeenCalledOnce();
-  expect(document.activeElement).toBe(composerRef.current);
+  expect(document.activeElement).toBe(toggle);
 });
 it("opens the goal form for this conversation, and offers none before a conversation exists", async () => {
   const { useChatGoalUi } = await import("./chat-goal-ui");

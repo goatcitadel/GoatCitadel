@@ -31,7 +31,10 @@ vi.mock("@goatcitadel/mission-control-shared/api/tasks", () => ({ fetchTasks: vi
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
   useUiPreferences: () => ({ activeWorkspaceId: "workspace-a" }),
 }));
-vi.mock("../../app/use-cockpit-route", () => ({ useCockpitRoute: () => ({ rest: [], navigate: vi.fn() }) }));
+const route = vi.hoisted(() => ({ search: "" }));
+vi.mock("../../app/use-cockpit-route", () => ({
+  useCockpitRoute: () => ({ rest: [], search: route.search, navigate: vi.fn() }),
+}));
 
 let container: HTMLDivElement;
 let root: Root;
@@ -60,6 +63,7 @@ beforeEach(() => {
   document.body.appendChild(container);
   root = createRoot(container);
   viewport(false);
+  route.search = "";
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.mocked(fetchDurableRunHistory).mockResolvedValue({ items: [] } as never);
   vi.mocked(fetchTasks).mockResolvedValue({
@@ -136,6 +140,52 @@ describe("Work board selection", () => {
 });
 
 describe("Work board on narrow widths", () => {
+  it("opens the linked column and keeps explicit choices across refreshes", async () => {
+    viewport(true);
+    route.search = "?column=done";
+    vi.mocked(fetchTasks).mockResolvedValue({
+      items: [{ ...task("done", "Plan a team offsite"), status: "done" }],
+    } as never);
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <WorkBoard />
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(container.querySelector('section[aria-label="Done"]')?.textContent).toContain("Plan a team offsite"),
+    );
+    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Board column"] button')!.click());
+    await act(async () => client.invalidateQueries());
+    expect(container.querySelector('section[aria-label="Active"]')).not.toBeNull();
+  });
+
+  it("reveals matching work on search, respects manual picks and restores the unfiltered column", async () => {
+    viewport(true);
+    route.search = "?column=invalid";
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <WorkBoard />
+        </QueryClientProvider>,
+      ),
+    );
+    await vi.waitFor(() => expect(container.querySelector('section[aria-label="Needs attention"]')).not.toBeNull());
+    const field = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+    field.focus();
+    await setValue("Search loaded work", "Outline");
+    expect(container.querySelector('section[aria-label="Active"]')?.textContent).toContain("Outline release");
+    expect(document.activeElement).toBe(field);
+    const picker = container.querySelector('[aria-label="Board column"]')!;
+    await act(async () => picker.querySelectorAll("button")[1]!.click());
+    expect(container.querySelector('section[aria-label="Needs attention"]')).not.toBeNull();
+    await setValue("Search loaded work", "Draft");
+    expect(container.textContent).toContain("Draft notes");
+    await setValue("Search loaded work", "");
+    expect(container.querySelector('section[aria-label="Needs attention"]')).not.toBeNull();
+  });
+
   it("shows one column at a time with a named, counted column picker", async () => {
     viewport(true);
     await act(async () =>
@@ -319,9 +369,27 @@ describe("Task refetch", () => {
       await refreshing;
     });
     await vi.waitFor(() => expect(document.activeElement).toBe(button("New task")));
-    expect(button("Load more tasks").disabled).toBe(false);
+    await vi.waitFor(() => expect(button("Load more tasks").disabled).toBe(false));
     expect(container.textContent).toContain("Updated release");
   });
+});
+
+it("keeps New task usable while the board refreshes in the background", async () => {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <WorkBoard />
+      </QueryClientProvider>,
+    ),
+  );
+  const newTask = () => [...container.querySelectorAll("button")].find((item) => item.textContent === "New task")!;
+  await vi.waitFor(() => expect(newTask().disabled).toBe(false));
+  let settle!: (result: never) => void;
+  vi.mocked(fetchTasks).mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+  await act(async () => void client.invalidateQueries({ queryKey: ["tasks"] }));
+  await vi.waitFor(() => expect(client.isFetching({ queryKey: ["tasks"] })).toBeGreaterThan(0));
+  expect(newTask().disabled).toBe(false);
+  await act(async () => settle({ items: [] } as never));
 });
 
 describe("WK-12 New task focus", () => {

@@ -125,6 +125,7 @@ describe("ui preferences", () => {
         soundMode: "off",
         desktopEnabled: false,
         onlyWhenUnfocused: false,
+        replyFinishedEnabled: false,
       },
     });
     act(() => {
@@ -143,6 +144,7 @@ describe("ui preferences", () => {
       latest.setNotificationSoundMode("subtle");
       latest.setNotificationDesktopEnabled(true);
       latest.setNotificationOnlyWhenUnfocused(true);
+      latest.setNotificationReplyFinishedEnabled(true);
     });
   });
 
@@ -162,6 +164,7 @@ describe("ui preferences", () => {
     storage.setItem("goatcitadel.notifications.sound_mode.v1", "normal");
     storage.setItem("goatcitadel.notifications.desktop.v1", "true");
     storage.setItem("goatcitadel.notifications.only_unfocused.v1", "true");
+    storage.setItem("goatcitadel.notifications.reply_finished.v1", "true");
 
     const hook = renderPreferences();
 
@@ -181,6 +184,7 @@ describe("ui preferences", () => {
         soundMode: "normal",
         desktopEnabled: true,
         onlyWhenUnfocused: true,
+        replyFinishedEnabled: true,
       },
     });
 
@@ -213,6 +217,7 @@ describe("ui preferences", () => {
       hook.result.setNotificationSoundMode("subtle");
       hook.result.setNotificationDesktopEnabled(true);
       hook.result.setNotificationOnlyWhenUnfocused(true);
+      hook.result.setNotificationReplyFinishedEnabled(true);
     });
 
     expect(hook.result).toMatchObject({
@@ -230,6 +235,7 @@ describe("ui preferences", () => {
         soundMode: "subtle",
         desktopEnabled: true,
         onlyWhenUnfocused: true,
+        replyFinishedEnabled: true,
       },
     });
     expect(storage.getItem("goatcitadel.ui.density.v1")).toBe("compact");
@@ -244,6 +250,7 @@ describe("ui preferences", () => {
     expect(storage.getItem("goatcitadel.notifications.sound_mode.v1")).toBe("subtle");
     expect(storage.getItem("goatcitadel.notifications.desktop.v1")).toBe("true");
     expect(storage.getItem("goatcitadel.notifications.only_unfocused.v1")).toBe("true");
+    expect(storage.getItem("goatcitadel.notifications.reply_finished.v1")).toBe("true");
 
     act(() => {
       hook.result.setActiveCitadelId(" ");
@@ -381,6 +388,7 @@ describe("ui preferences", () => {
         soundMode: "off",
         desktopEnabled: false,
         onlyWhenUnfocused: false,
+        replyFinishedEnabled: false,
       },
     });
     act(() => {

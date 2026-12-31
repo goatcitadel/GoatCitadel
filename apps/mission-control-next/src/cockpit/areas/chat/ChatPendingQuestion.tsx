@@ -5,30 +5,37 @@ import {
   type ChatUserInputPromptRecord,
   type ChatUserInputPromptResponse,
 } from "@goatcitadel/contracts";
+import { useHeldDraft } from "../../lib/use-held-draft";
 import { Button } from "../../ui/Button";
 
 export function ChatPendingQuestion({
+  draftKey,
   prompt,
   pending,
   onSubmit,
   onSkip,
 }: {
+  /** Names this question in this conversation, so a typed answer returns there and nowhere else. */
+  draftKey: string;
   prompt: ChatUserInputPromptRecord;
   pending: boolean;
   onSubmit: (response: ChatUserInputPromptResponse) => void;
   /** Only an optional background question can be skipped; the prompt stays with the Gateway. */
   onSkip?: () => void;
 }) {
-  const [value, setValue] = useState("");
   const secure = Boolean(prompt.secureConfiguration);
+  // An answer survives leaving the chat and coming back. A secret is never held.
+  const [secret, setSecret] = useState("");
+  const [answer, setAnswer] = useHeldDraft(`question:${draftKey}`);
+  const value = secure ? secret : answer;
+  const setValue = secure ? setSecret : setAnswer;
   const background = isBackgroundChatUserInputPrompt(prompt);
   const canSubmit = !pending && (secure ? value.length > 0 : value.trim().length > 0);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!canSubmit) return;
     if (secure) {
-      const secret = value;
-      setValue("");
+      setSecret("");
       onSubmit({ kind: "secure_configuration", secret });
     } else if (prompt.kind === "single_select") onSubmit({ kind: "single_select", optionId: value });
     else onSubmit({ kind: "text", text: value.trim() });

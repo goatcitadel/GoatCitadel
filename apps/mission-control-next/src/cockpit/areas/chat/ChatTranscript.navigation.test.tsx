@@ -90,6 +90,7 @@ const button = (label: string) => [...container.querySelectorAll("button")].find
 function place(element: Element, top: number, bottom: number) {
   element.getBoundingClientRect = () => ({ top, bottom, left: 0, right: 0, width: 0, height: bottom - top }) as DOMRect;
 }
+const railShown = () => vi.waitFor(() => expect(container.querySelector("[data-chat-turn-rail]")).not.toBeNull());
 const frame = () => act(async () => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
 
 beforeEach(() => {
@@ -182,6 +183,7 @@ describe("turn rail", () => {
     await render(
       <ChatTranscript props={props([turn("t1"), turn("t2"), turn("t3", "Draft a reply to the landlord")])} />,
     );
+    await railShown();
     const rail = container.querySelector('nav[aria-label="Messages in this conversation"]')!;
     const ticks = [...rail.querySelectorAll("button")];
     expect(ticks.map((tick) => tick.getAttribute("aria-label"))).toEqual([
@@ -194,6 +196,7 @@ describe("turn rail", () => {
 
   it("moves between ticks with the arrow keys and jumps to a message on click", async () => {
     await render(<ChatTranscript props={props([turn("t1"), turn("t2"), turn("t3")])} />);
+    await railShown();
     const scroller = container.querySelector<HTMLElement>("[data-transcript-scroller]")!;
     place(scroller, 100, 700);
     const articles = [...container.querySelectorAll("article[data-turn-id]")];

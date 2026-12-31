@@ -33,7 +33,7 @@ const NO_AGENT_RUN_WARNING =
 
 interface WorkScheduleInspectorProps {
   selected: CronJobRecordResponse;
-  detail: { isFetching: boolean };
+  detail: { isFetching: boolean; isFetchedAfterMount: boolean; isPlaceholderData: boolean };
   actionLocked: boolean;
   busy: boolean;
   selectedAttempt: ReturnType<ReturnType<typeof useScheduleOperations>["attempt"]>;
@@ -81,7 +81,7 @@ export function WorkScheduleInspector({
   );
   return (
     <div className="grid gap-3 border-t border-line-subtle pt-4 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-      {detail.isFetching ? (
+      {detail.isFetching && (!detail.isFetchedAfterMount || detail.isPlaceholderData) ? (
         <p role="status" className="text-sm text-fg-secondary">
           Checking current schedule access. Controls wait for the authorized read.
         </p>
@@ -105,7 +105,7 @@ export function WorkScheduleInspector({
           void refresh();
         }}
       />
-      {/* WK-14: a routine refetch also locks the controls; only a real operation lock with a message is an alert. */}
+      {/* WK-14: an unconfirmed record also locks the controls; only a real operation lock with a message is an alert. */}
       {operations.locked(selected.jobId) && selectedAttempt?.message ? (
         <p role="alert" className="text-sm text-status-failed">
           {selectedAttempt.message}

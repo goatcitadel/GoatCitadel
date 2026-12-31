@@ -1,3 +1,4 @@
+import { CommandPaletteScope } from "./CommandPaletteScope";
 import {
   hasUnsettledChatContextMutation,
   CHAT_CONTEXT_RELOAD_NOTE,
@@ -184,7 +185,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
             selectObject={selectObject}
           />
         ) : (
-          <div ref={viewCode.pendingHost} className="flex min-w-0 flex-col">
+          <div ref={viewCode.pendingHost} className="flex min-h-0 min-w-0 flex-col wrap-anywhere">
             <input
               ref={viewCode.inputRef}
               aria-label="Search or run a command"
@@ -197,12 +198,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
               placeholder="Search or run a command"
               className="h-10 min-w-0 border-b border-line-subtle bg-transparent px-3 text-base text-fg outline-none"
             />
-            <p className="px-3 py-2 text-xs text-fg-muted">
-              {activeWorkspaceId
-                ? "Workspace: " + (workspaceName ?? "current workspace") + "."
-                : "No workspace selected."}
-              {query.trim().length < 2 ? " Type at least two characters to search." : ""}
-            </p>
+            <CommandPaletteScope workspaceId={activeWorkspaceId} name={workspaceName} query={query} />
             {creationNotice}
             <p className="px-3 py-2 text-sm text-fg-secondary">
               {modelSummary} Opens Settings to change it. Conversation overrides stay in Chat.

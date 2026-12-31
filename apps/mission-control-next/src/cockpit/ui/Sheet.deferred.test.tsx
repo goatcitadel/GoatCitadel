@@ -225,7 +225,9 @@ it("captures the original trigger and one Back owner before held code, then moun
   await vi.waitFor(() => expect(loader.load).toHaveBeenCalledOnce());
   expect(loader.loadRuntime).toHaveBeenCalledOnce();
   expect(history.register).toHaveBeenCalledOnce();
-  expect(document.body.textContent).toContain("Loading sheet controls");
+  const pending = document.querySelector("dialog")!;
+  expect(pending.classList.contains("bottom-0")).toBe(true);
+  expect(pending.textContent?.match(/Loading sheet controls/g)).toHaveLength(1);
   expect(child).not.toHaveBeenCalled();
   await ready(held);
   expect(child).toHaveBeenCalledOnce();

@@ -1,18 +1,8 @@
 import { RESPONSIVE_QUERIES } from "@goatcitadel/mission-control-shared/hooks/responsive-breakpoints";
 import { useRef, useState } from "react";
 import { CitadelMark } from "../ui/CitadelMark";
-import {
-  Activity,
-  Blocks,
-  Inbox,
-  LayoutGrid,
-  Library,
-  MessageSquare,
-  MoreHorizontal,
-  Search,
-  Settings,
-  TriangleAlert,
-} from "lucide-react";
+import { MoreHorizontal, Search, TriangleAlert } from "lucide-react";
+import { PRIMARY_DESTINATIONS, MORE_DESTINATIONS, currentDestination } from "./area-navigation";
 import type { EventStreamConnectionState } from "@goatcitadel/mission-control-shared/api/shell-client";
 import { useMediaQuery } from "@goatcitadel/mission-control-shared/hooks/useMediaQuery";
 import { useUiPreferences } from "@goatcitadel/mission-control-shared/state/ui-preferences";
@@ -37,12 +27,8 @@ import { isModifiedClick } from "../lib/modified-click";
 import { cockpitHref } from "./cockpit-history";
 import { cockpitScopeLine } from "./scope-line";
 
-const TABS = [
-  { area: "chat", label: "Chat", path: "/chat", Icon: MessageSquare },
-  { area: "inbox", label: "Inbox", path: "/inbox", Icon: Inbox },
-  { area: "work", label: "Work", path: "/work", Icon: LayoutGrid },
-  { area: "library", label: "Library", path: "/library/files", Icon: Library },
-] as const;
+const tabClass =
+  "flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-xs text-fg-muted transition-colors aria-[current=page]:bg-accent/10 aria-[current=page]:font-semibold aria-[current=page]:text-accent";
 
 export function MobileTabBar({
   onOpenPalette,
@@ -55,7 +41,8 @@ export function MobileTabBar({
   const phone = !useMediaQuery(RESPONSIVE_QUERIES.abovePhone);
   const { isTransitionPending } = useCockpitNavigation();
   const shellSwitch = useCockpitShellSwitch();
-  const { area: current, navigate } = useCockpitRoute();
+  const { area: routeArea, pathname, navigate } = useCockpitRoute();
+  const current = currentDestination(routeArea, pathname);
   const preload = useCockpitPreload();
   const { activeWorkspaceId, activeCitadelId, themePreference, setTheme } = useUiPreferences();
   const workspaceId = activeWorkspaceId ?? "default";
@@ -81,7 +68,7 @@ export function MobileTabBar({
       {/* SH-22: the bottom chrome is the tab bar only; scope and status live at the top of the More sheet. */}
       <div className="cockpit-safe-bottom shrink-0 border-t border-line-subtle bg-raised sm:hidden">
         <nav aria-label="Areas on small screens" data-cockpit-tabbar="" className="flex">
-          {TABS.map(({ area, label, path, Icon }) => (
+          {PRIMARY_DESTINATIONS.map(({ area, label, path, Icon, preloadArea }) => (
             <a
               key={area}
               // The canonical cockpit URL, so a new tab opens Cockpit even when the saved shell is Classic.
@@ -98,10 +85,10 @@ export function MobileTabBar({
                 event.preventDefault();
                 navigate(path);
               }}
-              onPointerEnter={() => preload(area)}
-              onFocus={() => preload(area)}
-              onPointerDown={() => preload(area)}
-              className="flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-xs text-fg-muted aria-[current=page]:text-fg"
+              onPointerEnter={() => preload(preloadArea)}
+              onFocus={() => preload(preloadArea)}
+              onPointerDown={() => preload(preloadArea)}
+              className={tabClass}
             >
               <span className="relative">
                 <Icon aria-hidden="true" className="size-5" />
@@ -122,14 +109,12 @@ export function MobileTabBar({
             type="button"
             aria-label="More areas and settings"
             aria-expanded={moreOpen}
-            aria-current={
-              current === "capabilities" || current === "system" || current === "settings" ? "page" : undefined
-            }
+            aria-current={MORE_DESTINATIONS.some(({ area }) => current === area) ? "page" : undefined}
             aria-describedby={attention ? "cockpit-more-attention" : undefined}
             onClick={() => {
               if (!isTransitionPending()) setMoreOpen(true);
             }}
-            className="flex min-h-12 flex-1 flex-col items-center justify-center gap-0.5 py-1 text-xs text-fg-muted"
+            className={tabClass}
           >
             <span className="relative">
               <MoreHorizontal aria-hidden="true" className="size-5" />
@@ -141,7 +126,6 @@ export function MobileTabBar({
                 />
               ) : null}
             </span>
-            {/* Stays "More" so the visible text is part of the accessible name; aria-current marks Capabilities, System and Settings. */}
             More
           </button>
         </nav>
@@ -179,39 +163,21 @@ export function MobileTabBar({
           >
             Change Citadel and workspace
           </button>
-          <button
-            type="button"
-            onPointerEnter={() => preload("capabilities")}
-            onFocus={() => preload("capabilities")}
-            onPointerDown={() => preload("capabilities")}
-            onClick={() => openArea("/capabilities")}
-            className="flex min-h-11 items-center gap-3 rounded-md px-3 text-left text-fg hover:bg-sunken"
-          >
-            <Blocks aria-hidden="true" className="size-4" />
-            Capabilities
-          </button>
-          <button
-            type="button"
-            onPointerEnter={() => preload("system")}
-            onFocus={() => preload("system")}
-            onPointerDown={() => preload("system")}
-            onClick={() => openArea("/system")}
-            className="flex min-h-11 items-center gap-3 rounded-md px-3 text-left text-fg hover:bg-sunken"
-          >
-            <Activity aria-hidden="true" className="size-4" />
-            System
-          </button>
-          <button
-            type="button"
-            onPointerEnter={() => preload("settings")}
-            onFocus={() => preload("settings")}
-            onPointerDown={() => preload("settings")}
-            onClick={() => openArea("/settings/general")}
-            className="flex min-h-11 items-center gap-3 rounded-md px-3 text-left text-fg hover:bg-sunken"
-          >
-            <Settings aria-hidden="true" className="size-4" />
-            Settings
-          </button>
+          {MORE_DESTINATIONS.map(({ area, label, path, Icon, preloadArea }) => (
+            <button
+              key={area}
+              type="button"
+              aria-current={current === area ? "page" : undefined}
+              onPointerEnter={() => preload(preloadArea)}
+              onFocus={() => preload(preloadArea)}
+              onPointerDown={() => preload(preloadArea)}
+              onClick={() => openArea(path)}
+              className="flex min-h-11 items-center gap-3 rounded-md px-3 text-left text-fg hover:bg-sunken aria-[current=page]:bg-sunken aria-[current=page]:font-medium"
+            >
+              <Icon aria-hidden="true" className="size-4" />
+              {label}
+            </button>
+          ))}
           <button
             type="button"
             onClick={() => {

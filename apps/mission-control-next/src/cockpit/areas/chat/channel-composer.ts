@@ -42,7 +42,7 @@ export type ChannelCheckBlock =
   | { kind: "channel-checking"; message: string }
   | { kind: "channel-unavailable"; message: string };
 
-const DEFAULT_PLACEHOLDER = "Message GoatCitadel…";
+const DEFAULT_PLACEHOLDER = "Message GoatCitadel";
 const CHECKING_MESSAGE = "Checking this channel…";
 const UNAVAILABLE_MESSAGE = "Couldn't check this channel. Try again from Messaging.";
 const FILES_MESSAGE = "Files aren't sent in channel conversations. Remove them to send.";

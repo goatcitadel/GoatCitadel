@@ -176,8 +176,8 @@ export async function runCockpitChatFirstSessionProof({context,browser,stack,cit
    report.entry="empty Chat -> explicit UI New conversation -> independently confirmed selected owner";
    report.stage="held independent creator confirmation";
    if(leaveWhileCreating){
-    // An in-app link shares the pending creation's single-transition guard. Browser Back can still leave the owner.
-    await areas.getByRole("link",{name:"Library",exact:true}).click();
+    // Attempt a direct area change. Opening More for Library on phones would add a sheet history entry.
+    await areas.getByRole("link",{name:variant==="mobile"?"Work":"Library",exact:true}).click();
     assert.equal(new URL(page.url()).pathname,"/chat");
     report.stage="browser Back while creation confirmation is held";
     await page.goBack();

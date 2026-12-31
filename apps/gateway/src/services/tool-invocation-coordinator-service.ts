@@ -82,6 +82,7 @@ import {
   buildToolRuntimeOwnerBinding,
   type ToolCallBeforeHookInterpositionBinding,
 } from "./tool-runtime-interposition.js";
+import { isToolExecutionError, stripToolErrorPrefix } from "./user-facing-failure-text.js";
 
 type ToolCallHookPatch = Record<string, unknown> & {
   toolName?: string;
@@ -817,7 +818,7 @@ export class ToolInvocationCoordinatorService implements ToolInvocationCoordinat
     }
     const results: Array<{
       toolName: string;
-      outcome: ToolInvokeResult["outcome"] | "skipped";
+      outcome: ToolInvokeResult["outcome"] | "skipped" | "failed";
       policyReason: string;
       auditEventId: string;
       result?: Record<string, unknown>;
@@ -864,14 +865,18 @@ export class ToolInvocationCoordinatorService implements ToolInvocationCoordinat
           executionFence: assertTurnCurrent,
         },
       );
+      // Every step only reads. One that ran into an error, such as a missing file, is an answer for the model
+      // and says nothing about the other steps. A step the policy stops still ends the plan.
+      const failed = result.outcome === "blocked" && isToolExecutionError(result.policyReason);
       results.push({
         toolName: step.toolName,
-        outcome: result.outcome,
-        policyReason: result.policyReason,
+        outcome: failed ? "failed" : result.outcome,
+        policyReason: failed ? stripToolErrorPrefix(result.policyReason) : result.policyReason,
         auditEventId: result.auditEventId,
         result: result.result,
         requestedUrl,
       });
+      if (failed) continue;
       if (result.outcome !== "executed") break;
       if (!listingUrl) {
         listingUrl = selectAmazonSearchListing(result.result, relevanceQuery);
@@ -881,11 +886,18 @@ export class ToolInvocationCoordinatorService implements ToolInvocationCoordinat
     const complete =
       results.length === steps.length &&
       results.every((step) => step.outcome === "executed" || step.outcome === "skipped");
-    const anyExecuted = results.some((step) => step.outcome === "executed");
+    const anyRan = results.some((step) => step.outcome === "executed" || step.outcome === "failed");
+    const stopped = results.some(
+      (step) => step.outcome !== "executed" && !["skipped", "failed"].includes(step.outcome),
+    );
     // Preserve completed step evidence if current policy stops a later step.
     return {
-      outcome: anyExecuted ? "executed" : "blocked",
-      policyReason: complete ? "Reviewed Chat tool plan completed." : "The Chat tool plan stopped at a blocked action.",
+      outcome: anyRan ? "executed" : "blocked",
+      policyReason: complete
+        ? "Reviewed Chat tool plan completed."
+        : stopped
+          ? "The Chat tool plan stopped at a blocked action."
+          : "The Chat tool plan ran, but some actions failed.",
       auditEventId: results[0]!.auditEventId,
       result: { steps: results, complete },
     };

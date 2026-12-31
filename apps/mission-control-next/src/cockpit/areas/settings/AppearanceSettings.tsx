@@ -37,6 +37,7 @@ export function AppearanceSettings() {
   const prefs = useUiPreferences();
   const desktop = useDesktopNotifications();
   const testReasonId = useId();
+  const replyFinishedHelpId = useId();
   const canSendTest = desktop.desktopPermission === "granted";
   const savedConfirmation = useSavedConfirmation();
   const confirm = savedConfirmation.confirm;
@@ -176,6 +177,29 @@ export function AppearanceSettings() {
             />{" "}
             Use system notifications when allowed
           </label>
+          <div>
+            <label className="flex items-center gap-2 text-sm text-fg-secondary">
+              <input
+                type="checkbox"
+                checked={prefs.notifications.replyFinishedEnabled}
+                disabled={!prefs.notifications.desktopEnabled}
+                aria-describedby={replyFinishedHelpId}
+                onChange={(event) => {
+                  confirm(
+                    "Finished-reply notifications",
+                    prefs.setNotificationReplyFinishedEnabled(event.target.checked),
+                    "Couldn't save finished-reply notifications in this browser.",
+                  );
+                }}
+              />{" "}
+              Notify me when a reply finishes
+            </label>
+            <p id={replyFinishedHelpId} className="ml-6 text-xs text-fg-muted">
+              {prefs.notifications.desktopEnabled
+                ? "Only when Mission Control isn't in front. Off until you turn it on."
+                : "Turn on system notifications above to use this."}
+            </p>
+          </div>
           <label className="flex items-center gap-2 text-sm text-fg-secondary">
             <input
               type="checkbox"

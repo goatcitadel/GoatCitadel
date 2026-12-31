@@ -9,8 +9,9 @@ import {
 export const CHANGED_APPROVAL_RECORD =
   "This approval changed or is no longer in the current pending queue. Refresh it before deciding.";
 
-/** Advisory explanations can arrive during a decision on an exact, structured preview. */
-export function approvalReviewRecord(approval: ApprovalRequest) {
+/** The Gateway stamps each read. Only the top-level observation time is read metadata. */
+export function approvalReviewRecord({ observedAt: _observedAt, ...approval }: ApprovalRequest) {
+  // Advisory explanations can arrive during a decision on an exact, structured preview.
   if (
     !(approval.kind.startsWith("mcp.") && approval.preview?.reviewKind === "mcp.operation") &&
     !(approval.preview?.reviewKind === "knowledge.operation" && approval.preview.toolName === approval.kind) &&

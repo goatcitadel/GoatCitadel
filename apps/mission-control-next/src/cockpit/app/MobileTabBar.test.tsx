@@ -107,15 +107,39 @@ describe("MobileTabBar", () => {
     );
     act(() => tab("Work").dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" })));
     expect(preload).toHaveBeenLastCalledWith("work");
-    act(() => tab("Library").focus());
-    expect(preload).toHaveBeenLastCalledWith("library");
+    act(() => tab("Projects").focus());
+    expect(preload).toHaveBeenLastCalledWith("chat");
     expect(window.location.pathname).toBe("/chat");
     // SH-28: a new tab opened from an area link stays in Cockpit, even when the saved shell is Classic.
-    expect(new URL(tab("Library").href).searchParams.get("shell")).toBe("cockpit");
-    expect(new URL(tab("Library").href).pathname).toBe("/library/files");
+    expect(new URL(tab("Projects").href).searchParams.get("shell")).toBe("cockpit");
+    expect(new URL(tab("Projects").href).pathname).toBe("/chat/projects");
     await act(async () => tab("Work").click());
     expect(window.location.pathname).toBe("/work");
   });
+  it.each(["/chat/projects", "/chat/projects/team%20offsite?view=files#recent"])(
+    "marks only Projects on %s and keeps navigation back to Chat",
+    async (path) => {
+      window.history.replaceState(null, "", path);
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={new QueryClient()}>
+            <UiPreferencesProvider>
+              <CockpitNavigationProvider>
+                <MobileTabBar onOpenPalette={vi.fn()} />
+              </CockpitNavigationProvider>
+            </UiPreferencesProvider>
+          </QueryClientProvider>,
+        ),
+      );
+      expect([...container.querySelectorAll('nav [aria-current="page"]')]).toEqual([tab("Projects")]);
+      await act(async () => tab("Chat").click());
+      expect(window.location.pathname).toBe("/chat");
+      expect([...container.querySelectorAll('nav [aria-current="page"]')]).toEqual([tab("Chat")]);
+      await act(async () => tab("Projects").click());
+      expect(window.location.pathname).toBe("/chat/projects");
+    },
+  );
+
   it("accessible name starts with the visible text", async () => {
     await act(async () =>
       root.render(
@@ -150,14 +174,15 @@ describe("MobileTabBar", () => {
     expect(container.querySelector('a[aria-label="Inbox, 2 decisions"]')).not.toBeNull();
     await act(async () => button("More").click());
     expect(document.querySelector('[role="dialog"][aria-label="More"]')).not.toBeNull();
-    // Capabilities is not a fifth tab: it lives in the More sheet, ahead of System.
+    expect(() => tab("Library")).toThrow("Missing area link");
     expect(() => tab("Capabilities")).toThrow("Missing area link");
     const sheetLabels = [...document.querySelectorAll('[role="dialog"][aria-label="More"] button')].map((element) =>
       element.textContent?.trim(),
     );
-    expect(sheetLabels.indexOf("Capabilities")).toBeGreaterThan(-1);
+    expect(sheetLabels.indexOf("Library")).toBeGreaterThan(-1);
+    expect(sheetLabels.indexOf("Library")).toBeLessThan(sheetLabels.indexOf("Capabilities"));
     expect(sheetLabels.indexOf("Capabilities")).toBeLessThan(sheetLabels.indexOf("System"));
-    // Scripts is inside Library, which has its own tab.
+    // Scripts stays inside Library.
     expect(sheetLabels).not.toContain("Scripts");
     // GL-15: the quick toggle offers the two theme choices that are not already saved.
     expect(button("Use light theme")).not.toBeNull();
@@ -174,7 +199,11 @@ describe("MobileTabBar", () => {
     expect(window.location.pathname).toBe("/system");
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
-  it("opens Capabilities from the More sheet and warms it first", async () => {
+  it.each([
+    ["Capabilities", "capabilities", "/capabilities"],
+    ["Library", "library", "/library/files"],
+    ["Settings", "settings", "/settings/general"],
+  ])("opens %s from More and warms the destination first", async (label, area, path) => {
     await act(async () =>
       root.render(
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -187,29 +216,32 @@ describe("MobileTabBar", () => {
       ),
     );
     await act(async () => button("More").click());
-    act(() => button("Capabilities").focus());
-    expect(preload).toHaveBeenLastCalledWith("capabilities");
+    act(() => button(label).focus());
+    expect(preload).toHaveBeenLastCalledWith(area);
     expect(window.location.pathname).toBe("/chat");
-    await act(async () => button("Capabilities").click());
-    expect(window.location.pathname).toBe("/capabilities");
+    await act(async () => button(label).click());
+    expect(window.location.pathname).toBe(path);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
-  it("marks More as current on Capabilities, which has no tab of its own", async () => {
-    window.history.replaceState(null, "", "/capabilities");
-    await act(async () =>
-      root.render(
-        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-          <UiPreferencesProvider>
-            <CockpitNavigationProvider>
-              <MobileTabBar onOpenPalette={vi.fn()} />
-            </CockpitNavigationProvider>
-          </UiPreferencesProvider>
-        </QueryClientProvider>,
-      ),
-    );
-    expect(button("More").getAttribute("aria-current")).toBe("page");
-    expect(document.querySelector('nav a[aria-current="page"]')).toBeNull();
-  });
+  it.each(["/capabilities", "/library/files", "/library/artifacts", "/system", "/settings/general"])(
+    "marks More as current on %s",
+    async (path) => {
+      window.history.replaceState(null, "", path);
+      await act(async () =>
+        root.render(
+          <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+            <UiPreferencesProvider>
+              <CockpitNavigationProvider>
+                <MobileTabBar onOpenPalette={vi.fn()} />
+              </CockpitNavigationProvider>
+            </UiPreferencesProvider>
+          </QueryClientProvider>,
+        ),
+      );
+      expect(button("More").getAttribute("aria-current")).toBe("page");
+      expect(document.querySelector('nav a[aria-current="page"]')).toBeNull();
+    },
+  );
   it("keeps the bottom chrome to the tab bar and moves scope and status into More (SH-01, SH-22)", async () => {
     status.tone = "failed";
     vi.stubGlobal("matchMedia", (media: string) => ({

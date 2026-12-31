@@ -65,6 +65,17 @@ describe("LLM model metadata loader", () => {
     expect(result.errors[0]).toContain("does not match manifest shape");
   });
 
+  it.each([0, 100, 75.5, "85", null])("ignores only an invalid localCompactionPercent of %j", (value) => {
+    const path = join(tmp, "bad-compaction.json");
+    const limits = { contextWindow: 65_536, outputTokenLimit: 16_384, tokenMultiplier: 1.2 };
+    const hosted = { contextWindow: 128_000, outputTokenLimit: 32_000 };
+    const entries = { "local/*": { ...limits, localCompactionPercent: value }, "hosted/chat": hosted };
+    writeFileSync(path, JSON.stringify({ version: 1, entries }));
+    const result = loadLlmModelMetadataManifest(path);
+    expect(result.errors).toEqual([expect.stringContaining("localCompactionPercent for local/*")]);
+    expect(result.manifest.entries).toEqual({ "local/*": limits, "hosted/chat": hosted });
+  });
+
   it("accepts optional lifecycle status and retiresOn fields", () => {
     const path = join(tmp, "lifecycle.json");
     writeFileSync(

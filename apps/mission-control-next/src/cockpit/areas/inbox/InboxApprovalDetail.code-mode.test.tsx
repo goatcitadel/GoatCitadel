@@ -118,6 +118,40 @@ const render = (selected: OperatorInboxItem = item, focusAction?: "approve") =>
   );
 const switchLink = () => [...container.querySelectorAll("a")].find((a) => a.textContent?.startsWith("Turn it on"));
 
+it("shows one exact document query and its target above the shared decisions", async () => {
+  const toolName = "docs.search";
+  const query = "team offsite  retrospective";
+  const target = "Documents in the tutorial workspace";
+  api.fetchApproval.mockResolvedValue(
+    record({
+      kind: toolName,
+      riskLevel: "safe",
+      payload: { query },
+      preview: { reviewKind: "knowledge.operation", toolName, query, target },
+      explanationStatus: "completed",
+      explanation: {
+        summary: "Find previous meeting notes.",
+        riskExplanation: "The assistant will read matching passages.",
+        generatedAt: "2026-12-21T00:00:00Z",
+      },
+      linkage: { workspaceId: "default", sessionId: "s", toolName },
+    }),
+  );
+  await render({ ...item, source: { ...item.source, toolName } });
+  await until(() => expect(button("Approve once")).toBeDefined());
+  const preview = container.querySelector('[aria-label="Action preview"]')!;
+  expect(container.querySelector("h3")?.textContent).toBe("Search workspace documents?");
+  expect(container.textContent?.split(query)).toHaveLength(2);
+  expect(container.textContent?.split(target)).toHaveLength(2);
+  expect(preview.textContent).toContain("Read only");
+  expect(preview.textContent).not.toContain("Model explanation");
+  expect(container.textContent?.split("Find previous meeting notes.")).toHaveLength(2);
+  expect(container.querySelector("details")?.textContent).toContain("The assistant will read matching passages.");
+  expect(preview.compareDocumentPosition(button("Approve once")!)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(button("Deny")).toBeDefined();
+  expect(api.resolveApproval).not.toHaveBeenCalled();
+});
+
 describe("a Chat code request in the Inbox detail panel", { timeout: 30_000 }, () => {
   it("approves in one click while Code Mode is on", async () => {
     await render();

@@ -39,7 +39,6 @@ describe("chat-agent-budget", () => {
       maxToolLoops: 8,
       maxToolRunsPerTurn: 20,
       turnBudgetMs: 480000,
-      maxTokens: 4096,
       loopLimitBehavior: "checkpoint_continue",
     });
     expect(resolveChatExecutionBudget({ ...input, webMode: "off" })).toMatchObject({
@@ -85,7 +84,6 @@ describe("chat-agent-budget", () => {
         loopLimitBehavior: "checkpoint_continue",
         maxToolRunsPerTurn: 24,
         searchMaxResults: 8,
-        maxTokens: 4096,
       }),
     );
 
@@ -103,7 +101,6 @@ describe("chat-agent-budget", () => {
         maxToolLoops: 1,
         maxToolRunsPerTurn: 2,
         searchMaxResults: 3,
-        maxTokens: 600,
       }),
     );
 
@@ -113,7 +110,7 @@ describe("chat-agent-budget", () => {
         webMode: "quick",
         thinkingLevel: "extended",
       }),
-    ).toEqual(expect.objectContaining({ maxToolLoops: 2, maxToolRunsPerTurn: 3, searchMaxResults: 4, maxTokens: 600 }));
+    ).toEqual(expect.objectContaining({ maxToolLoops: 2, maxToolRunsPerTurn: 3, searchMaxResults: 4 }));
 
     expect(
       resolveChatExecutionBudget({
@@ -132,7 +129,6 @@ describe("chat-agent-budget", () => {
         maxToolLoops: 8,
         maxToolRunsPerTurn: 16,
         searchMaxResults: 8,
-        maxTokens: 4096,
         minSynthesisReserveMs: 30_000,
         expensiveToolMinimumRemainingMs: 45_000,
       }),
@@ -156,7 +152,6 @@ describe("chat-agent-budget", () => {
         maxToolLoops: 14,
         maxToolRunsPerTurn: 32,
         searchMaxResults: 10,
-        maxTokens: 4096,
       }),
     );
     expect(deepArtifact.maxToolLoops).toBeGreaterThanOrEqual(deepOnly.maxToolLoops);
@@ -216,7 +211,6 @@ describe("chat-agent-budget", () => {
         loopLimitBehavior: "checkpoint_continue",
         maxToolRunsPerTurn: 48,
         searchMaxResults: 8,
-        maxTokens: 4096,
         minSynthesisReserveMs: 15000,
       }),
     );
@@ -382,19 +376,35 @@ describe("chat-agent-budget", () => {
       providerId: "ollama",
       model: "qwen3",
     } as const;
-    expect(resolveChatExecutionBudget(input)).toMatchObject({ loopLimitBehavior: "terminal", maxTokens: 900 });
+    expect(resolveChatExecutionBudget(input)).toMatchObject({ loopLimitBehavior: "terminal" });
     expect(resolveChatExecutionBudget({ ...input, readContextWindowTokens: () => 32_768 }).extension).toEqual({});
   });
 
-  it("gives ordinary answers and file writes room to finish, within what the model allows", () => {
+  it("lets a Chat reply run until the model ends it, on every route, mode and thinking level", () => {
     const base = { mode: "chat", webMode: "auto", thinkingLevel: "standard" } as const;
-    for (const overrides of [{}, { webMode: "off" }, { webLookupIntent: true }] as const) {
-      expect(resolveChatExecutionBudget({ ...base, ...overrides }).maxTokens).toBe(4096);
+    const local = { providerId: "llamacpp", model: "Qwen4-35B-A3B" } as const;
+    for (const overrides of [
+      {},
+      { webMode: "off" },
+      { webMode: "quick" },
+      { webMode: "deep" },
+      { webLookupIntent: true },
+      { repoReviewIntent: true },
+      { executionProfile: "quick_web" },
+      { executionProfile: "sustained_local_coding" },
+      { thinkingLevel: "off" },
+      { thinkingLevel: "ultra" },
+      { modelOutputTokenLimit: 2048 },
+    ] as const) {
+      expect(resolveChatExecutionBudget({ ...base, ...overrides }).maxTokens).toBeUndefined();
+      expect(resolveChatExecutionBudget({ ...base, ...local, ...overrides }).maxTokens).toBeUndefined();
     }
-    expect(resolveChatExecutionBudget({ ...base, modelOutputTokenLimit: 2048 }).maxTokens).toBe(2048);
-    expect(resolveChatExecutionBudget({ ...base, thinkingLevel: "ultra" }).maxTokens).toBe(8192);
-    expect(resolveChatExecutionBudget({ ...base, providerId: "llamacpp", model: "gemma-3" }).maxTokens).toBe(1400);
-    expect(resolveChatExecutionBudget({ ...base, webMode: "quick" }).maxTokens).toBe(600);
+  });
+
+  it("keeps a reply size for measured runs and for background work whose cost is checked beforehand", () => {
+    const base = { mode: "chat", webMode: "auto", thinkingLevel: "standard" } as const;
+    expect(resolveChatExecutionBudget({ ...base, promptLabHarness: true }).maxTokens).toBeGreaterThan(0);
+    expect(resolveChatExecutionBudget({ ...base, singleWindow: true }).maxTokens).toBe(900);
   });
 
   it("never gives Deep fewer tool runs than Auto for the same research list", () => {

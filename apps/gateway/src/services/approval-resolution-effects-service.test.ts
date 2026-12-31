@@ -7,7 +7,7 @@ import type {
   DurableWakeResult,
   PendingApprovalAction,
 } from "@goatcitadel/contracts";
-import { ConflictError, NotFoundError, canonicalJsonString } from "@goatcitadel/contracts";
+import { buildToolEffectEvidence, ConflictError, NotFoundError, canonicalJsonString } from "@goatcitadel/contracts";
 import {
   createSqliteAsyncStorage,
   getRequestAttribution,
@@ -3565,6 +3565,127 @@ describe("approval-resolution-effects-service", () => {
       }
     },
   );
+
+  it.each([
+    { name: "a missing file", potential: "none", reason: "execution error: ENOENT: no such file", resumes: true },
+    { name: "a policy block", potential: "none", reason: "blocked: outside the workspace", resumes: false },
+    { name: "a failed change", potential: "unknown", reason: "execution error: EACCES", resumes: false },
+  ] as const)("resumes the Chat turn after $name: $resumes", async ({ potential, reason, resumes }) => {
+    const storage = storages.open({ transcriptsDir: ".", auditDir: "." });
+    const now = "2026-08-06T00:00:00.000Z";
+    const runId = "durable-failed-read";
+    const turnId = "turn-failed-read";
+    const sessionId = "session-failed-read";
+    const toolName = potential === "none" ? "fs.read" : "fs.write";
+    const { approvalId } = storage.approvals.create({ kind: toolName, riskLevel: "caution", payload: {}, preview: {} });
+    createExactWaitingApprovalRun(storage, { runId, sessionId, turnId, userMessageId: "user-failed-read", now });
+    storage.chatTurnTraces.create({
+      turnId,
+      sessionId,
+      userMessageId: "user-failed-read",
+      assistantMessageId: `assistant-approved-${turnId}`,
+      status: "waiting_for_approval",
+      mode: "chat",
+      webMode: "auto",
+      memoryMode: "off",
+      thinkingLevel: "standard",
+      routing: {},
+      durable: { runId, status: "waiting", checkpointKind: "run_waiting" },
+      startedAt: now,
+    });
+    storage.chatInlineApprovals.upsert({
+      approvalId,
+      sessionId,
+      turnId,
+      toolName,
+      status: "pending",
+      reason: "The tool requires approval.",
+      createdAt: now,
+    });
+    const waiting = buildToolEffectEvidence({ potential, phase: "approval_wait" });
+    storage.chatToolRuns.create({
+      toolRunId: "tool-failed-read",
+      turnId,
+      sessionId,
+      toolName,
+      status: "approval_required",
+      approvalId,
+      args: { path: "missing.ts" },
+      // As the runner saves a call that waits for approval.
+      effectPotential: potential,
+      effectDisposition: waiting.disposition,
+      effectOutcomeKind: waiting.outcomeKind,
+      effectEvidence: waiting.evidence,
+      startedAt: now,
+      finishedAt: now,
+    });
+    const effect = storage.approvalEffects.upsert({
+      approvalId,
+      effectKind: "pending_action_execute",
+      targetKind: "pending_action",
+      targetId: approvalId,
+      payload: { actionType: "tool.invoke", decision: "approve" },
+    });
+    storage.approvalEffects.upsert({
+      approvalId,
+      effectKind: "linked_chat_turn_wake",
+      targetKind: "chat_turn",
+      targetId: turnId,
+      payload: { decision: "approve", runId, turnId },
+    });
+    const service = new ApprovalEffectsService(
+      { storage: createSqliteAsyncStorage(storage), publishRealtime: vi.fn() } as unknown as ServiceContext,
+      createApprovalEffectDeps(),
+    );
+    const claimNow = new Date();
+    const claimed = storage.approvalEffects.claimNextPendingEffect(
+      (service as unknown as { workerId: string }).workerId,
+      claimNow.toISOString(),
+      new Date(claimNow.getTime() + 60_000).toISOString(),
+    );
+    const actionRecord = { outcome: "blocked", policyReason: reason, auditEventId: "audit-failed-read" };
+    const failTurn = vi
+      .spyOn(
+        service as unknown as { failChatTurnFromApprovedAction: () => Promise<undefined> },
+        "failChatTurnFromApprovedAction",
+      )
+      .mockResolvedValue(undefined);
+    try {
+      await (
+        service as unknown as {
+          materializeFailedChatApproval(
+            effect: ApprovalEffectRecord,
+            action: PendingApprovalAction,
+            record: Record<string, unknown>,
+            failure: Record<string, unknown>,
+          ): Promise<void>;
+        }
+      ).materializeFailedChatApproval(
+        claimed!,
+        {
+          approvalId,
+          actionType: "tool.invoke",
+          request: { toolName, args: { path: "missing.ts" } },
+          createdAt: now,
+          resolutionStatus: "failed",
+          result: actionRecord,
+        },
+        actionRecord,
+        { message: reason, kind: "failed", manualReconciliationRequired: false },
+      );
+
+      expect(failTurn).toHaveBeenCalledTimes(resumes ? 0 : 1);
+      if (!resumes) return;
+      // The step is still recorded as failed. The waiting turn is left for its linked wake.
+      expect(storage.chatToolRuns.listByTurn(turnId)[0]).toMatchObject({ status: "failed", error: reason });
+      expect(storage.chatInlineApprovals.get(approvalId)).toMatchObject({ status: "approved" });
+      expect(storage.approvalEffects.get(effect.effectId).status).toBe("completed");
+      expect(storage.chatTurnTraces.get(turnId).status).toBe("waiting_for_approval");
+      expect(storage.durableRuns.getRun(runId).status).toBe("waiting");
+    } finally {
+      storage.close();
+    }
+  });
 
   it("rolls back durable completion and assistant materialization when the child trace patch fails", async () => {
     const storage = storages.open({ transcriptsDir: ".", auditDir: "." });

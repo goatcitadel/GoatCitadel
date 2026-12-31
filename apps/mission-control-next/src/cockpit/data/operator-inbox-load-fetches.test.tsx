@@ -24,6 +24,7 @@ const preferences: UiNotificationPreferences = {
   soundMode: "off",
   desktopEnabled: false,
   onlyWhenUnfocused: false,
+  replyFinishedEnabled: false,
 };
 const replayedEvent = (id: string, timestamp: string): RealtimeEvent => ({
   eventId: id,

@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 export function ApprovalDecisionLayout({
   inline,
   sticky,
+  inCard,
   labelledBy,
   preview,
   status,
@@ -15,6 +16,7 @@ export function ApprovalDecisionLayout({
 }: {
   inline: boolean;
   sticky: boolean;
+  inCard: boolean;
   /** The id of the heading that joins the group's name. */
   labelledBy?: string;
   preview: ReactNode;
@@ -22,13 +24,15 @@ export function ApprovalDecisionLayout({
   children: ReactNode;
 }) {
   const groupClass = sticky
-    ? "sticky bottom-0 z-10 flex flex-wrap gap-2 border-t border-line-subtle bg-raised py-2"
+    ? "sticky bottom-0 z-10 flex flex-wrap gap-x-2 gap-y-1 border-t border-line-subtle bg-raised py-2 has-[button[aria-expanded=true]]:static"
     : inline
       ? // An open danger review inside the group needs the whole width.
         "flex min-w-0 flex-wrap gap-2 has-[section:not([hidden])]:basis-full"
-      : "flex flex-wrap gap-2";
+      : inCard
+        ? "flex flex-wrap gap-x-2 gap-y-1 pt-1 sm:[&_button]:min-h-9"
+        : "flex flex-wrap gap-2";
   return (
-    <div className={inline ? "contents" : "space-y-2 border-t border-line-subtle pt-3"}>
+    <div className={inline ? "contents" : inCard ? "space-y-2" : "space-y-2 border-t border-line-subtle pt-3"}>
       {inline ? <div className="basis-full empty:hidden">{preview}</div> : preview}
       <div
         role="group"

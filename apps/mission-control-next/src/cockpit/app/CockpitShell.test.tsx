@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
-import { act, StrictMode, useEffect, useRef } from "react";
+import { act, StrictMode, useContext, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +11,7 @@ import { __resetFormDirtyRegistryForTests } from "../../features/native-routes/l
 import { CockpitNavigationProvider } from "./CockpitNavigationProvider";
 import { useCockpitNavigation } from "./cockpit-navigation-context";
 import { CockpitShell } from "./CockpitShell";
+import { ConversationSidebar } from "./conversation-sidebar";
 import { commitCockpitNavigation } from "./cockpit-history";
 import { SHELL_HISTORY_POSITION } from "../../app/shell-transition";
 import { resolveCockpitCompatibility } from "./cockpit-compatibility";
@@ -62,7 +64,7 @@ vi.mock("../areas/capabilities/CapabilitiesArea", () => ({
 }));
 vi.mock("../areas/scripts/ScriptsArea", () => ({ ScriptsArea: () => <p>Scripts content</p> }));
 import { useGatewayUnavailable } from "./gateway-unavailable-context";
-// No other test here visits Chat, so a stub keeps the failure test off the network.
+// Keep the shell fixture off the network while exercising the placement of Chat-owned controls.
 const chatArea = vi.hoisted(() => ({ failure: null as Error | null, effects: 0, composer: false }));
 vi.mock("../areas/chat/ChatArea", () => ({
   ChatArea: () => {
@@ -73,6 +75,7 @@ vi.mock("../areas/chat/ChatArea", () => ({
       };
     }, []);
     const composer = useRef<HTMLTextAreaElement>(null);
+    const slots = useContext(ConversationSidebar);
     useEffect(() => {
       // The real composer focuses itself once it has loaded; a zero timer stands in for that.
       if (!chatArea.composer) return;
@@ -82,6 +85,8 @@ vi.mock("../areas/chat/ChatArea", () => ({
     if (chatArea.failure) throw chatArea.failure;
     return (
       <>
+        {slots ? createPortal(<button type="button">New chat</button>, slots.newChat) : null}
+        {slots ? createPortal(<nav aria-label="Conversations" />, slots.history) : null}
         {chatArea.composer ? <textarea ref={composer} id="cockpit-chat-draft" aria-label="Message" /> : null}
         <p>Chat content</p>
         <p data-chat-gateway-unavailable>{String(useGatewayUnavailable())}</p>
@@ -281,7 +286,7 @@ describe("CockpitShell", () => {
       client.clear();
     },
   );
-  it("renders the six sidebar areas in order, preserves the current route, and switches with g sequences", async () => {
+  it("renders the sidebar destinations in order, preserves the current route, and switches with g sequences", async () => {
     await act(async () => {
       root.render(
         <QueryClientProvider client={new QueryClient()}>
@@ -295,9 +300,11 @@ describe("CockpitShell", () => {
       "Chat",
       "Inbox",
       "Work",
-      "Capabilities",
+      "Projects",
       "Library",
+      "Capabilities",
       "System",
+      "Settings",
     ]);
     expect(nav!.querySelector('[aria-current="page"]')?.textContent).toContain("Inbox");
     expect(container.textContent).toContain("Reconnecting live updates");
@@ -1073,14 +1080,27 @@ it("retains Chat state but suspends its effects while native Projects owns the d
   );
   const draft = container.querySelector<HTMLInputElement>('[aria-label="Retained conversation draft"]')!;
   draft.value = "Keep my conversation input";
+  const sidebar = container.querySelector('[aria-label="Cockpit sidebar"]')!;
+  const history = () => sidebar.querySelector('nav[aria-label="Conversations"]');
+  expect(history()).not.toBeNull();
+  expect(sidebar.textContent).toContain("New chat");
+  await act(async () => sidebar.querySelector<HTMLButtonElement>('[aria-label="Collapse sidebar"]')!.click());
+  expect(history()).toBeNull();
+  expect(sidebar.textContent).not.toContain("New chat");
+  await act(async () => sidebar.querySelector<HTMLButtonElement>('[aria-label="Expand sidebar"]')!.click());
+  expect(history()).not.toBeNull();
+  expect(container.querySelector('[aria-label="Retained conversation draft"]')).toBe(draft);
   expect(chatArea.effects).toBe(1);
   await act(async () => navigation.navigate("/chat/projects/project-a"));
   await vi.waitFor(() => expect(container.textContent).toContain("Native projects content"));
   expect(window.location.pathname).toBe("/chat/projects/project-a");
+  expect(history()).toBeNull();
+  expect(sidebar.querySelector('a[aria-label="Chat"]')).not.toBeNull();
   expect(chatArea.effects).toBe(0);
   expect(container.querySelector('[aria-label="Retained conversation draft"]')).toBe(draft);
   await act(async () => window.history.back());
   await vi.waitFor(() => expect(window.location.pathname).toBe("/chat"));
+  expect(history()).not.toBeNull();
   expect(chatArea.effects).toBe(1);
   expect(draft.value).toBe("Keep my conversation input");
   await act(async () => window.history.forward());

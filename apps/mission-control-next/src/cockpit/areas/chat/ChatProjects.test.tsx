@@ -178,6 +178,36 @@ it("keeps one project overview and fanout sibling through repeated revision and 
   expect(host.querySelectorAll('[aria-label="Project overview"]')).toHaveLength(1);
   expect(window.location.pathname).toBe("/chat/projects/project-a");
 });
+it("opens the requested create view directly and cancels without creating a project", async () => {
+  window.history.replaceState(null, "", "/chat/projects?create=1&shell=cockpit");
+  await render();
+  expect(host.querySelector('[aria-label="Create project"]')).toBeTruthy();
+  expect(host.querySelector('[aria-label="Search projects"]')).toBeNull();
+  await click("Cancel");
+  expect(window.location.search).not.toContain("create");
+  expect(host.querySelector('[aria-label="Search projects"]')).toBeTruthy();
+  expect(api.create).not.toHaveBeenCalled();
+});
+
+it("offers a direct way back from empty search results and restores focus", async () => {
+  await render();
+  await input("Search projects", "does-not-match");
+  expect(host.textContent).toContain("No projects match this view.");
+  await click("Show all projects");
+  const search = host.querySelector<HTMLInputElement>('[aria-label="Search projects"]')!;
+  expect(search.value).toBe("");
+  expect(document.activeElement).toBe(search);
+  expect(host.textContent).not.toContain("No projects match this view.");
+});
+
+it("does not suggest the catalog is empty when the initial read failed", async () => {
+  api.list.mockRejectedValueOnce(new Error("Disconnected"));
+  await render();
+  expect(host.textContent).toContain("Select Refresh projects to try again.");
+  expect(host.querySelector('[aria-label="Search projects"]')).toBeNull();
+  expect(host.textContent).not.toContain("No projects yet");
+});
+
 it("reads only the scoped canonical list, creates all public fields, and opens the returned detail", async () => {
   await render();
   expect(api.list).toHaveBeenCalledWith(

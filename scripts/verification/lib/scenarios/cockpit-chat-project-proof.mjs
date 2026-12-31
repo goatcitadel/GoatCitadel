@@ -221,6 +221,8 @@ export async function runCockpitChatProjectProof({ context, browser, stack, cita
           );
           assert.ok(!searchItems.some((item) => item.sessionId === foreign.sessionId));
           const list = await openConversationList(page);
+          const showSearch = list.getByRole("button", { name: "Search conversations", exact: true });
+          if (await showSearch.isVisible()) await showSearch.click();
           await list.getByRole("textbox", { name: "Search conversations", exact: true }).fill(common);
           await closeConversationList(page);
           await assertVisible(searchItems, projects[0].projectId);

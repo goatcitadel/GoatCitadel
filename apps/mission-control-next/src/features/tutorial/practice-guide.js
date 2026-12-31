@@ -38,7 +38,9 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
     },
     {
       area: "Work",
-      route: "/work",
+      get route() {
+        return practice.sample.decision === "approved" ? "/work?column=done" : "/work";
+      },
       title: "Check how the task ended",
       paragraphs: [
         "Work brings together tasks and recent runs across your workspace. Open <strong>Plan a team offsite</strong> to see the task’s status.",
@@ -179,7 +181,7 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
         );
       case 2: {
         const task = exact("a,button,h1,h2,h3,strong,span", "Plan a team offsite");
-        return task?.closest("article, section, li") || task?.parentElement || exact("h1", "Board")?.parentElement;
+        return task?.closest("a, article, section, li") || task?.parentElement || exact("h1", "Board")?.parentElement;
       }
       case 3: {
         const artifact = exact(
@@ -223,6 +225,16 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
         "Open <strong>More approval options</strong> to see the timed choices you may get with eligible tools.",
       ];
     }
+    if (index === 2 && exact("h1", "Plan a team offsite")) {
+      return [
+        decision === "approved"
+          ? "The task is done. The assistant used the sample guide to draft a checklist."
+          : "The task is blocked. The assistant stopped before reading the guide.",
+        decision === "approved"
+          ? "Select <strong>Next</strong> to find the checklist in Library."
+          : "Select <strong>Next</strong> to see an example checklist in Library.",
+      ];
+    }
     if (index === 3 && decision === "rejected") {
       return [
         "Your denied search stayed blocked. Artifacts shows outputs the assistant generated in this workspace.",
@@ -245,10 +257,12 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
     const content = `<div class="tutorial-card-wave"></div>
       <div class="tutorial-card-top"><span>${step.area} · ${index + 1} of ${steps.length}</span>
         ${action("exit", "Exit tutorial", "data-quiet")}</div>
-      <h2 id="tutorial-card-title" tabindex="-1">${step.title}</h2>
+      <div class="tutorial-copy">
+        <h2 id="tutorial-card-title" tabindex="-1">${step.title}</h2>
       ${paragraphs(index, inspector)
         .map((paragraph) => `<p>${paragraph}</p>`)
         .join("")}
+      </div>
       <div class="tutorial-card-actions">
         ${action("back", icon("left") + " Back", index === 0 ? "disabled" : "")}
         ${action("next", last ? "Finish tutorial" + icon("check") : "Next " + icon("right"), "data-primary" + (ready ? "" : " disabled"))}
@@ -295,6 +309,11 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
     let x = bound(point - w / 2, 8, viewport.width - w - 8);
     let y = bottom + gap;
     if (y + h > viewport.height - 9) y = top - h - gap;
+    // A whole approval row may not fit beside the guide. Keep the actual button reachable.
+    if (y < 48 && control) {
+      if (control.top >= h + gap + 48) y = control.top - h - gap;
+      else if (control.bottom + gap + h <= viewport.height - 9) y = control.bottom + gap;
+    }
     if (y < 48) {
       if (left >= w + gap + 8) x = left - w - gap;
       else if (right + w + gap < viewport.width) x = right + gap;
@@ -389,6 +408,13 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
       delete card.dataset.docked;
       delete hint.dataset.docked;
     }
+    // The checklist preview owns the screen until it closes. Leave its content and controls uncovered.
+    if (index === 3 && document.querySelector('[role="dialog"][data-state="open"]')) {
+      card.hidden = true;
+      focusRing.hidden = true;
+      hideHint();
+      return;
+    }
     renderCard(index, inspector);
     const target = stepTarget(index, inspector);
     const targetVisible = isVisible(target);
@@ -396,14 +422,22 @@ export function mountTutorialGuide(practice, navigateTo, leave) {
     if (!targetVisible) focusRing.hidden = true;
     const trigger = exact("button", anchorHelp, inspector || root());
     const control =
-      index === 0 && !practice.sample.sent
-        ? exact("button", "Send")
+      index === 0
+        ? exact("button", practice.sample.sent ? "Approve once" : "Send")
         : index === 1
           ? trigger || exact("button", "Review request")
-          : undefined;
+          : index === 2 || index === 3
+            ? (target?.querySelector("button") ?? target)
+            : undefined;
     if (currentAnchor !== target) {
       currentAnchor?.removeAttribute("data-tutorial-highlighted");
       currentAnchor = target;
+      if (control && !inSheet && index > 0) {
+        const box = control.getBoundingClientRect();
+        if (box.top < 45 || box.bottom > innerHeight - 12) {
+          control.scrollIntoView({ block: "nearest", behavior: "instant" });
+        }
+      }
     }
     if (inSheet) {
       if (target?.dataset.tutorialHighlighted !== "true") target?.setAttribute("data-tutorial-highlighted", "true");

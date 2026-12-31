@@ -141,11 +141,9 @@ export function WorkSchedules() {
     (attempt) => attempt?.phase === "checking" || attempt?.phase === "submitted",
   );
   const createUncertain = createAttempt?.phase === "uncertain";
+  // A routine refetch leaves the controls on: every action checks the current schedule again before it is sent.
   const actionLocked =
-    (selectedId ? operations.locked(selectedId) : false) ||
-    detail.isFetching ||
-    !detail.isFetchedAfterMount ||
-    detail.isPlaceholderData;
+    (selectedId ? operations.locked(selectedId) : false) || !detail.isFetchedAfterMount || detail.isPlaceholderData;
   const message = operations.message ?? selectedAttempt?.message ?? createAttempt?.message ?? notice;
   useLayoutEffect(() => {
     // The operation binding includes history and invalidates old callbacks during render.

@@ -7,28 +7,34 @@ import { useTurnActions } from "./use-turn-actions";
 import { selectTurnCapabilitySuggestions } from "./turn-capability-suggestions";
 import { useChannelReading } from "./use-channel-conversation";
 import { ChatTranscriptRest } from "./ChatTranscriptRest";
+import { useTranscriptJump, JumpToLatestButton, WaitingDecisionContext } from "./chat-jump-to-latest";
 import {
-  focusAfterJump,
-  JumpToLatestButton,
-  WaitingDecisionContext,
-  type WaitingDecision,
-} from "./chat-jump-to-latest";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import type { VirtuosoHandle } from "react-virtuoso";
 import { useDeferredVirtuoso } from "../../ui/DeferredVirtuoso";
 import { Button } from "../../ui/Button";
 import { isBackgroundChatUserInputPrompt, type ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import { useChatStreamingPreviewSnapshot } from "@goatcitadel/mission-control-shared/state/chat-streaming-preview-store";
-import { HistoricalConversationView } from "../../../features/threaded-surface/ThreadHistoricalConversation";
 import { useOptionalStableHandler } from "../../../features/threaded-surface/useStableHandler";
 import { useScrollToBottom } from "@goatcitadel/mission-control-shared/components/chat/useScrollToBottom";
 import { ChatTranscriptNavigation } from "./ChatTranscriptNavigation";
-import { DeferredChatHelpers } from "./DeferredChatLeaves";
+import { DeferredChatHelpers, DeferredChatLeaf } from "./DeferredChatLeaves";
 import { mayContinue } from "./chat-turn-presentation";
 import { liveTurnStep } from "./chat-vocabulary";
 import { useTranscriptCanvas } from "./canvas/DeferredCanvas";
 import "../../../features/threaded-surface/styles/code-highlight.css";
 import "../../styles/chat-display.css";
+
+const HistoricalConversationView = lazy(async () => ({
+  default: (await import("../../../features/threaded-surface/ThreadHistoricalConversation")).HistoricalConversationView,
+}));
 
 const TRANSCRIPT_COMPONENTS = { EmptyPlaceholder: ChatTranscriptEmpty };
 
@@ -46,6 +52,7 @@ export function ChatTranscript({
   onReviewPlan,
   onNewConversation,
   onChooseModel,
+  workJump,
 }: ChatTranscriptProps) {
   const preview = useChatStreamingPreviewSnapshot(props.selectedSessionId);
   const turns = props.thread?.turns;
@@ -63,15 +70,6 @@ export function ChatTranscript({
   const hasPreviewTurn = visibleTurns.some((turn) => turn.turnId === pendingTurnId);
   const latestTurn = visibleTurns.at(-1);
   const newChannelMessages = useChannelReading(channel, visibleTurns, props);
-  const announcement = useTranscriptAnnouncement(
-    props.selectedSessionId,
-    props.hasActiveStream,
-    latestTurn && liveTurnStep(latestTurn.trace),
-    latestTurn?.trace.status,
-    Boolean(
-      props.pendingApproval || (props.pendingUserInput && !isBackgroundChatUserInputPrompt(props.pendingUserInput)),
-    ),
-  );
   const previewHasText = Boolean(preview?.visibleText);
   const conversationMessageIds = useMemo(
     () => [
@@ -230,26 +228,26 @@ export function ChatTranscript({
     [scrollRef, onNativeScroll, onReadingGesture],
   );
   const virtuoso = useRef<VirtuosoHandle>(null);
-  const region = useRef<HTMLDivElement>(null);
-  const [waiting, setWaiting] = useState<WaitingDecision>(null);
-  const mounted = useRef(true);
-  // Owned here, not by the button: the jump can make the button unmount before the timer fires.
-  const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-      if (focusTimer.current) clearTimeout(focusTimer.current);
-    };
-  }, []);
-  const jumpAndFocus = () => {
-    jumpToLatest();
-    // CH-18: the button unmounts once the reader is at the end, so focus moves on after the jump.
-    focusTimer.current = setTimeout(
-      () => focusAfterJump(region.current, props.composerRef?.current ?? null, scrollRef.current, waiting),
-      0,
-    );
-  };
+  const { region, waiting, setWaiting, mounted, jumpAndFocus } = useTranscriptJump({
+    jumpToLatest,
+    scrollRef,
+    scopeKey,
+    workJump,
+    composer: props.composerRef,
+  });
+  const announcement = useTranscriptAnnouncement({
+    scopeKey,
+    streaming: props.hasActiveStream,
+    step: latestTurn && liveTurnStep(latestTurn.trace),
+    turnId: latestTurn?.turnId,
+    status: latestTurn?.trace.status,
+    waiting,
+    pending: props.pendingApproval
+      ? "approval:" + props.pendingApproval.approvalId
+      : props.pendingUserInput && !isBackgroundChatUserInputPrompt(props.pendingUserInput)
+        ? "question:" + props.pendingUserInput.promptId
+        : undefined,
+  });
   // A jump to a message is the reader moving, so the transcript stops following new output, as it does for Home.
   const markReaderJump = useCallback(() => {
     readingGesture.current = true;
@@ -268,7 +266,9 @@ export function ChatTranscript({
         className="min-h-0 flex-1 overflow-y-auto p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent"
       >
         <h2 className="sr-only">Historical messages</h2>
-        <HistoricalConversationView props={props} />
+        <DeferredChatLeaf label="Historical messages" identity={props.selectedSessionId ?? ""}>
+          <HistoricalConversationView props={props} />
+        </DeferredChatLeaf>
       </div>
     );
   if (props.loading && !props.thread)
@@ -347,7 +347,7 @@ export function ChatTranscript({
     <WaitingDecisionContext.Provider value={setWaiting}>
       <div ref={region} role="region" className="relative flex h-full min-h-0 flex-1 flex-col" aria-label="Messages">
         <h2 className="sr-only">Messages</h2>
-        <span role="status" className="sr-only">
+        <span role="status" aria-atomic="true" className="sr-only">
           {announcement}
         </span>
         {pinnedWidgets}

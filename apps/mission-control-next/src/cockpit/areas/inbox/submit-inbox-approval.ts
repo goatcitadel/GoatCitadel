@@ -158,7 +158,7 @@ export async function submitInboxApproval({
           grant.scopeRef !== scopeRef ||
           grant.toolPattern !== approval.kind ||
           grant.decision !== "allow" ||
-          // Only "Always in this chat" has no end date.
+          // Only a grant lasting until this chat ends has no fixed end date.
           (choice === "session"
             ? grant.grantType !== "persistent" || Boolean(grant.expiresAt)
             : grant.grantType !== "ttl" || !Number.isFinite(expires)))

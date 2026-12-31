@@ -197,7 +197,6 @@ export function MissionControlNextApp() {
   // reported `completed: false`. The initial redirect must stay one-way so a
   // freshly completed setup can enter Chat before that preflight is refreshed.
   const redirectedIncompleteOnboardingRef = useRef(false);
-  useNotificationPresenceLease(activeWorkspaceId, route.area === "chat" ? route.sessionId : undefined);
   const [navOpen, setNavOpen] = useState(false);
   // H-7 (ship punchlist): shell-level command palette opened via Cmd/Ctrl+K
   // and routed by useShellKeyboardManager. State stays here because Esc
@@ -217,6 +216,11 @@ export function MissionControlNextApp() {
   // notifications) but no longer owns the underlying useState/useRef plumbing.
   const { gatewayAccess, gatewayBusy, autoRetryPending, retryGatewayAccess } = useGatewayAccess();
   const gatewayReady = gatewayAccess.status === "ready";
+  // A refused write clears the saved sign-in, which starts a new lease, so writing while signed out would never stop.
+  useNotificationPresenceLease(
+    gatewayReady ? activeWorkspaceId : "",
+    route.area === "chat" ? route.sessionId : undefined,
+  );
   const { inspectorOpen, setInspectorOpen, detailEntry, setDetailEntry } = useShellInspector(detailPanelPinned);
   const shellInspectorAvailable = route.area !== "chat";
   const { notifications, pushNotification, dismissNotification, deliverRealtimeNotification, lastEnabledSoundModeRef } =

@@ -1,6 +1,23 @@
 import { lazy, type ComponentProps } from "react";
 import { DeferredChatLeaf } from "./DeferredChatLeaves";
 
+const ChatComposerPalette = lazy(async () => ({
+  default: (await import("./ChatComposerPalette")).ChatComposerPalette,
+}));
+
+export function DeferredComposerPalette({
+  props,
+  ...handlers
+}: ComponentProps<typeof ChatComposerPalette> & { props: { selectedSessionId?: string | null } }) {
+  const { composerPalette, commandSuggestions, selectedSessionId } = props;
+  if (!composerPalette?.globalOpen && !composerPalette?.loading && commandSuggestions.length === 0) return null;
+  return (
+    <DeferredChatLeaf label="Suggestions" identity={selectedSessionId ?? ""}>
+      <ChatComposerPalette props={props} {...handlers} />
+    </DeferredChatLeaf>
+  );
+}
+
 const CapturedWorkflowReview = lazy(async () => ({
   default: (await import("./ChatCapturedWorkflowReview")).ChatCapturedWorkflowReview,
 }));

@@ -13,6 +13,7 @@ import { canonicalJsonString } from "../../../../packages/contracts/dist/index.j
 import {
   BROWSER_ACTION_BUNDLES,
   BROWSER_ACTION_STEP_REGISTRY,
+  CHAT_STOP_PARTIAL_REPLY,
   validateBrowserActionTerminalEvidenceContract,
 } from "./usability-browser-action-registry.mjs";
 import {
@@ -1253,7 +1254,7 @@ test("cockpit Code Mode journey keeps owner probes while using cockpit controls"
   ]);
 });
 
-test("cockpit Chat stop journey proves cancellation and a distinct completed retry", () => {
+test("cockpit Chat stop journey waits for streaming, then proves cancellation and a distinct completed retry", () => {
   const source = BROWSER_ACTION_BUNDLES["chat-lifecycle"].find((step) => step.stepId === "route.chat.stop-and-retry");
   const cockpit = adaptStopStepForCockpit(source);
   assert.equal(cockpit.stepId, "cockpit.chat.stop-and-retry");
@@ -1261,6 +1262,7 @@ test("cockpit Chat stop journey proves cancellation and a distinct completed ret
     { kind: "api", probe: "arm-stop-provider" },
     { kind: "fill", label: "Message", value: "Stop this deterministic usability turn." },
     { kind: "click", name: "Send", exact: true },
+    { kind: "assert-text", value: CHAT_STOP_PARTIAL_REPLY },
     { kind: "click", name: "Stop response", exact: true },
     { kind: "api", probe: "chat-stop-cancelled" },
     { kind: "click", name: "Retry", exact: true },

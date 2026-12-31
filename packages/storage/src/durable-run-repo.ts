@@ -41,6 +41,31 @@ export interface DurableRunRepositoryOptions {
   logger?: { warn: (data: unknown, msg: string) => void };
 }
 
+interface PendingRunIdStatements {
+  all: ReturnType<DatabaseClient["prepare"]>;
+  updatedSince: ReturnType<DatabaseClient["prepare"]>;
+}
+
+function listPendingRunIds(
+  statements: PendingRunIdStatements,
+  limit: number,
+  afterRunId: string | undefined,
+  updatedSince: string | undefined,
+): string[] {
+  const page = { afterRunId: afterRunId ?? null, limit: Math.max(1, Math.min(5_000, Math.floor(limit))) };
+  const rows = (
+    updatedSince === undefined ? statements.all.all(page) : statements.updatedSince.all({ ...page, updatedSince })
+  ) as Array<{ run_id: string }>;
+  return rows.map((row) => row.run_id);
+}
+
+interface TerminalCheckpoint {
+  checkpointId: string;
+  runId: string;
+  stateBytes: number | bigint | string;
+  createdAt: string;
+}
+
 export class DurableRunRepository {
   private readonly databaseNowStmt;
   private readonly insertRunStmt;
@@ -58,9 +83,9 @@ export class DurableRunRepository {
   private readonly listRunIdsByStatusStmt;
   private readonly listUnstartedOrchestrationRunIdsStmt;
   private readonly listWaitingOrchestrationRunIdsStmt;
-  private readonly listPendingLinkedFinalizationRunIdsStmt;
-  private readonly listPendingAutonomousChatPostCommitRunIdsStmt;
-  private readonly listPendingGeneralChatPostCommitRunIdsStmt;
+  private readonly pendingLinkedFinalizationRunIds: PendingRunIdStatements;
+  private readonly pendingAutonomousChatPostCommitRunIds: PendingRunIdStatements;
+  private readonly pendingGeneralChatPostCommitRunIds: PendingRunIdStatements;
   private readonly listExpiredRunningRunIdsStmt;
   private readonly countRunsStmt;
   private readonly statusCountsStmt;
@@ -348,35 +373,32 @@ export class DurableRunRepository {
       ORDER BY run_id ASC
       LIMIT @limit
     `);
-    this.listPendingLinkedFinalizationRunIdsStmt = db.prepare(`
-      SELECT run_id
-      FROM durable_runs
-      WHERE status = 'failed'
-        AND metadata_json LIKE '%"linkedFinalizationPending":%'
-        AND (${optionalAfterRunId} IS NULL OR run_id > ${optionalAfterRunId})
-      ORDER BY run_id ASC
-      LIMIT @limit
-    `);
-    this.listPendingAutonomousChatPostCommitRunIdsStmt = db.prepare(`
-      SELECT run_id
-      FROM durable_runs
-      WHERE status = 'completed'
-        AND workflow_key = 'chat.turn.execute'
-        AND metadata_json LIKE '%"autonomousChatPostCommitPending":%'
-        AND (${optionalAfterRunId} IS NULL OR run_id > ${optionalAfterRunId})
-      ORDER BY run_id ASC
-      LIMIT @limit
-    `);
-    this.listPendingGeneralChatPostCommitRunIdsStmt = db.prepare(`
-      SELECT run_id
-      FROM durable_runs
-      WHERE status IN ('completed', 'failed', 'cancelled', 'waiting')
-        AND workflow_key = 'chat.turn.execute'
-        AND metadata_json LIKE '%"generalChatPostCommitPending":%'
-        AND (${optionalAfterRunId} IS NULL OR run_id > ${optionalAfterRunId})
-      ORDER BY run_id ASC
-      LIMIT @limit
-    `);
+    // Two statements each: with a plain `updated_at` bound the index finds the few recent runs, so the metadata text
+    // of every finished run is not read.
+    const preparePendingRunIds = (where: string) => {
+      const prepare = (updatedBound: string) =>
+        db.prepare(`
+          SELECT run_id
+          FROM durable_runs
+          WHERE ${where}
+            ${updatedBound}
+            AND (${optionalAfterRunId} IS NULL OR run_id > ${optionalAfterRunId})
+          ORDER BY run_id ASC
+          LIMIT @limit
+        `);
+      return { all: prepare(""), updatedSince: prepare("AND updated_at >= @updatedSince") };
+    };
+    this.pendingLinkedFinalizationRunIds = preparePendingRunIds(
+      `status = 'failed' AND metadata_json LIKE '%"linkedFinalizationPending":%'`,
+    );
+    this.pendingAutonomousChatPostCommitRunIds = preparePendingRunIds(
+      `status = 'completed' AND workflow_key = 'chat.turn.execute'
+            AND metadata_json LIKE '%"autonomousChatPostCommitPending":%'`,
+    );
+    this.pendingGeneralChatPostCommitRunIds = preparePendingRunIds(
+      `status IN ('completed', 'failed', 'cancelled', 'waiting') AND workflow_key = 'chat.turn.execute'
+            AND metadata_json LIKE '%"generalChatPostCommitPending":%'`,
+    );
     this.listExpiredRunningRunIdsStmt = db.prepare(
       db.dialect === "postgres"
         ? `
@@ -968,31 +990,16 @@ export class DurableRunRepository {
     return rows.map((row) => row.run_id);
   }
 
-  public listPendingLinkedFinalizationRunIds(limit = 500, afterRunId?: string): string[] {
-    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
-    const rows = this.listPendingLinkedFinalizationRunIdsStmt.all({
-      afterRunId: afterRunId ?? null,
-      limit: safeLimit,
-    }) as Array<{ run_id: string }>;
-    return rows.map((row) => row.run_id);
+  public listPendingLinkedFinalizationRunIds(limit = 500, afterRunId?: string, updatedSince?: string): string[] {
+    return listPendingRunIds(this.pendingLinkedFinalizationRunIds, limit, afterRunId, updatedSince);
   }
 
-  public listPendingAutonomousChatPostCommitRunIds(limit = 500, afterRunId?: string): string[] {
-    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
-    const rows = this.listPendingAutonomousChatPostCommitRunIdsStmt.all({
-      afterRunId: afterRunId ?? null,
-      limit: safeLimit,
-    }) as Array<{ run_id: string }>;
-    return rows.map((row) => row.run_id);
+  public listPendingAutonomousChatPostCommitRunIds(limit = 500, afterRunId?: string, updatedSince?: string): string[] {
+    return listPendingRunIds(this.pendingAutonomousChatPostCommitRunIds, limit, afterRunId, updatedSince);
   }
 
-  public listPendingGeneralChatPostCommitRunIds(limit = 500, afterRunId?: string): string[] {
-    const safeLimit = Math.max(1, Math.min(5_000, Math.floor(limit)));
-    const rows = this.listPendingGeneralChatPostCommitRunIdsStmt.all({
-      afterRunId: afterRunId ?? null,
-      limit: safeLimit,
-    }) as Array<{ run_id: string }>;
-    return rows.map((row) => row.run_id);
+  public listPendingGeneralChatPostCommitRunIds(limit = 500, afterRunId?: string, updatedSince?: string): string[] {
+    return listPendingRunIds(this.pendingGeneralChatPostCommitRunIds, limit, afterRunId, updatedSince);
   }
 
   public listExpiredRunningRunIds(_nowIso: string, limit = 500): string[] {
@@ -1288,12 +1295,13 @@ export class DurableRunRepository {
       prunedOrphans += Number(result.changes ?? 0);
     }
 
+    // Only the size is needed: the saved state itself can be far larger than the budget.
     const terminalCheckpoints = this.db
       .prepare(
         `
         SELECT cp.checkpoint_id AS "checkpointId",
                cp.run_id AS "runId",
-               cp.state_json AS "stateJson",
+               ${this.stateBytesSql("cp.state_json")} AS "stateBytes",
                cp.created_at AS "createdAt"
         FROM durable_checkpoints cp
         INNER JOIN durable_runs r ON r.run_id = cp.run_id
@@ -1301,12 +1309,9 @@ export class DurableRunRepository {
         ORDER BY cp.run_id ASC, cp.created_at ASC, cp.checkpoint_id ASC
       `,
       )
-      .all() as Array<{ checkpointId: string; runId: string; stateJson: string; createdAt: string }>;
+      .all() as TerminalCheckpoint[];
 
-    const perRunBuckets = new Map<
-      string,
-      Array<{ checkpointId: string; runId: string; stateJson: string; createdAt: string }>
-    >();
+    const perRunBuckets = new Map<string, TerminalCheckpoint[]>();
     for (const row of terminalCheckpoints) {
       const bucket = perRunBuckets.get(row.runId) ?? [];
       bucket.push(row);
@@ -1314,7 +1319,7 @@ export class DurableRunRepository {
     }
 
     let prunedAged = 0;
-    const survivingTerminal: Array<{ checkpointId: string; runId: string; stateJson: string; createdAt: string }> = [];
+    const survivingTerminal: TerminalCheckpoint[] = [];
     for (const bucket of perRunBuckets.values()) {
       const overflow = Math.max(0, bucket.length - keepPerRun);
       for (const victim of bucket.slice(0, overflow)) {
@@ -1337,7 +1342,7 @@ export class DurableRunRepository {
         if (runningBytes <= diskBudgetBytes) {
           break;
         }
-        const victimBytes = byteLength(victim.stateJson);
+        const victimBytes = Number(victim.stateBytes);
         const result = deleteByIdStmt.run(victim.checkpointId);
         const changes = Number(result.changes ?? 0);
         if (changes > 0) {
@@ -1355,11 +1360,12 @@ export class DurableRunRepository {
     };
   }
 
+  private stateBytesSql(column: string): string {
+    return this.db.dialect === "postgres" ? `OCTET_LENGTH(${column})` : `LENGTH(CAST(${column} AS BLOB))`;
+  }
+
   private measureCheckpointBytes(): number {
-    const byteCountSql =
-      this.db.dialect === "postgres"
-        ? "SELECT COALESCE(SUM(OCTET_LENGTH(state_json)), 0) AS bytes FROM durable_checkpoints"
-        : "SELECT COALESCE(SUM(LENGTH(CAST(state_json AS BLOB))), 0) AS bytes FROM durable_checkpoints";
+    const byteCountSql = `SELECT COALESCE(SUM(${this.stateBytesSql("state_json")}), 0) AS bytes FROM durable_checkpoints`;
     const row = this.db.prepare(byteCountSql).get() as { bytes: number | bigint } | undefined;
     return Number(row?.bytes ?? 0);
   }
@@ -1479,10 +1485,6 @@ function mapDeadLetterRow(row: DurableDeadLetterRow): DurableDeadLetterRecord {
     resolvedAt: row.resolved_at ?? undefined,
     resolutionNote: row.resolution_note ?? undefined,
   };
-}
-
-function byteLength(value: string): number {
-  return Buffer.byteLength(value, "utf8");
 }
 
 function normalizeLeaseDurationMs(value: number): number {
