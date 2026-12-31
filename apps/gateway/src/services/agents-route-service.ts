@@ -3,8 +3,11 @@ import type {
   AgencyCatalogImportResponse,
   AgentProfileArchiveInput,
   AgentProfileCreateInput,
+  AgentProfileDuplicateInput,
   AgentProfileRecord,
   AgentProfileUpdateInput,
+  AgentRevisionPage,
+  AgentRevisionRecord,
   ChatMode,
   ChatSpecialistCandidateRecord,
   ChatSpecialistCandidateSuggestionRecord,
@@ -13,7 +16,7 @@ import type {
   ImportedAgentCatalogStatePatchInput,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
-import { checkSpecialistInstructions } from "./agent-specialist-service.js";
+import { checkAgentText, checkSpecialistInstructions } from "./agent-specialist-service.js";
 import { buildCatalogSpecialistSuggestion, importAgencyCatalog } from "./agency-agent-catalog-service.js";
 import { extractSpecialistObjectiveKeywords } from "./chat-turn-planning-helpers.js";
 import { createRouteService, type RoutePort, type RouteService } from "./route-service-factory.js";
@@ -22,14 +25,18 @@ export const agentsRouteMethods = [
   "activateImportedAgentCatalogEntryForSession",
   "archiveAgentProfile",
   "createAgentProfile",
+  "duplicateAgentProfile",
   "getAgent",
+  "getAgentRevision",
   "getImportedAgentCatalogEntry",
   "hardDeleteAgentProfile",
   "importAgencyAgentCatalog",
+  "listAgentRevisions",
   "listAgents",
   "listImportedAgentCatalog",
   "patchImportedAgentCatalogEntryState",
   "restoreAgentProfile",
+  "restoreAgentRevision",
   "updateAgentProfile",
 ] as const;
 
@@ -54,6 +61,8 @@ export interface AgentsRoutePortDependencies {
 }
 
 export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): AgentsRoutePort {
+  const announce = (payload: Record<string, unknown>) => deps.publishRealtime("system", "agents", payload);
+
   const getAgent = async (agentId: string): Promise<AgentProfileRecord> => {
     const profile = await deps.storage.agentProfiles.get(agentId);
     const runtime = (await buildAgentRuntimeRollups(deps.storage, [profile])).get(profile.roleId);
@@ -65,6 +74,37 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       activeSessions,
       lastUpdatedAt: runtime?.lastUpdatedAt,
     };
+  };
+
+  const checkSettings = async (
+    settings: Parameters<typeof checkAgentText>[0] & Pick<AgentProfileUpdateInput, "specialist">,
+  ): Promise<void> => {
+    checkAgentText(settings);
+    checkSpecialistInstructions(settings.specialist);
+    if (settings.presetDefaults?.runVariableSchema) await deps.requireTypedRunVariables();
+  };
+
+  const announceCreated = async (created: AgentProfileRecord): Promise<AgentProfileRecord> => {
+    const agent = await getAgent(created.agentId);
+    await announce({
+      type: "agent_profile_created",
+      agentId: agent.agentId,
+      roleId: agent.roleId,
+      name: agent.name,
+      isBuiltin: agent.isBuiltin,
+    });
+    return agent;
+  };
+
+  const announceUpdated = async (updated: AgentProfileRecord): Promise<AgentProfileRecord> => {
+    const agent = await getAgent(updated.agentId);
+    await announce({
+      type: "agent_profile_updated",
+      agentId: agent.agentId,
+      roleId: agent.roleId,
+      name: agent.name,
+    });
+    return agent;
   };
 
   return {
@@ -102,7 +142,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
           : await deps.storage.importedAgentCatalog.patchState(entryId, {
               state: "active",
             });
-      await deps.publishRealtime("system", "agents", {
+      await announce({
         type: "imported_agent_catalog_activated",
         entryId,
         workspaceId: catalogEntry.workspaceId,
@@ -117,7 +157,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
     archiveAgentProfile: async (agentId: string, input: AgentProfileArchiveInput): Promise<AgentProfileRecord> => {
       const archived = await deps.storage.agentProfiles.archive(agentId, input);
       const agent = await getAgent(archived.agentId);
-      await deps.publishRealtime("system", "agents", {
+      await announce({
         type: "agent_profile_archived",
         agentId: agent.agentId,
         roleId: agent.roleId,
@@ -125,27 +165,27 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       });
       return agent;
     },
-    createAgentProfile: async (input: AgentProfileCreateInput): Promise<AgentProfileRecord> => {
-      checkSpecialistInstructions(input.specialist);
-      if (input.presetDefaults?.runVariableSchema) await deps.requireTypedRunVariables();
-      const created = await deps.storage.agentProfiles.create(input);
-      const agent = await getAgent(created.agentId);
-      await deps.publishRealtime("system", "agents", {
-        type: "agent_profile_created",
-        agentId: agent.agentId,
-        roleId: agent.roleId,
-        name: agent.name,
-        isBuiltin: agent.isBuiltin,
-      });
-      return agent;
+    createAgentProfile: async (input: AgentProfileCreateInput, actorId?: string): Promise<AgentProfileRecord> => {
+      await checkSettings(input);
+      return announceCreated(await deps.storage.agentProfiles.create(input, undefined, { source: "created", actorId }));
+    },
+    duplicateAgentProfile: async (
+      agentId: string,
+      input: AgentProfileDuplicateInput,
+      actorId?: string,
+    ): Promise<AgentProfileRecord> => {
+      await checkSettings(await deps.storage.agentProfiles.get(agentId));
+      return announceCreated(await deps.storage.agentProfiles.duplicate(agentId, input, actorId));
     },
     getAgent,
+    getAgentRevision: async (agentId: string, revision: number): Promise<AgentRevisionRecord> =>
+      deps.storage.agentProfiles.getRevision(agentId, revision),
     getImportedAgentCatalogEntry: async (entryId: string): Promise<ImportedAgentCatalogRecord> =>
       deps.storage.importedAgentCatalog.get(entryId),
     hardDeleteAgentProfile: async (agentId: string): Promise<boolean> => {
       const deleted = await deps.storage.agentProfiles.hardDelete(agentId);
       if (deleted) {
-        await deps.publishRealtime("system", "agents", {
+        await announce({
           type: "agent_profile_deleted",
           agentId,
         });
@@ -160,7 +200,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
         repoUrl: input.repoUrl,
         ref: input.ref,
       });
-      await deps.publishRealtime("system", "agents", {
+      await announce({
         type: "imported_agent_catalog_imported",
         workspaceId,
         importedCount: imported.importedCount,
@@ -169,6 +209,8 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       });
       return imported;
     },
+    listAgentRevisions: async (agentId: string, limit?: number, before?: number): Promise<AgentRevisionPage> =>
+      deps.storage.agentProfiles.listRevisions(agentId, limit, before),
     listAgents: async (view = "active", limit = 500): Promise<AgentProfileRecord[]> => {
       const profiles = await deps.storage.agentProfiles.list(view, limit);
       const runtime = await buildAgentRuntimeRollups(deps.storage, profiles);
@@ -224,7 +266,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       input: ImportedAgentCatalogStatePatchInput,
     ): Promise<ImportedAgentCatalogRecord> => {
       const updated = await deps.storage.importedAgentCatalog.patchState(entryId, input);
-      await deps.publishRealtime("system", "agents", {
+      await announce({
         type: "imported_agent_catalog_updated",
         entryId: updated.entryId,
         workspaceId: updated.workspaceId,
@@ -235,25 +277,35 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
     restoreAgentProfile: async (agentId: string): Promise<AgentProfileRecord> => {
       const restored = await deps.storage.agentProfiles.restore(agentId);
       const agent = await getAgent(restored.agentId);
-      await deps.publishRealtime("system", "agents", {
+      await announce({
         type: "agent_profile_restored",
         agentId: agent.agentId,
         roleId: agent.roleId,
       });
       return agent;
     },
-    updateAgentProfile: async (agentId: string, input: AgentProfileUpdateInput): Promise<AgentProfileRecord> => {
-      checkSpecialistInstructions(input.specialist);
-      if (input.presetDefaults?.runVariableSchema) await deps.requireTypedRunVariables();
-      const updated = await deps.storage.agentProfiles.update(agentId, input);
-      const agent = await getAgent(updated.agentId);
-      await deps.publishRealtime("system", "agents", {
-        type: "agent_profile_updated",
-        agentId: agent.agentId,
-        roleId: agent.roleId,
-        name: agent.name,
-      });
-      return agent;
+    restoreAgentRevision: async (
+      agentId: string,
+      revision: number,
+      expectedUpdatedAt: string,
+      actorId?: string,
+    ): Promise<AgentProfileRecord> => {
+      // The checks may have become stricter since this version was saved.
+      const { config } = await deps.storage.agentProfiles.getRevision(agentId, revision);
+      await checkSettings(config);
+      return announceUpdated(
+        await deps.storage.agentProfiles.restoreRevision(agentId, revision, expectedUpdatedAt, actorId),
+      );
+    },
+    updateAgentProfile: async (
+      agentId: string,
+      input: AgentProfileUpdateInput,
+      actorId?: string,
+    ): Promise<AgentProfileRecord> => {
+      await checkSettings(input);
+      return announceUpdated(
+        await deps.storage.agentProfiles.update(agentId, input, undefined, { source: "edited", actorId }),
+      );
     },
   };
 }

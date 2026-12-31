@@ -15,6 +15,7 @@ const api = vi.hoisted(() => ({
 vi.mock("@goatcitadel/mission-control-shared/api/client", () => api);
 vi.mock("@goatcitadel/mission-control-shared/api/client-core", () => ({ getGatewayApiBaseUrl: () => "http://one" }));
 const agent: AgentProfileRecord = {
+  revision: 1,
   agentId: "research",
   roleId: "researcher",
   name: "Research",

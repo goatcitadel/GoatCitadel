@@ -941,11 +941,12 @@ describe("Postgres migration ledger compatibility", () => {
     // v250 adds the memory word form index. v251 adds the background helper table (four columns, two indexes).
     // v252 adds the chat goal table (24 columns, one index).
     // v253 adds the table of what running chats are working on (10 columns, four indexes).
+    // v254 adds saved versions of agent profiles (nine columns) and the profile's current version (one column).
     // Keep independent drift tripwires for the complete current shape.
-    assert.equal(manifest.tables.length, 388);
+    assert.equal(manifest.tables.length, 389);
     assert.equal(
       manifest.tables.reduce((count, table) => count + table.columns.length, 0),
-      5_285,
+      5_295,
     );
     assert.equal(manifest.indexes.length, 798);
     assert.deepEqual(
@@ -1179,7 +1180,7 @@ describe("Postgres migration ledger compatibility", () => {
 
   it("covers every canonical IF NOT EXISTS table and index and fails closed on catalog issues", () => {
     const manifest = buildPostgresSchemaShapeManifest(POSTGRES_MIGRATIONS);
-    assert.equal(manifest.tables.length, 388);
+    assert.equal(manifest.tables.length, 389);
     assert.equal(manifest.indexes.length, 815);
     assert.equal(
       manifest.tables.every((table) => table.columns.length > 0),

@@ -23,6 +23,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/operators-agents-files", () => 
   restoreAgentProfile: vi.fn(),
 }));
 const agent: AgentProfileRecord = {
+  revision: 1,
   agentId: "a",
   roleId: "custom",
   name: "Agent",

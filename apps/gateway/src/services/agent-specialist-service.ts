@@ -6,6 +6,7 @@ import {
   redactStructuredSecrets,
   renderSpecialistInstructions,
   ValidationError,
+  type AgentPresetDefaults,
   type AgentProfileRecord,
   type AgentSpecialist,
   type ChatCompletionRequest,
@@ -29,6 +30,33 @@ export function checkSpecialistInstructions(instructions?: AgentSpecialist | nul
       field: "specialist",
       message: "Remove hidden text or instructions that override permission, approval or system rules.",
     });
+  }
+}
+
+/** Every saved version keeps this text, so a credential has to be caught before it is stored. */
+export function checkAgentText(settings: {
+  name?: string;
+  title?: string;
+  summary?: string;
+  specialties?: readonly string[];
+  aliases?: readonly string[];
+  presetDefaults?: AgentPresetDefaults | null;
+}): void {
+  const { presetDefaults: preset } = settings;
+  const texts = [
+    settings.name,
+    settings.title,
+    settings.summary,
+    ...(settings.specialties ?? []),
+    ...(settings.aliases ?? []),
+    preset?.presetLabel,
+    preset?.presetSummary,
+    preset?.promptFraming,
+    ...Object.values(preset?.runVariableDefaults ?? {}),
+    ...(preset?.runVariableSchema ? [JSON.stringify(preset.runVariableSchema)] : []),
+  ];
+  if (texts.some((text) => typeof text === "string" && redactStructuredSecrets(text).value !== text)) {
+    throw new ValidationError({ message: "Remove credentials from the agent's settings." });
   }
 }
 

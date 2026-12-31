@@ -31,6 +31,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/operators-agents-files", () => 
 
 const now = "2026-09-30T00:00:00.000Z";
 const agent: AgentProfileRecord = {
+  revision: 1,
   agentId: "agent-real",
   roleId: "coder",
   name: "Coder",
@@ -239,13 +240,11 @@ describe("Library context policy inspection", () => {
       if (failure === "different tool") api.evaluateToolAccess.mockResolvedValue({ ...decision, toolName: "fs.write" });
       if (failure === "missing boolean") api.evaluateToolAccess.mockResolvedValue({ ...decision, allowed: undefined });
       if (failure === "changed profile")
-        api.fetchEffectivePermissionProfile
-          .mockResolvedValueOnce(profile)
-          .mockResolvedValue({
-            ...profile,
-            permissionProfileId: "new",
-            permissionProfile: { ...profile.permissionProfile, profileId: "new" },
-          });
+        api.fetchEffectivePermissionProfile.mockResolvedValueOnce(profile).mockResolvedValue({
+          ...profile,
+          permissionProfileId: "new",
+          permissionProfile: { ...profile.permissionProfile, profileId: "new" },
+        });
       if (failure === "changed override")
         api.evaluateToolAccess.mockResolvedValue({ ...decision, localOperatorOverrideId: "unexpected" });
       await expect(inspectSelectedToolPolicy(input, () => true)).rejects.toThrow();
@@ -288,12 +287,10 @@ describe("Library context policy inspection", () => {
     },
   );
   it("compares canonical snapshots without treating object key order as an edit", async () => {
-    api.fetchEffectivePermissionProfile
-      .mockResolvedValueOnce(profile)
-      .mockResolvedValue({
-        ...profile,
-        permissionProfile: { approvalMode: "approve_all", label: "Safe profile", profileId: "safe" },
-      });
+    api.fetchEffectivePermissionProfile.mockResolvedValueOnce(profile).mockResolvedValue({
+      ...profile,
+      permissionProfile: { approvalMode: "approve_all", label: "Safe profile", profileId: "safe" },
+    });
     await expect(inspectSelectedToolPolicy(input, () => true)).resolves.toMatchObject({ profileLabel: "Safe profile" });
   });
   it("does not evaluate an override ID with no matching owner snapshot", async () => {

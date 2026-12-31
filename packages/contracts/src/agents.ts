@@ -24,6 +24,8 @@ export interface AgentPresetDefaults {
 
 export interface AgentProfileRecord {
   agentId: string;
+  /** The saved version of the configuration that is live now. */
+  revision: number;
   roleId: string;
   name: string;
   title: string;
