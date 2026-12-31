@@ -84,19 +84,23 @@ export function useChatNoticesAndPresetRefresh({ workspaceId, sessionId, coordin
       }
       setActiveAgents(response.items);
       setPresetProfiles(
-        response.items
-          .filter((item) => item.presetDefaults?.presetLabel)
-          .map((item) => ({
-            agentId: item.agentId,
-            label: item.presetDefaults?.presetLabel ?? item.name,
-            summary: item.presetDefaults?.presetSummary,
-            routeHint: item.presetDefaults?.routeHint,
-            preferredProviderId: item.presetDefaults?.preferredProviderId,
-            preferredModel: item.presetDefaults?.preferredModel,
-            toolsPosture: item.presetDefaults?.toolsPosture,
-            knowledgeAttachmentIds: item.presetDefaults?.knowledgeAttachmentIds,
-            promptFraming: item.presetDefaults?.promptFraming,
-          })),
+        response.items.flatMap(({ agentId, presetDefaults: preset }) =>
+          preset?.presetLabel
+            ? [
+                {
+                  agentId,
+                  label: preset.presetLabel,
+                  summary: preset.presetSummary,
+                  routeHint: preset.routeHint,
+                  preferredProviderId: preset.preferredProviderId,
+                  preferredModel: preset.preferredModel,
+                  toolsPosture: preset.toolsPosture,
+                  knowledgeAttachmentIds: preset.knowledgeAttachmentIds,
+                  promptFraming: preset.promptFraming,
+                },
+              ]
+            : [],
+        ),
       );
     });
   }, [setActiveAgents, setPresetProfiles]);

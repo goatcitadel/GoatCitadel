@@ -244,16 +244,36 @@ function findRoleMatches(verb: string, clause: string): Array<{ index: number; r
   return matches.sort((left, right) => left.index - right.index);
 }
 
+const HELPERS = String.raw`(?:subagents?|agents?|specialists?|delegat\w*|tools?)\b`;
+const REFUSAL = new RegExp(
+  String.raw`\b(?:no|without|avoid|never|do not|don't|don’t)\b(?=[^.;!?\n]*\b${HELPERS})`,
+  "gu",
+);
+const DIRECT_REFUSAL = new RegExp(
+  String.raw`^\S+(?:\s+not)?\s+(?:(?:use|using|ask|asking|start|run|spawn|call|calling|any|other|more|extra|the|a|an|my|your|need|for|to)\s+){0,4}${HELPERS}`,
+  "u",
+);
+
+/**
+ * "Don't use subagents" refuses help. "Use QA to check that no users have admin tools" is a task about tools: once a
+ * worker has a task, only words that refuse the helpers themselves count, and never inside what it should check.
+ */
+function refusesHelpers(text: string): boolean {
+  return [...text.matchAll(REFUSAL)].some((refusal) => {
+    const before = text
+      .slice(0, refusal.index)
+      .split(/[.;!?\n]/u)
+      .at(-1)!;
+    if (!/\b(?:use|start|run|spawn|ask|delegate)\s.*\b(?:to|for)\s/u.test(before)) return true;
+    if (/\b(?:that|whether|if|where|why|how)\s[^,]*$/u.test(before)) return false;
+    return DIRECT_REFUSAL.test(text.slice(refusal.index));
+  });
+}
+
 /** A routing hint for this active turn, never permission to start a child. */
 export function suggestActiveTurnDelegationRoles(content: string): string[] {
   const text = content.toLowerCase();
-  if (
-    /\b(?:no|without|avoid|never|do not|don't|don’t)\b[^.;!?\n]*\b(?:subagents?|agents?|specialists?|delegat\w*|tools?)\b/u.test(
-      text,
-    ) ||
-    /\b(?:answer directly|single run)\b/u.test(text)
-  )
-    return [];
+  if (refusesHelpers(text) || /\b(?:answer directly|single run)\b/u.test(text)) return [];
   // Only the names in the assignment are targets. "Ask QA to check the coder's patch"
   // describes one worker, and "use this product to..." is an ordinary request.
   const selected = new Set<string>();

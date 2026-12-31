@@ -25,6 +25,7 @@ import type { useChatStreamPreferences } from "./useChatStreamPreferences";
 
 type Input = {
   agentProfiles: import("@goatcitadel/contracts").AgentProfileRecord[];
+  readAgentProfiles: () => Promise<void>;
   planningMode: import("@goatcitadel/contracts").ChatPlanningMode;
   sending: boolean;
   blockHistoricalMutation: () => boolean;
@@ -160,6 +161,7 @@ type Input = {
 /** Builds the progressive context dock from the existing runtime owners. */
 export function createChatContextDockProps({
   agentProfiles,
+  readAgentProfiles,
   planningMode,
   sending,
   blockHistoricalMutation,
@@ -312,6 +314,7 @@ export function createChatContextDockProps({
           specialistSuggestions: contextActions.specialistSuggestions,
           specialistCandidates: sessionData.specialistCandidates,
           agentProfiles,
+          readAgentProfiles,
           delegationSuggestion: contextActions.delegationSuggestion,
           learnedMemory: sessionData.learnedMemory,
           secondaryLoading: sessionData.secondaryLoading,

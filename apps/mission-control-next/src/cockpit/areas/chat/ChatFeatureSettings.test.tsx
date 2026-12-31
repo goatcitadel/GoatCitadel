@@ -304,6 +304,20 @@ describe("Cockpit execution settings", () => {
     await act(async () => tree.update(<ChatFeatureSettings dock={{ ...dock, selectedSessionId: "another" }} />));
     expect(tree.root.findByProps({ "aria-label": "Specialist for this plan" }).props.value).toBe("");
   });
+  it("reads the profiles when it opens and when the person returns to this tab", async () => {
+    const dock = fixture();
+    dock.readAgentProfiles = vi.fn(async () => {});
+    await render(dock);
+    expect(dock.readAgentProfiles).toHaveBeenCalledTimes(1);
+    vi.mocked(dock.readAgentProfiles).mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(dock.readAgentProfiles).toHaveBeenCalledTimes(2);
+    await act(async () => tree.unmount());
+    window.dispatchEvent(new Event("focus"));
+    expect(dock.readAgentProfiles).toHaveBeenCalledTimes(2);
+  });
   it("uses the existing governed suggestion, approval, and coding controllers", async () => {
     const dock = fixture();
     dock.supervisedDelegationAvailable = true;

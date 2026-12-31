@@ -124,6 +124,7 @@ export interface ChatContextDockPanelsProps {
   specialistSuggestions: ChatSpecialistCandidateSuggestionRecord[];
   specialistCandidates: ChatSpecialistCandidateRecord[];
   agentProfiles?: AgentProfileRecord[];
+  readAgentProfiles?: () => Promise<void>;
   delegationSuggestion: ChatDelegationSuggestionRecord | null;
   learnedMemory: LearnedMemoryItemRecord[];
   secondaryLoading: boolean;

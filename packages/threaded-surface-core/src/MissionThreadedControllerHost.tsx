@@ -687,6 +687,7 @@ export function MissionThreadedControllerHost({
     ...createChatContextDockProps({
       planningMode: surfaceRuntime.planningMode,
       agentProfiles: presetCatalog.activeAgents,
+      readAgentProfiles: notices.readAgentProfiles,
       sending,
       blockHistoricalMutation: blockHistoricalMutation,
       selectedSessionId: selection.selectedSessionId,

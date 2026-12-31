@@ -23,6 +23,15 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
   });
   const profiles =
     dock.agentProfiles?.filter((profile) => profile.lifecycleStatus === "active" && profile.specialist) ?? [];
+  const { readAgentProfiles } = dock;
+  useEffect(() => {
+    if (!readAgentProfiles) return;
+    // Another tab or the Library may have changed a profile. A failed read keeps the list; the Gateway checks each choice.
+    const refresh = () => void readAgentProfiles().catch(() => undefined);
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [readAgentProfiles]);
   const nameCounts = new Map<string, number>();
   for (const profile of profiles) nameCounts.set(profile.name, (nameCounts.get(profile.name) ?? 0) + 1);
   const profileLabel = (profile: { name: string; roleId: string }) =>

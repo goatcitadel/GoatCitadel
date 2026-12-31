@@ -258,6 +258,12 @@ describe("active-turn delegation confirmation", () => {
     ["Ask QA to confirm that people don't use the old build.", ["qa"]],
     ["Please do not ask the coder; research the options, implement the best one, then test and review it.", []],
     ["Never use the coder for this.", []],
+    ["Use QA to check that no users have access to admin tools.", ["qa"]],
+    ["Use QA to confirm no users have access to admin tools.", ["qa"]],
+    ["Ask QA to verify that people do not see other agents.", ["qa"]],
+    ["Use QA to test this without using any tools.", []],
+    ["Ask QA to test this, but don't use other agents.", []],
+    ["Do not, under any circumstances, use subagents.", []],
   ])("finds the workers named after the task in: %s", (message, roles) => {
     expect(suggestActiveTurnDelegationRoles(message)).toEqual(roles);
   });
