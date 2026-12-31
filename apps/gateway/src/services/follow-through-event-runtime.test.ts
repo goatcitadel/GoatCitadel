@@ -12,6 +12,7 @@ import {
   type CronRunExecutionToken,
 } from "@goatcitadel/contracts";
 import { buildCronChatAdmissionIdentity } from "./chat-autonomous-turn-service.js";
+import { ChatAgentUnavailableError } from "./agent-runtime-resolver.js";
 import { ScheduledChatProviderRouteError } from "./chat-feature-admission-service.js";
 import { CronAutomationService } from "./gateway/cron-automation-service.js";
 import { createTestCronSpecOwner } from "./gateway/cron-spec-owner.test-utils.js";
@@ -576,6 +577,7 @@ it("leaves an occurrence whose retry schedule was lost to boot recovery, which r
 it("settles at once, with its own reason, a retry refused because a record it needs is gone", async () => {
   for (const [prefix, refusal, reason] of [
     ["gc-event-wake-notfound-", () => new NotFoundError({ entity: "Chat session", id: "s" }), "Chat session"],
+    ["gc-event-wake-agent-", () => new ChatAgentUnavailableError({ message: "The agent is archived." }), "archived"],
     ["gc-event-wake-route-", () => new ScheduledChatProviderRouteError(), "could not verify its provider and model"],
   ] as const) {
     const race = await seedSessionRace(prefix);

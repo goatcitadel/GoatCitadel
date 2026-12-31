@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   BUILTIN_AGENT_PROFILES,
@@ -133,9 +134,26 @@ describe("delegation started from an ordinary Chat", { timeout: 60_000 }, () => 
       headers: operatorHeaders(),
     });
     expect(original.statusCode, original.body).toBe(200);
-    expect(original.json<ChatDelegationRunDetail>().steps[0]?.instructionSnapshot?.specialist?.instructions).toEqual(
-      specialist,
-    );
+    const snapshot = original.json<ChatDelegationRunDetail>().steps[0]?.instructionSnapshot;
+    expect(snapshot?.specialist?.instructions).toEqual(specialist);
+    const version = await app.inject({ method: "GET", url: `${url}/revisions/1`, headers: operatorHeaders() });
+    const db = new DatabaseSync(path.join(process.env.GOATCITADEL_ROOT_DIR!, "data", "index.db"), { readOnly: true });
+    try {
+      const row = db
+        .prepare(
+          "SELECT agent_id, agent_revision, config_sha256, origin, session_id FROM agent_executions WHERE step_id = ?",
+        )
+        .get(original.json<ChatDelegationRunDetail>().steps[0]!.stepId);
+      expect({ ...row }).toEqual({
+        agent_id: profile.agentId,
+        agent_revision: 1,
+        config_sha256: version.json<{ sha256: string }>().sha256,
+        origin: "delegated",
+        session_id: sessionId,
+      });
+    } finally {
+      db.close();
+    }
     const archive = await app.inject({
       method: "POST",
       url: `${url}/archive`,
@@ -171,6 +189,35 @@ describe("delegation started from an ordinary Chat", { timeout: 60_000 }, () => 
       expect(calls.join("\n")).toContain(own.verification);
       expect(calls.join("\n")).not.toContain(unrelated.verification);
     }
+  });
+
+  it("gives a worker its own role, not the agent of the chat that delegated", async () => {
+    const sessionId = await createChat();
+    const ops = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "ops")!;
+    const qa = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!;
+    const prefsUrl = `/api/v1/chat/sessions/${sessionId}/prefs`;
+    const prefs = await app.inject({ method: "GET", url: prefsUrl, headers: operatorHeaders() });
+    const chosen = await app.inject({
+      method: "PATCH",
+      url: prefsUrl,
+      headers: mutationHeaders(key("choose-agent")),
+      payload: { agentId: ops.agentId, expectedRevision: prefs.json<{ revision: number }>().revision },
+    });
+    expect(chosen.statusCode, chosen.body).toBe(200);
+    const start = fakeProvider.requests.length;
+    await sendTurn(sessionId);
+    expect(fakeProvider.requests.slice(start).some(({ rawBody }) => rawBody.includes(ops.specialist.approach))).toBe(
+      true,
+    );
+    const delegated = fakeProvider.requests.length;
+    expectCompleted(await delegate(sessionId, { objective: "Check the release", roles: ["QA"] }));
+    const worker = fakeProvider.requests
+      .slice(delegated)
+      .map(({ rawBody }) => rawBody)
+      .filter((body) => body.includes("[Subagent Task]"))
+      .join("\n");
+    expect(worker).toContain(qa.specialist.approach);
+    expect(worker).not.toContain(ops.specialist.approach);
   });
 
   it("runs when the request is scoped to the chat's previous delegation", async () => {

@@ -2,6 +2,7 @@
 import { observeActiveCronAgentRun, reconcileCompletedCronChannelDelivery } from "./cron-channel-reconciliation.js";
 import { resolveCronAgentWorkspaceScope } from "./cron-agent-workspace-scope.js";
 import { requireClaimedCommitmentOccurrence } from "../scheduled-cron-storage-guards.js";
+import { ChatAgentUnavailableError } from "../agent-runtime-resolver.js";
 import { ScheduledChatProviderRouteError } from "../chat-feature-admission-service.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -907,9 +908,14 @@ export class CronAutomationService {
     } catch (error) {
       // An event occurrence owns its only admission key (event:<id>), so settling it would spend the event.
       if (eventSourced) return await this.deferEventOccurrence(current, retrying, error);
-      // Both refusals happen before a durable child exists (the enqueue owner cancels any turn admission it made);
+      // These refusals happen before a durable child exists (the enqueue owner cancels any turn admission it made);
       // settle so the job keeps no active run.
-      if (!(error instanceof ScheduledChatProviderRouteError) && !isAgentTurnSessionBusyConflict(error)) throw error;
+      if (
+        !(error instanceof ScheduledChatProviderRouteError) &&
+        !(error instanceof ChatAgentUnavailableError) &&
+        !isAgentTurnSessionBusyConflict(error)
+      )
+        throw error;
       await this.settleCanonicalAgentTurnCronRun(current, "failed", {
         failureMessage: error.message,
       });

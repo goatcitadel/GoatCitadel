@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { ChatMessageRecord, ChatSendMessageRequest } from "@goatcitadel/contracts";
+import { BUILTIN_AGENT_PROFILES, type ChatMessageRecord, type ChatSendMessageRequest } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { prepareAgentChatTurn, type ChatTurnPrepHost } from "./chat-turn-prep-service.js";
 import { freezeChatTurnExecutionRequest } from "./session-control-service.js";
@@ -137,6 +137,60 @@ describe("Chat send preparation preserves operator preferences", () => {
       { branchKind: "append", existingUserMessage: userMessage, ingestUserMessage: false, turnId: "turn-parts" },
     );
     expect(prepared.effectiveToolAutonomy).toBe(extra ? "safe_auto" : "manual");
+  });
+
+  it("keeps the chat's agent for a small local model, which otherwise gets the compact prompt", async () => {
+    const { storage, host, userMessage } = await createFixture();
+    const agent = BUILTIN_AGENT_PROFILES[0]!;
+    await storage.chatSessionMeta.patch(SESSION_ID, { origin: "operator" });
+    await storage.chatSessionPrefs.patch(SESSION_ID, {
+      providerId: "llamacpp",
+      toolAutonomy: "safe_auto",
+      agentId: agent.agentId,
+    });
+    userMessage.content = "Hello!";
+    const asked = vi.fn<NonNullable<ChatTurnPrepHost["resolveChatFeatureAdmission"]>>(async ({ agentId }) => ({
+      references: {
+        version: "chat.turn.feature-references.v1",
+        ...(agentId
+          ? {
+              agent: {
+                version: 1,
+                agentId,
+                roleId: agent.roleId,
+                revision: 1,
+                sha256: "a".repeat(64),
+                name: agent.name,
+                title: agent.title,
+                summary: agent.summary,
+                instructions: agent.specialist,
+              },
+            }
+          : {}),
+      },
+      referenceSha256: "b".repeat(64),
+    }));
+    host.resolveChatFeatureAdmission = asked;
+    host.assertTurnAdmissionWrite = async () => undefined;
+    const history = vi.spyOn(host, "buildLlmMessagesFromBranchPath");
+    const prepared = await prepareAgentChatTurn(
+      host,
+      SESSION_ID,
+      { content: userMessage.content },
+      {
+        branchKind: "append",
+        existingUserMessage: userMessage,
+        ingestUserMessage: false,
+        turnId: "turn-agent",
+        turnAdmission: {
+          identity: { workspaceId: "default", sessionId: SESSION_ID, turnId: "turn-agent" },
+          admittedRequest: {},
+        } as never,
+      },
+    );
+    expect(asked.mock.calls[0]?.[0].agentId).toBe(agent.agentId);
+    expect(prepared.effectiveToolAutonomy, "the same as without an agent").toBe("manual");
+    expect(JSON.stringify(history.mock.calls[0])).toContain(JSON.stringify(agent.specialist.approach).slice(1, -1));
   });
 
   it.each([

@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import {
   canonicalJsonString,
   ConflictError,
-  DelegatedSpecialistSchema,
   redactStructuredSecrets,
   renderSpecialistInstructions,
   ValidationError,
@@ -21,16 +20,16 @@ export interface SpecialistProfileReader {
 
 export function checkSpecialistInstructions(instructions?: AgentSpecialist | null): void {
   if (!instructions) return;
-  const text = renderSpecialistInstructions(instructions);
-  if (redactStructuredSecrets(text).value !== text) {
-    throw new ValidationError({ field: "specialist", message: "Remove credentials from the specialist instructions." });
-  }
-  if (scanPromptwareContent({ source: "agent_specialist", content: text, maxFindings: 1 }).length) {
-    throw new ValidationError({
-      field: "specialist",
-      message: "Remove hidden text or instructions that override permission, approval or system rules.",
-    });
-  }
+  const problem = findUnsafeAgentText(renderSpecialistInstructions(instructions));
+  if (problem) throw new ValidationError({ field: "specialist", message: problem });
+}
+
+/** What to fix before a model may see this text, or nothing. */
+export function findUnsafeAgentText(text: string): string | undefined {
+  if (redactStructuredSecrets(text).value !== text) return "Remove credentials from the specialist instructions.";
+  if (scanPromptwareContent({ source: "agent_specialist", content: text, maxFindings: 1 }).length)
+    return "Remove hidden text or instructions that override permission, approval or system rules.";
+  return undefined;
 }
 
 /**
@@ -75,41 +74,6 @@ export async function splitArchivedRoles(
 export function describeArchivedRoles(roles: readonly string[] | undefined): string {
   if (!roles?.length) return "";
   return ` Not included because ${roles.length === 1 ? "the profile is" : "their profiles are"} archived: ${roles.join(", ")}.`;
-}
-
-/** Resolve only an exact role ID. Never promote catalog entries, aliases, arbitrary labels or preset prompts. */
-export async function readDelegatedSpecialists(
-  profiles: SpecialistProfileReader | undefined,
-  roles: readonly string[],
-): Promise<Map<string, DelegatedSpecialist>> {
-  const result = new Map<string, DelegatedSpecialist>();
-  if (!profiles) return result;
-  for (const roleId of new Set(roles)) {
-    const profile = await profiles.getByRoleId(roleId);
-    if (!profile) continue; // Free-form labels remain valid unconfigured delegation roles.
-    if (profile.roleId === roleId && profile.lifecycleStatus === "archived") {
-      throw new ConflictError({
-        message: `The ${roleId} agent profile is archived. Restore it or choose an active role.`,
-      });
-    }
-    if (profile.roleId !== roleId || profile.lifecycleStatus !== "active") {
-      throw new ConflictError({ message: "This agent profile is unavailable. Restore it or choose an active role." });
-    }
-    if (!profile.specialist) continue;
-    checkSpecialistInstructions(profile.specialist);
-    result.set(
-      roleId,
-      DelegatedSpecialistSchema.parse({
-        version: 1,
-        agentId: profile.agentId,
-        roleId,
-        updatedAt: profile.updatedAt,
-        source: profile.specialistSource,
-        instructions: profile.specialist,
-      }),
-    );
-  }
-  return result;
 }
 
 /** Never substitute another plan or run an unconfigured worker for an explicit selection. */

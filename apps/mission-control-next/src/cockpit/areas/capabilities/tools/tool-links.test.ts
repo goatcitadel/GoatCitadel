@@ -1,16 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { connectorIdFromSource, connectorPanelSource } from "../connectors/connector-links";
+import { TOOLS_HREF, toolGroupItemHref, toolHref, toolNameFromCapabilityId } from "./tool-links";
 import {
-  TOOLS_HREF,
   TOOL_PANEL_SOURCE_PREFIX,
   toolBlockHref,
   toolGroupIdFromSearch,
   toolGroupIdFromSource,
-  toolGroupItemHref,
-  toolHref,
-  toolNameFromCapabilityId,
   toolPanelSource,
-} from "./tool-links";
+} from "./tool-panel-links";
 
 describe("tool group addresses", () => {
   it("puts the group in the address and reads it back", () => {

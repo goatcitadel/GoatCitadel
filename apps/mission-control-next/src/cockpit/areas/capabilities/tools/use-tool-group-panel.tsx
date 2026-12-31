@@ -4,13 +4,8 @@ import type { CapabilityToolGroupItem, ToolGroupId } from "@goatcitadel/contract
 import { useInspector } from "../../../app/inspector";
 import { useCockpitRoute } from "../../../app/use-cockpit-route";
 import { ToolGroupPanel } from "./ToolGroupPanel";
-import {
-  TOOLS_HREF,
-  toolGroupIdFromSearch,
-  toolGroupIdFromSource,
-  toolGroupItemHref,
-  toolPanelSource,
-} from "./tool-links";
+import { TOOLS_HREF, toolGroupItemHref } from "./tool-links";
+import { toolGroupIdFromSearch, toolGroupIdFromSource, toolPanelSource } from "./tool-panel-links";
 
 /**
  * Connects the Tools tab to the inspector, the way the Connectors tab does it. The address says which group is open

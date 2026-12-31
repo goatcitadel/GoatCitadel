@@ -13,9 +13,9 @@ import {
   applyDelegatedSpecialist,
   assertSpecialistSelection,
   checkSpecialistInstructions,
-  readDelegatedSpecialists,
   specialistPlanHash,
 } from "./agent-specialist-service.js";
+import { readDelegatedSpecialists } from "./agent-runtime-resolver.js";
 
 const profile = (roleId: string): AgentProfileRecord => ({
   ...BUILTIN_AGENT_PROFILES.find((row) => row.roleId === roleId)!,

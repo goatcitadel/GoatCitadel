@@ -1015,6 +1015,7 @@ export class Storage {
       this.db.prepare("DELETE FROM research_runs WHERE session_id = ?").run(sid);
       this.db.prepare("DELETE FROM chat_delegation_runs WHERE session_id = ?").run(sid);
       const simpleSessionDeletes = [
+        "agent_executions",
         "proactive_actions",
         "proactive_runs",
         "agent_commitments",
