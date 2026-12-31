@@ -97,6 +97,7 @@ export interface ChatMessageHistoryDependencies {
   /** Gateway-owned lifecycle evidence; no source or summary text crosses this boundary. */
   onCompaction?(input: {
     phase: "before" | "after";
+    local: boolean;
     sessionId: string;
     branchHeadTurnId: string;
     startTurnId: string;
@@ -678,6 +679,7 @@ async function compactBranchMappedMessages(
     const windowMessages = windowTurnIds.flatMap((turnId) => grouped.get(turnId) ?? []);
     const summaryResult = await getOrCreateConversationSummary(deps, {
       sessionId: input.sessionId,
+      local: Boolean(local),
       branchHeadTurnId: input.branchHeadTurnId,
       turnIds: windowTurnIds,
       messages: windowMessages,
@@ -918,6 +920,7 @@ async function getOrCreateConversationSummary(
   deps: ChatMessageHistoryDependencies,
   input: {
     sessionId: string;
+    local: boolean;
     branchHeadTurnId: string;
     turnIds: string[];
     messages: ChatMessageRecord[];
@@ -970,6 +973,7 @@ async function getOrCreateConversationSummary(
     }
     await deps.onCompaction?.({
       phase: "before",
+      local: input.local,
       sessionId: input.sessionId,
       branchHeadTurnId: input.branchHeadTurnId,
       startTurnId: input.turnIds[0]!,
@@ -991,6 +995,7 @@ async function getOrCreateConversationSummary(
     });
     await deps.onCompaction?.({
       phase: "after",
+      local: input.local,
       sessionId: input.sessionId,
       branchHeadTurnId: input.branchHeadTurnId,
       startTurnId: input.turnIds[0]!,

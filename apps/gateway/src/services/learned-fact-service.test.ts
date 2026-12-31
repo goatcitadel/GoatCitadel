@@ -25,6 +25,7 @@ let envelopes: ReturnType<typeof vi.fn>;
 let onError: ReturnType<typeof vi.fn>;
 let sourcesCurrent: boolean;
 let signals: unknown[];
+let tasks: Promise<void>[];
 const settings = { on: true, admin: true, memory: true, autonomyOff: false, profile: "local" };
 let turns = 0;
 /** Seconds since the last turn. */
@@ -36,6 +37,7 @@ beforeEach(() => {
   later = 0;
   sourcesCurrent = true;
   signals = [];
+  tasks = [];
   root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-learned-facts-"));
   storage = storages.open({ transcriptsDir: path.join(root, "transcripts"), auditDir: path.join(root, "audit") });
   const store = createSqliteAsyncStorage(storage);
@@ -43,7 +45,8 @@ beforeEach(() => {
   onError = vi.fn();
   memory = new MemoryLifecycleService({
     context: {} as never,
-    learned: {} as never,
+    learned: { listChatSessionLearnedMemory: async () => ({ items: [], conflicts: [] }) } as never,
+    registerBackgroundTask: (task) => tasks.push(task),
     maintenance: {} as never,
     admin: {
       gatewaySql: store.gatewaySql,
@@ -56,7 +59,7 @@ beforeEach(() => {
     } as never,
     learnings: store.memoryLearnings,
     recallStorage: store,
-    isLearningRecallEnabled: async () => true,
+    isLearningRecallEnabled: async () => settings.memory,
     evidence: { createEnvelope: envelopes } as never,
     resolveLearnedMemoryPolicy: async () => ({ allowWrite: true, reason: "allowed" }),
     readTranscriptOrEmpty: async () => [],
@@ -204,6 +207,94 @@ async function act(action: "undo" | "save" | "dismiss", index = 0) {
   const { candidateId, revision } = (await notices())[index]!;
   return await service.change({ ...chat, candidateId, revision, actorId: "operator-1" }, action);
 }
+
+describe("lessons from local compaction", () => {
+  const fix = "Checking the schema before import fixed the duplicate invoice bug.";
+  async function compact() {
+    const previous = say("Please review the import.");
+    const source = say(fix);
+    const window = { ...chat, turnIds: [previous.turnId, source.turnId], local: true, sourceHash: "window-hash" };
+    memory.schedulePrecompactionFlush(window);
+    await Promise.all(tasks);
+    memory.schedulePrecompactionFlush(window);
+    await Promise.all(tasks);
+    const pending = await memory.listTraceMemoryCandidates({ ...chat, status: "proposed" });
+    expect(pending).toHaveLength(1);
+    const proposal = pending[0]!;
+    expect(proposal).toMatchObject({
+      sourceMessageId: source.messageId,
+      candidateType: "workflow",
+      proposedInsight: fix,
+      sourceRefs: expect.arrayContaining([{ sourceType: "turn", sourceRef: source.turnId }]),
+      metadata: {
+        compactionLesson: "successful_strategy",
+        sourceHash: "window-hash",
+        embeddingStatus: "deferred_until_review",
+      },
+    });
+    return {
+      candidateId: proposal.candidateId,
+      review: { workspaceId: chat.workspaceId, expectedReviewHash: proposal.reviewHash! },
+      source,
+    };
+  }
+
+  it("makes a reviewed workflow available in another private chat, never through automatic fact saving", async () => {
+    openChat("next");
+    openChat("shared", "group");
+    const recall = (sessionId: string, workspaceId = "default") =>
+      memory.collectTrustedRecallSources({ workspaceId, sessionId });
+    const { candidateId, review } = await compact();
+    await service.saveCandidates([candidateId], chat.workspaceId);
+    await expect(
+      memory.promoteTraceMemoryCandidate(candidateId, LEARNED_FACT_ACTOR_ID, review, { automatic: true }),
+    ).rejects.toThrow("Review this lesson");
+    await expect(memory.promoteTraceMemoryCandidate(candidateId)).rejects.toThrow("Review this lesson");
+    expect(await recall("next")).toEqual([]);
+    const learning = await memory.promoteTraceMemoryCandidate(candidateId, "operator-1", review);
+    expect(learning).toMatchObject({ type: "workflow", status: "trusted", authority: "operator" });
+    expect(await recall("next")).toMatchObject([{ learningId: learning.learningId, content: fix }]);
+    expect(await recall("shared")).toEqual([]);
+    expect(await recall("next", "another-workspace")).toEqual([]);
+  });
+
+  it("rechecks the memory switch before editing or saving a lesson", async () => {
+    const { candidateId, review } = await compact();
+    settings.memory = false;
+    await expect(
+      memory.editTraceMemoryCandidate(
+        candidateId,
+        { ...review, proposedInsight: "Check the invoice schema before importing." },
+        "operator-1",
+      ),
+    ).rejects.toThrow("no longer eligible");
+    await expect(memory.promoteTraceMemoryCandidate(candidateId, "operator-1", review)).rejects.toThrow(
+      "no longer eligible",
+    );
+    expect(await saved()).toEqual([]);
+  });
+
+  it("refuses a stale lesson when the operator's original message changes", async () => {
+    const { candidateId, review, source } = await compact();
+    storage.chatMessages.upsert(
+      {
+        sessionId: source.sessionId,
+        messageId: source.messageId,
+        timestamp: at(2),
+        role: "user",
+        actorType: "user",
+        actorId: "operator",
+        sourceAuthority: "operator",
+        content: "The import problem remains open.",
+      },
+      at(3),
+    );
+    await expect(memory.promoteTraceMemoryCandidate(candidateId, "operator-1", review)).rejects.toThrow(
+      "source of this memory suggestion changed",
+    );
+    expect(await saved()).toEqual([]);
+  });
+});
 
 describe("saving without asking", () => {
   it("saves what the operator said and records that nobody approved it", async () => {

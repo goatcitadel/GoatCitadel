@@ -701,13 +701,17 @@ export class LlmService {
     return typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
   }
 
-  /** Use the selected endpoint, even when a local and a hosted provider serve the same model. */
+  /** The selected endpoint decides locality even when two providers serve the same model. */
+  public isLocalProvider(providerId: string): boolean {
+    const provider = this.providers.get(providerId);
+    return Boolean(provider && isRouteLocalProvider(provider));
+  }
+
   public getLocalChatCompaction(
     providerId: string,
     model: string,
   ): { percent: number; contextWindow: number; outputTokenLimit: number } | undefined {
-    const provider = this.providers.get(providerId);
-    if (!provider || !isRouteLocalProvider(provider) || !model.trim()) return undefined;
+    if (!this.isLocalProvider(providerId) || !model.trim()) return undefined;
     const contextWindow = this.getModelContextWindow(providerId, model);
     const outputTokenLimit = this.getModelOutputTokenLimit(providerId, model);
     if (!contextWindow || !outputTokenLimit) return undefined;

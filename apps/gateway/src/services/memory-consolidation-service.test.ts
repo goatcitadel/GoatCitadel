@@ -126,6 +126,121 @@ function createHarness(overrides: Partial<MemoryConsolidationDeps> = {}) {
 }
 
 describe("MemoryConsolidationService", () => {
+  it.each([true, false])("checks the lease before a third slow local review (renewed %s)", async (renewed) => {
+    let time = Date.parse("2026-07-05T10:00:00.000Z");
+    let expires = 0;
+    let reviews = 0;
+    const commitProgress = vi.fn(async () => undefined);
+    const { service } = createHarness({
+      now: () => new Date(time),
+      resolveModelDefaults: async () => ({ providerId: "studio", model: "Qwen", local: true }),
+      listCompletedTracePage: async () =>
+        ["a", "b", "c"].map((sessionId) => buildTrace({ turnId: sessionId, sessionId })),
+      readTranscriptOrEmpty: async (sessionId) => buildEvents(sessionId, sessionId),
+      claimProgress: async (_workspace, revision, leaseOwner, now, mode) => {
+        if (mode === "renew") {
+          expect(reviews).toBe(2);
+          expect(Date.parse(now)).toBeLessThan(expires);
+          if (!renewed) return undefined;
+        }
+        expires = Date.parse(now) + 300_000;
+        return { revision: revision + 1, leaseOwner, leaseExpiresAt: new Date(expires).toISOString() };
+      },
+      createChatCompletion: async () => {
+        time += 110_000;
+        reviews++;
+        return { choices: [{ message: { role: "assistant", content: "[]" } }] } as never;
+      },
+      commitProgress,
+    });
+    if (!renewed) {
+      await expect(service.runConsolidation()).rejects.toThrow(/lease changed or expired/);
+      expect(reviews).toBe(2);
+      expect(commitProgress).not.toHaveBeenCalled();
+      return;
+    }
+    expect((await service.runConsolidation()).sourceWindowsSampled).toBe(3);
+    expect(reviews).toBe(3);
+    expect(time).toBeLessThan(expires);
+    expect(commitProgress).toHaveBeenCalledWith(
+      "workspace-a",
+      2,
+      expect.any(String),
+      expect.objectContaining({ turnId: "c" }),
+      new Date(time).toISOString(),
+      [],
+    );
+  });
+
+  it.each([true, false])("checks the lease between slow local proposal writes (renewed %s)", async (renewed) => {
+    const start = Date.parse("2026-07-05T10:00:00.000Z");
+    let time = start;
+    let expires = 0;
+    let reviews = 0;
+    let writes = 0;
+    const commitProgress = vi.fn(async () => undefined);
+    const { service } = createHarness({
+      now: () => new Date(time),
+      resolveModelDefaults: async () => ({ local: true }),
+      listCompletedTracePage: async () =>
+        ["a", "b"].map((sessionId) => buildTrace({ turnId: sessionId, sessionId })),
+      readTranscriptOrEmpty: async (sessionId) => buildEvents(sessionId, sessionId),
+      claimProgress: async (_workspace, revision, leaseOwner, now, mode) => {
+        if (mode === "renew") {
+          expect(reviews).toBe(2);
+          expect(writes).toBe(6);
+          expect(Date.parse(now)).toBeLessThan(expires);
+          if (!renewed) return undefined;
+        }
+        expires = Date.parse(now) + 300_000;
+        return { revision: revision + 1, leaseOwner, leaseExpiresAt: new Date(expires).toISOString() };
+      },
+      createChatCompletion: async () => {
+        time += 110_000;
+        reviews++;
+        const content = JSON.stringify(
+          Array.from({ length: reviews === 1 ? 4 : 5 }, (_, index) => ({
+            type: "fact",
+            insight: `Inspect shipment ${reviews}00${index}.`,
+          })),
+        );
+        return { choices: [{ message: { role: "assistant", content } }] } as never;
+      },
+      proposeTraceMemoryCandidate: async () => {
+        time += reviews === 1 ? 8_000 : 9_999;
+        writes++;
+        expect(time).toBeLessThan(expires);
+        return { candidateId: String(writes) } as never;
+      },
+      commitProgress,
+    });
+    if (!renewed) {
+      await expect(service.runConsolidation()).rejects.toThrow(/lease changed or expired before local proposal/);
+      expect(writes).toBe(6);
+      expect(commitProgress).not.toHaveBeenCalled();
+      return;
+    }
+    expect((await service.runConsolidation()).proposed).toBe(9);
+    expect(time - start).toBe(301_995);
+    expect(time).toBeLessThan(expires);
+    expect(commitProgress).toHaveBeenCalledWith(
+      "workspace-a",
+      2,
+      expect.any(String),
+      expect.objectContaining({ turnId: "b" }),
+      new Date(time).toISOString(),
+      [],
+    );
+  });
+
+  it.each([true, false])("extends the review request deadline only on a local route (local %s)", async (local) => {
+    const { service, deps } = createHarness({
+      resolveModelDefaults: async () => ({ providerId: "compatible", model: "Qwen", local }),
+    });
+    await service.runConsolidation();
+    expect(vi.mocked(deps.createChatCompletion).mock.calls[0]![0].timeoutMs).toBe(local ? 120_000 : undefined);
+  });
+
   it("binds canonical source hashes and withholds a proposal if source bytes change during drafting", async () => {
     let hash = "a".repeat(64);
     const h = createHarness({
