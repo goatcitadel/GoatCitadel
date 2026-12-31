@@ -1422,7 +1422,7 @@ export class ChatDelegationService {
     }
     // Recovery uses the persisted step. Evaluation, exploration, auto fan-out and
     // confirmations from older versions never acquire a new live profile.
-    const planRoles = delegationSteps.map((step) => step.role);
+    const planRoles = [...new Set(delegationSteps.map((step) => step.role))];
     const canAssignSpecialists =
       !stableParentRun &&
       !inheritedNormalizationProfile &&
@@ -1430,6 +1430,15 @@ export class ChatDelegationService {
       workflowTemplate !== CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE &&
       (workflowTemplate !== CONFIRMED_DELEGATION_WORKFLOW || options.expectedSpecialistHash);
     const specialists = canAssignSpecialists ? await readDelegatedSpecialists(agentProfiles, planRoles) : undefined;
+    if (!stableParentRun && !specialists && workflowTemplate === CONFIRMED_DELEGATION_WORKFLOW) {
+      // An older confirmation runs without instructions, but its roles may have been archived since.
+      const { archivedRoles } = await splitArchivedRoles(agentProfiles, planRoles);
+      if (archivedRoles.length) {
+        throw new ConflictError({
+          message: `This plan names an archived role: ${archivedRoles.join(", ")}. Restore it or request a new plan.`,
+        });
+      }
+    }
     if (!stableParentRun && input.selectedSpecialist) {
       assertSpecialistSelection(input.selectedSpecialist, planRoles, specialists);
     }
@@ -3053,6 +3062,7 @@ export class ChatDelegationService {
       sessionId,
       objective,
       roles,
+      ...(archivedRoles.length ? { archivedRoles } : {}),
       mode: "sequential",
       confidence,
       reason:

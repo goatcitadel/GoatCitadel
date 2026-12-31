@@ -159,6 +159,7 @@ export function registerChatDelegateRoutes(fastify: FastifyInstance): void {
     const observationOnly = body.data.executionProfile === "read_only_explorer";
     let closed = false;
     let finished = false;
+    let started = false;
     const cleanup = () => {
       if (closed) {
         return;
@@ -203,6 +204,7 @@ export function registerChatDelegateRoutes(fastify: FastifyInstance): void {
         stampDelegateOperatorContext(request, body.data),
         observationOnly ? {} : { abortSignal: controller.signal },
       )) {
+        started = true;
         if (controller.signal.aborted) {
           break;
         }
@@ -219,7 +221,13 @@ export function registerChatDelegateRoutes(fastify: FastifyInstance): void {
     } catch (error) {
       if (!controller.signal.aborted) {
         reply.log.error({ err: error, sessionId: params.data.sessionId }, "chat delegation SSE stream failed");
-        await send({ type: "error", error: getPublicChatSseErrorMessage(error) });
+        // The headers are already sent, so a refusal made before any helper started carries its status here.
+        const refused = !started && isGoatError(error) && error.httpStatus >= 400 && error.httpStatus < 500;
+        await send({
+          type: "error",
+          error: getPublicChatSseErrorMessage(error),
+          ...(refused ? { refusedStatus: error.httpStatus } : {}),
+        });
       }
     } finally {
       if (!finished) {

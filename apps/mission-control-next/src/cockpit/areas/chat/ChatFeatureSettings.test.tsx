@@ -304,6 +304,21 @@ describe("Cockpit execution settings", () => {
     await act(async () => tree.update(<ChatFeatureSettings dock={{ ...dock, selectedSessionId: "another" }} />));
     expect(tree.root.findByProps({ "aria-label": "Specialist for this plan" }).props.value).toBe("");
   });
+  it("names the archived roles a proposed plan left out", async () => {
+    const dock = fixture();
+    dock.agentProfiles = [{ agentId: "a", roleId: "qa", name: "QA Goat", lifecycleStatus: "archived" }] as never;
+    dock.delegationSuggestion = {
+      roles: ["product"],
+      archivedRoles: ["qa"],
+      mode: "sequential",
+      objective: "Plan it",
+    } as never;
+    await render(dock);
+    const plan = tree.root.findByProps({ "aria-label": "Proposed delegation" });
+    expect(plan.findAllByType("p").map((item) => item.children.join(""))).toContain(
+      "Left out because archived: QA Goat",
+    );
+  });
   it("reads the profiles when it opens and when the person returns to this tab", async () => {
     const dock = fixture();
     dock.readAgentProfiles = vi.fn(async () => {});

@@ -2143,6 +2143,7 @@ describe("ChatDelegationService loop 20 coverage", () => {
     expect(picked.suggestion.roles).toEqual(expect.arrayContaining(["architect", "coder", "ops"]));
     expect(picked.suggestion.roles).not.toContain("qa");
     expect(picked.suggestion.reason).toContain("Not included because the profile is archived: qa.");
+    expect(picked.suggestion.archivedRoles).toEqual(["qa"]);
 
     await expect(
       service.suggestChatDelegation("sess-1", { objective: "Check the build", roles: ["qa"] }),
@@ -3036,6 +3037,55 @@ describe("ChatDelegationService loop 20 coverage", () => {
       expect(atAdmission).toEqual([[hasProfile]]);
     },
   );
+
+  it("runs several steps for one chosen specialist, and refuses a second role", async () => {
+    const { deps, service } = createHarness();
+    const qa = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!;
+    const profile = {
+      ...qa,
+      agentId: "qa-id",
+      updatedAt: "first",
+      lifecycleStatus: "active",
+      specialistSource: "builtin",
+    };
+    Object.assign(deps.storage, {
+      agentProfiles: { getByRoleId: async (roleId: string) => (roleId === "qa" ? profile : undefined) },
+    });
+    const run = (second: string) =>
+      service.runChatDelegation("sess-1", {
+        objective: "Check the release",
+        roles: [...new Set(["qa", second])],
+        selectedSpecialist: { agentId: "qa-id", roleId: "qa", updatedAt: "first" },
+        steps: [
+          { stepId: "one", index: 0, role: "qa", objective: "Reproduce it" },
+          { stepId: "two", index: 1, role: second, objective: "Check the fix" },
+        ],
+      });
+    await expect(run("coder")).rejects.toThrow("The specialist changed or is unavailable.");
+    expect(deps.agentSendChatMessage).not.toHaveBeenCalled();
+    expect((await run("qa")).steps).toHaveLength(2);
+  });
+
+  it.each(["archived", "active"])("checks an older confirmation for archived roles (%s)", async (lifecycleStatus) => {
+    const { deps, service, steps } = createHarness();
+    const qa = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!;
+    Object.assign(deps.storage, {
+      agentProfiles: { getByRoleId: async () => ({ ...qa, updatedAt: "first", lifecycleStatus }) },
+    });
+    const run = service.runChatDelegation("sess-1", { objective: "Check the release", roles: ["qa"] }, undefined, {
+      admittedProfile: {
+        selection: { memory: { mode: "auto", retrievalMode: "standard" }, webMode: "off", toolAutonomy: "safe_auto" },
+      } as never,
+      workflowTemplate: CONFIRMED_DELEGATION_WORKFLOW,
+    });
+    if (lifecycleStatus === "archived") {
+      await expect(run).rejects.toThrow("This plan names an archived role: qa.");
+      expect(deps.agentSendChatMessage).not.toHaveBeenCalled();
+      return;
+    }
+    await run;
+    expect([...steps.values()].map((step) => step.instructionSnapshot?.specialist)).toEqual([undefined]);
+  });
 
   it("keeps each step's own instructions when it resumes a persisted plan", async () => {
     const { deps, service, steps } = createHarness();

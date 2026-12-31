@@ -2261,6 +2261,8 @@ export interface ChatDelegationSuggestionRecord {
   sessionId: string;
   objective: string;
   roles: string[];
+  /** Roles the Gateway left out of this plan because their profiles are archived. */
+  archivedRoles?: string[];
   mode: ChatDelegationMode;
   confidence: number;
   reason: string;

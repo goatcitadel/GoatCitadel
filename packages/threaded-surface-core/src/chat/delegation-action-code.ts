@@ -38,6 +38,11 @@ function isStaleProfile(error: unknown): boolean {
   return error instanceof ApiRequestError && error.status === 409;
 }
 
+/** Refused before any helper started. A lost connection or server fault may still have a live run. */
+function wasRefused(error: unknown): boolean {
+  return error instanceof ApiRequestError && Boolean(error.status && error.status >= 400 && error.status < 500);
+}
+
 function sameRoles(left: readonly string[], right: readonly string[]): boolean {
   const names = (roles: readonly string[]) => [...new Set(roles.map((role) => role.trim().toLowerCase()))].sort();
   return names(left).join("\n") === names(right).join("\n");
@@ -372,10 +377,7 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     const observeAsStream = streamEnabled || request.executionProfile === "read_only_explorer";
     if (!observeAsStream) {
       const result = await runChatDelegation(sessionId, request).catch((error: unknown) => {
-        // Refused before any helper started. A lost connection or server fault may still have a live run.
-        if (error instanceof ApiRequestError && error.status && error.status >= 400 && error.status < 500) {
-          setActiveDelegationRun(activeDelegationRun);
-        }
+        if (wasRefused(error)) setActiveDelegationRun(activeDelegationRun);
         throw error;
       });
       setActiveDelegationRun({
@@ -492,7 +494,9 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
         throw new ExplorerObservationDetachedError();
       }
       if (delegationGeneration === directDelegationGenerationRef.current) {
-        setActiveDelegationRun((current) => applyDelegationStreamFailure(current));
+        setActiveDelegationRun((current) =>
+          !explorerObservation && wasRefused(error) ? activeDelegationRun : applyDelegationStreamFailure(current),
+        );
       }
       throw error;
     } finally {

@@ -228,6 +228,11 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
               {dock.delegationSuggestion.roles.map(roleLabel).join(" · ")}
               {dock.delegationSuggestion.roles.length > 1 ? ` · ${dock.delegationSuggestion.mode}` : ""}
             </p>
+            {dock.delegationSuggestion.archivedRoles?.length ? (
+              <p className="wrap-anywhere">
+                Left out because archived: {dock.delegationSuggestion.archivedRoles.map(roleLabel).join(", ")}
+              </p>
+            ) : null}
             {proposedProfile?.specialist ? (
               <ContextDisclosure summary="Review specialist instructions">
                 <p className="wrap-anywhere whitespace-pre-wrap">

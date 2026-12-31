@@ -1463,6 +1463,30 @@ describe("useChatDelegationPolicyActions", () => {
     expect(latestHarness?.errors).toEqual(["The specialist changed.", "The specialist changed."]);
   });
 
+  it("handles a streamed refusal the same way, but keeps a run whose stream failed later", async () => {
+    const selectedSpecialist = { agentId: "agent-writer", roleId: "writer", updatedAt: "one" };
+    const plan = { objective: "Draft it", roles: ["writer"], selectedSpecialist, mode: "sequential" };
+    const readAgentProfiles = vi.fn(async () => undefined);
+    suggestChatDelegationMock.mockResolvedValue({ suggestion: plan });
+    await act(async () => {
+      create(
+        <Harness thread={makeThreadWithoutDelegatedSteps()} readAgentProfiles={readAgentProfiles} streamEnabled />,
+      );
+      await flushEffects();
+    });
+    await act(async () => latestHarness?.result.handleSuggestDelegation(selectedSpecialist));
+    streamChatDelegationMock.mockRejectedValueOnce(new ApiRequestErrorMock("The specialist changed.", { status: 409 }));
+    await act(async () => latestHarness?.result.handleAcceptDelegation());
+    expect(streamChatDelegationMock).toHaveBeenCalledOnce();
+    expect(readAgentProfiles).toHaveBeenCalledTimes(1);
+    expect(latestHarness?.result.activeDelegationRun).toBeNull();
+
+    streamChatDelegationMock.mockRejectedValueOnce(new Error("Connection lost"));
+    await act(async () => latestHarness?.result.handleAcceptDelegation());
+    expect(readAgentProfiles).toHaveBeenCalledTimes(1);
+    expect(latestHarness?.result.activeDelegationRun).not.toBeNull();
+  });
+
   it("keeps a run on screen when the connection drops, because it may still be working", async () => {
     await act(async () => {
       create(<Harness thread={makeThreadWithoutDelegatedSteps()} />);

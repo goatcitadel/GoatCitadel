@@ -193,12 +193,15 @@ function readAssignment(verb: string, rest: string): { named: string; workers: s
   const named = upToTask(included);
   const direct = findNamedRoles(verb, named);
   if (verb.startsWith("delegate")) {
-    const targets = included
+    const clauses = included
       .split(/\bto\s+/u)
       .slice(1)
-      .map((clause) => upToTask(clause).replace(LEADING_WORDS, ""))
-      .filter((clause) => startsWithRole(verb, clause))
-      .flatMap((clause) => findNamedRoles(verb, clause));
+      .map(upToTask);
+    const strict = clauses.filter((clause) => isWorkerTarget(verb, clause, false));
+    // "To senior coder" has no article, so it only counts when nothing clearer names the worker.
+    const targets = (strict.length ? strict : clauses.filter((clause) => isWorkerTarget(verb, clause, true))).flatMap(
+      (clause) => findNamedRoles(verb, clause),
+    );
     if (verb !== "delegate") return { named, workers: [...direct, ...targets] };
     return { named, workers: targets.length ? targets : direct };
   }
@@ -211,14 +214,26 @@ function readAssignment(verb: string, rest: string): { named: string; workers: s
     .split(/,\s*|\b(?:and|then|plus)\s+/u)
     .slice(1)
     .filter((piece) => upToTask(piece) !== piece.trim())
-    .map((piece) => upToTask(piece).replace(LEADING_WORDS, ""))
-    .filter((worker) => findRoleMatches(verb, worker).some(({ index, text }) => index === 0 && text === worker))
+    .map(upToTask)
+    .filter((worker) => {
+      const name = worker.replace(LEADING_WORDS, "");
+      return findRoleMatches(verb, name).some(({ index, text }) =>
+        index === 0 ? text === name : isWorkerTarget(verb, worker, false),
+      );
+    })
     .flatMap((worker) => findNamedRoles(verb, worker));
   return { named, workers: [...direct, ...coordinated] };
 }
 
-function startsWithRole(verb: string, clause: string): boolean {
-  return findRoleMatches(verb, clause)[0]?.index === 0;
+/** "The coder" and "the senior coder" are workers. "Compare the coder" and "the coder notes for the senior" are not. */
+function isWorkerTarget(verb: string, clause: string, allowNoArticle: boolean): boolean {
+  const name = clause.replace(LEADING_WORDS, "");
+  if (findRoleMatches(verb, name)[0]?.index === 0) return true;
+  if (name === clause && !allowNoArticle) return false;
+  const first = name.split(/[,&+]|\b(?:and|then|plus)\b/u, 1)[0]!.trim();
+  const role = findRoleMatches(verb, first)[0];
+  if (!role || role.index + role.text.length !== first.length) return false;
+  return /^(?:(?!(?:the|an?|of|by|from|in)\s)[\w-]+\s+){1,3}$/u.test(first.slice(0, role.index));
 }
 
 function findNamedRoles(verb: string, clause: string): string[] {
