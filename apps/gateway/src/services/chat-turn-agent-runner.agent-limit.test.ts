@@ -33,7 +33,14 @@ const reply = (message: object) =>
   }) as ChatCompletionResponse;
 
 /** The model searches `perReply` times in each reply, for `rounds` replies, and then answers. */
-function harness({ rounds = Infinity, perReply = 1, readRunUseUsd = async (_: string, __: string) => 0 } = {}) {
+function harness({
+  rounds = Infinity,
+  perReply = 1,
+  readRunUseUsd = async (_: string, __: string) => 0,
+  tool = "memory.search",
+  args = {},
+  requestApproval = undefined as unknown,
+} = {}) {
   let round = 0;
   const createChatCompletion = vi.fn(async (request: ChatCompletionRequest) => {
     if (!request.tools?.length) return reply({ content: "Here is what the notes I reached say." });
@@ -42,7 +49,10 @@ function harness({ rounds = Infinity, perReply = 1, readRunUseUsd = async (_: st
     const tool_calls = Array.from({ length: perReply }, (_, index) => ({
       id: `call-${round}-${index}`,
       type: "function",
-      function: { name: "memory_search", arguments: JSON.stringify({ query: `topic ${round} ${index}` }) },
+      function: {
+        name: tool.replace(".", "_"),
+        arguments: JSON.stringify({ query: `topic ${round} ${index}`, ...args }),
+      },
     }));
     return reply({ content: "", tool_calls });
   });
@@ -63,11 +73,13 @@ function harness({ rounds = Infinity, perReply = 1, readRunUseUsd = async (_: st
         get: async (stepId: string) => ({ stepId, runId: "run-1", role: "qa", childSessionId: SESSION_ID }),
       },
     } as never,
-    listToolCatalog: () => createToolCatalog(["memory.search", "memory.read"]),
+    listToolCatalog: () =>
+      createToolCatalog(["memory.search", "memory.read", ...(tool === "memory.search" ? [] : [tool])]),
     createChatCompletion: createChatCompletion as never,
     invokeTool: invokeTool as never,
     inspectToolAccess: async () => ({ allowed: true, requiresApproval: false, reasonCodes: [] }),
     readRunUseUsd,
+    requestChatToolBatchApproval: requestApproval as never,
     persistToolArtifact: async ({ content }) => ({
       artifactId: randomUUID(),
       storageRelPath: "tool-artifacts/x.json",
@@ -111,6 +123,22 @@ describe("the limits of one run of an agent", () => {
     expect(result.turnTrace.failure?.replyStop).toBe("agent_limit");
   });
 
+  it.each([
+    [1, 1, 0],
+    [2, 1, 1],
+    [3, 3, 1],
+    [4, 3, 2],
+  ])(
+    "counts a search that asks two providers as two calls: %i allowed, %i at once",
+    async (toolCalls, perReply, runs) => {
+      const args = { backend: "official", mode: "research" };
+      const { runner, invokeTool } = harness({ perReply, tool: "browser.search", args });
+      const result = await runner.run(turnInput({ toolCalls }, { webMode: "auto" }));
+      expect(invokeTool).toHaveBeenCalledTimes(runs);
+      expect(result.turnTrace.failure?.replyStop).toBe("agent_limit");
+    },
+  );
+
   it("holds the lowest of the agent's own limit and the one it was started under", async () => {
     const { runner, invokeTool } = harness();
     const layers = [
@@ -146,6 +174,17 @@ describe("the limits of one run of an agent", () => {
     expect(invokeTool).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [0.5, 0],
+    [5, 1],
+  ])("looks up nothing for a quick web retry past the cost limit: $%d allowed", async (costUsd, searches) => {
+    const { runner, invokeTool } = harness({ rounds: 0, tool: "browser.search", readRunUseUsd: async () => 0.3 });
+    const again = { ...quick, normalizationProfile: "quick_web" as const, reflectsOnTurnId: "first" };
+    const result = await runner.run(turnInput({ costUsd }, again));
+    expect(invokeTool).toHaveBeenCalledTimes(searches);
+    expect(result.turnTrace.failure?.replyStop).toBe(searches ? undefined : "agent_limit");
+  });
+
   it.each([1, 3])("starts none of %i first calls once the time or cost limit is reached", async (perReply) => {
     vi.useFakeTimers({ toFake: ["Date"] });
     for (const limits of [{ minutes: 1 }, { costUsd: 0.5 }]) {
@@ -160,6 +199,38 @@ describe("the limits of one run of an agent", () => {
       expect(invokeTool).not.toHaveBeenCalled();
       expect(result.turnTrace).toMatchObject({ status: "partial", failure: { replyStop: "agent_limit" } });
       expect(result.assistantContent.trim()).not.toBe("");
+    }
+  });
+
+  it("asks for no combined approval once the first reply used up the time or cost limit", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const durable = { canonicalDurableRunId: "durable-1", workspaceId: "default" };
+    const runs: Array<[AgentRunLimits, number]> = [
+      [{ minutes: 1 }, 0],
+      [{ costUsd: 0.5 }, 0],
+      [{ minutes: 9, costUsd: 5 }, 1],
+    ];
+    for (const [limits, approvals] of runs) {
+      const requestApproval = vi.fn(async (request: { args: unknown }) => ({
+        approvalId: "plan",
+        status: "pending",
+        payload: request.args,
+      }));
+      const { runner, invokeTool, createChatCompletion } = harness({
+        perReply: 2,
+        requestApproval,
+        readRunUseUsd: async () => 0.6,
+      });
+      const answer = createChatCompletion.getMockImplementation()!;
+      createChatCompletion.mockImplementation(async (request) => {
+        vi.setSystemTime(Date.now() + 70_000);
+        return await answer(request);
+      });
+      const result = await runner.run(turnInput(limits, durable));
+      expect(requestApproval).toHaveBeenCalledTimes(approvals);
+      expect(Boolean(result.requiresApproval)).toBe(approvals === 1);
+      expect(invokeTool).not.toHaveBeenCalled();
+      if (!approvals) expect(result.turnTrace.failure?.replyStop).toBe("agent_limit");
     }
   });
 

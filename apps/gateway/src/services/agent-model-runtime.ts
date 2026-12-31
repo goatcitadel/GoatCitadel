@@ -145,15 +145,23 @@ export function planWorkerRoute(input: {
   chat: ModelChoice;
 }): WorkerRoute {
   const { llm, agent, run, chat } = input;
-  // Google lists a model as "models/x", which is the same one.
-  const plain = (model?: string) => model?.replace(/^models\//u, "");
-  const chosenForThisWork = run.providerId !== chat.providerId || plain(run.model) !== plain(chat.model);
-  if (!agent?.model || chosenForThisWork) return { providerId: run.providerId, model: run.model };
+  const chosenForThisWork = () => routeKey(llm, run) !== routeKey(llm, chat);
+  if (!agent?.model || chosenForThisWork()) return { providerId: run.providerId, model: run.model };
   if (!agent.allowLocalToCloud && isLocal(llm, run.providerId) && !isLocal(llm, agent.providerId)) {
     return { providerId: run.providerId, model: run.model };
   }
   assertProviderReady(llm, agent, `The ${input.roleId} agent's`);
   return { providerId: agent.providerId, model: agent.model, own: true };
+}
+
+/** What a choice runs on. One that names no model runs on the default, which a run may name when its chat doesn't. */
+function routeKey(llm: ModelReader, choice: ModelChoice): string {
+  const { activeProviderId, activeModel, providers } = llm.getRuntimeConfig();
+  const providerId = choice.providerId ?? activeProviderId;
+  const usual = providers.find((provider) => provider.providerId === providerId)?.defaultModel;
+  const model = choice.model || (providerId === activeProviderId && activeModel) || usual;
+  // Google lists a model as "models/x", which is the same one.
+  return JSON.stringify([providerId, model?.replace(/^models\//u, "")]);
 }
 
 /** What a saved model can't do now, in words for the agent's preview. */

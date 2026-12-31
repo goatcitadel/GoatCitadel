@@ -3353,12 +3353,12 @@ export class ChatTurnAgentRunner {
       if (agentCeiling) return `agent_${agentCeiling}`;
       return progressClock && readTurnCeiling({ clock: progressClock, ...used });
     };
-    // The user's own limits let a first call run, so that a reply gets somewhere. An agent's time and cost do not.
+    // The user's own limits let a first call run, so that a reply gets somewhere. An agent's limits do not.
     const reachedCeilingBeforeTool = (
       toolRunCost: number | undefined,
       agentSpend: TurnCeiling | undefined,
     ): TurnCeiling | undefined => {
-      const ceiling = reachedTurnCeiling(toolRuns.length > 0 ? toolRunCost : 0);
+      const ceiling = reachedTurnCeiling(toolRunCost);
       return (toolRuns.length > 0 || (ceiling && isAgentCeiling(ceiling)) ? ceiling : undefined) ?? agentSpend;
     };
     const agentToolRunsLeft = (): number =>
@@ -3588,6 +3588,9 @@ export class ChatTurnAgentRunner {
     if (intents.missingLogPayload && !planFirstNoTools) {
       assistantContent = buildMissingLogInputTemplate();
     }
+    // The try before this one may have used the whole limit. Then this one asks no model and looks nothing up.
+    const spentBeforeStart = input.reflectsOnTurnId && !assistantContent ? await reachedAgentCost() : undefined;
+    if (spentBeforeStart) stopAtTurnCeiling(spentBeforeStart);
     if (
       !assistantContent &&
       !planFirstNoTools &&
@@ -5112,9 +5115,7 @@ export class ChatTurnAgentRunner {
                 reachedContextCeiling() ??
                 (await reachedGoalLimit()) ??
                 (await reachedAgentCost()))
-              : input.reflectsOnTurnId
-                ? await reachedAgentCost()
-                : undefined;
+              : undefined;
           // With every check recorded, only the answer may be left. If the model wants another call, that stops it.
           const mayAnswerAtToolLimit =
             codingState &&
@@ -6113,10 +6114,13 @@ export class ChatTurnAgentRunner {
           };
 
           if (toolCalls.length > 0) await assertWithinDailySpending();
+          const agentSpend = await reachedAgentCost();
           if (
             toolCalls.length > 1 &&
             !promptLabHarnessTurn &&
             !circuitBreakerReason &&
+            // An approved plan runs as a whole, so nothing past a limit may be asked for.
+            !reachedCeilingBeforeTool(undefined, agentSpend) &&
             toolCalls.reduce((cost, call) => cost + toolRunBudgetCostForToolCall(call.toolName, call.args), 0) <=
               remainingToolRuns() &&
             ensureChatTurnBudgetRemaining(turnBudgetDeadline, input.webMode, effectiveTurnBudgetMs) > 1_000
@@ -6158,7 +6162,6 @@ export class ChatTurnAgentRunner {
           }
 
           let shortCircuitedOnBudget = false;
-          const agentSpend = await reachedAgentCost();
           let retryPromptLabSynthesisOnly = false;
           let coworkToolRunBudgetCheckpoint = false;
           const parallelToolExecutionDisabled = (await this.deps.parallelToolExecutionV1Disabled?.()) === true;
@@ -6251,7 +6254,7 @@ export class ChatTurnAgentRunner {
             // below stops the turn. A first batch may still run where a first call may.
             const callsToStart = reachedCeilingBeforeTool(undefined, agentSpend)
               ? []
-              : toolCalls.slice(0, agentToolRunsLeft());
+              : callsWithinToolRuns(toolCalls, agentToolRunsLeft());
             await Promise.all(
               callsToStart.map(async (parallelToolCall) => {
                 try {
@@ -18080,4 +18083,17 @@ function filterNaturalMemoryReviewTools(
   // lifecycle prepares and matches the proposal after success; a model search
   // can otherwise add an unrelated approve_all gate before that review exists.
   return { ...schema, tools: [], canonicalToModel: new Map(), modelToCanonical: new Map(), policyDecisions: [] };
+}
+
+/** The first calls that fit. One call can count as several, such as a search that asks every provider. */
+function callsWithinToolRuns<T extends { toolName: string; args: Record<string, unknown> }>(
+  calls: readonly T[],
+  toolRunsLeft: number,
+): T[] {
+  let used = 0;
+  const firstOver = calls.findIndex((call) => {
+    used += toolRunBudgetCostForToolCall(call.toolName, call.args);
+    return used > toolRunsLeft;
+  });
+  return calls.slice(0, firstOver === -1 ? calls.length : firstOver);
 }

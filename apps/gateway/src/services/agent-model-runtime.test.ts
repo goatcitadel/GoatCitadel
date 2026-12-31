@@ -2,6 +2,7 @@ import type { AgentModel, ChatSessionPrefsPatch, ChatSessionPrefsRecord } from "
 import { describe, expect, it } from "vitest";
 import {
   describeAgentModelProblems,
+  describeWorkerModels,
   fitThinkingLevel,
   planWorkerRoute,
   withAgentModel,
@@ -134,6 +135,22 @@ describe("the model a worker is planned with", () => {
     const chosen = { providerId: "cloud", model: "chosen" };
     expect(plan({ run: chosen })).toEqual(chosen);
     expect(plan({ run: { providerId: "cloud", model: "models/big" } }).own).toBe(true);
+  });
+
+  it("is the agent's when the run names the default model that the chat leaves unset", async () => {
+    const { activeProviderId, activeModel } = llm.getRuntimeConfig();
+    const usual = { providerId: activeProviderId, model: activeModel };
+    expect(plan({ run: usual, chat: {} }).own).toBe(true);
+    expect(plan({ run: {}, chat: {} }).own).toBe(true);
+    const other = { ...usual, model: "chosen" };
+    expect(plan({ run: other, chat: {} })).toEqual(other);
+    const named = await describeWorkerModels(
+      llm,
+      async () => ({}),
+      { ...usual, sessionId: "s" },
+      new Map([["qa", { model: agent }]]),
+    );
+    expect(named).toEqual(["qa on careful"]);
   });
 
   it("never moves work from a local model to the cloud without the agent's own permission", () => {

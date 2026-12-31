@@ -7,7 +7,7 @@
 **Architecture:** three carriers that already exist.
 
 - **Chat model.** Picking an agent copies its model, thinking level and backups into the chat's own settings, in the same write. A later choice in the chat replaces them. Mission Control sends the chat's saved model with every message, so a hidden default would never apply, and the screen, the preflight and the answer now can't disagree.
-- **Worker model.** The planned step stores its provider and model in the columns it already has. The thinking level comes from the agent version the step was planned with.
+- **Worker model.** The planned step stores its provider and model in the columns it already has when it uses its agent's own; otherwise they stay empty and the run's apply. The thinking level comes from the agent version the step was planned with.
 - **Run limits.** A layer of `agentCeiling` gains `run`. Every path that carries tool limits then carries these too, and the lowest value across the layers applies.
 
 ## Differences from the spec
