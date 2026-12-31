@@ -2,7 +2,13 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import type { ChatDelegateResponse, ChatDelegationRunDetail, ChatThreadResponse } from "@goatcitadel/contracts";
+import {
+  BUILTIN_AGENT_PROFILES,
+  type AgentProfileRecord,
+  type ChatDelegateResponse,
+  type ChatDelegationRunDetail,
+  type ChatThreadResponse,
+} from "@goatcitadel/contracts";
 import { buildApp } from "./app.js";
 import {
   startFakeOpenAiCompatibleServer,
@@ -49,12 +55,122 @@ describe("delegation started from an ordinary Chat", { timeout: 60_000 }, () => 
 
     const first = await delegate(sessionId, { objective: "Draft the release notes", roles: ["Coder"] });
     expectCompleted(first);
+    const coder = BUILTIN_AGENT_PROFILES.find((profile) => profile.roleId === "coder")!;
+    expect(fakeProvider.requests.some((request) => request.rawBody.includes(coder.specialist.verification))).toBe(true);
     expect(await readDelegation(sessionId, first.runId)).toMatchObject({ parentRunId });
 
     const second = await delegate(sessionId, { objective: "Review the release notes", roles: ["Reviewer"] });
     expectCompleted(second);
     expect(second.runId).not.toBe(first.runId);
     expect(await readDelegation(sessionId, second.runId)).toMatchObject({ parentRunId });
+  });
+
+  it("uses only the chosen profile in the provider task and keeps prior step instructions after an edit", async () => {
+    const sessionId = await createChat();
+    await sendTurn(sessionId);
+    const specialist = { ...BUILTIN_AGENT_PROFILES[0]!.specialist, handoff: "Include a dependency matrix." };
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/v1/agents",
+      headers: mutationHeaders(key("create-role")),
+      payload: {
+        roleId: "integration-designer",
+        name: "Integration designer",
+        title: "Designer",
+        summary: "Plans integrations",
+        defaultTools: ["invented.tool"],
+        specialist,
+      },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const profile = created.json<AgentProfileRecord>();
+    const payload = { roles: [profile.roleId], objective: "Compare integration approaches." };
+    const selectedSpecialist = { agentId: profile.agentId, roleId: profile.roleId, updatedAt: profile.updatedAt };
+    const suggestion = await post(`${sessionId}/delegate/suggest`, { ...payload, selectedSpecialist });
+    expect(suggestion.statusCode, suggestion.body).toBe(200);
+    expect(suggestion.json().suggestion).toMatchObject({ ...payload, selectedSpecialist });
+    const start = fakeProvider.requests.length;
+    const first = await delegate(sessionId, { ...payload, selectedSpecialist });
+    expectCompleted(first);
+    const requests = fakeProvider.requests
+      .slice(start)
+      .map((request) => request.rawBody)
+      .join("\n");
+    expect(requests).toContain(specialist.handoff);
+    expect(requests).not.toContain("invented.tool");
+    const url = `/api/v1/agents/${profile.agentId}`;
+    const next = { ...specialist, handoff: "Provide a diagram of the interfaces." };
+    const edit = await app.inject({
+      method: "PATCH",
+      url,
+      headers: mutationHeaders(key("edit-role")),
+      payload: { specialist: next, expectedUpdatedAt: profile.updatedAt },
+    });
+    expect(edit.statusCode, edit.body).toBe(200);
+    const again = fakeProvider.requests.length;
+    const stale = await post(`${sessionId}/delegate`, { ...payload, selectedSpecialist });
+    expect(stale.statusCode, stale.body).toBe(409);
+    const wrongPlan = await post(`${sessionId}/delegate/accept`, { ...payload, selectedSpecialist, roles: ["coder"] });
+    expect(wrongPlan.statusCode, wrongPlan.body).toBe(409);
+    const invalid = await post(`${sessionId}/delegate/suggest`, {
+      ...payload,
+      selectedSpecialist: { ...selectedSpecialist, instructions: next },
+    });
+    expect(invalid.statusCode).toBe(400);
+    expect(fakeProvider.requests.slice(again).some((request) => request.rawBody.includes("[Subagent Task]"))).toBe(
+      false,
+    );
+    expectCompleted(await delegate(sessionId, payload));
+    const later = fakeProvider.requests
+      .slice(again)
+      .map((request) => request.rawBody)
+      .join("\n");
+    expect(later).toContain(next.handoff);
+    expect(later).not.toContain(specialist.handoff);
+    const original = await app.inject({
+      method: "GET",
+      url: `/api/v1/chat/sessions/${sessionId}/delegations/${first.runId}`,
+      headers: operatorHeaders(),
+    });
+    expect(original.statusCode, original.body).toBe(200);
+    expect(original.json<ChatDelegationRunDetail>().steps[0]?.instructionSnapshot?.specialist?.instructions).toEqual(
+      specialist,
+    );
+    const archive = await app.inject({
+      method: "POST",
+      url: `${url}/archive`,
+      headers: mutationHeaders(key("archive-role")),
+      payload: {},
+    });
+    expect(archive.statusCode).toBe(200);
+    const afterArchiving = fakeProvider.requests.length;
+    const refused = await post(`${sessionId}/delegate/accept`, payload);
+    expect(refused.statusCode, refused.body).toBe(409);
+    expect(fakeProvider.requests.slice(afterArchiving).some((request) => request.rawBody.includes(next.handoff))).toBe(
+      false,
+    );
+  });
+
+  it("keeps the roles of a sequential plan separate in the model requests", async () => {
+    const sessionId = await createChat();
+    await sendTurn(sessionId);
+    const start = fakeProvider.requests.length;
+    const result = await delegate(sessionId, { objective: "Assess the proposed update.", roles: ["QA", "Ops"] });
+    expect(result.steps.map((step) => [step.role, step.status])).toEqual([
+      ["qa", "completed"],
+      ["ops", "completed"],
+    ]);
+    const requests = fakeProvider.requests.slice(start).map((request) => request.rawBody);
+    for (const [role, other] of [
+      ["qa", "ops"],
+      ["ops", "qa"],
+    ]) {
+      const own = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === role)!.specialist;
+      const unrelated = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === other)!.specialist;
+      const calls = requests.filter((body) => body.includes(`Assigned role: ${role}`));
+      expect(calls.join("\n")).toContain(own.verification);
+      expect(calls.join("\n")).not.toContain(unrelated.verification);
+    }
   });
 
   it("runs when the request is scoped to the chat's previous delegation", async () => {
@@ -115,6 +231,8 @@ describe("delegation started from an ordinary Chat", { timeout: 60_000 }, () => 
   it("asks before delegating, then runs the plan the operator confirms", async () => {
     const sessionId = await createChat();
     const content = "Ask the researcher agent to summarise the migration options.";
+    const researcher = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "researcher")!;
+    const start = fakeProvider.requests.length;
     const preflight = await routePreflight(app, sessionId, content, key("preflight"), "ask_when_useful");
     // The stream stays open while the turn waits for an answer, so it is collected at the end.
     const stream = post(`${sessionId}/agent-send/stream`, sendPayload(content, preflight, "ask_when_useful"));
@@ -127,6 +245,11 @@ describe("delegation started from an ordinary Chat", { timeout: 60_000 }, () => 
       ),
     );
     expect(waiting.pendingUserInput).toMatchObject({ title: "Delegate this task?" });
+    const receivedInstructions = () =>
+      fakeProvider.requests
+        .slice(start)
+        .some((request) => request.rawBody.includes(researcher.specialist.verification));
+    expect(receivedInstructions()).toBe(false);
 
     const answered = await post(
       `${sessionId}/turns/${waiting.turnId}/user-input/${waiting.pendingUserInput!.promptId}/respond`,
@@ -143,6 +266,7 @@ describe("delegation started from an ordinary Chat", { timeout: 60_000 }, () => 
     expect((await stream).statusCode).toBe(200);
     expect(latestTrace(settled)).toMatchObject({ status: "completed" });
     expect(settled.turns.at(-1)?.assistantMessage?.content).toContain("CHILD_OK");
+    expect(receivedInstructions()).toBe(true);
   });
 
   // Last: it turns the whole Gateway root into a repository, as in a source checkout.

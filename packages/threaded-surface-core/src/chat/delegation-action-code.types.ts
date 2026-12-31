@@ -1,6 +1,10 @@
 import type { ChatDelegateRequest, ChatDelegateResponse, ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import type { ActiveChatDelegationRun, ChatProactivePolicyPatch, UseChatDelegationPolicyActionsInput } from "./useChatDelegationPolicyActions";
+import type {
+  ActiveChatDelegationRun,
+  ChatProactivePolicyPatch,
+  UseChatDelegationPolicyActionsInput,
+} from "./useChatDelegationPolicyActions";
 
 export interface ActiveExplorerObservation {
   controller: AbortController;
@@ -31,7 +35,7 @@ export interface DelegationActions {
   handleRunQuickResearch(): Promise<void>;
   handleProactivePolicyPatch(patch: ChatProactivePolicyPatch): Promise<void>;
   handleTriggerProactive(): Promise<void>;
-  handleSuggestDelegation(): Promise<void>;
+  handleSuggestDelegation(specialist?: ChatDelegateRequest["selectedSpecialist"]): Promise<void>;
   handleAcceptDelegation(): Promise<void>;
   handleRunCodeDelegation(preset: "implement" | "review" | "test" | "ship"): Promise<void>;
   handleExploreWorkspace(): Promise<void>;

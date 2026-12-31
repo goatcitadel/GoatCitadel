@@ -1,4 +1,5 @@
-import type { FastifyPluginAsync } from "fastify";
+import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import { AgentSpecialistSchema } from "@goatcitadel/contracts";
 import { z } from "zod";
 import { projectImportProvenanceReferencesForPublic } from "../services/import-provenance-public-projection.js";
 import { sendRouteError } from "./_error-handler.js";
@@ -47,6 +48,7 @@ const presetDefaultsSchema = z.object({
 });
 
 const createSchema = z.object({
+  specialist: AgentSpecialistSchema.optional(),
   roleId: z.string().min(1),
   name: z.string().min(1),
   title: z.string().min(1),
@@ -58,6 +60,8 @@ const createSchema = z.object({
 });
 
 const updateSchema = z.object({
+  specialist: AgentSpecialistSchema.nullable().optional(),
+  expectedUpdatedAt: z.string().min(1).max(64).optional(),
   name: z.string().min(1).optional(),
   title: z.string().min(1).optional(),
   summary: z.string().min(1).optional(),
@@ -65,6 +69,25 @@ const updateSchema = z.object({
   defaultTools: z.array(z.string().min(1)).optional(),
   aliases: z.array(z.string().min(1)).optional(),
   presetDefaults: presetDefaultsSchema.optional(),
+});
+
+const duplicateSchema = z.strictObject({
+  roleId: z.string().trim().min(1),
+  name: z.string().trim().min(1).optional(),
+});
+
+const revisionParamsSchema = z.object({
+  agentId: z.string().min(1),
+  revision: z.coerce.number().int().positive(),
+});
+
+const revisionListQuerySchema = z.object({
+  limit: z.coerce.number().int().positive().max(200).default(50),
+  before: z.coerce.number().int().positive().optional(),
+});
+
+const revisionRestoreSchema = z.strictObject({
+  expectedUpdatedAt: z.string().min(1).max(64),
 });
 
 const archiveSchema = z
@@ -77,6 +100,11 @@ const archiveSchema = z
 const deleteQuerySchema = z.object({
   mode: z.literal("hard"),
 });
+
+/** Who saved a version comes from the sign-in, never from the request body. */
+function signedInActor(request: FastifyRequest): string | undefined {
+  return request.authActorSource === "none" ? undefined : request.authActorId?.trim() || undefined;
+}
 
 export const agentsRoutes: FastifyPluginAsync = async (fastify) => {
   fastify.get("/api/v1/agents", async (request, reply) => {
@@ -176,7 +204,7 @@ export const agentsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     try {
-      const created = await fastify.services.agents.createAgentProfile(parsed.data);
+      const created = await fastify.services.agents.createAgentProfile(parsed.data, signedInActor(request));
       return reply.code(201).send(created);
     } catch (error) {
       return sendRouteError(reply, error, request.log);
@@ -190,7 +218,73 @@ export const agentsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.code(400).send({ error: parsed.error.flatten() });
     }
     try {
-      return reply.send(await fastify.services.agents.updateAgentProfile(agentId, parsed.data));
+      return reply.send(await fastify.services.agents.updateAgentProfile(agentId, parsed.data, signedInActor(request)));
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.post("/api/v1/agents/:agentId/duplicate", async (request, reply) => {
+    const agentId = (request.params as { agentId: string }).agentId;
+    const parsed = duplicateSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      const created = await fastify.services.agents.duplicateAgentProfile(agentId, parsed.data, signedInActor(request));
+      return reply.code(201).send(created);
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.get("/api/v1/agents/:agentId/revisions", async (request, reply) => {
+    const agentId = (request.params as { agentId: string }).agentId;
+    const parsed = revisionListQuerySchema.safeParse(request.query);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      return reply.send(
+        await fastify.services.agents.listAgentRevisions(agentId, parsed.data.limit, parsed.data.before),
+      );
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.get("/api/v1/agents/:agentId/revisions/:revision", async (request, reply) => {
+    const parsed = revisionParamsSchema.safeParse(request.params);
+    if (!parsed.success) {
+      return reply.code(400).send({ error: parsed.error.flatten() });
+    }
+    try {
+      return reply.send(await fastify.services.agents.getAgentRevision(parsed.data.agentId, parsed.data.revision));
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.post("/api/v1/agents/:agentId/revisions/:revision/restore", async (request, reply) => {
+    const params = revisionParamsSchema.safeParse(request.params);
+    if (!params.success) {
+      return reply.code(400).send({ error: params.error.flatten() });
+    }
+    const body = revisionRestoreSchema.safeParse(request.body);
+    if (!body.success) {
+      return reply.code(400).send({ error: body.error.flatten() });
+    }
+    try {
+      const { agentId, revision } = params.data;
+      const { expectedUpdatedAt } = body.data;
+      return reply.send(
+        await fastify.services.agents.restoreAgentRevision(
+          agentId,
+          revision,
+          expectedUpdatedAt,
+          signedInActor(request),
+        ),
+      );
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }

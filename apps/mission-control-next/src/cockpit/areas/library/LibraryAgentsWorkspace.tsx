@@ -2,9 +2,10 @@ import { Plus, RefreshCw } from "lucide-react";
 import { HeaderAction } from "../../ui/HeaderAction";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import { useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { fetchAgents } from "@goatcitadel/mission-control-shared/api/operators-agents-files";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
+import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { revealTarget } from "../../app/reveal-target";
 
@@ -31,6 +32,7 @@ export function LibraryAgentsWorkspace({ workspaceId }: { workspaceId: string })
 }
 function AgentsWorkspace({ workspaceId, identity }: { workspaceId: string; identity: string }) {
   const route = useCockpitRoute();
+  const client = useQueryClient();
   const params = new URLSearchParams(route.search),
     agentId = params.get("agentId"),
     catalog = params.get("view") === "catalog";
@@ -62,6 +64,18 @@ function AgentsWorkspace({ workspaceId, identity }: { workspaceId: string; ident
     queryFn: () => fetchAgents("all", 160),
     staleTime: 0,
   });
+  const term = search.trim().toLowerCase();
+  const visible = query.data?.items.filter((item) =>
+    [
+      item.name,
+      item.title,
+      item.roleId,
+      item.summary,
+      item.specialist?.whenToUse,
+      ...(item.specialties ?? []),
+      ...(item.aliases ?? []),
+    ].some((value) => value?.toLowerCase().includes(term)),
+  );
   function select(id?: string) {
     const next = new URLSearchParams(route.search);
     if (id) next.set("agentId", id);
@@ -80,7 +94,7 @@ function AgentsWorkspace({ workspaceId, identity }: { workspaceId: string; ident
     <section className={AREA_PAGE} aria-label="Library Agents">
       <AreaHeader
         title={LIBRARY_SECTION_LABELS.agents}
-        description="Installation profiles and workspace imported definitions. Tool access remains governed by GoatCitadel policy and grants."
+        description="Choose a specialist, edit how it works or create a role. Profiles apply across workspaces. Imported definitions stay in this workspace."
         actions={
           <>
             <HeaderAction
@@ -104,7 +118,10 @@ function AgentsWorkspace({ workspaceId, identity }: { workspaceId: string; ident
               label="Refresh agent profiles"
               size="sm"
               disabled={query.isFetching}
-              onClick={() => void query.refetch()}
+              onClick={() => {
+                void query.refetch();
+                if (agentId) void client.invalidateQueries({ queryKey: ["library", "agent", agentId] });
+              }}
             />
           </>
         }
@@ -126,61 +143,76 @@ function AgentsWorkspace({ workspaceId, identity }: { workspaceId: string; ident
           </Button>
         ))}
       </div>
-      {query.isPending ? <p role="status">Loading agent profiles…</p> : null}
       {query.error ? <Callout tone="error">{describeApiError(query.error).summary}</Callout> : null}
       {!catalog ? (
         <>
-          <Field label="Search agents">
-            {(props) => (
-              <input
-                {...props}
-                className="rounded-md border border-line bg-raised p-2"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-              />
-            )}
-          </Field>
-          <p className="text-sm text-fg-muted">Up to 160 installation profiles.</p>
-          <ul className="divide-y divide-line-subtle">
-            {query.data?.items
-              .filter((item) =>
-                `${item.name} ${item.title} ${item.roleId} ${item.summary}`
-                  .toLowerCase()
-                  .includes(search.toLowerCase()),
-              )
-              .map((item) => (
-                <li key={item.agentId} className="space-y-1 py-3">
-                  <h2 className="font-semibold">{item.name}</h2>
-                  <p className="text-sm text-fg-secondary">
-                    {item.title}
-                    {" · "}
-                    {item.lifecycleStatus}
-                    {" · "}
-                    {item.isBuiltin ? "Built-in role" : "Custom profile"}
-                    {" · "}
-                    {item.sessionCount}
-                    {" conversations"}
-                  </p>
-                  <Button size="sm" onClick={() => select(item.agentId)}>
-                    Open {item.name}
-                  </Button>
-                </li>
-              ))}
-          </ul>
           {creating ? (
             <LibraryAgentEditor key="new" workspaceId={workspaceId} onClose={() => select()} />
           ) : agentId ? (
-            <div ref={editorRef}>
+            <div ref={editorRef} className="min-w-0">
               <LibraryAgentEditor
                 key={`${workspaceId}:${agentId}`}
                 workspaceId={workspaceId}
                 agentId={agentId}
+                onClose={() => select()}
                 onLoadFailed={() => {
                   revealRequested.current = null;
                 }}
               />
             </div>
           ) : null}
+          <Field label="Search agents">
+            {(props) => (
+              <input
+                {...props}
+                className="w-full rounded-md border border-line bg-raised p-2"
+                placeholder="Search by name, task or specialty"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            )}
+          </Field>
+          <p className="text-sm text-fg-muted" role="status">
+            {query.isPending ? "Loading agent profiles…" : null}
+            {visible && query.data ? (
+              <>
+                {visible.length === 0 && term
+                  ? "No profiles match your search."
+                  : `${plural(visible.length, "profile")}${term ? " found" : ""}`}
+                {query.data.items.length === 160 ? " · Showing the first 160 profiles" : ""}
+              </>
+            ) : null}
+          </p>
+          <ul className="divide-y divide-line-subtle">
+            {visible?.map((item) => (
+              <li key={item.agentId} className="flex flex-wrap items-center justify-between gap-2 py-3 sm:flex-nowrap">
+                <div className="min-w-0 space-y-1 wrap-anywhere">
+                  <h2 className="font-semibold">{item.name}</h2>
+                  <p className="text-sm text-fg-secondary">{item.specialist?.whenToUse ?? item.summary}</p>
+                  <p className="text-sm text-fg-secondary">
+                    {item.title}
+                    {" · "}
+                    {item.lifecycleStatus === "archived" ? "Archived" : "Active"}
+                    {" · "}
+                    {item.isBuiltin
+                      ? item.specialistSource === "custom"
+                        ? "Customized role"
+                        : "Built-in role"
+                      : "Custom profile"}
+                    {" · "}
+                    {plural(item.sessionCount, "conversation")}
+                  </p>
+                </div>
+                <Button
+                  className="max-w-full shrink-0 sm:max-w-2/5 wrap-anywhere whitespace-normal"
+                  size="sm"
+                  onClick={() => select(item.agentId)}
+                >
+                  Open {item.name}
+                </Button>
+              </li>
+            ))}
+          </ul>
         </>
       ) : (
         <LibraryImportedAgents workspaceId={workspaceId} />

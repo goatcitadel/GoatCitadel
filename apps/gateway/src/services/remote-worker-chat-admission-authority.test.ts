@@ -189,6 +189,13 @@ describe("remote Chat admission-reference authority", () => {
     expect(
       await selectRemoteWorkerChatAdmission({ ...host, enabled: () => false }, { ...input, references: f.references }),
     ).toBeUndefined();
+    const limited = {
+      admission: {
+        admittedRequest: { ...f.payload.request, policyContext: { agentCeiling: null } },
+      } as unknown as ActiveTurnAdmission,
+      references: f.references,
+    } as Parameters<typeof selectRemoteWorkerChatAdmission>[1];
+    expect(await selectRemoteWorkerChatAdmission(host, limited)).toBeUndefined();
     expect(assertCurrent).not.toHaveBeenCalled();
   });
   it("selects once behind the remote flag and keeps durable replay on its immutable reference", async () => {

@@ -103,6 +103,25 @@ it("focuses the opened profile's heading after an Open click", async () => {
   expect(scroll).toHaveBeenCalled();
 });
 
+it("refreshes the open profile as well as the list without invalidating other drafts", async () => {
+  route.search = "?agentId=builtin-qa";
+  const current = ["library", "agent", "builtin-qa", "one"];
+  const unrelated = ["library", "agent", "other", "one"];
+  client.setQueryData(current, { updatedAt: "one" });
+  client.setQueryData(unrelated, { updatedAt: "two" });
+  await rerender();
+  const refresh = await vi.waitFor(() => {
+    const control = [...host.querySelectorAll("button")].find((item) =>
+      (item.getAttribute("aria-label") ?? item.textContent)?.includes("Refresh agent profiles"),
+    );
+    if (!control || control.disabled) throw new Error("waiting for profiles");
+    return control;
+  });
+  await act(async () => refresh.click());
+  expect(client.getQueryState(current)?.isInvalidated).toBe(true);
+  expect(client.getQueryState(unrelated)?.isInvalidated).toBe(false);
+});
+
 it("leaves focus alone when the profile arrives by address", async () => {
   route.search = "?agentId=builtin-qa";
   await rerender();

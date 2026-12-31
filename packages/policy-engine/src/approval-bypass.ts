@@ -68,6 +68,8 @@ function requestMatchesPendingApproval(
     governanceField(storedRequest, "permissionProfileId") === governanceField(request, "permissionProfileId") &&
     governanceField(storedRequest, "localOperatorOverrideId") === governanceField(request, "localOperatorOverrideId") &&
     governanceField(storedRequest, "surface") === governanceField(request, "surface") &&
+    // An approval given under other agent tool limits says nothing about this caller's.
+    agentCeilingKey(storedRequest) === agentCeilingKey(request) &&
     stableStringify(storedRequest.sourceAttribution ?? []) ===
       stableStringify((request as Partial<ToolInvokeRequest>).sourceAttribution ?? []) &&
     stableStringify(storedRequest.authContext ?? {}) ===
@@ -94,6 +96,12 @@ function governanceField(
   }
   const contextValue = request.policyContext?.[key];
   return typeof contextValue === "string" ? contextValue : undefined;
+}
+
+/** A damaged ceiling (for example null) must not read as "no ceiling". */
+function agentCeilingKey(request: Pick<Partial<ToolInvokeRequest>, "policyContext">): string {
+  const ceiling: unknown = request.policyContext?.agentCeiling;
+  return ceiling === undefined ? "none" : `set:${stableStringify(ceiling)}`;
 }
 
 function stableStringify(value: unknown): string {

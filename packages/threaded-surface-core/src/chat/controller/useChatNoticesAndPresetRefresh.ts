@@ -5,7 +5,7 @@ import {
 import { fetchAgents } from "@goatcitadel/mission-control-shared/api/client";
 import type { ChatThreadNotice } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadPrimitives";
 import { useProjectAccess } from "@goatcitadel/mission-control-shared/hooks/use-current-access";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useChatControllerCoordination } from "./useChatControllerCoordination";
 import { useChatPresetCatalogState } from "./useChatPresetCatalogState";
 
@@ -75,40 +75,42 @@ export function useChatNoticesAndPresetRefresh({ workspaceId, sessionId, coordin
     coordination.pushLocalNoticeRef.current = pushLocalNotice;
   }, [pushLocalNotice, coordination.pushLocalNoticeRef]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void fetchAgents("active", 500)
-      .then((response) => {
-        if (cancelled) {
-          return;
-        }
-        setActiveAgents(response.items);
-        setPresetProfiles(
-          response.items
-            .filter((item) => item.presetDefaults?.presetLabel)
-            .map((item) => ({
-              agentId: item.agentId,
-              label: item.presetDefaults?.presetLabel ?? item.name,
-              summary: item.presetDefaults?.presetSummary,
-              routeHint: item.presetDefaults?.routeHint,
-              preferredProviderId: item.presetDefaults?.preferredProviderId,
-              preferredModel: item.presetDefaults?.preferredModel,
-              toolsPosture: item.presetDefaults?.toolsPosture,
-              knowledgeAttachmentIds: item.presetDefaults?.knowledgeAttachmentIds,
-              promptFraming: item.presetDefaults?.promptFraming,
-            })),
-        );
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setActiveAgents([]);
-          setPresetProfiles([]);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+  const profileRead = useRef(0);
+  const readAgentProfiles = useCallback(async () => {
+    const read = ++profileRead.current;
+    await fetchAgents("active", 500).then((response) => {
+      if (read !== profileRead.current) {
+        return;
+      }
+      setActiveAgents(response.items);
+      setPresetProfiles(
+        response.items.flatMap(({ agentId, presetDefaults: preset }) =>
+          preset?.presetLabel
+            ? [
+                {
+                  agentId,
+                  label: preset.presetLabel,
+                  summary: preset.presetSummary,
+                  routeHint: preset.routeHint,
+                  preferredProviderId: preset.preferredProviderId,
+                  preferredModel: preset.preferredModel,
+                  toolsPosture: preset.toolsPosture,
+                  knowledgeAttachmentIds: preset.knowledgeAttachmentIds,
+                  promptFraming: preset.promptFraming,
+                },
+              ]
+            : [],
+        ),
+      );
+    });
   }, [setActiveAgents, setPresetProfiles]);
+  useEffect(() => {
+    // Both lists start empty, so a failed first read leaves nothing to undo.
+    readAgentProfiles().catch(() => undefined);
+    return () => {
+      profileRead.current += 1;
+    };
+  }, [readAgentProfiles]);
 
-  return { pushLocalNotice, localNotices, setLocalNotices, retainUnconfirmed };
+  return { pushLocalNotice, localNotices, setLocalNotices, retainUnconfirmed, readAgentProfiles };
 }

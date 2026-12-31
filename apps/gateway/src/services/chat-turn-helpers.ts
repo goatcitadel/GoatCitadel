@@ -164,7 +164,15 @@ export function detectDelegationRoles(objective: string): string[] {
     { role: "coder", patterns: [/\bcoder\b/, /\bdeveloper\b/, /\bimplementation\b/, /\bbuild\b/] },
     { role: "qa", patterns: [/\bqa\b/, /\btest\b/, /\bvalidation\b/] },
     { role: "ops", patterns: [/\bops\b/, /\bdeploy\b/, /\brollout\b/, /\brelease\b/] },
-    { role: "researcher", patterns: [/\bresearch\b/, /\banalyze\b/, /\bsources?\b/] },
+    { role: "researcher", patterns: [/\bresearch(?:er)?\b/, /\banalyze\b/, /\bsources?\b/] },
+    {
+      role: "assistant",
+      patterns: [/\bpersonal assistant\b/, /\b(?:draft|prepare) (?:an? |the )?(?:email|briefing|agenda)\b/],
+    },
+    {
+      role: "memory_maintainer",
+      patterns: [/\bmemory[ _-]maintainer\b/, /\b(?:curate|dedupe|reconcile) (?:my |the )?(?:memory|memories)\b/],
+    },
   ];
   const roles = roleHints
     .filter((hint) => hint.patterns.some((pattern) => pattern.test(normalized)))

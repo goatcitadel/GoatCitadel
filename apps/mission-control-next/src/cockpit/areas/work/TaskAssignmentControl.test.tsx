@@ -34,6 +34,7 @@ const task = (overrides: Partial<TaskRecord> = {}): TaskRecord => ({
   ...overrides,
 });
 const agent: AgentProfileRecord = {
+  revision: 1,
   agentId: "agent-a",
   roleId: "coder",
   name: "Coder",
