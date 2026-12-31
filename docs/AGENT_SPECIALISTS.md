@@ -79,7 +79,7 @@ A chat can use one saved agent. The model then gets the agent's name, title, sum
 - Each message stores a permanent copy of the agent's name, title, summary and instructions, so an interrupted message can finish as it started. Deleting the agent or the chat doesn't remove those copies. Keep private data out of agents.
 - **Retry** and **Edit** send a new message, so they use the agent the chat has now.
 - Delegated workers use their own role, never the agent of the chat that delegated. Heartbeats don't use it either.
-- An agent whose name, title, summary and instructions together exceed 8,000 characters can't be used in a chat.
+- An agent can't be used in a chat if the text it sends exceeds 8,000 characters. That text is what the `effective` request returns as `chatInstructions`, including the headings and quote marks the Gateway adds. The saved name, title and summary together have the same limit, counting any extra spaces.
 
 An older GoatCitadel release can't read a message that was admitted with an agent. Let running messages finish before you go back to one.
 

@@ -73,7 +73,9 @@ export async function previewAgentRuntime(profiles: AgentProfileReader, agentId:
     instructions: profile.specialist ?? null,
   };
   const chatInstructions = renderChatAgentInstructions(agent);
-  if (chatInstructions.length > MAX_CHAT_AGENT_CHARS) {
+  // The model's text collapses runs of spaces, but the frozen copy keeps them.
+  const savedChars = agent.name.length + agent.title.length + agent.summary.length;
+  if (Math.max(chatInstructions.length, savedChars) > MAX_CHAT_AGENT_CHARS) {
     throw new ChatAgentUnavailableError({
       message: `The agent ${name} is too long for a chat. Shorten its name, title or summary.`,
     });
