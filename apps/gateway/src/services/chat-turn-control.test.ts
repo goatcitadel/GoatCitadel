@@ -268,6 +268,10 @@ describe("active-turn delegation confirmation", () => {
     ["Use QA to confirm no users have access to admin tools.", ["qa"]],
     ["Ask QA to verify that people do not see other agents.", ["qa"]],
     ["Use QA to test this without using any tools.", []],
+    ["Use QA to check no tools are exposed in the application.", ["qa"]],
+    ["Ask QA to confirm no agents can read it.", ["qa"]],
+    ["Use QA to test this with no tools.", []],
+    ["Use QA to test this, no tools.", []],
     ["Ask QA to test this, but don't use other agents.", []],
     ["Do not, under any circumstances, use subagents.", []],
   ])("finds the workers named after the task in: %s", (message, roles) => {

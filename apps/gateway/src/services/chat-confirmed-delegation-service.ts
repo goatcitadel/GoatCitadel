@@ -281,6 +281,8 @@ function refusesHelpers(text: string): boolean {
       .at(-1)!;
     if (!/\b(?:use|start|run|spawn|ask|delegate)\s.*\b(?:to|for)\s/u.test(before)) return true;
     if (/\b(?:that|whether|if|where|why|how)\s[^,]*$/u.test(before)) return false;
+    // "Check no tools are exposed" is the task. "Test this with no tools" and "test this, no tools" refuse them.
+    if (refusal[0] === "no" && !/(?:,|\b(?:with|use|using|and|but))\s*$/u.test(before)) return false;
     return DIRECT_REFUSAL.test(text.slice(refusal.index));
   });
 }
