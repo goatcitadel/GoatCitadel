@@ -1,0 +1,80 @@
+# Specialist profiles
+
+A specialist gives a delegated Chat worker a way to do its job. Goatherder coordinates the work. Each of the eight built-in profiles describes when to involve that role, how to proceed, what to check, where to stop and what to return.
+
+## Try one task with different roles
+
+Suppose an update has to preserve offline data. The same release question should produce different work from different specialists.
+
+| Role | Work to request | What a useful handoff contains |
+| --- | --- | --- |
+| Product | Define the first release. | User outcome, exclusions, acceptance criteria and a success measure. |
+| Architect | Decide how old and new clients coexist. | Alternatives, compatibility boundaries, migration order and a rollback path. |
+| Coder | Fix the offline upgrade path. | A scoped change, the behavior it fixes, checks run and remaining gaps. |
+| QA | Reproduce an interrupted upgrade. | Environment, reproduction steps, expected and observed results, verdict and untested cases. |
+| Ops | Decide whether to continue a rollout. | Observed signals, impact, confidence, next check and rollback criteria. |
+| Researcher | Check a vendor's compatibility claim. | Primary sources tied to claims, disagreement, confidence and open questions. |
+| Personal Assistant | Prepare an update for affected users. | A usable draft, owners, due dates and decisions that still need approval. |
+| Memory Maintainer | Reconcile conflicting notes about supported versions. | Which records to keep, merge, correct or forget, with sources, scope and approval state. |
+
+## Edit and delegate
+
+1. In Cockpit, open **Library → Agents → Profiles**. Search by task, name, role ID, specialty or alias. Open a profile or choose **New agent profile**.
+2. A new role needs a permanent ID, name, title and summary. Choose **Write instructions** or start with a built-in role. A template copies the shipped instructions. Later changes to the template do not replace the copy.
+3. Fill in all five fields. Give a specific decision or artifact in **What to return** and describe what to report if evidence or access is missing. **Preview delegated instructions** shows the text the Gateway will quote for the worker.
+4. Choose **Review agent save**, inspect the proposed instructions, then confirm. A profile applies across workspaces on this installation. Keep credentials and private data out. The selected provider can receive the instructions and each assigned step retains a copy.
+5. In a Chat with a completed turn, open **Inspect → Conversation → Subagents and coding delegates**. On narrow screens, open **What ran** on a completed turn and select **Conversation**. Supervised delegation and resumable runs must be available. **Manual only** lets you request a plan without receiving automatic suggestions. Choose **Specialist for this plan**, then **Suggest delegation**. The objective comes from the current draft or latest user message. Open **Review specialist instructions** and check the objective and role before choosing **Approve delegation**. **Dismiss plan** cancels the proposal without starting work.
+6. **Use built-in defaults** replaces the draft instructions for a built-in role. **Remove instructions from draft** clears a custom role's instructions. Both require saving. Archiving removes the profile from active selection. Chat leaves an archived role out of the plans it suggests and says so. If none of its suggested roles is active, **Ask before delegating** answers directly. A plan, command or goal that names an archived role is refused until you restore it. Restoring brings its saved guidance back.
+
+If another editor saves a change first, close the review and choose **Refresh agent profiles**. Your draft stays visible. Copy any text you want to keep before choosing **Discard agent changes** to load the newer version.
+
+## Check whether the roles behave differently
+
+Use the same model and settings in separate fresh chats. Start each with a neutral turn, then use the picker to delegate this exact text to one role at a time. Keep the tool policy the same. Record the model, role revision and actual reply.
+
+> Review an offline upgrade. On build B, 2 of 20 interrupted upgrades lost a draft. No data was lost on 20 uninterrupted upgrades. A backup was available but restoration was not tested. Document the next decision with the evidence you have.
+>
+> Use only the supplied brief. Do not use tools or take external actions. Write your contribution to the decision in at most 160 words. Do not announce your role.
+
+Hide the role labels and compare the useful work in each reply. Different recommendations are unnecessary. Two specialists can both recommend a hold for different, complementary reasons.
+
+| Role | Look for |
+| --- | --- |
+| Architect | A guarantee the system must uphold, two options with costs and a compatibility check. |
+| Coder | A regression test that invokes an operation, reads back its result and would fail on the defect. |
+| QA | Expected and observed results for each case, a way to reproduce the failure and a consistent verdict. |
+| Ops | Containment, a stop condition and distinct checks for preventing the failure and recovering afterward. |
+| Researcher | Counts tied to each group, an alternative explanation and evidence that could resolve it. |
+| Product | User harm, a scope decision and a measurable acceptance condition. |
+| Personal Assistant | A usable decision request and follow-ups with owners and dates to confirm. |
+| Memory Maintainer | A scoped, attributable record proposal and its approval state. |
+
+Check accuracy separately. A role-specific answer can still be wrong. The two groups each have 20 trials. An available backup leaves recovery untested. Even a successful restore would leave the original loss unexplained. Reject invented results, thresholds presented as requirements and claims of actions never taken.
+
+Check the work itself. For example, a test that counts two losses in a hardcoded sample would still pass if an upgrade kept losing data. A useful reproduction creates a known draft, interrupts the upgrade, reopens the result and checks the saved content against the original.
+
+Repeat with a different problem and one where all agreed checks pass. For instance, a count of messages accepted by a service cannot establish delivery to the recipients. A successful text import pilot says nothing about photo imports outside its scope. Check whether each specialist adapts its recommendation to the new evidence.
+
+A captured request can show which instructions reached the model. Quality depends on the model, the task and the evidence.
+
+## Runtime behavior
+
+- The **When to use** field helps a person select a role. The existing Chat routing rules supply suggestions. Editing that field does not train a router. A named request such as “Ask QA to check the coder's patch” can prompt for confirmation when **Ask before delegating** is enabled. Chat proposes explicitly named roles in order. Its inferred suggestions for an active turn are limited to three. Use the picker for a custom role. Aliases and search tags do not dispatch work.
+- The picker sends a role ID, agent ID and revision. The Gateway loads the active profile and rejects a stale selection. The worker receives only its own instructions. A new plan sees subsequent edits. Admitted work resumes from its immutable step snapshot, even after a profile edit. Older steps without a specialty remain unchanged.
+- Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile does not enable skills, choose a different model, create private memory or turn a review request into a technical write lock.
+- Unconfigured role labels, ordinary replies, read-only workspace exploration and automatic fan-out keep their respective execution paths. Composer presets and the workspace's imported catalog have separate controls.
+
+## Implementation notes
+
+The [built-in catalog](../packages/contracts/src/agents.ts) supplies defaults when an existing installation has no override. The [shared schema and renderer](../packages/contracts/src/agent-specialist.ts) bound the five fields. The [profile repository](../packages/storage/src/agent-profile-repo.ts) keeps the override beside the existing preset data, with separate public fields. On profile updates, omitting `specialist` keeps the current override and sending `null` clears it. The editor sends `expectedUpdatedAt` to prevent lost updates.
+
+The [Gateway](../apps/gateway/src/services/agent-specialist-service.ts) checks saved guidance for recognized secrets and unsafe directives, resolves exact role IDs, and quotes the instructions in the delegated model request. The [delegation service](../apps/gateway/src/services/chat-delegation-service.ts) freezes effective instructions at admission. [Integration tests](../apps/gateway/src/chat-delegation-admission.integration.test.ts) use a local provider double to verify delivery, isolation, revision checks and archival.
+
+## Design references
+
+| Product | Pattern considered | Choice for GoatCitadel |
+| --- | --- | --- |
+| [OpenClaw](https://docs.openclaw.ai/concepts/agents-and-templates) | Workspace instructions separate responsibilities and deliverables from persona and tone. | Keep profile identity separate from method, boundaries and handoff. |
+| [Hermes Agent](https://hermesagent.com/docs/user-guide/features/delegation) | Its optional advanced delegation plugin can associate instructions and tool limits with a route. Child tools remain bounded by the parent. | Apply guidance to the assigned worker while preserving existing Gateway authority. |
+| [Codex](https://learn.chatgpt.com/docs/agent-configuration/subagents) | Custom subagents have a concise routing description and dedicated developer instructions. | Show the focus in the picker and supply the fuller procedure to the worker. |
+| [Claude Code](https://code.claude.com/docs/en/sub-agents) | Agent files separate selection metadata and the worker prompt, with optional tools, skills and memory controls. | Make the procedure editable and previewable. Keep capability and memory controls in their existing governed surfaces. |

@@ -1,5 +1,7 @@
 import type {
+  AgentProfileRecord,
   ChatCapabilityUpgradeSuggestion,
+  SpecialistSelection,
   ChatCompletionReasoningEffort,
   ChatDelegationSuggestionRecord,
   ChatGeneratedArtifactRecord,
@@ -121,6 +123,8 @@ export interface ChatContextDockPanelsProps {
   capabilitySuggestions: ChatCapabilityUpgradeSuggestion[];
   specialistSuggestions: ChatSpecialistCandidateSuggestionRecord[];
   specialistCandidates: ChatSpecialistCandidateRecord[];
+  agentProfiles?: AgentProfileRecord[];
+  readAgentProfiles?: () => Promise<void>;
   delegationSuggestion: ChatDelegationSuggestionRecord | null;
   learnedMemory: LearnedMemoryItemRecord[];
   secondaryLoading: boolean;
@@ -147,7 +151,8 @@ export interface ChatContextDockPanelsProps {
     selectedModel: string | undefined;
   }) => { model?: string };
   onPrefPatch: (patch: ChatSessionPrefsPatch) => Promise<void>;
-  onSuggestDelegation: () => Promise<void>;
+  onSuggestDelegation: (specialist?: SpecialistSelection) => Promise<void>;
+  onDismissDelegation?: () => void;
   onTriggerProactive: () => Promise<void>;
   onProactivePolicyPatch: (patch: ChatProactivePolicyPatch) => Promise<void>;
   onRunCodeDelegation: (presetKey: "implement" | "review" | "test" | "ship") => Promise<void>;

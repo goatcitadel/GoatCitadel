@@ -53,6 +53,7 @@ type Input = {
   setSending: React.Dispatch<React.SetStateAction<boolean>>;
   pushLocalNotice: ReturnType<typeof useChatNoticesAndPresetRefresh>["pushLocalNotice"];
   retainUnconfirmed: ReturnType<typeof useChatNoticesAndPresetRefresh>["retainUnconfirmed"];
+  readAgentProfiles: ReturnType<typeof useChatNoticesAndPresetRefresh>["readAgentProfiles"];
   coordination: Pick<
     ReturnType<typeof useChatControllerCoordination>,
     | "lastLocalPrefMutationAtRef"
@@ -72,6 +73,7 @@ type Input = {
 
 /** Composes outbound and approval owners, publishing execution and blocker refs before restoration runs. */
 export function useChatOutboundComposition({
+  readAgentProfiles,
   workspaceId,
   selection,
   session,
@@ -123,6 +125,7 @@ export function useChatOutboundComposition({
     codeModeNeedsProjectBinding: false,
     loadSidebar: session.loadSidebar,
     refreshSessionAggregate: session.refreshChatSessionAggregate,
+    readAgentProfiles,
     ensureSession: session.sessionControls.ensureSession,
     setError: setUiError,
     setSending,

@@ -65,13 +65,15 @@ export type PromptwareScanSource =
   | "tool_output"
   | "delegated_output"
   | "plugin_prompt_pack"
+  | "agent_specialist"
   /** A skill's instructions as a chat turn loads them: the original rules only, so a warning never stops a skill. */
   | "runtime_skill";
 
-/** Skill and prompt pack files get the stricter pass: normalized text, hidden characters and decoded base64. */
+/** Reusable instructions get the stricter pass: normalized text, hidden characters and decoded base64. */
 export const SKILL_CONTENT_SOURCES: ReadonlySet<PromptwareScanSource> = new Set([
   "imported_skill",
   "plugin_prompt_pack",
+  "agent_specialist",
 ]);
 
 export interface PromptwareScanFinding {

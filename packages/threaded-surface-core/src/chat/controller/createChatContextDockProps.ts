@@ -24,6 +24,8 @@ import { useChatSessionRailPresentation } from "./useChatSessionRailPresentation
 import type { useChatStreamPreferences } from "./useChatStreamPreferences";
 
 type Input = {
+  agentProfiles: import("@goatcitadel/contracts").AgentProfileRecord[];
+  readAgentProfiles: () => Promise<void>;
   planningMode: import("@goatcitadel/contracts").ChatPlanningMode;
   sending: boolean;
   blockHistoricalMutation: () => boolean;
@@ -128,6 +130,7 @@ type Input = {
     | "capabilitySuggestions"
     | "specialistSuggestions"
     | "delegationSuggestion"
+    | "setDelegationSuggestion"
     | "handleSuggestDelegation"
     | "handleAcceptDelegation"
     | "handleRunCodeDelegation"
@@ -157,6 +160,8 @@ type Input = {
 
 /** Builds the progressive context dock from the existing runtime owners. */
 export function createChatContextDockProps({
+  agentProfiles,
+  readAgentProfiles,
   planningMode,
   sending,
   blockHistoricalMutation,
@@ -308,6 +313,8 @@ export function createChatContextDockProps({
           capabilitySuggestions: contextActions.capabilitySuggestions,
           specialistSuggestions: contextActions.specialistSuggestions,
           specialistCandidates: sessionData.specialistCandidates,
+          agentProfiles,
+          readAgentProfiles,
           delegationSuggestion: contextActions.delegationSuggestion,
           learnedMemory: sessionData.learnedMemory,
           secondaryLoading: sessionData.secondaryLoading,
@@ -331,13 +338,14 @@ export function createChatContextDockProps({
             }
             await handlePrefPatch(patch);
           },
-          onSuggestDelegation: async () => {
+          onDismissDelegation: () => contextActions.setDelegationSuggestion(null),
+          onSuggestDelegation: async (specialist) => {
             if (blockHistoricalMutation()) return;
             if (sessionData.settings?.chatFeatureAvailability?.supervisedDelegation !== true) {
               pushLocalNotice("Subagent delegation is temporarily unavailable.", "warning");
               return;
             }
-            await contextActions.handleSuggestDelegation();
+            await contextActions.handleSuggestDelegation(specialist);
           },
           onTriggerProactive: async () => {
             if (!blockHistoricalMutation()) await handleTriggerProactive();

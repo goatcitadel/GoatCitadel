@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import { AgentSpecialistSchema } from "@goatcitadel/contracts";
 import { z } from "zod";
 import { projectImportProvenanceReferencesForPublic } from "../services/import-provenance-public-projection.js";
 import { sendRouteError } from "./_error-handler.js";
@@ -47,6 +48,7 @@ const presetDefaultsSchema = z.object({
 });
 
 const createSchema = z.object({
+  specialist: AgentSpecialistSchema.optional(),
   roleId: z.string().min(1),
   name: z.string().min(1),
   title: z.string().min(1),
@@ -58,6 +60,8 @@ const createSchema = z.object({
 });
 
 const updateSchema = z.object({
+  specialist: AgentSpecialistSchema.nullable().optional(),
+  expectedUpdatedAt: z.string().min(1).max(64).optional(),
   name: z.string().min(1).optional(),
   title: z.string().min(1).optional(),
   summary: z.string().min(1).optional(),

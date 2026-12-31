@@ -11,6 +11,7 @@ import type {
 } from "@goatcitadel/contracts";
 import { createCorrelationId } from "../state/dev-diagnostics-store";
 import { request, buildGatewayUrl, buildGatewayHeaders, handleGatewayAuthRejectionResponse } from "./client-core.js";
+import { ApiRequestError } from "./http-internal.js";
 import { iterateSsePayloads, parseSseJson } from "./streaming.js";
 
 // Same pure surface normalization as mandatory Chat; transport remains client-core/streaming-owned.
@@ -59,6 +60,8 @@ export interface ChatDelegationStreamChunk {
   };
   result?: ChatDelegateResponse;
   error?: string;
+  /** Set only when the Gateway refused the request before any helper started. */
+  refusedStatus?: number;
 }
 
 export async function runChatDelegation(sessionId: string, input: ChatDelegateRequest): Promise<ChatDelegateResponse> {
@@ -110,19 +113,24 @@ export async function streamChatDelegation(
   if (!response.ok || !response.body) {
     const text = await response.text();
     handleGatewayAuthRejectionResponse(response.status, text, path);
-    throw new Error(`API error ${response.status}: ${text}`);
+    throw refusal(`API error ${response.status}: ${text}`, path, response.status);
   }
-  let streamError: string | null = null;
+  let streamError: Error | null = null;
   for await (const dataText of iterateSsePayloads(response.body)) {
     const chunk = parseSseJson<ChatDelegationStreamChunk>(dataText);
     onChunk(chunk);
     if (chunk.type === "error") {
-      streamError = chunk.error || "Streaming request failed.";
+      const message = chunk.error || "Streaming request failed.";
+      streamError = chunk.refusedStatus ? refusal(message, path, chunk.refusedStatus) : new Error(message);
     }
   }
   if (streamError) {
-    throw new Error(streamError);
+    throw streamError;
   }
+}
+
+function refusal(message: string, path: string, status: number): ApiRequestError {
+  return new ApiRequestError(message, { kind: "http", method: "POST", path, status });
 }
 
 export async function suggestChatDelegation(
