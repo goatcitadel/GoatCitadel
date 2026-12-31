@@ -13,6 +13,7 @@ import type {
   ImportedAgentCatalogStatePatchInput,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import { checkSpecialistInstructions } from "./agent-specialist-service.js";
 import { buildCatalogSpecialistSuggestion, importAgencyCatalog } from "./agency-agent-catalog-service.js";
 import { extractSpecialistObjectiveKeywords } from "./chat-turn-planning-helpers.js";
 import { createRouteService, type RoutePort, type RouteService } from "./route-service-factory.js";
@@ -125,6 +126,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       return agent;
     },
     createAgentProfile: async (input: AgentProfileCreateInput): Promise<AgentProfileRecord> => {
+      checkSpecialistInstructions(input.specialist);
       if (input.presetDefaults?.runVariableSchema) await deps.requireTypedRunVariables();
       const created = await deps.storage.agentProfiles.create(input);
       const agent = await getAgent(created.agentId);
@@ -241,6 +243,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       return agent;
     },
     updateAgentProfile: async (agentId: string, input: AgentProfileUpdateInput): Promise<AgentProfileRecord> => {
+      checkSpecialistInstructions(input.specialist);
       if (input.presetDefaults?.runVariableSchema) await deps.requireTypedRunVariables();
       const updated = await deps.storage.agentProfiles.update(agentId, input);
       const agent = await getAgent(updated.agentId);

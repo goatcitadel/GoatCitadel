@@ -8,7 +8,7 @@ import type {
   DelegatedFilesystemScopeControl,
   DelegatedWorkResult,
 } from "@goatcitadel/contracts";
-import { NotFoundError, readChatDelegationResultSchema } from "@goatcitadel/contracts";
+import { DelegatedSpecialistSchema, NotFoundError, readChatDelegationResultSchema } from "@goatcitadel/contracts";
 import { safeJsonParse } from "./safe-json.js";
 
 interface ChatDelegationStepRow {
@@ -1361,7 +1361,7 @@ function mapRow(row: ChatDelegationStepRow): ChatDelegationStepRecord {
     stepId: row.step_id,
     runId: row.run_id,
     role: row.role,
-    instructionSnapshot: parseInstructionSnapshot(row.instruction_snapshot_json),
+    instructionSnapshot: parseInstructionSnapshot(row.instruction_snapshot_json, row.role),
     label: row.label ?? undefined,
     status: row.status,
     index: row.step_index,
@@ -1386,7 +1386,7 @@ function mapRow(row: ChatDelegationStepRow): ChatDelegationStepRecord {
   };
 }
 
-function parseInstructionSnapshot(raw: string | null): ChatDelegationStepRecord["instructionSnapshot"] {
+function parseInstructionSnapshot(raw: string | null, role: string): ChatDelegationStepRecord["instructionSnapshot"] {
   if (raw === null) return undefined;
   let value: unknown;
   try {
@@ -1396,7 +1396,9 @@ function parseInstructionSnapshot(raw: string | null): ChatDelegationStepRecord[
   }
   if (
     !isRecord(value) ||
-    Object.keys(value).some((key) => !["objective", "label", "expectedOutput", "resultSchema"].includes(key)) ||
+    Object.keys(value).some(
+      (key) => !["objective", "label", "expectedOutput", "resultSchema", "specialist"].includes(key),
+    ) ||
     [value.objective, value.label, value.expectedOutput].some(
       (field) => field !== undefined && typeof field !== "string",
     )
@@ -1404,6 +1406,13 @@ function parseInstructionSnapshot(raw: string | null): ChatDelegationStepRecord[
     throw new Error("Delegation step has a malformed instruction snapshot.");
   }
   if (value.resultSchema !== undefined) readChatDelegationResultSchema(value.resultSchema);
+  if (value.specialist !== undefined) {
+    const specialist = DelegatedSpecialistSchema.safeParse(value.specialist);
+    if (!specialist.success || specialist.data.roleId !== role) {
+      throw new Error("Delegation step has a malformed specialist snapshot.");
+    }
+    value.specialist = specialist.data;
+  }
   return value as ChatDelegationStepRecord["instructionSnapshot"];
 }
 

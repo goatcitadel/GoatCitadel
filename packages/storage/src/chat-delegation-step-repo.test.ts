@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import type { ChatCitationRecord } from "@goatcitadel/contracts";
+import { BUILTIN_AGENT_PROFILES, type ChatCitationRecord } from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
 import { ChatSessionMetaRepository } from "./chat-session-meta-repo.js";
 import { ChatDelegationStepRepository } from "./chat-delegation-step-repo.js";
@@ -48,6 +48,42 @@ function createDelegationRun(db: DatabaseClient, runId: string, sessionId: strin
 }
 
 describe("ChatDelegationStepRepository", () => {
+  it("freezes specialist instructions with their role and rejects misplaced or malformed snapshots", () => {
+    const { db, repo } = createStore();
+    const seed = BUILTIN_AGENT_PROFILES.find((profile) => profile.roleId === "qa")!;
+    const specialist = {
+      version: 1 as const,
+      agentId: seed.agentId,
+      roleId: seed.roleId,
+      updatedAt: "2026-07-18T12:00:00Z",
+      source: "builtin" as const,
+      instructions: seed.specialist,
+    };
+    const step = repo.create({
+      stepId: "step-qa",
+      runId: "run-qa",
+      role: seed.roleId,
+      index: 0,
+      instructionSnapshot: { specialist },
+    });
+    assert.deepEqual(repo.get(step.stepId).instructionSnapshot?.specialist, specialist);
+    assert.throws(() => setStepField(db, step.stepId, "instruction_snapshot_json", "{}"), /snapshot cannot change/);
+    for (const change of [{ roleId: "ops" }, { instructions: {} }, { grants: ["shell.exec"] }]) {
+      const malformed = { ...specialist, ...change } as typeof specialist;
+      assert.throws(
+        () =>
+          repo.create({
+            stepId: "invalid",
+            runId: step.runId,
+            role: seed.roleId,
+            index: 1,
+            instructionSnapshot: { specialist: malformed },
+          }),
+        /malformed specialist/,
+      );
+    }
+  });
+
   it("creates, patches, gets, and lists delegation steps", () => {
     const { db, repo } = createStore();
 

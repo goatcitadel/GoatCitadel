@@ -7,9 +7,16 @@ import type {
   AgentProfileCreateInput,
   AgentProfileRecord,
   AgentProfileUpdateInput,
+  AgentSpecialist,
   BuiltinAgentProfileSeed,
 } from "@goatcitadel/contracts";
-import { ConflictError, NotFoundError, ValidationError } from "@goatcitadel/contracts";
+import {
+  AgentSpecialistSchema,
+  BUILTIN_AGENT_PROFILES,
+  ConflictError,
+  NotFoundError,
+  ValidationError,
+} from "@goatcitadel/contracts";
 import { normalizeRunVariableSchema, validateRunVariableBindings } from "@goatcitadel/contracts";
 import { safeJsonParse } from "./safe-json.js";
 
@@ -85,7 +92,7 @@ export class AgentProfileRepository {
         aliases_json = @aliasesJson,
         preset_defaults_json = @presetDefaultsJson,
         updated_at = @updatedAt
-      WHERE agent_id = @agentId
+      WHERE agent_id = @agentId AND updated_at = @expectedUpdatedAt
     `);
 
     this.archiveStmt = db.prepare(`
@@ -190,7 +197,7 @@ export class AgentProfileRepository {
       specialtiesJson: serializeArray(input.specialties ?? []),
       defaultToolsJson: serializeArray(input.defaultTools ?? []),
       aliasesJson: serializeArray(input.aliases ?? []),
-      presetDefaultsJson: serializePresetDefaults(input.presetDefaults),
+      presetDefaultsJson: serializePresetDefaults(input.presetDefaults, input.specialist),
       isBuiltin: 0,
       lifecycleStatus: "active",
       archivedAt: null,
@@ -204,8 +211,10 @@ export class AgentProfileRepository {
 
   public update(agentId: string, input: AgentProfileUpdateInput, now = new Date().toISOString()): AgentProfileRecord {
     const current = this.get(agentId);
-    this.updateStmt.run({
+    const override = current.specialistSource === "custom" ? current.specialist : undefined;
+    const result = this.updateStmt.run({
       agentId,
+      expectedUpdatedAt: input.expectedUpdatedAt ?? current.updatedAt,
       name: input.name !== undefined ? sanitizeRequired(input.name, "name") : current.name,
       title: input.title !== undefined ? sanitizeRequired(input.title, "title") : current.title,
       summary: input.summary !== undefined ? sanitizeRequired(input.summary, "summary") : current.summary,
@@ -216,9 +225,16 @@ export class AgentProfileRepository {
       aliasesJson: input.aliases !== undefined ? serializeArray(input.aliases) : serializeArray(current.aliases),
       presetDefaultsJson: serializePresetDefaults(
         input.presetDefaults !== undefined ? input.presetDefaults : current.presetDefaults,
+        input.specialist === undefined ? override : (input.specialist ?? undefined),
       ),
-      updatedAt: now,
+      updatedAt: nextUpdatedAt(current.updatedAt, now),
     });
+    if (result.changes !== 1) {
+      throw new ConflictError({
+        code: "STATE_CONFLICT",
+        message: "The agent profile changed. Refresh it and review your edits.",
+      });
+    }
     return this.get(agentId);
   }
 
@@ -232,7 +248,7 @@ export class AgentProfileRepository {
       archivedAt: now,
       archivedBy: sanitizeOptional(input.archivedBy),
       archiveReason: sanitizeOptional(input.archiveReason),
-      updatedAt: now,
+      updatedAt: nextUpdatedAt(current.updatedAt, now),
     });
     return this.get(agentId);
   }
@@ -244,7 +260,7 @@ export class AgentProfileRepository {
     }
     this.restoreStmt.run({
       agentId,
-      updatedAt: now,
+      updatedAt: nextUpdatedAt(current.updatedAt, now),
     });
     return this.get(agentId);
   }
@@ -263,6 +279,17 @@ export class AgentProfileRepository {
 }
 
 function mapRow(row: AgentProfileRow): AgentProfileRecord {
+  // Built-ins are seeded once. Resolve current defaults by both immutable identifiers
+  // so upgrades neither rewrite existing profiles nor activate a matching custom name.
+  const settings = row.preset_defaults_json
+    ? safeJsonParse<(AgentPresetDefaults & { specialist?: unknown }) | null>(row.preset_defaults_json, null)
+    : null;
+  const override = settings?.specialist === undefined ? undefined : AgentSpecialistSchema.parse(settings.specialist);
+  const builtin =
+    row.is_builtin === 1
+      ? BUILTIN_AGENT_PROFILES.find((seed) => seed.agentId === row.agent_id && seed.roleId === row.role_id)
+      : undefined;
+  const specialist = override ?? builtin?.specialist;
   return {
     agentId: row.agent_id,
     roleId: row.role_id,
@@ -272,7 +299,10 @@ function mapRow(row: AgentProfileRow): AgentProfileRecord {
     specialties: parseStringArray(row.specialties_json),
     defaultTools: parseStringArray(row.default_tools_json),
     aliases: parseStringArray(row.aliases_json),
-    presetDefaults: parsePresetDefaults(row.preset_defaults_json),
+    presetDefaults: parsePresetDefaults(settings),
+    ...(specialist
+      ? { specialist: { ...specialist }, specialistSource: override ? ("custom" as const) : ("builtin" as const) }
+      : {}),
     isBuiltin: row.is_builtin === 1,
     editable: true,
     lifecycleStatus: row.lifecycle_status,
@@ -292,11 +322,13 @@ function normalizeRoleId(value: string): string {
   const normalized = value
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, "-");
+    .replace(/[^a-z0-9_-]+/g, "-")
+    .slice(0, 80)
+    .replace(/^-+|-+$/g, "");
   if (!normalized) {
     throw new ValidationError({ code: "FIELD_REQUIRED", field: "roleId" });
   }
-  return normalized.slice(0, 80);
+  return normalized;
 }
 
 function sanitizeRequired(value: string, field: string): string {
@@ -339,11 +371,11 @@ function parseStringArray(value: string): string[] {
   return out;
 }
 
-function serializePresetDefaults(value?: AgentPresetDefaults): string | null {
-  if (!value) {
-    return null;
-  }
-  const normalized: AgentPresetDefaults = {
+// Keep the override beside the preset in the existing JSON column. It must never
+// turn a specialist into a composer preset or replace a preset's variable bindings.
+function serializePresetDefaults(value: AgentPresetDefaults = {}, specialist?: AgentSpecialist): string | null {
+  const normalized: AgentPresetDefaults & { specialist?: AgentSpecialist } = {
+    specialist: specialist === undefined ? undefined : AgentSpecialistSchema.parse(specialist),
     presetLabel: sanitizeOptional(value.presetLabel) ?? undefined,
     presetSummary: sanitizeOptional(value.presetSummary) ?? undefined,
     routeHint: value.routeHint,
@@ -365,12 +397,8 @@ function serializePresetDefaults(value?: AgentPresetDefaults): string | null {
   return JSON.stringify(normalized);
 }
 
-function parsePresetDefaults(value: string | null): AgentPresetDefaults | undefined {
-  if (!value) {
-    return undefined;
-  }
-  const parsed = safeJsonParse<AgentPresetDefaults | null>(value, null);
-  if (!parsed || typeof parsed !== "object") {
+function parsePresetDefaults(parsed: AgentPresetDefaults | null): AgentPresetDefaults | undefined {
+  if (!parsed || typeof parsed !== "object" || !Object.keys(parsed).some((key) => key !== "specialist")) {
     return undefined;
   }
   return {
@@ -430,4 +458,9 @@ function isAgentProfileRow(value: unknown): value is AgentProfileRow {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+/** The stale-edit check compares this value, so it must never repeat or go back. */
+function nextUpdatedAt(current: string, now: string): string {
+  return Date.parse(now) <= Date.parse(current) ? new Date(Date.parse(current) + 1).toISOString() : now;
 }
