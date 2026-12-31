@@ -943,11 +943,12 @@ describe("Postgres migration ledger compatibility", () => {
     // v253 adds the table of what running chats are working on (10 columns, four indexes).
     // v254 adds saved versions of agent profiles (nine columns) and the profile's current version (one column).
     // v255 adds which agent version admitted work used (11 columns, two indexes) and the agent a chat uses (one column).
+    // v256 adds what an agent profile may use (one column).
     // Keep independent drift tripwires for the complete current shape.
     assert.equal(manifest.tables.length, 390);
     assert.equal(
       manifest.tables.reduce((count, table) => count + table.columns.length, 0),
-      5_307,
+      5_308,
     );
     assert.equal(manifest.indexes.length, 800);
     assert.deepEqual(

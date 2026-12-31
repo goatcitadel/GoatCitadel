@@ -32,7 +32,7 @@ export interface TurnRuntimeRequest {
   model?: string;
   providerId?: string;
   webMode: ChatWebMode;
-  memoryMode: "auto" | "on" | "off";
+  memoryMode: "auto" | "on" | "off" | "read_only";
   /** Server-derived narrowing for preference-only lifecycle review; grants no tools. */
   naturalMemoryReviewOnly?: boolean;
   retrievalMode: ChatRetrievalMode;

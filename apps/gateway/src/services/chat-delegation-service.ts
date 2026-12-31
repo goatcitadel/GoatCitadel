@@ -1,4 +1,5 @@
 /* eslint-disable max-lines -- Chat delegation centralizes run persistence, child sessions, dependency ordering, and synthesis truth. */
+import { agentMemoryAccess, combineAgentToolCeilings, type AgentToolCeiling } from "@goatcitadel/contracts";
 import { createHash, randomUUID } from "node:crypto";
 import type {
   AgentReference,
@@ -48,7 +49,19 @@ import {
 } from "@goatcitadel/contracts";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { scanPromptwareContent, type PromptwareRuleId } from "./assembled-prompt-injection-guard.js";
-import { readDelegatedSpecialists, resolveDelegatedAgents, specialistsOf } from "./agent-runtime-resolver.js";
+import { chatMemorySetting, withCeiling } from "./agent-access-runtime.js";
+import {
+  chatAgentCeiling,
+  readDelegatedSpecialists,
+  readWorkerAccess,
+  stepLimits,
+  withoutStepLimits,
+  workersMaySaveMemory,
+  resolveDelegatedAgents,
+  specialistsOf,
+  type AgentProfileReader,
+  type AgentRevisionReader,
+} from "./agent-runtime-resolver.js";
 import {
   assertSpecialistSelection,
   describeArchivedRoles,
@@ -290,6 +303,11 @@ export interface ChatDelegationRunOptions {
   requireChildWatchers?: boolean;
   /** Rechecked immediately before every child dispatch, including recovery. */
   preDispatchGuard?: (step: { stepId: string; index: number; role: string }) => Promise<void>;
+  /**
+   * The limits of the turn that starts this work; null when that turn has none. Left out, the chat's current agent's
+   * limits apply, so a caller that forgets can't lift them.
+   */
+  agentCeiling?: AgentToolCeiling | null;
   /** Internal durable-effect recovery seam; never accepted from the public route. */
   persistedResume?: PersistedDelegationResumeAuthority;
 }
@@ -356,7 +374,7 @@ export interface ChatDelegationServiceHost {
   assertChatDelegationAllowed?(sessionId: string, parentRunId?: string): Promise<void>;
   cleanupChildResources?(input: { stepId: string; childSessionId: string; childTurnId: string }): Promise<void>;
   storage: {
-    agentProfiles?: SpecialistProfileReader;
+    agentProfiles?: SpecialistProfileReader & AgentProfileReader & AgentRevisionReader;
     chatFanoutInvocations?: {
       get(invocationId: string): Promise<ChatFanoutInvocationRecord>;
     };
@@ -408,6 +426,7 @@ export interface ChatDelegationServiceHost {
     chatDelegationSteps: {
       readDatabaseNow(): Promise<string>;
       get(stepId: string): Promise<ChatDelegationStepRecord>;
+      findAgent(stepId: string): Promise<AgentReference | undefined>;
       getDispatchClaim(stepId: string): Promise<{ token: string; expiresAt: string } | undefined>;
       create(
         input: Partial<ChatDelegationStepRecord> & {
@@ -1273,7 +1292,7 @@ export class ChatDelegationService {
           providerId: options.admittedProfile.selection.effectiveProviderId,
           model: options.admittedProfile.selection.effectiveModel,
           webMode: options.admittedProfile.selection.webMode,
-          memoryMode: options.admittedProfile.selection.memory.mode,
+          memoryMode: chatMemorySetting(options.admittedProfile.selection.memory.mode),
           retrievalMode: options.admittedProfile.selection.memory.retrievalMode,
           thinkingLevel: options.admittedProfile.selection.thinkingLevel,
           speedMode: options.admittedProfile.selection.speedMode,
@@ -1454,6 +1473,11 @@ export class ChatDelegationService {
         message: "A specialist profile changed after the plan was proposed. Request a new plan.",
       });
     }
+    const parentCeiling = options.persistedResume
+      ? withoutStepLimits(options.persistedResume.request.policyContext?.agentCeiling, options.persistedResume.stepId)
+      : options.agentCeiling === undefined
+        ? await chatAgentCeiling(agentProfiles, basePrefs.agentId)
+        : (options.agentCeiling ?? undefined);
     let stages = buildDelegationStages(delegationSteps);
     const maxSpawn = mode === "parallel" ? Math.max(1, Math.min(4, Math.floor(options.maxConcurrentChildren ?? 4))) : 1;
     const childRunIds = delegationSteps.map((step) => `${runId}:${step.stepId}`);
@@ -1848,8 +1872,15 @@ export class ChatDelegationService {
         if (explorerProfile && !persistedResumeStep) {
           await deps.configureReadOnlyExplorerSession?.(agentSessionId, READ_ONLY_EXPLORER_DENIED_TOOLS);
         }
+        const agentCeiling = combineAgentToolCeilings(
+          parentCeiling,
+          stepLimits(
+            (await readWorkerAccess(agentProfiles, await stepRepository.findAgent(step.stepId))).ceiling,
+            step.stepId,
+          ),
+        ) as AgentToolCeiling | undefined;
         const explorerPolicyContext = explorerProfile
-          ? buildReadOnlyExplorerPolicyContext(inheritedPolicyContext, {
+          ? buildReadOnlyExplorerPolicyContext(withCeiling(inheritedPolicyContext, agentCeiling), {
               workspaceId: sessionWorkspaceId,
               sessionId: agentSessionId,
               taskId: task.taskId,
@@ -2097,7 +2128,21 @@ export class ChatDelegationService {
               policyRunId: runId,
               policyTaskId: task.taskId,
               fullWebAccess: explorerProfile ? false : input.fullWebAccess,
-              policyContext: explorerPolicyContext,
+              // Only a limited worker carries its policy, with the three choices its request also names.
+              policyContext:
+                explorerPolicyContext ??
+                (agentCeiling &&
+                  withCeiling(
+                    {
+                      ...inheritedPolicyContext,
+                      workspaceId: sessionWorkspaceId,
+                      sessionId: agentSessionId,
+                      taskId: task.taskId,
+                      runId,
+                      fullWebAccess: input.fullWebAccess,
+                    },
+                    agentCeiling,
+                  )),
             });
         // The project/grant posture is intentionally checked again after the
         // durable child identity is prepared but before the first child turn
@@ -2888,13 +2933,24 @@ export class ChatDelegationService {
     const stitchedOutput = parent.stitchedOutput ?? projection.stitchedOutput;
     const citations = parent.citations.length > 0 ? parent.citations : projection.citations;
     const status = parent.status;
-    if (!explorerProfile && ownsAnyOutcome) {
+    const maySaveMemory = agentMemoryAccess(parentCeiling).write;
+    if (!explorerProfile && maySaveMemory && ownsAnyOutcome) {
       await deps.extractAndPersistLearnedMemory(sessionId, objective, {
         role: "user",
         sourceRef: runId,
       });
     }
-    if (!explorerProfile && ownsTerminalSummary && status === "completed" && stitchedOutput.trim()) {
+    if (
+      !explorerProfile &&
+      maySaveMemory &&
+      ownsTerminalSummary &&
+      status === "completed" &&
+      stitchedOutput.trim() &&
+      (await workersMaySaveMemory(
+        agentProfiles,
+        await Promise.all(persistedSteps.map((step) => stepRepository.findAgent(step.stepId))),
+      ))
+    ) {
       await deps.extractAndPersistLearnedMemory(sessionId, stitchedOutput, {
         role: "assistant",
         sourceRef: runId,

@@ -118,6 +118,7 @@ export type * from "./npu.js";
 export type * from "./ui-change-risk.js";
 export * from "./agents.js";
 export * from "./agent-specialist.js";
+export * from "./agent-access.js";
 export * from "./agent-config.js";
 export * from "./agent-runtime.js";
 export * from "./tools.js";

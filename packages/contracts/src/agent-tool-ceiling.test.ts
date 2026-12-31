@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  agentMemoryAccess,
+  agentSkillAllowed,
   carryAgentToolCeiling,
   combineAgentToolCeilings,
   readAgentToolCeiling,
@@ -80,5 +82,36 @@ describe("carryAgentToolCeiling", () => {
   it("keeps a damaged ceiling damaged", () => {
     const carried = carryAgentToolCeiling({}, { agentCeiling: null });
     expect(carried).toEqual({ agentCeiling: null });
+  });
+});
+
+describe("skill and memory limits", () => {
+  const layers = (...list: object[]) => ({
+    version: 1,
+    layers: list.map((layer, index) => ({ source: `agent:a${index}@1`, ...layer })),
+  });
+
+  it("loads only a skill that every layer lists", () => {
+    const both = layers({ skills: ["bundled:a", "bundled:b"] }, { skills: ["bundled:b"] }, {});
+    expect(["bundled:a", "bundled:b", "local:b"].filter((id) => agentSkillAllowed(both, id))).toEqual(["bundled:b"]);
+    expect(agentSkillAllowed(layers({ skills: [] }), "bundled:a")).toBe(false);
+  });
+
+  it("uses the narrowest memory setting", () => {
+    expect(agentMemoryAccess(layers({}))).toEqual({ read: true, write: true });
+    expect(agentMemoryAccess(layers({}, { memory: "read_only" }))).toEqual({ read: true, write: false });
+    expect(agentMemoryAccess(layers({ memory: "off" }, { memory: "read_only" }))).toEqual({
+      read: false,
+      write: false,
+    });
+  });
+
+  it("allows everything without limits and nothing when they can't be read", () => {
+    expect(agentSkillAllowed(undefined, "bundled:a")).toBe(true);
+    expect(agentMemoryAccess(undefined)).toEqual({ read: true, write: true });
+    for (const damaged of [null, { version: 2 }, layers({ memory: "sometimes" })]) {
+      expect(agentSkillAllowed(damaged, "bundled:a")).toBe(false);
+      expect(agentMemoryAccess(damaged)).toEqual({ read: false, write: false });
+    }
   });
 });

@@ -1,3 +1,4 @@
+import { withTurnAgentLimits } from "./agent-access-runtime.js";
 import { readLlamaTimings } from "./local-chat-prompt.js";
 import { applyDelegatedSpecialist } from "./agent-specialist-service.js";
 import { automaticLocalRecall, sharedSlotRecall } from "./local-chat-recall.js";
@@ -146,6 +147,7 @@ import { assertNativeMcpChatToolSchema, type NativeMcpChatToolSchema } from "./g
 import { assertMeshChatToolSchema, type MeshChatToolSchema } from "./gateway/mesh-chat-catalog.js";
 import { type MeshChatTurnContextHandle } from "./gateway/mesh-chat-binding.js";
 import type {
+  ChatTurnMemoryMode,
   ApprovalRequest,
   CapabilityCatalogEntry,
   CodeModeReadiness,
@@ -823,7 +825,7 @@ export interface ChatTurnAgentRunnerInput {
   model?: string;
   providerId?: string;
   webMode: ChatWebMode;
-  memoryMode: "auto" | "on" | "off";
+  memoryMode: ChatTurnMemoryMode;
   retrievalMode: ChatRetrievalMode;
   thinkingLevel: ChatThinkingLevel;
   speedMode?: "standard" | "fast";
@@ -1421,7 +1423,7 @@ export function buildTurnToolPolicyContext(
   input: Partial<ChatTurnAgentRunnerInput>,
   overrides: Partial<ToolPolicyActorContext> = {},
 ): ToolPolicyActorContext {
-  return {
+  const context: ToolPolicyActorContext = {
     ...(input.policyContext ?? {}),
     workspaceId: input.workspaceId ?? input.capabilityProfile?.identity.workspaceId ?? input.policyContext?.workspaceId,
     operatorId: input.operatorId ?? input.policyContext?.operatorId,
@@ -1435,6 +1437,8 @@ export function buildTurnToolPolicyContext(
     fullWebAccess: input.fullWebAccess ?? input.policyContext?.fullWebAccess,
     ...overrides,
   };
+  // Last, so no override can drop the chat agent's limits.
+  return withTurnAgentLimits(context, input);
 }
 
 export class ChatTurnAgentRunner {

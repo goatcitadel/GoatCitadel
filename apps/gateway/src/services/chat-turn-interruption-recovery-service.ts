@@ -39,6 +39,7 @@ import type {
   TranscriptEvent,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import { interruptedTurnMemoryMode } from "./memory-turn-limits.js";
 import { joinUnfinishedAnswer } from "./chat-finished-work-rounds.js";
 import { buildChatTurnRealtimeOptions } from "./chat-turn-realtime.js";
 
@@ -48,6 +49,7 @@ export const INTERRUPTED_BY_RESTART_MESSAGE =
 export interface ChatTurnInterruptionRecoveryDeps {
   storage: Pick<
     Storage,
+    | "agentProfiles"
     | "chatTurnTraces"
     | "chatToolRuns"
     | "chatTurnRecovery"
@@ -800,7 +802,7 @@ async function synthesizeInterruptedTrace(
     mode,
     model: prefs?.model,
     webMode: prefs?.webMode ?? "auto",
-    memoryMode: prefs?.memoryMode ?? "auto",
+    memoryMode: await interruptedTurnMemoryMode(deps.storage, orphan.sessionId, prefs?.memoryMode ?? "auto"),
     thinkingLevel: prefs?.thinkingLevel ?? "standard",
     speedMode: prefs?.speedMode,
     subagentPolicy: prefs?.subagentPolicy,

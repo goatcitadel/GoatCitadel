@@ -1,4 +1,5 @@
 /* eslint-disable max-lines -- Memory maintenance remains centralized so compaction, retention, and repair rules stay auditable together. */
+import { turnMaySaveMemory } from "@goatcitadel/contracts";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -267,13 +268,15 @@ export class MemoryMaintenanceService {
   ): Promise<{ status: "skipped" | "queued_for_review"; jobId?: string; reasonCode?: string }> {
     if (!(await this.isOperational())) return { status: "skipped", reasonCode: "maintenance_not_operational" };
     const source = await this.getEligibleSession(input.sessionId);
+    const { storage } = this.ctx;
     if (
       !source ||
       source.workspaceId !== input.workspaceId ||
-      (await this.ctx.storage.chatSessionPrefs.get(input.sessionId))?.memoryMode === "off"
+      (await storage.chatSessionPrefs.get(input.sessionId))?.memoryMode === "off" ||
+      !turnMaySaveMemory(await storage.chatTurnTraces.get(input.sourceTurnId))
     )
       return { status: "skipped", reasonCode: "maintenance_ineligible_source" };
-    await this.ctx.storage.memoryMaintenance.lockStateForUpdate(this.defaultState(input.workspaceId));
+    await storage.memoryMaintenance.lockStateForUpdate(this.defaultState(input.workspaceId));
     const policy = await this.ensurePolicy(input.workspaceId);
     if (!policy.enabled || policy.runMode !== "hybrid")
       return { status: "skipped", reasonCode: "maintenance_policy_disabled" };
@@ -905,8 +908,9 @@ export class MemoryMaintenanceService {
     let transcriptTokens = 0;
 
     for (const session of transcriptSessions) {
+      const usable = await this.ctx.storage.chatTurnTraces.listMessageIdsForMemory(session.sessionId);
       const transcript = await this.readTranscriptOrEmpty(session.sessionId);
-      const excerpt = buildTranscriptExcerpt(transcript);
+      const excerpt = buildTranscriptExcerpt(transcript.filter((event) => usable?.includes(event.eventId) ?? true));
       const section = renderTranscriptSection(session.sessionId, session.modifiedAt, excerpt);
       const sectionTokens = estimateTokens(section);
       if (markdownSections.length > 0 && transcriptTokens + sectionTokens > MAX_MODEL_EVIDENCE_TOKENS) break;

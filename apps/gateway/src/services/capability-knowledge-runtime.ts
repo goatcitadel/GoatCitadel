@@ -19,7 +19,7 @@ interface CapabilityKnowledgePorts {
     listToolCatalog: ChatCapabilityDiscoveryHost["listToolCatalog"];
     getChatSessionPrefs: CapabilityExplanationHost["getSessionPrefs"];
   };
-  skills: Pick<WorkspaceTurnSkills, "listCatalog" | "listSkills">;
+  skills: Pick<WorkspaceTurnSkills, "limitedTo">;
   connectors(): { list: CapabilityExplanationHost["listConnectors"] } | undefined;
   codeMode: Pick<CapabilityExplanationHost, "getCodeModeReadiness">;
   profiles: Pick<AsyncStorage["chatTurnCapabilityProfiles"], "findByTurn">;
@@ -33,7 +33,7 @@ export function createCapabilityKnowledge(ports: CapabilityKnowledgePorts) {
   const toolView = createChatTurnToolViewHost(ports);
   const shared = {
     requireSession: (sessionId: string) => ports.runtime.requireChatSession(sessionId),
-    listCatalog: (...args: Parameters<WorkspaceTurnSkills["listCatalog"]>) => ports.skills.listCatalog(...args),
+    limitSkills: (agentCeiling: unknown) => ports.skills.limitedTo(agentCeiling),
   };
   const explanation = new CapabilityExplanationService({
     ...shared,
@@ -68,7 +68,6 @@ export function createCapabilityKnowledge(ports: CapabilityKnowledgePorts) {
   const discovery = new ChatCapabilityDiscoveryService({
     ...shared,
     requireEnabled: () => ports.runtime.requireFeatureEnabled("boundedToolExposureV1Enabled"),
-    listSkills: (...args) => ports.skills.listSkills(...args),
     listToolCatalog: toolView.listToolCatalog,
     inspectToolAccess: toolView.inspectToolAccess,
     getTurnProfile: toolView.getTurnProfile,

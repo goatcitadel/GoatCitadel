@@ -415,6 +415,7 @@ function assertAuthorityDecision(value: string): asserts value is ChatPostCommit
 const SAFE_SKIP_REASONS = new Set([
   "autonomous_turn",
   "autonomy_disabled",
+  "turn_memory_not_saved",
   "counter_not_due",
   "delegated_child",
   "eval_integrity",

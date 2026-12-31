@@ -18,6 +18,9 @@ export interface CallableSkillSelectionInput {
   callableCatalog: CapabilityCatalogEntry[];
 }
 
+/** The chat's agent loads this skill for every message. */
+export const AGENT_ALWAYS_REASON = "agent_always";
+
 export type CallableSkillSelectionMode = "legacy" | "shadow" | "ranked";
 
 export interface CallableSkillSelectionResult {
@@ -57,7 +60,7 @@ export function resolveCallableSkillActivation(input: CallableSkillSelectionInpu
 /** Runtime state, first-use confirmation, and policy remain the caller's canonical gates. */
 export function resolveCallableSkillSelection(
   input: CallableSkillSelectionInput,
-  options: { mode?: CallableSkillSelectionMode } = {},
+  options: { mode?: CallableSkillSelectionMode; alwaysSkillIds?: readonly string[] } = {},
 ): CallableSkillSelectionResult {
   const mode = options.mode ?? "legacy";
   const loadedBySkillId = new Map(input.loadedSkills.map((skill) => [skill.skillId, skill]));
@@ -79,12 +82,26 @@ export function resolveCallableSkillSelection(
   const text = input.request.text
     .replace(/\b(?:without (?:using )?(?:any )?|no |(?:do not|don't) use (?:any )?)tools?\b/gi, " ")
     .replace(/^((?:local )?(?:(?:qwen[\w.-]*|ollama|llama\.cpp) )?)test[.:]\s+/i, "$1");
-  const request = { ...input.request, text, explicitSkills: normalizedExplicit };
+  // An agent's own skills go through the same dependency check, but they aren't what the user asked for.
+  const alwaysNames = callableEntries
+    .filter((entry) => options.alwaysSkillIds?.includes(entry.skillId) && !normalizedExplicit.includes(entry.title))
+    .map((entry) => entry.title);
+  const request = { ...input.request, text, explicitSkills: [...normalizedExplicit, ...alwaysNames] };
   const ranking = mode === "legacy" ? undefined : rankSkillSelectionCandidates(request, callableSkills, 5);
-  const decision =
+  const resolved =
     mode === "ranked" && ranking
       ? resolveRankedCandidates(request, callableSkills, ranking)
       : resolveSkillActivation(request, callableSkills);
+  const always = new Set(alwaysNames.map(normalizeAlias));
+  const decision = {
+    ...resolved,
+    reasons: Object.fromEntries(
+      Object.entries(resolved.reasons).map(([name, reasons]) => [
+        name,
+        always.has(normalizeAlias(name)) ? [AGENT_ALWAYS_REASON] : reasons,
+      ]),
+    ),
+  };
 
   const noncallableAliases = buildAliasIndex(
     input.inspectableCatalog.filter(
@@ -141,6 +158,12 @@ function resolveRankedCandidates(
     selected: nominated.selected.map((skill) => ({ ...skill, ...loadedById.get(skill.skillId) })),
     reasons,
   };
+}
+
+/** The titles of the skills a message names among these entries. */
+export function namedSkillTitles(request: SkillResolveInput, entries: CapabilityCatalogEntry[]): string[] {
+  const aliases = buildAliasIndex(entries);
+  return [...new Set(extractExplicitTokens(request).flatMap((token) => aliases.get(normalizeAlias(token)) ?? []))];
 }
 
 function buildAliasIndex(entries: CapabilityCatalogEntry[]): Map<string, string> {

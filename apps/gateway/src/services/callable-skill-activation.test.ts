@@ -20,6 +20,24 @@ describe("resolveCallableSkillActivation", () => {
     expect(decision.selected.map((item) => item.skillId)).toEqual(["bundled:coding"]);
   });
 
+  it.each(["legacy", "ranked"] as const)(
+    "loads an agent's own skills without calling them the user's in %s mode",
+    (mode) => {
+      const { decision } = resolveCallableSkillSelection(
+        {
+          request: { text: "Hello there" },
+          loadedSkills: [active],
+          callableCatalog: [catalogSkill(active, true, "approved")],
+          inspectableCatalog: [],
+        },
+        { mode, alwaysSkillIds: ["extra:active", "extra:missing"] },
+      );
+      expect(decision.selected.map((item) => item.skillId)).toEqual(["extra:active"]);
+      expect(decision.reasons.active).toEqual(["agent_always"]);
+      expect(decision.blocked).toEqual([]);
+    },
+  );
+
   it("ignores test labels and negated tool requests without losing real skill matches", () => {
     const skills = [skill("bundled:coding", "coding", ["test"]), skill("bundled:mcp-vetter", "mcp-vetter", ["tool"])];
     const select = (text: string) =>

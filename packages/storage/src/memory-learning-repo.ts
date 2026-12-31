@@ -123,7 +123,7 @@ export class MemoryLearningRepository {
         .prepare(
           `SELECT t.turn_id,t.finished_at,t.completion_json,t.reflection_json,u.message_id AS user_id,u.content AS user_text,u.timestamp AS user_at,a.message_id AS assistant_id,a.content AS assistant_text,a.timestamp AS assistant_at
         FROM chat_turn_traces t JOIN sessions s ON s.session_id=t.session_id JOIN chat_messages u ON u.message_id=t.user_message_id AND u.session_id=t.session_id JOIN chat_messages a ON a.message_id=t.assistant_message_id AND a.session_id=t.session_id
-        WHERE t.session_id=? AND t.turn_id IN (${ids.map(() => "?").join(",")}) AND t.status='completed' AND t.finished_at IS NOT NULL AND t.memory_mode<>'off' AND s.kind='dm'
+        WHERE t.session_id=? AND t.turn_id IN (${ids.map(() => "?").join(",")}) AND t.status='completed' AND t.finished_at IS NOT NULL AND t.memory_mode NOT IN ('off','read_only') AND s.kind='dm'
           AND u.role='user' AND u.actor_type='user' AND u.source_authority='operator' AND u.parent_delegation_step_id IS NULL
           AND a.role='assistant' AND a.actor_type='agent' AND a.parent_delegation_step_id IS NULL
         ORDER BY t.finished_at,t.turn_id ${this.db.dialect === "postgres" ? "FOR SHARE OF t,s,u,a" : ""}`,

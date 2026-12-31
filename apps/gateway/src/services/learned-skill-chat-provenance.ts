@@ -1,3 +1,4 @@
+import { turnMaySaveMemory } from "@goatcitadel/contracts";
 import type {
   ChatMessageRecord,
   ChatToolRunRecord,
@@ -91,7 +92,7 @@ export async function readLearnedSkillChatProvenance(
       meta?.workspaceId === workspaceId &&
       meta.origin === "operator" &&
       meta.lifecycleStatus === "active" &&
-      source.memoryMode !== "off",
+      turnMaySaveMemory(source),
     unattendedSource:
       lineage.some((trace) => !userMessageIds.has(trace.userMessageId) || Boolean(trace.proactive?.runId)) ||
       userMessages.some((message) => !isOperatorMessage(message)) ||

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { AgentAccessSchema } from "./agent-access.js";
 import { AgentSpecialistSchema } from "./agent-specialist.js";
 import type { AgentPresetDefaults, AgentProfileRecord } from "./agents.js";
 import { canonicalJsonString } from "./canonical-json.js";
@@ -43,6 +44,8 @@ export const AgentConfigSchema = z.strictObject({
   presetDefaults: presetDefaultsSchema.nullable(),
   /** Null means no custom instructions: a built-in role then follows the ones shipped with the installed release. */
   specialist: AgentSpecialistSchema.nullable(),
+  /** Left out when unset, so the hashes of versions saved before this section existed stay the same. */
+  access: AgentAccessSchema.optional(),
 });
 
 export type AgentConfig = z.infer<typeof AgentConfigSchema>;
@@ -93,6 +96,7 @@ type ConfigurableProfile = Pick<
   | "presetDefaults"
   | "specialist"
   | "specialistSource"
+  | "access"
 >;
 
 export function agentConfigFromProfile(profile: ConfigurableProfile): AgentConfig {
@@ -106,6 +110,7 @@ export function agentConfigFromProfile(profile: ConfigurableProfile): AgentConfi
     aliases: profile.aliases,
     presetDefaults: compactPreset(profile.presetDefaults),
     specialist: profile.specialistSource === "custom" ? profile.specialist : null,
+    ...(profile.access === undefined ? {} : { access: profile.access }),
   });
 }
 

@@ -1,3 +1,4 @@
+import { turnMaySaveMemory } from "@goatcitadel/contracts";
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
@@ -385,7 +386,7 @@ function isQualifyingTrace(trace: ChatTurnTraceRecord): boolean {
     (trace.completion.providerCallCount ?? 0) < 1
   )
     return false;
-  if (trace.memoryMode === "off") return false;
+  if (!turnMaySaveMemory(trace)) return false;
   if (!trace.assistantMessageId) {
     return false;
   }
