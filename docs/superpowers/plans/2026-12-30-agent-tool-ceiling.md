@@ -59,7 +59,7 @@ carryAgentToolCeiling<T extends object>(rebuilt: T, ...sources: unknown[]): T & 
 
 **Files:** create `packages/policy-engine/src/agent-ceiling.ts` and `engine.agent-ceiling.security.test.ts`; modify `engine.ts`.
 
-**Interfaces, produces:** `evaluateAgentCeiling(value: unknown, toolNames: readonly string[]): { denied?: string; asks: boolean }`. Reason codes `agent_ceiling_deny` and `agent_ceiling_requires_approval`.
+**Interfaces, produces:** `evaluateAgentCeiling(value: unknown, toolNames: readonly string[]): { denied?: { code: string; reason: string }; asks: boolean }`. Reason codes `agent_ceiling_deny`, `agent_ceiling_unreadable` and `agent_ceiling_requires_approval`.
 
 - [ ] Write failing tests: a tool outside `allow` is denied; `deny` beats `allow`; two layers must both allow; an allow grant, an active override and an approved Code Mode run change none of these; the ceiling cannot allow a globally denied tool; `alwaysAsk` asks under bypass, a grant and an approved Code Mode run; an unreadable ceiling denies; MCP rules match the real tool name; an `alwaysAsk` member cannot join a batch review; with no ceiling the result is unchanged.
 - [ ] Deny after the permission-profile check. Set `requiresApproval` after the last step that can clear it, and exclude the reason code in `isBatchReviewableAccess`.

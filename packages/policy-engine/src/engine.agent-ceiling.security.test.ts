@@ -175,7 +175,10 @@ describe("agent tool ceiling", () => {
   });
 
   it.each([null, "damaged", {}, { version: 2, layers: [] }])("denies when the ceiling is %j", async (damaged) => {
-    expect(await engineWith().inspectAccess(request("memory.search", damaged))).toMatchObject(DENIED);
+    expect(await engineWith().inspectAccess(request("memory.search", damaged))).toMatchObject({
+      ...DENIED,
+      reasonCodes: ["agent_ceiling_unreadable"],
+    });
   });
 
   it("applies rules for a connected service's own tool, named or through the wrapper", async () => {

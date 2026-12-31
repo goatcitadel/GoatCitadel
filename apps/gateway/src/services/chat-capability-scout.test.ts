@@ -223,6 +223,9 @@ describe("scoutCapabilityUpgradeSuggestions", () => {
       "This tool's group is switched off in Capabilities › Tools.",
     );
     expect(await reviewReason(["agent_ceiling_deny"])).toBe("This agent isn't set up to use this tool.");
+    expect(await reviewReason(["agent_ceiling_unreadable"])).toBe(
+      "GoatCitadel can't read this agent's tool limits, so it keeps its tools off until it can.",
+    );
     expect(await reviewReason(["policy_deny"])).toBe(
       "Current tool access policy blocked this capability: policy_deny.",
     );

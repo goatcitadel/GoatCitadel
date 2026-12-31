@@ -79,7 +79,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { ApprovalGate, type ApprovalCreateAuthority, type ApprovalCreateCommitPort } from "./approval-gate.js";
 import { assertNoRawRemoteApprovalBearer } from "./approval-action-secrets.js";
-import { AGENT_CEILING_ASK_REASON, AGENT_CEILING_DENY_REASON, evaluateAgentCeiling } from "./agent-ceiling.js";
+import { AGENT_CEILING_ASK_REASON, evaluateAgentCeiling } from "./agent-ceiling.js";
 import { getVerifiedApprovalBypassId, hasVerifiedApprovalBypass } from "./approval-bypass.js";
 import {
   parseIngestionBackend,
@@ -1940,7 +1940,7 @@ export class ToolPolicyEngine {
     // question, and no allow, grant, override or approved run below can lift them.
     const agentCeiling = evaluateAgentCeiling(request.policyContext?.agentCeiling, toolNames);
     if (agentCeiling.denied) {
-      return withPolicy(deny(riskLevel, AGENT_CEILING_DENY_REASON, agentCeiling.denied));
+      return withPolicy(deny(riskLevel, agentCeiling.denied.code, agentCeiling.denied.reason));
     }
 
     // Effective Citadel scope. Gateway runtime paths resolve the parent Citadel
