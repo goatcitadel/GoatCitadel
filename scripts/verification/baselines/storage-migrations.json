@@ -5,9 +5,9 @@
     "sqlite": {
       "path": "packages/storage/src/sqlite.ts",
       "registryName": "SCHEMA_MIGRATION_GROUPS",
-      "expectedCount": 299,
+      "expectedCount": 300,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 299,
+      "expectedLastVersion": 300,
       "migrations": [
         {
           "version": 1,
@@ -2101,15 +2101,22 @@
           "groupName": "canonical",
           "definitionSha256": "35452cb8c844352e8df6fd99d1f37035d7e8296e2faa0c55037d08eae170f81f",
           "implementationSha256": "114ceeea57b86735f1fed51f28ea5c8a5ed89052b027c3dc69f89257772e9ace"
+        },
+        {
+          "version": 300,
+          "name": "agent_profile_revisions",
+          "groupName": "canonical",
+          "definitionSha256": "19e462c4657ffe026e1da2fa40c40cc667a875e33f12c1fa6dc705788d356841",
+          "implementationSha256": "ca69f5d5acd15d09651ca1a19368b5f79159b733aa662b90171ccaa955d13b96"
         }
       ]
     },
     "postgres": {
       "path": "packages/storage/src/postgres/migrations.ts",
       "registryName": "POSTGRES_MIGRATIONS",
-      "expectedCount": 253,
+      "expectedCount": 254,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 253,
+      "expectedLastVersion": 254,
       "migrations": [
         {
           "version": 1,
@@ -3642,6 +3649,12 @@
           "name": "chat_work_claims",
           "definitionSha256": "75beb66ed7e768b3f9196fd24f5e94caf80309181d89b35bf21b2cbc0ac25c19",
           "runtimeIntegritySha256": "d14e49e4d75e5047541ec643891649e4629661efc5a92e69066e162ffad0d319"
+        },
+        {
+          "version": 254,
+          "name": "agent_profile_revisions",
+          "definitionSha256": "edbcbb8e3c4c5e4f5b65be2ff0e9a2d343680fecc274144951c4fe79fcff0918",
+          "runtimeIntegritySha256": "1817fdb5ce3c076bb662b0ec1fa2ffaec97a622ef8e21ac0e5130d30a054c87d"
         }
       ]
     }

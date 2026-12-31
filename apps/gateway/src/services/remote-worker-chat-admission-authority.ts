@@ -420,7 +420,9 @@ export async function selectRemoteWorkerChatAdmission(
     input.references.heartbeatOccurrence ||
     request.parentDelegationStepId ||
     request.sideChatContext ||
-    request.modelCouncil
+    request.modelCouncil ||
+    // A worker's tool policy does not know an agent's tool limits yet.
+    (request as { policyContext?: ToolPolicyActorContext }).policyContext?.agentCeiling !== undefined
   )
     return undefined;
   await host.assertTurnAdmissionWrite(input.admission);

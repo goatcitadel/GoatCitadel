@@ -13,6 +13,12 @@ import {
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
+import {
+  describeArchivedRoles,
+  readDelegatedSpecialists,
+  specialistPlanHash,
+  splitArchivedRoles,
+} from "./agent-specialist-service.js";
 import type { ChatDelegationRunOptions } from "./chat-delegation-service.js";
 import { isRestrictedAutonomousPermissionProfile } from "./code-mode-request-eligibility.js";
 import {
@@ -29,8 +35,11 @@ export const CONFIRMED_DELEGATION_WAKE_EVENT = "chat.confirmed_delegation.resolv
 export interface ConfirmedDelegationProposal {
   promptId: string;
   bindingHash: string;
+  specialistHash?: string;
   objective: string;
   roles: string[];
+  /** Suggested roles left out because their profile is archived, kept so the stored question can name them. */
+  archivedRoles?: string[];
   declined?: boolean;
 }
 
@@ -155,20 +164,152 @@ export async function resumeConfirmedDelegationWait(
   if (!resumed) throw new ConflictError({ message: "Confirmed delegation wait changed before wake." });
 }
 
+const NAMED_DELEGATION_ROLES = [
+  [/\barchitect\b/u, "architect"],
+  [/\bproduct (?:strategist|goat|agent|specialist)\b/u, "product"],
+  [/\bops (?:operator|goat|agent|specialist)\b/u, "ops"],
+  [/\bpersonal assistant\b/u, "assistant"],
+  [/\bmemory[ _-]maintainer\b/u, "memory_maintainer"],
+  [/\b(?:qa|tester|testing specialist)\b/u, "qa"],
+  [/\b(?:researcher|research agent)\b/u, "researcher"],
+  [/\b(?:coder|coding agent|developer)\b/u, "coder"],
+  [/\b(?:reviewer|review agent)\b/u, "reviewer"],
+] as const;
+
+const GENERIC_WORKERS = /\b(?:subagents?|agents?|specialists?)\b/u;
+
+const LEADING_WORDS = /^(?:(?:both|the|a|an|my|our|your)\s+)+/u;
+
+/**
+ * Reads who gets the work after a verb such as "ask" or "delegate". Names inside the task itself are not workers:
+ * "ask QA to check the coder's patch" names one, and "delegate the fix to the coder and the review to QA" names two.
+ */
+function readAssignment(verb: string, rest: string): { named: string; workers: string[] } {
+  const included = rest.split(
+    /[.;!?\n]|\b(?:except|excluding|without|instead of|rather than|(?:but )?not|no)\s+/u,
+    1,
+  )[0]!;
+  const upToTask = (clause: string) => clause.split(/\b(?:to|for|on|with|about)\s+/u, 1)[0]!.trim();
+  const named = upToTask(included);
+  const direct = findNamedRoles(verb, named);
+  if (verb.startsWith("delegate")) {
+    const clauses = included
+      .split(/\bto\s+/u)
+      .slice(1)
+      .map(upToTask);
+    const strict = clauses.filter((clause) => isWorkerTarget(verb, clause, false));
+    // "To senior coder" has no article, so it only counts when nothing clearer names the worker.
+    const targets = (strict.length ? strict : clauses.filter((clause) => isWorkerTarget(verb, clause, true))).flatMap(
+      (clause) => findNamedRoles(verb, clause),
+    );
+    if (verb !== "delegate") return { named, workers: [...direct, ...targets] };
+    return { named, workers: targets.length ? targets : direct };
+  }
+  if (GENERIC_WORKERS.test(named) && direct.length === 0) {
+    const purpose = included.slice(included.indexOf(named) + named.length).match(/^\s*for\s+(.*)$/su)?.[1];
+    return { named, workers: purpose ? findNamedRoles(verb, upToTask(purpose)) : [] };
+  }
+  // "Use the researcher to compare sources and the coder to implement it" assigns a second worker.
+  const coordinated = included
+    .split(/,\s*|\b(?:and|then|plus)\s+/u)
+    .slice(1)
+    .filter((piece) => upToTask(piece) !== piece.trim())
+    .map(upToTask)
+    .filter((worker) => {
+      const name = worker.replace(LEADING_WORDS, "");
+      return findRoleMatches(verb, name).some(({ index, text }) =>
+        index === 0 ? text === name : isWorkerTarget(verb, worker, false),
+      );
+    })
+    .flatMap((worker) => findNamedRoles(verb, worker));
+  return { named, workers: [...direct, ...coordinated] };
+}
+
+/** "The coder" and "the senior coder" are workers. "Compare the coder" and "the coder notes for the senior" are not. */
+function isWorkerTarget(verb: string, clause: string, allowNoArticle: boolean): boolean {
+  const name = clause.replace(LEADING_WORDS, "");
+  if (findRoleMatches(verb, name)[0]?.index === 0) return true;
+  if (name === clause && !allowNoArticle) return false;
+  const first = name.split(/[,&+]|\b(?:and|then|plus)\b/u, 1)[0]!.trim();
+  const role = findRoleMatches(verb, first)[0];
+  if (!role || role.index + role.text.length !== first.length) return false;
+  return /^(?:(?!(?:the|an?|of|by|from|in)\s)[\w-]+\s+){1,3}$/u.test(first.slice(0, role.index));
+}
+
+function findNamedRoles(verb: string, clause: string): string[] {
+  return findRoleMatches(verb, clause).map(({ role }) => role);
+}
+
+function findRoleMatches(verb: string, clause: string): Array<{ index: number; role: string; text: string }> {
+  const matches = NAMED_DELEGATION_ROLES.flatMap(([pattern, role]) => {
+    // "The coder's patch" is a thing to work on, not a worker.
+    const hit = [...clause.matchAll(new RegExp(pattern.source, "gu"))].find(
+      (candidate) => !/^['’]s\b/u.test(clause.slice(candidate.index! + candidate[0].length)),
+    );
+    return hit ? [{ index: hit.index!, role: role as string, text: hit[0] }] : [];
+  });
+  // Bare "Product" and "Ops" are role names only in an assignment or a list.
+  // "Use this product" and "use the product catalog" should remain ordinary work.
+  for (const label of clause.matchAll(/\b(product|ops)\b(?=\s*(?:$|[,&+]|\b(?:and|then|plus)\b))/gu)) {
+    const before = clause.slice(0, label.index).trimEnd();
+    if (!before || /(?:[,&+]|\b(?:and|then|plus))$/u.test(before) || (before === "the" && verb !== "use")) {
+      matches.push({ index: label.index!, role: label[1] === "product" ? "product" : "ops", text: label[1]! });
+    }
+  }
+  return matches.sort((left, right) => left.index - right.index);
+}
+
+const HELPERS = String.raw`(?:subagents?|agents?|specialists?|delegat\w*|tools?)\b`;
+const REFUSAL = new RegExp(
+  String.raw`\b(?:no|without|avoid|never|do not|don't|don’t)\b(?=[^.;!?\n]*\b${HELPERS})`,
+  "gu",
+);
+const DIRECT_REFUSAL = new RegExp(
+  String.raw`^\S+(?:\s+not)?\s+(?:(?:use|using|ask|asking|start|run|spawn|call|calling|any|other|more|extra|the|a|an|my|your|need|for|to)\s+){0,4}${HELPERS}`,
+  "u",
+);
+
+/**
+ * "Don't use subagents" refuses help. "Use QA to check that no users have admin tools" is a task about tools: once a
+ * worker has a task, only words that refuse the helpers themselves count, and never inside what it should check.
+ */
+function refusesHelpers(text: string): boolean {
+  return [...text.matchAll(REFUSAL)].some((refusal) => {
+    const before = text
+      .slice(0, refusal.index)
+      .split(/[.;!?\n]/u)
+      .at(-1)!;
+    if (!/\b(?:use|start|run|spawn|ask|delegate)\s.*\b(?:to|for)\s/u.test(before)) return true;
+    if (/\b(?:that|whether|if|where|why|how)\s[^,]*$/u.test(before)) return false;
+    // "Check no tools are exposed" is the task. "Test this with no tools" and "test this, no tools" refuse them.
+    if (refusal[0] === "no" && !/(?:,|\b(?:with|use|using|and|but))\s*$/u.test(before)) return false;
+    return DIRECT_REFUSAL.test(text.slice(refusal.index));
+  });
+}
+
 /** A routing hint for this active turn, never permission to start a child. */
 export function suggestActiveTurnDelegationRoles(content: string): string[] {
   const text = content.toLowerCase();
-  if (
-    /\b(?:no|without|avoid|never|do not|don't|don’t)\b[^.;!?\n]*\b(?:subagents?|agents?|delegat\w*|tools?)\b/u.test(
-      text,
-    ) ||
-    /\b(?:answer directly|single run)\b/u.test(text)
-  )
-    return [];
-  const explicit =
-    /\b(?:use|start|run|spawn|ask|delegate(?: to)?)\b[^.;!?\n]*\b(?:subagents?|agents?|specialists?|qa|researcher|coder|reviewer)\b/u.test(
-      text,
-    );
+  if (refusesHelpers(text) || /\b(?:answer directly|single run)\b/u.test(text)) return [];
+  // Only the names in the assignment are targets. "Ask QA to check the coder's patch"
+  // describes one worker, and "use this product to..." is an ordinary request.
+  const selected = new Set<string>();
+  let explicit = false;
+  let refused = false;
+  for (const match of text.matchAll(/\b(use|start|run|spawn|ask|delegate(?: to)?)\s+/gu)) {
+    // "Don't ask the coder" refuses this worker. "Use QA to check that no users run old versions" doesn't.
+    if (/\b(?:never|avoid|do not|don't|don’t)\s+(?:\w+\s+)?$/u.test(text.slice(0, match.index))) {
+      refused = true;
+      continue;
+    }
+    const start = match.index! + match[0].length;
+    const { named, workers } = readAssignment(match[1]!, text.slice(start, start + 260));
+    for (const role of workers) selected.add(role);
+    if (GENERIC_WORKERS.test(named)) explicit = true;
+  }
+  // Keep every explicitly named role in order. Only inferred work streams use the three-role suggestion limit.
+  if (selected.size > 0) return [...selected];
+  if (refused) return [];
   if (!explicit) {
     // A bounded hint for clearly separate work streams; ordinary questions do
     // not pay for an extra planning completion.
@@ -182,14 +323,7 @@ export function suggestActiveTurnDelegationRoles(content: string): string[] {
     const useful = work.filter(([pattern]) => pattern.test(text)).map(([, role]) => role);
     return useful.length >= 3 ? useful.slice(0, 3) : [];
   }
-  const roles = [
-    [/\b(?:qa|tester|testing specialist)\b/u, "qa"],
-    [/\b(?:researcher|research agent)\b/u, "researcher"],
-    [/\b(?:coder|coding agent|developer)\b/u, "coder"],
-    [/\b(?:reviewer|review agent)\b/u, "reviewer"],
-  ] as const;
-  const selected = roles.filter(([pattern]) => pattern.test(text)).map(([, role]) => role);
-  return selected.length ? selected.slice(0, 3) : ["researcher"];
+  return ["researcher"];
 }
 
 function bindingHash(input: ChatTurnAgentRunnerInput, content: string): string {
@@ -248,15 +382,20 @@ export async function resolveConfirmedDelegation(
   const control = await readChatTurnControl(storage, input.sessionId, input.turnId);
   let proposal = control.delegationProposal;
   if (proposal?.declined) return;
-  const roles = proposal?.roles ?? suggestActiveTurnDelegationRoles(content);
-  if (!roles.length) return;
   const expectedHash = bindingHash(input, content);
   if (!proposal) {
+    const { roles, archivedRoles } = await splitArchivedRoles(
+      storage.agentProfiles,
+      suggestActiveTurnDelegationRoles(content),
+    );
+    if (!roles.length) return;
     const proposed: ConfirmedDelegationProposal = {
       promptId: randomUUID(),
       bindingHash: expectedHash,
+      specialistHash: specialistPlanHash(await readDelegatedSpecialists(storage.agentProfiles, roles)),
       objective: content,
       roles,
+      ...(archivedRoles.length ? { archivedRoles } : {}),
     };
     const state = await updateChatTurnControl(storage, input.sessionId, input.turnId, (current) => ({
       ...current,
@@ -278,7 +417,7 @@ export async function resolveConfirmedDelegation(
         required: true,
         dismissible: false,
         title: "Delegate this task?",
-        question: `Use ${proposal.roles.join(", ")} for this task?\n\n${proposal.objective.slice(0, 4000)}`,
+        question: `Use ${proposal.roles.join(", ")} for this task?${describeArchivedRoles(proposal.archivedRoles)}\n\n${proposal.objective.slice(0, 4000)}`,
         options: [
           {
             optionId: "run_plan",
@@ -334,6 +473,7 @@ export async function resolveConfirmedDelegation(
       workflowTemplate: CONFIRMED_DELEGATION_WORKFLOW,
       executionPlanId: proposal.promptId,
       stableRunKey: proposal.promptId,
+      expectedSpecialistHash: proposal.specialistHash,
       requireChildWatchers: true,
       preDispatchGuard: async () => {
         await host.assertDelegationExecutionAllowed?.(input);

@@ -8,6 +8,7 @@ import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "../chat-approval-mode-schema.js";
 import { CHAT_BACKGROUND_HELPER_POSTGRES_SQL } from "../chat-background-helper-schema.js";
 import { CHAT_GOAL_RUN_POSTGRES_SQL } from "../chat-goal-run-schema.js";
 import { CHAT_WORK_CLAIM_POSTGRES_SQL } from "../chat-work-claim-schema.js";
+import { AGENT_PROFILE_REVISION_POSTGRES_SQL } from "../agent-profile-revision-schema.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
 import { MEMORY_CLAIMS_POSTGRES_SQL } from "../memory-claims-schema.js";
 import { MEMORY_RECALL_POSTGRES_SQL, MEMORY_RECALL_WORD_FORMS_POSTGRES_SQL } from "../memory-recall-schema.js";
@@ -15603,6 +15604,12 @@ ALTER TABLE governed_lifecycle_events
     name: "chat_work_claims",
     sql: CHAT_WORK_CLAIM_POSTGRES_SQL,
     integritySha256: "d14e49e4d75e5047541ec643891649e4629661efc5a92e69066e162ffad0d319",
+  },
+  {
+    version: 254,
+    name: "agent_profile_revisions",
+    sql: AGENT_PROFILE_REVISION_POSTGRES_SQL,
+    integritySha256: "1817fdb5ce3c076bb662b0ec1fa2ffaec97a622ef8e21ac0e5130d30a054c87d",
   },
 ];
 

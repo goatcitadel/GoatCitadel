@@ -260,6 +260,39 @@ describe("chat delegate routes", () => {
     expect(runChatDelegationStream.mock.calls[1]?.[2]?.abortSignal).toBeInstanceOf(AbortSignal);
   });
 
+  it("marks a streamed refusal only when no helper had started", async () => {
+    const conflict = () => new ConflictError({ message: "The specialist changed." });
+    const status = { type: "status", runId: "run-1", message: "started" };
+    app = buildApp({
+      runChatDelegationStream: vi
+        .fn()
+        // eslint-disable-next-line require-yield
+        .mockImplementationOnce(async function* () {
+          throw conflict();
+        })
+        .mockImplementationOnce(async function* () {
+          yield status;
+          throw conflict();
+        })
+        // eslint-disable-next-line require-yield
+        .mockImplementationOnce(async function* () {
+          throw new Error("storage failed");
+        }),
+    });
+    const bodies: string[] = [];
+    for (let index = 0; index < 3; index += 1) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/v1/chat/sessions/sess-1/delegate/stream",
+        payload: { objective: "Check it", roles: ["qa"] },
+      });
+      bodies.push(response.body);
+    }
+    expect(bodies.every((body) => body.includes('"type":"error"'))).toBe(true);
+    expect(bodies.map((body) => body.includes('"refusedStatus":409'))).toEqual([true, false, false]);
+    expect(bodies[2]).not.toContain("refusedStatus");
+  });
+
   it("maps validation, service, not-found, and Goat errors to the public route contract", async () => {
     const chatDelegate = {
       runChatDelegation: vi

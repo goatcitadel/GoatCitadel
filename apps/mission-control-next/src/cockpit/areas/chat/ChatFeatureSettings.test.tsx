@@ -243,6 +243,96 @@ describe("Cockpit execution settings", () => {
     expect(text).toContain("Advisory planning keeps tools off");
     expect(dock.onPrefPatch).not.toHaveBeenCalled();
   });
+  it("offers active specialists, explains their focus and sends just the reviewed profile identity", async () => {
+    const dock = fixture();
+    dock.supervisedDelegationAvailable = true;
+    const selection = { agentId: "qa-id", roleId: "qa", updatedAt: "one" };
+    const profile = {
+      ...selection,
+      name: "QA",
+      lifecycleStatus: "active",
+      specialist: {
+        whenToUse: "Check a release",
+        approach: "Try an upgrade",
+        verification: "Reopen the project",
+        boundaries: "No deploy",
+        handoff: "Summarize gaps",
+      },
+    };
+    dock.agentProfiles = [
+      profile,
+      { ...profile, agentId: "archived", lifecycleStatus: "archived" },
+      { ...profile, agentId: "legacy", specialist: undefined },
+    ] as never;
+    dock.onDismissDelegation = vi.fn();
+    await render(dock);
+    const picker = tree.root.findByProps({ "aria-label": "Specialist for this plan" });
+    expect(picker.findAllByType("option").map((option) => option.props.value)).toEqual(["", "qa-id"]);
+    await act(async () => picker.props.onChange({ target: { value: "qa-id" } }));
+    expect(dock.onDismissDelegation).toHaveBeenCalledOnce();
+    expect(JSON.stringify(tree.toJSON())).toContain("Check a release");
+    const button = tree.root.findAllByType("button").find((item) => item.children.join("") === "Suggest delegation")!;
+    await act(async () => button.props.onClick());
+    expect(dock.onSuggestDelegation).toHaveBeenCalledWith(selection);
+    expect(dock.onAcceptDelegation).not.toHaveBeenCalled();
+    dock.delegationSuggestion = {
+      selectedSpecialist: selection,
+      roles: ["qa"],
+      mode: "sequential",
+      objective: "Run checks",
+    } as never;
+    await act(async () => tree.update(<ChatFeatureSettings dock={dock} />));
+    expect(JSON.stringify(tree.toJSON())).toContain("Summarize gaps");
+    const plan = tree.root.findByProps({ "aria-label": "Proposed delegation" });
+    expect(plan.findAllByType("p")[1]!.children.join("")).toBe("QA");
+    await act(async () => tree.unmount());
+    await render({
+      ...dock,
+      agentProfiles: [profile, { ...profile, agentId: "other", roleId: "release" }] as never,
+    });
+    const reopened = tree.root.findByProps({ "aria-label": "Specialist for this plan" });
+    expect(reopened.props.value).toBe("qa-id");
+    expect(reopened.findAllByType("option").map((item) => item.children.join(""))).toEqual([
+      "Let Chat suggest roles",
+      "QA (Qa)",
+      "QA (Release)",
+    ]);
+    await act(async () => tree.update(<ChatFeatureSettings dock={{ ...dock, agentProfiles: [] }} />));
+    expect(JSON.stringify(tree.toJSON())).toContain("This profile changed or is unavailable.");
+    const accept = tree.root.findAllByType("button").find((item) => item.children.join("") === "Approve delegation")!;
+    expect(accept.props.disabled).toBe(true);
+    await act(async () => tree.update(<ChatFeatureSettings dock={{ ...dock, selectedSessionId: "another" }} />));
+    expect(tree.root.findByProps({ "aria-label": "Specialist for this plan" }).props.value).toBe("");
+  });
+  it("names the archived roles a proposed plan left out", async () => {
+    const dock = fixture();
+    dock.agentProfiles = [{ agentId: "a", roleId: "qa", name: "QA Goat", lifecycleStatus: "archived" }] as never;
+    dock.delegationSuggestion = {
+      roles: ["product"],
+      archivedRoles: ["qa"],
+      mode: "sequential",
+      objective: "Plan it",
+    } as never;
+    await render(dock);
+    const plan = tree.root.findByProps({ "aria-label": "Proposed delegation" });
+    expect(plan.findAllByType("p").map((item) => item.children.join(""))).toContain(
+      "Left out because archived: QA Goat",
+    );
+  });
+  it("reads the profiles when it opens and when the person returns to this tab", async () => {
+    const dock = fixture();
+    dock.readAgentProfiles = vi.fn(async () => {});
+    await render(dock);
+    expect(dock.readAgentProfiles).toHaveBeenCalledTimes(1);
+    vi.mocked(dock.readAgentProfiles).mockRejectedValueOnce(new Error("offline"));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(dock.readAgentProfiles).toHaveBeenCalledTimes(2);
+    await act(async () => tree.unmount());
+    window.dispatchEvent(new Event("focus"));
+    expect(dock.readAgentProfiles).toHaveBeenCalledTimes(2);
+  });
   it("uses the existing governed suggestion, approval, and coding controllers", async () => {
     const dock = fixture();
     dock.supervisedDelegationAvailable = true;

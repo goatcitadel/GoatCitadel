@@ -37,6 +37,16 @@ describe("errand web search", () => {
     expect(invokeTool.mock.calls[0]![0]).not.toHaveProperty("turnId");
   });
 
+  it("searches under the tool limits of the agent that started the errand", async () => {
+    const invokeTool = vi.fn(async (_request: ToolInvokeRequest) => executed({ results: [] }));
+    const agentCeiling = { version: 1 as const, layers: [{ source: "agent:qa@5", deny: ["browser.search"] }] };
+    const signal = new AbortController().signal;
+    await createErrandWebSearch(invokeTool)({ query: "x", sessionId: "s", signal, agentCeiling });
+    await createErrandWebSearch(invokeTool)({ query: "x", sessionId: "s", signal });
+    expect(invokeTool.mock.calls[0]![0].policyContext).toEqual({ agentCeiling });
+    expect(invokeTool.mock.calls[1]![0]).not.toHaveProperty("policyContext");
+  });
+
   it("keeps weak results in the engine's order and passes on what the search said about them", async () => {
     const results = [
       { title: "Popular today", url: "https://portal.example/news", snippet: "" },

@@ -678,6 +678,9 @@ export class BrowserErrandService {
                 sessionId: request.sessionId,
                 ...(request.workspaceId ? { workspaceId: request.workspaceId } : {}),
                 signal: searchSignal,
+                ...(request.policyContext?.agentCeiling === undefined
+                  ? {}
+                  : { agentCeiling: request.policyContext.agentCeiling }),
               }),
           }
         : {}),

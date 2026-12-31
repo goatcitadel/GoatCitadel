@@ -151,6 +151,7 @@ interface ChatOfferFixtureOptions {
   catalogSnapshotId?: string;
   freezeContextPhase?: "request" | "durable";
   fullWebAccess?: boolean;
+  policyContext?: Record<string, unknown>;
   skipContext?: boolean;
   genericChat?: boolean;
   subagentPolicy?: ChatSubagentPolicy;
@@ -219,6 +220,7 @@ export function prepareChatOfferFixture(
   const durableRequest = {
     ...(options.genericChat ? {} : { policyTaskId: taskId }),
     ...(options.fullWebAccess === undefined ? {} : { fullWebAccess: options.fullWebAccess }),
+    ...(options.policyContext === undefined ? {} : { policyContext: options.policyContext }),
     content: "Execute the connected-worker assignment.",
   } as const;
   const admissionMaterialSha256 = sha256(canonicalJsonString({ version: 2, request: durableRequest }));

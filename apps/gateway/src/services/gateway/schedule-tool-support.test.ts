@@ -116,6 +116,19 @@ describe("validateScheduleCreate", () => {
     });
   });
 
+  it("refuses to schedule work that would run later without the agent's tool limits", () => {
+    expect(() =>
+      validateScheduleCreate({
+        args: parseScheduleManageArgs({ op: "create", schedule: "0 9 * * 1-5", prompt: "Check the release." }),
+        policyContext: {
+          ...interactiveCtx,
+          agentCeiling: { version: 1, layers: [{ source: "agent:qa@5", deny: ["fs.write"] }] },
+        },
+        existingJobs: [],
+      }),
+    ).toThrow("This agent can't schedule work yet, because its tool limits wouldn't apply later.");
+  });
+
   it("rejects a missing prompt or schedule", () => {
     expect(() =>
       validateScheduleCreate({

@@ -38,6 +38,7 @@ function fixture(
     staticMcp?: boolean;
     genericChat?: boolean;
     fullWebAccess?: boolean;
+    policyContext?: Record<string, unknown>;
   } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "goat-chat-placement-"));
@@ -151,6 +152,7 @@ function fixture(
     callableEntries,
     genericChat: options.genericChat,
     fullWebAccess: options.fullWebAccess,
+    policyContext: options.policyContext,
   });
   const run = storage.durableRuns.getRun(seed.durableRunId);
   const profile = storage.chatTurnCapabilityProfiles.findByRun(run.runId)!;
@@ -338,6 +340,15 @@ describe("ordinary durable Chat worker placement", () => {
     const f = fixture({ fullWebAccess });
     await f.service.resolve(f.run, f.prepared);
     expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe(executionKind);
+  });
+
+  it.each([
+    ["damaged", null],
+    ["readable", { version: 1, layers: [{ source: "agent:qa@5", deny: ["fs.write"] }] }],
+  ])("keeps a turn with %s agent tool limits on the local runner", async (_name, agentCeiling) => {
+    const f = fixture({ policyContext: { agentCeiling } });
+    await f.service.resolve(f.run, f.prepared);
+    expect(f.storage.chatExecutionPlacements.get(f.run.runId)?.executionKind).toBe("local");
   });
 
   it("places an admitted tool profile without spending or invoking tools and retains its choice", async () => {
