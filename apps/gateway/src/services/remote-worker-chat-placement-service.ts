@@ -123,6 +123,8 @@ export class RemoteWorkerChatPlacementService {
       (profile && profile.selection.subagentPolicy !== "off") ||
       // A worker's tool policy does not know the message's web access, and a missing choice would mean full.
       request.fullWebAccess === false ||
+      // Nor does it know an agent's tool limits.
+      (request.policyContext as { agentCeiling?: unknown } | null | undefined)?.agentCeiling !== undefined ||
       request.modelCouncil ||
       request.parentDelegationStepId ||
       request.sideChatContext ||

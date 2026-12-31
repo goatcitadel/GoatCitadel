@@ -1,5 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { isGoatError, readChatDelegationResultSchema, type ChatDelegateRequest } from "@goatcitadel/contracts";
+import {
+  isGoatError,
+  readChatDelegationResultSchema,
+  SpecialistSelectionSchema,
+  type ChatDelegateRequest,
+} from "@goatcitadel/contracts";
 import { z } from "zod";
 import {
   projectChatDelegateResponseForPublic,
@@ -17,10 +22,17 @@ const delegateStepSchema = z.object({
   stepId: z.string().min(1).optional(),
   index: z.number().int().nonnegative().optional(),
   role: z.string().min(1),
-  resultSchema: z.record(z.string(), z.unknown()).transform((value, ctx) => {
-    try { return readChatDelegationResultSchema(value); }
-    catch { ctx.addIssue({ code: "custom", message: "Unsupported or unbounded delegated result schema." }); return z.NEVER; }
-  }).optional(),
+  resultSchema: z
+    .record(z.string(), z.unknown())
+    .transform((value, ctx) => {
+      try {
+        return readChatDelegationResultSchema(value);
+      } catch {
+        ctx.addIssue({ code: "custom", message: "Unsupported or unbounded delegated result schema." });
+        return z.NEVER;
+      }
+    })
+    .optional(),
   parallelizable: z.boolean().optional(),
   dependsOnStepIds: z.array(z.string().min(1)).optional(),
 });
@@ -28,6 +40,7 @@ const delegateStepSchema = z.object({
 const chatOnlyModeSchema = z.enum(["chat", "cowork", "code"]).transform(() => "chat" as const);
 
 const delegateBodySchema = z.object({
+  selectedSpecialist: SpecialistSelectionSchema.optional(),
   objective: z.string().min(1),
   roles: z.array(z.string().min(1)).min(1),
   mode: z.enum(["sequential", "parallel"]).default("sequential"),
@@ -62,12 +75,14 @@ const delegationScopeExpansionSchema = z
   .strict();
 
 const delegateSuggestSchema = z.object({
+  selectedSpecialist: SpecialistSelectionSchema.optional(),
   objective: z.string().optional(),
   roles: z.array(z.string().min(1)).optional(),
   mode: z.enum(["sequential", "parallel"]).optional(),
 });
 
 const delegateAcceptSchema = z.object({
+  selectedSpecialist: SpecialistSelectionSchema.optional(),
   suggestionId: z.string().optional(),
   objective: z.string().min(1),
   roles: z.array(z.string().min(1)).min(1),
@@ -144,6 +159,7 @@ export function registerChatDelegateRoutes(fastify: FastifyInstance): void {
     const observationOnly = body.data.executionProfile === "read_only_explorer";
     let closed = false;
     let finished = false;
+    let started = false;
     const cleanup = () => {
       if (closed) {
         return;
@@ -188,6 +204,7 @@ export function registerChatDelegateRoutes(fastify: FastifyInstance): void {
         stampDelegateOperatorContext(request, body.data),
         observationOnly ? {} : { abortSignal: controller.signal },
       )) {
+        started = true;
         if (controller.signal.aborted) {
           break;
         }
@@ -204,7 +221,13 @@ export function registerChatDelegateRoutes(fastify: FastifyInstance): void {
     } catch (error) {
       if (!controller.signal.aborted) {
         reply.log.error({ err: error, sessionId: params.data.sessionId }, "chat delegation SSE stream failed");
-        await send({ type: "error", error: getPublicChatSseErrorMessage(error) });
+        // The headers are already sent, so a refusal made before any helper started carries its status here.
+        const refused = !started && isGoatError(error) && error.httpStatus >= 400 && error.httpStatus < 500;
+        await send({
+          type: "error",
+          error: getPublicChatSseErrorMessage(error),
+          ...(refused ? { refusedStatus: error.httpStatus } : {}),
+        });
       }
     } finally {
       if (!finished) {

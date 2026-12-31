@@ -813,10 +813,20 @@ describe("agentSendChatMessage", () => {
       };
     }) as never;
 
-    await agentSendChatMessage(host, "session-1", { content: "hello", mode: "cowork" });
+    const agentCeiling = { version: 1, layers: [{ source: "agent:lead@2", allow: ["fs.read"] }] };
+    await agentSendChatMessage(host, "session-1", {
+      content: "hello",
+      mode: "cowork",
+      policyContext: { permissionProfileId: "ask", agentCeiling },
+    } as Parameters<typeof agentSendChatMessage>[2]);
 
     expect(register).toHaveBeenCalledTimes(2);
     expect(disposals).toEqual([1, 2]);
+    // A child of a limited agent can land on this buffered path; the first run and the retry both keep its limits.
+    expect(vi.mocked(host.turnRuntime.run).mock.calls.map(([request]) => request.policyContext)).toEqual([
+      { agentCeiling },
+      { agentCeiling },
+    ]);
   });
 
   it("disposes the agent.fanout executor even when the turn runtime throws", async () => {

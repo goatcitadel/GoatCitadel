@@ -43,6 +43,7 @@ const note: NoteRecord = {
   updatedAt: "now",
 };
 const agent: AgentProfileRecord = {
+  revision: 1,
   agentId: "a",
   roleId: "custom",
   name: "Existing A",

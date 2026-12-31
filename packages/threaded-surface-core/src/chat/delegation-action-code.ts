@@ -34,6 +34,20 @@ import {
 import type { ActiveChatDelegationStep, ChatProactivePolicyPatch } from "./useChatDelegationPolicyActions";
 import type { DelegationActionOwner, DelegationActions } from "./delegation-action-code.types";
 
+function isStaleProfile(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 409;
+}
+
+/** Refused before any helper started. A lost connection or server fault may still have a live run. */
+function wasRefused(error: unknown): boolean {
+  return error instanceof ApiRequestError && Boolean(error.status && error.status >= 400 && error.status < 500);
+}
+
+function sameRoles(left: readonly string[], right: readonly string[]): boolean {
+  const names = (roles: readonly string[]) => [...new Set(roles.map((role) => role.trim().toLowerCase()))].sort();
+  return names(left).join("\n") === names(right).join("\n");
+}
+
 function formatDelegationNotice(
   label: string,
   result: ChatDelegateResponse,
@@ -127,6 +141,14 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     assertCurrent();
     await owner.input.loadSidebar();
     assertCurrent();
+  };
+  // Keeps the last profiles when this read fails. The Gateway checks the chosen one either way.
+  const refreshAgentProfiles = async () => {
+    try {
+      await owner.input.readAgentProfiles?.();
+    } catch {
+      pushLocalNotice("The agent profiles couldn't be refreshed. Reload this page before you try again.", "warning");
+    }
   };
   const refreshSessionAggregate = owner.input.refreshSessionAggregate
     ? async (sessionId: string) => {
@@ -293,7 +315,7 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     }
   };
 
-  const handleSuggestDelegation = async () => {
+  const handleSuggestDelegation = async (selectedSpecialist?: ChatDelegateRequest["selectedSpecialist"]) => {
     if (!selectedSession || sending) return;
     const objective =
       draft.trim() ||
@@ -312,10 +334,28 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     }
     setSending(true);
     try {
-      const suggested = await suggestChatDelegation(selectedSession.sessionId, { objective });
-      setDelegationSuggestion(suggested.suggestion);
+      const suggested = await suggestChatDelegation(selectedSession.sessionId, {
+        objective,
+        ...(selectedSpecialist ? { selectedSpecialist, roles: [selectedSpecialist.roleId] } : {}),
+      });
+      const { suggestion } = suggested;
+      if (
+        selectedSpecialist &&
+        (suggestion.selectedSpecialist?.agentId !== selectedSpecialist.agentId ||
+          suggestion.selectedSpecialist.roleId !== selectedSpecialist.roleId ||
+          suggestion.selectedSpecialist.updatedAt !== selectedSpecialist.updatedAt ||
+          suggestion.roles.length !== 1 ||
+          suggestion.roles[0] !== selectedSpecialist.roleId)
+      ) {
+        setError("The proposed plan could not confirm that specialist. Request a new plan.");
+        await refreshAgentProfiles();
+        return;
+      }
+      if (isCurrent()) setDelegationSuggestion(suggestion);
     } catch (err) {
       setError((err as Error).message);
+      // The picker's copy is out of date. Without a new one, every retry would send the same old profile.
+      if (selectedSpecialist && isStaleProfile(err)) await refreshAgentProfiles();
     } finally {
       setSending(false);
     }
@@ -336,7 +376,10 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
 
     const observeAsStream = streamEnabled || request.executionProfile === "read_only_explorer";
     if (!observeAsStream) {
-      const result = await runChatDelegation(sessionId, request);
+      const result = await runChatDelegation(sessionId, request).catch((error: unknown) => {
+        if (wasRefused(error)) setActiveDelegationRun(activeDelegationRun);
+        throw error;
+      });
       setActiveDelegationRun({
         runId: result.runId,
         taskId: result.taskId,
@@ -451,7 +494,9 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
         throw new ExplorerObservationDetachedError();
       }
       if (delegationGeneration === directDelegationGenerationRef.current) {
-        setActiveDelegationRun((current) => applyDelegationStreamFailure(current));
+        setActiveDelegationRun((current) =>
+          !explorerObservation && wasRefused(error) ? activeDelegationRun : applyDelegationStreamFailure(current),
+        );
       }
       throw error;
     } finally {
@@ -473,14 +518,18 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     objective: string,
     roles: string[],
     mode: NonNullable<ChatDelegateRequest["mode"]>,
+    selectedSpecialist?: ChatDelegateRequest["selectedSpecialist"],
+    reviewedRoles = false,
   ) => {
-    const graph = buildDelegationGraph(selectedTurn, roles);
+    const planned = buildDelegationGraph(selectedTurn, roles, selectedSpecialist);
+    // The plan on screen named these roles. An earlier turn's steps may order them, never replace them.
+    const graph = reviewedRoles && !sameRoles(planned.roles, roles) ? { roles: [...roles] } : planned;
     const route = resolveDelegationRoute(prefs, selectedProviderId, selectedModel);
     const policyRunId = activeDelegationRun?.runId ?? activeWorkflowTurn?.trace.orchestration?.runId;
     const policyTaskId = activeDelegationRun?.taskId;
     return {
       objective,
-      roles: graph.roles,
+      ...graph,
       mode,
       surfaceMode,
       providerId: route.providerId,
@@ -488,7 +537,6 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
       fullWebAccess: resolveTaskWebAccess(owner.input, objective),
       ...(policyRunId ? { policyRunId } : {}),
       ...(policyTaskId ? { policyTaskId } : {}),
-      ...(graph.steps?.length ? { steps: graph.steps } : {}),
     } satisfies ChatDelegateRequest;
   };
 
@@ -498,7 +546,13 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     try {
       const accepted = await runDelegationAction(
         selectedSession.sessionId,
-        buildDelegationRequest(delegationSuggestion.objective, delegationSuggestion.roles, delegationSuggestion.mode),
+        buildDelegationRequest(
+          delegationSuggestion.objective,
+          delegationSuggestion.roles,
+          delegationSuggestion.mode,
+          delegationSuggestion.selectedSpecialist,
+          true,
+        ),
         "Delegation",
       );
       const notice = formatDelegationNotice("Delegation", accepted);
@@ -507,6 +561,7 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
       await loadSidebar();
     } catch (err) {
       setError((err as Error).message);
+      if (delegationSuggestion.selectedSpecialist && isStaleProfile(err)) await refreshAgentProfiles();
     } finally {
       setSending(false);
     }

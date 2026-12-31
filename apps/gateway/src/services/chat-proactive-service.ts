@@ -1,4 +1,5 @@
 /* eslint-disable max-lines */
+import { describeArchivedRoles, splitArchivedRoles } from "./agent-specialist-service.js";
 import { BACKGROUND_HELPERS_ACTOR_ID } from "./chat-background-helper-message.js";
 import { randomUUID } from "node:crypto";
 import { logger } from "@goatcitadel/gateway-core";
@@ -114,6 +115,7 @@ interface ProactivePlannedAction {
   note?: string;
   objective?: string;
   roles?: string[];
+  archivedRoles?: string[];
 }
 
 /** One session selected for a scheduler tick, tagged with its trigger source. */
@@ -214,6 +216,7 @@ export interface ChatProactiveServiceContext {
   readonly storage: Pick<
     Storage,
     | "agentCommitments"
+    | "agentProfiles"
     | "approvals"
     | "chatMessages"
     | "chatSessionMeta"
@@ -729,13 +732,20 @@ export class ChatProactiveService {
       };
     }
     const actions: ProactivePlannedAction[] = [];
+    let archivedNote = "";
     const roles = this.callbacks.detectDelegationRoles(text);
     if (roles.length > 1 || /\b(prd|architecture|qa|ops|handoff|route this)\b/i.test(text)) {
-      actions.push({
-        kind: "delegate",
-        objective: text,
-        roles,
-      });
+      const available = await splitArchivedRoles(this.ctx.storage.agentProfiles, roles);
+      archivedNote = describeArchivedRoles(available.archivedRoles);
+      // Nothing to suggest only when archiving emptied the list; an empty detection keeps its default roles.
+      if (available.roles.length || !available.archivedRoles.length) {
+        actions.push({
+          kind: "delegate",
+          objective: text,
+          roles: available.roles,
+          ...(available.archivedRoles.length ? { archivedRoles: available.archivedRoles } : {}),
+        });
+      }
     }
 
     const asksTime = /\btime\b/i.test(text);
@@ -753,13 +763,15 @@ export class ChatProactiveService {
     if (actions.length === 0) {
       actions.push({
         kind: "note",
-        note: "Consider running /delegate for structured multi-role output.",
+        note: archivedNote
+          ? `Every role suggested for this task is archived. Restore one to delegate it.${archivedNote}`
+          : "Consider running /delegate for structured multi-role output.",
       });
     }
 
     return {
       confidence: actions.some((action) => action.kind !== "note") ? 0.78 : 0.42,
-      reasoningSummary: "Generated actions from latest user intent and route hints.",
+      reasoningSummary: `Generated actions from latest user intent and route hints.${archivedNote}`,
       actions,
     };
   }
@@ -1575,8 +1587,9 @@ export class ChatProactiveService {
       status?: TaskRecord["status"];
     },
   ): Promise<TaskRecord> {
-    const current = await this.ctx.storage.tasks.get(taskId);
-    const updated = await this.ctx.storage.tasks.updateWithRevision(
+    const { tasks } = this.ctx.storage;
+    const current = await tasks.get(taskId);
+    const updated = await tasks.updateWithRevision(
       taskId,
       {
         ...(patch.status ? { status: patch.status } : {}),
@@ -1894,7 +1907,11 @@ export class ChatProactiveService {
         result: action.note
           ? { note: action.note }
           : action.objective
-            ? { objective: action.objective, roles: action.roles }
+            ? {
+                objective: action.objective,
+                roles: action.roles,
+                ...(action.archivedRoles ? { archivedRoles: action.archivedRoles } : {}),
+              }
             : undefined,
         createdAt,
       });

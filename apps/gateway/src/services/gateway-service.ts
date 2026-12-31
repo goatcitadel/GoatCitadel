@@ -62,7 +62,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { canonicalJsonString } from "@goatcitadel/contracts";
+import { canonicalJsonString, carryAgentToolCeiling } from "@goatcitadel/contracts";
+import { keepMessagePolicyLimits } from "./gateway/message-policy-limits.js";
 import { isVerboseLoggingEnabled } from "../runtime-ux.js";
 import {
   decodeSessionKeySegment,
@@ -9870,9 +9871,7 @@ export class GatewayService {
     return {
       ...input,
       workspaceId,
-      // The policy engine reads a missing choice as full web access, so a message's limit has to survive this lookup.
-      policyContext:
-        existing?.fullWebAccess === undefined ? resolved : { ...resolved, fullWebAccess: existing.fullWebAccess },
+      policyContext: keepMessagePolicyLimits(resolved, existing),
     };
   }
 
@@ -11384,7 +11383,7 @@ export class GatewayService {
       permissionProfileId: policyContext.permissionProfileId,
       localOperatorOverrideId: policyContext.localOperatorOverrideId,
       surface: policyContext.surface,
-      policyContext,
+      policyContext: carryAgentToolCeiling(policyContext, existing),
     };
   }
 

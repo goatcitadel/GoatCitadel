@@ -3,6 +3,7 @@ import type { AsyncStorage } from "@goatcitadel/storage";
 import { isRecord } from "../companion-auth-helpers.js";
 import { assertLocalApprovedActionOwner } from "../remote-worker-approved-action-guard.js";
 import { readAuthActorSource, readPermissionSurfaceValue } from "./external-runtime-approval-adapter.js";
+import { keepMessagePolicyLimits } from "./message-policy-limits.js";
 
 interface PendingToolApprovalPolicyDeps {
   storage: Pick<
@@ -69,9 +70,7 @@ export async function refreshApprovedPendingToolPolicyContext(
     request: {
       ...request,
       workspaceId,
-      // The policy engine reads a missing choice as full web access, so a limited message keeps its limit here.
-      policyContext:
-        typeof existing.fullWebAccess === "boolean" ? { ...resolved, fullWebAccess: existing.fullWebAccess } : resolved,
+      policyContext: keepMessagePolicyLimits(resolved, existing),
     },
     createdAt: pending.createdAt,
     expiresAt: pending.expiresAt,

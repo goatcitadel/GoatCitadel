@@ -79,6 +79,26 @@ describe("refreshApprovedPendingToolPolicyContext", () => {
     expect(refreshed.policyContext).toEqual({ ...refreshedPolicy, fullWebAccess: false });
   });
 
+  it.each(["ask", "scheduled-intersection:schedule-1"])(
+    "keeps the agent's tool limits when an approval under %s arrives",
+    async (permissionProfileId) => {
+      const agentCeiling = { version: 1, layers: [{ source: "agent:qa@5", deny: ["browser.*"] }] };
+      const refreshed = await approvePendingPage({ operatorId: "operator-1", permissionProfileId, agentCeiling });
+
+      expect(refreshed.policyContext).toEqual({ ...refreshedPolicy, agentCeiling });
+    },
+  );
+
+  it("keeps tool limits it can't read, so the policy engine still refuses", async () => {
+    const refreshed = await approvePendingPage({
+      operatorId: "operator-1",
+      permissionProfileId: "ask",
+      agentCeiling: null,
+    });
+
+    expect(refreshed.policyContext).toEqual({ ...refreshedPolicy, agentCeiling: null });
+  });
+
   it("adds no web access choice to a call that was asked without one", async () => {
     const refreshed = await approvePendingPage({ operatorId: "operator-1", permissionProfileId: "ask" });
 

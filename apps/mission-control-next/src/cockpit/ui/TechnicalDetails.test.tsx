@@ -36,6 +36,31 @@ it("defers expensive fields until the summary opens, then keeps them mounted", (
   }
 });
 
+it("keeps the heading in document flow when a scrolling form opts out of the wave", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  try {
+    prefs.showTechnicalDetails = true;
+    play.mockClear();
+    act(() =>
+      root.render(
+        <TechnicalDetails staticHeading label="Diagnostics">
+          Details
+        </TechnicalDetails>,
+      ),
+    );
+    const summary = container.querySelector("summary")!;
+    const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+    act(() => summary.dispatchEvent(click));
+    expect(summary.textContent).toBe("Diagnostics");
+    expect(click.defaultPrevented).toBe(false);
+    expect(play).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    prefs.showTechnicalDetails = false;
+  }
+});
+
 function Review() {
   const [accepted, setAccepted] = useState(false);
   return (

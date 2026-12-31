@@ -1,4 +1,4 @@
-import type { ToolInvokeRequest, ToolInvokeResult } from "@goatcitadel/contracts";
+import type { AgentToolCeiling, ToolInvokeRequest, ToolInvokeResult } from "@goatcitadel/contracts";
 
 /** One search result an errand can open. Title and snippet are page content, never instructions. */
 export interface ErrandSearchResult {
@@ -12,6 +12,8 @@ export interface ErrandWebSearchInput {
   sessionId: string;
   workspaceId?: string;
   signal: AbortSignal;
+  /** The tool limits of the agent that started the errand. */
+  agentCeiling?: AgentToolCeiling;
 }
 
 export interface ErrandWebSearchResponse {
@@ -69,7 +71,7 @@ export function readErrandSearchResults(result: Record<string, unknown> | undefi
 export function createErrandWebSearch(
   invokeTool: (request: ToolInvokeRequest) => Promise<ToolInvokeResult>,
 ): ErrandWebSearch {
-  return async ({ query, sessionId, workspaceId, signal }) => {
+  return async ({ query, sessionId, workspaceId, signal, agentCeiling }) => {
     const invocation = await invokeTool({
       toolName: "browser.search",
       args: { query, maxResults: ERRAND_WEB_SEARCH_MAX_RESULTS },
@@ -77,6 +79,7 @@ export function createErrandWebSearch(
       sessionId,
       ...(workspaceId ? { workspaceId } : {}),
       signal,
+      ...(agentCeiling === undefined ? {} : { policyContext: { agentCeiling } }),
       consentContext: { source: "agent", reason: "Browser errand research" },
     });
     if (invocation.outcome !== "executed") {

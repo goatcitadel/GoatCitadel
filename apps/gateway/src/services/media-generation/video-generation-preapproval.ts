@@ -90,6 +90,8 @@ export async function resolveVideoPreapprovalScope(
     !["token", "basic", "loopback"].includes(origin) ||
     policyContext.surface !== "chat" ||
     policyContext.sourceTrustLevel ||
+    // An agent's tool limits can say "always ask", which a standing approval would skip.
+    policyContext.agentCeiling !== undefined ||
     request.externalRuntime ||
     request.sourceAttribution?.some(
       ({ trustLevel }) => trustLevel !== "trusted_operator" && trustLevel !== "trusted_workspace",

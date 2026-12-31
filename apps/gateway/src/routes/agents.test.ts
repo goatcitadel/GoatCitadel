@@ -406,10 +406,9 @@ describe("agents routes", () => {
         roleId: "custom-agent",
         title: "Custom Operator",
       }),
+      undefined,
     );
-    expect(service.updateAgentProfile).toHaveBeenCalledWith("custom-agent", {
-      title: "Updated Operator",
-    });
+    expect(service.updateAgentProfile).toHaveBeenCalledWith("custom-agent", { title: "Updated Operator" }, undefined);
     expect(service.archiveAgentProfile).toHaveBeenCalledWith("custom-agent", {
       archivedBy: "operator",
       archiveReason: "not needed",

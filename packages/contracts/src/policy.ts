@@ -9,6 +9,9 @@ import type { ContextSourceAttribution } from "./ingestion.js";
 import type { WardEffect } from "./citadel-wards.js";
 import type { OutsideRootWriteMode } from "./outside-root-write.js";
 import type { ToolGroupId } from "./tool-groups.js";
+import type { AgentToolCeiling } from "./agent-tool-ceiling.js";
+
+export * from "./agent-tool-ceiling.js";
 
 export type ToolApprovalMode = "approve_all" | "approve_risky" | "bypass";
 
@@ -317,6 +320,8 @@ export interface LocalOperatorOverrideCreateInput {
 export interface ToolPolicyActorContext {
   /** Server-stamped autonomous source that can only narrow tool access. */
   sourceTrustLevel?: "untrusted_external";
+  /** Server-stamped agent tool limits that can only narrow tool access. Never accepted from a client. */
+  agentCeiling?: AgentToolCeiling;
   operatorId?: string;
   authActorId?: string;
   authActorSource?: "none" | "token" | "basic" | "loopback" | "sse" | "device" | "companion" | "a2a_peer" | "mesh_node";

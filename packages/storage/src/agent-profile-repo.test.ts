@@ -16,6 +16,66 @@ function createRepo(): AgentProfileRepository {
 }
 
 describe("AgentProfileRepository", () => {
+  it("upgrades existing built-ins without overwriting edits and resets only the specialist override", () => {
+    const repo = createRepo();
+    const seed = BUILTIN_AGENT_PROFILES.find((profile) => profile.roleId === "qa")!;
+    repo.seedBuiltins([seed]);
+    const initial = repo.get(seed.agentId);
+    assert.deepEqual(initial.specialist, seed.specialist);
+    assert.equal(initial.specialistSource, "builtin");
+    const specialist = { ...seed.specialist, verification: "Verify the offline upgrade first." };
+    const edited = repo.update(seed.agentId, { specialist, expectedUpdatedAt: initial.updatedAt }, initial.updatedAt);
+    assert.notEqual(edited.updatedAt, initial.updatedAt);
+    assert.throws(
+      () => repo.update(seed.agentId, { specialist: null, expectedUpdatedAt: initial.updatedAt }),
+      /changed/,
+    );
+    repo.seedBuiltins([seed]);
+    const legacyEdit = repo.update(seed.agentId, { title: "Release QA" });
+    assert.deepEqual(legacyEdit.specialist, specialist);
+    assert.equal(legacyEdit.specialistSource, "custom");
+    const reset = repo.update(seed.agentId, { specialist: null });
+    assert.deepEqual(reset.specialist, seed.specialist);
+    assert.equal(reset.specialistSource, "builtin");
+    assert.deepEqual(reset.presetDefaults, initial.presetDefaults);
+    assert.equal(reset.title, "Release QA");
+  });
+
+  it("gives every archive and restore a later edit time, even when the clock stands still", () => {
+    const repo = createRepo();
+    const seed = BUILTIN_AGENT_PROFILES[0]!;
+    repo.seedBuiltins([seed]);
+    const now = "2026-12-30T12:00:00.000Z";
+    const edited = repo.update(seed.agentId, { title: "Lead" }, now);
+    const archived = repo.archive(seed.agentId, {}, now);
+    const restored = repo.restore(seed.agentId, now);
+    assert.ok(archived.updatedAt > edited.updatedAt);
+    assert.ok(restored.updatedAt > archived.updatedAt);
+    assert.throws(
+      () => repo.update(seed.agentId, { title: "Old", expectedUpdatedAt: edited.updatedAt }, now),
+      /changed/,
+    );
+  });
+
+  it("keeps custom specialist instructions separate from presets and validates before writing", () => {
+    const repo = createRepo();
+    const specialist = BUILTIN_AGENT_PROFILES[0]!.specialist;
+    const profile = repo.create({ roleId: "qa", name: "Test", title: "Test", summary: "Test" });
+    assert.equal(profile.specialist, undefined);
+    const edited = repo.update(profile.agentId, { specialist });
+    assert.equal(edited.presetDefaults, undefined);
+    assert.deepEqual(edited.specialist, specialist);
+    assert.throws(() => repo.update(profile.agentId, { specialist: { ...specialist, handoff: " " } }));
+    const saved = repo.update(profile.agentId, { presetDefaults: { promptFraming: "Check the result." } });
+    assert.deepEqual(saved.specialist, specialist);
+    assert.equal(repo.update(profile.agentId, { specialist: null }).specialist, undefined);
+    assert.equal(repo.get(profile.agentId).presetDefaults?.promptFraming, "Check the result.");
+    const other = repo.create({ roleId: "Tester!", name: "Test", title: "Test", summary: "Check", specialist });
+    assert.equal(other.roleId, "tester");
+    assert.deepEqual(repo.getByRoleId("tester")?.specialist, specialist);
+    assert.equal(other.specialistSource, "custom");
+  });
+
   it("seeds built-ins idempotently and allows mutable field edits", () => {
     const repo = createRepo();
 
