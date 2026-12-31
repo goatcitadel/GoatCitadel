@@ -923,10 +923,13 @@ describe("BrowserErrandService", () => {
         return outcome("done");
       },
     });
-    await expect(service.run(errandRequest({ workspaceId: "ws-1" }))).resolves.toMatchObject({ outcome: "done" });
+    const agentCeiling = { version: 1 as const, layers: [{ source: "agent:qa@5", deny: ["browser.search"] }] };
+    await expect(
+      service.run(errandRequest({ workspaceId: "ws-1", policyContext: { agentCeiling } })),
+    ).resolves.toMatchObject({ outcome: "done" });
     expect(loopSearch).toBeTypeOf("function");
     expect(searchWeb).toHaveBeenCalledWith(
-      expect.objectContaining({ query: "booster box", sessionId: "session-1", workspaceId: "ws-1" }),
+      expect.objectContaining({ query: "booster box", sessionId: "session-1", workspaceId: "ws-1", agentCeiling }),
     );
     await service.dispose();
   });

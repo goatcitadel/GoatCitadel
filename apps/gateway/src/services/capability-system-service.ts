@@ -6495,6 +6495,7 @@ function serializePolicyContext(context: ToolPolicyActorContext | undefined): Re
     localOperatorOverride: context.localOperatorOverride
       ? serializeLocalOperatorOverride(context.localOperatorOverride)
       : undefined,
+    agentCeiling: context.agentCeiling,
   };
 }
 
@@ -6518,6 +6519,10 @@ function deserializePolicyContext(value: unknown): ToolPolicyActorContext | unde
     permissionProfile,
     localOperatorOverrideId: localOperatorOverride?.overrideId ?? asOptionalString(value.localOperatorOverrideId),
     localOperatorOverride,
+    // Kept as saved, even when damaged: the policy engine reads it and refuses what it can't read.
+    ...(value.agentCeiling === undefined
+      ? {}
+      : { agentCeiling: value.agentCeiling as ToolPolicyActorContext["agentCeiling"] }),
   };
 }
 

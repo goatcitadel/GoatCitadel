@@ -597,6 +597,24 @@ describe("CapabilitySystemService.runApprovedCodeModeRequest", { timeout: RUN_TI
     ]);
   });
 
+  it.each([
+    ["readable", { version: 1, layers: [{ source: "agent:qa@5", allow: ["code_mode.request", "fs.read"] }] }],
+    ["damaged", null],
+  ])("carries a %s agent ceiling to every helper the script calls", async (_name, agentCeiling) => {
+    const fx = createFixture();
+    const approved = await fx.approvedRequest("return await capabilities.fs.read({ path: 'notes.md' });", {
+      reads: ["notes.md"],
+    });
+
+    await fx.service.runApprovedCodeModeRequest({
+      ...approved,
+      policyContext: { ...approved.policyContext, agentCeiling } as ApprovedCodeModeRequest["policyContext"],
+    });
+
+    expect(fx.invokeTool).toHaveBeenCalledTimes(1);
+    expect(fx.invokeTool.mock.calls[0]![0].policyContext).toMatchObject({ agentCeiling });
+  });
+
   it("lists only a folder that is itself in the approved reads with fs.list", async () => {
     const fx = createFixture();
     fs.mkdirSync(path.join(fx.root, "approved-dir"));

@@ -30,7 +30,12 @@ import type {
   RuntimeDecisionTraceAppendInput,
   ToolPolicyActorContext,
 } from "@goatcitadel/contracts";
-import { CHAT_TURN_ACTIVE_STATUSES, isChatTurnTerminalStatus, NotFoundError } from "@goatcitadel/contracts";
+import {
+  carryAgentToolCeiling,
+  CHAT_TURN_ACTIVE_STATUSES,
+  isChatTurnTerminalStatus,
+  NotFoundError,
+} from "@goatcitadel/contracts";
 import { isAuthoritativeModelUsageAccountingError, logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { TurnRuntime } from "@goatcitadel/orchestration";
@@ -1220,7 +1225,7 @@ export async function executeDelegatedPlanStep(
     if (input.signal?.aborted) {
       throw new ChatTurnCancelledError(prepared.turnId);
     }
-    const inheritedPolicyContext = await host.resolveToolPolicyContext?.({
+    const resolvedPolicyContext = await host.resolveToolPolicyContext?.({
       operatorId: input.operatorId,
       authActorId: input.authActorId,
       authActorSource: input.authActorSource,
@@ -1232,6 +1237,11 @@ export async function executeDelegatedPlanStep(
       permissionProfileId: input.policyContext?.permissionProfileId ?? input.permissionProfileId,
       localOperatorOverrideId: input.localOperatorOverrideId,
     });
+    // The child works under the parent's tool limits, even when the parent's policy could not be resolved again.
+    const inheritedPolicyContext: ToolPolicyActorContext | undefined =
+      input.policyContext?.agentCeiling === undefined
+        ? resolvedPolicyContext
+        : carryAgentToolCeiling(resolvedPolicyContext ?? {}, input.policyContext);
     delegatedDispatchStarted = true;
     await canonicalWriteFence(
       async () =>

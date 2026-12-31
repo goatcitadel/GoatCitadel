@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import {
+  carryAgentToolCeiling,
+  combineAgentToolCeilings,
+  readAgentToolCeiling,
+  type AgentToolCeiling,
+} from "./agent-tool-ceiling.js";
+
+const parent: AgentToolCeiling = { version: 1, layers: [{ source: "agent:lead@2", allow: ["fs.read", "http.*"] }] };
+const worker: AgentToolCeiling = {
+  version: 1,
+  layers: [{ source: "agent:qa@5", deny: ["http.post"], alwaysAsk: ["http.get"] }],
+};
+
+describe("readAgentToolCeiling", () => {
+  it("reads a saved ceiling back unchanged", () => {
+    expect(readAgentToolCeiling(JSON.parse(JSON.stringify(worker)))).toEqual(worker);
+  });
+
+  it("keeps an empty allow list, which means no tools", () => {
+    const none = { version: 1, layers: [{ source: "test:answer_only", allow: [] }] };
+    expect(readAgentToolCeiling(none)).toEqual(none);
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["null", null],
+    ["a newer version", { version: 2, layers: parent.layers }],
+    ["no layers", { version: 1, layers: [] }],
+    ["an unknown key", { version: 1, layers: [{ source: "agent:a@1", permit: ["*"] }] }],
+    ["a list that is not a list", { version: 1, layers: [{ source: "agent:a@1", deny: "fs.write" }] }],
+    ["a blank pattern", { version: 1, layers: [{ source: "agent:a@1", deny: [" "] }] }],
+    ["a pattern too long to match", { version: 1, layers: [{ source: "agent:a@1", deny: ["x".repeat(513)] }] }],
+  ])("cannot read %s", (_name, value) => {
+    expect(readAgentToolCeiling(value)).toBeUndefined();
+  });
+});
+
+describe("combineAgentToolCeilings", () => {
+  it("keeps every layer, so a tool must pass them all", () => {
+    expect(combineAgentToolCeilings(parent, undefined, worker)).toEqual({
+      version: 1,
+      layers: [...parent.layers, ...worker.layers],
+    });
+  });
+
+  it("drops an exact repeat", () => {
+    expect(combineAgentToolCeilings(parent, JSON.parse(JSON.stringify(parent)))).toEqual(parent);
+  });
+
+  it("has nothing to combine when no ceiling is set", () => {
+    expect(combineAgentToolCeilings(undefined, undefined)).toBeUndefined();
+  });
+
+  it.each([null, "damaged", { version: 9 }])("stays unreadable when one part is %j", (damaged) => {
+    const combined = combineAgentToolCeilings(parent, damaged);
+    expect(combined).not.toBeUndefined();
+    expect(readAgentToolCeiling(combined)).toBeUndefined();
+  });
+
+  it("does not change its inputs", () => {
+    const before = JSON.stringify([parent, worker]);
+    combineAgentToolCeilings(parent, worker);
+    expect(JSON.stringify([parent, worker])).toBe(before);
+  });
+});
+
+describe("carryAgentToolCeiling", () => {
+  it("adds nothing when no source has a ceiling", () => {
+    const rebuilt = { operatorId: "op" };
+    expect(Object.keys(carryAgentToolCeiling(rebuilt, {}, undefined))).toEqual(["operatorId"]);
+  });
+
+  it("joins the rebuilt context's ceiling with the one it replaces", () => {
+    expect(carryAgentToolCeiling({ agentCeiling: parent }, { agentCeiling: worker }).agentCeiling).toEqual(
+      combineAgentToolCeilings(parent, worker),
+    );
+  });
+
+  it("keeps a damaged ceiling damaged", () => {
+    const carried = carryAgentToolCeiling({}, { agentCeiling: null });
+    expect(carried).toEqual({ agentCeiling: null });
+  });
+});
