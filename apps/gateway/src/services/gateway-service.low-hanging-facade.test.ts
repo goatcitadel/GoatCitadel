@@ -1338,6 +1338,35 @@ describe("GatewayService low-hanging facade delegation", () => {
     },
   );
 
+  it.each([
+    ["readable", { version: 1, layers: [{ source: "agent:qa@5", allow: ["browser.search"] }] }],
+    ["damaged", { version: 9 }],
+  ])("keeps a %s agent ceiling when it looks up the permission profile", async (_name, agentCeiling) => {
+    const gateway = createPermissionGatewayHarness() as unknown as {
+      enrichToolPolicyContext: (input: unknown) => Promise<ToolInvokeRequest>;
+      enrichMcpInvokePolicyContext: (input: unknown) => Promise<{ policyContext?: ToolInvokeRequest["policyContext"] }>;
+    };
+    const scope = {
+      sessionId: "session-1",
+      policyContext: { operatorId: "operator-a", surface: "chat", agentCeiling },
+    };
+    const tool = await gateway.enrichToolPolicyContext({
+      ...scope,
+      toolName: "browser.search",
+      args: {},
+      agentId: "assistant",
+    });
+    const mcp = await gateway.enrichMcpInvokePolicyContext({
+      ...scope,
+      serverId: "docs",
+      toolName: "read",
+      arguments: {},
+    });
+
+    expect(tool.policyContext).toMatchObject({ permissionProfileId: "safe", agentCeiling });
+    expect(mcp.policyContext).toMatchObject({ permissionProfileId: "safe", agentCeiling });
+  });
+
   it("queues channel sends and merges persisted and runtime delivery status", async () => {
     const gateway = createGatewayHarness();
     gateway.storage = {

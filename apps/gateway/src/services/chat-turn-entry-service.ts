@@ -16,6 +16,7 @@ import type {
   ChatTurnBranchKind,
   ChatMessageRecord,
   RoutingPreflightRequest,
+  ToolPolicyActorContext,
   RoutingPreflightResult,
   ChatSendMessageRequest,
   ChatSendMessageResponse,
@@ -839,7 +840,11 @@ async function runAgentSendChatMessageLlmPath(
   // child (floored to subagentPolicy "off") never holds a live executor.
   // Rebound to the retry turn on the reflection path (turn attribution) and
   // disposed in the finally below.
+  // A limited parent's child can run on this path. Only its tool limits travel; the rest of its policy resolves as usual.
+  const agentCeiling = (input as { policyContext?: ToolPolicyActorContext }).policyContext?.agentCeiling;
+  const inheritedToolLimits = agentCeiling === undefined ? {} : { policyContext: { agentCeiling } };
   const subagentFanoutExecutorOptions = {
+    ...inheritedToolLimits,
     signal: controller.signal,
     operatorId: input.operatorId,
     authActorId: input.authActorId,
@@ -924,6 +929,7 @@ async function runAgentSendChatMessageLlmPath(
         : input.localOperatorOverrideId,
       policyRunId: input.policyRunId,
       policyTaskId: input.policyTaskId,
+      ...inheritedToolLimits,
       fullWebAccess: input.fullWebAccess,
       historyMessages: prepared.history,
       hasPreparedRecallEvidence: prepared.hasPreparedRecallEvidence,
@@ -1025,6 +1031,7 @@ async function runAgentSendChatMessageLlmPath(
         localOperatorOverrideId: input.localOperatorOverrideId,
         policyRunId: input.policyRunId,
         policyTaskId: input.policyTaskId,
+        ...inheritedToolLimits,
         fullWebAccess: input.fullWebAccess,
         historyMessages: retryHistory,
         hasPreparedRecallEvidence: prepared.hasPreparedRecallEvidence,

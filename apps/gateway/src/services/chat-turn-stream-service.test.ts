@@ -355,6 +355,10 @@ describe("streamPreparedAgentChatTurn", () => {
       authActorSource: "token",
       permissionProfileId: "profile-parent",
       localOperatorOverrideId: "override-parent",
+      policyContext: {
+        permissionProfileId: "profile-parent",
+        agentCeiling: { version: 1, layers: [{ source: "agent:lead@2", allow: ["fs.read"] }] },
+      },
       signal: abortController.signal,
     } as never);
 
@@ -393,6 +397,10 @@ describe("streamPreparedAgentChatTurn", () => {
     expect(delegatedRequest.content).toContain("Prior handoffs");
     expect(delegatedRequest.content).toContain("browser.search");
     expect(delegatedRequest.content).not.toContain("file.find");
+    expect(delegatedRequest).toHaveProperty("policyContext.agentCeiling", {
+      version: 1,
+      layers: [{ source: "agent:lead@2", allow: ["fs.read"] }],
+    });
     expect(delegatedRequest.permissionProfileId).toBe("profile-parent");
     expect(delegatedRequest.localOperatorOverrideId).toBe("override-parent");
     expect(delegatedRequest.policyRunId).toBe("run-1");

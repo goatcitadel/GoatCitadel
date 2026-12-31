@@ -1,4 +1,5 @@
 import { readLlamaTimings } from "./local-chat-prompt.js";
+import { applyDelegatedSpecialist } from "./agent-specialist-service.js";
 import { automaticLocalRecall } from "./local-chat-recall.js";
 import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runtime.js";
 import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.js";
@@ -3130,6 +3131,9 @@ export class ChatTurnAgentRunner {
     const canonicalUsageEventIds = new Set<string>();
     const trustedUsageWorkspaceId = (await storage.chatSessionMeta?.get(input.sessionId))?.workspaceId;
     const workerUsageAttribution = await resolveDelegatedWorkerUsageAttribution(storage, input);
+    if (workerUsageAttribution?.specialist) {
+      applyDelegatedSpecialist(conversationMessages, workerUsageAttribution.specialist);
+    }
     const durableRunId = input.canonicalDurableRunId ?? input.policyRunId ?? workerUsageAttribution?.delegationRunId;
     const completionUsageAttribution = (
       logicalCall: string,
@@ -11151,13 +11155,14 @@ function readDelegatedScopeExpansionApprovalId(run: ChatToolRunRecord): string |
 
 async function resolveDelegatedWorkerUsageAttribution(
   storage: Pick<Storage, "chatDelegationSteps">,
-  input: Pick<ChatTurnAgentRunnerInput, "parentDelegationStepId" | "sessionId">,
+  input: Pick<ChatTurnAgentRunnerInput, "parentDelegationStepId" | "sessionId" | "turnId" | "policyRunId">,
 ): Promise<
   | {
       agentId: string;
       workerId: string;
       delegationRunId: string;
       parentOperationId: string;
+      specialist?: import("@goatcitadel/contracts").DelegatedSpecialist;
     }
   | undefined
 > {
@@ -11171,8 +11176,16 @@ async function resolveDelegatedWorkerUsageAttribution(
   if (!agentId) {
     throw new Error(`Delegation step ${stepId} is missing its worker role.`);
   }
+  const specialist = step.instructionSnapshot?.specialist;
+  if (
+    specialist &&
+    (step.childTurnId !== input.turnId || step.runId !== input.policyRunId || specialist.roleId !== agentId)
+  ) {
+    throw new Error("The specialist does not belong to this delegated turn.");
+  }
   return {
     agentId,
+    specialist,
     workerId: step.stepId,
     delegationRunId: step.runId,
     parentOperationId: `delegation-run:${step.runId}:step:${step.stepId}`,

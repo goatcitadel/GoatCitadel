@@ -311,6 +311,7 @@ export function MissionThreadedControllerHost({
   });
   useSupersededTurnError({ error: errorState.error, thread: session.sessionData.thread, setUiError });
   const execution = useChatOutboundComposition({
+    readAgentProfiles: notices.readAgentProfiles,
     retainUnconfirmed,
     selectedTurnRevisionRef,
     sendingRevisionRef,
@@ -685,6 +686,8 @@ export function MissionThreadedControllerHost({
     btwSideChatProps: submission.btwSideChat.panelProps,
     ...createChatContextDockProps({
       planningMode: surfaceRuntime.planningMode,
+      agentProfiles: presetCatalog.activeAgents,
+      readAgentProfiles: notices.readAgentProfiles,
       sending,
       blockHistoricalMutation: blockHistoricalMutation,
       selectedSessionId: selection.selectedSessionId,
