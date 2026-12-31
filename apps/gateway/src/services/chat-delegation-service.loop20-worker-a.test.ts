@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  AgentReference,
   AgenticTaskContext,
   ChatDelegateResponse,
   ChatDelegationRunRecord,
@@ -552,6 +553,7 @@ function createHarness(options: { prefs?: ChatSessionPrefsRecord; projectId?: st
       },
       chatDelegationSteps: {
         readDatabaseNow: vi.fn(() => databaseNowIso),
+        findAgent: vi.fn((): AgentReference | undefined => undefined),
         get: vi.fn((stepId: string) => {
           const step = steps.get(stepId);
           if (!step) {
@@ -3038,6 +3040,117 @@ describe("ChatDelegationService loop 20 coverage", () => {
       expect(atAdmission).toEqual([[hasProfile]]);
     },
   );
+
+  describe("an agent's limits on the workers it starts", () => {
+    const reference = { agentId: "qa-id", roleId: "qa", revision: 3, sha256: "a".repeat(64) };
+    const parent = { version: 1 as const, layers: [{ source: "agent:lead@1", deny: ["shell.*"] }] };
+    const childContext = async (
+      options: Parameters<ReturnType<typeof createHarness>["service"]["runChatDelegation"]>[3],
+      { worker, chat }: { worker?: object; chat?: object } = {},
+    ) => {
+      const { deps, service } = createHarness();
+      const qa = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!;
+      Object.assign(deps.storage, {
+        agentProfiles: {
+          getByRoleId: async () => undefined,
+          getRevision: async () => ({ config: { access: worker } }),
+          find: async () => ({
+            ...qa,
+            revision: 1,
+            lifecycleStatus: "active",
+            specialistSource: "builtin",
+            access: chat,
+          }),
+        },
+      });
+      if (worker) deps.storage.chatDelegationSteps.findAgent.mockReturnValue(reference);
+      if (chat) {
+        const prefs = deps.storage.chatSessionPrefs.ensure();
+        deps.storage.chatSessionPrefs.ensure.mockReturnValue({ ...prefs, agentId: qa.agentId });
+      }
+      const result = await service.runChatDelegation(
+        "sess-1",
+        { objective: "Check it", roles: ["qa"] },
+        undefined,
+        options,
+      );
+      const call = vi.mocked(deps.agentSendChatMessage).mock.calls[0];
+      return {
+        result,
+        policy: (call?.[1] as { policyContext?: { agentCeiling?: unknown } } | undefined)?.policyContext,
+      };
+    };
+
+    it("adds the worker's own limits to those of the turn that starts it", async () => {
+      const { result, policy } = await childContext({ agentCeiling: parent }, { worker: { memory: "read_only" } });
+      expect(result.status).toBe("completed");
+      expect(policy?.agentCeiling).toEqual({
+        version: 1,
+        layers: [...parent.layers, { source: expect.stringMatching(/^agent:qa-id@3 step:/), memory: "read_only" }],
+      });
+    });
+
+    it("uses the chat's agent when the caller says nothing, and none only when told so", async () => {
+      const chat = { memory: "off" };
+      expect((await childContext({}, { chat })).policy?.agentCeiling).toMatchObject({ layers: [{ memory: "off" }] });
+      expect((await childContext({ agentCeiling: null }, { chat })).policy).toBeUndefined();
+    });
+
+    it("starts no worker when its agent's version can't be read", async () => {
+      const { deps, service } = createHarness();
+      Object.assign(deps.storage, {
+        agentProfiles: {
+          getByRoleId: async () => undefined,
+          getRevision: async () => {
+            throw new NotFoundError({ entity: "Agent version", id: "3" });
+          },
+        },
+      });
+      deps.storage.chatDelegationSteps.findAgent.mockReturnValue(reference);
+      const result = await service.runChatDelegation("sess-1", { objective: "Check it", roles: ["qa"] });
+      expect(result.status).not.toBe("completed");
+      expect(deps.agentSendChatMessage).not.toHaveBeenCalled();
+    });
+
+    it("learns nothing from the results of an agent that may not save memory", async () => {
+      for (const [agentCeiling, times] of [
+        [null, 1],
+        [{ version: 1 as const, layers: [{ source: "agent:lead@1", memory: "read_only" as const }] }, 0],
+      ] as const) {
+        const { deps, service } = createHarness();
+        await service.runChatDelegation("sess-1", { objective: "Check it", roles: ["qa"] }, undefined, {
+          agentCeiling,
+        });
+        expect(vi.mocked(deps.extractAndPersistLearnedMemory).mock.calls.length > 0).toBe(times > 0);
+      }
+    });
+
+    it("learns the task but not the joined answer when one worker's agent may not save memory", async () => {
+      const learnedFrom = async (getRevision: (agentId: string) => Promise<unknown>) => {
+        const { deps, service } = createHarness();
+        Object.assign(deps.storage, { agentProfiles: { getByRoleId: async () => undefined, getRevision } });
+        // The first worker has no saved agent; the second one does.
+        deps.storage.chatDelegationSteps.findAgent.mockImplementation((stepId?: string) =>
+          deps.storage.chatDelegationSteps.get(stepId!).role === "qa" ? reference : undefined,
+        );
+        const result = await service.runChatDelegation(
+          "sess-1",
+          { objective: "Check it", roles: ["coder", "qa"] },
+          undefined,
+          { agentCeiling: null },
+        );
+        expect(result.status).toBe("completed");
+        return vi
+          .mocked(deps.extractAndPersistLearnedMemory)
+          .mock.calls.map((call) => (call as unknown as [string, string, { role: string }])[2].role);
+      };
+      const access = (memory?: string) => async () => ({ config: { access: memory && { memory } } });
+
+      expect(await learnedFrom(access())).toEqual(["user", "assistant"]);
+      expect(await learnedFrom(access("read_only"))).toEqual(["user"]);
+      expect(await learnedFrom(access("off"))).toEqual(["user"]);
+    });
+  });
 
   it("runs several steps for one chosen specialist, and refuses a second role", async () => {
     const { deps, service } = createHarness();

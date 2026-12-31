@@ -1,14 +1,19 @@
 import type {
-  ChatMemoryMode,
   ChatPlanningMode,
   ChatRoutedContextDisposition,
   ChatRoutedContextKind,
   ChatSpecialistCandidateStatus,
   ChatTurnFailureClass,
+  ChatTurnMemoryMode,
   ChatWebMode,
 } from "@goatcitadel/contracts";
 
-const memoryModes: Record<ChatMemoryMode, string> = { auto: "Automatic", on: "On", off: "Off" };
+const memoryModes: Record<ChatTurnMemoryMode, string> = {
+  auto: "Automatic",
+  on: "On",
+  off: "Off",
+  read_only: "Read only",
+};
 const webModes: Record<ChatWebMode, string> = {
   auto: "Automatic",
   off: "Off",
@@ -21,7 +26,7 @@ const toolAutonomy: Record<"safe_auto" | "manual", string> = {
   safe_auto: "Safe Auto (approvals still apply)",
   manual: "Manual (tools off)",
 };
-export const presentMemoryMode = (value: ChatMemoryMode) => memoryModes[value] ?? "Unknown";
+export const presentMemoryMode = (value: ChatTurnMemoryMode) => memoryModes[value] ?? "Unknown";
 export const presentWebMode = (value: ChatWebMode) => webModes[value] ?? "Unknown";
 export const presentPlanningMode = (value: ChatPlanningMode) => planningModes[value] ?? "Unknown";
 export const presentToolAutonomy = (value: "safe_auto" | "manual") => toolAutonomy[value] ?? "Unknown";

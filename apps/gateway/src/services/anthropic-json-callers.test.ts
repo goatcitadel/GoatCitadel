@@ -244,6 +244,7 @@ const HELPER_CALLS: HelperCall[] = [
             userMessageId: "t1-user",
             assistantMessageId: "t1-assistant",
             status: "completed",
+            memoryMode: "auto",
             completion: { status: "complete", repaired: false, providerCallCount: 1 },
             startedAt: NOW,
           },

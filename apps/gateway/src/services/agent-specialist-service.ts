@@ -1,3 +1,4 @@
+import type { AgentAccessInput } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
 import {
   canonicalJsonString,
@@ -39,7 +40,8 @@ export function findUnsafeAgentText(text: string): string | undefined {
 export function checkAgentText({
   specialist: _specialist,
   ...settings
-}: Partial<Omit<AgentProfileRecord, "specialist" | "presetDefaults">> & {
+}: Partial<Omit<AgentProfileRecord, "specialist" | "presetDefaults" | "access">> & {
+  access?: AgentAccessInput | null;
   specialist?: AgentSpecialist | null;
   presetDefaults?: AgentPresetDefaults | null;
 }): void {

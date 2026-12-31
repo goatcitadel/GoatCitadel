@@ -14,8 +14,7 @@ it("counts a skill the model read as used", async () => {
   const service = new ChatCapabilityDiscoveryService({
     requireEnabled: async () => undefined,
     requireSession: async () => ({ sessionId: "chat", workspaceId: "default" }),
-    listCatalog: async () => [],
-    listSkills: async () => [],
+    limitSkills: () => ({ listCatalog: async () => [], listSkills: async () => [] }),
     listLifecycle: async () => [],
     recordSkillUse,
   } as unknown as ChatCapabilityDiscoveryHost);

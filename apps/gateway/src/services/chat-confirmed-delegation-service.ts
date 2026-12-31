@@ -1,3 +1,4 @@
+import { turnAgentCeiling } from "./agent-access-runtime.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJsonString,
@@ -471,6 +472,7 @@ export async function resolveConfirmedDelegation(
       stableRunKey: proposal.promptId,
       expectedSpecialistHash: proposal.specialistHash,
       requireChildWatchers: true,
+      agentCeiling: turnAgentCeiling(input.policyContext, input) ?? null,
       preDispatchGuard: async () => {
         await host.assertDelegationExecutionAllowed?.(input);
         await assertChatTurnToolUseOpen(storage, input.sessionId, input.turnId);

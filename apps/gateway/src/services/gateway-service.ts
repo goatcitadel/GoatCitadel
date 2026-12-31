@@ -1,3 +1,6 @@
+import { narrowMemoryMode, withCeiling } from "./agent-access-runtime.js";
+import { currentChatAgentCeiling, previewAgentCeiling } from "./agent-runtime-resolver.js";
+import { readLearnedMemoryPolicy } from "./memory-turn-limits.js";
 import { applySettingsRuntimeCandidate } from "./gateway/settings-runtime-candidate.js";
 import { readDelegationProjectRepository } from "./chat-delegation-git-scope.js";
 import { resolveOperatorDelegationParent } from "./chat-delegation-parent.js";
@@ -11,6 +14,7 @@ import { resolveChatLearningMemoryManifest } from "./chat-learning-memory-manife
 import { assertMcpAdmissionToolAllowed } from "./mcp-admission-tool-policy-guard.js";
 import { resolveMcpToolPolicyOptions, type McpApprovalReliefPort } from "./mcp-approval-relief.js";
 import { buildChatRuntimeSkillReceipts, resolveChatRuntimeSkillSelection } from "./chat-skill-selection-runtime.js";
+import type { RuntimeSkillScope } from "./chat-skill-selection-runtime.js";
 import { resolveChatLearningSkillManifest } from "./chat-learning-skill-manifest.js";
 import { runFollowThroughEventSweep } from "./follow-through-event-runtime.js";
 import { executeApprovedIntegrationDryRunCommit } from "./approved-integration-dry-run-owner.js";
@@ -135,7 +139,7 @@ import { isOperatorPrivateSession, WorkspaceTurnSkills } from "./workspace-turn-
 import { createCapabilityKnowledge } from "./capability-knowledge-runtime.js";
 import {
   resolveChatFeatureAdmission,
-  renderAdmittedSkillInstructions,
+  renderTurnSkillInstructions,
   type ChatFeatureAdmissionHost,
 } from "./chat-feature-admission-service.js";
 import {
@@ -3350,20 +3354,8 @@ export class GatewayService {
       acquireLocalEmbeddingLease: (request) => this.acquireLocalEmbeddingLease(request),
       prepareEmbeddingUsageDispatch: (input) => this.llmService.prepareScopedModelUsageDispatch(input),
       resolveSessionWorkspaceId: async (sessionId) => (await this.storage.chatSessionMeta.get(sessionId))?.workspaceId,
-      resolveLearnedMemoryPolicy: async (sessionId) => {
-        if (await this.isReplayScratchSession(sessionId)) {
-          return {
-            allowWrite: false,
-            reason: "replay_scratch" as const,
-          };
-        }
-        const prefs = await this.storage.chatSessionPrefs.ensure(sessionId);
-        return {
-          allowWrite: prefs.memoryMode !== "off",
-          memoryMode: prefs.memoryMode,
-          reason: prefs.memoryMode === "off" ? ("memory_mode_off" as const) : ("allowed" as const),
-        };
-      },
+      resolveLearnedMemoryPolicy: async (sessionId, messageId) =>
+        readLearnedMemoryPolicy(this.storage, await this.isReplayScratchSession(sessionId), sessionId, messageId),
       readTranscriptOrEmpty: async (sessionId) => await this.readTranscriptOrEmpty(sessionId),
       registerBackgroundTask: (task) => this.registerBackgroundTask(task),
     });
@@ -7164,12 +7156,13 @@ export class GatewayService {
 
   public async runChatResearch(
     sessionId: string,
-    input: Omit<Parameters<ResearchService["run"]>[0], "sessionId" | "workspaceId">,
+    input: Omit<Parameters<ResearchService["run"]>[0], "sessionId" | "workspaceId" | "agentCeiling">,
   ): Promise<ResearchSummaryRecord> {
     await this.getSession(sessionId);
     await this.ensureChatSessionRuntimeGrants(sessionId);
     const workspaceId = (await this.storage.chatSessionMeta.get(sessionId))?.workspaceId ?? DEFAULT_WORKSPACE_ID;
-    return this.researchService.run({ ...input, sessionId, workspaceId });
+    const agentCeiling = await currentChatAgentCeiling(this.storage, sessionId);
+    return this.researchService.run({ ...input, sessionId, workspaceId, agentCeiling });
   }
 
   public async runChatDelegation(
@@ -7624,6 +7617,7 @@ export class GatewayService {
     const serverOwnedPolicyContext = (
       input.request as ChatSendMessageRequest & { policyContext?: ToolPolicyActorContext }
     ).policyContext;
+    const agentCeiling = await previewAgentCeiling(this.storage, serverOwnedPolicyContext, input.sessionId);
     const routeResolution = input.routeResolution;
     const executionProfile = resolveSustainedLocalCodingProfile({
       content: input.content,
@@ -7647,11 +7641,14 @@ export class GatewayService {
         // execution time; never recompute this binding from raw storage.
         resolveToolCallBeforeInterposition: (workspaceId) =>
           this.hooksService.getToolCallBeforeInterposition(workspaceId),
-        listCapabilityCatalog: this.workspaceTurnSkills.createProfileCatalogReader(input.workspaceId, input.sessionId),
+        listCapabilityCatalog: this.workspaceTurnSkills
+          .limitedTo(agentCeiling)
+          .createProfileCatalogReader(input.workspaceId, input.sessionId),
         resolveToolSchema: (runnerInput, nativeTools, meshTools) =>
           this.turnRuntime.resolveCapabilityToolSchema(runnerInput, nativeTools, meshTools),
         resolveMeshToolSchemas: (hookInput) => resolveMeshChatToolSchemas(this.meshChatBindingDeps(), hookInput),
-        resolveToolPolicyContext: async (policyInput) => await this.resolveToolPolicyContext(policyInput),
+        resolveToolPolicyContext: async (policyInput) =>
+          withCeiling(await this.resolveToolPolicyContext(policyInput), agentCeiling),
         discoverMcpRequesterCatalogs: (hookInput) =>
           this.mcpRequesterScopedRuntime.discoverMcpRequesterCatalogs(hookInput),
         discoverStaticMcpCatalogs: (hookInput) => this.mcpStaticChat.discover(hookInput),
@@ -7685,7 +7682,9 @@ export class GatewayService {
           buildChatRuntimeSkillReceipts(
             {
               resolveSkills: (text, workspaceId) =>
-                this.resolveSkillActivationForRuntime({ text }, false, workspaceId, input.sessionId),
+                this.resolveSkillActivationForRuntime({ text }, false, workspaceId, input.sessionId, {
+                  ceiling: agentCeiling,
+                }),
               listLifecycle: () => this.storage.skillLifecycle.list(),
               contextDocs: (workspaceId) => this.createWorkspaceSkillContextDocReader(workspaceId),
             },
@@ -7702,7 +7701,7 @@ export class GatewayService {
         content: input.content,
         mode: input.effectiveMode,
         webMode: input.normalized.webMode ?? input.prefs.webMode,
-        memoryMode: input.normalized.memoryMode ?? input.prefs.memoryMode,
+        memoryMode: narrowMemoryMode(input.normalized.memoryMode ?? input.prefs.memoryMode, agentCeiling),
         retrievalMode: input.autonomy.retrievalMode,
         thinkingLevel: input.normalized.thinkingLevel ?? input.prefs.thinkingLevel,
         speedMode: input.normalized.speedMode ?? input.prefs.speedMode,
@@ -7915,7 +7914,7 @@ export class GatewayService {
     references: import("@goatcitadel/contracts").ChatTurnFeatureReferences,
     workspaceId: string,
   ) {
-    return renderAdmittedSkillInstructions(this.chatFeatureAdmissionHost(), references, workspaceId);
+    return renderTurnSkillInstructions(this.chatFeatureAdmissionHost(), references, workspaceId);
   }
 
   private async readExplicitContextToolDefinitions(
@@ -10649,7 +10648,9 @@ export class GatewayService {
    */
   public async resolveBasePromptCapabilityCatalog(scope?: BasePromptCatalogScope): Promise<BaseAgentPromptToolset> {
     try {
-      const catalog = await this.workspaceTurnSkills.listCatalog("callable", scope?.workspaceId, scope?.sessionId);
+      const catalog = await this.workspaceTurnSkills
+        .limitedTo(scope?.agentCeiling)
+        .listCatalog("callable", scope?.workspaceId, scope?.sessionId);
       const toolNames: string[] = [];
       const skills: BaseAgentPromptSkill[] = [];
       for (const entry of catalog) {
@@ -10798,7 +10799,7 @@ export class GatewayService {
     return await this.resolveSkillActivationForRuntime(input, true);
   }
 
-  private resolveSkillActivationForRuntime(input: SkillResolveInput, record: boolean, ...scope: [string?, string?]) {
+  private resolveSkillActivationForRuntime(input: SkillResolveInput, record: boolean, ...scope: RuntimeSkillScope) {
     return resolveChatRuntimeSkillSelection(
       {
         getSkillActivationPolicy: () => this.getSkillActivationPolicy(),

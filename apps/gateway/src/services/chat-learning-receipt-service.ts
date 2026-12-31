@@ -1,4 +1,9 @@
-import { NotFoundError, type LearningUseLink, type TurnLearningReceipt } from "@goatcitadel/contracts";
+import {
+  NotFoundError,
+  type ChatTurnMemoryMode,
+  type LearningUseLink,
+  type TurnLearningReceipt,
+} from "@goatcitadel/contracts";
 import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { MemoryLifecycleService } from "./memory-lifecycle-service.js";
@@ -11,7 +16,7 @@ function readAdmittedChatTurnContext(storage: Pick<AsyncStorage, "contextManifes
 
 export async function hasOtherAdmittedRecallEvidence(
   storage: Pick<AsyncStorage, "contextManifests">,
-  input: { memoryMode: "auto" | "on" | "off"; turnId: string; userMessageId: string },
+  input: { memoryMode: ChatTurnMemoryMode; turnId: string; userMessageId: string },
 ): Promise<boolean> {
   if (input.memoryMode === "off") return false;
   try {

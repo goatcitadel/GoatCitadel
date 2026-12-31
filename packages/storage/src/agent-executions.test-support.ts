@@ -126,6 +126,8 @@ export function agentExecutionTests(open: () => DatabaseClient): void {
       },
     });
     assert.deepEqual(Object.keys(step.instructionSnapshot!), ["specialist"]);
+    assert.deepEqual(steps.findAgent(stepId), reference);
+    assert.equal(steps.findAgent("another-step"), undefined);
     assert.deepEqual(executions(db, sessionId), [
       { ...recorded, execution_id: `step:${stepId}`, origin: "delegated", turn_id: null, step_id: stepId },
     ]);

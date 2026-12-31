@@ -44,7 +44,6 @@ import type {
   ChatCompletionResponse,
   ChatSendMessageRequest,
   ChatSendMessageResponse,
-  ChatMemoryMode,
   ChatMode,
   ModelUsageAttributionContext,
   ChatThinkingLevel,
@@ -6207,7 +6206,7 @@ export class ImprovementService {
       model: (row.model as string) ?? undefined,
       mode: row.mode as ChatMode,
       webMode: row.web_mode as ChatWebMode,
-      memoryMode: row.memory_mode as ChatMemoryMode,
+      memoryMode: row.memory_mode as ChatTurnTraceRecord["memoryMode"],
       thinkingLevel: row.thinking_level as ChatThinkingLevel,
       routing: safeJsonParse<ChatTurnTraceRecord["routing"]>(row.routing_json as string, {}),
       retrieval: safeJsonParse<ChatTurnTraceRecord["retrieval"] | undefined>(

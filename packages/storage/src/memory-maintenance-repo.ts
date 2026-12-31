@@ -527,6 +527,16 @@ export class MemoryMaintenanceRepository {
       WHERE enabled = 1
       ORDER BY workspace_id ASC
     `);
+    // A chat with memory off is never read, and neither is a turn whose agent may not save memory.
+    const savesMemoryFilter = `
+      AND trace.memory_mode NOT IN ('off', 'read_only')
+      AND NOT EXISTS (
+        SELECT 1
+        FROM chat_session_prefs AS prefs
+        WHERE prefs.session_id = meta.session_id
+          AND prefs.memory_mode = 'off'
+      )
+    `;
     const pendingTranscriptFilter = `
       AND (@pendingOnly = 0 OR NOT EXISTS (
         SELECT 1
@@ -558,6 +568,7 @@ export class MemoryMaintenanceRepository {
           AND subagent.agent_session_id IS NULL
           AND trace.status = 'completed'
           AND trace.assistant_message_id IS NOT NULL
+        ${savesMemoryFilter}
           ${pendingTranscriptFilter}
         GROUP BY meta.session_id
       ) AS changed_sessions
@@ -581,6 +592,7 @@ export class MemoryMaintenanceRepository {
           AND subagent.agent_session_id IS NULL
           AND trace.status = 'completed'
           AND trace.assistant_message_id IS NOT NULL
+        ${savesMemoryFilter}
           AND trace.finished_at > @since
         GROUP BY meta.session_id
       ) AS changed_sessions
@@ -602,6 +614,7 @@ export class MemoryMaintenanceRepository {
         AND subagent.agent_session_id IS NULL
         AND trace.status = 'completed'
         AND trace.assistant_message_id IS NOT NULL
+        ${savesMemoryFilter}
         ${pendingTranscriptFilter}
       GROUP BY meta.session_id
       ORDER BY CASE WHEN @pendingOnly = 1 THEN MAX(trace.finished_at) END ASC, modified_at DESC, meta.session_id DESC
@@ -624,6 +637,7 @@ export class MemoryMaintenanceRepository {
         AND subagent.agent_session_id IS NULL
         AND trace.status = 'completed'
         AND trace.assistant_message_id IS NOT NULL
+        ${savesMemoryFilter}
         AND trace.finished_at > @since
       GROUP BY meta.session_id
       ORDER BY modified_at DESC, meta.session_id DESC
@@ -658,7 +672,10 @@ export class MemoryMaintenanceRepository {
       FROM chat_tool_artifacts AS artifact
       INNER JOIN chat_session_meta AS meta
         ON meta.session_id = artifact.session_id
+      INNER JOIN chat_turn_traces AS trace
+        ON trace.turn_id = artifact.turn_id
       WHERE meta.workspace_id = @workspaceId
+        ${savesMemoryFilter}
       ORDER BY artifact.created_at DESC
       LIMIT @limit
     `);
@@ -674,7 +691,10 @@ export class MemoryMaintenanceRepository {
       FROM chat_tool_artifacts AS artifact
       INNER JOIN chat_session_meta AS meta
         ON meta.session_id = artifact.session_id
+      INNER JOIN chat_turn_traces AS trace
+        ON trace.turn_id = artifact.turn_id
       WHERE meta.workspace_id = @workspaceId
+        ${savesMemoryFilter}
         AND artifact.created_at > @since
       ORDER BY artifact.created_at DESC
       LIMIT @limit

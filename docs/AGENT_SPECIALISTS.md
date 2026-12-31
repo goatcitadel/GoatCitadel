@@ -61,7 +61,7 @@ A captured request can show which instructions reached the model. Quality depend
 
 - The **When to use** field helps a person select a role. The existing Chat routing rules supply suggestions. Editing that field does not train a router. A named request such as “Ask QA to check the coder's patch” can prompt for confirmation when **Ask before delegating** is enabled. Chat proposes explicitly named roles in order. Its inferred suggestions for an active turn are limited to three. Use the picker for a custom role. Aliases and search tags do not dispatch work.
 - The picker sends a role ID, agent ID and revision. The Gateway loads the active profile and rejects a stale selection. The worker receives only its own instructions. A new plan sees subsequent edits. Admitted work resumes from its immutable step snapshot, even after a profile edit. Older steps without a specialty remain unchanged.
-- Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile does not enable skills, choose a different model, create private memory or turn a review request into a technical write lock.
+- Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile can [limit](#limit-what-an-agent-may-use) tools, skills and memory. It does not enable skills, choose a different model, create private memory or turn a review request into a technical write lock.
 - Unconfigured role labels, ordinary replies in a chat without an agent, read-only workspace exploration and automatic fan-out keep their respective execution paths. Composer presets and the workspace's imported catalog have separate controls.
 
 ## Use an agent in a chat
@@ -73,19 +73,58 @@ A chat can use one saved agent. The model then gets the agent's name, title, sum
 | `PATCH /api/v1/chat/sessions/:sessionId/prefs` with `agentId` and `expectedRevision` | The chat uses that agent from its next message. Send `null` to stop using one. |
 | `GET /api/v1/agents/:agentId/effective` | The exact text a chat would send now, the version it comes from, and which saved settings aren't used and why. |
 
-- An agent is guidance. It doesn't add or remove tools, choose a model or change an approval. Suggested tools and the composer preset are reported as unused.
+- An agent never adds tools, chooses a model or skips an approval. It can [limit what it may use](#limit-what-an-agent-may-use). Suggested tools and the composer preset are reported as unused.
 - A message keeps the version it started with. If it waits for an approval or the Gateway restarts, editing, replacing or deleting the agent doesn't change it.
 - If the chosen agent is archived, deleted or fails the text checks, the next message is refused: it is not saved and the model is not asked. A scheduled message in that chat is marked as failed. Restore the agent, choose another or clear it.
 - Each message stores a permanent copy of the agent's name, title, summary and instructions, so an interrupted message can finish as it started. Deleting the agent or the chat doesn't remove those copies. Keep private data out of agents.
 - **Retry** and **Edit** send a new message, so they use the agent the chat has now.
-- Delegated workers use their own role, never the agent of the chat that delegated. Heartbeats don't use it either.
+- Delegated workers use their own role, never the agent of the chat that delegated. Heartbeats don't use it either. Both keep that agent's limits.
 - An agent can't be used in a chat if the text it sends exceeds 8,000 characters. That text is what the `effective` request returns as `chatInstructions`, including the headings and quote marks the Gateway adds. The saved name, title and summary together have the same limit, counting any extra spaces.
 
 An older GoatCitadel release can't read a message that was admitted with an agent. Let running messages finish before you go back to one.
 
+## Limit what an agent may use
+
+An agent can carry limits in `access`. Send it when you create an agent or change one. `null` removes the limits, and leaving it out keeps them. There is no screen for this yet.
+
+```json
+{
+  "access": {
+    "tools": { "mode": "only", "groups": ["files"], "names": ["time.now"], "deny": ["fs.delete"], "alwaysAsk": ["fs.write"] },
+    "skills": { "mode": "only", "ids": ["bundled:qa"], "always": ["bundled:qa"] },
+    "memory": "read_only"
+  }
+}
+```
+
+| Setting | Effect |
+| --- | --- |
+| `tools.mode` | `inherit` keeps what the chat allows. `only` keeps the listed `groups` and `names`, plus the few tools each reply needs to find its tools, ask you and return a result. |
+| `tools.deny` | Blocks these tools. `*` matches any text. |
+| `tools.alwaysAsk` | Asks for approval each time, even where a grant or approval mode would skip it. The three project file tools can't ask, so deny them instead. |
+| `skills.mode` | `only` loads no skill outside `ids`. Use exact skill IDs. |
+| `skills.always` | Loads these skills for every message, when they fit and are switched on. |
+| `memory` | `read_only` saves nothing from the agent's messages. `off` doesn't read GoatCitadel's memory either. |
+
+- A limit only removes access or asks for approval. Your settings, tool rules and approvals still apply.
+- Workers that the chat starts keep these limits and add those of their own agent.
+- If a worker's agent may not save memory, nothing is learned from the joined answer of that delegation.
+- A message keeps the limits it started with. Commands and goals use those of the chat's current agent.
+- If you name a skill that the agent leaves out, the reply goes on without it and the model is told to say so. The `effective` request lists skills that can't load.
+- A chat with a limited agent isn't sent to a remote worker, and can't create a schedule.
+
+What the limits don't cover:
+
+- `memory` is about GoatCitadel's own memory. A file, shell or connected tool can still reach a memory file or another store, unless you block it too.
+- `off` also removes the tools that search earlier messages, including this chat's own.
+- The skill list controls loading. It doesn't stop a file tool from reading a skill's folder.
+- Allowing `browser.errand`, `desktop.errand` or `mcp.invoke` allows whatever that tool can do.
+- A side chat starts without an agent, so it starts without these limits.
+- A chat's reply that uses a worker's answer is the chat's own message, so the chat's memory setting applies to it.
+
 ## Saved versions
 
-The Gateway keeps every saved change to a profile as a numbered version: name, title, summary, specialties, suggested tools, aliases, composer preset and custom instructions. A version is never rewritten and does not expire. Permanently deleting a custom agent deletes its versions too.
+The Gateway keeps every saved change to a profile as a numbered version: name, title, summary, specialties, suggested tools, aliases, composer preset, limits and custom instructions. A version is never rewritten and does not expire. Permanently deleting a custom agent deletes its versions too.
 
 There is no screen for this yet. The Gateway offers:
 

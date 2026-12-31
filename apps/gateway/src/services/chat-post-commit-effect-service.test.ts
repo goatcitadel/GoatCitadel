@@ -1,6 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { FeatureDisabledError, PolicyViolationError, type CommitmentClassification } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, type Storage } from "@goatcitadel/storage";
+import {
+  FeatureDisabledError,
+  PolicyViolationError,
+  type ChatTurnMemoryMode,
+  type CommitmentClassification,
+} from "@goatcitadel/contracts";
+import { createSqliteAsyncStorage, type AsyncStorage, type Storage } from "@goatcitadel/storage";
 import type { BackgroundReviewService } from "./background-review-service.js";
 import {
   buildBackgroundReviewCounterSettingKey,
@@ -56,6 +61,21 @@ describe("ChatPostCommitEffectService D3 authority and safe disposition", () => 
     );
     expect(extractTurnMemoryFacts).not.toHaveBeenCalled();
     expect(suggestTurnSkill).not.toHaveBeenCalled();
+  });
+  it.each(["off", "read_only"] as const)("keeps nothing from a turn whose memory is %s", async (turnMemoryMode) => {
+    const storage = createStorage();
+    seedEffectRun(storage, "effect-no-memory", "background_review", "worker-current");
+    const enqueueLearningReview = vi.fn();
+    const service = createService(storage, {
+      turnMemoryMode,
+      authority: authorityHarness([], { readDurableRunVersion: (id) => storage.durableRuns.getRun(id).version }).port,
+      enqueueLearningReview,
+    });
+    expect(await service.execute(backgroundInput(), context("effect-no-memory", "worker-current"))).toMatchObject({
+      status: "skipped",
+      reason: "turn_memory_not_saved",
+    });
+    expect(enqueueLearningReview).not.toHaveBeenCalled();
   });
   it("keeps a turn for later when only today's paid allowance is used up", async () => {
     const storage = createStorage();
@@ -933,6 +953,7 @@ function seedEffectRun(
 function createService(
   storage: Storage,
   overrides: {
+    turnMemoryMode?: ChatTurnMemoryMode;
     authority?: ChatPostCommitEffectAuthorityPort;
     commitmentClassifier?: CommitmentClassifierService;
     backgroundReview?: BackgroundReviewService;
@@ -951,7 +972,9 @@ function createService(
   } = {},
 ): ChatPostCommitEffectService {
   const deps = {
-    storage: createSqliteAsyncStorage(storage),
+    storage: Object.assign(Object.create(createSqliteAsyncStorage(storage)) as AsyncStorage, {
+      chatTurnTraces: { get: async () => ({ memoryMode: overrides.turnMemoryMode ?? "auto" }) },
+    }),
     commitmentClassifier:
       overrides.commitmentClassifier ??
       ({

@@ -1,3 +1,4 @@
+import { chatMemorySetting, narrowMemoryMode, turnAgentCeiling } from "./agent-access-runtime.js";
 import { isPlainLocalQuestion } from "./local-chat-prompt.js";
 import { buildUserMessagePrompt } from "./chat-turn-user-message.js";
 import { CHAT_TURN_BINDING_INSTRUCTION_PREFIX, formatWorkPassportInstruction } from "./work-passport-service.js";
@@ -25,6 +26,8 @@ import { resolveChatAgent } from "./agent-runtime-resolver.js";
 import { isGoalStepMessageId, readGoalCheckContext } from "./chat-goal-run-messages.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  agentMemoryAccess,
+  turnMaySaveMemory,
   renderChatAgentInstructions,
   chatModeAllowsDynamicTeamGrowth,
   chatModeRequiresProjectBinding,
@@ -1037,7 +1040,7 @@ export async function prepareAgentChatTurn(
         providerId: boundCapabilityProfile.selection.effectiveProviderId,
         model: boundCapabilityProfile.selection.effectiveModel,
         webMode: boundCapabilityProfile.selection.webMode,
-        memoryMode: boundCapabilityProfile.selection.memory.mode,
+        memoryMode: chatMemorySetting(boundCapabilityProfile.selection.memory.mode),
         thinkingLevel: boundCapabilityProfile.selection.thinkingLevel,
         speedMode: boundCapabilityProfile.selection.speedMode,
         subagentPolicy: boundCapabilityProfile.selection.subagentPolicy,
@@ -1110,6 +1113,23 @@ export async function prepareAgentChatTurn(
     normalized = { ...normalized, subagentPolicy: "ask_when_useful" };
     prefs.subagentPolicy = "ask_when_useful";
   }
+  const agentCeiling = turnAgentCeiling(
+    (input as ChatSendMessageRequest & { policyContext?: ToolPolicyActorContext }).policyContext,
+    { featureAdmission },
+  );
+  // A message that says nothing about memory follows the chat's saved choice to keep it off.
+  if (
+    !boundCapabilityProfile &&
+    input.memoryMode === undefined &&
+    input.useMemory === undefined &&
+    persistedPrefs.memoryMode === "off"
+  ) {
+    normalized = { ...normalized, memoryMode: "off" };
+  }
+  // Only this turn's copy. The chat keeps its own setting for when it uses another agent.
+  normalized = { ...normalized, memoryMode: narrowMemoryMode(normalized.memoryMode, agentCeiling) };
+  const memoryReadable = agentMemoryAccess(agentCeiling).read;
+  if (!memoryReadable) prefs.memoryMode = "off";
   const effectiveProviderId =
     featureAdmission?.references.providerRoute?.primary.providerId ??
     boundCapabilityProfile?.selection.effectiveProviderId ??
@@ -1246,7 +1266,7 @@ export async function prepareAgentChatTurn(
     !userMessage.parentDelegationStepId &&
     !input.parentDelegationStepId &&
     !isGoalStepMessageId(userMessage.messageId) &&
-    (normalized.memoryMode ?? prefs.memoryMode) !== "off" &&
+    turnMaySaveMemory(normalized) &&
     options?.naturalMemoryReviewConfigured === true &&
     (await isFeatureEnabled("memoryLifecycleAdminV1Enabled"));
   const naturalMemoryReviewInstruction =
@@ -1274,7 +1294,7 @@ export async function prepareAgentChatTurn(
     // (workspace+revision), so it stays byte-stable within a session and lands in
     // the base prompt's volatile tail without busting the P0-A cache prefix.
     // Best-effort: never let a profile read break turn preparation.
-    if (!quickWebTurn && session.kind === "dm") {
+    if (!quickWebTurn && session.kind === "dm" && memoryReadable) {
       try {
         operatorProfile =
           (normalized.memoryMode ?? prefs.memoryMode) === "off"
@@ -1292,7 +1312,13 @@ export async function prepareAgentChatTurn(
       try {
         promptCapabilityCatalog = withoutUnofferedCodeModeTools(
           withoutUnadmittedFanout(
-            await host.resolveBasePromptCapabilityCatalog({ sessionId, workspaceId, mode: effectiveMode, turnId }),
+            await host.resolveBasePromptCapabilityCatalog({
+              sessionId,
+              workspaceId,
+              mode: effectiveMode,
+              turnId,
+              agentCeiling,
+            }),
             prefs.subagentPolicy,
           ),
           codeModeRequestEligible,
@@ -1510,12 +1536,12 @@ export async function prepareAgentChatTurn(
     });
     activatedSkillInstructions = await host.resolveActivatedSkillInstructions?.(capabilityProfile);
   }
-  if (featureAdmission?.references.selectedSkills) {
+  if (featureAdmission?.references.selectedSkills || featureAdmission?.references.skippedSkills) {
     activatedSkillInstructions = await host.resolveAdmittedSkillInstructions?.(
       featureAdmission.references,
       workspaceId,
     );
-    if (!activatedSkillInstructions && featureAdmission.references.selectedSkills.activatedSkills.length > 0) {
+    if (!activatedSkillInstructions && (featureAdmission.references.selectedSkills?.activatedSkills.length ?? 0) > 0) {
       throw new ConflictError({
         message: "Admitted skill instructions are unavailable. Review skill state and retry.",
       });

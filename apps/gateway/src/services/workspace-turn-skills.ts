@@ -1,3 +1,4 @@
+import { agentSkillAllowed } from "@goatcitadel/contracts";
 import { DEFAULT_CITADEL_ID } from "@goatcitadel/contracts";
 import type { CapabilityCatalogEntry, CapabilityCatalogScope, SkillListItem } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
@@ -65,6 +66,23 @@ export class WorkspaceTurnSkills {
     private readonly catalog: TurnSkillCatalogSource,
     private readonly choices: WorkspaceSkillChoiceSources,
   ) {}
+
+  /** The same reads without the skills an agent's limits leave out. */
+  public limitedTo(agentCeiling: unknown): WorkspaceTurnSkills {
+    if (agentCeiling === undefined) return this;
+    const { catalog } = this;
+    return new WorkspaceTurnSkills(
+      {
+        listSkills: async (...args) =>
+          (await catalog.listSkills(...args)).filter((skill) => agentSkillAllowed(agentCeiling, skill.skillId)),
+        listCatalog: async (...args) =>
+          (await catalog.listCatalog(...args)).filter(
+            (entry) => entry.kind !== "skill" || (entry.skillId && agentSkillAllowed(agentCeiling, entry.skillId)),
+          ),
+      },
+      this.choices,
+    );
+  }
 
   public async listSkills(workspaceId?: string, sessionId?: string): Promise<SkillListItem[]> {
     if (workspaceId === undefined) return await this.catalog.listSkills();

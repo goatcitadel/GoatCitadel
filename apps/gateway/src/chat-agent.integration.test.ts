@@ -4,6 +4,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   BUILTIN_AGENT_PROFILES,
+  type AgentAccessInput,
   type AgentProfileRecord,
   type AgentRevisionPage,
   type AgentRuntimePreview,
@@ -24,6 +25,8 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
   let gateway: Awaited<ReturnType<typeof buildApp>>;
   let provider: FakeOpenAiServer;
   let useTool = false;
+  /** Calls the tool even when it was not offered. */
+  let forceTool = false;
   let sequence = 0;
 
   beforeAll(async () => {
@@ -32,8 +35,8 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
       if (request.path === "/v1/models") return { body: { data: [{ id: model, object: "model" }] } };
       if (request.path !== "/v1/chat/completions") return { status: 404 };
       const body = request.body as { stream?: boolean; tools?: Array<{ function: { name: string } }> };
-      const tool = useTool && body.tools?.find((entry) => entry.function.name === "memory_search");
-      if (tool) useTool = false;
+      const tool = forceTool || (useTool && body.tools?.find((entry) => entry.function.name === "memory_search"));
+      if (tool) useTool = forceTool = false;
       const message = tool
         ? {
             role: "assistant",
@@ -111,6 +114,42 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
       ["Summarise the release plan.", "off"],
     ] as const)
       expect(toolsIn(await sent(chat, text, { webMode }))).toEqual(toolsIn(await sent(plain, text, { webMode })));
+  });
+
+  it("offers a limited agent only the tools its settings allow, and never a write to memory", async () => {
+    const chat = await createChat();
+    const names = async (access: AgentAccessInput) => {
+      const agent = await createAgent(`limited-${++sequence}`, "Look first.", access);
+      await choose(chat, agent.agentId);
+      const body = JSON.parse(await sent(chat, "Use memory.search and memory.write for the release note.")) as {
+        tools?: Array<{ function: { name: string } }>;
+      };
+      return (body.tools ?? []).map((tool) => tool.function.name);
+    };
+    expect(await names({ tools: { mode: "inherit" } })).toEqual(expect.arrayContaining(["memory_search"]));
+    expect(await names({ tools: { mode: "only", names: ["time.now"] } })).not.toContain("memory_search");
+    expect(await names({ tools: { mode: "inherit", deny: ["memory.*"] } })).not.toContain("memory_search");
+    const readOnly = await names({ memory: "read_only" });
+    expect(readOnly).toContain("memory_search");
+    expect(readOnly).not.toContain("memory_write");
+    expect(await names({ memory: "off" })).not.toContain("memory_search");
+
+    const { turns } = await request<ChatThreadResponse>("GET", `${chat}/thread`, 200);
+    expect(turns.map((turn) => turn.trace.memoryMode)).toEqual(["on", "on", "on", "read_only", "off"]);
+    // The agent's limit is not the chat's own setting.
+    expect(await request("GET", `${chat}/prefs`, 200)).toMatchObject({ memoryMode: "on" });
+  });
+
+  it("refuses a blocked tool the model calls anyway", async () => {
+    const agent = await createAgent("blocked", "Look first.", { tools: { mode: "inherit", deny: [TOOL] } });
+    const chat = await createChat();
+    await choose(chat, agent.agentId);
+    forceTool = true;
+    const response = await send(chat, "Use memory.search for the release note.");
+    expect(response.statusCode, response.body).toBe(200);
+    const { turns } = await request<ChatThreadResponse>("GET", `${chat}/thread`, 200);
+    const runs = turns.at(-1)!.toolRuns.filter((run) => run.toolName === TOOL || run.toolName === "memory_search");
+    expect(runs.every((run) => run.status !== "executed" && !run.approvalId)).toBe(true);
   });
 
   it("refuses an agent it can't use, and sends the model nothing", async () => {
@@ -201,8 +240,9 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
     });
   }
 
-  async function createAgent(roleId: string, approach: string): Promise<AgentProfileRecord> {
+  async function createAgent(roleId: string, approach: string, access?: AgentAccessInput): Promise<AgentProfileRecord> {
     return await request("POST", "/api/v1/agents", 201, {
+      access,
       roleId: `${roleId}-reader`,
       name: `Agent ${roleId}`,
       title: "Reader",

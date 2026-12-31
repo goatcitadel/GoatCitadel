@@ -427,6 +427,7 @@ function createDelegationHarness() {
     },
     chatDelegationSteps: {
       readDatabaseNow: vi.fn(() => databaseNow),
+      findAgent: vi.fn(() => undefined),
       get: vi.fn((stepId: string) => steps.get(stepId)!),
       getDispatchClaim: vi.fn((stepId: string) => dispatchClaims.get(stepId)),
       create: vi.fn(
