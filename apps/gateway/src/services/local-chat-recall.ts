@@ -5,6 +5,14 @@ import { readMessageText } from "./llm-completion-helpers.js";
 
 // The public QMD mode represents both On and Auto. Carry the distinction only
 // inside the Gateway, never accepting a client flag or adding provider fields.
+// Independent of the first-question fast path. This hint only changes how
+// already-ranked sources are rendered, never source eligibility or scope.
+const sharedSlot = Symbol("localChatSharedSlot");
+export const sharedSlotRecall = { [sharedSlot]: true } as const;
+export function hasSharedSlotRecall(input: object | undefined): boolean {
+  return Boolean(input && sharedSlot in input && input[sharedSlot] === true);
+}
+
 const automatic = Symbol("localAutomaticRecall");
 export const automaticLocalRecall = { [automatic]: true } as const;
 

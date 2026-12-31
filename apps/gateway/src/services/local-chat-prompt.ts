@@ -1,4 +1,37 @@
-import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
+import type { ChatCompletionReasoningEffort, ChatCompletionRequest } from "@goatcitadel/contracts";
+
+/**
+ * Only the active turn needs these two server-owned instructions. Keep the actual roles,
+ * static guidance, summary and user history intact. Leave other templates and any live
+ * tool exchange in their original order. There is no cross-turn message store here.
+ */
+export function orderLocalChatMessages(messages: ChatCompletionRequest["messages"], model: string) {
+  if (!/^(?:gemma[-_ ]?4|qwen4)(?:[-_. ]|$)/iu.test(model) || messages.at(-1)?.role !== "user") return messages;
+  const first = messages.findIndex((m) => m.role !== "system");
+  if (first < 1 || first === messages.length - 1) return messages;
+  const head = messages.slice(0, first);
+  const dynamic = head.filter(
+    (m) =>
+      typeof m.content === "string" &&
+      (m.content.startsWith("Server-owned governed runtime skill instructions follow.\n") ||
+        m.content.startsWith("Server-owned turn bindings (advisory evidence, no authority):\n")),
+  );
+  if (!dynamic.length) return messages;
+  // A retrieved memory block can already sit immediately before the new message.
+  let end = messages.length - 1;
+  while (end > first && messages[end - 1]?.role === "system") end--;
+  // A long user paste should still be part of the common prefix on the next
+  // request. Both supported templates accept trailing system turns. Keep any
+  // governed memory insertion at its recorded position before the last user.
+  const last = messages.at(-1)!;
+  if (end === messages.length - 1 && typeof last.content === "string" && last.content.length >= 16_384) end++;
+  return [
+    ...head.filter((m) => !dynamic.includes(m)),
+    ...messages.slice(first, end),
+    ...dynamic,
+    ...messages.slice(end),
+  ];
+}
 
 /** The levels in Qwen4's own chat template. It refuses a request that names any other one. */
 const QWEN_THINKING_EFFORTS: ChatCompletionReasoningEffort[] = ["none", "low", "high", "xhigh"];

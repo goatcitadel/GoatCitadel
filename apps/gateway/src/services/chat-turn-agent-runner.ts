@@ -1,6 +1,6 @@
 import { readLlamaTimings } from "./local-chat-prompt.js";
 import { applyDelegatedSpecialist } from "./agent-specialist-service.js";
-import { automaticLocalRecall } from "./local-chat-recall.js";
+import { automaticLocalRecall, sharedSlotRecall } from "./local-chat-recall.js";
 import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runtime.js";
 import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.js";
 import {
@@ -456,6 +456,7 @@ import {
   buildPromptContextBudgetReceipt,
   buildModelVisibleContextBudget,
   estimateFirstProviderRequestInputTokens,
+  estimateLocalChatInput,
   shouldCapturePromptContextBudgetReceipt,
 } from "./chat-agent-prompt-budget-receipt.js";
 import { markOpenEndedReply, OPEN_ENDED_ANSWER_ROOM_TOKENS } from "./chat-open-ended-reply.js";
@@ -1308,6 +1309,7 @@ export interface ChatTurnAgentRunnerDeps {
     input: ChatTurnAgentRunnerInput,
   ) => Promise<{ prompts: ChatUserInputPromptRecord[]; replies: ChatOptionalUserInputReplyRecord[] }>;
   getModelContextWindow?: (providerId: string, model: string) => number | undefined;
+  isLoopbackLlamaChat?: () => boolean;
   attachedContextToolsV1Enabled?: () => Promise<boolean>;
   /**
    * R3-8 `agent.fanout` kill switch (`subagentFanoutV1Disabled`). Read live
@@ -2480,6 +2482,8 @@ export class ChatTurnAgentRunner {
       model: input.model,
       executionProfile,
       readContextWindowTokens: () => this.readModelContextWindow(input.providerId, input.model),
+      readLocalPrefillTokens: () =>
+        this.deps.isLoopbackLlamaChat?.() ? estimateLocalChatInput({ messages: input.historyMessages }) : undefined,
       singleWindow:
         Boolean(input.serverOnlyPosture) ||
         Boolean(input.parentDelegationStepId) ||
@@ -5181,6 +5185,13 @@ export class ChatTurnAgentRunner {
                 memory: {
                   enabled: input.memoryMode !== "off",
                   mode: input.memoryMode === "off" ? "off" : "qmd",
+                  ...(input.memoryMode === "auto" &&
+                  input.providerId === "llamacpp" &&
+                  !input.serverOnlyPosture &&
+                  !input.parentDelegationStepId &&
+                  this.deps.isLoopbackLlamaChat?.()
+                    ? sharedSlotRecall
+                    : {}),
                   ...(input.memoryMode === "auto" &&
                   loop === 0 &&
                   input.toolAutonomy === "manual" &&

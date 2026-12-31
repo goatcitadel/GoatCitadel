@@ -19,7 +19,7 @@ import {
 import { startFakeAnthropicApi } from "../test/fake-anthropic-api.js";
 import { createAssistantReadinessForGateway } from "./assistant-readiness-composition.js";
 import { MemoryContextService } from "./memory-context-service.js";
-import { automaticLocalRecall } from "./local-chat-recall.js";
+import { automaticLocalRecall, sharedSlotRecall } from "./local-chat-recall.js";
 import { applyMemoryEmbeddingsRuntime, setMemoryEmbeddingsReindexSource } from "./memory-embeddings-runtime.js";
 import { BISCUIT_RECALL_PAIR, createRecallQualityFixtureEmbedder } from "./memory-recall-quality.fixture.js";
 import {
@@ -946,6 +946,39 @@ describe("MemoryContextService", () => {
     expect(llmService.chatCompletions).not.toHaveBeenCalled();
     expect(pack.quality).toMatchObject({ status: "fallback", reason: MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON });
     expect(pack.contextText).toContain("Alpha diagnostics");
+  });
+
+  it("retrieves cited local memory without disturbing the interactive slot and honors explicit distillation", async () => {
+    const rootDir = await createWorkspaceRoot();
+    await fs.mkdir(path.join(rootDir, "workspace", "memory"), { recursive: true });
+    await fs.writeFile(
+      path.join(rootDir, "workspace", "memory", "alpha.md"),
+      "Alpha diagnostics cover releases and operator policy. ".repeat(20),
+    );
+    const llm = createLlmService({ activeProviderId: "llamacpp", activeModel: "local" });
+    const storage = createStorage();
+    const service = new MemoryContextService(storage as never, llm as never, createConfig(rootDir) as never, vi.fn());
+    const req = {
+      scope: "chat" as const,
+      prompt: "Explain Alpha release diagnostics.",
+      sessionId: "local",
+      workspace: "memory",
+      maxContextTokens: 95,
+      ...sharedSlotRecall,
+    };
+    const pack = await service.compose(req);
+    expect(pack.contextText).toContain("Alpha diagnostics");
+    expect(pack.citations.length).toBeGreaterThan(0);
+    expect(pack.quality.reason).toContain("ranked sources");
+    expect(llm.chatCompletions).not.toHaveBeenCalled();
+    const explicit = new MemoryContextService(
+      storage as never,
+      llm as never,
+      createConfig(rootDir, { distillerProviderId: "llamacpp" }) as never,
+      vi.fn(),
+    );
+    await explicit.compose(req);
+    expect(llm.chatCompletions).toHaveBeenCalledTimes(1);
   });
 
   it("gives the model saved memory as written when it already fits, without another model call first", async () => {

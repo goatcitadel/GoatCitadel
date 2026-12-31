@@ -15,6 +15,9 @@ export const MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON =
 export const MEMORY_DISTILLER_NOT_NEEDED_REASON =
   "distiller_skipped: the selected memory already fits the context budget and is used as written";
 
+export const MEMORY_DISTILLER_SHARED_SLOT_REASON =
+  "distiller_skipped: using ranked sources to keep the local Chat model available";
+
 /** Routes the skip through the distiller's existing deterministic fallback. */
 export class MemoryDistillerSkippedError extends Error {
   public constructor(reason: string = MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON) {

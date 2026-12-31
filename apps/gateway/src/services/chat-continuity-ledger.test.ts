@@ -132,6 +132,38 @@ it("does not turn external or copied messages into operator constraints and chan
   ).not.toBe(ledger.sourceHash);
 });
 
+it("anchors repeated record ranges without dropping later instructions, anomalies or approval boundaries", () => {
+  const row = (i: number) => `Log ${i} | device ${i % 4} | status normal | routine refresh | no alerts`;
+  const data = Array.from({ length: 1800 }, (_, i) =>
+    i === 1300
+      ? "Log 1300 | preserve the sign | incident | never ignore this"
+      : i === 1301
+        ? "Log 1301 | device 2 | new status | routine refresh | no alerts"
+        : row(i),
+  );
+  const content = ["Review these rows", ...data, "The final grouping must use the source account."].join("\r\n");
+  const input = { messages: [message("pasted", content)], turnIds: ["t1"], canonicalLinks: [] };
+  const ledger = buildChatContinuityLedger({ ...input, summarizeRecords: true });
+  const result = renderChatContinuityLedger(ledger, { maxTokens: 2000 });
+  expect(result.requiresSourceExpansion).toBe(false);
+  expect(result.text).toContain("preserve the sign");
+  expect(result.text).toContain("new status");
+  expect(result.text).toContain("source account");
+  const run = ledger.entries.find((e) => e.text.includes("1300 repetitive"))!;
+  expect(run.authority).toBe("external_data");
+  expect(content.slice(run.source!.start, run.source!.end)).toBe(data.slice(0, 1300).join("\r\n"));
+  expect(
+    renderChatContinuityLedger(buildChatContinuityLedger(input), { maxTokens: 2000 }).requiresSourceExpansion,
+  ).toBe(true);
+  const fenced = buildChatContinuityLedger({
+    ...input,
+    summarizeRecords: true,
+    messages: [message("code", "~~~\n" + content + "\n~~~")],
+  });
+  expect(fenced.omittedSourceRefs.length).toBeGreaterThan(0);
+  expect(fenced.entries.some((e) => e.text.includes("repetitive records"))).toBe(false);
+});
+
 it("honors the remaining token cap and retains exact references for material that needs reopening", () => {
   const ledger = buildChatContinuityLedger({
     messages: [

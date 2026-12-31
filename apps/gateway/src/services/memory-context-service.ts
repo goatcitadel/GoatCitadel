@@ -1,6 +1,11 @@
 import { MemoryContextQueryEmbedding } from "./memory-context-query-embedding.js";
 import { isExplicitMemoryRecallPrompt } from "./memory-context-utils.js";
-import { hasAutomaticLocalRecall, incidentalLearning, isSelfContainedFact } from "./local-chat-recall.js";
+import {
+  hasAutomaticLocalRecall,
+  hasSharedSlotRecall,
+  incidentalLearning,
+  isSelfContainedFact,
+} from "./local-chat-recall.js";
 import { readMemoryEmbeddingsStatus } from "./memory-embeddings-runtime.js";
 import { createHash } from "node:crypto";
 import {
@@ -38,6 +43,7 @@ import { preferredTemperature } from "./llm-preferred-temperature.js";
 import {
   isImplicitPerCallCliDistiller,
   MEMORY_DISTILLER_NOT_NEEDED_REASON,
+  MEMORY_DISTILLER_SHARED_SLOT_REASON,
   MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON,
   MemoryDistillerSkippedError,
 } from "./memory-distiller-route.js";
@@ -337,6 +343,13 @@ export class MemoryContextService {
     );
 
     const distillerConfigured = Boolean(qmd.distiller.providerId || qmd.distiller.model);
+    const useRankedLocalSources =
+      providerId === "llamacpp" &&
+      !distillerConfigured &&
+      input.scope === "chat" &&
+      !input.forceRefresh &&
+      !explicitRecall &&
+      hasSharedSlotRecall(input);
     if (!input.forceRefresh) {
       const cacheStarted = performance.now();
       const found = await this.storage.memoryContexts.findFreshByCacheKey({
@@ -350,6 +363,7 @@ export class MemoryContextService {
       diagnostics.timings.contextCacheMs = elapsedMs(cacheStarted);
       // A context cached because the distiller was skipped must not outlive the route or setting that skipped it.
       const staleSkippedDistill =
+        (found?.quality.reason === MEMORY_DISTILLER_SHARED_SLOT_REASON && !useRankedLocalSources) ||
         (found?.quality.reason === MEMORY_DISTILLER_SKIPPED_PER_CALL_CLI_REASON && !skipPerCallCliDistiller) ||
         (found?.quality.reason === MEMORY_DISTILLER_NOT_NEEDED_REASON && distillerConfigured);
       const cached = staleSkippedDistill ? undefined : found;
@@ -437,6 +451,7 @@ export class MemoryContextService {
       throwIfMemoryContextAborted(input.signal);
       if (skipPerCallCliDistiller) throw new MemoryDistillerSkippedError();
       if (verbatim && !distillerConfigured) throw new MemoryDistillerSkippedError(MEMORY_DISTILLER_NOT_NEEDED_REASON);
+      if (useRankedLocalSources) throw new MemoryDistillerSkippedError(MEMORY_DISTILLER_SHARED_SLOT_REASON);
       const attribution = createUtilityModelUsageAttribution({
         operationId: `memory-context:${encodeURIComponent(cacheKey)}:distill`,
         utilityKind: "memory_context_distillation",
