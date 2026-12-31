@@ -70,13 +70,10 @@ export function readChatModelDefaults(llm: ModelReader): ChatModelDefaults {
 export function fitThinkingLevel(llm: ModelReader, choice: ModelChoice, level: ChatThinkingLevel): ChatThinkingLevel {
   const supported =
     choice.providerId && choice.model && llm.getDispatchReasoningEfforts?.(choice.providerId, choice.model);
-  if (!supported || level === "off") return level;
+  if (!supported) return level;
   const has = (candidate: ChatThinkingLevel) => supported.includes(resolveChatReasoningEffort(candidate));
-  const lower = LEVELS.slice(1, LEVELS.indexOf(level) + 1)
-    .reverse()
-    .find(has);
-  if (lower) return lower;
-  return has("off") ? "off" : (LEVELS.find(has) ?? "off");
+  const atMost = LEVELS.slice(0, LEVELS.indexOf(level) + 1).reverse();
+  return atMost.find(has) ?? LEVELS.find(has) ?? "off";
 }
 
 /**

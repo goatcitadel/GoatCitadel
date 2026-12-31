@@ -28,9 +28,9 @@ const llm = {
       provider("local", "http://127.0.0.1:11434/v1", false),
     ],
   }),
-  // "small" can think at one level only, "plain" not at all, and nothing is known about the others.
+  // "small" can think at one level only, "plain" not at all, "always" can't stop, and nothing is known about the others.
   getDispatchReasoningEfforts: (_provider: string, model: string) =>
-    model === "small" ? ["none", "low"] : model === "plain" ? ["none"] : undefined,
+    ({ small: ["none", "low"], plain: ["none"], always: ["low", "medium"] })[model],
   getCachedModelAvailability: (_provider: string, model: string) => (model === "gone" ? "unavailable" : "available"),
 } as unknown as Llm;
 
@@ -94,6 +94,15 @@ describe("choosing an agent in a chat", () => {
     expect(pick({ ...agent, model: "small" }).thinkingLevel).toBe("minimal");
     expect(pick({ providerId: "other", model: "plain" }).thinkingLevel).toBe("off");
     expect(fitThinkingLevel(llm, { providerId: "other", model: "careful" }, "ultra")).toBe("ultra");
+  });
+
+  it("thinks as little as the model can when thinking is off", () => {
+    const always = { providerId: "other", model: "always" };
+    expect(pick({ ...always, thinkingLevel: "off" }).thinkingLevel).toBe("minimal");
+    const off = { ...chat, thinkingLevel: "off" } as ChatSessionPrefsRecord;
+    expect(withAgentModel({ patch: { agentId: "a" }, chat: off, next: always, llm }).thinkingLevel).toBe("minimal");
+    expect(fitThinkingLevel(llm, { providerId: "other", model: "small" }, "off")).toBe("off");
+    expect(fitThinkingLevel(llm, { providerId: "other", model: "careful" }, "off")).toBe("off");
   });
 
   it("refuses a model that can't run, but not a local one without a key", () => {
