@@ -1072,8 +1072,8 @@ export class ChatDelegationService {
         roles: persisted.roles,
         mode: persisted.mode,
         // The resumed step keeps its own request. These are for the others, which may use another model.
-        providerId: persisted.providerId ?? asOptionalTrimmedString(request.providerId),
-        model: persisted.model ?? asOptionalTrimmedString(request.model),
+        providerId: persisted.providerId,
+        model: persisted.model,
         steps: persistedSteps.map((step) => ({
           stepId: step.stepId,
           index: step.index,
@@ -1310,8 +1310,10 @@ export class ChatDelegationService {
         ? buildReadOnlyExplorerSessionPrefs(basePrefs)
         : inheritedPrefs;
     const executionMode: ChatMode = "chat";
-    const providerId = input.providerId ?? prefs.providerId;
-    const model = input.model ?? prefs.model;
+    // On a resume these preferences are the resumed step's, which may have a model of its own.
+    const usual = options.persistedResume ? undefined : prefs;
+    const providerId = input.providerId ?? usual?.providerId;
+    const model = input.model ?? usual?.model;
     const sessionWorkspaceId =
       validatedExplorerWorkspaceId ??
       deps.normalizeWorkspaceId((await deps.storage.chatSessionMeta.ensure(sessionId)).workspaceId);
@@ -1497,11 +1499,7 @@ export class ChatDelegationService {
       : options.agentCeiling === undefined
         ? await chatAgentCeiling(agentProfiles, basePrefs.agentId)
         : (options.agentCeiling ?? undefined);
-    // A resumed request holds its own step's level. The other steps start from the chat's when that one had its own.
-    const resumedModel =
-      options.persistedResume &&
-      (await readWorkerAccess(agentProfiles, await stepRepository.findAgent(options.persistedResume.stepId))).model;
-    const runThinkingLevel = resumedModel ? basePrefs.thinkingLevel : prefs.thinkingLevel;
+    const plansOwnModels = [...(agents?.values() ?? [])].some((agent) => agent.model);
     let stages = buildDelegationStages(delegationSteps);
     const maxSpawn = mode === "parallel" ? Math.max(1, Math.min(4, Math.floor(options.maxConcurrentChildren ?? 4))) : 1;
     const childRunIds = delegationSteps.map((step) => `${runId}:${step.stepId}`);
@@ -1594,6 +1592,8 @@ export class ChatDelegationService {
           instructionSnapshot: {
             ...delegationStepInstructions(step),
             ...(agent?.specialist ? { specialist: agent.specialist } : {}),
+            // A resume starts from one step's request, which would give the others that step's own level.
+            ...(plansOwnModels ? { thinkingLevel: prefs.thinkingLevel } : {}),
           },
           agent: agent?.reference,
           ...(route?.own ? { providerId: route.providerId, model: route.model } : {}),
@@ -1906,7 +1906,8 @@ export class ChatDelegationService {
         const route = runningStep.model
           ? { providerId: runningStep.providerId, model: runningStep.model }
           : { providerId, model };
-        const wantedLevel = worker.model?.thinkingLevel ?? runThinkingLevel;
+        const wantedLevel =
+          worker.model?.thinkingLevel ?? runningStep.instructionSnapshot?.thinkingLevel ?? prefs.thinkingLevel;
         const thinkingLevel = worker.model ? fitThinkingLevel(llmService, route, wantedLevel) : wantedLevel;
         const explorerPolicyContext = explorerProfile
           ? buildReadOnlyExplorerPolicyContext(withCeiling(inheritedPolicyContext, agentCeiling), {

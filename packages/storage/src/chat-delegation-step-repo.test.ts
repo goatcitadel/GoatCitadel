@@ -64,9 +64,9 @@ describe("ChatDelegationStepRepository", () => {
       runId: "run-qa",
       role: seed.roleId,
       index: 0,
-      instructionSnapshot: { specialist },
+      instructionSnapshot: { specialist, thinkingLevel: "deep" },
     });
-    assert.deepEqual(repo.get(step.stepId).instructionSnapshot?.specialist, specialist);
+    assert.deepEqual(repo.get(step.stepId).instructionSnapshot, { specialist, thinkingLevel: "deep" });
     assert.throws(() => setStepField(db, step.stepId, "instruction_snapshot_json", "{}"), /snapshot cannot change/);
     for (const change of [{ roleId: "ops" }, { instructions: {} }, { grants: ["shell.exec"] }]) {
       const malformed = { ...specialist, ...change } as typeof specialist;

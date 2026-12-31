@@ -3353,6 +3353,14 @@ export class ChatTurnAgentRunner {
       if (agentCeiling) return `agent_${agentCeiling}`;
       return progressClock && readTurnCeiling({ clock: progressClock, ...used });
     };
+    // The user's own limits let a first call run, so that a reply gets somewhere. An agent's time and cost do not.
+    const reachedCeilingBeforeTool = (
+      toolRunCost: number | undefined,
+      agentSpend: TurnCeiling | undefined,
+    ): TurnCeiling | undefined => {
+      const ceiling = reachedTurnCeiling(toolRuns.length > 0 ? toolRunCost : 0);
+      return (toolRuns.length > 0 || (ceiling && isAgentCeiling(ceiling)) ? ceiling : undefined) ?? agentSpend;
+    };
     const agentToolRunsLeft = (): number =>
       agentClock ? Math.max(0, agentClock.maxToolCalls - toolRunsUsed()) : Number.POSITIVE_INFINITY;
     const remainingToolRuns = (): number =>
@@ -5104,7 +5112,9 @@ export class ChatTurnAgentRunner {
                 reachedContextCeiling() ??
                 (await reachedGoalLimit()) ??
                 (await reachedAgentCost()))
-              : undefined;
+              : input.reflectsOnTurnId
+                ? await reachedAgentCost()
+                : undefined;
           // With every check recorded, only the answer may be left. If the model wants another call, that stops it.
           const mayAnswerAtToolLimit =
             codingState &&
@@ -6148,6 +6158,7 @@ export class ChatTurnAgentRunner {
           }
 
           let shortCircuitedOnBudget = false;
+          const agentSpend = await reachedAgentCost();
           let retryPromptLabSynthesisOnly = false;
           let coworkToolRunBudgetCheckpoint = false;
           const parallelToolExecutionDisabled = (await this.deps.parallelToolExecutionV1Disabled?.()) === true;
@@ -6237,9 +6248,10 @@ export class ChatTurnAgentRunner {
             // other's results (pinned by the serial-parity tests).
             const priorToolRunsSnapshot = [...toolRuns];
             // Checked after the waits above, which take time too. Past a limit nothing starts here, and the serial loop
-            // below stops the turn. A first batch may still run, as a first call may.
-            const callsToStart =
-              toolRuns.length > 0 && reachedTurnCeiling() ? [] : toolCalls.slice(0, agentToolRunsLeft());
+            // below stops the turn. A first batch may still run where a first call may.
+            const callsToStart = reachedCeilingBeforeTool(undefined, agentSpend)
+              ? []
+              : toolCalls.slice(0, agentToolRunsLeft());
             await Promise.all(
               callsToStart.map(async (parallelToolCall) => {
                 try {
@@ -6453,7 +6465,7 @@ export class ChatTurnAgentRunner {
             }
             const toolRunBudgetCost = toolRunBudgetCostForToolCall(toolCall.toolName, toolCall.args);
             renewTurnBudgetOnProgress();
-            const turnCeiling = toolRuns.length > 0 ? reachedTurnCeiling(toolRunBudgetCost) : undefined;
+            const turnCeiling = reachedCeilingBeforeTool(toolRunBudgetCost, agentSpend);
             if (turnCeiling && !preExecutedToolCalls.has(toolCall.id)) {
               stopAtTurnCeiling(turnCeiling);
               shortCircuitedOnBudget = true;
@@ -6579,7 +6591,7 @@ export class ChatTurnAgentRunner {
                 status: "waiting_for_tool",
               });
               // Saving the trace takes time too, so the total may have run out since the check above.
-              const lateCeiling = toolRuns.length > 0 ? reachedTurnCeiling(toolRunBudgetCost) : undefined;
+              const lateCeiling = reachedCeilingBeforeTool(toolRunBudgetCost, agentSpend);
               if (lateCeiling) {
                 stopAtTurnCeiling(lateCeiling);
                 shortCircuitedOnBudget = true;

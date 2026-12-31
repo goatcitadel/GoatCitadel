@@ -121,9 +121,10 @@ export function withAgentModel(input: {
     (previous?.thinkingLevel && chat && fitThinkingLevel(llm, chat, previous.thinkingLevel) === saved
       ? defaults.thinkingLevel
       : saved);
-  const target = { providerId: chat?.providerId, model: chat?.model, ...choice };
-  const changes = "model" in choice || wanted !== saved;
-  const level = patch.thinkingLevel ?? (changes && !namesModel ? fitThinkingLevel(llm, target, wanted) : wanted);
+  const named = { providerId: patch.providerId ?? chat?.providerId, model: patch.model ?? chat?.model };
+  const target = { ...named, ...choice };
+  const changes = namesModel || "model" in choice || wanted !== saved;
+  const level = patch.thinkingLevel ?? (changes ? fitThinkingLevel(llm, target, wanted) : wanted);
   return { ...patch, ...choice, ...fallbacks, ...(level === saved ? {} : { thinkingLevel: level }) };
 }
 

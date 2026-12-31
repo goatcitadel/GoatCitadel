@@ -81,7 +81,7 @@ afterEach(() => vi.useRealTimers());
 
 describe("the limits of one run of an agent", () => {
   const worker = { parentDelegationStepId: "step-1" };
-  const quick = { speedMode: "quick" } as Partial<ChatTurnAgentRunnerInput>;
+  const quick = { webMode: "quick" as const };
 
   // A worker has few rounds as it is, so its limits here end it before those do.
   it.each([
@@ -122,22 +122,45 @@ describe("the limits of one run of an agent", () => {
   });
 
   it.each([
-    ["a reply", 0.5, 2, {}],
-    ["a worker", 0.35, 1, worker],
+    ["a reply", 0.6, 2, {}],
+    ["a worker", 0.45, 1, worker],
   ])("ends %s at the cost limit, with an earlier try included", async (_name, costUsd, calls, overrides) => {
-    const spent: Record<string, number> = { first: 0.3 };
     const input = turnInput({ costUsd }, { ...overrides, reflectsOnTurnId: "first" });
-    const readRunUseUsd = vi.fn(async (_session: string, turnId: string) => {
-      if (turnId === input.turnId) spent[turnId] = (spent[turnId] ?? 0) + 0.1;
-      return spent[turnId]!;
-    });
-    const { runner, invokeTool } = harness({ readRunUseUsd });
+    // Each request to the model costs $0.10, after $0.31 for the first try.
+    const readRunUseUsd = async (_session: string, turnId: string): Promise<number> =>
+      turnId === "first" ? 0.31 : 0.1 * createChatCompletion.mock.calls.length;
+    const { runner, invokeTool, createChatCompletion } = harness({ readRunUseUsd });
     const result = await runner.run(input);
     expect(invokeTool).toHaveBeenCalledTimes(calls);
     expect(result.turnTrace.failure).toMatchObject({ replyStop: "agent_limit" });
     // The daily limit's own class would offer to raise the daily limit.
     expect(result.turnTrace.failure?.failureClass).not.toBe("budget_exceeded");
     expect(result.turnTrace.failure?.message).toContain(`($${costUsd})`);
+  });
+
+  it("doesn't try again when the first try used the whole cost limit", async () => {
+    const { runner, invokeTool, createChatCompletion } = harness({ readRunUseUsd: async () => 0.3 });
+    const again = await runner.run(turnInput({ costUsd: 0.5 }, { reflectsOnTurnId: "first" }));
+    expect(again.turnTrace).toMatchObject({ status: "partial", failure: { replyStop: "agent_limit" } });
+    expect(createChatCompletion).not.toHaveBeenCalled();
+    expect(invokeTool).not.toHaveBeenCalled();
+  });
+
+  it.each([1, 3])("starts none of %i first calls once the time or cost limit is reached", async (perReply) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    for (const limits of [{ minutes: 1 }, { costUsd: 0.5 }]) {
+      const readRunUseUsd = async (): Promise<number> => 0.6;
+      const { runner, invokeTool, createChatCompletion } = harness({ perReply, readRunUseUsd });
+      const answer = createChatCompletion.getMockImplementation()!;
+      createChatCompletion.mockImplementation(async (request) => {
+        vi.setSystemTime(Date.now() + 70_000);
+        return await answer(request);
+      });
+      const result = await runner.run(turnInput(limits));
+      expect(invokeTool).not.toHaveBeenCalled();
+      expect(result.turnTrace).toMatchObject({ status: "partial", failure: { replyStop: "agent_limit" } });
+      expect(result.assistantContent.trim()).not.toBe("");
+    }
   });
 
   it("ends the run at the time limit", async () => {

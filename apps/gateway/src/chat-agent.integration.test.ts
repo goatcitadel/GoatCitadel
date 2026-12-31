@@ -164,7 +164,9 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
     expect(await request("GET", `${chat}/prefs`, 200)).toMatchObject({ model });
     await choose(chat, agent.agentId);
     expect(await request("GET", `${chat}/prefs`, 200)).toMatchObject(careful);
-    expect(JSON.parse(await sent(chat, "Compare the plans.", careful))).toMatchObject({ model: other });
+    // The check before sending gets no model, so it has to find the saved one.
+    const unnamed = { providerId: undefined, model: undefined };
+    expect(JSON.parse(await sent(chat, "Compare the plans.", unnamed))).toMatchObject({ model: other });
     const preview = await request<AgentRuntimePreview>("GET", `/api/v1/agents/${agent.agentId}/effective`, 200);
     expect(preview.model).toEqual(careful);
 
@@ -379,11 +381,14 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
       subagentPolicy: "off",
       ...options,
     };
-    const { decision } = await request<{ decision: unknown }>("POST", `${chat}/route-preflight`, 200, {
+    type Decision = { effectiveProviderId?: string; effectiveModel?: string };
+    const { decision } = await request<{ decision: Decision }>("POST", `${chat}/route-preflight`, 200, {
       action: "send",
       ...input,
     });
-    return await inject("POST", `${chat}/agent-send`, { ...input, routeDecision: decision });
+    // A message has to name the route its check confirmed.
+    const route = { providerId: decision.effectiveProviderId, model: decision.effectiveModel };
+    return await inject("POST", `${chat}/agent-send`, { ...input, ...route, routeDecision: decision });
   }
 
   /** Sends a message and returns the first request the model received for it. */

@@ -105,6 +105,13 @@ describe("choosing an agent in a chat", () => {
     expect(fitThinkingLevel(llm, { providerId: "other", model: "careful" }, "off")).toBe("off");
   });
 
+  it("fits the agent's level to a model named in the same request", () => {
+    const patch = { agentId: "a", providerId: "other", model: "small" };
+    const next = { thinkingLevel: "deep" as const };
+    expect(withAgentModel({ patch, chat, next, llm }).thinkingLevel).toBe("minimal");
+    expect(withAgentModel({ patch: { ...patch, thinkingLevel: "max" }, chat, next, llm }).thinkingLevel).toBe("max");
+  });
+
   it("refuses a model that can't run, but not a local one without a key", () => {
     expect(() => pick({ providerId: "missing", model: "x" })).toThrow(/isn't set up/);
     expect(() => pick({ providerId: "keyless", model: "x" })).toThrow(/Add an API key for keyless/);

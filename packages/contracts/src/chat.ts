@@ -2139,6 +2139,8 @@ export interface ChatDelegationStepRecord {
   /** Frozen step instructions used to reject replay drift and restore pending work. */
   instructionSnapshot?: {
     specialist?: import("./agent-specialist.js").DelegatedSpecialist;
+    /** The plan's own level, kept when one of its agents has a model or level of its own. */
+    thinkingLevel?: ChatThinkingLevel;
     objective?: string;
     label?: string;
     expectedOutput?: string;

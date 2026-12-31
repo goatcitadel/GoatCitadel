@@ -3273,8 +3273,16 @@ describe("ChatDelegationService loop 20 coverage", () => {
       expect(used().at(-1)).toEqual(own);
     });
 
-    it("doesn't give a resumed worker's model or thinking level to the next one", async () => {
+    it.each([
+      ["the chat's", chatModel],
+      ["no", {}],
+    ])("doesn't give a resumed worker's model or level to the next one, with %s model", async (_name, chosen) => {
       const { service, deps, durableRuns, used, usual } = setUp(own);
+      const { providerId: _provider, model: _model, ...plan } = request;
+      const prefs = deps.storage.chatSessionPrefs.ensure();
+      const { providerId: _p, model: _m, ...bare } = prefs;
+      const usualPrefs = { ...bare, ...chosen };
+      deps.storage.chatSessionPrefs.ensure.mockReturnValue(usualPrefs);
       const child = { runId: "durable-child-own", sessionId: "delegate-session-1" };
       deps.agentSendChatMessage = vi.fn(
         async (
@@ -3294,15 +3302,17 @@ describe("ChatDelegationService loop 20 coverage", () => {
         },
       ) as never;
       const actor = { operatorId: "operator-1", authActorId: "operator-1", authActorSource: "token" as const };
-      const waiting = await service.runChatDelegation("sess-1", { ...request, ...actor });
+      const waiting = await service.runChatDelegation("sess-1", { ...plan, ...actor });
       expect(used()).toEqual([own]);
+      // Changed while the first worker waits. The plan keeps what it started with.
+      deps.storage.chatSessionPrefs.ensure.mockReturnValue({ ...usualPrefs, thinkingLevel: "max" });
       const resumed = await service.resumePersistedChatDelegation({
         delegationRunId: waiting.runId,
         stepId: waiting.steps[0]!.stepId,
         durableRunId: child.runId,
       });
       expect(resumed.status).toBe("completed");
-      expect(used()).toEqual([own, own, { ...chatModel, thinkingLevel: usual }]);
+      expect(used()).toEqual([own, own, { ...chosen, thinkingLevel: usual }]);
     });
   });
 

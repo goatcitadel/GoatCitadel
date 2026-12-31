@@ -120,10 +120,14 @@ export function buildPreviewPrefs(
     speedMode: input.speedMode ?? input.prefsOverride?.speedMode,
     subagentPolicy: input.subagentPolicy ?? input.prefsOverride?.subagentPolicy,
   });
-  const splitPrefs = splitChatPrefsPatch(prefsOverride);
+  // What the request leaves out stays as saved, except the model of a provider it replaces.
+  const { basePatch } = splitChatPrefsPatch(prefsOverride);
+  const named = Object.fromEntries(Object.entries(basePatch).filter(([, value]) => value !== undefined));
+  const changesProvider = Boolean(basePatch.providerId) && basePatch.providerId !== sessionPrefs.providerId;
   return {
     ...sessionPrefs,
-    ...splitPrefs.basePatch,
+    ...(changesProvider ? { model: undefined } : {}),
+    ...named,
     // Only the preferences request sets the agent, so a preview keeps the saved one.
     agentId: sessionPrefs.agentId,
     providerFallback:

@@ -20,7 +20,7 @@
 ## Rules
 
 - Both sections are optional and absent when unset, so existing version hashes don't change.
-- Limits take any positive amount and are off by default.
+- Limits take any positive amount and are off by default. Tool calls are a whole number.
 - Provider and model are always set together.
 - Picking the agent the chat already uses changes nothing. A model named in the same request wins over the agent's.
 - Leaving an agent, or switching to one without a model, returns the chat to the global default only if the chat still has the old agent's model. A model the user chose stays.
@@ -28,7 +28,7 @@
 - For workers: a model that differs from the chat's saved one is an explicit choice and wins. The chat's own model, which Mission Control always sends, is not.
 - A worker of a chat on a local model uses a cloud model only if its agent allows it (`allowLocalToCloud`). Otherwise it uses the chat's model. Wards still apply either way.
 - Fan-out helpers and the workspace explorer keep the parent's model. They have no saved agent.
-- A resumed step uses its stored request. Its siblings use the run's model and their own, never the resumed step's.
+- A resumed step uses its stored request. Its siblings use the run's model and their own, never the resumed step's. A step stores a model only when it uses its agent's own; otherwise the run's applies.
 - A confirmed plan names each worker's own model. If that model changes before "Run this plan", the plan must be requested again.
 - Cost counts recorded cost, or tokens at the API price for a subscription, as goals do. A call without a price counts as 0.
 - A run's cost includes the helpers it started. A worker is also held to its parent's limits.
@@ -43,7 +43,7 @@
 4. **Chat settings.** `persistChatSessionPrefs` applies the rules above.
 5. **Workers.** Route per step at planning, on resume and in confirmed plans.
 6. **Run limits.** A clock for the agent beside the reply-limit clock, checked in the same places. `replyStop: "agent_limit"` with its own text, so nothing sends the user to the reply-limit setting. A cost check where the goal limit is checked.
-7. **Docs, version 1.0.1-rc.19 and checks.** Specialist guide, runtime state model, changelog, migration parity, PostgreSQL tests, `verify:durable:recovery`, `verify:runtime:truth`, architecture metrics, Mission Control build and startup size, and an independent review.
+7. **Docs, version 1.0.1-rc.20 and checks.** Specialist guide, runtime state model, changelog, migration parity, PostgreSQL tests, `verify:durable:recovery`, `verify:runtime:truth`, architecture metrics, Mission Control build and startup size, and an independent review.
 
 ## Tests that decide it
 
