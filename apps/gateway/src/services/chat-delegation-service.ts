@@ -56,6 +56,7 @@ import {
   readWorkerAccess,
   stepLimits,
   withoutStepLimits,
+  workersMaySaveMemory,
   resolveDelegatedAgents,
   specialistsOf,
   type AgentProfileReader,
@@ -2939,7 +2940,17 @@ export class ChatDelegationService {
         sourceRef: runId,
       });
     }
-    if (!explorerProfile && maySaveMemory && ownsTerminalSummary && status === "completed" && stitchedOutput.trim()) {
+    if (
+      !explorerProfile &&
+      maySaveMemory &&
+      ownsTerminalSummary &&
+      status === "completed" &&
+      stitchedOutput.trim() &&
+      (await workersMaySaveMemory(
+        agentProfiles,
+        await Promise.all(persistedSteps.map((step) => stepRepository.findAgent(step.stepId))),
+      ))
+    ) {
       await deps.extractAndPersistLearnedMemory(sessionId, stitchedOutput, {
         role: "assistant",
         sourceRef: runId,

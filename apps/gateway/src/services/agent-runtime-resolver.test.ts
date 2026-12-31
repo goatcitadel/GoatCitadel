@@ -10,6 +10,7 @@ import {
   chatAgentCeiling,
   previewAgentRuntime,
   readWorkerAccess,
+  workersMaySaveMemory,
   stepLimits,
   withoutStepLimits,
   resolveChatAgent,
@@ -136,6 +137,17 @@ describe("what a saved agent gives a model", () => {
     });
     expect(await readWorkerAccess(profiles, undefined)).toEqual({ alwaysSkills: [] });
     await expect(readWorkerAccess(undefined, reference)).rejects.toThrow(/can't be checked/);
+  });
+
+  it("lets nothing be learned from joined work when one worker may not save memory or can't be read", async () => {
+    const reference = { agentId: "qa", roleId: "qa", revision: 1, sha256: "a".repeat(64) };
+    const saving = (memory?: string) => ({
+      getRevision: async () => ({ config: { access: memory && { memory } } }) as unknown as AgentRevisionRecord,
+    });
+    expect(await workersMaySaveMemory(undefined, [undefined])).toBe(true);
+    expect(await workersMaySaveMemory(saving(), [undefined, reference])).toBe(true);
+    expect(await workersMaySaveMemory(saving("read_only"), [undefined, reference])).toBe(false);
+    expect(await workersMaySaveMemory(undefined, [reference])).toBe(false);
   });
 
   it("reads a chat's current limits, and refuses when its agent is gone", async () => {

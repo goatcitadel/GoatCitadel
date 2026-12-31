@@ -4,6 +4,7 @@ import {
   canonicalJsonString,
   ConflictError,
   DelegatedSpecialistSchema,
+  agentMemoryAccess,
   readAgentToolCeiling,
   renderChatAgentInstructions,
   type AgentConfig,
@@ -185,6 +186,22 @@ export async function readWorkerAccess(
   if (!profiles) throw new ConflictError({ message: "This worker's agent limits can't be checked." });
   const { access } = (await profiles.getRevision(agent.agentId, agent.revision)).config;
   return { ceiling: ceilingOf(agentLimitsLayer(access, agent)), alwaysSkills: access?.skills?.always ?? [] };
+}
+
+/**
+ * Whether anything may be learned from an answer that joins these workers' results. One worker that may not save memory
+ * is enough to say no, and so is one whose limits can't be read.
+ */
+export async function workersMaySaveMemory(
+  profiles: AgentRevisionReader | undefined,
+  agents: ReadonlyArray<AgentReference | undefined>,
+): Promise<boolean> {
+  try {
+    const workers = await Promise.all(agents.map((agent) => readWorkerAccess(profiles, agent)));
+    return workers.every(({ ceiling }) => agentMemoryAccess(ceiling).write);
+  } catch {
+    return false;
+  }
 }
 
 const stepMark = (stepId: string) => ` step:${stepId}`;

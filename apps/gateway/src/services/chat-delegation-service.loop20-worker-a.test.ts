@@ -3124,6 +3124,32 @@ describe("ChatDelegationService loop 20 coverage", () => {
         expect(vi.mocked(deps.extractAndPersistLearnedMemory).mock.calls.length > 0).toBe(times > 0);
       }
     });
+
+    it("learns the task but not the joined answer when one worker's agent may not save memory", async () => {
+      const learnedFrom = async (getRevision: (agentId: string) => Promise<unknown>) => {
+        const { deps, service } = createHarness();
+        Object.assign(deps.storage, { agentProfiles: { getByRoleId: async () => undefined, getRevision } });
+        // The first worker has no saved agent; the second one does.
+        deps.storage.chatDelegationSteps.findAgent.mockImplementation((stepId?: string) =>
+          deps.storage.chatDelegationSteps.get(stepId!).role === "qa" ? reference : undefined,
+        );
+        const result = await service.runChatDelegation(
+          "sess-1",
+          { objective: "Check it", roles: ["coder", "qa"] },
+          undefined,
+          { agentCeiling: null },
+        );
+        expect(result.status).toBe("completed");
+        return vi
+          .mocked(deps.extractAndPersistLearnedMemory)
+          .mock.calls.map((call) => (call as unknown as [string, string, { role: string }])[2].role);
+      };
+      const access = (memory?: string) => async () => ({ config: { access: memory && { memory } } });
+
+      expect(await learnedFrom(access())).toEqual(["user", "assistant"]);
+      expect(await learnedFrom(access("read_only"))).toEqual(["user"]);
+      expect(await learnedFrom(access("off"))).toEqual(["user"]);
+    });
   });
 
   it("runs several steps for one chosen specialist, and refuses a second role", async () => {

@@ -108,6 +108,7 @@ An agent can carry limits in `access`. Send it when you create an agent or chang
 
 - A limit only removes access or asks for approval. Your settings, tool rules and approvals still apply.
 - Workers that the chat starts keep these limits and add those of their own agent.
+- If a worker's agent may not save memory, nothing is learned from the joined answer of that delegation.
 - A message keeps the limits it started with. Commands and goals use those of the chat's current agent.
 - If you name a skill that the agent leaves out, the reply goes on without it and the model is told to say so. The `effective` request lists skills that can't load.
 - A chat with a limited agent isn't sent to a remote worker, and can't create a schedule.
@@ -119,6 +120,7 @@ What the limits don't cover:
 - The skill list controls loading. It doesn't stop a file tool from reading a skill's folder.
 - Allowing `browser.errand`, `desktop.errand` or `mcp.invoke` allows whatever that tool can do.
 - A side chat starts without an agent, so it starts without these limits.
+- A chat's reply that uses a worker's answer is the chat's own message, so the chat's memory setting applies to it.
 
 ## Saved versions
 
