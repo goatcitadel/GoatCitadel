@@ -267,7 +267,8 @@ const SOURCE_RULES = new Map<string, Rule>([
   ],
 ]);
 export const IGNORED_SOURCES: ReadonlySet<string> = new Set(["notifications", "mobile"]);
-export const MAPPED_SOURCES: ReadonlySet<string> = new Set(SOURCE_RULES.keys());
+/** Read only by tests; the pure mark lets the build drop it. */
+export const MAPPED_SOURCES: ReadonlySet<string> = /* @__PURE__ */ new Set(/* @__PURE__ */ SOURCE_RULES.keys());
 
 /** Every topic the shared stream refreshes after a replay gap ("surface" is the removed catch-all). */
 const REPLAY_GAP_TOPICS: readonly RefreshTopic[] = [

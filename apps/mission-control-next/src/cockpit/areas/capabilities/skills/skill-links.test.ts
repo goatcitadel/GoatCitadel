@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { connectorIdFromSource, connectorPanelSource } from "../connectors/connector-links";
-import { toolGroupIdFromSource, toolGroupItemHref, toolPanelSource } from "../tools/tool-links";
+import { toolGroupItemHref } from "../tools/tool-links";
+import { toolGroupIdFromSource, toolPanelSource } from "../tools/tool-panel-links";
 import {
   SKILL_PANEL_SOURCE_PREFIX,
   SKILLS_HREF,
