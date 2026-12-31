@@ -2629,23 +2629,47 @@ describe("createChatCompletionStream idle watchdog", () => {
   it.each([
     {
       name: "loopback Ollama",
+      providerId: "ollama",
       baseUrl: "http://127.0.0.1:11434/v1",
       configuredTimeout: undefined,
       allowsColdStart: true,
     },
     {
       name: "remote Ollama",
+      providerId: "ollama",
       baseUrl: "https://ollama.example.com/v1",
       configuredTimeout: undefined,
       allowsColdStart: false,
     },
     {
       name: "an explicit loopback timeout",
+      providerId: "ollama",
       baseUrl: "http://127.0.0.1:11434/v1",
       configuredTimeout: 5_000,
       allowsColdStart: false,
     },
-  ])("handles first-chunk time for $name", async ({ baseUrl, configuredTimeout, allowsColdStart }) => {
+    {
+      name: "a long local llama.cpp prefill",
+      providerId: "llamacpp",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      configuredTimeout: undefined,
+      allowsColdStart: true,
+    },
+    {
+      name: "a remote llama.cpp endpoint",
+      providerId: "llamacpp",
+      baseUrl: "https://llama.example.org/v1",
+      configuredTimeout: undefined,
+      allowsColdStart: false,
+    },
+    {
+      name: "an explicit local llama.cpp timeout",
+      providerId: "llamacpp",
+      baseUrl: "http://127.0.0.1:8080/v1",
+      configuredTimeout: 5_000,
+      allowsColdStart: false,
+    },
+  ])("handles first-chunk time for $name", async ({ baseUrl, configuredTimeout, allowsColdStart, providerId }) => {
     vi.useFakeTimers();
     try {
       const host = createHost(async function* (request) {
@@ -2663,12 +2687,19 @@ describe("createChatCompletionStream idle watchdog", () => {
         yield { choices: [{ delta: { content: "ready" } }] };
       }, []);
       vi.mocked(host.llmService.getRuntimeConfig).mockReturnValue({
-        activeProviderId: "ollama",
+        activeProviderId: providerId,
         activeModel: "local-model",
-        providers: [{ providerId: "ollama", baseUrl, defaultModel: "local-model" }],
+        providers: [{ providerId, baseUrl, defaultModel: "local-model" }],
       } as ReturnType<LlmCompletionHost["llmService"]["getRuntimeConfig"]>);
       (host.config.assistant as { streamIdleTimeoutMs?: number }).streamIdleTimeoutMs = configuredTimeout;
-      const pending = collectStream(createChatCompletionStream(host, { ...createRequest(), timeoutMs: 250_000 }));
+      const request = { ...createRequest(), timeoutMs: 250_000 };
+      if (providerId === "llamacpp") {
+        Object.assign(host.llmService, { getModelContextWindow: () => 131_072 });
+        request.messages = [{ role: "user", content: "word ".repeat(56_000) }];
+      }
+      const pending = collectStream(
+        createChatCompletionStream(host, providerId === "llamacpp" ? markOpenEndedReply(request) : request),
+      );
       await vi.advanceTimersByTimeAsync(600_000);
       const result = await pending;
       if (allowsColdStart) {

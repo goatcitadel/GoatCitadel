@@ -76,6 +76,26 @@ function createProfile(overrides?: Partial<LlamaCppHardwareProfile>): LlamaCppHa
 }
 
 describe("llama.cpp runtime helpers", () => {
+  it("sizes the managed long Gemma cache without changing custom flags or short contexts", async () => {
+    const rootDir = await makeTempDir();
+    const config = createConfig({
+      managementMode: "managed",
+      server: { extraArgs: [] },
+      launch: { modelPath: "gemma-4-26B_q4_0-it.gguf", ctxSize: 65536 },
+    });
+    expect(buildLlamaCppLaunchArgs(rootDir, config).join(" ")).toContain(
+      "--cache-ram 4096 --ctx-checkpoints 8 --checkpoint-min-step 4096",
+    );
+    const custom = buildLlamaCppLaunchArgs(rootDir, {
+      ...config,
+      server: { ...config.server, extraArgs: ["--cache-ram", "512"] },
+    });
+    expect(custom).not.toContain("--ctx-checkpoints");
+    expect(custom.filter((arg) => arg === "--cache-ram")).toHaveLength(1);
+    expect(buildLlamaCppLaunchArgs(rootDir, { ...config, launch: { ...config.launch, ctxSize: 8192 } })).not.toContain(
+      "--cache-ram",
+    );
+  });
   it("uses the complete shared-cache preset only for the opted-in managed Qwen model", async () => {
     const rootDir = await makeTempDir();
     const config = createConfig({
@@ -90,7 +110,10 @@ describe("llama.cpp runtime helpers", () => {
     });
     const args = buildLlamaCppLaunchArgs(rootDir, config);
     expect(args.join(" ")).toContain("-c 65536 -np 2 --kv-unified --kv-unified-per-slot 65536 --no-cache-idle-slots");
-    expect(args.join(" ")).toContain("--no-warmup --cache-ram 4096");
+    expect(args.join(" ")).toContain("--no-warmup --cache-ram 4096 --ctx-checkpoints 8 --checkpoint-min-step 4096");
+    const large = buildLlamaCppLaunchArgs(rootDir, { ...config, launch: { ...config.launch, ctxSize: 131_072 } });
+    expect(large.join(" ")).toContain("-c 131072 -np 2 --kv-unified --kv-unified-per-slot 131072");
+    expect(large.filter((arg) => arg === "-c")).toHaveLength(1);
     // The server must not end an answer either: -1 lets the model write until it is done or the window is full.
     expect(args[args.indexOf("-n") + 1]).toBe("-1");
     expect(args).not.toContain("--spec-type");

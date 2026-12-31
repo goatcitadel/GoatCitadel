@@ -975,6 +975,11 @@ export async function* createChatCompletionStream(
   const primaryProviderId = withContext.providerId ?? runtime.activeProviderId;
   const primaryProvider = runtime.providers.find((item) => item.providerId === primaryProviderId);
   const primaryModel = resolvePrimaryCompletionModel(withContext.model, primaryProviderId, runtime);
+  const allowLocalPrefill =
+    openEnded &&
+    configuredIdleTimeoutMs === undefined &&
+    primaryProviderId === "llamacpp" &&
+    isLoopbackUrl(primaryProvider?.baseUrl);
   const allowLoopbackOllamaStartup =
     configuredIdleTimeoutMs === undefined && primaryProviderId === "ollama" && isLoopbackUrl(primaryProvider?.baseUrl);
   const primaryApiStyle = llmService.resolveExecutionApiStyle(primaryProviderId, primaryModel);
@@ -1076,13 +1081,18 @@ export async function* createChatCompletionStream(
               idleTimeoutMs,
               // The first request can spend minutes loading a local model before it emits anything.
               // Keep the absolute request deadline and the normal idle bound after the first chunk.
-              ...(allowLoopbackOllamaStartup && index === 0 && transientRetryIndex === 0
-                ? {
-                    firstChunkTimeoutMs: Math.min(attemptTimeoutMs ?? Infinity, OLLAMA_LOOPBACK_FIRST_CHUNK_TIMEOUT_MS),
-                  }
-                : openEnded
-                  ? { firstChunkTimeoutMs: Math.min(attemptTimeoutMs ?? Infinity, idleTimeoutMs) }
-                  : {}),
+              ...(allowLocalPrefill && index === 0 && transientRetryIndex === 0 && attemptTimeoutMs !== undefined
+                ? { firstChunkTimeoutMs: Math.min(attemptTimeoutMs, 480_000) }
+                : allowLoopbackOllamaStartup && index === 0 && transientRetryIndex === 0
+                  ? {
+                      firstChunkTimeoutMs: Math.min(
+                        attemptTimeoutMs ?? Infinity,
+                        OLLAMA_LOOPBACK_FIRST_CHUNK_TIMEOUT_MS,
+                      ),
+                    }
+                  : openEnded
+                    ? { firstChunkTimeoutMs: Math.min(attemptTimeoutMs ?? Infinity, idleTimeoutMs) }
+                    : {}),
               abort: (timeoutMs) => idleAbort.abort(new StreamIdleTimeoutError(timeoutMs)),
               onTrip: (elapsedMs) => {
                 host.recordDevDiagnostic({

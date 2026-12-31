@@ -37,6 +37,7 @@ const MAX_COMMITMENTS_PER_TURN = 5;
 const MAX_SUGGESTED_TEXT_CHARS = 400;
 
 export interface CommitmentClassifierModelDefaults {
+  local?: boolean;
   providerId?: string;
   model?: string;
 }
@@ -98,6 +99,10 @@ export class CommitmentClassifierService {
     if (!defaults) {
       return [];
     }
+    // A speculative check-in shares llama.cpp's active slot with the next user turn.
+    // Only enter that slot for plausible future events. Explicit scheduling and the
+    // separate governed learning pipeline do not use this classifier.
+    if (defaults.providerId === "llamacpp" && defaults.local && !mayNeedCheckIn(transcript)) return [];
     const apiStyle = this.deps.resolveApiStyle(defaults.providerId, defaults.model);
     const nowIso = this.clockNow().toISOString();
 
@@ -260,6 +265,18 @@ function buildUserPrompt(transcript: string, nowIso: string): string {
     "- dedupeKey: a short stable slug identifying this follow-up (e.g. 'interview-acme-followup')\n" +
     "- suggestedText: the check-in message to send when due\n\n" +
     `TRANSCRIPT:\n${transcript}`
+  );
+}
+
+function mayNeedCheckIn(transcript: string): boolean {
+  // Avoid making an English-only decision about another language. Match the
+  // bounded input the model would receive, including promises in its own reply.
+  const text = transcript.replace(/`{3}[\s\S]*?`{3}/gu, " ");
+  return (
+    /[^\p{ASCII}\p{P}\p{Z}]/u.test(text) ||
+    /\b(?:remind|check[ -]?(?:in|back)|follow[ -]?up|ping|due|deadline|schedule[d]?|appointment|interview|meeting|exam|flight|tomorrow|tonight|today|later (?:on|this|in|at)|next (?:week|month|year|day|morning)|this (?:week|month|weekend|evening)|in (?:a|an|\d+) (?:minutes?|hours?|days?|weeks?|months?)|(?:mon|tues?|wed|thu(?:rs)?|fri|sat|sun)(?:day)?|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]* \d{1,2}|\d{1,4}[-/]\d{1,2}[-/]\d{1,4}|\d{1,2}(?::\d\d| ?[ap]m))\b/iu.test(
+      text,
+    )
   );
 }
 

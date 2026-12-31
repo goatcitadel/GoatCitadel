@@ -16,7 +16,7 @@ interface HarnessOptions {
   apiStyle?: ReturnType<CommitmentClassifierServiceDeps["resolveApiStyle"]>;
   now?: string;
   /** `null` simulates the background resolver skipping because the active provider is not ready. */
-  modelDefaults?: { providerId: string; model: string } | null;
+  modelDefaults?: { providerId: string; model: string; local?: boolean } | null;
 }
 
 function createHarness(options: HarnessOptions = {}) {
@@ -89,6 +89,25 @@ const ELIGIBLE_INPUT = {
 };
 
 describe("CommitmentClassifierService.classifyTurnForCommitments", () => {
+  it("keeps routine work out of the shared local slot and still checks likely commitments", async () => {
+    const modelDefaults = { providerId: "llamacpp", model: "local-chat", local: true };
+    const { service, createChatCompletion } = createHarness({ modelDefaults });
+    const coding = {
+      ...ELIGIBLE_INPUT,
+      userText: "Write the updated report.",
+      assistantText: "```sql\nSELECT 'next week'\n```",
+    };
+    await service.classifyTurnForCommitments(coding);
+    expect(createChatCompletion).not.toHaveBeenCalled();
+    await service.classifyTurnForCommitments(ELIGIBLE_INPUT);
+    await service.classifyTurnForCommitments({ ...coding, assistantText: "I will follow up on Thursday." });
+    await service.classifyTurnForCommitments({ ...coding, userText: "Demain j'ai un rendez-vous à Paris." });
+    expect(createChatCompletion).toHaveBeenCalledTimes(3);
+    const remote = createHarness({ modelDefaults: { ...modelDefaults, local: false } });
+    await remote.service.classifyTurnForCommitments(coding);
+    expect(remote.createChatCompletion).toHaveBeenCalledTimes(1);
+  });
+
   it("makes no model call when the background model resolver skips", async () => {
     const { service, createChatCompletion } = createHarness({ modelDefaults: null });
 

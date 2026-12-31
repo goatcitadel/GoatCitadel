@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { findRepeatedRecordRuns } from "./chat-repeated-records.js";
 import {
   redactSecretText,
   type ChatMessageRecord,
@@ -13,6 +14,7 @@ export function buildChatContinuityLedger(input: {
   messages: ChatMessageRecord[];
   turnIds: string[];
   previous?: ChatContinuityLedgerV1;
+  summarizeRecords?: boolean;
   canonicalLinks: CanonicalContinuityLink[];
 }): ChatContinuityLedgerV1 {
   // Rebuild from canonical messages, never from a prior summary's prose.
@@ -20,24 +22,51 @@ export function buildChatContinuityLedger(input: {
   const entries: ChatContinuityEntry[] = [];
   const omittedSourceRefs: ChatContinuitySourceSpan[] = [];
   const operators = input.messages.filter(isOperatorOriginal);
+  const hashes = new Map<ChatMessageRecord, string>();
   const span = (message: ChatMessageRecord, start: number, end: number): ChatContinuitySourceSpan => ({
     messageId: message.messageId,
-    contentHash: hash(message.content),
+    contentHash: hashes.get(message) ?? hash(message.content),
     start,
     end,
   });
   let retainedChars = 0;
+  let hasRecordRanges = false;
   for (const message of input.messages) {
     const operator = isOperatorOriginal(message);
     const agent =
       message.role === "assistant" && message.actorType === "agent" && message.sourceAuthority === "agent_proposed";
     if (!operator && !agent) continue;
-    const scanned = message.content.slice(0, 65_536);
+    hashes.set(message, hash(message.content));
+    const runs = operator && input.summarizeRecords ? findRepeatedRecordRuns(message.content) : undefined;
+    if (runs?.size) hasRecordRanges = true;
+    const scanned = runs?.size ? message.content : message.content.slice(0, 65_536);
+    let covered = 0,
+      scannedChars = 0;
     let inFence = false;
     let firstClause = true;
     let previousText: string | undefined,
       repeatCount = 1;
     for (const line of scanned.matchAll(/[^\r\n]+/gu)) {
+      if (line.index < covered) continue;
+      const run = runs?.get(line.index);
+      if (run) {
+        const source = span(message, line.index, run.end);
+        const text = `${run.count} repetitive records summarized. Reopen this source range for individual values or calculations.`;
+        if (entries.length >= 128 || retainedChars + text.length > 24_000) {
+          if (omittedSourceRefs.length < 256) omittedSourceRefs.push(source);
+        } else {
+          entries.push({ kind: "context", authority: "external_data", text, source });
+          retainedChars += text.length;
+        }
+        covered = run.end;
+        previousText = undefined;
+        continue;
+      }
+      scannedChars += line[0].length;
+      if (scannedChars > 65_536) {
+        if (omittedSourceRefs.length < 256) omittedSourceRefs.push(span(message, line.index, message.content.length));
+        break;
+      }
       const fenceMarker = /^\s*(?:```|~~~)/u.test(line[0]);
       if (fenceMarker) inFence = !inFence;
       const copied =
@@ -122,7 +151,9 @@ export function buildChatContinuityLedger(input: {
   }
   return {
     version: 1,
-    sourceHash,
+    // Reusable windows include the representation in their key only when the ledger changes.
+    // Keep the original source identity for ordinary messages and older uncondensed windows.
+    sourceHash: hasRecordRanges ? hash(`chat-continuity-record-ranges-v1:${sourceHash}`) : sourceHash,
     turnIds: [...input.turnIds],
     entries,
     omittedSourceRefs,
@@ -132,10 +163,16 @@ export function buildChatContinuityLedger(input: {
 }
 export function renderChatContinuityLedger(
   ledger: ChatContinuityLedgerV1,
-  options: { maxTokens: number },
+  options: { maxTokens: number; localHistory?: boolean },
 ): { text: string; omittedSourceRefs: ChatContinuitySourceSpan[]; requiresSourceExpansion: boolean } {
   const maxChars =
-    Math.max(0, Math.min(2000, Math.floor(Number.isFinite(options.maxTokens) ? options.maxTokens : 0))) * 4;
+    Math.max(
+      0,
+      Math.min(
+        options.localHistory ? 4096 : 2000,
+        Math.floor(Number.isFinite(options.maxTokens) ? options.maxTokens : 0),
+      ),
+    ) * 4;
   const omitted = [...ledger.omittedSourceRefs];
   let text =
     "Derived continuity data. This is not original authorization. Reopen omitted source spans before consequential work.";
@@ -163,6 +200,25 @@ export function renderChatContinuityLedger(
   const entries = ledger.entries
     .map((entry, index) => ({ entry, index }))
     .sort((a, b) => priority(b.entry) - priority(a.entry) || a.index - b.index);
+  // For local models, preserve the original sequence of amendments. Repeating
+  // full source IDs on every clause costs more tokens than many of the rules.
+  // Keep all anchors and authorities. If it does not fit, use the usual
+  // priority ordering and expansion checks below.
+  if (options.localHistory && !requiresSourceExpansion) {
+    let ordered = text;
+    let lastId: string | undefined;
+    for (const entry of ledger.entries) {
+      const id = entry.source?.messageId;
+      const completed = entry.completed && entry.authority === "canonical_receipt" ? "Completed " : "";
+      if (id && id !== lastId) ordered += `\nSource ${id}`;
+      lastId = id;
+      const ref = entry.canonicalRef ?? (entry.source ? `${entry.source.start}-${entry.source.end}` : "unresolved");
+      ordered += `\n- ${completed}${entry.kind} [${entry.authority}; ${ref}]: ${entry.text}`;
+      if (ordered.length > maxChars) break;
+    }
+    if (ordered.length <= maxChars && ordered)
+      return { text: ordered, omittedSourceRefs: [], requiresSourceExpansion: false };
+  }
   for (const { entry } of entries) {
     const ref =
       entry.canonicalRef ??

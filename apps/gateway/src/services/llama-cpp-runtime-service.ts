@@ -2622,7 +2622,16 @@ function usesQwenSharedCache(config: LlamaCppConfig): boolean {
   );
 }
 
-// Two slots share one 64K KV pool. Either can use the whole pool when the other is idle.
+const LONG_CHAT_CACHE_ARGS = [
+  "--cache-ram",
+  "4096",
+  "--ctx-checkpoints",
+  "8",
+  "--checkpoint-min-step",
+  "4096",
+] as const;
+
+// Two slots share one KV pool. Either can use the whole pool when the other is idle.
 // This is an explicit, complete launch preset. Never combine it with generic extraArgs.
 const QWEN_SHARED_CACHE_ARGS = [
   "--load-mode",
@@ -2631,14 +2640,6 @@ const QWEN_SHARED_CACHE_ARGS = [
   "on",
   "-ot",
   "per_layer_token_embd=CPU",
-  "-c",
-  "65536",
-  "-np",
-  "2",
-  "--kv-unified",
-  "--kv-unified-per-slot",
-  "65536",
-  "--no-cache-idle-slots",
   "-ngl",
   "auto",
   "-fit",
@@ -2679,12 +2680,7 @@ const QWEN_SHARED_CACHE_ARGS = [
   // Skip the generic empty pass and MTP draft context. Start Qwen still
   // prefills the actual shared Chat instructions before returning.
   "--no-warmup",
-  "--cache-ram",
-  "4096",
-  "--ctx-checkpoints",
-  "4",
-  "--checkpoint-min-step",
-  "8192",
+  ...LONG_CHAT_CACHE_ARGS,
   // No limit of the server's own on an answer. The context window still ends one that never stops.
   "-n",
   "-1",
@@ -2720,7 +2716,19 @@ export function buildLlamaCppLaunchArgs(rootDir: string, config: LlamaCppConfig)
     args.push("--alias", config.launch.alias.trim());
   }
   if (usesQwenSharedCache(config)) {
-    return [...args, ...QWEN_SHARED_CACHE_ARGS];
+    const context = config.launch.ctxSize === 131_072 ? "131072" : "65536";
+    return [
+      ...args,
+      "-c",
+      context,
+      "-np",
+      "2",
+      "--kv-unified",
+      "--kv-unified-per-slot",
+      context,
+      "--no-cache-idle-slots",
+      ...QWEN_SHARED_CACHE_ARGS,
+    ];
   }
   if (config.launch.ctxSize !== undefined) {
     args.push("-c", String(config.launch.ctxSize));
@@ -2750,6 +2758,16 @@ export function buildLlamaCppLaunchArgs(rootDir: string, config: LlamaCppConfig)
     return args;
   }
 
+  if (
+    config.managementMode === "managed" &&
+    (config.launch.ctxSize ?? 0) >= 65_536 &&
+    /^gemma[-_ ]?4[-_ ]?26b/iu.test(path.basename(modelPath ?? "")) &&
+    !config.server.extraArgs.some((arg) =>
+      /^(?:--(?:cache-ram|ctx-checkpoints|swa-checkpoints|checkpoint-min-step)|-(?:cram|ctxcp|cms))(?:=|$)/u.test(arg),
+    )
+  ) {
+    args.push(...LONG_CHAT_CACHE_ARGS);
+  }
   if (!hasReasoningOverride(config.server.extraArgs)) {
     args.push(...DEFAULT_LLAMACPP_REASONING_ARGS);
   }

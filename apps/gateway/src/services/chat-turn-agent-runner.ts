@@ -1,7 +1,7 @@
 import { withTurnAgentLimits } from "./agent-access-runtime.js";
 import { readLlamaTimings } from "./local-chat-prompt.js";
 import { applyDelegatedSpecialist } from "./agent-specialist-service.js";
-import { automaticLocalRecall } from "./local-chat-recall.js";
+import { automaticLocalRecall, sharedSlotRecall } from "./local-chat-recall.js";
 import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runtime.js";
 import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.js";
 import {
@@ -458,6 +458,7 @@ import {
   buildPromptContextBudgetReceipt,
   buildModelVisibleContextBudget,
   estimateFirstProviderRequestInputTokens,
+  estimateLocalChatInput,
   shouldCapturePromptContextBudgetReceipt,
 } from "./chat-agent-prompt-budget-receipt.js";
 import { markOpenEndedReply, OPEN_ENDED_ANSWER_ROOM_TOKENS } from "./chat-open-ended-reply.js";
@@ -1310,6 +1311,7 @@ export interface ChatTurnAgentRunnerDeps {
     input: ChatTurnAgentRunnerInput,
   ) => Promise<{ prompts: ChatUserInputPromptRecord[]; replies: ChatOptionalUserInputReplyRecord[] }>;
   getModelContextWindow?: (providerId: string, model: string) => number | undefined;
+  isLoopbackLlamaChat?: () => boolean;
   attachedContextToolsV1Enabled?: () => Promise<boolean>;
   /**
    * R3-8 `agent.fanout` kill switch (`subagentFanoutV1Disabled`). Read live
@@ -2192,10 +2194,9 @@ export class ChatTurnAgentRunner {
       : wrapperAbortController.signal;
     const stream = await this.runStreamInternal({ ...input, signal: innerSignal });
     const heartbeatMs = normalizeToolActivityHeartbeatMs(this.deps.toolActivityHeartbeatMs);
+    const listTurnToolRuns = () => this.deps.storage.chatToolRuns.listByTurn(input.turnId);
     const preexistingStartedToolRunIds = new Set(
-      (await this.deps.storage.chatToolRuns.listByTurn(input.turnId))
-        .filter((toolRun) => toolRun.status === "started")
-        .map((toolRun) => toolRun.toolRunId),
+      (await listTurnToolRuns()).filter((toolRun) => toolRun.status === "started").map((toolRun) => toolRun.toolRunId),
     );
     const announcedToolRunIds = new Set<string>();
     const activitySequences = new Map<string, number>();
@@ -2208,7 +2209,7 @@ export class ChatTurnAgentRunner {
         const outcome = await pendingStep.wait(probeImmediately ? 0 : heartbeatMs, input.signal);
         if (outcome.kind === "tick") {
           probeImmediately = false;
-          const activeToolRuns = (await this.deps.storage.chatToolRuns.listByTurn(input.turnId)).filter(
+          const activeToolRuns = (await listTurnToolRuns()).filter(
             (toolRun) => toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId),
           );
           const activityAtMs = Date.now();
@@ -2261,7 +2262,7 @@ export class ChatTurnAgentRunner {
       // the inner return here would also strand the wrapper and its consumer.
       // When there is no pending step, await cleanup so canonical accounting
       // faults from provider-stream return cannot be silently discarded.
-      const hasActiveOwnedToolRun = (await this.deps.storage.chatToolRuns.listByTurn(input.turnId)).some(
+      const hasActiveOwnedToolRun = (await listTurnToolRuns()).some(
         (toolRun) => toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId),
       );
       wrapperAbortController.abort(createAbortError("Chat stream consumer closed"));
@@ -2484,6 +2485,8 @@ export class ChatTurnAgentRunner {
       model: input.model,
       executionProfile,
       readContextWindowTokens: () => this.readModelContextWindow(input.providerId, input.model),
+      readLocalPrefillTokens: () =>
+        this.deps.isLoopbackLlamaChat?.() ? estimateLocalChatInput({ messages: input.historyMessages }) : undefined,
       singleWindow:
         Boolean(input.serverOnlyPosture) ||
         Boolean(input.parentDelegationStepId) ||
@@ -5185,6 +5188,13 @@ export class ChatTurnAgentRunner {
                 memory: {
                   enabled: input.memoryMode !== "off",
                   mode: input.memoryMode === "off" ? "off" : "qmd",
+                  ...(input.memoryMode === "auto" &&
+                  input.providerId === "llamacpp" &&
+                  !input.serverOnlyPosture &&
+                  !input.parentDelegationStepId &&
+                  this.deps.isLoopbackLlamaChat?.()
+                    ? sharedSlotRecall
+                    : {}),
                   ...(input.memoryMode === "auto" &&
                   loop === 0 &&
                   input.toolAutonomy === "manual" &&
