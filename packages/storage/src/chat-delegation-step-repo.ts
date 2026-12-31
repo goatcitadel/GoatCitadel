@@ -9,7 +9,12 @@ import type {
   DelegatedFilesystemScopeControl,
   DelegatedWorkResult,
 } from "@goatcitadel/contracts";
-import { DelegatedSpecialistSchema, NotFoundError, readChatDelegationResultSchema } from "@goatcitadel/contracts";
+import {
+  AgentModelSchema,
+  DelegatedSpecialistSchema,
+  NotFoundError,
+  readChatDelegationResultSchema,
+} from "@goatcitadel/contracts";
 import { AgentExecutionStore } from "./agent-execution-store.js";
 import { safeJsonParse } from "./safe-json.js";
 
@@ -1406,11 +1411,12 @@ function parseInstructionSnapshot(raw: string | null, role: string): ChatDelegat
   if (
     !isRecord(value) ||
     Object.keys(value).some(
-      (key) => !["objective", "label", "expectedOutput", "resultSchema", "specialist"].includes(key),
+      (key) => !["objective", "label", "expectedOutput", "resultSchema", "specialist", "thinkingLevel"].includes(key),
     ) ||
     [value.objective, value.label, value.expectedOutput].some(
       (field) => field !== undefined && typeof field !== "string",
-    )
+    ) ||
+    (value.thinkingLevel !== undefined && !AgentModelSchema.safeParse({ thinkingLevel: value.thinkingLevel }).success)
   ) {
     throw new Error("Delegation step has a malformed instruction snapshot.");
   }

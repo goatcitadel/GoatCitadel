@@ -1,4 +1,4 @@
-import type { ChatCompletionRequest, ChatReplyLimits } from "@goatcitadel/contracts";
+import type { AgentRunLimits, ChatCompletionRequest, ChatReplyLimits } from "@goatcitadel/contracts";
 import { estimateFirstProviderRequestInputTokens } from "./chat-agent-prompt-budget-receipt.js";
 
 /**
@@ -15,8 +15,10 @@ export interface TurnProgressClock {
   readonly productiveToolRuns: number;
 }
 
+/** What one of the limits saved on an agent ends. These hold for every turn, whatever its budget. */
+export type AgentTurnCeiling = "agent_time" | "agent_tool_runs" | "agent_spend";
 /** `spend` is a goal's own limit, which also holds for a turn that keeps one window. */
-export type TurnCeiling = "time" | "tool_runs" | "context" | "spend";
+export type TurnCeiling = "time" | "tool_runs" | "context" | "spend" | AgentTurnCeiling;
 
 /** Always left for the answer written from the work so far. */
 export const TURN_FINAL_ANSWER_RESERVE_MS = 60_000;
@@ -63,7 +65,7 @@ export function readTurnCeiling(input: {
   readonly clock: TurnProgressClock;
   readonly toolRunsUsed: number;
   readonly now: number;
-}): TurnCeiling | undefined {
+}): "time" | "tool_runs" | undefined {
   // Time comes first: past the tool-call limit a proved coding run may still ask for its answer, past the time not.
   if (input.now >= input.clock.stopStartingAt) return "time";
   return input.toolRunsUsed >= input.clock.maxToolCalls ? "tool_runs" : undefined;
@@ -107,6 +109,18 @@ export function describeTurnCeiling(ceiling: TurnCeiling, limits: ChatReplyLimit
       ? countOf(limits.maxToolCalls ?? 0, "tool call")
       : countOf(limits.maxMinutes ?? 0, "minute");
   return `This reply reached the limit you set (${amount}) before the work was finished.`;
+}
+
+export const isAgentCeiling = (ceiling: TurnCeiling): ceiling is AgentTurnCeiling => ceiling.startsWith("agent_");
+
+export function describeAgentCeiling(ceiling: AgentTurnCeiling, limits: Partial<AgentRunLimits>): string {
+  const amount =
+    ceiling === "agent_spend"
+      ? `$${limits.costUsd}`
+      : ceiling === "agent_tool_runs"
+        ? countOf(limits.toolCalls ?? 0, "tool call")
+        : countOf(limits.minutes ?? 0, "minute");
+  return `This run reached the limit set for its agent (${amount}) before the work was finished.`;
 }
 
 const countOf = (count: number, unit: string) => `${count.toLocaleString("en-US")} ${unit}${count === 1 ? "" : "s"}`;

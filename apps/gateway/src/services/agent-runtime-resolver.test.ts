@@ -98,7 +98,7 @@ describe("what a saved agent gives a model", () => {
     const { agent, unused } = await previewAgentRuntime(
       reading({ access, defaultTools: [], presetDefaults: undefined }),
       qa.agentId,
-      ["bundled:a"],
+      { loadableSkillIds: ["bundled:a"] },
     );
     expect(agent.limits).toEqual({
       source: `agent:${qa.agentId}@2`,

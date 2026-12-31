@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentMemoryAccess,
+  agentRunLimits,
   agentSkillAllowed,
   carryAgentToolCeiling,
   combineAgentToolCeilings,
@@ -113,5 +114,24 @@ describe("skill and memory limits", () => {
       expect(agentSkillAllowed(damaged, "bundled:a")).toBe(false);
       expect(agentMemoryAccess(damaged)).toEqual({ read: false, write: false });
     }
+  });
+});
+
+describe("agentRunLimits", () => {
+  it("takes the lowest of each limit across the layers", () => {
+    const ceiling: AgentToolCeiling = {
+      version: 1,
+      layers: [
+        { source: "agent:lead@2", run: { costUsd: 2, minutes: 5 } },
+        { source: "agent:qa@5", run: { costUsd: 0.5, toolCalls: 9 } },
+        { source: "agent:ops@1", memory: "off" },
+      ],
+    };
+    expect(agentRunLimits(readAgentToolCeiling(ceiling))).toEqual({ costUsd: 0.5, minutes: 5, toolCalls: 9 });
+  });
+
+  it("limits nothing without layers", () => {
+    expect(agentRunLimits(undefined)).toEqual({});
+    expect(agentRunLimits(parent)).toEqual({});
   });
 });

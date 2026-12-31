@@ -14,7 +14,7 @@ import {
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 import type { ChatTurnAgentRunnerInput } from "./chat-turn-agent-runner.js";
-import { readDelegatedSpecialists } from "./agent-runtime-resolver.js";
+import { resolveDelegatedAgents, type DelegatedAgent } from "./agent-runtime-resolver.js";
 import { describeArchivedRoles, specialistPlanHash, splitArchivedRoles } from "./agent-specialist-service.js";
 import type { ChatDelegationRunOptions } from "./chat-delegation-service.js";
 import { isRestrictedAutonomousPermissionProfile } from "./code-mode-request-eligibility.js";
@@ -37,11 +37,15 @@ export interface ConfirmedDelegationProposal {
   roles: string[];
   /** Suggested roles left out because their profile is archived, kept so the stored question can name them. */
   archivedRoles?: string[];
+  /** Each role that runs on its agent's own model, kept so the stored question can name it. */
+  workerModels?: string[];
   declined?: boolean;
 }
 
 export interface ConfirmedDelegationHost {
   storage: Storage;
+  /** Each role that would run on its agent's own model, for example "qa on a-model". */
+  describeWorkerModels(run: ChatTurnAgentRunnerInput, agents: ReadonlyMap<string, DelegatedAgent>): Promise<string[]>;
   assertDelegationExecutionAllowed?(turn: { sessionId: string; turnId: string; workspaceId?: string }): Promise<void>;
   runDelegation(
     sessionId: string,
@@ -381,18 +385,19 @@ export async function resolveConfirmedDelegation(
   if (proposal?.declined) return;
   const expectedHash = bindingHash(input, content);
   if (!proposal) {
-    const { roles, archivedRoles } = await splitArchivedRoles(
-      storage.agentProfiles,
-      suggestActiveTurnDelegationRoles(content),
-    );
+    const { agentProfiles } = storage;
+    const { roles, archivedRoles } = await splitArchivedRoles(agentProfiles, suggestActiveTurnDelegationRoles(content));
     if (!roles.length) return;
+    const agents = await resolveDelegatedAgents(agentProfiles, roles);
+    const workerModels = await host.describeWorkerModels(input, agents);
     const proposed: ConfirmedDelegationProposal = {
       promptId: randomUUID(),
       bindingHash: expectedHash,
-      specialistHash: specialistPlanHash(await readDelegatedSpecialists(storage.agentProfiles, roles)),
+      specialistHash: specialistPlanHash(agents),
       objective: content,
       roles,
       ...(archivedRoles.length ? { archivedRoles } : {}),
+      ...(workerModels.length ? { workerModels } : {}),
     };
     const state = await updateChatTurnControl(storage, input.sessionId, input.turnId, (current) => ({
       ...current,
@@ -414,7 +419,7 @@ export async function resolveConfirmedDelegation(
         required: true,
         dismissible: false,
         title: "Delegate this task?",
-        question: `Use ${proposal.roles.join(", ")} for this task?${describeArchivedRoles(proposal.archivedRoles)}\n\n${proposal.objective.slice(0, 4000)}`,
+        question: `Use ${proposal.roles.join(", ")} for this task?${describeArchivedRoles(proposal.archivedRoles)}${proposal.workerModels?.length ? ` Own models: ${proposal.workerModels.join(", ")}.` : ""}\n\n${proposal.objective.slice(0, 4000)}`,
         options: [
           {
             optionId: "run_plan",
@@ -471,6 +476,7 @@ export async function resolveConfirmedDelegation(
       executionPlanId: proposal.promptId,
       stableRunKey: proposal.promptId,
       expectedSpecialistHash: proposal.specialistHash,
+      expectedWorkerModels: proposal.workerModels ?? [],
       requireChildWatchers: true,
       agentCeiling: turnAgentCeiling(input.policyContext, input) ?? null,
       preDispatchGuard: async () => {
@@ -543,11 +549,22 @@ export async function reconcileConfirmedDelegationChild(
   const settled = await host.materialize({ ...input, delegationRunId: delegation.runId, stepId: step.stepId });
   if (settled.outcome === "rejected" || ["completed", "failed", "cancelled", "dead_lettered"].includes(parent.status))
     return;
-  if (parent.status !== "waiting" || !(await host.reconcileWaiting(parent.runId))) return;
-  await host.wake(parent.runId, {
+  if (parent.status !== "waiting") return;
+  await wakeWaitingParent(host, parent.runId, delegation.runId, { childTurnId: input.childTurnId });
+}
+
+/** Without a wake, the next owner tick retries the same stored plan. */
+async function wakeWaitingParent(
+  host: Parameters<typeof reconcileConfirmedDelegationChild>[0],
+  parentRunId: string,
+  delegationRunId: string,
+  cause: { childTurnId: string } | { recovered: true },
+): Promise<void> {
+  if (!(await host.reconcileWaiting(parentRunId))) return;
+  await host.wake(parentRunId, {
     eventKey: CONFIRMED_DELEGATION_WAKE_EVENT,
-    correlationId: delegation.runId,
-    payload: { delegationRunId: delegation.runId, childTurnId: input.childTurnId },
+    correlationId: delegationRunId,
+    payload: { delegationRunId, ...cause },
   });
 }
 
@@ -590,12 +607,7 @@ export async function reconcileWaitingConfirmedDelegations(
       }
       const steps = await storage.chatDelegationSteps.listByRun(delegation.runId);
       if (!control.toolClosure && steps.some((step) => step.status === "running")) continue;
-      if (!(await host.reconcileWaiting(runId))) continue; // The next owner tick retries the same stored plan.
-      await host.wake(runId, {
-        eventKey: CONFIRMED_DELEGATION_WAKE_EVENT,
-        correlationId: delegation.runId,
-        payload: { delegationRunId: delegation.runId, recovered: true },
-      });
+      await wakeWaitingParent(host, runId, delegation.runId, { recovered: true });
     } catch (error) {
       // A corrupt or temporarily unavailable owner must not starve independent
       // waiting turns. Report failures after the remaining owners reconcile.

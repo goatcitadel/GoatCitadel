@@ -96,6 +96,26 @@ export function agentProfileRevisionTests(open: () => DatabaseClient): void {
     assert.throws(() => repo.update(agentId, { access: { memory: "on" as never } }, AT));
   });
 
+  it("saves, restores and copies the model and the run limits, and keeps them when an edit leaves them out", () => {
+    const repo = new AgentProfileRepository(open());
+    const { agentId } = newAgent(repo);
+    const sections = {
+      model: { providerId: "anthropic", model: "claude-opus-5-6", thinkingLevel: "deep" as const },
+      limits: { costUsd: 0.5, toolCalls: 12 },
+    };
+    const pick = ({ model, limits }: AgentProfileRecord) => ({ model, limits });
+    assert.deepEqual(pick(repo.update(agentId, sections, AT)), sections);
+    assert.deepEqual(repo.listRevisions(agentId).items[0]?.changedFields, ["model", "limits"]);
+    assert.deepEqual(pick(repo.update(agentId, { title: "Reader" }, AT)), sections);
+    assert.deepEqual(pick(repo.duplicate(agentId, { roleId: `copy-${randomUUID()}` })), sections);
+    const cleared = repo.restoreRevision(agentId, 1, repo.get(agentId).updatedAt, undefined, AT);
+    assert.equal("model" in cleared || "limits" in cleared, false);
+    assert.deepEqual(pick(repo.restoreRevision(agentId, 2, cleared.updatedAt, undefined, AT)), sections);
+    const removed = repo.update(agentId, { model: null, limits: null }, AT);
+    assert.equal("model" in removed || "limits" in removed, false);
+    assert.throws(() => repo.update(agentId, { limits: { minutes: 0 } }, AT));
+  });
+
   it("never reads damaged limits as no limits", () => {
     const db = open();
     const repo = new AgentProfileRepository(db);
@@ -104,6 +124,12 @@ export function agentProfileRevisionTests(open: () => DatabaseClient): void {
       db.prepare("UPDATE agent_profiles SET access_json = ? WHERE agent_id = ?").run(damaged, agentId);
       assert.equal("access" in repo.get(agentId), true);
       assert.throws(() => agentConfigFromProfile(repo.get(agentId)));
+    }
+    const other = newAgent(repo);
+    for (const column of ["model_json", "limits_json"]) {
+      db.prepare(`UPDATE agent_profiles SET ${column} = ? WHERE agent_id = ?`).run('{"minutes":"many"}', other.agentId);
+      assert.throws(() => agentConfigFromProfile(repo.get(other.agentId)));
+      db.prepare(`UPDATE agent_profiles SET ${column} = NULL WHERE agent_id = ?`).run(other.agentId);
     }
     // An unrelated edit must not drop them either, but they can be replaced.
     assert.throws(() => repo.update(agentId, { title: "New" }, AT));

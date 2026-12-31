@@ -11,7 +11,7 @@ import {
 } from "./agent-access-runtime.js";
 
 const layer = (access: AgentAccessInput) =>
-  agentLimitsLayer(AgentAccessSchema.parse(access), { agentId: "qa", revision: 3 });
+  agentLimitsLayer({ access: AgentAccessSchema.parse(access) }, { agentId: "qa", revision: 3 });
 
 describe("an agent's saved limits", () => {
   it("become one layer that names the agent's version", () => {
@@ -32,7 +32,9 @@ describe("an agent's saved limits", () => {
   });
 
   it("limit nothing when nothing is limited", () => {
-    expect(agentLimitsLayer(undefined, { agentId: "qa", revision: 3 })).toBeUndefined();
+    expect(agentLimitsLayer({}, { agentId: "qa", revision: 3 })).toBeUndefined();
+    const run = { toolCalls: 3 };
+    expect(agentLimitsLayer({ limits: run }, { agentId: "qa", revision: 3 })).toMatchObject({ run });
     expect(layer({ tools: { mode: "inherit" }, skills: { mode: "inherit", always: ["bundled:qa"] } })).toBeUndefined();
   });
 

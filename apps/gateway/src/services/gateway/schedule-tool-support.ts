@@ -166,7 +166,7 @@ export function validateScheduleCreate(input: ScheduleCreateValidationInput): Sc
   const { args, policyContext } = input;
   // The fired turn uses the scheduled profile and doesn't know this agent's limits, so it could do more than the agent.
   if (policyContext?.agentCeiling !== undefined) {
-    throw new Error("This agent can't schedule work yet, because its tool limits wouldn't apply later.");
+    throw new Error("This agent can't schedule work yet, because its limits wouldn't apply later.");
   }
   const prompt = args.prompt?.trim();
   if (!prompt) {

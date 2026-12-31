@@ -27,6 +27,8 @@ export interface TurnRuntimeRequest {
   parentTurnId?: string;
   branchKind?: ChatTurnBranchKind;
   sourceTurnId?: string;
+  /** The turn this one tries again by itself. Both count as one run of an agent. */
+  reflectsOnTurnId?: string;
   content: string;
   mode: ChatMode;
   model?: string;

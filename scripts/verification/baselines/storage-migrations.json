@@ -5,9 +5,9 @@
     "sqlite": {
       "path": "packages/storage/src/sqlite.ts",
       "registryName": "SCHEMA_MIGRATION_GROUPS",
-      "expectedCount": 302,
+      "expectedCount": 303,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 302,
+      "expectedLastVersion": 303,
       "migrations": [
         {
           "version": 1,
@@ -2122,15 +2122,22 @@
           "groupName": "canonical",
           "definitionSha256": "ecd98238d330bcb26efef5d77ae2d3a22f736fc794d67d4c2284e5d1832cffe5",
           "implementationSha256": "0eaa47b4a12d5c785bb170018fc66315a74757a4b1a00332162ac82634616d7c"
+        },
+        {
+          "version": 303,
+          "name": "agent_profile_model_limits",
+          "groupName": "canonical",
+          "definitionSha256": "d931a3b65ffaf70659c5f57e610a64354731a29e65db5b893f9f1f87f325a7ef",
+          "implementationSha256": "1db8253ed496d49d2fc3b830b2e595399ffade08552dd7e01d6f1f2cac67f181"
         }
       ]
     },
     "postgres": {
       "path": "packages/storage/src/postgres/migrations.ts",
       "registryName": "POSTGRES_MIGRATIONS",
-      "expectedCount": 256,
+      "expectedCount": 257,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 256,
+      "expectedLastVersion": 257,
       "migrations": [
         {
           "version": 1,
@@ -3681,6 +3688,12 @@
           "name": "agent_profile_access",
           "definitionSha256": "78348538626ddb356e0c30947b4bcbbe67294b7fa9a4f4af41b8974bdc8da5be",
           "runtimeIntegritySha256": "a86820cd38a6d2d911b04df09c59bb1d40bfe2def890c38f4ac104c9b9315d18"
+        },
+        {
+          "version": 257,
+          "name": "agent_profile_model_limits",
+          "definitionSha256": "3cc49322fa9a28a5648ba42e4e8acd89deaab9b44a768826724089729422a631",
+          "runtimeIntegritySha256": "5d63b426dc5c75e6140ea8448ef3432abc7a15f1fb1eb3055b562b25cb862eff"
         }
       ]
     }

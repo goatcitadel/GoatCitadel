@@ -24,4 +24,10 @@ export const AGENT_PROFILE_ACCESS_POSTGRES_SQL = `
 ALTER TABLE agent_profiles ADD COLUMN IF NOT EXISTS access_json TEXT;
 `;
 
+/** Which model an agent prefers, and the limits on one of its runs. */
+export const AGENT_PROFILE_MODEL_LIMITS_POSTGRES_SQL = `
+ALTER TABLE agent_profiles ADD COLUMN IF NOT EXISTS model_json TEXT;
+ALTER TABLE agent_profiles ADD COLUMN IF NOT EXISTS limits_json TEXT;
+`;
+
 export const AGENT_PROFILE_REVISION_SQLITE_SQL = REVISIONS_TABLE.replaceAll(/\bBIGINT\b/g, "INTEGER");

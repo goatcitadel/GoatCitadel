@@ -9,7 +9,8 @@
  * Pattern reference: comms-service.ts, settings-auth-service.ts.
  */
 
-import { resolveChatAgent } from "./agent-runtime-resolver.js";
+import { withAgentModel, withCheckedProviders } from "./agent-model-runtime.js";
+import { previewAgentRuntime } from "./agent-runtime-resolver.js";
 import { chatListPreview } from "./chat-list-preview.js";
 import { createHash, randomUUID } from "node:crypto";
 import { logger, resolveSessionRoute } from "@goatcitadel/gateway-core";
@@ -80,6 +81,7 @@ export interface ChatSessionDependencies {
   removeChatSessionStoredFile(storageRelPath: string): Promise<void>;
   copyChatSessionStoredFile(storageRelPath: string, copyId: string): Promise<string>;
   getChatSessionModelDefaults(): Pick<ChatSessionPrefsRecord, "providerId" | "model" | "thinkingLevel">;
+  readonly llmService: Parameters<typeof withAgentModel>[0]["llm"];
   ensureChatSessionModelDefaults(sessionId: string, prefs: ChatSessionPrefsRecord): ChatSessionPrefsRecord;
   hydrateChatPrefsWithAutonomy(sessionId: string, prefs: ChatSessionPrefsRecord): Promise<ChatSessionPrefsRecord>;
   patchSessionAutonomyPrefs(
@@ -1401,6 +1403,22 @@ export async function updateChatSessionPrefs(
   return prefs;
 }
 
+/** Refuses an agent that no message could use now, not when the next message is sent. */
+async function applyChosenAgent(
+  deps: ChatSessionDependencies,
+  sessionId: string,
+  patch: ChatSessionPrefsPatch,
+): Promise<ChatSessionPrefsPatch> {
+  if (patch.agentId === undefined) return patch;
+  const { agentProfiles } = deps.storage;
+  const next = patch.agentId ? await previewAgentRuntime(agentProfiles, patch.agentId) : undefined;
+  const chat = await deps.storage.chatSessionPrefs.get(sessionId);
+  if ((patch.agentId ?? undefined) === chat?.agentId) return patch;
+  const previous = chat?.agentId ? await agentProfiles.find(chat.agentId) : undefined;
+  const llm = await withCheckedProviders(deps.llmService, [next?.model]);
+  return withAgentModel({ patch, chat, previous: previous?.model, next: next?.model, llm });
+}
+
 async function persistChatSessionPrefs(
   deps: ChatSessionDependencies,
   sessionId: string,
@@ -1408,11 +1426,9 @@ async function persistChatSessionPrefs(
   expectedRevision?: number,
 ): Promise<ChatSessionPrefsRecord> {
   const { expectedRevision: inputExpectedRevision, ...prefsInput } = input;
-  // Refuse an agent that no message could use now, not when the next message is sent.
-  if (prefsInput.agentId) await resolveChatAgent(deps.storage.agentProfiles, prefsInput.agentId);
-  const normalizedInput = applyChatModePresetToPatch(prefsInput);
-  const { basePatch, autonomyPatch } = splitChatPrefsPatch(normalizedInput);
   const currentRevision = (await deps.storage.chatSessionRevisions.ensure(sessionId)).revision;
+  const agentInput = await applyChosenAgent(deps, sessionId, prefsInput);
+  const { basePatch, autonomyPatch } = splitChatPrefsPatch(applyChatModePresetToPatch(agentInput));
   const resolvedExpectedRevision = expectedRevision ?? inputExpectedRevision ?? currentRevision;
   const result = await deps.storage.runImmediateTransaction(async () => {
     if (!Number.isSafeInteger(resolvedExpectedRevision) || resolvedExpectedRevision < 1) {

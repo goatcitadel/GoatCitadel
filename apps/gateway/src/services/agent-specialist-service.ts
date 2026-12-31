@@ -6,8 +6,10 @@ import {
   redactStructuredSecrets,
   renderSpecialistInstructions,
   ValidationError,
+  type AgentModel,
   type AgentPresetDefaults,
   type AgentProfileRecord,
+  type AgentRunLimits,
   type AgentSpecialist,
   type ChatCompletionRequest,
   type DelegatedSpecialist,
@@ -40,7 +42,9 @@ export function findUnsafeAgentText(text: string): string | undefined {
 export function checkAgentText({
   specialist: _specialist,
   ...settings
-}: Partial<Omit<AgentProfileRecord, "specialist" | "presetDefaults" | "access">> & {
+}: Partial<Omit<AgentProfileRecord, "specialist" | "presetDefaults" | "access" | "model" | "limits">> & {
+  model?: AgentModel | null;
+  limits?: AgentRunLimits | null;
   access?: AgentAccessInput | null;
   specialist?: AgentSpecialist | null;
   presetDefaults?: AgentPresetDefaults | null;
@@ -98,10 +102,15 @@ export function assertSpecialistSelection(
   }
 }
 
-/** A confirmation binds the instructions that were current when the operator saw the proposal. */
-export function specialistPlanHash(specialists: Map<string, DelegatedSpecialist>): string {
+/** A confirmation binds the instructions and the models that were current when the operator saw the proposal. */
+export function specialistPlanHash(
+  agents: ReadonlyMap<string, { specialist?: DelegatedSpecialist; model?: AgentModel }>,
+): string {
+  const specialists = [...agents].flatMap(([role, { specialist }]) => (specialist ? [[role, specialist]] : []));
+  const models = [...agents].flatMap(([role, { model }]) => (model ? [[role, model]] : []));
+  // Without a model the hash is the one a plan proposed by an earlier release still carries.
   return createHash("sha256")
-    .update(canonicalJsonString([...specialists.entries()]))
+    .update(canonicalJsonString(models.length ? { specialists, models } : specialists))
     .digest("hex");
 }
 

@@ -4,6 +4,7 @@ import {
   TOOL_GROUPS,
   type AgentAccess,
   type AgentReference,
+  type AgentRunLimits,
   type AgentToolCeiling,
   type AgentToolCeilingLayer,
   type ChatMemoryMode,
@@ -34,11 +35,10 @@ export const TOOLS_EVERY_AGENT_KEEPS: readonly string[] = [
 
 /** One agent's saved limits in the form the Gateway enforces. Undefined when they limit nothing. */
 export function agentLimitsLayer(
-  access: AgentAccess | undefined,
+  { access, limits }: { access?: AgentAccess; limits?: AgentRunLimits },
   agent: Pick<AgentReference, "agentId" | "revision">,
 ): AgentToolCeilingLayer | undefined {
-  if (!access) return undefined;
-  const { tools, skills, memory } = access;
+  const { tools, skills, memory } = access ?? {};
   const layer = {
     ...(tools?.mode === "only"
       ? { allow: [...new Set([...TOOLS_EVERY_AGENT_KEEPS, ...toolsInGroups(tools.groups), ...tools.names])] }
@@ -47,6 +47,7 @@ export function agentLimitsLayer(
     ...(tools?.alwaysAsk.length ? { alwaysAsk: tools.alwaysAsk } : {}),
     ...(skills?.mode === "only" ? { skills: skills.ids } : {}),
     ...(memory ? { memory } : {}),
+    ...(limits ? { run: limits } : {}),
   };
   return Object.keys(layer).length > 0 ? { source: `agent:${agent.agentId}@${agent.revision}`, ...layer } : undefined;
 }

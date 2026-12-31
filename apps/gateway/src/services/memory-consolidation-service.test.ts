@@ -182,8 +182,7 @@ describe("MemoryConsolidationService", () => {
     const { service } = createHarness({
       now: () => new Date(time),
       resolveModelDefaults: async () => ({ local: true }),
-      listCompletedTracePage: async () =>
-        ["a", "b"].map((sessionId) => buildTrace({ turnId: sessionId, sessionId })),
+      listCompletedTracePage: async () => ["a", "b"].map((sessionId) => buildTrace({ turnId: sessionId, sessionId })),
       readTranscriptOrEmpty: async (sessionId) => buildEvents(sessionId, sessionId),
       claimProgress: async (_workspace, revision, leaseOwner, now, mode) => {
         if (mode === "renew") {

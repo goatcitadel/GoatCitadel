@@ -26,6 +26,7 @@ export function createSideChatTestDeps(asyncStorage: AsyncStorage): ChatSessionD
       model: undefined,
       thinkingLevel: "standard" as const,
     }),
+    llmService: { getRuntimeConfig: () => ({ providers: [] }) } as unknown as ChatSessionDependencies["llmService"],
     ensureChatSessionModelDefaults: (_sessionId, prefs) => prefs,
     hydrateChatPrefsWithAutonomy: async (_sessionId, prefs) => prefs,
     patchSessionAutonomyPrefs: vi.fn(),

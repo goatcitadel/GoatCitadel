@@ -1,4 +1,5 @@
 import type { AgentAccess, AgentAccessInput } from "./agent-access.js";
+import type { AgentModel, AgentRunLimits } from "./agent-model.js";
 import type { AgentSpecialist } from "./agent-specialist.js";
 import type { ChatMode } from "./chat.js";
 import type { RunVariableBindings, RunVariableSchema } from "./run-variables.js";
@@ -46,6 +47,10 @@ export interface AgentProfileRecord {
   specialistSource?: "builtin" | "custom";
   /** Limits on tools, skills and memory. Absent means none. */
   access?: AgentAccess;
+  /** Absent means the agent follows the chat and the global setting. */
+  model?: AgentModel;
+  /** Limits on one run. Absent means none. */
+  limits?: AgentRunLimits;
   richDefinitionId?: string;
   richDefinitionParseStatus?: RichAgentParseSupportStatus;
   richDefinitionSource?: RichAgentSourceProvider;
@@ -60,6 +65,8 @@ export interface AgentProfileRecord {
 export interface AgentProfileCreateInput {
   specialist?: AgentSpecialist;
   access?: AgentAccessInput;
+  model?: AgentModel;
+  limits?: AgentRunLimits;
   roleId: string;
   name: string;
   title: string;
@@ -75,6 +82,10 @@ export interface AgentProfileUpdateInput {
   specialist?: AgentSpecialist | null;
   /** Omit to preserve, null to remove every limit. */
   access?: AgentAccessInput | null;
+  /** Omit to preserve, null to follow the chat and the global setting. */
+  model?: AgentModel | null;
+  /** Omit to preserve, null to remove every run limit. */
+  limits?: AgentRunLimits | null;
   expectedUpdatedAt?: string;
   name?: string;
   title?: string;

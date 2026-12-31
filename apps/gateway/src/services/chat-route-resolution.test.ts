@@ -7,6 +7,7 @@ import {
 import { describe, expect, it, vi } from "vitest";
 import { createNoopSecretStore } from "../test/llm-fixtures.js";
 import {
+  buildPreviewPrefs,
   createRoutingDecisionFingerprint,
   preflightChatRoute,
   resolveChatRouteDescriptor,
@@ -113,6 +114,25 @@ function createHost(input?: {
     })),
   };
 }
+
+describe("the settings a route is checked with", () => {
+  const saved = { providerId: "openai", model: "chosen", thinkingLevel: "deep" } as Parameters<
+    typeof buildPreviewPrefs
+  >[0];
+  const check = (named: { providerId?: string; model?: string }) =>
+    buildPreviewPrefs(saved, { action: "send", ...named });
+
+  it("are the saved ones where the request names none", () => {
+    expect(check({})).toMatchObject(saved);
+    expect(check({ providerId: "openai" })).toMatchObject(saved);
+    expect(check({ model: "other" })).toMatchObject({ ...saved, model: "other" });
+  });
+
+  it("don't give another provider the saved model", () => {
+    const { providerId, model } = check({ providerId: "google" });
+    expect({ providerId, model }).toEqual({ providerId: "google", model: undefined });
+  });
+});
 
 describe("chat-route-resolution", () => {
   describe("managed Qwen reachability", () => {

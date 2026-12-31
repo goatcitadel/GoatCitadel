@@ -55,3 +55,9 @@ describe("recoveryHint at the daily spending limit", () => {
     expect(recoveryHint(turn, false)).toContain("Run details");
   });
 });
+
+it("offers a new run after an agent's own limit, not a change to the Chat limits", () => {
+  const failure = { failureClass: "turn_budget_exceeded", message: "x", replyStop: "agent_limit" };
+  const turn = { trace: { startedAt: "2020-01-01T10:00:00.000Z", failure } } as unknown as ChatThreadTurnRecord;
+  expect(recoveryHint(turn, true)).toBe("Ask GoatCitadel to continue. A new run starts with the agent's full limits.");
+});
