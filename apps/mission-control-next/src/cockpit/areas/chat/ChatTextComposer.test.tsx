@@ -1766,3 +1766,91 @@ it.each([
     }
   },
 );
+
+describe("Escape while a reply runs", () => {
+  // The key listener loads once a reply runs.
+  const show = (props: ComposerProps) =>
+    act(async () => {
+      root.render(<ChatTextComposer props={props} />);
+      await import("./EscapeToStopResponse");
+      await vi.dynamicImportSettled();
+    });
+
+  async function pressEscape(target: EventTarget, init: KeyboardEventInit = {}) {
+    await act(async () => {
+      target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, ...init }));
+      // The stop is decided after every other Escape listener has had its turn.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  }
+
+  it("stops the reply from the message box or the page, and keeps the draft", async () => {
+    const props = composerProps({ draft: "Next question", hasActiveStream: true });
+    await show(props);
+    await pressEscape(props.composerRef.current!);
+    await pressEscape(document.body);
+    expect(props.onStopActiveTurn).toHaveBeenCalledTimes(2);
+    expect(props.onDraftChange).not.toHaveBeenCalled();
+    const stop = [...container.querySelectorAll("button")].find((button) => button.textContent === "Stop response");
+    expect(stop?.title).toBe("Stop response (Esc)");
+  });
+
+  it("does nothing without a running reply or while it is already stopping", async () => {
+    const props = composerProps({ hasActiveStream: false });
+    await show(props);
+    await pressEscape(document.body);
+    await show({ ...props, hasActiveStream: true, isStopPending: true });
+    await pressEscape(document.body);
+    expect(props.onStopActiveTurn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["another text field", "<input />", "input"],
+    ["an open menu", '<div role="menu"><button type="button">Item</button></div>', "button"],
+    ["the inspector", '<aside data-inspector-mode="docked"><button type="button">Close</button></aside>', "button"],
+    ["a dialog", '<div role="dialog"><button type="button">OK</button></div>', "button"],
+    ["a waiting question", '<form data-chat-waiting-decision=""><input type="radio" /></form>', "input"],
+    ["an open tooltip", '<button type="button">Pin</button><span role="tooltip">Pin</span>', "button"],
+  ])("leaves Escape to %s", async (_label, html, selector) => {
+    const props = composerProps({ hasActiveStream: true });
+    await show(props);
+    const other = document.createElement("div");
+    other.innerHTML = html;
+    document.body.append(other);
+    try {
+      await pressEscape(other.querySelector(selector)!);
+      expect(props.onStopActiveTurn).not.toHaveBeenCalled();
+    } finally {
+      other.remove();
+    }
+  });
+
+  it("leaves Escape to a tooltip that opened before the reply started and closes first", async () => {
+    await show(composerProps({ hasActiveStream: false }));
+    const tooltip = document.createElement("span");
+    tooltip.setAttribute("role", "tooltip");
+    document.body.append(tooltip);
+    // Registered before the reply's listener, so the tooltip is gone by the time that one runs.
+    const close = () => tooltip.remove();
+    document.addEventListener("keydown", close);
+    try {
+      const props = composerProps({ hasActiveStream: true });
+      await show(props);
+      await pressEscape(document.body);
+      expect(tooltip.isConnected).toBe(false);
+      expect(props.onStopActiveTurn).not.toHaveBeenCalled();
+      await pressEscape(document.body);
+      expect(props.onStopActiveTurn).toHaveBeenCalledOnce();
+    } finally {
+      document.removeEventListener("keydown", close);
+      tooltip.remove();
+    }
+  });
+
+  it("ignores a held key, so closing something with Escape cannot also stop the reply", async () => {
+    const props = composerProps({ hasActiveStream: true });
+    await show(props);
+    await pressEscape(document.body, { repeat: true });
+    expect(props.onStopActiveTurn).not.toHaveBeenCalled();
+  });
+});

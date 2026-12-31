@@ -124,6 +124,16 @@ describe("normalizeAgentTurnCronActionConfig", () => {
     });
   });
 
+  it("keeps a web limit and ignores any other web access value", () => {
+    const read = (fullWebAccess: unknown) =>
+      normalizeAgentTurnCronActionConfig({
+        agentTurn: { prompt: "Scheduled work", createdBy: { operatorId: "op-1", fullWebAccess } },
+      })?.agentTurn?.createdBy;
+    expect(read(false)).toEqual({ operatorId: "op-1", fullWebAccess: false });
+    expect(read(true)).toEqual({ operatorId: "op-1" });
+    expect(read("false")).toEqual({ operatorId: "op-1" });
+  });
+
   it("drops a creator block with no usable fields", () => {
     const config = normalizeAgentTurnCronActionConfig({
       agentTurn: { prompt: "Scheduled work", createdBy: { operatorId: "   " } },

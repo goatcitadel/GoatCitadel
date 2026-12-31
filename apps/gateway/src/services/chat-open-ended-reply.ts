@@ -21,6 +21,7 @@ const UNKNOWN_MODEL_OUTPUT_TOKENS = 32_000;
 
 /** Prompt estimates run low on dense text. */
 const PROMPT_ESTIMATE_MARGIN = 1.1;
+const CHAT_TEMPLATE_TOKENS = 512;
 
 /** Enumerable symbols survive internal request spreads but never reach JSON. */
 export function markOpenEndedReply<T extends ChatCompletionRequest>(request: T): T {
@@ -53,8 +54,18 @@ export function resolveFullOutputTokenCap(input: {
 }): number {
   const limit = Math.floor(input.outputTokenLimit || UNKNOWN_MODEL_OUTPUT_TOKENS);
   if (!input.contextWindowTokens) return limit;
-  const room = Math.floor(input.contextWindowTokens - input.promptTokens * PROMPT_ESTIMATE_MARGIN - 512);
+  const room = estimateReplyRoom(input.contextWindowTokens, input.promptTokens);
   return Math.max(1, Math.min(limit, room));
+}
+
+/** Includes a margin for tokenizer differences and room for the provider's chat template. */
+export function estimateReplyRoom(contextWindowTokens: number, promptTokens: number): number {
+  return Math.floor(contextWindowTokens - promptTokens * PROMPT_ESTIMATE_MARGIN - CHAT_TEMPLATE_TOKENS);
+}
+
+/** Even a very small local window needs enough room for its template and an answer. */
+export function lastUsablePromptSize(contextWindowTokens: number): number {
+  return Math.max(1, Math.floor((contextWindowTokens - CHAT_TEMPLATE_TOKENS - 1) / PROMPT_ESTIMATE_MARGIN));
 }
 
 interface ReplyModelLimits {

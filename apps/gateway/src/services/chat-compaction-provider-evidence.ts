@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type { ChatTurnTraceRecord } from "@goatcitadel/contracts";
 import type { ChatCompactionDimension } from "./chat-message-history-service.js";
 import type { ChatTurnSessionState } from "./chat-turn-prep-service.js";
 
@@ -8,13 +9,39 @@ interface ExactFirstProviderUsage {
   observedTurnCount: number;
 }
 
+function matchingFirstProviderUsage(trace: ChatTurnTraceRecord | undefined, dimension: ChatCompactionDimension) {
+  if (trace?.status !== "completed" || !dimension.providerId || !dimension.model) return undefined;
+  const usage = trace.completion?.firstProviderRequestUsage;
+  return usage?.providerId === dimension.providerId &&
+    usage.model === dimension.model &&
+    usage.compactionDimensionHash === dimension.dimensionHash
+    ? usage
+    : undefined;
+}
+
+/** Only for estimating initial local pressure. Missing usage cannot measure the effect of compaction. */
+export function resolveInitialLocalInputEstimate(
+  trace: ChatTurnTraceRecord | undefined,
+  dimension: ChatCompactionDimension,
+): number | undefined {
+  const usage = matchingFirstProviderUsage(trace, dimension);
+  return usage?.source === "deterministic_estimate" &&
+    usage.availability === "unavailable" &&
+    usage.unavailableReason === "provider_usage_missing" &&
+    usage.reportedInputTokens === undefined &&
+    Number.isSafeInteger(usage.effectiveInputTokens) &&
+    usage.effectiveInputTokens >= 0
+    ? usage.effectiveInputTokens
+    : undefined;
+}
+
 export function resolveExactFirstProviderUsage(
   state: ChatTurnSessionState | undefined,
   branchTurnIds: string[],
   dimension: ChatCompactionDimension,
   afterTurnId?: string,
 ): ExactFirstProviderUsage | undefined {
-  if (!state || !dimension.providerId || !dimension.model) {
+  if (!state) {
     return undefined;
   }
   const evidenceIndex = branchTurnIds.length - 1;
@@ -23,17 +50,10 @@ export function resolveExactFirstProviderUsage(
     return undefined;
   }
   const turnId = branchTurnIds[evidenceIndex]!;
-  const trace = state.tracesById.get(turnId);
-  if (trace?.status !== "completed") {
-    return undefined;
-  }
-  const usage = trace.completion?.firstProviderRequestUsage;
+  const usage = matchingFirstProviderUsage(state.tracesById.get(turnId), dimension);
   if (
     usage?.source !== "provider_reported" ||
     usage.availability !== "reported" ||
-    usage.compactionDimensionHash !== dimension.dimensionHash ||
-    usage.providerId !== dimension.providerId ||
-    usage.model !== dimension.model ||
     !Number.isSafeInteger(usage.reportedInputTokens) ||
     usage.reportedInputTokens! < 0 ||
     usage.effectiveInputTokens !== usage.reportedInputTokens

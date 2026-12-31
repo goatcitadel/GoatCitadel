@@ -745,10 +745,13 @@ async function executeBrowserNavigateNative(
 ): Promise<Record<string, unknown>> {
   try {
     return await withBrowserPage(url, args, config, executionContext, async (page, responseStatus) => {
+      await waitForPageToSettle(page);
       const title = await page.title();
-      const domWeather = await extractWeatherSnapshot(page, title);
+      const isWeatherPage = looksLikeWeatherPage(page.url(), title);
+      const domWeather = isWeatherPage ? await extractWeatherSnapshot(page, title) : undefined;
       let visualTextSnippet: string | undefined;
-      const visualWeather = domWeather ? undefined : await extractWeatherSnapshotFromVisualTree(page, title, maxChars);
+      const visualWeather =
+        isWeatherPage && !domWeather ? await extractWeatherSnapshotFromVisualTree(page, title, maxChars) : undefined;
       if (visualWeather) {
         visualTextSnippet = visualWeather.visualTextSnippet;
       }
@@ -861,21 +864,25 @@ async function executeBrowserExtractNative(
 ): Promise<Record<string, unknown>> {
   try {
     return await withBrowserPage(url, args, config, executionContext, async (page, responseStatus) => {
+      await waitForPageToSettle(page);
       const title = await page.title();
-      const domWeather = await extractWeatherSnapshot(page, title);
+      const isWeatherPage = looksLikeWeatherPage(page.url(), title);
+      const domWeather = isWeatherPage ? await extractWeatherSnapshot(page, title) : undefined;
       let visualTextSnippet: string | undefined;
-      const visualWeather = domWeather ? undefined : await extractWeatherSnapshotFromVisualTree(page, title, maxChars);
+      const visualWeather =
+        isWeatherPage && !domWeather ? await extractWeatherSnapshotFromVisualTree(page, title, maxChars) : undefined;
       if (visualWeather) {
         visualTextSnippet = visualWeather.visualTextSnippet;
       }
       const weather = domWeather ?? visualWeather?.weather;
-      const extracted = await extractText(page, selector, maxChars);
+      const extracted = await extractSelectorText(page, selector, maxChars);
       return {
         action: "extract",
         title,
         selector,
         status: responseStatus,
-        text: extracted,
+        text: extracted.text,
+        ...extracted.missed,
         weather,
         extractionMode: domWeather ? "dom" : visualWeather ? "visual" : "text",
         visualTextSnippet,
@@ -1003,7 +1010,7 @@ async function executeBrowserInteract(
       }
 
       const title = await page.title();
-      const text = await extractText(page, finalSelector, maxChars);
+      const extracted = await extractSelectorText(page, finalSelector, maxChars);
       let savedPath: string | undefined;
       if (outputPath) {
         const resolvedPath = path.resolve(outputPath);
@@ -1021,7 +1028,8 @@ async function executeBrowserInteract(
         status: responseStatus,
         finalUrl,
         finalSelector,
-        textSnippet: text,
+        textSnippet: extracted.text,
+        ...extracted.missed,
         screenshotPath: savedPath,
         stepsExecuted: steps.length,
       };
@@ -2118,15 +2126,34 @@ function throwIfBrowserExecutionAborted(signal?: AbortSignal): void {
 }
 
 async function extractText(page: PlaywrightPage, selector: string, maxChars: number): Promise<string> {
+  return (await extractSelectorText(page, selector, maxChars)).text;
+}
+
+/** Falls back to the whole page when the selector can't be read, and says so. */
+async function extractSelectorText(
+  page: PlaywrightPage,
+  selector: string,
+  maxChars: number,
+): Promise<{ text: string; missed?: { wholePageText: true; selectorNote: string } }> {
   await page.waitForTimeout(750);
   try {
     const text = await page.locator(selector).first().innerText({
       timeout: 5000,
     });
-    return text.replace(/\s+/g, " ").trim().slice(0, maxChars);
+    return { text: text.replace(/\s+/g, " ").trim().slice(0, maxChars) };
   } catch {
     const text = await page.locator("body").first().innerText({ timeout: 5000 });
-    return text.replace(/\s+/g, " ").trim().slice(0, maxChars);
+    return {
+      text: text.replace(/\s+/g, " ").trim().slice(0, maxChars),
+      ...(selector === "body"
+        ? {}
+        : {
+            missed: {
+              wholePageText: true,
+              selectorNote: "Nothing could be read with this selector, so the text is from the whole page.",
+            },
+          }),
+    };
   }
 }
 
@@ -2137,29 +2164,79 @@ interface WeatherSnapshot {
   temperature?: string;
 }
 
+const PAGE_SETTLE_MAX_MS = 3000;
+
+/** Lets a page built by scripts load its content. A page that never goes quiet is read after the limit. */
+async function waitForPageToSettle(page: PlaywrightPage): Promise<void> {
+  await Promise.race([
+    page.waitForLoadState("networkidle").catch(() => undefined),
+    page.waitForTimeout(PAGE_SETTLE_MAX_MS),
+  ]);
+}
+
+const WEATHER_PAGE_PATTERN =
+  /weather(?![a-z])|weather(?:map|api|channel|underground)|\b(?:hourly|daily|local|\d{1,2}[- ]day)[- ]forecast\b|\bcurrent conditions\b/i;
+
+/** Weather words also appear on ordinary pages, so only a page that says it is about weather gets a snapshot. */
+function looksLikeWeatherPage(url: string, title: string): boolean {
+  return (
+    namesWeather(url, title) ||
+    /^\s*forecast(?:\s+for\b|\s*(?:$|[|–—-]))/i.test(title) ||
+    /\/forecast(?:\/|$)/i.test(readUrlParts(url).pathname)
+  );
+}
+
+function namesWeather(url: string, title: string): boolean {
+  const { hostname, pathname } = readUrlParts(url);
+  return WEATHER_PAGE_PATTERN.test(title) || WEATHER_PAGE_PATTERN.test(`${hostname}${pathname}`);
+}
+
+function readUrlParts(url: string): { hostname: string; pathname: string } {
+  try {
+    return new URL(url);
+  } catch {
+    return { hostname: "", pathname: "" };
+  }
+}
+
+/** A page that only says "forecast" may be about sales, where "clear" is no weather. A temperature settles it. */
+function showsWeather(page: PlaywrightPage, title: string, temperature?: string, condition?: string): boolean {
+  return Boolean(temperature || (condition && namesWeather(page.url(), title)));
+}
+
 async function extractWeatherSnapshot(page: PlaywrightPage, title: string): Promise<WeatherSnapshot | undefined> {
+  if (
+    !namesWeather(page.url(), title) &&
+    !normalizeTemperature(title) &&
+    !normalizeTemperature(await extractText(page, "body", Number.POSITIVE_INFINITY))
+  ) {
+    // A forecast of something else: its weather widgets would only be waited for.
+    return undefined;
+  }
   await page.waitForTimeout(900);
-  const rawTemperature = await readFirstLocatorText(page, [
-    "[data-testid='TemperatureValue']",
-    "[data-testid='TemperatureValue'] span",
-    "[class*='CurrentConditions--tempValue']",
-    "[class*='CurrentConditions--tempValue'] span",
-    "[class*='CurrentConditions--primary-temp']",
-    "span[data-testid*='Temperature']",
-  ]);
-  const rawCondition = await readFirstLocatorText(page, [
-    "[data-testid='wxPhrase']",
-    "[data-testid='wxPhrase'] span",
-    "[class*='CurrentConditions--phraseValue']",
-    "[class*='CurrentConditions--phraseValue'] span",
-    "[class*='CurrentConditions--condition']",
-  ]);
-  const rawLocation = await readFirstLocatorText(page, [
-    "[data-testid='PresentationName']",
-    "[data-testid='LocationPageTitle']",
-    "[class*='CurrentConditions--location']",
-    "h1[data-testid*='LocationPageTitle']",
-    "h1",
+  const [rawTemperature, rawCondition, rawLocation] = await Promise.all([
+    readFirstLocatorText(page, [
+      "[data-testid='TemperatureValue']",
+      "[data-testid='TemperatureValue'] span",
+      "[class*='CurrentConditions--tempValue']",
+      "[class*='CurrentConditions--tempValue'] span",
+      "[class*='CurrentConditions--primary-temp']",
+      "span[data-testid*='Temperature']",
+    ]),
+    readFirstLocatorText(page, [
+      "[data-testid='wxPhrase']",
+      "[data-testid='wxPhrase'] span",
+      "[class*='CurrentConditions--phraseValue']",
+      "[class*='CurrentConditions--phraseValue'] span",
+      "[class*='CurrentConditions--condition']",
+    ]),
+    readFirstLocatorText(page, [
+      "[data-testid='PresentationName']",
+      "[data-testid='LocationPageTitle']",
+      "[class*='CurrentConditions--location']",
+      "h1[data-testid*='LocationPageTitle']",
+      "h1",
+    ]),
   ]);
   const body = await extractText(page, "body", 3500);
 
@@ -2167,7 +2244,7 @@ async function extractWeatherSnapshot(page: PlaywrightPage, title: string): Prom
   const condition = normalizeCondition(rawCondition) ?? normalizeCondition(title) ?? normalizeCondition(body);
   const location = normalizeLocation(rawLocation) ?? extractLocationFromTitle(title) ?? normalizeLocation(title);
 
-  if (!temperature && !condition) {
+  if (!showsWeather(page, title, temperature, condition)) {
     return undefined;
   }
 
@@ -2194,7 +2271,7 @@ async function extractWeatherSnapshotFromVisualTree(
   const condition = normalizeCondition(visualText) ?? normalizeCondition(title);
   const location = extractLocationFromTitle(title) ?? normalizeLocation(visualText) ?? normalizeLocation(title);
 
-  if (!temperature && !condition) {
+  if (!showsWeather(page, title, temperature, condition)) {
     return undefined;
   }
 
@@ -2246,19 +2323,20 @@ function collectAccessibilityText(node: AccessibilitySnapshotNode, output: strin
   }
 }
 
+/** The first selector in the list with text wins. A missing one waits out its timeout, so all are asked at once. */
 async function readFirstLocatorText(page: PlaywrightPage, selectors: string[]): Promise<string | undefined> {
-  for (const selector of selectors) {
-    try {
-      const value = await page.locator(selector).first().innerText({ timeout: 1200 });
-      const normalized = value.replace(/\s+/g, " ").trim();
-      if (normalized) {
-        return normalized;
+  const texts = await Promise.all(
+    selectors.map(async (selector) => {
+      try {
+        const value = await page.locator(selector).first().innerText({ timeout: 1200 });
+        return value.replace(/\s+/g, " ").trim();
+      } catch {
+        // This selector is not on the page; another one may be.
+        return "";
       }
-    } catch {
-      // Continue searching other selectors.
-    }
-  }
-  return undefined;
+    }),
+  );
+  return texts.find(Boolean);
 }
 
 function normalizeTemperature(input: string | undefined): string | undefined {

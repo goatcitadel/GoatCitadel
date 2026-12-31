@@ -342,6 +342,27 @@ test("main PRs and merge queues get one fail-closed release-proof check", () => 
   assert.match(result, /exit 1/);
 });
 
+test("a new push replaces a pull request's older run, and no other kind of run is ever cancelled", () => {
+  const folder = new URL("../../.github/workflows/", import.meta.url);
+  const workflows = fs
+    .readdirSync(folder)
+    .map((name) => ({ name, source: fs.readFileSync(new URL(name, folder), "utf8").replace(/\r\n/g, "\n") }))
+    // The nightly budgets have a queue of their own.
+    .filter(({ name, source }) => /\n  pull_request:/.test(source) && name !== "verification-ux-budgets-nightly.yml");
+  assert.ok(workflows.length >= 7);
+  for (const { name, source } of workflows) {
+    const concurrency = source.match(/\nconcurrency:\n((?:  .*\n)+)/)?.[1];
+    assert.equal(
+      concurrency,
+      [
+        "  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}\n",
+        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
+      ].join(""),
+      name,
+    );
+  }
+});
+
 test("release commit evidence excludes pull-request and merge-queue runs even when their reported head matches", () => {
   const pullRequest = { id: 1, head_sha: "abc123", event: "pull_request", conclusion: "success" };
   const mergeQueue = { id: 2, head_sha: "abc123", event: "merge_group", conclusion: "success" };

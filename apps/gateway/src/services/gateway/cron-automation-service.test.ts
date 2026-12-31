@@ -1658,6 +1658,52 @@ describe("missed runs catch up once", () => {
     ]);
   });
 
+  it("makes the first backup when the app was closed for the first one, and only once", async () => {
+    const cronJobs = new FakeCronJobs();
+    const cronRuns = new FakeCronRuns(cronJobs);
+    const effect = vi.fn(async () => {});
+    cronJobs.upsert(
+      buildTaskJob({
+        jobId: PRIVATE_BETA_BACKUP_JOB_ID,
+        action: "backup",
+        schedule: backupSchedule,
+        updatedAt: "2026-12-10T20:00:00.000Z",
+      }),
+    );
+
+    // Set up during the day, closed overnight, opened again the next morning.
+    await sweep(cronJobs, cronRuns, effect, [
+      "2026-12-10T20:01:00.000Z",
+      "2026-12-11T17:00:00.000Z",
+      "2026-12-11T17:01:00.000Z",
+    ]);
+
+    expect(effect).toHaveBeenCalledTimes(1);
+    expect(cronRuns.list()).toMatchObject([{ scheduledFor: "2026-12-11T10:30:00.000Z" }]);
+  });
+
+  it("waits for the next backup time when the schedule was just set up or switched on", () => {
+    const now = new Date("2026-12-11T18:00:00.000Z");
+    const job = buildTaskJob({
+      jobId: PRIVATE_BETA_BACKUP_JOB_ID,
+      action: "backup",
+      schedule: backupSchedule,
+      updatedAt: "2026-12-11T17:00:00.000Z",
+    });
+    expect(findMissedCronOccurrence(job, now)).toBeUndefined();
+    expect(findMissedCronOccurrence({ ...job, updatedAt: undefined }, now)).toBeUndefined();
+  });
+
+  it("leaves other maintenance that never ran waiting for its first window", () => {
+    const job = buildTaskJob({
+      jobId: "memory_flush_daily",
+      action: "memory_flush",
+      schedule: backupSchedule,
+      updatedAt: "2026-12-01T00:00:00.000Z",
+    });
+    expect(findMissedCronOccurrence(job, new Date("2026-12-11T18:00:00.000Z"))).toBeUndefined();
+  });
+
   it("does not run a second time the day a catch-up ran before the scheduled time", async () => {
     const cronJobs = new FakeCronJobs();
     const cronRuns = new FakeCronRuns(cronJobs);

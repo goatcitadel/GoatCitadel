@@ -369,9 +369,27 @@ describe("Task refetch", () => {
       await refreshing;
     });
     await vi.waitFor(() => expect(document.activeElement).toBe(button("New task")));
-    expect(button("Load more tasks").disabled).toBe(false);
+    await vi.waitFor(() => expect(button("Load more tasks").disabled).toBe(false));
     expect(container.textContent).toContain("Updated release");
   });
+});
+
+it("keeps New task usable while the board refreshes in the background", async () => {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <WorkBoard />
+      </QueryClientProvider>,
+    ),
+  );
+  const newTask = () => [...container.querySelectorAll("button")].find((item) => item.textContent === "New task")!;
+  await vi.waitFor(() => expect(newTask().disabled).toBe(false));
+  let settle!: (result: never) => void;
+  vi.mocked(fetchTasks).mockReturnValueOnce(new Promise((resolve) => (settle = resolve)));
+  await act(async () => void client.invalidateQueries({ queryKey: ["tasks"] }));
+  await vi.waitFor(() => expect(client.isFetching({ queryKey: ["tasks"] })).toBeGreaterThan(0));
+  expect(newTask().disabled).toBe(false);
+  await act(async () => settle({ items: [] } as never));
 });
 
 describe("WK-12 New task focus", () => {

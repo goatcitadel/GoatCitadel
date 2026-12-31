@@ -113,6 +113,7 @@ export function deriveScheduleCreator(
     ...(policyContext?.permissionProfileId ? { permissionProfileId: policyContext.permissionProfileId } : {}),
     ...(createdByJobId ? { createdByJobId } : {}),
     depth,
+    ...(policyContext?.fullWebAccess === false ? { fullWebAccess: false } : {}),
   };
 }
 

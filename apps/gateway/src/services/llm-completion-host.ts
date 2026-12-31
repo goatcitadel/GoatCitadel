@@ -25,6 +25,8 @@ export interface LlmCompletionHost {
         | "admitsDispatchWard"
         | "getModelContextWindow"
         | "getModelOutputTokenLimit"
+        | "getModelTokenMultiplier"
+        | "getLocalChatCompaction"
         | "withPublicCodexStatusSnapshot"
         | "getLocalChatRuntime"
       >

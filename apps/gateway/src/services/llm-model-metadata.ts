@@ -41,6 +41,14 @@ export function loadLlmModelMetadataManifest(path: string): LlmModelMetadataLoad
     errors.push(`llm-model-metadata: ${path} does not match manifest shape`);
     return { manifest: { ...EMPTY_MANIFEST }, errors };
   }
+  // A bad optional tuning value must not discard the window and output limits for every route.
+  for (const [key, entry] of Object.entries(parsed.entries)) {
+    const percent = entry.localCompactionPercent;
+    if (percent !== undefined && (!Number.isInteger(percent) || percent < 1 || percent > 99)) {
+      errors.push(`llm-model-metadata: ignoring localCompactionPercent for ${key}, expected an integer from 1 to 99`);
+      delete entry.localCompactionPercent;
+    }
+  }
   return { manifest: parsed, errors };
 }
 

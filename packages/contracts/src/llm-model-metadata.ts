@@ -12,6 +12,8 @@ export interface LlmModelReasoningMetadata {
 export interface LlmModelMetadataEntry {
   contextWindow: number;
   outputTokenLimit: number;
+  /** Automatic Chat compaction on loopback endpoints. Whole percent from 1 to 99, default 80. */
+  localCompactionPercent?: number;
   thinking?: "off" | "auto";
   /** Lifecycle status of the model. Absent implies "available". */
   status?: LlmModelLifecycleStatus;

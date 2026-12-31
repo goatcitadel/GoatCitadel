@@ -1,9 +1,21 @@
-import { useCallback, useEffect, useMemo, type RefObject } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, type ComponentType, type RefObject } from "react";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { ChatThreadTurnRecord } from "@goatcitadel/contracts";
 import { ChatStickyPrompt } from "./ChatStickyPrompt";
-import { ChatTurnRail } from "./ChatTurnRail";
+import type { ChatTurnRailProps } from "./ChatTurnRail";
 import { turnPromptStart, useTranscriptPosition } from "./use-transcript-position";
+
+/** The rail starts at this many messages; below it the whole conversation fits a glance. */
+const TURN_RAIL_MIN_TURNS = 3;
+
+// Scrolling reaches every message without the rail, so a failed load is silent.
+const ChatTurnRail = lazy(
+  (): Promise<{ default: ComponentType<ChatTurnRailProps> }> =>
+    import("./ChatTurnRail").then(
+      (module) => ({ default: module.ChatTurnRail }),
+      () => ({ default: () => null }),
+    ),
+);
 
 /**
  * The sticky question bar and the turn rail over the transcript. It owns the scroll-position reads, so scrolling
@@ -62,7 +74,11 @@ export function ChatTranscriptNavigation({
           onJump={() => jumpToTurn(sticky.turnId, stickyIndex)}
         />
       ) : null}
-      <ChatTurnRail entries={entries} currentTurnId={position.currentTurnId} onJump={jumpToTurn} />
+      {entries.length >= TURN_RAIL_MIN_TURNS ? (
+        <Suspense fallback={null}>
+          <ChatTurnRail entries={entries} currentTurnId={position.currentTurnId} onJump={jumpToTurn} />
+        </Suspense>
+      ) : null}
     </>
   );
 }

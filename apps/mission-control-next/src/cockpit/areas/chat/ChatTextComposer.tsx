@@ -28,6 +28,7 @@ import { NativeChromeShareDraftGate, NativeStartupDraftGate } from "./NativeStar
 import { useProjectSwitchReview } from "../../../features/threaded-surface/useProjectSwitchReview";
 import { useChatSelectionReview } from "./use-chat-owner-navigation";
 import { DeferredSessionControlBanner } from "./DeferredChatLeaves";
+import { DeferredEscapeToStop } from "./DeferredEscapeToStop";
 import { DeferredCapturedWorkflowReview, DeferredComposerPalette } from "./DeferredComposerNotices";
 import { useAutoGrowTextarea } from "../../../features/threaded-surface/useAutoGrowTextarea";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
@@ -225,6 +226,7 @@ export function ChatTextComposer({
         allowed={!gatewayUnavailable && !channelConversation && !composing && !props.editingTurnId && !props.sending}
         composer={props}
       />
+      <DeferredEscapeToStop {...props} />
       {props.sessionControlBanner ? <DeferredSessionControlBanner {...props.sessionControlBanner} /> : null}
       <div className="mx-auto max-w-3xl">
         <NativeChromeShareDraftGate
@@ -376,6 +378,7 @@ export function ChatTextComposer({
                     type="button"
                     variant="secondary"
                     size="sm"
+                    title="Stop response (Esc)"
                     disabled={props.isStopPending}
                     onClick={() => {
                       props.onStopActiveTurn();

@@ -8,6 +8,7 @@ import {
   NotFoundError,
   SCHEDULED_RESTRICTED_PROFILE,
   type ApprovalRequest,
+  type CronAgentTurnConfig,
   type CronRunRecord,
   type PermissionProfileRecord,
 } from "@goatcitadel/contracts";
@@ -108,6 +109,31 @@ function fixture() {
   const isFeatureEnabled = vi.fn(async (flag: string) => flag === "scheduledChatTurnsV1Enabled");
   const host = { storage, listToolNames: () => ["fs.read"], isFeatureEnabled } as unknown as ScheduledChatAuthorityHost;
   return { host, storage, run, job, creator, reference, identity, admission, request, isFeatureEnabled };
+}
+
+/** The request a fired schedule sends for admission. */
+async function admittedRequest(f: ReturnType<typeof fixture>, storage: object, config: CronAgentTurnConfig) {
+  const admittedRequests: Array<typeof f.request & { fullWebAccess?: boolean }> = [];
+  const deps = {
+    ...f.host,
+    storage,
+    getSession: async () => ({}),
+    normalizeWorkspaceId: () => "workspace",
+    listToolCatalog: () => [{ toolName: "fs.read" }],
+    registerSyntheticPermissionProfile: () => undefined,
+    sessionControlRuntimeOwner: {
+      admitSystemChatTurn: async (input: { request: object }) => ({ ...f.admission, admittedRequest: input.request }),
+      startRequestLeaseHeartbeat: () => ({ stop: () => undefined }),
+    },
+    prepareAgentChatTurn: async (_sessionId: string, request: (typeof admittedRequests)[number]) => {
+      admittedRequests.push(request);
+      throw new Error("admitted");
+    },
+  } as unknown as ChatAutonomousTurnDeps;
+  await expect(
+    runCronAgentTurn(deps, { job: f.job as never, runId: f.run.runId, config, cronRun: f.run }),
+  ).rejects.toThrow("admitted");
+  return admittedRequests[0];
 }
 
 describe("current scheduled Chat authority", () => {
@@ -247,27 +273,7 @@ describe("current scheduled Chat authority", () => {
         get: async (id: string) => Promise.reject(new NotFoundError({ entity: "Chat turn trace", id })),
       },
     };
-    const admittedRequests: Array<typeof f.request & { fullWebAccess?: boolean }> = [];
-    const deps = {
-      ...f.host,
-      storage,
-      getSession: async () => ({}),
-      normalizeWorkspaceId: () => "workspace",
-      listToolCatalog: () => [{ toolName: "fs.read" }],
-      registerSyntheticPermissionProfile: () => undefined,
-      sessionControlRuntimeOwner: {
-        admitSystemChatTurn: async (input: { request: object }) => ({ ...f.admission, admittedRequest: input.request }),
-        startRequestLeaseHeartbeat: () => ({ stop: () => undefined }),
-      },
-      prepareAgentChatTurn: async (_sessionId: string, request: (typeof admittedRequests)[number]) => {
-        admittedRequests.push(request);
-        throw new Error("admitted");
-      },
-    } as unknown as ChatAutonomousTurnDeps;
-    await expect(
-      runCronAgentTurn(deps, { job: f.job as never, runId: f.run.runId, config, cronRun: f.run }),
-    ).rejects.toThrow("admitted");
-    const [request] = admittedRequests;
+    const request = await admittedRequest(f, storage, config);
     expect(request?.policyContext.fullWebAccess).toBe(kept);
     expect(request?.fullWebAccess).toBe(kept);
     // Any other web access than its message had is refused before the check-in runs.
@@ -278,6 +284,43 @@ describe("current scheduled Chat authority", () => {
         admission: { ...f.admission, admittedRequest: { ...request!, policyContext: other } },
       }),
     ).rejects.toThrow("policy changed");
+  });
+
+  it.each([
+    ["limited", { fullWebAccess: false }, false],
+    ["unlimited, or made before the limit was recorded", {}, undefined],
+  ])("keeps the web access of the chat that made the schedule: %s", async (_name, limit, kept) => {
+    const f = fixture();
+    f.isFeatureEnabled.mockImplementation(async (flag) => flag !== "autonomyV1Disabled");
+    const agentTurn = f.run.actionSnapshot.actionConfig?.agentTurn;
+    const config = normalizeAgentTurnCronActionConfig({
+      agentTurn: { ...agentTurn, createdBy: { ...agentTurn?.createdBy, ...limit } },
+    })!.agentTurn!;
+    f.run.actionSnapshot.actionConfig = { agentTurn: config };
+    f.job.creatorAuthority = buildCronCreatorAuthority(
+      { jobId: "job", action: "agent_turn", actionConfig: { agentTurn: config } },
+      { actorId: "creator", source: "authenticated_operator" },
+    );
+    const storage = {
+      ...f.storage,
+      chatSessionMeta: { get: async () => ({ workspaceId: "workspace" }) },
+      chatTurnTraces: {
+        get: async (id: string) => Promise.reject(new NotFoundError({ entity: "Chat turn trace", id })),
+      },
+    };
+    const request = await admittedRequest(f, storage, config);
+    expect(request?.policyContext.fullWebAccess).toBe(kept);
+    expect(request?.fullWebAccess).toBe(kept);
+    const check = (fullWebAccess: boolean | undefined) =>
+      assertScheduledOccurrenceCurrent(f.host, {
+        reference: f.reference,
+        admission: {
+          ...f.admission,
+          admittedRequest: { ...request!, policyContext: { ...request!.policyContext, fullWebAccess } },
+        },
+      });
+    await expect(check(kept)).resolves.toMatchObject({ identity: f.identity });
+    await expect(check(kept === false ? undefined : false)).rejects.toThrow("policy changed");
   });
 
   it("binds a complete occurrence reference once and refuses a client actor or changed immutable reference", async () => {

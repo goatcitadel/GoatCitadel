@@ -3,8 +3,11 @@ import { cn } from "../../lib/cn";
 
 export type TurnRailEntry = { turnId: string; promptStart: string };
 
-/** The rail starts at this many messages; below it the whole conversation fits a glance. */
-export const TURN_RAIL_MIN_TURNS = 3;
+export type ChatTurnRailProps = {
+  entries: readonly TurnRailEntry[];
+  currentTurnId: string | null;
+  onJump: (turnId: string, index: number) => void;
+};
 
 /**
  * A long conversation shows this many ticks around the current message, plus its first and last message, so the rail
@@ -24,17 +27,8 @@ export function turnRailIndexes(count: number, currentIndex: number): number[] {
  * the tick for the message at the top of the view is marked current. The rail is one tab stop: the arrow keys, Home
  * and End move between ticks.
  */
-export function ChatTurnRail({
-  entries,
-  currentTurnId,
-  onJump,
-}: {
-  entries: readonly TurnRailEntry[];
-  currentTurnId: string | null;
-  onJump: (turnId: string, index: number) => void;
-}) {
+export function ChatTurnRail({ entries, currentTurnId, onJump }: ChatTurnRailProps) {
   const list = useRef<HTMLOListElement>(null);
-  if (entries.length < TURN_RAIL_MIN_TURNS) return null;
   const currentIndex = Math.max(
     0,
     entries.findIndex((entry) => entry.turnId === currentTurnId),

@@ -102,6 +102,8 @@ export class AssemblyRepository {
   private readonly claimCouncilRunStmt;
   private readonly renewCouncilRunLeaseStmt;
   private readonly advanceCouncilRunStmt;
+  private readonly renewRunLeaseStmt;
+  private readonly failAbandonedRunStmt;
   private readonly listRunsStmt;
   private readonly createRoundStmt;
   private readonly createCouncilRoundStmt;
@@ -253,6 +255,29 @@ export class AssemblyRepository {
         AND current_stage = @expectedStage
         AND lease_owner_id = @leaseOwnerId
         AND lease_expires_at > @updatedAt
+    `);
+    this.renewRunLeaseStmt = db.prepare(`
+      UPDATE assembly_runs
+      SET lease_expires_at = @leaseExpiresAt
+      WHERE run_id = @runId
+        AND run_kind = 'assembly'
+        AND lease_owner_id = @leaseOwnerId
+        AND status IN ('queued', 'running')
+    `);
+    this.failAbandonedRunStmt = db.prepare(`
+      UPDATE assembly_runs
+      SET
+        status = 'failed',
+        error_text = @errorText,
+        finished_at = @now,
+        updated_at = @now
+      WHERE run_id = @runId
+        AND run_kind = 'assembly'
+        AND status IN ('queued', 'running')
+        AND (
+          lease_expires_at <= @now
+          OR (lease_expires_at IS NULL AND updated_at <= @withoutLeaseBefore)
+        )
     `);
     this.listRunsStmt = db.prepare(`
       SELECT * FROM assembly_runs
@@ -540,6 +565,24 @@ export class AssemblyRepository {
     };
     this.updateRunStmt.run(serializeRunUpdate(next));
     return this.getRun(runId);
+  }
+
+  /** Whether the run is still this owner's to work on. Writes only the lease, so it can't undo a stage's own write. */
+  public renewRunLease(input: { runId: string; leaseOwnerId: string; leaseExpiresAt: string }): boolean {
+    return Number(this.renewRunLeaseStmt.run(input).changes ?? 0) > 0;
+  }
+
+  /**
+   * Fails an unfinished run whose lease has run out and returns whether it did. Never a model council, which its turn
+   * can take up again. A run without a lease counts once it is older than `withoutLeaseBefore`.
+   */
+  public failAbandonedRun(input: {
+    runId: string;
+    now: string;
+    withoutLeaseBefore: string;
+    errorText: string;
+  }): boolean {
+    return Number(this.failAbandonedRunStmt.run(input).changes ?? 0) > 0;
   }
 
   public listRuns(limit = 50): AssemblyRunRecord[] {

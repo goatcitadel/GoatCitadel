@@ -43,6 +43,7 @@ export function workspaceTasksOptions(workspaceId: string) {
   const installation = getGatewayApiBaseUrl();
   return infiniteQueryOptions({
     queryKey: queryKeys.workTasks(workspaceId),
+    meta: { deferRealtimeInvalidationWhileFetching: true },
     refetchOnMount: "always",
     initialPageParam: "",
     queryFn: async ({ pageParam, signal }) => {
