@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { ChatMessageRecord, ChatTurnTraceRecord } from "@goatcitadel/contracts";
 import { buildChatCompactionAttemptId, ChatConversationSummaryRepository, createDatabase } from "@goatcitadel/storage";
 import { COMPACTION_REQUEST_DIMENSION_HASH, buildCompactionRequest } from "./chat-compaction-request.js";
+import { estimateLocalChatInput } from "./chat-agent-prompt-budget-receipt.js";
 import type { LocalChatCompaction } from "./chat-compaction-thresholds.js";
 import { openOnMigratedFile } from "./migrated-snapshot.test-support.js";
 import { MIGRATED_STORAGE_WARMUP_TIMEOUT_MS, warmMigratedStorage } from "./migrated-storage.test-support.js";
@@ -36,7 +37,7 @@ describe("local chat history pressure", () => {
   const local = { contextWindow: 65_536, outputTokenLimit: 4096, percent: 80 };
 
   it.each([
-    [52_000, 80, false, false],
+    [52_427, 80, false, false],
     [52_428, 80, false, true],
     [39_321, 60, false, true],
     [46_952, 80, true, true],
@@ -44,13 +45,33 @@ describe("local chat history pressure", () => {
     const fixture = createFixture();
     try {
       const ids = turnIds(6);
-      const state = createState(ids, usage("turn-6", tokens, dimension), "Keep the constraint.");
+      // Pressure includes the newest answer, which the previous input receipt did not count.
+      const reply = { role: "assistant" as const, content: "assistant 6 Keep the constraint." };
+      const replyTokens = estimateLocalChatInput({ messages: [reply] }) - estimateLocalChatInput({ messages: [] });
+      const state = createState(ids, usage("turn-6", tokens - replyTokens, dimension), "Keep the constraint.");
       if (tools) state.tracesById.get("turn-6")!.toolRuns = [{ toolName: "file.read" } as never];
-      const messages = await build(fixture.repo, state, ids, dimension, {
-        ...local,
-        percent,
-        outputTokenLimit: 16_384,
-      });
+      const onCompaction = vi.fn(async () => undefined);
+      const messages = await build(
+        fixture.repo,
+        state,
+        ids,
+        dimension,
+        {
+          ...local,
+          percent,
+          outputTokenLimit: 16_384,
+        },
+        undefined,
+        undefined,
+        onCompaction,
+      );
+      if (expected) {
+        expect(onCompaction).toHaveBeenCalledWith(
+          expect.objectContaining({ local: true, phase: "before", turnIds: turnIds(2) }),
+        );
+      } else {
+        expect(onCompaction).not.toHaveBeenCalled();
+      }
       expect(messages[0]?.role === "system").toBe(expected);
       expect(messages.some((entry) => entry.content === "assistant 6 Keep the constraint.")).toBe(true);
       expect(
@@ -538,8 +559,10 @@ async function build(
   local?: LocalChatCompaction,
   current?: ChatMessageRecord,
   protectedTurnIds?: string[],
+  onCompaction?: ChatMessageHistoryDependencies["onCompaction"],
 ) {
   const deps = {
+    onCompaction,
     storage: { chatConversationSummaries: repo },
     llmService: {
       getLocalChatCompaction: () => local,

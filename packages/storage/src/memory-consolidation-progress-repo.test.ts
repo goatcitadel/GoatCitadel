@@ -43,6 +43,26 @@ it("commits source exclusion receipts with the exact checkpoint and preserves th
 });
 
 describe("workspace consolidation progress", () => {
+  it("renews only a live lease for its exact owner and revision", () => {
+    const db = files.open({ dbPath: files.path("consolidation-renewal") });
+    try {
+      const repo = new MemoryConsolidationProgressRepository(new SystemSettingsRepository(db), db);
+      const first = repo.claimProgress("A", 0, "owner", now)!;
+      const later = "2026-11-18T00:04:00.000Z";
+      assert.equal(repo.claimProgress("A", first.revision, "other", later, "renew"), undefined);
+      assert.equal(repo.claimProgress("A", first.revision, "owner", first.leaseExpiresAt!, "renew"), undefined);
+      const renewed = repo.claimProgress("A", first.revision, "owner", later, "renew")!;
+      assert.equal(repo.claimProgress("A", first.revision, "owner", later, "renew"), undefined);
+      assert.equal(repo.claimProgress("A", renewed.revision, "other", first.leaseExpiresAt!), undefined);
+      assert.throws(() => repo.commitProgress("A", first.revision, "owner", undefined, later));
+      const cursor = { finishedAt: now, turnId: "last" };
+      repo.commitProgress("A", renewed.revision, "owner", cursor, "2026-11-18T00:05:30.000Z");
+      assert.deepEqual(repo.readProgress("A").cursor, cursor);
+    } finally {
+      db.close();
+    }
+  });
+
   it("excludes concurrent workers, stale commits and backwards checkpoints without touching another workspace", () => {
     const db = files.open({ dbPath: files.path("consolidation-progress") });
     try {

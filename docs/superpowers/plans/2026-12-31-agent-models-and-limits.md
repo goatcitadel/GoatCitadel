@@ -43,7 +43,7 @@
 4. **Chat settings.** `persistChatSessionPrefs` applies the rules above.
 5. **Workers.** Route per step at planning, on resume and in confirmed plans.
 6. **Run limits.** A clock for the agent beside the reply-limit clock, checked in the same places. `replyStop: "agent_limit"` with its own text, so nothing sends the user to the reply-limit setting. A cost check where the goal limit is checked.
-7. **Docs, version 1.0.1-rc.20 and checks.** Specialist guide, runtime state model, changelog, migration parity, PostgreSQL tests, `verify:durable:recovery`, `verify:runtime:truth`, architecture metrics, Mission Control build and startup size, and an independent review.
+7. **Docs, version 1.0.1-rc.24 and checks.** Specialist guide, runtime state model, changelog, migration parity, PostgreSQL tests, `verify:durable:recovery`, `verify:runtime:truth`, architecture metrics, Mission Control build and startup size, and an independent review.
 
 ## Tests that decide it
 

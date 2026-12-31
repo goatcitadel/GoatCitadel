@@ -28,7 +28,7 @@ export interface ChatPostCommitRuntimeCompositionInput {
     attribution: ModelUsageAttributionContext,
   ): Promise<ChatCompletionResponse>;
   /** Background-job model; `undefined` means skip (the active provider is not ready). */
-  resolveModelDefaults(): Promise<{ providerId?: string; model?: string } | undefined>;
+  resolveModelDefaults(): Promise<{ providerId?: string; model?: string; local?: boolean } | undefined>;
   resolveApiStyle(providerId?: string, model?: string): LlmApiStyle;
   proposeTraceMemoryCandidate: ChatPostCommitEffectServiceDeps["proposeTraceMemoryCandidate"];
   resolveBackgroundLearningReadiness: ChatPostCommitEffectServiceDeps["resolveBackgroundLearningReadiness"];

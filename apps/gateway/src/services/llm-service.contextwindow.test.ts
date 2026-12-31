@@ -207,6 +207,10 @@ describe("LlmService model metadata decoration", () => {
       });
     }
     const service = new LlmService(config, process.env, { secretStore: createNoopSecretStore(), modelMetadataPath });
+    expect(service.isLocalProvider("custom")).toBe(true);
+    expect(service.isLocalProvider("studio")).toBe(true);
+    expect(service.isLocalProvider("llamacpp")).toBe(false);
+    expect(service.isLocalProvider("missing")).toBe(false);
     expect(service.getLocalChatCompaction("custom", "chat")).toEqual({ ...limits, percent: 80 });
     expect(service.getLocalChatCompaction("custom", "invalid")).toEqual({ ...limits, percent: 80 });
     expect(service.getLocalChatCompaction("studio", "chat")).toEqual({ ...limits, percent: 90 });

@@ -1,7 +1,7 @@
 {
   "name": "goatcitadel",
   "private": true,
-  "version": "1.0.1-rc.20",
+  "version": "1.0.1-rc.24",
   "license": "Apache-2.0",
   "packageManager": "pnpm@10.31.0",
   "bin": {
