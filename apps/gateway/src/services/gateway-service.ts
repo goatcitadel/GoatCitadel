@@ -2163,8 +2163,7 @@ export class GatewayService {
       deferredToolLoading: (providerId, model) => this.llmService.supportsDeferredToolLoading(providerId, model),
       parallelToolExecutionV1Disabled: async () => await this.isFeatureEnabled("parallelToolExecutionV1Disabled"),
       promptContextBudgetReceiptEnabled: () => process.env.GOATCITADEL_DEBUG_PROMPT_CONTEXT_BUDGET_RECEIPTS === "1",
-      chatContextBudgetVisibilityV1Enabled: async () =>
-        await this.isFeatureEnabled("chatContextBudgetVisibilityV1Enabled"),
+      chatContextBudgetVisibilityV1Enabled: () => this.isFeatureEnabled("chatContextBudgetVisibilityV1Enabled"),
       chatAsyncClarificationV1Enabled: async () => await this.isFeatureEnabled("chatAsyncClarificationV1Enabled"),
       registerOptionalUserInput: (input, prompt) => registerChatOptionalInput(this.storage, input, prompt),
       readOptionalUserInput: (input) => readChatOptionalInput(this.storage, input),
