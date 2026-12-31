@@ -229,6 +229,7 @@ export interface UseChatDelegationPolicyActionsInput {
   codeModeNeedsProjectBinding: boolean;
   loadSidebar: () => Promise<void>;
   refreshSessionAggregate?: (sessionId: string) => Promise<void>;
+  readAgentProfiles?: () => Promise<void>;
   ensureSession: (onResolved?: (session: ChatSessionRecord) => void) => Promise<ChatSessionRecord>;
   setError: (value: string | null) => void;
   setSending: (value: boolean) => void;

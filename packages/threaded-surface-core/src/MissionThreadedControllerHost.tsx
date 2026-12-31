@@ -311,6 +311,7 @@ export function MissionThreadedControllerHost({
   });
   useSupersededTurnError({ error: errorState.error, thread: session.sessionData.thread, setUiError });
   const execution = useChatOutboundComposition({
+    readAgentProfiles: notices.readAgentProfiles,
     retainUnconfirmed,
     selectedTurnRevisionRef,
     sendingRevisionRef,

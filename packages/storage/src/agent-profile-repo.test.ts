@@ -41,6 +41,22 @@ describe("AgentProfileRepository", () => {
     assert.equal(reset.title, "Release QA");
   });
 
+  it("gives every archive and restore a later edit time, even when the clock stands still", () => {
+    const repo = createRepo();
+    const seed = BUILTIN_AGENT_PROFILES[0]!;
+    repo.seedBuiltins([seed]);
+    const now = "2026-12-30T12:00:00.000Z";
+    const edited = repo.update(seed.agentId, { title: "Lead" }, now);
+    const archived = repo.archive(seed.agentId, {}, now);
+    const restored = repo.restore(seed.agentId, now);
+    assert.ok(archived.updatedAt > edited.updatedAt);
+    assert.ok(restored.updatedAt > archived.updatedAt);
+    assert.throws(
+      () => repo.update(seed.agentId, { title: "Old", expectedUpdatedAt: edited.updatedAt }, now),
+      /changed/,
+    );
+  });
+
   it("keeps custom specialist instructions separate from presets and validates before writing", () => {
     const repo = createRepo();
     const specialist = BUILTIN_AGENT_PROFILES[0]!.specialist;

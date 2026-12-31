@@ -2002,6 +2002,8 @@ export class ChatDelegationService {
           (!workflowTemplate ||
             workflowTemplate === CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE ||
             workflowTemplate === CONFIRMED_DELEGATION_WORKFLOW);
+        // A specialist child reads its own turn from this step, so it must be stored before the child can start.
+        const publishTurnAtAdmission = liveAdmittedChild || Boolean(runningStep.instructionSnapshot?.specialist);
         let locallyAdmittedStep: ChatDelegationStepRecord | undefined;
         const bindChildDurableRun = async (durableRunId: string, atomic = false): Promise<ChatDelegationStepRecord> => {
           let bound: ChatDelegationStepRecord;
@@ -2038,7 +2040,7 @@ export class ChatDelegationService {
               await attachDelegationChildWatcher(deps, {
                 parentRunId: input.policyRunId,
                 childRunId: durableRunId,
-                ...(atomic || explorerProfile || options.requireChildWatchers ? { required: true } : {}),
+                ...(liveAdmittedChild || explorerProfile || options.requireChildWatchers ? { required: true } : {}),
                 watcherId: `delegation-child:${step.stepId}`,
                 delegationRunId: runId,
                 stepId: step.stepId,
@@ -2120,7 +2122,7 @@ export class ChatDelegationService {
                   agentSessionId,
                   dispatchLease.dispatchMarker,
                 ),
-              onChildDurableRunAdmitted: liveAdmittedChild
+              onChildDurableRunAdmitted: publishTurnAtAdmission
                 ? async (durableRunId) => {
                     locallyAdmittedStep = await bindChildDurableRun(durableRunId, true);
                   }

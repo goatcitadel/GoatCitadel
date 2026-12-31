@@ -283,6 +283,8 @@ describe("Cockpit execution settings", () => {
     } as never;
     await act(async () => tree.update(<ChatFeatureSettings dock={dock} />));
     expect(JSON.stringify(tree.toJSON())).toContain("Summarize gaps");
+    const plan = tree.root.findByProps({ "aria-label": "Proposed delegation" });
+    expect(plan.findAllByType("p")[1]!.children.join("")).toBe("QA");
     await act(async () => tree.unmount());
     await render({
       ...dock,
@@ -292,8 +294,8 @@ describe("Cockpit execution settings", () => {
     expect(reopened.props.value).toBe("qa-id");
     expect(reopened.findAllByType("option").map((item) => item.children.join(""))).toEqual([
       "Let Chat suggest roles",
-      "QA (qa)",
-      "QA (release)",
+      "QA (Qa)",
+      "QA (Release)",
     ]);
     await act(async () => tree.update(<ChatFeatureSettings dock={{ ...dock, agentProfiles: [] }} />));
     expect(JSON.stringify(tree.toJSON())).toContain("This profile changed or is unavailable.");

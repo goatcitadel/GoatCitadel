@@ -23,6 +23,8 @@ import {
   UnverifiableDelegationInstructionsError,
   type ChatDelegationServiceHost,
 } from "./chat-delegation-service.js";
+import { readDelegatedSpecialists, specialistPlanHash } from "./agent-specialist-service.js";
+import { CONFIRMED_DELEGATION_WORKFLOW } from "./chat-confirmed-delegation-service.js";
 import { buildDeterministicAgentDurableRunId } from "./chat-turn-entry-service.js";
 import { CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE } from "./chat-durable-fanout-service.js";
 import {
@@ -2999,6 +3001,41 @@ describe("ChatDelegationService loop 20 coverage", () => {
     ).rejects.toMatchObject(conflictingPlan(/was persisted concurrently with different step ids/));
     expect(deps.agentSendChatMessage).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    "stores a confirmed specialist's turn before its child can start (specialist: %s)",
+    async (hasProfile) => {
+      const { deps, service, steps } = createHarness();
+      const qa = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!;
+      const profile = { ...qa, updatedAt: "first", lifecycleStatus: "active", specialistSource: "builtin" };
+      Object.assign(deps.storage, {
+        agentProfiles: { getByRoleId: async () => (hasProfile ? profile : undefined) },
+      });
+      const specialists = await readDelegatedSpecialists(
+        { getByRoleId: async () => (hasProfile ? profile : undefined) } as never,
+        ["qa"],
+      );
+      const atAdmission: unknown[] = [];
+      deps.agentSendChatMessage = vi.fn(async (childSessionId: string, _request: unknown, options: any) => {
+        await options.onChildDurableRunAdmitted?.("child-durable");
+        atAdmission.push([...steps.values()].map((step) => step.childTurnId === options.turnIdentity.turnId));
+        await options.onChildDurableRunLaunched("child-durable");
+        return createChatResponse(childSessionId);
+      }) as never;
+      await service.runChatDelegation("sess-1", { objective: "Check the release", roles: ["qa"] }, undefined, {
+        admittedProfile: {
+          selection: {
+            memory: { mode: "auto", retrievalMode: "standard" },
+            webMode: "off",
+            toolAutonomy: "safe_auto",
+          },
+        } as never,
+        workflowTemplate: CONFIRMED_DELEGATION_WORKFLOW,
+        expectedSpecialistHash: specialistPlanHash(specialists),
+      });
+      expect(atAdmission).toEqual([[hasProfile]]);
+    },
+  );
 
   it("keeps each step's own instructions when it resumes a persisted plan", async () => {
     const { deps, service, steps } = createHarness();

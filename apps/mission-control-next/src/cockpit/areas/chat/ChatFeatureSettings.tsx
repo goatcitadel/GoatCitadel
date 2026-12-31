@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { renderSpecialistInstructions, type ChatSubagentPolicy } from "@goatcitadel/contracts";
 import type { MissionThreadedContextDockProps } from "@goatcitadel/threaded-surface-core";
+import { toTitleCase } from "@goatcitadel/mission-control-shared/components/chat/chat-display-helpers";
 import { ConfirmModal } from "@goatcitadel/mission-control-shared/components/ConfirmModal";
 import { ChatBackupModelsSettings } from "./ChatBackupModelsSettings";
 import { ContextDisclosure } from "../../../features/threaded-surface/ThreadedContextDisclosure";
@@ -24,6 +25,12 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
     dock.agentProfiles?.filter((profile) => profile.lifecycleStatus === "active" && profile.specialist) ?? [];
   const nameCounts = new Map<string, number>();
   for (const profile of profiles) nameCounts.set(profile.name, (nameCounts.get(profile.name) ?? 0) + 1);
+  const profileLabel = (profile: { name: string; roleId: string }) =>
+    (nameCounts.get(profile.name) ?? 0) > 1 ? `${profile.name} (${toTitleCase(profile.roleId)})` : profile.name;
+  const roleLabel = (roleId: string) => {
+    const profile = (dock.agentProfiles ?? []).find((item) => item.roleId === roleId.toLowerCase());
+    return profile ? profileLabel(profile) : toTitleCase(roleId);
+  };
   const specialistHintId = useId();
   const chosenId = choice && choice.sessionId === dock.selectedSessionId ? choice.agentId : "";
   const specialist = profiles.find((profile) => profile.agentId === chosenId);
@@ -167,7 +174,7 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
                   {missing ? <option value={chosenId}>Profile unavailable</option> : null}
                   {profiles.map((profile) => (
                     <option key={profile.agentId} value={profile.agentId}>
-                      {(nameCounts.get(profile.name) ?? 0) > 1 ? `${profile.name} (${profile.roleId})` : profile.name}
+                      {profileLabel(profile)}
                     </option>
                   ))}
                 </select>
@@ -179,7 +186,7 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
               <p id={specialistHintId}>Choose an active specialist to continue.</p>
             ) : specialist ? (
               <p id={specialistHintId} className="wrap-anywhere">
-                <strong>{specialist.roleId}</strong> · {specialist.specialist?.whenToUse}
+                <strong>{profileLabel(specialist)}</strong> · {specialist.specialist?.whenToUse}
               </p>
             ) : null}
             <div className="mc-next-context-actions">
@@ -209,7 +216,7 @@ export function ChatFeatureSettings({ dock }: { dock: MissionThreadedContextDock
             <strong>Proposed plan</strong>
             <p className="wrap-anywhere">{dock.delegationSuggestion.objective}</p>
             <p className="wrap-anywhere">
-              {dock.delegationSuggestion.roles.join(" · ")}
+              {dock.delegationSuggestion.roles.map(roleLabel).join(" · ")}
               {dock.delegationSuggestion.roles.length > 1 ? ` · ${dock.delegationSuggestion.mode}` : ""}
             </p>
             {proposedProfile?.specialist ? (

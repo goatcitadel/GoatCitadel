@@ -123,7 +123,14 @@ describe("ChatProactiveService loop45 coverage", () => {
       },
     });
     await expect(callPlan(archivedRole.service, archivedRole.state.session.sessionId)).resolves.toMatchObject({
-      actions: [{ kind: "delegate", roles: ["product"] }],
+      reasoningSummary: expect.stringContaining("Not included because the profile is archived: qa."),
+      actions: [{ kind: "delegate", roles: ["product"], archivedRoles: ["qa"] }],
+    });
+    Object.assign((archivedRole.service as unknown as { ctx: { storage: object } }).ctx.storage, {
+      agentProfiles: { getByRoleId: async () => ({ lifecycleStatus: "archived" }) },
+    });
+    await expect(callPlan(archivedRole.service, archivedRole.state.session.sessionId)).resolves.toMatchObject({
+      actions: [{ kind: "note", note: expect.stringMatching(/Every role .* archived.*product, qa/) }],
     });
 
     const delegatedTool = createHarness({

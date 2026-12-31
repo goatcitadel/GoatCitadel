@@ -8,6 +8,7 @@ import {
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
+import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 
 const fields = [
   ["whenToUse", "When to use", "Which tasks benefit from this specialty?", 2],
@@ -23,12 +24,14 @@ export function LibraryAgentSpecialist({
   defaults,
   disabled,
   archived,
+  workspaceId,
   onChange,
 }: {
   value?: AgentSpecialist;
   defaults?: AgentSpecialist;
   disabled: boolean;
   archived: boolean;
+  workspaceId: string;
   onChange: (value: AgentSpecialist | undefined) => void;
 }) {
   const parsed = AgentSpecialistSchema.safeParse(value);
@@ -45,9 +48,18 @@ export function LibraryAgentSpecialist({
           ) : null}
         </div>
         <p className="text-sm text-fg-secondary">
-          {archived
-            ? "Restore this profile before assigning it new work."
-            : "In Chat, choose this role under Conversation → Subagents and coding delegates. These instructions guide new tasks without changing tool access or approvals."}
+          {archived ? (
+            "Restore this profile before assigning it new work."
+          ) : (
+            <>
+              In{" "}
+              <NativeOwnerLink href="/chat" scope={workspaceId}>
+                Chat
+              </NativeOwnerLink>
+              , choose this role under Conversation → Subagents and coding delegates. These instructions guide new tasks
+              without changing tool access or approvals.
+            </>
+          )}
         </p>
       </div>
       {value ? (

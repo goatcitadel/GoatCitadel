@@ -227,10 +227,7 @@ export class AgentProfileRepository {
         input.presetDefaults !== undefined ? input.presetDefaults : current.presetDefaults,
         input.specialist === undefined ? override : (input.specialist ?? undefined),
       ),
-      updatedAt:
-        Date.parse(now) <= Date.parse(current.updatedAt)
-          ? new Date(Date.parse(current.updatedAt) + 1).toISOString()
-          : now,
+      updatedAt: nextUpdatedAt(current.updatedAt, now),
     });
     if (result.changes !== 1) {
       throw new ConflictError({
@@ -251,7 +248,7 @@ export class AgentProfileRepository {
       archivedAt: now,
       archivedBy: sanitizeOptional(input.archivedBy),
       archiveReason: sanitizeOptional(input.archiveReason),
-      updatedAt: now,
+      updatedAt: nextUpdatedAt(current.updatedAt, now),
     });
     return this.get(agentId);
   }
@@ -263,7 +260,7 @@ export class AgentProfileRepository {
     }
     this.restoreStmt.run({
       agentId,
-      updatedAt: now,
+      updatedAt: nextUpdatedAt(current.updatedAt, now),
     });
     return this.get(agentId);
   }
@@ -461,4 +458,9 @@ function isAgentProfileRow(value: unknown): value is AgentProfileRow {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
+}
+
+/** The stale-edit check compares this value, so it must never repeat or go back. */
+function nextUpdatedAt(current: string, now: string): string {
+  return Date.parse(now) <= Date.parse(current) ? new Date(Date.parse(current) + 1).toISOString() : now;
 }

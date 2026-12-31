@@ -178,50 +178,77 @@ const NAMED_DELEGATION_ROLES = [
 
 const GENERIC_WORKERS = /\b(?:subagents?|agents?|specialists?)\b/u;
 
-/** The words right after the verb, then any later clause that can name the workers instead. */
-function readAssignmentClauses(verb: string, rest: string): string[] {
+const LEADING_WORDS = /^(?:(?:both|the|a|an|my|our|your)\s+)+/u;
+
+/**
+ * Reads who gets the work after a verb such as "ask" or "delegate". Names inside the task itself are not workers:
+ * "ask QA to check the coder's patch" names one, and "delegate the fix to the coder and the review to QA" names two.
+ */
+function readAssignment(verb: string, rest: string): { named: string; workers: string[] } {
   const included = rest.split(
     /[.;!?\n]|\b(?:except|excluding|without|instead of|rather than|(?:but )?not|no)\s+/u,
     1,
   )[0]!;
   const upToTask = (clause: string) => clause.split(/\b(?:to|for|on|with|about)\s+/u, 1)[0]!.trim();
   const named = upToTask(included);
-  if (verb === "delegate")
-    return [
-      named,
-      ...included
-        .split(/\bto\s+/u)
-        .slice(1)
-        .map(upToTask),
-    ];
-  if (GENERIC_WORKERS.test(named) && findNamedRoles(verb, named).length === 0) {
-    const purpose = included.slice(included.indexOf(named) + named.length).match(/^\s*for\s+(.*)$/su)?.[1];
-    if (purpose) return [named, upToTask(purpose)];
+  const direct = findNamedRoles(verb, named);
+  if (verb.startsWith("delegate")) {
+    const targets = included
+      .split(/\bto\s+/u)
+      .slice(1)
+      .map((clause) => upToTask(clause).replace(LEADING_WORDS, ""))
+      .filter((clause) => startsWithRole(verb, clause))
+      .flatMap((clause) => findNamedRoles(verb, clause));
+    if (verb !== "delegate") return { named, workers: [...direct, ...targets] };
+    return { named, workers: targets.length ? targets : direct };
   }
-  return [named];
+  if (GENERIC_WORKERS.test(named) && direct.length === 0) {
+    const purpose = included.slice(included.indexOf(named) + named.length).match(/^\s*for\s+(.*)$/su)?.[1];
+    return { named, workers: purpose ? findNamedRoles(verb, upToTask(purpose)) : [] };
+  }
+  // "Use the researcher to compare sources and the coder to implement it" assigns a second worker.
+  const coordinated = included
+    .split(/,\s*|\b(?:and|then|plus)\s+/u)
+    .slice(1)
+    .filter((piece) => upToTask(piece) !== piece.trim())
+    .map((piece) => upToTask(piece).replace(LEADING_WORDS, ""))
+    .filter((worker) => findRoleMatches(verb, worker).some(({ index, text }) => index === 0 && text === worker))
+    .flatMap((worker) => findNamedRoles(verb, worker));
+  return { named, workers: [...direct, ...coordinated] };
+}
+
+function startsWithRole(verb: string, clause: string): boolean {
+  return findRoleMatches(verb, clause)[0]?.index === 0;
 }
 
 function findNamedRoles(verb: string, clause: string): string[] {
-  const matches: Array<{ index: number; role: string }> = NAMED_DELEGATION_ROLES.map(([pattern, role]) => ({
-    index: clause.search(pattern),
-    role,
-  })).filter(({ index }) => index >= 0);
+  return findRoleMatches(verb, clause).map(({ role }) => role);
+}
+
+function findRoleMatches(verb: string, clause: string): Array<{ index: number; role: string; text: string }> {
+  const matches = NAMED_DELEGATION_ROLES.flatMap(([pattern, role]) => {
+    // "The coder's patch" is a thing to work on, not a worker.
+    const hit = [...clause.matchAll(new RegExp(pattern.source, "gu"))].find(
+      (candidate) => !/^['’]s\b/u.test(clause.slice(candidate.index! + candidate[0].length)),
+    );
+    return hit ? [{ index: hit.index!, role: role as string, text: hit[0] }] : [];
+  });
   // Bare "Product" and "Ops" are role names only in an assignment or a list.
   // "Use this product" and "use the product catalog" should remain ordinary work.
   for (const label of clause.matchAll(/\b(product|ops)\b(?=\s*(?:$|[,&+]|\b(?:and|then|plus)\b))/gu)) {
     const before = clause.slice(0, label.index).trimEnd();
     if (!before || /(?:[,&+]|\b(?:and|then|plus))$/u.test(before) || (before === "the" && verb !== "use")) {
-      matches.push({ index: label.index!, role: label[1] === "product" ? "product" : "ops" });
+      matches.push({ index: label.index!, role: label[1] === "product" ? "product" : "ops", text: label[1]! });
     }
   }
-  return matches.sort((left, right) => left.index - right.index).map(({ role }) => role);
+  return matches.sort((left, right) => left.index - right.index);
 }
 
 /** A routing hint for this active turn, never permission to start a child. */
 export function suggestActiveTurnDelegationRoles(content: string): string[] {
   const text = content.toLowerCase();
   if (
-    /\b(?:no|without|avoid|never|do not|don't|don’t)\b[^.;!?\n]*\b(?:subagents?|agents?|specialists?|delegat\w*|tools?|ask|use|start|run|spawn)\b/u.test(
+    /\b(?:no|without|avoid|never|do not|don't|don’t)\b[^.;!?\n]*\b(?:subagents?|agents?|specialists?|delegat\w*|tools?)\b/u.test(
       text,
     ) ||
     /\b(?:answer directly|single run)\b/u.test(text)
@@ -231,17 +258,21 @@ export function suggestActiveTurnDelegationRoles(content: string): string[] {
   // describes one worker, and "use this product to..." is an ordinary request.
   const selected = new Set<string>();
   let explicit = false;
+  let refused = false;
   for (const match of text.matchAll(/\b(use|start|run|spawn|ask|delegate(?: to)?)\s+/gu)) {
+    // "Don't ask the coder" refuses this worker. "Use QA to check that no users run old versions" doesn't.
+    if (/\b(?:never|avoid|do not|don't|don’t)\s+(?:\w+\s+)?$/u.test(text.slice(0, match.index))) {
+      refused = true;
+      continue;
+    }
     const start = match.index! + match[0].length;
-    const [named, ...targets] = readAssignmentClauses(match[1]!, text.slice(start, start + 260));
-    // "Delegate this task to QA" and "use subagents for QA" name the workers after the task.
-    const hits =
-      [...targets, named!].map((clause) => findNamedRoles(match[1]!, clause)).find((roles) => roles.length > 0) ?? [];
-    for (const role of hits) selected.add(role);
-    if (GENERIC_WORKERS.test(named!)) explicit = true;
+    const { named, workers } = readAssignment(match[1]!, text.slice(start, start + 260));
+    for (const role of workers) selected.add(role);
+    if (GENERIC_WORKERS.test(named)) explicit = true;
   }
   // Keep every explicitly named role in order. Only inferred work streams use the three-role suggestion limit.
   if (selected.size > 0) return [...selected];
+  if (refused) return [];
   if (!explicit) {
     // A bounded hint for clearly separate work streams; ordinary questions do
     // not pay for an extra planning completion.

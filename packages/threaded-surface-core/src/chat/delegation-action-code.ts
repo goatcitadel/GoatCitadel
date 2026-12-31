@@ -34,6 +34,15 @@ import {
 import type { ActiveChatDelegationStep, ChatProactivePolicyPatch } from "./useChatDelegationPolicyActions";
 import type { DelegationActionOwner, DelegationActions } from "./delegation-action-code.types";
 
+function isStaleProfile(error: unknown): boolean {
+  return error instanceof ApiRequestError && error.status === 409;
+}
+
+function sameRoles(left: readonly string[], right: readonly string[]): boolean {
+  const names = (roles: readonly string[]) => [...new Set(roles.map((role) => role.trim().toLowerCase()))].sort();
+  return names(left).join("\n") === names(right).join("\n");
+}
+
 function formatDelegationNotice(
   label: string,
   result: ChatDelegateResponse,
@@ -325,12 +334,15 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
           suggestion.roles.length !== 1 ||
           suggestion.roles[0] !== selectedSpecialist.roleId)
       ) {
-        setError("The proposed plan could not confirm that specialist. Refresh and try again.");
+        setError("The proposed plan could not confirm that specialist. Request a new plan.");
+        await owner.input.readAgentProfiles?.();
         return;
       }
       if (isCurrent()) setDelegationSuggestion(suggestion);
     } catch (err) {
       setError((err as Error).message);
+      // The picker's copy is out of date. Without a new one, every retry would send the same old profile.
+      if (selectedSpecialist && isStaleProfile(err)) await owner.input.readAgentProfiles?.();
     } finally {
       setSending(false);
     }
@@ -351,7 +363,13 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
 
     const observeAsStream = streamEnabled || request.executionProfile === "read_only_explorer";
     if (!observeAsStream) {
-      const result = await runChatDelegation(sessionId, request);
+      const result = await runChatDelegation(sessionId, request).catch((error: unknown) => {
+        // Refused before any helper started. A lost connection or server fault may still have a live run.
+        if (error instanceof ApiRequestError && error.status && error.status >= 400 && error.status < 500) {
+          setActiveDelegationRun(activeDelegationRun);
+        }
+        throw error;
+      });
       setActiveDelegationRun({
         runId: result.runId,
         taskId: result.taskId,
@@ -489,8 +507,11 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
     roles: string[],
     mode: NonNullable<ChatDelegateRequest["mode"]>,
     selectedSpecialist?: ChatDelegateRequest["selectedSpecialist"],
+    reviewedRoles = false,
   ) => {
-    const graph = buildDelegationGraph(selectedTurn, roles, selectedSpecialist);
+    const planned = buildDelegationGraph(selectedTurn, roles, selectedSpecialist);
+    // The plan on screen named these roles. An earlier turn's steps may order them, never replace them.
+    const graph = reviewedRoles && !sameRoles(planned.roles, roles) ? { roles: [...roles] } : planned;
     const route = resolveDelegationRoute(prefs, selectedProviderId, selectedModel);
     const policyRunId = activeDelegationRun?.runId ?? activeWorkflowTurn?.trace.orchestration?.runId;
     const policyTaskId = activeDelegationRun?.taskId;
@@ -518,6 +539,7 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
           delegationSuggestion.roles,
           delegationSuggestion.mode,
           delegationSuggestion.selectedSpecialist,
+          true,
         ),
         "Delegation",
       );
@@ -527,6 +549,7 @@ export function createDelegationActionCode(owner: DelegationActionOwner): Delega
       await loadSidebar();
     } catch (err) {
       setError((err as Error).message);
+      if (delegationSuggestion.selectedSpecialist && isStaleProfile(err)) await owner.input.readAgentProfiles?.();
     } finally {
       setSending(false);
     }

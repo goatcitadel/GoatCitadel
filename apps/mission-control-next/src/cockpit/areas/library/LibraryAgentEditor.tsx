@@ -298,6 +298,7 @@ function AgentEditor({
         defaults={defaults}
         disabled={!editable || busy}
         archived={item?.lifecycleStatus === "archived"}
+        workspaceId={workspaceId}
         onChange={(specialist) => draft.setValue((current) => ({ ...current, specialist }))}
       />
       <div className="flex flex-wrap gap-2">

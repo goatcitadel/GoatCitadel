@@ -5,7 +5,7 @@ import {
 import { fetchAgents } from "@goatcitadel/mission-control-shared/api/client";
 import type { ChatThreadNotice } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadPrimitives";
 import { useProjectAccess } from "@goatcitadel/mission-control-shared/hooks/use-current-access";
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useChatControllerCoordination } from "./useChatControllerCoordination";
 import { useChatPresetCatalogState } from "./useChatPresetCatalogState";
 
@@ -75,40 +75,51 @@ export function useChatNoticesAndPresetRefresh({ workspaceId, sessionId, coordin
     coordination.pushLocalNoticeRef.current = pushLocalNotice;
   }, [pushLocalNotice, coordination.pushLocalNoticeRef]);
 
-  useEffect(() => {
-    let cancelled = false;
-    void fetchAgents("active", 500)
-      .then((response) => {
-        if (cancelled) {
-          return;
-        }
-        setActiveAgents(response.items);
-        setPresetProfiles(
-          response.items
-            .filter((item) => item.presetDefaults?.presetLabel)
-            .map((item) => ({
-              agentId: item.agentId,
-              label: item.presetDefaults?.presetLabel ?? item.name,
-              summary: item.presetDefaults?.presetSummary,
-              routeHint: item.presetDefaults?.routeHint,
-              preferredProviderId: item.presetDefaults?.preferredProviderId,
-              preferredModel: item.presetDefaults?.preferredModel,
-              toolsPosture: item.presetDefaults?.toolsPosture,
-              knowledgeAttachmentIds: item.presetDefaults?.knowledgeAttachmentIds,
-              promptFraming: item.presetDefaults?.promptFraming,
-            })),
-        );
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setActiveAgents([]);
-          setPresetProfiles([]);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+  const profileRead = useRef(0);
+  const loadAgentProfiles = useCallback(async () => {
+    const read = ++profileRead.current;
+    await fetchAgents("active", 500).then((response) => {
+      if (read !== profileRead.current) {
+        return;
+      }
+      setActiveAgents(response.items);
+      setPresetProfiles(
+        response.items
+          .filter((item) => item.presetDefaults?.presetLabel)
+          .map((item) => ({
+            agentId: item.agentId,
+            label: item.presetDefaults?.presetLabel ?? item.name,
+            summary: item.presetDefaults?.presetSummary,
+            routeHint: item.presetDefaults?.routeHint,
+            preferredProviderId: item.presetDefaults?.preferredProviderId,
+            preferredModel: item.presetDefaults?.preferredModel,
+            toolsPosture: item.presetDefaults?.toolsPosture,
+            knowledgeAttachmentIds: item.presetDefaults?.knowledgeAttachmentIds,
+            promptFraming: item.presetDefaults?.promptFraming,
+          })),
+      );
+    });
   }, [setActiveAgents, setPresetProfiles]);
+  useEffect(() => {
+    const firstRead = loadAgentProfiles();
+    const read = profileRead.current;
+    firstRead.catch(() => {
+      if (read !== profileRead.current) return;
+      setActiveAgents([]);
+      setPresetProfiles([]);
+    });
+    return () => {
+      profileRead.current += 1;
+    };
+  }, [loadAgentProfiles, setActiveAgents, setPresetProfiles]);
+  // Keeps the last profiles when this read fails. The Gateway checks the chosen one either way.
+  const readAgentProfiles = useCallback(async () => {
+    try {
+      await loadAgentProfiles();
+    } catch {
+      pushLocalNotice("The agent profiles couldn't be refreshed. Reload this page before you try again.", "warning");
+    }
+  }, [loadAgentProfiles, pushLocalNotice]);
 
-  return { pushLocalNotice, localNotices, setLocalNotices, retainUnconfirmed };
+  return { pushLocalNotice, localNotices, setLocalNotices, retainUnconfirmed, readAgentProfiles };
 }

@@ -250,6 +250,14 @@ describe("active-turn delegation confirmation", () => {
     ["Use subagents for QA and coding.", ["qa"]],
     ["Use agents for Product and Ops.", ["product", "ops"]],
     ["Use subagents to compare these laptops.", ["researcher"]],
+    ["Delegate the fix to the coder and the review to the reviewer.", ["coder", "reviewer"]],
+    ["Use the researcher to compare sources and the coder to implement it.", ["researcher", "coder"]],
+    ["Delegate this to QA to check the coder's patch.", ["qa"]],
+    ["Ask QA to test it, then check the coder's notes for gaps.", ["qa"]],
+    ["Use QA to check that no users run unsupported versions.", ["qa"]],
+    ["Ask QA to confirm that people don't use the old build.", ["qa"]],
+    ["Please do not ask the coder; research the options, implement the best one, then test and review it.", []],
+    ["Never use the coder for this.", []],
   ])("finds the workers named after the task in: %s", (message, roles) => {
     expect(suggestActiveTurnDelegationRoles(message)).toEqual(roles);
   });
