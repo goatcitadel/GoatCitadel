@@ -386,11 +386,20 @@ describe("code_mode.request through the real Gateway approval path", { timeout: 
         policyContext: { authActorSource: "loopback", operatorId: "operator", surface: "chat" },
       });
       expect(requested.outcome).toBe("approval_required");
-      const resolved = await live.resolveApproval(requested.approvalId!, {
-        decision: "approve",
-        resolvedBy: "operator",
-      });
-      return resolved.effects.find((effect) => effect.effectKind === "pending_action_execute")?.result;
+      const approvalId = requested.approvalId!;
+      await live.resolveApproval(approvalId, { decision: "approve", resolvedBy: "operator" });
+      // The response can arrive before the approved action settles. Read the
+      // recorded effect without invoking the tool or resolving approval again.
+      const execution = await pollFor(
+        async () =>
+          (await live.storage.approvalEffects.listByApproval(approvalId)).find(
+            (effect) => effect.effectKind === "pending_action_execute",
+          ),
+        (effect) => Boolean(effect && effect.status !== "pending" && effect.status !== "running"),
+        "the attachment read to settle",
+        20_000,
+      );
+      return execution?.result;
     };
 
     expect(await extract("session-attachment-owner")).toMatchObject({

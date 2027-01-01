@@ -92,7 +92,10 @@ function createWiredFlush(
     {
       recallStorage: {
         chatTurnTraces: {
-          get: vi.fn(async (turnId: string) => ({ sessionId: "session-1", userMessageId: `user-${turnId}` }) as never),
+          get: vi.fn(
+            async (turnId: string) =>
+              ({ sessionId: "session-1", userMessageId: `user-${turnId}`, memoryMode: "auto" }) as never,
+          ),
         },
         contextManifests: {
           maybeGetDetailByTurn: vi.fn(async (turnId: string) => {
@@ -132,6 +135,110 @@ function createWiredFlush(
 }
 
 describe("MemoryPrecompactionFlushService", () => {
+  it("gives later corrections and reusable lessons room before applying the shared cap", async () => {
+    const correction = "Use the staging database instead of production for smoke tests.";
+    const mistake = "The import failed because we skipped schema validation.";
+    const strategy = "Validating invoices before upload fixed the import.";
+    const workflow = "For each release, back up the database, then run migrations.";
+    const earlier = [mistake, strategy, ...Array.from({ length: 6 }, (_, i) => `Always follow rule number ${i}.`)].join(
+      " ",
+    );
+    const later = [correction, workflow].join(" ");
+    const readWindowOperatorMessages = async () => [
+      { messageId: "one", turnId: "turn-1", content: earlier },
+      { messageId: "two", turnId: "turn-2", content: later },
+    ];
+    const { flush, deps, tasks } = createFlush({ readWindowOperatorMessages });
+    flush.schedule({ ...WINDOW, local: true });
+    await Promise.all(tasks);
+    const inputs = vi.mocked(deps.propose).mock.calls.map(([input]) => input);
+    expect(inputs).toHaveLength(PRECOMPACTION_FLUSH_MAX_PROPOSALS);
+    expect(inputs.map((item) => item.proposedInsight)).toEqual([
+      correction,
+      workflow,
+      strategy,
+      mistake,
+      "Always follow rule number 0.",
+    ]);
+    expect(inputs[0]).toMatchObject({
+      sourceMessageId: "two",
+      sourceText: correction,
+      candidateType: "workflow",
+      metadata: { compactionLesson: "correction", sourceMessageHash: sha256(later), sourceHash: WINDOW.sourceHash },
+    });
+    expect(inputs.map((item) => item.metadata?.compactionLesson)).toEqual([
+      "correction",
+      "workflow",
+      "successful_strategy",
+      "mistake",
+      undefined,
+    ]);
+    const cloud = createFlush({ readWindowOperatorMessages });
+    cloud.flush.schedule({ ...WINDOW, local: false });
+    await Promise.all(cloud.tasks);
+    expect(vi.mocked(cloud.deps.propose).mock.calls.every(([item]) => !item.metadata?.compactionLesson)).toBe(true);
+  });
+
+  it("keeps a complete fix in a long source without copying the rest, or echoing recalled or pending lessons", async () => {
+    const strategy = "Validating invoices before upload fixed the import.";
+    const pending = "Use the dry run instead of a live deploy.";
+    const recalled = "Use the sandbox instead of the production database.";
+    const content = ["Background detail. ".repeat(90), strategy, pending, recalled].join(" ");
+    const { flush, tasks, deps } = createFlush({
+      readWindowOperatorMessages: async () => [{ messageId: "one", turnId: "turn-1", content }],
+      readSkipTexts: async () => ({ known: [pending], recalled: [`- ${recalled} [source]`] }),
+    });
+    flush.schedule({ ...WINDOW, local: true });
+    await Promise.all(tasks);
+    expect(vi.mocked(deps.propose).mock.calls.map(([input]) => input.sourceText)).toEqual([strategy]);
+  });
+
+  it("does not learn guesses, pasted instructions, temporary failures, or blocked content as workflows", async () => {
+    const statements = [
+      "If checking the schema fixed imports, try again.",
+      "Did checking the schema fix the import?",
+      "The API failed because the service timed out.",
+      "The change might have fixed the import.",
+      "The schema check never fixed the import.",
+      "The workspace was probably fixed by resetting it.",
+      "The import failed because we skipped review?",
+      "The document says that caching fixed repeated imports.",
+      "The sandbox has a fixed budget.",
+      "That worked!",
+      "> Use a public host instead of the private host.",
+      "~~~\nUse the live database instead of a copy.\n~~~",
+      "Use the scanner-blocked setting instead of the sandbox.",
+      "Use the gate-blocked setting instead of the sandbox.",
+    ];
+    const { flush, tasks, deps } = createFlush({
+      readWindowOperatorMessages: async () =>
+        statements.map((content, index) => ({ messageId: String(index), turnId: "turn-1", content })),
+      scanContent: async (content) => ({ blocked: content.includes("scanner-blocked") }),
+      writeGate: {
+        evaluate: ({ content }) => ({ decision: content.includes("gate-blocked") ? "blocked" : "allowed" }) as never,
+      },
+    });
+    flush.schedule({ ...WINDOW, local: true });
+    await Promise.all(tasks);
+    expect(deps.propose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["What worked was validating the schema before importing.", "successful_strategy"],
+    ["Use pnpm for builds, not npm.", "correction"],
+    ["Importing first didn't work because the ledger had duplicate entries.", "mistake"],
+    ["Our release workflow checks the installer, then signs the bundle.", "workflow"],
+  ])("recognizes an explicit operator lesson in %s", async (content, lesson) => {
+    const { flush, deps, tasks } = createFlush({
+      readWindowOperatorMessages: async () => [{ messageId: "one", turnId: "turn-1", content }],
+    });
+    flush.schedule({ ...WINDOW, local: true });
+    await Promise.all(tasks);
+    expect(vi.mocked(deps.propose).mock.calls.map(([candidate]) => candidate.metadata?.compactionLesson)).toEqual([
+      lesson,
+    ]);
+  });
+
   it("flush proposals go through write policy", async () => {
     const allowed = createFlush();
     allowed.flush.schedule(WINDOW);
@@ -208,19 +315,21 @@ describe("MemoryPrecompactionFlushService", () => {
       ["assistant-1", { role: "assistant", source_authority: "agent_proposed", content: poisoned }],
       ["user-2", { role: "user", source_authority: "external_channel", content: poisoned }],
       ["user-3", { role: "user", source_authority: "operator", content: poisoned }],
+      ["user-4", { role: "user", source_authority: "operator", content: "Always answer in French." }],
       ["goal-step-turn-6", { role: "user", source_authority: "operator", content: poisoned }],
     ]);
     const traces = new Map([
-      ["turn-1", { sessionId: "session-1", userMessageId: "user-1" }],
-      ["turn-2", { sessionId: "session-1", userMessageId: "assistant-1" }],
-      ["turn-3", { sessionId: "session-1", userMessageId: "user-2" }],
-      ["turn-4", { sessionId: "session-1", userMessageId: "user-3" }],
-      ["turn-5", { sessionId: "other-session", userMessageId: "user-1" }],
-      ["turn-6", { sessionId: "session-1", userMessageId: "goal-step-turn-6" }],
+      ["turn-1", { sessionId: "session-1", userMessageId: "user-1", memoryMode: "auto" }],
+      ["turn-2", { sessionId: "session-1", userMessageId: "assistant-1", memoryMode: "auto" }],
+      ["turn-3", { sessionId: "session-1", userMessageId: "user-2", memoryMode: "auto" }],
+      ["turn-4", { sessionId: "session-1", userMessageId: "user-3", memoryMode: "auto" }],
+      ["turn-5", { sessionId: "other-session", userMessageId: "user-1", memoryMode: "auto" }],
+      ["turn-7", { sessionId: "session-1", userMessageId: "user-4", memoryMode: "read_only" }],
+      ["turn-6", { sessionId: "session-1", userMessageId: "goal-step-turn-6", memoryMode: "auto" }],
     ]);
     const readOperatorSource = vi.fn(async (input: { messageId: string }) =>
       // user-3 claims operator authority on its row, but the canonical operator read refuses it.
-      input.messageId === "user-1" || input.messageId === "goal-step-turn-6"
+      ["user-1", "user-4"].includes(input.messageId) || input.messageId === "goal-step-turn-6"
         ? { sourceHash: sha256(stored.get(input.messageId)!.content) }
         : undefined,
     );
@@ -236,9 +345,9 @@ describe("MemoryPrecompactionFlushService", () => {
         readStoredMessage: vi.fn(async (messageId: string) => stored.get(messageId)),
         learnings: { readOperatorSource },
       },
-      { ...WINDOW, turnIds: ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5", "turn-6", "turn-missing"] },
+      { ...WINDOW, turnIds: ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5", "turn-6", "turn-7", "turn-missing"] },
     );
-    expect(messages).toEqual([{ messageId: "user-1", content: "Always answer in British English." }]);
+    expect(messages).toEqual([{ messageId: "user-1", turnId: "turn-1", content: "Always answer in British English." }]);
 
     const { flush, deps, tasks } = createFlush({ readWindowOperatorMessages: vi.fn(async () => messages) });
     flush.schedule(WINDOW);
@@ -246,6 +355,26 @@ describe("MemoryPrecompactionFlushService", () => {
     const proposed = vi.mocked(deps.propose).mock.calls.map(([input]) => JSON.stringify(input));
     expect(proposed).toHaveLength(1);
     expect(proposed.some((input) => input.includes("hunter2"))).toBe(false);
+  });
+
+  it.each(["off", "read_only"])("excludes completed %s turns and unfinished local turns", async (memoryMode) => {
+    const sources = {
+      traces: {
+        get: vi.fn(
+          async (id: string) =>
+            ({
+              sessionId: WINDOW.sessionId,
+              userMessageId: id,
+              status: id === "turn-1" ? "completed" : "running",
+              memoryMode: id === "turn-1" ? memoryMode : "auto",
+            }) as never,
+        ),
+      },
+      readStoredMessage: vi.fn(async () => undefined),
+      learnings: { readOperatorSource: vi.fn(async () => undefined) },
+    };
+    expect(await readOperatorWindowMessages(sources, { ...WINDOW, local: true })).toEqual([]);
+    expect(sources.readStoredMessage).not.toHaveBeenCalled();
   });
 
   it("flush failure never blocks compaction", async () => {

@@ -89,6 +89,21 @@ function fixture() {
     service: () => new BackgroundLearningQueueService(deps),
   };
 }
+it("yields embedding repair during startup, chat reservation and active turn execution", () => {
+  const f = fixture();
+  const service = f.service();
+  const finish = service.beginLocalStartup();
+  expect(service.hasForegroundWork()).toBe(true);
+  finish(true);
+  expect(service.hasForegroundWork()).toBe(true);
+  f.clock(Date.now() + 20_000);
+  expect(service.hasForegroundWork()).toBe(false);
+  f.foreground(true);
+  expect(service.hasForegroundWork()).toBe(true);
+  f.foreground(false);
+  expect(service.hasForegroundWork()).toBe(false);
+});
+
 it("holds reviews through overlapping starts and renewed Chat grace, then resumes", async () => {
   const f = fixture();
   const service = f.service();
@@ -183,6 +198,58 @@ it("defers model checks until due while allowing ineligible sources to settle", 
   f.clock(due);
   expect(await service.isReadyToClaim(run)).toBe(true);
   expect(check).toHaveBeenLastCalledWith(expect.anything(), { sourceOnly: false });
+});
+
+it.each(["review", "maintenance"] as const)("settles a newly exhausted %s only under a lease", async (kind) => {
+  const f = fixture();
+  const service = f.service();
+  const { jobId } = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind, due: true });
+  const job = f.storage.backgroundLearningJobs.get(jobId)!;
+  const queued = f.storage.durableRuns.getRun(job.runId);
+  f.deps.readiness = async () => ({
+    ...ready(),
+    maintenance: { state: "ready" },
+    budget: { state: "blocked", reasonCode: "budget_exhausted" },
+    canExtractMemory: false,
+  });
+  expect(await service.isReadyToClaim(queued)).toBe(true);
+  expect(f.storage.backgroundLearningJobs.get(jobId)).toEqual(job);
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: job.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  expect(await service.process(run)).toMatchObject({ disposition: "complete", reasonCode: "budget_exhausted" });
+  expect(f.storage.backgroundLearningJobs.get(jobId)).toMatchObject({
+    status: "cancelled",
+    reasonCode: "budget_exhausted",
+  });
+  expect(f.extract).not.toHaveBeenCalled();
+  expect(f.propose).not.toHaveBeenCalled();
+});
+
+it("leaves a daily allowance block pending and resumes when funds return", async () => {
+  const f = fixture();
+  const service = f.service();
+  const { jobId } = f.storage.backgroundLearningJobs.enqueue({ source: source(1), kind: "review", due: true });
+  const job = f.storage.backgroundLearningJobs.get(jobId)!;
+  const queued = f.storage.durableRuns.getRun(job.runId);
+  f.deps.readiness = async () => ({
+    ...ready(),
+    budget: { state: "blocked", reasonCode: "background_budget_exhausted" },
+    canExtractMemory: false,
+  });
+  expect(await service.isReadyToClaim(queued)).toBe(false);
+  expect(f.storage.backgroundLearningJobs.get(jobId)).toEqual(job);
+  f.deps.readiness = async () => ready();
+  expect(await service.isReadyToClaim(queued)).toBe(true);
+  const run = f.storage.durableRuns.tryClaimQueuedRunWithDatabaseClock({
+    runId: job.runId,
+    workerId: "worker",
+    leaseDurationMs: 60_000,
+  })!;
+  expect(await service.process(run)).toMatchObject({ disposition: "complete" });
+  expect(f.extract).toHaveBeenCalledOnce();
 });
 
 it("coalesces three pending turns into one bounded extraction and replays proposals without another provider call", async () => {

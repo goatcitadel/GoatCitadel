@@ -1,6 +1,8 @@
+import { canonicalJsonString } from "@goatcitadel/contracts";
 import type { readControl, LeaseBinding, RouteContext } from "./connected-worker-routes.js";
 import type { WorkerAssignmentLeaseOwner } from "./worker-assignment-lease-owner.js";
 import { renewWorkerLeaseControl } from "./worker-lease-control.js";
+import { advancedParentHeartbeat, parentAuthority, singleShotDelayMs } from "./worker-parent-heartbeat.js";
 
 interface ExecutionLeaseOwner {
   renew: WorkerAssignmentLeaseOwner["renew"];
@@ -18,13 +20,14 @@ export async function withRenewingWorkerLease<T>(
     workerSentThrough: number;
     observed: Record<string, unknown>;
     readControl?: typeof readControl;
+    singleShot?: "artifact.commit" | "chat.tool";
   },
-  execute: (lease: LeaseBinding, signal: AbortSignal) => Promise<T>,
+  execute: (lease: LeaseBinding, signal: AbortSignal, control: Awaited<ReturnType<typeof readControl>>) => Promise<T>,
   shouldParkVerifiedResult?: (value: T) => boolean,
 ): Promise<{ lease: LeaseBinding; value: T }> {
   const controller = new AbortController();
   let lease = input.lease;
-  let renewal: Promise<void> | undefined;
+  let renewal: Promise<unknown> | undefined;
   let nextTimer: ReturnType<typeof setTimeout> | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
@@ -46,18 +49,39 @@ export async function withRenewingWorkerLease<T>(
       Math.min(5_000, Math.max(50, remaining / 3)),
     );
   };
-  const renew = async (): Promise<void> => {
+  const renew = async (schedule = true) => {
     const refreshed = await renewWorkerLeaseControl({ ...input, lease });
     lease = refreshed.lease;
     if (refreshed.control.body.disposition !== "active")
       throw new Error("Worker assignment was cancelled or is no longer active.");
-    if (!stopped && !failure) arm();
+    if (schedule && !stopped && !failure) arm();
+    return refreshed.control;
   };
   try {
     // Renew and inspect cancellation before spending provider work. This also
     // avoids relying on a stale recovered renewal's timing projection.
-    await renew();
-    const value = await execute(lease, controller.signal);
+    let control = await renew(false);
+    const delay = input.singleShot ? singleShotDelayMs(control.body.lease, input.singleShot) : 0;
+    if (delay > 0 && input.owner.remainingLeaseMs() > delay + 150) {
+      // No request is in flight. Recheck cancellation and renew the lease
+      // after the expected tick, before arming timers or sending any bytes.
+      const before = lease;
+      const previous = parentAuthority(control.body.lease);
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+      control = await renew(false);
+      // A delayed heartbeat can leave the same parent current. The second
+      // protected control, never the predicted time, determines authority.
+      const current = parentAuthority(control.body.lease);
+      if (
+        !previous ||
+        !current ||
+        (canonicalJsonString(previous) !== canonicalJsonString(current) &&
+          !advancedParentHeartbeat(before, previous, lease, control.body.lease))
+      )
+        throw new Error("Worker operation lost its parent authority.");
+    }
+    arm();
+    const value = await execute(lease, controller.signal, control);
     stopped = true;
     clearTimeout(nextTimer);
     await renewal;

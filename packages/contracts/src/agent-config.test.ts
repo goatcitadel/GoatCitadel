@@ -31,9 +31,35 @@ describe("agent configuration", () => {
     ]);
   });
 
+  it("leaves unset access out of a version and names it when it changes", () => {
+    const before = agentConfigFromProfile(profile);
+    expect("access" in before).toBe(false);
+    const after = agentConfigFromProfile({ ...profile, access: { memory: "off" } });
+    expect(changedAgentConfigFields(before, after)).toEqual(["access"]);
+    expect(changedAgentConfigFields(after, before)).toEqual(["access"]);
+    expect(changedAgentConfigFields(before, before)).toEqual([]);
+  });
+
+  it("leaves an unset model and unset run limits out of a version", () => {
+    const before = agentConfigFromProfile(profile);
+    expect("model" in before || "limits" in before).toBe(false);
+    const after = agentConfigFromProfile({ ...profile, model: { thinkingLevel: "deep" }, limits: { minutes: 5 } });
+    expect(changedAgentConfigFields(before, after)).toEqual(["model", "limits"]);
+  });
+
+  it("keeps an icon or a color, and leaves both out when unset", () => {
+    const before = agentConfigFromProfile(profile);
+    expect("appearance" in before).toBe(false);
+    const after = agentConfigFromProfile({ ...profile, appearance: { icon: "shield", tint: "teal" } });
+    expect(changedAgentConfigFields(before, after)).toEqual(["appearance"]);
+    for (const appearance of [{}, { icon: "https://example.com/a.png" }, { tint: "#ff0000" }]) {
+      expect(AgentConfigSchema.safeParse({ ...before, appearance }).success).toBe(false);
+    }
+  });
+
   it("refuses settings that nothing enforces yet", () => {
     const config = agentConfigFromProfile(profile);
-    expect(AgentConfigSchema.safeParse({ ...config, limits: { costPerRunUsd: 1 } }).success).toBe(false);
+    expect(AgentConfigSchema.safeParse({ ...config, delegation: { maxWorkers: 1 } }).success).toBe(false);
     expect(
       AgentConfigSchema.safeParse({ ...config, presetDefaults: { runVariableSchema: { version: "other" } } }).success,
     ).toBe(false);

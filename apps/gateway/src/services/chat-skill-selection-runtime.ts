@@ -3,7 +3,7 @@ import {
   type SkillContextDocReader,
 } from "./governed-skill-instruction-service.js";
 import { detectPresentationArtifactIntent, detectDocumentArtifactIntent } from "./chat-artifact-intent.js";
-import type { ChatTurnCapabilityTrustedSkill } from "@goatcitadel/contracts";
+import { agentSkillAllowed, type ChatTurnCapabilityTrustedSkill } from "@goatcitadel/contracts";
 import type {
   SkillResolveInput,
   SkillListItem,
@@ -12,15 +12,24 @@ import type {
 } from "@goatcitadel/contracts";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import type { SkillStateService } from "./skill-state-service.js";
-import { resolveCallableSkillSelection } from "./callable-skill-activation.js";
+import { AGENT_ALWAYS_REASON, namedSkillTitles, resolveCallableSkillSelection } from "./callable-skill-activation.js";
 import type { WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 import { logger } from "@goatcitadel/gateway-core";
 const log = logger.child("gateway-service");
 
+/** The user named a skill that the chat's agent may not load. */
+export const NOT_IN_AGENT_LIST_REASON = "skill_not_in_agent_list";
+
+/** What an agent's settings say about one turn's skills. */
+export interface AgentSkillChoice {
+  ceiling?: unknown;
+  alwaysSkills?: readonly string[];
+}
+
 export interface ChatSkillSelectionRuntimeHost {
   getSkillActivationPolicy(): Promise<SkillActivationPolicy>;
   /** A workspace turn selects only among the skills its choices keep; without a workspace, install-wide. */
-  turnSkills: Pick<WorkspaceTurnSkills, "listSkills" | "listCatalog">;
+  turnSkills: Pick<WorkspaceTurnSkills, "listSkills" | "listCatalog" | "limitedTo">;
   skillStateService: Pick<SkillStateService, "readSkillStates" | "recordSkillUsage">;
   storage: Pick<AsyncStorage, "skillAggregateRevisions">;
 }
@@ -32,16 +41,18 @@ export async function resolveChatRuntimeSkillSelection(
   recordUsage: boolean,
   workspaceId?: string,
   sessionId?: string,
+  agent: AgentSkillChoice = {},
 ) {
   const policy = await host.getSkillActivationPolicy();
+  const turnSkills = agent.ceiling === undefined ? host.turnSkills : host.turnSkills.limitedTo(agent.ceiling);
   const selection = resolveCallableSkillSelection(
     {
       request: input,
-      loadedSkills: await host.turnSkills.listSkills(workspaceId, sessionId),
-      inspectableCatalog: await host.turnSkills.listCatalog("inspectable", workspaceId, sessionId),
-      callableCatalog: await host.turnSkills.listCatalog("callable", workspaceId, sessionId),
+      loadedSkills: await turnSkills.listSkills(workspaceId, sessionId),
+      inspectableCatalog: await turnSkills.listCatalog("inspectable", workspaceId, sessionId),
+      callableCatalog: await turnSkills.listCatalog("callable", workspaceId, sessionId),
     },
-    { mode: policy.selectionMode ?? "legacy" },
+    { mode: policy.selectionMode ?? "legacy", alwaysSkillIds: agent.alwaysSkills },
   );
   if (selection.ranking) {
     log.debug("Chat skill selection metrics", {
@@ -110,16 +121,31 @@ export async function resolveChatRuntimeSkillSelection(
     await host.skillStateService.recordSkillUsage(selected.map((skill) => skill.skillId));
   }
 
+  const leftOut =
+    agent.ceiling === undefined
+      ? []
+      : namedSkillTitles(
+          input,
+          (await host.turnSkills.listCatalog("callable", workspaceId, sessionId)).filter(
+            (entry) =>
+              entry.kind === "skill" && entry.skillId !== undefined && !agentSkillAllowed(agent.ceiling, entry.skillId),
+          ),
+        );
+
   return {
     ...base,
     selected,
     suppressed,
+    blocked: [...base.blocked, ...leftOut.map((skill) => ({ skill, reason: NOT_IN_AGENT_LIST_REASON }))],
   };
 }
 
 function computeSkillActivationConfidence(reasons: string[], isExplicit: boolean): number {
   if (isExplicit) {
     return 1;
+  }
+  if (reasons.includes(AGENT_ALWAYS_REASON)) {
+    return 0.95;
   }
   if (reasons.includes("keyword")) {
     return 0.84;
@@ -153,3 +179,6 @@ export async function buildChatRuntimeSkillReceipts(
     contextDocs: host.contextDocs(input.workspaceId),
   });
 }
+
+/** Workspace, chat and agent. */
+export type RuntimeSkillScope = [workspaceId?: string, sessionId?: string, agent?: AgentSkillChoice];

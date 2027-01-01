@@ -2,7 +2,7 @@ import http from "node:http";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { McpServerRecord } from "@goatcitadel/contracts";
 import { Storage, createSqliteAsyncStorage, type AsyncStorage } from "@goatcitadel/storage";
 import { GatewayMcpOAuthService, type GatewayMcpOAuthServiceOptions } from "./gateway-mcp-oauth-service.js";
@@ -15,6 +15,9 @@ import {
   type McpServerAdminHost,
 } from "./mcp-server-admin-service.js";
 import { normalizeMcpPolicy } from "./mcp-server-policy.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const opened = new Set<AsyncStorage>();
 afterEach(async () => {

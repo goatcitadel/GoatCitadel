@@ -44,7 +44,6 @@ import type {
   ChatCompletionResponse,
   ChatSendMessageRequest,
   ChatSendMessageResponse,
-  ChatMemoryMode,
   ChatMode,
   ModelUsageAttributionContext,
   ChatThinkingLevel,
@@ -3592,7 +3591,7 @@ export class ImprovementService {
         kind: "routing_rule",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "System › Improvement (/system/improvement) / Library › Agents",
+        nativeDestination: "System › Improvement (/system/improvement) / Agents",
         evidenceCount: topRoutingGap.count,
       });
     }
@@ -6207,7 +6206,7 @@ export class ImprovementService {
       model: (row.model as string) ?? undefined,
       mode: row.mode as ChatMode,
       webMode: row.web_mode as ChatWebMode,
-      memoryMode: row.memory_mode as ChatMemoryMode,
+      memoryMode: row.memory_mode as ChatTurnTraceRecord["memoryMode"],
       thinkingLevel: row.thinking_level as ChatThinkingLevel,
       routing: safeJsonParse<ChatTurnTraceRecord["routing"]>(row.routing_json as string, {}),
       retrieval: safeJsonParse<ChatTurnTraceRecord["retrieval"] | undefined>(

@@ -104,6 +104,7 @@ import { withSentAnthropicEffort } from "./anthropic-reasoning-budget.js";
 import { withoutTemperatureProviderRefuses } from "./llm-preferred-temperature.js";
 import { resolveLlmReasoningProfile, resolveReasoningCapability } from "./llm-reasoning-profile.js";
 import { isLocalQwenModel, localModelReasoningEfforts, QWEN_THINKING_OFF } from "./local-chat-prompt.js";
+import { managedQwenPayload, readyQwenProbe } from "./qwen-chat-cache.js";
 import { anthropicProviderAdapter } from "./llm-provider-anthropic.js";
 import { bedrockProviderAdapter } from "./llm-provider-bedrock.js";
 import {
@@ -701,13 +702,17 @@ export class LlmService {
     return typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0 ? limit : undefined;
   }
 
-  /** Use the selected endpoint, even when a local and a hosted provider serve the same model. */
+  /** The selected endpoint decides locality even when two providers serve the same model. */
+  public isLocalProvider(providerId: string): boolean {
+    const provider = this.providers.get(providerId);
+    return Boolean(provider && isRouteLocalProvider(provider));
+  }
+
   public getLocalChatCompaction(
     providerId: string,
     model: string,
   ): { percent: number; contextWindow: number; outputTokenLimit: number } | undefined {
-    const provider = this.providers.get(providerId);
-    if (!provider || !isRouteLocalProvider(provider) || !model.trim()) return undefined;
+    if (!this.isLocalProvider(providerId) || !model.trim()) return undefined;
     const contextWindow = this.getModelContextWindow(providerId, model);
     const outputTokenLimit = this.getModelOutputTokenLimit(providerId, model);
     if (!contextWindow || !outputTokenLimit) return undefined;
@@ -827,27 +832,7 @@ export class LlmService {
     ) {
       return false;
     }
-    const status = getStatus();
-    const lease = status?.leaseDiagnostics;
-    const probe = lease?.evidence.lastProbe;
-    if (
-      !status?.enabled ||
-      !status.healthy ||
-      status.desiredState !== "running" ||
-      status.processState !== "running" ||
-      !status.pid ||
-      status.launchProfile !== "qwen4-shared-cache" ||
-      status.cacheWarmup !== "completed" ||
-      status.activeModelId !== model ||
-      status.baseUrl !== baseUrl ||
-      lease?.ownership !== "owned" ||
-      (lease.state !== "persistent" && lease.state !== "active") ||
-      !probe?.healthy
-    ) {
-      return false;
-    }
-    const ageMs = Date.now() - Date.parse(probe.at);
-    if (!Number.isFinite(ageMs) || ageMs < 0 || ageMs >= LlmService.MODEL_DISCOVERY_TTL_MS) return false;
+    if (!readyQwenProbe(getStatus(), baseUrl, model)) return false;
     this.assertProviderHostAllowed(baseUrl);
     reserve();
     return true;
@@ -1683,7 +1668,7 @@ export class LlmService {
     const requestInit: FetchRequestInitWithDispatcher = {
       method: "POST",
       headers: input.target.headers,
-      body: JSON.stringify(input.payload),
+      body: JSON.stringify(managedQwenPayload(input, this.managedChat)),
       signal,
       redirect: "manual",
       dispatcher: input.target.dispatcher,

@@ -241,7 +241,10 @@ interface WorkerRun {
   readonly stderr: string;
 }
 
-export const STOCK_WORKER_NATIVE_BUILD_TIMEOUT_MS = 180_000;
+// The stock fixture builds five native images in sequence, including multiple
+// provisioning batches. Bound the whole build separately from each compiler
+// invocation and the two-minute recovery check.
+export const STOCK_WORKER_NATIVE_BUILD_TIMEOUT_MS = 300_000;
 
 /** Copy built stock JS into an isolated fixture beside its fixed native images. */
 export async function prepareStockWorkerWithNativeFiles(root: string): Promise<string> {

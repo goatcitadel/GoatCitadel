@@ -6,6 +6,7 @@ const destinations = () => import("./area-imports");
 export const SettingsArea = preloadable(async () => (await destinations()).loadSettingsArea());
 export const InboxArea = preloadable(async () => (await destinations()).loadInboxArea());
 export const WorkArea = preloadable(async () => (await destinations()).loadWorkArea());
+export const AgentsArea = preloadable(async () => (await destinations()).loadAgentsArea());
 export const CapabilitiesArea = preloadable(async () => (await destinations()).loadCapabilitiesArea());
 export const LibraryArea = preloadable(async () => (await destinations()).loadLibraryArea());
 export const SystemArea = preloadable(async () => (await destinations()).loadSystemArea());
@@ -15,6 +16,7 @@ export const ChatProjects = preloadable(async () => (await destinations()).loadC
 const LOADERS = {
   inbox: InboxArea,
   work: WorkArea,
+  agents: AgentsArea,
   capabilities: CapabilitiesArea,
   library: LibraryArea,
   system: SystemArea,

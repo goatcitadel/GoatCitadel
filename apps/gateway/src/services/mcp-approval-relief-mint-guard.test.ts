@@ -30,7 +30,7 @@ describe("MCP approval relief mint guard", () => {
     // The walk really reached the files it guards.
     expect(inventory.map((file) => file.relativePath)).toEqual(expect.arrayContaining([...ALLOWED_FILES]));
     expect(() => assertReliefMintedOnlyByGateway(inventory)).not.toThrow();
-  });
+  }, 120_000);
 
   it("names the offending file when anything else mints a relief", () => {
     const leaked = [

@@ -4,6 +4,7 @@ export const loadSettingsArea = async () => ({
 });
 export const loadInboxArea = async () => ({ default: (await import("../areas/inbox/InboxArea")).InboxArea });
 export const loadWorkArea = async () => ({ default: (await import("../areas/work/WorkArea")).WorkArea });
+export const loadAgentsArea = async () => ({ default: (await import("../areas/agents/AgentsArea")).AgentsArea });
 export const loadCapabilitiesArea = async () => ({
   default: (await import("../areas/capabilities/CapabilitiesArea")).CapabilitiesArea,
 });

@@ -91,6 +91,7 @@ describe("llama.cpp runtime helpers", () => {
     const args = buildLlamaCppLaunchArgs(rootDir, config);
     expect(args.join(" ")).toContain("-c 65536 -np 2 --kv-unified --kv-unified-per-slot 65536 --no-cache-idle-slots");
     expect(args.join(" ")).toContain("--no-warmup --cache-ram 4096");
+    expect(args.join(" ")).toContain("--ctx-checkpoints 4 --checkpoint-min-step 2048");
     // The server must not end an answer either: -1 lets the model write until it is done or the window is full.
     expect(args[args.indexOf("-n") + 1]).toBe("-1");
     expect(args).not.toContain("--spec-type");

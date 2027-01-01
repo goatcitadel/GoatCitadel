@@ -580,7 +580,18 @@ async function runFastLaneCommand(context, command, options = {}) {
       const commandTempRoot = await prepareFastLaneCommandTempRoot(preferredCommandTempRoot);
       const env = await resolveFastLaneCommandEnv(context, command, commandTempRoot);
       try {
-        const result = await (options.runCommand ?? runCommand)(pnpmCommand(), command.args, {
+        // Serial stages still launch Vitest pools. Its CLI flag takes priority
+        // over the repository's local worker cap, so honor a lower cap here
+        // without ever raising a suite's limit or changing the shared plan.
+        const cap = Number(process.env.GOATCITADEL_TEST_MAX_WORKERS);
+        const args =
+          Number.isSafeInteger(cap) && cap > 0
+            ? command.args.map((arg) => {
+                const limit = /^--maxWorkers=(\d+)$/u.exec(arg);
+                return limit && Number(limit[1]) > cap ? `--maxWorkers=${cap}` : arg;
+              })
+            : command.args;
+        const result = await (options.runCommand ?? runCommand)(pnpmCommand(), args, {
           cwd: repoRoot,
           artifactRoot: path.join(context.artifactRoot, "diagnostics"),
           logName: command.id,

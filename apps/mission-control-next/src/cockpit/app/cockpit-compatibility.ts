@@ -2,7 +2,7 @@ import type { CapabilityKind } from "@goatcitadel/contracts";
 import { readCatalogLocation } from "../areas/library/capability-catalog-route";
 import { PLUGINS_HREF } from "../areas/capabilities/plugins/plugin-links";
 import { SKILLS_HREF, skillIdFromCapabilityId, skillItemHref } from "../areas/capabilities/skills/skill-links";
-import { TOOLS_HREF, toolHref, toolNameFromCapabilityId } from "../areas/capabilities/tools/tool-links";
+import { TOOLS_HREF, toolItemHref, toolNameFromCapabilityId } from "../areas/capabilities/tools/tool-links";
 import { adaptLegacyUrl } from "../../app/legacy-route-adapter";
 import { buildAppHref, parseAppRoute } from "../../app/route-address";
 import { buildSettingsRouteHomes } from "../areas/settings/settings-route-homes";
@@ -45,7 +45,6 @@ const libraryViews = new Set([
   "notes",
   "files",
   "artifacts",
-  "agents",
   "knowledge",
   "communications",
   "curator",
@@ -94,7 +93,7 @@ const coworkWorkViews = new Set(["board", "tasks"]);
 /**
  * Where an old Library address for skills or tools lives now, as a Capabilities path with the query it needs, or
  * undefined for an address that stayed in the Library. A record link opens its own panel: a skill its skill, a tool
- * the group it belongs to (or the Tools tab for a tool in no group).
+ * the Tools tab, which opens the group it belongs to. Startup loads this file, so it does not look the group up itself.
  */
 function capabilitiesAddressFor(parts: readonly string[], url: URL): string | undefined {
   const section = parts[1];
@@ -110,7 +109,7 @@ function capabilitiesAddressFor(parts: readonly string[], url: URL): string | un
         : undefined;
   const { selection } = readCatalogLocation(parts.slice(1), url.search);
   if (selection?.kind === "skill") return skillItemHref(skillIdFromCapabilityId(selection.id));
-  if (selection?.kind === "tool") return toolHref(toolNameFromCapabilityId(selection.id));
+  if (selection?.kind === "tool") return toolItemHref(toolNameFromCapabilityId(selection.id));
   return undefined;
 }
 
@@ -300,6 +299,7 @@ export function resolveCockpitCompatibility(input: string): CockpitResolution {
   )
     return native();
   if (area === "scripts" && parts.length === 1) return native();
+  if (area === "agents" && parts.length === 1) return native();
   if (area === "library") {
     // Notes are UUID-owned records. Keep malformed resource suffixes unavailable.
     if (
@@ -310,6 +310,8 @@ export function resolveCockpitCompatibility(input: string): CockpitResolution {
       url.searchParams.set("noteId", parts[2]!);
       return native("/library/notes");
     }
+    // Agents became an area of its own. The query it reads is the one the old page used, so it travels whole.
+    if (parts.length === 2 && section === "agents") return native("/agents");
     // Classic's catalog, reached from Suggested skills and tools, goes back there.
     if (parts.length === 2 && section === "capabilities" && url.searchParams.get("view") === "shared") {
       url.searchParams.delete("view");

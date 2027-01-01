@@ -1,5 +1,7 @@
 import { z } from "zod";
+import type { AgentModel } from "./agent-model.js";
 import { AgentSpecialistSchema, renderSpecialistSections } from "./agent-specialist.js";
+import { AgentToolCeilingLayerSchema } from "./agent-tool-ceiling.js";
 
 /** Names the exact saved version that work was admitted with. Set by the Gateway, never by a client. */
 export const AgentReferenceSchema = z.strictObject({
@@ -22,13 +24,17 @@ export const FrozenChatAgentSchema = AgentReferenceSchema.extend({
   title: z.string(),
   summary: z.string(),
   instructions: AgentSpecialistSchema.nullable(),
+  /** What the agent may use, with tool groups already turned into names. Left out when it limits nothing. */
+  limits: AgentToolCeilingLayerSchema.optional(),
+  /** Skill IDs to load for every message, when they fit. */
+  alwaysSkills: z.array(z.string().min(1)).optional(),
 });
 
 export type FrozenChatAgent = z.infer<typeof FrozenChatAgentSchema>;
 
 /** Saved settings that don't reach the model yet, each with the reason to show. */
 export interface UnusedAgentSetting {
-  setting: "defaultTools" | "presetDefaults";
+  setting: "defaultTools" | "presetDefaults" | "access.skills" | "model";
   reason: string;
 }
 
@@ -36,11 +42,15 @@ export interface UnusedAgentSetting {
 export interface AgentRuntimePreview {
   agent: FrozenChatAgent;
   chatInstructions: string;
+  /** Becomes the chat's own setting when someone chooses the agent there. */
+  model?: AgentModel;
   unused: UnusedAgentSetting[];
 }
 
 /** The system layer for a chat that uses an agent. Quoted, so saved text can't start a section of its own. */
-export function renderChatAgentInstructions(agent: FrozenChatAgent): string {
+export function renderChatAgentInstructions(
+  agent: Pick<FrozenChatAgent, "name" | "title" | "summary" | "instructions">,
+): string {
   const guidance = [
     `Name: ${oneLine(agent.name)}`,
     `Role: ${oneLine(agent.title)}`,

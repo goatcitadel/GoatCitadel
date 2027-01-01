@@ -27,12 +27,14 @@ export interface TurnRuntimeRequest {
   parentTurnId?: string;
   branchKind?: ChatTurnBranchKind;
   sourceTurnId?: string;
+  /** The turn this one tries again by itself. Both count as one run of an agent. */
+  reflectsOnTurnId?: string;
   content: string;
   mode: ChatMode;
   model?: string;
   providerId?: string;
   webMode: ChatWebMode;
-  memoryMode: "auto" | "on" | "off";
+  memoryMode: "auto" | "on" | "off" | "read_only";
   /** Server-derived narrowing for preference-only lifecycle review; grants no tools. */
   naturalMemoryReviewOnly?: boolean;
   retrievalMode: ChatRetrievalMode;

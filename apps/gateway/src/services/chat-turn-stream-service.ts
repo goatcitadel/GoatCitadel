@@ -1,3 +1,4 @@
+import { withTurnAgentLimits } from "./agent-access-runtime.js";
 import { isBackgroundChatUserInputPrompt } from "@goatcitadel/contracts";
 /* eslint-disable max-lines -- Streaming remains centralized so turn persistence, SSE replay, and completion sequencing stay auditable together. */
 /**
@@ -524,7 +525,10 @@ export async function executePreparedModeOrchestration(
     throw new Error("Prepared chat turn is not eligible for orchestration");
   }
   const runId = randomUUID();
-  const inputPolicyContext = (input as ChatSendMessageRequestWithPolicyContext).policyContext;
+  const inputPolicyContext = withTurnAgentLimits(
+    (input as ChatSendMessageRequestWithPolicyContext).policyContext,
+    prepared,
+  );
   const effectivePermissionProfileId = inputPolicyContext?.permissionProfileId ?? input.permissionProfileId;
   const runMode = orchestration.orchestrationPlan.routeDecision.parallelism === "parallel" ? "parallel" : "sequential";
   const persistedExecutionPlan = await canonicalWriteFence(
@@ -1831,7 +1835,10 @@ export async function* streamPreparedAgentChatTurn(
     remoteWorkerExecution?: import("./remote-worker-chat-execution-service.js").RemoteWorkerChatExecution;
   },
 ): AsyncGenerator<ChatStreamChunkDraft> {
-  const inputPolicyContext = (input as ChatSendMessageRequestWithPolicyContext).policyContext;
+  const inputPolicyContext = withTurnAgentLimits(
+    (input as ChatSendMessageRequestWithPolicyContext).policyContext,
+    prepared,
+  );
   const effectivePermissionProfileId = inputPolicyContext?.permissionProfileId ?? input.permissionProfileId;
   const turnId = prepared.turnId;
   const assistantMessageId = prepared.assistantMessageId;

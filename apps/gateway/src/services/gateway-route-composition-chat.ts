@@ -1,3 +1,4 @@
+import { readChatModelDefaults } from "./agent-model-runtime.js";
 import { composeBackgroundHelperRoutes } from "./chat-background-helpers-service.js";
 import { composePlanLimitRetryRoutes } from "./chat-plan-limit-retry-service.js";
 import { composeChatArtifactRenderDependencies } from "./gateway-route-composition-artifact-renders.js";
@@ -87,7 +88,7 @@ export function composeChatRouteDependencies(
   | "chatSupport"
   | "chatTools"
 > {
-  const { storage, config, chatCompactionBreakerActionService, chatSessionStatusService } = gateway;
+  const { storage, config, chatCompactionBreakerActionService, chatSessionStatusService, llmService } = gateway;
   const agents = createAgentsRoutePort({
     storage,
     normalizeWorkspaceId: (workspaceId) => gateway.normalizeWorkspaceId(workspaceId),
@@ -97,6 +98,12 @@ export function composeChatRouteDependencies(
       gateway.createChatSessionSpecialistCandidate(sessionId, input),
     publishRealtime: (eventType, source, payload) => gateway.publishRealtime(eventType, source, payload ?? {}),
     requireTypedRunVariables: () => gateway.requireFeatureEnabled("typedRunVariablesV1Enabled"),
+    readAgentPreviewSources: async () => ({
+      loadableSkillIds: (await gateway.capabilitySystemService.listCatalog("callable")).flatMap(
+        (entry) => entry.skillId ?? [],
+      ),
+      llm: llmService,
+    }),
   });
   const chatAttachmentHost: chatAttachmentService.ChatAttachmentHost = {
     config: gateway.config,
@@ -148,14 +155,8 @@ export function composeChatRouteDependencies(
       await fs.copyFile(sourcePath, destinationPath);
       return destinationRelPath;
     },
-    getChatSessionModelDefaults: () => {
-      const runtime = gateway.llmService.getRuntimeConfig({ view: "model_defaults" });
-      return {
-        providerId: runtime.activeProviderId || undefined,
-        model: runtime.activeModel || undefined,
-        thinkingLevel: runtime.defaultThinkingLevel ?? "standard",
-      };
-    },
+    getChatSessionModelDefaults: () => readChatModelDefaults(llmService),
+    llmService,
     ensureChatSessionModelDefaults: (sessionId, prefs) => gateway.ensureChatSessionModelDefaults(sessionId, prefs),
     hydrateChatPrefsWithAutonomy: (sessionId, prefs) => gateway.hydrateChatPrefsWithAutonomy(sessionId, prefs),
     patchSessionAutonomyPrefs: (sessionId, patch) => gateway.patchSessionAutonomyPrefs(sessionId, patch),

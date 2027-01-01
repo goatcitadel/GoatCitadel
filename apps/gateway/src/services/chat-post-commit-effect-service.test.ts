@@ -1,6 +1,11 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { FeatureDisabledError, PolicyViolationError, type CommitmentClassification } from "@goatcitadel/contracts";
-import { createSqliteAsyncStorage, type Storage } from "@goatcitadel/storage";
+import {
+  FeatureDisabledError,
+  PolicyViolationError,
+  type ChatTurnMemoryMode,
+  type CommitmentClassification,
+} from "@goatcitadel/contracts";
+import { createSqliteAsyncStorage, type AsyncStorage, type Storage } from "@goatcitadel/storage";
 import type { BackgroundReviewService } from "./background-review-service.js";
 import {
   buildBackgroundReviewCounterSettingKey,
@@ -25,6 +30,81 @@ beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
 afterEach(() => storages.cleanup());
 
 describe("ChatPostCommitEffectService D3 authority and safe disposition", () => {
+  it("settles a closed arithmetic exchange with one fenced receipt and no hidden provider call", async () => {
+    const storage = createStorage();
+    const id = "effect-simple-math";
+    seedEffectRun(storage, id, "commitments", "worker-current");
+    const events: string[] = [];
+    const classifyTurnForCommitments = vi.fn();
+    const persistTurnCommitments = vi.fn();
+    const service = createService(storage, {
+      authority: authorityHarness(events).port,
+      commitmentClassifier: {
+        classifyTurnForCommitments,
+        persistTurnCommitments,
+      } as unknown as CommitmentClassifierService,
+    });
+    const request = { ...commitmentInput(), userText: "What is 352 + 124?", assistantText: "352 + 124 = **476**" };
+    const execution = context(id, "worker-current");
+    const result = await service.execute(request, execution);
+    expect(result).toMatchObject({ status: "skipped", reason: "non_actionable_exchange" });
+    expect(await service.execute(request, execution)).toEqual(result);
+    expect(events).toEqual(["predispatch", "guard", "settle:completed"]);
+    expect(classifyTurnForCommitments).not.toHaveBeenCalled();
+    expect(persistTurnCommitments).not.toHaveBeenCalled();
+    expect(JSON.stringify(storage.durableRuns.getRun(id).metadata)).not.toContain("352 + 124");
+  });
+
+  it.each(["enabled", "revoked", "blocked", "unavailable", "exhausted"])(
+    "checks passive readiness before advancing review cadence and rechecks before enqueue (%s)",
+    async (mode) => {
+      const storage = createStorage();
+      const id = "effect-passive-admission";
+      seedEffectRun(storage, id, "background_review", "worker-current");
+      const unchecked = { state: "unavailable" as const, reasonCode: "not_checked" };
+      const enqueueLearningReview = vi.fn(async () => ({
+        jobId: `blj-${"a".repeat(40)}`,
+        disposition: "queued" as const,
+      }));
+      let calls = 0;
+      const service = createService(storage, {
+        authority: authorityHarness([], { readDurableRunVersion: (runId) => storage.durableRuns.getRun(runId).version })
+          .port,
+        enqueueLearningReview,
+        resolveBackgroundLearningReadiness: async (scope, options) => {
+          calls++;
+          expect(options).toEqual({ passive: true });
+          expect(scope).toEqual({ workspaceId: "workspace-1", sessionId: "session-1" });
+          const destination = mode === "revoked" && calls > 1 ? "disabled" : "ready";
+          const available = mode === "enabled" || (mode === "revoked" && calls === 1);
+          return {
+            ...readyLearning(),
+            source: { state: mode === "blocked" ? "blocked" : "ready" },
+            memory: { state: destination },
+            skill: { state: destination },
+            provider: mode === "unavailable" ? { state: "unavailable" } : { state: "ready" },
+            budget:
+              mode === "exhausted"
+                ? { state: "blocked", reasonCode: "budget_exhausted" }
+                : available
+                  ? { state: "ready" }
+                  : unchecked,
+            canExtractMemory: available,
+            canDraftSkill: available,
+          };
+        },
+      });
+      const result = await service.execute(backgroundInput(), context(id, "worker-current"));
+      expect(result.status).toBe(mode === "enabled" ? "queued" : "skipped");
+      expect(enqueueLearningReview).toHaveBeenCalledTimes(mode === "enabled" ? 1 : 0);
+      if (mode === "exhausted") {
+        expect(result.reason).toBe("budget_exhausted");
+        expect(storage.durableRuns.getRun(id).metadata).not.toHaveProperty(
+          "generalChatPostCommitCanonical.stages.background_counter",
+        );
+      }
+    },
+  );
   it("queues each eligible source under its owner fence without performing extraction inline", async () => {
     const storage = createStorage();
     seedEffectRun(storage, "effect-learning-queue", "background_review", "worker-current");
@@ -56,6 +136,21 @@ describe("ChatPostCommitEffectService D3 authority and safe disposition", () => 
     );
     expect(extractTurnMemoryFacts).not.toHaveBeenCalled();
     expect(suggestTurnSkill).not.toHaveBeenCalled();
+  });
+  it.each(["off", "read_only"] as const)("keeps nothing from a turn whose memory is %s", async (turnMemoryMode) => {
+    const storage = createStorage();
+    seedEffectRun(storage, "effect-no-memory", "background_review", "worker-current");
+    const enqueueLearningReview = vi.fn();
+    const service = createService(storage, {
+      turnMemoryMode,
+      authority: authorityHarness([], { readDurableRunVersion: (id) => storage.durableRuns.getRun(id).version }).port,
+      enqueueLearningReview,
+    });
+    expect(await service.execute(backgroundInput(), context("effect-no-memory", "worker-current"))).toMatchObject({
+      status: "skipped",
+      reason: "turn_memory_not_saved",
+    });
+    expect(enqueueLearningReview).not.toHaveBeenCalled();
   });
   it("keeps a turn for later when only today's paid allowance is used up", async () => {
     const storage = createStorage();
@@ -876,6 +971,41 @@ describe("ChatPostCommitEffectService D3 authority and safe disposition", () => 
     expect(storage.durableRuns.listRuns(20).filter((run) => run.workflowKey === "memory.maintenance")).toEqual([]);
   });
 
+  it.each(["budget_exhausted", "background_budget_exhausted"])(
+    "only consumes a due maintenance window for a renewable budget block (%s)",
+    async (reasonCode) => {
+      const storage = createStorage();
+      const id = "effect-maintenance-budget";
+      seedEffectRun(storage, id, "memory_maintenance", "worker-current");
+      const evaluate = vi.fn(async () => ({ status: "queued_for_review" as const, jobId: `blj-${"a".repeat(40)}` }));
+      const service = createService(storage, {
+        authority: authorityHarness([]).port,
+        enqueueLearningReview: vi.fn(),
+        evaluateGovernedMemoryMaintenance: evaluate,
+        resolveBackgroundLearningReadiness: async (_scope, options) => {
+          expect(options).toEqual({ passive: true });
+          return {
+            ...readyLearning(),
+            maintenance: { state: "ready" },
+            budget: { state: "blocked", reasonCode },
+            canExtractMemory: false,
+            canDraftSkill: false,
+          };
+        },
+      });
+      const execution = context(id, "worker-current");
+      const result = await service.execute(maintenanceInput(), execution);
+      expect(await service.execute(maintenanceInput(), execution)).toEqual(result);
+      if (reasonCode === "budget_exhausted") {
+        expect(result).toMatchObject({ status: "skipped", reason: reasonCode });
+        expect(evaluate).not.toHaveBeenCalled();
+      } else {
+        expect(result.status).toBe("queued_for_review");
+        expect(evaluate).toHaveBeenCalledOnce();
+      }
+    },
+  );
+
   it("queues governed maintenance once, using only exact frozen source identities", async () => {
     const storage = createStorage();
     seedEffectRun(storage, "effect-governed-maintenance", "memory_maintenance", "worker-current");
@@ -933,6 +1063,7 @@ function seedEffectRun(
 function createService(
   storage: Storage,
   overrides: {
+    turnMemoryMode?: ChatTurnMemoryMode;
     authority?: ChatPostCommitEffectAuthorityPort;
     commitmentClassifier?: CommitmentClassifierService;
     backgroundReview?: BackgroundReviewService;
@@ -940,10 +1071,7 @@ function createService(
     proposeTraceMemoryCandidate?: ChatPostCommitEffectServiceDeps["proposeTraceMemoryCandidate"];
     isAutonomyDisabled?: () => boolean;
     publishRealtime?: ChatPostCommitEffectServiceDeps["publishRealtime"];
-    resolveBackgroundLearningReadiness?: (input: {
-      workspaceId: string;
-      sessionId: string;
-    }) => Promise<BackgroundLearningReadiness>;
+    resolveBackgroundLearningReadiness?: ChatPostCommitEffectServiceDeps["resolveBackgroundLearningReadiness"];
     enqueueLearningReview?: ChatPostCommitEffectServiceDeps["enqueueLearningReview"];
     saveStatedFacts?: ChatPostCommitEffectServiceDeps["saveStatedFacts"];
     legacyMemoryMaintenance?: ReturnType<typeof vi.fn>;
@@ -951,7 +1079,9 @@ function createService(
   } = {},
 ): ChatPostCommitEffectService {
   const deps = {
-    storage: createSqliteAsyncStorage(storage),
+    storage: Object.assign(Object.create(createSqliteAsyncStorage(storage)) as AsyncStorage, {
+      chatTurnTraces: { get: async () => ({ memoryMode: overrides.turnMemoryMode ?? "auto" }) },
+    }),
     commitmentClassifier:
       overrides.commitmentClassifier ??
       ({

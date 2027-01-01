@@ -1,5 +1,5 @@
 import type {
-  ChatMemoryMode,
+  ChatTurnMemoryMode,
   ChatMode,
   ChatThinkingLevel,
   ChatTurnTraceRecord,
@@ -39,7 +39,7 @@ export interface DecisionReplayCandidate {
   model?: string;
   mode?: ChatMode;
   webMode?: ChatWebMode;
-  memoryMode?: ChatMemoryMode;
+  memoryMode?: ChatTurnMemoryMode;
   thinkingLevel?: ChatThinkingLevel;
   routing?: ChatTurnTraceRecord["routing"];
   retrieval?: ChatTurnTraceRecord["retrieval"];

@@ -1,3 +1,4 @@
+import { turnAgentCeiling } from "./agent-access-runtime.js";
 import { isBackgroundChatUserInputPrompt } from "@goatcitadel/contracts";
 /* eslint-disable max-lines -- Public-entry helpers stay co-located so chat-turn intake, validation, and persistence remain auditable in one module. */
 /**
@@ -840,8 +841,9 @@ async function runAgentSendChatMessageLlmPath(
   // child (floored to subagentPolicy "off") never holds a live executor.
   // Rebound to the retry turn on the reflection path (turn attribution) and
   // disposed in the finally below.
-  // A limited parent's child can run on this path. Only its tool limits travel; the rest of its policy resolves as usual.
-  const agentCeiling = (input as { policyContext?: ToolPolicyActorContext }).policyContext?.agentCeiling;
+  // The request's limits (a limited parent's child can run on this path) and the chat agent's. Only the limits travel;
+  // the rest of the policy resolves as usual.
+  const agentCeiling = turnAgentCeiling((input as { policyContext?: ToolPolicyActorContext }).policyContext, prepared);
   const inheritedToolLimits = agentCeiling === undefined ? {} : { policyContext: { agentCeiling } };
   const subagentFanoutExecutorOptions = {
     ...inheritedToolLimits,
@@ -957,6 +959,7 @@ async function runAgentSendChatMessageLlmPath(
       prepared.prefs.planningMode !== "advisory" &&
       !controller.signal.aborted &&
       !turnResult.requiresApproval &&
+      turnResult.turnTrace.failure?.replyStop !== "agent_limit" &&
       (turnResult.turnTrace.status === "failed" || looksLowConfidenceResponse(turnResult.assistantContent));
 
     if (shouldAttemptReflection) {
@@ -1002,6 +1005,7 @@ async function runAgentSendChatMessageLlmPath(
         parentTurnId: prepared.parentTurnId,
         branchKind: "retry",
         sourceTurnId: turnId,
+        reflectsOnTurnId: turnId,
         content: retryPrompt,
         mode,
         providerId:

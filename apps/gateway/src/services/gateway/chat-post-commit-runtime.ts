@@ -1,3 +1,4 @@
+import { setImmediate as yieldToForeground } from "node:timers/promises";
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
@@ -21,6 +22,7 @@ import {
 import { CommitmentClassifierService } from "./commitment-classifier-service.js";
 
 export interface ChatPostCommitRuntimeCompositionInput {
+  registerBackgroundTask(task: Promise<void>): void;
   commitmentReady?: (turnId: unknown) => Promise<boolean>;
   storage: Storage;
   createChatCompletion(
@@ -28,7 +30,7 @@ export interface ChatPostCommitRuntimeCompositionInput {
     attribution: ModelUsageAttributionContext,
   ): Promise<ChatCompletionResponse>;
   /** Background-job model; `undefined` means skip (the active provider is not ready). */
-  resolveModelDefaults(): Promise<{ providerId?: string; model?: string } | undefined>;
+  resolveModelDefaults(): Promise<{ providerId?: string; model?: string; local?: boolean } | undefined>;
   resolveApiStyle(providerId?: string, model?: string): LlmApiStyle;
   proposeTraceMemoryCandidate: ChatPostCommitEffectServiceDeps["proposeTraceMemoryCandidate"];
   resolveBackgroundLearningReadiness: ChatPostCommitEffectServiceDeps["resolveBackgroundLearningReadiness"];
@@ -58,6 +60,17 @@ export interface ChatPostCommitRuntimeComposition {
   effectExecutor: DurableWorkflowExecutor;
 }
 
+/** Only downstream work that already has committed source evidence belongs
+ * here. The gateway observes failures and drains these tasks on shutdown. */
+export function deferCommittedChatWork<Args extends unknown[]>(
+  register: (task: Promise<void>) => void,
+  work: (...args: Args) => Promise<void>,
+): (...args: Args) => Promise<void> {
+  return async (...args) => {
+    register(yieldToForeground().then(() => work(...args)));
+  };
+}
+
 export function createChatPostCommitRuntime(
   input: ChatPostCommitRuntimeCompositionInput,
 ): ChatPostCommitRuntimeComposition {
@@ -67,6 +80,10 @@ export function createChatPostCommitRuntime(
     resolveModelDefaults,
     resolveApiStyle,
     resolveBackgroundLearningReadiness,
+    commitmentReady,
+    registerBackgroundTask,
+    saveStatedFacts,
+    recordImprovementDurableRunCompletion,
     publishRealtime,
   } = input;
   const commitmentClassifier = new CommitmentClassifierService({
@@ -96,7 +113,9 @@ export function createChatPostCommitRuntime(
     enqueueLearningReview: input.enqueueLearningReview,
     evaluateGovernedMemoryMaintenance: input.evaluateGovernedMemoryMaintenance,
     resolveBackgroundLearningReadiness,
-    saveStatedFacts: input.saveStatedFacts,
+    // Natural proposals are durable. LearnedFactService also recovers pending
+    // proposals on restart and rechecks write policy at promotion time.
+    saveStatedFacts: deferCommittedChatWork(registerBackgroundTask, saveStatedFacts),
     proposeTraceMemoryCandidate: input.proposeTraceMemoryCandidate,
     effectAuthority: input.effectAuthority,
     isAutonomyDisabled: input.isAutonomyDisabled,
@@ -111,11 +130,14 @@ export function createChatPostCommitRuntime(
         executeGeneralChatPostCommitDurableEffect: (request, context) => effectService.execute(request, context),
         publishRealtime,
         recordDurableTimelineEvent: input.recordDurableTimelineEvent,
-        recordImprovementDurableRunCompletion: input.recordImprovementDurableRunCompletion,
+        recordImprovementDurableRunCompletion: deferCommittedChatWork(
+          registerBackgroundTask,
+          recordImprovementDurableRunCompletion,
+        ),
       }),
       // Keep helper turns on unrelated servers from blocking the parent they depend on.
       isReadyToClaim: async (run) =>
-        run.payload.effect !== "commitments" || !input.commitmentReady || input.commitmentReady(run.metadata?.turnId),
+        run.payload.effect !== "commitments" || !commitmentReady || commitmentReady(run.metadata?.turnId),
     },
   };
 }

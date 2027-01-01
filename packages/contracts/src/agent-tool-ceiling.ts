@@ -1,6 +1,8 @@
 import { z } from "zod";
+import { AgentMemoryAccessSchema, type AgentMemoryAccess } from "./agent-access.js";
+import { AgentRunLimitsSchema, type AgentRunLimits } from "./agent-model.js";
 
-/** One agent's (or one test level's) tool limits. Patterns use the tool policy's `*` wildcard. */
+/** One agent's (or one test level's) limits. Patterns use the tool policy's `*` wildcard. */
 export interface AgentToolCeilingLayer {
   /** Who set it, for example `agent:qa@5` or `test:read_only`. */
   source: string;
@@ -9,10 +11,15 @@ export interface AgentToolCeilingLayer {
   deny?: string[];
   /** The operator is asked every time; no grant or mode clears it. */
   alwaysAsk?: string[];
+  /** Only these skill IDs. Absent inherits every skill the workspace allows. */
+  skills?: string[];
+  memory?: AgentMemoryAccess;
+  /** Limits on the cost, minutes and tool calls of one run. */
+  run?: AgentRunLimits;
 }
 
 /**
- * Server-written tool limits. A tool must pass every layer, so adding a layer can only narrow access. It never allows
+ * Server-written limits on tools, skills, memory and the size of a run. Each use must pass every layer, so adding a layer can only narrow access. It never allows
  * a tool on its own: normal policy, Wards, grants and approvals still apply.
  */
 export interface AgentToolCeiling {
@@ -23,24 +30,26 @@ export interface AgentToolCeiling {
 /** The policy engine matches no pattern longer than this, so a longer deny would silently do nothing. */
 const MAX_PATTERN_LENGTH = 512;
 const patternsSchema = z.array(z.string().max(MAX_PATTERN_LENGTH).regex(/\S/)).max(2_000);
-const ceilingSchema = z.strictObject({
+export const AgentToolCeilingLayerSchema = z.strictObject({
+  source: z.string().trim().min(1).max(256),
+  allow: patternsSchema.optional(),
+  deny: patternsSchema.optional(),
+  alwaysAsk: patternsSchema.optional(),
+  skills: patternsSchema.optional(),
+  memory: AgentMemoryAccessSchema.optional(),
+  run: AgentRunLimitsSchema.optional(),
+});
+export const AgentToolCeilingSchema = z.strictObject({
   version: z.literal(1),
   layers: z
-    .array(
-      z.strictObject({
-        source: z.string().trim().min(1).max(256),
-        allow: patternsSchema.optional(),
-        deny: patternsSchema.optional(),
-        alwaysAsk: patternsSchema.optional(),
-      }),
-    )
+    .array(AgentToolCeilingLayerSchema)
     // No upper bound: each delegation level can add a layer, and only the Gateway writes them.
     .min(1),
 });
 
 /** The ceiling, or undefined when the value can't be read. A caller holding a present value must then deny. */
 export function readAgentToolCeiling(value: unknown): AgentToolCeiling | undefined {
-  const parsed = ceilingSchema.safeParse(value);
+  const parsed = AgentToolCeilingSchema.safeParse(value);
   return parsed.success ? parsed.data : undefined;
 }
 
@@ -57,6 +66,32 @@ export function combineAgentToolCeilings(...values: unknown[]): unknown {
     for (const layer of ceiling.layers) layers.set(JSON.stringify(layer), layer);
   }
   return layers.size > 0 ? { version: 1, layers: [...layers.values()] } : undefined;
+}
+
+/** Whether every layer allows this skill. Limits that can't be read allow none. */
+export function agentSkillAllowed(ceiling: unknown, skillId: string): boolean {
+  if (ceiling === undefined) return true;
+  return readAgentToolCeiling(ceiling)?.layers.every((layer) => layer.skills?.includes(skillId) ?? true) ?? false;
+}
+
+/** The narrowest memory use across the layers. Limits that can't be read allow none. */
+export function agentMemoryAccess(ceiling: unknown): { read: boolean; write: boolean } {
+  if (ceiling === undefined) return { read: true, write: true };
+  const layers = readAgentToolCeiling(ceiling)?.layers;
+  return {
+    read: layers?.every((layer) => layer.memory !== "off") ?? false,
+    write: layers?.every((layer) => layer.memory === undefined) ?? false,
+  };
+}
+
+/** The lowest of each run limit across the layers. Limits that can't be read already deny every tool. */
+export function agentRunLimits(ceiling: unknown): Partial<AgentRunLimits> {
+  const layers = readAgentToolCeiling(ceiling)?.layers ?? [];
+  const lowest = (key: keyof AgentRunLimits) => {
+    const values = layers.flatMap(({ run }) => run?.[key] ?? []);
+    return values.length > 0 ? { [key]: Math.min(...values) } : {};
+  };
+  return { ...lowest("costUsd"), ...lowest("minutes"), ...lowest("toolCalls") };
 }
 
 /** Copies the ceiling from the contexts that `rebuilt` replaces. Use it wherever a policy context is resolved again. */

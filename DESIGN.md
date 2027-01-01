@@ -14,6 +14,7 @@ logo: apps/mission-control-next/public/brand/source/goatcitadel-mark.svg
 ```
 
 - `#006f85` is the light-theme accent and `#5ce9ff` the dark-theme accent (`--cockpit-accent`). Cyan is the only accent: focus, primary actions, and live work. Green, amber, and red mean status and nothing else.
+- Six muted tints (`--cockpit-tint-blue`, `-indigo`, `-violet`, `-plum`, `-slate`, `-teal`) tell agents apart. They color an agent's icon and the tile behind it, and nothing else: never text, a control, a border or a status.
 - `#142536` is light-theme text and `#f0f8ff` the light-theme canvas. `#0e1a27` (navy) and `#cfe0ee` (ice) come from the mark: the navy tile and the horns and tower.
 - The mark is the flat vector "horned citadel" (`goatcitadel-mark.svg`, with `goatcitadel-mark-tray.svg` for sizes at or below 24px). Icons derive from those two SVGs through `pnpm brand:derive`; never hand-edit derived icons. The raster lockup stays for README and splash use only.
 
@@ -97,20 +98,20 @@ Start from the cockpit primitives in `apps/mission-control-next/src/cockpit/ui` 
 
 ## Page anatomy
 
-Every page in Inbox, Work, Capabilities, Library, System and Settings has the same shape, in one centred column (`AREA_COLUMN`, `max-w-5xl`):
+Every page in Inbox, Work, Capabilities, Agents, Library, System and Settings has the same shape, in one centred column (`AREA_COLUMN`, `max-w-5xl`):
 
 1. `AreaHeader`: the h1 (the view's name), a short description (two lines at most), and the page's actions on the right (the primary action, then Refresh). Refresh (`PageRefresh`) shows only when the page does not update itself, a read failed or live updates are lost. The area's tabs follow in one row directly under it, supplied by the area through `AreaTabsProvider`. Inside an area the description has a fixed two-line slot and a page's status lines ("Updated …") sit under the tab row, so the tab row stays put when you switch tabs. On a phone (`PhoneAreaHeader`) the title and its actions share one row, actions are icons that keep their names (`HeaderAction`, `HeaderActionLabel`), the description sits behind an "About this page" button, and the section picker shares a row with the workspace line; content starts within 160px. That header stays at the top, and scrolling down leaves only its title row until the page scrolls up again. There is no eyebrow above the title, no second navigation row and no full-bleed panel.
 2. The body: flat `Section` regions separated by hairlines. The page is the only card; a section never sits in a bordered box inside another bordered box. Rows inside a section are hairline-separated, not cards in a list.
 3. Numbers lead with a sentence that says what they mean, then a `MetricList` (an inline definition list), never a row of hero tiles or an invented metric.
 4. Empty is one state: a page with nothing to show renders one `EmptyState` that says what will appear and how, and hides empty groups, filters, bulk actions and paging until there are rows.
 
-Inside the Capabilities area (`src/cockpit/areas/capabilities/`), catalog lists may be a two-column grid of row cards, and the Tools tab may show one row of four cards; no banners or hero images. The page-anatomy guard does not count that area's card surfaces.
+Inside the Capabilities area (`src/cockpit/areas/capabilities/`), catalog lists may be a two-column grid of row cards, and the Tools tab may show one row of four cards; no banners or hero images. Inside the Agents area (`src/cockpit/areas/agents/`), My Agents may be a two-column grid of row cards, with a compact list as the other choice. The page-anatomy guard does not count either area's card surfaces.
 
 Buttons keep their natural width; lists size to the space they have instead of a fixed-height inner scroller. Chat keeps its conversation layout (conversation list, transcript, composer) and follows the same rules for sections and cards inside it. `scripts/check-mission-control-next-page-anatomy.mjs` ratchets raw page titles, bare `rounded`, eyebrows and bordered card surfaces.
 
 ## Craft floor
 
-The cockpit follows the impeccable craft floor (`skills/bundled/impeccable/reference/craft-floor.md`). In addition to the rules above, refuse by default: identical icon-heading-text card grids as page structure (except the Capabilities catalog; see Page anatomy), the hero-metric template, numbered section markers, modals for tasks that need no interruption, gradient text, decorative glass and blur, colored side-stripe borders above 1px, zero-blur block shadows, sparklines and progress rings standing in for content, emoji or Unicode glyphs standing in for icons (icons come from one library at one stroke weight), invented metrics, and placeholder copy. Every control has hover, disabled, loading, error, and empty states, visible keyboard focus, and an accessible name. Verify on the built result at desktop and phone widths, in both themes.
+The cockpit follows the impeccable craft floor (`skills/bundled/impeccable/reference/craft-floor.md`). In addition to the rules above, refuse by default: identical icon-heading-text card grids as page structure (except the Capabilities catalog and My Agents; see Page anatomy), the hero-metric template, numbered section markers, modals for tasks that need no interruption, gradient text, decorative glass and blur, colored side-stripe borders above 1px, zero-blur block shadows, sparklines and progress rings standing in for content, emoji or Unicode glyphs standing in for icons (icons come from one library at one stroke weight), invented metrics, and placeholder copy. Every control has hover, disabled, loading, error, and empty states, visible keyboard focus, and an accessible name. Verify on the built result at desktop and phone widths, in both themes.
 
 ## Decks, documents, and HTML artifacts
 

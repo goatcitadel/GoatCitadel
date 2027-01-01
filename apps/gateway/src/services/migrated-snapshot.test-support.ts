@@ -14,6 +14,21 @@ const SCHEMA_TEMPLATE_ENV = "GOATCITADEL_SQLITE_SCHEMA_TEMPLATE";
 export const MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS = 60_000;
 
 /**
+ * Fixtures that own their database paths use Storage's opt-in empty schema instead
+ * of openOnMigratedFile. Pay the first migration in setup, outside the case deadline.
+ * With reuse disabled the actual fixture still runs all migrations itself.
+ */
+export function warmSqliteSchemaTemplate(): void {
+  if (process.env[SCHEMA_TEMPLATE_ENV] !== "1") return;
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "goatcitadel-test-schema-"));
+  try {
+    createDatabase({ dbPath: path.join(directory, "seed.sqlite") }).close();
+  } finally {
+    removeTempDirectory(directory);
+  }
+}
+
+/**
  * This test file's migrated database, kept in memory so no snapshot file outlives the file's tests. Every helper that
  * imports this module shares it, so a test file that uses more than one of them still migrates only once.
  */

@@ -1,6 +1,11 @@
 import { MemoryContextQueryEmbedding } from "./memory-context-query-embedding.js";
 import { isExplicitMemoryRecallPrompt } from "./memory-context-utils.js";
-import { hasAutomaticLocalRecall, incidentalLearning, isSelfContainedFact } from "./local-chat-recall.js";
+import {
+  hasAutomaticLocalRecall,
+  hasChatOnlyLocalRecall,
+  incidentalLearning,
+  isSelfContainedFact,
+} from "./local-chat-recall.js";
 import { readMemoryEmbeddingsStatus } from "./memory-embeddings-runtime.js";
 import { createHash } from "node:crypto";
 import {
@@ -166,7 +171,10 @@ export class MemoryContextService {
       diagnostics.timings.accessMs = elapsedMs(accessStarted);
     });
     const relationScope = accessReceipt.mode === "session_only" ? "self" : resolveMemoryRelationScope(input);
-    const explicitRecall = input.intent === "explicit_recall" || isExplicitMemoryRecallPrompt(prompt);
+    // A keyword like "recall" or "what did we decide" can refer to this chat.
+    // Only explicit intent overrides the scoped marker from the runner.
+    const explicitRecall =
+      input.intent === "explicit_recall" || (!hasChatOnlyLocalRecall(input) && isExplicitMemoryRecallPrompt(prompt));
     const localAuto =
       input.scope === "chat" &&
       !explicitRecall &&
@@ -176,8 +184,10 @@ export class MemoryContextService {
       accessReceipt.mode === "workspace_private" &&
       accessReceipt.sessionKind === "dm" &&
       hasAutomaticLocalRecall(input);
+    const chatOnly = localAuto && hasChatOnlyLocalRecall(input);
     const selfContained = localAuto && isSelfContainedFact(prompt);
     const shouldShortCircuit =
+      chatOnly ||
       selfContained ||
       !memoryConfig.enabled ||
       !qmd.enabled ||
@@ -235,7 +245,11 @@ export class MemoryContextService {
         citations: fallback.citations,
         quality: {
           status: "fallback",
-          reason: selfContained ? "self_contained_local_question" : "qmd_disabled_or_prompt_too_short",
+          reason: chatOnly
+            ? "local_chat_only_context"
+            : selfContained
+              ? "self_contained_local_question"
+              : "qmd_disabled_or_prompt_too_short",
           accessReceipt,
         },
         originalTokenEstimate: 0,

@@ -1,9 +1,9 @@
 import type {
-  ChatMemoryMode,
   ChatMode,
   ChatNormalizationProfile,
   ChatSendMessageRequest,
   ChatThinkingLevel,
+  ChatTurnMemoryMode,
   ChatWebMode,
 } from "@goatcitadel/contracts";
 import { hasExplicitWebRestriction, resolveChatNormalizationProfile } from "./chat-turn-execution-profile.js";
@@ -11,7 +11,7 @@ import { hasExplicitWebRestriction, resolveChatNormalizationProfile } from "./ch
 export interface NormalizedAgentInputFromSend {
   readonly mode: ChatMode;
   readonly webMode: ChatWebMode;
-  readonly memoryMode: ChatMemoryMode;
+  readonly memoryMode: ChatTurnMemoryMode;
   readonly thinkingLevel: ChatThinkingLevel;
   readonly speedMode: "standard" | "fast";
   readonly subagentPolicy: "off" | "ask_when_useful" | "auto_when_useful";

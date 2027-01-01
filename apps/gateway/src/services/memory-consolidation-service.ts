@@ -1,3 +1,4 @@
+import { turnMaySaveMemory } from "@goatcitadel/contracts";
 import type {
   ChatCompletionRequest,
   ChatCompletionResponse,
@@ -8,8 +9,15 @@ import type {
   TraceMemoryCandidateType,
 } from "@goatcitadel/contracts";
 import { createUtilityModelUsageAttribution } from "./utility-model-usage-attribution.js";
+import { LOCAL_LEARNING_TIMEOUT_MS } from "./utility-model-routing.js";
 import { preferredEffort } from "./llm-preferred-effort.js";
 import { preferredTemperature } from "./llm-preferred-temperature.js";
+import {
+  LESSON_COMPARISON_PROMPT,
+  lessonComparisonInput,
+  lessonConstraints,
+  readLessonMatches,
+} from "./memory-lesson-dedup.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { createHash, randomUUID } from "node:crypto";
 import type { ConsolidationSourceExclusion } from "@goatcitadel/storage";
@@ -30,8 +38,8 @@ import {
 //   - autonomyV1Disabled must be OFF (master autonomy kill switch)
 // Drafting goes through the prompt-runner model-defaults chokepoint, so it
 // automatically rides the cheap utility tier once utilityModelRoutingV1Enabled
-// lands. Dedup is lexical (token Jaccard) in v1; embedding-based dedup is a
-// tracked follow-up.
+// lands. Local routes can also compare the meaning of drafts from the same
+// source window. Historical workspace text is never sent for comparison.
 
 export const MEMORY_CONSOLIDATION_WATERMARK_SETTING_KEY = "memory_consolidation_watermark_v1";
 
@@ -73,7 +81,7 @@ export interface MemoryConsolidationDeps extends MemoryConsolidationWorkSourceDe
     request: ChatCompletionRequest,
     attribution: ModelUsageAttributionContext,
   ) => Promise<ChatCompletionResponse>;
-  resolveModelDefaults: () => Promise<{ providerId?: string; model?: string }>;
+  resolveModelDefaults: () => Promise<{ providerId?: string; model?: string; local?: boolean }>;
   proposeTraceMemoryCandidate: (
     input: TraceMemoryCandidateInput,
     actorId: string,
@@ -112,6 +120,7 @@ interface DraftedCandidate {
   sessionId: string;
   turnId?: string;
   sourceBinding?: ConsolidationSourceBinding;
+  equivalentInsights?: string[];
 }
 
 export class MemoryConsolidationService {
@@ -146,7 +155,8 @@ export class MemoryConsolidationService {
     }
 
     const summary: MemoryConsolidationRunSummary = { status: "completed", ...empty };
-    const now = this.deps.now?.() ?? new Date();
+    const clock = () => this.deps.now?.() ?? new Date();
+    const now = clock();
     const workspaces = await this.workSource.listDueWorkspaces();
     for (const { workspaceId, progress } of workspaces.slice(0, 20)) {
       if (
@@ -157,8 +167,30 @@ export class MemoryConsolidationService {
       )
         break;
       const leaseOwner = randomUUID();
-      const claim = await this.workSource.claimProgress(workspaceId, progress.revision, leaseOwner, now.toISOString());
+      // The scan cutoff stays fixed, but each workspace needs a fresh lease start.
+      let claim = await this.workSource.claimProgress(
+        workspaceId,
+        progress.revision,
+        leaseOwner,
+        clock().toISOString(),
+      );
       if (!claim) continue;
+      let localReview = false;
+      const ensureLocalLease = async (step: "review" | "proposal" | "checkpoint") => {
+        if (!localReview || !claim?.leaseExpiresAt) return;
+        const time = clock();
+        // Each proposal can wait on its own embedding. Recheck the margin for each write.
+        const requestMs = step === "review" ? LOCAL_LEARNING_TIMEOUT_MS : 0;
+        if (Date.parse(claim.leaseExpiresAt) - time.getTime() > requestMs + 30_000) return;
+        claim = await this.workSource.claimProgress(
+          workspaceId,
+          claim.revision,
+          leaseOwner,
+          time.toISOString(),
+          "renew",
+        );
+        if (!claim) throw new Error(`Consolidation lease changed or expired before local ${step}.`);
+      };
       let nextCursor = progress.cursor;
       const sourceExclusions: ConsolidationSourceExclusion[] = [];
       try {
@@ -181,7 +213,7 @@ export class MemoryConsolidationService {
         const sessions = pickSessions(qualifying, MAX_SESSIONS_PER_RUN - summary.sessionsSampled);
         summary.scannedTurns += traces.length;
         summary.qualifyingTurns += qualifying.length;
-        const seenInsights = (await this.deps.listExistingInsightsForDedup(workspaceId)).map(tokenizeInsight);
+        const seenInsights = (await this.deps.listExistingInsightsForDedup(workspaceId)).map(indexInsight);
         const processedTurnIds = new Set<string>();
         for (const session of sessions) {
           if (summary.sourceWindowsSampled >= MAX_SOURCE_WINDOWS_PER_RUN || summary.proposed >= MAX_CANDIDATES_PER_RUN)
@@ -225,9 +257,18 @@ export class MemoryConsolidationService {
             summary.sourceWindowsSampled += 1;
             let drafted: DraftedCandidate[];
             try {
-              drafted = await this.draftSessionCandidates(session.sessionId, workspaceId, after.finishedAt, window);
+              drafted = await this.draftSessionCandidates(
+                session.sessionId,
+                workspaceId,
+                after.finishedAt,
+                window,
+                (local) => {
+                  localReview = local;
+                  return ensureLocalLease("review");
+                },
+              );
             } catch (error) {
-              if (isAuthoritativeModelUsageAccountingError(error)) {
+              if (!claim || isAuthoritativeModelUsageAccountingError(error)) {
                 throw error;
               }
               summary.sessionsFailed += 1;
@@ -242,6 +283,7 @@ export class MemoryConsolidationService {
               break;
             }
             let allCandidatesProcessed = true;
+            const windowStart = seenInsights.length;
             for (const candidate of drafted) {
               if (summary.proposed >= MAX_CANDIDATES_PER_RUN) {
                 allCandidatesProcessed = false;
@@ -259,11 +301,22 @@ export class MemoryConsolidationService {
                 allCandidatesProcessed = false;
                 break;
               }
-              const tokens = tokenizeInsight(candidate.insight);
-              if (seenInsights.some((existing) => jaccardSimilarity(existing, tokens) >= SIMILARITY_SKIP_THRESHOLD)) {
+              const entry = indexInsight(candidate.insight);
+              const duplicate = seenInsights.some((previous, position) => {
+                if (localReview) {
+                  // Either wording may already be pending. Require an actual match, never a chain of votes.
+                  if (previous.insight === entry.insight || candidate.equivalentInsights?.includes(previous.insight))
+                    return true;
+                  // Within this window a local comparison takes precedence over word overlap.
+                  if (position >= windowStart || previous.constraints !== entry.constraints) return false;
+                }
+                return jaccardSimilarity(previous.tokens, entry.tokens) >= SIMILARITY_SKIP_THRESHOLD;
+              });
+              if (duplicate) {
                 summary.deduplicated += 1;
                 continue;
               }
+              await ensureLocalLease("proposal");
               await this.deps.proposeTraceMemoryCandidate(
                 {
                   workspaceId,
@@ -280,7 +333,7 @@ export class MemoryConsolidationService {
                 },
                 "memory-consolidation-job",
               );
-              seenInsights.push(tokens);
+              seenInsights.push(entry);
               summary.proposed += 1;
             }
             if (allCandidatesProcessed) for (const trace of window) processedTurnIds.add(trace.turnId);
@@ -296,14 +349,16 @@ export class MemoryConsolidationService {
           summary.nextWatermark = nextCursor.finishedAt;
         }
       } finally {
-        await this.workSource.commitProgress(
-          workspaceId,
-          claim.revision,
-          leaseOwner,
-          nextCursor,
-          (this.deps.now?.() ?? new Date()).toISOString(),
-          sourceExclusions,
-        );
+        await ensureLocalLease("checkpoint");
+        if (claim)
+          await this.workSource.commitProgress(
+            workspaceId,
+            claim.revision,
+            leaseOwner,
+            nextCursor,
+            clock().toISOString(),
+            sourceExclusions,
+          );
       }
       if (summary.status !== "completed") break;
     }
@@ -320,6 +375,7 @@ export class MemoryConsolidationService {
     workspaceId: string,
     watermark: string,
     traces: readonly ChatTurnTraceRecord[],
+    beforeReview: (local: boolean) => Promise<void>,
   ): Promise<DraftedCandidate[]> {
     const { digest, binding } = await this.workSource.readDraftSource(workspaceId, sessionId, traces);
     if (!digest.trim()) {
@@ -328,10 +384,14 @@ export class MemoryConsolidationService {
     // A multi-turn digest only establishes session-level provenance for its drafts.
     const turnId = traces.length === 1 ? traces[0]?.turnId : undefined;
     const defaults = await this.deps.resolveModelDefaults();
+    await beforeReview(defaults.local === true);
+    const operationId = `memory-consolidation:${encodeURIComponent(watermark)}:${encodeURIComponent(sessionId)}:${binding?.sourceHash ?? createHash("sha256").update(digest).digest("hex")}`;
+    const lineage = { workspaceId, sessionId, ...(turnId ? { turnId } : {}), agentId: "memory-consolidator" };
     const completion = await this.deps.createChatCompletion(
       {
         providerId: defaults.providerId,
         model: defaults.model,
+        ...(defaults.local ? { timeoutMs: LOCAL_LEARNING_TIMEOUT_MS } : {}),
         messages: [
           { role: "system", content: CONSOLIDATION_SYSTEM_PROMPT },
           { role: "user", content: digest },
@@ -341,27 +401,77 @@ export class MemoryConsolidationService {
         max_tokens: 900,
       },
       createUtilityModelUsageAttribution({
-        operationId: `memory-consolidation:${encodeURIComponent(watermark)}:${encodeURIComponent(sessionId)}:${binding?.sourceHash ?? createHash("sha256").update(digest).digest("hex")}`,
+        operationId,
         utilityKind: "memory_candidate_consolidation",
         requestedProviderId: defaults.providerId,
         requestedModelId: defaults.model,
-        lineage: {
-          workspaceId,
-          sessionId,
-          ...(turnId ? { turnId } : {}),
-          agentId: "memory-consolidator",
-        },
+        lineage,
       }),
     );
     const rawContent = completion.choices?.[0]
       ? (completion.choices[0] as { message?: { content?: string } }).message?.content
       : undefined;
-    return parseDraftedCandidates(typeof rawContent === "string" ? rawContent : "", sessionId, turnId).map(
-      (candidate) => ({
-        ...candidate,
-        ...(binding ? { sourceBinding: binding } : {}),
-      }),
-    );
+    const drafts: DraftedCandidate[] = parseDraftedCandidates(
+      typeof rawContent === "string" ? rawContent : "",
+      sessionId,
+      turnId,
+    ).map((candidate) => ({
+      ...candidate,
+      ...(binding ? { sourceBinding: binding } : {}),
+    }));
+    const { providerId, model } = defaults;
+    if (!defaults.local || !providerId || !model) return drafts;
+    const input = lessonComparisonInput(drafts);
+    if (
+      !input ||
+      !(await this.learningEnabled()) ||
+      !(await this.workSource.isEligibleSession(sessionId, workspaceId)) ||
+      (binding && !(await this.workSource.hasCurrentBinding(binding)))
+    )
+      return drafts;
+
+    // Renew outside the optional review's error handler. A lost claim must stop the run.
+    await beforeReview(true);
+    let matches: Map<number, string[]> | undefined;
+    try {
+      const response = await this.deps.createChatCompletion(
+        {
+          providerId,
+          model,
+          requiredRuntimeTarget: { providerId, model },
+          timeoutMs: LOCAL_LEARNING_TIMEOUT_MS,
+          memory: { enabled: false, mode: "off" },
+          messages: [
+            { role: "system", content: LESSON_COMPARISON_PROMPT },
+            { role: "user", content: input },
+          ],
+          ...preferredTemperature(0),
+          ...preferredEffort("low"),
+          max_tokens: 128,
+        },
+        createUtilityModelUsageAttribution({
+          operationId: `memory-consolidation-dedup:${createHash("sha256").update(operationId).update(input).digest("hex")}`,
+          // The Gateway meters this utility kind and rechecks the consolidation gates at dispatch.
+          utilityKind: "memory_candidate_consolidation",
+          requestedProviderId: providerId,
+          requestedModelId: model,
+          lineage: { ...lineage, parentOperationId: operationId },
+        }),
+      );
+      matches = readLessonMatches(response, drafts);
+    } catch (error) {
+      if (isAuthoritativeModelUsageAccountingError(error)) throw error;
+    }
+    if (!matches) {
+      this.reportRunIssue({
+        event: "memory.consolidation.comparison_unavailable",
+        message: "Local comparison was inconclusive. Distinct drafts remain available for manual review.",
+        context: { workspaceId, sessionId },
+      });
+      return drafts;
+    }
+    for (const [id, equivalents] of matches) drafts[id]!.equivalentInsights = equivalents;
+    return drafts;
   }
 
   private async learningEnabled(): Promise<boolean> {
@@ -385,7 +495,7 @@ function isQualifyingTrace(trace: ChatTurnTraceRecord): boolean {
     (trace.completion.providerCallCount ?? 0) < 1
   )
     return false;
-  if (trace.memoryMode === "off") return false;
+  if (!turnMaySaveMemory(trace)) return false;
   if (!trace.assistantMessageId) {
     return false;
   }
@@ -457,6 +567,10 @@ export function parseDraftedCandidates(content: string, sessionId: string, turnI
     drafted.push({ candidateType, insight, confidence, sessionId, turnId });
   }
   return drafted;
+}
+
+function indexInsight(insight: string) {
+  return { insight, tokens: tokenizeInsight(insight), constraints: lessonConstraints(insight) };
 }
 
 export function tokenizeInsight(text: string): Set<string> {

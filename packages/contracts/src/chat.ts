@@ -19,6 +19,16 @@ export type ChatMode = "chat" | "cowork" | "code";
 export type ChatModeTeamBehavior = "single_lead" | "guided_swarm" | "constrained_squad";
 export type ChatWebMode = "auto" | "off" | "quick" | "deep";
 export type ChatMemoryMode = "auto" | "on" | "off";
+/**
+ * What one turn used. `read_only` comes only from an agent's limits: the turn could read memory, and nothing may be
+ * saved or learned from it. It is never a chat's saved setting.
+ */
+export type ChatTurnMemoryMode = ChatMemoryMode | "read_only";
+
+/** Whether anything may be saved or learned from a turn, during it or later. */
+export function turnMaySaveMemory(turn: { memoryMode: ChatTurnMemoryMode }): boolean {
+  return turn.memoryMode === "auto" || turn.memoryMode === "on";
+}
 export type ChatThinkingLevel = "off" | "minimal" | "standard" | "extended" | "deep" | "max" | "ultra";
 export type ChatSpeedMode = "standard" | "fast";
 export type ChatSubagentPolicy = "off" | "ask_when_useful" | "auto_when_useful";
@@ -1256,9 +1266,9 @@ export interface ChatTurnFailureRecord {
   planLimit?: ChatPlanLimitFailureRecord;
   /**
    * Set only when a reply that was still getting somewhere ended early with its results kept, so it can be continued:
-   * at a limit the user set for Chat replies, or because the model could not read much more.
+   * at a limit the user set for Chat replies or for one agent, or because the model could not read much more.
    */
-  replyStop?: "user_limit" | "context_full";
+  replyStop?: "user_limit" | "agent_limit" | "context_full";
 }
 
 export interface ChatPlanLimitFailureRecord {
@@ -1946,7 +1956,7 @@ export interface ChatTurnTraceRecord {
   mode: ChatMode;
   model?: string;
   webMode: ChatWebMode;
-  memoryMode: ChatMemoryMode;
+  memoryMode: ChatTurnMemoryMode;
   thinkingLevel: ChatThinkingLevel;
   speedMode?: ChatSpeedMode;
   subagentPolicy?: ChatSubagentPolicy;
@@ -2129,6 +2139,8 @@ export interface ChatDelegationStepRecord {
   /** Frozen step instructions used to reject replay drift and restore pending work. */
   instructionSnapshot?: {
     specialist?: import("./agent-specialist.js").DelegatedSpecialist;
+    /** The plan's own level, kept when one of its agents has a model or level of its own. */
+    thinkingLevel?: ChatThinkingLevel;
     objective?: string;
     label?: string;
     expectedOutput?: string;

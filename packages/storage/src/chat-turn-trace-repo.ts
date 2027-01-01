@@ -1,5 +1,5 @@
 import type { DatabaseClient } from "./db.js";
-import { CHAT_TURN_ACTIVE_STATUSES, NotFoundError } from "@goatcitadel/contracts";
+import { CHAT_TURN_ACTIVE_STATUSES, NotFoundError, turnMaySaveMemory } from "@goatcitadel/contracts";
 import type {
   ChatCapabilityUpgradeSuggestion,
   ChatCitationRecord,
@@ -12,7 +12,7 @@ import type {
   ChatTurnTraceRecord,
   ChatUserInputPromptRecord,
   ChatWebMode,
-  ChatMemoryMode,
+  ChatTurnMemoryMode,
 } from "@goatcitadel/contracts";
 
 interface ChatTurnTraceRow {
@@ -28,7 +28,7 @@ interface ChatTurnTraceRow {
   mode: ChatMode;
   model: string | null;
   web_mode: ChatWebMode;
-  memory_mode: ChatMemoryMode;
+  memory_mode: ChatTurnMemoryMode;
   thinking_level: ChatThinkingLevel;
   routing_json: string;
   retrieval_json: string | null;
@@ -65,7 +65,7 @@ export interface ChatTurnTraceCreateInput {
   mode: ChatMode;
   model?: string;
   webMode: ChatWebMode;
-  memoryMode: ChatMemoryMode;
+  memoryMode: ChatTurnMemoryMode;
   thinkingLevel: ChatThinkingLevel;
   speedMode?: ChatTurnTraceRecord["speedMode"];
   subagentPolicy?: ChatTurnTraceRecord["subagentPolicy"];
@@ -527,6 +527,36 @@ export class ChatTurnTraceRepository {
   public findByUserMessageId(sessionId: string, userMessageId: string): ChatTurnTraceRecord | undefined {
     const row = toChatTurnTraceRow(this.findByUserMessageIdStmt.get({ sessionId, userMessageId }));
     return row && mapRow(row);
+  }
+
+  /** The memory modes of every turn a message belongs to. A message that was retried has several. */
+  public listMemoryModesByMessage(sessionId: string, messageId: string): ChatTurnMemoryMode[] {
+    return this.db
+      .prepare(
+        "SELECT memory_mode FROM chat_turn_traces WHERE session_id = ? AND (user_message_id = ? OR assistant_message_id = ?)",
+      )
+      .all<{ memory_mode: ChatTurnMemoryMode }>(sessionId, messageId, messageId)
+      .map((row) => row.memory_mode);
+  }
+
+  /**
+   * The messages memory may use from a session in which some turns may not teach anything, or undefined when every turn
+   * may. A list of what is allowed also leaves out text that belongs to a turn under another ID, such as a steer.
+   */
+  public listMessageIdsForMemory(sessionId: string): string[] | undefined {
+    const turns = this.db
+      .prepare("SELECT user_message_id, assistant_message_id, memory_mode FROM chat_turn_traces WHERE session_id = ?")
+      .all<{
+        user_message_id: string;
+        assistant_message_id: string | null;
+        memory_mode: ChatTurnMemoryMode;
+      }>(sessionId);
+    const messageIds = (rows: typeof turns) =>
+      rows.flatMap((row) => [row.user_message_id, row.assistant_message_id ?? []].flat());
+    const keptOut = turns.filter((row) => !turnMaySaveMemory({ memoryMode: row.memory_mode }));
+    if (keptOut.length === 0) return undefined;
+    const never = new Set(messageIds(keptOut));
+    return messageIds(turns.filter((row) => !keptOut.includes(row))).filter((messageId) => !never.has(messageId));
   }
 
   /** Returns the requested turn followed by its same-session ancestors, nearest first. */

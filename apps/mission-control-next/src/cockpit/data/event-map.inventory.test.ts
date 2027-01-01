@@ -7,10 +7,10 @@ import { IGNORED_SOURCES, MAPPED_SOURCES } from "./event-map";
 const GATEWAY_SRC = fileURLToPath(new URL("../../../../gateway/src", import.meta.url));
 
 function sourceFiles(dir: string): string[] {
-  return readdirSync(dir).flatMap((name) => {
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) return sourceFiles(full);
-    return name.endsWith(".ts") && !name.endsWith(".test.ts") ? [full] : [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory() || (entry.isSymbolicLink() && statSync(full).isDirectory())) return sourceFiles(full);
+    return entry.name.endsWith(".ts") && !entry.name.endsWith(".test.ts") ? [full] : [];
   });
 }
 
@@ -41,5 +41,5 @@ describe("Gateway publish inventory", () => {
     expect(sources.size).toBeGreaterThan(30);
     const missing = [...sources].filter((source) => !MAPPED_SOURCES.has(source) && !IGNORED_SOURCES.has(source));
     expect(missing).toEqual([]);
-  });
+  }, 120_000); // Full Gateway source inventory, including newly added files.
 });

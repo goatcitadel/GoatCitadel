@@ -1,7 +1,8 @@
+import type { AgentAccessInput } from "@goatcitadel/contracts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "node:test";
-import { BUILTIN_AGENT_PROFILES, type AgentProfileRecord } from "@goatcitadel/contracts";
+import { agentConfigFromProfile, BUILTIN_AGENT_PROFILES, type AgentProfileRecord } from "@goatcitadel/contracts";
 import { AgentProfileRepository } from "./agent-profile-repo.js";
 import type { DatabaseClient } from "./db.js";
 
@@ -74,6 +75,67 @@ export function agentProfileRevisionTests(open: () => DatabaseClient): void {
     assert.deepEqual(again.specialist, qa.specialist);
     assert.equal(again.presetDefaults?.promptFraming, "Check it.");
     assert.deepEqual(repo.getRevision(agentId, 4).config, repo.getRevision(agentId, 2).config);
+  });
+
+  it("saves, restores and copies what an agent may use, and keeps it when an edit leaves it out", () => {
+    const repo = new AgentProfileRepository(open());
+    const { agentId } = newAgent(repo);
+    const limits: AgentAccessInput = { tools: { mode: "only", groups: ["files"] }, memory: "read_only" };
+    const limited = repo.update(agentId, { access: limits }, AT);
+    assert.deepEqual(limited.access, {
+      tools: { mode: "only", groups: ["files"], names: [], deny: [], alwaysAsk: [] },
+      memory: "read_only",
+    });
+    assert.deepEqual(repo.listRevisions(agentId).items[0]?.changedFields, ["access"]);
+    assert.deepEqual(repo.update(agentId, { title: "Reader" }, AT).access, limited.access);
+    assert.deepEqual(repo.duplicate(agentId, { roleId: `copy-${randomUUID()}` }).access, limited.access);
+    const unlimited = repo.restoreRevision(agentId, 1, repo.get(agentId).updatedAt, undefined, AT);
+    assert.equal("access" in unlimited, false);
+    assert.deepEqual(repo.restoreRevision(agentId, 2, unlimited.updatedAt, undefined, AT).access, limited.access);
+    assert.equal("access" in repo.update(agentId, { access: null }, AT), false);
+    assert.throws(() => repo.update(agentId, { access: { memory: "on" as never } }, AT));
+  });
+
+  it("saves, restores and copies the model, run limits and icon, and keeps them when an edit leaves them out", () => {
+    const repo = new AgentProfileRepository(open());
+    const { agentId } = newAgent(repo);
+    const sections = {
+      model: { providerId: "anthropic", model: "claude-opus-5-6", thinkingLevel: "deep" as const },
+      limits: { costUsd: 0.5, toolCalls: 12 },
+      appearance: { icon: "shield" as const, tint: "teal" as const },
+    };
+    const pick = ({ model, limits, appearance }: AgentProfileRecord) => ({ model, limits, appearance });
+    const isSet = (agent: AgentProfileRecord) => "model" in agent || "limits" in agent || "appearance" in agent;
+    assert.deepEqual(pick(repo.update(agentId, sections, AT)), sections);
+    assert.deepEqual(repo.listRevisions(agentId).items[0]?.changedFields, ["model", "limits", "appearance"]);
+    assert.deepEqual(pick(repo.update(agentId, { title: "Reader" }, AT)), sections);
+    assert.deepEqual(pick(repo.duplicate(agentId, { roleId: `copy-${randomUUID()}` })), sections);
+    const cleared = repo.restoreRevision(agentId, 1, repo.get(agentId).updatedAt, undefined, AT);
+    assert.equal(isSet(cleared), false);
+    assert.deepEqual(pick(repo.restoreRevision(agentId, 2, cleared.updatedAt, undefined, AT)), sections);
+    const removed = repo.update(agentId, { model: null, limits: null, appearance: null }, AT);
+    assert.equal(isSet(removed), false);
+    assert.throws(() => repo.update(agentId, { limits: { minutes: 0 } }, AT));
+  });
+
+  it("never reads damaged limits as no limits", () => {
+    const db = open();
+    const repo = new AgentProfileRepository(db);
+    const { agentId } = newAgent(repo);
+    for (const damaged of ["{", "null", '{"memory":"sometimes"}']) {
+      db.prepare("UPDATE agent_profiles SET access_json = ? WHERE agent_id = ?").run(damaged, agentId);
+      assert.equal("access" in repo.get(agentId), true);
+      assert.throws(() => agentConfigFromProfile(repo.get(agentId)));
+    }
+    const other = newAgent(repo);
+    for (const column of ["model_json", "limits_json", "appearance_json"]) {
+      db.prepare(`UPDATE agent_profiles SET ${column} = ? WHERE agent_id = ?`).run('{"minutes":"many"}', other.agentId);
+      assert.throws(() => agentConfigFromProfile(repo.get(other.agentId)));
+      db.prepare(`UPDATE agent_profiles SET ${column} = NULL WHERE agent_id = ?`).run(other.agentId);
+    }
+    // An unrelated edit must not drop them either, but they can be replaced.
+    assert.throws(() => repo.update(agentId, { title: "New" }, AT));
+    assert.equal(repo.update(agentId, { access: { memory: "off" } }, AT).access?.memory, "off");
   });
 
   it("pages from newest to oldest without losing what changed at the edge of a page", () => {

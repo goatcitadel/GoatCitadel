@@ -366,16 +366,20 @@ describe("Code Mode async Git runner", () => {
     });
   });
 
-  it("kills a Git process that outlives its timeout", async () => {
+  it("releases the worktree on timeout without removing another writer's lock", async () => {
     const fixture = createFixture({ "a.ts": "export {};\n" });
-    // Something else seems to be changing HEAD, and Git is told to wait for that without end.
-    writeFile(fixture.repo, ".git/HEAD.lock", "");
+    // Wait much longer than the runner allows, but keep a broken runner from orphaning Git forever.
+    writeFile(fixture.repo, ".git/HEAD.lock", "another writer");
     await expect(
-      runCodeModeGitAsync(["-c", "core.filesRefLockTimeout=-1", "symbolic-ref", "HEAD", "refs/heads/other"], {
+      runCodeModeGitAsync(["-c", "core.filesRefLockTimeout=5000", "symbolic-ref", "HEAD", "refs/heads/other"], {
         cwd: fixture.repo,
         timeoutMs: 200,
       }),
     ).rejects.toMatchObject({ code: "ETIMEDOUT" });
+    // Windows refuses this rename while a surviving Git child still owns the directory.
+    const released = path.join(fixture.root, "released");
+    fs.renameSync(fixture.repo, released);
+    expect(fs.readFileSync(path.join(released, ".git/HEAD.lock"), "utf8")).toBe("another writer");
   });
 });
 

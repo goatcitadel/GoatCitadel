@@ -1,3 +1,4 @@
+import { currentChatAgentCeiling } from "./agent-runtime-resolver.js";
 import { createGoalCheckMarker, type ToolPolicyEvaluateOptions } from "@goatcitadel/policy-engine";
 import { logger } from "@goatcitadel/gateway-core";
 import type { ToolAccessEvaluateRequest, ToolAccessEvaluateResponse, ToolInvokeRequest } from "@goatcitadel/contracts";
@@ -69,7 +70,7 @@ export function createChatGoalRunDeps(gateway: ChatGoalRunGateway): ChatGoalRunD
   const { storage } = gateway;
   const readChat = (sessionId: string) => readGoalChat(gateway, sessionId);
   const inspectCheck = async (target: GoalCheckTarget & { actorId?: string; actorSource?: string }) => {
-    const { request, options } = buildCheckCall(target);
+    const { request, options } = await buildCheckCall(gateway, target);
     const access = await gateway.inspectToolAccess(request, options);
     if (!access.allowed) return `This command can't run here: ${access.reasonCodes.join(", ")}.`;
     return access.requiresApproval
@@ -108,7 +109,8 @@ export function createChatGoalRunDeps(gateway: ChatGoalRunGateway): ChatGoalRunD
       if (!(await readChat(run.sessionId))?.eligible)
         return { kind: "blocked", detail: "This chat can't run a goal's check any more." };
       const target = { ...run, checkCommand, checkFolder };
-      const problem = await inspectCheck(target);
+      // An agent that can't be used stops the check; it must not run without that agent's limits.
+      const problem = await inspectCheck(target).catch(describeError);
       if (problem) return { kind: "blocked", detail: problem };
       let outcome: GoalCheckOutcome = { kind: "later" };
       await gateway.runSharedHostCronWork("chat-goal-check", async () => {
@@ -166,10 +168,14 @@ async function readGoalChat(gateway: ChatGoalRunGateway, sessionId: string) {
   };
 }
 
-function buildCheckCall(target: GoalCheckTarget & { actorId?: string; actorSource?: string }): {
+async function buildCheckCall(
+  gateway: ChatGoalRunGateway,
+  target: GoalCheckTarget & { actorId?: string; actorSource?: string },
+): Promise<{
   request: ToolInvokeRequest;
   options: GoalCheckOptions;
-} {
+}> {
+  const agentCeiling = await currentChatAgentCeiling(gateway.storage, target.sessionId);
   const args = { command: target.checkCommand, cwd: target.checkFolder, timeoutMs: CHECK_TIMEOUT_MS };
   return {
     request: {
@@ -178,12 +184,12 @@ function buildCheckCall(target: GoalCheckTarget & { actorId?: string; actorSourc
       agentId: "assistant",
       sessionId: target.sessionId,
       workspaceId: target.workspaceId,
-      ...(target.actorId
+      ...(target.actorId || agentCeiling
         ? {
             policyContext: {
-              operatorId: target.actorId,
-              authActorId: target.actorId,
-              ...(target.actorSource ? { authActorSource: target.actorSource as "token" } : {}),
+              ...(target.actorId ? { operatorId: target.actorId, authActorId: target.actorId } : {}),
+              ...(target.actorId && target.actorSource ? { authActorSource: target.actorSource as "token" } : {}),
+              ...(agentCeiling ? { agentCeiling } : {}),
             },
           }
         : {}),
@@ -197,8 +203,8 @@ async function invokeCheck(
   target: GoalCheckTarget,
   signal: AbortSignal,
 ): Promise<GoalCheckOutcome> {
-  const { request, options } = buildCheckCall(target);
   try {
+    const { request, options } = await buildCheckCall(gateway, target);
     const result = await gateway.toolInvocationCoordinator.invokeTool({ ...request, signal }, options);
     if (result.outcome !== "executed")
       return { kind: "blocked", detail: result.policyReason || "This command needs an approval." };
@@ -206,6 +212,10 @@ async function invokeCheck(
     const output = [stdout, stderr].filter((part) => typeof part === "string" && part.trim()).join("\n");
     return { kind: "ran", ...(typeof exitCode === "number" ? { exitCode } : {}), output };
   } catch (error) {
-    return { kind: "blocked", detail: error instanceof Error ? error.message : String(error) };
+    return { kind: "blocked", detail: describeError(error) };
   }
+}
+
+function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }

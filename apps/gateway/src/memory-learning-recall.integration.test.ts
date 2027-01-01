@@ -2,7 +2,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import Fastify from "fastify";
-import { expect, it, vi } from "vitest";
+import { beforeAll, expect, it, vi } from "vitest";
 import { Storage, createLocalAsyncStorage } from "@goatcitadel/storage";
 import type { MemoryLearningRecord, TraceMemoryCandidateRecord } from "@goatcitadel/contracts";
 import { memoryRoutes } from "./routes/memory.js";
@@ -12,6 +12,12 @@ import { MemoryContextService } from "./services/memory-context-service.js";
 import { MemoryWriteGateService } from "./services/memory-write-gate-service.js";
 import { OperatorProfileService } from "./services/operator-profile-service.js";
 import { ChatLearnedMemoryService } from "./services/chat-learned-memory-service.js";
+import {
+  MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS,
+  warmSqliteSchemaTemplate,
+} from "./services/migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 it("promotes through the public API, recalls after restart, corrects and forgets without leaking scope or rewriting history", async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-learning-recall-"));

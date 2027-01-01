@@ -589,7 +589,7 @@ function assertValidProfile(input: ChatTurnCapabilityProfileRecord): void {
   if (!(["auto", "off", "quick", "deep"] as const).includes(input.selection.webMode)) {
     throw new Error("Capability profile web mode is invalid.");
   }
-  if (!(["auto", "on", "off"] as const).includes(input.selection.memory.mode)) {
+  if (!(["auto", "on", "off", "read_only"] as const).includes(input.selection.memory.mode)) {
     throw new Error("Capability profile memory mode is invalid.");
   }
   if (

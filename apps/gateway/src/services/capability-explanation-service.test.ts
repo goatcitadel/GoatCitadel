@@ -52,6 +52,7 @@ function fixture() {
   const host = {
     requireSession: vi.fn(async () => ({ sessionId: "session", workspaceId: "workspace" })),
     listCatalog: vi.fn(async () => entries),
+    limitSkills: vi.fn(() => host),
     listConnectors: vi.fn(async () => ({
       workspaceId: "workspace",
       items: connectors,
