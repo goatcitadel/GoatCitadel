@@ -348,6 +348,15 @@ describe("agent tests", { timeout: 60_000 }, () => {
     expect(completionBodies(before)).toHaveLength(1);
     expect((await read(run.runId)).reviews).toHaveLength(2);
     opinion = undefined;
+
+    // The same holds for a person's review.
+    const reviewUrl = `/api/v1/agent-tests/${run.runId}/reviews`;
+    const mine = { scores: [{ resultId: run.results[0]!.resultId, scores }] };
+    const readingAgain = vi.spyOn(gateway.services.agents.tests, "getRun").mockRejectedValue(new Error("unreadable"));
+    await request("POST", reviewUrl, 500, mine, "one-review");
+    readingAgain.mockRestore();
+    await inject("POST", reviewUrl, mine, "one-review");
+    expect((await read(run.runId)).reviews.filter(({ kind }) => kind === "person")).toHaveLength(1);
   });
 
   it("doesn't send answers to a judge that a Ward keeps this workspace's chats from", async () => {
