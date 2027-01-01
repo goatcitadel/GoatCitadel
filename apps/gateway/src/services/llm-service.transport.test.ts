@@ -2,7 +2,8 @@ import { createRequire } from "node:module";
 import { setTimeout as wait } from "node:timers/promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startFakeOpenAiCompatibleServer, type FakeOpenAiServer } from "../test/fake-openai-server.js";
-import { createOpenAiCompatibleLlmService } from "../test/llm-fixtures.js";
+import { createNoopSecretStore, createOpenAiCompatibleLlmService } from "../test/llm-fixtures.js";
+import { LlmService } from "./llm-service.js";
 
 /** The clock Undici times requests with. */
 const undiciClock = createRequire(import.meta.url)("undici/lib/util/timers.js") as { tick(delayMs?: number): void };
@@ -37,6 +38,56 @@ describe("LlmService real provider transport", () => {
       { index: 0, message: { role: "assistant", content: "fake response" }, finish_reason: "stop" },
     ]);
     expect(server.requests.map((request) => request.path)).toEqual(["/v1/chat/completions"]);
+  });
+
+  it("closes direct llama.cpp connections without changing a second provider on the same origin", async () => {
+    server = await startFakeOpenAiCompatibleServer();
+    const { baseUrl } = server;
+    const providers = ["fake-openai", "llamacpp"].map((providerId) => ({
+      providerId,
+      label: providerId,
+      baseUrl,
+      apiStyle: "openai-chat-completions" as const,
+      defaultModel: "fake-chat",
+    }));
+    const service = new LlmService(
+      { activeProviderId: "llamacpp", activeModel: "fake-chat", providers },
+      {},
+      { secretStore: createNoopSecretStore() },
+    );
+    const messages = [{ role: "user" as const, content: "hello" }];
+    try {
+      await service.chatCompletions({ providerId: "fake-openai", messages });
+      const response = await service.chatCompletions({ messages });
+      expect(response.usage?.total_tokens).toBe(7);
+      const chunks: unknown[] = [];
+      for await (const chunk of service.chatCompletionsStream({ messages })) {
+        chunks.push(chunk);
+      }
+      expect(chunks).toContainEqual(expect.objectContaining({ usage: expect.objectContaining({ total_tokens: 9 }) }));
+      await service.chatCompletions({ providerId: "fake-openai", messages });
+      expect(server.requests.map((request) => request.headers.connection)).toEqual([
+        "keep-alive",
+        "close",
+        "close",
+        "keep-alive",
+      ]);
+    } finally {
+      await service.close();
+    }
+  });
+
+  it("does not replay a llama.cpp POST when the server drops the response", async () => {
+    server = await startFakeOpenAiCompatibleServer(() => ({
+      bodyHeldUntil: Promise.reject(new Error("dropped after receiving the request")),
+    }));
+    const service = createOpenAiCompatibleLlmService(server.baseUrl, { providerId: "llamacpp" });
+    try {
+      await expect(service.chatCompletions({ messages: [{ role: "user", content: "hello" }] })).rejects.toThrow();
+      expect(server.requests.map((request) => request.method)).toEqual(["POST"]);
+    } finally {
+      await service.close();
+    }
   });
 
   it("waits as long as the call allows for an answer that starts late", async () => {
