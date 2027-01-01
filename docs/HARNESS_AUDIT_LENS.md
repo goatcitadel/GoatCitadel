@@ -28,7 +28,7 @@ Some marketplace skills are useful as framing devices, but not as direct runtime
 
 Use the audit and its follow-on actions in native GoatCitadel surfaces (the Cockpit's names):
 
-- `Library › Agents`
+- `Agents`
 - `Capabilities › Skills`, and `Library › Suggested skills and tools` for candidates
 - `System › Improvement` (experimental: opened by its direct link, `/system/improvement`, not a tab)
 - `Inbox` for approvals

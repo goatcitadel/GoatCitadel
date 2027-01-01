@@ -2,7 +2,7 @@ import type { QueryKey } from "@tanstack/react-query";
 import type { RefreshTopic } from "@goatcitadel/mission-control-shared/state/refresh-bus";
 import { getGatewayApiBaseUrl, getGatewayAccessRevision } from "@goatcitadel/mission-control-shared/api/client-core";
 
-type TopicKey = readonly [RefreshTopic, ...unknown[]];
+export type TopicKey = readonly [RefreshTopic, ...unknown[]];
 
 /** An owner topic is the first segment so its realtime signals can invalidate it. */
 export const queryKeys = {
@@ -16,6 +16,8 @@ export const queryKeys = {
   directory: (): TopicKey => ["system", "directory"],
   workspaces: (citadelId?: string): TopicKey => ["system", "directory", "workspaces", citadelId ?? "all"],
   citadels: (): TopicKey => ["system", "directory", "citadels"],
+  /** Everything the Agents area reads. Its own keys, all below this one, are in `areas/agents/agent-keys.ts`. */
+  agentsAll: (): TopicKey => ["agents"],
   capabilities: (): TopicKey => ["skills", "capabilities"],
   capabilityConnectors: (workspaceId: string): TopicKey => ["mcp", "capability-connectors", workspaceId],
   /** One saved server's own record, read by a connector panel to check it can be switched on. */

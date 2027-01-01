@@ -68,17 +68,12 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
   const announce = (payload: Record<string, unknown>) => deps.publishRealtime("system", "agents", payload);
 
   const getAgent = async (agentId: string): Promise<AgentProfileRecord> => {
-    const profile = await deps.storage.agentProfiles.get(agentId);
-    const runtime = (await buildAgentRuntimeRollups(deps.storage, [profile])).get(profile.roleId);
-    const activeSessions = runtime?.activeSessions ?? 0;
-    return {
-      ...profile,
-      status: activeSessions > 0 ? "active" : "idle",
-      sessionCount: runtime?.sessionCount ?? 0,
-      activeSessions,
-      lastUpdatedAt: runtime?.lastUpdatedAt,
-    };
+    const [agent] = await withActivity(deps.storage, [await deps.storage.agentProfiles.get(agentId)]);
+    return agent!;
   };
+
+  const getAgentRevision = async (agentId: string, revision: number): Promise<AgentRevisionRecord> =>
+    deps.storage.agentProfiles.getRevision(agentId, revision);
 
   const checkSettings = async (
     settings: Parameters<typeof checkAgentText>[0] & Pick<AgentProfileUpdateInput, "specialist">,
@@ -184,8 +179,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       return announceCreated(await deps.storage.agentProfiles.duplicate(agentId, input, actorId));
     },
     getAgent,
-    getAgentRevision: async (agentId: string, revision: number): Promise<AgentRevisionRecord> =>
-      deps.storage.agentProfiles.getRevision(agentId, revision),
+    getAgentRevision,
     getImportedAgentCatalogEntry: async (entryId: string): Promise<ImportedAgentCatalogRecord> =>
       deps.storage.importedAgentCatalog.get(entryId),
     hardDeleteAgentProfile: async (agentId: string): Promise<boolean> => {
@@ -218,23 +212,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
     listAgentRevisions: async (agentId: string, limit?: number, before?: number): Promise<AgentRevisionPage> =>
       deps.storage.agentProfiles.listRevisions(agentId, limit, before),
     listAgents: async (view = "active", limit = 500): Promise<AgentProfileRecord[]> => {
-      const profiles = await deps.storage.agentProfiles.list(view, limit);
-      const runtime = await buildAgentRuntimeRollups(deps.storage, profiles);
-
-      const merged = profiles.map((profile) => {
-        const runtimeStats = runtime.get(profile.roleId);
-        const activeSessions = runtimeStats?.activeSessions ?? 0;
-        const sessionCount = runtimeStats?.sessionCount ?? 0;
-        const lastUpdatedAt = runtimeStats?.lastUpdatedAt;
-        return {
-          ...profile,
-          status: activeSessions > 0 ? "active" : "idle",
-          sessionCount,
-          activeSessions,
-          lastUpdatedAt,
-        } satisfies AgentProfileRecord;
-      });
-
+      const merged = await withActivity(deps.storage, await deps.storage.agentProfiles.list(view, limit));
       return merged.sort((left, right) => {
         if (left.status !== right.status) {
           return left.status === "active" ? -1 : 1;
@@ -299,7 +277,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       actorId?: string,
     ): Promise<AgentProfileRecord> => {
       // The checks may have become stricter since this version was saved.
-      const { config } = await deps.storage.agentProfiles.getRevision(agentId, revision);
+      const { config } = await getAgentRevision(agentId, revision);
       await checkSettings(config);
       return announceUpdated(
         await deps.storage.agentProfiles.restoreRevision(agentId, revision, expectedUpdatedAt, actorId),
@@ -320,6 +298,28 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
 
 export function createAgentsRouteService(port: AgentsRoutePort): AgentsRouteService {
   return createRouteService(port, agentsRouteMethods);
+}
+
+/** Adds what each agent is doing now and how often it really ran. */
+async function withActivity(
+  storage: Pick<Storage, "agentProfiles" | "taskSubagents">,
+  profiles: AgentProfileRecord[],
+): Promise<AgentProfileRecord[]> {
+  const runtime = await buildAgentRuntimeRollups(storage, profiles);
+  const usage = new Map((await storage.agentProfiles.readUsage()).map((entry) => [entry.agentId, entry]));
+  return profiles.map((profile) => {
+    const { sessionCount = 0, activeSessions = 0, lastUpdatedAt } = runtime.get(profile.roleId) ?? {};
+    const runs = usage.get(profile.agentId);
+    return {
+      ...profile,
+      status: activeSessions > 0 ? "active" : "idle",
+      sessionCount,
+      activeSessions,
+      lastUpdatedAt,
+      runCount: runs?.runs ?? 0,
+      ...(runs ? { lastRunAt: runs.lastRunAt } : {}),
+    };
+  });
 }
 
 async function buildAgentRuntimeRollups(

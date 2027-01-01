@@ -103,7 +103,7 @@ describe("native Council review", () => {
       (item) => item.textContent?.trim() === "Open agent catalog",
     )!;
     const target = new URL(link.href);
-    expect(target.pathname).toBe("/library/agents");
+    expect(target.pathname).toBe("/agents");
     expect(target.searchParams.get("agentId")).toBe("gone");
     expect(target.searchParams.get("workspaceId")).toBe("workspace");
     expect(target.searchParams.get("citadelId")).toBe("one");

@@ -1,0 +1,15 @@
+/** Addresses in the Agents area. Kept free of anything else, because the command palette and Library read it too. */
+export const AGENTS_HREF = "/agents";
+export const IMPORTED_AGENTS_HREF = `${AGENTS_HREF}?view=catalog`;
+export const NEW_AGENT_HREF = `${AGENTS_HREF}?view=create`;
+
+export const AGENTS_TABS = [
+  { id: "mine", label: "My Agents", href: AGENTS_HREF },
+  { id: "imported", label: "Imported", href: IMPORTED_AGENTS_HREF },
+] as const;
+
+export const agentHref = (agentId: string) => `${AGENTS_HREF}?${new URLSearchParams({ agentId })}`;
+export const agentHistoryHref = (agentId: string) =>
+  `${AGENTS_HREF}?${new URLSearchParams({ agentId, view: "history" })}`;
+export const importedAgentHref = (entryId: string) =>
+  `${AGENTS_HREF}?${new URLSearchParams({ view: "catalog", entryId })}`;

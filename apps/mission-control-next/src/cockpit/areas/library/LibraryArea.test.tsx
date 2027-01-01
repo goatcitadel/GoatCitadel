@@ -68,17 +68,6 @@ vi.mock("../scripts/ScriptsArea", async () => {
     ),
   };
 });
-vi.mock("./LibraryAgentsWorkspace", async () => {
-  const AreaHeader = await areaHeader();
-  return {
-    LibraryAgentsWorkspace: ({ workspaceId }: { workspaceId: string }) => (
-      <div>
-        <AreaHeader title="Agents" />
-        agents in {workspaceId}
-      </div>
-    ),
-  };
-});
 vi.mock("./LibraryCommunications", async () => {
   const AreaHeader = await areaHeader();
   return {
@@ -159,20 +148,20 @@ async function navigate(path: string) {
   });
 }
 describe("native Library prompt packs", () => {
-  it("opens prompt packs by their address, under the Agents tab", async () => {
+  it("opens prompt packs by their address, leading back to Agents", async () => {
     await navigate("/library/prompt-packs?shell=cockpit");
     expect(container.textContent).toContain("prompt packs in scoped-workspace");
     expect(container.textContent).not.toContain("Capability directory");
-    expect(container.querySelector('[aria-current="page"]')?.textContent).toBe("Agents");
+    expect(container.querySelector('nav [aria-current="page"]')).toBeNull();
     expect(container.textContent).toContain("Back to Agents");
   });
 });
 
 const tabs = () => [...container.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Library sections"] a')];
 
-it("shows exactly five tabs, named as their pages are", async () => {
+it("shows exactly four tabs, named as their pages are", async () => {
   await navigate("/library/files?shell=cockpit");
-  expect(tabs().map((tab) => tab.textContent)).toEqual(["Files", "Memory", "Knowledge", "Agents", "Mail"]);
+  expect(tabs().map((tab) => tab.textContent)).toEqual(["Files", "Memory", "Knowledge", "Mail"]);
   for (const tab of tabs()) {
     const section = new URL(tab.href).pathname.split("/")[2] as keyof typeof LIBRARY_SECTION_LABELS;
     expect(tab.textContent).toBe(LIBRARY_SECTION_LABELS[section]);
@@ -187,24 +176,25 @@ it.each([
   ["/scripts", "scripts page", "Files"],
   ["/library/memory", "memory in scoped-workspace", "Memory"],
   ["/library/knowledge", "knowledge in scoped-workspace", "Knowledge"],
-  ["/library/agents", "agents in scoped-workspace", "Agents"],
-  ["/library/shared", "mesh publications in scoped-workspace", "Agents"],
-  ["/library?type=proposal", "mesh publications in scoped-workspace", "Agents"],
-  ["/library?q=review", "mesh publications in scoped-workspace", "Agents"],
-  ["/library/proposal/proposal%3Areview", "Capability directory", "Agents"],
+  ["/library/shared", "mesh publications in scoped-workspace", undefined],
+  ["/library?type=proposal", "mesh publications in scoped-workspace", undefined],
+  ["/library?q=review", "mesh publications in scoped-workspace", undefined],
+  ["/library/proposal/proposal%3Areview", "Capability directory", undefined],
   ["/library/communications", "mail in scoped-workspace", "Mail"],
 ])("opens %s under the right tab", async (path, content, tab) => {
   await navigate(path);
   expect(container.textContent).toContain(content);
-  expect([...container.querySelectorAll('nav [aria-current="page"]')].map((node) => node.textContent)).toEqual([tab]);
+  expect([...container.querySelectorAll('nav [aria-current="page"]')].map((node) => node.textContent)).toEqual(
+    tab ? [tab] : [],
+  );
 });
 
 it("leads back to Agents from the suggested items, and nowhere from the other pages", async () => {
   await navigate("/library/shared");
   const back = [...container.querySelectorAll("a")].find((link) => link.textContent === "Back to Agents")!;
   await act(async () => back.click());
-  expect(window.location.pathname).toBe("/library/agents");
-  for (const path of ["/library/agents", "/library/notes"]) {
+  expect(window.location.pathname).toBe("/agents");
+  for (const path of ["/library/files", "/library/notes"]) {
     await navigate(path);
     expect(container.textContent, path).not.toContain("Back to");
   }

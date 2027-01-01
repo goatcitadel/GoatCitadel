@@ -41,6 +41,7 @@ import {
   SettingsArea,
   InboxArea,
   WorkArea,
+  AgentsArea,
   CapabilitiesArea,
   LibraryArea,
   SystemArea,
@@ -303,6 +304,8 @@ function CockpitShellContent({
                         <SystemArea />
                       ) : area === "work" ? (
                         <WorkArea />
+                      ) : area === "agents" ? (
+                        <AgentsArea key={accessRevision} />
                       ) : area === "capabilities" ? (
                         <CapabilitiesArea key={accessRevision} />
                       ) : area === "settings" ? (

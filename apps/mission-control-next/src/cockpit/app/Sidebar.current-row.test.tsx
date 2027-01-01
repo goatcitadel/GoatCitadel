@@ -107,6 +107,7 @@ it.each([false, true])(
       "Inbox",
       "Work",
       "Projects",
+      "Agents",
       "Library",
       "Capabilities",
       "System",

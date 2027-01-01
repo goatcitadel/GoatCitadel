@@ -1,4 +1,5 @@
 import type { AgentAccess, AgentAccessInput } from "./agent-access.js";
+import type { AgentAppearance } from "./agent-appearance.js";
 import type { AgentModel, AgentRunLimits } from "./agent-model.js";
 import type { AgentSpecialist } from "./agent-specialist.js";
 import type { ChatMode } from "./chat.js";
@@ -51,6 +52,7 @@ export interface AgentProfileRecord {
   model?: AgentModel;
   /** Limits on one run. Absent means none. */
   limits?: AgentRunLimits;
+  appearance?: AgentAppearance;
   richDefinitionId?: string;
   richDefinitionParseStatus?: RichAgentParseSupportStatus;
   richDefinitionSource?: RichAgentSourceProvider;
@@ -58,6 +60,9 @@ export interface AgentProfileRecord {
   sessionCount: number;
   activeSessions: number;
   lastUpdatedAt?: string;
+  /** Chat replies and delegated steps that started with this agent. They are not all successes. */
+  runCount?: number;
+  lastRunAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -67,6 +72,7 @@ export interface AgentProfileCreateInput {
   access?: AgentAccessInput;
   model?: AgentModel;
   limits?: AgentRunLimits;
+  appearance?: AgentAppearance;
   roleId: string;
   name: string;
   title: string;
@@ -86,6 +92,8 @@ export interface AgentProfileUpdateInput {
   model?: AgentModel | null;
   /** Omit to preserve, null to remove every run limit. */
   limits?: AgentRunLimits | null;
+  /** Omit to preserve, null to use the default icon. */
+  appearance?: AgentAppearance | null;
   expectedUpdatedAt?: string;
   name?: string;
   title?: string;

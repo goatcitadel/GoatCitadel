@@ -655,7 +655,7 @@ const REVIEW_POLICY_HINTS: Array<{
     duplicateFamily: "harness_engineering",
     reviewDisposition: "reference_only",
     message:
-      "GoatCitadel already owns harness engineering natively across Library › Agents, Capabilities › Skills, orchestration, memory, and policy. Keep this as a reference pattern only.",
+      "GoatCitadel already owns harness engineering natively across Agents, Capabilities › Skills, orchestration, memory, and policy. Keep this as a reference pattern only.",
   },
   {
     pattern: /\bcapability[-\s]?evolver\b|\bevolver\b/i,
@@ -819,7 +819,7 @@ const NATIVE_OVERLAP_HINTS: Record<
   },
   multi_agent_swarm: {
     nativeAlternativeName: "Native orchestration and Herd surfaces",
-    nativeDestination: "Chat / Library › Agents",
+    nativeDestination: "Chat / Agents",
     blockingReason: "GoatCitadel already has a native orchestration direction for this family.",
   },
   proactive_automation: {
@@ -2231,7 +2231,10 @@ function inferSourceProvider(sourceRef: string, explicit?: SkillSourceProvider):
 // source reference for duplicate detection without rewriting installed metadata.
 function currentSourceKey(candidate: NonNullable<InstalledSkillSourceManifest["candidate"]>): string {
   const key = candidate.canonicalKey ?? "";
-  const legacy = /^((?:agentskill|skillsmp|clawhub|github|local|external|goatcitadel_plugin):(?:local_path|local_zip|git_url|remote_bundle):)[a-f0-9]{12}$/.exec(key);
+  const legacy =
+    /^((?:agentskill|skillsmp|clawhub|github|local|external|goatcitadel_plugin):(?:local_path|local_zip|git_url|remote_bundle):)[a-f0-9]{12}$/.exec(
+      key,
+    );
   if (!legacy || typeof candidate.sourceRef !== "string") return key;
   return legacy[1] + createHash("sha256").update(candidate.sourceRef).digest("hex");
 }

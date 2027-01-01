@@ -12,7 +12,8 @@ import {
 } from "../areas/library/capability-catalog";
 import { catalogHref } from "../areas/library/capability-catalog-route";
 import { skillIdFromCapabilityId, skillItemHref } from "../areas/capabilities/skills/skill-links";
-import { toolHref, toolNameFromCapabilityId } from "../areas/capabilities/tools/tool-links";
+import { toolNameFromCapabilityId } from "../areas/capabilities/tools/tool-links";
+import { toolHref } from "../areas/capabilities/tools/tool-panel-links";
 import {
   loadLibraryResources,
   resourceId,
