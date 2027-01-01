@@ -62,19 +62,32 @@ function readClampRule(rules: string, fields: string[]) {
 
 // Use only context already admitted to this request. Don't fetch the source
 // files, resurrect omitted messages or turn assistant claims into test inputs.
+// Scan before truncating so even a long, unclosed reference cannot become a request.
+function trailingInstructions(content: string, limit: number): string {
+  let open: string | undefined;
+  let start = 0;
+  for (const line of content.matchAll(/^[ \t]*(\x60{3,}|~{3,})([^\r\n]*)/gmu)) {
+    const marker = line[1]!;
+    if (!open) open = marker;
+    else if (marker.startsWith(open) && !line[2]!.trim()) {
+      open = undefined;
+      start = line.index + line[0].length;
+    }
+  }
+  return open ? "" : content.slice(Math.max(start, content.length - limit));
+}
+
 function earlierRequirements(messages: Messages): string[] {
   const result: string[] = [];
   for (const m of messages.slice(-32)) {
     if (typeof m.content !== "string") continue;
     if (m.role === "user") {
-      const tail = m.content.slice(-4096);
-      const end = tail.lastIndexOf("\x60\x60\x60");
-      const ask = end < 0 ? tail : tail.slice(end + 3);
+      const ask = trailingInstructions(m.content, 4096);
       if (ask.trim()) result.push(ask.trim());
     } else if (m.role === "system" && m.content.startsWith(CONVERSATION_SUMMARY_HEADER + "\n<<conversation-summary ")) {
       const clauses: string[] = [];
       for (const line of m.content.slice(0, 32000).split("\n")) {
-        const clause = /^- \w+ \[operator_context; \d+-\d+\]: (.+)$/u.exec(line);
+        const clause = /^- \w+ \[operator_context; (?:[^\s\]]+:)?\d+-\d+\]: (.+)$/u.exec(line);
         if (clause) clauses.push(clause[1]!);
       }
       if (clauses.length) result.push(clauses.join(" "));
@@ -85,9 +98,7 @@ function earlierRequirements(messages: Messages): string[] {
 
 export function localCodeContract(request: ChatCompletionRequest, content: string): Contract | undefined {
   if (!isLocalQwenModel(request.providerId ?? "", request.model ?? "") || request.tools?.length) return;
-  const tail = content.slice(-3000);
-  const end = tail.lastIndexOf("\x60\x60\x60");
-  const question = end < 0 ? tail : tail.slice(end + 3);
+  const question = trailingInstructions(content, 3000);
   if (!SINGLE.test(question) || /\bno code\b/iu.test(question)) return;
   const signature = SIGNATURE.exec(question);
   if (!signature) return;
@@ -223,6 +234,37 @@ async function inspectTypeScript(contract: Contract, answer: string): Promise<Ca
   const limits = contract.limits;
   const reservations: { start: number; end: number }[] = [];
   const sites: { end: number; method: string }[] = [];
+  // A min/max in a guard can be deliberately opposite to the returned clamp.
+  // Follow value-producing expressions only, never a condition or comparison.
+  function isClampValue(node: import("typescript-7/ast").Node): boolean {
+    while (node.parent) {
+      const parent = node.parent;
+      if (ast.isReturnStatement(parent) || ast.isVariableDeclaration(parent)) return true;
+      if (ast.isBinaryExpression(parent)) {
+        switch (parent.operatorToken.kind) {
+          case SyntaxKind.PlusToken:
+          case SyntaxKind.MinusToken:
+          case SyntaxKind.AsteriskToken:
+          case SyntaxKind.SlashToken:
+            break;
+          default:
+            return false;
+        }
+      } else if (ast.isConditionalExpression(parent)) {
+        if (parent.condition === node) return false;
+      } else if (ast.isCallExpression(parent)) {
+        if (
+          !ast.isPropertyAccessExpression(parent.expression) ||
+          !ast.isIdentifier(parent.expression.expression) ||
+          parent.expression.expression.text !== "Math" ||
+          !["ceil", "floor", "round", "trunc"].includes(parent.expression.name.text)
+        )
+          return false;
+      } else if (!ast.isParenthesizedExpression(parent)) return false;
+      node = parent;
+    }
+    return false;
+  }
   const inputName = ast.isIdentifier(parameter) ? parameter.text : undefined;
   let shadowed = fn.name?.text === "Math" || !inputName || inputName === "Math";
   while (pending.length) {
@@ -256,7 +298,8 @@ async function inspectTypeScript(contract: Contract, answer: string): Promise<Ca
         ast.isPropertyAccessExpression(value) &&
         ast.isIdentifier(value.expression) &&
         value.expression.text === inputName &&
-        value.name.text === clamp.field
+        value.name.text === clamp.field &&
+        isClampValue(node)
       ) {
         sites.push({ end: node.expression.name.end, method: node.expression.name.text });
       }
@@ -376,7 +419,7 @@ export async function verifyLocalCode(
   if (!original)
     return { answer, receipt: { correction: original === null ? "unavailable" : "unsupported", diagnostics: [] } };
   const result = (candidate: Candidate, correction: Receipt["correction"], repair?: Candidate["repair"]) => ({
-    answer: candidate.text,
+    answer: correction === "applied" ? candidate.text : answer,
     receipt: {
       correction,
       staticClamp: repair?.staticClamp,

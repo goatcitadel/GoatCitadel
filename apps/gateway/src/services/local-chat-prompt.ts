@@ -6,6 +6,26 @@ import { compactLocalRecordTables, needsOriginalRows } from "./local-record-tabl
 
 const LONG_PASTE_CHARS = 16_384;
 
+type Messages = ChatCompletionRequest["messages"];
+type InitialPrefix = { messages?: Messages };
+// A request-local reference survives the completion service's object spreads.
+// It is not a wire field, part of the transcript, or a cache shared across turns.
+const initialPrefix = Symbol("localChatInitialPrefix");
+type LocalRequest = ChatCompletionRequest & { [initialPrefix]?: InitialPrefix };
+
+export function captureLocalChatPrefix(request: LocalRequest): InitialPrefix {
+  const prefix: InitialPrefix = {};
+  request[initialPrefix] = prefix;
+  return prefix;
+}
+
+export function prepareLocalChatMessages(request: LocalRequest, model: string): Messages {
+  const ordered = orderLocalChatMessages(request.messages, model);
+  const prefix = request[initialPrefix];
+  if (prefix) prefix.messages = structuredClone(ordered);
+  return ordered;
+}
+
 /**
  * Only the active turn needs these two server-owned instructions. Keep the actual roles,
  * static guidance, summary and user history intact. Leave other templates and any live
@@ -22,12 +42,16 @@ export function orderLocalChatMessages(messages: ChatCompletionRequest["messages
       typeof m.content === "string" &&
       m.content.startsWith(CONVERSATION_SUMMARY_HEADER + "\n<<conversation-summary "),
   );
-  // Examine the question, not the identifiers inside a new paste. A lookup
-  // can still request the original rows from any previous turn.
+  // Both the preamble and the question can refer to earlier rows. Ignore
+  // identifiers inside the new data itself.
   const current = splitQwenPaste(active, compacted);
-  const question = current.at(-1)?.content;
-  const packHistory = compacted && typeof question === "string" && !needsOriginalRows(question);
-  return ordered.flatMap((m) => (m === active ? current : splitQwenPaste(m, packHistory)));
+  const question = current?.parts.at(-1)?.content ?? active.content;
+  const packHistory =
+    compacted &&
+    typeof question === "string" &&
+    !needsOriginalRows(question) &&
+    !needsOriginalRows(current?.preamble ?? "");
+  return ordered.flatMap((m) => (m === active ? current : splitQwenPaste(m, packHistory))?.parts ?? [m]);
 }
 
 function orderTurnInstructions(messages: ChatCompletionRequest["messages"]) {
@@ -64,7 +88,7 @@ function orderTurnInstructions(messages: ChatCompletionRequest["messages"]) {
 function splitQwenPaste(
   message: ChatCompletionRequest["messages"][number],
   compacted: boolean,
-): ChatCompletionRequest["messages"] {
+): { parts: Messages; preamble: string } | undefined {
   const { content } = message;
   if (
     message.role !== "user" ||
@@ -72,21 +96,25 @@ function splitQwenPaste(
     content.length < LONG_PASTE_CHARS ||
     Object.keys(message).some((key) => key !== "role" && key !== "content")
   )
-    return [message];
+    return;
 
   const cut = content.trimEnd().lastIndexOf("\n") + 1;
-  if (cut < LONG_PASTE_CHARS || content.length - cut > 1024) return [message];
+  if (cut < LONG_PASTE_CHARS || content.length - cut > 1024) return;
   const tail = content.slice(cut);
-  if (!/^\p{L}/u.test(tail.trimStart()) || /[|\t<>{}]/u.test(tail)) return [message];
+  if (!/^\p{L}/u.test(tail.trimStart()) || /[|\t<>{}]/u.test(tail)) return;
 
   // The end of a complete source paste is a checkpoint too. Preserve every
   // character, including the closing fence and the separator before the ask.
-  const lastBlock = [...findChatSourceBlocks(content).values()].at(-1);
+  const blocks = [...findChatSourceBlocks(content).values()];
+  const lastBlock = blocks.at(-1);
   if (lastBlock && lastBlock.end <= cut && !content.slice(lastBlock.end, cut).trim()) {
-    return [
-      { role: "user", content: content.slice(0, cut) },
-      { role: "user", content: tail },
-    ];
+    return {
+      preamble: content.slice(0, blocks[0]!.start),
+      parts: [
+        { role: "user", content: content.slice(0, cut) },
+        { role: "user", content: tail },
+      ],
+    };
   }
 
   let repeatedChars = 0;
@@ -96,13 +124,16 @@ function splitQwenPaste(
     repeatedChars += end - start;
     lastRowEnd = end;
   }
-  if (repeatedChars < LONG_PASTE_CHARS || lastRowEnd >= cut || content.slice(lastRowEnd, cut).trim()) return [message];
+  if (repeatedChars < LONG_PASTE_CHARS || lastRowEnd >= cut || content.slice(lastRowEnd, cut).trim()) return;
   const body = content.slice(0, cut);
   const packed = compacted ? compactLocalRecordTables(body, runs, tail) : body;
-  return [
-    { role: "user", content: packed },
-    { role: "user", content: tail },
-  ];
+  return {
+    preamble: body.slice(0, runs.keys().next().value),
+    parts: [
+      { role: "user", content: packed },
+      { role: "user", content: tail },
+    ],
+  };
 }
 
 /** The levels in Qwen4's own chat template. It refuses a request that names any other one. */

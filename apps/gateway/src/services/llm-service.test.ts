@@ -11,6 +11,7 @@ import {
 } from "./chat-agent-completion-adapters.js";
 import { bedrockEventFrame, bedrockEventStreamResponse, concatBytes } from "./llm-provider-bedrock.test-support.js";
 import { renderConversationSummaryForModel } from "./chat-compaction.js";
+import { captureLocalChatPrefix } from "./local-chat-prompt.js";
 import { LlmService, resolveOutputCapPayloadField } from "./llm-service.js";
 import { projectLlmConfigPublicValue } from "./provider-settings-public-projection.js";
 import { SecretStoreService, SecretStoreUnavailableError } from "./secret-store-service.js";
@@ -797,6 +798,23 @@ describe("LlmService", () => {
       expect(sent[5]).toEqual(compacted.messages);
       expect(compacted.messages.at(-1)?.content).toBe(rows + closing);
       expect(request).toEqual(original);
+      const withMemory = {
+        ...request,
+        messages: [
+          ...request.messages.slice(0, -1),
+          { role: "system" as const, content: "Retrieved memory" },
+          request.messages.at(-1)!,
+        ],
+      };
+      const initial = captureLocalChatPrefix(withMemory);
+      await service.chatCompletions(withMemory);
+      expect(initial.messages).toEqual(sent[6]);
+      expect(initial.messages).toContainEqual({ role: "system", content: "Retrieved memory" });
+      const streamed = captureLocalChatPrefix(withMemory);
+      for await (const chunk of service.chatCompletionsStream({ ...withMemory })) stream.push(chunk);
+      expect(streamed.messages).toEqual(sent[7]);
+      expect(streamed.messages).toEqual(initial.messages);
+      expect(JSON.stringify(withMemory)).not.toContain("localChatInitialPrefix");
     } finally {
       globalThis.fetch = originalFetch;
     }

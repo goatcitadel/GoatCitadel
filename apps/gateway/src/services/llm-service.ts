@@ -106,7 +106,7 @@ import { resolveLlmReasoningProfile, resolveReasoningCapability } from "./llm-re
 import {
   isLocalQwenModel,
   localModelReasoningEfforts,
-  orderLocalChatMessages,
+  prepareLocalChatMessages,
   QWEN_THINKING_OFF,
 } from "./local-chat-prompt.js";
 import { managedQwenPayload, readyQwenProbe } from "./qwen-chat-cache.js";
@@ -2598,7 +2598,7 @@ export class LlmService {
       attribution.callKind === "chat_initial" &&
         resolved.provider.providerId === "llamacpp" &&
         isLocalChatEndpoint(resolved.provider)
-        ? orderLocalChatMessages(request.messages, model)
+        ? prepareLocalChatMessages(request, model)
         : request.messages,
       model,
     );
@@ -2749,7 +2749,7 @@ export class LlmService {
       attribution.callKind === "chat_initial" &&
         resolved.provider.providerId === "llamacpp" &&
         isLocalChatEndpoint(resolved.provider)
-        ? orderLocalChatMessages(request.messages, model)
+        ? prepareLocalChatMessages(request, model)
         : request.messages,
       model,
     );

@@ -96,6 +96,7 @@ describe("local Qwen record tables after compaction", () => {
     expect(both.slice(0, 2)).toEqual(original);
     expect(expand(both[2]!) + both[3]).toBe(next);
     expect(send(first, next.replace(question, "Quote row 1."))[0]).toBe(first.slice(0, -question.length));
+    expect(send(first, "Quote all previous records verbatim.\n" + next)[0]).toBe(first.slice(0, -question.length));
   });
 
   it("leaves ambiguous layouts, code, high-cardinality fields and embedded markers alone", () => {

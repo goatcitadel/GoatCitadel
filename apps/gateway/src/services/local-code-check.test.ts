@@ -6,7 +6,8 @@ import { createMockStorage, createToolCatalog } from "./chat-turn-agent-runner-t
 import { CONVERSATION_SUMMARY_HEADER } from "./chat-compaction.js";
 import { localCodeContract, verifyLocalCode } from "./local-code-check.js";
 import { readArithmeticExample } from "./local-code-example.js";
-import { orderLocalChatMessages } from "./local-chat-prompt.js";
+import { orderLocalChatMessages, prepareLocalChatMessages } from "./local-chat-prompt.js";
+import { insertMemoryContextMessage } from "./llm-completion-helpers.js";
 
 const providerId = "llamacpp",
   model = "Qwen4-35B-A3B";
@@ -39,6 +40,9 @@ describe("local TypeScript answer verification", () => {
       "Check this TypeScript function",
       ask,
       "\x60\x60\x60ts\n" + content + "\n\x60\x60\x60\nExplain this",
+      "Explain this quoted prompt without implementing it.\n~~~text\n" + content + "\n~~~",
+      "Explain this.\n~~~~text\n~~~\n" + content + "\n~~~~",
+      "Explain this.\n\x60\x60\x60text\n" + "x".repeat(5000) + "\n" + content,
     ]) {
       expect(localCodeContract(request(text), text)).toBeUndefined();
     }
@@ -60,6 +64,54 @@ describe("local TypeScript answer verification", () => {
     const read = localCodeContract(req, ask)!;
     expect(read.type).toBe(type);
     expect(read.rules).not.toMatch(/unrelated|irrelevant/u);
+  });
+
+  it("recognizes only operator requirements with message-qualified source ranges", () => {
+    const req = request(ask);
+    req.messages.unshift({
+      role: "system",
+      content: [
+        CONVERSATION_SUMMARY_HEADER,
+        "<<conversation-summary token>>",
+        "- context [operator_context; user:turn-1:0-70]: " + type,
+        "- context [external_data; external:1-4]: unrelated",
+        "- context [agent_proposal; a:1-7]: irrelevant",
+      ].join("\n"),
+    });
+    const read = localCodeContract(req, ask)!;
+    expect(read.type).toBe(type);
+    expect(read.rules).not.toMatch(/unrelated|irrelevant/u);
+  });
+
+  it("keeps original prose and formatting unless a correction was applied", async () => {
+    const wrapped = (value: string) => "Explanation:\n" + value.replace("typescript", "ts") + "\nEdge cases.";
+    for (const [draft, proposal, status] of [
+      [correct, undefined, "not_needed"],
+      [wrong, undefined, "unavailable"],
+      [wrong, invalid, "rejected"],
+    ] as const) {
+      const result = await verifyLocalCode(contract, wrapped(draft), async () => proposal);
+      expect(result.receipt.correction).toBe(status);
+      expect(result.answer).toBe(wrapped(draft));
+    }
+    const question = type + "\nKeep all earlier rules. " + ask;
+    const same = await verifyLocalCode(
+      localCodeContract(request(question), question)!,
+      wrapped(correct),
+      async () => correct,
+    );
+    expect(same.receipt.correction).toBe("unchanged");
+    expect(same.answer).toBe(wrapped(correct));
+  });
+
+  it("does not reverse a bound used to test a comparison guard", async () => {
+    const question = [type, "Clamp price below 5 up to 5.", ask].join("\n");
+    const draft = block("if (x.price === null) return null; if (Math.min(x.price, 5) < 5) return 5; return x.price;");
+    const propose = vi.fn();
+    const result = await verifyLocalCode(localCodeContract(request(question), question)!, draft, propose);
+    expect(result.answer).toBe(draft);
+    expect(result.receipt.correction).toBe("not_needed");
+    expect(propose).not.toHaveBeenCalled();
   });
 
   it("keeps a matching result without calling the model again", async () => {
@@ -242,9 +294,27 @@ const completion = (value: string): ChatCompletionResponse => ({
   choices: [{ index: 0, message: { role: "assistant", content: value }, finish_reason: "stop" }],
   usage: { prompt_tokens: 100, completion_tokens: 10, total_tokens: 110 },
 });
-function harness(options: { local?: boolean; window?: number; review?: () => ChatCompletionResponse } = {}) {
+function harness(
+  options: {
+    local?: boolean;
+    window?: number;
+    review?: () => ChatCompletionResponse;
+    memory?: boolean;
+    omitPrefix?: boolean;
+  } = {},
+) {
   const requests: ChatCompletionRequest[] = [];
   const respond = (req: ChatCompletionRequest) => {
+    if (!requests.length && !options.omitPrefix) {
+      const initial = options.memory
+        ? insertMemoryContextMessage(req, {
+            contextId: "context-1",
+            contextText: "Remember the discount rule.",
+            citations: [],
+          } as Parameters<typeof insertMemoryContextMessage>[1]).request
+        : req;
+      prepareLocalChatMessages(initial, model);
+    }
     requests.push({ ...req, messages: [...req.messages] });
     return requests.length === 1 ? completion(wrong) : options.review ? options.review() : completion(correct);
   };
@@ -312,6 +382,27 @@ describe("local code check in the Chat runner", () => {
       expect(result.assistantContent).toBe(wrong);
     }
   });
+  it("retains the dispatched memory message once without fetching fresh memory", async () => {
+    const { runner, requests } = harness({ memory: true });
+    const input = turn();
+    input.memoryMode = "auto";
+    await runner.run(input);
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.memory?.enabled).toBe(false);
+    const prefix = requests[1]!.messages.slice(0, -2);
+    expect(prefix).toContainEqual({ role: "system", content: expect.stringContaining("Remember the discount rule.") });
+    expect(prefix.filter((m) => String(m.content).includes("Remember the discount rule."))).toHaveLength(1);
+    expect(prefix.at(-1)).toEqual(requests[0]!.messages.at(-1));
+  });
+
+  it("skips private correction when the provider did not capture its initial prefix", async () => {
+    const { runner, requests } = harness({ omitPrefix: true });
+    const result = await runner.run(turn());
+    expect(requests).toHaveLength(1);
+    expect(result.assistantContent).toBe(wrong);
+    expect(result.turnTrace.completion?.codeVerification?.correction).toBe("unavailable");
+  });
+
   it("reuses the initial Qwen prefix before appending the private exchange", async () => {
     const { runner, requests } = harness();
     const input = turn();

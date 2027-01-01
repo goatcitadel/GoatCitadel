@@ -1,5 +1,5 @@
 import { turnAgentCeiling, withTurnAgentLimits } from "./agent-access-runtime.js";
-import { orderLocalChatMessages, readLlamaTimings } from "./local-chat-prompt.js";
+import { captureLocalChatPrefix, readLlamaTimings } from "./local-chat-prompt.js";
 import { localCodeContract, verifyLocalCode } from "./local-code-check.js";
 import { applyDelegatedSpecialist } from "./agent-specialist-service.js";
 import { localRecallForPass } from "./local-chat-recall.js";
@@ -5320,6 +5320,7 @@ export class ChatTurnAgentRunner {
             this.isLoopbackLlamaChat()
               ? localCodeContract(completionRequest, input.content)
               : undefined;
+          const initialPrefix = codeContract ? captureLocalChatPrefix(completionRequest) : undefined;
           const holdProse = !!codeContract || foundNoChat || !!listingFindings();
           let streamedThinking = false;
           let streamYieldedVisibleChunk = false;
@@ -5835,9 +5836,10 @@ export class ChatTurnAgentRunner {
               const checked = await verifyLocalCode(codeContract, assistantContent, async (extra) => {
                 input.signal?.throwIfAborted();
                 const window = this.readModelContextWindow(target.providerId, target.model);
-                // The provider orders chat_initial only. Reproduce that exact
-                // prefix before appending the draft and private review turn.
-                const messages = [...orderLocalChatMessages(completionRequest.messages, target.model), ...extra];
+                // Reuse the actual local dispatch, including any retrieved memory.
+                // Without a captured prefix, keep the draft instead of guessing.
+                if (!initialPrefix?.messages) return;
+                const messages = [...initialPrefix.messages, ...extra];
                 if (
                   !window ||
                   !this.isLoopbackLlamaChat() ||
