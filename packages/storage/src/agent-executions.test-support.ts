@@ -98,6 +98,27 @@ export function agentExecutionTests(open: () => DatabaseClient): void {
     assert.ok(usage()?.lastRunAt);
   });
 
+  it("records a test apart from the agent's work, and unsaved settings not at all", () => {
+    const db = open();
+    const sessionId = newChat(db);
+    const usage = () => new AgentProfileRepository(db).readUsage().find((entry) => entry.agentId === qa.agentId)?.runs;
+    const before = usage();
+    const agentTest = { runId: "run", resultId: "result", level: "answer_only" as const };
+    const saved = admit(db, sessionId);
+    saved.repo.bindFeatureReferences({
+      ...saved.input,
+      references: { version, agent, agentTest: { ...agentTest, agent: reference } },
+    });
+    const other = newChat(db);
+    const draft = admit(db, other);
+    draft.repo.bindFeatureReferences({ ...draft.input, references: { version, agent, agentTest } });
+    assert.deepEqual(executions(db, sessionId), [
+      { ...recorded, execution_id: `turn:${saved.turnId}`, origin: "test", turn_id: saved.turnId, step_id: null },
+    ]);
+    assert.deepEqual(executions(db, other), []);
+    assert.equal(usage(), before);
+  });
+
   it("records nothing for a turn without an agent, or one that was refused", () => {
     const db = open();
     const sessionId = newChat(db);

@@ -236,9 +236,11 @@ it("groups retained static Cockpit modules without assigning dynamic destination
 it.each([
   "agent-access",
   "agent-appearance",
+  "agent-config",
   "agent-model",
   "agent-runtime",
   "agent-specialist",
+  "agent-testing",
   "agent-tool-ceiling",
   "agents",
   "remote-worker-ops",

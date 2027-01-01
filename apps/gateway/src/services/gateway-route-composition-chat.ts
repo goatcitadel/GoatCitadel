@@ -17,6 +17,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { CHAT_ROUTED_CONTEXT_TOOL_NAMES, ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import { assertWritePathInJail } from "@goatcitadel/policy-engine";
+import { createAgentTestsForGateway } from "./agent-test-composition.js";
 import { createAgentsRoutePort } from "./agents-route-service.js";
 import * as chatAttachmentService from "./chat-attachment-service.js";
 import * as chatCommandService from "./chat-command-service.js";
@@ -758,7 +759,7 @@ export function composeChatRouteDependencies(
   };
 
   return {
-    agents,
+    agents: { ...agents, tests: createAgentTestsForGateway(gateway, ChatSessionDependencies) },
     chatArtifactRenders,
     chatAttachments,
     chatCompactionBreakerActions: chatCompactionBreakerActionService,

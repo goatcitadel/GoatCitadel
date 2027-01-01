@@ -114,6 +114,7 @@ function fixture() {
     chatSessionPrefs: { get: vi.fn(async (): Promise<{ agentId?: string }> => ({})) },
     agentProfiles: { find: vi.fn(async (): Promise<unknown> => undefined) },
     durableRuns: { getRun: vi.fn(async () => ({ workflowKey: "chat.turn.execute", status: "running", payload })) },
+    agentTests: { findTurnSetup: async () => undefined },
     sessionMutationAdmissions: {
       findDurableRunBinding: vi.fn(async () => ({ durableRunId: "run" })),
       get: vi.fn(async () => persistedAdmission),
@@ -175,6 +176,7 @@ describe("heartbeat occurrence feature authority", () => {
       ...f.host,
       storage: {
         ...f.storage,
+        agentTests: { findTurnSetup: async () => undefined },
         sessionMutationAdmissions: { ...f.storage.sessionMutationAdmissions, findFeatureReferences },
       },
       assertTurnAdmissionWrite: vi.fn(async () => undefined),
@@ -207,6 +209,7 @@ describe("heartbeat occurrence feature authority", () => {
       ...f.host,
       storage: {
         ...f.storage,
+        agentTests: { findTurnSetup: async () => undefined },
         sessionMutationAdmissions: {
           ...f.storage.sessionMutationAdmissions,
           findFeatureReferences: vi.fn(async () => undefined),

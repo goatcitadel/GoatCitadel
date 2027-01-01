@@ -33,6 +33,7 @@ async function chatInstructions(content: string): Promise<string | undefined> {
   let bound: never;
   const host = {
     storage: {
+      agentTests: { findTurnSetup: async () => undefined },
       sessionMutationAdmissions: {
         findFeatureReferences: async () => undefined,
         bindFeatureReferences: async ({ references }: { references: never }) => {

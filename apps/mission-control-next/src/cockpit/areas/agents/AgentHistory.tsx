@@ -24,11 +24,12 @@ import { HeaderAction } from "../../ui/HeaderAction";
 import { StatusBadge } from "../../ui/StatusBadge";
 import { TimeText } from "../../ui/TimeText";
 import { agentKeys } from "./agent-keys";
-import { agentHref } from "./agents-links";
+import { agentHref, TESTING_HREF } from "./agents-links";
 import { agentRevisionQuery } from "./agents-queries";
 import { builtinInstructions, settingsFromAgent } from "./agent-draft";
 import { compareSettings, describeSettings } from "./agent-settings-diff";
 import { SettingsChanges, SettingsFacts } from "./SettingsChanges";
+import { savedCandidate, useTestSetup, versionCandidate, withCandidate } from "./testing/test-setup";
 import { useFactNames } from "./use-fact-names";
 
 const PAGE_SIZE = 50;
@@ -169,6 +170,8 @@ function VersionDetails({
   restoredFocus: () => HTMLElement | null;
 }) {
   const restored = useRef(false);
+  const { navigate } = useCockpitRoute();
+  const test = useTestSetup(workspaceId);
   const names = useFactNames(workspaceId);
   const defaults = builtinInstructions(agent);
   const readable = !chosen.unreadable;
@@ -203,10 +206,29 @@ function VersionDetails({
         <h2 className="font-display text-lg font-semibold text-fg">
           {comparable ? `Version ${previous.revision} to version ${chosen.revision}` : `Version ${chosen.revision}`}
         </h2>
-        {readable && agent.editable && chosen.revision !== agent.revision ? (
-          <Button size="sm" disabled={!after.data} onClick={() => setReviewing(true)}>
-            Restore version {chosen.revision}
-          </Button>
+        {readable && chosen.revision !== agent.revision ? (
+          <span className="flex flex-wrap gap-2">
+            {agent.lifecycleStatus === "archived" ? null : (
+              <Button
+                size="sm"
+                onClick={() => {
+                  test.setValue((setup) =>
+                    withCandidate(versionCandidate(agent, chosen.revision))(
+                      withCandidate(savedCandidate(agent))(setup),
+                    ),
+                  );
+                  navigate(TESTING_HREF);
+                }}
+              >
+                Compare in Testing
+              </Button>
+            )}
+            {agent.editable ? (
+              <Button size="sm" disabled={!after.data} onClick={() => setReviewing(true)}>
+                Restore version {chosen.revision}
+              </Button>
+            ) : null}
+          </span>
         ) : null}
       </div>
       <Dialog

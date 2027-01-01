@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { Check, History } from "lucide-react";
+import { Check, History, Play } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AgentProfileRecord } from "@goatcitadel/contracts";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
-import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
+import { sessionDraftSectionKey, useSessionDraft } from "../../../features/native-routes/library/session-drafts";
+import { getDirtySectionKeys, withDraftLeaveDecision } from "../../../features/native-routes/library/use-form-dirty";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { useCockpitTitleDetail } from "../../app/cockpit-title-detail";
 import { cn } from "../../lib/cn";
@@ -16,7 +17,7 @@ import { TimeText } from "../../ui/TimeText";
 import { AgentInEffect } from "./AgentInEffect";
 import { AgentReviewDialog } from "./AgentReviewDialog";
 import { agentKeys } from "./agent-keys";
-import { agentHistoryHref, agentHref } from "./agents-links";
+import { agentHistoryHref, agentHref, TESTING_HREF } from "./agents-links";
 import {
   AGENT_SECTIONS,
   builtinInstructions,
@@ -35,6 +36,7 @@ import { IdentitySection } from "./IdentitySection";
 import { InstructionsSection } from "./InstructionsSection";
 import { LimitsSection, MemorySection } from "./MemoryAndLimitsSections";
 import { ModelSection } from "./ModelSection";
+import { draftCandidate, savedCandidate, useTestSetup, withCandidate } from "./testing/test-setup";
 import { ToolsSection } from "./ToolsSection";
 
 export const agentDraftKey = (agentId = "new") => JSON.stringify(["cockpit-agent", getGatewayApiBaseUrl(), agentId]);
@@ -53,6 +55,7 @@ export function AgentEditor({
   const { navigate } = useCockpitRoute();
   const client = useQueryClient();
   const defaults = builtinInstructions(agent);
+  const test = useTestSetup(workspaceId);
   const saved = agent ? draftFromAgent(agent) : EMPTY_DRAFT;
   const draft = useSessionDraft<AgentDraft>(agentDraftKey(agent?.agentId), saved, agent?.updatedAt, {
     label: agent?.name ?? "New agent",
@@ -76,6 +79,21 @@ export function AgentEditor({
     setSavedVersion(undefined);
     if (problems.length) setSection(problems[0]!.section);
     else setReviewing(true);
+  }
+  function testDraft() {
+    setAsked(true);
+    if (problems.length) {
+      setSection(problems[0]!.section);
+      return;
+    }
+    // A saved agent nobody changed is tested as itself.
+    test.setValue(withCandidate(agent && !changed.size ? savedCandidate(agent) : draftCandidate(agent, settings)));
+    // The draft stays where it is, so leaving has nothing to ask.
+    const own = agentDraftKey(agent?.agentId);
+    withDraftLeaveDecision(
+      getDirtySectionKeys().filter((key) => sessionDraftSectionKey(key) === own),
+      () => navigate(TESTING_HREF),
+    );
   }
   const sectionProps = {
     draft: draft.value,
@@ -102,6 +120,14 @@ export function AgentEditor({
             {agent ? (
               <HeaderAction icon={History} label="History" onClick={() => navigate(agentHistoryHref(agent.agentId))} />
             ) : null}
+            {agent?.lifecycleStatus === "archived" ? null : (
+              <HeaderAction
+                icon={Play}
+                label={changed.size ? "Test draft" : "Test"}
+                disabled={!available || stale || (!agent && !draft.isDirty)}
+                onClick={testDraft}
+              />
+            )}
             {disabled ? null : (
               <HeaderAction
                 icon={Check}

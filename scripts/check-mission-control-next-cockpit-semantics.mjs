@@ -89,7 +89,9 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // 945: a skill's tests announce how they stand after a run, that suggestions came, and why something didn't work (+2).
 // 949: the Agents area announces that an agent was saved, copied or archived, why it wasn't, what to fix first, and that
 // it changed elsewhere (+4, after the old Library agent pages went). Its loading lines and secondary reads are silent.
-export const LIVE_REGION_BUDGET = 949;
+// 955: Agents › Testing announces how a running test stands, and why a run, a step on it, a saved test, a saved test's
+// removal or a model's opinion didn't work (+6). Its out-of-date note follows polling and is silent.
+export const LIVE_REGION_BUDGET = 955;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

@@ -16,6 +16,8 @@ export interface AgentToolCeilingLayer {
   memory?: AgentMemoryAccess;
   /** Limits on the cost, minutes and tool calls of one run. */
   run?: AgentRunLimits;
+  /** Refuse a tool that would need an approval, because nobody is there to answer. */
+  approvals?: "refuse";
 }
 
 /**
@@ -38,6 +40,7 @@ export const AgentToolCeilingLayerSchema = z.strictObject({
   skills: patternsSchema.optional(),
   memory: AgentMemoryAccessSchema.optional(),
   run: AgentRunLimitsSchema.optional(),
+  approvals: z.literal("refuse").optional(),
 });
 export const AgentToolCeilingSchema = z.strictObject({
   version: z.literal(1),

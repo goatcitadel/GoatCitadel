@@ -34,6 +34,8 @@ export class AgentExecutionStore {
   public recordTurn(
     agent: AgentReference,
     { workspaceId, sessionId, turnId }: { workspaceId: string; sessionId: string; turnId: string },
+    /** `test` marks a turn of an agent test, which doesn't count as the agent's work. */
+    origin: "chat" | "test" = "chat",
   ): void {
     this.db
       .prepare(
@@ -41,10 +43,10 @@ export class AgentExecutionStore {
            execution_id, agent_id, role_id, agent_revision, config_sha256, origin, workspace_id, session_id, turn_id,
            created_at
          ) VALUES (
-           @executionId, @agentId, @roleId, @revision, @sha256, 'chat', @workspaceId, @sessionId, @turnId, @createdAt
+           @executionId, @agentId, @roleId, @revision, @sha256, @origin, @workspaceId, @sessionId, @turnId, @createdAt
          )`,
       )
-      .run({ ...rowOf(agent), executionId: `turn:${turnId}`, workspaceId, sessionId, turnId });
+      .run({ ...rowOf(agent), executionId: `turn:${turnId}`, origin, workspaceId, sessionId, turnId });
   }
 
   /** The agent version a step was planned with. Nothing for a role without a saved agent. */

@@ -220,11 +220,12 @@ export class AgentProfileRepository {
     return row ? mapRow(row) : undefined;
   }
 
-  /** Work admitted with each agent. An agent without any is left out. */
+  /** Work admitted with each agent, tests aside. An agent without any is left out. */
   public readUsage(): AgentUsage[] {
     return this.db
       .prepare(
-        `SELECT agent_id, COUNT(*) AS runs, MAX(created_at) AS last_run_at FROM agent_executions GROUP BY agent_id`,
+        `SELECT agent_id, COUNT(*) AS runs, MAX(created_at) AS last_run_at FROM agent_executions
+         WHERE origin <> 'test' GROUP BY agent_id`,
       )
       .all<{ agent_id: string; runs: number | string; last_run_at: string }>()
       .map((row) => ({ agentId: row.agent_id, runs: Number(row.runs), lastRunAt: row.last_run_at }));

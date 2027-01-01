@@ -7,6 +7,8 @@ export const AGENT_CEILING_UNREADABLE_REASON = "agent_ceiling_unreadable";
 /** Every tool that saves to GoatCitadel's memory, and every one that reads it or earlier chats. */
 const MEMORY_WRITE_TOOLS = ["memory.write", "memory.upsert"];
 const MEMORY_READ_TOOLS = ["memory.read", "memory.search", "session.search", "session.history"];
+/** A tool that would ask for approval, in work where nobody can answer. */
+export const AGENT_CEILING_NO_APPROVALS_REASON = "agent_ceiling_approval_refused";
 export const AGENT_CEILING_ASK_REASON = "agent_ceiling_requires_approval";
 
 /**
@@ -16,7 +18,7 @@ export const AGENT_CEILING_ASK_REASON = "agent_ceiling_requires_approval";
 export function evaluateAgentCeiling(
   value: unknown,
   toolNames: readonly string[],
-): { denied?: { code: string; reason: string }; asks: boolean } {
+): { denied?: { code: string; reason: string }; asks: boolean; refusesApprovals?: boolean } {
   if (value === undefined) return { asks: false };
   const ceiling = readAgentToolCeiling(value);
   if (!ceiling)
@@ -37,5 +39,8 @@ export function evaluateAgentCeiling(
       denied: { code: AGENT_CEILING_DENY_REASON, reason: "this agent isn't set up to use this tool" },
       asks: false,
     };
-  return { asks: ceiling.layers.some((layer) => matches(layer.alwaysAsk ?? [])) };
+  return {
+    asks: ceiling.layers.some((layer) => matches(layer.alwaysAsk ?? [])),
+    refusesApprovals: ceiling.layers.some((layer) => layer.approvals === "refuse"),
+  };
 }

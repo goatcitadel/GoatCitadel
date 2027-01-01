@@ -27,17 +27,27 @@ import { AgentListItem } from "./AgentListItem";
 import { AgentToolbar } from "./AgentToolbar";
 import { DuplicateAgentForm } from "./DuplicateAgentForm";
 import { agentKeys } from "./agent-keys";
-import { agentHistoryHref, agentHref, NEW_AGENT_HREF } from "./agents-links";
+import { agentHistoryHref, agentHref, NEW_AGENT_HREF, TESTING_HREF } from "./agents-links";
 import { AGENT_LIST_LIMIT, agentListQuery } from "./agents-queries";
+import { savedCandidate, useTestSetup, withCandidate } from "./testing/test-setup";
 import { selectAgents, type AgentListView } from "./agent-view";
 
-export function MyAgents({ view, onView }: { view: AgentListView; onView: (change: Partial<AgentListView>) => void }) {
+export function MyAgents({
+  view,
+  onView,
+  workspaceId,
+}: {
+  view: AgentListView;
+  onView: (change: Partial<AgentListView>) => void;
+  workspaceId: string;
+}) {
   const { navigate } = useCockpitRoute();
   const query = useQuery(agentListQuery());
   const providers = useConfiguredProviders();
   const [copying, setCopying] = useState<AgentProfileRecord>();
   const copied = useRef<string>(undefined);
   const lifecycle = useLifecycle();
+  const test = useTestSetup(workspaceId);
   const agents = query.data?.items ?? [];
   const shown = selectAgents(agents, view);
   const archivedCount = agents.filter((agent) => agent.lifecycleStatus === "archived").length;
@@ -80,6 +90,10 @@ export function MyAgents({ view, onView }: { view: AgentListView; onView: (chang
               layout={view.layout}
               busy={lifecycle.busy}
               onOpen={({ agentId }) => navigate(agentHref(agentId))}
+              onTest={(agent) => {
+                test.setValue(withCandidate(savedCandidate(agent)));
+                navigate(TESTING_HREF);
+              }}
               onHistory={({ agentId }) => navigate(agentHistoryHref(agentId))}
               onDuplicate={(agent) => {
                 copied.current = agent.agentId;

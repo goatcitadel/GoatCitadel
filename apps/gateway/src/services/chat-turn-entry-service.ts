@@ -868,7 +868,7 @@ async function runAgentSendChatMessageLlmPath(
     await options?.assertDispatchOwnership?.();
     const admit = async () => {
       await persistPreparedChatCapabilityAdmission(host.storage, prepared);
-      await persistInitialChatTurnTrace({ chatTurnTraces: host.storage.chatTurnTraces }, prepared, input);
+      await persistInitialChatTurnTrace(host.storage, prepared, input);
     };
     if (typeof host.storage.runImmediateTransaction === "function") {
       await host.storage.runImmediateTransaction(admit);

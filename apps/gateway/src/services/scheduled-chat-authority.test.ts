@@ -333,7 +333,11 @@ describe("current scheduled Chat authority", () => {
     const bindFeatureReferences = vi.fn(async () => features);
     const host = {
       ...f.host,
-      storage: { ...f.storage, sessionMutationAdmissions: { findFeatureReferences, bindFeatureReferences } },
+      storage: {
+        ...f.storage,
+        agentTests: { findTurnSetup: async () => undefined },
+        sessionMutationAdmissions: { findFeatureReferences, bindFeatureReferences },
+      },
       assertTurnAdmissionWrite: vi.fn(async () => undefined),
       routeFingerprint: () => "b".repeat(64),
     } as unknown as ChatFeatureAdmissionHost;
@@ -400,6 +404,7 @@ describe("current scheduled Chat authority", () => {
       storage: {
         ...f.storage,
         durableRuns: { getRun: vi.fn(async () => ({ workflowKey: "chat.turn.execute", status: "running", payload })) },
+        agentTests: { findTurnSetup: async () => undefined },
         sessionMutationAdmissions: {
           findDurableRunBinding: vi.fn(async () => ({ durableRunId: f.identity.durableRunId })),
           get: vi.fn(async () => ({

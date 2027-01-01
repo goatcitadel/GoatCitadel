@@ -5,7 +5,7 @@ const id = z.string().trim().min(1).max(200);
 /** The same as a chat's own backup list, `MAX_CHAT_PROVIDER_FALLBACKS`. */
 const MAX_FALLBACKS = 3;
 
-const THINKING_LEVELS = [
+export const AGENT_THINKING_LEVELS = [
   "off",
   "minimal",
   "standard",
@@ -27,7 +27,7 @@ export const AgentModelSchema = z
   .strictObject({
     providerId: id.optional(),
     model: id.optional(),
-    thinkingLevel: z.enum(THINKING_LEVELS).optional(),
+    thinkingLevel: z.enum(AGENT_THINKING_LEVELS).optional(),
     /** Tried in order in a chat, and only while backup models are switched on. */
     fallbacks: z.array(fallbackSchema).min(1).max(MAX_FALLBACKS).optional(),
     /** Whether a chat on a local model may hand this agent work on a model outside the computer. */

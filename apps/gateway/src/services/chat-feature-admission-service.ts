@@ -4,6 +4,7 @@ import {
   ConflictError,
   readChatTurnFeatureReferences,
   WORKFLOW_SKILL_CAPTURE_MARKER,
+  type AgentReference,
   type ChatTurnFeatureReferences,
   type CapabilityCatalogEntry,
   type SkillActivationDecision,
@@ -11,7 +12,7 @@ import {
   type ChatProviderFallbackPreference,
 } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
-import type { AsyncStorage } from "@goatcitadel/storage";
+import type { AgentTestTurnSetup, AsyncStorage } from "@goatcitadel/storage";
 import type { ActiveTurnAdmission } from "./chat-turn-types.js";
 import type { ChatTurnPrepHost } from "./chat-turn-prep-service.js";
 import { activateSkillsForRequest, skillInstructionBudgetTokens } from "./chat-skill-activation.js";
@@ -20,6 +21,7 @@ import {
   SkillInstructionBudgetExceededError,
 } from "./governed-skill-instruction-service.js";
 import { keepSkillsWithinBudget } from "./skill-instruction-budget-fit.js";
+import { agentTestCeiling } from "./agent-test-levels.js";
 import { turnAgentCeiling } from "./agent-access-runtime.js";
 import { currentChatAgentCeiling, readWorkerAccess, resolveChatAgent } from "./agent-runtime-resolver.js";
 import { NOT_IN_AGENT_LIST_REASON, type AgentSkillChoice } from "./chat-skill-selection-runtime.js";
@@ -36,6 +38,8 @@ type FeatureBinding = { references: ChatTurnFeatureReferences; referenceSha256: 
 const ROUTE_INDEPENDENT_REFERENCE_KEYS: ReadonlySet<string> = new Set([
   "version",
   "agent",
+  "agentTest",
+  "agentCeiling",
   "skippedSkills",
   "workPassport",
   "workspaceSnapshot",
@@ -44,6 +48,7 @@ export interface ChatFeatureAdmissionHost {
   storage: Pick<
     AsyncStorage,
     | "agentProfiles"
+    | "agentTests"
     | "chatSessionPrefs"
     | "sessionMutationAdmissions"
     | "durableRuns"
@@ -198,6 +203,26 @@ export function renderSkippedSkills(references: ChatTurnFeatureReferences): stri
   ].join("\n");
 }
 
+/** A test chat runs the agent its test froze, under the limits of the test's level, and only while the test runs. */
+function bindAgentTest(
+  test: AgentTestTurnSetup,
+): Pick<ChatTurnFeatureReferences, "agent" | "agentTest" | "agentCeiling"> {
+  if (!test.active) throw new ConflictError({ message: "This test has ended. Run a new one." });
+  const { runId, resultId, level, agent, candidate } = test;
+  const saved = agent && candidate.kind !== "draft";
+  const { agentId, roleId, revision, sha256 } = agent ?? {};
+  return {
+    ...(agent ? { agent } : {}),
+    agentTest: {
+      runId,
+      resultId,
+      level,
+      ...(saved ? { agent: { agentId, roleId, revision, sha256 } as AgentReference } : {}),
+    },
+    agentCeiling: agentTestCeiling(level),
+  };
+}
+
 export async function resolveChatFeatureAdmission(
   host: ChatFeatureAdmissionHost,
   input: Parameters<NonNullable<ChatTurnPrepHost["resolveChatFeatureAdmission"]>>[0],
@@ -240,7 +265,9 @@ export async function resolveChatFeatureAdmission(
   }
   if (existing) return existing;
   const references: ChatTurnFeatureReferences = { version: "chat.turn.feature-references.v1" };
-  if (input.agentId) references.agent = await resolveChatAgent(storage.agentProfiles, input.agentId);
+  const test = await storage.agentTests.findTurnSetup(input.admission.identity.sessionId);
+  if (test) Object.assign(references, bindAgentTest(test));
+  else if (input.agentId) references.agent = await resolveChatAgent(storage.agentProfiles, input.agentId);
   if (input.admission.admittedRequest.parentDelegationStepId && input.admission.admittedRequest.policyRunId) {
     const delegation = await storage.chatDelegationRuns.get(input.admission.admittedRequest.policyRunId);
     if (delegation.workflowTemplate === CHAT_DURABLE_FANOUT_WORKFLOW_TEMPLATE && delegation.executionPlanId) {
@@ -400,7 +427,8 @@ export async function resolveChatFeatureAdmission(
     !references.workspaceSnapshot &&
     !references.modelCouncil &&
     !references.workPassport &&
-    !references.agent
+    !references.agent &&
+    !references.agentTest
   )
     return undefined;
   // Every new restored-feature admission pins its route. Selected skill budgets,
@@ -418,7 +446,7 @@ export async function resolveChatFeatureAdmission(
     else if (!routeIndependentOnly)
       throw new ConflictError({
         message: primary
-          ? "Chat feature admission requires a verifiable provider route."
+          ? `GoatCitadel doesn't know the context size of ${primary.model}. Add it to config/llm-model-metadata.json and restart, or choose another model.`
           : "Chat feature admission requires an explicit provider route.",
       });
   }
