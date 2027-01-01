@@ -1,7 +1,7 @@
 import { turnAgentCeiling, withTurnAgentLimits } from "./agent-access-runtime.js";
 import { readLlamaTimings } from "./local-chat-prompt.js";
 import { applyDelegatedSpecialist } from "./agent-specialist-service.js";
-import { automaticLocalRecall } from "./local-chat-recall.js";
+import { localRecallForPass } from "./local-chat-recall.js";
 import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runtime.js";
 import { hasOtherAdmittedRecallEvidence } from "./chat-learning-receipt-service.js";
 import {
@@ -5237,8 +5237,6 @@ export class ChatTurnAgentRunner {
                   enabled: input.memoryMode !== "off",
                   mode: input.memoryMode === "off" ? "off" : "qmd",
                   ...(input.memoryMode === "auto" &&
-                  loop === 0 &&
-                  input.toolAutonomy === "manual" &&
                   !input.parentTurnId &&
                   !input.sourceTurnId &&
                   !input.parentDelegationStepId &&
@@ -5248,7 +5246,7 @@ export class ChatTurnAgentRunner {
                   !input.serverOnlyPosture &&
                   !input.featureAdmission?.references.selectedSkills &&
                   (input.providerId === "llamacpp" || input.providerId === "ollama")
-                    ? automaticLocalRecall
+                    ? localRecallForPass(conversationMessages, loop === 0 && input.toolAutonomy === "manual")
                     : {}),
                   turnId: input.turnId,
                   sessionId: input.sessionId,

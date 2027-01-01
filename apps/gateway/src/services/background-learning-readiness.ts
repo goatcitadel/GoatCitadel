@@ -8,6 +8,11 @@ import type { BackgroundLearningDestination, BackgroundLearningReadiness } from 
 /** The day's paid allowance comes back at midnight UTC, so a finished turn can be queued and reviewed then. */
 const ALLOWANCE_USED_TODAY = "background_budget_exhausted";
 
+/** Waiting for midnight cannot free a session cap or make an oversized reservation fit. */
+export function learningBudgetExhausted(readiness: BackgroundLearningReadiness): boolean {
+  return readiness.budget.state === "blocked" && readiness.budget.reasonCode === "budget_exhausted";
+}
+
 /** True when only today's used-up allowance stands between a turn and its review. */
 export function learningCanWait(readiness: BackgroundLearningReadiness): boolean {
   return (
@@ -239,7 +244,8 @@ export class BackgroundLearningReadinessRuntime {
             return { ready: false, reasonCode: "usage_unknown" };
           const tokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0);
           // The chat's own limit does not come back with the allowance, so it is checked first.
-          if (tokens + 6400 > cap.sessionTokenHardCap) return { ready: false, reasonCode: "budget_exhausted" };
+          if (tokens + 6400 > cap.sessionTokenHardCap || price.reservedCostUsd > cap.dailyUsdHardCap)
+            return { ready: false, reasonCode: "budget_exhausted" };
           if (
             price.allowanceUsd > 0 &&
             automatic.spentUsd + automatic.reservedUsd + price.allowanceUsd > automatic.limitUsd
@@ -256,7 +262,7 @@ export class BackgroundLearningReadinessRuntime {
             ? { ready: true }
             : {
                 ready: false,
-                reasonCode: reservations.unsettledOperations > 0 ? "budget_reserved" : "budget_exhausted",
+                reasonCode: reservations.unsettledOperations > 0 ? "budget_reserved" : ALLOWANCE_USED_TODAY,
               };
         },
       },

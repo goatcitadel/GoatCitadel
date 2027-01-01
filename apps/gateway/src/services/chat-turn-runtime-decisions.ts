@@ -42,6 +42,11 @@ export async function recordPreparedTurnDecisions(
         "Hashes and estimates describe prepared Chat history before completion-time memory and hooks, without retaining its text.",
       signals: [
         { source: "context", key: "preparation_ms", value: metrics.durationMs },
+        ...Object.entries(metrics.stages ?? {}).map(([stage, value]) => ({
+          source: "context" as const,
+          key: `preparation_${stage}_ms`,
+          value,
+        })),
         { source: "context", key: "prompt_sha256", value: metrics.promptSha256 },
         { source: "context", key: "estimated_prompt_tokens", value: metrics.estimatedTokens },
         { source: "context", key: "system_block_hashes", value: metrics.systemBlockHashes.join(",").slice(0, 1000) },

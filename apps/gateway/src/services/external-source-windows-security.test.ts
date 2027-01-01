@@ -1,10 +1,13 @@
-import { execFile } from "node:child_process";
+import childProcess, { execFile } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createWindowsArtifactSecurity,
   createWindowsScratchSecurity,
   ExternalSourceWindowsSecurityError,
   NodeExternalSourceWindowsSecurity,
@@ -153,6 +156,44 @@ describe("NodeExternalSourceWindowsSecurity", () => {
         }
       }
     },
+  );
+
+  it("refuses to retain a helper for a cancelled publication", () => {
+    const publication = createWindowsArtifactSecurity();
+    expect(() => publication.retain(AbortSignal.abort())).toThrow(ExternalSourceWindowsSecurityError);
+  });
+
+  it.runIf(process.platform === "win32")(
+    "retains the helper between reads until the last publication finishes or aborts",
+    async () => {
+      const root = await temporaryRoot();
+      const publication = createWindowsArtifactSecurity();
+      const first = new AbortController();
+      const second = new AbortController();
+      const starts = vi.spyOn(childProcess, "spawn");
+      syncBuiltinESMExports();
+      try {
+        using one = publication.retain(first.signal);
+        using two = publication.retain(second.signal);
+        await expect(publication.security.inspectReparsePoint(root, first.signal)).resolves.toBe(false);
+        const helper = starts.mock.results[0]?.value;
+        expect(starts.mock.calls.length).toBe(1);
+        first.abort();
+        one[Symbol.dispose]();
+        await delay(250);
+        expect(helper.killed).toBe(false);
+        await expect(publication.security.inspectReparsePoint(root, second.signal)).resolves.toBe(false);
+        expect(starts.mock.calls.length).toBe(1);
+        two[Symbol.dispose]();
+        await vi.waitFor(() => expect(helper.killed).toBe(true), { timeout: 5_000 });
+      } finally {
+        first.abort();
+        second.abort();
+        starts.mockRestore();
+        syncBuiltinESMExports();
+      }
+    },
+    30_000,
   );
 
   it("cancels one in-flight request without cancelling another", async () => {

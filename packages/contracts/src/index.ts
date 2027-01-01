@@ -223,7 +223,7 @@ export type * from "./workspaces.js";
 export * from "./workspace-path-bridge.js";
 export * from "./ops-board.js";
 export * from "./hooks.js";
-export type * from "./durable.js";
+export * from "./durable.js";
 export type * from "./durable-background-tasks.js";
 export * from "./durable-child-watcher-bounds.js";
 export * from "./run-status.js";

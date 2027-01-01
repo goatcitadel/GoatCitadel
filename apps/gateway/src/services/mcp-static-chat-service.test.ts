@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import {
   canonicalJsonString,
   type ChatTurnFeatureReferences,
@@ -27,6 +27,9 @@ import { resolveNativeMcpChatToolBinding } from "./gateway/native-mcp-chat-bindi
 import { assertChatCapabilityBindingsCurrent } from "./chat-capability-current-binding.js";
 import { createMcpRequesterAdmissionTurnContext } from "./mcp-requester-admission-context.js";
 import { staticAdmissionDigest } from "./mcp-static-admission.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {

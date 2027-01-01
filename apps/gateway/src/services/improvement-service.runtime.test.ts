@@ -1,7 +1,7 @@
 import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createLocalAsyncStorage, Storage } from "@goatcitadel/storage";
 import type { ImprovementRef } from "@goatcitadel/contracts";
 import { ImprovementService, type ImprovementServiceCallbacks } from "./improvement-service.js";
@@ -13,6 +13,9 @@ import {
 import { IMPROVEMENT_WEEKLY_JOB_ID } from "./gateway/cron-job-ids.js";
 import { systemCronScheduleLabel } from "./cron-job-schedule-labels.js";
 import type { ServiceContext } from "./service-context.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 interface Harness {
   rootDir: string;

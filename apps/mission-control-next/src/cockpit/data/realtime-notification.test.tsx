@@ -232,17 +232,19 @@ it("retains four distinct live targets through repeated cancellation and active 
     }
     expect(reads.filter((read) => read.signal.aborted).length).toBeGreaterThanOrEqual(4);
     expect(mocks.warning).not.toHaveBeenCalled();
+    const response = { ...projection, items: records };
+    // A batched invalidation can replace the active read even as the owner responds.
+    mocks.read.mockResolvedValue(response);
     await act(async () => {
-      reads.at(-1)!.resolve({ ...projection, items: records });
+      reads.at(-1)!.resolve(response);
     });
+    await vi.waitFor(() => expect(mocks.warning).toHaveBeenCalledTimes(4));
     expect(mocks.warning.mock.calls.map(([title]) => title).sort()).toEqual(
       records.map((record) => record.title).sort(),
     );
-    expect(mocks.warning).toHaveBeenCalledTimes(4);
+    const updates = client.getQueryState(key)!.dataUpdateCount;
     await emit({ ...event, eventId: "repeat", links: { approvalId: "burst-0" } });
-    await act(async () => {
-      reads.at(-1)!.resolve({ ...projection, items: records });
-    });
+    await vi.waitFor(() => expect(client.getQueryState(key)!.dataUpdateCount).toBeGreaterThan(updates));
     expect(mocks.warning).toHaveBeenCalledTimes(4);
     for (const [, options] of mocks.warning.mock.calls) options.action.onClick();
     expect(mocks.navigate.mock.calls.map(([url]) => url).sort()).toEqual(

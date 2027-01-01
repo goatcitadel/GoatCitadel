@@ -7,7 +7,8 @@ import { execFile, type ChildProcess } from "node:child_process";
 import { promisify } from "node:util";
 import { setTimeout as sleep } from "node:timers/promises";
 import { warmQwenCache } from "./qwen-cache-warmup.js";
-import { fileDigest, fingerprint, prepareQwenFiles, QwenStartupTimings } from "./qwen-bootstrap.js";
+import { fileDigest, fingerprint, prepareQwenFiles } from "./qwen-bootstrap.js";
+import { QwenPreflight } from "./qwen-preflight.js";
 import { qwenBridge, reserveBackendPort } from "./qwen-loopback.js";
 
 // This is an optional accelerator for the tested Windows Vulkan build only.
@@ -79,7 +80,12 @@ export function qwenPreloadPlan(args: readonly string[], root: string, outputDev
   }
   // Each placement has its own page profile and slot. Switching back must
   // neither invalidate the GPU cache nor reuse state from another placement.
-  return { flags, dir: outputDevice === "cpu" ? path.join(root, "cpu-output") : root };
+  // Checkpoint spacing affects live history, not weight layout or the short
+  // startup prefix. Preserve the previous v3 identity across this one change.
+  const cacheFlags = flags.slice();
+  const spacing = flags.indexOf("--checkpoint-min-step");
+  if (spacing >= 0 && flags[spacing + 1] === "2048") cacheFlags[spacing + 1] = "8192";
+  return { flags, cacheFlags, dir: outputDevice === "cpu" ? path.join(root, "cpu-output") : root };
 }
 
 async function identity(file: string, bytes?: number) {
@@ -117,35 +123,53 @@ export async function prepareQwenHost(
   const root = path.join(process.env.LOCALAPPDATA, "GoatCitadel-Qwen");
   if ([model, command, root].some((file) => !/^[a-z]:[\\/][ -~]+$/i.test(file))) return skip("path");
   const bin = path.dirname(command);
-  const [shards, verified, memory] = await Promise.all([
-    Promise.all([
-      identity(model, 23664328800),
-      identity(model.replace(/00001-of-00002\.gguf$/, "00002-of-00002.gguf"), 11520258240),
-      fileDigest(host, 1024 * 1024),
-      identity(path.join(bin, "ggml-vulkan.dll")),
-      identity(path.join(bin, "ggml-base.dll")),
-    ]),
-    Promise.all(
-      [...supported].map(
-        async ([file, digest]) => (await fileDigest(path.join(bin, file), 64 * 1024 * 1024)) === digest,
+  const checks = new QwenPreflight(signal);
+  const { timings } = checks;
+  const [shards, verified, memory] = await checks.parallel([
+    checks.check("identity", (attempt) =>
+      Promise.all([
+        identity(model, 23664328800),
+        identity(model.replace(/00001-of-00002\.gguf$/, "00002-of-00002.gguf"), 11520258240),
+        fileDigest(host, 1024 * 1024, attempt),
+        identity(path.join(bin, "ggml-vulkan.dll")),
+        identity(path.join(bin, "ggml-base.dll")),
+      ]),
+    ),
+    checks.check("binaries", (attempt) =>
+      Promise.all(
+        [...supported].map(
+          async ([file, digest]) => (await fileDigest(path.join(bin, file), 64 * 1024 * 1024, attempt)) === digest,
+        ),
       ),
     ),
-    checkQwenMemory(signal),
+    checks.check("memoryProbe", checkQwenMemory),
   ]);
   signal.throwIfAborted();
   if (!verified.every(Boolean)) return skip("binary_mismatch");
   if (memory.reason) return skip(memory.reason, memory);
-  const { flags, dir } = qwenPreloadPlan(args, root, memory.outputDevice);
-  for (const folder of new Set([root, dir])) {
-    await fs.mkdir(folder, { recursive: true, mode: 0o700 });
-    if (!(await fs.lstat(folder)).isDirectory()) return skip("cache_directory");
-  }
+  const { flags, cacheFlags, dir } = qwenPreloadPlan(args, root, memory.outputDevice);
+  const safeDirectory = await checks.check("cacheDirectory", async (attempt) => {
+    for (const folder of new Set([root, dir])) {
+      attempt.throwIfAborted();
+      await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+      attempt.throwIfAborted();
+      if (!(await fs.lstat(folder)).isDirectory()) return false;
+    }
+    return true;
+  });
+  if (!safeDirectory) return skip("cache_directory");
   // v3 includes initialization pages alongside warm-up pages.
-  const files = await prepareQwenFiles(dir, fingerprint([3, shards, flags, [...supported]]));
-  const backend = await reserveBackendPort();
+  const files = await checks.check("cacheIndex", (attempt) =>
+    prepareQwenFiles(dir, fingerprint([3, shards, cacheFlags, [...supported]]), attempt),
+  );
+  const backend = await checks.check("backendPort", reserveBackendPort);
   const token = randomUUID();
   const base = "http://127.0.0.1:" + backend;
-  const bridge = await qwenBridge(Number(args[portIndex]), backend, token);
+  const bridge = await checks.check(
+    "bridge",
+    (attempt) => qwenBridge(Number(args[portIndex]), backend, token, attempt),
+    (lateBridge) => lateBridge.close(),
+  );
   flags[portIndex] = String(backend);
   let closed = false;
   function close() {
@@ -155,7 +179,10 @@ export async function prepareQwenHost(
     }
   }
   signal.addEventListener("abort", close, { once: true });
-  const timings = new QwenStartupTimings();
+  if (signal.aborted) {
+    close();
+    signal.throwIfAborted();
+  }
   return {
     timings,
     memory,

@@ -5,6 +5,7 @@ import process from "node:process";
 import { execFile, execFileSync, type ExecFileException } from "node:child_process";
 import { createHash } from "node:crypto";
 import type { AsyncStorage } from "@goatcitadel/storage";
+import { forceTerminateProcessTree } from "./process-tree-killer.js";
 
 /**
  * Shared Git/worktree capture plumbing for Code Mode verification and the Aider workspace pin.
@@ -210,7 +211,7 @@ export function runCodeModeGitBuffer(args: string[], options: CodeModeGitRunOpti
 
 /**
  * Asynchronous {@link runCodeModeGit}: the same argv, hardening args, sanitized environment, `maxBuffer`, timeout
- * with SIGKILL and `windowsHide`, without blocking the event loop. A `maxBuffer` overflow rejects with
+ * and `windowsHide`, without blocking the event loop. A `maxBuffer` overflow rejects with
  * `code: "ENOBUFS"` and a timeout with `code: "ETIMEDOUT"`, as the synchronous runner does.
  */
 export async function runCodeModeGitAsync(args: string[], options: CodeModeGitRunOptions): Promise<string> {
@@ -221,6 +222,11 @@ export async function runCodeModeGitAsync(args: string[], options: CodeModeGitRu
 export async function runCodeModeGitBufferAsync(args: string[], options: CodeModeGitRunOptions): Promise<Buffer> {
   const safety = await gitSafety(resolveGitLocationArgs(options), buildSanitizedGitEnvironment());
   return await new Promise<Buffer>((resolve, reject) => {
+    // Git for Windows may launch a second git.exe. The built-in timeout kills the launcher
+    // first, leaving the worker alive and its worktree locked beyond the timeout.
+    const treeTimeout = process.platform === "win32" && options.timeoutMs > 0;
+    let timer: NodeJS.Timeout | undefined;
+    let timedOut = false;
     const child = execFile(
       "git",
       safety.args([...CODE_MODE_GIT_HARDENING_ARGS, ...args]),
@@ -228,31 +234,41 @@ export async function runCodeModeGitBufferAsync(args: string[], options: CodeMod
         encoding: "buffer",
         windowsHide: true,
         maxBuffer: options.maxBuffer ?? MAX_GIT_CAPTURE_BYTES,
-        timeout: options.timeoutMs,
+        timeout: treeTimeout ? 0 : options.timeoutMs,
         killSignal: "SIGKILL",
         env: safety.env,
       },
       (error, stdout) => {
-        if (error) {
-          reject(normalizeAsyncGitError(error));
+        clearTimeout(timer);
+        const failure = normalizeAsyncGitError(error, timedOut);
+        if (failure) {
+          reject(failure);
           return;
         }
         resolve(stdout);
       },
     );
+    if (treeTimeout) {
+      timer = setTimeout(() => {
+        if (child.exitCode !== null || child.signalCode !== null) return;
+        timedOut = true;
+        // Wait for execFile to observe closed pipes before releasing the workspace to callers.
+        forceTerminateProcessTree({ child, label: "Code Mode Git" });
+      }, options.timeoutMs);
+    }
     // execFileSync gives the child an empty stdin; close the pipe so Git never waits on input.
     child.stdin?.end();
   });
 }
 
-function normalizeAsyncGitError(error: ExecFileException): Error {
-  if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+function normalizeAsyncGitError(error: ExecFileException | null, timedOut: boolean): Error | null {
+  if (error?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
     return Object.assign(new Error(`Code Mode Git output exceeded maxBuffer: ${error.message}`, { cause: error }), {
       code: "ENOBUFS",
     });
   }
-  if (error.killed && error.signal === "SIGKILL") {
-    return Object.assign(new Error(`Code Mode Git timed out: ${error.message}`, { cause: error }), {
+  if (timedOut || (error?.killed && error.signal === "SIGKILL")) {
+    return Object.assign(new Error("Code Mode Git timed out", { cause: error }), {
       code: "ETIMEDOUT",
     });
   }

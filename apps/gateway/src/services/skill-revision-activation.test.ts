@@ -2,7 +2,7 @@ import fsSync from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createLocalAsyncStorage, Storage } from "@goatcitadel/storage";
 import type { ImprovementCandidateRevisionRecord, ImprovementRef } from "@goatcitadel/contracts";
 import {
@@ -12,6 +12,9 @@ import {
 } from "./improvement-service.js";
 import { SkillMutationService } from "./skill-mutation-service.js";
 import { __internal } from "./capability-system-service.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const { isSkillCallable } = __internal;
 

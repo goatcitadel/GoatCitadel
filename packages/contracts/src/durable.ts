@@ -1,5 +1,11 @@
 import type { OrchestrationRunPolicyContext } from "./orchestration.js";
 
+// Shared scheduling hints. The durable run and assignment records remain
+// authoritative. The lease must survive 60-90s of event-loop starvation on
+// a loaded workstation, including native browser navigation and repo scans.
+export const DURABLE_LEASE_TTL_MS = 120_000;
+export const DURABLE_LEASE_HEARTBEAT_MS = 5_000;
+
 export type DurableRunStatus =
   | "queued"
   | "running"
