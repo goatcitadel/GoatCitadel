@@ -6,6 +6,13 @@ function currentAreaViewSelector(label, href) {
   return `nav[aria-label="${label}"] a[aria-current="page"][href="${href}"], nav[aria-label="${label}"] select:has(option:checked[value="${href}"])`;
 }
 
+const librarySection = (href) => currentAreaViewSelector("Library sections", `${href}?shell=cockpit`);
+
+/** The link back to the page that lists this one, for a page with no current tab: words on wider screens, an arrow on the phone. */
+function backToSelector(label) {
+  return `#main-content a:has-text("Back to ${label}"), a[aria-label="Back to ${label}"]`;
+}
+
 /** Additive cockpit captures. These never reuse a classic route's PNG slug. */
 export const COCKPIT_VISUAL_MANIFEST = [
   {
@@ -45,18 +52,18 @@ export const COCKPIT_VISUAL_MANIFEST = [
     readySelector: currentAreaViewSelector("Work views", href),
   })),
   ...[
-    ["capabilities", "/library/shared", "Suggested skills and tools", "/agents"],
+    ["capabilities", "/library/shared", "Suggested skills and tools", backToSelector("Agents")],
     ["memory", "/library/memory", "Memory"],
-    ["notes", "/library/notes", "Notes", "/library/files"],
+    ["notes", "/library/notes", "Notes", librarySection("/library/files")],
     ["files", "/library/files", "Files"],
-    ["artifacts", "/library/artifacts", "Artifacts", "/library/files"],
-    ["prompt-packs", "/library/prompt-packs", "Prompt packs", "/agents"],
-  ].map(([slug, href, readyText, tabHref = href]) => ({
+    ["artifacts", "/library/artifacts", "Artifacts", librarySection("/library/files")],
+    ["prompt-packs", "/library/prompt-packs", "Prompt packs", backToSelector("Agents")],
+  ].map(([slug, href, readyText, readySelector = librarySection(href)]) => ({
     slug: `cockpit-library-${slug}`,
     href,
     shell: "cockpit",
     readyText,
-    readySelector: currentAreaViewSelector("Library sections", `${tabHref}?shell=cockpit`),
+    readySelector,
   })),
   ...[
     ["health", "/system", "Health"],
