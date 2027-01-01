@@ -1,7 +1,13 @@
-import { TOOL_GROUPS, type CapabilityToolBlock, type ToolGroupId } from "@goatcitadel/contracts";
-import { SAFETY_RULES_HREF, TOOL_ITEM_PREFIX } from "./tool-links";
+import { TOOL_GROUPS, toolGroupForTool, type CapabilityToolBlock, type ToolGroupId } from "@goatcitadel/contracts";
+import { SAFETY_RULES_HREF, TOOL_ITEM_PREFIX, TOOL_NAME_PREFIX, TOOLS_HREF, toolGroupItemHref } from "./tool-links";
 
-// Links only the Tools panel uses. Startup loads tool-links.ts, so these stay out of it.
+// Links that need the list of tool groups. Startup loads tool-links.ts, so these stay out of it.
+
+/** The address of the group panel a built-in tool is in, or of the Tools tab for a tool in no group (a connector's). */
+export function toolHref(toolName: string): string {
+  const group = toolGroupForTool(toolName);
+  return group ? toolGroupItemHref(group.id) : TOOLS_HREF;
+}
 
 /**
  * The inspector source of a group's panel. It must never start with the Connectors panel's `capabilities:`: the
@@ -14,11 +20,12 @@ function toolGroupIdOf(value: string | null | undefined): ToolGroupId | undefine
 }
 
 /**
- * The group an address names with `?item=group:<id>`, or undefined for anything else, an unknown id included. Whether
- * the loaded list holds the group is for the list to say.
+ * The group an address names with `?item=group:<id>` or, in a moved old link, by one of its tools (`?item=tool:<name>`).
+ * Undefined for anything else, an unknown id included. Whether the loaded list holds the group is for the list to say.
  */
 export function toolGroupIdFromSearch(search: string | undefined): ToolGroupId | undefined {
   const item = new URLSearchParams(search ?? "").get("item");
+  if (item?.startsWith(TOOL_NAME_PREFIX)) return toolGroupForTool(item.slice(TOOL_NAME_PREFIX.length))?.id;
   return item?.startsWith(TOOL_ITEM_PREFIX) ? toolGroupIdOf(item.slice(TOOL_ITEM_PREFIX.length)) : undefined;
 }
 

@@ -301,6 +301,7 @@ describe("CockpitShell", () => {
       "Inbox",
       "Work",
       "Projects",
+      "Agents",
       "Library",
       "Capabilities",
       "System",

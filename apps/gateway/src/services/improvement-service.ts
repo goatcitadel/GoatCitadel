@@ -3591,7 +3591,7 @@ export class ImprovementService {
         kind: "routing_rule",
         inspectable: true,
         backingType: "report_only_draft",
-        nativeDestination: "System › Improvement (/system/improvement) / Library › Agents",
+        nativeDestination: "System › Improvement (/system/improvement) / Agents",
         evidenceCount: topRoutingGap.count,
       });
     }

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseClient } from "./db.js";
 import type {
   AgentAccess,
+  AgentAppearance,
   AgentConfig,
   AgentModel,
   AgentPresetDefaults,
@@ -19,6 +20,7 @@ import type {
 } from "@goatcitadel/contracts";
 import {
   AgentAccessSchema,
+  AgentAppearanceSchema,
   agentConfigFromProfile,
   AgentModelSchema,
   AgentRunLimitsSchema,
@@ -46,6 +48,7 @@ interface AgentProfileRow {
   access_json: string | null;
   model_json: string | null;
   limits_json: string | null;
+  appearance_json: string | null;
   is_builtin: number;
   lifecycle_status: AgentLifecycleStatus;
   archived_at: string | null;
@@ -54,6 +57,12 @@ interface AgentProfileRow {
   created_at: string;
   updated_at: string;
   revision: number;
+}
+
+export interface AgentUsage {
+  agentId: string;
+  runs: number;
+  lastRunAt: string;
 }
 
 export class AgentProfileRepository {
@@ -90,13 +99,13 @@ export class AgentProfileRepository {
       INSERT INTO agent_profiles (
         agent_id, role_id, name, title, summary,
         specialties_json, default_tools_json, aliases_json, preset_defaults_json, access_json,
-        model_json, limits_json, is_builtin, lifecycle_status,
+        model_json, limits_json, appearance_json, is_builtin, lifecycle_status,
         archived_at, archived_by, archive_reason,
         created_at, updated_at
       ) VALUES (
         @agentId, @roleId, @name, @title, @summary,
         @specialtiesJson, @defaultToolsJson, @aliasesJson, @presetDefaultsJson, @accessJson,
-        @modelJson, @limitsJson, @isBuiltin, @lifecycleStatus,
+        @modelJson, @limitsJson, @appearanceJson, @isBuiltin, @lifecycleStatus,
         @archivedAt, @archivedBy, @archiveReason,
         @createdAt, @updatedAt
       )
@@ -115,6 +124,7 @@ export class AgentProfileRepository {
         access_json = @accessJson,
         model_json = @modelJson,
         limits_json = @limitsJson,
+        appearance_json = @appearanceJson,
         updated_at = @updatedAt
       WHERE agent_id = @agentId AND updated_at = @expectedUpdatedAt
     `);
@@ -210,6 +220,16 @@ export class AgentProfileRepository {
     return row ? mapRow(row) : undefined;
   }
 
+  /** Work admitted with each agent. An agent without any is left out. */
+  public readUsage(): AgentUsage[] {
+    return this.db
+      .prepare(
+        `SELECT agent_id, COUNT(*) AS runs, MAX(created_at) AS last_run_at FROM agent_executions GROUP BY agent_id`,
+      )
+      .all<{ agent_id: string; runs: number | string; last_run_at: string }>()
+      .map((row) => ({ agentId: row.agent_id, runs: Number(row.runs), lastRunAt: row.last_run_at }));
+  }
+
   public listRevisions(agentId: string, limit = 50, before?: number): AgentRevisionPage {
     this.get(agentId);
     return this.revisions.page(agentId, Math.max(1, Math.min(200, Math.floor(limit))), before);
@@ -256,6 +276,7 @@ export class AgentProfileRepository {
           access: original.access,
           model: original.model,
           limits: original.limits,
+          appearance: original.appearance,
         },
         now,
         { source: "duplicated", actorId, origin: { agentId, revision: original.revision } },
@@ -277,10 +298,12 @@ export class AgentProfileRepository {
       access = null,
       model = null,
       limits = null,
+      appearance = null,
       ...config
     } = this.revisions.get(agentId, revision).config;
     // A version without a section had none, so restoring it must clear what was added since.
-    const settings = { ...config, presetDefaults: presetDefaults ?? {}, access, model, limits, expectedUpdatedAt };
+    const sections = { access, model, limits, appearance };
+    const settings = { ...config, ...sections, presetDefaults: presetDefaults ?? {}, expectedUpdatedAt };
     return this.update(agentId, settings, now, { source: "restored", actorId, origin: { agentId, revision } });
   }
 
@@ -304,6 +327,7 @@ export class AgentProfileRepository {
       accessJson: serializeSection(AgentAccessSchema, input.access),
       modelJson: serializeSection(AgentModelSchema, input.model),
       limitsJson: serializeSection(AgentRunLimitsSchema, input.limits),
+      appearanceJson: serializeSection(AgentAppearanceSchema, input.appearance),
       isBuiltin: 0,
       lifecycleStatus: "active",
       archivedAt: null,
@@ -355,6 +379,10 @@ export class AgentProfileRepository {
       accessJson: serializeSection(AgentAccessSchema, input.access === undefined ? current.access : input.access),
       modelJson: serializeSection(AgentModelSchema, input.model === undefined ? current.model : input.model),
       limitsJson: serializeSection(AgentRunLimitsSchema, input.limits === undefined ? current.limits : input.limits),
+      appearanceJson: serializeSection(
+        AgentAppearanceSchema,
+        input.appearance === undefined ? current.appearance : input.appearance,
+      ),
       updatedAt: nextUpdatedAt(current.updatedAt, now),
     });
     if (result.changes !== 1) {
@@ -480,6 +508,7 @@ function mapRow(row: AgentProfileRow): AgentProfileRecord {
     ...(row.access_json === null ? {} : { access: readSection<AgentAccess>(row.access_json) }),
     ...(row.model_json === null ? {} : { model: readSection<AgentModel>(row.model_json) }),
     ...(row.limits_json === null ? {} : { limits: readSection<AgentRunLimits>(row.limits_json) }),
+    ...(row.appearance_json === null ? {} : { appearance: readSection<AgentAppearance>(row.appearance_json) }),
     isBuiltin: row.is_builtin === 1,
     editable: true,
     lifecycleStatus: row.lifecycle_status,
@@ -635,6 +664,7 @@ function isAgentProfileRow(value: unknown): value is AgentProfileRow {
     (typeof value.access_json === "string" || value.access_json === null) &&
     (typeof value.model_json === "string" || value.model_json === null) &&
     (typeof value.limits_json === "string" || value.limits_json === null) &&
+    (typeof value.appearance_json === "string" || value.appearance_json === null) &&
     typeof value.is_builtin === "number" &&
     typeof value.lifecycle_status === "string" &&
     (typeof value.archived_at === "string" || value.archived_at === null) &&

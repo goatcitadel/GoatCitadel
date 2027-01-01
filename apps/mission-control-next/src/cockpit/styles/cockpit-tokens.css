@@ -23,6 +23,13 @@
   --cockpit-done: #08734e;
   --cockpit-failed: #a72e48;
   --cockpit-neutral: #506574;
+  /* Agent icon tints, used only behind and on an agent's icon (DESIGN.md › Color). */
+  --cockpit-tint-blue: #2a65a8;
+  --cockpit-tint-indigo: #5356ba;
+  --cockpit-tint-violet: #7a4fb0;
+  --cockpit-tint-plum: #974a86;
+  --cockpit-tint-slate: #4c6678;
+  --cockpit-tint-teal: #00728a;
   --cockpit-shadow-strong: rgb(0 0 0 / 0.28);
   --cockpit-shadow-soft: rgb(0 0 0 / 0.16);
   /* Modal backdrop and generated-document canvases keep these values in both themes. */
@@ -59,4 +66,10 @@
   --cockpit-done: #59e6aa;
   --cockpit-failed: #ff8292;
   --cockpit-neutral: #b0c8d5;
+  --cockpit-tint-blue: #8fc0f5;
+  --cockpit-tint-indigo: #b0b2fa;
+  --cockpit-tint-violet: #cdaef5;
+  --cockpit-tint-plum: #eab0dc;
+  --cockpit-tint-slate: #b9cfdc;
+  --cockpit-tint-teal: #7fdcee;
 }

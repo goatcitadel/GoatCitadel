@@ -137,6 +137,7 @@ describe("cockpit routes", () => {
       ["Chat", "c"],
       ["Inbox", "i"],
       ["Work", "w"],
+      ["Agents", "e"],
       ["Capabilities", "a"],
       ["Library", "l"],
       ["System", "s"],

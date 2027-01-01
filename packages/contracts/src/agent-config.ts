@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AgentAccessSchema } from "./agent-access.js";
+import { AgentAppearanceSchema } from "./agent-appearance.js";
 import { AgentModelSchema, AgentRunLimitsSchema } from "./agent-model.js";
 import { AgentSpecialistSchema } from "./agent-specialist.js";
 import type { AgentPresetDefaults, AgentProfileRecord } from "./agents.js";
@@ -49,6 +50,7 @@ export const AgentConfigSchema = z.strictObject({
   access: AgentAccessSchema.optional(),
   model: AgentModelSchema.optional(),
   limits: AgentRunLimitsSchema.optional(),
+  appearance: AgentAppearanceSchema.optional(),
 });
 
 export type AgentConfig = z.infer<typeof AgentConfigSchema>;
@@ -102,6 +104,7 @@ type ConfigurableProfile = Pick<
   | "access"
   | "model"
   | "limits"
+  | "appearance"
 >;
 
 export function agentConfigFromProfile(profile: ConfigurableProfile): AgentConfig {
@@ -118,6 +121,7 @@ export function agentConfigFromProfile(profile: ConfigurableProfile): AgentConfi
     ...(profile.access === undefined ? {} : { access: profile.access }),
     ...(profile.model === undefined ? {} : { model: profile.model }),
     ...(profile.limits === undefined ? {} : { limits: profile.limits }),
+    ...(profile.appearance === undefined ? {} : { appearance: profile.appearance }),
   });
 }
 

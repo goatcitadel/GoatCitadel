@@ -105,6 +105,12 @@ html[data-shell="cockpit"] body {
   --color-line-strong: var(--cockpit-border-strong);
   --color-line-control: var(--cockpit-border-control);
   --color-accent: var(--cockpit-accent);
+  --color-tint-blue: var(--cockpit-tint-blue);
+  --color-tint-indigo: var(--cockpit-tint-indigo);
+  --color-tint-violet: var(--cockpit-tint-violet);
+  --color-tint-plum: var(--cockpit-tint-plum);
+  --color-tint-slate: var(--cockpit-tint-slate);
+  --color-tint-teal: var(--cockpit-tint-teal);
   --color-accent-ink: var(--cockpit-accent-ink);
   --color-accent-hover: var(--cockpit-accent-hover);
   --color-status-running: var(--cockpit-running);
@@ -273,7 +279,8 @@ html[data-shell="cockpit"] .mc-dialog-content {
     );
   }
   /* Phone chrome at the bottom edge (tab bar, composer) clears the home indicator and rounded corners. */
-  .cockpit-viewport, .cockpit-drawer {
+  .cockpit-viewport,
+  .cockpit-drawer {
     height: var(--cockpit-visible-height, 100dvh);
     padding-top: env(safe-area-inset-top, 0px);
   }
@@ -286,7 +293,8 @@ html[data-shell="cockpit"] .mc-dialog-content {
     max-height: var(--cockpit-visible-height, 100dvh);
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
-  .cockpit-drawer, .cockpit-work-screen {
+  .cockpit-drawer,
+  .cockpit-work-screen {
     padding-left: env(safe-area-inset-left, 0px);
     padding-right: env(safe-area-inset-right, 0px);
     padding-top: env(safe-area-inset-top, 0px);

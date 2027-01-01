@@ -33,13 +33,14 @@ The Cockpit router owns path resolution. The launch registry anchors these statu
 | `/capabilities/connectors` | `ship` | Review connector availability and open its setup path or blocked explanation. |
 | `/capabilities/connectors/advanced` | `ship` | Open the supported MCP, integration and web search editors. |
 | `/capabilities/tools` | `ship` | Search the tool catalog and inspect or change tool groups through Gateway policy. |
+| `/agents` | `ship` | Find, create, edit, copy, archive and restore agents, and compare their saved versions. |
 | `/library` | `ship` | Open Library on Files. An address with catalog filters opens Suggested skills and tools. |
 | `/library/shared` | `ship` | Inspect capability candidates, provenance and mesh availability. |
 | `/library/memory` | `ship` | Inspect and manage workspace memory through its saved records. |
 | `/library/notes` | `ship` | Browse and edit workspace notes. |
 | `/library/files` | `ship` | Browse the installation’s shared files. Switching workspaces does not change this root. |
 | `/library/artifacts` | `ship` | Reopen artifacts and follow source evidence. |
-| `/library/agents` | `ship` | Inspect reusable agent profiles. |
+| `/library/agents` | `ship` | Opens Agents. |
 | `/library/knowledge` | `ship` | Inspect knowledge sources and review proposed imports. |
 | `/library/communications` | `ship` | Inspect connected mail, agenda and contacts under Gateway policy. |
 | `/library/prompt-packs` | `ship` | Author, test and review prompt packs. |

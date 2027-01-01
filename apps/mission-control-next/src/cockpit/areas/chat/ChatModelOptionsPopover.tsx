@@ -4,6 +4,7 @@ import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
 import type { ChatModelOptionsControls as Controls } from "./ChatComposerControls";
 import { useProviderLabelLookup } from "../../data/use-model-label";
 import { presentThinkingLevel } from "./chat-vocabulary";
+import { levelsForEfforts } from "./thinking-levels";
 import { useChatModelLabels } from "./use-chat-model-labels";
 import {
   GUIDED_THINKING_LEVELS,
@@ -20,21 +21,6 @@ interface ModelDraft {
   providerId?: string;
   model?: string;
   thinkingLevel?: Controls["currentThinkingLevel"];
-}
-
-const THINKING_LEVEL_FOR_EFFORT: Readonly<Record<ChatCompletionReasoningEffort, Controls["currentThinkingLevel"]>> = {
-  none: "off",
-  low: "minimal",
-  medium: "standard",
-  high: "extended",
-  xhigh: "deep",
-  max: "max",
-  ultra: "ultra",
-};
-
-/** The levels a list of efforts allows, or null when no list is known (every level stays offered, marked unverified). */
-function levelsForEfforts(efforts: readonly ChatCompletionReasoningEffort[] | undefined) {
-  return efforts?.length ? [...new Set(efforts.map((effort) => THINKING_LEVEL_FOR_EFFORT[effort]))] : null;
 }
 
 /** The model a provider starts with when it is picked: its default when it lists it, else its first. */

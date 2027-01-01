@@ -17,6 +17,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "cockpit");
 
+const ROW_CARD_AREAS = /^areas\/(?:agents|capabilities)\//;
+
 export const ANATOMY_RULES = [
   {
     id: "raw-h1",
@@ -45,9 +47,9 @@ export const ANATOMY_RULES = [
     budget: 7,
     help: "make the page the only card; use ui/Section for sub-sections",
     // Card containers: a large radius with a border. Controls (inputs, buttons, chips) use rounded-md and stay out.
-    // The Capabilities catalog's row cards are the exception (DESIGN.md › Page anatomy).
+    // The Capabilities and Agents row cards are the exception (DESIGN.md › Page anatomy).
     count: (relative, contents) =>
-      relative.startsWith("areas/capabilities/")
+      ROW_CARD_AREAS.test(relative)
         ? 0
         : (contents.match(/["'`][^"'`\n]*\brounded-(?:lg|xl)\b[^"'`\n]*\bborder\b[^"'`\n]*["'`]/g)?.length ?? 0),
   },
@@ -57,9 +59,9 @@ export const ANATOMY_RULES = [
     help: "list rows are hairline-separated (divide-y divide-line-subtle); a bordered padded box is a nested card",
     // A container element in a page area whose class has rounded-md, a full border and padding. Form controls and
     // buttons also use rounded-md border, so only container tags count; rounded-lg/xl is the card-surface rule.
-    // The Capabilities catalog's row cards are the exception (DESIGN.md › Page anatomy).
+    // The Capabilities and Agents row cards are the exception (DESIGN.md › Page anatomy).
     count: (relative, contents) =>
-      relative.startsWith("areas/") && !relative.startsWith("areas/capabilities/")
+      relative.startsWith("areas/") && !ROW_CARD_AREAS.test(relative)
         ? [
             ...contents.matchAll(
               /<(?:div|section|article|aside|li|ul|ol|dl|details|fieldset|figure|form|p|label)\b[^>]*?className=(?:"([^"]*)"|\{`([^`]*)`\})/gs,

@@ -30,4 +30,9 @@ ALTER TABLE agent_profiles ADD COLUMN IF NOT EXISTS model_json TEXT;
 ALTER TABLE agent_profiles ADD COLUMN IF NOT EXISTS limits_json TEXT;
 `;
 
+/** The icon and color Mission Control shows for an agent. */
+export const AGENT_PROFILE_APPEARANCE_POSTGRES_SQL = `
+ALTER TABLE agent_profiles ADD COLUMN IF NOT EXISTS appearance_json TEXT;
+`;
+
 export const AGENT_PROFILE_REVISION_SQLITE_SQL = REVISIONS_TABLE.replaceAll(/\bBIGINT\b/g, "INTEGER");

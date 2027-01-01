@@ -1,4 +1,4 @@
-import type { AgentAccessInput } from "@goatcitadel/contracts";
+import type { AgentAccessInput, AgentAppearance } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
 import {
   canonicalJsonString,
@@ -42,7 +42,8 @@ export function findUnsafeAgentText(text: string): string | undefined {
 export function checkAgentText({
   specialist: _specialist,
   ...settings
-}: Partial<Omit<AgentProfileRecord, "specialist" | "presetDefaults" | "access" | "model" | "limits">> & {
+}: Partial<Omit<AgentProfileRecord, "specialist" | "presetDefaults" | "access" | "model" | "limits" | "appearance">> & {
+  appearance?: AgentAppearance | null;
   model?: AgentModel | null;
   limits?: AgentRunLimits | null;
   access?: AgentAccessInput | null;

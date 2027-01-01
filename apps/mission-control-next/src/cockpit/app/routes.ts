@@ -1,9 +1,19 @@
-export type CockpitArea = "chat" | "inbox" | "work" | "capabilities" | "library" | "system" | "settings" | "gallery";
+export type CockpitArea =
+  | "chat"
+  | "inbox"
+  | "work"
+  | "agents"
+  | "capabilities"
+  | "library"
+  | "system"
+  | "settings"
+  | "gallery";
 
 export const COCKPIT_AREAS = [
   { area: "chat", label: "Chat", path: "/chat", shortcut: "c" },
   { area: "inbox", label: "Inbox", path: "/inbox", shortcut: "i" },
   { area: "work", label: "Work", path: "/work", shortcut: "w" },
+  { area: "agents", label: "Agents", path: "/agents", shortcut: "e" },
   { area: "capabilities", label: "Capabilities", path: "/capabilities", shortcut: "a" },
   { area: "library", label: "Library", path: "/library/files", shortcut: "l" },
   { area: "system", label: "System", path: "/system", shortcut: "s" },
@@ -21,6 +31,7 @@ const AREA_BY_SEGMENT: Readonly<Record<string, CockpitArea>> = {
   projects: "chat",
   inbox: "inbox",
   work: "work",
+  agents: "agents",
   capabilities: "capabilities",
   library: "library",
   system: "system",
