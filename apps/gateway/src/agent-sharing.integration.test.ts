@@ -53,7 +53,11 @@ describe("agent files and drafts", { timeout: 60_000 }, () => {
       if (request.path === "/v1/models")
         return { body: { data: [model, other].map((id) => ({ id, object: "model" })) } };
       if (request.path !== "/v1/chat/completions") return { status: 404 };
-      if (echo) return { status: 400, body: { error: { message: `Can't read this: ${request.rawBody}` } } };
+      if (echo) {
+        // The description first: only the start of a provider's error is kept.
+        const { messages } = request.body as { messages: { content: string }[] };
+        return { status: 400, body: { error: { message: `${messages.at(-1)!.content} ${request.rawBody}` } } };
+      }
       const { model: used } = request.body as { model: string };
       const choices = [{ index: 0, message: { role: "assistant", content: answer }, finish_reason: "stop" }];
       return {
@@ -131,7 +135,7 @@ describe("agent files and drafts", { timeout: 60_000 }, () => {
           ...file,
           config: {
             ...file.config,
-            defaultTools: ["fs.read", "imaginary.tool"],
+            defaultTools: ["fs.read", "imaginary.tool", "browser.navigate"],
             access: {
               tools: { mode: "only", groups: [], names: ["fs.*", "nothing.*"], deny: ["also.missing"], alwaysAsk: [] },
               skills: { mode: "only", ids: ["missing-skill"], always: [] },
@@ -143,6 +147,7 @@ describe("agent files and drafts", { timeout: 60_000 }, () => {
       expect(review.missing).toEqual([
         { kind: "model", reason: expect.stringContaining('"elsewhere" isn\'t set up') },
         { kind: "tool", reason: 'GoatCitadel has no tool "imaginary.tool" here.' },
+        { kind: "tool", reason: 'The tool "browser.navigate" is switched off here.' },
         { kind: "tool", reason: 'GoatCitadel has no tool "nothing.*" here.' },
         { kind: "skill", reason: 'The skill "missing-skill" isn\'t installed here.' },
       ]);
@@ -202,7 +207,7 @@ describe("agent files and drafts", { timeout: 60_000 }, () => {
     it.each(["__proto__", "constructor", "prototype"])("is refused with the key %s at any depth", async (key) => {
       const text = JSON.stringify(await sample());
       for (const content of [
-        text.replace("{", `{"${key}":{"isAdmin":true},`),
+        `{"${key}":{"isAdmin":true},${text.slice(1)}`,
         text.replace('"specialist":{', `"specialist":{"${key}":{"isAdmin":true},`),
       ]) {
         const { error } = await request<{ error: string }>("POST", REVIEW, 400, { content });
@@ -464,6 +469,7 @@ describe("agent files and drafts", { timeout: 60_000 }, () => {
     config.assistant.toolApprovalMode = "approve_risky";
     config.assistant.approvalExplainer.enabled = false;
     config.assistant.memory.enabled = true;
+    config.toolPolicy.tools.disabledGroups = ["browser"];
     config.llm = {
       activeProviderId: providerId,
       activeModel: model,

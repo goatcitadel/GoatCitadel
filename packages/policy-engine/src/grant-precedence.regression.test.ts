@@ -130,7 +130,11 @@ describe("matchesToolPattern (grant/allowlist pattern parsing)", () => {
     expect(matchesToolPattern("*a*b*", "xxbxa")).toBe(false);
     expect(matchesToolPattern("*a*b*", "xxaxb")).toBe(true);
     expect(matchesToolPattern("fs.**", "fs.read")).toBe(true);
+    // A star never covers a line break, but one that the pattern itself spells out still matches.
     expect(matchesToolPattern("fs.*", "fs.\nread")).toBe(false);
+    expect(matchesToolPattern("fs.\n*", "fs.\nread")).toBe(true);
+    expect(matchesToolPattern("*\nread", "fs.\nread")).toBe(true);
+    expect(matchesToolPattern("*.\n*d", "fs.\nre\nd")).toBe(false);
   });
 
   it("answers at once for a pattern full of wildcards, which can come from a file", async () => {

@@ -109,7 +109,8 @@ function StartingPoint({ workspaceId, first, onEdit }: { workspaceId: string; fi
         <StartAgent
           next={next}
           onStarted={() => {
-            setDescribed({ text: "" });
+            // A draft that wasn't used stays, because it may have cost something.
+            if (start === "describe") setDescribed({ text: "" });
             onEdit();
           }}
           onCancel={() => setNext(undefined)}

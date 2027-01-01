@@ -4,7 +4,6 @@ import { reviewAgentFile } from "@goatcitadel/mission-control-shared/api/agent-s
 import { Callout } from "../../../ui/Callout";
 import { Field } from "../../../ui/Field";
 import type { AgentDraft } from "../agent-draft";
-import { ActionError } from "../testing/ActionError";
 import { useTestAction } from "../testing/use-test-action";
 import { DraftReview } from "./DraftReview";
 import { draftFromFile } from "./starting-drafts";
@@ -44,9 +43,18 @@ export function ImportAgentFile({
         }}
       >
         <Callout announce={false}>
-          {review.roleIdTaken
-            ? `You already have an agent with the permanent ID ${review.roleId}, so this one gets ${review.freeRoleId}.`
-            : `Its permanent ID is ${review.freeRoleId}. Work handed to that ID goes to this agent.`}{" "}
+          {review.roleIdTaken ? (
+            <>
+              You already have an agent with the permanent ID{" "}
+              <code className="wrap-anywhere font-mono">{review.roleId}</code>, so this one gets{" "}
+              <code className="wrap-anywhere font-mono">{review.freeRoleId}</code>.
+            </>
+          ) : (
+            <>
+              Its permanent ID is <code className="wrap-anywhere font-mono">{review.freeRoleId}</code>. Work handed to
+              that ID goes to this agent.
+            </>
+          )}{" "}
           You can choose another ID in the editor.
         </Callout>
         {review.missing.length ? (
@@ -71,6 +79,7 @@ export function ImportAgentFile({
     <>
       <Field
         label="Agent file"
+        error={action.error}
         help="A .json file that GoatCitadel exported, up to 256 KB. Only import files from people you trust: a file says how an agent works, and its check can't tell who wrote it."
       >
         {(props) => (
@@ -91,7 +100,6 @@ export function ImportAgentFile({
         )}
       </Field>
       {action.busy ? <p className="text-sm text-fg-muted">Checking the file…</p> : null}
-      <ActionError error={action.error} />
       <p className="text-sm text-fg-secondary">
         An agent file holds settings only. It can&apos;t bring accounts, saved memories or permissions.
       </p>

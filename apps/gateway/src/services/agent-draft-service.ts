@@ -87,7 +87,8 @@ export async function draftAgent(
       },
     )
     .catch((error: unknown) => {
-      // Not the provider's own words: they can quote the description, and this message is logged.
+      // Not the provider's own words: they can quote the description, and this message is logged. The completion
+      // service leaves them out of its diagnostics too.
       throw (
         readModelRefusal(error) ??
         new ExternalServiceError("The model didn't answer. Try again, or choose another model.")

@@ -39,10 +39,11 @@ vi.mock("@goatcitadel/mission-control-shared/api/agent-sharing", () => ({
 vi.mock("@goatcitadel/mission-control-shared/hooks/useProviderModelCatalog", () => ({
   useProviderModelCatalog: () => ({ providers: [], loadModelsForProvider: async () => undefined }),
 }));
+vi.mock("../ImportedAgents", () => ({ ImportedAgents: () => null }));
 vi.mock("../../library/library-download", () => ({ saveLibraryDownload: vi.fn() }));
 vi.mock("../../../data/use-model-label", () => ({
   useConfiguredProviders: () => [],
-  useModelLabel: (_provider: string, model: string) => model,
+  useModelLabel: (_provider: string, model: string) => (model === "small" ? "Small Model" : model),
   useProviderLabelLookup: () => () => undefined,
 }));
 vi.mock("../../../data/capability-skills-query", () => ({
@@ -229,6 +230,12 @@ it("says why a file is refused, and doesn't send one that is too large", async (
   await open("/agents?view=create&start=import");
   await choose("{file}");
   await see("changed or damaged");
+  const input = await field("Agent file");
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(document.getElementById(input.getAttribute("aria-describedby")!.split(" ")[0]!)?.textContent).toContain(
+    "changed or damaged",
+  );
+  expect(document.body.textContent!.split("changed or damaged")).toHaveLength(2);
   await choose("x", MAX_AGENT_FILE_BYTES + 1);
   await see("at most 256 KB");
   expect(sharing.reviewAgentFile).toHaveBeenCalledOnce();
@@ -243,7 +250,7 @@ it("shows a model's draft with the model that wrote it, and saves nothing", asyn
   await open("/agents?view=create");
   await type("What should this agent do?", "Keep my recipes.");
   await click("Write a draft");
-  await see("Written by small. Its cost isn't known.");
+  await see("Written by Small Model. Its cost isn't known.");
   expect(vi.mocked(sharing.draftAgent).mock.calls[0]![0]).toEqual({
     workspaceId: "one",
     description: "Keep my recipes.",
@@ -270,8 +277,37 @@ it("keeps the description and the draft when the unfinished agent is kept", asyn
   await click("Continue with this draft");
   await click("Keep it");
   expect((await field<HTMLTextAreaElement>("What should this agent do?")).value).toBe("Keep my recipes.");
-  await see("Written by small.");
+  await see("Written by Small Model.");
   expect(sharing.draftAgent).toHaveBeenCalledOnce();
+});
+
+it("keeps a draft that wasn't used when another starting point goes on", async () => {
+  vi.mocked(sharing.draftAgent).mockResolvedValue(suggestion);
+  await open("/agents?view=create&start=describe");
+  await type("What should this agent do?", "Keep my recipes.");
+  await click("Write a draft");
+  await see("Written by Small Model.");
+  await click("Start from scratch");
+  await click("Continue");
+  await field("Name");
+  await open("/agents?view=templates");
+  await open("/agents?view=create&start=describe");
+  await see("Written by Small Model.");
+  await click("Continue with this draft");
+  await vi.waitFor(async () => expect((await field<HTMLInputElement>("Name")).value).toBe("Recipe Keeper"));
+  await open("/agents?view=templates");
+  await open("/agents?view=create&start=describe");
+  expect((await field<HTMLTextAreaElement>("What should this agent do?")).value).toBe("");
+});
+
+it("links from the Git catalog to the file import", async () => {
+  await open("/agents?view=catalog");
+  const link = await vi.waitFor(() => {
+    const found = visible<HTMLAnchorElement>("a").find((item) => item.textContent === "Import on My Agents");
+    expect(found).toBeTruthy();
+    return found!;
+  });
+  expect(link.getAttribute("href")).toContain("start=import");
 });
 
 it("says in the Gateway's words why there is no draft", async () => {

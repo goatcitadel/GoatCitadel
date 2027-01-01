@@ -174,12 +174,18 @@ async function missingTools(
   const skills = [...new Set([...(access?.skills?.ids ?? []), ...(access?.skills?.always ?? [])])];
   if (!tools.length && !skills.length) return [];
   const here = await listCapabilities();
-  const toolNames = here.flatMap(({ toolName }) => toolName ?? []);
+  const matching = (name: string) => here.filter(({ toolName }) => toolName && matchesToolPattern(name, toolName));
   const hasSkill = new Map(here.flatMap(({ skillId, callable }) => (skillId ? [[skillId, callable] as const] : [])));
   return [
     ...tools
-      .filter((name) => !toolNames.some((toolName) => matchesToolPattern(name, toolName)))
-      .map((name) => ({ kind: "tool" as const, reason: `GoatCitadel has no tool ${quote(name)} here.` })),
+      .map((name) => ({ name, found: matching(name) }))
+      .filter(({ found }) => !found.some(({ callable }) => callable))
+      .map(({ name, found }) => ({
+        kind: "tool" as const,
+        reason: found.length
+          ? `The tool ${quote(name)} is switched off here.`
+          : `GoatCitadel has no tool ${quote(name)} here.`,
+      })),
     ...skills
       .filter((id) => !hasSkill.get(id))
       .map((id) => ({

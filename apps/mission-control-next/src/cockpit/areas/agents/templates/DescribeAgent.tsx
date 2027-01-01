@@ -11,6 +11,8 @@ import { useSessionViewState } from "../../../../hooks/use-session-view-state";
 import { Button } from "../../../ui/Button";
 import { Field } from "../../../ui/Field";
 import { cockpitInputClass } from "../../../ui/input-class";
+import { TechnicalDetails } from "../../../ui/TechnicalDetails";
+import { useModelLabel } from "../../../data/use-model-label";
 import { AgentModelPicker, type ModelChoice } from "../AgentModelPicker";
 import type { AgentDraft } from "../agent-draft";
 import { ActionError } from "../testing/ActionError";
@@ -69,6 +71,8 @@ export function DescribeAgent({
     field.current?.focus();
   }
   const draft = suggestion && draftFromSuggestion(suggestion);
+  const writer = suggestion?.writer;
+  const writerName = useModelLabel(writer?.providerId, writer?.model, Boolean(writer));
   return (
     <>
       <form
@@ -134,7 +138,7 @@ export function DescribeAgent({
       {suggestion && draft && !busy ? (
         <DraftReview
           title={suggestion.name}
-          description={`Written by ${suggestion.writer.model}. ${describeCost(suggestion.writer.costUsd)} Check it: a model can get things wrong. Nothing is saved yet.`}
+          description={`Written by ${writerName}. ${describeCost(suggestion.writer.costUsd)} Check it: a model can get things wrong. Nothing is saved yet.`}
           draft={draft}
           workspaceId={workspaceId}
           continueLabel="Continue with this draft"
@@ -142,7 +146,13 @@ export function DescribeAgent({
           focusFirst={justWritten}
           onContinue={() => onContinue(draft)}
           onDiscard={discard}
-        />
+        >
+          <TechnicalDetails>
+            <p className="wrap-anywhere font-mono">
+              {suggestion.writer.providerId}/{suggestion.writer.model}
+            </p>
+          </TechnicalDetails>
+        </DraftReview>
       ) : null}
     </>
   );

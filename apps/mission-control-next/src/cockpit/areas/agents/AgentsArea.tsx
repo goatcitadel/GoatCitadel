@@ -8,9 +8,10 @@ import { AreaHeader, AreaTabsProvider } from "../../ui/AreaHeader";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
+import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { AgentEditor } from "./AgentEditor";
 import { AgentHistory } from "./AgentHistory";
-import { AGENTS_TABS } from "./agents-links";
+import { AGENTS_TABS, IMPORT_AGENT_HREF } from "./agents-links";
 import { agentQuery } from "./agents-queries";
 import { DEFAULT_LIST_VIEW } from "./agent-view";
 import { ImportedAgents } from "./ImportedAgents";
@@ -57,7 +58,16 @@ export function AgentsArea() {
           <>
             <AreaHeader
               title="Imported"
-              description="A catalog of agent definitions from a Git repository. They do nothing until you approve them. To bring in one agent from a file, use Import on My Agents."
+              description={
+                <>
+                  A catalog of agent definitions from a Git repository. They do nothing until you approve them. To bring
+                  in one agent from a file, use{" "}
+                  <NativeOwnerLink scope="agent-import" href={IMPORT_AGENT_HREF} className="underline">
+                    Import on My Agents
+                  </NativeOwnerLink>
+                  .
+                </>
+              }
             />
             <ImportedAgents key={workspaceId} workspaceId={workspaceId} />
           </>
