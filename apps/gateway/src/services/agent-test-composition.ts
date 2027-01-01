@@ -1,31 +1,43 @@
 import type { ChatSendMessageRequest } from "@goatcitadel/contracts";
+import { AgentActivityService } from "./agent-activity-service.js";
 import { AgentTestService } from "./agent-test-service.js";
 import { createAgentsRouteService, type AgentsRoutePort, type AgentsRouteService } from "./agents-route-service.js";
 import { deleteChatSession, updateChatSessionPrefs, type ChatSessionDependencies } from "./chat-session-service.js";
 import type { GatewayRouteCompositionPort } from "./gateway-route-composition-port.js";
 
-/** Everything the agent routes use: the saved agents, and the tests that compare them. */
-export type AgentAreaRouteService = AgentsRouteService & { tests: AgentTestService };
-/** The async boundary check pairs a `…RouteService` with the `…RoutePort` beside it. */
-type AgentAreaRoutePort = AgentsRoutePort;
-export type AgentAreaRouteDependencies = AgentAreaRoutePort & { tests: AgentTestService };
-
-export function createAgentAreaRouteService({ tests, ...agents }: AgentAreaRouteDependencies): AgentAreaRouteService {
-  return { ...createAgentsRouteService(agents), tests };
+interface AgentAreaParts {
+  tests: AgentTestService;
+  activity: AgentActivityService;
 }
 
-/** Connects agent tests to the ordinary Chat path. */
-export function createAgentTestsForGateway(
+/** Everything the agent routes use: the saved agents, the tests that compare them, and what they worked on. */
+export type AgentAreaRouteService = AgentsRouteService & AgentAreaParts;
+/** The async boundary check pairs a `…RouteService` with the `…RoutePort` beside it. */
+type AgentAreaRoutePort = AgentsRoutePort;
+export type AgentAreaRouteDependencies = AgentAreaRoutePort & AgentAreaParts;
+
+export function createAgentAreaRouteService({
+  tests,
+  activity,
+  ...agents
+}: AgentAreaRouteDependencies): AgentAreaRouteService {
+  return { ...createAgentsRouteService(agents), tests, activity };
+}
+
+/** Connects agent tests to the ordinary Chat path, and activity to its records. */
+export function createAgentAreaPartsForGateway(
   gateway: Pick<
     GatewayRouteCompositionPort,
     "storage" | "llmService" | "normalizeWorkspaceId" | "createChatSession" | "createChatCompletion" | "chatTurnRuntime"
   >,
   chat: ChatSessionDependencies,
-): AgentTestService {
-  return new AgentTestService({
-    storage: gateway.storage,
-    llm: gateway.llmService,
-    normalizeWorkspaceId: (workspaceId) => gateway.normalizeWorkspaceId(workspaceId),
+): AgentAreaParts {
+  const { storage, llmService: llm } = gateway;
+  const normalizeWorkspaceId = (workspaceId?: string) => gateway.normalizeWorkspaceId(workspaceId);
+  const tests = new AgentTestService({
+    storage,
+    llm,
+    normalizeWorkspaceId,
     createHiddenChat: async (workspaceId) =>
       // "system" keeps it out of learning, follow-ups and Auto approval too. The title must not say who answers.
       (await gateway.createChatSession({ workspaceId, title: "Agent test", origin: "system", includeInHistory: false }))
@@ -47,4 +59,5 @@ export function createAgentTestsForGateway(
     deleteChat: (sessionId) => deleteChatSession(chat, sessionId),
     complete: (request, attribution) => gateway.createChatCompletion(request, attribution),
   });
+  return { tests, activity: new AgentActivityService({ storage, normalizeWorkspaceId }) };
 }

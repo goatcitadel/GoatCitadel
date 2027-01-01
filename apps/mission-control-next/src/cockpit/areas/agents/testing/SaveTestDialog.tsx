@@ -3,12 +3,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { AgentTestCriterion } from "@goatcitadel/contracts";
 import { saveAgentTestCase } from "@goatcitadel/mission-control-shared/api/agent-tests";
 import { Button } from "../../../ui/Button";
-import { Callout } from "../../../ui/Callout";
 import { Dialog } from "../../../ui/Dialog";
 import { Field } from "../../../ui/Field";
 import { cockpitInputClass } from "../../../ui/input-class";
 import { oneLine } from "./test-words";
 import { testKeys } from "./testing-queries";
+import { ActionError } from "./ActionError";
 import { useTestAction } from "./use-test-action";
 
 interface Props {
@@ -66,7 +66,7 @@ function SaveTestForm({ workspaceId, assignment, criteria, onClose }: Props) {
           />
         )}
       </Field>
-      {action.error ? <Callout tone="error">{action.error}</Callout> : null}
+      <ActionError error={action.error} />
       <div className="flex flex-wrap justify-end gap-2">
         <Button onClick={onClose}>Cancel</Button>
         <Button

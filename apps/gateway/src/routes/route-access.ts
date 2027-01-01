@@ -112,6 +112,7 @@ const ROUTE_ACCESS_POLICIES: Array<{ prefix: string; accessClass: RouteAccessCla
   { prefix: "/api/v1/ui-change-risk", accessClass: "operator" },
   { prefix: "/api/v1/agents", accessClass: "operator" },
   { prefix: "/api/v1/agent-tests", accessClass: "operator" },
+  { prefix: "/api/v1/agent-activity", accessClass: "operator" },
   { prefix: "/api/v1/subagents", accessClass: "operator" },
   { prefix: "/api/v1/comms", accessClass: "operator" },
   { prefix: "/api/v1/knowledge", accessClass: "operator" },

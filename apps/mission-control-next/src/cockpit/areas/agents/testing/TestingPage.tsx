@@ -23,6 +23,7 @@ import { TestSetupForm } from "./TestSetupForm";
 import { EMPTY_SETUP, fromCase, toRunInput, useTestSetup } from "./test-setup";
 import { levelLabel, oneLine } from "./test-words";
 import { testCasesQuery, testKeys, testRunsQuery } from "./testing-queries";
+import { ActionError } from "./ActionError";
 import { useTestAction } from "./use-test-action";
 
 /** The Testing tab: a new test with the earlier ones below it, or one test and its answers. */
@@ -124,7 +125,7 @@ function SavedTests({ workspaceId, onUse }: { workspaceId: string; onUse: (saved
   return (
     <Section title="Saved tests">
       {query.isError ? <LoadFailed error={query.error} onRetry={() => void query.refetch()} /> : null}
-      {remove.error ? <Callout tone="error">{remove.error}</Callout> : null}
+      <ActionError error={remove.error} />
       <ul className="divide-y divide-line-subtle border-y border-line-subtle">
         {saved.map((entry) => (
           <li key={entry.caseId} className="flex items-center gap-2 py-2 text-sm">

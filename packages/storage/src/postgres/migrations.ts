@@ -15,7 +15,7 @@ import {
   AGENT_PROFILE_MODEL_LIMITS_POSTGRES_SQL,
   AGENT_PROFILE_REVISION_POSTGRES_SQL,
 } from "../agent-profile-revision-schema.js";
-import { AGENT_RUNTIME_POSTGRES_SQL } from "../agent-execution-store.js";
+import { AGENT_ACTIVITY_POSTGRES_SQL, AGENT_RUNTIME_POSTGRES_SQL } from "../agent-execution-store.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
 import { MEMORY_CLAIMS_POSTGRES_SQL } from "../memory-claims-schema.js";
 import { MEMORY_RECALL_POSTGRES_SQL, MEMORY_RECALL_WORD_FORMS_POSTGRES_SQL } from "../memory-recall-schema.js";
@@ -15647,6 +15647,12 @@ ALTER TABLE governed_lifecycle_events
     name: "agent_tests",
     sql: AGENT_TESTS_POSTGRES_SQL,
     integritySha256: "8dffee6753d55e163f660b3cb9da4d013c3f26abd559440bf4850afd6d22b1ac",
+  },
+  {
+    version: 260,
+    name: "agent_activity",
+    sql: AGENT_ACTIVITY_POSTGRES_SQL,
+    integritySha256: "aaffc1da14287fc16a8b18d06d1cba78ee65210201137a02da6aa9ebe542ca97",
   },
 ];
 

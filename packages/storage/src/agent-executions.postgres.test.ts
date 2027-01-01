@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, describe, it } from "node:test";
 import { Pool } from "pg";
+import { agentActivityTests } from "./agent-activity.test-support.js";
 import { agentExecutionTests } from "./agent-executions.test-support.js";
 import { POSTGRES_MIGRATIONS } from "./postgres/migrations.js";
 import { applyPostgresMigrationsSync } from "./postgres/migrator.js";
@@ -76,12 +77,18 @@ describe("agents in admitted work, on PostgreSQL", { skip: !connectionString }, 
     await admin.end();
   });
 
-  describe("in a new database", () => agentExecutionTests(() => fresh));
-  describe("in an upgraded database", () => agentExecutionTests(() => upgraded));
+  describe("in a new database", () => {
+    agentExecutionTests(() => fresh);
+    agentActivityTests(() => fresh);
+  });
+  describe("in an upgraded database", () => {
+    agentExecutionTests(() => upgraded);
+    agentActivityTests(() => upgraded);
+  });
 
   it("gives an upgraded install the same tables as a new one", () => {
-    assert.equal(catalog(fresh).columns.length, 12);
-    assert.equal(catalog(fresh).indexes.length, 3);
+    assert.equal(catalog(fresh).columns.length, 16);
+    assert.equal(catalog(fresh).indexes.length, 4);
     assert.deepEqual(catalog(upgraded), catalog(fresh));
   });
 });
