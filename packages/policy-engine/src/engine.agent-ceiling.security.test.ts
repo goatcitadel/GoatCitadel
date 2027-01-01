@@ -200,6 +200,28 @@ describe("agent tool ceiling", () => {
     ).toMatchObject({ allowed: true });
   });
 
+  it("refuses instead of asking where nobody can answer, and keeps what needs no approval", async () => {
+    const asks = engineWith({ tools: { approvalMode: "approve_all" } });
+    expect(await asks.inspectAccess(request("memory.search"))).toMatchObject({ requiresApproval: true });
+    const refused = { allowed: false, requiresApproval: false };
+    for (const limits of [
+      ceiling({ approvals: "refuse" }),
+      ceiling({ allow: ["*"] }, { approvals: "refuse" }),
+      ceiling({ approvals: "refuse" }, { alwaysAsk: ["memory.*"] }),
+    ]) {
+      const access = await asks.inspectAccess(request("memory.search", limits));
+      expect(access).toMatchObject(refused);
+      expect(access.reasonCodes).toContain("agent_ceiling_approval_refused");
+    }
+    const free = engineWith();
+    expect(await free.inspectAccess(request("memory.search", ceiling({ approvals: "refuse" })))).toMatchObject({
+      allowed: true,
+      requiresApproval: false,
+    });
+    const always = ceiling({ approvals: "refuse", alwaysAsk: ["memory.*"] });
+    expect(await free.inspectAccess(request("memory.search", always))).toMatchObject(refused);
+  });
+
   it("keeps an always-ask tool out of a combined review", async () => {
     await withLedger(async (storage) => {
       const engine = engineWith({ tools: { approvalMode: "approve_all" }, storage });

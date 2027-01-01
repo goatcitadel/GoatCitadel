@@ -1,6 +1,10 @@
 import { createRemoteWorkerRouteService } from "./remote-worker-route-composition.js";
 import { AuthAdminRouteService, type AuthAdminRoutePort } from "./auth-admin-route-service.js";
-import { createAgentsRouteService, type AgentsRoutePort, type AgentsRouteService } from "./agents-route-service.js";
+import {
+  createAgentAreaRouteService,
+  type AgentAreaRouteDependencies,
+  type AgentAreaRouteService,
+} from "./agent-test-composition.js";
 import { A2ARouteService, type A2ARouteServiceDependencies } from "./a2a-route-service.js";
 import {
   createAssemblyRouteService,
@@ -300,7 +304,7 @@ export interface GatewayRouteServices {
   canvasWidgets?: Pick<import("./canvas-widget-service.js").CanvasWidgetService, "document" | "list" | "pin">;
   scripts?: import("./scripts-service.js").ScriptsService;
   a2a: A2ARouteService;
-  agents: AgentsRouteService;
+  agents: AgentAreaRouteService;
   assembly: AssemblyRouteService;
   authAdmin: AuthAdminRouteService;
   autonomyControl: AutonomyControlRouteService;
@@ -445,7 +449,7 @@ export interface GatewayRouteServices {
 export interface GatewayRouteServiceDependencies {
   scripts: NonNullable<GatewayRouteServices["scripts"]>;
   a2a: A2ARouteServiceDependencies;
-  agents: AgentsRoutePort;
+  agents: AgentAreaRouteDependencies;
   assembly: AssemblyRoutePort;
   authAdmin: AuthAdminRoutePort;
   autonomyControl: AutonomyControlRoutePort;
@@ -533,7 +537,7 @@ export function createGatewayRouteServices(
   return {
     scripts: deps.scripts,
     a2a: new A2ARouteService(deps.a2a),
-    agents: createAgentsRouteService(deps.agents),
+    agents: createAgentAreaRouteService(deps.agents),
     assembly: createAssemblyRouteService(deps.assembly),
     authAdmin: new AuthAdminRouteService(deps.authAdmin),
     autonomyControl: createAutonomyControlRouteService(deps.autonomyControl),

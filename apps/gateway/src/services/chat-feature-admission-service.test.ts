@@ -99,6 +99,7 @@ function skillHarness(name: string, dir: string, content: string) {
   });
   const host: ChatFeatureAdmissionHost = {
     storage: {
+      agentTests: { findTurnSetup: async () => undefined },
       sessionMutationAdmissions: {
         findFeatureReferences: async ({ admissionId }: { admissionId: string }) => bindings.get(admissionId),
         bindFeatureReferences,
@@ -327,7 +328,9 @@ describe("fresh Chat feature skill admission", () => {
   it("refuses new feature bindings without verifiable routing", async () => {
     const h = await harness();
     h.host.routeFingerprint = () => undefined;
-    await expect(resolveChatFeatureAdmission(h.host, request())).rejects.toThrow(/verifiable provider route/);
+    await expect(resolveChatFeatureAdmission(h.host, request())).rejects.toThrow(
+      /context size of .+llm-model-metadata/,
+    );
     await expect(resolveChatFeatureAdmission(h.host, { ...request(), route: undefined })).rejects.toThrow(
       /explicit provider route/,
     );

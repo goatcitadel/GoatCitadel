@@ -43,6 +43,19 @@ const TECHNICAL_TEXT = new RegExp(
   "u",
 );
 
+/** What the provider itself said, from a failed model call. Undefined when it isn't a sentence an operator can read. */
+function readModelProviderReason(text: string): string | undefined {
+  const body = /^chat completion failed \(\d{3}[^)]*\):\s*(\{[\s\S]*\})$/u.exec(text)?.[1];
+  if (!body) return undefined;
+  try {
+    const { error } = JSON.parse(body) as { error?: { message?: unknown } };
+    const reason = typeof error?.message === "string" ? error.message.trim() : "";
+    return reason && !TECHNICAL_TEXT.test(reason) ? `The model's provider said: ${reason}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Presents a server-recorded error (run.lastError, step.error) for operators. Known messages are worded by the shared
  * chat error copy; plain sentences pass through (first line only, without a bare error label); anything else
@@ -54,7 +67,8 @@ export function presentErrorText(raw: string | null | undefined): PresentedError
   const described = describeThreadedUiError(text)?.summary ?? text;
   if (described !== text && !RUN_STATE_SUMMARIES.has(described)) return { summary: described, detail: text };
   const firstLine = text.split(/\r?\n/u)[0]!.trim();
-  if (TECHNICAL_TEXT.test(firstLine)) return { summary: UNREADABLE_SUMMARY, detail: text };
+  if (TECHNICAL_TEXT.test(firstLine))
+    return { summary: readModelProviderReason(text) ?? UNREADABLE_SUMMARY, detail: text };
   const unlabelled = firstLine.replace(ERROR_LABEL, "");
   const summary = unlabelled.charAt(0).toUpperCase() + unlabelled.slice(1);
   return summary === text ? { summary } : { summary, detail: text };

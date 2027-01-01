@@ -6,6 +6,7 @@ import {
 import { POSTGRES_SCHEMA_CONVERGENCE_V229_SQL } from "./schema-convergence-v229.js";
 import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "../chat-approval-mode-schema.js";
 import { CHAT_BACKGROUND_HELPER_POSTGRES_SQL } from "../chat-background-helper-schema.js";
+import { AGENT_TESTS_POSTGRES_SQL } from "../agent-test-schema.js";
 import { CHAT_GOAL_RUN_POSTGRES_SQL } from "../chat-goal-run-schema.js";
 import { CHAT_WORK_CLAIM_POSTGRES_SQL } from "../chat-work-claim-schema.js";
 import {
@@ -15640,6 +15641,12 @@ ALTER TABLE governed_lifecycle_events
     name: "agent_profile_appearance",
     sql: AGENT_PROFILE_APPEARANCE_POSTGRES_SQL,
     integritySha256: "7542bc4883d82c0ab0057487e4559309e1d85a6881c7f1ebce905f0b19c1d7d1",
+  },
+  {
+    version: 259,
+    name: "agent_tests",
+    sql: AGENT_TESTS_POSTGRES_SQL,
+    integritySha256: "8dffee6753d55e163f660b3cb9da4d013c3f26abd559440bf4850afd6d22b1ac",
   },
 ];
 

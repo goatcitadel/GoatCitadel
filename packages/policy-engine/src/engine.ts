@@ -79,7 +79,7 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { ApprovalGate, type ApprovalCreateAuthority, type ApprovalCreateCommitPort } from "./approval-gate.js";
 import { assertNoRawRemoteApprovalBearer } from "./approval-action-secrets.js";
-import { AGENT_CEILING_ASK_REASON, evaluateAgentCeiling } from "./agent-ceiling.js";
+import { AGENT_CEILING_ASK_REASON, AGENT_CEILING_NO_APPROVALS_REASON, evaluateAgentCeiling } from "./agent-ceiling.js";
 import { getVerifiedApprovalBypassId, hasVerifiedApprovalBypass } from "./approval-bypass.js";
 import {
   parseIngestionBackend,
@@ -2259,6 +2259,19 @@ export class ToolPolicyEngine {
         requiresApproval: false,
         riskLevel,
         policyReason: "silent heartbeat tool escalation is blocked because interactive approval is unavailable",
+        permissionProfileId: policy.permissionProfileId,
+        localOperatorOverrideId: localOperatorOverrideAuditId,
+        approvalMode: policy.approvalMode,
+      });
+    }
+
+    if (requiresApproval && agentCeiling.refusesApprovals) {
+      return withWard({
+        allowed: false,
+        reasonCodes: [...new Set([...accessReason.reasonCodes, AGENT_CEILING_NO_APPROVALS_REASON])],
+        requiresApproval: false,
+        riskLevel,
+        policyReason: "this needs an approval, and this run refuses anything that does",
         permissionProfileId: policy.permissionProfileId,
         localOperatorOverrideId: localOperatorOverrideAuditId,
         approvalMode: policy.approvalMode,

@@ -548,6 +548,10 @@ export async function beginDurableChatRun(
         surface: mode,
         autoPromoted: mode === "chat",
         objective: prepared.content,
+        // Kept with the run, so work history leaves a test out even after the test is deleted.
+        ...(prepared.featureAdmission?.references.agentTest
+          ? { agentTestRunId: prepared.featureAdmission.references.agentTest.runId }
+          : {}),
         ...(remoteWorkerChatContext ? { remoteWorkerChatContextSha256: remoteWorkerChatContext.contextSha256 } : {}),
         ...(remoteWorkerParentContext && remoteWorkerParentContextInput
           ? {

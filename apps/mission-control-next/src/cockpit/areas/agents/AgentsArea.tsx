@@ -16,10 +16,11 @@ import { DEFAULT_LIST_VIEW } from "./agent-view";
 import { ImportedAgents } from "./ImportedAgents";
 import { MyAgents } from "./MyAgents";
 import { NewAgent } from "./NewAgent";
+import { TestingPage } from "./testing/TestingPage";
 
 /**
  * The Agents area. One address, `/agents`, with the query its old Library page used: `agentId` opens an agent (and
- * `view=history` its versions), `view=create` starts a new one and `view=catalog` is the Imported tab.
+ * `view=history` its versions), `view=create` starts a new one, `view=testing` is the Testing tab (`testId` opens one test) and `view=catalog` is the Imported tab.
  */
 export function AgentsArea() {
   const { search, navigate } = useCockpitRoute();
@@ -29,6 +30,7 @@ export function AgentsArea() {
   const agentId = params.get("agentId");
   const view = params.get("view");
   const imported = !agentId && view === "catalog";
+  const testing = !agentId && view === "testing";
   // Kept here, so coming back from an agent finds the list as it was left.
   const [list, setList] = useState(DEFAULT_LIST_VIEW);
   const inside = Boolean(agentId) || view === "create";
@@ -36,7 +38,7 @@ export function AgentsArea() {
     <AreaTabsProvider
       label="Agents sections"
       tabs={AGENTS_TABS}
-      current={inside ? "" : imported ? "imported" : "mine"}
+      current={inside ? "" : imported ? "imported" : testing ? "testing" : "mine"}
       parent={inside ? AGENTS_TABS[0] : undefined}
       navigate={(href) => navigate(href)}
     >
@@ -45,6 +47,8 @@ export function AgentsArea() {
           <OneAgent key={agentId} agentId={agentId} history={view === "history"} workspaceId={workspaceId} />
         ) : view === "create" ? (
           <NewAgent workspaceId={workspaceId} />
+        ) : testing ? (
+          <TestingPage runId={params.get("testId") ?? undefined} workspaceId={workspaceId} />
         ) : imported ? (
           <>
             <AreaHeader
@@ -54,7 +58,11 @@ export function AgentsArea() {
             <ImportedAgents key={workspaceId} workspaceId={workspaceId} />
           </>
         ) : (
-          <MyAgents view={list} onView={(change) => setList((current) => ({ ...current, ...change }))} />
+          <MyAgents
+            workspaceId={workspaceId}
+            view={list}
+            onView={(change) => setList((current) => ({ ...current, ...change }))}
+          />
         )}
       </section>
     </AreaTabsProvider>

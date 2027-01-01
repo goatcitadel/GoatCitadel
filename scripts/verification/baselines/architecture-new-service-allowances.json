@@ -3981,6 +3981,22 @@
       "evidence": "capability-skill-tests.integration.test.ts covers the running Gateway with a real skill.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 6
+    },
+    {
+      "path": "apps/gateway/src/services/agent-test-composition.ts",
+      "planStep": "C0",
+      "reason": "Connects agent tests to Chat's own hidden chats, turns and settings, so a test uses the same runtime as Chat.",
+      "evidence": "agent-testing.integration.test.ts covers the running Gateway at every level.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 9
+    },
+    {
+      "path": "apps/gateway/src/services/agent-test-service.ts",
+      "planStep": "C0",
+      "reason": "One owner for giving several agents the same assignment: starting, stopping, reading, scoring and deleting a test.",
+      "evidence": "agent-test-service.test.ts and agent-testing.integration.test.ts cover limits, hidden names, approvals, restarts and deletion.",
+      "maxHostCallbacks": 24,
+      "maxDependencyMemberAccesses": 24
     }
   ]
 }

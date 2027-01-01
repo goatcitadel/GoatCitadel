@@ -67,6 +67,15 @@ export function readChatModelDefaults(llm: ModelReader): ChatModelDefaults {
   };
 }
 
+/** Whether any of these runs on this computer. One without a provider of its own uses Chat's usual one. */
+export function usesLocalProvider(llm: ModelReader, providerIds: ReadonlyArray<string | undefined>): boolean {
+  const usual = readChatModelDefaults(llm).providerId;
+  const { providers } = llm.getRuntimeConfig({ view: "tool_catalog" });
+  return providerIds.some((id) =>
+    isLocalChatProviderUrl(providers.find(({ providerId }) => providerId === (id ?? usual))?.baseUrl),
+  );
+}
+
 /** The level itself when the model has it, or else the next lower one, or its lowest. Dispatch refuses any other. */
 export function fitThinkingLevel(llm: ModelReader, choice: ModelChoice, level: ChatThinkingLevel): ChatThinkingLevel {
   const { providerId, model } = choice.providerId && choice.model ? choice : withUsualModel(llm, choice);

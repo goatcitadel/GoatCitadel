@@ -2858,7 +2858,10 @@ export class SessionMutationAdmissionRepository {
           referenceSha256,
           referencesJson,
         });
-      if (references.agent) new AgentExecutionStore(this.db).recordTurn(references.agent, input);
+      const executions = new AgentExecutionStore(this.db);
+      // A test of unsaved settings or of no agent has no saved version to record.
+      if (references.agentTest?.agent) executions.recordTurn(references.agentTest.agent, input, "test");
+      else if (references.agent && !references.agentTest) executions.recordTurn(references.agent, input);
       return { references, referenceSha256 };
     });
   }

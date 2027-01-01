@@ -108,6 +108,7 @@ function fixture(providerId = "local") {
     durableRuns: {
       getRun: vi.fn(async () => ({ runId: "run", workflowKey: "chat.turn.execute", status: "running", payload })),
     },
+    agentTests: { findTurnSetup: async () => undefined },
     sessionMutationAdmissions: { findFeatureReferences: vi.fn(async () => binding) },
     chatTurnCapabilityProfiles: { get: vi.fn(), findByRun: vi.fn() },
   };
@@ -210,6 +211,7 @@ describe("remote Chat admission-reference authority", () => {
     const host = {
       assertTurnAdmissionWrite: f.assertCurrent,
       storage: {
+        agentTests: { findTurnSetup: async () => undefined },
         sessionMutationAdmissions: { findFeatureReferences: async () => retained, bindFeatureReferences: bind },
       },
       isFeatureEnabled: async (flag: string) => flag === "chatRemotePlacementV1Enabled" && enabled.value,
@@ -276,6 +278,7 @@ describe("remote Chat admission-reference authority", () => {
       pathJailSha256: hash("jail"),
       storage: {
         durableRuns: { getRun: async () => run },
+        agentTests: { findTurnSetup: async () => undefined },
         sessionMutationAdmissions: { assertActiveTurnWrite: fence },
         remoteWorkerAssignments: { scheduleTaskBoundChatOffer: schedule },
       },

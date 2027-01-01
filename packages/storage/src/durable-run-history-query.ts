@@ -10,9 +10,13 @@ interface HistoryCursor {
 }
 
 function validId(value: unknown, maxBytes = 200): value is string {
-  return typeof value === "string" && value.length > 0 && value === value.trim()
-    && Buffer.byteLength(value, "utf8") <= maxBytes
-    && [...value].every((character) => character.charCodeAt(0) > 31 && character.charCodeAt(0) !== 127);
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value === value.trim() &&
+    Buffer.byteLength(value, "utf8") <= maxBytes &&
+    [...value].every((character) => character.charCodeAt(0) > 31 && character.charCodeAt(0) !== 127)
+  );
 }
 
 function invalidCursor(): ValidationError {
@@ -28,10 +32,16 @@ function parseCursor(value: string | undefined, workspaceId: string): HistoryCur
     const parsed: unknown = JSON.parse(bytes.toString("utf8"));
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw invalidCursor();
     const cursor = parsed as Record<string, unknown>;
-    if (Object.keys(cursor).sort().join(",") !== "createdAt,runId,version,workspaceId"
-      || cursor.version !== 1 || cursor.workspaceId !== workspaceId || !validId(cursor.runId, 256)
-      || typeof cursor.createdAt !== "string" || !Number.isFinite(Date.parse(cursor.createdAt))
-      || new Date(cursor.createdAt).toISOString() !== cursor.createdAt) throw invalidCursor();
+    if (
+      Object.keys(cursor).sort().join(",") !== "createdAt,runId,version,workspaceId" ||
+      cursor.version !== 1 ||
+      cursor.workspaceId !== workspaceId ||
+      !validId(cursor.runId, 256) ||
+      typeof cursor.createdAt !== "string" ||
+      !Number.isFinite(Date.parse(cursor.createdAt)) ||
+      new Date(cursor.createdAt).toISOString() !== cursor.createdAt
+    )
+      throw invalidCursor();
     return cursor as unknown as HistoryCursor;
   } catch {
     throw invalidCursor();
@@ -49,15 +59,23 @@ export function listDurableRunHistoryRows(
   const cursor = parseCursor(query.cursor, query.workspaceId);
   // Bundled/CI PostgreSQL 16 supplies pg_input_is_valid. CASE must guard each
   // cast: WHERE predicate ordering alone cannot protect corrupt legacy JSON.
-  const safeJson = (column: string) => db.dialect === "postgres"
-    ? `CASE WHEN pg_input_is_valid(${column}, 'jsonb') THEN ${column}::jsonb END`
-    : `CASE WHEN json_valid(${column}) THEN ${column} END`;
-  const scope = (column: string) => db.dialect === "postgres"
-    ? { type: `jsonb_typeof(${column} -> 'workspaceId')`, value: `${column} ->> 'workspaceId'`, string: "string" }
-    : { type: `json_type(${column}, '$.workspaceId')`, value: `json_extract(${column}, '$.workspaceId')`, string: "text" };
-  const jsonType = (column: string) => db.dialect === "postgres" ? `jsonb_typeof(${column})` : `json_type(${column})`;
+  const safeJson = (column: string) =>
+    db.dialect === "postgres"
+      ? `CASE WHEN pg_input_is_valid(${column}, 'jsonb') THEN ${column}::jsonb END`
+      : `CASE WHEN json_valid(${column}) THEN ${column} END`;
+  const scope = (column: string) =>
+    db.dialect === "postgres"
+      ? { type: `jsonb_typeof(${column} -> 'workspaceId')`, value: `${column} ->> 'workspaceId'`, string: "string" }
+      : {
+          type: `json_type(${column}, '$.workspaceId')`,
+          value: `json_extract(${column}, '$.workspaceId')`,
+          string: "text",
+        };
+  const jsonType = (column: string) => (db.dialect === "postgres" ? `jsonb_typeof(${column})` : `json_type(${column})`);
   const payload = scope("history_payload_json");
   const metadata = scope("history_metadata_json");
+  const key = (column: string, name: string) =>
+    db.dialect === "postgres" ? `${column} ->> '${name}'` : `json_extract(${column}, '$.${name}')`;
   const clauses = [
     `${jsonType("history_payload_json")} = 'object'`,
     // Only SQL NULL means absent metadata. Corrupt or non-object metadata must
@@ -68,6 +86,13 @@ export function listDurableRunHistoryRows(
     `(${payload.value} IS NULL OR ${payload.value} = @workspaceId)`,
     `(${metadata.value} IS NULL OR ${metadata.value} = @workspaceId)`,
     `COALESCE(${payload.value}, ${metadata.value}) = @workspaceId`,
+    // An agent test is not work. It and the steps that follow it stay out of history.
+    `${key("history_metadata_json", "agentTestRunId")} IS NULL`,
+    `(workflow_key <> 'chat.post_commit.effect' OR NOT EXISTS (
+      SELECT 1 FROM durable_runs AS parent
+      WHERE parent.run_id = ${key("history_metadata_json", "parentRunId")}
+        AND ${key(safeJson("parent.metadata_json"), "agentTestRunId")} IS NOT NULL
+    ))`,
   ];
   const params: Record<string, string | number> = { workspaceId: query.workspaceId, limit: limit + 1 };
   if (cursor) {
@@ -75,7 +100,10 @@ export function listDurableRunHistoryRows(
     params.createdAt = cursor.createdAt;
     params.runId = cursor.runId;
   }
-  const rows = toDurableRunRows(db.prepare(`
+  const rows = toDurableRunRows(
+    db
+      .prepare(
+        `
     WITH history_json AS (
       SELECT durable_runs.*, ${safeJson("payload_json")} AS history_payload_json,
         ${safeJson("metadata_json")} AS history_metadata_json
@@ -85,12 +113,23 @@ export function listDurableRunHistoryRows(
     WHERE ${clauses.join(" AND ")}
     ORDER BY created_at DESC, run_id DESC
     LIMIT @limit
-  `).all(params));
+  `,
+      )
+      .all(params),
+  );
   const hasMore = rows.length > limit;
   const page = rows.slice(0, limit);
   const last = page.at(-1);
-  const nextCursor = hasMore && last ? Buffer.from(JSON.stringify({
-    version: 1, workspaceId: query.workspaceId, createdAt: last.created_at, runId: last.run_id,
-  } satisfies HistoryCursor)).toString("base64url") : undefined;
+  const nextCursor =
+    hasMore && last
+      ? Buffer.from(
+          JSON.stringify({
+            version: 1,
+            workspaceId: query.workspaceId,
+            createdAt: last.created_at,
+            runId: last.run_id,
+          } satisfies HistoryCursor),
+        ).toString("base64url")
+      : undefined;
   return { rows: page, ...(nextCursor ? { nextCursor } : {}) };
 }

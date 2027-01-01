@@ -123,6 +123,7 @@ export * from "./agent-appearance.js";
 export * from "./agent-model.js";
 export * from "./agent-config.js";
 export * from "./agent-runtime.js";
+export * from "./agent-testing.js";
 export * from "./tools.js";
 export type * from "./tool-grants.js";
 export { storedToolGrantConstraintsSchema } from "./tool-grants.js";

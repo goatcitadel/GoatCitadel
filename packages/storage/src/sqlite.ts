@@ -3,6 +3,7 @@ import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "./chat-approval-mode-schema.js";
 import { createChatGoalRunSchema } from "./chat-goal-run-schema.js";
 import { createChatWorkClaimSchema } from "./chat-work-claim-schema.js";
 import { AGENT_PROFILE_REVISION_SQLITE_SQL } from "./agent-profile-revision-schema.js";
+import { createAgentTestSchema } from "./agent-test-schema.js";
 import { AGENT_EXECUTIONS_SQLITE_SQL } from "./agent-execution-store.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "./managed-project-file-schema.js";
 import { upgradeMemoryClaimsSchema } from "./memory-claims-schema.js";
@@ -7684,6 +7685,11 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
         up: (db) => {
           addColumnIfMissingIfTableExists(db, "agent_profiles", "appearance_json", "TEXT");
         },
+      },
+      {
+        version: 305,
+        name: "agent_tests",
+        up: (db) => createAgentTestSchema(db),
       },
     ],
   },

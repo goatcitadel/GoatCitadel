@@ -5,6 +5,7 @@ import {
   ConflictError,
   DelegatedSpecialistSchema,
   agentMemoryAccess,
+  BUILTIN_AGENT_PROFILES,
   readAgentToolCeiling,
   renderChatAgentInstructions,
   type AgentConfig,
@@ -13,6 +14,7 @@ import {
   type AgentReference,
   type AgentRuntimePreview,
   type AgentRevisionRecord,
+  type AgentSpecialist,
   type AgentToolCeiling,
   type DelegatedSpecialist,
   type FrozenChatAgent,
@@ -20,7 +22,7 @@ import {
 } from "@goatcitadel/contracts";
 import { agentLimitsLayer, ceilingOf } from "./agent-access-runtime.js";
 import { describeAgentModelProblems, withCheckedProviders } from "./agent-model-runtime.js";
-import { checkSpecialistInstructions, findUnsafeAgentText } from "./agent-specialist-service.js";
+import { checkAgentText, checkSpecialistInstructions, findUnsafeAgentText } from "./agent-specialist-service.js";
 
 /**
  * The only code that turns a saved agent into what a model receives. Chat, delegation and the preview all use it, so
@@ -78,16 +80,39 @@ export async function previewAgentRuntime(
       message: `The agent ${name} has settings this version of GoatCitadel can't read. Edit and save it, or choose another one.`,
     });
   }
-  const limits = agentLimitsLayer(profile, reference);
+  const { agent, chatInstructions } = freezeAgent(profile, reference);
+  const { model } = profile;
+  const { loadableSkillIds, llm } = sources;
+  const modelProblems = model && llm ? describeAgentModelProblems(await withCheckedProviders(llm, [model]), model) : [];
+  return {
+    agent,
+    chatInstructions,
+    ...(model ? { model } : {}),
+    unused: [
+      ...modelProblems.map((reason) => ({ setting: "model" as const, reason })),
+      ...unusedSettings(profile, loadableSkillIds),
+    ],
+  };
+}
+
+/** What one turn uses from these settings, whether they are saved, an older version or a draft. */
+function freezeAgent(
+  settings: Pick<AgentProfileRecord, "name" | "title" | "summary" | "access" | "limits"> & {
+    specialist?: AgentSpecialist | null;
+  },
+  reference: AgentReference,
+): Pick<AgentRuntimePreview, "agent" | "chatInstructions"> {
+  const name = JSON.stringify(settings.name.slice(0, 80));
+  const limits = agentLimitsLayer(settings, reference);
   const agent: FrozenChatAgent = {
     version: 1,
     ...reference,
-    name: profile.name,
-    title: profile.title,
-    summary: profile.summary,
-    instructions: profile.specialist ?? null,
+    name: settings.name,
+    title: settings.title,
+    summary: settings.summary,
+    instructions: settings.specialist ?? null,
     ...(limits ? { limits } : {}),
-    ...(profile.access?.skills?.always.length ? { alwaysSkills: profile.access.skills.always } : {}),
+    ...(settings.access?.skills?.always.length ? { alwaysSkills: settings.access.skills.always } : {}),
   };
   const chatInstructions = renderChatAgentInstructions(agent);
   // The model's text collapses runs of spaces, but the frozen copy keeps them.
@@ -102,18 +127,49 @@ export async function previewAgentRuntime(
   const problem = findUnsafeAgentText(chatInstructions.replace(/^> /gmu, ""));
   if (problem)
     throw new ChatAgentUnavailableError({ message: `The agent ${name} can't be used in a chat. ${problem}` });
-  const { model } = profile;
-  const { loadableSkillIds, llm } = sources;
-  const modelProblems = model && llm ? describeAgentModelProblems(await withCheckedProviders(llm, [model]), model) : [];
-  return {
-    agent,
-    chatInstructions,
-    ...(model ? { model } : {}),
-    unused: [
-      ...modelProblems.map((reason) => ({ setting: "model" as const, reason })),
-      ...unusedSettings(profile, loadableSkillIds),
-    ],
+  return { agent, chatInstructions };
+}
+
+export interface TestedAgent {
+  agent: FrozenChatAgent;
+  model?: AgentModel;
+}
+
+/** One saved version for a test, older ones included. An archived agent can still be compared. */
+export async function resolveTestedRevision(
+  profiles: AgentProfileReader & AgentRevisionReader,
+  agentId: string,
+  revision: number,
+): Promise<TestedAgent> {
+  const profile = await profiles.find(agentId);
+  if (!profile) throw new ChatAgentUnavailableError({ message: "This agent no longer exists. Choose another one." });
+  const { config, sha256 } = await profiles.getRevision(agentId, revision);
+  const reference = { agentId, roleId: profile.roleId, revision, sha256 };
+  return { agent: freezeAgent(withShippedInstructions(config, agentId), reference).agent, model: config.model };
+}
+
+/** Settings that aren't saved, checked as they would be when saved. */
+export async function resolveTestedDraft(
+  profiles: AgentProfileReader,
+  config: AgentConfig,
+  agentId?: string,
+): Promise<TestedAgent> {
+  checkAgentText(config);
+  checkSpecialistInstructions(config.specialist);
+  const profile = agentId ? await profiles.find(agentId) : undefined;
+  const reference = {
+    agentId: profile?.agentId ?? "draft",
+    roleId: profile?.roleId ?? "draft",
+    revision: profile?.revision ?? 1,
+    sha256: hashConfig(config),
   };
+  return { agent: freezeAgent(withShippedInstructions(config, agentId), reference).agent, model: config.model };
+}
+
+/** A built-in role without its own instructions follows the ones in this release. */
+function withShippedInstructions(config: AgentConfig, agentId?: string): AgentConfig {
+  const shipped = BUILTIN_AGENT_PROFILES.find((seed) => seed.agentId === agentId)?.specialist;
+  return { ...config, specialist: config.specialist ?? shipped ?? null };
 }
 
 /** Resolve only an exact role ID. Never promote catalog entries, aliases, arbitrary labels or preset prompts. */
@@ -259,16 +315,20 @@ export async function readDelegatedSpecialists(
 }
 
 /** The hash is the one the version list shows, taken from the settings read here rather than from a second read. */
-function referenceTo(profile: AgentProfileRecord): AgentReference | undefined {
+export function referenceTo(profile: AgentProfileRecord): AgentReference | undefined {
   const config = readConfig(profile);
   return (
     config && {
       agentId: profile.agentId,
       roleId: profile.roleId,
       revision: profile.revision,
-      sha256: createHash("sha256").update(canonicalJsonString(config)).digest("hex"),
+      sha256: hashConfig(config),
     }
   );
+}
+
+function hashConfig(config: AgentConfig): string {
+  return createHash("sha256").update(canonicalJsonString(config)).digest("hex");
 }
 
 function readConfig(profile: AgentProfileRecord): AgentConfig | undefined {

@@ -11,6 +11,7 @@ import { agentLook, agentProblem, agentStatus, describeSkills, describeUse, last
 export interface AgentActions {
   onOpen: (agent: AgentProfileRecord) => void;
   onHistory: (agent: AgentProfileRecord) => void;
+  onTest: (agent: AgentProfileRecord) => void;
   onDuplicate: (agent: AgentProfileRecord) => void;
   onArchive: (agent: AgentProfileRecord) => void;
 }
@@ -101,6 +102,7 @@ function AgentMenu({
   agent,
   busy,
   onOpen,
+  onTest,
   onHistory,
   onDuplicate,
   onArchive,
@@ -116,6 +118,7 @@ function AgentMenu({
       </MenuTrigger>
       <MenuContent align="end">
         <MenuItem onSelect={() => onOpen(agent)}>{agent.editable ? "Edit" : "Open"}</MenuItem>
+        {agent.lifecycleStatus === "archived" ? null : <MenuItem onSelect={() => onTest(agent)}>Test</MenuItem>}
         <MenuItem onSelect={() => onDuplicate(agent)}>Duplicate</MenuItem>
         <MenuItem onSelect={() => onHistory(agent)}>History</MenuItem>
         <MenuItem disabled={busy} onSelect={() => onArchive(agent)}>

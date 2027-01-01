@@ -2,6 +2,23 @@ import { describe, expect, it } from "vitest";
 import { presentErrorText } from "./present-error";
 
 describe("presentErrorText (WK-N03, IN-L02)", () => {
+  it("gives the provider's own reason for a failed model call", () => {
+    const raw = 'chat completion failed (400 Bad Request): {"error":{"message":"The prompt is too long."}}';
+    expect(presentErrorText(raw)).toEqual({
+      summary: "The model's provider said: The prompt is too long.",
+      detail: raw,
+    });
+  });
+
+  it.each(['{"error":{"message":"see https://example.test"}}', '{"error":null}', "{cut off}"])(
+    "stays neutral when the provider's reason can't be read: %s",
+    (body) => {
+      expect(presentErrorText(`chat completion failed (500 Oops): ${body}`).summary).toBe(
+        "The recorded error isn't in a readable form.",
+      );
+    },
+  );
+
   it("summarises a connection failure without the address or stack", () => {
     const raw = "ECONNREFUSED 127.0.0.1:5432\n    at TCPConnectWrap.afterConnect (node:net:1555:16)";
     const presented = presentErrorText(raw);

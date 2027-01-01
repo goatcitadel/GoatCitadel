@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { FrozenChatAgentSchema } from "./agent-runtime.js";
+import { AgentTestReferenceSchema } from "./agent-testing.js";
 import { AgentToolCeilingSchema } from "./agent-tool-ceiling.js";
 import { hasDistinctChatProviderFallbackTargets, MAX_CHAT_PROVIDER_FALLBACKS } from "./chat.js";
 import { assertWorkPassportRecord, type WorkPassportRecord } from "./work-passport.js";
@@ -406,7 +407,9 @@ export const chatTurnFeatureReferencesSchema = z
       .optional(),
     /** The chat's agent as it was when this turn was admitted. Its limits only narrow; it grants nothing. */
     agent: FrozenChatAgentSchema.optional(),
-    /** The limits of the chat's agent for a heartbeat, which runs without the agent itself. */
+    /** This turn belongs to an agent test. Its limits are in `agentCeiling`. */
+    agentTest: AgentTestReferenceSchema.optional(),
+    /** The limits of the chat's agent for a heartbeat, which runs without the agent itself, or those of a test. */
     agentCeiling: AgentToolCeilingSchema.optional(),
     explicitContext: z.object({ snapshotId: identifier, snapshotHash: digest }).strict().optional(),
     /** Turn-scoped workspace snapshot evidence; it grants no filesystem or tool authority. */
