@@ -150,6 +150,13 @@ export const MenuContent = forwardRef<
       onCloseAutoFocus={(event) => {
         onCloseAutoFocus?.(event);
         if (event.defaultPrevented) return;
+        // The SDK returns focus a task after unmount. If the menu has reopened by then, this
+        // event belongs to the old content, and moving focus would close the new menu.
+        const reopened = state.content.current;
+        if (reopened && reopened !== event.target) {
+          event.preventDefault();
+          return;
+        }
         const ticket = state.intent.current;
         if (!ticket || !state.isCurrent(ticket.owner) || !ticket.restore || !state.ownsFocus(ticket))
           event.preventDefault();
